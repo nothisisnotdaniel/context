@@ -564,6 +564,76 @@ public sealed class SensitiveFlowTests : IDisposable
         Assert.Equal("auto two\n", Unsealed("Plan"));
     }
 
+    // PR #7 review: Delete removes the plain versions a sensitive note kept before it was sealed.
+    [Fact]
+    public async Task Delete_RemovesFormerPlainVersions()
+    {
+        data.WriteSensitive("Plan", "Secret\n");
+        string folder = Path.Combine(data.Root, NoteHistory.FolderName, "Plan");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "20261029T080000000Z.md"), "old\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await MainTests.ChooseAsync(cut, "delete");
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("Deleted Plan", cut.Find(".main-status").TextContent), Wait);
+        Assert.Empty(RootFiles());
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteHistory.FolderName)));
+    }
+
+    // PR #7 review: when a plain version can't be removed, Delete shows the red recovery warning, not a plain Done.
+    [Fact]
+    public async Task Delete_PlainVersionLeft_ShowsRecoveryWarning()
+    {
+        data.WriteSensitive("Plan", "Secret\n");
+        string folder = Path.Combine(data.Root, NoteHistory.FolderName, "Plan");
+        Directory.CreateDirectory(folder);
+        string version = Path.Combine(folder, "20261029T080000000Z.md");
+        File.WriteAllText(version, "old\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await MainTests.ChooseAsync(cut, "delete");
+        using (HoldOpen(version))
+        {
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+            cut.WaitForAssertion(() => Assert.Contains("Deleted Plan, but readable history may remain.", cut.Find(".main-status").TextContent), Wait);
+        }
+
+        Assert.Contains(version, cut.Find(".main-status").TextContent);
+        Assert.Contains("red", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(data.Root, "Plan.ctxs")));
+        Assert.Equal("old\n", File.ReadAllText(version));
+    }
+
+    // Keeps path from being removed until disposed: an open handle on Windows, a read-only folder elsewhere.
+    private static IDisposable HoldOpen(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        }
+        string folder = Path.GetDirectoryName(path)!;
+        UnixFileMode mode = File.GetUnixFileMode(folder);
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        return new Restore(() =>
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(folder, mode);
+            }
+        });
+    }
+
+    private sealed class Restore(Action undo) : IDisposable
+    {
+        public void Dispose() => undo();
+    }
+
     private static async Task<string[]> MenuLabelsAsync(IRenderedComponent<Main> cut)
     {
         await MainTests.OpenMenuAsync(cut);

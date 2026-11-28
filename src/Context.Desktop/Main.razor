@@ -2745,7 +2745,7 @@ else
         {
             return;
         }
-        if (name.Target.Sensitive != true && name.Selection is null)
+        if (!name.Target.Sensitive.GetValueOrDefault() && name.Selection is null)
         {
             deleteTarget = null;
             ShowStatus(DesktopText.OneLine(DesktopActions.DeleteFailedText(name.Target.Name)), "red");
@@ -2764,7 +2764,12 @@ else
             deleteTarget = null;
         }
 
-        if (deleted.Kind == ActionKind.Done)
+        if (deleted.Kind == ActionKind.Done && deleted.Reason == ActionReason.PlainHistoryLeft)
+        {
+            ShowNote(null);
+            ShowStatus(DesktopText.OneLine(DesktopActions.DeletedPlainHistoryLeftText(deleted)), "red", deleted);
+        }
+        else if (deleted.Kind == ActionKind.Done)
         {
             ShowNote(null);
             ShowStatus($"Deleted {DesktopText.OneLine(deleted.Text)}", "accent");

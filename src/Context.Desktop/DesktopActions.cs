@@ -555,12 +555,26 @@ internal sealed class DesktopActions
             _ when result.RecoveryFolderNeedsDisclosure => "Check the original folder for hidden files. ",
             string folder => $"Check the original folder {folder}, including hidden files. ",
         };
+        return $"Marked {result.Text} sensitive, but readable history may remain. {folderText}{RecoveryFilesText(result)}"
+            + "Secure your plaintext files before removing them. Keep the .ctxs files.";
+    }
+
+    /// <summary>The red line when a sensitive note was deleted but plain versions from before it was sealed remain.</summary>
+    public static string DeletedPlainHistoryLeftText(ActionResult result)
+    {
+        string folderText = result.RecoveryFolderNeedsDisclosure ? "Check its history folder for hidden files. "
+            : $"Check its history folder {result.RecoveryFolder}, including hidden files. ";
+        return $"Deleted {result.Text}, but readable history may remain. {folderText}{RecoveryFilesText(result)}"
+            + "Secure your plaintext files before removing them.";
+    }
+
+    private static string RecoveryFilesText(ActionResult result)
+    {
         string[] literalFiles = result.RecoveryFiles.Where(path => DesktopText.OneLine(path) == path).ToArray();
         string filesText = literalFiles.Length > 0 ? $"Readable recovery files remain at {string.Join(", ", literalFiles)}. " : string.Empty;
         string disclosure = result.RecoveryFolderNeedsDisclosure || literalFiles.Length < result.RecoveryFiles.Count
             ? "Open Recovery paths for the exact locations. " : string.Empty;
-        return $"Marked {result.Text} sensitive, but readable history may remain. {folderText}{filesText}{disclosure}"
-            + "Secure your plaintext files before removing them. Keep the .ctxs files.";
+        return filesText + disclosure;
     }
 
     private static ActionResult RecoveryFailed(string operation, JournalDirectory.Edit.RecoveryFailure recovery) =>
@@ -3593,7 +3607,7 @@ internal sealed class DesktopActions
         }
         catch (Exception)
         {
-            return Failed(ActionReason.WriteFailed, reference.Source is null ? RenameFailedText(reference.Name) : $"Can't rename {reference.Name}.");
+            return Failed(ActionReason.WriteFailed, RenameFailedText(reference.Name));
         }
     }
 
@@ -4402,11 +4416,11 @@ internal sealed class DesktopActions
         }
         catch (AttachmentMoveException)
         {
-            return Failed(ActionReason.WriteFailed, reference.Source is null ? AttachmentsMoveFailedText(reference.Name) : $"Can't move the attachments of {reference.Name}.");
+            return Failed(ActionReason.WriteFailed, AttachmentsMoveFailedText(reference.Name));
         }
         catch (Exception)
         {
-            return Failed(ActionReason.WriteFailed, reference.Source is null ? MoveFailedText(reference.Name) : $"Can't move {reference.Name}.");
+            return Failed(ActionReason.WriteFailed, MoveFailedText(reference.Name));
         }
     }
 
@@ -4448,11 +4462,21 @@ internal sealed class DesktopActions
             }
 
             // A sensitive note is deleted without being opened: no private-key call.
-            if (notes.TryFindSensitive(reference, out NoteInfo? locked) && locked is not null && notes.DeleteSensitive(locked.Reference, removeHistory: true))
+            if (notes.TryFindSensitive(reference, out NoteInfo? locked) && locked is not null
+                && notes.DeleteSensitive(locked.Reference, removeHistory: true, out IReadOnlyList<string> plainLeft))
             {
                 state.Session.Close(locked.Name);
                 ChangeRecent(list => RecentNotes.Removed(list, locked.Name));
                 ChangePinned(list => PinnedNotes.Removed(list, locked.Name));
+                if (plainLeft.Count > 0)
+                {
+                    // Readable versions from before the note was sealed are still on disk: never a plain Done.
+                    string folder = NoteHistory.FolderFor(locked.Path);
+                    return new ActionResult(ActionKind.Done, ActionReason.PlainHistoryLeft, reference.Name)
+                    {
+                        RecoveryFolder = folder, RecoveryFiles = plainLeft.Where(path => path != folder).ToArray(),
+                    };
+                }
                 return new ActionResult(ActionKind.Done, ActionReason.None, reference.Name);
             }
 

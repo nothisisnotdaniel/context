@@ -342,4 +342,93 @@ public sealed class NoteHistoryTests : IDisposable
             Assert.Equal(new byte[] { 8 }, version);
         }
     }
+
+    // PR #7 review: a sensitive note deleted with its history also loses the plain versions it kept before it was
+    // sealed, when no plain note with that stem owns them.
+    [Fact]
+    public void DeleteSensitive_RemoveHistory_RemovesFormerPlainVersions()
+    {
+        string sealedPath = Path.Combine(root, "Plan" + NoteStore.SensitiveExtension);
+        File.WriteAllBytes(sealedPath, [7]);
+        NoteInfo sensitive = Assert.Single(store.ListSensitive());
+        Assert.IsType<string>(History().Keep(sealedPath, [8], "Plan"));
+        string plainVersion = WritePlainVersion("Plan", "20261028T090000000Z");
+
+        Assert.True(store.DeleteSensitive(sensitive.Reference, removeHistory: true, out IReadOnlyList<string> left));
+
+        Assert.Empty(left);
+        Assert.False(File.Exists(plainVersion));
+        Assert.False(File.Exists(sealedPath));
+        Assert.False(Directory.Exists(Path.Combine(root, NoteHistory.FolderName)));
+    }
+
+    // PR #7 review: a former plain version that can't be removed is reported, so the delete is not a plain Done.
+    [Fact]
+    public void DeleteSensitive_PlainVersionCantGo_ReportsIt()
+    {
+        string sealedPath = Path.Combine(root, "Plan" + NoteStore.SensitiveExtension);
+        File.WriteAllBytes(sealedPath, [7]);
+        NoteInfo sensitive = Assert.Single(store.ListSensitive());
+        string plainVersion = WritePlainVersion("Plan", "20261028T090000000Z");
+
+        IReadOnlyList<string> left;
+        using (HoldOpen(plainVersion))
+        {
+            Assert.True(store.DeleteSensitive(sensitive.Reference, removeHistory: true, out left));
+        }
+
+        Assert.Equal([plainVersion], left);
+        Assert.True(File.Exists(plainVersion));
+        Assert.False(File.Exists(sealedPath));
+    }
+
+    // PR #7 review: a plain note deleted with its history also loses the sealed versions it kept as a former sensitive
+    // note, when no sensitive note with that stem owns them.
+    [Fact]
+    public void Delete_RemoveHistory_RemovesFormerSealedVersions()
+    {
+        NoteInfo plain = store.Create("Plan");
+        string sealedVersion = Path.Combine(NoteHistory.FolderFor(plain.Path), NoteHistory.FileName("20261028T090000000Z", "Plan"));
+        Directory.CreateDirectory(Path.GetDirectoryName(sealedVersion)!);
+        File.WriteAllBytes(sealedVersion, [8]);
+        string plainVersion = WritePlainVersion("Plan", "20261028T100000000Z");
+
+        Assert.True(store.Delete(plain.Reference, removeHistory: true));
+
+        Assert.False(File.Exists(sealedVersion));
+        Assert.False(File.Exists(plainVersion));
+        Assert.False(Directory.Exists(Path.Combine(root, NoteHistory.FolderName)));
+    }
+
+    private string WritePlainVersion(string stem, string id)
+    {
+        string path = Path.Combine(root, NoteHistory.FolderName, stem, NoteHistory.FileName(id, null));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, [9]);
+        return path;
+    }
+
+    // Keeps path from being removed until disposed: an open handle on Windows, a read-only folder elsewhere.
+    private static IDisposable HoldOpen(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        }
+        string folder = Path.GetDirectoryName(path)!;
+        UnixFileMode mode = File.GetUnixFileMode(folder);
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        return new Restore(() =>
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(folder, mode);
+            }
+        });
+    }
+
+    private sealed class Restore(Action undo) : IDisposable
+    {
+        public void Dispose() => undo();
+    }
 }

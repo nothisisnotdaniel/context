@@ -589,7 +589,10 @@ Every factory agent reads this file before working on Context. Keep it short and
   briefing, import and other CLI writes keep none. So the CLI also creates `.history/` (the todo marker conversion
   and, job 351, a decision numbering), which a backup or sync of the root picks up. `Rename`/`Move`
   move `.history/<Title>/` along (never over an existing one; moved back when the note move fails); only `DeleteNote`
-  passes `removeHistory: true` to `Delete`/`DeleteSensitive`. `List()` drops top-level dot-files. Sensitive: a save
+  passes `removeHistory: true` to `Delete`/`DeleteSensitive`. Each removes both kinds of versions in the shared
+  folder unless a note of the other kind with the same stem owns them; a sensitive delete whose former plain
+  versions can't go returns Done/`PlainHistoryLeft` (`DeletedPlainHistoryLeftText`), never a plain Done.
+  `List()` drops top-level dot-files. Sensitive: a save
   copies the old sealed file byte for byte (zero `Agree`); a rename seals the new file, moves the history (a clash
   removes the new file: Refused `Exists`), then `DeleteSensitive`. `MarkSensitive` seals each plain version (up to
   50, public keys only) before the note. It verifies the sealed copies through plaintext removal. An incomplete

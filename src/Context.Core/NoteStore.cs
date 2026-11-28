@@ -463,7 +463,8 @@ internal sealed class NoteStore
     /// <see cref="List"/> returns) and every subpage below it that <see cref="List"/> reports, then removes the child
     /// folders that are now empty (any other file keeps its folder), and returns true; or returns false and deletes
     /// nothing when no note matches. With <paramref name="removeHistory"/> the kept versions of every deleted note go
-    /// too (<see cref="NoteHistory.RemoveHistory"/>, with a <c>.history</c> folder that is then empty); otherwise they
+    /// too (<see cref="NoteHistory.RemoveHistory"/>, with a <c>.history</c> folder that is then empty, and the sealed
+    /// versions a former sensitive note kept unless a sensitive note with that stem owns them); otherwise they
     /// stay, and so does a child folder that still holds a <c>.history</c>. With <paramref name="removeAttachments"/>
     /// the <c>.attachments</c> folder inside every deleted child folder goes too (only a real folder, never through a
     /// link), so an emptied child folder is removed; the attachments of the note's own level are left to
@@ -508,7 +509,8 @@ internal sealed class NoteStore
         {
             if (removeHistory)
             {
-                NoteHistory.Remove(entry.Note.Path, Extension);
+                // A former sensitive note's sealed versions go too, unless a sensitive note with that stem owns them.
+                NoteHistory.Remove(entry.Note.Path, NoteHistory.HasSameStemNote(entry.Note.Path, SensitiveExtension) ? Extension : null);
             }
 
             File.Delete(entry.Note.Path);
@@ -592,6 +594,10 @@ internal sealed class NoteStore
         edit.AfterRetirement(() => CheckSubpages(staged: true));
         NoteAttachments.DiscardUnlinked(selected, linked, edit);
         edit.Commit();
+        foreach (string path in histories.Keys)
+        {
+            RemoveFormerSealedVersions(path);
+        }
         edit.RemoveEmpty(Path.Combine(Path.GetDirectoryName(selected.Path)!, NoteAttachments.FolderName));
         foreach (string folder in folders.OrderByDescending(f => f.Length))
         {
@@ -718,11 +724,21 @@ internal sealed class NoteStore
 
     /// <summary>
     /// Deletes the sensitive note <see cref="TryFindSensitive"/> finds for <paramref name="name"/> and returns true,
-    /// or returns false and deletes nothing when there is none. Never deletes a <c>.md</c> file. With
+    /// or returns false and deletes nothing when there is none. Never deletes a <c>.md</c> note. With
     /// <paramref name="removeHistory"/> its kept versions (<c>.history/&lt;Title&gt;/</c>) go too; otherwise they stay.
     /// </summary>
-    public bool DeleteSensitive(NoteReference name, bool removeHistory = false)
+    public bool DeleteSensitive(NoteReference name, bool removeHistory = false) => DeleteSensitive(name, removeHistory, out _);
+
+    /// <summary>
+    /// Deletes a sensitive note like <see cref="DeleteSensitive(NoteReference, bool)"/>. With
+    /// <paramref name="removeHistory"/> its sealed versions go first (a failure throws and deletes nothing), then the
+    /// note, then the plain <c>.md</c> versions it kept before it was marked sensitive, unless a plain note with the
+    /// same file stem owns them. <paramref name="plainHistoryLeft"/> lists the plain versions that could not be
+    /// removed (the history folder itself when it can't be checked); it is empty when none are left.
+    /// </summary>
+    public bool DeleteSensitive(NoteReference name, bool removeHistory, out IReadOnlyList<string> plainHistoryLeft)
     {
+        plainHistoryLeft = [];
         if (!TryFindSensitive(name, out NoteInfo? match) || match is null)
         {
             return false;
@@ -734,7 +750,38 @@ internal sealed class NoteStore
         }
 
         File.Delete(match.Path);
+        if (removeHistory)
+        {
+            plainHistoryLeft = RemoveFormerPlainVersions(match.Path);
+        }
         return true;
+    }
+
+    // The plain versions a deleted sensitive note kept from before it was sealed. A plain note with the same stem
+    // owns them, so they stay. Gives the paths still left (the folder when it can't be checked).
+    private static IReadOnlyList<string> RemoveFormerPlainVersions(string notePath)
+    {
+        try
+        {
+            if (NoteHistory.HasSameStemNote(notePath, Extension))
+            {
+                return [];
+            }
+            NoteHistory.Remove(notePath, Extension);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Reported below.
+        }
+
+        try
+        {
+            return NoteHistory.HasSameStemNote(notePath, Extension) ? [] : NoteHistory.PlainVersionFiles(notePath);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [NoteHistory.FolderFor(notePath)];
+        }
     }
 
     /// <summary>
@@ -1793,6 +1840,23 @@ internal sealed class NoteStore
             {
                 throw new NoteHistoryException();
             }
+        }
+    }
+
+    // After a plain note is deleted: the sealed versions it kept as a former sensitive note, unless a sensitive note
+    // with the same stem owns them. They can't be read without a key, so one that can't be removed stays.
+    private static void RemoveFormerSealedVersions(string notePath)
+    {
+        try
+        {
+            if (!NoteHistory.HasSameStemNote(notePath, SensitiveExtension))
+            {
+                NoteHistory.Remove(notePath, SensitiveExtension);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Left in place.
         }
     }
 

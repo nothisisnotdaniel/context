@@ -629,6 +629,29 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Plan", cut.Find(".note-title").TextContent);
     }
 
+    // PR #7 review: the confirmed Delete of a plain note also removes the sealed versions it kept as a former
+    // sensitive note, when no sensitive note with that stem owns them.
+    [Fact]
+    public async Task Delete_PlainNote_RemovesFormerSealedVersions()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        string folder = Path.Combine(data.Root, NoteHistory.FolderName, "Plan");
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, NoteHistory.FileName("20261029T080000000Z", "Plan")), [8]);
+        File.WriteAllText(Path.Combine(folder, NoteHistory.FileName("20261029T070000000Z", null)), "old\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await ChooseAsync(cut, "delete");
+        cut.WaitForAssertion(() => Assert.Equal("Delete Plan? This can't be undone.", cut.Find("[role=dialog] .question").TextContent), Wait);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("Deleted Plan", cut.Find(".main-status").TextContent), Wait);
+        Assert.False(File.Exists(Path.Combine(data.Root, "Plan.md")));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteHistory.FolderName)));
+    }
+
     // 134 AC-8: Open in default editor launches the note's path; a failure shows the red text.
     [Fact]
     public async Task OpenInDefaultEditor_LaunchesOrShowsRedText()

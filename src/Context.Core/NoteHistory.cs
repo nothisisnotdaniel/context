@@ -401,6 +401,31 @@ internal sealed partial class NoteHistory
             ? NoteStore.SensitiveExtension
             : PlainExtension;
 
+    // True when a regular file next to the note at notePath, other than that note, has its exact stem and the
+    // extension (ignoring case): a note of that kind owns the versions of that kind in the shared history folder.
+    internal static bool HasSameStemNote(string notePath, string extension)
+    {
+        string leaf = Path.GetFileName(notePath);
+        string stem = Path.GetFileNameWithoutExtension(leaf);
+        return new DirectoryInfo(Path.GetDirectoryName(notePath)!).EnumerateFiles().Where(NoteStore.IsPlainFile)
+            .Any(file => file.Name != leaf && Path.GetExtension(file.Name).Equals(extension, StringComparison.OrdinalIgnoreCase)
+                && Path.GetFileNameWithoutExtension(file.Name) == stem);
+    }
+
+    // The paths of the plain versions still in the history folder of the note at notePath, found like Versions.
+    // Throws NoteHistoryException when that folder can't be checked.
+    internal static IReadOnlyList<string> PlainVersionFiles(string notePath)
+    {
+        try
+        {
+            return ListFolder(FolderFor(notePath), PlainExtension).Select(e => e.Path).ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException && e is not NoteHistoryException)
+        {
+            throw new NoteHistoryException();
+        }
+    }
+
     // Plain versions carry the exact stem but no record of the original extension spelling.
     // An absent source is legitimate during an edit. A different plain owner is never legitimate.
     internal static void RequirePlainOwner(string notePath, NoteFileEdit? edit)
