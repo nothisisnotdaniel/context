@@ -1185,10 +1185,19 @@ internal sealed class NoteStore
     /// </summary>
     internal Func<string, string, bool> SameEntry { get; set; }
 
+    private bool ProbeIgnoresCase(string path) => ProbeIgnoresCase(path, SameEntry);
+
+    /// <summary>
+    /// True when the file system holding <paramref name="path"/> ignores case, probed like <see cref="IgnoresCase"/>
+    /// without a store (any doubt answers true). <c>NoteHistory</c> uses it to treat a case variant of a note's stem
+    /// as the same history owner.
+    /// </summary>
+    internal static bool FolderIgnoresCase(string path) => ProbeIgnoresCase(path, DefaultSameEntry);
+
     // Flips the case of one ASCII letter in the deepest existing folder of the path (or the nearest folder above it
-    // with a letter) and asks SameEntry whether both spellings name one entry. When it can't tell (no letter to flip,
+    // with a letter) and asks sameEntry whether both spellings name one entry. When it can't tell (no letter to flip,
     // nothing exists, an IO or access error) it answers true, the more refusing answer for Contains.
-    private bool ProbeIgnoresCase(string path)
+    private static bool ProbeIgnoresCase(string path, Func<string, string, bool> sameEntry)
     {
         try
         {
@@ -1208,7 +1217,7 @@ internal sealed class NoteStore
                     char letter = name[at];
                     char flippedLetter = char.IsAsciiLetterUpper(letter) ? char.ToLowerInvariant(letter) : char.ToUpperInvariant(letter);
                     string flipped = Path.Combine(folderAbove, string.Concat(name.AsSpan(0, at), [flippedLetter], name.AsSpan(at + 1)));
-                    return SameEntry(current, flipped);
+                    return sameEntry(current, flipped);
                 }
 
                 current = folderAbove;

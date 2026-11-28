@@ -338,6 +338,17 @@ internal sealed partial class NoteHistory
             return;
         }
 
+        // Ownership again right before the deletes (PR #7 review): a same-stem note of the removed kind that appeared
+        // since the caller checked keeps its versions.
+        if (extension != NoteStore.SensitiveExtension)
+        {
+            RequirePlainOwner(notePath, null);
+        }
+        else if (KindOf(notePath) == PlainExtension && HasSameStemNote(notePath, NoteStore.SensitiveExtension))
+        {
+            return;
+        }
+
         foreach (FileInfo file in info.EnumerateFiles())
         {
             if (Parse(file, extension) is not null)
@@ -401,15 +412,36 @@ internal sealed partial class NoteHistory
             ? NoteStore.SensitiveExtension
             : PlainExtension;
 
-    // True when a regular file next to the note at notePath, other than that note, has its exact stem and the
-    // extension (ignoring case): a note of that kind owns the versions of that kind in the shared history folder.
+    // True when a regular file next to the note at notePath, other than that note, has its stem and the extension
+    // (both as in IsOtherOwner): a note of that kind owns the versions of that kind in the shared history folder.
     internal static bool HasSameStemNote(string notePath, string extension)
     {
+        string level = Path.GetDirectoryName(notePath)!;
         string leaf = Path.GetFileName(notePath);
+        return new DirectoryInfo(level).EnumerateFiles().Where(NoteStore.IsPlainFile)
+            .Any(file => IsOtherOwner(file.Name, leaf, extension, level));
+    }
+
+    // True when the entry name in level is another note with the extension (ignoring case) whose history folder is the
+    // one of the note leaf: the exact stem, or (PR #7 review) one that differs only in case where the file system
+    // ignores case, as both name the same .history/<stem> folder there. A name equal to leaf but for case is never
+    // another owner: it is that note itself where case is ignored, and has its own folder where it is not.
+    private static bool IsOtherOwner(string name, string leaf, string extension, string level)
+    {
+        string other = Path.GetFileNameWithoutExtension(name);
         string stem = Path.GetFileNameWithoutExtension(leaf);
-        return new DirectoryInfo(Path.GetDirectoryName(notePath)!).EnumerateFiles().Where(NoteStore.IsPlainFile)
-            .Any(file => file.Name != leaf && Path.GetExtension(file.Name).Equals(extension, StringComparison.OrdinalIgnoreCase)
-                && Path.GetFileNameWithoutExtension(file.Name) == stem);
+        if (name == leaf || !Path.GetExtension(name).Equals(extension, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(other, stem, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (other == stem)
+        {
+            return true;
+        }
+
+        return !string.Equals(name, leaf, StringComparison.OrdinalIgnoreCase) && NoteStore.FolderIgnoresCase(level);
     }
 
     // The paths of the plain versions still in the history folder of the note at notePath, found like Versions.
@@ -420,7 +452,7 @@ internal sealed partial class NoteHistory
         {
             return ListFolder(FolderFor(notePath), PlainExtension).Select(e => e.Path).ToList();
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException && e is not NoteHistoryException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             throw new NoteHistoryException();
         }
@@ -435,9 +467,7 @@ internal sealed partial class NoteHistory
             ? new DirectoryInfo(level).EnumerateFiles().Where(NoteStore.IsPlainFile).Select(file => file.Name)
             : edit.List(level).Where(entry => !entry.Directory).Select(entry => entry.Name);
         string leaf = Path.GetFileName(notePath);
-        string stem = Path.GetFileNameWithoutExtension(leaf);
-        if (names.Any(name => name != leaf && Path.GetExtension(name).Equals(PlainExtension, StringComparison.OrdinalIgnoreCase)
-            && Path.GetFileNameWithoutExtension(name) == stem))
+        if (names.Any(name => IsOtherOwner(name, leaf, PlainExtension, level)))
         {
             throw new NoteHistoryException();
         }

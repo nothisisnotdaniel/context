@@ -578,7 +578,9 @@ Every factory agent reads this file before working on Context. Keep it short and
   `<root>/.history/<Title>/<id>~<sealed title>.ctxs` (`<id>` = `yyyyMMdd'T'HHmmssfff'Z'[-n]` from the clock;
   `CreateNew`, `0600`; split at the first `~`, last `.ctxs` stripped). `Keep(notePath, bytes, sealedTitle?)` writes
   nothing when the bytes equal the newest version, then prunes the oldest to at most `MaxVersionsPerNote` (50) and
-  `MaxBytesPerNote` (25 MB), never the new one; any failure is `NoteHistoryException`. `Versions`/`TryRead` never
+  `MaxBytesPerNote` (25 MB), never the new one; any failure is `NoteHistoryException`. Prune lists only versions of the
+  written kind, so in a folder shared by a plain and a sealed note both caps apply per kind (intended).
+  `Versions`/`TryRead` never
   follow a link or reparse point and list only regular files with a valid name (newest first, `NoteVersion`).
   History uses the exact stored file stem, including a final space before the extension of a legacy note.
   A conversion holds the files it creates and their parent directories until it either commits or rolls back.
@@ -590,7 +592,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   and, job 351, a decision numbering), which a backup or sync of the root picks up. `Rename`/`Move`
   move `.history/<Title>/` along (never over an existing one; moved back when the note move fails); only `DeleteNote`
   passes `removeHistory: true` to `Delete`/`DeleteSensitive`. Each removes both kinds of versions in the shared
-  folder unless a note of the other kind with the same stem owns them; a sensitive delete whose former plain
+  folder unless a note of the other kind with the same stem owns them (a stem that differs only in case counts where
+  the file system ignores case, `NoteStore.FolderIgnoresCase`); a sensitive delete whose former plain
   versions can't go returns Done/`PlainHistoryLeft` (`DeletedPlainHistoryLeftText`), never a plain Done.
   `List()` drops top-level dot-files. Sensitive: a save
   copies the old sealed file byte for byte (zero `Agree`); a rename seals the new file, moves the history (a clash

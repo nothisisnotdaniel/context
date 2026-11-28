@@ -343,6 +343,42 @@ public sealed class NoteHistoryTests : IDisposable
         }
     }
 
+    // PR #7 review: where the file system ignores case, plan.md and Plan.ctxs share .history/Plan, so a stem that
+    // differs only in case still owns its kind of versions and deleting the other note keeps them.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CaseVariantStem_OwnsItsVersions(bool deleteSealed)
+    {
+        if (!NoteStore.FolderIgnoresCase(root))
+        {
+            // A case-sensitive file system gives each spelling its own history folder.
+            return;
+        }
+
+        NoteInfo plain = store.Create("plan");
+        string sealedPath = Path.Combine(root, "Plan" + NoteStore.SensitiveExtension);
+        File.WriteAllBytes(sealedPath, [7]);
+        NoteInfo sensitive = Assert.Single(store.ListSensitive());
+        NoteHistory history = History();
+        string sealedId = Assert.IsType<string>(history.Keep(sealedPath, [8], "Plan"));
+        now = now.AddSeconds(1);
+        Assert.IsType<string>(history.Keep(plain.Path, [9]));
+
+        if (deleteSealed)
+        {
+            Assert.True(store.DeleteSensitive(sensitive.Reference, removeHistory: true, out IReadOnlyList<string> left));
+            Assert.Empty(left);
+            Assert.Single(history.Versions(plain));
+        }
+        else
+        {
+            Assert.True(store.Delete(plain.Reference, removeHistory: true));
+            Assert.True(history.TryRead(sensitive, sealedId, out byte[]? version));
+            Assert.Equal(new byte[] { 8 }, version);
+        }
+    }
+
     // PR #7 review: a sensitive note deleted with its history also loses the plain versions it kept before it was
     // sealed, when no plain note with that stem owns them.
     [Fact]
@@ -366,13 +402,19 @@ public sealed class NoteHistoryTests : IDisposable
     [Fact]
     public void DeleteSensitive_PlainVersionCantGo_ReportsIt()
     {
+        if (!FileHold.Blocks)
+        {
+            // Running as root: a read-only folder doesn't stop the delete, so this can't be set up here.
+            return;
+        }
+
         string sealedPath = Path.Combine(root, "Plan" + NoteStore.SensitiveExtension);
         File.WriteAllBytes(sealedPath, [7]);
         NoteInfo sensitive = Assert.Single(store.ListSensitive());
         string plainVersion = WritePlainVersion("Plan", "20261028T090000000Z");
 
         IReadOnlyList<string> left;
-        using (HoldOpen(plainVersion))
+        using (FileHold.HoldOpen(plainVersion))
         {
             Assert.True(store.DeleteSensitive(sensitive.Reference, removeHistory: true, out left));
         }
@@ -406,29 +448,5 @@ public sealed class NoteHistoryTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, [9]);
         return path;
-    }
-
-    // Keeps path from being removed until disposed: an open handle on Windows, a read-only folder elsewhere.
-    private static IDisposable HoldOpen(string path)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
-        }
-        string folder = Path.GetDirectoryName(path)!;
-        UnixFileMode mode = File.GetUnixFileMode(folder);
-        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-        return new Restore(() =>
-        {
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(folder, mode);
-            }
-        });
-    }
-
-    private sealed class Restore(Action undo) : IDisposable
-    {
-        public void Dispose() => undo();
     }
 }
