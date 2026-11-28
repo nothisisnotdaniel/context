@@ -426,18 +426,15 @@ internal sealed class DesktopState
 
     /// <summary>
     /// Reads the note called <paramref name="name"/> for editing (<see cref="NoteStore.ReadForEdit"/>) off the
-    /// calling thread. <c>null</c> when there is no such note, or it can't be read.
+    /// calling thread. A stored name must still match the plain-note listing exactly.
+    /// <c>null</c> when there is no such note, or it can't be read.
     /// </summary>
-    public Task<EditableNote?> ReadForEdit(string name) => Task.Run(() =>
+    public Task<EditableNote?> ReadForEdit(string name, bool storedName = false) => Task.Run(() =>
     {
         try
         {
-            if (!notes.TryFind(name, out NoteInfo? found) || found is null)
-            {
-                return null;
-            }
-
-            return notes.ReadForEdit(found);
+            NoteReference target = storedName ? NoteReference.Stored(name) : (NoteReference)name;
+            return notes.TryFind(target, out NoteInfo? found) && found is not null ? notes.ReadForEdit(found) : null;
         }
         catch (Exception)
         {
@@ -451,7 +448,7 @@ internal sealed class DesktopState
     /// the calling thread. Reads only, writes nothing; 0 for the same name, a case-only rename, a title the rename
     /// refuses, and on any error.
     /// </summary>
-    public Task<int> LinkUpdateCount(string name, string newTitle) => Task.Run(() =>
+    public Task<int> LinkUpdateCount(NoteReference name, string newTitle) => Task.Run(() =>
     {
         try
         {
@@ -486,7 +483,7 @@ internal sealed class DesktopState
     /// <see cref="NoteAttachments.DrawingSources"/> that resolves to an Excalidraw drawing and renders through
     /// <see cref="ExcalidrawSvg.Render"/>, as <c>image/svg+xml</c> with the base64 of the SVG. Empty on any error. Reads only.
     /// </summary>
-    public Task<IReadOnlyList<InlineImage>> InlineImages(string name, string text) => Task.Run(() =>
+    public Task<IReadOnlyList<InlineImage>> InlineImages(NoteReference name, string text) => Task.Run(() =>
     {
         List<InlineImage> images = [];
         try
@@ -527,7 +524,7 @@ internal sealed class DesktopState
     /// without asking again. <c>null</c> when there is no such note or it can't be unlocked, whatever the reason.
     /// Nothing is written.
     /// </summary>
-    public Task<EditableNote?> ReadSensitive(string name) => Task.Run(() =>
+    public Task<EditableNote?> ReadSensitive(NoteReference name) => Task.Run(() =>
     {
         try
         {
@@ -567,14 +564,17 @@ internal sealed class DesktopState
     /// <see cref="Session"/> holds open), newest first, and its saved text, off the calling thread. Never asks the key
     /// store. <see cref="HistoryKind.Unreadable"/> when the note is gone, locked, or it or its history can't be read.
     /// </summary>
-    public Task<HistoryView> History(string name) => Task.Run(() =>
+    public Task<HistoryView> History(NoteReference name) => Task.Run(() =>
     {
         try
         {
             if (notes.TryFind(name, out NoteInfo? plain) && plain is not null)
             {
-                string text = notes.ReadForEdit(plain).Text;
-                return new HistoryView(HistoryKind.Shown, HistoryStore.Versions(plain), text);
+                string text = NoteStore.ReadSelectedForEdit(plain, name.Resolved(plain)).Text;
+                using NoteFileEdit? files = name.BeginEdit();
+                IReadOnlyList<NoteVersion> versions = HistoryStore.Versions(plain, files);
+                files?.Verify();
+                return new HistoryView(HistoryKind.Shown, versions, text);
             }
 
             if (notes.TryFindSensitive(name, out NoteInfo? found) && found is not null
@@ -591,11 +591,30 @@ internal sealed class DesktopState
         }
     });
 
+    internal Task<JournalDirectory.Edit.DeleteSelection?> CaptureDelete(NoteReference target, IReadOnlyList<NoteInfo> below) =>
+        Task.Run(() =>
+        {
+            try
+            {
+                if (!notes.TryFind(target, out NoteInfo? page) || page is null)
+                {
+                    return null;
+                }
+                using JournalDirectory? owned = target.Source is null ? JournalDirectory.Bind(notes.Root) : null;
+                using JournalDirectory.Edit edit = new(target.Source as JournalDirectory ?? owned ?? throw new IOException(), page);
+                return new JournalDirectory.Edit.DeleteSelection(edit, below.Prepend(page));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        });
+
     /// <summary>
     /// The text of version <paramref name="id"/> of the note <paramref name="name"/>, as the editor would hold it, off
     /// the calling thread (see <see cref="ReadVersionText"/>).
     /// </summary>
-    public Task<string?> ReadVersion(string name, string id) => Task.Run(() => ReadVersionText(name, id));
+    public Task<string?> ReadVersion(NoteReference name, string id) => Task.Run(() => ReadVersionText(name, id));
 
     /// <summary>
     /// The text of version <paramref name="id"/> of the note <paramref name="name"/> as the editor would hold it
@@ -603,13 +622,14 @@ internal sealed class DesktopState
     /// with <see cref="SealedNote.Open"/> under the title in its file name and one <see cref="IKeyStore.Agree"/>, only
     /// while the session holds the note open. <c>null</c> when there is no such version or it can't be read.
     /// </summary>
-    public string? ReadVersionText(string name, string id)
+    public string? ReadVersionText(NoteReference name, string id)
     {
         try
         {
             if (notes.TryFind(name, out NoteInfo? plain) && plain is not null)
             {
-                return HistoryStore.TryRead(plain, id, out byte[]? bytes) && bytes is not null
+                using NoteFileEdit? files = name.BeginEdit();
+                return HistoryStore.TryRead(plain, id, out byte[]? bytes, files) && bytes is not null
                     ? NoteStore.DecodeText(bytes).Replace("\r\n", "\n", StringComparison.Ordinal)
                     : null;
             }
@@ -714,7 +734,7 @@ internal sealed class DesktopState
     /// (<see cref="LinksView.Build"/>) after syncing the index, off the calling thread. Never throws: any failure
     /// gives the <see cref="LinksViewKind.IndexUnreadable"/> view.
     /// </summary>
-    public Task<LinksView> Links(string name) => Task.Run(() =>
+    public Task<LinksView> Links(NoteReference name) => Task.Run(() =>
     {
         try
         {

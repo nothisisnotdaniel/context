@@ -74,6 +74,7 @@
 @code {
     private ElementReference host;
     private EditableNote? opened;
+    internal NoteReference? OpenedTarget => opened?.Target;
     private bool mounted;
     // True from the mount until what it loads (attributes, outline, decisions, glossary) is in and drawn.
     private bool loadingAfterMount;
@@ -120,6 +121,8 @@
     [Parameter]
     [EditorRequired]
     public string Name { get; set; } = string.Empty;
+
+    private Task<EditableNote?> ReadPlain() => State.ReadForEdit(Name, storedName: true);
 
     /// <summary>Called with the tag (as found by TagParser) when a tag in the text is clicked.</summary>
     [Parameter]
@@ -328,7 +331,7 @@
             }
             else
             {
-                ShowStatus(DesktopText.OneLine(result.Text), "red");
+                ShowStatus(DesktopText.OneLine(result.Text), "red", result);
             }
 
             return result;
@@ -411,7 +414,7 @@
         CancelPause();
         CancelTitleFetches();
 
-        EditableNote? note = await State.ReadForEdit(Name);
+        EditableNote? note = await ReadPlain();
         if (note is null)
         {
             return;
@@ -419,7 +422,7 @@
 
         try
         {
-            await Interop.MountAsync(host, note.Text, await State.InlineImages(Name, note.Text), Name);
+            await Interop.MountAsync(host, note.Text, await State.InlineImages(note.Target, note.Text), Name);
             opened = note;
             dirty = false;
             await LoadAttributesAsync();
@@ -451,7 +454,7 @@
         CancelTitleFetches();
         try
         {
-            await Interop.MountAsync(host, saved.Text, Sensitive ? [] : await State.InlineImages(Name, saved.Text), Name);
+            await Interop.MountAsync(host, saved.Text, Sensitive ? [] : await State.InlineImages(saved.Target, saved.Text), Name);
             opened = saved;
             dirty = false;
             ShowStatus(string.Empty, string.Empty);
@@ -513,7 +516,7 @@
             State.Session.IdleReached += SessionIdle;
         }
 
-        EditableNote? note = Sensitive ? await State.ReadSensitive(Name) : await State.ReadForEdit(Name);
+        EditableNote? note = Sensitive ? await State.ReadSensitive(NoteReference.Stored(Name, sensitive: true)) : await ReadPlain();
         if (note is null)
         {
             unreadable = true;
@@ -538,7 +541,7 @@
             Interop.Changed += EditorChanged;
 
             // A sensitive note shows no images: nothing next to it is read.
-            IReadOnlyList<InlineImage> images = Sensitive ? [] : await State.InlineImages(Name, note.Text);
+            IReadOnlyList<InlineImage> images = Sensitive ? [] : await State.InlineImages(note.Target, note.Text);
             await Interop.MountAsync(host, note.Text, images, Name);
             opened = note;
             mounted = true;
@@ -1336,5 +1339,9 @@
     }
 
     // Job 455: the editor's messages go to the status bar; an empty text clears only the editor's own latest message.
-    private void ShowStatus(string text, string cssClass) => statusId = Bar.Update(statusId, text, cssClass);
+    // A result with recovery details shows the wrapping recovery warning with its paths.
+    private void ShowStatus(string text, string cssClass, ActionResult? result = null) =>
+        statusId = result is { HasRecoveryDetails: true }
+            ? Bar.ShowRecovery(text, cssClass, result.RecoveryPaths)
+            : Bar.Update(statusId, text, cssClass);
 }
