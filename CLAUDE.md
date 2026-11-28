@@ -580,6 +580,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   nothing when the bytes equal the newest version, then prunes the oldest to at most `MaxVersionsPerNote` (50) and
   `MaxBytesPerNote` (25 MB), never the new one; any failure is `NoteHistoryException`. `Versions`/`TryRead` never
   follow a link or reparse point and list only regular files with a valid name (newest first, `NoteVersion`).
+  History uses the exact stored file stem, including a final space before the extension of a legacy note.
+  A conversion holds the files it creates and their parent directories until it either commits or rolls back.
   `NoteStore.SaveIfUnchanged(..., history)` keeps the previous bytes after the version check, before the move; only
   `DesktopActions.SaveNote` and the link rewrites of `DesktopActions.RenameNote` (job 206, always a version, no
   `KeptWithin` gap) pass one, and (job 351) every decision-numbering write after a write that was not a save
@@ -589,11 +591,23 @@ Every factory agent reads this file before working on Context. Keep it short and
   move `.history/<Title>/` along (never over an existing one; moved back when the note move fails); only `DeleteNote`
   passes `removeHistory: true` to `Delete`/`DeleteSensitive`. `List()` drops top-level dot-files. Sensitive: a save
   copies the old sealed file byte for byte (zero `Agree`); a rename seals the new file, moves the history (a clash
-  removes the new file: Refused `Exists`), then `DeleteSensitive`; `MarkSensitive` seals each plain version (at most
-  50, public keys only) before the note, removes the sealed ones on any failure or rollback (`Can't seal the history of
-  <name>. Nothing was changed.`) and the `.md` ones on success (when that fails: Done/`PlainHistoryLeft`, red
-  `Marked <name> sensitive, but its old readable versions couldn't be removed. Delete .history/<name> in the data
-  folder.`); `MakePlain` (question ends `Its history will be
+  removes the new file: Refused `Exists`), then `DeleteSensitive`. `MarkSensitive` seals each plain version (up to
+  50, public keys only) before the note. It verifies the sealed copies through plaintext removal. An incomplete
+  rollback verifies the original data from the first staged write and keeps sealed copies needed for recovery.
+  Save, Rename and Move check
+  the published pages, kept versions and linked files through retirement, including those carried by a subpage.
+  A recovery snapshot uses the exact note's history key in its filename. If a version or image directory is
+  unavailable, the snapshot can be kept at the bound store root. Unresolved recovery files keep the note at
+  its original location. Rollback refreshes the open editor after temporary directories have been removed.
+  Move checks attachment ownership against current notes and kept versions.
+  A missing relative image can move unchanged when it also stays missing at the destination.
+  If rollback retains an ordinary destination note or version, its source owner's private location record
+  identifies the publication by its relative path, parent, file identity and content hash on later conversion.
+  Done/`PlainHistoryLeft` shows a red status-bar warning with the verified folder and readable recovery paths.
+  The disclosure has selectable paths. Paths containing control characters use a labeled, reversible JSON string.
+  The user can secure plaintext files
+  and keep the `.ctxs` files. During reversible version removal an empty `.<id>.reserved` file keeps that ID
+  occupied for other editors until the operation finishes. `MakePlain` (question ends `Its history will be
   removed.`) removes the sealed ones. `DesktopState.History(name)` (`HistoryView`) and `ReadVersion(name, id)` (a
   sealed version only while the note is open, one `Agree` with its `<sealed title>` as AAD) read only.
   `TextDiff.Lines(old, current)` is a Myers line diff (`\n` split, trailing `\r` dropped) bounded at
@@ -601,7 +615,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   lists versions in local `yyyy-MM-dd HH:mm:ss` and the chosen one's diff (`-` red, `+` accent, unchanged grey);
   `Restore this version` asks in `ConfirmDialog` (`Restore <name> to the version from <time>? The current text is kept
   as a version.`, dirty editor `Save <name> first.`) and `DesktopActions.RestoreVersion` saves through `SaveNote`, then
-  the editor reloads (`NoteEditor.ShowSavedAsync`) with accent `Restored <name> to <time>.` Known limits (README): the
+  the editor reloads (`NoteEditor.ShowSavedAsync`) with accent `Restored <name> to <time>.` Plain Restore uses the chosen
+  ID and stored bytes, including its BOM and line endings. Known limits (README): the
   old title of a renamed sensitive note stays in its version file names; ~130-character file names can hit the Windows
   path limit; a broken `.history` blocks saves at that level until the user removes it.
 - **How it runs:** two front ends over the same Core stores and the same data folder: the desktop app (a Photino
@@ -1198,7 +1213,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     `settings.json` (job 207: saved searches edited outside the app; any case, not in a subfolder); 300 ms
     debounce, 30 s tick timer; never creates the folder) calls them. Components (`App`, `Main`, `TodoPanel`, `AllTodosPanel`, `NotesPanel`, `TagsPanel`, `PeoplePanel`, `LinksPanel`, `OutlinePanel`, `DayAppointmentsPanel`, `TimesTodayPanel`, `AppointmentPanel`, `PersonPanel`, `ItemPanel`, `ReviewPanel`, `TriagePanel`, `MailDigestPanel`, `ToReviewPanel`, `SimilarPanel`)
     inherit `StateComponent`, which injects the state and `DesktopActions` (internal types can't be
-    public parameters). **Status bar (job 455):** every feedback message (the result of a save, share, move, copy, setting change or failed action) goes to the one `StatusBar` singleton (`StatusBar.cs`, also injected by `StateComponent` as `Bar`; tests use `DesktopFixture.StatusBar`): `Show(text, css)` / `Show(lines)` replace the shown message (all text through `DesktopText.OneLine`) and return its id, `Clear(id)` and `Update(id, "", css)` empty the bar only while that id is still shown (so one panel never clears another's newer message), `Restore(id, before)` puts back the editor's previous message after a save refused as Busy. `StatusBarView` (rendered once by `Main`, outside `.layout` and the snapshot branches) draws `footer.status-bar` with `p.main-status.cut[role=status]` (`title` = full text; a multi-line message is one `span.line.cut` per line); `app.css` fixes it at `bottom: 0` and `.layout` leaves `--status-bar-height` free. The panels' own result lines (`*-result`, `p.status`, `p.triage-status`, the copied line, the todo `p.result`) are gone. Lines that stay in their panels: `Loading…`, empty states, `Can't read …`, usage hints, `import-result`, `update-mode`/`update-last`, `pro-state`, `decision-clash`, `role=alert` lines and `CrashHintBar`. `DesktopActions` (with `ActionResult`: `ActionKind` `Done`/`Refused`/`Failed`, `ActionReason`,
+    public parameters). **Status bar (job 455):** every feedback message (the result of a save, share, move, copy, setting change or failed action) goes to the one `StatusBar` singleton (`StatusBar.cs`, also injected by `StateComponent` as `Bar`; tests use `DesktopFixture.StatusBar`): `Show(text, css)` / `Show(lines)` replace the shown message (all text through `DesktopText.OneLine`) and return its id, `Clear(id)` and `Update(id, "", css)` empty the bar only while that id is still shown (so one panel never clears another's newer message), `Restore(id, before)` puts back the editor's previous message after a save refused as Busy. `ShowRecovery(text, css, paths)` shows a recovery warning (an `ActionResult` with `HasRecoveryDetails` or `PlainHistoryLeft`, from `Main`/`NoteEditor.ShowStatus`): `footer.status-bar.recovery` grows up to half the window and scrolls, `p.main-status.recovery-status` wraps in full and takes focus, and `RecoveryPaths` lists the paths below it; the next message replaces it. `StatusBarView` (rendered once by `Main`, outside `.layout` and the snapshot branches) draws `footer.status-bar` with `p.main-status.cut[role=status]` (`title` = full text; a multi-line message is one `span.line.cut` per line); `app.css` fixes it at `bottom: 0` and `.layout` leaves `--status-bar-height` free. The panels' own result lines (`*-result`, `p.status`, `p.triage-status`, the copied line, the todo `p.result`) are gone. Lines that stay in their panels: `Loading…`, empty states, `Can't read …`, usage hints, `import-result`, `update-mode`/`update-last`, `pro-state`, `decision-clash`, `role=alert` lines and `CrashHintBar`. `DesktopActions` (with `ActionResult`: `ActionKind` `Done`/`Refused`/`Failed`, `ActionReason`,
     raw text) is the only write path: it never throws, runs one action at a time (`Busy`), refreshes the state after a change and has the test
     hook `BeforeWrite`. `CompleteTodo(todo, confirmation)` removes the todo with `todo.Id` through
     `TodoStore.Complete(id, today, out next)` (today from the local clock; `ActionResult.NextDue` holds the next todo's
