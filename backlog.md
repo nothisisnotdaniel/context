@@ -181,6 +181,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#263](backlog/263-show-the-error-when-saving-on.md) Show the error when saving on window close fails
 - [ ] [#229](backlog/229-note-tree-operation-fixes.md) Note tree operation fixes
 - [ ] [#530](backlog/530-preserve-consecutive-spaces-in-recovery-warnings.md) Preserve consecutive spaces in recovery warnings
+- [ ] [#531](backlog/531-rename-through-the-open-handle-on-windows.md) Rename through the open handle on Windows
 - [stop] Auto stops here
 - [ ] [#476](backlog/476-journal-view-of-the-days-with.md) Journal view of the days with content
 - [ ] [#511](backlog/511-keep-capture-visible-in-narrow-desktop.md) Keep Capture visible in narrow desktop windows
