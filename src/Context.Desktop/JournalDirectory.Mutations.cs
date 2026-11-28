@@ -110,6 +110,10 @@ internal sealed partial class JournalDirectory
             {
                 RemoveAt(folder, ownedName, false, stream.SafeFileHandle, plainHistory);
             }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // A failed cleanup never replaces the original failure.
+            }
             finally
             {
                 ownedParent?.Dispose();
@@ -150,7 +154,14 @@ internal sealed partial class JournalDirectory
         }
         catch
         {
-            RenameNew(source, claimed, source, from, directory);
+            try
+            {
+                RenameNew(source, claimed, source, from, directory);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // A failed rollback never replaces the original failure.
+            }
             throw;
         }
         // Publication transfers ownership to the caller. Its recovery record must
@@ -237,8 +248,9 @@ internal sealed partial class JournalDirectory
         {
             try
             {
+                // Opened through parentHandle itself, so only the file's identity needs a check.
                 using SafeFileHandle current = OpenHandle(name, false, parentHandle, shareDelete: true);
-                if (Matches(parentHandle, current))
+                if (Identity(current, false) == Identity(file.SafeFileHandle, false))
                 {
                     RemoveAt(parentHandle, name, false, current);
                 }

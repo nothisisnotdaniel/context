@@ -1,7 +1,7 @@
 @if (Paths is { Count: > 0 })
 {
     <details class="recovery-paths">
-        <summary>Recovery paths</summary>
+        <summary id="@SummaryId">Recovery paths</summary>
         @foreach (string path in Paths)
         {
             @if (DesktopText.OneLine(path) == path)
@@ -19,6 +19,9 @@
 }
 
 @code {
+    /// <summary>The id of the list's summary, which the recovery warning names in its <c>aria-describedby</c>.</summary>
+    internal const string SummaryId = "recovery-paths-summary";
+
     [Parameter]
     public IReadOnlyList<string>? Paths { get; set; }
 }

@@ -39,6 +39,8 @@ internal sealed partial class JournalDirectory
         public DateTime Modified(string file) => entries[file].Modified;
         public long Length(string file) => entries[file].Length;
 
+        // Intended: an entry the OS reports unreadably (Linux, macOS) fails only a strict listing, while a name that
+        // can't be a file name here (RecordEntry, e.g. on Windows) is skipped in both modes.
         public void UnreadableEntry()
         {
             if (strict)

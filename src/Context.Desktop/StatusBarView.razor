@@ -11,7 +11,8 @@
     @if (shown.Recovery)
     {
         @* A recovery warning wraps in full (no title), can be focused, and lists its paths below. *@
-        <p class="main-status recovery-status @shown.Css" role="status" tabindex="0">@shown.Text</p>
+        <p class="main-status recovery-status @shown.Css" role="status" tabindex="0"
+           aria-describedby="@(shown.RecoveryPaths.Count > 0 ? RecoveryPaths.SummaryId : null)">@shown.Text</p>
         <RecoveryPaths Paths="shown.RecoveryPaths" />
     }
     else if (shown.Lines is { Count: > 0 } lines)

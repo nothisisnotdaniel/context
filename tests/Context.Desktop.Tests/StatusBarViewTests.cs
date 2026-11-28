@@ -132,6 +132,8 @@ public sealed class StatusBarViewTests : IDisposable
         Assert.Equal(["main-status", "recovery-status", "red"], status.ClassList.ToArray());
         Assert.Equal("0", status.GetAttribute("tabindex"));
         Assert.Null(status.GetAttribute("title"));
+        Assert.Equal("recovery-paths-summary", status.GetAttribute("aria-describedby"));
+        Assert.Equal("Recovery paths", bar.Find("#recovery-paths-summary").TextContent);
         Assert.Equal("Marked Plan sensitive, but readable history may remain.", status.TextContent);
         IReadOnlyList<IElement> inputs = bar.FindAll("details.recovery-paths input[readonly]");
         Assert.Equal(["C:\\notes\\Plan.md", System.Text.Json.JsonSerializer.Serialize(odd)], inputs.Select(i => i.GetAttribute("value") ?? string.Empty).ToArray());

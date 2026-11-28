@@ -71,6 +71,11 @@ internal sealed partial class JournalDirectory
             this.editor = editor ?? source;
             originalNote = note;
             originalPath = selected = note.Path;
+            // The folder walks below stop at source.root, so the note must lie under it, spelled as Key spells it.
+            if (Key(selected) != selected)
+            {
+                throw Ineligible();
+            }
             using FileStream file = source.OpenNote(note);
             entries[selected] = new(source.Stamp(file.SafeFileHandle, false), false);
             lock (source.original)
@@ -560,6 +565,8 @@ internal sealed partial class JournalDirectory
         {
             string oldName = Path.GetFileName(from), newName = Path.GetFileName(to);
             bool removed = false, restored = false;
+            // A read entry is copied only up to its read bound; an unread one has no hash to check and is copied whole.
+            long bound = expected.Hash is null ? long.MaxValue : expected.Limit;
             changes.Add(new(Undo, () => { item.Dispose(); originalFolder.Dispose(); destination.Dispose(); },
                 discard ? Finish : null, FinishLast: discard && from == selected, VerifyRetired: discard ? VerifyOriginal : null,
                 From: from, StagedPath: discard ? to : null));
@@ -600,7 +607,7 @@ internal sealed partial class JournalDirectory
                     EntryIdentity identity;
                     if (removed)
                     {
-                        identity = RestoreCopy(originalFolder, oldName, item, plainHistory);
+                        identity = RestoreCopy(originalFolder, oldName, item, plainHistory, bound);
                     }
                     else
                     {
@@ -623,10 +630,10 @@ internal sealed partial class JournalDirectory
                     else if (!expected.Directory)
                     {
                         string leaf = plainHistory ? TempName(true) : RecoveryName(from);
-                        EntryIdentity copy = RestoreCopy(originalFolder, leaf, item, plainHistory);
+                        EntryIdentity copy = RestoreCopy(originalFolder, leaf, item, plainHistory, bound);
                         using SafeFileHandle file = OpenHandle(leaf, false, originalFolder, shareDelete: true);
                         if (source.Stamp(file, false) == copy && NamedLocation(Path.Combine(Path.GetDirectoryName(from)!, leaf),
-                            originalFolder, leaf, false, file, expected.Hash ?? CopyAndHash(item, long.MaxValue), long.MaxValue) is { } verified)
+                            originalFolder, leaf, false, file, expected.Hash ?? CopyAndHash(item, bound), bound) is { } verified)
                         {
                             recoveryLocations[from] = verified;
                         }
@@ -680,18 +687,18 @@ internal sealed partial class JournalDirectory
             }
         }
 
-        private EntryIdentity RestoreCopy(SafeFileHandle parent, string name, SafeFileHandle item, bool plainHistory)
+        private EntryIdentity RestoreCopy(SafeFileHandle parent, string name, SafeFileHandle item, bool plainHistory, long limit)
         {
             using SafeFileHandle folder = ReopenFolder(parent, shareDelete: false);
             string? digest = null;
             using CreatedFile restored = JournalDirectory.WriteNew(folder, name, stream =>
             {
-                digest = CopyAndHash(item, long.MaxValue, stream);
+                digest = CopyAndHash(item, limit, stream);
                 stream.Flush();
                 File.SetLastWriteTimeUtc(stream.SafeFileHandle, File.GetLastWriteTimeUtc(item));
             }, plainHistory: plainHistory);
             using SafeFileHandle readable = OpenHandle(name, false, folder, shareDelete: true);
-            if (!restored.Matches(folder, readable) || CopyAndHash(readable, long.MaxValue) != digest)
+            if (!restored.Matches(folder, readable) || CopyAndHash(readable, limit) != digest)
             {
                 throw Ineligible();
             }
@@ -790,6 +797,7 @@ internal sealed partial class JournalDirectory
                 if (entries.TryGetValue(selected, out Observation? note))
                 {
                     source.observed[selected] = note.Identity;
+                    // selected is spelled as Key spells it (checked in the constructor, later set from Key).
                     for (string? p = Path.GetDirectoryName(selected); p != source.root; p = Path.GetDirectoryName(p!))
                     {
                         source.observed[p!] = entries[p!].Identity;

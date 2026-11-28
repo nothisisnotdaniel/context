@@ -294,11 +294,23 @@ ol {
     padding: 4px 16px;
 }
 
+/* While it shows, the layout keeps clear of the bar's largest height, so no panel content stays covered. */
+.layout:has(~ .status-bar.recovery) {
+    box-sizing: border-box;
+    height: 100%;
+    padding-bottom: 50vh;
+}
+
 .status-bar .recovery-status {
     flex: 0 0 auto;
     overflow-wrap: anywhere;
     user-select: text;
     white-space: normal;
+}
+
+.recovery-paths label {
+    display: block;
+    margin-top: 4px;
 }
 
 .recovery-paths input {
