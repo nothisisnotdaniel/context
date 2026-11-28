@@ -1,17 +1,38 @@
 @inherits StateComponent
-@* The settings: the Exchange calendar link (set, replace, remove), whether Context reads classic Outlook (Windows
+@* The settings: the theme (job 341, DesktopState.ThemeSetting; Main applies it to the page through OnThemeChanged),
+   the Exchange calendar link (set, replace, remove), whether Context reads classic Outlook (Windows
    only; DesktopState.OutlookSetting), whether a pasted link's page title may be downloaded
    (DesktopState.FetchTitlesSetting, off by default), the watched screenshot folder and the screenshot hotkey (job 260,
    DesktopState.ScreenshotFolderSetting) and the key that opens sensitive notes. The link
    is a bearer secret: it is typed into a password field that has no value, kept in one field of this component
    until it is saved or the panel closes, handed only to DesktopActions and never rendered back; what is shown is
-   the masked link from DesktopState.CalendarLinkSetting. Every section reloads whenever the state changes. *@
+   the masked link from DesktopState.CalendarLinkSetting. Every section reloads whenever the state changes.
+   Suite Pro (job 367) comes last: DesktopState.ProStatus is loaded on its own (a Keychain prompt may hold it), the key
+   is typed into a password field with no value that is built anew after an activation, and ProFocusRequest moves the
+   focus to its heading (Main's OpenProSettings). Version (job 396) comes after it: the running version, whether this copy
+   updates itself and from which channel, and this start's update outcome from the optional UpdateStatus service,
+   re-rendered whenever it changes; plain text only, never a dialog. *@
 
 <section class="page settings-panel" aria-label="Settings">
     <div class="panel-bar">
         <h2>Settings</h2>
         <button type="button" class="close" disabled="@busy" aria-label="Close" title="Close" @onclick="Close"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
     </div>
+    <h3 id="appearance-heading">Appearance</h3>
+    @if (theme is not AppTheme shownTheme)
+    {
+        <p class="theme-state grey">Loading…</p>
+    }
+    else
+    {
+        <div class="theme-choice" role="group" aria-labelledby="appearance-heading">
+            @foreach ((AppTheme option, string css, string label) in ThemeOptions)
+            {
+                <button type="button" class="@css" aria-pressed="@(option == shownTheme ? "true" : "false")"
+                        disabled="@busy" @onclick="() => ChooseTheme(option)">@label</button>
+            }
+        </div>
+    }
     <h3>Exchange calendar</h3>
     @if (link is null)
     {
@@ -38,7 +59,6 @@
             <button type="button" class="calendar-link-remove" disabled="@busy" @onclick="AskRemove">Remove link</button>
         }
     </div>
-    <p class="settings-result @resultClass" role="status">@resultText</p>
     <h3>Outlook</h3>
     @if (outlook is null)
     {
@@ -66,7 +86,6 @@
             Suggest todos from Outlook mail
         </label>
     }
-    <p class="outlook-result @outlookResultClass" role="status">@outlookResultText</p>
     <h3>Pasting</h3>
     @if (fetchTitles is not bool fetchOn)
     {
@@ -81,7 +100,6 @@
         </label>
         <p class="fetch-titles-hint grey">@FetchTitlesHintText</p>
     }
-    <p class="fetch-titles-result @fetchTitlesResultClass" role="status">@fetchTitlesResultText</p>
     <h3>Screenshots</h3>
     <p class="screenshot-hotkey grey">@(State.IsMac ? ScreenshotHotkeyText : ScreenshotWindowsText)</p>
     @if (screenshots is null)
@@ -115,7 +133,6 @@
             <button type="button" class="screenshot-folder-remove" disabled="@busy" @onclick="RemoveScreenshotFolder">Remove folder</button>
         }
     </div>
-    <p class="screenshot-result @screenshotResultClass" role="status">@screenshotResultText</p>
     <h3>Command bar</h3>
     <p class="command-bar-hotkey grey">@(State.IsMac ? CommandBarHotkeyText : CommandBarOtherText)</p>
     @if (!State.TimesCommandFound)
@@ -156,7 +173,6 @@
                @oninput="RepositoryTyped" @onkeydown="e => AddRepository(e)" />
         <button type="button" class="repository-add" disabled="@busy" @onclick="() => AddRepository(null)">Add</button>
     </div>
-    <p class="repository-result @repositoryResultClass" role="status">@repositoryResultText</p>
     <h3>Sensitive notes</h3>
     @if (key is null)
     {
@@ -203,6 +219,49 @@
         <ConfirmDialog Question="@RemoveQuestion" ConfirmLabel="Remove" Busy="busy"
                        OnConfirm="RemoveConfirmed" OnCancel="CancelDialog" />
     }
+    <h3 id="pro-heading" tabindex="-1" @ref="proHeading">@DesktopText.ProHeading</h3>
+    @if (pro is null)
+    {
+        <p class="pro-state grey" role="status">Loading…</p>
+    }
+    else
+    {
+        <p class="pro-state @ProStateClass(pro)" role="status">@ProStateText(pro)</p>
+    }
+    <div class="pro-entry">
+        <input type="password" class="pro-key" @key="proFieldKey" maxlength="@LicenceKey.MaxLength"
+               autocomplete="off" spellcheck="false" disabled="@busy" aria-label="Licence key"
+               placeholder="CTX1-…" @oninput="ProKeyTyped" @onkeydown="e => ActivatePro(e)" />
+        <button type="button" class="pro-activate" disabled="@busy" @onclick="() => ActivatePro(null)">@DesktopText.ProActivateLabel</button>
+        @if (pro is { KeyStored: true })
+        {
+            <button type="button" class="pro-remove" disabled="@busy" @onclick="AskRemovePro">@DesktopText.ProRemoveLabel</button>
+        }
+    </div>
+    @if (removingPro)
+    {
+        <ConfirmDialog Question="@DesktopText.ProRemoveQuestion" ConfirmLabel="Remove" Busy="busy"
+                       OnConfirm="RemoveProConfirmed" OnCancel="CancelDialog" />
+    }
+    <h3 id="version-heading">Version</h3>
+    <p class="app-version">Version @StartupUpdate.ShownVersion(StartupUpdate.CurrentVersion)</p>
+    @if (updates is null)
+    {
+        <p class="update-mode grey">@UpdateUnknownText</p>
+    }
+    else
+    {
+        (string modeText, string modeClass) = UpdateModeLine(updates.Installed, updates.Last);
+        <p class="update-mode @modeClass">@modeText</p>
+        @if (updates.Last is { } last)
+        {
+            <p class="update-last @(last.Kind == UpdateResultKind.Failed ? "red" : string.Empty)" role="status">@LastCheckText(last)</p>
+        }
+        else
+        {
+            <p class="update-last grey" role="status">@NoCheckYetText</p>
+        }
+    }
 </section>
 
 @code {
@@ -227,17 +286,35 @@
     public const string ScreenshotNotSetText = "No screenshot folder set. Once one is set, images saved into it are added to the inbox.";
     public const string RemoveQuestion = "Remove the calendar link? The downloaded calendar copy is deleted too.";
 
+    // Job 396: the Version section.
+    public const string UpdateUnknownText = "Update status unknown.";
+    public const string UpdateCheckingText = "Checking for updates…";
+    public const string UpdateUnsureText = "Couldn't tell whether this copy updates itself.";
+    public const string UpdateNotInstalledText = "This copy doesn't update itself (not installed by Setup.exe).";
+    public const string NoCheckYetText = "No update check yet.";
+
+    // The theme buttons in order: the value, the button's class and its label.
+    private static readonly (AppTheme Theme, string Css, string Label)[] ThemeOptions =
+    [
+        (AppTheme.System, "theme-system", "System"),
+        (AppTheme.Light, "theme-light", "Light"),
+        (AppTheme.Dark, "theme-dark", "Dark"),
+    ];
+
     private const string TimeFormat = "yyyy-MM-dd HH:mm";
     private const string DateFormat = "yyyy-MM-dd";
 
     private CalendarLinkView? link;
     private SensitiveKeyView? key;
     private OutlookSettingView? outlook;
-    private string outlookResultText = string.Empty;
-    private string outlookResultClass = string.Empty;
+    // Job 455: the id of this section's latest result in the status bar.
+    private long outlookResultId;
+    private AppTheme? theme;
+    // Job 455: the id of this section's latest result in the status bar.
+    private long themeResultId;
     private bool? fetchTitles;
-    private string fetchTitlesResultText = string.Empty;
-    private string fetchTitlesResultClass = string.Empty;
+    // Job 455: the id of this section's latest result in the status bar.
+    private long fetchTitlesResultId;
 
     // Changes after every toggle, so the checkbox is built anew and shows what is stored, also after a failed save.
     private int fetchTitlesKey;
@@ -246,12 +323,12 @@
     private RepositoryFoldersView? repositories;
     private string typedRepository = string.Empty;
     private int repositoryFieldKey;
-    private string repositoryResultText = string.Empty;
-    private string repositoryResultClass = string.Empty;
+    // Job 455: the id of this section's latest result in the status bar.
+    private long repositoryResultId;
     private string typedFolder = string.Empty;
     private int screenshotFieldKey;
-    private string screenshotResultText = string.Empty;
-    private string screenshotResultClass = string.Empty;
+    // Job 455: the id of this section's latest result in the status bar.
+    private long screenshotResultId;
 
     // The typed link: never rendered, cleared once it is saved and when the panel closes.
     private string typed = string.Empty;
@@ -261,18 +338,233 @@
     private bool busy;
     private bool replacing;
     private bool removing;
-    private string resultText = string.Empty;
-    private string resultClass = string.Empty;
+    // Job 455: the id of this section's latest result in the status bar.
+    private long resultId;
+
+    // Suite Pro (job 367).
+    private ProView? pro;
+    private int proRequest;
+    private string typedKey = string.Empty;
+    private int proFieldKey;
+    private bool removingPro;
+    // Job 455: the id of this section's latest result in the status bar.
+    private long proResultId;
+    private ElementReference proHeading;
+    private int proFocusSeen;
+    private bool proFocusPending;
+
+    // Job 396: this start's update status; null when no such service is registered.
+    private UpdateStatus? updates;
+
+    [Inject]
+    internal IServiceProvider Services { get; set; } = null!;
 
     [Parameter]
     public EventCallback OnClose { get; set; }
 
-    protected override Task OnInitializedAsync() => Load();
+    /// <summary>Raised (a higher number each time) when the Suite Pro heading should get the focus, so it scrolls into view.</summary>
+    [Parameter]
+    public int ProFocusRequest { get; set; }
+
+    /// <summary>Raised once a theme was saved, so the page applies the saved theme.</summary>
+    [Parameter]
+    public EventCallback OnThemeChanged { get; set; }
+
+    /// <summary>The line about how this copy updates: the text and its theme class.</summary>
+    internal static (string Text, string Css) UpdateModeLine(bool? installed, UpdateOutcome? last) => installed switch
+    {
+        null when last is null => (UpdateCheckingText, "grey"),
+        null => (UpdateUnsureText, "grey"),
+        false => (UpdateNotInstalledText, "grey"),
+        true => (UpdateChannelText(StartupUpdate.CurrentVersion), string.Empty),
+    };
+
+    /// <summary>The line for an installed copy of <paramref name="version"/>: the develop or the stable channel.</summary>
+    internal static string UpdateChannelText(string? version) =>
+        $"Updates itself from the {(StartupUpdate.IncludePrereleases(version) ? "develop" : "stable")} channel.";
+
+    // The last check's local time in the state's zone and its outcome, on one line.
+    private string LastCheckText(UpdateOutcome last)
+    {
+        DateTime local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(last.Utc, DateTimeKind.Utc), State.Zone);
+        return DesktopText.OneLine(
+            "Last check " + local.ToString(TimeFormat, CultureInfo.InvariantCulture) + ": " + last.Text);
+    }
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        updates = Services.GetService(typeof(UpdateStatus)) as UpdateStatus;
+        if (updates is not null)
+        {
+            updates.Changed += OnUpdateChanged;
+        }
+    }
+
+    protected override void OnDisposing()
+    {
+        if (updates is not null)
+        {
+            updates.Changed -= OnUpdateChanged;
+        }
+    }
+
+    // Raised on the update's pool thread: the re-render is dispatched to the renderer. A panel that closed meanwhile
+    // can't render; that failure is observed here, so it never reaches the crash log as an unobserved task.
+    private void OnUpdateChanged()
+    {
+        try
+        {
+            _ = InvokeAsync(StateHasChanged).ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+        catch (Exception)
+        {
+            // The panel is gone; nothing to show.
+        }
+    }
+
+    protected override Task OnInitializedAsync()
+    {
+        // Not awaited here, so the other sections show while a Keychain prompt holds the licence read.
+        _ = LoadPro();
+        return Load();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (ProFocusRequest != proFocusSeen)
+        {
+            proFocusSeen = ProFocusRequest;
+            proFocusPending = ProFocusRequest > 0;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (proFocusPending)
+        {
+            proFocusPending = false;
+            await proHeading.FocusAsync();
+        }
+    }
 
     protected override async Task OnStateChangedAsync()
     {
         await Load();
+        await LoadPro();
         StateHasChanged();
+    }
+
+    // Only the newest request's result is shown; the read changes nothing and never throws.
+    private async Task LoadPro()
+    {
+        int mine = ++proRequest;
+        ProView now = await State.ProStatus();
+        if (mine == proRequest)
+        {
+            pro = now;
+            StateHasChanged();
+        }
+    }
+
+    private static string ProStateClass(ProView view) => view.Kind switch
+    {
+        ProViewKind.Active => "accent",
+        ProViewKind.Invalid or ProViewKind.Unreadable => "red",
+        ProViewKind.NotCovered or ProViewKind.NoBuildDate => "yellow",
+        _ => "grey",
+    };
+
+    // The name and licensee are shown as text only (Blazor encodes them), cleaned to one line first.
+    private static string ProStateText(ProView view) => view.Kind switch
+    {
+        ProViewKind.Active when view.Licence is { } licence =>
+            DesktopText.ProActiveText(DesktopText.OneLine(licence.Name), licence.Until),
+        ProViewKind.Invalid => DesktopText.ProInvalidText(view.Problem ?? LicenceKey.Malformed),
+        ProViewKind.NotCovered when view.Licence is { } licence && view.BuildDate is { } built =>
+            DesktopText.ProNotCoveredText(licence.Until, built),
+        ProViewKind.NoBuildDate => DesktopText.ProNoBuildDateText,
+        ProViewKind.Unsupported => DesktopText.ProUnsupportedText,
+        ProViewKind.Unreadable => DesktopText.ProUnreadableText,
+        ProViewKind.None when view.Licensee is { } licensee => DesktopText.ProFileOnlyText(DesktopText.OneLine(licensee)),
+        _ => DesktopText.ProNoneText,
+    };
+
+    private void ProKeyTyped(ChangeEventArgs e)
+    {
+        typedKey = e.Value?.ToString() ?? string.Empty;
+        ShowProResult(string.Empty, string.Empty);
+    }
+
+    // Enter in the field or Activate. The typed key is dropped and the field rebuilt once it is stored.
+    private async Task ActivatePro(KeyboardEventArgs? pressed)
+    {
+        if ((pressed is not null && pressed.Key != "Enter") || busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.ActivatePro(typedKey);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            typedKey = string.Empty;
+            proFieldKey++;
+        }
+
+        ShowProResult(DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
+        await LoadPro();
+    }
+
+    private void AskRemovePro()
+    {
+        if (!busy)
+        {
+            ShowProResult(string.Empty, string.Empty);
+            removingPro = true;
+        }
+    }
+
+    private async Task RemoveProConfirmed(Confirmation confirmed)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.RemovePro(confirmed);
+        }
+        finally
+        {
+            busy = false;
+            removingPro = false;
+        }
+
+        ShowProResult(DesktopText.OneLine(result.Text), result.Kind != ActionKind.Done ? "red"
+            : result.Reason == ActionReason.Unchanged ? "grey" : "accent");
+        await LoadPro();
+    }
+
+    private void ShowProResult(string text, string cssClass)
+    {
+        proResultId = Bar.Update(proResultId, text, cssClass);
     }
 
     private static string Expires(KeyDetails details) =>
@@ -291,6 +583,7 @@
     private async Task Load()
     {
         int mine = ++request;
+        AppTheme themeNow = await State.ThemeSetting();
         CalendarLinkView linkNow = await State.CalendarLinkSetting();
         OutlookSettingView outlookNow = await State.OutlookSetting();
         bool fetchTitlesNow = await State.FetchTitlesSetting();
@@ -304,6 +597,7 @@
             link = linkNow;
             outlook = outlookNow;
             fetchTitles = fetchTitlesNow;
+            theme = themeNow;
             key = keyNow;
         }
     }
@@ -418,8 +712,7 @@
             busy = false;
         }
 
-        outlookResultText = DesktopText.OneLine(result.Text);
-        outlookResultClass = result.Kind == ActionKind.Done ? "accent" : "red";
+        outlookResultId = Bar.Update(outlookResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
         await Load();
     }
 
@@ -443,8 +736,41 @@
             busy = false;
         }
 
-        outlookResultText = DesktopText.OneLine(result.Text);
-        outlookResultClass = result.Kind == ActionKind.Done ? "accent" : "red";
+        outlookResultId = Bar.Update(outlookResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
+        await Load();
+    }
+
+    // A theme button: a pressed one does nothing; otherwise stores the choice and, once saved, has the page apply it.
+    // A failed save leaves the saved theme pressed and the page as it was.
+    private async Task ChooseTheme(AppTheme chosen)
+    {
+        if (busy || theme is not AppTheme current || chosen == current)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetTheme(chosen);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            theme = chosen;
+            themeResultId = Bar.Update(themeResultId, DesktopActions.ThemeText(chosen), "accent");
+            await OnThemeChanged.InvokeAsync();
+        }
+        else
+        {
+            themeResultId = Bar.Update(themeResultId, DesktopActions.SettingsNotSavedText, "red");
+        }
+
         await Load();
     }
 
@@ -468,8 +794,7 @@
             busy = false;
         }
 
-        fetchTitlesResultText = DesktopText.OneLine(result.Text);
-        fetchTitlesResultClass = result.Kind == ActionKind.Done ? "accent" : "red";
+        fetchTitlesResultId = Bar.Update(fetchTitlesResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
         fetchTitlesKey++;
         await Load();
     }
@@ -477,8 +802,7 @@
     private void ScreenshotFolderTyped(ChangeEventArgs e)
     {
         typedFolder = e.Value?.ToString() ?? string.Empty;
-        screenshotResultText = string.Empty;
-        screenshotResultClass = string.Empty;
+        screenshotResultId = Bar.Update(screenshotResultId, string.Empty, string.Empty);
     }
 
     // Enter in the folder field or Save folder; a saved folder empties the field.
@@ -532,16 +856,14 @@
 
     private async Task ScreenshotDone(ActionResult result)
     {
-        screenshotResultText = DesktopText.OneLine(result.Text);
-        screenshotResultClass = result.Kind == ActionKind.Done ? "accent" : "red";
+        screenshotResultId = Bar.Update(screenshotResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
         await Load();
     }
 
     private void RepositoryTyped(ChangeEventArgs e)
     {
         typedRepository = e.Value?.ToString() ?? string.Empty;
-        repositoryResultText = string.Empty;
-        repositoryResultClass = string.Empty;
+        repositoryResultId = Bar.Update(repositoryResultId, string.Empty, string.Empty);
     }
 
     // Enter in the repository field or Add; an added folder empties the field.
@@ -595,8 +917,7 @@
 
     private async Task RepositoryDone(ActionResult result)
     {
-        repositoryResultText = DesktopText.OneLine(result.Text);
-        repositoryResultClass = result.Kind == ActionKind.Done ? "accent" : "red";
+        repositoryResultId = Bar.Update(repositoryResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
         await Load();
     }
 
@@ -606,6 +927,7 @@
         {
             replacing = false;
             removing = false;
+            removingPro = false;
         }
     }
 
@@ -634,12 +956,12 @@
         }
 
         typed = string.Empty;
+        typedKey = string.Empty;
         return OnClose.InvokeAsync();
     }
 
     private void ShowResult(string text, string cssClass)
     {
-        resultText = text;
-        resultClass = cssClass;
+        resultId = Bar.Update(resultId, text, cssClass);
     }
 }

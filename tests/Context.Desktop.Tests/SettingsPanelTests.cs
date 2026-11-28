@@ -2,6 +2,7 @@ using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Context.Tests;
 
@@ -23,6 +24,11 @@ public sealed class SettingsPanelTests : IDisposable
     private static readonly DateTime CacheTime = new(2026, 10, 29, 7, 30, 0, DateTimeKind.Utc);
 
     private readonly DesktopFixture data = new();
+
+    private IRenderedComponent<StatusBarView>? bar;
+
+    // 455: feedback goes to the status bar, which Main renders; tests render the bar next to the panel.
+    private IRenderedComponent<StatusBarView> Bar => bar ??= data.Bunit.Render<StatusBarView>();
 
     public void Dispose() => data.Dispose();
 
@@ -47,13 +53,13 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal("Close", close.GetAttribute("aria-label"));
         Assert.Equal("Close", close.GetAttribute("title"));
         Assert.NotNull(close.QuerySelector("svg"));
-        Assert.Equal(["Exchange calendar", "Outlook", "Pasting", "Screenshots", "Command bar", "Repository folders", "Sensitive notes"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Pasting", "Screenshots", "Command bar", "Repository folders", "Sensitive notes", "Suite Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
         IElement line = cut.Find(".calendar-link-state");
         Assert.Equal("No calendar link set.", line.TextContent);
         Assert.True(line.ClassList.Contains("grey"));
         Assert.Empty(cut.FindAll("button.calendar-link-remove"));
-        Assert.Equal(string.Empty, cut.Find(".settings-result").TextContent);
-        Assert.Equal("status", cut.Find(".settings-result").GetAttribute("role"));
+        Assert.Equal(string.Empty, data.StatusBar.Text);
+        Assert.Empty(cut.FindAll(".settings-result"));
         Assert.All(cut.FindAll("button"), b => Assert.Equal("button", b.GetAttribute("type")));
         Assert.Equal(before, FileSnapshot.Take(data.Root));
         Assert.Equal(0, data.Http.Requests);
@@ -65,7 +71,8 @@ public sealed class SettingsPanelTests : IDisposable
     public async Task Field_IsAMaskedInputWithoutAValue_SaveDisabledWhileEmpty()
     {
         // 217: without Outlook here the Outlook section has no checkbox, so (244: besides the Pasting checkbox) the link
-        // field is the only input (260: besides the screenshot folder field; 280: and the repository folder field).
+        // field is the only input (260: besides the screenshot folder field; 280: and the repository folder field; 367: and
+        // the licence key field).
         data.Outlook.Available = OutlookAvailability.Unsupported;
         IRenderedComponent<SettingsPanel> cut = await Show();
 
@@ -73,7 +80,7 @@ public sealed class SettingsPanelTests : IDisposable
         IElement field = Assert.Single(
             cut.FindAll("input"),
             i => i.GetAttribute("type") != "checkbox" && !i.ClassList.Contains("screenshot-folder-field")
-                && !i.ClassList.Contains("repository-field"));
+                && !i.ClassList.Contains("repository-field") && !i.ClassList.Contains("pro-key"));
         Assert.Equal("password", field.GetAttribute("type"));
         Assert.Equal("Calendar link", field.GetAttribute("aria-label"));
         Assert.Equal("off", field.GetAttribute("autocomplete"));
@@ -89,7 +96,7 @@ public sealed class SettingsPanelTests : IDisposable
 
         await Type(cut, string.Empty);
 
-        await cut.Find("input").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
+        await StaleClick.KeyDownAsync(cut, "input", new KeyboardEventArgs { Key = "Enter" });
         Assert.False(Directory.Exists(data.Root));
     }
 
@@ -107,7 +114,7 @@ public sealed class SettingsPanelTests : IDisposable
         };
         await Type(cut, FakeHttpHandler.Link);
 
-        Task click = cut.Find(".calendar-link-field").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
+        Task click = StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
         Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
 
         cut.WaitForAssertion(() => Assert.True(cut.Find("input").HasAttribute("disabled")), Wait);
@@ -172,14 +179,14 @@ public sealed class SettingsPanelTests : IDisposable
 
         if (enter)
         {
-            await cut.Find("input").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
+            await StaleClick.KeyDownAsync(cut, "input", new KeyboardEventArgs { Key = "Enter" });
         }
         else
         {
-            await cut.Find(".calendar-link-field").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
+            await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
         }
 
-        IElement status = cut.Find(".settings-result");
+        IElement status = Bar.Find(".main-status");
         Assert.Equal($"Calendar link saved ({Masked}).", status.TextContent);
         Assert.True(status.ClassList.Contains("accent"));
         Assert.Equal(FakeHttpHandler.Link + "\n", File.ReadAllText(LinkPath));
@@ -213,9 +220,9 @@ public sealed class SettingsPanelTests : IDisposable
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
         await Type(cut, value);
 
-        await cut.Find(".calendar-link-field").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
+        await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
 
-        IElement status = cut.Find(".settings-result");
+        IElement status = Bar.Find(".main-status");
         Assert.Equal(InvalidText, status.TextContent);
         Assert.True(status.ClassList.Contains("red"));
         Assert.Empty(cut.FindAll("[role=dialog]"));
@@ -223,7 +230,7 @@ public sealed class SettingsPanelTests : IDisposable
 
         // Typing again clears the line.
         await Type(cut, value + "x");
-        Assert.Equal(string.Empty, cut.Find(".settings-result").TextContent);
+        Assert.Equal(string.Empty, data.StatusBar.Text);
     }
 
     // AC-6: with a link stored Save asks first; Cancel keeps the old link and its copy byte for byte.
@@ -236,14 +243,14 @@ public sealed class SettingsPanelTests : IDisposable
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
         await Type(cut, OtherLink);
 
-        await cut.Find(".calendar-link-field").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
+        await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
 
         Assert.Equal(ReplaceQuestion, cut.Find("[role=dialog] .question").TextContent);
         Assert.Equal("Replace", cut.Find("[role=dialog] button.confirm").TextContent);
-        Assert.Equal(string.Empty, cut.Find(".settings-result").TextContent);
+        Assert.Equal(string.Empty, data.StatusBar.Text);
         Assert.Equal(before, FileSnapshot.Take(data.Root));
 
-        await cut.Find("[role=dialog] button.cancel").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
 
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.Equal(before, FileSnapshot.Take(data.Root));
@@ -260,11 +267,11 @@ public sealed class SettingsPanelTests : IDisposable
         IRenderedComponent<SettingsPanel> cut = await Show();
         await Type(cut, OtherLink);
 
-        await cut.Find("input").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        await StaleClick.KeyDownAsync(cut, "input", new KeyboardEventArgs { Key = "Enter" });
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
         Assert.Empty(cut.FindAll("[role=dialog]"));
-        Assert.Equal("Calendar link saved (https://other.example/…).", cut.Find(".settings-result").TextContent);
+        Assert.Equal("Calendar link saved (https://other.example/…).", data.StatusBar.Text);
         Assert.Equal(OtherLink + "\n", File.ReadAllText(LinkPath));
         Assert.False(File.Exists(CachePath));
         cut.WaitForAssertion(() => Assert.Equal(
@@ -282,18 +289,18 @@ public sealed class SettingsPanelTests : IDisposable
         IRenderedComponent<SettingsPanel> cut = await Show();
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
 
-        await cut.Find("button.calendar-link-remove").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.calendar-link-remove");
 
         Assert.Equal(RemoveQuestion, cut.Find("[role=dialog] .question").TextContent);
         Assert.Equal("Remove", cut.Find("[role=dialog] button.confirm").TextContent);
-        await cut.Find("[role=dialog] button.cancel").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.Equal(before, FileSnapshot.Take(data.Root));
 
-        await cut.Find("button.calendar-link-remove").ClickAsync(new MouseEventArgs());
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.calendar-link-remove");
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
-        IElement status = cut.Find(".settings-result");
+        IElement status = Bar.Find(".main-status");
         Assert.Equal("Calendar link removed.", status.TextContent);
         Assert.True(status.ClassList.Contains("accent"));
         Assert.False(File.Exists(LinkPath));
@@ -313,19 +320,19 @@ public sealed class SettingsPanelTests : IDisposable
 
         data.SaveLink(FakeHttpHandler.Link);
         IRenderedComponent<SettingsPanel> cut = await Show();
-        await cut.Find("button.calendar-link-remove").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.calendar-link-remove");
         UnixFileMode mode = File.GetUnixFileMode(data.Root);
         File.SetUnixFileMode(data.Root, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         try
         {
-            await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
         }
         finally
         {
             File.SetUnixFileMode(data.Root, mode);
         }
 
-        IElement status = cut.Find(".settings-result");
+        IElement status = Bar.Find(".main-status");
         Assert.Equal("Can't remove the calendar link. Check that the Context folder is writable.", status.TextContent);
         Assert.True(status.ClassList.Contains("red"));
         Assert.True(File.Exists(LinkPath));
@@ -416,7 +423,7 @@ public sealed class SettingsPanelTests : IDisposable
         IRenderedComponent<SettingsPanel> cut = data.Bunit.Render<SettingsPanel>(p => p.Add(s => s.OnClose, () => closed++));
         await Type(cut, FakeHttpHandler.Link);
 
-        await cut.Find("button.close").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.close");
 
         Assert.Equal(1, closed);
         Assert.Equal(string.Empty, TypedCopy(cut));
@@ -451,14 +458,14 @@ public sealed class SettingsPanelTests : IDisposable
             Assert.DoesNotContain(Marker, snapshot.Current?.Reason ?? string.Empty, StringComparison.Ordinal);
         }
 
-        await cut.Find("button.settings-open").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.settings-open");
         cut.WaitForAssertion(() => Assert.Equal("No calendar link set.", cut.Find(".calendar-link-state").TextContent), Wait);
 
         // Typing and saving.
         await Type(cut, MarkerLink);
         Clean();
-        await cut.Find(".calendar-link-field").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
-        Assert.Equal("Calendar link saved (https://outlook.example/…).", cut.Find(".settings-result").TextContent);
+        await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
+        Assert.Equal("Calendar link saved (https://outlook.example/…).", data.StatusBar.Text);
         Assert.Equal(MarkerLink + "\n", File.ReadAllText(LinkPath));
         cut.WaitForAssertion(() => Assert.StartsWith("Calendar link: https://outlook.example/…", cut.Find(".calendar-link-state").TextContent), Wait);
         Clean();
@@ -466,20 +473,20 @@ public sealed class SettingsPanelTests : IDisposable
 
         // Refused: an invalid value that holds the marker.
         await Type(cut, "http://outlook.example/" + Marker);
-        await cut.Find(".calendar-link-field").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
-        Assert.Equal(InvalidText, cut.Find(".settings-result").TextContent);
+        await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
+        Assert.Equal(InvalidText, data.StatusBar.Text);
         Clean();
 
         // Replaced: asked, cancelled, asked again, confirmed.
         await Type(cut, OtherMarkerLink);
-        await cut.Find(".calendar-link-field").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
+        await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
         Assert.Equal(ReplaceQuestion, cut.Find("[role=dialog] .question").TextContent);
         Clean();
-        await cut.Find("[role=dialog] button.cancel").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
         Clean();
-        await cut.Find(".calendar-link-field").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
-        Assert.Equal("Calendar link saved (https://other.example/…).", cut.Find(".settings-result").TextContent);
+        await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        Assert.Equal("Calendar link saved (https://other.example/…).", data.StatusBar.Text);
         Assert.Equal(OtherMarkerLink + "\n", File.ReadAllText(LinkPath));
         Clean();
         await Views();
@@ -488,12 +495,12 @@ public sealed class SettingsPanelTests : IDisposable
         if (!OperatingSystem.IsWindows())
         {
             await Type(cut, MarkerLink);
-            await cut.Find(".calendar-link-field").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
+            await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
             UnixFileMode mode = File.GetUnixFileMode(data.Root);
             File.SetUnixFileMode(data.Root, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             try
             {
-                await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+                await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
             }
             finally
             {
@@ -502,7 +509,7 @@ public sealed class SettingsPanelTests : IDisposable
 
             Assert.Equal(
                 "Can't save the calendar link. Check that the Context folder is writable.",
-                cut.Find(".settings-result").TextContent);
+                data.StatusBar.Text);
             Assert.Equal(OtherMarkerLink + "\n", File.ReadAllText(LinkPath));
             Clean();
         }
@@ -520,13 +527,13 @@ public sealed class SettingsPanelTests : IDisposable
 
         // Removed.
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("button.calendar-link-remove")), Wait);
-        await cut.Find("button.calendar-link-remove").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.calendar-link-remove");
         Clean();
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
-        Assert.Equal("Calendar link removed.", cut.Find(".settings-result").TextContent);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        Assert.Equal("Calendar link removed.", data.StatusBar.Text);
         Assert.False(File.Exists(LinkPath));
         Clean();
-        await cut.Find(".settings-panel button.close").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, ".settings-panel button.close");
         Clean();
 
         Assert.All(results, r =>
@@ -595,22 +602,28 @@ public sealed class SettingsPanelTests : IDisposable
     {
         IRenderedComponent<SettingsPanel> cut = await Show();
 
-        await cut.Find("input.outlook-enabled").ChangeAsync(new ChangeEventArgs { Value = true });
+        await StaleClick.ChangeAsync(cut, "input.outlook-enabled", new ChangeEventArgs { Value = true });
 
+        Bar.WaitForAssertion(() =>
+        {
+            Assert.Equal("Outlook on.", data.StatusBar.Text);
+        }, Wait);
         cut.WaitForAssertion(() =>
         {
-            Assert.Equal("Outlook on.", cut.Find(".outlook-result").TextContent);
             Assert.True(cut.Find("input.outlook-enabled").HasAttribute("checked"));
         }, Wait);
-        Assert.Contains("accent", cut.Find(".outlook-result").ClassList);
-        Assert.Equal("status", cut.Find(".outlook-result").GetAttribute("role"));
+        Assert.Equal("accent", data.StatusBar.Css);
+        Assert.Empty(cut.FindAll(".outlook-result"));
         Assert.True(new SettingsStore(data.Root).ReadOutlook());
 
-        await cut.Find("input.outlook-enabled").ChangeAsync(new ChangeEventArgs { Value = false });
+        await StaleClick.ChangeAsync(cut, "input.outlook-enabled", new ChangeEventArgs { Value = false });
 
+        Bar.WaitForAssertion(() =>
+        {
+            Assert.Equal("Outlook off.", data.StatusBar.Text);
+        }, Wait);
         cut.WaitForAssertion(() =>
         {
-            Assert.Equal("Outlook off.", cut.Find(".outlook-result").TextContent);
             Assert.False(cut.Find("input.outlook-enabled").HasAttribute("checked"));
         }, Wait);
         Assert.False(new SettingsStore(data.Root).ReadOutlook());
@@ -625,12 +638,12 @@ public sealed class SettingsPanelTests : IDisposable
         byte[] before = File.ReadAllBytes(path);
         IRenderedComponent<SettingsPanel> cut = await Show();
 
-        await cut.Find("input.outlook-enabled").ChangeAsync(new ChangeEventArgs { Value = true });
+        await StaleClick.ChangeAsync(cut, "input.outlook-enabled", new ChangeEventArgs { Value = true });
 
         cut.WaitForAssertion(
-            () => Assert.Equal("Can't read settings.json. Nothing was saved.", cut.Find(".outlook-result").TextContent),
+            () => Assert.Equal("Can't read settings.json. Nothing was saved.", data.StatusBar.Text),
             Wait);
-        Assert.Contains("red", cut.Find(".outlook-result").ClassList);
+        Assert.Equal("red", data.StatusBar.Css);
         Assert.False(cut.Find("input.outlook-enabled").HasAttribute("checked"));
         Assert.Equal(before, File.ReadAllBytes(path));
     }
@@ -658,8 +671,8 @@ public sealed class SettingsPanelTests : IDisposable
         IElement hint = cut.Find(".fetch-titles-hint");
         Assert.Equal("When on, Context downloads a pasted link's page to read its title.", hint.TextContent);
         Assert.Contains("grey", hint.ClassList);
-        Assert.Equal(string.Empty, cut.Find(".fetch-titles-result").TextContent);
-        Assert.Equal("status", cut.Find(".fetch-titles-result").GetAttribute("role"));
+        Assert.Equal(string.Empty, data.StatusBar.Text);
+        Assert.Empty(cut.FindAll(".fetch-titles-result"));
         Assert.Equal(0, data.PageTitles.Calls);
     }
 
@@ -671,25 +684,31 @@ public sealed class SettingsPanelTests : IDisposable
         data.WriteFile(SettingsStore.FileName, "{\"theme\":\"dark\",\"outlook\":{\"enabled\":true},\"savedSearches\":[{\"name\":\"Work\",\"query\":\"#work\"}]}");
         IRenderedComponent<SettingsPanel> cut = await Show();
 
-        await cut.Find("input.fetch-titles").ChangeAsync(new ChangeEventArgs { Value = true });
+        await StaleClick.ChangeAsync(cut, "input.fetch-titles", new ChangeEventArgs { Value = true });
 
+        Bar.WaitForAssertion(() =>
+        {
+            Assert.Equal("Page titles on.", data.StatusBar.Text);
+        }, Wait);
         cut.WaitForAssertion(() =>
         {
-            Assert.Equal("Page titles on.", cut.Find(".fetch-titles-result").TextContent);
             Assert.True(cut.Find("input.fetch-titles").HasAttribute("checked"));
         }, Wait);
-        Assert.Contains("accent", cut.Find(".fetch-titles-result").ClassList);
+        Assert.Equal("accent", data.StatusBar.Css);
         SettingsStore store = new SettingsStore(data.Root);
         Assert.True(store.ReadFetchTitles());
         Assert.True(store.ReadOutlook());
         Assert.Single(store.ReadSavedSearches());
         Assert.Contains("\"theme\": \"dark\"", File.ReadAllText(Path.Combine(data.Root, SettingsStore.FileName)), StringComparison.Ordinal);
 
-        await cut.Find("input.fetch-titles").ChangeAsync(new ChangeEventArgs { Value = false });
+        await StaleClick.ChangeAsync(cut, "input.fetch-titles", new ChangeEventArgs { Value = false });
 
+        Bar.WaitForAssertion(() =>
+        {
+            Assert.Equal("Page titles off.", data.StatusBar.Text);
+        }, Wait);
         cut.WaitForAssertion(() =>
         {
-            Assert.Equal("Page titles off.", cut.Find(".fetch-titles-result").TextContent);
             Assert.False(cut.Find("input.fetch-titles").HasAttribute("checked"));
         }, Wait);
         Assert.False(store.ReadFetchTitles());
@@ -706,11 +725,11 @@ public sealed class SettingsPanelTests : IDisposable
         byte[] before = File.ReadAllBytes(path);
         IRenderedComponent<SettingsPanel> cut = await Show();
 
-        await cut.Find("input.fetch-titles").ChangeAsync(new ChangeEventArgs { Value = true });
+        await StaleClick.ChangeAsync(cut, "input.fetch-titles", new ChangeEventArgs { Value = true });
 
         cut.WaitForAssertion(
-            () => Assert.Equal("Can't save settings.json.", cut.Find(".fetch-titles-result").TextContent), Wait);
-        Assert.Contains("red", cut.Find(".fetch-titles-result").ClassList);
+            () => Assert.Equal("Can't save settings.json.", data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
         Assert.False(cut.Find("input.fetch-titles").HasAttribute("checked"));
         Assert.Equal(before, File.ReadAllBytes(path));
     }
@@ -737,11 +756,11 @@ public sealed class SettingsPanelTests : IDisposable
                 return;
             }
 
-            await cut.Find("input.fetch-titles").ChangeAsync(new ChangeEventArgs { Value = false });
+            await StaleClick.ChangeAsync(cut, "input.fetch-titles", new ChangeEventArgs { Value = false });
 
             cut.WaitForAssertion(
-                () => Assert.Equal("Can't save settings.json.", cut.Find(".fetch-titles-result").TextContent), Wait);
-            Assert.Contains("red", cut.Find(".fetch-titles-result").ClassList);
+                () => Assert.Equal("Can't save settings.json.", data.StatusBar.Text), Wait);
+            Assert.Equal("red", data.StatusBar.Css);
             Assert.True(cut.Find("input.fetch-titles").HasAttribute("checked"));
             Assert.Equal(before, File.ReadAllBytes(path));
         }
@@ -749,6 +768,277 @@ public sealed class SettingsPanelTests : IDisposable
         {
             File.SetUnixFileMode(data.Root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
+    }
+
+    // ---- 341: the theme ----
+
+    private string SettingsPath => Path.Combine(data.Root, SettingsStore.FileName);
+
+    private static readonly string[] ThemeButtons = ["button.theme-system", "button.theme-light", "button.theme-dark"];
+
+    // The aria-pressed values of System, Light and Dark, in order.
+    private static string[] Pressed<T>(IRenderedComponent<T> cut)
+        where T : IComponent =>
+        ThemeButtons.Select(b => cut.Find(b).GetAttribute("aria-pressed") ?? "missing").ToArray();
+
+    // 341 AC-3: Appearance is the first section: its heading, then a labelled group of three plain buttons in order,
+    // exactly the saved one pressed, an empty status line and no new input.
+    [Theory]
+    [InlineData(null, 0)]
+    [InlineData("{\"appearance\":{\"theme\":\"system\"}}", 0)]
+    [InlineData("{\"appearance\":{\"theme\":\"light\"}}", 1)]
+    [InlineData("{\"appearance\":{\"theme\":\"dark\"}}", 2)]
+    [InlineData("{\"appearance\":{\"theme\":\"Dark\"}}", 0)]
+    [InlineData("not json", 0)]
+    public async Task Appearance_Section_GroupButtonsAndPressedState(string? settings, int pressed)
+    {
+        data.Outlook.Available = OutlookAvailability.Unsupported;
+        if (settings is not null)
+        {
+            data.WriteFile(SettingsStore.FileName, settings);
+        }
+
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        IElement heading = cut.FindAll("h3")[0];
+        Assert.Equal("Appearance", heading.TextContent);
+        IElement group = cut.Find("div.theme-choice");
+        Assert.Equal("theme-choice", heading.NextElementSibling!.ClassName);
+        Assert.Equal("group", group.GetAttribute("role"));
+        Assert.False(string.IsNullOrEmpty(heading.Id));
+        Assert.Equal(heading.Id, group.GetAttribute("aria-labelledby"));
+        Assert.Single(cut.FindAll("#" + heading.Id));
+        IElement[] buttons = group.Children.ToArray();
+        Assert.Equal(["BUTTON", "BUTTON", "BUTTON"], buttons.Select(b => b.TagName).ToArray());
+        Assert.Equal(["theme-system", "theme-light", "theme-dark"], buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
+        Assert.Equal(["System", "Light", "Dark"], buttons.Select(b => b.TextContent).ToArray());
+        Assert.All(buttons, b => Assert.Equal("button", b.GetAttribute("type")));
+        Assert.All(buttons, b => Assert.False(b.HasAttribute("disabled")));
+        string[] expected = ["false", "false", "false"];
+        expected[pressed] = "true";
+        Assert.Equal(expected, Pressed(cut));
+        IElement result = Bar.Find(".main-status");
+        Assert.Empty(cut.FindAll(".theme-result"));
+        Assert.Equal("status", result.GetAttribute("role"));
+        Assert.Equal(string.Empty, result.TextContent);
+        Assert.Empty(group.QuerySelectorAll("input"));
+        Assert.Equal(
+            ["calendar-link-field", "fetch-titles", "screenshot-folder-field", "repository-field", "pro-key"],
+            cut.FindAll("input").Select(i => i.ClassName!.Split(' ')[0]).ToArray());
+    }
+
+    // 341 AC-3: while the settings load (the key read is held, so the panel's Load can't finish) the section shows grey
+    // Loading… and no buttons; once it finishes the buttons replace it.
+    [Fact]
+    public void Appearance_WhileLoading_GreyLoadingNoButtons()
+    {
+        using ManualResetEventSlim hold = new ManualResetEventSlim();
+        data.Keys.DetailsHold = hold;
+        data.CreateState();
+        IRenderedComponent<SettingsPanel> cut;
+        try
+        {
+            cut = data.Bunit.Render<SettingsPanel>();
+
+            IElement state = cut.Find("p.theme-state");
+            Assert.Equal("Loading…", state.TextContent);
+            Assert.Contains("grey", state.ClassList);
+            Assert.Equal("Appearance", state.PreviousElementSibling!.TextContent);
+            Assert.Empty(cut.FindAll("div.theme-choice"));
+            Assert.Empty(cut.FindAll("button.theme-system"));
+        }
+        finally
+        {
+            hold.Set();
+        }
+
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("div.theme-choice")), Wait);
+        Assert.Empty(cut.FindAll("p.theme-state"));
+    }
+
+    // 341 AC-4: clicking Light then Dark then System saves each through SetTheme (other properties kept), moves the
+    // pressed state, shows the accent line and has Main call setTheme once per save with the fixed name.
+    [Fact]
+    public async Task Appearance_Click_SavesMovesPressedAndAppliesTheme()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"paste\":{\"fetchTitles\":true}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        Assert.Equal(["system"], data.Themes());
+
+        (string Button, string Name, string Text, string[] Pressed)[] steps =
+        [
+            ("button.theme-light", "light", "Theme: Light.", ["false", "true", "false"]),
+            ("button.theme-dark", "dark", "Theme: Dark.", ["false", "false", "true"]),
+            ("button.theme-system", "system", "Theme: System.", ["true", "false", "false"]),
+        ];
+        List<string> applied = ["system"];
+        await Settled(cut);
+        foreach ((string button, string name, string text, string[] pressed) in steps)
+        {
+            await StaleClick.ClickAsync(cut, button);
+
+            Bar.WaitForAssertion(() => Assert.Equal(text, data.StatusBar.Text), Wait);
+            Assert.Equal("accent", data.StatusBar.Css);
+            Assert.Equal(pressed, Pressed(cut));
+            applied.Add(name);
+            Assert.Equal(applied, data.Themes());
+            Assert.Equal(Enum.Parse<AppTheme>(name, ignoreCase: true), new SettingsStore(data.Root).ReadTheme());
+            Assert.True(new SettingsStore(data.Root).ReadFetchTitles());
+
+            // 363: the save goes on to render the page again (OnThemeChanged, Load() and the state's reload), so the
+            // next click waits until the page is settled.
+            await Settled(cut);
+        }
+    }
+
+    // 341 AC-4: clicking the pressed button does nothing: no save, no line, no setTheme.
+    [Fact]
+    public async Task Appearance_ClickPressed_DoesNothing()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"dark\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        byte[] before = File.ReadAllBytes(SettingsPath);
+        int builds = data.State!.Builds;
+
+        await StaleClick.ClickAsync(cut, "button.theme-dark");
+
+        Assert.Equal(string.Empty, data.StatusBar.Text);
+        Assert.Equal(["false", "false", "true"], Pressed(cut));
+        Assert.Equal(["dark"], data.Themes());
+        Assert.Equal(before, File.ReadAllBytes(SettingsPath));
+        Assert.Equal(builds, data.State.Builds);
+    }
+
+    // 341 AC-4: a broken settings.json (Failed) shows the red line, keeps the saved theme pressed, leaves the file
+    // and calls no setTheme.
+    [Fact]
+    public async Task Appearance_BrokenSettings_RedLine_PressedStays_NoSetTheme()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"dayEnd\":{\"moved\":5},\"appearance\":{\"theme\":\"light\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        byte[] before = File.ReadAllBytes(SettingsPath);
+
+        await StaleClick.ClickAsync(cut, "button.theme-dark");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(DesktopActions.SettingsNotSavedText, data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
+        Assert.Equal(["false", "true", "false"], Pressed(cut));
+        Assert.Equal(["light"], data.Themes());
+        Assert.Equal(before, File.ReadAllBytes(SettingsPath));
+    }
+
+    // 341 AC-4: a file that would be over 64 KiB (Refused) shows the red line, keeps the pressed state, writes nothing.
+    [Fact]
+    public async Task Appearance_TooLarge_RedLine_PressedStays_NoSetTheme()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"padding\":\"" + new string('x', 65_516) + "\"}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        byte[] before = File.ReadAllBytes(SettingsPath);
+
+        await StaleClick.ClickAsync(cut, "button.theme-light");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(DesktopActions.SettingsNotSavedText, data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
+        Assert.Equal(["true", "false", "false"], Pressed(cut));
+        Assert.Equal(["system"], data.Themes());
+        Assert.Equal(before, File.ReadAllBytes(SettingsPath));
+    }
+
+    // 341 AC-4: a folder that can't be written (Failed) shows the red line and keeps the saved theme pressed.
+    [Fact]
+    public async Task Appearance_ReadOnlyFolder_RedLine_PressedStays()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"dark\"}}");
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        byte[] before = File.ReadAllBytes(SettingsPath);
+        File.SetUnixFileMode(data.Root, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            if (CanWriteIn(data.Root))
+            {
+                // Running as root: the folder stays writable, nothing to check.
+                return;
+            }
+
+            await StaleClick.ClickAsync(cut, "button.theme-system");
+
+            cut.WaitForAssertion(
+                () => Assert.Equal(DesktopActions.SettingsNotSavedText, data.StatusBar.Text), Wait);
+            Assert.Equal("red", data.StatusBar.Css);
+            Assert.Equal(["false", "false", "true"], Pressed(cut));
+            Assert.Equal(before, File.ReadAllBytes(SettingsPath));
+        }
+        finally
+        {
+            File.SetUnixFileMode(data.Root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    // 341 AC-4: while SetTheme runs all three buttons are disabled; afterwards they are enabled again.
+    [Fact]
+    public async Task Appearance_WhileSaving_ButtonsDisabled()
+    {
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.BeforeWrite = () =>
+        {
+            entered.Set();
+            release.Wait(Wait);
+        };
+
+        Task click = StaleClick.ClickAsync(cut, "button.theme-dark");
+        try
+        {
+            Assert.True(entered.Wait(Wait));
+            cut.WaitForAssertion(
+                () => Assert.All(ThemeButtons, b => Assert.True(cut.Find(b).HasAttribute("disabled"), b)), Wait);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await click;
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Dark.", data.StatusBar.Text), Wait);
+        Assert.All(ThemeButtons, b => Assert.False(cut.Find(b).HasAttribute("disabled"), b));
+        Assert.Equal(["false", "false", "true"], Pressed(cut));
+    }
+
+    // 363: the theme buttons are enabled, nothing shows Loading…, every state reload has finished and the renderer has
+    // nothing left queued.
+    private async Task Settled(IRenderedComponent<Main> cut)
+    {
+        cut.WaitForAssertion(() =>
+        {
+            Assert.All(ThemeButtons, b => Assert.False(cut.Find(b).HasAttribute("disabled"), b));
+            Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal);
+        }, Wait);
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        await cut.InvokeAsync(() => { });
+    }
+
+    // Renders Main, waits for its first setTheme and for every load of the page, then opens Settings and waits until
+    // nothing on the page shows Loading….
+    private async Task<IRenderedComponent<Main>> OpenSettingsInMain()
+    {
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        Assert.True(await data.ThemeSet.WaitAsync(Wait));
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
+        await StaleClick.ClickAsync(cut, "button.settings-open");
+        cut.WaitForAssertion(() =>
+        {
+            Assert.NotEmpty(cut.FindAll(".settings-panel div.theme-choice"));
+            Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal);
+        }, Wait);
+        return cut;
     }
 
     private static bool CanWriteIn(string folder)
@@ -833,7 +1123,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal("1024", field.GetAttribute("maxlength"));
         Assert.Equal("Save folder", cut.Find("button.screenshot-folder-save").TextContent);
         Assert.Empty(cut.FindAll("button.screenshot-folder-remove"));
-        Assert.Equal("status", cut.Find(".screenshot-result").GetAttribute("role"));
+        Assert.Empty(cut.FindAll(".screenshot-result"));
     }
 
     // 260 AC-8: a broken screenshots value shows the red line.
@@ -878,30 +1168,36 @@ public sealed class SettingsPanelTests : IDisposable
         Directory.CreateDirectory(folder);
         IRenderedComponent<SettingsPanel> cut = await Show();
 
-        await cut.Find("input.screenshot-folder-field").InputAsync(new ChangeEventArgs { Value = folder });
+        await StaleClick.InputAsync(cut, "input.screenshot-folder-field", new ChangeEventArgs { Value = folder });
         if (enter)
         {
-            await cut.Find("input.screenshot-folder-field").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
+            await StaleClick.KeyDownAsync(cut, "input.screenshot-folder-field", new KeyboardEventArgs { Key = "Enter" });
         }
         else
         {
-            await cut.Find("button.screenshot-folder-save").ClickAsync(new MouseEventArgs());
+            await StaleClick.ClickAsync(cut, "button.screenshot-folder-save");
         }
 
+        Bar.WaitForAssertion(() =>
+        {
+            Assert.Equal("Screenshot folder saved.", data.StatusBar.Text);
+        }, Wait);
         cut.WaitForAssertion(() =>
         {
-            Assert.Equal("Screenshot folder saved.", cut.Find(".screenshot-result").TextContent);
             Assert.Equal("Folder: " + folder, cut.Find(".screenshot-folder-state").TextContent);
         }, Wait);
-        Assert.Contains("accent", cut.Find(".screenshot-result").ClassList);
+        Assert.Equal("accent", data.StatusBar.Css);
         Assert.Empty(cut.FindAll(".screenshot-folder-missing"));
         Assert.Equal(folder, new SettingsStore(data.Root).ReadScreenshotFolder());
 
-        await cut.Find("button.screenshot-folder-remove").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.screenshot-folder-remove");
 
+        Bar.WaitForAssertion(() =>
+        {
+            Assert.Equal("Screenshot folder removed.", data.StatusBar.Text);
+        }, Wait);
         cut.WaitForAssertion(() =>
         {
-            Assert.Equal("Screenshot folder removed.", cut.Find(".screenshot-result").TextContent);
             Assert.Equal(SettingsPanel.ScreenshotNotSetText, cut.Find(".screenshot-folder-state").TextContent);
         }, Wait);
         Assert.Null(new SettingsStore(data.Root).ReadScreenshotFolder());
@@ -913,13 +1209,143 @@ public sealed class SettingsPanelTests : IDisposable
     {
         IRenderedComponent<SettingsPanel> cut = await Show();
 
-        await cut.Find("input.screenshot-folder-field").InputAsync(new ChangeEventArgs { Value = "relative/shots" });
-        await cut.Find("button.screenshot-folder-save").ClickAsync(new MouseEventArgs());
+        await StaleClick.InputAsync(cut, "input.screenshot-folder-field", new ChangeEventArgs { Value = "relative/shots" });
+        await StaleClick.ClickAsync(cut, "button.screenshot-folder-save");
 
         cut.WaitForAssertion(
-            () => Assert.Equal("Type the folder's full path.", cut.Find(".screenshot-result").TextContent), Wait);
-        Assert.Contains("red", cut.Find(".screenshot-result").ClassList);
+            () => Assert.Equal("Type the folder's full path.", data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
         Assert.False(File.Exists(Path.Combine(data.Root, SettingsStore.FileName)));
+    }
+
+    // 396 AC-7, AC-10: without an UpdateStatus service the Version section shows the version and "Update status
+    // unknown."; it is the last section, plain text only.
+    [Fact]
+    public async Task Version_NoUpdateStatus_ShowsVersionAndUnknown()
+    {
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        Assert.Equal("Version", cut.FindAll("h3")[^1].TextContent);
+        Assert.Equal("Version", cut.Find("h3#version-heading").TextContent);
+        string version = cut.Find("p.app-version").TextContent;
+        Assert.Equal("Version " + StartupUpdate.ShownVersion(StartupUpdate.CurrentVersion), version);
+        Assert.DoesNotContain('+', version);
+        IElement mode = cut.Find("p.update-mode");
+        Assert.Equal("Update status unknown.", mode.TextContent);
+        Assert.True(mode.ClassList.Contains("grey"));
+        Assert.Empty(cut.FindAll("p.update-last"));
+        Assert.Empty(cut.FindAll("[role=dialog], [role=alertdialog], dialog"));
+    }
+
+    // 396 AC-8, AC-9: before the check: grey "Checking for updates…" and "No update check yet."; then the outcome
+    // arrives while the panel is open and it re-renders without a reload.
+    [Fact]
+    public async Task Version_OutcomeArrivesAfterRender_ReRenders()
+    {
+        UpdateStatus status = new UpdateStatus();
+        IRenderedComponent<SettingsPanel> cut = await Show(status);
+
+        IElement mode = cut.Find("p.update-mode");
+        Assert.Equal("Checking for updates…", mode.TextContent);
+        Assert.True(mode.ClassList.Contains("grey"));
+        IElement last = cut.Find("p.update-last");
+        Assert.Equal("No update check yet.", last.TextContent);
+        Assert.True(last.ClassList.Contains("grey"));
+        Assert.Equal("status", last.GetAttribute("role"));
+
+        // Set from another thread, as the update's pool thread does.
+        await Task.Run(() =>
+        {
+            status.Installed = true;
+            status.Last = new UpdateOutcome(
+                new DateTime(2026, 11, 23, 8, 15, 30, DateTimeKind.Utc), "1.0.0", UpdateResultKind.Downloaded, "1.2.3", null);
+        });
+
+        string channel = StartupUpdate.IncludePrereleases(StartupUpdate.CurrentVersion) ? "develop" : "stable";
+        cut.WaitForAssertion(
+            () =>
+            {
+                Assert.Equal("Last check 2026-11-23 09:15: downloaded 1.2.3, applies on exit", cut.Find("p.update-last").TextContent);
+                Assert.Equal($"Updates itself from the {channel} channel.", cut.Find("p.update-mode").TextContent);
+            },
+            Wait);
+        Assert.DoesNotContain("Checking for updates…", cut.Markup, StringComparison.Ordinal);
+        Assert.False(cut.Find("p.update-last").ClassList.Contains("red"));
+        Assert.False(cut.Find("p.update-last").ClassList.Contains("grey"));
+        Assert.Empty(cut.FindAll("[role=dialog], [role=alertdialog], dialog"));
+    }
+
+    // 396 AC-8, AC-9: a copy not installed by Setup.exe, set before render.
+    [Fact]
+    public async Task Version_NotInstalled_GreyLines()
+    {
+        UpdateStatus status = new UpdateStatus
+        {
+            Installed = false,
+            Last = new UpdateOutcome(new DateTime(2026, 11, 23, 22, 59, 0, DateTimeKind.Utc), "1.0.0", UpdateResultKind.NotInstalled, null, null),
+        };
+
+        IRenderedComponent<SettingsPanel> cut = await Show(status);
+
+        IElement mode = cut.Find("p.update-mode");
+        Assert.Equal("This copy doesn't update itself (not installed by Setup.exe).", mode.TextContent);
+        Assert.True(mode.ClassList.Contains("grey"));
+        Assert.Equal("Last check 2026-11-23 23:59: not installed", cut.Find("p.update-last").TextContent);
+    }
+
+    // 396 AC-3, AC-8, AC-9: IsInstalled threw: Installed stays null, Last is Failed; "Couldn't tell…" replaces
+    // "Checking for updates…" and the failure is red, on one line.
+    [Fact]
+    public async Task Version_InstalledUnknownAndFailed_CouldntTellAndRed()
+    {
+        UpdateStatus status = new UpdateStatus();
+        IRenderedComponent<SettingsPanel> cut = await Show(status);
+        Assert.Equal("Checking for updates…", cut.Find("p.update-mode").TextContent);
+
+        await Task.Run(() => status.Last = UpdateOutcome.Failure(
+            new DateTime(2026, 11, 23, 8, 15, 30, DateTimeKind.Utc), "1.0.0", new IOException("disk\nbroken")));
+
+        cut.WaitForAssertion(
+            () => Assert.Equal("Last check 2026-11-23 09:15: failed: IOException: disk broken", cut.Find("p.update-last").TextContent),
+            Wait);
+        Assert.Null(status.Installed);
+        IElement mode = cut.Find("p.update-mode");
+        Assert.Equal("Couldn't tell whether this copy updates itself.", mode.TextContent);
+        Assert.True(mode.ClassList.Contains("grey"));
+        Assert.DoesNotContain("Checking for updates…", cut.Markup, StringComparison.Ordinal);
+        Assert.True(cut.Find("p.update-last").ClassList.Contains("red"));
+    }
+
+    // 396 AC-8: the channel follows the version's prerelease label.
+    [Theory]
+    [InlineData("0.3.1-develop.12+abc", "Updates itself from the develop channel.")]
+    [InlineData("1.0.0+abc", "Updates itself from the stable channel.")]
+    [InlineData("", "Updates itself from the stable channel.")]
+    public void Version_ChannelText(string version, string expected)
+    {
+        Assert.Equal(expected, SettingsPanel.UpdateChannelText(version));
+    }
+
+    // 396 AC-9: closing the panel stops listening; a later change raises nothing on it.
+    [Fact]
+    public async Task Version_Disposed_Unsubscribes()
+    {
+        UpdateStatus status = new UpdateStatus();
+        IRenderedComponent<SettingsPanel> cut = await Show(status);
+        System.Reflection.FieldInfo changed = typeof(UpdateStatus).GetField(
+            "Changed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        Assert.NotNull(changed.GetValue(status));
+
+        cut.Instance.Dispose();
+
+        Assert.Null(changed.GetValue(status));
+        status.Installed = true;
+    }
+
+    private async Task<IRenderedComponent<SettingsPanel>> Show(UpdateStatus status)
+    {
+        data.Bunit.Services.AddSingleton(status);
+        return await Show();
     }
 
     private async Task<IRenderedComponent<SettingsPanel>> Show()
@@ -933,7 +1359,7 @@ public sealed class SettingsPanelTests : IDisposable
 
     private static Task Type<T>(IRenderedComponent<T> cut, string value)
         where T : IComponent =>
-        cut.Find("input.calendar-link-field").InputAsync(new ChangeEventArgs { Value = value });
+        StaleClick.InputAsync(cut, "input.calendar-link-field", new ChangeEventArgs { Value = value });
 
     // The component's own copy of what was typed.
     private static string TypedCopy(IRenderedComponent<SettingsPanel> cut) =>

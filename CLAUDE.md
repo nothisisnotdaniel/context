@@ -21,11 +21,11 @@ Every factory agent reads this file before working on Context. Keep it short and
     `#[Work]` are one tag. `TagParser.Format` shows a tag as `#tag`, or `#[tag]` when it has a space; all tag
     output uses it. `TagIndex.NormalizeTag` (for a typed tag, as in `context tags <tag>`) accepts `work`, `#work`, `[a b]`, `#[a b]`. `TagIndex` keeps the index in SQLite at `<root>/context.db` (`Microsoft.Data.Sqlite`,
     `Pooling=False`, parameterized SQL only): `notes(name, modified)` (last-write UTC ticks, NULL for a
-    note that couldn't be read so it is retried), `note_tags(note, tag)`, `note_links(note, target, heading)` (job 205: `heading` is the text after the first `#` or NULL; primary key stays `(note, target)`; a database without the column gets it through `ALTER TABLE` on every open, before any query; job 295: also `whole_key` and `part_key`, the upper-invariant of the target and of `NoteLinkParser.Split(target).Note`, NULL when empty, each with an index (`note_links_whole_key`, `note_links_part_key`), added the same way), `note_people(note, person, spelling)`, `note_decisions(note, line, text)` (job 180, primary key `(note, line)`; one row per `DecisionParser` line, written and pruned with the note's other rows), `note_todos(note, line, due, text, raw)` (job 201, primary key `(note, line)`; one row per open `NoteTodoParser` line, `due` `yyyy-MM-dd` or NULL, written and pruned like `note_decisions`), `note_topics(note, line, person, text, raw)` (job 253, primary key `(note, line)`; one row per `TopicParser` line, written and pruned like `note_decisions`; read by `Topics()`, plain notes only), `note_reviews(note, line, due, raw)` (job 256, primary key `(note)`; the first `ReviewDateParser` line of a plain note, `due` `yyyy-MM-dd`, written and pruned like `note_decisions`; read by `Reviews()`) and `note_attributes(note, key, value_key, value)` (job 157, primary key `(note, key, value_key)`, index on `(key, value_key)`) and `note_text` (job 170: FTS5 `fts5(note UNINDEXED, body, tokenize='trigram')` with FTS5 `secure-delete` on, set once in `Sync` after checking `note_text_config`; one row per plain note with its whole text, none for a note that can't be read or is over `NoteStore.MaxNoteBytes` (job 275: such a note is treated as unreadable, so it has no tag, link, people, attribute, decision, todo, topic, review or text rows and a NULL stored time); sensitive notes are never listed, so never indexed; every connection sets `PRAGMA secure_delete = ON`, so a deleted note's text doesn't linger in free pages of `context.db`; the rollback journal `context.db-journal` briefly holds the old pages and is unlinked, not zeroed, after each commit, which is outside this guarantee), `note_text_rows(note, row)` (job 295: note name -> its `note_text` rowid; re-indexing, deleting or pruning a note deletes its `note_text` row by that rowid, never `WHERE note`, and only while that row still names the note; the orphan prune goes through it; every non-upgrade `Sync` first drops each `note_text` row that is not its note's mapped row and each mapping whose row is gone or names another note, as an older version writing the same `context.db` leaves them, and clears those notes' stored time so they are re-parsed in that sync) and `note_skipped(note)` (job 295: one row per note over the cap, gone once the note is back under it, unreadable for another reason or gone). The cap counts the bytes actually read (`BoundedFile.Read` stops in its read loop): a note of exactly `MaxNoteBytes` bytes, a BOM or invalid UTF-8 bytes included, is indexed (invalid bytes decode as U+FFFD), one byte more is not. `Sync(NoteStore)` updates it
+    note that couldn't be read so it is retried), `note_tags(note, tag)`, `note_links(note, target, heading)` (job 205: `heading` is the text after the first `#` or NULL; primary key stays `(note, target)`; a database without the column gets it through `ALTER TABLE` on every open, before any query; job 295: also `whole_key` and `part_key`, the upper-invariant of the target and of `NoteLinkParser.Split(target).Note`, NULL when empty, each with an index (`note_links_whole_key`, `note_links_part_key`), added the same way), `note_people(note, person, spelling)`, `note_decisions(note, line, text, number, prefix)` (job 180, primary key `(note, line)`; job 343: one row per `DecisionParser` decision paragraph, `line` its marker line, `number` the marker's number or NULL for a bare `!d`, added by `ALTER TABLE` on open like job 205, index `note_decisions_number`; job 349: `prefix` the key's prefix (the token's, the own prefix for a plain number, a clash alias for a foreign folder's note), added the same way; written and pruned with the note's other rows), `decision_owners(prefix, number, note)` (job 349, primary key `(prefix, number)`), `decision_counter(high)` (job 343, one counter for every prefix) and `decision_folders(guid PRIMARY KEY, prefix, alias, warned)` (job 349, see Decision log), `note_todos(note, line, due, text, raw)` (job 201, primary key `(note, line)`; one row per open `NoteTodoParser` line, `due` `yyyy-MM-dd` or NULL, written and pruned like `note_decisions`), `note_topics(note, line, person, text, raw)` (job 253, primary key `(note, line)`; one row per `TopicParser` line, written and pruned like `note_decisions`; read by `Topics()`, plain notes only), `note_reviews(note, line, due, raw)` (job 256, primary key `(note)`; the first `ReviewDateParser` line of a plain note, `due` `yyyy-MM-dd`, written and pruned like `note_decisions`; read by `Reviews()`) and `note_attributes(note, key, value_key, value)` (job 157, primary key `(note, key, value_key)`, index on `(key, value_key)`) and `note_text` (job 170: FTS5 `fts5(note UNINDEXED, body, tokenize='trigram')` with FTS5 `secure-delete` on, set once in `Sync` after checking `note_text_config`; one row per plain note with its whole text, none for a note that can't be read or is over `NoteStore.MaxNoteBytes` (job 275: such a note is treated as unreadable, so it has no tag, link, people, attribute, decision, todo, topic, review or text rows and a NULL stored time); sensitive notes are never listed, so never indexed; every connection sets `PRAGMA secure_delete = ON`, so a deleted note's text doesn't linger in free pages of `context.db`; the rollback journal `context.db-journal` briefly holds the old pages and is unlinked, not zeroed, after each commit, which is outside this guarantee), `note_text_rows(note, row)` (job 295: note name -> its `note_text` rowid; re-indexing, deleting or pruning a note deletes its `note_text` row by that rowid, never `WHERE note`, and only while that row still names the note; the orphan prune goes through it; every non-upgrade `Sync` first drops each `note_text` row that is not its note's mapped row and each mapping whose row is gone or names another note, as an older version writing the same `context.db` leaves them, and clears those notes' stored time so they are re-parsed in that sync) and `note_skipped(note)` (job 295: one row per note over the cap, gone once the note is back under it, unreadable for another reason or gone). The cap counts the bytes actually read (`BoundedFile.Read` stops in its read loop): a note of exactly `MaxNoteBytes` bytes, a BOM or invalid UTF-8 bytes included, is indexed (invalid bytes decode as U+FFFD), one byte more is not. `Sync(NoteStore)` updates it
     in one transaction and only re-parses files whose time changed. `PRAGMA user_version` holds the parser
-    version (`TagIndex.ParserVersion`, now 15: note todos are `- { }` lines, `- [ ]` is a note checkbox (job 329); 14 was `note_text_rows`, `note_skipped` and the `note_links` key columns; 13 was `#<n>` work item references in `note_items`; 12 was `review:yyyy-MM-dd` lines in `note_reviews`; 11 was `next: @[Name] topic` lines in `note_topics`, no longer note todos; 10 was the heading of a `[[Note#Heading]]` link in `note_links.heading`; 9 was open `- [ ]` lines in `note_todos`; 8 was `Decision:` lines in `note_decisions`; 7 was note text in `note_text`; 6 was a link target that runs into a code span is no link); when it is lower, `Sync` clears every stored time and empties `note_text` and `note_text_rows` in the same
+    version (`TagIndex.ParserVersion`, now 20: work item references also as `AB#<n>` in `note_items` (job 381); 19 was `Term:: meaning` glossary lines in `note_glossary` (job 380); 18 was decisions as `!d` paragraphs with a `prefix` and `number` (job 349); 17 was `#!d` paragraphs with a number (job 343); 16 was an `affiliation::` value as a comma-separated list (job 332); 15 was note todos as `- { }` lines, `- [ ]` a note checkbox (job 329); 14 was `note_text_rows`, `note_skipped` and the `note_links` key columns; 13 was `#<n>` work item references in `note_items`; 12 was `review:yyyy-MM-dd` lines in `note_reviews`; 11 was `next: @[Name] topic` lines in `note_topics`, no longer note todos; 10 was the heading of a `[[Note#Heading]]` link in `note_links.heading`; 9 was open `- [ ]` lines in `note_todos`; 8 was `Decision:` lines in `note_decisions`; 7 was note text in `note_text`; 6 was a link target that runs into a code span is no link); when it is lower, `Sync` clears every stored time and empties `note_text` and `note_text_rows` in the same
     transaction (so all notes are re-parsed and their text written once) and then sets it. Bump it whenever parsing changes. Queries: `Tags()`, `Reviews()`, `NotesWithTag`,
-    `NoteTags()`, `FindNote`, `Links` (job 295: reads `note_links` only through `TagIndex.LinksSql`, `WHERE note = $note OR whole_key IN ($k, $kmd) OR part_key IN ($k, $kmd)` with `$k` the upper-invariant name and `$kmd` = `$k` + `.MD`, so no `SCAN note_links`; then `NameLookup.ResolveLink` as before), `Skipped()` (job 295: the `note_skipped` names, ignoring case, then ordinal), `People()`, `NotesMentioning`, `NotesWithAttribute(key, value)` (by `AttributeParser.ValueKey`), `NotesWithoutAttribute(key)`, `AttributeValues(key)` (job 291: the `(Note, Value)` rows of `note_attributes` for the key, value as stored, by note (ordinal), then `rowid`), `Search(text, select)` (job 295: calls `select(note, body)` per row of `note_text MATCH $q` and keeps the non-null results, so no body is held after its row; `$q` the text as one FTS5 phrase: `"` + text with `"` doubled + `"`, always a parameter, so FTS syntax is literal), `Decisions(tag?)` (`(Note, Line, Text, Modified)` rows of `note_decisions` joined to `notes` with a stored time, `Modified` UTC; a tag keeps the notes with that `note_tags` row), `NoteTodos()` (`NoteTodo` rows of `note_todos` joined to `notes` with a stored time). A database that can't be opened or isn't valid throws `TagIndexException` (an
+    `NoteTags()`, `FindNote`, `Links` (job 295: reads `note_links` only through `TagIndex.LinksSql`, `WHERE note = $note OR whole_key IN ($k, $kmd) OR part_key IN ($k, $kmd)` with `$k` the upper-invariant name and `$kmd` = `$k` + `.MD`, so no `SCAN note_links`; then `NameLookup.ResolveLink` as before), `Skipped()` (job 295: the `note_skipped` names, ignoring case, then ordinal), `People()`, `NotesMentioning`, `NotesWithAttribute(key, value)` (by `AttributeParser.ValueKey`), `NotesWithoutAttribute(key)`, `AttributeValues(key)` (job 291: the `(Note, Value)` rows of `note_attributes` for the key, value as stored, by note (ordinal), then `rowid`), `Search(text, select)` (job 295: calls `select(note, body)` per row of `note_text MATCH $q` and keeps the non-null results, so no body is held after its row; `$q` the text as one FTS5 phrase: `"` + text with `"` doubled + `"`, always a parameter, so FTS syntax is literal), `Decisions(tag?)` (job 343: `IndexedDecision(Note, Line, Number, Text, Modified)` rows of `note_decisions` joined to `notes` with a stored time, `Modified` UTC, leaving out a numbered row whose note is not the number's owner; a tag keeps the notes with that `note_tags` row), `DecisionByKey(prefix, n)`, `DecisionHeadlines(keys)` (owned only), `DecisionOwners(prefix)`, `ReserveDecisionNumbers(prefix, count, taken?)` (one shared counter), `OwnedDecisionTexts(prefix)`, `DecisionFolderAliases()`, `MarkDecisionFolderWarned(guid)` and `MoveDecisionOwners(old, new)` (jobs 343, 349, see Decision log), `NoteTodos()` (`NoteTodo` rows of `note_todos` joined to `notes` with a stored time). A database that can't be opened or isn't valid throws `TagIndexException` (an
     `IOException`) and is never deleted or overwritten. The file database waits up to `TagIndex.BusyTimeout` (5 s; an
     internal constructor argument shortens it for tests) for another process's lock, and `Sync` starts with
     `BEGIN IMMEDIATE`, so the desktop app and a command-line run can share it. `TagsView.Build`, `LinksView.Build`
@@ -66,18 +66,26 @@ Every factory agent reads this file before working on Context. Keep it short and
     `people/<Name>` (`People.PersonNote`, `People.PersonOf`: a direct subpage of the top-level `people`, ignoring case);
     its own mentions never count. `People()` gives each person once with the number of mentioning notes, shown by the
     page's title, else the ordinal-first spelling. `IcsParser` reads each `ATTENDEE`'s `CN` (normalized like a mention)
-    into `Appointment.Attendees`; the address is never read out. `PersonView.Build` lists the mentioning notes and the
+    into `Appointment.Attendees`; the address is never read out. Job 483: also the first valid `ORGANIZER` `CN` into
+    `Appointment.Organizer`, and `ROLE=OPT-PARTICIPANT`/`NON-PARTICIPANT` (trimmed, any case) attendees also into
+    `OptionalAttendees` (a subset of `Attendees` in its order; every other role is required); both are ctor parameters
+    after `attendees` (pass `uid:` by name) and part of `Equals`; occurrences carry the series', an override has its own.
+    `MeetingPeople.For(appointments)` (Core) gives `MeetingPerson(Name, MeetingRole)`: the first non-null organizer, then
+    required, then optional attendees, first-seen order, once per `PersonParser.Key` with the first spelling, the
+    organizer never repeated, required in any appointment = required. `PersonView.Build` lists the mentioning notes and the
     appointments (calendar files and the cached Exchange copy, no download) whose title or location mentions the
     person or whose attendee matches, latest first. **Todos** (job 159): `PersonView.Build(..., todos)` (optional
-    `TodoStore?`) adds `OpenTodos` (`List()` order) and `DoneTodos` (`ListDone()` order) whose text mentions the person
+    `TodoStore?`) adds `OpenTodos` (`List()` order) and `DoneTodos` (job 361: `ListAllDone` order, archived ones included) whose text mentions the person
     (`PersonParser.Parse` + `aliases.PersonKey` at query time, as for appointments; nothing stored in `context.db`, no
-    `ParserVersion` change), `TodosUnreadable` for a bad `todos.json` and `DoneDate(todo)` (the day in `Zone`); todo
+    `ParserVersion` change), `TodosUnreadable` for a bad `todos.json`, `ArchiveUnreadable` for a bad `todos-archive.json` (job 361) and `DoneDate(todo)` (the day in `Zone`); todo
     mentions count for `Kind`. `PersonParser.Segments(line)` splits one-line text into `PersonSegment(Text, Name)`
     (plain: `Name` null; every mention occurrence, same rules as `Parse`; joined texts give the input). The desktop
     `TodoPanel` draws each mention as `<button class="mention">` (raw text, full text in `title`) inside the todo's
     `<label>`, click stopped there; `OnPerson` (normalized name) goes to `Main.OpenMention`. `PersonPanel` adds
     `Open todos` (due, text) and `Done todos` (done date, text), each only when non-empty, no checkboxes; the red
-    `Can't read the todos.` line for a bad `todos.json`; empty line `No notes, appointments or todos mention <name>.`
+    `Can't read the todos.` line for a bad `todos.json`; (job 487) `PersonView.NoteTodos` holds the open note todos
+    (`index.NoteTodos()`, the person's own page included) whose text mentions the person (`Holds`), by due (undated
+    last), note ignoring case, ordinal, line, empty when the index can't be read, counted for `Kind`; the red `p.todo-archive-unreadable` `Can't read the todo archive.` for a bad archive; empty line `No notes, appointments or todos mention <name>.`
     The editor shows a mention as a `mention` chip; following it calls
     `DesktopActions.OpenPerson`, which creates `people` (`# people\n`) and the page (`CreateChild`) only on that click,
     and refuses when the top-level `people` is sensitive. The new page gets the `person` type's template
@@ -103,13 +111,16 @@ Every factory agent reads this file before working on Context. Keep it short and
   - **Work items** (job 280, `WorkItemParser.cs`, `WorkItemView.cs`, `GitCommitLog.cs`, `DesktopRequest.cs`):
     `WorkItemParser.Parse` finds `#<n>` (Times' work item numbers) at line start or after whitespace: 1 to 9 ASCII
     digits, the first 1-9, not followed by a letter, digit, `-`, `_` or `#`; outside fences and code spans (shared
-    helpers); distinct, first-seen order; never a tag. `TryParseNumber` reads a typed number (optional `#`).
+    helpers); distinct, first-seen order; never a tag. Since job 381 also `AB#<n>` (Azure Boards; `AB` in any case,
+    at line start or after whitespace, same digit and end rules; the reported start stays the `#`).
+    `RemoveReferences(line)` drops every such token (the Times booking name). `TryParseNumber` reads a typed number
+    (optional `#`).
     `note_items(note, item)` holds them per plain note (written and pruned like `note_decisions`);
     `TagIndex.NotesWithItem(n)` leaves out the item's own page. A work item's page is `items/<n>` (`WorkItems.PageNote`,
     `ItemOf`: a direct subpage of the top-level `items`, ignoring case); `WorkItems.EnsurePage` creates `items`
     (`# items\n`) and the page (`# <n>\n`) when missing, refusing a sensitive top-level `items` with nothing written.
     `WorkItemView.Build(index, store, todos, calendar, feed, timesFolder, repositories, ICommitLog, n)` never throws:
-    `Notes`, `OpenTodos`/`DoneTodos` (`todos.json` texts), `People` (resolved through `Aliases()`, count desc, then
+    `Notes`, `OpenTodos`/`DoneTodos` (`todos.json` texts; job 361: `DoneTodos` through `ListAllDone`, plus `ArchiveUnreadable`), `People` (resolved through `Aliases()`, count desc, then
     name), `Meetings` (files plus cached feed, no download, latest first), `Hours` (Times day files, `WorkItem == n`
     groups per `ISOWeek` `yyyy-Www`, newest first, `Total`, `SkippedFiles`; the Times folder is never written),
     `Commits` (repo folder name, hash, date, subject; newest first) and the flags `IndexUnreadable`,
@@ -124,13 +135,13 @@ Every factory agent reads this file before working on Context. Keep it short and
     `Notes` (`RequestOpen`), `Open todos`, `Done todos`, `People` (`OpenMention`), `Meetings`, `Hours` (week rows and
     `Total`) and `Commits` (date, repo, 7-char hash, subject), each only with rows; grey `Times isn't set up, so no
     hours.`, `Set repository folders in Settings to see commits.`, `No notes, todos or meetings mention #<n>.`; red
-    `Can't read the mentions.`, `Can't read the todos.`, `Skipped <k> unreadable Times day file(s).`, `Can't run git, so
+    `Can't read the mentions.`, `Can't read the todos.`, `Can't read the todo archive.`, `Skipped <k> unreadable Times day file(s).`, `Can't run git, so
     no commits.`, `Can't read commits in <repo>.`, plus `Can't read Times' folder.` (`Unlistable`) and `Can't read settings.json.`; the `PersonPanel` read-only, `indexGate`, reload and stale-result
     rules (`DesktopState.Item(n)`). `DesktopActions.OpenItem(n)` and `AddRepository`/`RemoveRepository` (the
     Settings *Repository folders* section: text field + Add, Remove per row) are the writers. **Open from the command
     line:** `context item <n>` prints `Item #<n>`, `Notes`, `Todos`, `People`, `Meetings`, `Hours`, `Commits` (every
     heading always; not set up `- Times isn't set up.` / `- No repository folders set.`; read errors on stderr, exit
-    1, the rest printed; a bad or second number is a usage error before the folder is read); `--json` writes
+    1, the rest printed, `Can't read todos-archive.json.` after `Can't read todos.json.`; archived done todos are `done` rows; a bad or second number is a usage error before the folder is read); `--json` writes
     `{item,notes,todos,people,meetings,hours,commits}` (see `CliJsonTests`). `--open` (not with `--json`) ensures the
     page (`Created items/<n>.`), writes `<root>/.desktop/open-request` (`item <n>\n`, `PrivateFile` temp + move,
     `0600`, folder `0700`; never a path) and, when `<root>/.desktop/running.lock` can be opened (no desktop holds it),
@@ -176,6 +187,18 @@ Every factory agent reads this file before working on Context. Keep it short and
     `TagIndexException` gives `IndexUnreadable`; kinds `Found`, `NoMatches`. The command line has `context search
     <text...>`, the desktop `/search` (`SearchPanel`). Out of scope: sensitive notes, todos, calendar, ranking,
     highlighting, fuzzy/stemmed search, diacritic folding.
+    **Work items, Times and dates** (job 379): `SearchView.Build(index, store, timesFolder, text, from?, to?, zone)` (the
+    old overload passes no folder, no range, UTC). `from > to` is `InvalidRange` before anything is read. A trimmed text
+    that is exactly `#<n>` (`SearchView.IsWorkItemQuery`: `#` then `WorkItemParser.TryParseNumber`) skips the length rules:
+    the notes are `TagIndex.NotesWithItem(n)` (bodies through `TagIndex.TextsOf`, by rowid via `note_text_rows`, the
+    name a bound parameter), each hit the first line outside fences where `WorkItemParser.FirstLineWith` finds `#n`,
+    `MatchStart` at that `#`. With a range, notes whose `Modified` date in `zone` is outside it, or with no `Modified`,
+    are dropped. `Times` (`TimesSearchHit(Date, WorkItem, Names, Total, Open)`): the top-level files of the folder that
+    match `TimesBalance.TryParseDayFile`, filtered to the range before `TimesDay.Read`, one hit per `Groups` group with
+    `WorkItem == n` (work item query) or a name containing the text (`OrdinalIgnoreCase`), newest day first, then group
+    order; `TimesKind` (`WorkItemTimesKind`: `NotSetUp` for null/missing/a file, `Unlistable`, `Read`) and
+    `TimesSkipped` (unreadable day files). `Found` when there are note or Times hits; `IndexUnreadable` still carries the
+    Times hits. Never writes the Times folder. Tag filters get no Times hits. `SavedSearches.IsValidQuery` still refuses `#<n>`.
     **Tag filters** (job 207, `TagFilter.cs`): `TagFilter.IsTagFilter(text)` is true when the trimmed text starts with
     `#` or with `not` + whitespace + `#` (ignoring case); `TagFilter.TryParse` reads `term (and term)*`, a term an
     optional `not` and one tag written as in notes (`#tag` or `#[tag with spaces]`, letter first, so `#1234` is not a
@@ -185,18 +208,101 @@ Every factory agent reads this file before working on Context. Keep it short and
     included tag, no excluded one; no user text reaches SQL), notes sorted ignoring case then ordinal; kinds `Found`,
     `NoMatches`, `IndexUnreadable` (a `TagIndexException`). Sensitive notes are never indexed, so never listed. Desktop
     only (`SearchPanel`, saved searches).
-  - **Decision log** (job 180, `DecisionParser.cs`, `DecisionsView.cs`): `DecisionParser.Parse(markdown)` finds lines
-    outside fences (`TagParser.NumberedLinesOutsideFences`, 1-based numbers counting every line) that are optional
-    spaces or tabs, an optional `-`, `*` or `+` and one space, then `Decision:` ignoring case; the rest is trimmed and
-    collapsed (`TagParser.Collapse`), cut to `MaxTextLength` (1000) without splitting a surrogate pair; an empty rest,
-    `Decisions:`, text before it or `1. ` is no decision (`ParsedDecision(Line, Text)`). `DecisionsView.TryNormalizeTag`
-    (blank: no filter; else `NormalizeTag`, valid only when `NormalizeBracket` keeps it). `DecisionsView.Build(index,
-    store, tag, zone)`: an invalid tag is `InvalidTag` without opening the index; else `Sync`, `TagIndex.Decisions`,
-    each as `Decision(Note, Line, Date, Text, People)`: `Date` is the title's (last segment's) leading `yyyy-MM-dd`
-    (the whole title or followed by whitespace, a real date), else the last write time as a day in `zone`; `People`
-    the line's `PersonParser.Parse` mentions shown as `TagIndex.Aliases()` resolves them (else as written), distinct
-    by `PersonParser.Key`, in line order. Sorted by date descending, then note ignoring case, then ordinal, then line;
-    kinds `Found`, `NoDecisions`, `InvalidTag`, `IndexUnreadable` (`TagIndexException`). Sensitive notes never appear.
+  - **Decision log** (job 180, rewritten by jobs 343 and 349; `DecisionParser.cs`, `DecisionNumbers.cs`,
+    `DecisionFolder.cs`, `DecisionNumbering.cs`, `DecisionMigration.cs`, `DecisionsView.cs`): a decision is a paragraph
+    that starts with a `!d` marker, numbered only by the app. **Grammar** (`DecisionParser.Markers`, same positions as
+    job 343: optional BOM, spaces or tabs, an optional `-`, `*` or `+` plus one space; in the head region, with a list
+    marker, or after a blank, heading or fence line): `!d` followed by a space, a tab or the line end (`!done`, `!dx`,
+    `!D`, a mid-paragraph `!d` are none; `#!d…` at a paragraph start is a reference). An optional token right after
+    `!d ` is `<p>-<n>` (`p` 4 chars of `DecisionFolder.Alphabet`, `0-9a-z` minus `i l o u`, any case, stored lower) or a
+    plain `<n>` (1-9 digits, no leading 0), each followed by a space, a tab or the line end. The paragraph and `Text`
+    rules (`TagParser.Collapse`, `MaxTextLength` 1000, `Headline`) are job 343's; `ParsedDecision(Line, Prefix, Number,
+    Text, MarkerIndex, TokenIndex, TokenLength)` (`Bare`, `Plain`, `Token`, `MarkerEnd`). `LegacyMarkers` reads job
+    343's `#!d<n>`/bare `#!d` markers for the migration only. **References** (`References`): `#!d<n>` (own prefix) and
+    `#!d<p>-<n>` at a line start or after whitespace, outside fences and code spans, not followed by a letter, digit,
+    `-`, `_` or `#`, as `DecisionRef(Prefix?, Number)`, distinct in first-seen order. `TryParseReference` reads `1234`,
+    `#!d1234`, `ab12-1234`, `#!dab12-1234` (any case); `Label(prefix, n)` gives `1234`/`ab12-1234`, `Format(prefix, n)`
+    `#!d…`. **Folder id** (`DecisionFolder`): `<root>/decision-folder.json` `{"prefix":"<4 chars>","guid":"<guid>",
+    "migrated":false}`; `Load(root, randomBelow, newGuid)` reads it or, when missing, creates it (`PrivateFile`,
+    `CreateNew`, `0600`; a racing create is read back); `Read` never creates; over 4 KiB, bad JSON, a bad prefix or GUID
+    is `null` and the file is never rewritten (only `MarkMigrated` sets `migrated`). The desktop loads it at start
+    (`DesktopState.LoadDecisionFolder`, kept for the session; reads such as the editor's prefixes only `Read`) and shows
+    the red `p.decision-folder-unreadable` (`role="alert"`) `Can't read decision-folder.json. Decisions are not
+    numbered.`; the CLI loads it for `decisions` and before numbering. **Folder line**: a note's first
+    `decision-folder:: <guid>` line names its folder (`NoteGuid`; a value that is no GUID counts as another folder's,
+    `IsForeign`); `WithFolderLine` adds it once after a leading ATX title, else as line 1, with the note's ending.
+    **Numbering** (`DecisionNumbers.Apply(text, folder, keeps, next)`, pure): every bare marker gets
+    `!d <own prefix>-<n>` in document order from one `next(count)` call; a plain number, another prefix and an own token
+    `keeps(n, text)` refuses are replaced in place (a plain number typed after `!d ` is the token, so `!d 3 people hired` becomes `!d ab12-<n> people hired` and the `3` is gone); a repeat of an own token with the same text is one decision, with
+    another text it is renumbered; then the folder line is added when own-prefix decisions are left; a note of another
+    folder is never changed (`Foreign`); no numbers left keeps the markers (`Unnumbered`). `DecisionEdits(Text, Set,
+    Folder)` (`Set` per marker `DecisionSet(Index, Old, New)`, `Changed`, `Noteworthy`). `DecisionNumbering.Number`
+    (Core, under the caller's lock): `Sync`, keeps an own token that this note owns or whose owner's paragraph has
+    exactly this text (a copy), reserves through `ReserveDecisionNumbers(prefix, count, taken)` (one `BEGIN IMMEDIATE`
+    transaction, one shared counter for every prefix: the first free run above it, stepping over the own prefix's
+    numbers in use and `taken`; never reused; none left: `null`); `null` on any failure, over `MaxNoteBytes`, or nothing
+    to tell. `NumberWritten(index, store, folder, name[, out numbered])` numbers a note after a write that was not a save
+    (`ReadForEdit`, then `SaveIfUnchanged`); the overload with `Func<DecisionFolder?>` asks for the folder only when the
+    note holds a marker. **Ownership and copies**: `Sync` keys each row by `(prefix, number)` and `AssignDecisionOwners`
+    gives an unowned key to the holder with the oldest stored write (then name); the same key with the same text in
+    other notes are copies (`Decision.Places`, no marker stripped), with another text it is renumbered there on the next
+    save. **Clash** (`decision_folders`): a note with a foreign `decision-folder::` GUID whose markers use the own
+    prefix gives that GUID a random alias (unlike the own prefix and every stored prefix and alias) once; its decisions
+    are keyed as `<alias>-<n>` and its file is never changed. `Main` shows grey `p.decision-clash` (`role="status"`)
+    `Notes from another folder also use the decision prefix <p>. Here they show as <alias>.` with `Dismiss`, once per
+    GUID (`DesktopState.TakeDecisionClashes` sets `warned` through `MarkDecisionFolderWarned`). It reads them off the
+    dispatcher and nothing waits for it, only while `DesktopState.DecisionClashesDue` (`TagIndex.HasUnwarnedDecisionFolders`,
+    an in-memory flag the last `Sync`, `DecisionFolderAliases` or `MarkDecisionFolderWarned` set; `Program` calls
+    `CheckDecisionClashes` after the migration, so a clash another process stored counts) is true, so a start or state
+    change without a clash reads nothing. **Migration**
+    (`DecisionMigration.Run`, `Program.cs` calls `DesktopActions.MigrateDecisions` after `ConvertTodoMarkers`, before
+    the first numbering): unless `migrated`, every readable plain note with a legacy marker and no foreign GUID gets
+    `#!d<n>` -> `!d <prefix>-<n>`, bare `#!d` -> `!d <prefix>-<fresh n>` and the folder line, its old bytes kept as a
+    history version first (`SaveIfUnchanged(..., history)`); references stay. Another folder's, oversized or unreadable
+    notes count as done; with no failure (a write, the history, a change in between, a note not strict UTF-8) the file
+    is marked migrated, else the next start runs again. **Write paths**: `DesktopState.NumberDecisions` (under
+    `indexGate`) for `SaveNote`/`RestoreVersion`, `NoteToday`, `TriageAppend`, `TriageToNote`, the briefing, the link
+    rewrites of `RenameNote` and merge (`Numbered`); `DesktopState.NumberWritten` after capture, import and the day's
+    end (job 351: `DecisionNumbering.NumberWritten` takes a required `NoteHistory` and keeps the previous bytes as a
+    version before its write; a failed keep returns `false` and writes nothing; `TriageAppend` onto an existing note
+    passes `HistoryStore` only when `Numbered` changed the appended text); both keep `DecisionNumbersRanOut` (red
+    `p.decision-notice`, `role="alert"`, while set), and `NoteEditor`
+    shows `Saved[ <name>]. <DesktopActions.DecisionNoticeText>` in red after a save with unnumbered markers or a note of
+    another folder (`Saved. Decisions in notes from another folder are not numbered.`). The CLI numbers after
+    `capture`, `dayend`, `new` and `import` (only when `decision-folder.json` reads fine; a failure leaves the text, exit
+    code unchanged; job 351: the numbering write keeps a version in `.history/` through a
+    `NoteHistory(session.Notes, now().ToUniversalTime)`). Sensitive notes never number. Rename and Move call
+    `MoveDecisionOwners`. **View**:
+    `DecisionsView.TryNormalizeTag`; `Build(index, store, tag, zone)` as job 343 (`InvalidTag` without opening the
+    index; `Date` the title's leading `yyyy-MM-dd`, else the last write day in `zone`; `People` resolved through
+    `Aliases()`; sorted by date descending, note, line), each `Decision` with `Label` (`1234` own, `ab12-1234` other or
+    an alias), `Reference` (`#!d` + label) and `Places`; `Find(index, store, DecisionRef, zone)` gives the one owned
+    decision (`LabelOf(prefix, n, own)`). Sensitive notes never appear. The editor mirrors the parser in
+    `editor/src/decisions.js` (see Page editor).
+  - **Glossary** (job 380, `GlossaryParser.cs`, `GlossaryView.cs`): `GlossaryParser.Parse` finds `Term:: meaning` lines
+    outside fences: column 0 an upper-case letter (`char.IsUpper`, so lower-case attribute keys never count), the text
+    before the first `::` not ending in whitespace and, collapsed, 1 to 100 chars without a backtick, `[`, `]` or `#`;
+    the rest trimmed and collapsed, 1 to 400 chars; distinct by upper-invariant term and meaning, first spelling kept,
+    `Line` 0-based. `AttributeParser` is unchanged, so `API:: x` near the top still shows in the attribute box.
+    `note_glossary(note, line, term, term_key, meaning)` (primary key `(note, line)`, `term_key` = `GlossaryParser.Key`,
+    the upper-invariant term) is written and pruned like `note_decisions`; `TagIndex.Glossary()` reads it for notes with a
+    stored time. `GlossaryView.Build(index, store, filter)` (`Found`, `Empty`, `NoMatches`, `TooLong` over 200 trimmed
+    chars without opening the index, `IndexUnreadable`): one `GlossaryTerm` per `term_key` (the first meaning's
+    spelling), meanings by note ignoring case, then ordinal, then line, terms ignoring case, then ordinal;
+    `Narrow(view, filter)` is the pure in-memory filter (term or any meaning contains the trimmed filter, ignoring
+    case; all meanings kept). Desktop: `GlossaryPanel` (`section.page.glossary-panel`, `Page.Glossary`, palette
+    `/glossary [filter]`) loads `DesktopState.Glossary("")` once and on `State.Changed`, and narrows while typing in
+    `input.glossary-filter` (no index read); `dl.glossary-rows` with `dt.glossary-term` and one `dd.glossary-meaning`
+    (text plus a `note-button` to `RequestOpen`) per meaning, at most 200 terms then grey `… <n> more`; grey
+    `Loading…`, `No terms yet. Write Term:: meaning in a note.`, `No terms match "<filter>".`, red
+    `Can't read the glossary.`. The editor: `NoteEditor` calls `DesktopState.GlossaryTitles(sync: !Sensitive)` after
+    each decision-title load and passes at most 500 `[term, title]` pairs (longest first; title one
+    `<meaning> (<note title>)` line per meaning, at most 20, then `… <n> more`, all through `OneLine`/`NoteName`) to
+    `ContextEditor.setGlossary`; `editor/src/glossary.js` (DOM-free, `glossaryMatches` test hook) matches them
+    case-sensitive, whole-word, left to right, longest first, and `view.js`'s glossary plugin draws
+    `span.glossary-term` decorations with the native `title`, skipping code blocks and code marks; the meta
+    transaction is out of history, so text, dirty state and undo stay. Test hooks `glossaryDecorationsJson`,
+    `glossaryMetaJson`.
   - **Similar notes** (job 268, `SimilarNotes.cs`): `SimilarNotes.TitleKey(name)` is the last segment's
     letter-or-digit runs, lower-cased invariant, joined by one space. `TitleMatch(a, b)`: no letter in either key is
     `None`; equal keys `Same`; keys equal once digits are removed (and different) `None`; a key under 5 characters
@@ -272,8 +378,11 @@ Every factory agent reads this file before working on Context. Keep it short and
     `Booked`), `Arrival`, `Leaving` (only when `HasLeft`), `Left` (`TimesBalance.ReadTarget` minus
     `TimesDay.WorkTimeAt(now)`: `WorkTime` plus `now - last entry` while `IsWorking` and `now` is after it; can be
     negative) and `Checkpoint` (`TimesCheckpoint(WorkItem, Name)`: the last checkpoint with no later checkpoint, break
-    start or leaving; else null). `FormatLeft` is Times' `H:mm`, truncated to whole minutes, `-` for negative, `0:00`
-    for zero. It is not part of `CurrentView`: `context current` reads it for `today()` and `now()`, the desktop through
+    start or leaving; else null), and (job 383) `State` (`TimesNowState`: `Left` once left, `Working` while
+    `IsWorking`, else `OnBreak` for a booked day; `Out` for every other kind). `FormatLeft` is Times' `H:mm`, truncated
+    to whole minutes, `-` for negative, `0:00` for zero. Booking arguments, the name clean-up (`CleanName`, also
+    `MeetingNote.BookingName`'s) and the result texts (`Outcome`, also `MeetingNote.BookingOutcome`'s) are in
+    `TimesBooking.cs` (job 383). It is not part of `CurrentView`: `context current` reads it for `today()` and `now()`, the desktop through
     `DesktopState.TimesNow()` (see Sidebar Times).
     **Meeting prep** (job 160, `MeetingPrep.cs`): `Related` (parallel to `Appointments`, same count and order) holds
     up to `MeetingPrep.MaxRelated` (3) `RelatedNote(Name, Tags, Words)` per appointment (the 3-argument `Related`; the
@@ -296,8 +405,8 @@ Every factory agent reads this file before working on Context. Keep it short and
     `[d 00:00, d+1 00:00)` plus zero-length events starting on `d`, sorted all-day first, then start, then title
     (ordinal ignoring case), and the names of unreadable files (IO/access error, `FormatException`, too large).
     `IcsParser.Parse(text, zone)` scans linearly (no regexes): unfolds lines starting with space/tab, matches
-    names ignoring case, unescapes `\n \N \, \; \\`, reads `SUMMARY`, `LOCATION`, `DTSTART`, `DTEND`, `STATUS`, `CLASS` of
-    each `VEVENT` (nested components like `VALARM` ignored). Times: `…Z` (UTC), `;TZID=` (unknown id = local),
+    names ignoring case, unescapes `\n \N \, \; \\`, reads `SUMMARY`, `LOCATION`, `DTSTART`, `DTEND`, `STATUS`, `CLASS`, the `ORGANIZER`
+    `CN` and the `ATTENDEE` `CN`/`ROLE` (job 483) of each `VEVENT` (nested components like `VALARM` ignored). Times: `…Z` (UTC), `;TZID=` (unknown id = local),
     floating (local), `;VALUE=DATE` (all-day, `DTEND` exclusive). No `DTEND`: ends at start (all-day: one day).
     Skips `STATUS:CANCELLED`, private events (job 227: `PRIVATE` or `CONFIDENTIAL`, trimmed, ignoring case, on any
     `CLASS` line; always on, no setting, so they never reach the sidebar, `/meeting`, `context current`, review or
@@ -432,7 +541,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     sensitive note `Make plain` and `Lock` instead of `Open in default editor`; both mark and make-plain ask in a
     `ConfirmDialog` and need a saved note.
   - **Rules (tests):** no file in `src/Context.Core/` or `src/Context/` mentions `AesGcm`, `ECDiffieHellman`,
-    `IKeyStore` or `SealedNote`; `DllImport`/`LibraryImport`/`extern ` appear only in `MacKeyStore.cs`, `OutlookComSource.cs`, (job 260, 282) `MacGlobalHotkey.cs` and (job 334) `SessionEndWatcher.cs`; `X509Store`
+    `IKeyStore` or `SealedNote`; `DllImport`/`LibraryImport`/`extern ` appear only in `MacKeyStore.cs`, `OutlookComSource.cs`, (job 260, 282) `MacGlobalHotkey.cs`, (job 334) `SessionEndWatcher.cs` and (job 367) `MacLicenceStore.cs` and `WindowsLicenceStore.cs`; `X509Store`
     and `CngKey` only in `WindowsKeyStore.cs`; no test references `WindowsKeyStore`, `MacKeyStore` or
     `PhotinoFileDialog` (tests use `FakeKeyStore`, which counts `Agree` and can throw, and `FakeFileDialog`), so
     `dotnet test` never touches a real key store, Keychain or file dialog; no new NuGet package.
@@ -443,6 +552,27 @@ Every factory agent reads this file before working on Context. Keep it short and
     on the first machine.
   - **Manual checks (no test can cover them):** on macOS and on Windows run setup, mark, open (the OS prompt
     appears), lock, restart, restore from the `.pfx`.
+- **Suite Pro** (job 367, desktop only): one licence for Times and Context, read byte for byte as Times#39 writes it.
+  Core holds ports of Times' `src/Times/Licence*.cs` and `Pro.cs`: `LicenceKey.TryVerify` (`CTX1-<b64url payload>.<b64url
+  sig>`, at most 1024 chars, ECDSA P-256 over the payload bytes in P1363 format, checked before the JSON is parsed;
+  Times' fixed refusal reasons, never the key), `LicencePublicKeys` (`FromTable` drops the whole table when a PEM holds a
+  private key, skips non-P-256 keys, bad ids and second PEM blocks), `LicenceRevocations`, `LicenceActivationFile`
+  (`<ApplicationData>/SuitePro/activation.json`, `{"format":1,"licenceId","licensee","updatesUntil"}`, written through
+  `PrivateFile` temp + move, `0700`/`0600`, read through `BoundedFile` at 4 KiB; shown only, never trusted), `ILicenceStore`
+  (`UnsupportedLicenceStore`) and `Pro` (`IsUnlocked`: the stored key verifies, is not revoked and `until` >= the build
+  date from `BuildInfo.BuildDate`, the `BuildDate` assembly metadata of `Directory.Build.props`, `-p:BuildDate=`
+  overrides; the status is read once and cached until `Forget()`, which `ActivatePro`/`RemovePro` call; `LockedHint`
+  without Times' CLI line). **The key table (`LicencePublicKeys.Embedded`) and the revocations must match Times'
+  compiled lists, and the licensee name rule (`LicenceKey.IsValidName`, a copy of Times' title rules) must match Times'; change both apps together.** The files are verify-only: no private key import, no signing, no
+  `HttpClient` (`DesktopSourceTests`). Desktop: `MacLicenceStore` (Keychain generic password `Suite Pro licence`/`key`,
+  access list only the resolved apphost, refuses the shared `dotnet` host) and `WindowsLicenceStore` (Credential Manager
+  `Suite/ProLicence`, UTF-8 blob), picked by `Program.cs` only; `DesktopState.ProStatus()` (off the UI thread, behind
+  `Loading…`), `DesktopActions.ActivatePro(key)`/`RemovePro(confirmation)`, the *Suite Pro* section (before job 396's *Version*) in
+  `SettingsPanel` (`h3#pro-heading`, `p.pro-state`, `input.pro-key` password with no value, `button.pro-activate`,
+  `button.pro-remove`) and `ProLockedHint` (`Feature`, `OnOpenSettings`; `Main.OpenProSettings` opens Settings and
+  focuses `#pro-heading`). No feature is gated yet. Tests use `FakeLicenceStore` and `TestLicences` (fresh P-256 keys,
+  signing only in the test projects, in `tests/Context.Tests`, linked into `Context.Desktop.Tests`); no test names the
+  real stores.
 - **Note history** (job 174, `NoteHistory.cs`, `TextDiff.cs`, desktop only): `NoteHistory(NoteStore, utcNow)` keeps a
   note `<folder>/<Title>.md`'s versions in `<folder>/.history/<Title>/<id>.md` and a sensitive `<Title>.ctxs`'s in
   `<root>/.history/<Title>/<id>~<sealed title>.ctxs` (`<id>` = `yyyyMMdd'T'HHmmssfff'Z'[-n]` from the clock;
@@ -452,7 +582,10 @@ Every factory agent reads this file before working on Context. Keep it short and
   follow a link or reparse point and list only regular files with a valid name (newest first, `NoteVersion`).
   `NoteStore.SaveIfUnchanged(..., history)` keeps the previous bytes after the version check, before the move; only
   `DesktopActions.SaveNote` and the link rewrites of `DesktopActions.RenameNote` (job 206, always a version, no
-  `KeptWithin` gap) pass one (capture, day's end, briefing, import and the CLI keep none). `Rename`/`Move`
+  `KeptWithin` gap) pass one, and (job 351) every decision-numbering write after a write that was not a save
+  (`DecisionNumbering.NumberWritten`, desktop and CLI) and a `TriageAppend` that numbers; plain capture, day's end,
+  briefing, import and other CLI writes keep none. So the CLI also creates `.history/` (the todo marker conversion
+  and, job 351, a decision numbering), which a backup or sync of the root picks up. `Rename`/`Move`
   move `.history/<Title>/` along (never over an existing one; moved back when the note move fails); only `DeleteNote`
   passes `removeHistory: true` to `Delete`/`DeleteSensitive`. `List()` drops top-level dot-files. Sensitive: a save
   copies the old sealed file byte for byte (zero `Agree`); a rename seals the new file, moves the history (a clash
@@ -501,11 +634,18 @@ Every factory agent reads this file before working on Context. Keep it short and
     (`MaxTempPrefixBytes`), so a long multi-byte title stays under the 255-byte file name limit. `context import <path>` reads a
     file outside the root (at most 5 MB, never changed) and stores it as the note
     `NormalizeTitle(file name)` via `NoteStore.Save` (create, or replace an existing note through temp + move);
-    the answer says to delete the source. The desktop does both through `DesktopActions` (see Import and export).
+    the answer says to delete the source. Job 385: both front ends first refuse a source whose file name doesn't end
+    in `.md` ignoring case (`NoteStore.IsImportSource`; `Can't import a file that isn't .md: <path>`), and
+    `ReadImport` throws `SpecialImportFileException` (not an `IOException`) for a file that reports length 0 (an empty
+    file, a FIFO, `/dev/null`; never opened, so a FIFO never blocks) or reads empty: `Can't import an empty or special
+    file: <path>`. `Save(title, content, createOnly: true)` never replaces: an existing plain note (ignoring case), also
+    one that appears before the move (`File.Move(overwrite: false)`), throws `NoteTakenException` (an `IOException`
+    with the note's `Name`) and changes nothing; the test hook `BeforeSaveMove` runs just before the move, after which
+    `Save` checks the sensitive names again (`NoteExistsException`). The CLI still replaces without asking. The desktop does both through `DesktopActions` (see Import and export).
     `Rename(name, newTitle)` finds `name` through `TryFind` (never a path), normalizes and validates `newTitle` like
     `Create` (`ArgumentException` with the `ValidateTitle` text), throws `NoteExistsException` when another note has
     that title ignoring case (a case-only rename of the same note is allowed), moves the file with
-    `File.Move(..., overwrite: false)` (bytes and `# Title` line unchanged; `[[links]]` elsewhere are not rewritten here; the desktop `RenameNote` does that) and
+    `File.Move(..., overwrite: false)` (bytes and `# Title` line unchanged; `[[links]]` elsewhere and the title line are not rewritten here; the desktop `RenameNote` does that, job 353) and
     returns the new `NoteInfo`, the note itself when the title is exactly its name (nothing written), or `null` when no
     note matches. `Delete(name)` deletes the file `TryFind(name)` found and returns true, else false (nothing deleted,
     never anything outside `List()`). There is no trash; only the desktop uses them (no command-line command).
@@ -543,17 +683,17 @@ Every factory agent reads this file before working on Context. Keep it short and
     ends): `No template called <name>. Templates: <a>, <b>.` / `No template called <name>. Add one as templates/<name>.md.`,
     `Can't read template <name>.`, `Template <name> is too big.`, `templates is sensitive, so its templates can't be used.`,
     plus the `CreateNote` title texts.
-  - **Attachments** (job 177, `NoteAttachments.cs`, desktop only): images (PNG, JPEG, GIF, WebP) and PDFs live in
+  - **Attachments** (job 177, `NoteAttachments.cs`, desktop only): images (PNG, JPEG, GIF, WebP), PDFs and (job 384) Excalidraw drawings live in
     `<level folder>/.attachments/<name>` (the folder of the note file; `List()` never lists it, it starts with `.`).
     `CleanName` is the one stored-name rule (last segment, lower-case `[a-z0-9]` extension, stem `[A-Za-z0-9_-]` with
     `-` runs collapsed, leading `-` trimmed, cut to 100, trailing `-` trimmed, `attachment` for an empty or
     `ValidateTitle`-refused stem); `IsStoredName` checks that shape on a name itself; `ClashName(stem, n)` makes
-    `-2`..`-99` within 100. `Sniff` takes the type from magic bytes and requires the matching extension (no SVG/HTML).
+    `-2`..`-99` within 100. `Sniff` takes the type from magic bytes and requires the matching extension (no SVG/HTML); a `.excalidraw` name is `Excalidraw` only when its bytes are one JSON object (optional BOM, depth at most 64, nothing after it) whose top-level `type` is the string `excalidraw` (`MimeOf` `application/json`, not `IsImage`, linked as `![..](..)`).
     `Add(note, fileName, bytes)` (at most `MaxBytes` 10 MB; a note in `List()`; `.attachments` no link) writes a
     `0600` temp file in the folder, then a no-overwrite move, never touching the note or `context.db`.
     `TryResolve(note, src)` accepts only `.attachments/<stored name>`, a regular file inside the root, no link, at
     most `MaxBytes`, passing `Sniff`. `ImageSources(text)` (at most 20) and `LinkedNames(text)` (ordinal, followed
-    by `)` or a space, code included) never read files; both look only `MaxScannedName` (105) characters past each
+    by `)` or a space, code included) never read files; both look only `MaxScannedName` (111, `MaxExtensionLength` 10 for `excalidraw`) characters past each
     marker and keep distinct names in a `HashSet`, so a crafted note is scanned in linear time. A note linking more
     than `MaxLinkedNames` (100) names keeps every attachment: a `MoveWithNote` to another level changes nothing and
     throws `AttachmentMoveException` (the Failed text; a note never moves without its attachments) and `RemoveUnlinked`
@@ -568,7 +708,9 @@ Every factory agent reads this file before working on Context. Keep it short and
     to `Delete` (each deleted child folder's `.attachments`, never through a link) and then calls `RemoveUnlinked`
     (never throws). `DesktopActions.AttachFiles(name, count, files)` (one line per file in `ActionResult.Attached`,
     more than 10: `Drop at most 10 files.`; sensitive: `Attachments can't be added to a sensitive note.`, no key-store
-    call) and `OpenAttachment(name, src)` (a `TryResolve` PDF to the launcher, else `Can't open <name>.`). The page
+    call) and `OpenAttachment(name, src)` (a `TryResolve` PDF to the launcher; a drawing (`NoteAttachments.IsDrawingSrc`) only when the plain note's text lists it in `DrawingSources` and it resolves as `Excalidraw`; else `Can't open <name>.`).
+    **Pasted pictures** (job 435): `DesktopActions.PasteImages(name, count, files)` has `AttachFiles`' rules (shared `AttachEach`) but names each file `paste-yyyyMMdd-HHmmss.<ext>` from `localNow` (clash `-2`.. through `Add`), `<ext>` from the sniffed bytes (`png`, `jpg`, `gif`, `webp`; anything else, SVG and PDF included, `AttachUnsupportedText`), never the clipboard's name; `EditorInterop.OnPasteImages` raises only `ImagesPasted`, `NoteEditor.OnPasteImages`, `Main.AttachPasted` then `ShowAttachedAsync`.
+    **Drawings** (job 384, `ExcalidrawSvg.cs`): `NoteAttachments.DrawingSources(text)` is `ImageSources`' scan for `.excalidraw` sources (at most `MaxInlineDrawings` 20; `ImageSources` never holds one). `ExcalidrawSvg.Render(bytes)` (pure, never throws) draws the non-deleted `rectangle`, `ellipse`, `diamond`, `line`, `arrow` (fixed head), `freedraw` and `text` elements in order (fields `x y width height angle points strokeColor backgroundColor strokeWidth opacity text fontSize textAlign`; any other type, `files` and frames skipped; viewBox = bounds + 10), writing only `svg g rect ellipse polygon polyline path text tspan`, no `href`/`style`/`on*`, colours only `#rgb`/`#rrggbb`/`#rrggbbaa` or 1-20 lower-case letters (else stroke `#1e1e1e`, fill `none`), numbers finite and clamped to ±1e6 (else the element is skipped), arrowheads inside the bounds, text XML-escaped (controls dropped; a lone surrogate escape skips the element); `null` for bad JSON, depth over 64, no `elements` array, over 5000 elements, 5000 points in one or 100,000 in all, or an SVG over 5,000,000 chars. `DesktopState.InlineImages` adds each rendering drawing as `image/svg+xml`; `AttachFiles` inserts a rendering drawing as an image of its SVG, else a plain link. The editor (`view.js` `isDrawingSrc`, `^\.attachments\/[^/\\]+\.excalidraw$`) draws a drawing with a URL as `span.drawing` with the `img` and `button.drawing-open` `Open in Excalidraw` (`aria-label` `Open <alt> in Excalidraw`), whose click only calls `OnAttachment(src)` (no transaction); test hooks `isDrawingSrc`, `imageViewTest(editor)`. Context never writes a drawing file; it is redrawn when the note is reopened. The page
     makes one `OnDrop(count, files)` call per drop, gets `insertAttachment` per stored file and shows images from
     `blob:` URLs built from the bytes `NoteEditor` passes to `mount` (none for a sensitive note); the bundle blocks
     window `dragover`/`drop` at load. At load it also registers one window `contextmenu` listener that calls
@@ -599,6 +741,18 @@ Every factory agent reads this file before working on Context. Keep it short and
     drops the ids gets the same ids written again on the next start. `Complete(Guid id)`
     sets `Done` from the clock on that open todo in one read and write and returns it, or returns `null` and writes
     nothing (unknown id or already done). Done todos are never shown, reopened or pruned anywhere but the person page.
+    **Archive** (job 361): every write (`Add`, `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `Migrate` when it writes)
+    moves each todo with `Done < utcNow - ArchiveAfter` (30 days, strictly) into `<root>/todos-archive.json`
+    (`ArchiveFileName`, `ArchivePath`; same JSON format; an id already there is replaced in place, else appended; a
+    missing archive is created). The archive is written first (temp + move, `PrivateFile`), then `todos.json`; a failed
+    archive write keeps those todos in `todos.json` and the action succeeds; a failed `todos.json` write throws as
+    before (the todo is then in both files). A write with nothing to move never touches the archive. An archive that
+    can't be read, is over `MaxArchiveBytes` (20 MB, through `BoundedFile`), or has an entry without a valid `done` is
+    never written and nothing moves; neither is a merged archive that would be over the cap. `ListAllDone(out
+    archiveUnreadable)` gives both files' done todos in `ListDone` order (then `todos.json` before the archive), a
+    todo in both once as its `todos.json` copy; a bad archive gives only `todos.json`'s and sets the flag. `ListDone`
+    stays `todos.json` only, so `context todos`, current, review, standup, the done log and search never read the
+    archive. `BeforeWrite` (internal init, the target path) is the test hook. `DataWatcher.IsRelevant` includes it.
     **Recurring todos** (job 168): `TodoItem.Repeat` (`TodoRepeat?`, `TodoRepeat.cs`: `Daily`, `Weekly(DayOfWeek)`,
     `Monthly(1..31)`) is stored as the optional `repeat` string `day`, `monday`..`sunday` or `month-1`..`month-31`
     (written only when set, like `done`, so a list without recurring todos has the same bytes as before; not part of
@@ -660,7 +814,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     <note>.`) per skipped note. CLI: `Cli.MigrateTodos` runs it first and writes those lines to stderr (stdout and the
     exit code unchanged). Desktop: `Program.cs` calls `DesktopActions.ConvertTodoMarkers()` once before
     `todos.Migrate()`; a non-empty report is offered through `DesktopState.OfferConversion`/`TakeConversion` and `Main`
-    shows it in the status line (accent when lines changed, red otherwise).
+    shows it in the status bar (accent when lines changed, red otherwise).
     `TagIndex` stores them per plain note (`note_todos`); the note stays the only source. `NoteTodos.Load(store, index)`
     syncs and returns them; `NoteTodos.Merge(stored, notes)` gives the `TodoEntry` list both front ends show: by due date,
     on one date the `todos.json` todos first (`List()` order), then note todos by note name ignoring case, then ordinal,
@@ -739,14 +893,27 @@ Every factory agent reads this file before working on Context. Keep it short and
   error before the folder is read), `today` (the daily note, see Daily
   note: prints it like `note show`, creating it first when it is missing; a sensitive one is `Cli.SensitiveText`,
   exit 1; a failed write is `Can't write <name>.`, exit 1; no arguments, `--json` is a usage error),
-  `search <text...>` (job 170, see Full-text search: arguments joined with one space; `<name>\t<line number>\t<line>`
+  `search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text...>` (job 379: the options, any case and order, come
+  before the text; a bad or missing date or a repeated `--from`/`--to` is the usage error `Type: context search [--from
+  yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>.`, a start after the end the usage error `The start date is after the
+  end date.`, both before the folder is read; `#<n>` is a work item query; Times' folder is read only with `--times` or
+  `--json`; `--times` adds `times\t<yyyy-MM-dd>\t<#n or empty>\t<names joined ", ">\t<H:mm>` rows after the note
+  lines; `--json` always adds `times:[{date,workItem,names,minutes,open}]`, `workItem` null without one; after the
+  output `Can't read Times' folder.` and `Skipped <k> unreadable Times day file(s).` on stderr, exit 1. Job 170:
+  `search <text...>` (see Full-text search: arguments joined with one space; `<name>\t<line number>\t<line>`
   per hit, both through `OneLine`, exit 0, no hits no output; blank is the usage error `Type: context search <text>.`
   before the folder is read; too short `Type at least 3 characters to search.`, too long `Search text can be at most
   200 characters.`, bad db `Can't read context.db.`, all exit 1),
-  `decisions [tag...]` (job 180, see Decision log: arguments joined with one space as the tag; per decision
-  `<yyyy-MM-dd>\t<note>\t<people joined ", ">\t<text>`, each through `OneLine`, exit 0, none no output; an invalid
-  tag is the usage error `Type: context decisions [tag].` before the folder is read; bad db `Can't read context.db.`,
-  exit 1; `--json` is a usage error),
+  `decisions [--full] [tag...]` (jobs 180, 343, 349, see Decision log: arguments other than `--full` (any case) joined
+  with one space as the tag; per decision `<yyyy-MM-dd>\t<#!d1234, #!dab12-1234 or empty>\t<note name>\t<people joined
+  ", ">\t<headline>`, each through `OneLine`, `--full` the whole text instead of the headline, exit 0, none no output),
+  `decisions <reference>` (job 349: `1234`, `#!d1234`, `ab12-1234` or `#!dab12-1234`, any case; prints `#!d<ref>`,
+  `Note: <name>`, `Date: <date>`, `People: …`, `Also in: <notes joined ", ">` when there are copies, a blank line, then
+  each text line through `OneLine`, exit 0; an unknown one `No decision #!d<ref>.`, exit 1). A reference mixed with
+  other arguments, or an invalid tag, is the usage error `Type: context decisions [--full] [tag] or context decisions
+  <reference>.` before the folder is read; bad db `Can't read context.db.`, exit 1; `--json` is a usage error;
+  `decisions` creates a missing `decision-folder.json`), `capture`, `dayend`, `new` and `import` number the written
+  note's `!d` markers (job 349, see Decision log),
   `dayend [today|yyyy-MM-dd]` (job 171, see Day's end: `DayEnd.CloseDay` for today or that day, printing
   `Updated <D>.` and `Moved <n> todo(s) to <D+1>.`, exit 0; a sensitive D or D+1 note `Cli.SensitiveText`, a bad
   `todos.json` `Can't read todos.json.`, a failed write `Can't write <name>.`, all stderr only, exit 1; any other or a
@@ -755,11 +922,20 @@ Every factory agent reads this file before working on Context. Keep it short and
   `todos.json` still prints the text with its `- Can't read todos.json.` lines, writes `Can't read todos.json.` to
   stderr and exits 1; any argument, `--json` too, is the usage error `Type: context standup.` before the folder is
   read; writes nothing apart from the migrate),
-  `meeting <n>` (job 167, see Meeting note: prints the note for appointment `n` of today's `current` list like
-  `note show`, creating it first; no appointments is `There are no appointments today.`, a number beyond them
-  `There is no appointment <n> today.`, a sensitive one `Cli.SensitiveText`, a failed write `Can't write <name>.`, all
-  exit 1; a missing or non-number argument (ASCII digits, at least 1) or `--json` is a usage error; it fetches the feed
-  once and never opens `context.db`),
+  `meeting [<n>|<H:mm>|<title...>] [--book]` (jobs 167, 381, see Meeting note: prints the note like `note show`,
+  creating it first; `MeetingNote.Select` picks: no argument (or a blank one) the running timed appointment, else the
+  next timed one today (`There is no current or next appointment today.`); a single all-digits argument is number `n`
+  of today's `current` list (`There is no appointment <n> today.`; `0` or an overflow is the usage error
+  `Cli.MeetingNumberForm`); `H:mm`/`HH:mm` the first timed one running then (`There is no appointment at H:mm
+  today.`); other words, joined by one space, a title (exact ignoring case, else contains; `There is no appointment
+  called <text> today.`); no appointments is `There are no appointments today.`, a sensitive one `Cli.SensitiveText`, a
+  failed write `Can't write <name>.`, all exit 1. `--book` (any position and case, once; not with `--json`, which is a
+  usage error) then runs Times through the injected `ITimesRunner` (`Program` passes `TimesProcessRunner`, 10 s; tests
+  `FakeTimesRunner`) with `MeetingNote.BookingArguments`: `checkpoint`, `H:mm`, `#<position>` when the note's first
+  work item is on `TimesProjects.Read(timesFolder)`, then `BookingName` (one-line title without work item tokens,
+  collapsed, leading `#`/`-` dropped so Times never reads a project or an option, max 200, else `Meeting`); success adds `Booked <H:mm> <name> in Times.`, a failure (`BookingOutcome`:
+  not installed, timed out, `Times refused the booking: <first output line>`, all-day) is one stderr line and exit 1
+  after the printed note; it fetches the feed once and never opens `context.db`),
   `new <title...> [--template <name...>]` (job 165: title words joined with one space; `--template` matched ignoring
   case; prints `Created <name>`; with a template see Templates, without one the plain `# <title>\n` note through
   `Create`; an invalid title or an existing note gives the `ValidateTitle` text or `Note <name> already exists.`, every
@@ -780,7 +956,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   `version`, `todos`, `notes`, `note show`, `tags`, `find`, `search`, `current`, `review` and `item` write one compact object + `\n`
   (`CliJson.cs`, `Utf8JsonWriter` with the default encoder, so `+ & ' <` and non-ASCII are `\uXXXX`): `{version}`,
   `{todos:[{due,time,text}]}` (`time` `HH:mm` or `null`), `{notes:[{name,locked}]}`, `{name,text}`, `{tags:[{tag,count}]}` or `{tag,notes:[]}`,
-  `{key,value,notes:[]}` (`find`), `{query,results:[{note,line,text}]}` (`search`; `line` an int), `{today,appointments:[{start,end,allDay,
+  `{key,value,notes:[]}` (`find`), `{query,results:[{note,line,text}],times:[{date,workItem,names,minutes,open}]}` (`search`; `line` an int; job 379 `times`), `{today,appointments:[{start,end,allDay,
   title,location,related:[{name,tags,words}]}],calendar:{status,cachedAt,unreadableFiles},due:[{due,text,overdue}],linkedNotes:[{name,tags}],
   times:{arrival,leaving,leftMinutes,checkpoint:{workItem,name}}}` (job 277: `times` `null` for None and Unreadable, which
   has plain's stderr line and exit code; `leaving` `null` until left, `leftMinutes` an int, can be negative; absent = `null`, tags raw without `#`, times `yyyy-MM-ddTHH:mm:sszzz` in the zone; `due`/`linkedNotes` `null` when
@@ -812,14 +988,26 @@ Every factory agent reads this file before working on Context. Keep it short and
   code block with that `params`. No text is ever escaped on save (`markdown.js` writes `node.text` as is; the parser
   keeps `\*` and `&amp;` as their source characters through `keep_escapes`, so they show raw and round-trip). The two toggles are also run by the `div.format-bar` toolbar (`EditorInterop.ToggleInlineCodeAsync` /
   `ToggleCodeBlockAsync`, shown only while mounted and not locked). Enter in a code block is a newline (also in a list
-  item); the block input rules carry `inCodeMark = false`. `src/highlight.js` (DOM-free; `lowlight` 3.3.0 MIT and
+  item); Tab in a code block (job 447, `indentCode`/`outdentCode` before the list bindings, also inside a list item) adds two spaces at the caret or at the start of each touched line and Shift-Tab removes up to two spaces or one tab; Esc there lets the next Tab or Shift-Tab move focus on (`escapePlugin`; test hook `keySequenceMarkdown`); the block input rules carry `inCodeMark = false`. `src/highlight.js` (DOM-free; `lowlight` 3.3.0 MIT and
   `highlight.js` 11.11.2 BSD-3, only the 11 languages of its `Languages` table, no auto-detection) gives `tokens(text,
   lang)`, drawn as class decorations by the `codeHighlight` plugin for the blocks `changedCodeBlocks` names (over
-  20,000 chars stay plain). The non-Mermaid code-block view has a header with `select.code-language` (replaces the first
+  20,000 chars stay plain). Long code lines wrap at the block's edge (job 438: `pre-wrap` +
+  `overflow-wrap: anywhere`, also in `NoteHtml`; display only, text, Markdown and Copy unchanged). The non-Mermaid code-block view has a header with `select.code-language` (replaces the first
   params word, one undo step) and `button.code-copy` (`copyText`: clipboard, else `execCommand("copy")`). Colours are
-  the `--code-*` variables in both theme blocks of `app.css`. Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` is typed first; the key runs `editorKeys`, then `baseKeymap`)
+  the `--code-*` variables in the theme blocks of `app.css`. Theme (job 341, `src/theme.js`): `setTheme(name)` sets
+  `data-theme` on `document.documentElement` for `light`/`dark` and removes it otherwise; `app.css` has
+  `:root[data-theme="light"]` (`color-scheme: light`, the first `:root {` block's light variables),
+  `:root[data-theme="dark"]` (`color-scheme: dark` and the same dark variables as the media block, kept equal by
+  `DesktopSourceTests`) and `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {…} }`; no other
+  `.css` under `wwwroot/` (but `commandbar/`, which follows the OS) or `editor/src/` queries `prefers-color-scheme`,
+  and text fields use `color-scheme: inherit`. Each Mermaid render message carries `theme` (`currentMermaidTheme()`:
+  `mermaidTheme(dataTheme, prefersDark)`, a pure test hook: `dark` for `data-theme="dark"`, or no `data-theme` and a dark
+  system, else `default`); the frame re-initializes Mermaid per render with it, anything but `dark` counting as
+  `default`. Drawn diagrams are not redrawn on a change. Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` is typed first; the key runs `editorKeys`, then `baseKeymap`)
   and `typedAtMarkdown` (`⟦ ⟧` mark the selection, a lone `⟦` the caret), `changedCodeBlocksJson`, `tokensJson`,
   `languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a promise. `node_modules` is ignored and `editor/**` is excluded from the C# project.
+  A package change (a `.csproj`, a lock file, `editor/package.json` or `THIRD-PARTY-LICENSES.txt`) also updates the
+  root `DEPENDENCIES.md` (one row per name + version with licence, `Use` and licence link); `DependencyListTests` checks it.
 - **Build:** `dotnet build` (must stay at 0 warnings)
 - **Strong name:** (job 161) every assembly is public-signed (`PublicSign`) with the committed `Context.snk`, which
   holds the public key only; no private key exists anywhere, so no real signing happens. Its purpose is that
@@ -833,6 +1021,20 @@ Every factory agent reads this file before working on Context. Keep it short and
   (`RestoreLockedMode`), so a lock file that doesn't match fails CI and the release; locally restores update them.
   A package change has to commit the updated lock files (run `dotnet restore`). `PackageLockTests.cs` checks them.
 - **Test command:** `dotnet test`
+- **Hang timeout (job 491):** both test `.csproj` files set `VSTestBlameHang` `true`, `VSTestBlameHangTimeout` `60s`
+  and `VSTestBlameHangDumpType` `none`, so plain `dotnet test` (locally and in CI, `ci.yml` unchanged) aborts a run
+  in which a test runs 60 s and prints that test's name; no dump is written. Desktop tests and fakes never block a
+  thread without a bound: no `.Wait()`/`.WaitOne()` without a timeout, no one-argument `SpinWait.SpinUntil(`, no
+  `.GetAwaiter().GetResult()` without `.WaitAsync(` in its statement (`BoundedWait.Result(task, bound, what)`), no
+  `await` while a `Monitor` is held (`GateHold.Take(gate)` holds it on its own thread); a bound that runs out throws
+  a message naming what it waited for. Recorded JS calls are read on the renderer's dispatcher
+  (`DesktopFixture.JsCalls(identifier?)`, `EditorJs.Calls`), never by enumerating `JSInterop.Invocations` from the
+  test thread. Every event a test fires on an element it found goes through `StaleClick` (`ClickAsync`/`InputAsync`/...,
+  `FireAsync(cut, finder, fire)`, or the blocking `Fire(finder, fire)` instead of bUnit's synchronous `Click()`), which
+  finds the element again when a render dropped its handler; finding and firing inside `cut.InvokeAsync` needs none.
+  Element reference ids are read from the component's field (`ElementRefs.Id<TComponent, TRoot>(cut, path)`), never
+  from the markup's `blazor:elementReference`. `UnboundedWaitSourceTests` checks the waits, the events and the csproj
+  properties.
 - **CI:** `.github/workflows/ci.yml` (GitHub Actions, `ubuntu-latest`) runs on every push to `develop` and `main`
   and on every pull request: `dotnet restore`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`, at the repo root.
   Read-only token, no secrets, actions pinned to commit SHAs; `CiWorkflowTests.cs` checks the file as text.
@@ -911,7 +1113,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     code on every installed copy. The repository URL is fixed in every installed copy: never rename, transfer or
     delete the repository or the account while installed copies exist (whoever registers the old name afterwards
     controls their update feed); ship a build with the new URL first. No token is embedded in the app; while the repository is private the
-    unauthenticated updater finds nothing and stays silent. The installer cannot run in `dotnet test`: after a change
+    unauthenticated updater finds nothing and stays silent apart from the Settings *Version* section and `.logs/update.log` (job 396). The installer cannot run in `dotnet test`: after a change
     to the desktop jobs, the next develop run is the real check.
   - **Signing (macOS only):** the switch is the repository variable `MACOS_SIGNING` (empty, `off` or `on`, exact
     case). `vars.` appears only as `vars.MACOS_SIGNING` in the job-level `env:` of `release` and `desktop-macos`;
@@ -965,11 +1167,11 @@ Every factory agent reads this file before working on Context. Keep it short and
     assembly is public-signed with the committed `Context.snk`, see **Strong name**). `Context` grants only
     `Context.Tests` and `Context.Desktop` only `Context.Desktop.Tests`, the same way; no `InternalsVisibleTo` is name-only.
     It holds the note files in `NoteStore.cs`, the todo list in `TodoStore.cs`, picking a todo by its text in `TodoPicker.cs`, todos inside notes in `NoteTodoParser.cs` and `NoteTodo.cs`, topics for the next 1:1 in `TopicParser.cs` and `MeetingTopics.cs`, review dates in `ReviewDateParser.cs` and `NoteReviews.cs`, work items in `WorkItemParser.cs`, `WorkItemView.cs` and `GitCommitLog.cs`, the desktop open request in `DesktopRequest.cs`, tag parsing in `TagParser.cs`, the shared HTML page of a note in `NoteHtml.cs`,
-    `[[note link]]` parsing in `NoteLinkParser.cs`, link rewriting on rename in `NoteLinkRewriter.cs`, `@[person]` parsing and the `people` page names in `PersonParser.cs`, person aliases in `PersonAliases.cs`, `key:: value` parsing in `AttributeParser.cs`, the page types in `PageTypes.cs`, the SQLite tag and link index (with `NoteLink`, `NameLookup`) in `TagIndex.cs`, the desktop's recently opened notes (`recent.json`) in `RecentNotes.cs`, its pinned notes (`pinned.json`) in `PinnedNotes.cs`, the `.ics` parser and `Appointment` in `IcsParser.cs`, recurrence rules in `Recurrence.cs`, the calendar
+    `[[note link]]` parsing in `NoteLinkParser.cs`, link rewriting on rename in `NoteLinkRewriter.cs`, the title line rewrite on rename in `NoteTitleLine.cs` (job 353), `@[person]` parsing and the `people` page names in `PersonParser.cs`, person aliases in `PersonAliases.cs`, `key:: value` parsing in `AttributeParser.cs`, the page types in `PageTypes.cs`, the SQLite tag and link index (with `NoteLink`, `NameLookup`) in `TagIndex.cs`, the desktop's recently opened notes (`recent.json`) in `RecentNotes.cs`, its pinned notes (`pinned.json`) in `PinnedNotes.cs`, the `.ics` parser and `Appointment` in `IcsParser.cs`, recurrence rules in `Recurrence.cs`, the calendar
     folder reader and `CalendarDay` in `CalendarStore.cs`, the secret link file in `CalendarLink.cs`, the
     download and cache in `CalendarFeed.cs`, the display sanitizer in `SafeText.cs`, bounded file reads (`BoundedFile.cs`, managed code only: a file that reports length 0 is returned empty without being opened, so a FIFO named `x.md` never blocks; an opened stream that can't seek is refused; over the cap it throws `FileTooLargeException : IOException` (`Too large.`); job 275: every full read of `.ics` files and the feed cache (`CalendarStore.ReadText`, `MaxFileBytes`), `todos.json` (`TodoStore.MaxFileBytes`, 5 MB; a directory named `todos.json` can't be read), `calendar-link.txt` (`CalendarLink.MaxFileBytes`, 4096) and notes (`NoteStore.Read`) goes through it; Core has no P/Invoke, checked by `CoreDependencyTests`) and the view data steps
-    `CurrentView.cs` (the current view; meeting prep in `MeetingPrep.cs`), the daily note in `DailyNote.cs`, meeting notes in `MeetingNote.cs` (the agenda carry-over in `MeetingCarryOver.cs`), the Mail digest's rules in `MailDigest.cs`, note templates in `NoteTemplates.cs`, the done log in `DoneLog.cs` (job 293), the inbox capture in `Inbox.cs` (its triage queue, remove and snooze in `InboxTriage.cs`), the day's end in `DayEnd.cs` (Times' day file in `TimesDay.cs`, today's Times bookings in `TimesNow.cs`, `settings.json` in `SettingsStore.cs`), the morning briefing in `Briefing.cs` (Times' flexitime balance in `TimesBalance.cs`), the todo input rules (`TryParseDate`,
-    `MaxTextLength`, `TryParseRepeat`, `NextDue`) in `TodoInput.cs`, the todo repeat in `TodoRepeat.cs`, waiting-for todos in `WaitingFor.cs`, `TagsView.cs` (tags), `LinksView.cs` (links), `PersonView.cs` (a person page), `FindView.cs` (`find`), `SearchView.cs` (`search`), `TagFilter.cs` (tag filters), `DecisionsView.cs` (`decisions`, with `DecisionParser.cs`), `SimilarNotes.cs` (similar notes), `BoardView.cs` (tag boards), `ReviewView.cs` (the weekly review) and `CalendarLinkView.cs`
+    `CurrentView.cs` (the current view; meeting prep in `MeetingPrep.cs`), the daily note in `DailyNote.cs`, meeting notes in `MeetingNote.cs` (the agenda carry-over in `MeetingCarryOver.cs`), the Mail digest's rules in `MailDigest.cs`, note templates in `NoteTemplates.cs`, the done log in `DoneLog.cs` (job 293), the inbox capture in `Inbox.cs` (its triage queue, remove and snooze in `InboxTriage.cs`), the day's end in `DayEnd.cs` (Times' day file in `TimesDay.cs`, today's Times bookings in `TimesNow.cs`, Times booking arguments and texts in `TimesBooking.cs`, `settings.json` in `SettingsStore.cs`), the morning briefing in `Briefing.cs` (Times' flexitime balance in `TimesBalance.cs`), the todo input rules (`TryParseDate`,
+    `MaxTextLength`, `TryParseRepeat`, `NextDue`) in `TodoInput.cs`, the todo repeat in `TodoRepeat.cs`, waiting-for todos in `WaitingFor.cs`, `TagsView.cs` (tags), `LinksView.cs` (links), `PersonView.cs` (a person page), `FindView.cs` (`find`), `SearchView.cs` (`search`), `TagFilter.cs` (tag filters), `DecisionsView.cs` (`decisions`, with `DecisionParser.cs`), `GlossaryView.cs` (the glossary, with `GlossaryParser.cs`), `SimilarNotes.cs` (similar notes), `BoardView.cs` (tag boards), `ReviewView.cs` (the weekly review) and `CalendarLinkView.cs`
     (the calendar link), and the command ranking for the desktop palette in `CommandMatcher.cs`; the notes list is `NoteStore.List()` itself.
   - **Data step in Core, drawing in the front end:** a view's Core data step returns plain types (a kind plus raw
     text, never markup, never cleaned or escaped, no exception messages). The front ends (`Cli`, and the desktop
@@ -991,11 +1193,12 @@ Every factory agent reads this file before working on Context. Keep it short and
     `Todos`, `Notes`, unreadable flags, `Folder`) off the UI thread with `Refresh()` (one at a time; requests during a run
     coalesce into one more run) and raises `Changed`; `Tick()` refreshes when the day changed or 5 min passed.
     `DataWatcher` (one `FileSystemWatcher` with subfolders, `IsRelevant` filter: the top-level files as before, plus
-    a `.md` at any depth except under a folder starting with `.` or under the top-level `calendar/`, and the top-level
+    a `.md` at any depth except under a folder starting with `.` or under the top-level `calendar/`, the top-level
+    `todos-archive.json` (job 361), and the top-level
     `settings.json` (job 207: saved searches edited outside the app; any case, not in a subfolder); 300 ms
     debounce, 30 s tick timer; never creates the folder) calls them. Components (`App`, `Main`, `TodoPanel`, `AllTodosPanel`, `NotesPanel`, `TagsPanel`, `PeoplePanel`, `LinksPanel`, `OutlinePanel`, `DayAppointmentsPanel`, `TimesTodayPanel`, `AppointmentPanel`, `PersonPanel`, `ItemPanel`, `ReviewPanel`, `TriagePanel`, `MailDigestPanel`, `ToReviewPanel`, `SimilarPanel`)
     inherit `StateComponent`, which injects the state and `DesktopActions` (internal types can't be
-    public parameters). `DesktopActions` (with `ActionResult`: `ActionKind` `Done`/`Refused`/`Failed`, `ActionReason`,
+    public parameters). **Status bar (job 455):** every feedback message (the result of a save, share, move, copy, setting change or failed action) goes to the one `StatusBar` singleton (`StatusBar.cs`, also injected by `StateComponent` as `Bar`; tests use `DesktopFixture.StatusBar`): `Show(text, css)` / `Show(lines)` replace the shown message (all text through `DesktopText.OneLine`) and return its id, `Clear(id)` and `Update(id, "", css)` empty the bar only while that id is still shown (so one panel never clears another's newer message), `Restore(id, before)` puts back the editor's previous message after a save refused as Busy. `StatusBarView` (rendered once by `Main`, outside `.layout` and the snapshot branches) draws `footer.status-bar` with `p.main-status.cut[role=status]` (`title` = full text; a multi-line message is one `span.line.cut` per line); `app.css` fixes it at `bottom: 0` and `.layout` leaves `--status-bar-height` free. The panels' own result lines (`*-result`, `p.status`, `p.triage-status`, the copied line, the todo `p.result`) are gone. Lines that stay in their panels: `Loading…`, empty states, `Can't read …`, usage hints, `import-result`, `update-mode`/`update-last`, `pro-state`, `decision-clash`, `role=alert` lines and `CrashHintBar`. `DesktopActions` (with `ActionResult`: `ActionKind` `Done`/`Refused`/`Failed`, `ActionReason`,
     raw text) is the only write path: it never throws, runs one action at a time (`Busy`), refreshes the state after a change and has the test
     hook `BeforeWrite`. `CompleteTodo(todo, confirmation)` removes the todo with `todo.Id` through
     `TodoStore.Complete(id, today, out next)` (today from the local clock; `ActionResult.NextDue` holds the next todo's
@@ -1019,7 +1222,13 @@ Every factory agent reads this file before working on Context. Keep it short and
     first finds the plain notes whose links `NoteLinkRewriter` would change, a failed round trip is Refused/`Invalid`
     `Links to <old> can't be written with the name <new>. Nothing was renamed.`, and with notes to change and no
     confirmation Refused/`NotConfirmed`, both writing nothing; then the note is renamed and each note is read, rewritten
-    and saved through `SaveIfUnchanged(..., HistoryStore)` (a version always kept), up to 3 tries on changed on disk; Done
+    and saved through `SaveIfUnchanged(..., HistoryStore)` (a version always kept), up to 3 tries on changed on disk; job 353:
+    a first line `# <old name>` of the renamed note (`NoteTitleLine.Rewrite(text, oldName, newName)`, Core, pure: the
+    editor's `titleSplit` rule, a leading U+FEFF skipped and kept, `\r` kept; the new full name when it matched the full
+    name, else the new last segment; same instance when nothing changes or case-only) becomes the new name in the same
+    save as its own link rewrite, else in one save of its own (never counted, no confirmation; a failed one leaves the
+    line, the rename stays Done); a sensitive note's open text is rewritten in memory before sealing; `MoveNote` and
+    case-only renames never touch it, and `NoteStore.Rename` (CLI) keeps the bytes unchanged; Done
     `Renamed to <new>.`, `Renamed to <new>. Updated links in <n> notes.` or Done/`LinksLeft` `Renamed to <new>, but links
     in <k> notes couldn't be updated: <up to 3 names>[ and <m> more].`; `ActionResult.Name` is the new full name; one
     refresh. `DesktopState.LinkUpdateCount(name, newTitle)` gives that count read-only (0 for same, case-only, invalid
@@ -1060,7 +1269,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     place for endings, used by `NoteStore` and `SensitiveSession`: lines `TextDiff.Lines` marks `Same` keep their
     ending, added lines and a `TooDifferent` diff get the majority), mounts the page editor through `EditorInterop`
     (the only class that touches
-    `IJSRuntime`; `[JSInvokable]` `OnTag`/`OnLink`/`OnPerson`/`OnAttachment` only navigate, `OnDrop` only raises `FilesDropped`, `OnChanged` only raises `Changed`) and saves through
+    `IJSRuntime`; `[JSInvokable]` `OnTag`/`OnLink`/`OnPerson`/`OnAttachment`/`OnWebLink` only navigate (`OnWebLink` raises `WebLinkClicked`, `NoteEditor.OnOpenWebLink`), `OnDrop` only raises `FilesDropped`, `OnChanged` only raises `Changed`) and saves through
     `DesktopActions.SaveNote` -> `NoteStore.SaveIfUnchanged` (unchanged text writes nothing; version re-checked before
     the move; per-line endings and BOM kept, `saved` has the flags of the bytes written; temp file mode `0600`).
     **Auto save** (job 203): `view.js` calls `OnChanged` on every
@@ -1091,8 +1300,16 @@ Every factory agent reads this file before working on Context. Keep it short and
     file bytes, read through `BoundedFile`): a bigger or non-seekable note can't be opened (`Can't read <name>.`), a save
     that would be bigger is refused, and a file that grew past it counts as changed on disk. New components are styled
     in `app.css`; `editor.css` holds only `.note-editor-body` and ProseMirror's own classes. `TagPanel` lists `DesktopState.NotesWithTag`. `CommandPalette` (Ctrl/Cmd+K) ranks
-    `/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/import`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
+    `/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/glossary`, `/import`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
     in Levenshtein score are ordered by `SwapDistance`, which counts an adjacent swap as one edit, so `/opne` runs `/open`).
+    `QuickSwitcher` (Ctrl/Cmd+P, job 364; `div.dialog.switcher` like the palette, opened by `Main.OpenSwitcher` under
+    the palette's guards and never with the palette, which in turn doesn't open over it) lists `NoteSwitcher.Match`
+    (Core, pure: the trimmed query's non-whitespace characters in order, `OrdinalIgnoreCase` per char; recent, then
+    pinned, then the rest with a one-run match first, then by name; at most `MaxRows` 50) over `Snapshot.Notes` plus
+    `Snapshot.Sensitive` (a sensitive row shows `locked`); Enter or a click opens through `RequestOpen`, a query that
+    matches nothing offers `Create "<query>"` (`Actions.CreateNote`, as `/new`), Esc or a backdrop click closes and
+    focus returns to `.layout` (`tabindex="-1"`). The bundle swallows `Mod-p`/`Ctrl-p` and `index.js` prevents the
+    default of Ctrl/Cmd+P (no Alt/Shift) on `globalThis`, so the web view never prints.
     `/todo every <weekday|day|month> <text>` (job 168) adds a recurring todo (`TryParseRepeat`, then `AddTodo`), accent
     `Added: <text>`; a missing or bad unit or missing text is red `Type /todo every <weekday|day|month> <text>.`; a bad
     date stays red `Type /todo <yyyy-MM-dd|today|tomorrow> <text>.`. `/done <text>` picks among `Snapshot.Todos` with
@@ -1108,10 +1325,17 @@ Every factory agent reads this file before working on Context. Keep it short and
     calls `DesktopActions.OpenDailyNote()` and opens the note (a sensitive one through the unlock flow), with the
     accent `Created <name>` after a create and the red failure text otherwise. With today's note already open it keeps
     the editor and only closes a shown page (Triage, People, Tags, Settings, Appointment).
-    `/meeting <number>` (job 167) picks the appointment from the shown `Snapshot.Current` (numbered as `context current`
-    numbers them; the desktop no longer shows the numbers, job 216) and works like `/today` through
-    `DesktopActions.OpenMeetingNote(appointment)`; a blank or invalid number is red `Type /meeting <number>.`, no
-    appointments or a number beyond them the CLI's texts in red, a failed write red `Can't write <name>.`.
+    `/meeting [<number>|<H:mm>|<title>]` (jobs 167, 381) picks the appointment from the shown `Snapshot.Current`
+    through `DesktopActions.SelectMeeting` (`MeetingNote.Select`, the CLI's rules and texts; numbered as `context
+    current` numbers them, the desktop no longer shows the numbers, job 216) and works like `/today` through
+    `DesktopActions.OpenMeetingNote(appointment)`; an all-digits argument that is no valid number is red
+    `Type /meeting [<number>|<H:mm>|<title>].`, the CLI's texts in red otherwise, a failed write red `Can't write
+    <name>.`. When the note was just created (also after a discard), the appointment is timed and
+    `DesktopState.TimesCommandFound` is true, a `ConfirmDialog` asks `Book <name> at <H:mm> in Times?` (`Book`/Cancel,
+    Escape cancels, nothing runs); `Book` calls `DesktopActions.BookMeeting(appointment, note, confirmation)`
+    (`NotConfirmed` without one, all-day refused) with the CLI's arguments through the injected `ITimesRunner` and
+    shows accent `Booked <H:mm> <name> in Times.` or the CLI's failure text in red. The appointment page's create
+    link offers no booking.
     `/briefing` (job 172, hint `Open today's briefing`, argument ignored) works like `/today` through
     `DesktopActions.OpenBriefing()` (`BriefingName()` for the unsaved-changes check): accent `Created <name>` after a
     create, red `briefings is sensitive, so no briefing can be written.` (`BriefingSensitiveText`) or
@@ -1124,7 +1348,9 @@ Every factory agent reads this file before working on Context. Keep it short and
     `LegacyNameFor` keeps the old top-level `yyyy-MM-dd <title>` rule (89-character cut, leading dots kept);
     `IsNoteOf(appointment, name)` is true for either name, ignoring case (the desktop's unsaved-changes checks for
     `/meeting` and `Create a new note`). `Format` writes `# yyyy-MM-dd`, `#meeting`, `- Title:`, `- Time:`
-    (`MeetingNote.Time`), `- Location:` (only when set) and `- Attendees:` (`@[name]` mentions, or `none`).
+    (`MeetingNote.Time`), `- Location:` (only when set), `- Attendees:` (`@[name]` mentions, or `none`) and, since
+    job 381, empty `## Notes`, `## Decisions` and `## Actions` sections (`SectionsText`; todos under Actions are
+    ordinary note todos).
     `Ensure(notes, appointment)` returns `Existing` for an existing new-style note (any case), else `Existing` or
     `Sensitive` for a top-level legacy note, all without writing; else it creates the missing `Meetings`
     (`# Meetings\n`) and `Meetings/<part>` (`# <part>\n`) through `Create`/`CreateChild` (existing ones in any case are
@@ -1159,8 +1385,9 @@ Every factory agent reads this file before working on Context. Keep it short and
     `<ApplicationData>/Times`; anything else `null`). `TimesDay.Read(folder, day)` reads `<folder>/yyyy-MM-dd.json`
     read-only through `BoundedFile` (64 KiB, BOM dropped, duplicate properties refused; never throws): `Missing`,
     `Unreadable`, `Absence` or `Entries` (Times' entries format or the legacy `arrival`/`leaving` one) with `Arrival`,
-    `Leaving`, `HasLeft`, `WorkTime`, `IsWorking`, `WorkTimeAt(now)` (job 277) and `Groups` (per work item or name, in first-booked order). Nothing ever writes
-    into the Times folder. `DayEnd(notes, todos, calendar, feed, timesFolder, settings?)`: `RefreshWorked(D)` replaces
+    `Leaving`, `HasLeft`, `WorkTime`, `IsWorking`, `WorkTimeAt(now)` (job 277) and `Groups` (per work item or name, in first-booked order). Nothing in
+    Context ever writes into the Times folder; the desktop's Times panel (job 383) and `meeting --book` only run `tm`
+    through `ITimesRunner`, which writes it. `DayEnd(notes, todos, calendar, feed, timesFolder, settings?)`: `RefreshWorked(D)` replaces
     or adds D's `## Worked` section (`- Arrived HH:mm, left HH:mm, worked h:mm`, a missing arrival `--:--`, one line
     per group; or the missing/unreadable/absent/not-left line), creating the daily note through `DailyNote.Ensure`;
     `RefreshStandup(D, zone)` (job 265) replaces or adds D's `## Standup` section (`## Standup\n\n` + `Standup.Compose`)
@@ -1197,7 +1424,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     `Removed saved search <name>.`) are the only writers. End the day (`end-day`) is the first item of the More actions menu while today's daily note is open (job 216, plain
     and sensitive alike; job 200 had it on the dashboard). `Main.RunPageAction("end-day")` saves unsaved editor text
     first (a failed save is red `Save <name> first.` and nothing is written), calls
-    `DesktopActions.EndDay(Snapshot.Today)`, shows the result in `p.main-status` (grey on Done/Unchanged, `Day closed.
+    `DesktopActions.EndDay(Snapshot.Today)`, shows the result in the status bar (grey on Done/Unchanged, `Day closed.
     Moved <n> todo(s) to <D+1>.`, else red) and then reloads the editor (`NoteEditor.ReloadAsync`) so the new
     `## Worked` and `## Moved to tomorrow` sections show and a later save is not refused as changed on disk; Standup
     (`standup`, job 265) is the next item on today's note and works the same way through
@@ -1239,7 +1466,48 @@ Every factory agent reads this file before working on Context. Keep it short and
     `Close`) last in `.panel-bar`; `TagPanel` keeps its text `Close`.
     **Settings:** `SettingsPanel` (the `Settings` button in `NotesPanel`, or `/settings`; `Main`'s `page`;
     a page in place of the note area; the × (job 193), opening a note or `Today` hides it) has these sections (the *Repository folders* one is job 280's, see Work items), all
-    reloaded after every `State.Changed`. *Exchange calendar* shows `DesktopState.CalendarLinkSetting()`
+    reloaded after every `State.Changed`. **Appearance** (job 341, the first section): `h3#appearance-heading` `Appearance`, then
+    `div.theme-choice` (`role="group"`, `aria-labelledby` the heading) with `button.theme-system`/`-light`/`-dark`
+    (`System`, `Light`, `Dark`, in a flex row; exactly the saved one `aria-pressed="true"`, filled with `--accent-strong` and `--on-accent`; all disabled while busy; grey `Loading…` in
+    `p.theme-state` until `DesktopState.ThemeSetting()` (never throws, `System` on error) has loaded) and
+    the status bar. Clicking a button that isn't pressed runs `DesktopActions.SetTheme(AppTheme)`
+    (Core `SettingsStore.ReadTheme`/`SaveTheme`, exactly `"appearance":{"theme":"system"|"light"|"dark"}`, anything else
+    reads as `System`, a broken file throws only when it can't be read or isn't an object; the save replaces
+    `appearance`, keeps the rest, re-checks `dayEnd` and `savedSearches`, 64 KiB limit; `SettingsStore.ThemeName` gives
+    the fixed lower-case names): Done gives accent `Theme: System.`/`Theme: Light.`/`Theme: Dark.`
+    (`DesktopActions.ThemeText`) and raises `OnThemeChanged`, Refused or Failed red `SettingsNotSavedText` with the
+    pressed state kept. `Main` (which injects its own `EditorInterop` as `ThemeInterop`) calls
+    `EditorInterop.SetThemeAsync(ThemeSetting())` (`ContextEditor.setTheme` with the fixed name) on its first render and
+    on each `OnThemeChanged`. `DesktopFixture` plans `ContextEditor.setTheme` for every test, records the calls
+    (`Themes()`) and releases `ThemeSet` once per call; `ThemeActionsTests` covers the action, the state read and
+    `Main`'s first call. **Sidebars** (job 490, no Settings section): `SidebarLayout(LeftWidth, LeftCollapsed,
+    RightWidth, RightCollapsed)` (Core `SidebarLayout.cs`, with `SidebarSide`; `Default` 240/open, 280/open; bounds
+    left 160-480, right 200-520, `Step` 16; `WithWidth` clamps, `EdgeMoved(side, delta)` widens the left and narrows the
+    right as the edge moves right) is stored as `"sidebars":{"left":{"width":N,"collapsed":B},"right":{…}}`
+    (`SettingsStore.ReadSidebars`: missing file or property gives `Default`, a side whose width isn't an integer in bounds
+    or whose `collapsed` isn't a boolean is that side's default, throws only for an unreadable or non-object file;
+    `SaveSidebars` throws `ArgumentOutOfRangeException` for a width out of bounds before reading, else like
+    `SaveTheme`). `DesktopState.SidebarSetting()` never throws (`Default`); `DesktopActions.SetSidebars(layout)` (no
+    refresh) is Done with an empty text, else Refused/Failed with `SidebarsNotSavedText` `Can't save the sidebar layout.`,
+    which `Main` shows red in the status bar (the layout stays for the session; the next Done clears only that message).
+    `Main` reads it on its first render (after the theme) and calls `EditorInterop.SetSidebarsAsync(left, right)`
+    (`ContextEditor.setSidebars`, `editor/src/sidebars.js`: sets `--left-width`/`--right-width` in px on the root
+    element only for integers in bounds). `.layout` has five fixed columns (`var(--left-width,240px) 6px
+    minmax(0,1fr) 6px var(--right-width,280px)`) and the classes `left-collapsed`/`right-collapsed` (a 32px rail, that
+    separator not rendered, its column 0) and `resizing` (no text selection). Each aside (`#left-sidebar`,
+    `#right-sidebar`) holds `div.sidebar-head` with the icon-only `button.sidebar-toggle.left-toggle`/`.right-toggle`
+    (`Collapse/Expand left/right sidebar` as `aria-label` and `title`, `aria-expanded`, `aria-controls`) and
+    `div.sidebar-panels`, `hidden` while collapsed (the panels stay mounted). Between the regions,
+    `div.sidebar-resizer.left-resizer`/`.right-resizer` (`role="separator"`, `aria-orientation="vertical"`, `Resize
+    left/right sidebar`, `tabindex="0"`, `aria-valuenow/min/max`): a primary pointerdown starts a drag, `.layout`'s
+    pointermove/up/cancel are bound only while dragging; a move sets the width from the drag's start and calls
+    `setSidebars` without a render (`Main` implements `IHandleEvent`: an event that sets `quietEvent` is not rendered),
+    a move with no button pressed ends the drag (a release outside the window), the release saves once when the layout
+    changed. Keys on a separator: ArrowRight/ArrowLeft move the edge by `Step`, Home/End the bounds, Enter collapses and
+    focuses the toggle; each change saves once (a change made while a save runs is saved right after it). `DesktopFixture`
+    plans `ContextEditor.setSidebars`, records the calls (`Sidebars()`) and releases `SidebarsSet` once per call;
+    `SidebarActionsTests` (action, state read) and `SidebarLayoutUiTests` (through `Main`) cover the desktop,
+    `SidebarLayoutTests` and `SettingsStoreTests` the Core. *Exchange calendar* shows `DesktopState.CalendarLinkSetting()`
     (`CalendarLinkView.Show`: grey `No calendar link set.`, the masked link with the last download in the calendar's
     zone, or red `Can't read calendar-link.txt. …`), one `<input type="password">` (no `value`, no `@bind`,
     `maxlength` `DesktopActions.MaxCalendarLinkLength` = 2048; rebuilt with a new `@key` after a save so the typed
@@ -1268,14 +1536,15 @@ Every factory agent reads this file before working on Context. Keep it short and
     `button.note-button` (`RequestOpen`), a todo card's text in `span.board-todo`, and `button.board-move` ← / →
     (`Move to <col>`, the columns on either side; a No status card only to the first). A drop on another column or a
     move button calls `DesktopActions.MoveBoardCard` (`BoardView.Move`): Done reloads; Changed, Missing, Failed and
-    Busy show their red line in `p.board-result`. Grey `No board for #tag. Add it under "boards" in settings.json.`,
+    Busy show their red line in the status bar. Grey `No board for #tag. Add it under "boards" in settings.json.`,
     red `Can't read settings.json.`, red `Can't read the board.`, grey `No notes or todos have #tag.`. It reloads on
     `State.Changed`, keeping the shown cards.
     **People (job 239):** `PeoplePanel` (`section.page.people-panel`, the person icon `button.people-open` in `NotesPanel`'s
     bar between Triage and Tags, `OnPeople`; `Main`'s `page`, `Page.People`) lists the person pages (`People.PersonOf`)
     of `Snapshot.Notes` only (no index, no file read), sorted by `Title` ignoring case, then ordinal, in
     `ul.people-list` (`aria-label="People"`): one `button.person-open.cut` per page, text `DesktopText.NoteName(Title)`,
-    `title` through `OneLine`, opening it through `RequestOpen`; none: grey `p[role=status]` `No people yet. Mention
+    `title` through `OneLine`, opening it through `RequestOpen` (job 338: person pages are flat: never in the recent list,
+    no grey parent in the pinned list, no Subpages section, no `New subpage`/`Move`); none: grey `p[role=status]` `No people yet. Mention
     someone as @[Name] and open the mention to add their page.`. Sensitive notes are not listed. Its × closes it.
     **Filters** (job 291, Core `PeopleAttributes.cs`): `PeopleAttributes.Build(index, store)` (`Found`,
     `IndexUnreadable`) syncs and reads `AttributeValues("affiliation"/"role")` of the direct person pages only: `People`
@@ -1289,15 +1558,16 @@ Every factory agent reads this file before working on Context. Keep it short and
     filters.` in place of the list, and per row a grey `span.person-details` in the button (roles `, ` joined, ` · `,
     affiliations, through `OneLine`). A bad index: everyone, no filters, red `Can't read the attributes.`. Reloads on
     `State.Changed` keeping the rows; a selection that is gone resets to `All`; older results are dropped.
-    **Todos page (job 331):** `AllTodosPanel` (`section.page.all-todos-panel`, `aria-label` `Todos`; the exclamation-mark
-    icon `button.todos-open` in `NotesPanel`'s bar between Tags and Settings, `OnTodos`; `Main`'s `Page.Todos` through
+    **Todos page (job 331):** `AllTodosPanel` (`section.page.all-todos-panel`, `aria-label` `Todos`; the checkbox
+    icon (a rounded `rect` and a tick `polyline`, job 488) `button.todos-open` in `NotesPanel`'s bar between Tags and
+    Decisions, `OnTodos`; `Main`'s `Page.Todos` through
     `OpenPage`) lists every open global todo from the snapshot only (`NoteTodos.Merge(Todos, NoteTodos)`: `todos.json`
     todos, tied ones included, and `- { }` note lines; never `- [ ]`/`- [>]`), in that order split into `section`s with an
     `h3` and `ul.all-todos-list`: `Overdue`, `Today`, `Upcoming`, `No due date` (only groups with rows; waiting-for todos
     in their date group). Rows are built like `TodoPanel`'s (checkbox, `span.date` class, time, repeat, text with mention
     buttons to `OnPerson`); a note todo has `button.todo-note` (`OnOpen`, Main's `RequestOpen`), a tied todo
     `button.todo-meeting` (`OnMeeting((Title, Day))`, Main's `OpenAppointment`) plus grey `Meeting cancelled or moved` for
-    an id in `MeetingHints`. Ticking asks the same `Mark this todo done?` dialog and shows the same `p.result` texts as
+    an id in `MeetingHints`. Ticking asks the same `Mark this todo done?` dialog and shows the same status-bar texts as
     `TodoPanel`; grey `No open todos. Add one in the todo list or type - { } in a note.` only when both lists are empty and
     readable, red `Can't read todos.json` / `Can't read the note todos.` otherwise. The sidebar `TodoPanel` stays as it is.
     **Tags and links:** `TagsPanel` (the `Tags` button in `NotesPanel`, or `/tags` without an argument; `Main`'s
@@ -1312,7 +1582,9 @@ Every factory agent reads this file before working on Context. Keep it short and
     rows meanwhile; a result for another note or an older request is dropped.
     `PersonPanel` (job 156) sits above `LinksPanel` on a person page (`People.PersonOf(name)`) and lists
     `DesktopState.Person(name)` (`PersonView.Build`): `Mentioned in` note buttons (through `RequestOpen`) and
-    `Appointments` (date, time text, one-line title and location), then (job 159) `Open todos` and `Done todos`; grey
+    `Appointments` (date, time text, one-line title and location), then (job 159) `Open todos` and `Done todos`, between them (job 487)
+    `Todos in notes` (`ul.person-todos.note-todos`, `li.person-todo.note-todo`: date only when dated, text with
+    `button.mention` calling `OnPerson` → `Main.OpenMention`, `button.todo-note` opening the note, no checkbox); grey
     `No notes, appointments or todos mention <name>.`, red `Can't read the mentions.`, red `Can't read the todos.`; above all rows (once loaded, in every state) one red `p.alias-clash` (`role="status"`) line per
     `PersonView.AliasClashes` entry; it follows the same read-only, `indexGate`, reload and stale-result rules. A
     mention chip calls `OnPerson`; `Main` (asking first when dirty) calls `DesktopActions.OpenPerson` and opens the
@@ -1340,8 +1612,19 @@ Every factory agent reads this file before working on Context. Keep it short and
     3 characters to search.` and `Search text can be at most 200 characters.`. When results show (`Found`/`NoMatches`
     of either kind) `button.search-save` `Save search` opens `input.search-save-name` (`aria-label`/placeholder `Search
     name`, maxlength 50, focused): Return calls `Actions.SaveSearch(name, trimmed query)` (its only action), Esc hides
-    it; the result is `p.search-save-result` (`role=status`, accent on Done, else red). Reload and stale-result rules as
+    it; the result goes to the status bar (accent on Done, else red). Reload and stale-result rules as
     the other panels. Opening a note or `Today` closes it.
+    Job 379: a text whose trim is `#<n>` (`SearchPanel.IsWorkItemQuery`) goes to `State.Search(text, from, to)` before
+    the `TagFilter.IsTagFilter` check (`#project` stays a tag filter). After the input, `div.search-dates` holds
+    `input[type=date].search-from`/`.search-to` (`aria-label` `From`/`To`); a change searches the shown text again (not
+    the typed one), a cleared box removes that bound, a new request clears both; saved searches keep only the query, and `Save search` is not offered for `#<n>`. Red
+    `The start date is after the end date.` for `InvalidRange`. Below the note hits (also with none, or under the red
+    index error) `section.search-times` (`aria-label="Times bookings"`) lists at most `MaxRows` bookings (then `… <n>
+    more`): grey `span.date` `yyyy-MM-dd`, `span.item` `#<n>` when there is one, `span.names` joined `, `, `span.total`
+    `DayEnd.FormatDuration`, grey `span.open` ` (open)`, all through `OneLine`. The count line is `<n> notes found, <m>
+    bookings found` (singular for 1) when Times' folder was read, else as before; `No notes contain …` only with neither
+    kind of hit. Red `Can't read Times' folder.` (`Unlistable`) and `Skipped <k> unreadable Times day file(s).`; nothing
+    for `NotSetUp`. The roving tab stop covers only the note results.
     Keyboard (job 285): the result buttons are a roving tab stop (`tabindex` 0 on one, `-1` on the rest; ArrowDown in
     the input focuses the first, ArrowDown/ArrowUp move and stop at the last, ArrowUp on the first goes back to the
     input; Enter opens, and the click the browser sends after it is ignored until keyup). `OnOpen` carries `(Note,
@@ -1349,13 +1632,25 @@ Every factory agent reads this file before working on Context. Keep it short and
     then shows `button.search-back` (`Back to search`) above the breadcrumb; it shows the page again for that text
     with `Focus` = the note (that row, else the first, is the tab stop and gets the focus). It goes when another note,
     Today, a day or any page opens, the Search page included.
-    `DecisionsPanel` (job 180, `/decisions [tag]`; `Main`'s `decisionsShown`, after `SearchPanel`) has the heading
-    `Decisions` (with a tag `Decisions: #tag`) and `Close`, and lists `DesktopState.Decisions(tag)` (`DecisionsView.Build`
-    under `indexGate`, never throws): per decision a grey `span.date`, a `note-button` (through `OnOpen`, full name in
-    `title`), grey `span.people` (only with people) and the one-line `span.text` (cut by CSS, full text in `title`); at
+    `DecisionsPanel` (job 180, job 343, `/decisions [tag]`, or with no tag the exclamation-mark icon `button.decisions-open`
+    in `NotesPanel`'s bar between Todos and Settings, `OnDecisions`, job 488; both go through `Main.ShowDecisions`;
+    `Main`'s `decisionsShown`, after `SearchPanel`) has the
+    heading `Decisions` (with a tag `Decisions: #tag`) and `Close`, and lists `DesktopState.Decisions(tag)`
+    (`DecisionsView.Build` under `indexGate`, never throws): per decision a grey `span.date`, `span.decision-number`
+    (a button `Decision 1234`, or `Decision ab12-1234` for another prefix or a clash alias, that opens the note at the
+    decision through `OnOpenDecision`, or grey `unnumbered`), a
+    `note-button` with the note's title (last segment, through `NoteName`; full name in `title`; opens at the top
+    through `OnOpen`), grey `span.people` (only with people), `span.text` with the headline in a button (jumps like the
+    number; an unnumbered row opens the note at the top) and `button.decision-expand` (`aria-expanded`, `Show full
+    text` / `Hide full text`) that shows `p.decision-full` (each line through `OneLine`, `white-space: pre-wrap`); job
+    349: `button.decision-copy` (`Copy`, `aria-label` `Copy reference to Decision <label>`) copies `#!d<label>` through
+    `copyToClipboard` and shows grey `Copied #!d<label>.` (red `Can't copy …` when refused), and a decision with copies
+    has grey `span.decision-places` `Also in: <notes>`; at
     most `MaxRows` (100), then grey `… <n> more`. Grey `Loading…`, grey `No decisions yet.` / `No decisions in notes
     tagged #<tag>.`, red `Can't read the decisions.`, red `Type /decisions [tag].` for an invalid tag (nothing read);
-    same read-only (no `Actions.`), reload and stale-result rules. Opening a note or `Today` closes it.
+    same read-only (no `Actions.`), reload and stale-result rules. Opening a note or `Today` closes it. `Main`'s
+    `RequestOpen(name, heading, decision)` keeps `pendingDecision` through the unsaved-changes dialog and gives the
+    new editor `Decision` (the open note itself jumps through `JumpToDecisionAsync`).
     `SimilarPanel` (job 268, `/similar`; `Main`'s `similarShown`, after `DecisionsPanel`) has the heading `Similar notes`
     and `Close`, and lists `DesktopState.Similar()` (under `indexGate`, never throws): per pair two `note-button`s
     (`OnOpen`), the grey `span.reason` (`same title`, `similar title`, `<n>% same text` rounded down, joined by `, `) and
@@ -1369,7 +1664,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     `HistoryStore.Keep`, the target is saved as its text without trailing line breaks + `\n\n` + the source's text (BOM
     dropped, its own links rewritten) through `SaveIfUnchanged(..., HistoryStore)`, the source removed with `Delete(...,
     removeHistory: false, removeAttachments: false)` and other notes' links rewritten as on rename (`LinksLeft` text
-    `Merged <s> into <t>, but links in <k> notes couldn't be updated: ...`). The result is `p.similar-result` (accent on
+    `Merged <s> into <t>, but links in <k> notes couldn't be updated: ...`). The result goes to the status bar (accent on
     Done); `Main.Merged` opens the target when the source was open and reloads an open clean target. A merged note is
     recovered by creating a note with its name and opening History.
     **Import and export:** the only paths the desktop reads or writes outside the data folder come from the OS
@@ -1379,9 +1674,11 @@ Every factory agent reads this file before working on Context. Keep it short and
     text, and both actions still re-check everything. `DesktopActions.ImportNote(path, Confirmation?)` (not fully
     qualified: `Can't read <path>.`; `NoteStore.Contains`: `That file is already in the Context folder. Nothing
     changed.`; `<ValidateTitle text> Rename the file and import it again.`; `<name> is sensitive. Nothing was
-    imported.`; `NoteStore.ReadImport`: `No such file: <path>`, `Can't import a file over 5 MB: <path>`, `Can't read
-    <path>.`; an existing plain note without a confirmation is Refused `NotConfirmed` with the note's name as text;
-    else `NoteStore.Save` and `Imported|Replaced <name>. The source is unchanged; delete it if you don't need the
+    imported.`; a name without `.md`: `Can't import a file that isn't .md: <path>` (Invalid, before any read);
+    `NoteStore.ReadImport`: `No such file: <path>`, `Can't import a file over 5 MB: <path>`, `Can't import an empty
+    or special file: <path>` (Invalid), `Can't read <path>.`; without a confirmation the save is create-only, so an
+    existing plain note, also one that appears after the checks (`NoteTakenException`), is Refused `NotConfirmed`
+    with the note's name as text; with one, `NoteStore.Save` replaces; then `Imported|Replaced <name>. The source is unchanged; delete it if you don't need the
     plain copy: <path>`) and `ExportNote(name, path)` (`Export to a path outside the Context folder. Nothing was
     written.`; `<name> no longer exists. Nothing was done.`; `<name> is sensitive. Make it plain to export it.`
     without any `Agree`; an existing file or directory: `That file already exists; choose a new name: <path>`;
@@ -1389,7 +1686,8 @@ Every factory agent reads this file before working on Context. Keep it short and
     write <path>.`; no refresh). Only the replace question carries `NotConfirmed`, no answer holds an exception message, and
     every path and name shown goes through `DesktopText.OneLine`. `NotesPanel` has `Import` (or `/import`, which
     `Main` passes to `NotesPanel.Import()`; a typed argument is ignored): at most 100 files (`Choose at most 100
-    files.`), one line per file in the chosen order in a `role="status"` region that is always in the page (accent Done, red otherwise, cut by
+    files.`), one line per file in the chosen order in a `role="status"` region that is always in the page (a cancelled picker
+    clears the previous lines, job 385) (accent Done, red otherwise, cut by
     CSS with the full text in `title`); files that would replace a note are written only after one `ConfirmDialog`
     (`Replace <name>?` or `Replace <n> notes? <names>`, confirm label `Replace`), and Cancel or Esc leaves grey `Not
     replaced: <name>`. The More actions menu of a plain note has `Export` (or `/export`; argument ignored; no note open: red
@@ -1426,7 +1724,20 @@ Every factory agent reads this file before working on Context. Keep it short and
     with a `.search-pop-backdrop`, styled like `.capture-pop`, with one `input[type=text]` `aria-label="Search"`,
     placeholder `Search notes`, maxlength 200, empty and focused on each opening; Return calls `OnSearch(text)` once
     (`Main.ShowSearch`, empty text too) and closes, so the panel's input takes the focus; Esc closes and focuses
-    `button.search-open`), `button.capture-open` (`Capture`, job 199: a hand-drawn "T" with an I-beam caret; a `.capture-pop` popover with one
+    `button.search-open`; job 492: the input is 560px wide (`max-width: calc(100vw - 48px)`), and each `input` event
+    restarts an injected `ISearchPause` (`SearchPause.cs`, 250 ms `Task.Delay`; tests use `FakeSearchPause`, registered
+    in `DesktopFixture` and the `TopBarTests` constructor); when it elapses with a trimmed text of 3..200 characters that
+    is no tag filter or work item query, `OnLiveSearch` (a public `LiveSearch` wrapper, since `SearchView` is internal;
+    `Main` passes `State.Search`) runs once and the result shows under the input: grey `p.search-pop-count`
+    (`role=status`, full count), `ul.search-pop-hits` (`aria-label="Search results"`, at most `TopBar.MaxLiveHits` 8
+    rows, each a `button` with `span.name` (`NoteName`, also `title`) and grey `span.line` from `SearchPanel.SnippetOf`
+    with `<mark>`), then grey `Press Return to see all <n>.` over 8; grey `No notes contain <text>.` or red `Can't read
+    the search index.` instead; no Times hits. Other text removes the list; a result overtaken by a newer pause or a
+    close is dropped, and the previous list stays while the next call runs. A row (click, or ArrowDown from the input,
+    arrows stopping at the last row, ArrowUp from the first back to the input, Enter) calls `OnOpenHit((note, query))`
+    (`Main.OpenFromSearch`, so `Back to search` shows) and closes; Esc on a row closes and focuses
+    `button.search-open`; closing or Return cancels the pending pause; with no `OnLiveSearch` no pause starts),
+    `button.capture-open` (`Capture`, job 199: a hand-drawn "T" with an I-beam caret; a `.capture-pop` popover with one
     `input[type=text]` `aria-label="Capture"`, placeholder `Capture to inbox`, maxlength 1000, focused on open, and a
     `.capture-pop-backdrop`), and `button.day-pick-open` (`Pick a day`; job 213: a `.day-pick` month calendar with a
     `.day-pick-backdrop` and no input: header `button.day-pick-prev`/`day-pick-next` (icon-only, `Previous month`/`Next
@@ -1532,7 +1843,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     attendees, under the index lock) shows in `AppointmentPanel` as `section.topics` (`h3 Topics`, rows `Person: text`)
     above `h3 Notes`, only with rows and a readable index. Each row: `input.done` asks through `ConfirmDialog`
     (`Mark this topic done?`), then `DesktopActions.CompleteTopic(topic, confirmation)`; a non-Done result is the red
-    `p.topic-result`; `button.topic-note` opens the note. `OpenMeetingNote` passes `DesktopState.TopicsFor(attendees)`
+    the status bar; `button.topic-note` opens the note. `OpenMeetingNote` passes `DesktopState.TopicsFor(attendees)`
     to `MeetingNote.Ensure` when the note doesn't exist yet. The CLI is unchanged.
     **Review dates (job 256, Core `ReviewDateParser.cs`, `NoteReviews.cs`):** the first line outside fences that is
     optional spaces/tabs, optionally `-`/`*`/`+` and one space, `review:` (ASCII case ignored), optional spaces/tabs,
@@ -1548,7 +1859,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     rows or unreadable: `section.to-review`, `h3 To review`, red `Can't read the review dates.`) has per
     `li.review-item` `button.review-note` (opens), grey `since yyyy-MM-dd` when overdue, `button.review-3m`,
     `button.review-1y` and `button.review-remove` (`ConfirmDialog` `Remove the review date from <name>?`); a
-    non-Done result is the red `p.review-result`. `Main.ReviewHeld` refuses with `Save <name> first.` when the note is
+    non-Done result is red in the status bar. `Main.ReviewHeld` refuses with `Save <name> first.` when the note is
     open with unsaved changes (nothing saved); `Main.Reviewed` reloads the open, clean note. `Briefing.Compose` writes
     `## To review` after `## Follow-ups`: `- [[<name>]]` per due note (` (due yyyy-MM-dd)` when overdue), else
     `- Nothing to review.` or, with `null` reviews (`DesktopState.ReviewsForBriefing`), `- Can't read the review
@@ -1572,10 +1883,15 @@ Every factory agent reads this file before working on Context. Keep it short and
     lists): the entries of `State.Recent` that name an existing note (ordinal match against `Snapshot.Notes` or
     `Snapshot.Sensitive`), newest first, at most `RecentNotes.MaxCount` (10). Each `li.note` holds a `button.name.cut`
     with `DesktopText.NoteName(Title)`, for a subpage followed by a grey `span.note-parent` with the parent's full name
-    (through `OneLine`); its `title` is the full name, the row of `OpenName` has `aria-current="page"`, and a sensitive
+    (through `OneLine`; none for a person page, job 338); its `title` is the full name, the row of `OpenName` has `aria-current="page"`, and a sensitive
     note keeps the visible `locked`. With notes but no listed entry it shows grey `No recently opened notes.`
     (`p.recent-empty`); `No notes yet` and the red unreadable line stay. Core `RecentNotes.cs` holds the pure steps
-    (`Touch`, `Renamed`, `Removed`, `IsValidName`) and `RecentNotesStore`: `<root>/recent.json`,
+    (`Touch`, `Renamed`, `Removed`, `IsValidName`, `WithoutPeople`) and `RecentNotesStore`. **Person pages** (job 338,
+    `People.PersonOf`) never enter the list: `Touch` returns the list without that name, `Renamed` drops an entry that
+    becomes a person page, `RecordOpened` returns early for one (no change, no `Changed`, no write), and the list read
+    from `recent.json` goes through `WithoutPeople` in memory only (start-up writes nothing; the next normal write
+    rewrites the file). In search results (text and tag filter) a person page's button text is
+    `DesktopText.NoteName(<person>)`, the full name stays in its `title`. `RecentNotesStore`: `<root>/recent.json`,
     `{"recent":[…]}` UTF-8 without BOM, relaxed escaping, temp file then move, never creating the root; read through
     `BoundedFile` (64 KiB), anything broken, of another shape or with an invalid name reads as empty and the next write
     replaces it. `DataWatcher` ignores the file; the CLI never names it. `DesktopState` loads the list once
@@ -1604,7 +1920,15 @@ Every factory agent reads this file before working on Context. Keep it short and
     `PinnedNotesStore` (`<root>/pinned.json`, `{"pinned":[…]}`), sharing `NameListFile` (in `RecentNotes.cs`) with
     `RecentNotesStore`, so it has the same read and write rules. Rename/move apply `Renamed`, delete/merge `Removed`,
     writing the file only when the list changes (so tests that never pin never see it). `DataWatcher` ignores it; the
-    CLI never names it. `DesktopFixture.WritePinned` seeds the file before the state is built. A whole-folder snapshot that includes `context.db` while panels may still load goes
+    CLI never names it. `DesktopFixture.WritePinned` seeds the file before the state is built. Order (job 451):
+    `PinnedNotes.Move(list, name, target)` puts `name` at the index `target` had (down lands after, up before; same
+    list for equal or unlisted names; entries naming no note keep their relative places); `Actions.MovePinned(name,
+    target)` (`Run`, `refresh: false`, under `pinnedWriteGate`, file first) is Done, Done/Unchanged with nothing written,
+    or Failed/WriteFailed `Can't write pinned.json.`. Each pinned `li` is `draggable="true"` (`dragstart` remembers the
+    rendered name, `dragend` forgets it, `drop` on another pinned row moves; nothing is read from `DataTransfer`);
+    Alt+ArrowUp/Down on a pinned `button.name` (`aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"`) moves it past the
+    visible pinned row above/below. A failed move shows red in the status bar until
+    the next Done move. Recent rows are not draggable. A whole-folder snapshot that includes `context.db` while panels may still load goes
     through `DesktopFixture.SnapshotUnderIndexGate(syncFirst)` (under `IndexGate`; `syncFirst: true` for "before"), since
     reading the file during a panel's index sync fails on macOS. An open subpage shows `<nav class="breadcrumb" aria-label="Breadcrumb">`
     as the first child of `.note-area`: each ancestor a `button.crumb` opening it through `RequestOpen`, the last item a span with
@@ -1613,7 +1937,9 @@ Every factory agent reads this file before working on Context. Keep it short and
     class="subpages" aria-label="Subpages">` (`h2` `Subpages`; job 238): one `button.subpage-link cut` per direct child
     from `Snapshot.Notes` (no disk read; `Title` ignoring case, then ordinal), text `DesktopText.NoteName(Title)`,
     `title` the full name through `OneLine`, opening it through `RequestOpen`, and a grey `span.subpage-count`
-    (`1 subpage`/`<n> subpages`) for a child with children of its own; no children, no `nav`.
+    (`1 subpage`/`<n> subpages`) for a child with children of its own; no children, no `nav`. A person page
+    (`People.PersonOf`, job 338) is a flat page: no `nav.subpages` even with children, and its More actions leave out
+    `New subpage` and `Move` (menu only; the actions themselves don't refuse). `people` and deeper pages keep both.
     Below it the editor's `h2.note-title` shows only the page's own name (the last segment) and its `title` attribute
     holds the full name (job 235); the unreadable and editor-failed lines and the status lines keep the full name. Both
     go through `DesktopText.NoteName` (`OneLine`, then every bidi control U+202A-202E/U+2066-2069 becomes `�`).
@@ -1646,6 +1972,8 @@ Every factory agent reads this file before working on Context. Keep it short and
     first line `# <name>` (ignoring case and surrounding spaces, or the name's last segment) and the blank lines after
     it as a hidden head that is never parsed and that `getMarkdown`/`roundTrip` put back byte for byte, and inside the
     editor a level-1 heading keeps `level` 1 (saved as `# `) but is drawn as `h2.heading-level-1` (`headingDom`; job 215: `editor.css` sizes it 2em, `h2` 1.6em, `h3` 1.3em, h4–h6 keep the browser defaults), while typing `# ` makes level 2 (`typedBlock` tests the input rules without a view).
+    Job 353: the desktop `RenameNote` rewrites such a title line (`NoteTitleLine.Rewrite`, the same rule) to the new
+    name, so it stays hidden after a rename; `NoteStore.Rename` (CLI) still leaves the bytes unchanged.
     **Attribute box** (job 236): `attributeSplit(body)` (internal; test hook `attributeSplitJson`) cuts the body after the
     head into `attrs` (the run of attribute-shaped lines from the first body line on: a column-0 key per `KeyEnd`, at most
     50 chars, directly followed by `::`, any value; plus the blank lines right after) and the rest; `mount` keeps `attrs`/
@@ -1661,6 +1989,36 @@ Every factory agent reads this file before working on Context. Keep it short and
     A note that was read (or unlocked) but whose page editor didn't start (`mount` threw) shows red
     `The editor couldn't start. <name> was not changed.` (`p.editor-failed`, never together with `.unreadable`) and
     can't be saved, while a failed `focus` after a mount shows nothing.
+    **Decisions in the editor** (jobs 343, 349; `editor/src/decisions.js`, DOM-free, mirrors `DecisionParser` char for
+    char, checked by Jint parity tables: `decisionsJson` (each decision with its token and marker end), `decisionReferences`
+    (JSON `["5","ab12-9"]`, distinct, at most 500), `parseReference`, `applyDecisionEditsText` (`{"set":[[index,old,new]],
+    "folder":guid|null}`: each set replaces that marker's token, then `withFolderLine`), the picker (`pickerQuery(text,
+    pos)`, `pickerRows(decisions, query)` at most 20 `Decision <label>  <headline>` rows, else the one unselectable
+    `No matching decisions.`, `pickerKey(state, key)`, `pickerAttrs()`) and `copyButtonAttrs(label, ref)`). In `view.js`:
+    after a `Done` save whose `ActionResult.Decisions` changed, `NoteEditor` calls `applyDecisionEdits(element, editsJson,
+    saved)`: the edits replace only the changed range in one transaction with `addToHistory` false and no `OnChanged`,
+    then `markCleanIf(saved)`; true when clean, else it stays dirty and the pause restarts. Paste changes no marker (job
+    349: copies keep their token; the strip-on-paste of job 343 is gone). **Picker**: typing `#!d` opens
+    `ul.decision-picker` (`role="listbox"`, `aria-label` `Decisions`, `li` `role="option"`) at the cursor with rows from
+    `EditorInterop.DecisionPicks(query)` (`[JSInvokable]`) -> `DesktopState.DecisionPicks` (numbered decisions of the
+    log whose headline contains the query or whose label starts with it, own ones labelled by the number; plain JSON
+    strings, never a sensitive note's, at most `MaxDecisionPicks` 20); arrows move, Enter/Tab insert `#!d<ref> ` in one
+    transaction (one undo step), Esc, space, a click outside or leaving the `#!d` text close it. **Copy reference**:
+    each numbered marker gets a `button.decision-copy` widget at its marker end (`setDecisionPrefixes(element, {own,
+    alias})`, from `DesktopState.DecisionPrefixes(text)`, which only reads `decision-folder.json`); a click copies
+    `#!d<ref>` and calls `OnCopiedDecision(ref)`, and the note shows grey `Copied #!d<ref>.`. References are a decoration
+    plugin (no text change): `setDecisionTitles(element, [[ref, headline|null]…])` draws a known one as
+    `span.decision-ref` (role `link`, `title` the headline, through `OneLine` in .NET, `data-decision`) and an unknown one
+    as grey `span.decision-ref-unknown` (`title` `No decision #!d<ref>.`); code marks, code blocks and a paragraph's own
+    marker are skipped. `NoteEditor` reads `decisionReferencesIn` after mount, reload, restore and every `Done` save,
+    looks them up with `DesktopState.DecisionTitles(refs, sync: !Sensitive)` and sends the titles; a click on a
+    reference calls `OnDecision(ref)` -> `EditorInterop.DecisionClicked`: in the open note `scrollToDecision` jumps in
+    place, else `DesktopState.DecisionNote(ref)` and `OnOpenDecision` -> `Main.RequestOpen(name, null, ref)`; no owner:
+    grey `No decision #!d<ref>.`. `scrollToDecision(element, token)` puts the cursor at the start of the decision
+    paragraph with that token, scrolls it into view and adds the node decoration `decision-flash` (none with reduced
+    motion); false when there is none, and the note shows grey `<name> has no decision #!d<ref>.`. The `Decision`
+    parameter jumps once after mount, like `Heading`. The picker, the copy buttons and `p.decision-clash` take every
+    colour from the theme variables and have `:focus-visible` rings.
     **Heading links and the outline** (job 205): `outline(markdown, name)` (no DOM) and `headings(element)` (the live
     document) return JSON `[{level,text}]` of the body's headings in document order (the hidden title left out; text is
     the text nodes plus each chip's raw text, marks dropped, a line break as a space, trimmed); `scrollToHeading(element,
@@ -1682,7 +2040,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     scroll, `--line` border), and shows one `button type="button"` (`outline-item level-<n>`, plain text) per heading from
     `OutlinePanel.MinHeadings` (3) on; a click calls `scrollToHeading` with its index and never takes focus by itself.
     **Sidebar appointments** (job 214): `DayAppointmentsPanel` (`section.day-appointments`, `aria-label="Appointments"`)
-    is the first child of `aside.todos-region` in every state. Its `h2.day-appointments-day` reads `Today` for
+    is the first child of `aside.todos-region`'s `div.sidebar-panels` (job 490) in every state. Its `h2.day-appointments-day` reads `Today` for
     `Snapshot.Today`, else `dddd, d MMM yyyy` (invariant, job 289), `title` always the full `dddd, d MMMM yyyy`;
     icon-only `button.day-prev`/`day-next` (`Previous day`/`Next day`) step the day, disabled at 1900-01-01/2100-12-31 (the chosen day is in memory only; back on today it follows the
     snapshot). Job 289: the `h2` holds one `button.day-appointments-open` (`aria-haspopup="dialog"`, `aria-expanded`)
@@ -1699,20 +2057,53 @@ Every factory agent reads this file before working on Context. Keep it short and
     **Sidebar Times** (job 277): `TimesTodayPanel` (a `StateComponent`) is right after `DayAppointmentsPanel` in
     `aside.todos-region`. `DesktopState` takes the optional `timesFolder` (`Program.cs` resolves it once and passes it to
     the state and the actions); `TimesNow()` (`Task.Run`, never throws) reads `TimesNow.Read` for today and now from the
-    state's UTC clock in `Zone`, and every `Tick()` raises `TimesChanged`. The panel renders nothing for `None` and
-    before its first load; else `section.times-today` (`aria-label="Times"`) with one grey `p.times-line` (cut, line in
-    `title`): `Arrived HH:mm[ · Left HH:mm] · Time left H:mm[ · #<n> <name>| · <name>]` (names through `OneLine`), or
-    `Can't read Times' day file.`. It reloads on `State.Changed` and `TimesChanged` keeping the shown line (no
-    `Loading…`); no buttons, never takes focus. `StateComponent.OnDisposing` is the hook to drop extra subscriptions. A click
+    state's UTC clock in `Zone`, and every `Tick()` raises `TimesChanged`. The panel renders nothing while
+    `DesktopState.HasTimes()` (job 383: the folder is set and a directory) is false and before its first load; else
+    `section.times-today` (`aria-label="Times"`) with one grey `p.times-line` (cut, line in `title`) for a booked day:
+    `Arrived HH:mm[ · Left HH:mm] · Time left H:mm[ · #<n> <name>| · <name>]` (names through `OneLine`), or only
+    `Can't read Times' day file.` (no buttons). It reloads on `State.Changed` and `TimesChanged` keeping the shown line
+    (no `Loading…`). **Buttons** (job 383) in `div.times-actions`, by `TimesNow.State`: `Out`/`Left` `button.times-arrive`
+    `Arrive`; `Working` `button.times-break` `Break`, `button.times-checkpoint` `Checkpoint…` (`aria-expanded`) and
+    `button.times-leave` `Leave`; `OnBreak` `button.times-breakend` `End break`. Each runs `DesktopActions.BookTimes(action
+    [, position, name])` (Core `TimesBooking.Arguments`: `arrive|break|breakend|leave <H:mm>` or `checkpoint <H:mm>
+    [#<position>] <CleanName>`, the actions' local clock; one `ITimesRunner` run through `Run(refresh: false)`; a blank
+    cleaned name is Refused `Name the checkpoint.` with no run). Checkpoint… opens `div.times-form`:
+    `select.times-project` (`No project`, then `DesktopState.TimesProjects()` rows as `#<n> <title>` through `OneLine`,
+    value the 1-based position), `input.times-name` (maxlength 200, focused on open), `button.times-book`,
+    `button.times-cancel`; Enter books, Esc (field or select) and Cancel close it and focus Checkpoint…. The result is
+    the status bar: accent `TimesBooking.BookedText` (`Booked <arrival|break|break end|leaving|checkpoint
+    <name>> at <H:mm> in Times.`), then the form closes and the panel reads `TimesNow` once; or red `TimesBooking.Outcome`'s
+    text (the form keeps its input). While a run is pending every control is `disabled`, the section `aria-busy="true"`,
+    and a second click runs nothing. Context never writes the Times folder: `tm` does. `StateComponent.OnDisposing` is the hook to drop extra subscriptions. A click
     goes to `Main.OpenAppointment` (save first, else `Discard changes to <name>?`; Discard drops the note and shows the page
     over the placeholder): `Page.Appointment` shows `AppointmentPanel` (`section.page.appointment-page`, `h2` title, icon-only × `button.close`, `h3 Notes` above every state, the list `aria-labelledby` it;
     the outline is hidden, opening any note closes it). Same-titled appointments (ordinal) on the day share one page (a
     second click keeps it, no reload). It lists `DesktopState.AppointmentPage(title, day)` (`MeetingPrep.Related(...,
     max: null)` over the title and the union of the attendees of those appointments; `Sync`, `NoteTags()`, `List()`
     under `indexGate`; any failure gives `IndexUnreadable`, red `Can't read the related notes.`) as `note-button`s
-    (title, full name in `title`, grey `.matches`) through `RequestOpen`; with none, `button.create-note-link`
-    `Create a new note` runs the `/meeting` steps (`Main.CreateAppointmentNote`, the first such appointment re-read
-    through `DayAppointments`) and opens the meeting note with accent `Created <name>`.
+    (title, full name in `title`, grey `.matches`) through `RequestOpen`; job 483: above Topics (right after the panel
+    bar), when `AppointmentPageView.People` (`MeetingPeople.For` over those appointments, read before the index, so also
+    set with `IndexUnreadable`) isn't empty, `section.appointment-people` (`h3` `People` labelling its `ul`) has one
+    `li.meeting-person` each: `button.person-link.note-button.cut` (name through `OneLine`, also in `title`) and grey
+    `span.role` `Organizer`/`Required`/`Optional`; a click calls `OnPerson(name)`, which `Main` wires to `OpenMention`; with none (and no appointment on the day,
+    grey `No related notes.`). Job 395: `button.create-note-link` `Create a new note` follows the list too, whenever
+    related notes are listed or the appointment is on the day (not with `Loading…` or the red line). A click checks
+    `DesktopState.MeetingNoteExists(first)` (`MeetingNote.Exists`: today's `Meetings/<part>/yyyy-MM-dd` or the legacy
+    name; off the UI thread, false on any error): missing, it runs the `/meeting` steps (`Main.CreateAppointmentNote`,
+    the first such appointment re-read through `DayAppointments`) and opens the meeting note with accent
+    `Created <name>`; present, it shows `div.create-note-entry` below the list: `input.create-note-title`
+    (`aria-label`/placeholder `Note title`, `maxlength` 200, prefilled with `MeetingNote.TitlePartFor`, focused),
+    `button.create-note-confirm` `Create note` and `button.create-note-cancel` `Cancel`. Enter or Create calls
+    `DesktopActions.CreateAppointmentNote(first, title)` (job 397; with no appointment of the title on the day a
+    midnight stand-in with the page's title): the note goes under the appointment page `Meetings/<TitlePartFor>`, the
+    parent of the dated notes; the title is checked first (`ValidateTitle` text, nothing written), a sensitive
+    top-level `Meetings` is Refused/`Locked` `Meetings can't have subpages. Nothing was done.`, then
+    `MeetingNote.EnsurePage` (missing `Meetings`/`Meetings/<part>` created as `Ensure` does, existing ones reused in
+    any case) and `CreateSubpage`'s code with its texts (a sibling, the dated note included: `Note <name> already
+    exists.`), in one `Run`; Done closes the field and `OnCreated` goes to `Main.AppointmentNoteCreated`
+    (`RequestOpen`, so a dirty editor asks first, then accent `Created <name>`); a refusal shows the red
+    the status bar and keeps the field, its text and focus. Esc or Cancel closes it with
+    nothing written and focuses the link again; a second click while open focuses the field.
     **Meeting todos** (job 287; the desktop has no `/current`, so the appointment page stands in for it and for the
     appointment's menu; `context current` is unchanged): `MeetingTodosPanel` (`section.meeting-todos`, `h3 Todos`) sits
     on the appointment page below the topics and, in `Main`, above the editor of a note named `Meetings/<part>/yyyy-MM-dd`
@@ -1748,15 +2139,18 @@ Every factory agent reads this file before working on Context. Keep it short and
     and no test does (tests use `FakeOutlookSource`: availability, kind and items per call, call counts, `Throws`, a
     `ManualResetEventSlim` gate released on dispose). `OutlookComSource` is late-bound (`dynamic`, no interop package),
     attaches only through `ole32!CLSIDFromProgID` + `oleaut32!GetActiveObject` (never `Activator.CreateInstance`, never
-    starts Outlook), reads only `Sensitivity`, `Subject`, `Location`, `Start`, `End`, `AllDayEvent` of the
-    default Calendar (9; `Sort("[Start]")`, `IncludeRecurrences`, `Restrict` built only from the day in current-culture
+    starts Outlook), reads only `Sensitivity`, `Subject`, `Location`, `Start`, `End`, `AllDayEvent` and (job 483, after the private
+    check) `Organizer`, `RequiredAttendees`, `OptionalAttendees` of the default Calendar (9; `Sort("[Start]")`, `IncludeRecurrences`, `Restrict` built only from the day in current-culture
     `g`), walks `GetFirst`/`GetNext` (never `Count`; 500 items), converts machine time to the
     calendar zone and `FinalReleaseComObject`s every COM object; it writes nothing (no `.Save(`/`.Send(`/`.Delete(`/
-    `.Move(`/`.Display(`) and reads no `HTMLBody`/`Recipients`/`RequiredAttendees`/`SenderEmailAddress` (and `Body` only
+    `.Move(`/`.Display(`) and reads no `HTMLBody`/`Recipients`/`SenderEmailAddress` (and `Body` only
     in the Mail digest's capped read), and has no exemption from any other source scan. Private items (job 227, always on, no setting): `ReadAppointment` reads
     `Sensitivity` first and skips the item, before reading anything else of it, unless `OutlookSensitivity.IsPrivate`
     sees a number equal to 0 (Normal) or 1 (Personal); Private (2), Confidential (3), any other or unreadable value is
-    hidden (fails closed; `OutlookSensitivity.cs`, `OutlookSensitivityTests`). On = `SettingsStore.ReadOutlook()` (exactly `"outlook":{"enabled":true}`;
+    hidden (fails closed; `OutlookSensitivity.cs`, `OutlookSensitivityTests`). Attendees (job 483, `OutlookAttendees.cs`,
+    pure, `OutlookAttendeesTests`): `Names(list)` splits Outlook's `;` display names, trims and `PersonParser.Normalize`s
+    each, dropping empty, invalid and any `@` entry (`null` = none); `Name` filters `Organizer` the same way; `People`
+    gives `Attendees` = required then optional names, `OptionalAttendees` = the optional ones. On = `SettingsStore.ReadOutlook()` (exactly `"outlook":{"enabled":true}`;
     anything else or a broken file is off) and `Available`; off asks the source nothing. `DesktopState` caches each
     day's appointments (one `OutlookCall` with its start time under `outlookGate`; a running call is shared,
     a finished one kept `OutlookCacheAge` = 5 min by the UTC clock), waits at most `OutlookTimeout` (10 s, ctor
@@ -1796,7 +2190,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     focus moves to the next row's Accept). `DesktopActions.AcceptSuggestion`: Todo `AddTodo(text, today)`, FollowUp
     `AddTodo(text, due)`, MeetingNote `CreateWithText(Title, "# Title\n\nFrom mail by <Sender>, <yyyy-MM-dd>.\n")`
     (Refused/Invalid with the `ValidateTitle` text, Refused/Exists with `ExistsText(Title)`); Done hides the row,
-    Refused/Failed keep it with `p.digest-result`. Accepted and dismissed suggestions are hidden for the session in
+    Refused/Failed keep it with a red status-bar line. Accepted and dismissed suggestions are hidden for the session in
     memory only (`DesktopState.HideMailSuggestion`); no mail text is written, logged or cached in files, and the CLI,
     `review` and the briefing never see it (`MailDigestPanelTests`, `MailDigestActionsTests`).
     **Smart paste** (job 244): `editor/src/paste.js` (DOM-free): `tableText` (CRLF/CR to `\n`, one trailing `\n`
@@ -1805,9 +2199,22 @@ Every factory agent reads this file before working on Context. Keep it short and
     non-paragraph or code; a table replaces the selection as its own paragraph; a link goes in as unmarked text with
     meta `linkMeta`), `linkTitleTransaction` (only while the mapped range still holds exactly the unmarked URL and the
     block saves and parses back with the same link runs; `closeHistory`, one undo step), test hooks `pastedMarkdown`
-    and `titledMarkdown` (`SmartPasteBundleTests`). `view.js` `handlePaste` treats a paste as plain while Shift is held
+    and `titledMarkdown` (`SmartPasteBundleTests`). Job 435: `pastedImages(files, text)` gives the PNG/JPEG/GIF/WebP files only when `text/plain` is empty after trimming, else null; `handlePaste` asks it first and, with a list, sets `dropPos` to `selection.from` and sends them through `sendDrop` to `OnPasteImages` (no transaction, Shift ignored); test hook `pastedImagesJson` (`PasteImageBundleTests`). `view.js` `handlePaste` treats a paste as plain while Shift is held
     (own keydown/keyup tracking, ProseMirror's rule incl. key 45), records each pasted link (`maxPendingLinks` 20,
     mapped on every transaction) and calls `OnPasteLink(url)`; `setLinkTitle(element, url, title)` applies a title.
+    **Web links** (job 354): the `link` mark has `href, title, raw, dest, sig, inner`; `markdown.js` wraps markdown-it's
+    `link`/`autolink` rules (`sourceRule`) to keep the source (`raw`), the destination as written (`dest`) and a signature
+    of the link's content (`sig`); `href` is the destination unescaped but not percent-encoded. The serializer
+    (`linkSources`) writes an unchanged link run as its `raw`, and a renamed one as `[<new text>](<dest as written>)`
+    (`destination(href, title)` for a link without `dest`); reference links stay lossy. `webHref(href)` (1 to 2048 chars,
+    `http:`, `https:` or `mailto:`, no whitespace or control char) gates the input rule `webLinkRule` in `view.js` (on the
+    closing `)`, never in code, never after `!` or `\`; the outer marks carried over), the paste (`paste.js`
+    `linkedSlice`: each inline `[text](url)` of a normal paste becomes a link, a plain paste stays text) and clicks
+    (`linkClick(doc, pos, mod)`: an attachment PDF on any click `{kind:"attachment"}`, a `webHref` link only with Mod
+    (Cmd on macOS, Ctrl elsewhere) `{kind:"web"}`, which alone calls `OnWebLink`). Inline code typed around a link keeps
+    its source (`codeSource`). `toDOM` stays `span.link` with `title` = href (no live href); `editor.css` colours it
+    `var(--accent-strong)` with the underline. Test hooks `clickedLinkJson(markdown, mod)`, `pastedDocJson(text, plain,
+    start)`, `linkDomJson(markdown)`, `webHref` (`WebLinkBundleTests`, `RoundTrip/lossless/web-links.md`).
     `markdown.js` escapes no text at all (job 290; `RoundTrip/lossless/table.md`, `escaped-pipe.md`). Core `PageTitle.cs`:
     `IPageTitleSource`, `PageTitleFetcher(handler, timeout)` (one GET, `Accept` HTML, 2xx, final URI http(s), media type
     absent/`text/html`/`application/xhtml+xml`, first `MaxBodyBytes` 256 KiB, declared charset else UTF-8, first
@@ -1856,8 +2263,9 @@ Every factory agent reads this file before working on Context. Keep it short and
     to Context, everything else to Times as separate arguments (one leading `times`/`tm` dropped; in `cp`/`checkpoint`
     a quicklist work item becomes `#<position>`); `Suggest` ranks command names with `CommandMatcher` and lists
     quicklist rows after `cp `. Core `TimesProjects.Read(timesFolder)` reads Times' `projects.json` (read-only, 64 KiB,
-    any bad row: empty). `TimesExecutable.Find` looks in `~/.dotnet/tools` then `PATH` (`tm`, `tm.exe` on Windows);
-    `TimesProcessRunner` runs it with `ArgumentList`, stdin closed, `NO_COLOR=1`, 64 KiB per stream, killed after 10 s.
+    any bad row: empty). `ITimesRunner`, `TimesExecutable` and `TimesProcessRunner` live in Core since job 381 (the
+    CLI's `meeting --book` uses them too). `TimesExecutable.Find` looks in `~/.dotnet/tools` then `PATH` (`tm`,
+    `tm.exe` on Windows); `TimesProcessRunner` runs it with `ArgumentList`, stdin closed, `NO_COLOR=1`, 64 KiB per stream, killed after 10 s.
     Context lines go through `CommandBarContext` (a singleton) to `Main.RunFromBar`, which Main registers in
     `OnInitialized` and unregisters on dispose (the one Actions caller not bound to an event attribute, allowed by
     `ActionCallProblems`); `todo` uses `TodoCommand.TryParse` (shared with the palette's `/todo`), `note` calls
@@ -1921,11 +2329,31 @@ Every factory agent reads this file before working on Context. Keep it short and
     `DownloadAsync` once, then `ApplyOnExit` once (put in place after the app closes, no restart; Velopack's updater waits
     only 60 s for the app to close, and after that `VelopackApp.Build().Run()` applies the pending package at the
     next start and restarts into it). Any exception or
-    cancellation is swallowed with no output; the next start tries again. `StartupUpdate.IncludePrereleases(version)`
+    cancellation is swallowed with no output on screen; the next start tries again. Job 396: each run ends in one
+    `UpdateOutcome(Utc, Version, Kind, NewVersion, Error)` (`UpdateResultKind` `NotInstalled`, `NoNewer`, `Downloaded`
+    (`IUpdateSource.FoundVersion`), `Failed`; `Text` `not installed`, `no newer version`, `downloaded <v>, applies on
+    exit`, `failed: <type>: <message>`, the message one line, cut to `MaxMessage` 200, no stack trace, through
+    `UpdateOutcome.OneLine`: CR/LF/tab to spaces, `SafeText.Clean`, a URL's query and fragment dropped).
+    `StartupUpdate(source, UpdateStatus, record, utcNow)` sets `UpdateStatus.Installed` (`bool?`, null until read or
+    when `IsInstalled` threw), calls `record` (a throw swallowed) and then sets `UpdateStatus.Last`; `UpdateStatus`
+    (thread-safe, a singleton service `Program.cs` registers) raises `Changed`, a throwing listener ignored.
+    `UpdateLog(root, utcNow, home)`.`Write` (the `record` Program passes, never throws) appends
+    `yyyy-MM-ddTHH:mm:ssZ <ShownVersion> <Text>` (home folder as `~`, line cut to 1000) to `<root>/.logs/update.log`:
+    folder through `PrivateFile.CreateFolder` and `CrashLog.IsPlainFolder`, a linked or non-file `update.log` left
+    alone, existing lines read as strict UTF-8 (oversized or unreadable: start over), the newest `MaxLines` 100 kept
+    and the oldest dropped until under `CrashLog.MaxBytes`, written through `PrivateFile.Rewrite`/`OpenNew`; the crash
+    log's rotation never touches it. `StartupUpdate.ShownVersion(v)` drops `+<commit>` (blank: `development build`).
+    Velopack may keep its own log under `%LOCALAPPDATA%\ContextDesktop`; Context never relies on it. `StartupUpdate.IncludePrereleases(version)`
     is true only for a SemVer version with a prerelease label (`StartupUpdate.CurrentVersion` is the assembly's
     informational version). `VelopackUpdateSource` is the one real source: Velopack's `UpdateManager` over
     `GithubSource` with the fixed repository URL, no access token (so it can never list a draft release), no explicit channel and no downgrade; installed
-    means Windows, installed by `Setup.exe` and not the portable copy. There is no update UI.
+    means Windows, installed by `Setup.exe` and not the portable copy. The only update UI is the read-only *Version*
+    section last in `SettingsPanel` (after *Suite Pro*): `h3#version-heading`, `p.app-version` `Version <ShownVersion>`,
+    `p.update-mode` (grey `Checking for updates…` before the first outcome, `Couldn't tell whether this copy updates
+    itself.`, `This copy doesn't update itself (not installed by Setup.exe).`, else `Updates itself from the
+    develop|stable channel.`; grey `Update status unknown.` without an `UpdateStatus` service) and `p.update-last`
+    (`role="status"`, grey `No update check yet.` or `Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when
+    failed); it re-renders on `UpdateStatus.Changed` and has no button and no dialog.
     `wwwroot/index.html` (CSP meta tag, `img-src 'self' blob:` for attachment images, `frame-src 'self'` for the Mermaid frame (job 263), only `_framework/blazor.webview.js` and `editor/editor.js`), `wwwroot/app.css`
     and `wwwroot/editor/editor.css`.
   - **Desktop rules:** the Core writing calls (`Create`, `Save`, `SaveIfUnchanged`, `Add`, `Complete` (also `NoteTodos.Complete`), `Set`, `Clear`, `Delete`,
@@ -1952,19 +2380,32 @@ Every factory agent reads this file before working on Context. Keep it short and
     `ConfirmDialog.razor`.
     `Velopack` is named only in `VelopackUpdateSource.cs` and `Program.cs`; the update classes (`IUpdateSource.cs`,
     `StartupUpdate.cs`, `VelopackUpdateSource.cs`) never mention `NoteStore`, `DefaultFolder`, `DesktopActions`,
-    `Environment.GetEnvironmentVariable`, `args` or `Console.`, so an update never touches the data folder; no test
+    `Environment.GetEnvironmentVariable`, `args` or `Console.` (job 396: also `UpdateOutcome.cs` and `UpdateStatus.cs`);
+    the one write of an update is `UpdateLog.cs`'s `.logs/update.log` (only through `PrivateFile`, no `Move`/`Delete`,
+    names no store or actions), built in `Program.cs` on `NoteStore.DefaultFolder()`; no test
     references `VelopackUpdateSource` (tests use `FakeUpdateSource`, never the network).
-    **Launcher rule:** `Process` / `System.Diagnostics` appear only in `ShellNoteLauncher.cs`, (job 178)
-    `SystemNotifier.cs`, (job 260) `MacScreenCapture.cs` and (job 282) `TimesProcessRunner.cs`, each named only in itself
-    and in `Program.cs` (the runner also in its own `TimesProcessRunnerTests`, Unix-only temp `tm` scripts; every other
-    test uses `FakeTimesRunner`), and (job 280)
-    outside the desktop only in Core's `GitCommitLog.cs` and the command line's `ProcessDesktopLauncher.cs` (both
+    **Launcher rule:** `Process` / `System.Diagnostics` appear only in `ShellNoteLauncher.cs`, (job 354)
+    `ShellUrlLauncher.cs`, (job 178)
+    `SystemNotifier.cs`, (job 260) `MacScreenCapture.cs` and (job 282) `TimesProcessRunner.cs` (in Core since job 381),
+    each named only in itself and in `Program.cs` (the runner in both the desktop's and the command line's
+    `Program.cs`, and in its own `TimesProcessRunnerTests` in `Context.Tests`, Unix-only temp `tm` scripts, plus
+    `WorkItemSourceTests`, which reads its source; every other test uses `FakeTimesRunner`, in `Context.Tests` and
+    linked into `Context.Desktop.Tests`), and (job 280)
+    outside the desktop only in Core's `GitCommitLog.cs` and `TimesProcessRunner.cs` and the command line's
+    `ProcessDesktopLauncher.cs` (all
     `ArgumentList` only, never a shell; `WorkItemSourceTests`); no test names `ProcessDesktopLauncher`; no test
     names `MacScreenCapture` or `MacGlobalHotkey` (tests use `FakeScreenCapture` and `FakeGlobalHotkey`); no test names `SystemNotifier` (tests use
     `FakeNotifier`, which records `(title, body)` and can throw), and the notifier passes the text only as arguments or
     environment values. The only path `ShellNoteLauncher` ever gets is a checked note or attachment path (a note from `List()`, or an
     attachment PDF `NoteAttachments.TryResolve` accepted), and the only folder it gets is the fixed crash folder
-    `<root>/.logs` (`CrashHint.Folder`, job 237); no user text becomes a path or an argument; no test references `ShellNoteLauncher` (tests use `FakeNoteLauncher`, which records paths and can throw).
+    `<root>/.logs` (`CrashHint.Folder`, job 237); no user text becomes a path or an argument; no test references `ShellNoteLauncher` (tests use `FakeNoteLauncher`, which records paths and can throw). **Web links** (job 354): `IUrlLauncher.Open(Uri)` is a launcher of its own, never `INoteLauncher`;
+    `ShellUrlLauncher` (`Process.Start` with `UseShellExecute = true`, `FileName = uri.AbsoluteUri`, no arguments) is the
+    last `DesktopActions` constructor argument from `Program.cs`, and only `DesktopActions.OpenWebLink(href)` calls it
+    (never writes or refreshes): `WebLink.TryParse` (1 to 2048 chars, no whitespace or control char, scheme `http`,
+    `https` or `mailto` (any case), http(s) with `//`, a host and no userinfo, `Uri.TryCreate` absolute) gives Done, else
+    Refused `Can't open this link.` (Failed with the same text when the launcher throws); `Main.OpenWebLink` shows it as a
+    red status line. It is the one file exempt from the calendar-link-text rule (it reads only the checked web link's
+    `AbsoluteUri`); no test references `ShellUrlLauncher` (tests use `FakeUrlLauncher`, which records `Uri`s and can throw).
     Outside text goes through `DesktopText.OneLine` and Blazor's default encoding: never `MarkupString`,
     `AddMarkupContent` or `@((` raw markup; no `style=`, `<a `, `<form` or `<script` in `.razor` files; every
     `<button` has `type="button"`; no plain HTML event attributes (`on<event>=` without `@`); only `EditorInterop.cs`
@@ -1995,7 +2436,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   - `tests/Context.Desktop.Tests/`: xUnit + bunit, references `Context.Desktop` and `Context.Core`; one test class per
     component or class, plus `EditorBundleTests` (Jint on the committed `editor.js` against `RoundTrip/lossless` and
     `RoundTrip/lossy` fixtures, compared with the C# parsers; `.gitattributes` keeps their bytes), `EditorJs` (bunit
-    JSInterop setups for the page editor), `EditingFlowTests` and `TodoEntryTests`, `StartupUpdateTests` (with `FakeUpdateSource`), `NoteActionsTests` (note actions, with `FakeNoteLauncher`), `LinkCreateActionsTests` (`CreateLinkedNote`), `CaptureActionsTests` (`CaptureText`), `TriageActionsTests` (the triage actions) and `TriagePanelTests` (the panel, `/triage` and the `Triage` button through `Main`), `MailDigestPanelTests` (the Mail digest page and `/digest` through `Main`, with `FakeOutlookSource`) and `MailDigestActionsTests` (`AcceptSuggestion`, `SetMailDigestEnabled`), `NoteTransferActionsTests` (`ImportNote`, `ExportNote`; sources and targets in `DesktopFixture.Outside`, with `FakeFileDialog` for the panels), `ShareActionsTests` (`ShareNote`) and `ShareDialogTests` (Share through `Main`), `SettingsPanelTests` (with the link-secrecy marker test through `Main`), `PeoplePanelTests`, `ReviewPanelTests`, `DoneLogActionsTests` (the done-log append on completion) and `DonePanelTests` (the Done log page and `/donelog` through `Main`), `CalendarLinkActionsTests`, `DayEndActionsTests` (`EndDay`, `AutoDayEnd`; Times files in `DesktopFixture.TimesFolder`), `StandupActionsTests` (`WriteStandup`), `StartNoteActionsTests` (`AutoOpenToday`), `BriefingActionsTests` (`AutoBriefing`, `OpenBriefing`), `ReminderActionsTests` (`AutoReminders`, with `FakeNotifier`) and `TimedTodoTests` (the palette's timed `/todo`), `KeyDetailsTests`, `DesktopStrongNameTests` (the `Context.snk` key on `Context.Desktop` and its tests, keyed `InternalsVisibleTo`), `DesktopDependencyTests` (no terminal UI library, no Jint
+    JSInterop setups for the page editor), `EditingFlowTests` and `TodoEntryTests`, `StartupUpdateTests` (with `FakeUpdateSource`), `UpdateLogTests` (job 396, temp root, fixed clock), `NoteActionsTests` (note actions, with `FakeNoteLauncher`), `WebLinkActionsTests` (`OpenWebLink`, with `FakeUrlLauncher`), `LinkCreateActionsTests` (`CreateLinkedNote`), `AppointmentNoteActionsTests` (`CreateAppointmentNote`, job 397), `CaptureActionsTests` (`CaptureText`), `TriageActionsTests` (the triage actions) and `TriagePanelTests` (the panel, `/triage` and the `Triage` button through `Main`), `MailDigestPanelTests` (the Mail digest page and `/digest` through `Main`, with `FakeOutlookSource`) and `MailDigestActionsTests` (`AcceptSuggestion`, `SetMailDigestEnabled`), `NoteTransferActionsTests` (`ImportNote`, `ExportNote`; sources and targets in `DesktopFixture.Outside`, with `FakeFileDialog` for the panels), `ShareActionsTests` (`ShareNote`) and `ShareDialogTests` (Share through `Main`), `SettingsPanelTests` (with the link-secrecy marker test through `Main`), `ThemeActionsTests` (job 341), `SidebarActionsTests` and `SidebarLayoutUiTests` (job 490), `PeoplePanelTests`, `ReviewPanelTests`, `DoneLogActionsTests` (the done-log append on completion) and `DonePanelTests` (the Done log page and `/donelog` through `Main`), `CalendarLinkActionsTests`, `DayEndActionsTests` (`EndDay`, `AutoDayEnd`; Times files in `DesktopFixture.TimesFolder`), `StandupActionsTests` (`WriteStandup`), `StartNoteActionsTests` (`AutoOpenToday`), `BriefingActionsTests` (`AutoBriefing`, `OpenBriefing`), `ReminderActionsTests` (`AutoReminders`, with `FakeNotifier`) and `TimedTodoTests` (the palette's timed `/todo`), `KeyDetailsTests`, `DesktopStrongNameTests` (the `Context.snk` key on `Context.Desktop` and its tests, keyed `InternalsVisibleTo`), `DesktopDependencyTests` (no terminal UI library, no Jint
     outside tests, exact npm versions, Velopack only in `Context.Desktop`), `DesktopSourceTests` (raw markup, risky elements,
     CSP, write sites, event-handler-only actions, button types, checkbox-only inputs, JS interop, the launcher rule, the calendar-link, browser-storage and logging rules, the transfer calls and no file system class in `.razor`), `DesktopFixture` (temp folder, deleted under the state's `indexGate` so a panel's index read never races it; injected
     day/clocks, `FakeHttpHandler` linked from `Context.Tests`, a `BunitContext` serving the state and the actions),
@@ -2003,7 +2444,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     every wait in `SensitiveFlowTests`, which runs real ECDH and AES-GCM) passes an explicit, bounded timeout from a named
     constant in its class, and no test ever changes `BunitContext.DefaultWaitTimeout`. The guard finds every `.cs` file under `tests/Context.Desktop.Tests/` that calls `WaitForAssertion`, `WaitForState` or `WaitForElement`; each has exactly one `Wait` constant (10-30 s) passed as the last argument of every wait; a new test file needs no registration. Any component's render re-parses the whole rendered markup, so a test
     that compares elements or clicks right after opening a note first waits until the page's own `Task.Run` loads
-    have rendered (job 175: `MainTests.OpenFull` waits until `.links-panel` shows no `Loading…`). A `WaitForAssertion`/`WaitForState` re-checks only after a render, so a wait on state that is not rendered (set off the renderer with no render after it) awaits a task with the class's `Wait` instead (job 204: the window close completes `DesktopFixture.Closed`, and no wait lambda reads `CloseCalls`, checked by `WaitTimeoutSourceTests`; `DesktopFixture.CloseAfter` holds a close until a test lets it go). A test that compares `RenderCount` after an action that refreshes the state first awaits `DesktopState.ReloadsSettled()` with its `Wait` (job 221: `StateComponent` counts every `Changed` reload through `BeginReload`/`EndReload`), then an empty `cut.InvokeAsync`. A test that clicks and then asserts the click's effect uses `await ClickAsync` on an element found right before the click, never the fire-and-forget `Click()` (job 222: `ReviewPanelTests`).
+    have rendered (job 175: `MainTests.OpenFull` waits until `.links-panel` shows no `Loading…`). A `WaitForAssertion`/`WaitForState` re-checks only after a render, so a wait on state that is not rendered (set off the renderer with no render after it) awaits a task with the class's `Wait` instead (job 204: the window close completes `DesktopFixture.Closed`, and no wait lambda reads `CloseCalls`, checked by `WaitTimeoutSourceTests`; `DesktopFixture.CloseAfter` holds a close until a test lets it go). A test that compares `RenderCount` after an action that refreshes the state first awaits `DesktopState.ReloadsSettled()` with its `Wait` (job 221: `StateComponent` counts every `Changed` reload through `BeginReload`/`EndReload`), then an empty `cut.InvokeAsync`. A test that clicks and then asserts the click's effect uses `await ClickAsync` on an element found right before the click, never the fire-and-forget `Click()` (job 222: `ReviewPanelTests`). On a page that renders again by itself (a save followed by `OnThemeChanged`, `Load()` or a `DesktopState` reload), the click goes through `StaleClick.ClickAsync(cut, selector)`, which finds the element again only on `UnknownEventHandlerIdException` (at most 5 attempts, no sleep), after the test waits for the settled page (job 363: `SettingsPanelTests.Appearance_Click_SavesMovesPressedAndAppliesTheme`).
 - **Style:**
   - `Cli` writes plain text through injected `TextWriter`s (stdout, stderr) and mentions no `Console.` (checked
     by `CliTests`); only `Program.cs` names `Console`. The desktop shows text through Blazor components only.
@@ -2025,3 +2466,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   - No new NuGet packages without a reason in the spec. The approver escalates any new dependency.
 - **Git:** `develop` is the working branch: factory work branches off it as `factory/<job-id>` and is merged back with `--no-ff`. `main` holds releases only and is pushed to only for a new release.
   `.gitignore` is the standard `dotnet new gitignore`.
+
+## Lessons
+- Guard async UI work against disposal: set a disposed flag in Dispose, check it before InvokeAsync or StateHasChanged, and catch exceptions in fire-and-forget tasks.
+- Wrap new comment and doc lines to the width of the lines around them; never leave one very long line.

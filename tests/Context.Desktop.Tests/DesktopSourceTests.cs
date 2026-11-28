@@ -38,6 +38,12 @@ public sealed class DesktopSourceTests
     private const string RealWindowsStoreFile = "src/Context.Desktop/" + RealWindowsStore + ".cs";
     private const string RealMacStoreFile = "src/Context.Desktop/" + RealMacStore + ".cs";
 
+    // 367: the real licence stores (Keychain, Credential Manager), spelled in pieces: no test file may hold their names.
+    private const string RealMacProStore = "Mac" + "LicenceStore";
+    private const string RealWindowsProStore = "Windows" + "LicenceStore";
+    private const string RealMacProStoreFile = "src/Context.Desktop/" + RealMacProStore + ".cs";
+    private const string RealWindowsProStoreFile = "src/Context.Desktop/" + RealWindowsProStore + ".cs";
+
     // 260: the real area picker (runs screencapture) and the real hotkey (Carbon), spelled in pieces: no test file may
     // hold their names.
     private const string RealScreenCapture = "Mac" + "ScreenCapture";
@@ -47,8 +53,10 @@ public sealed class DesktopSourceTests
 
     // 282: the real Times runner (starts tm), named only by itself, Program.cs and its own test.
     private const string RealTimesRunner = "Times" + "ProcessRunner";
-    private const string RealTimesRunnerFile = "src/Context.Desktop/" + RealTimesRunner + ".cs";
-    private const string RealTimesRunnerTestFile = "tests/Context.Desktop.Tests/" + RealTimesRunner + "Tests.cs";
+    // Job 381: the runner and its test moved to Core and Context.Tests, so the command line can book too.
+    private const string RealTimesRunnerFile = "src/Context.Core/" + RealTimesRunner + ".cs";
+    private const string RealTimesRunnerTestFile = "tests/Context.Tests/" + RealTimesRunner + "Tests.cs";
+    private const string CliProgramFile = "src/Context/Program.cs";
     private const string CommandBarFolder = "src/Context.Desktop/wwwroot/commandbar/";
 
     // 136: SealedNote.cs makes P-256 keys in memory with .NET's ECDiffieHellman.Create; that writes no data.
@@ -115,6 +123,10 @@ public sealed class DesktopSourceTests
     private const string RealLauncher = "Shell" + "NoteLauncher";
     private const string RealLauncherFile = "src/Context.Desktop/" + RealLauncher + ".cs";
 
+    // Job 354: the real URL launcher, named the same way so no test names it.
+    private const string RealUrlLauncher = "Shell" + "UrlLauncher";
+    private const string RealUrlLauncherFile = "src/Context.Desktop/" + RealUrlLauncher + ".cs";
+
     // 178: the real notifier, spelled in pieces too: no test file may hold its name (it would run osascript or PowerShell).
     private const string RealNotifier = "System" + "Notifier";
     private const string NotifierFolder = "src/Context.Desktop/";
@@ -130,6 +142,7 @@ public sealed class DesktopSourceTests
     private static readonly string[] UpdateFiles =
     [
         "src/Context.Desktop/IUpdateSource.cs", "src/Context.Desktop/StartupUpdate.cs", RealUpdateSourceFile,
+        "src/Context.Desktop/UpdateOutcome.cs", "src/Context.Desktop/UpdateStatus.cs",
     ];
 
     private static readonly string[] ActionsUsers = ["src/Context.Desktop/Program.cs", "src/Context.Desktop/StateComponent.cs"];
@@ -369,7 +382,7 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"margin-bottom: \d+px;", panel);
         Assert.DoesNotContain(".lossy", css, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"(?m)^\.outline-panel\s*\{", css);
-        Assert.Contains("grid-template-columns: 240px minmax(0, 1fr) 280px;", css, StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", css, StringComparison.Ordinal);
 
         string[] outlineRules = System.Text.RegularExpressions.Regex.Matches(css.ReplaceLineEndings("\n"), @"(?m)^([^\n{}]*outline-(?:panel|item)[^\n{]*)\{([^}]*)\}")
             .Select(m => m.Groups[2].Value)
@@ -400,13 +413,14 @@ public sealed class DesktopSourceTests
         Assert.All(rules, r => Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", r.Body));
     }
 
-    // 214 AC-10: the sidebar appointments, the appointment page and its create link are styled with only the theme's
+    // 214 AC-10 (395: and the title field's row): the sidebar appointments, the appointment page and its create link are styled with only the theme's
     // variables: no hex, rgb( or named colour, so light and dark mode both work.
     [Theory]
     [InlineData("day-appointments")]
     [InlineData("appointment-item")]
     [InlineData("appointment-page")]
     [InlineData("create-note-link")]
+    [InlineData("create-note-entry")]
     public void AppCss_AppointmentRules_UseOnlyThemeVariables(string name)
     {
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"))
@@ -464,8 +478,90 @@ public sealed class DesktopSourceTests
         Assert.Contains("outline: none;", RuleBody(editorCss, ".note-editor-body"), StringComparison.Ordinal);
     }
 
+    // 489 AC-1: the own .editor-bar rule is sticky at the top, opaque, below the popovers and as high as the shared
+    // height variable; the shared .editor-bar/.panel-bar rule gains nothing and .panel-bar is never sticky.
+    [Fact]
+    public void AppCss_EditorBar_IsSticky()
+    {
+        string css = AppCss();
+        string own = Assert.Single(CssRules(css), r => r.Selector == ".editor-bar").Body;
+        foreach (string declaration in new[]
+        {
+            "position: sticky;", "top: 0;", "z-index: 1;", "background: var(--background);",
+            "height: var(--editor-bar-height);", "justify-content: flex-start;",
+        })
+        {
+            Assert.Contains(declaration, own, StringComparison.Ordinal);
+        }
+
+        string shared = RuleBody(css, ".editor-bar,\n.panel-bar");
+        Assert.DoesNotContain("padding", shared, StringComparison.Ordinal);
+        Assert.DoesNotContain("margin-left", shared, StringComparison.Ordinal);
+        Assert.DoesNotContain("position", shared, StringComparison.Ordinal);
+        Assert.All(
+            CssRules(css).Where(r => r.Selector.Split(',').Any(sel => sel.Trim().Contains(".panel-bar", StringComparison.Ordinal))),
+            r => Assert.DoesNotContain("sticky", r.Body, StringComparison.Ordinal));
+    }
+
+    // 489 AC-2: the middle column still scrolls, defines the bar height and pads jump targets below the bar; the
+    // editor bar is the only sticky rule and the top bar stays relative.
+    [Fact]
+    public void AppCss_CurrentRegion_ScrollPaddingForTheBar()
+    {
+        string css = AppCss();
+        string region = Assert.Single(CssRules(css), r => r.Selector == ".current-region").Body;
+        Assert.Contains("overflow-y: auto;", region, StringComparison.Ordinal);
+        Assert.Contains("--editor-bar-height: 44px;", region, StringComparison.Ordinal);
+        Assert.Contains("scroll-padding-top: var(--editor-bar-height);", region, StringComparison.Ordinal);
+
+        (string Selector, string Body)[] sticky = CssRules(css)
+            .Where(r => System.Text.RegularExpressions.Regex.IsMatch(r.Body, @"position:\s*sticky"))
+            .ToArray();
+        Assert.Equal([".editor-bar"], sticky.Select(r => r.Selector).ToArray());
+        string topBar = Assert.Single(CssRules(css), r => r.Selector == ".top-bar").Body;
+        Assert.Contains("position: relative;", topBar, StringComparison.Ordinal);
+    }
+
+    // 489 AC-3: the outline and both sidebars still scroll on their own; the layout keeps its height (job 490: the
+    // columns now hold the two separators and the saved widths).
+    [Fact]
+    public void AppCss_StickyBar_LeavesSidebarsAndLayout()
+    {
+        string css = AppCss();
+        string panel = RuleBody(css, ".todos-region .outline-panel");
+        Assert.Contains("max-height: 40vh;", panel, StringComparison.Ordinal);
+        Assert.Contains("overflow-y: auto;", panel, StringComparison.Ordinal);
+        string sidebars = Assert.Single(CssRules(css), r => r.Selector == ".notes-region,\n.todos-region").Body;
+        Assert.Contains("overflow-y: auto;", sidebars, StringComparison.Ordinal);
+        string layout = Assert.Single(CssRules(css), r => r.Selector == ".layout").Body;
+        Assert.Contains("grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
+        Assert.Contains("height: calc(100% - var(--status-bar-height));", layout, StringComparison.Ordinal);
+    }
+
+    // 489 AC-4: the editor's top scroll margin is the bar height in app.css plus ProseMirror's default 5, and view.js
+    // passes it to the EditorView, so the two cannot drift apart.
+    [Fact]
+    public void ViewJs_ScrollMargin_MatchesEditorBarHeight()
+    {
+        System.Text.RegularExpressions.Match height = System.Text.RegularExpressions.Regex.Match(
+            AppCss(), @"--editor-bar-height:\s*(\d+)px;");
+        Assert.True(height.Success);
+        string view = EditorFile("editor/src/view.js").ReplaceLineEndings("\n");
+        System.Text.RegularExpressions.Match margin = System.Text.RegularExpressions.Regex.Match(
+            view, @"export const EditorBarMargin = (\d+);");
+        Assert.True(margin.Success);
+        Assert.Equal(int.Parse(height.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) + 5,
+            int.Parse(margin.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+
+        int at = view.IndexOf("new EditorView(element, {", StringComparison.Ordinal);
+        Assert.True(at >= 0);
+        int end = view.IndexOf("dispatchTransaction(tr)", at, StringComparison.Ordinal);
+        Assert.True(end > at);
+        Assert.Contains("scrollMargin: { top: EditorBarMargin, right: 5, bottom: 5, left: 5 },", view[at..end], StringComparison.Ordinal);
+    }
+
     // 211 AC-1, AC-5: no selector in app.css (inside @media blocks too) pairs the editor with a focus pseudo-class;
-    // editor.css has only the chip's focus ring.
+    // editor.css has only the chip's focus ring and (job 349) the Copy reference button's.
     [Fact]
     public void Css_HasNoEditorFocusSelector()
     {
@@ -475,7 +571,9 @@ public sealed class DesktopSourceTests
 
         Assert.DoesNotContain(".editor-host:focus", css, StringComparison.Ordinal);
         Assert.DoesNotContain(CssSelectors(css), IsEditorFocusSelector);
-        Assert.Equal([".note-editor-body .chip:focus-visible"], CssSelectors(editorCss).Where(IsEditorFocusSelector));
+        Assert.Equal(
+            [".note-editor-body .chip:focus-visible", ".note-editor-body button.decision-copy:focus-visible"],
+            CssSelectors(editorCss).Where(IsEditorFocusSelector));
 
         int media = css.IndexOf("@media (prefers-color-scheme: dark)", StringComparison.Ordinal);
         Assert.True(media >= 0);
@@ -533,17 +631,89 @@ public sealed class DesktopSourceTests
         const int RingsInAppCssBefore211 = 9;
         const int CalendarDayRing = 1;
         const int SidebarDayPickerRings = 2;
+        const int DecisionPickerAndCopyRings = 2; // Job 349: the picker and its rows; the Copy and clash buttons.
+        const int SidebarResizeRings = 2; // Job 490: the separators and the sidebar toggles.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
 
         Assert.Equal(
-            RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings,
+            RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
             RuleBody(editorCss, ".note-editor-body .chip:focus-visible"),
             StringComparison.Ordinal);
+    }
+
+    // 349 AC-13: the picker, the Copy reference buttons, the copied line and the clash line take every colour from the
+    // theme variables (so light and dark both work) and the picker and the buttons have a visible focus ring.
+    [Fact]
+    public void Css_DecisionControls_ThemeColoursAndFocus()
+    {
+        string root = RepoFiles.Root();
+        string wwwroot = Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot");
+        Regex mine = new(@"decision-(picker|copy|clash|copied)");
+        Regex colourProperty = new(@"(?m)(^|[\s;])(color|background|background-color|border|border-color|outline|box-shadow)\s*:\s*([^;]*)");
+        Regex fixedColour = new(@"#[0-9a-fA-F]{3,8}\b|\b(rgb|rgba|hsl|hsla)\(|\b(white|black|red|blue|green|gray|grey)\b");
+        List<string> selectors = [];
+
+        foreach (string file in new[] { Path.Combine(wwwroot, "app.css"), Path.Combine(wwwroot, "editor", "editor.css") })
+        {
+            foreach ((string selector, string body) in CssRules(File.ReadAllText(file)))
+            {
+                if (!mine.IsMatch(selector))
+                {
+                    continue;
+                }
+
+                selectors.AddRange(selector.Split(',').Select(sel => sel.Trim()));
+                foreach (System.Text.RegularExpressions.Match m in colourProperty.Matches(body))
+                {
+                    string value = m.Groups[3].Value.Trim();
+                    Assert.False(
+                        fixedColour.IsMatch(Regex.Replace(value, @"var\(--[\w-]+\)", "var()")),
+                        $"{selector}: {m.Groups[2].Value}: {value}");
+                    Assert.True(
+                        value.Contains("var(--", StringComparison.Ordinal) || value is "none" or "transparent" or "inherit",
+                        $"{selector}: {m.Groups[2].Value}: {value}");
+                }
+            }
+        }
+
+        Assert.Contains(".decision-picker:focus-visible", selectors);
+        Assert.Contains(".decision-picker li:focus-visible", selectors);
+        Assert.Contains("button.decision-copy:focus-visible", selectors);
+        Assert.Contains("p.decision-clash button:focus-visible", selectors);
+        Assert.Contains(".note-editor-body button.decision-copy:focus-visible", selectors);
+        Assert.Contains("p.decision-clash", selectors);
+    }
+
+    // 349: the names job 343's strip-on-copy design used are gone from the sources and the committed bundle.
+    [Theory]
+    [InlineData("StripMarkers")]
+    [InlineData("pastedDecisionMarkdown")]
+    [InlineData("DecisionHolder")]
+    [InlineData("StripLength")]
+    public void Decisions_RemovedNamesAreGone(string name)
+    {
+        string root = RepoFiles.Root();
+        List<string> found = [];
+        foreach (string folder in new[] { "src/Context.Core", "src/Context", RepoFiles.DesktopFolder })
+        {
+            found.AddRange(RepoFiles.Sources(root, folder, ".cs", ".razor")
+                .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(name, StringComparison.Ordinal)));
+        }
+
+        foreach (string file in new[] { "editor/src/decisions.js", "editor/src/view.js", "wwwroot/editor/editor.js" })
+        {
+            if (EditorFile(file).Contains(name, StringComparison.Ordinal))
+            {
+                found.Add(file);
+            }
+        }
+
+        Assert.Empty(found);
     }
 
     private static bool IsEditorFocusSelector(string selector) =>
@@ -821,8 +991,10 @@ public sealed class DesktopSourceTests
 
         Assert.NotEmpty(selectors);
         Assert.Contains(selectors, sel => sel.StartsWith(".note-editor-body", StringComparison.Ordinal));
+        // 343: the decision flash's animation and its reduced-motion switch (whose rule is .note-editor-body's).
         Assert.All(selectors, sel => Assert.True(
-            sel.StartsWith(".note-editor-body", StringComparison.Ordinal) || sel.Contains("ProseMirror", StringComparison.Ordinal),
+            sel.StartsWith(".note-editor-body", StringComparison.Ordinal) || sel.Contains("ProseMirror", StringComparison.Ordinal)
+                || sel is "@keyframes decision-flash" or "@media (prefers-reduced-motion: reduce)",
             sel));
     }
 
@@ -873,6 +1045,9 @@ public sealed class DesktopSourceTests
                 Assert.Contains(CrashLogDelete, text, StringComparison.Ordinal);
                 text = text.Replace(CrashLogDelete, string.Empty, StringComparison.Ordinal);
             }
+
+            // 455: Bar.Clear( empties the status bar (StatusBar, in memory), never a store or the data folder.
+            text = Regex.Replace(text, @"\bBar\.Clear\(", string.Empty);
 
             found.AddRange(Writes.Matches(text).Select(m => $"{file}: {m.Value}"));
         }
@@ -1101,12 +1276,14 @@ public sealed class DesktopSourceTests
         Assert.Equal([ActionsFile, StateFile, ProgramFile], found.Order(StringComparer.Ordinal).ToArray());
     }
 
-    // 138 AC-9: nothing in the desktop project reads the link's text.
+    // 138 AC-9: nothing in the desktop project reads the link's text. 354: the URL launcher is the one exception; it
+    // gets only a checked web link's Uri (never the calendar link) and must pass its AbsoluteUri to the shell.
     [Fact]
     public void Sources_NeverReadTheCalendarLinksText()
     {
         string root = RepoFiles.Root();
         List<string> found = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
+            .Where(f => f != RealUrlLauncherFile)
             .Where(f => LinkText.IsMatch(File.ReadAllText(Path.Combine(root, f))))
             .ToList();
 
@@ -1255,7 +1432,7 @@ public sealed class DesktopSourceTests
     }
 
     // 094 AC-9: the [JSInvokable] methods only raise EditorInterop's events; none calls Actions or DesktopActions.
-    // 156 AC-10: OnPerson is one more of them. 177 AC-6, AC-9: OnDrop and OnAttachment too. 244 AC-4: OnPasteLink too.
+    // 156 AC-10: OnPerson is one more of them. 177 AC-6, AC-9: OnDrop and OnAttachment too. 244 AC-4: OnPasteLink too. 435: OnPasteImages too.
     [Fact]
     public void JSInvokable_MethodsChangeNothing()
     {
@@ -1266,12 +1443,29 @@ public sealed class DesktopSourceTests
 
         // 203: OnChanged (no parameters) only raises Changed; the editor decides when to save.
         Assert.Equal(
-            ["OnTag", "OnLink", "OnPerson", "OnDirty", "OnDrop", "OnAttachment", "OnChanged", "OnPasteLink"],
+            ["OnTag", "OnLink", "OnPerson", "OnDirty", "OnDrop", "OnPasteImages", "OnAttachment", "OnWebLink", "OnChanged", "OnPasteLink"],
             invokable.Select(m => m.Groups[1].Value).ToArray());
-        Assert.Equal(8, Regex.Matches(text, @"\[JSInvokable").Count);
+        Assert.Equal(13, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 354: OnWebLink only raises WebLinkClicked.
+        Assert.Contains("public Task OnWebLink(string href) => WebLinkClicked?.Invoke(href) ?? Task.CompletedTask;", text, StringComparison.Ordinal);
+
+        // 343, 349: OnDecision only raises DecisionClicked and OnCopiedDecision only DecisionCopied, each only for a
+        // reference that parses; DecisionPicks only reads through DecisionPicksSource (DesktopState.DecisionPicks).
+        string unix = text.Replace("\r\n", "\n", StringComparison.Ordinal);
+        foreach ((string method, string raised) in new[] { ("OnDecision", "DecisionClicked"), ("OnCopiedDecision", "DecisionCopied") })
+        {
+            Assert.Contains(
+                $"public Task {method}(string reference) =>\n        reference is not null && reference.Length <= 30 && DecisionParser.TryParseReference(reference, out DecisionRef parsed)\n"
+                + $"            ? {raised}?.Invoke(parsed) ?? Task.CompletedTask\n            : Task.CompletedTask;",
+                unix,
+                StringComparison.Ordinal);
+        }
+
+        Assert.Contains("public async Task<string> DecisionPicks(string query)", unix, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\bActions\b|DesktopActions", unix);
         Assert.All(invokable, m => Assert.Matches(
             @"^\s*(TagClicked\?\.Invoke\(raw\)|LinkClicked\?\.Invoke\(raw\)|PersonClicked\?\.Invoke\(raw\)|DirtyChanged\?\.Invoke\(dirty\)"
-            + @"|FilesDropped\?\.Invoke\(new DroppedFiles\(count, files\)\)|AttachmentClicked\?\.Invoke\(href\)|LinkPasted\?\.Invoke\(url\)|Changed\?\.Invoke\(\)) \?\? Task\.CompletedTask$",
+            + @"|FilesDropped\?\.Invoke\(new DroppedFiles\(count, files\)\)|ImagesPasted\?\.Invoke\(new DroppedFiles\(count, files\)\)|AttachmentClicked\?\.Invoke\(href\)|WebLinkClicked\?\.Invoke\(href\)|LinkPasted\?\.Invoke\(url\)|Changed\?\.Invoke\(\)) \?\? Task\.CompletedTask$",
             m.Groups[2].Value));
         Assert.Equal(
             "DirtyChanged?.Invoke(dirty) ?? Task.CompletedTask",
@@ -1315,7 +1509,7 @@ public sealed class DesktopSourceTests
 
     // 142 AC-5: Enter on a focused chip goes through a keydown handler in the source and in the committed bundle,
     // and the page still calls back only through OnTag, OnLink, (141) OnDirty, (156) OnPerson, (177) OnDrop and
-    // OnAttachment and (244) OnPasteLink.
+    // OnAttachment, (244) OnPasteLink and (354) OnWebLink.
     [Theory]
     [InlineData("editor/src/view.js")]
     [InlineData("wwwroot/editor/editor.js")]
@@ -1326,7 +1520,7 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"handleDOMEvents:\s*\{\s*(?://[^\n]*\n\s*)*keydown\(", text);
         Assert.Contains("opensChip", text, StringComparison.Ordinal);
         Assert.Equal(
-            ["OnAttachment", "OnChanged", "OnDirty", "OnDrop", "OnLink", "OnPasteLink", "OnPerson", "OnTag"],
+            ["DecisionPicks", "OnAttachment", "OnChanged", "OnCopiedDecision", "OnDecision", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"],
             Regex.Matches(text, @"invokeMethodAsync\(""(\w+)""").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
     }
 
@@ -1537,6 +1731,29 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain("await", program, StringComparison.Ordinal);
     }
 
+    // 396 AC-6: only UpdateLog writes, only .logs/update.log, through PrivateFile and the crash log's no-link rule;
+    // Program.cs builds it on the data folder and starts the one update after the hand-over return.
+    [Fact]
+    public void UpdateLog_WritesOnlyThroughPrivateFile_AndProgramWiresIt()
+    {
+        string root = RepoFiles.Root();
+        string source = File.ReadAllText(Path.Combine(root, "src/Context.Desktop/UpdateLog.cs"));
+
+        Assert.DoesNotMatch(@"\bNoteStore\b|\bDesktopActions\b|\bDesktopState\b|\bConsole\.|\bVelopack|\.Move\(|\.Delete\(|File\.Replace\(", source);
+        Assert.Contains("PrivateFile.CreateFolder(", source, StringComparison.Ordinal);
+        Assert.Contains("PrivateFile.OpenNew(", source, StringComparison.Ordinal);
+        Assert.Contains("PrivateFile.Rewrite(", source, StringComparison.Ordinal);
+        Assert.Contains("CrashLog.IsPlainFolder(", source, StringComparison.Ordinal);
+
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
+        int handOver = program.IndexOf("if (start.HandOver)", StringComparison.Ordinal);
+        Assert.True(handOver >= 0);
+        Assert.True(program.IndexOf("new StartupUpdate(", StringComparison.Ordinal) > handOver);
+        Assert.Single(Regex.Matches(program, @"new UpdateLog\("));
+        Assert.Matches(@"new UpdateLog\(\s*NoteStore\.DefaultFolder\(\),", program);
+        Assert.Contains("builder.Services.AddSingleton(updateStatus);", program, StringComparison.Ordinal);
+    }
+
     // 133 AC-12, AC-10: the update classes know nothing about the data folder, the actions, the environment or the
     // command line, and write no output.
     [Theory]
@@ -1624,7 +1841,7 @@ public sealed class DesktopSourceTests
             .ToList();
 
         Assert.Equal(
-            new[] { RealLauncherFile, RealNotifierFile, RealScreenCaptureFile, RealTimesRunnerFile }.Order(StringComparer.Ordinal),
+            new[] { RealLauncherFile, RealNotifierFile, RealScreenCaptureFile, RealUrlLauncherFile }.Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
     }
 
@@ -1657,8 +1874,8 @@ public sealed class DesktopSourceTests
             .Select(m => m.Groups[1].Value)
             .ToArray();
         Assert.Equal(
-            // 329: ConvertTodoMarkers runs once at start, before todos.Migrate().
-            ["ConvertTodoMarkers", "AutoDayEnd", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoReminders", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
+            // 329: ConvertTodoMarkers runs once at start, before todos.Migrate(); 349: MigrateDecisions right after.
+            ["ConvertTodoMarkers", "MigrateDecisions", "AutoDayEnd", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoReminders", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
             calls);
         Assert.Contains(
             "static Task AutoWrites(DesktopActions actions) =>\n            actions.AutoDayEnd().ContinueWith("
@@ -1857,7 +2074,7 @@ public sealed class DesktopSourceTests
             StringComparison.Ordinal);
         Assert.Contains(
             "            timesFolder, new " + RealNotifier + "(),\n"
-                + "            ScreenCapture(folder));",
+                + "            ScreenCapture(folder), new " + RealUrlLauncher + "(), timesRunner);",
             File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n"),
             StringComparison.Ordinal);
     }
@@ -1917,25 +2134,31 @@ public sealed class DesktopSourceTests
             RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
     }
 
-    // 282 AC-9: only the Times runner's own test names the real runner (it starts temp scripts); every other test uses
-    // FakeTimesRunner. In the app only the runner itself and Program.cs name it.
+    // 282 AC-9, 381: only the Times runner's own test names the real runner (it starts temp scripts); every other test
+    // uses FakeTimesRunner (WorkItemSourceTests only reads its source). In the apps only the runner itself (in Core
+    // since job 381) and the two Program.cs name it.
     [Fact]
     public void Sources_NameTheTimesRunnerOnlyInItselfProgramAndItsTest()
     {
         string root = RepoFiles.Root();
         List<string> found = [];
-        foreach (string folder in new[] { "tests/Context.Tests", "tests/Context.Desktop.Tests", RepoFiles.DesktopFolder })
+        foreach (string folder in new[] { "tests/Context.Tests", "tests/Context.Desktop.Tests", RepoFiles.DesktopFolder, "src/Context.Core", "src/Context" })
         {
             found.AddRange(RepoFiles.Sources(root, folder, ".cs", ".razor", ".csproj")
                 .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(RealTimesRunner, StringComparison.Ordinal)));
         }
 
         Assert.Equal(
-            new[] { ProgramFile, RealTimesRunnerFile, RealTimesRunnerTestFile }.Order(StringComparer.Ordinal),
+            new[] { ProgramFile, CliProgramFile, RealTimesRunnerFile, RealTimesRunnerTestFile, "tests/Context.Tests/WorkItemSourceTests.cs" }
+                .Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
         Assert.Contains(
-            "tests/Context.Desktop.Tests/FakeTimesRunner.cs",
-            RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
+            "tests/Context.Tests/FakeTimesRunner.cs",
+            RepoFiles.Sources(root, "tests/Context.Tests", ".cs"));
+        Assert.Contains(
+            "<Compile Include=\"..\\Context.Tests\\FakeTimesRunner.cs\" Link=\"FakeTimesRunner.cs\" />",
+            File.ReadAllText(Path.Combine(root, "tests/Context.Desktop.Tests/Context.Desktop.Tests.csproj")),
+            StringComparison.Ordinal);
     }
 
     // 282 AC-9: the bar page sets shown text only through textContent and runs no built code.
@@ -2001,6 +2224,68 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain("ArgumentList", source, StringComparison.Ordinal);
     }
 
+    // 354: the URL launcher passes only the checked URI's AbsoluteUri as FileName through the shell, with no arguments.
+    [Fact]
+    public void UrlLauncher_UsesShellExecuteWithTheAbsoluteUriOnly()
+    {
+        string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RealUrlLauncherFile));
+
+        Assert.Contains("FileName = uri.AbsoluteUri,", source, StringComparison.Ordinal);
+        Assert.Contains("UseShellExecute = true,", source, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(source, @"Process\.Start\("));
+        Assert.DoesNotContain("Arguments", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("ArgumentList", source, StringComparison.Ordinal);
+    }
+
+    // 354: the real URL launcher is named only by itself and Program.cs, no test names it (tests use FakeUrlLauncher),
+    // and only DesktopActions calls Open on a URL launcher.
+    [Fact]
+    public void UrlLauncher_NamedOnlyInItselfAndProgram_NeverInTests()
+    {
+        string root = RepoFiles.Root();
+        List<string> named = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(RealUrlLauncher, StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal([ProgramFile, RealUrlLauncherFile], named);
+
+        List<string> inTests = [];
+        foreach (string folder in new[] { "tests/Context.Tests", "tests/Context.Desktop.Tests" })
+        {
+            inTests.AddRange(RepoFiles.Sources(root, folder, ".cs", ".csproj")
+                .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(RealUrlLauncher, StringComparison.Ordinal)));
+        }
+
+        Assert.True(inTests.Count == 0, "Tests name the real URL launcher: " + string.Join(", ", inTests));
+        Assert.Contains("tests/Context.Desktop.Tests/FakeUrlLauncher.cs", RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
+
+        List<string> opening = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains("urlLauncher.Open(", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(["src/Context.Desktop/DesktopActions.cs"], opening);
+    }
+
+    // 354 AC-9: a link in the editor is the accent colour and keeps its underline, and --accent-strong reaches 4.5:1 on
+    // the editor background in the light and both dark theme blocks.
+    [Fact]
+    public void Css_EditorLinks_AccentColourReadable()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        foreach (string css in new[] { Path.Combine(desktop, "editor", "src", "editor.css"), Path.Combine(desktop, "wwwroot", "editor", "editor.css") })
+        {
+            string link = ThemeBlock(File.ReadAllText(css), ".note-editor-body .link {");
+            Assert.Contains("color: var(--accent-strong);", link, StringComparison.Ordinal);
+            Assert.Contains("text-decoration: underline;", link, StringComparison.Ordinal);
+        }
+
+        string app = File.ReadAllText(Path.Combine(desktop, "wwwroot", "app.css"));
+        foreach (string theme in new[] { ThemeBlock(app, ":root {"), ThemeBlock(app, "@media (prefers-color-scheme: dark) {"), ThemeBlock(app, ":root[data-theme=\"dark\"] {") })
+        {
+            double ratio = Contrast(Colour(theme, "--accent-strong"), Colour(theme, "--background"));
+            Assert.True(ratio >= 4.5, $"--accent-strong on --background: {ratio:F2}");
+        }
+    }
+
     // 134 AC-9: no test touches the real launcher (it would open apps); tests use FakeNoteLauncher.
     [Fact]
     public void Tests_NeverReferenceTheRealLauncher()
@@ -2031,7 +2316,11 @@ public sealed class DesktopSourceTests
             .ToList();
 
         Assert.Equal(
-            new[] { RealHotkeyFile, RealMacStoreFile, RealOutlookFile, RealSessionWatcherFile }.Order(StringComparer.Ordinal),
+            new[]
+            {
+                RealHotkeyFile, RealMacStoreFile, RealOutlookFile, RealSessionWatcherFile, RealMacProStoreFile,
+                RealWindowsProStoreFile,
+            }.Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
     }
 
@@ -2145,11 +2434,10 @@ public sealed class DesktopSourceTests
 
     // 217 AC-8: the Outlook source reads no HTML body and no recipients, and never asks a folder for its Count.
     // 286 AC-11: the plain Body is allowed only as the Mail digest's capped read (OutlookSource_ReadsBodyOnlyCapped).
+    // 483 AC-6: the attendee name lists are allowed (OutlookSource_ReadsPeopleOnlyAfterPrivateCheck); Recipients is not.
     [Theory]
     [InlineData("HTMLBody")]
     [InlineData("Recipients")]
-    [InlineData("RequiredAttendees")]
-    [InlineData("OptionalAttendees")]
     [InlineData("SenderEmailAddress")]
     [InlineData("Attachments")]
     [InlineData(".Count")]
@@ -2236,6 +2524,29 @@ public sealed class DesktopSourceTests
         int subject = read.IndexOf("item.Subject", StringComparison.Ordinal);
         Assert.True(sensitivity >= 0 && check > sensitivity && subject > check);
         Assert.Equal(sensitivity, read.IndexOf("item.", StringComparison.Ordinal));
+    }
+
+    // 483 AC-6: Organizer, RequiredAttendees and OptionalAttendees are read only inside ReadAppointment, after its
+    // private check; nowhere else in the source (comments aside) names them.
+    [Theory]
+    [InlineData("item.Organizer")]
+    [InlineData("item.RequiredAttendees")]
+    [InlineData("item.OptionalAttendees")]
+    public void OutlookSource_ReadsPeopleOnlyAfterPrivateCheck(string read)
+    {
+        string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RealOutlookFile)).ReplaceLineEndings("\n");
+        string method = Between(source, "private static Appointment? ReadAppointment(", "private static string? ReadUid(");
+        string rest = source.Replace(method, string.Empty, StringComparison.Ordinal);
+        string name = read["item.".Length..];
+
+        int check = method.IndexOf("OutlookSensitivity.IsPrivate(", StringComparison.Ordinal);
+        int at = method.IndexOf(read, StringComparison.Ordinal);
+        Assert.True(check >= 0 && at > check);
+        Assert.Single(Regex.Matches(source, @"\bitem\." + name + @"\b"));
+        Assert.DoesNotContain(name, rest, StringComparison.Ordinal);
+        Assert.DoesNotContain("Recipients", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("SenderEmailAddress", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("HTMLBody", source, StringComparison.Ordinal);
     }
 
     // The text from start up to (not including) end; both must be found.
@@ -2404,7 +2715,7 @@ public sealed class DesktopSourceTests
         foreach (string folder in new[] { "tests/Context.Tests", "tests/Context.Desktop.Tests" })
         {
             found.AddRange(RepoFiles.Sources(root, folder, ".cs", ".csproj")
-                .Where(f => new[] { RealWindowsStore, RealMacStore, RealFileDialog }.Any(
+                .Where(f => new[] { RealWindowsStore, RealMacStore, RealFileDialog, RealMacProStore, RealWindowsProStore }.Any(
                     name => File.ReadAllText(Path.Combine(root, f)).Contains(name, StringComparison.Ordinal))));
         }
 
@@ -2412,6 +2723,46 @@ public sealed class DesktopSourceTests
         List<string> tests = RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs");
         Assert.Contains("tests/Context.Desktop.Tests/FakeKeyStore.cs", tests);
         Assert.Contains("tests/Context.Desktop.Tests/FakeFileDialog.cs", tests);
+        Assert.Contains("tests/Context.Tests/FakeLicenceStore.cs", RepoFiles.Sources(root, "tests/Context.Tests", ".cs"));
+    }
+
+    // 367 AC-9: the licence files only verify: no private key import, no signing, no network, no private key PEM, and
+    // nothing that logs. Other files (the calendar feed, the sensitive-note key stores) are not checked.
+    [Fact]
+    public void LicenceFiles_OnlyVerify()
+    {
+        string root = RepoFiles.Root();
+        List<string> files = RepoFiles.Sources(root, "src/Context.Core", ".cs")
+            .Where(f => Path.GetFileName(f).StartsWith("Licence", StringComparison.Ordinal) || f == "src/Context.Core/Pro.cs")
+            .Concat([RealMacProStoreFile, RealWindowsProStoreFile])
+            .ToList();
+        Assert.Equal(7, files.Count);
+        string[] banned =
+        [
+            "ImportECPrivateKey", "ImportPkcs8PrivateKey", "SignData", "HttpClient", "PRIVATE" + " KEY", "Console.",
+            "CrashLog", "Debug.Write", "Trace.",
+        ];
+
+        foreach (string file in files)
+        {
+            string text = File.ReadAllText(Path.Combine(root, file));
+            Assert.All(banned, b => Assert.False(text.Contains(b, StringComparison.Ordinal), file + " mentions " + b));
+        }
+    }
+
+    // 367 AC-9: the real licence stores are named only by themselves and Program.cs, which picks one per OS.
+    [Theory]
+    [InlineData(RealMacProStore, RealMacProStoreFile)]
+    [InlineData(RealWindowsProStore, RealWindowsProStoreFile)]
+    public void Sources_NameTheLicenceStoresOnlyInThemselvesAndProgram(string name, string file)
+    {
+        string root = RepoFiles.Root();
+        List<string> found = RepoFiles.Sources(root, "src", ".cs", ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(name, StringComparison.Ordinal))
+            .ToList();
+
+        Assert.Equal(new[] { file, ProgramFile }.Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
+        Assert.Single(Regex.Matches(File.ReadAllText(Path.Combine(root, ProgramFile)), @"\bnew " + name + @"\b"));
     }
 
     // 139 AC-10: the Core calls that read an import source and write an export copy are named only in DesktopActions.cs.
@@ -2555,7 +2906,11 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain("new Confirmation(", razor, StringComparison.Ordinal);
         Assert.DoesNotContain("Session.Lock(", razor, StringComparison.Ordinal);
 
-        List<string> shown = Regex.Matches(razor, @"ShowStatus\(([^;]*)\);").Select(m => m.Groups[1].Value).ToList();
+        // 455: ShowStatus forwards to the status bar; its own definition is not a call.
+        List<string> shown = Regex.Matches(razor, @"ShowStatus\(([^;]*)\);")
+            .Select(m => m.Groups[1].Value)
+            .Where(s => !s.StartsWith("string text, string cssClass)", StringComparison.Ordinal))
+            .ToList();
         Assert.NotEmpty(shown);
         Assert.All(
             shown,
@@ -2570,7 +2925,6 @@ public sealed class DesktopSourceTests
     [Theory]
     [InlineData(".triage-panel {")]
     [InlineData(".triage-buttons,")]
-    [InlineData(".triage-status:empty {")]
     public void AppCss_StylesTheTriagePanel(string selector)
     {
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
@@ -2590,6 +2944,18 @@ public sealed class DesktopSourceTests
         Assert.Contains("OnConfirm=\"MakePlainConfirmed\"", main, StringComparison.Ordinal);
         Assert.Contains("Actions.MarkSensitive(name, confirmed)", main, StringComparison.Ordinal);
         Assert.Contains("Actions.MakePlain(name, confirmed)", main, StringComparison.Ordinal);
+    }
+
+    // 349 AC-6: a state change never waits on the index for the clash lines; it starts the read only while one is due.
+    [Fact]
+    public void Main_StateChange_NeverAwaitsTheClashRead()
+    {
+        string main = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "Main.razor"));
+        string changed = Between(main, "protected override async Task OnStateChangedAsync()", "TakeConversion();");
+
+        Assert.Contains("if (State.DecisionClashesDue)", changed, StringComparison.Ordinal);
+        Assert.Contains("ShowDecisionClashesLater();", changed, StringComparison.Ordinal);
+        Assert.DoesNotContain("await TakeDecisionClashesAsync", changed, StringComparison.Ordinal);
     }
 
     private static bool MentionsJSRuntime(string source) => source.Contains("JSRuntime", StringComparison.Ordinal);
@@ -3203,8 +3569,9 @@ public sealed class DesktopSourceTests
         string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string light = ThemeBlock(app, ":root {");
         string dark = ThemeBlock(app, "@media (prefers-color-scheme: dark) {");
+        string chosenDark = ThemeBlock(app, ":root[data-theme=\"dark\"] {");
 
-        foreach (string theme in new[] { light, dark })
+        foreach (string theme in new[] { light, dark, chosenDark })
         {
             foreach (string background in new[] { "--task-local-bg", "--task-global-bg" })
             {
@@ -3325,6 +3692,101 @@ public sealed class DesktopSourceTests
             .ToList();
         Assert.Equal([ActionsFile], callers);
     }
+
+    // ---- 341: the theme setting ----
+
+    // 341 AC-7: data-theme="light" sets color-scheme light and keeps the light variables (no variable of its own),
+    // data-theme="dark" sets color-scheme dark and exactly the media block's dark variables, the media block applies
+    // only without data-theme="light", and app.css is the only stylesheet the page and editor use that queries the
+    // system scheme.
+    [Fact]
+    public void Css_ThemeBlocks_FollowDataTheme()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        string app = File.ReadAllText(Path.Combine(desktop, "wwwroot", "app.css"));
+        string light = ThemeBlock(app, ":root {");
+        string media = ThemeBlock(app, "@media (prefers-color-scheme: dark) {");
+        string chosenLight = ThemeBlock(app, ":root[data-theme=\"light\"] {");
+        string chosenDark = ThemeBlock(app, ":root[data-theme=\"dark\"] {");
+
+        Assert.Contains("color-scheme: light dark;", light, StringComparison.Ordinal);
+        Assert.Contains(":root:not([data-theme=\"light\"]) {", media, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(app, @"@media \(prefers-color-scheme"));
+        Assert.Single(Regex.Matches(app, @":root\[data-theme=""light""\] \{"));
+        Assert.Single(Regex.Matches(app, @":root\[data-theme=""dark""\] \{"));
+        Assert.Matches(@"\{\s*color-scheme: light;\s*\}", chosenLight);
+        Assert.Empty(Variables(chosenLight));
+        Assert.Contains("color-scheme: dark;", chosenDark, StringComparison.Ordinal);
+
+        Dictionary<string, string> mediaVars = Variables(media);
+        Dictionary<string, string> darkVars = Variables(chosenDark);
+        Assert.True(mediaVars.Count >= 20, string.Join(", ", mediaVars.Keys));
+        Assert.Equal(mediaVars.OrderBy(p => p.Key, StringComparer.Ordinal), darkVars.OrderBy(p => p.Key, StringComparer.Ordinal));
+        foreach (string name in darkVars.Keys)
+        {
+            Assert.Contains(name + ":", light, StringComparison.Ordinal);
+        }
+
+        // Text and grey keep 4.5:1 on the background and the panel in every block.
+        foreach (string theme in new[] { light, media, chosenDark })
+        {
+            foreach (string background in new[] { "--background", "--panel" })
+            {
+                foreach (string text in new[] { "--text", "--grey" })
+                {
+                    double ratio = Contrast(Colour(theme, text), Colour(theme, background));
+                    Assert.True(ratio >= 4.5, $"{text} on {background}: {ratio:F2}");
+                }
+            }
+        }
+
+        // Only .css files are scanned: theme.js needs the query to pick Mermaid's theme (AC-8).
+        List<string> querying = Directory.EnumerateFiles(Path.Combine(desktop, "wwwroot"), "*.css", SearchOption.AllDirectories)
+            .Where(f => !Path.GetRelativePath(Path.Combine(desktop, "wwwroot"), f).Replace('\\', '/').StartsWith("commandbar/", StringComparison.Ordinal))
+            .Concat(Directory.EnumerateFiles(Path.Combine(desktop, "editor", "src"), "*.css", SearchOption.AllDirectories))
+            .Where(f => File.ReadAllText(f).Contains("prefers-color-scheme", StringComparison.Ordinal))
+            .Select(f => Path.GetRelativePath(desktop, f).Replace('\\', '/'))
+            .ToList();
+        Assert.Equal(["wwwroot/app.css"], querying);
+    }
+
+    // 341 (review round 1): the theme buttons sit in a row with a gap, the pressed one is filled with --accent-strong
+    // and --on-accent text (4.5:1 in every theme block), and the empty result line takes no room.
+    [Fact]
+    public void Css_ThemeChoice_RowAndVisiblePressedState()
+    {
+        string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+
+        Assert.Matches(@"\.settings-panel \.theme-choice \{[^}]*display: flex;[^}]*gap: 6px;", app);
+        string pressed = ThemeBlock(app, ".settings-panel .theme-choice button[aria-pressed=\"true\"] {");
+        Assert.Contains("background: var(--accent-strong);", pressed, StringComparison.Ordinal);
+        Assert.Contains("border-color: var(--accent-strong);", pressed, StringComparison.Ordinal);
+        Assert.Contains("color: var(--on-accent);", pressed, StringComparison.Ordinal);
+        Assert.DoesNotContain(".theme-result", app, StringComparison.Ordinal);
+
+        string light = ThemeBlock(app, ":root {");
+        foreach (string theme in new[] { light, ThemeBlock(app, "@media (prefers-color-scheme: dark) {"), ThemeBlock(app, ":root[data-theme=\"dark\"] {") })
+        {
+            // Every block sets both --accent-strong and --on-accent.
+            double ratio = Contrast(Colour(theme, "--on-accent"), Colour(theme, "--accent-strong"));
+            Assert.True(ratio >= 4.5, $"--on-accent on --accent-strong: {ratio:F2}");
+        }
+    }
+
+    // 341: text fields take the root's colour scheme, so a chosen theme reaches their native parts too.
+    [Fact]
+    public void Css_TextFields_InheritColourScheme()
+    {
+        string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+
+        Assert.Single(Regex.Matches(app, "color-scheme: light dark;"));
+        Assert.Matches(@"input\[type=""password""\] \{[^}]*color-scheme: inherit;", app);
+    }
+
+    // The custom properties (--name: value) set directly in a block, by name.
+    private static Dictionary<string, string> Variables(string block) =>
+        Regex.Matches(block, @"(--[a-z0-9-]+):\s*([^;]+);")
+            .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value.Trim(), StringComparer.Ordinal);
 
     // The text of the first block that opens with start, up to its matching brace (nested blocks included).
     private static string ThemeBlock(string css, string start)

@@ -178,7 +178,7 @@ img.ProseMirror-separator {
   border-radius: 6px;
   color: var(--code-text);
   margin: 0 0 10px;
-  overflow-x: auto;
+  overflow-x: hidden;
   padding: 8px 10px;
 }
 
@@ -196,7 +196,9 @@ img.ProseMirror-separator {
 }
 
 .note-editor-body pre > code {
-  white-space: pre;
+  /* 438: long lines wrap at the block's edge, indentation kept; display only, the text is unchanged. */
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* 283: a code block's header (language picker, Copy) sits on the block's top edge; the pre below keeps its look. */
@@ -309,12 +311,28 @@ img.ProseMirror-separator {
   white-space: nowrap;
 }
 
+/* Job 354: a web or attachment link is the accent colour, underlined; Cmd/Ctrl+click opens a web link. */
 .note-editor-body .link {
+  color: var(--accent-strong);
   text-decoration: underline;
 }
 
 .note-editor-body img {
   max-width: 100%;
+}
+
+/* 384: a drawing's SVG with its "Open in Excalidraw" button under it; the button takes the app's button colours. */
+.note-editor-body .drawing {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.note-editor-body .drawing-open {
+  font-size: 12px;
+  padding: 1px 8px;
 }
 
 .note-editor-body .image-placeholder {
@@ -357,4 +375,72 @@ img.ProseMirror-separator {
   display: block;
   height: auto;
   max-width: 100%;
+}
+
+/* Decisions (job 343): a reference to a known decision reads as a link, an unknown one is grey; a jump flashes the
+   decision's paragraph once (a CSS animation, no timer). */
+.note-editor-body .decision-ref {
+  color: var(--accent-strong);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Glossary terms (job 380): a dotted accent underline, the text keeps its colour (contrast as the body text); the
+   meanings show in the native title on hover. */
+.note-editor-body span.glossary-term {
+  cursor: help;
+  text-decoration: underline dotted var(--accent-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.note-editor-body .decision-ref-unknown {
+  color: var(--grey);
+  text-decoration: underline dotted;
+}
+
+.note-editor-body .decision-flash {
+  animation: decision-flash 1.2s ease-out 1;
+  border-radius: 4px;
+}
+
+@keyframes decision-flash {
+  from {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .note-editor-body .decision-flash {
+    animation: none;
+    outline: 2px solid var(--accent);
+  }
+}
+
+/* Job 349: the Copy reference button after a decision's marker (a widget: it changes no text). Theme colours only. */
+.note-editor-body button.decision-copy {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--grey);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.75em;
+  margin: 0 4px;
+  padding: 0 6px;
+  vertical-align: baseline;
+}
+
+.note-editor-body button.decision-copy:hover {
+  color: var(--accent-strong);
+}
+
+.note-editor-body button.decision-copy:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }

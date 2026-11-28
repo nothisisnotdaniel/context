@@ -1,4 +1,5 @@
-/* Context desktop: steelblue1 accents, grey secondary text, red errors; light or dark from the system. */
+/* Context desktop: steelblue1 accents, grey secondary text, red errors; light or dark from the system, or as chosen in
+   Settings (job 341: data-theme on the root element; none follows the system). */
 :root {
     color-scheme: light dark;
     --accent: #63b8ff;
@@ -6,6 +7,8 @@
     --text: #1d1d1f;
     --grey: #6e6e73;
     --red: #d70015;
+    /* 367: a warning that is not an error (a Suite Pro licence that does not cover this build); 4.5:1 or more. */
+    --yellow: #8a6100;
     --background: #ffffff;
     --panel: #f5f5f7;
     --line: #d2d2d7;
@@ -27,11 +30,12 @@
 }
 
 @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-theme="light"]) {
         --accent-strong: #63b8ff;
         --text: #f5f5f7;
         --grey: #98989d;
         --red: #ff453a;
+        --yellow: #ffd60a;
         --background: #1c1c1e;
         --panel: #242426;
         --line: #3a3a3c;
@@ -51,6 +55,36 @@
     }
 }
 
+/* 341: the Settings theme. Light keeps the light variables above; dark is the same set as the media block. */
+:root[data-theme="light"] {
+    color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --accent-strong: #63b8ff;
+    --text: #f5f5f7;
+    --grey: #98989d;
+    --red: #ff453a;
+    --yellow: #ffd60a;
+    --background: #1c1c1e;
+    --panel: #242426;
+    --line: #3a3a3c;
+    --on-accent: #1c1c1e;
+    --code-bg: #2c2c2e;
+    --code-text: #f5f5f7;
+    --code-keyword: #ff7b72;
+    --code-string: #a5d6ff;
+    --code-comment: #8b949e;
+    --code-number: #79c0ff;
+    --code-title: #d2a8ff;
+    --code-built-in: #ffa657;
+    --code-literal: #79c0ff;
+    --code-attr: #7ee787;
+    --task-local-bg: #262628;
+    --task-global-bg: #1a2a3c;
+}
+
 * {
     box-sizing: border-box;
 }
@@ -62,6 +96,8 @@ body {
 }
 
 body {
+    /* 455: the height of the status bar along the bottom; .layout leaves exactly this much room for it. */
+    --status-bar-height: 28px;
     background: var(--background);
     color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -107,8 +143,155 @@ ol {
 
 .layout {
     display: grid;
-    grid-template-columns: 240px minmax(0, 1fr) 280px;
-    height: 100%;
+    grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);
+    height: calc(100% - var(--status-bar-height));
+}
+
+/* 490: a collapsed sidebar is a 32px rail with its toggle; its separator is not rendered, so its column is 0. */
+.layout.left-collapsed {
+    grid-template-columns: 32px 0 minmax(0, 1fr) 6px var(--right-width, 280px);
+}
+
+.layout.right-collapsed {
+    grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;
+}
+
+.layout.left-collapsed.right-collapsed {
+    grid-template-columns: 32px 0 minmax(0, 1fr) 0 32px;
+}
+
+/* Fixed columns, so a missing separator never moves a region into another column. */
+.layout > aside:first-child {
+    grid-column: 1;
+    grid-row: 1;
+}
+
+.layout > .left-resizer {
+    grid-column: 2;
+    grid-row: 1;
+}
+
+.layout > main {
+    grid-column: 3;
+    grid-row: 1;
+}
+
+.layout > .right-resizer {
+    grid-column: 4;
+    grid-row: 1;
+}
+
+.layout > aside:last-child {
+    grid-column: 5;
+    grid-row: 1;
+}
+
+/* While a separator is dragged, no text is selected and the pointer stays the resize cursor. */
+.layout.resizing {
+    cursor: col-resize;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.sidebar-resizer {
+    background: transparent;
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.sidebar-resizer:hover,
+.layout.resizing .sidebar-resizer {
+    background: var(--line);
+}
+
+.sidebar-resizer:focus-visible {
+    background: var(--accent-strong);
+    outline: 2px solid var(--accent-strong);
+    outline-offset: -2px;
+}
+
+.sidebar-head {
+    display: flex;
+    justify-content: flex-end;
+    margin: -8px -8px 4px;
+}
+
+.todos-region .sidebar-head {
+    justify-content: flex-start;
+}
+
+.sidebar-toggle {
+    align-items: center;
+    color: var(--text);
+    display: inline-flex;
+    flex: none;
+    height: 24px;
+    justify-content: center;
+    padding: 0;
+    width: 24px;
+}
+
+.sidebar-toggle:hover {
+    color: var(--accent-strong);
+}
+
+.sidebar-toggle:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 1px;
+}
+
+.sidebar-toggle svg {
+    height: 18px;
+    width: 18px;
+}
+
+.sidebar-panels[hidden] {
+    display: none;
+}
+
+.layout.left-collapsed > .notes-region,
+.layout.right-collapsed > .todos-region {
+    overflow: hidden;
+    padding: 8px 3px;
+}
+
+.layout.left-collapsed > .notes-region .sidebar-head,
+.layout.right-collapsed > .todos-region .sidebar-head {
+    justify-content: center;
+    margin: 0;
+}
+
+/* 455: every feedback message, fixed along the bottom of the window, so it never scrolls away or hides in a panel. */
+.status-bar {
+    align-items: center;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    bottom: 0;
+    display: flex;
+    height: var(--status-bar-height);
+    left: 0;
+    padding: 0 16px;
+    position: fixed;
+    right: 0;
+    /* Below the dialog backdrop (z-index 10), so an open dialog dims the bar too. */
+    z-index: 9;
+}
+
+.status-bar .main-status {
+    flex: 1 1 auto;
+    margin: 0;
+    min-width: 0;
+}
+
+/* A multi-line message (the editor's one line per dropped file) shares the bar's one row. */
+.status-bar .main-status .line {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: bottom;
+}
+
+.status-bar .main-status .line + .line {
+    margin-left: 12px;
 }
 
 .notes-region,
@@ -200,9 +383,12 @@ ol {
 }
 
 .current-region {
+    /* 489: the sticky editor bar's height; scroll-padding keeps jump targets below it. */
+    --editor-bar-height: 44px;
     overflow-y: auto;
     padding: 20px 24px;
     padding-top: 0;
+    scroll-padding-top: var(--editor-bar-height);
 }
 
 .grey,
@@ -218,6 +404,10 @@ ol {
 .accent,
 .today {
     color: var(--accent-strong);
+}
+
+.yellow {
+    color: var(--yellow);
 }
 
 .cut {
@@ -280,7 +470,8 @@ ol {
 
 /* A person mention in a todo's text, styled like the editor's mention chip: a long name is cut, the full text is in
    its title. */
-.todo .mention {
+.todo .mention,
+.person-panel .note-todo .mention {
     background: none;
     border: 1px dashed var(--line);
     border-radius: 10px;
@@ -296,14 +487,16 @@ ol {
     white-space: nowrap;
 }
 
-.todo .mention:focus-visible {
+.todo .mention:focus-visible,
+.person-panel .note-todo .mention:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;
 }
 
 /* The note a todo inside a note comes from, after its text: a link-like button that opens the note; a long name is cut,
    the full name is in its title. */
-.todo .todo-note {
+.todo .todo-note,
+.person-panel .note-todo .todo-note {
     background: none;
     border: none;
     color: var(--grey);
@@ -321,6 +514,7 @@ ol {
 }
 
 .todo .todo-note:focus-visible,
+.person-panel .note-todo .todo-note:focus-visible,
 .all-todos-panel .todo .todo-meeting:focus-visible,
 .topic .topic-note:focus-visible,
 .to-review .review-note:focus-visible {
@@ -390,10 +584,6 @@ input[type="checkbox"]:disabled {
     cursor: default;
 }
 
-.result {
-    min-height: 1.2em;
-}
-
 .dialog-backdrop {
     align-items: center;
     background: rgba(0, 0, 0, 0.4);
@@ -448,7 +638,7 @@ input[type="password"] {
     border: 1px solid var(--line);
     border-radius: 6px;
     color: var(--text);
-    color-scheme: light dark;
+    color-scheme: inherit;
     font: inherit;
     min-width: 0;
     padding: 4px 8px;
@@ -478,6 +668,7 @@ input[type="password"]:disabled {
 .find-notes .note-button,
 .search-hits .note-button,
 .decision-rows .note-button,
+.glossary-rows .note-button,
 .similar-rows .note-button {
     background: none;
     border: none;
@@ -505,6 +696,7 @@ input[type="password"]:disabled {
 .find-notes .note-button:hover:not(:disabled),
 .search-hits .note-button:hover:not(:disabled),
 .decision-rows .note-button:hover:not(:disabled),
+.glossary-rows .note-button:hover:not(:disabled),
 .similar-rows .note-button:hover:not(:disabled) {
     text-decoration: underline;
 }
@@ -515,12 +707,52 @@ input[type="password"]:disabled {
     padding: 3px 0;
 }
 
-/* The decisions panel: one line per decision (grey date, note, grey people, the text), cut with the full text in title. */
+/* The decisions panel (job 343): one line per decision (grey date, the number or grey "unnumbered", the note's title,
+   grey people, the headline, the expand button), cut with the full text in title; the full paragraph unfolds below. */
 .decision-rows li {
     align-items: baseline;
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     padding: 3px 0;
+}
+
+.decision-rows .decision-number {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+}
+
+.decision-rows .decision-number button,
+.decision-rows .text button {
+    background: none;
+    border: none;
+    border-radius: 3px;
+    color: var(--accent-strong);
+    max-width: 100%;
+    padding: 0;
+    text-align: left;
+}
+
+.decision-rows .decision-number button:hover,
+.decision-rows .text button:hover {
+    text-decoration: underline;
+}
+
+.decision-rows .decision-expand {
+    flex: none;
+    font-size: 0.85em;
+    padding: 0 8px;
+}
+
+.decision-rows .decision-full {
+    background: var(--panel);
+    border-left: 3px solid var(--line);
+    color: var(--text);
+    flex-basis: 100%;
+    margin: 2px 0 4px;
+    padding: 4px 8px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
 .decision-rows .date {
@@ -540,6 +772,86 @@ input[type="password"]:disabled {
 .decision-rows .text {
     flex: 1;
     min-width: 0;
+}
+
+.decision-rows .text button {
+    display: block;
+}
+
+/* Job 349: the #!d picker under the cursor (role listbox; the selected row in accent, the no-match row grey), the log's
+   Copy reference button and the grey clash line with its Dismiss button. Theme colours only. */
+.decision-picker {
+    background: var(--background);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--text) 18%, transparent);
+    color: var(--text);
+    list-style: none;
+    margin: 0;
+    max-height: 16em;
+    max-width: 32em;
+    min-width: 14em;
+    overflow-y: auto;
+    padding: 4px 0;
+    position: absolute;
+    z-index: 20;
+}
+
+.decision-picker li {
+    cursor: pointer;
+    overflow: hidden;
+    padding: 2px 10px;
+    text-overflow: ellipsis;
+    white-space: pre;
+}
+
+.decision-picker li[aria-selected="true"]:not([aria-disabled="true"]) {
+    background: var(--accent-strong);
+    color: var(--on-accent);
+}
+
+.decision-picker li.decision-picker-none {
+    color: var(--grey);
+    cursor: default;
+}
+
+.decision-picker:focus-visible,
+.decision-picker li:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: -2px;
+}
+
+button.decision-copy {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--grey);
+    flex: none;
+    font-size: 0.85em;
+    padding: 0 8px;
+}
+
+button.decision-copy:hover:not(:disabled) {
+    color: var(--accent-strong);
+}
+
+button.decision-copy:focus-visible,
+p.decision-clash button:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+p.decision-clash {
+    color: var(--grey);
+}
+
+p.decision-clash button {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--text);
+    margin-left: 8px;
+    padding: 0 8px;
 }
 
 /* The similar notes panel (job 268): both note names, the grey reason and the two Keep buttons on one line; on a
@@ -573,15 +885,7 @@ input[type="password"]:disabled {
     max-width: 12em;
 }
 
-.similar-result {
-    margin: 8px 0 0;
-}
-
-/* The main region's status line and the bars above the editor and the tag panel. */
-.main-status:empty,
-.note-editor .status:empty {
-    display: none;
-}
+/* The bars above the editor and the tag panel. */
 
 .editor-bar,
 .panel-bar {
@@ -605,9 +909,16 @@ input[type="password"]:disabled {
     flex: none;
 }
 
-/* The dot sits right after the name; space-between would push a lone dot to the right edge. */
+/* The dot sits right after the name; space-between would push a lone dot to the right edge.
+   489: the bar sticks at the top of the middle column while the note scrolls under it; z-index 1 stays below the
+   popover backdrops (2) and popovers (3). */
 .editor-bar {
+    background: var(--background);
+    height: var(--editor-bar-height);
     justify-content: flex-start;
+    position: sticky;
+    top: 0;
+    z-index: 1;
 }
 
 /* 283: the formatting toolbar (inline code, code block) after the title. */
@@ -696,6 +1007,7 @@ input[type="password"]:disabled {
 .tag-panel,
 .find-panel,
 .decisions-panel,
+.glossary-panel,
 .similar-panel {
     border-bottom: 1px solid var(--line);
     margin-bottom: 16px;
@@ -703,14 +1015,8 @@ input[type="password"]:disabled {
 }
 
 .note-editor .unreadable,
-.note-editor .editor-failed,
-.note-editor .status {
+.note-editor .editor-failed {
     margin: 8px 0 0;
-}
-
-/* One line per dropped file in the editor's status line. */
-.note-editor .status .line {
-    display: block;
 }
 
 .editor-host {
@@ -749,10 +1055,6 @@ input[type="password"]:disabled {
     color: var(--on-accent);
 }
 
-.add-result {
-    min-height: 1.2em;
-}
-
 /* New note: the entry row under the notes list. */
 .note-entry {
     border-top: 1px solid var(--line);
@@ -772,13 +1074,6 @@ input[type="password"]:disabled {
     border-color: var(--accent-strong);
     color: var(--on-accent);
     flex: none;
-}
-
-.note-entry-result {
-    margin: 6px 0 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 /* The top bar: a slim bar flush to the top and the sides of the main region, icons on the right. */
@@ -892,8 +1187,52 @@ input[type="password"]:disabled {
 }
 
 .search-pop input {
-    width: 320px;
+    width: 560px;
     max-width: calc(100vw - 48px);
+}
+
+/* Job 492: the matches while typing, under the input and as wide as it: per row the note's name and its grey line
+   with the match marked, both cut to one line. */
+.search-pop .search-pop-count,
+.search-pop .search-pop-status,
+.search-pop .search-pop-more {
+    margin: 6px 0 0;
+    max-width: min(560px, calc(100vw - 48px));
+}
+
+ul.search-pop-hits {
+    list-style: none;
+    margin: 4px 0 0;
+    max-height: calc(100vh - 160px);
+    max-width: min(560px, calc(100vw - 48px));
+    overflow-y: auto;
+    padding: 0;
+    width: 560px;
+}
+
+ul.search-pop-hits .note-button {
+    background: none;
+    border: none;
+    border-radius: 3px;
+    color: var(--accent-strong);
+    display: block;
+    padding: 4px;
+    text-align: left;
+    width: 100%;
+}
+
+ul.search-pop-hits .note-button:hover,
+ul.search-pop-hits .note-button:focus-visible {
+    background: var(--line);
+}
+
+ul.search-pop-hits .name,
+ul.search-pop-hits .line {
+    display: block;
+}
+
+ul.search-pop-hits .line {
+    font-size: 0.9em;
 }
 
 /* Pick a day: a month calendar with Monday-first weeks and ISO week numbers. Only theme colours, so light and dark
@@ -1156,17 +1495,73 @@ input[type="password"]:disabled {
     margin: 4px 10px;
 }
 
+/* The quick switcher (job 364): placed and styled like the palette, with a visible selected row. */
+.layout:focus {
+    outline: none;
+}
+
+.dialog-backdrop:has(.switcher) {
+    align-items: flex-start;
+    padding-top: 12vh;
+}
+
+.switcher {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    width: min(560px, 90vw);
+}
+
+.switcher .switcher-input {
+    font-size: 15px;
+    padding: 8px 10px;
+    width: 100%;
+}
+
+.switcher-list {
+    max-height: 50vh;
+    overflow-y: auto;
+}
+
+.switcher-row {
+    align-items: baseline;
+    border-left: 3px solid transparent;
+    border-radius: 6px;
+    cursor: pointer;
+    display: flex;
+    gap: 12px;
+    padding: 6px 10px;
+}
+
+.switcher-row:hover {
+    background: var(--panel);
+}
+
+.switcher-row.selected {
+    background: var(--panel);
+    border-left-color: var(--accent-strong);
+}
+
+.switcher-row .name {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.switcher-row .locked {
+    flex: none;
+}
+
+.switcher .none {
+    margin: 4px 10px;
+}
+
 /* Sensitive notes: the setup and restore buttons under the notes list, and their dialog. */
 .sensitive-entry {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
     margin-top: 12px;
-}
-
-.sensitive-result {
-    margin: 6px 0 0;
-    overflow-wrap: anywhere;
 }
 
 .sensitive-setup {
@@ -1202,8 +1597,10 @@ input[type="password"]:disabled {
 
 .notes-bar-buttons {
     display: flex;
-    flex: none;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
     gap: 6px;
+    justify-content: flex-end;
 }
 
 .notes-bar-buttons button {
@@ -1292,14 +1689,6 @@ input[type="password"]:disabled {
     flex: none;
 }
 
-.settings-panel .screenshot-result {
-    margin: 6px 0 0;
-}
-
-.settings-panel .screenshot-result:empty {
-    display: none;
-}
-
 /* The repository folders of work item pages (job 280): one row per folder with Remove, then the entry row. */
 .repository-list {
     list-style: none;
@@ -1342,20 +1731,18 @@ input[type="password"]:disabled {
     flex: none;
 }
 
-.settings-panel .repository-result {
-    margin: 6px 0 0;
+/* 341: the theme buttons in one row; the saved one is filled with the accent, like the pressed tag buttons. */
+.settings-panel .theme-choice {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
 }
 
-.settings-panel .repository-result:empty {
-    display: none;
-}
-
-.settings-panel .settings-result {
-    margin: 6px 0 0;
-}
-
-.settings-panel .settings-result:empty {
-    display: none;
+.settings-panel .theme-choice button[aria-pressed="true"] {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
 }
 
 .key-details th {
@@ -1527,10 +1914,6 @@ input[type="password"]:disabled {
     border-bottom: 1px solid var(--line);
     margin-bottom: 16px;
     padding-bottom: 12px;
-}
-
-.board-result:empty {
-    display: none;
 }
 
 .board-columns {
@@ -1846,7 +2229,6 @@ nav.saved-searches ul {
     background: color-mix(in srgb, var(--accent-strong) 15%, transparent);
 }
 
-.saved-search-result,
 .saved-searches-unreadable {
     margin: 0 0 8px;
 }
@@ -1891,7 +2273,8 @@ nav.saved-searches ul {
     unicode-bidi: isolate;
 }
 
-.search-panel mark {
+.search-panel mark,
+ul.search-pop-hits mark {
     background: none;
     border-bottom: 2px solid var(--accent-strong);
     color: var(--text);
@@ -1919,6 +2302,48 @@ nav.saved-searches ul {
     width: 100%;
 }
 
+/* 379: the From and To date boxes after the input, and the Times bookings below the note hits. */
+.search-panel .search-dates {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 8px;
+}
+
+.search-panel .search-times {
+    margin-top: 12px;
+}
+
+.search-panel .search-times ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.search-panel .search-times li {
+    align-items: baseline;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    gap: 10px;
+    min-width: 0;
+    padding: 6px 0;
+}
+
+.search-panel .search-times .date,
+.search-panel .search-times .item,
+.search-panel .search-times .total {
+    flex: none;
+    unicode-bidi: isolate;
+    white-space: nowrap;
+}
+
+.search-panel .search-times .names {
+    flex: 0 1 auto;
+    min-width: 0;
+    unicode-bidi: isolate;
+}
+
 .search-save-bar {
     margin-top: 8px;
 }
@@ -1927,10 +2352,6 @@ nav.saved-searches ul {
     box-sizing: border-box;
     max-width: 320px;
     width: 100%;
-}
-
-.search-save-result {
-    margin: 6px 0 0;
 }
 
 /* The open subpage's ancestors above the toolbar; long titles are cut, the full name is in the title attribute. */
@@ -2077,14 +2498,6 @@ nav.saved-searches ul {
     color: var(--on-accent);
 }
 
-.triage-status {
-    margin: 0;
-}
-
-.triage-status:empty {
-    display: none;
-}
-
 .settings-panel .mail-digest-line {
     margin-top: 8px;
 }
@@ -2139,15 +2552,6 @@ nav.saved-searches ul {
 .digest-buttons {
     display: flex;
     gap: 6px;
-}
-
-.digest-result {
-    flex: 1 1 100%;
-    margin: 0;
-}
-
-.mail-digest-result:empty {
-    display: none;
 }
 
 /* The weekly review: changed notes, done and overdue todos, and next week's appointments grouped by day. */
@@ -2218,6 +2622,43 @@ nav.saved-searches ul {
 .review-appointment .location {
     flex: 0 1 auto;
     min-width: 4em;
+}
+
+/* The glossary (job 380): the filter, then each term as a bold dt with one dd per meaning: the text, then the note's
+   title as a link-like button. The text-field focus ring is the shared input[type="text"] rule. */
+.glossary-panel .glossary-filter {
+    box-sizing: border-box;
+    margin: 0 0 8px;
+    width: 100%;
+}
+
+.glossary-rows {
+    margin: 0;
+}
+
+.glossary-rows dt.glossary-term {
+    font-weight: 600;
+    margin: 10px 0 2px;
+    overflow-wrap: anywhere;
+}
+
+.glossary-rows dd.glossary-meaning {
+    align-items: baseline;
+    display: flex;
+    gap: 10px;
+    margin: 0 0 2px 16px;
+    min-width: 0;
+}
+
+.glossary-rows .glossary-text {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.glossary-rows .note-button {
+    flex: none;
+    max-width: 40%;
 }
 
 /* The done log (job 293): a week heading per Monday, then one row per entry, laid out like the review's todo rows. */
@@ -2410,6 +2851,28 @@ nav.saved-searches ul {
 
 .times-today .times-line {
     margin: 0;
+}
+
+/* 383: the Times buttons, small secondary buttons in one row below the line; the checkpoint form only while open. */
+.times-today .times-actions,
+.times-today .times-form {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 6px 0 0;
+}
+
+.times-today .times-actions button,
+.times-today .times-form button {
+    font-size: 0.85em;
+    padding: 2px 8px;
+}
+
+.times-today .times-form .times-project,
+.times-today .times-form .times-name {
+    flex: 1 1 100%;
+    min-width: 0;
 }
 
 .day-appointments .day-appointments-bar {
@@ -2622,6 +3085,23 @@ nav.saved-searches ul {
     min-width: 0;
 }
 
+/* Job 483: the meeting's people by role, each a person link with its grey role. */
+.appointment-page .appointment-people ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.appointment-page .meeting-person {
+    display: flex;
+    gap: 8px;
+    padding: 3px 0;
+}
+
+.appointment-page .meeting-person .role {
+    flex: none;
+}
+
 .create-note-link {
     background: none;
     border: none;
@@ -2631,6 +3111,29 @@ nav.saved-searches ul {
     margin: 8px 0;
     padding: 0;
     text-decoration: underline;
+}
+
+/* Job 395: the appointment page's title field for a new note, under the create link. */
+.create-note-entry {
+    display: flex;
+    gap: 6px;
+    margin: 0 0 8px;
+}
+
+.create-note-entry .create-note-title {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.create-note-entry .create-note-confirm {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    flex: none;
+}
+
+.create-note-entry .create-note-cancel {
+    flex: none;
 }
 
 /* Job 237: the one-line crash hint over the top of the window, until dismissed. */
@@ -2788,4 +3291,34 @@ nav.saved-searches ul {
     flex: none;
     font-size: 12px;
     white-space: nowrap;
+}
+
+/* 367: the Suite Pro section of Settings and the locked hint of a Pro feature. */
+.pro-entry {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.pro-entry .pro-key {
+    flex: 1 1 240px;
+    min-width: 0;
+}
+
+.pro-entry .pro-activate {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    flex: none;
+}
+
+.pro-entry .pro-remove {
+    flex: none;
+}
+
+.pro-locked-hint {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
 }

@@ -68,6 +68,9 @@ internal sealed class DesktopFixture : IDisposable
     /// <summary>The launcher the actions use for "Open in default editor"; it only records paths.</summary>
     public FakeNoteLauncher Launcher { get; } = new();
 
+    /// <summary>The URL launcher the actions open web links with (job 354).</summary>
+    public FakeUrlLauncher UrlLauncher { get; } = new();
+
     /// <summary>The Outlook source the state reads; in memory, Available, answering nothing. Released in <see cref="Dispose"/>.</summary>
     public FakeOutlookSource Outlook { get; } = new();
 
@@ -94,6 +97,9 @@ internal sealed class DesktopFixture : IDisposable
 
     /// <summary>The editor's pause after the last edit; it ends only on <see cref="FakeAutoSavePause.Elapse"/>.</summary>
     public FakeAutoSavePause AutoSave { get; } = new();
+
+    /// <summary>The Search popover's pause (job 492); it ends only on <see cref="FakeSearchPause.Elapse"/>.</summary>
+    public FakeSearchPause SearchPause { get; } = new();
 
     /// <summary>The window close guard; its close action only counts (<see cref="CloseCalls"/>).</summary>
     public CloseGuard Guard { get; }
@@ -148,6 +154,34 @@ internal sealed class DesktopFixture : IDisposable
 
     public DesktopState? State { get; private set; }
 
+    /// <summary>
+    /// The JS calls recorded so far (of <paramref name="identifier"/>, or all), read on the renderer's dispatcher: a
+    /// component records them there, also after a load the page started by itself, so reading the list from the test
+    /// thread can meet it mid-write ("Collection was modified", job 491). Waits at most
+    /// <see cref="BoundedWait.Dispatcher"/> for the dispatcher.
+    /// </summary>
+    public List<JSRuntimeInvocation> JsCalls(string? identifier = null) =>
+        BoundedWait.Result(
+            Bunit.Renderer.Dispatcher.InvokeAsync(() => Bunit.JSInterop.Invocations
+                .Where(i => identifier is null || i.Identifier == identifier)
+                .ToList()),
+            BoundedWait.Dispatcher,
+            $"DesktopFixture.JsCalls(\"{identifier}\") on the renderer's dispatcher");
+
+    /// <summary>Released once per <c>ContextEditor.setTheme</c> call (job 341), so a test awaits a call off the renderer.</summary>
+    public SemaphoreSlim ThemeSet { get; } = new SemaphoreSlim(0);
+
+    /// <summary>The theme names passed to <c>ContextEditor.setTheme</c> so far, in order.</summary>
+    public IReadOnlyList<string> Themes() =>
+        JsCalls("ContextEditor.setTheme").Select(i => (string)i.Arguments[0]!).ToList();
+
+    /// <summary>Released once per <c>ContextEditor.setSidebars</c> call (job 490), so a test awaits a call off the renderer.</summary>
+    public SemaphoreSlim SidebarsSet { get; } = new SemaphoreSlim(0);
+
+    /// <summary>The (left, right) widths passed to <c>ContextEditor.setSidebars</c> so far, in order.</summary>
+    public IReadOnlyList<(int Left, int Right)> Sidebars() =>
+        JsCalls("ContextEditor.setSidebars").Select(i => ((int)i.Arguments[0]!, (int)i.Arguments[1]!)).ToList();
+
     public DesktopActions? Actions { get; private set; }
 
     /// <summary>The note store the state and the actions share (set by <see cref="CreateState"/>).</summary>
@@ -161,6 +195,7 @@ internal sealed class DesktopFixture : IDisposable
         Outlook.Dispose();
         Bunit.Dispose();
         Keys.Dispose();
+        Licences.Dispose();
 
         // A panel's index read may still run on a pool thread; it writes context.db, so wait for it to finish
         // (and keep later ones out) while the folder is deleted.
@@ -234,8 +269,29 @@ internal sealed class DesktopFixture : IDisposable
     /// <summary>The located tm path the state reports (job 282); null means not found. Set it before <see cref="CreateState"/>.</summary>
     public string? TimesCommand { get; set; } = "/fake/tm";
 
+    /// <summary>When true, the state and the actions get no Times folder at all (job 383); set it before <see cref="CreateState"/>.</summary>
+    public bool NoTimesFolder { get; set; }
+
+    /// <summary>The Times runner the actions book a meeting through (job 381); it never starts tm.</summary>
+    public FakeTimesRunner TimesRunner { get; } = new FakeTimesRunner();
+
+    /// <summary>The licence store the state's Pro reads (job 367); in memory, supported, empty. Set it up before <see cref="CreateState"/>.</summary>
+    public FakeLicenceStore LicenceStore { get; } = new FakeLicenceStore();
+
+    /// <summary>The test key pair the state's Pro trusts (job 367). Released in <see cref="Dispose"/>.</summary>
+    public TestLicences Licences { get; } = new TestLicences();
+
+    /// <summary>The build date the state's Pro checks a licence against (job 367); set it before <see cref="CreateState"/>.</summary>
+    public DateOnly? ProBuildDate { get; set; } = TestLicences.BuildDate;
+
+    /// <summary>The <c>SuitePro</c> folder of the activation file, outside the data folder; nothing is there yet.</summary>
+    public string ActivationFolder => Path.Combine(parent, "SuitePro");
+
     /// <summary>The command bar's hook to Main (job 282), registered with <see cref="Bunit"/>.</summary>
     public CommandBarContext CommandBar { get; } = new CommandBarContext();
+
+    /// <summary>The window's status bar (job 455), registered with the state; every feedback message lands here.</summary>
+    public StatusBar StatusBar { get; } = new StatusBar();
 
     /// <summary>Builds the state and the actions (once) and registers both with <see cref="Bunit"/>.</summary>
     public DesktopState CreateState()
@@ -265,19 +321,36 @@ internal sealed class DesktopFixture : IDisposable
             OutlookTimeout,
             PageTitles,
             IsMac,
-            TimesFolder,
+            NoTimesFolder ? null : TimesFolder,
             CommitLog,
-            () => TimesCommand);
+            () => TimesCommand,
+            pro: new Pro(LicenceStore, Licences.Keys, LicenceRevocations.None, ProBuildDate),
+            activationFile: new LicenceActivationFile(ActivationFolder));
         Actions = new DesktopActions(
-            Notes, Todos, State, Launcher, link, feed, () => LocalNow, new CalendarStore(Root, Zone), TimesFolder, Notifier,
-            ScreenCapture);
+            Notes, Todos, State, Launcher, link, feed, () => LocalNow, new CalendarStore(Root, Zone), NoTimesFolder ? null : TimesFolder, Notifier,
+            ScreenCapture, UrlLauncher, TimesRunner);
         Bunit.Services.AddSingleton(State);
         Bunit.Services.AddSingleton(Actions);
         Bunit.Services.AddTransient<EditorInterop>();
+        // Job 341: Main applies the saved theme on its first render and after a save in Settings; the calls are
+        // recorded in Bunit.JSInterop, and each one releases ThemeSet once.
+        Bunit.JSInterop.SetupVoid("ContextEditor.setTheme", _ =>
+        {
+            ThemeSet.Release();
+            return true;
+        }).SetVoidResult();
+        // Job 490: Main applies the saved sidebar widths on its first render and on each change.
+        Bunit.JSInterop.SetupVoid("ContextEditor.setSidebars", _ =>
+        {
+            SidebarsSet.Release();
+            return true;
+        }).SetVoidResult();
         Bunit.Services.AddSingleton<IFileDialog>(Dialog);
         Bunit.Services.AddSingleton<IAutoSavePause>(AutoSave);
+        Bunit.Services.AddSingleton<ISearchPause>(SearchPause);
         Bunit.Services.AddSingleton(Guard);
         Bunit.Services.AddSingleton(CommandBar);
+        Bunit.Services.AddSingleton(StatusBar);
         return State;
     }
 
@@ -327,6 +400,22 @@ internal sealed class DesktopFixture : IDisposable
     /// built, so call this before <see cref="CreateState"/>.
     /// </summary>
     public void WritePinned(params string[] names) => new PinnedNotesStore(Root).Write(names);
+
+    /// <summary>The GUID <see cref="WriteDecisionFolder"/> writes (job 349).</summary>
+    public static readonly Guid DecisionFolderGuid = new("11111111-2222-3333-4444-555555555555");
+
+    /// <summary>The <c>decision-folder::</c> line of a note numbered with <see cref="WriteDecisionFolder"/>'s folder.</summary>
+    public static readonly string DecisionFolderLine = "decision-folder:: " + DecisionFolderGuid.ToString("D");
+
+    /// <summary>
+    /// Writes <c>decision-folder.json</c> with <paramref name="prefix"/>, <see cref="DecisionFolderGuid"/> and
+    /// <paramref name="migrated"/> (job 349), so no test draws a random prefix.
+    /// </summary>
+    public void WriteDecisionFolder(string prefix = "ab12", bool migrated = true) =>
+        WriteFile(
+            DecisionFolder.FileName,
+            "{\"prefix\":\"" + prefix + "\",\"guid\":\"" + DecisionFolderGuid.ToString("D") + "\",\"migrated\":"
+                + (migrated ? "true" : "false") + "}");
 
     public void WriteFile(string relative, string text)
     {

@@ -4,6 +4,7 @@ A personal app for keeping notes, todos and the day's appointments in one place,
 scriptable command-line tool, `context`.
 The desktop app shows the Context icon (a white "C" around an amber dot) in the window, the Dock, the taskbar and
 the Windows installer; the artwork and how the icon files are made are in `src/Context.Desktop/Assets/`.
+Every package and tool Context uses or ships, with its licence, is listed in [DEPENDENCIES.md](DEPENDENCIES.md).
 
 ## Command line
 
@@ -31,7 +32,8 @@ page lists those notes, then the appointments whose title or location mentions t
 attendee, latest first, then the open todos that mention them and the done ones (latest done first). Appointments
 come from `calendar/*.ics` and the last downloaded copy of the Exchange calendar. In the desktop app, clicking a
 mention (in a note or in the todo list) opens the person's page `people/Anna Schmidt`, creating it (and `people`)
-on that click if needed. A done todo stays in `todos.json` with a `done` field, so the person's page still lists it.
+on that click if needed. A done todo stays in `todos.json` with a `done` field; 30 days after it was done it
+moves to `todos-archive.json` next to it, and the person's page (and `context item`) still lists it.
 
 Give a person shorthands with an `aliases::` line on their page, for example `aliases:: Anna, AS` on
 `people/Anna Schmidt`: then `@[Anna]` and `@[AS]` in any note count as mentions of Anna Schmidt in the desktop
@@ -74,15 +76,44 @@ one line per note: its name, the number of the first line that contains the text
 text needs at least 3 and at most 200 characters. Sensitive notes are never searched. In the desktop app,
 `/search budget 2027` in the command palette lists the same notes; click one to open it.
 
+`context search '#1234'` lists the notes that mention work item 1234 (not `#12345`), with the first line that does;
+`#7` works too. `--from 2026-10-01` and `--to 2026-10-31` (both inclusive, each at most once) keep only the notes
+last changed in that range, and `--times` adds the matching Times bookings as `times<TAB>2026-10-05<TAB>#1234<TAB>Work<TAB>1:30`
+rows (for text, every booking whose checkpoint name contains it). The desktop Search page shows the bookings below the
+notes and has From and To date boxes. Times' day files are only read.
+
 ### Decision log
 
-Write a decision as its own line, `Decision: we ship in March` (any case, also as a list item `- Decision: ...`;
-not inside a code block or after `1. `). `context decisions` prints every decision of every note, newest first, one
-line each: the date, the note, the people mentioned on the line (`@[Anna]`, resolved through aliases) and the text,
-separated by tabs (none: no output). The date is the note title's leading date (`2026-11-10 Weekly sync`), else the
-day the note was last changed. `context decisions work` (or `#work`, `[project alpha]`) lists only the decisions of
-notes with that tag. Sensitive notes are never listed, and a text is cut at 1000 characters. In the desktop app,
-`/decisions` or `/decisions #work` in the command palette lists the same decisions; click a note to open it.
+Start a paragraph with `#!d` to mark it as a decision:
+
+```
+#!d We ship in March.
+The beta showed no blockers, and @[Anna] agreed.
+```
+
+The paragraph runs to the next blank line, heading, code fence or list item, and the marker also works as a list item
+(`- #!d ...`), as the first line of a note, or after a blank line, a heading or a fence; a `#!d` in the middle of a
+paragraph or inside code is no decision. When the desktop app saves the note, every new marker gets a number that is
+unique across all notes and is written into the text (`#!d1234`). Notes the app writes itself (capture, note today,
+triage, import, the day's end, the briefing and the link updates of a rename) are numbered the same way; notes written
+by the command line, a merge, a template or a meeting note stay unnumbered until their next save in the app, and
+sensitive notes are never numbered. A number is never given twice, and numbers you type yourself are stepped over.
+If no numbers are left (above 999999999), the app says so in red and new markers stay unnumbered. Any note
+can point at a decision with `#!d1234`: the editor shows it as a link with the decision's headline as its tooltip, and a
+click jumps to the decision. A pasted decision loses its number (the text stays), unless you cut it and paste it back
+in the same note, so a copy never takes over the number. Only an exact copy loses it: when another note has the same
+number with a different text, the number stays and the app says so in red, so you can type `#!d` alone to give the
+decision a new number. Renaming or moving a note in the app keeps its numbers.
+
+`context decisions` prints every decision of every note, newest first, one line each: the date, the number (empty
+while unnumbered), the note, the people mentioned in the paragraph (`@[Anna]`, resolved through aliases) and the
+headline (the first line), separated by tabs (none: no output). `--full` prints the whole paragraph instead.
+`context decisions 1234` (or `#!d1234`) prints one decision with its note, date, people and full text. The date is the
+note title's leading date (`2026-11-10 Weekly sync`), else the day the note was last changed. `context decisions work`
+(or `#work`, `[project alpha]`) lists only the decisions of notes with that tag. Sensitive notes are never listed, and a
+text is cut at 1000 characters. In the desktop app, `/decisions` or `/decisions #work` in the command palette lists the
+same decisions with their number, note, headline and a button that shows the full text; click the number or headline
+to jump to the decision. The old `Decision:` lines are no longer read.
 
 ### Similar notes
 
@@ -107,8 +138,20 @@ named after its date and title (for example `2026-10-29 Review Q4 plan`). When i
 tagged `#meeting`, with the appointment's title, time, location and attendees; an existing note is printed as it is and
 never changed. A new note also gets the still-open points of the same meeting's previous note (its open
 `- { }` todos and `- [ ]` checkboxes, and the lines under an `Open points` heading) under `## From last time`, with a link to that note; the
-previous note is only read, never changed. In the desktop app, `/meeting 2` in the command palette opens the same note (numbered as
-`context current` numbers them).
+previous note is only read, never changed. A new note has empty `## Notes`, `## Decisions` and `## Actions` sections;
+a todo you write under Actions (`- { } Send minutes`) shows up in `context todos` like any other note todo. In the
+desktop app, `/meeting 2` in the command palette opens the same note (numbered as `context current` numbers them).
+
+You don't need the number: `context meeting` alone picks the appointment that is running now, or else the next one
+today; `context meeting 14:00` picks the one running at 14:00, and `context meeting review` the one whose title is
+`review` (ignoring case) or else contains it. `/meeting`, `/meeting 14:00` and `/meeting review` do the same in the
+desktop app.
+
+To book the meeting in Times as well, add `--book`: `context meeting --book` prints the note and then runs
+`tm checkpoint <start time> <title>`, with `#<position>` when the note's first work item (`#1234` or `AB#1234`) is on
+Times' quicklist, and prints `Booked 10:00 Sprint review in Times.`. In the desktop app, a newly created meeting note
+asks `Book Sprint review at 10:00 in Times?` instead; nothing is booked unless you choose `Book`. All-day appointments
+are never booked.
 
 To carry one point over without moving it under `Open points`, mark its checkbox `- [>]`: right-click the box in the
 editor, or press Ctrl+Alt+N (Cmd+Option+N on a Mac) with the caret in the line, and do the same again to take the mark
@@ -131,6 +174,13 @@ Times bookings (the latest of the last 7 days with bookings) and the todos done 
 appointments and due todos, and `Blocked` with every open waiting-for todo and its follow-up date. It only reads.
 In the desktop app, `Standup` (right after `End the day` in the More actions menu of today's note) and `/standup`
 write the same text into today's daily note as a `## Standup` section, replacing an earlier one.
+
+### Quick switcher
+
+In the desktop app, Ctrl+P (Cmd+P on macOS) opens a box that finds notes by part of their name: the letters you type
+must appear in that order, ignoring case (`mtg` finds `Meeting notes`). Recently opened notes come first, then pinned
+notes, then the rest. Up and Down pick a note, Enter opens it, Esc closes the box. A name that matches no note offers
+`Create "<name>"`, which creates the note and opens it.
 
 ### Saving
 
@@ -177,6 +227,9 @@ becomes `My-Shot-1.png`; a name already taken gets `-2`, `-3` and so on). It ins
 `![shot.png](.attachments/shot.png)` for an image, which shows in the note, and `[plan.pdf](.attachments/plan.pdf)`
 for a PDF, which opens in the system's PDF viewer when you click it. The inserted links are an edit like any other: the
 note saves itself a second later. Sensitive notes can't have attachments.
+You can also paste a picture (a screenshot, a copied image) with Ctrl+V / Cmd+V: it is stored the same way as
+`paste-yyyyMMdd-HHmmss.png` (`.jpg`, `.gif`, `.webp`) and shows at the cursor; a clipboard that also holds text pastes
+the text (manual check: Cmd+Ctrl+Shift+4, then Cmd+V on macOS; Win+Shift+S, then Ctrl+V on Windows).
 
 Moving a note to another level takes the attachments it links along into the new level's `.attachments` folder
 (renamed with `-2` and its links updated when the name is taken there). An attachment that another note in the old
@@ -258,7 +311,8 @@ desktop app, `/donelog` shows it grouped by week, newest week first.
 
 ### Work items
 
-A work item from Times is referenced as `#1234` (digits only, so it is never a tag). Its page is the note `items/1234`:
+A work item from Times is referenced as `#1234` (digits only, so it is never a tag), or as `AB#1234` as Azure Boards
+writes it. Its page is the note `items/1234`:
 above its links it shows the notes, todos, people and meetings that mention `#1234`, the hours booked on it in Times
 (per ISO week and in total, read from Times' day files, never changed) and the commits whose message mentions it in
 the git repositories you list in Settings, under *Repository folders* (absolute paths, at most 20; stored as
@@ -302,6 +356,15 @@ Each suggestion has `Accept` and `Dismiss`. Nothing is added to your todos or no
 suggestion stays hidden until Context restarts. Context never changes, sends or moves a mail, stores no mail on disk,
 and the command-line tool, `review` and the briefing never see it.
 
+### Web links
+
+Write or paste a web or mail link as `[Name](https://example.com)` and the editor shows it as the coloured, underlined
+word `Name` once you type the closing `)`; text after it, such as `: more`, stays plain. The file keeps the link exactly
+as you wrote it, and renaming the link's text keeps its address as written. Hover a link to see its address;
+Cmd+click (Ctrl+click on Windows) opens it in your default browser or mail app, and a plain click only places the cursor
+so you can edit it. Only `http://`, `https://` and `mailto:` links open; any other link, or one with a user name in it
+(`https://a@b.com`), shows the red line `Can't open this link.` Attachment PDFs still open on a plain click.
+
 ### Smart paste
 
 When you paste plain text into a note in the desktop app, Context tidies it up:
@@ -316,6 +379,8 @@ When you paste plain text into a note in the desktop app, Context tidies it up:
   `"paste":{"fetchTitles":true}` in `settings.json`; while it is off, and always in sensitive notes, nothing is
   downloaded. A title that would not save as the same link (for example one holding `#tag` or `[[...]]`) is not
   used.
+- A Markdown link such as `[Name](https://example.com)` in the pasted text becomes a link on `Name`; the text around
+  it stays plain.
 - Headings and code are left alone: pasting there works as before.
 
 Ctrl+Shift+V (Cmd+Shift+V on macOS) pastes the text exactly as it is, with no table and no title. On macOS the app
@@ -325,6 +390,15 @@ This has not yet been checked by hand on macOS.
 
 A `|` you type is now saved as `|` (it used to be saved as `\|`), so tables already in your notes survive editing.
 A `\|` written in a file outside Context is saved as `|` once you edit the note in the app.
+
+### Theme
+
+In the desktop app, Settings starts with *Appearance*: `System`, `Light` or `Dark`. `System` (the default) follows
+your OS colour scheme; `Light` and `Dark` keep that look whatever the OS uses. The choice is stored as
+`"appearance":{"theme":"system"}` (or `"light"`, `"dark"`) in `settings.json` and applies at once and at every start;
+a missing or unknown value means `System`. The editor and every popover follow it, and Mermaid diagrams take it the
+next time they are drawn (diagrams already on screen keep their colours until then). The command bar window keeps
+following the OS, and the app may briefly show the OS colours while it starts.
 
 ### Note templates
 
@@ -376,7 +450,7 @@ plain ASCII; any JSON parser, `ConvertFrom-Json` included, reads them back.
 | `tags` | `{"tags":[{"tag":"work","count":2}]}` |
 | `tags <tag>` | `{"tag":"work","notes":["A"]}` |
 | `find <key> <value>` | `{"key":"role","value":"Bereichsleiter","notes":["people/Anna Schmidt"]}` |
-| `search <text>` | `{"query":"budget","results":[{"note":"A","line":3,"text":"Budget 2027"}]}` |
+| `search <text>` | `{"query":"budget","results":[{"note":"A","line":3,"text":"Budget 2027"}],"times":[{"date":"2026-10-05","workItem":null,"names":["Budget"],"minutes":30,"open":false}]}` |
 | `current` | `{"today":"...","appointments":[{"start":"...","end":"...","allDay":false,"title":"ACME kickoff","location":null,"related":[{"name":"projects/ACME Rollout","tags":["acme"],"words":["acme"]}]}],"calendar":{...},"due":[...],"linkedNotes":[...],"times":{"arrival":"08:00","leaving":null,"leftMinutes":330,"checkpoint":{"workItem":1234,"name":"Review"}}}` (`times` is `null` without Times bookings today) |
 | `review` | `{"from":"...","to":"...","changedNotes":[{"name":"A","modified":"..."}],"doneTodos":[{"due":"...","done":"...","text":"..."}],"overdue":[{"due":"...","text":"..."}],"appointments":[...],"calendar":{...}}` |
 

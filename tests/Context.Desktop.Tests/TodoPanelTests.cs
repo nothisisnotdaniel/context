@@ -1,5 +1,6 @@
 using AngleSharp.Dom;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 
 namespace Context.Tests;
@@ -9,6 +10,11 @@ public sealed class TodoPanelTests : IDisposable
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
 
     private readonly DesktopFixture data = new();
+
+    private IRenderedComponent<StatusBarView>? bar;
+
+    // 455: feedback goes to the status bar, which Main renders; tests render the bar next to the panel.
+    private IRenderedComponent<StatusBarView> Bar => bar ??= data.Bunit.Render<StatusBarView>();
 
     public void Dispose() => data.Dispose();
 
@@ -106,17 +112,17 @@ public sealed class TodoPanelTests : IDisposable
         IRenderedComponent<TodoPanel> cut = await ThreeTodos();
         SortedDictionary<string, string> files = Files();
 
-        Box(cut, 1).Change(true);
+        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Assert.Equal("Mark this todo done? Second todo", cut.Find("[role=dialog] .question").TextContent);
         Assert.True(Box(cut, 1).HasAttribute("checked"));
         Assert.False(Box(cut, 0).HasAttribute("checked"));
         Assert.Equal(files, Files());
-        cut.Find("[role=dialog] button.cancel").Click();
+        StaleClick.Fire(() => cut.Find("[role=dialog] button.cancel"), e => e.ClickAsync(new MouseEventArgs()));
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.False(Box(cut, 1).HasAttribute("checked"));
         Assert.Equal(files, Files());
-        Assert.Equal(string.Empty, cut.Find("p.result").TextContent);
+        Assert.Equal(string.Empty, data.StatusBar.Text);
     }
 
     // AC-6: Esc closes the dialog with no change.
@@ -126,8 +132,8 @@ public sealed class TodoPanelTests : IDisposable
         IRenderedComponent<TodoPanel> cut = await ThreeTodos();
         SortedDictionary<string, string> files = Files();
 
-        Box(cut, 1).Change(true);
-        cut.Find("[role=dialog]").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        StaleClick.Fire(() => cut.Find("[role=dialog]"), e => e.KeyDownAsync(new KeyboardEventArgs { Key = "Escape" }));
 
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.False(Box(cut, 1).HasAttribute("checked"));
@@ -143,8 +149,8 @@ public sealed class TodoPanelTests : IDisposable
         using ManualResetEventSlim release = new ManualResetEventSlim();
         data.Actions!.BeforeWrite = () => release.Wait(TimeSpan.FromSeconds(10));
 
-        Box(cut, 1).Change(true);
-        Task confirm = cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        Task confirm = StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
         cut.WaitForAssertion(() =>
         {
@@ -156,13 +162,16 @@ public sealed class TodoPanelTests : IDisposable
         release.Set();
         await confirm;
 
-        cut.WaitForAssertion(() =>
+        Bar.WaitForAssertion(() =>
         {
-            Assert.Empty(cut.FindAll("[role=dialog]"));
-            IElement result = cut.Find("p.result");
+            IElement result = Bar.Find(".main-status");
             Assert.Equal("Done: Second todo", result.TextContent);
             Assert.True(result.ClassList.Contains("accent"));
             Assert.Equal("status", result.GetAttribute("role"));
+        }, Wait);
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Empty(cut.FindAll("[role=dialog]"));
             Assert.Equal(["First todo", "Third todo"], cut.FindAll("li.todo .text").Select(t => t.TextContent).ToArray());
             Assert.All(cut.FindAll(".todo-list input, .todo-entry input, .todo-entry button"), b => Assert.False(b.HasAttribute("disabled")));
             Assert.All(cut.FindAll(".todo-list input"), b => Assert.False(b.HasAttribute("checked")));
@@ -177,10 +186,10 @@ public sealed class TodoPanelTests : IDisposable
         IRenderedComponent<TodoPanel> cut = await ThreeTodos();
         data.AddTodo("Sooner", DesktopFixture.Today.AddDays(-1));
 
-        Box(cut, 1).Change(true);
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
-        cut.WaitForAssertion(() => Assert.Equal("Done: Second todo", cut.Find("p.result").TextContent), Wait);
+        Bar.WaitForAssertion(() => Assert.Equal("Done: Second todo", data.StatusBar.Text), Wait);
         Assert.Equal(["Sooner", "First todo", "Third todo"], data.Todos!.List().Select(t => t.Text).ToArray());
     }
 
@@ -192,12 +201,12 @@ public sealed class TodoPanelTests : IDisposable
         new TodoStore(data.Root).Complete(data.Todos!.List()[1].Id);
         SortedDictionary<string, string> files = Files();
 
-        Box(cut, 1).Change(true);
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
-        cut.WaitForAssertion(() =>
+        Bar.WaitForAssertion(() =>
         {
-            IElement result = cut.Find("p.result");
+            IElement result = Bar.Find(".main-status");
             Assert.Equal("The todo list changed. Nothing was done.", result.TextContent);
             Assert.True(result.ClassList.Contains("red"));
         }, Wait);
@@ -244,7 +253,7 @@ public sealed class TodoPanelTests : IDisposable
             .Add(c => c.OnPerson, (string name) => people.Add(name)));
         SortedDictionary<string, string> files = Files();
 
-        await cut.Find("button.mention").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.mention");
 
         Assert.Equal(["anna Schmidt"], people);
         Assert.False(Box(cut, 0).HasAttribute("checked"));
@@ -372,7 +381,7 @@ public sealed class TodoPanelTests : IDisposable
             .Add(c => c.OnOpen, (string name) => opened.Add(name)));
         SortedDictionary<string, string> files = Files();
 
-        await cut.Find("button.todo-note").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.todo-note");
 
         Assert.Equal(["Meeting"], opened);
         Assert.False(Box(cut, 0).HasAttribute("checked"));
@@ -391,16 +400,19 @@ public sealed class TodoPanelTests : IDisposable
         data.AddTodo("Stored", DesktopFixture.Today);
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
 
-        Box(cut, 1).Change(true);
+        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
         Assert.Equal("Mark this todo done? call Anna", cut.Find("[role=dialog] .question").TextContent);
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
+        Bar.WaitForAssertion(() =>
+        {
+            IElement result = Bar.Find(".main-status");
+            Assert.Equal("Done: call Anna", result.TextContent);
+            Assert.True(result.ClassList.Contains("accent"));
+        }, Wait);
         cut.WaitForAssertion(() =>
         {
             Assert.Empty(cut.FindAll("[role=dialog]"));
-            IElement result = cut.Find("p.result");
-            Assert.Equal("Done: call Anna", result.TextContent);
-            Assert.True(result.ClassList.Contains("accent"));
             Assert.Equal(["Stored"], cut.FindAll("li.todo .text").Select(t => t.TextContent).ToArray());
         }, Wait);
         Assert.Equal(
@@ -417,8 +429,8 @@ public sealed class TodoPanelTests : IDisposable
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
         SortedDictionary<string, string> files = Files();
 
-        Box(cut, 0).Change(true);
-        await cut.Find("[role=dialog] button.cancel").ClickAsync(new MouseEventArgs());
+        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
 
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.False(Box(cut, 0).HasAttribute("checked"));
@@ -445,12 +457,12 @@ public sealed class TodoPanelTests : IDisposable
 
         SortedDictionary<string, string> files = Files();
 
-        Box(cut, 0).Change(true);
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
-        cut.WaitForAssertion(() =>
+        Bar.WaitForAssertion(() =>
         {
-            IElement result = cut.Find("p.result");
+            IElement result = Bar.Find(".main-status");
             Assert.Equal(text, result.TextContent);
             Assert.True(result.ClassList.Contains("red"));
             Assert.Equal("status", result.GetAttribute("role"));
@@ -498,12 +510,15 @@ public sealed class TodoPanelTests : IDisposable
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
         Assert.Equal(["call Anna"], cut.FindAll("li.todo .text").Select(t => t.TextContent).ToArray());
 
-        Box(cut, 0).Change(true);
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
+        Bar.WaitForAssertion(() =>
+        {
+            Assert.Equal("Done: call Anna", data.StatusBar.Text);
+        }, Wait);
         cut.WaitForAssertion(() =>
         {
-            Assert.Equal("Done: call Anna", cut.Find("p.result").TextContent);
             Assert.Empty(cut.FindAll("li.todo"));
         }, Wait);
         Assert.Equal("- {x} call Anna\n", File.ReadAllText(Path.Combine(data.Root, "Meeting.md")));
@@ -605,13 +620,16 @@ public sealed class TodoPanelTests : IDisposable
         data.AddTodo("waiting: @[Anna] slides", DesktopFixture.Today);
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
 
-        cut.Find("ul.waiting-list input.done").Change(true);
+        StaleClick.Fire(() => cut.Find("ul.waiting-list input.done"), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
         Assert.Equal("Mark this todo done? waiting: @[Anna] slides", cut.Find("[role=dialog] .question").TextContent);
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
+        Bar.WaitForAssertion(() =>
+        {
+            Assert.Equal("Done: waiting: @[Anna] slides", data.StatusBar.Text);
+        }, Wait);
         cut.WaitForAssertion(() =>
         {
-            Assert.Equal("Done: waiting: @[Anna] slides", cut.Find("p.result").TextContent);
             Assert.Empty(cut.FindAll("section.waiting-for"));
         }, Wait);
         Assert.Equal(["Plain"], data.Todos!.List().Select(t => t.Text).ToArray());
@@ -625,13 +643,16 @@ public sealed class TodoPanelTests : IDisposable
         WriteNoteInPast("Meeting", "- { } waiting: @[Cleo] notes\n");
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
 
-        cut.Find("ul.waiting-list input.done").Change(true);
+        StaleClick.Fire(() => cut.Find("ul.waiting-list input.done"), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
         Assert.Equal("Mark this todo done? waiting: @[Cleo] notes", cut.Find("[role=dialog] .question").TextContent);
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
+        Bar.WaitForAssertion(() =>
+        {
+            Assert.Equal("Done: waiting: @[Cleo] notes", data.StatusBar.Text);
+        }, Wait);
         cut.WaitForAssertion(() =>
         {
-            Assert.Equal("Done: waiting: @[Cleo] notes", cut.Find("p.result").TextContent);
             Assert.Empty(cut.FindAll("section.waiting-for"));
         }, Wait);
         Assert.Equal("- {x} waiting: @[Cleo] notes\n", File.ReadAllText(Path.Combine(data.Root, "Meeting.md")));

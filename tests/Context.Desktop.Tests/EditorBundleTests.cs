@@ -64,6 +64,13 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
 
     public static TheoryData<string> All() => new(FixtureFiles("lossless").Concat(FixtureFiles("lossy")));
 
+    // 489 AC-4: the built bundle reports the editor's top scroll margin (the sticky bar's 44px plus 5).
+    [Fact]
+    public void EditorBarMargin_Is49()
+    {
+        Assert.Equal("49", bundle.Json("ContextEditor.EditorBarMargin"));
+    }
+
     // AC-1: every lossless fixture comes back byte for byte (LF, as committed) and is reported lossless.
     [Theory]
     [MemberData(nameof(Lossless))]
@@ -289,6 +296,128 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(link, bundle.Call("roundTrip", link));
     }
 
+    // Job 384 AC-8: isDrawingSrc matches only a stored .excalidraw name right under .attachments/.
+    [Theory]
+    [InlineData(".attachments/d.excalidraw", true)]
+    [InlineData(".attachments/My-Sketch_1.excalidraw", true)]
+    [InlineData(".attachments/d.excalidraw.png", false)]
+    [InlineData(".attachments/d.png", false)]
+    [InlineData(".attachments/a/d.excalidraw", false)]
+    [InlineData(".attachments/a\\d.excalidraw", false)]
+    [InlineData("other/d.excalidraw", false)]
+    [InlineData("x.attachments/d.excalidraw", false)]
+    [InlineData(".attachments/d.excalidraw ", false)]
+    [InlineData(".attachments/.excalidraw", false)]
+    [InlineData(".attachments/d.EXCALIDRAW", false)]
+    public void IsDrawingSrc_OnlyStoredDrawings(string src, bool expected)
+    {
+        Assert.Equal(expected ? "true" : "false", bundle.Json($"ContextEditor.isDrawingSrc({Js(src)})"));
+    }
+
+    // Job 384 AC-8/AC-11: a drawing image link is an image node and round-trips byte for byte.
+    [Theory]
+    [InlineData("![x](.attachments/d.excalidraw)\n")]
+    [InlineData("# Plan\n\nSee ![My-Sketch.excalidraw](.attachments/My-Sketch.excalidraw) here.\n")]
+    public void Drawing_IsImageNode_AndRoundTrips(string markdown)
+    {
+        using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", markdown));
+
+        JsonElement image = Assert.Single(Nodes(doc.RootElement), n => Type(n) == "image");
+        Assert.EndsWith(".excalidraw", image.GetProperty("attrs").GetProperty("src").GetString(), StringComparison.Ordinal);
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+    }
+
+    // Job 384 AC-8: the image node view of a drawing with a URL is the img plus an "Open in Excalidraw" button whose
+    // click only asks .NET to open the source; without a URL it is the placeholder; another image is the plain img.
+    [Theory]
+    [InlineData(".attachments/d.excalidraw", true)]
+    [InlineData(".attachments/d.excalidraw", false)]
+    [InlineData(".attachments/shot.png", true)]
+    public void ImageView_Drawing_OpenButton(string src, bool hasUrl)
+    {
+        string json = bundle.Json($$"""
+            (() => {
+              const element = tag => ({
+                tagName: tag.toUpperCase(), className: "", textContent: "", children: [], listeners: [],
+                appendChild(child) { this.children.push(child); return child; },
+                addEventListener(type, listener) { this.listeners.push({ type, listener }); },
+                setAttribute(name, value) { this.attrs = { ...(this.attrs || {}), [name]: String(value) }; },
+              });
+              globalThis.document = { createElement: element };
+              const calls = [];
+              const dispatches = [];
+              const images = new Map();
+              if ({{(hasUrl ? "true" : "false")}}) images.set({{Js(src)}}, "blob:drawing");
+              const editor = {
+                images,
+                dotnet: { invokeMethodAsync(...args) { calls.push(args); return undefined; } },
+                view: { dispatch(tr) { dispatches.push(tr); } },
+              };
+              try {
+                const view = ContextEditor.imageViewTest(editor)({ attrs: { src: {{Js(src)}}, alt: "Sketch" } });
+                const dom = view.dom;
+                const describe = e => ({ tag: e.tagName, cls: e.className, text: e.textContent, alt: e.alt ?? null,
+                  src: e.src ?? null, type: e.type ?? null, label: (e.attrs || {})["aria-label"] ?? null,
+                  listeners: e.listeners.map(l => l.type) });
+                const result = { dom: describe(dom), children: dom.children.map(describe) };
+                const button = dom.children.find(c => c.className === "drawing-open");
+                if (button) {
+                  const event = { target: button, prevented: 0, stopped: 0,
+                    preventDefault() { this.prevented++; }, stopPropagation() { this.stopped++; } };
+                  button.listeners.find(l => l.type === "click").listener(event);
+                  result.prevented = event.prevented;
+                  result.stopped = event.stopped;
+                  result.stopsButton = view.stopEvent({ target: button });
+                  result.stopsImage = view.stopEvent({ target: dom.children[0] });
+                }
+                result.calls = calls;
+                result.dispatches = dispatches.length;
+                return result;
+              } finally {
+                delete globalThis.document;
+              }
+            })()
+            """);
+
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement root = doc.RootElement;
+        JsonElement dom = root.GetProperty("dom");
+        Assert.Equal(0, root.GetProperty("dispatches").GetInt32());
+        Assert.Equal("\"undefined\"", bundle.Json("typeof document"));
+        if (!hasUrl)
+        {
+            Assert.Equal(("SPAN", "image-placeholder grey", "[image: Sketch]"),
+                (dom.GetProperty("tag").GetString(), dom.GetProperty("cls").GetString(), dom.GetProperty("text").GetString()));
+            Assert.Empty(root.GetProperty("children").EnumerateArray());
+            Assert.Empty(root.GetProperty("calls").EnumerateArray());
+            return;
+        }
+
+        if (!src.EndsWith(".excalidraw", StringComparison.Ordinal))
+        {
+            Assert.Equal(("IMG", "blob:drawing", "Sketch"),
+                (dom.GetProperty("tag").GetString(), dom.GetProperty("src").GetString(), dom.GetProperty("alt").GetString()));
+            Assert.Empty(root.GetProperty("children").EnumerateArray());
+            return;
+        }
+
+        Assert.Equal(("SPAN", "drawing"), (dom.GetProperty("tag").GetString(), dom.GetProperty("cls").GetString()));
+        JsonElement[] children = root.GetProperty("children").EnumerateArray().ToArray();
+        Assert.Equal(2, children.Length);
+        Assert.Equal(("IMG", "blob:drawing", "Sketch"),
+            (children[0].GetProperty("tag").GetString(), children[0].GetProperty("src").GetString(), children[0].GetProperty("alt").GetString()));
+        Assert.Equal(("BUTTON", "drawing-open", "Open in Excalidraw", "button"),
+            (children[1].GetProperty("tag").GetString(), children[1].GetProperty("cls").GetString(),
+                children[1].GetProperty("text").GetString(), children[1].GetProperty("type").GetString()));
+        Assert.Equal("Open Sketch in Excalidraw", children[1].GetProperty("label").GetString());
+        Assert.Equal(1, root.GetProperty("prevented").GetInt32());
+        Assert.Equal(1, root.GetProperty("stopped").GetInt32());
+        Assert.True(root.GetProperty("stopsButton").GetBoolean());
+        Assert.False(root.GetProperty("stopsImage").GetBoolean());
+        JsonElement call = Assert.Single(root.GetProperty("calls").EnumerateArray());
+        Assert.Equal(["OnAttachment", src], call.EnumerateArray().Select(a => a.GetString()));
+    }
+
     // 177 AC-8/AC-12: a link whose name a move rewrote keeps its old label as written.
     [Theory]
     [InlineData("[a_b.pdf](.attachments/a_b-2.pdf)\n")]
@@ -299,7 +428,8 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     }
 
     // 177 AC-10, 224 AC-1/AC-4: at load the bundle registers dragover, drop and contextmenu on the window, one listener
-    // each, and dragover and drop are still blocked, so a dropped file never navigates.
+    // each (364: and keydown, see KeyDown_CtrlOrCmdP_NeverPrints), and dragover and drop are still blocked, so a dropped
+    // file never navigates.
     [Fact]
     public void Bundle_RegistersWindowListeners_AndBlocksDragAndDrop()
     {
@@ -307,12 +437,35 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
 
         string types = engine.Evaluate("JSON.stringify(added.map(function (a) { return a[0]; }))").AsString();
         string drag = engine.Evaluate(
-            "JSON.stringify(added.filter(function (a) { return a[0] !== 'contextmenu'; }).map(function (a) {"
+            "JSON.stringify(added.filter(function (a) { return a[0] === 'dragover' || a[0] === 'drop'; }).map(function (a) {"
             + " var e = { prevented: 0, preventDefault: function () { this.prevented++; } }; a[1](e); return [a[0], e.prevented]; }))")
             .AsString();
 
-        Assert.Equal("[\"dragover\",\"drop\",\"contextmenu\"]", types);
+        Assert.Equal("[\"dragover\",\"drop\",\"keydown\",\"contextmenu\"]", types);
         Assert.Equal("[[\"dragover\",1],[\"drop\",1]]", drag);
+    }
+
+    // 364 AC-10: the window keydown listener prevents the default of Ctrl/Cmd+P (no Alt or Shift) only, so the web
+    // view never prints; every other key keeps its default.
+    [Theory]
+    [InlineData("{ key: 'p', ctrlKey: true }", 1)]
+    [InlineData("{ key: 'p', metaKey: true }", 1)]
+    [InlineData("{ key: 'P', ctrlKey: true }", 1)]
+    [InlineData("{ key: 'p', ctrlKey: true, shiftKey: true }", 0)]
+    [InlineData("{ key: 'p', metaKey: true, altKey: true }", 0)]
+    [InlineData("{ key: 'p' }", 0)]
+    [InlineData("{ key: 'k', ctrlKey: true }", 0)]
+    [InlineData("{ ctrlKey: true }", 0)]
+    public void KeyDown_CtrlOrCmdP_NeverPrints(string fields, double expected)
+    {
+        Engine engine = LoadWithRecordedListeners();
+
+        double prevented = engine.Evaluate(
+            "(function () { var e = " + fields + "; e.prevented = 0; e.preventDefault = function () { this.prevented++; };"
+            + " added.filter(function (a) { return a[0] === 'keydown'; }).forEach(function (a) { a[1](e); }); return e.prevented; })()")
+            .AsNumber();
+
+        Assert.Equal(expected, prevented);
     }
 
     // 224 AC-2: a right click on a plain element, on a target without closest, or with no target shows no menu.
@@ -589,7 +742,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     public void Sources_NeverSetLevelOne()
     {
         string folder = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor", "src");
-        string[] files = ["highlight.js", "index.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "schema.js", "view.js"];
+        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "schema.js", "sidebars.js", "theme.js", "view.js"];
         Assert.Equal(files, Directory.EnumerateFiles(folder, "*.js").Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal).ToArray());
 
         foreach (string file in files)
@@ -1405,6 +1558,138 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Mod-Alt-n\")");
 
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
+    }
+
+    // ---- 341: the theme ----
+
+    // 341 AC-6: setTheme sets data-theme on the root element for "light" and "dark", and removes it for "system" and
+    // any other value; it starts from a set attribute so a removal shows.
+    [Theory]
+    [InlineData("\"light\"", "light")]
+    [InlineData("\"dark\"", "dark")]
+    [InlineData("\"system\"", null)]
+    [InlineData("\"Dark\"", null)]
+    [InlineData("\"blue\"", null)]
+    [InlineData("\"\"", null)]
+    [InlineData("null", null)]
+    [InlineData("undefined", null)]
+    [InlineData("1", null)]
+    public void SetTheme_SetsOrRemovesDataTheme(string argument, string? expected)
+    {
+        string json = bundle.Json($$"""
+            (() => {
+              const attrs = { "data-theme": "dark" };
+              const root = {
+                setAttribute(name, value) { attrs[name] = String(value); },
+                removeAttribute(name) { delete attrs[name]; },
+              };
+              globalThis.document = { documentElement: root };
+              try {
+                ContextEditor.setTheme({{argument}});
+              } finally {
+                delete globalThis.document;
+              }
+              return Object.prototype.hasOwnProperty.call(attrs, "data-theme") ? attrs["data-theme"] : null;
+            })()
+            """);
+
+        Assert.Equal(expected is null ? "null" : Js(expected), json);
+        Assert.Equal("\"undefined\"", bundle.Json("typeof document"));
+    }
+
+    // 341 AC-6: without a document setTheme does nothing and doesn't throw.
+    [Fact]
+    public void SetTheme_NoDocument_DoesNothing()
+    {
+        Assert.Equal("true", bundle.Json("ContextEditor.setTheme(\"dark\") === undefined"));
+    }
+
+    // ---- 490: the sidebar widths ----
+
+    // 490 AC-9: setSidebars sets --left-width and --right-width on the root element for integers in bounds and
+    // leaves a variable alone for anything else ("abc", -5, a fraction, out of range, missing).
+    [Theory]
+    [InlineData("240, 280", "240px", "280px")]
+    [InlineData("160, 520", "160px", "520px")]
+    [InlineData("480, 200", "480px", "200px")]
+    [InlineData("\"abc\", 300", null, "300px")]
+    [InlineData("-5, -5", null, null)]
+    [InlineData("159, 521", null, null)]
+    [InlineData("481, 199", null, null)]
+    [InlineData("200.5, 300", null, "300px")]
+    [InlineData("\"240\", \"280\"", null, null)]
+    [InlineData("300", "300px", null)]
+    [InlineData("", null, null)]
+    public void SetSidebars_SetsValidWidthsOnly(string arguments, string? left, string? right)
+    {
+        string json = bundle.Json($$"""
+            (() => {
+              const props = {};
+              const root = { style: { setProperty(name, value) { props[name] = String(value); } } };
+              globalThis.document = { documentElement: root };
+              try {
+                ContextEditor.setSidebars({{arguments}});
+              } finally {
+                delete globalThis.document;
+              }
+              return [props["--left-width"] ?? null, props["--right-width"] ?? null, Object.keys(props).length];
+            })()
+            """);
+
+        int count = (left is null ? 0 : 1) + (right is null ? 0 : 1);
+        Assert.Equal(
+            "[" + (left is null ? "null" : Js(left)) + "," + (right is null ? "null" : Js(right)) + "," + count + "]",
+            json);
+        Assert.Equal("\"undefined\"", bundle.Json("typeof document"));
+    }
+
+    // 490 AC-9: the committed bundle exports setSidebars, and without a document it does nothing and doesn't throw.
+    [Fact]
+    public void SetSidebars_Exported_NoDocument_DoesNothing()
+    {
+        Assert.Equal("\"function\"", bundle.Json("typeof ContextEditor.setSidebars"));
+        Assert.Equal("true", bundle.Json("ContextEditor.setSidebars(240, 280) === undefined"));
+    }
+
+    // 341 AC-8: dark when data-theme is dark, or when there is none and the system prefers dark; otherwise default.
+    [Theory]
+    [InlineData("\"dark\"", "true", "dark")]
+    [InlineData("\"dark\"", "false", "dark")]
+    [InlineData("\"light\"", "true", "default")]
+    [InlineData("\"light\"", "false", "default")]
+    [InlineData("null", "true", "dark")]
+    [InlineData("null", "false", "default")]
+    [InlineData("undefined", "true", "dark")]
+    [InlineData("\"\"", "true", "dark")]
+    [InlineData("\"\"", "false", "default")]
+    [InlineData("\"blue\"", "true", "default")]
+    [InlineData("\"Dark\"", "false", "default")]
+    public void MermaidTheme_EveryCombination(string dataTheme, string prefersDark, string expected)
+    {
+        Assert.Equal(Js(expected), bundle.Json($"ContextEditor.mermaidTheme({dataTheme}, {prefersDark})"));
+    }
+
+    // 341 AC-8: every render message carries the page's theme; the frame reconfigures Mermaid with the message's theme
+    // for each render and takes only "dark", anything else as "default" (source and committed frame bundle).
+    [Fact]
+    public void Mermaid_RenderMessageCarriesTheme_FrameFallsBackToDefault()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        string mermaid = File.ReadAllText(Path.Combine(desktop, "editor", "src", "mermaid.js"));
+        string frame = File.ReadAllText(Path.Combine(desktop, "editor", "src", "mermaid-frame.js"));
+        string frameBundle = File.ReadAllText(Path.Combine(desktop, "wwwroot", "mermaid", "mermaid-frame.js"));
+        string theme = File.ReadAllText(Path.Combine(desktop, "editor", "src", "theme.js"));
+
+        Assert.Contains("const message = { type: \"render\", id, text, theme: currentMermaidTheme() };", mermaid, StringComparison.Ordinal);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(mermaid, @"type: ""render"""));
+        Assert.Contains("return mermaidTheme(dataTheme, prefersDark);", theme, StringComparison.Ordinal);
+        Assert.Contains("getAttribute(\"data-theme\")", theme, StringComparison.Ordinal);
+        Assert.Contains("return value === \"dark\" ? \"dark\" : \"default\";", frame, StringComparison.Ordinal);
+        Assert.Matches(@"async function render\(id, text, theme\) \{[^}]*configure\(theme\);", frame);
+        Assert.Contains("render(data.id, data.text, theme)", frame, StringComparison.Ordinal);
+        Assert.DoesNotContain("matchMedia", frame, StringComparison.Ordinal);
+        Assert.Matches(@"return [a-zA-Z_$][\w$]*===""dark""\?""dark"":""default""", frameBundle);
+        Assert.DoesNotContain("prefers-color-scheme", frameBundle, StringComparison.Ordinal);
     }
 
     private string TypedAt(string markdown, string typed) =>

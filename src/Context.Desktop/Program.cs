@@ -76,6 +76,22 @@ internal static class Program
             return new UnsupportedKeyStore();
         }
 
+        // The shared Suite Pro licence item (job 367): the Keychain or the Credential Manager; other systems have none.
+        static ILicenceStore LicenceStore()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return new WindowsLicenceStore();
+            }
+
+            if (OperatingSystem.IsMacOS())
+            {
+                return new MacLicenceStore(Environment.ProcessPath);
+            }
+
+            return new UnsupportedLicenceStore();
+        }
+
         // Classic Outlook's COM interface, read-only; other systems have none.
         static IOutlookSource Outlook()
         {
@@ -174,11 +190,16 @@ internal static class Program
         string? timesFolder = TimesFolder.Resolve(Environment.GetEnvironmentVariable(TimesFolder.VariableName));
         DesktopState state = new DesktopState(
             notes, todos, index, calendar, feed, Today, () => DateTime.UtcNow, KeyStore(), session, calendarLink, Outlook(),
-            pageTitles: pageTitles, timesFolder: timesFolder, timesCommand: TimesCommand);
+            pageTitles: pageTitles, timesFolder: timesFolder, timesCommand: TimesCommand,
+            pro: Pro.ForBuild(LicenceStore()),
+            activationFile: new LicenceActivationFile(LicenceActivationFile.DefaultFolder(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData))));
+        // The Times runner (job 282): the command bar's one-shots and /meeting's booking (job 381); no shell, 10 s timeout.
+        TimesProcessRunner timesRunner = new TimesProcessRunner(TimesCommand, TimeSpan.FromSeconds(10));
         DesktopActions actions = new DesktopActions(
             notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,
             timesFolder, new SystemNotifier(),
-            ScreenCapture(folder));
+            ScreenCapture(folder), new ShellUrlLauncher(), timesRunner);
 
         PhotinoBlazorAppBuilder builder = PhotinoBlazorAppBuilder.CreateDefault(args);
         builder.Services.AddSingleton(state);
@@ -189,8 +210,15 @@ internal static class Program
         }
 
         builder.Services.AddSingleton(actions);
+        // Job 396: what this start's update check found, shown in Settings' Version section.
+        UpdateStatus updateStatus = new UpdateStatus();
+        builder.Services.AddSingleton(updateStatus);
+        // Job 455: the status bar along the bottom of the window; every feedback message goes there.
+        builder.Services.AddSingleton(new StatusBar());
         builder.Services.AddTransient<EditorInterop>();
         builder.Services.AddSingleton<IAutoSavePause>(new AutoSavePause());
+        // Job 492: the pause before the top bar's Search popover searches as you type.
+        builder.Services.AddSingleton<ISearchPause>(new SearchPause());
         // Filled in once the window exists; the guard only calls it after a save-first finished.
         PhotinoWindow? window = null;
         CloseGuard closeGuard = new CloseGuard(() => window?.Invoke(() => window.Close()));
@@ -252,6 +280,13 @@ internal static class Program
         // the first refresh, so the first index sync already sees them as todos; Main shows the result.
         actions.ConvertTodoMarkers().GetAwaiter().GetResult();
 
+        // Job 343's "#!d" decision markers become "!d <prefix>-<n>" once per data folder (job 349), before the first
+        // refresh and the first numbering; the old bytes of each rewritten note are kept as a version.
+        actions.MigrateDecisions().GetAwaiter().GetResult();
+
+        // Job 349: the clash lines Main shows; a clash stored by another process is found here.
+        state.CheckDecisionClashes();
+
         // Todos stored without a usable id get their derived ids written once, before the watcher and the first
         // refresh; an unreadable file is left alone and shows as unreadable.
         todos.Migrate();
@@ -301,7 +336,6 @@ internal static class Program
 
         // The command bar (job 282): on macOS Control+Option+Space opens a small window that runs Times one-shots
         // (`tm <words>`, no shell, 10 s timeout) or Context's todo, note and capture lines through Main's hook.
-        TimesProcessRunner timesRunner = new TimesProcessRunner(TimesCommand, TimeSpan.FromSeconds(10));
         PhotinoCommandBarWindow commandBar = new PhotinoCommandBarWindow(
             app.MainWindow,
             () => new CommandBarHost(timesRunner, commandBarContext, () => TimesProjects.Read(timesFolder), Task.Delay));
@@ -311,8 +345,16 @@ internal static class Program
         _ = state.Refresh();
 
         // Installed Windows copies only: look for a newer build in the background; it is put in place after exit.
+        // Job 396: every start's outcome becomes one line in <data folder>/.logs/update.log and shows in Settings.
+        UpdateLog updateLog = new UpdateLog(
+            NoteStore.DefaultFolder(),
+            () => DateTime.UtcNow,
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
         StartupUpdate update = new StartupUpdate(
-            new VelopackUpdateSource(StartupUpdate.IncludePrereleases(StartupUpdate.CurrentVersion)));
+            new VelopackUpdateSource(StartupUpdate.IncludePrereleases(StartupUpdate.CurrentVersion)),
+            updateStatus,
+            updateLog.Write,
+            () => DateTime.UtcNow);
         _ = update.Start();
         app.Run();
         crashLog.End();

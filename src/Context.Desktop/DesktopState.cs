@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 namespace Context;
 
@@ -25,6 +26,7 @@ internal sealed class DesktopState
 
     // One user of the tag index at a time: the snapshot build, NotesWithTag, Tags and Links.
     private readonly object indexGate = new();
+
     private readonly NoteStore notes;
     private readonly TodoStore todos;
     private readonly TagIndex index;
@@ -69,6 +71,14 @@ internal sealed class DesktopState
     // Counts the Changed handlers' reloads that are still running (StateComponent), for tests to wait on.
     private readonly object reloadGate = new();
     private int reloads;
+
+    // 1 while the last numbering found no decision numbers left (job 343).
+    private int decisionNumbersRanOut;
+
+    // Job 349: the folder's decision id, loaded once; 1 while it can't be read.
+    private readonly object decisionFolderGate = new();
+    private DecisionFolder? decisionFolder;
+    private int decisionFolderUnreadable;
     private TaskCompletionSource? reloadsSettled;
 
     public DesktopState(
@@ -88,8 +98,12 @@ internal sealed class DesktopState
         bool? isMac = null,
         string? timesFolder = null,
         ICommitLog? commitLog = null,
-        Func<string?>? timesCommand = null)
+        Func<string?>? timesCommand = null,
+        Pro? pro = null,
+        LicenceActivationFile? activationFile = null)
     {
+        Pro = pro ?? new Pro(new UnsupportedLicenceStore(), LicencePublicKeys.Embedded(), LicenceRevocations.Embedded(), null);
+        ActivationFile = activationFile;
         IsMac = isMac ?? OperatingSystem.IsMacOS();
         this.timesCommand = timesCommand;
         this.timesFolder = timesFolder;
@@ -108,7 +122,8 @@ internal sealed class DesktopState
         KeyStore = keyStore ?? new UnsupportedKeyStore();
         Session = session ?? new SensitiveSession(utcNow);
         HistoryStore = new NoteHistory(notes, utcNow);
-        recent = new RecentNotesStore(notes.Root).Read();
+        // 338: stored person pages are dropped in memory only; the file changes only with the next normal write.
+        recent = RecentNotes.WithoutPeople(new RecentNotesStore(notes.Root).Read());
         pinned = new PinnedNotesStore(notes.Root).Read();
     }
 
@@ -327,6 +342,43 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// Whether the meeting note of <paramref name="appointment"/> already exists (job 395, the appointment page's create
+    /// link: <see cref="MeetingNote.Exists"/>), off the calling thread. Reads only and never throws: false on a failure,
+    /// so the link then runs the <c>/meeting</c> steps, which report it.
+    /// </summary>
+    public Task<bool> MeetingNoteExists(Appointment appointment) => Task.Run(() =>
+    {
+        try
+        {
+            return MeetingNote.Exists(notes, appointment);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    });
+
+    /// <summary>
+    /// Whether Times is there (job 383): the resolved Times folder is set and is a directory. Checked off the calling
+    /// thread; never throws, never writes.
+    /// </summary>
+    public Task<bool> HasTimes() => Task.Run(() =>
+    {
+        try
+        {
+            return timesFolder is not null && Directory.Exists(timesFolder);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    });
+
+    /// <summary>Times' project quicklist (<see cref="Context.TimesProjects.Read"/>, job 383) off the calling thread; read only.</summary>
+    public Task<IReadOnlyList<(int WorkItem, string Title)>> TimesProjects() =>
+        Task.Run(() => Context.TimesProjects.Read(timesFolder));
+
+    /// <summary>
     /// Today's Times bookings (<see cref="Context.TimesNow.Read"/>) off the calling thread, for today and now on the
     /// state's UTC clock in <see cref="Zone"/>. Only reads the Times folder; never throws (a failure is
     /// <see cref="TimesNowKind.Unreadable"/>).
@@ -430,7 +482,9 @@ internal sealed class DesktopState
     /// <summary>
     /// The images the plain note <paramref name="name"/> shows inline, off the calling thread: each source of
     /// <see cref="NoteAttachments.ImageSources"/> in <paramref name="text"/> that <see cref="NoteAttachments.TryResolve"/>
-    /// accepts as an image, with its MIME type and base64 bytes. Empty on any error. Reads only.
+    /// accepts as an image, with its MIME type and base64 bytes, then (job 384) each source of
+    /// <see cref="NoteAttachments.DrawingSources"/> that resolves to an Excalidraw drawing and renders through
+    /// <see cref="ExcalidrawSvg.Render"/>, as <c>image/svg+xml</c> with the base64 of the SVG. Empty on any error. Reads only.
     /// </summary>
     public Task<IReadOnlyList<InlineImage>> InlineImages(string name, string text) => Task.Run(() =>
     {
@@ -444,6 +498,16 @@ internal sealed class DesktopState
                 if (resolved is not null && resolved.IsImage)
                 {
                     images.Insert(images.Count, new InlineImage(src, resolved.Mime, Convert.ToBase64String(resolved.Bytes)));
+                }
+            }
+
+            foreach (string src in NoteAttachments.DrawingSources(text))
+            {
+                ResolvedAttachment? resolved = attachments.TryResolve(name, src);
+                string? svg = resolved is { Type: AttachmentType.Excalidraw } ? ExcalidrawSvg.Render(resolved.Bytes) : null;
+                if (svg is not null)
+                {
+                    images.Insert(images.Count, new InlineImage(src, ExcalidrawSvg.Mime, Convert.ToBase64String(Encoding.UTF8.GetBytes(svg))));
                 }
             }
         }
@@ -667,7 +731,8 @@ internal sealed class DesktopState
 
     /// <summary>
     /// The person page of <paramref name="name"/> (<see cref="PersonView.Build"/>): the notes that mention the person,
-    /// their appointments from the calendar files and the cached published calendar, and their open and done todos, after syncing the index, off
+    /// their appointments from the calendar files and the cached published calendar, their open and done todos and the
+    /// open note todos that mention them (job 487), after syncing the index, off
     /// the calling thread. Reads only (no download) and never throws: any failure gives a <c>NoMentions</c> view with
     /// <see cref="PersonView.IndexUnreadable"/> set.
     /// </summary>
@@ -764,19 +829,22 @@ internal sealed class DesktopState
     /// <summary>
     /// The notes related to the appointments of <paramref name="day"/> whose title is ordinally
     /// <paramref name="title"/> (<see cref="MeetingPrep"/> with no cap, over the title and the union of their
-    /// attendees), off the calling thread. Syncs the index under its lock, then reads
+    /// attendees) and their people by role (<see cref="MeetingPeople.For"/>, read before the index), off the calling
+    /// thread. Syncs the index under its lock, then reads
     /// <see cref="TagIndex.NoteTags"/> and <see cref="NoteStore.List"/>. Reads only and never throws: an unreadable
     /// index (or note list) gives <see cref="AppointmentPageView.IndexUnreadable"/>.
     /// </summary>
     public Task<AppointmentPageView> AppointmentPage(string title, DateOnly day) => Task.Run(() =>
     {
         Appointment? first = null;
+        IReadOnlyList<MeetingPerson> people = [];
         try
         {
             List<Appointment> same = ReadDay(day, OutlookDay(day).Items).Appointments
                 .Where(a => string.Equals(a.Title, title, StringComparison.Ordinal))
                 .ToList();
             first = same.FirstOrDefault();
+            people = MeetingPeople.For(same);
             List<string> attendees = same.SelectMany(a => a.Attendees).Distinct(StringComparer.Ordinal).ToList();
             Appointment merged = first is null
                 ? new Appointment(title, null, day.ToDateTime(TimeOnly.MinValue), day.ToDateTime(TimeOnly.MinValue), false, attendees)
@@ -794,12 +862,12 @@ internal sealed class DesktopState
             }
 
             return new AppointmentPageView(
-                title, day, MeetingPrep.Related(merged, listed, noteTags, null), first, false, topics);
+                title, day, MeetingPrep.Related(merged, listed, noteTags, null), first, false, topics, people);
         }
         catch (Exception)
         {
             // TagIndexException for a bad context.db; any other failure reads the same, with no exception text shown.
-            return new AppointmentPageView(title, day, [], first, true);
+            return new AppointmentPageView(title, day, [], first, true, people: people);
         }
     });
 
@@ -1031,6 +1099,42 @@ internal sealed class DesktopState
     /// calling thread. Never throws: a missing or unreadable <c>settings.json</c> reads as off.
     /// </summary>
     public Task<bool> FetchTitlesSetting() => Task.Run(FetchTitlesOn);
+
+    /// <summary>
+    /// The saved theme (job 341, <c>"appearance":{"theme":…}</c>), off the calling thread. Never throws: a missing,
+    /// broken or unreadable <c>settings.json</c> gives <see cref="AppTheme.System"/>.
+    /// </summary>
+    public Task<AppTheme> ThemeSetting() => Task.Run(ThemeNow);
+
+    private AppTheme ThemeNow()
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadTheme();
+        }
+        catch (Exception)
+        {
+            return AppTheme.System;
+        }
+    }
+
+    /// <summary>
+    /// The saved sidebar layout (job 490, <c>"sidebars"</c> in <c>settings.json</c>), off the calling thread. Never
+    /// throws: a missing, broken or unreadable <c>settings.json</c> gives <see cref="SidebarLayout.Default"/>.
+    /// </summary>
+    public Task<SidebarLayout> SidebarSetting() => Task.Run(SidebarsNow);
+
+    private SidebarLayout SidebarsNow()
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadSidebars();
+        }
+        catch (Exception)
+        {
+            return SidebarLayout.Default;
+        }
+    }
 
     /// <summary>
     /// The page title for a link pasted into a plain note, or <c>null</c>. Asks the page-title source (once) only when
@@ -1385,17 +1489,19 @@ internal sealed class DesktopState
     });
 
     /// <summary>
-    /// The notes whose text contains <paramref name="text"/> (<see cref="SearchView.Build"/>) after syncing the index,
-    /// off the calling thread. Reads only and never throws: any failure gives the
-    /// <see cref="SearchViewKind.IndexUnreadable"/> view.
+    /// The notes whose text contains <paramref name="text"/> and the matching Times bookings (job 379), both limited to
+    /// the inclusive range <paramref name="from"/>..<paramref name="to"/> (either may be <c>null</c>), through
+    /// <see cref="SearchView.Build(TagIndex, NoteStore, string?, string, DateOnly?, DateOnly?, TimeZoneInfo)"/> with
+    /// Times' folder and <see cref="Zone"/>, after syncing the index, off the calling thread. Reads only and never
+    /// throws: any failure gives the <see cref="SearchViewKind.IndexUnreadable"/> view.
     /// </summary>
-    public Task<SearchView> Search(string text) => Task.Run(() =>
+    public Task<SearchView> Search(string text, DateOnly? from = null, DateOnly? to = null) => Task.Run(() =>
     {
         try
         {
             lock (indexGate)
             {
-                return SearchView.Build(index, notes, text);
+                return SearchView.Build(index, notes, timesFolder, text, from, to, calendar.Zone);
             }
         }
         catch (Exception)
@@ -1405,7 +1511,395 @@ internal sealed class DesktopState
     });
 
     /// <summary>
-    /// The <c>Decision:</c> lines of every plain note, or of the notes with <paramref name="tag"/>
+    /// Whether the last numbering found no decision numbers left (job 343): its markers stayed as typed. Main shows it
+    /// until a later numbering gets numbers again.
+    /// </summary>
+    public bool DecisionNumbersRanOut => Volatile.Read(ref decisionNumbersRanOut) != 0;
+
+    /// <summary>
+    /// Whether the last try to read or create <c>decision-folder.json</c> failed (job 349): nothing is numbered, and Main
+    /// shows the red <see cref="DecisionFolder.UnreadableText"/> line.
+    /// </summary>
+    public bool DecisionFolderUnreadable => Volatile.Read(ref decisionFolderUnreadable) != 0;
+
+    /// <summary>The random source of a new folder prefix (job 349); tests set it. Cryptographic by default.</summary>
+    internal Func<int, int>? DecisionRandom { get; init; }
+
+    /// <summary>The GUID source of a new folder id (job 349); tests set it. <see cref="Guid.NewGuid"/> by default.</summary>
+    internal Func<Guid>? DecisionGuid { get; init; }
+
+    /// <summary>
+    /// The data folder's decision id (job 349, <see cref="DecisionFolder.Load"/>): read, or created on the first
+    /// call. A loaded id is kept for the session; a failure is retried on the next call. <c>null</c> (and
+    /// <see cref="DecisionFolderUnreadable"/>) when the file can't be read or made.
+    /// </summary>
+    internal DecisionFolder? LoadDecisionFolder()
+    {
+        lock (decisionFolderGate)
+        {
+            if (decisionFolder is { } loaded)
+            {
+                return loaded;
+            }
+
+            DecisionFolder? folder = null;
+            try
+            {
+                folder = DecisionFolder.Load(notes.Root, DecisionRandom, DecisionGuid);
+            }
+            catch (Exception)
+            {
+                folder = null;
+            }
+
+            Volatile.Write(ref decisionFolderUnreadable, folder is null ? 1 : 0);
+            decisionFolder = folder;
+            return folder;
+        }
+    }
+
+    /// <summary>
+    /// The data folder's decision id for a read: the loaded one, else <see cref="DecisionFolder.Read"/> without creating
+    /// the file (opening a note writes nothing). <c>null</c> when there is none or it can't be read.
+    /// </summary>
+    private DecisionFolder? PeekDecisionFolder()
+    {
+        lock (decisionFolderGate)
+        {
+            if (decisionFolder is { } loaded)
+            {
+                return loaded;
+            }
+        }
+
+        try
+        {
+            return DecisionFolder.Read(notes.Root);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Forgets the loaded folder id, so the next numbering reads the file again (after the migration marked it).</summary>
+    internal void ReloadDecisionFolder()
+    {
+        lock (decisionFolderGate)
+        {
+            decisionFolder = null;
+        }
+    }
+
+    /// <summary>
+    /// Job 349: numbers the <c>!d</c> markers of the plain note <paramref name="note"/>'s new <paramref name="text"/>
+    /// with the folder's prefix through <see cref="DecisionNumbering.Number"/>, under the index lock. With no numbers left
+    /// the markers stay as typed (<see cref="DecisionEdits.Unnumbered"/>, <see cref="DecisionNumbersRanOut"/>).
+    /// <c>null</c> when there is nothing to tell, the folder id can't be read, or anything fails: the note is then saved
+    /// as typed.
+    /// </summary>
+    internal DecisionEdits? NumberDecisions(string note, string text)
+    {
+        if (!text.Contains(DecisionParser.Marker, StringComparison.Ordinal) || LoadDecisionFolder() is not { } folder)
+        {
+            return null;
+        }
+
+        try
+        {
+            DecisionEdits? edits;
+            lock (indexGate)
+            {
+                edits = DecisionNumbering.Number(index, notes, folder, note, text);
+            }
+
+            NoteRanOut(edits);
+            return edits;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Job 349: after a write that was not a save, numbers the plain note <paramref name="name"/> in a second write
+    /// (<see cref="DecisionNumbering.NumberWritten(TagIndex, NoteStore, NoteHistory, Func{DecisionFolder}, string, out DecisionEdits?)"/>;
+    /// the folder id is loaded only for a note with a marker; job 351: its previous bytes kept in <see cref="HistoryStore"/>)
+    /// under the index lock, keeping <see cref="DecisionNumbersRanOut"/> like a save. Never throws.
+    /// </summary>
+    internal void NumberWritten(string name)
+    {
+        try
+        {
+            DecisionEdits? edits;
+            lock (indexGate)
+            {
+                DecisionNumbering.NumberWritten(index, notes, HistoryStore, LoadDecisionFolder, name, out edits);
+            }
+
+            NoteRanOut(edits);
+        }
+        catch (Exception)
+        {
+            // The write is done; the markers stay until the next save.
+        }
+    }
+
+    /// <summary>
+    /// Job 349: the one-time move of job 343's markers (<see cref="DecisionMigration.Run"/>) under the index lock, with
+    /// the history; <c>null</c> when the folder id can't be read. <paramref name="beforeSave"/> is the test hook.
+    /// </summary>
+    internal DecisionMigrationReport? MigrateDecisions(Action<string>? beforeSave = null)
+    {
+        if (LoadDecisionFolder() is not { } folder)
+        {
+            return null;
+        }
+
+        try
+        {
+            DecisionMigrationReport result;
+            lock (indexGate)
+            {
+                result = DecisionMigration.Run(index, notes, HistoryStore, folder, beforeSave);
+            }
+
+            ReloadDecisionFolder();
+            return result;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    // Set while a numbering found no numbers left, cleared once one gets numbers again.
+    private void NoteRanOut(DecisionEdits? edits)
+    {
+        if (edits is { Unnumbered: > 0 })
+        {
+            Volatile.Write(ref decisionNumbersRanOut, 1);
+        }
+        else if (edits is { Set.Count: > 0 })
+        {
+            Volatile.Write(ref decisionNumbersRanOut, 0);
+        }
+    }
+
+    /// <summary>
+    /// Job 343: after the app renamed or moved <paramref name="oldName"/> to <paramref name="newName"/>, its decision
+    /// numbers (and its subpages') stay with it. Never throws; on a failure the next sync gives the numbers to the
+    /// renamed note anyway, as no other note holds them.
+    /// </summary>
+    internal void MoveDecisionOwners(string oldName, string newName)
+    {
+        try
+        {
+            lock (indexGate)
+            {
+                index.MoveDecisionOwners(oldName, newName);
+            }
+        }
+        catch (Exception)
+        {
+            // Left to the next sync.
+        }
+    }
+
+    /// <summary>
+    /// Job 349: the headline (raw) of each of <paramref name="references"/> (at most <see cref="MaxDecisionReferences"/>)
+    /// that a readable owner holds, keyed by the reference as given (<see cref="DecisionRef.Text"/>: <c>1234</c> for the
+    /// own prefix, <c>ab12-1234</c>); unknown ones are not in the result. Off the calling thread under the index lock.
+    /// With <paramref name="sync"/> the index is synced first (a plain note); a sensitive note's lookups only read the
+    /// index. <c>null</c> on any failure.
+    /// </summary>
+    public Task<IReadOnlyDictionary<DecisionRef, string>?> DecisionTitles(IReadOnlyList<DecisionRef> references, bool sync) => Task.Run(() =>
+    {
+        try
+        {
+            lock (indexGate)
+            {
+                if (sync)
+                {
+                    index.Sync(notes);
+                }
+
+                string? own = index.OwnPrefix;
+                List<DecisionRef> wanted = [.. references.Distinct().Take(MaxDecisionReferences)];
+                IReadOnlyDictionary<(string Prefix, int Number), string> headlines = index.DecisionHeadlines(
+                    wanted.Where(r => (r.Prefix ?? own) is not null).Select(r => (r.Prefix ?? own!, r.Number)));
+                Dictionary<DecisionRef, string> titles = [];
+                foreach (DecisionRef reference in wanted)
+                {
+                    if ((reference.Prefix ?? own) is string prefix && headlines.TryGetValue((prefix, reference.Number), out string? headline))
+                    {
+                        titles[reference] = headline;
+                    }
+                }
+
+                return (IReadOnlyDictionary<DecisionRef, string>?)titles;
+            }
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    });
+
+    /// <summary>
+    /// Job 349: the note that owns the decision <paramref name="reference"/> names, and the token its marker is written
+    /// with there (<c>ab12-1234</c>, the folder's prefix for a clash alias), read from the index only, off the calling
+    /// thread under the index lock; <c>null</c> when none does or the index can't be read.
+    /// </summary>
+    public Task<(string Note, string Token)?> DecisionNote(DecisionRef reference) => Task.Run(() =>
+    {
+        try
+        {
+            lock (indexGate)
+            {
+                if ((reference.Prefix ?? index.OwnPrefix) is not string prefix
+                    || index.DecisionByKey(prefix, reference.Number) is not { } decision)
+                {
+                    return ((string, string)?)null;
+                }
+
+                string written = index.DecisionFolderAliases().FirstOrDefault(a => a.Alias == prefix)?.Prefix ?? prefix;
+                return (decision.Note, DecisionParser.Label(written, reference.Number));
+            }
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    });
+
+    /// <summary>
+    /// Job 349: the prefixes the editor draws a note's Copy reference buttons with: the folder's own prefix and, for a
+    /// note whose <c>decision-folder::</c> GUID is a clashing foreign folder's, the alias its own-prefix markers show as.
+    /// Off the calling thread; <c>null</c> when the folder id is missing or can't be read. Reads only: never creates it.
+    /// </summary>
+    public Task<(string Own, string? Alias)?> DecisionPrefixes(string text) => Task.Run(() =>
+    {
+        if (PeekDecisionFolder() is not { } folder)
+        {
+            return ((string, string?)?)null;
+        }
+
+        string? alias = null;
+        if (DecisionFolder.NoteGuid(text ?? string.Empty) is Guid guid && guid != folder.Guid)
+        {
+            try
+            {
+                lock (indexGate)
+                {
+                    string key = guid.ToString("D");
+                    alias = index.DecisionFolderAliases().FirstOrDefault(a => string.Equals(a.Guid, key, StringComparison.OrdinalIgnoreCase))?.Alias;
+                }
+            }
+            catch (Exception)
+            {
+                alias = null;
+            }
+        }
+
+        return (folder.Prefix, alias);
+    });
+
+    /// <summary>The most distinct references a note's lookup asks for (job 343).</summary>
+    public const int MaxDecisionReferences = 500;
+
+    /// <summary>The most rows the picker gets (job 349).</summary>
+    public const int MaxDecisionPicks = 20;
+
+    /// <summary>
+    /// Job 349: the picker's rows for <paramref name="query"/> (trimmed; blank: every decision): the log's decisions
+    /// (<see cref="DecisionsView.Build"/>, so only plain notes, never a sensitive one) whose headline contains it
+    /// (ignoring case) or whose label starts with it, newest first, at most <see cref="MaxDecisionPicks"/>, as
+    /// (label, reference, headline); raw headlines. Read only, off the calling thread; empty on any failure.
+    /// </summary>
+    public Task<IReadOnlyList<(string Label, string Reference, string Headline)>> DecisionPicks(string query) => Task.Run(() =>
+    {
+        try
+        {
+            string wanted = (query ?? string.Empty).Trim();
+            if (wanted.StartsWith(DecisionParser.Token, StringComparison.OrdinalIgnoreCase))
+            {
+                wanted = wanted[DecisionParser.Token.Length..];
+            }
+
+            DecisionsView view;
+            lock (indexGate)
+            {
+                view = DecisionsView.Build(index, notes, string.Empty, calendar.Zone);
+            }
+
+            return (IReadOnlyList<(string, string, string)>)[.. view.Decisions
+                .Where(d => d.Label is not null && (wanted.Length == 0
+                    || d.Headline.Contains(wanted, StringComparison.OrdinalIgnoreCase)
+                    || d.Label.StartsWith(wanted, StringComparison.OrdinalIgnoreCase)))
+                .Take(MaxDecisionPicks)
+                .Select(d => (d.Label!, d.Label!, d.Headline))];
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    });
+
+    /// <summary>
+    /// Job 349: whether <see cref="TakeDecisionClashes"/> may have a clash to show, as the index saw at its last sync or
+    /// clash read (<see cref="CheckDecisionClashes"/> at start). Reads no file and takes no lock, so <c>Main</c> asks it
+    /// at start and on every state change and starts the background read only when it is true.
+    /// </summary>
+    public bool DecisionClashesDue => index.HasUnwarnedDecisionFolders;
+
+    /// <summary>
+    /// Job 349: reads the stored clashes once at start (<c>Program</c>, right after the migration), so
+    /// <see cref="DecisionClashesDue"/> also tells a clash another process stored. Never throws.
+    /// </summary>
+    internal void CheckDecisionClashes()
+    {
+        try
+        {
+            lock (indexGate)
+            {
+                _ = index.DecisionFolderAliases();
+            }
+        }
+        catch (Exception)
+        {
+            // An unreadable index shows no clash line; the next sync tries again.
+        }
+    }
+
+    /// <summary>
+    /// Job 349: the clash lines not shown yet: each foreign folder that uses the own prefix and has not been
+    /// <c>warned</c>, as (guid, prefix, alias), each then marked warned so it shows once. Empty on any failure.
+    /// </summary>
+    public Task<IReadOnlyList<DecisionFolderAlias>> TakeDecisionClashes() => Task.Run(() =>
+    {
+        try
+        {
+            lock (indexGate)
+            {
+                List<DecisionFolderAlias> fresh = [.. index.DecisionFolderAliases().Where(a => !a.Warned)];
+                foreach (DecisionFolderAlias alias in fresh)
+                {
+                    index.MarkDecisionFolderWarned(alias.Guid);
+                }
+
+                return (IReadOnlyList<DecisionFolderAlias>)fresh;
+            }
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    });
+
+    /// <summary>
+    /// The <c>#!d</c> decisions of every plain note, or of the notes with <paramref name="tag"/>
     /// (<see cref="DecisionsView.Build"/>, dated in the calendar's zone) after syncing the index, off the calling
     /// thread. Reads only and never throws: any failure gives the <see cref="DecisionsViewKind.IndexUnreadable"/> view.
     /// </summary>
@@ -1421,6 +1915,82 @@ internal sealed class DesktopState
         catch (Exception)
         {
             return new DecisionsView(DecisionsViewKind.IndexUnreadable, string.Empty, []);
+        }
+    });
+
+    /// <summary>
+    /// The glossary (job 380, <see cref="GlossaryView.Build"/> after syncing the index), kept to the terms that match
+    /// <paramref name="filter"/>, off the calling thread under the index lock. Reads only and never throws: any failure
+    /// gives the <see cref="GlossaryViewKind.IndexUnreadable"/> view.
+    /// </summary>
+    public Task<GlossaryView> Glossary(string filter) => Task.Run(() =>
+    {
+        try
+        {
+            lock (indexGate)
+            {
+                return GlossaryView.Build(index, notes, filter);
+            }
+        }
+        catch (Exception)
+        {
+            return new GlossaryView(GlossaryViewKind.IndexUnreadable, []);
+        }
+    });
+
+    /// <summary>The most glossary terms the editor gets to decorate (job 380), longest first.</summary>
+    public const int MaxGlossaryTerms = 500;
+
+    /// <summary>The most meanings one term's hover lists; the rest is one <c>… n more</c> line.</summary>
+    public const int MaxGlossaryMeanings = 20;
+
+    // One line per meaning, "<meaning> (<note title>)", at most MaxGlossaryMeanings, then "… n more".
+    private static string GlossaryTitle(GlossaryTerm term)
+    {
+        IEnumerable<string> lines = term.Meanings
+            .Take(MaxGlossaryMeanings)
+            .Select(m => $"{DesktopText.OneLine(m.Meaning)} ({DesktopText.NoteName(m.Title)})");
+        if (term.Meanings.Count > MaxGlossaryMeanings)
+        {
+            string more = (term.Meanings.Count - MaxGlossaryMeanings).ToString(CultureInfo.InvariantCulture);
+            lines = lines.Append($"{CurrentView.Outside} {more} more");
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    /// <summary>
+    /// Job 380: every glossary term for the editor's hover, each through <see cref="DesktopText.OneLine"/>, with its
+    /// title: one <c>&lt;meaning&gt; (&lt;note title&gt;)</c> line per meaning (at most <see cref="MaxGlossaryMeanings"/>),
+    /// joined with <c>\n</c>. Longest term first (then ordinal), at most <see cref="MaxGlossaryTerms"/>. Off the calling
+    /// thread under the index lock; with <paramref name="sync"/> the index is synced first (a plain note), a sensitive
+    /// note's lookups only read it. <c>null</c> on any failure.
+    /// </summary>
+    public Task<IReadOnlyList<(string Term, string Title)>?> GlossaryTitles(bool sync) => Task.Run(() =>
+    {
+        try
+        {
+            lock (indexGate)
+            {
+                if (sync)
+                {
+                    index.Sync(notes);
+                }
+
+                GlossaryView view = GlossaryView.FromRows(index.Glossary());
+                IEnumerable<(string Term, string Title)> terms = view.Terms
+                    .Select(term => (Term: DesktopText.OneLine(term.Term), Title: GlossaryTitle(term)))
+                    .Where(t => t.Term.Length > 0);
+                return (IReadOnlyList<(string Term, string Title)>?)terms
+                    .OrderByDescending(t => t.Term.Length)
+                    .ThenBy(t => t.Term, StringComparer.Ordinal)
+                    .Take(MaxGlossaryTerms)
+                    .ToList();
+            }
+        }
+        catch (Exception)
+        {
+            return null;
         }
     });
 
@@ -1534,6 +2104,62 @@ internal sealed class DesktopState
             return new SensitiveKeyView(SensitiveKeyKind.Unreadable);
         }
     });
+
+    /// <summary>The one Suite Pro gate (job 367); the actions write its store and clears its cache.</summary>
+    public Pro Pro { get; }
+
+    /// <summary><c>SuitePro/activation.json</c>, shown only (never trusted); <c>null</c> when there is none to read.</summary>
+    public LicenceActivationFile? ActivationFile { get; }
+
+    /// <summary>
+    /// The Suite Pro state for Settings (job 367), off the calling thread, since reading a Keychain item Times wrote
+    /// may show the macOS prompt. The gate reads only the store; the activation file is read only for the
+    /// <see cref="ProViewKind.FileOnly"/> hint. Never throws.
+    /// </summary>
+    public Task<ProView> ProStatus() => Task.Run(() =>
+    {
+        try
+        {
+            ProStatus status = Pro.Status();
+            switch (status.Kind)
+            {
+                case ProStatusKind.Unsupported:
+                    return new ProView(ProViewKind.Unsupported);
+                case ProStatusKind.Unreadable:
+                    return new ProView(ProViewKind.Unreadable);
+                case ProStatusKind.Invalid:
+                    return new ProView(ProViewKind.Invalid, problem: status.Problem, keyStored: true);
+                case ProStatusKind.Valid when status.Licence is { } licence:
+                    if (Pro.BuildDate is not { } buildDate)
+                    {
+                        return new ProView(ProViewKind.NoBuildDate, licence, keyStored: true);
+                    }
+
+                    return status.Covered
+                        ? new ProView(ProViewKind.Active, licence, keyStored: true)
+                        : new ProView(ProViewKind.NotCovered, licence, buildDate: buildDate, keyStored: true);
+                default:
+                    return new ProView(ProViewKind.None, licensee: FileLicensee());
+            }
+        }
+        catch (Exception)
+        {
+            return new ProView(ProViewKind.Unreadable);
+        }
+    });
+
+    // The licensee activation.json names, or null when there is no readable file.
+    private string? FileLicensee()
+    {
+        try
+        {
+            return ActivationFile?.Read()?.Licensee;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// The note a <c>[[link]]</c> target or a typed name names, resolved like <c>/open</c>

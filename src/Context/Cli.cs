@@ -25,15 +25,21 @@ internal sealed class Cli
 
     private const string StandupForm = "Type: context standup.";
     private const string TodosUnreadable = "Can't read todos.json.";
+    private const string ArchiveUnreadable = "Can't read todos-archive.json.";
     private const string DoneLogFailed = "Couldn't add it to the done log.";
     private const string DoneLogUnreadable = "Can't read the done log.";
     private const string IndexUnreadable = "Can't read context.db.";
     private const string FindForm = "Type: context find <attribute> <value>.";
     private const string SearchForm = "Type: context search <text>.";
-    private const string DecisionsForm = "Type: context decisions [tag].";
+
+    private const string SearchDateForm = "Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>.";
+    private const string DecisionsForm = "Type: context decisions [--full] [tag] or context decisions <reference>.";
     private const string ItemForm = "Type: context item <n> [--json] [--open] with the work item's number.";
     private const string OpenFlag = "--open";
     private const string LaunchFailed = "Can't start the desktop app.";
+    private const string MeetingNumberForm = "Type: context meeting <n> with the appointment's number in context current.";
+    private const string MeetingForm = "Type: context meeting [<n>|<H:mm>|<title...>] [--book].";
+    private const string BookFlag = "--book";
 
     // Job 273: refused anywhere on the line. Spelled in pieces: the whole word must not appear in the source.
     private const string RemovedSecretOption = "--pass" + "phrase";
@@ -55,14 +61,15 @@ internal sealed class Cli
         ("note show <name...>", "Print a note."),
         ("tags [tag...]", "List tags with counts, or the notes with a tag."),
         ("find <attribute> <value...>", "List the notes with an attribute line, e.g. find role Bereichsleiter."),
-        ("search <text...>", "List the notes whose text contains the text, with the first matching line."),
-        ("decisions [tag...]", "List the Decision: lines of all notes, or of the notes with a tag, newest first."),
+        ("search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text...>", "List the notes whose text contains the text (or #n), with the first matching line; --times adds the Times bookings."),
+        ("decisions [--full] [tag...]", "List the !d decisions of all notes, or of the notes with a tag, newest first; --full prints the whole text."),
+        ("decisions <reference>", "Show decision #!d1234 or #!dab12-1234 with its note, date, people, copies and whole text."),
         ("current", "Today's Times bookings, appointments, due todos and linked notes."),
         ("review", "The last 7 days' changed notes and done todos, overdue todos and the next 7 days' appointments."),
         ("today", "Print today's note, creating it with the day's appointments and due todos."),
         ("dayend [today|yyyy-MM-dd]", "Write Times' worked hours into the day's note and move its due todos to the next day."),
         ("standup", "Print a standup: the last workday's bookings and done todos, today's plan and what is blocked."),
-        ("meeting <n>", "Print the note for today's appointment n (as listed by current), creating it first."),
+        ("meeting [<n>|<H:mm>|<title...>] [--book]", "Print the note for today's current or next appointment, appointment n of current, the one at H:mm or with that title, creating it first; --book books it in Times."),
         ("new <title...> [--template <name>]", "Create a note, from templates/<name>.md if given."),
         ("import <path>", "Store a Markdown file as a note."),
         ("export <note> <path>", "Write a note to a new plain file."),
@@ -80,6 +87,7 @@ internal sealed class Cli
     private readonly string? timesFolder;
     private readonly IDesktopLauncher? launcher;
     private readonly ICommitLog commitLog;
+    private readonly ITimesRunner? timesRunner;
 
     /// <param name="stdout">Where results go.</param>
     /// <param name="stderr">Where error and warning lines go.</param>
@@ -89,6 +97,7 @@ internal sealed class Cli
     /// <param name="http">The handler the Exchange calendar download goes through.</param>
     /// <param name="timesFolder">Times' data folder (<see cref="TimesFolder.Resolve(string?)"/>), only ever read; <c>null</c> for none.</param>
     /// <param name="launcher">Starts the desktop app for <c>item &lt;n&gt; --open</c>.</param>
+    /// <param name="timesRunner">Runs <c>tm</c> for <c>meeting --book</c> (job 381).</param>
     internal Cli(
         TextWriter stdout,
         TextWriter stderr,
@@ -97,14 +106,15 @@ internal sealed class Cli
         Func<DateTime> now,
         HttpMessageHandler http,
         string? timesFolder,
-        IDesktopLauncher launcher)
-        : this(stdout, stderr, folder, today, now, http, TimeZoneInfo.Local, timesFolder, launcher, new GitCommitLog())
+        IDesktopLauncher launcher,
+        ITimesRunner? timesRunner)
+        : this(stdout, stderr, folder, today, now, http, TimeZoneInfo.Local, timesFolder, launcher, new GitCommitLog(), timesRunner)
     {
     }
 
     /// <summary>
     /// Like the other constructor with a fixed zone (tests). Without a launcher <c>--open</c> can't start the desktop
-    /// app; without a commit log <c>git</c> is run.
+    /// app; without a commit log <c>git</c> is run; without a Times runner <c>meeting --book</c> finds no Times.
     /// </summary>
     internal Cli(
         TextWriter stdout,
@@ -116,8 +126,10 @@ internal sealed class Cli
         TimeZoneInfo zone,
         string? timesFolder = null,
         IDesktopLauncher? launcher = null,
-        ICommitLog? commitLog = null)
+        ICommitLog? commitLog = null,
+        ITimesRunner? timesRunner = null)
     {
+        this.timesRunner = timesRunner;
         this.launcher = launcher;
         this.commitLog = commitLog ?? new GitCommitLog();
         this.stdout = stdout;
@@ -129,6 +141,12 @@ internal sealed class Cli
         this.zone = zone;
         this.timesFolder = timesFolder;
     }
+
+    /// <summary>The random source of a new <c>decision-folder.json</c> prefix (job 349); tests set a fake.</summary>
+    internal Func<int, int> DecisionRandom { get; init; } = DecisionFolder.RandomBelow;
+
+    /// <summary>The GUID source of a new <c>decision-folder.json</c> (job 349); tests set a fake.</summary>
+    internal Func<Guid> DecisionGuid { get; init; } = Guid.NewGuid;
 
     /// <summary>Runs one command and returns its exit code. Never throws.</summary>
     public int Run(string[] args)
@@ -262,23 +280,9 @@ internal sealed class Cli
 
                 return s => Find(s, findKey, findValue);
             case "search":
-                string query = string.Join(' ', args);
-                if (query.Trim().Length == 0)
-                {
-                    usage = SearchForm;
-                    return null;
-                }
-
-                return s => Search(s, query);
+                return ParseSearch(args, out usage);
             case "decisions":
-                string decisionsTag = string.Join(' ', args);
-                if (!DecisionsView.TryNormalizeTag(decisionsTag, out _))
-                {
-                    usage = DecisionsForm;
-                    return null;
-                }
-
-                return s => Decisions(s, decisionsTag);
+                return ParseDecisions(args, out usage);
             case "current":
                 return NoArguments("current", args, out usage, Current);
             case "review":
@@ -291,13 +295,7 @@ internal sealed class Cli
                 // Arguments were refused in RunCommand.
                 return Standup;
             case "meeting":
-                if (args.Length != 1 || !MeetingNote.TryParseNumber(args[0], out int number))
-                {
-                    usage = "Type: context meeting <n> with the appointment's number in context current.";
-                    return null;
-                }
-
-                return session => Meeting(session, number);
+                return ParseMeeting(args, out usage);
             case "new":
                 return ParseNew(args, out usage);
             case "import":
@@ -321,6 +319,66 @@ internal sealed class Cli
             default:
                 return null;
         }
+    }
+
+    // search takes --from, --to (each once, a yyyy-MM-dd date) and --times (any case) before the text, which is the
+    // rest joined with one space. A start after the end is a usage error; all before the folder is read.
+    private Func<Session, int>? ParseSearch(string[] args, out string? usage)
+    {
+        usage = null;
+        DateOnly? from = null;
+        DateOnly? to = null;
+        bool times = false;
+        int i = 0;
+        while (i < args.Length)
+        {
+            string option = args[i];
+            if (option.Equals("--times", StringComparison.OrdinalIgnoreCase))
+            {
+                times = true;
+                i++;
+                continue;
+            }
+
+            bool isFrom = option.Equals("--from", StringComparison.OrdinalIgnoreCase);
+            if (!isFrom && !option.Equals("--to", StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            if ((isFrom ? from : to) is not null || i + 1 >= args.Length || !DateOnly.TryParseExact(
+                args[i + 1], DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly day))
+            {
+                usage = SearchDateForm;
+                return null;
+            }
+
+            if (isFrom)
+            {
+                from = day;
+            }
+            else
+            {
+                to = day;
+            }
+
+            i += 2;
+        }
+
+        string query = string.Join(' ', args[i..]);
+        if (query.Trim().Length == 0)
+        {
+            usage = SearchForm;
+            return null;
+        }
+
+        if (from is { } start && to is { } stop && start > stop)
+        {
+            usage = "The start date is after the end date.";
+            return null;
+        }
+
+        return s => Search(s, query, from, to, times);
     }
 
     // dayend takes nothing, "today" (any case) or one yyyy-MM-dd date.
@@ -506,6 +564,11 @@ internal sealed class Cli
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return Error($"Can't write {Inbox.NoteName}. Nothing was captured.");
+        }
+
+        if (result == CaptureResult.Captured)
+        {
+            NumberDecisions(session, Inbox.NoteName);
         }
 
         return result switch
@@ -807,6 +870,7 @@ internal sealed class Cli
             case DayEndKind.TodosUnreadable:
                 return Error("Can't read todos.json.");
             case DayEndKind.Done:
+                NumberDecisions(session, result.Name);
                 Out($"Updated {Date(day)}.");
                 Out($"Moved {result.Moved.Count} todo(s) to {Date(result.To)}.");
                 return ExitOk;
@@ -825,12 +889,41 @@ internal sealed class Cli
         return todosUnreadable ? Error(TodosUnreadable) : ExitOk;
     }
 
-    // Prints the note for today's appointment number (1-based, current view order) like note show, creating it first
-    // with the appointment's title, time, location and attendees when it is missing.
-    private int Meeting(Session session, int number)
+    // meeting [<n>|<H:mm>|<title...>] [--book] (job 381): --book once at most, in any position and case; a single
+    // digits-only argument must be a number of at least 1 (job 167). Everything else is picked by MeetingNote.Select.
+    private Func<Session, int>? ParseMeeting(string[] args, out string? usage)
+    {
+        usage = null;
+        int books = args.Count(IsBookFlag);
+        if (books > 1)
+        {
+            usage = MeetingForm;
+            return null;
+        }
+
+        string[] words = [.. args.Where(a => !IsBookFlag(a))];
+        if (words.Length == 1 && words[0].Length > 0 && words[0].All(char.IsAsciiDigit)
+            && !MeetingNote.TryParseNumber(words[0], out _))
+        {
+            usage = MeetingNumberForm;
+            return null;
+        }
+
+        // One argument as given, so a digits-only one is the number; several joined with one space are a title.
+        string argument = words.Length == 1 ? words[0] : string.Join(' ', words);
+        bool book = books == 1;
+        return session => Meeting(session, argument, book);
+    }
+
+    private static bool IsBookFlag(string arg) => string.Equals(arg, BookFlag, StringComparison.OrdinalIgnoreCase);
+
+    // Prints the note for today's appointment (MeetingNote.Select: current or next, number, time or title) like note
+    // show, creating it first with the appointment's title, time, location and attendees when it is missing. With
+    // book the note is printed first, then tm books it as a checkpoint (job 381).
+    private int Meeting(Session session, string argument, bool book)
     {
         IReadOnlyList<Appointment> appointments = MeetingNote.Today(session.Calendar, session.Feed, today());
-        if (MeetingNote.Pick(appointments, number, out string? error) is not { } appointment)
+        if (MeetingNote.Select(appointments, argument, now(), out string? error) is not { } appointment)
         {
             return Error(error ?? MeetingNote.NoAppointmentsText);
         }
@@ -850,7 +943,35 @@ internal sealed class Cli
             return Error(SensitiveText(OneLine(result.Name)));
         }
 
-        return ShowNote(session, result.Name);
+        int shown = ShowNote(session, result.Name, out string? noteText);
+        if (!book || shown != ExitOk)
+        {
+            return shown;
+        }
+
+        return Book(appointment, noteText ?? string.Empty);
+    }
+
+    // Books the printed meeting as a Times checkpoint through the runner only (no shell); never for an all-day one.
+    private int Book(Appointment appointment, string noteText)
+    {
+        if (appointment.AllDay)
+        {
+            return Error(MeetingNote.AllDayBookingText);
+        }
+
+        IReadOnlyList<string> arguments =
+            MeetingNote.BookingArguments(appointment, noteText, TimesProjects.Read(timesFolder));
+        TimesRunResult run = timesRunner is null
+            ? TimesRunResult.NotFound()
+            : timesRunner.Run(arguments).GetAwaiter().GetResult();
+        if (MeetingNote.BookingOutcome(appointment, run, out string text))
+        {
+            Out(text);
+            return ExitOk;
+        }
+
+        return Error(text);
     }
 
     /// <summary>The error line for a command that would need the text of a sensitive note.</summary>
@@ -865,8 +986,12 @@ internal sealed class Cli
             ? SensitiveText(OneLine(locked.Name))
             : null;
 
-    private int ShowNote(Session session, string name)
+    private int ShowNote(Session session, string name) => ShowNote(session, name, out _);
+
+    // Like ShowNote; text is the printed (cleaned) note text, null when nothing was printed.
+    private int ShowNote(Session session, string name, out string? text)
     {
+        text = null;
         Note? note;
         try
         {
@@ -884,18 +1009,19 @@ internal sealed class Cli
             return Error($"Can't read {OneLine(name.Trim())}.");
         }
 
-        string text = SafeText.Clean(note.Text);
+        string cleaned = SafeText.Clean(note.Text);
+        text = cleaned;
         if (session.Json)
         {
             string shown = OneLine(note.Name);
             return Json(w =>
             {
                 w.WriteString("name", shown);
-                w.WriteString("text", text);
+                w.WriteString("text", cleaned);
             });
         }
 
-        stdout.Write(text.Length == 0 || text.EndsWith('\n') ? text : text + "\n");
+        stdout.Write(cleaned.Length == 0 || cleaned.EndsWith('\n') ? cleaned : cleaned + "\n");
         return ExitOk;
     }
 
@@ -971,8 +1097,88 @@ internal sealed class Cli
         }
     }
 
-    private int Decisions(Session session, string tag)
+    // decisions [--full] [tag...] | decisions <ref>: 1234, #!d1234, ab12-1234 or #!dab12-1234 (any case); a reference
+    // never comes with anything else.
+    private Func<Session, int>? ParseDecisions(string[] args, out string? usage)
     {
+        usage = null;
+        if (args.Any(a => DecisionParser.TryParseReference(a, out _)))
+        {
+            if (args.Length != 1 || !DecisionParser.TryParseReference(args[0], out DecisionRef reference))
+            {
+                usage = DecisionsForm;
+                return null;
+            }
+
+            return s => ShowDecision(s, reference);
+        }
+
+        bool full = args.Any(a => string.Equals(a, "--full", StringComparison.OrdinalIgnoreCase));
+        string tag = string.Join(' ', args.Where(a => !string.Equals(a, "--full", StringComparison.OrdinalIgnoreCase)));
+        if (!DecisionsView.TryNormalizeTag(tag, out _))
+        {
+            usage = DecisionsForm;
+            return null;
+        }
+
+        return s => Decisions(s, tag, full);
+    }
+
+    private int ShowDecision(Session session, DecisionRef reference)
+    {
+        DecisionFolder.Load(folder, DecisionRandom, DecisionGuid);
+        DecisionsView view = DecisionsView.Find(session.Index, session.Notes, reference, zone);
+        switch (view.Kind)
+        {
+            case DecisionsViewKind.IndexUnreadable:
+                return Error(IndexUnreadable);
+            case DecisionsViewKind.Found:
+                Decision decision = view.Decisions[0];
+                Out(decision.Reference ?? DecisionParser.Format(reference.Prefix, reference.Number));
+                Out($"Note: {OneLine(decision.Note)}");
+                Out($"Date: {Date(decision.Date)}");
+                Out($"People: {string.Join(", ", decision.People.Select(OneLine))}");
+                if (decision.Places.Count > 0)
+                {
+                    Out($"Also in: {string.Join(", ", decision.Places.Select(p => OneLine(p.Note)).Distinct(StringComparer.Ordinal))}");
+                }
+
+                Out(string.Empty);
+                foreach (string line in decision.Text.Split('\n'))
+                {
+                    Out(OneLine(line));
+                }
+
+                return ExitOk;
+            default:
+                string? own = DecisionFolder.Read(session.Notes.Root)?.Prefix;
+                return Error($"No decision {DecisionParser.Token}{DecisionsView.LabelOf(reference.Prefix, reference.Number, own)}.");
+        }
+    }
+
+    // Job 349: after a command wrote the plain note `name`, its !d markers are numbered in a second write
+    // (DecisionNumbering.NumberWritten), once decision-folder.json reads fine (created when missing), its previous bytes
+    // kept as a history version first (job 351). Any failure (also of the history) leaves
+    // the text as written and the exit code unchanged.
+    private void NumberDecisions(Session session, string name)
+    {
+        try
+        {
+            if (DecisionFolder.Load(folder, DecisionRandom, DecisionGuid) is { } decisionFolder)
+            {
+                NoteHistory history = new NoteHistory(session.Notes, () => now().ToUniversalTime());
+                DecisionNumbering.NumberWritten(session.Index, session.Notes, history, decisionFolder, name);
+            }
+        }
+        catch (Exception)
+        {
+            // Left to the next save.
+        }
+    }
+
+    private int Decisions(Session session, string tag, bool full)
+    {
+        DecisionFolder.Load(folder, DecisionRandom, DecisionGuid);
         DecisionsView view = DecisionsView.Build(session.Index, session.Notes, tag, zone);
         switch (view.Kind)
         {
@@ -985,18 +1191,25 @@ internal sealed class Cli
                 foreach (Decision decision in view.Decisions)
                 {
                     string people = string.Join(", ", decision.People.Select(OneLine));
-                    Out($"{Date(decision.Date)}\t{OneLine(decision.Note)}\t{people}\t{OneLine(decision.Text)}");
+                    string number = decision.Reference ?? string.Empty;
+                    string text = OneLine(full ? decision.Text : decision.Headline);
+                    Out($"{Date(decision.Date)}\t{number}\t{OneLine(decision.Note)}\t{people}\t{text}");
                 }
 
                 return ExitOk;
         }
     }
 
-    private int Search(Session session, string text)
+    private int Search(Session session, string text, DateOnly? from, DateOnly? to, bool times)
     {
-        SearchView view = SearchView.Build(session.Index, session.Notes, text);
+        // Times' folder is read only when its bookings are printed: plain output stays the notes only.
+        bool withTimes = times || session.Json;
+        SearchView view = SearchView.Build(
+            session.Index, session.Notes, withTimes ? timesFolder : null, text, from, to, zone);
         switch (view.Kind)
         {
+            case SearchViewKind.InvalidRange:
+                return Usage("The start date is after the end date.");
             case SearchViewKind.TooShort:
                 return Error($"Type at least {SearchView.MinQueryLength} characters to search.");
             case SearchViewKind.TooLong:
@@ -1004,7 +1217,7 @@ internal sealed class Cli
             case SearchViewKind.IndexUnreadable:
                 return Error(IndexUnreadable);
             case SearchViewKind.Found or SearchViewKind.NoMatches when session.Json:
-                return Json(w =>
+                Json(w =>
                 {
                     w.WriteString("query", OneLine(view.Query));
                     w.WriteStartArray("results");
@@ -1018,7 +1231,35 @@ internal sealed class Cli
                     }
 
                     w.WriteEndArray();
+                    w.WriteStartArray("times");
+                    foreach (TimesSearchHit booking in view.Times)
+                    {
+                        w.WriteStartObject();
+                        w.WriteString("date", booking.Date.ToString(DateFormat, CultureInfo.InvariantCulture));
+                        if (booking.WorkItem is { } item)
+                        {
+                            w.WriteNumber("workItem", item);
+                        }
+                        else
+                        {
+                            w.WriteNull("workItem");
+                        }
+
+                        w.WriteStartArray("names");
+                        foreach (string name in booking.Names)
+                        {
+                            w.WriteStringValue(OneLine(name));
+                        }
+
+                        w.WriteEndArray();
+                        w.WriteNumber("minutes", (long)Math.Floor(booking.Total.TotalMinutes));
+                        w.WriteBoolean("open", booking.Open);
+                        w.WriteEndObject();
+                    }
+
+                    w.WriteEndArray();
                 });
+                return SearchTimesErrors(view);
             default:
                 // NoMatches lists nothing, like find.
                 foreach (SearchHit hit in view.Hits)
@@ -1026,8 +1267,34 @@ internal sealed class Cli
                     Out($"{OneLine(hit.Note)}\t{hit.LineNumber.ToString(CultureInfo.InvariantCulture)}\t{OneLine(hit.Line)}");
                 }
 
-                return ExitOk;
+                foreach (TimesSearchHit booking in view.Times)
+                {
+                    string item = booking.WorkItem is { } n ? "#" + n.ToString(CultureInfo.InvariantCulture) : string.Empty;
+                    Out($"times\t{booking.Date.ToString(DateFormat, CultureInfo.InvariantCulture)}\t{item}\t"
+                        + $"{OneLine(string.Join(", ", booking.Names))}\t{DayEnd.FormatDuration(booking.Total)}");
+                }
+
+                return SearchTimesErrors(view);
         }
+    }
+
+    // After the output: Times' folder that can't be listed and the day files that couldn't be read, exit 1.
+    private int SearchTimesErrors(SearchView view)
+    {
+        int exit = ExitOk;
+        if (view.TimesKind == WorkItemTimesKind.Unlistable)
+        {
+            Err("Can't read Times' folder.");
+            exit = ExitError;
+        }
+
+        if (view.TimesSkipped > 0)
+        {
+            Err($"Skipped {view.TimesSkipped.ToString(CultureInfo.InvariantCulture)} unreadable Times day file(s).");
+            exit = ExitError;
+        }
+
+        return exit;
     }
 
     // One appointment as a JSON object: start, end, allDay, title, location (null when missing).
@@ -1580,7 +1847,8 @@ internal sealed class Cli
 
         WorkItemView view = WorkItemView.Build(
             session.Index, session.Notes, session.Todos, session.Calendar, session.Feed, timesFolder, repositories, commitLog, item);
-        int exit = view.IndexUnreadable || view.TodosUnreadable || settingsUnreadable || view.Hours.SkippedFiles > 0
+        int exit = view.IndexUnreadable || view.TodosUnreadable || view.ArchiveUnreadable || settingsUnreadable
+            || view.Hours.SkippedFiles > 0
             || view.CommitsKind == WorkItemCommitsKind.GitMissing || view.FailedRepos.Count > 0
             ? ExitError
             : ExitOk;
@@ -1602,6 +1870,11 @@ internal sealed class Cli
         if (view.TodosUnreadable)
         {
             Err(TodosUnreadable);
+        }
+
+        if (view.ArchiveUnreadable)
+        {
+            Err(ArchiveUnreadable);
         }
 
         if (view.Hours.SkippedFiles > 0)
@@ -1866,6 +2139,7 @@ internal sealed class Cli
         try
         {
             NoteInfo created = session.Notes.Create(title);
+            NumberDecisions(session, created.Name);
             Out($"Created {OneLine(created.Name)}");
             return ExitOk;
         }
@@ -1904,6 +2178,7 @@ internal sealed class Cli
         try
         {
             NoteInfo created = session.Notes.CreateWithText(prepared.Title, prepared.Text);
+            NumberDecisions(session, created.Name);
             Out($"Created {OneLine(created.Name)}");
             return ExitOk;
         }
@@ -1925,6 +2200,11 @@ internal sealed class Cli
         if (store.Contains(source))
         {
             return Error("That file is already in the Context folder. Nothing changed.");
+        }
+
+        if (!NoteStore.IsImportSource(source))
+        {
+            return Error($"Can't import a file that isn't .md: {shownSource}");
         }
 
         string title = NoteStore.NormalizeTitle(Path.GetFileName(source));
@@ -1952,6 +2232,10 @@ internal sealed class Cli
         {
             return Error($"Can't import a file over 5 MB: {shownSource}");
         }
+        catch (SpecialImportFileException)
+        {
+            return Error($"Can't import an empty or special file: {shownSource}");
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return Error($"Can't read {shownSource}.");
@@ -1968,6 +2252,7 @@ internal sealed class Cli
             return Error($"Can't save {OneLine(title)}. Nothing changed.");
         }
 
+        NumberDecisions(session, note.Name);
         Out($"{(replaced ? "Replaced" : "Imported")} {OneLine(note.Name)}.");
         Out($"The source is unchanged; delete it if you don't need the plain copy: {shownSource}");
         return ExitOk;

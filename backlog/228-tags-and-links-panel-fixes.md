@@ -2,6 +2,8 @@
 
 As a Context user, I want the tags and links panels to be clear and accessible, so that I can find and follow my notes easily.
 
+Category: bug
+
 ## What
 
 - Desktop tags and links: call counter for load tests (was #134): Add a test-visible call counter (or a test seam) on DesktopState so tests for AC-7 (no queries for Sensitive notes) and AC-8 (stale results dropped) assert on query calls instead of side effects.
@@ -24,3 +26,7 @@ As a Context user, I want the tags and links panels to be clear and accessible, 
 - #135: Proposed by job 137-desktop-tags-links (`factory/jobs/137-desktop-tags-links/`).
 - #136: Proposed by job 137-desktop-tags-links (`factory/jobs/137-desktop-tags-links/`).
 - #137: Proposed by job 137-desktop-tags-links (`factory/jobs/137-desktop-tags-links/`).
+
+## Long selected-tag heading from #138
+
+Keep the selected tag's result heading readable within the main pane and separate from the Board and Close buttons. Wrap a single valid 50-character tag or truncate it with access to its full name. Avoid horizontal scrolling of the whole pane for this heading and keep both actions usable. On Windows develop `29b1b32c`, the 691.36 px tag extended 151.36 px outside the pane at a 1084 px client and 415.36 px at 820 px. The two controls covered 110 px of its text in both Light and Dark. Repeat #138 at both widths using a short and a long tag.

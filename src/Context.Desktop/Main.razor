@@ -1,5 +1,6 @@
 @inherits StateComponent
 @implements IAsyncDisposable
+@implements IHandleEvent
 
 <CrashHintBar />
 @if (Snapshot is { } snapshot)
@@ -10,13 +11,50 @@
     }
     else
     {
-        <div class="layout" @onkeydown="OpenPalette">
-            <aside class="notes-region">
-                <NotesPanel @ref="notesPanel" OpenName="@openName" OnOpen="RequestOpen" OnTags="ShowTags" OnSettings="ShowSettings" OnTriage="ShowTriage" OnPeople="ShowPeople" OnTodos="ShowTodos" OnSearch="ShowSearch" />
+        <div class="@LayoutClass" tabindex="-1" @ref="layout" @onkeydown="LayoutKey"
+             @onpointermove="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, ResizeMove))"
+             @onpointerup="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, EndResize))"
+             @onpointercancel="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, EndResize))">
+            <aside class="notes-region" id="@LeftRegionId">
+                <div class="sidebar-head">
+                    <button type="button" class="sidebar-toggle left-toggle" @ref="leftToggle" aria-label="@ToggleText(SidebarSide.Left)" title="@ToggleText(SidebarSide.Left)"
+                            aria-expanded="@(sidebars.LeftCollapsed ? "false" : "true")" aria-controls="@LeftRegionId"
+                            @onclick="() => SaveSidebarsAsync(sidebars.Toggled(SidebarSide.Left))">
+                        @if (sidebars.LeftCollapsed)
+                        {
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="9 6 15 12 9 18"/></svg>
+                        }
+                        else
+                        {
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="15 6 9 12 15 18"/></svg>
+                        }
+                    </button>
+                </div>
+                <div class="sidebar-panels" hidden="@sidebars.LeftCollapsed">
+                    <NotesPanel @ref="notesPanel" OpenName="@openName" OnOpen="RequestOpen" OnTags="ShowTags" OnSettings="ShowSettings" OnTriage="ShowTriage" OnPeople="ShowPeople" OnTodos="ShowTodos" OnDecisions="ShowDecisions" OnSearch="ShowSearch" />
+                </div>
             </aside>
+            @if (!sidebars.LeftCollapsed)
+            {
+                <div class="sidebar-resizer left-resizer" role="separator" aria-orientation="vertical" aria-label="Resize left sidebar" tabindex="0"
+                     aria-controls="@LeftRegionId" aria-valuenow="@sidebars.LeftWidth" aria-valuemin="@SidebarLayout.LeftMin" aria-valuemax="@SidebarLayout.LeftMax"
+                     @onpointerdown="e => StartResize(SidebarSide.Left, e)" @onkeydown="e => ResizerKey(SidebarSide.Left, e)"></div>
+            }
             <main class="current-region">
-                <TopBar Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" PageActions="@PageActionsFor(snapshot)"
+                <TopBar Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
                         PageActionsDisabled="@(running || renaming || subpaging || moving)" OnPageAction="RunPageAction" />
+                @if (State.DecisionNumbersRanOut)
+                {
+                    <p class="red decision-notice" role="alert">@DesktopActions.DecisionNumbersRanOutText</p>
+                }
+                @if (State.DecisionFolderUnreadable)
+                {
+                    <p class="red decision-folder-unreadable" role="alert">@DecisionFolder.UnreadableText</p>
+                }
+                @foreach (DecisionFolderAlias clash in decisionClashes)
+                {
+                    <p class="decision-clash" role="status" @key="clash.Guid">@ClashText(clash)<button type="button" @onclick="() => DismissClash(clash)">Dismiss</button></p>
+                }
                 @if (page == Page.Triage)
                 {
                     <TriagePanel Guard="TriageHeld" OnTriaged="Triaged" OnClose="CloseTriage" />
@@ -25,17 +63,21 @@
                 {
                     <DonePanel OnClose="CloseDone" />
                 }
+                @if (page == Page.Glossary)
+                {
+                    <GlossaryPanel Filter="@glossaryShown" Request="glossaryRequest" OnOpen="RequestOpen" OnClose="CloseGlossary" />
+                }
                 @if (page == Page.MailDigest)
                 {
                     <MailDigestPanel OnClose="CloseMailDigest" />
                 }
                 @if (page == Page.Settings)
                 {
-                    <SettingsPanel OnClose="CloseSettings" />
+                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" ProFocusRequest="proFocusRequest" />
                 }
                 @if (page == Page.Appointment && appointmentShown is { } shownAppointment)
                 {
-                    <AppointmentPanel Title="@shownAppointment.Title" Day="@shownAppointment.Day" OnOpen="RequestOpen" OnCreate="CreateAppointmentNote" OnClose="CloseAppointment" />
+                    <AppointmentPanel Title="@shownAppointment.Title" Day="@shownAppointment.Day" OnOpen="RequestOpen" OnPerson="OpenMention" OnCreate="CreateAppointmentNote" OnCreated="AppointmentNoteCreated" OnClose="CloseAppointment" />
                 }
                 @if (reviewShown)
                 {
@@ -71,13 +113,12 @@
                 }
                 @if (decisionsShown is { } decisionsTag)
                 {
-                    <DecisionsPanel Tag="@decisionsTag" OnOpen="RequestOpen" OnClose="CloseDecisions" />
+                    <DecisionsPanel Tag="@decisionsTag" OnOpen="RequestOpen" OnOpenDecision="OpenDecision" OnClose="CloseDecisions" />
                 }
                 @if (similarShown)
                 {
                     <SimilarPanel OnOpen="RequestOpen" OnClose="CloseSimilar" Guard="MergeHeld" OnMerged="Merged" />
                 }
-                <p class="main-status cut @statusClass" role="status" title="@statusText">@statusText</p>
                 <div class="note-area" hidden="@(page != Page.None)">
                     @if (openName is { } name)
                     {
@@ -136,10 +177,11 @@
                         }
                         int shownEditor = editorGeneration;
                         <NoteEditor @key="(name, openSensitive)" @ref="editor" Name="@name" Sensitive="openSensitive"
-                                    OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
-                                    OnAttach="AttachDropped" OnOpenAttachment="OpenAttachment"
+                                    OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
+                                    OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnOpenWebLink="OpenWebLink"
                                     OnOutline="OutlineReport(shownEditor)" />
-                        @if (Children(Snapshot, name) is { Count: > 0 } children)
+                        @* 338: a person page is a flat page, so it shows no Subpages section. *@
+                        @if (People.PersonOf(name) is null && Children(Snapshot, name) is { Count: > 0 } children)
                         {
                             <nav class="subpages" aria-label="Subpages">
                                 <h2>Subpages</h2>
@@ -164,7 +206,7 @@
                         }
                         @if (People.PersonOf(name) is { } person)
                         {
-                            <PersonPanel Person="@person" OnOpen="RequestOpen" />
+                            <PersonPanel Person="@person" OnOpen="RequestOpen" OnPerson="OpenMention" />
                         }
                         @if (WorkItems.ItemOf(name) is { } item)
                         {
@@ -178,15 +220,37 @@
                     }
                 </div>
             </main>
-            <aside class="todos-region">
-                <DayAppointmentsPanel OnOpen="OpenAppointment" />
-                <TimesTodayPanel />
-                @if (openName is not null && page == Page.None)
-                {
-                    <OutlinePanel Headings="outline" OnJump="JumpToOutline" />
-                }
-                <TodoPanel @ref="todoPanel" OnPerson="OpenMention" OnOpen="RequestOpen" />
-                <ToReviewPanel Guard="ReviewHeld" OnReviewed="Reviewed" OnOpen="RequestOpen" />
+            @if (!sidebars.RightCollapsed)
+            {
+                <div class="sidebar-resizer right-resizer" role="separator" aria-orientation="vertical" aria-label="Resize right sidebar" tabindex="0"
+                     aria-controls="@RightRegionId" aria-valuenow="@sidebars.RightWidth" aria-valuemin="@SidebarLayout.RightMin" aria-valuemax="@SidebarLayout.RightMax"
+                     @onpointerdown="e => StartResize(SidebarSide.Right, e)" @onkeydown="e => ResizerKey(SidebarSide.Right, e)"></div>
+            }
+            <aside class="todos-region" id="@RightRegionId">
+                <div class="sidebar-head">
+                    <button type="button" class="sidebar-toggle right-toggle" @ref="rightToggle" aria-label="@ToggleText(SidebarSide.Right)" title="@ToggleText(SidebarSide.Right)"
+                            aria-expanded="@(sidebars.RightCollapsed ? "false" : "true")" aria-controls="@RightRegionId"
+                            @onclick="() => SaveSidebarsAsync(sidebars.Toggled(SidebarSide.Right))">
+                        @if (sidebars.RightCollapsed)
+                        {
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="15 6 9 12 15 18"/></svg>
+                        }
+                        else
+                        {
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="9 6 15 12 9 18"/></svg>
+                        }
+                    </button>
+                </div>
+                <div class="sidebar-panels" hidden="@sidebars.RightCollapsed">
+                    <DayAppointmentsPanel OnOpen="OpenAppointment" />
+                    <TimesTodayPanel />
+                    @if (openName is not null && page == Page.None)
+                    {
+                        <OutlinePanel Headings="outline" OnJump="JumpToOutline" />
+                    }
+                    <TodoPanel @ref="todoPanel" OnPerson="OpenMention" OnOpen="RequestOpen" />
+                    <ToReviewPanel Guard="ReviewHeld" OnReviewed="Reviewed" OnOpen="RequestOpen" />
+                </div>
             </aside>
         </div>
         @if (discarding)
@@ -223,9 +287,20 @@
             <ConfirmDialog Question="@($"Restore {DesktopText.OneLine(restored)} to the version from {HistoryPanel.TimeText(version.SavedUtc, State.Zone)}? The current text is kept as a version.")"
                            ConfirmLabel="Restore" Busy="running" OnConfirm="RestoreConfirmed" OnCancel="CancelRestore" />
         }
+        @if (bookingOffer is { } offer)
+        {
+            @* Job 381: a just-created meeting note's appointment is booked in Times only after this explicit yes. *@
+            <ConfirmDialog Question="@MeetingNote.BookingQuestion(offer.Appointment)" ConfirmLabel="Book"
+                           Busy="running" OnConfirm="BookConfirmed" OnCancel="CancelBooking" />
+        }
         @if (paletteOpen)
         {
             <CommandPalette OnRun="RunCommand" OnClose="ClosePalette" />
+        }
+        @if (switcherOpen)
+        {
+            <QuickSwitcher Names="switcherNames" Locked="switcherLocked" Recent="State.Recent" Pinned="State.Pinned"
+                           OnOpen="SwitchTo" OnCreate="SwitchCreate" OnClose="CloseSwitcher" />
         }
     }
 }
@@ -233,6 +308,7 @@ else
 {
     <p class="grey loading" role="status">Loading…</p>
 }
+<StatusBarView />
 
 @code {
     private string? openName;
@@ -261,12 +337,18 @@ else
 
     // While set, the open note came from the Search page with this query: Back to search shows it again (job 285).
     private (string Note, string Text)? searchBack;
+    // Job 492: the top bar's Search popover searches as you type through the same full-text search as the Search page.
+    private LiveSearch? liveSearch;
 
     // A search result whose opening waits for the unsaved-changes dialog.
     private (string Note, string Text)? pendingSearchBack;
     private string? decisionsShown;
+
+    // Job 380: the filter typed after /glossary, and a new number per /glossary so the panel resets its field.
+    private string glossaryShown = string.Empty;
+    private int glossaryRequest;
     private bool similarShown;
-    private enum Page { None, Triage, People, Tags, Settings, Appointment, Board, Search, MailDigest, Done, Todos }
+    private enum Page { None, Triage, People, Tags, Settings, Appointment, Board, Search, MailDigest, Done, Todos, Glossary }
 
     // The board's tag (normalized) while Page.Board is shown (job 242).
     private string? boardShown;
@@ -282,6 +364,9 @@ else
     private string? pendingHeading;
     // The heading a [[Note#Heading]] link opened the note at; the new editor jumps there once, after its mount.
     private string? openHeading;
+    // Job 343: the decision a reference or the log opened the note at; the new editor jumps there once, after its mount.
+    private string? pendingDecision;
+    private string? openDecision;
     private string? pendingPerson;
     private string? pendingLink;
     private bool pendingToday;
@@ -289,10 +374,20 @@ else
     private DateOnly? pendingPickedDay;
     private bool pendingBriefing;
     private Appointment? pendingMeeting;
+    // Job 381: true when pendingMeeting came from /meeting, so its created note offers the Times booking.
+    private bool pendingMeetingOffersBooking;
+    // Job 381: the created meeting note whose appointment the Book dialog offers to book in Times.
+    private (Appointment Appointment, string Note)? bookingOffer;
     private bool paletteOpen;
+    // The quick switcher (job 364) and the notes it offers, taken from the snapshot when it opens.
+    private bool switcherOpen;
+    private IReadOnlyList<string> switcherNames = [];
+    private IReadOnlySet<string> switcherLocked = new HashSet<string>(StringComparer.Ordinal);
+    private ElementReference layout;
+    private bool focusLayout;
     private bool running;
-    private string statusText = string.Empty;
-    private string statusClass = string.Empty;
+    // The id of Main's own latest message in the status bar (job 455), so clearing it never clears a panel's.
+    private long statusId;
     private bool renaming;
     private string renameText = string.Empty;
     private ElementReference renameField;
@@ -315,10 +410,27 @@ else
     private string moveText = string.Empty;
     private ElementReference moveField;
     private bool focusField;
+    // The sidebars (job 490): the layout shown, the drag in progress (null when none), the toggle to focus after the
+    // next render, the id of the sidebar save error in the status bar, and whether the running event skips its render.
+    private const string LeftRegionId = "left-sidebar";
+    private const string RightRegionId = "right-sidebar";
+    private SidebarLayout sidebars = SidebarLayout.Default;
+    private SidebarDrag? resize;
+    private SidebarSide? focusToggle;
+    private ElementReference leftToggle;
+    private ElementReference rightToggle;
+    private long sidebarStatusId;
+    private bool sidebarSaving;
+    private bool sidebarPending;
+    private bool quietEvent;
 
     /// <summary>The status line when the automatic briefing was written while a note had unsaved changes.</summary>
     internal static string BriefingReadyText(string name) =>
         $"Today's briefing is ready: {DesktopText.OneLine(name)}. Type /briefing to open it.";
+
+    /// <summary>Applies the theme to the page (job 341); this component mounts no editor through it.</summary>
+    [Inject]
+    internal EditorInterop ThemeInterop { get; set; } = null!;
 
     /// <summary>The OS file dialogs.</summary>
     [Inject]
@@ -354,6 +466,7 @@ else
             () => editor?.HasUnsaved ?? false,
             SaveFirstForCloseAsync,
             () => InvokeAsync(AskDiscardForClose));
+        liveSearch = new LiveSearch(text => State.Search(text));
         barRunner = RunFromBar;
         CommandBar.Register(barRunner);
         TakeStartNote();
@@ -365,6 +478,38 @@ else
         TakeConversion();
 
         _ = TakeItemPage();
+        if (State.DecisionClashesDue)
+        {
+            ShowDecisionClashesLater();
+        }
+    }
+
+    // Job 349: reads the clash lines off the dispatcher and redraws once one was added; nothing waits for it. It runs
+    // only while one is due (DesktopState.DecisionClashesDue), so a start or state change without a clash reads nothing.
+    private void ShowDecisionClashesLater() => _ = InvokeAsync(async () =>
+    {
+        if (await TakeDecisionClashesAsync())
+        {
+            StateHasChanged();
+        }
+    });
+
+    // Job 349: the clash lines shown (a foreign folder whose notes use the own decision prefix), each once: taking it
+    // marks it warned in the index; Dismiss hides it.
+    private List<DecisionFolderAlias> decisionClashes = [];
+
+    internal static string ClashText(DecisionFolderAlias clash) =>
+        $"Notes from another folder also use the decision prefix {clash.Prefix}. Here they show as {clash.Alias}.";
+
+    private void DismissClash(DecisionFolderAlias clash) => decisionClashes = [.. decisionClashes.Where(c => c.Guid != clash.Guid)];
+
+    // Adds the clashes not shown yet; true when one was added.
+    private async Task<bool> TakeDecisionClashesAsync()
+    {
+        IReadOnlyList<DecisionFolderAlias> fresh = await State.TakeDecisionClashes();
+        List<DecisionFolderAlias> added = [.. fresh.Where(clash => !decisionClashes.Any(c => c.Guid == clash.Guid))];
+        decisionClashes = [.. decisionClashes, .. added];
+        return added.Count > 0;
     }
 
     // A work item page asked for from the command line (job 280, DesktopActions.OpenRequestedItem) opens like a click
@@ -411,7 +556,7 @@ else
         }
 
         bool shown = openName is not null || page != Page.None || reviewShown || tagShown is not null
-            || findShown is not null || searchShown is not null || decisionsShown is not null || similarShown || paletteOpen
+            || findShown is not null || searchShown is not null || decisionsShown is not null || similarShown || paletteOpen || switcherOpen
             || discarding || renaming || subpaging || moving || deleting || renameAsk is not null || marking
             || unsealing || sharing || restoring is not null || running;
         if (shown)
@@ -428,6 +573,13 @@ else
     // line points to /briefing.
     protected override async Task OnStateChangedAsync()
     {
+        // Job 349: a clash line is taken apart from the rest, only when the index saw one not yet shown, so a state
+        // change never waits on the index for it.
+        if (State.DecisionClashesDue)
+        {
+            ShowDecisionClashesLater();
+        }
+
         bool started = TakeConversion();
         started |= TakeStartNote();
         started |= await TakeItemPage();
@@ -457,10 +609,28 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender)
+        {
+            await ApplySavedTheme();
+            await ApplySavedSidebars();
+        }
+
+        if (focusToggle is { } toggle)
+        {
+            focusToggle = null;
+            await (toggle == SidebarSide.Left ? leftToggle : rightToggle).FocusAsync();
+        }
+
         if (focusRename && renaming)
         {
             focusRename = false;
             await renameField.FocusAsync();
+        }
+
+        if (focusLayout && !switcherOpen)
+        {
+            focusLayout = false;
+            await layout.FocusAsync();
         }
 
         if (focusField && (subpaging || moving))
@@ -470,12 +640,76 @@ else
         }
     }
 
+    // Ctrl/Cmd+K opens the palette, Ctrl/Cmd+P the quick switcher (job 364), never while a dialog asks or the other one is open.
+    private void LayoutKey(KeyboardEventArgs e)
+    {
+        OpenPalette(e);
+        OpenSwitcher(e);
+    }
+
     private void OpenPalette(KeyboardEventArgs e)
     {
         if ((e.CtrlKey || e.MetaKey) && string.Equals(e.Key, "k", StringComparison.OrdinalIgnoreCase) && !discarding && !deleting
-            && !marking && !unsealing && !sharing)
+            && !marking && !unsealing && !sharing && !switcherOpen)
         {
             paletteOpen = true;
+        }
+    }
+
+    private void OpenSwitcher(KeyboardEventArgs e)
+    {
+        if ((e.CtrlKey || e.MetaKey) && !e.AltKey && !e.ShiftKey && string.Equals(e.Key, "p", StringComparison.OrdinalIgnoreCase)
+            && !discarding && !deleting && !marking && !unsealing && !sharing && !paletteOpen && !switcherOpen
+            && Snapshot is { } snapshot)
+        {
+            switcherNames = snapshot.Notes.Select(n => n.Name).Concat(snapshot.Sensitive.Select(n => n.Name))
+                .Distinct(StringComparer.Ordinal).ToList();
+            switcherLocked = snapshot.Sensitive.Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
+            switcherOpen = true;
+        }
+    }
+
+    private void CloseSwitcher()
+    {
+        switcherOpen = false;
+        focusLayout = true;
+    }
+
+    // A picked row: the switcher closes, then the note opens like a click on its name in NotesPanel.
+    private Task SwitchTo(string name)
+    {
+        CloseSwitcher();
+        return RequestOpen(name);
+    }
+
+    // The Create row: the switcher closes, then the note is made through the same path as /new.
+    private async Task SwitchCreate(string title)
+    {
+        CloseSwitcher();
+        if (running)
+        {
+            return;
+        }
+
+        running = true;
+        ActionResult made;
+        try
+        {
+            made = await Actions.CreateNote(title);
+        }
+        finally
+        {
+            running = false;
+        }
+
+        if (made.Kind == ActionKind.Done)
+        {
+            await RequestOpen(made.Text);
+            ShowStatus($"Created {DesktopText.OneLine(made.Text)}", "accent");
+        }
+        else
+        {
+            ShowStatus(DesktopText.OneLine(made.Text), "red");
         }
     }
 
@@ -544,6 +778,16 @@ else
 
     private void CloseDecisions() => decisionsShown = null;
 
+    // The decisions overview: every note's decisions, or those of a tag's notes. The notes bar's Decisions button
+    // (job 488) and /decisions both come here so the two cannot drift.
+    private void ShowDecisions() => ShowDecisions(string.Empty);
+
+    private void ShowDecisions(string tag)
+    {
+        decisionsShown = tag;
+        ShowStatus(string.Empty, string.Empty);
+    }
+
     private void CloseSimilar() => similarShown = false;
 
     // The tags view: every tag with its note count; a click on one shows the tag panel below it.
@@ -589,6 +833,16 @@ else
 
     private void CloseDone() => page = Page.None;
 
+    // The glossary (job 380): every Term:: meaning line, a page in place of the note area.
+    private void ShowGlossary(string filter)
+    {
+        glossaryShown = filter;
+        glossaryRequest++;
+        OpenPage(Page.Glossary);
+    }
+
+    private void CloseGlossary() => page = Page.None;
+
     // The Mail digest (job 286): suggestions from recent Outlook mail, read only on its Read mail button.
     private void ShowMailDigest() => OpenPage(Page.MailDigest);
 
@@ -605,9 +859,205 @@ else
     private void CloseTodos() => page = Page.None;
 
     // The settings: shown at the top of the main region until closed or until a note opens.
-    private void ShowSettings() => OpenPage(Page.Settings);
+    private void ShowSettings()
+    {
+        proFocusRequest = 0;
+        OpenPage(Page.Settings);
+    }
+
+    // Job 367: raised by a ProLockedHint's Open Settings; the panel moves the focus (and so the view) to #pro-heading.
+    // 0 while Settings was opened any other way, so a panel opened later never takes the focus; each request is a new
+    // number (proFocusCount), so a second request while Settings is shown moves the focus again.
+    private int proFocusRequest;
+    private int proFocusCount;
+
+    /// <summary>Opens Settings scrolled to the Suite Pro section: the callback a <see cref="ProLockedHint"/> gets.</summary>
+    internal Task OpenProSettings()
+    {
+        ShowSettings();
+        proFocusRequest = ++proFocusCount;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
 
     private void CloseSettings() => page = Page.None;
+
+    // Job 341: the saved theme, at first render and after each theme saved in Settings; the page only ever gets a fixed
+    // name, and an unreadable settings.json gives System.
+    private async Task ApplySavedTheme() => await ThemeInterop.SetThemeAsync(await State.ThemeSetting());
+
+    // Job 490: the saved sidebar layout at first render; an unreadable settings.json gives the default, with no error.
+    private async Task ApplySavedSidebars()
+    {
+        sidebars = await State.SidebarSetting();
+        await ThemeInterop.SetSidebarsAsync(sidebars.LeftWidth, sidebars.RightWidth);
+        StateHasChanged();
+    }
+
+    private string LayoutClass =>
+        "layout" + (sidebars.LeftCollapsed ? " left-collapsed" : string.Empty)
+        + (sidebars.RightCollapsed ? " right-collapsed" : string.Empty) + (resize is null ? string.Empty : " resizing");
+
+    private string ToggleText(SidebarSide side) =>
+        (sidebars.Collapsed(side) ? "Expand " : "Collapse ") + (side == SidebarSide.Left ? "left" : "right") + " sidebar";
+
+    // The one place the sidebar layout is saved (job 490): shown at once, kept for the session when the save fails.
+    private async Task SaveSidebarsAsync(SidebarLayout next)
+    {
+        SidebarLayout before = sidebars;
+        sidebars = next;
+        if (next.LeftWidth != before.LeftWidth || next.RightWidth != before.RightWidth)
+        {
+            await ThemeInterop.SetSidebarsAsync(next.LeftWidth, next.RightWidth);
+        }
+
+        // A change made while a save runs (a fast key repeat) is saved right after it, as the latest layout.
+        if (sidebarSaving)
+        {
+            sidebarPending = true;
+            return;
+        }
+
+        sidebarSaving = true;
+        ActionResult saved;
+        try
+        {
+            do
+            {
+                sidebarPending = false;
+                saved = await Actions.SetSidebars(sidebars);
+            }
+            while (sidebarPending);
+        }
+        finally
+        {
+            sidebarSaving = false;
+        }
+
+        if (saved.Kind == ActionKind.Done)
+        {
+            Bar.Clear(sidebarStatusId);
+            sidebarStatusId = 0;
+        }
+        else
+        {
+            ShowStatus(DesktopActions.SidebarsNotSavedText, "red");
+            sidebarStatusId = statusId;
+        }
+    }
+
+    // A primary-button press on a separator starts a drag; the moves and the release arrive on .layout.
+    private void StartResize(SidebarSide side, PointerEventArgs e)
+    {
+        if (e.Button != 0 || sidebars.Collapsed(side))
+        {
+            return;
+        }
+
+        resize = new SidebarDrag(side, e.ClientX, sidebars);
+    }
+
+    // Each move sets the width from where the drag started, without a render; a move with no button pressed (the
+    // release happened outside the window) ends the drag.
+    private async Task ResizeMove(PointerEventArgs e)
+    {
+        if (resize is not { } drag)
+        {
+            return;
+        }
+
+        if ((e.Buttons & 1) == 0)
+        {
+            await EndResize(e);
+            return;
+        }
+
+        quietEvent = true;
+        SidebarLayout next = drag.Start.EdgeMoved(drag.Side, (int)Math.Round(e.ClientX - drag.StartX));
+        if (next == sidebars)
+        {
+            return;
+        }
+
+        sidebars = next;
+        await ThemeInterop.SetSidebarsAsync(next.LeftWidth, next.RightWidth);
+    }
+
+    // The release (or a cancel) ends the drag and saves once, only when the layout changed.
+    private async Task EndResize(PointerEventArgs e)
+    {
+        if (resize is not { } drag)
+        {
+            return;
+        }
+
+        resize = null;
+        if (sidebars != drag.Start)
+        {
+            await SaveSidebarsAsync(sidebars);
+        }
+    }
+
+    // The keyboard on a focused separator: arrows move the edge by a step, Home/End go to the bounds, Enter collapses
+    // the side and focuses its toggle. A key that changes nothing saves nothing.
+    private async Task ResizerKey(SidebarSide side, KeyboardEventArgs e)
+    {
+        SidebarLayout? next = e.Key switch
+        {
+            "ArrowRight" => sidebars.EdgeMoved(side, SidebarLayout.Step),
+            "ArrowLeft" => sidebars.EdgeMoved(side, -SidebarLayout.Step),
+            "Home" => sidebars.WithWidth(side, SidebarLayout.Min(side)),
+            "End" => sidebars.WithWidth(side, SidebarLayout.Max(side)),
+            "Enter" => sidebars.WithCollapsed(side, true),
+            _ => null,
+        };
+        if (next is null || next == sidebars)
+        {
+            return;
+        }
+
+        if (e.Key == "Enter")
+        {
+            focusToggle = side;
+        }
+
+        await SaveSidebarsAsync(next);
+    }
+
+    // ComponentBase's event handling, except that an event which sets quietEvent (a drag move) is not rendered.
+    Task IHandleEvent.HandleEventAsync(EventCallbackWorkItem callback, object? arg)
+    {
+        quietEvent = false;
+        Task task = callback.InvokeAsync(arg);
+        bool quiet = quietEvent;
+        quietEvent = false;
+        bool pending = task.Status != TaskStatus.RanToCompletion && task.Status != TaskStatus.Canceled;
+        if (!quiet)
+        {
+            StateHasChanged();
+        }
+
+        return pending ? RenderAfterAsync(task, quiet) : Task.CompletedTask;
+    }
+
+    private async Task RenderAfterAsync(Task task, bool quiet)
+    {
+        try
+        {
+            await task;
+        }
+        catch when (task.IsCanceled)
+        {
+            return;
+        }
+
+        if (!quiet)
+        {
+            StateHasChanged();
+        }
+    }
+
+    private sealed record SidebarDrag(SidebarSide Side, double StartX, SidebarLayout Start);
 
     // A tag's board (job 242): a page in place of the note area; a text that is no tag shows the usage line instead.
     private void ShowBoard(string tag)
@@ -699,6 +1149,7 @@ else
             pendingBriefing = false;
             pendingAppointment = null;
             pendingMeeting = first;
+            pendingMeetingOffersBooking = false;
             discarding = true;
             return;
         }
@@ -720,6 +1171,14 @@ else
         }
 
         ShowDaily(meetingNote);
+    }
+
+    // Job 395: a note the appointment page's title field created opens like one made in the notes bar's entry row
+    // (RequestOpen: saved first, or the discard dialog asks), with the accent Created line.
+    private async Task AppointmentNoteCreated(string name)
+    {
+        await RequestOpen(name);
+        ShowStatus($"Created {DesktopText.OneLine(name)}", "accent");
     }
 
     private void CloseAppointment()
@@ -820,9 +1279,15 @@ else
     // A [[Note#Heading]] link clicked in the editor: opens that note at the heading.
     private Task OpenHeading((string Name, string Heading) link) => RequestOpen(link.Name, link.Heading);
 
+    // A decision reference clicked in the editor, or a decision in the log (jobs 343 and 349; the token as written in the owner): opens its note at the decision.
+    private Task OpenDecision((string Name, string Decision) target) => RequestOpen(target.Name, null, target.Decision);
+
     // Opens the note called name (null: no note) at heading (null: at the top), asking first when the open
     // note has unsaved changes. The open note itself only jumps to the heading, keeping what is typed.
-    private async Task RequestOpen(string? name, string? heading)
+    private Task RequestOpen(string? name, string? heading) => RequestOpen(name, heading, null);
+
+    // As above, or at decision (its marker token, jobs 343 and 349) when heading is null.
+    private async Task RequestOpen(string? name, string? heading, string? decision)
     {
         if (name is not null && string.Equals(name, openName, StringComparison.Ordinal))
         {
@@ -838,6 +1303,10 @@ else
             {
                 await editor.JumpToHeadingAsync(heading);
             }
+            else if (decision is string token && editor is not null)
+            {
+                await editor.JumpToDecisionAsync(token);
+            }
 
             return;
         }
@@ -846,6 +1315,7 @@ else
         {
             pendingName = name;
             pendingHeading = heading;
+            pendingDecision = decision;
             pendingPerson = null;
             pendingLink = null;
             pendingAppointment = null;
@@ -853,7 +1323,7 @@ else
             return;
         }
 
-        ShowNote(name, heading);
+        ShowNote(name, heading, decision: decision);
     }
 
     // Saves the open note first when it has unsaved changes (job 203). True when unsaved changes are left because that
@@ -1024,7 +1494,9 @@ else
 
         if (pendingMeeting is { } meeting)
         {
+            bool offersBooking = pendingMeetingOffersBooking;
             pendingMeeting = null;
+            pendingMeetingOffersBooking = false;
             pendingAppointment = null;
             if (running)
             {
@@ -1043,6 +1515,11 @@ else
             }
 
             ShowDaily(meetingNote);
+            if (offersBooking)
+            {
+                OfferBooking(meeting, meetingNote);
+            }
+
             return;
         }
 
@@ -1079,7 +1556,7 @@ else
 
         if (pendingPerson is not { } person)
         {
-            ShowNote(pendingName, pendingHeading);
+            ShowNote(pendingName, pendingHeading, decision: pendingDecision);
             return;
         }
 
@@ -1111,6 +1588,7 @@ else
         pendingPickedDay = null;
         pendingName = null;
         pendingHeading = null;
+        pendingDecision = null;
         pendingPerson = null;
         pendingLink = null;
         pendingToday = false;
@@ -1162,7 +1640,7 @@ else
     }
 
     // record false: the open note was just renamed or moved, and the action already changed its recent entry in place.
-    private void ShowNote(string? name, string? heading = null, bool record = true)
+    private void ShowNote(string? name, string? heading = null, bool record = true, string? decision = null)
     {
         (string? Name, bool Sensitive) before = (openName, openSensitive);
         if (record && name is not null && !string.Equals(name, openName, StringComparison.Ordinal))
@@ -1173,7 +1651,9 @@ else
 
         openName = name;
         openHeading = name is null ? null : heading;
+        openDecision = name is null || heading is not null ? null : decision;
         pendingHeading = null;
+        pendingDecision = null;
         openSensitive = name is not null
             && Snapshot is { } snapshot
             && snapshot.Sensitive.Any(n => string.Equals(n.Name, name, StringComparison.Ordinal));
@@ -1285,10 +1765,9 @@ else
                 ShowBoard(rest);
                 break;
             case "/decisions":
-                // Every note's Decision: lines, or those of the notes with a tag: /decisions #work. Read only;
+                // Every note's #!d decisions, or those of the notes with a tag: /decisions #work. Read only;
                 // DecisionsPanel shows the usage line for an invalid tag.
-                decisionsShown = rest;
-                ShowStatus(string.Empty, string.Empty);
+                ShowDecisions(rest);
                 break;
             case "/similar":
                 // Pairs of notes that look like duplicates (job 268). Read only until a Keep button is confirmed.
@@ -1390,6 +1869,9 @@ else
                 // The argument is ignored.
                 ShowDone();
                 break;
+            case "/glossary":
+                ShowGlossary(rest);
+                break;
             case "/digest":
                 // The argument is ignored.
                 ShowMailDigest();
@@ -1490,15 +1972,16 @@ else
                 break;
             }
             case "/meeting":
-                // The number of today's appointment in the snapshot's current view, numbered as `context current`.
-                if (!MeetingNote.TryParseNumber(rest, out int meetingNumber))
+                // Job 381: like `context meeting`: blank is the current or next appointment, digits the number in the
+                // snapshot's current view (numbered as `context current`), H:mm the one running then, else a title.
+                if (rest.Length > 0 && rest.All(char.IsAsciiDigit) && !MeetingNote.TryParseNumber(rest, out _))
                 {
-                    ShowStatus("Type /meeting <number>.", "red");
+                    ShowStatus(MeetingUsageText, "red");
                     break;
                 }
 
-                Appointment? appointment = MeetingNote.Pick(
-                    Snapshot?.Current?.Appointments ?? [], meetingNumber, out string? meetingError);
+                Appointment? appointment = Actions.SelectMeeting(
+                    Snapshot?.Current?.Appointments ?? [], rest, out string? meetingError);
                 if (appointment is null)
                 {
                     ShowStatus(DesktopText.OneLine(meetingError ?? MeetingNote.NoAppointmentsText), "red");
@@ -1518,6 +2001,7 @@ else
                     pendingBriefing = false;
                     pendingAppointment = null;
                     pendingMeeting = appointment;
+                    pendingMeetingOffersBooking = true;
                     discarding = true;
                     break;
                 }
@@ -1536,6 +2020,7 @@ else
                     }
 
                     ShowDaily(meetingNote);
+                    OfferBooking(appointment, meetingNote);
                 }
 
                 break;
@@ -2515,6 +3000,21 @@ else
         }
     }
 
+    // The editor's pasted pictures (job 435): stored as paste-<time>.<ext> next to the open note, then inserted (unsaved).
+    private async Task AttachPasted(DroppedFiles pasted)
+    {
+        if (openName is not { } name)
+        {
+            return;
+        }
+
+        ActionResult attached = await Actions.PasteImages(name, pasted.Count, pasted.Files);
+        if (editor is not null && string.Equals(openName, name, StringComparison.Ordinal))
+        {
+            await editor.ShowAttachedAsync(attached);
+        }
+    }
+
     // A click on an attachment PDF link in the editor: opens it in the system viewer (a dirty editor is fine).
     private async Task OpenAttachment(string href)
     {
@@ -2529,6 +3029,21 @@ else
             return;
         }
 
+        if (opened.Kind == ActionKind.Done)
+        {
+            ShowStatus(string.Empty, string.Empty);
+        }
+        else
+        {
+            ShowStatus(DesktopText.OneLine(opened.Text), "red");
+        }
+    }
+
+    // A Cmd/Ctrl+click on a web link in the editor (job 354): opens it in the default browser or mail app; a refusal
+    // or failure is a red line.
+    private async Task OpenWebLink(string href)
+    {
+        ActionResult opened = await Actions.OpenWebLink(href);
         if (opened.Kind == ActionKind.Done)
         {
             ShowStatus(string.Empty, string.Empty);
@@ -2569,11 +3084,12 @@ else
             return [.. common, new PageAction("make-plain", "Make plain"), new PageAction("lock", "Lock")];
         }
 
+        // 338: a person page is a flat page, so it has no New subpage and no Move.
+        bool person = openName is { } shown && People.PersonOf(shown) is not null;
         PageAction[] plain =
         [
             .. common,
-            new PageAction("new-subpage", "New subpage"),
-            new PageAction("move", "Move"),
+            .. person ? Array.Empty<PageAction>() : [new PageAction("new-subpage", "New subpage"), new PageAction("move", "Move")],
             new PageAction("open-external", "Open in default editor"),
             new PageAction("export", "Export"),
             new PageAction("share", "Share"),
@@ -2915,9 +3431,43 @@ else
         return null;
     }
 
-    private void ShowStatus(string text, string cssClass)
+    // Job 381: the red text for a digits-only /meeting argument that isn't a number of at least 1.
+    internal const string MeetingUsageText = "Type /meeting [<number>|<H:mm>|<title>].";
+
+    // Job 381: only a note /meeting just created, for a timed appointment, with tm found, offers the booking.
+    private void OfferBooking(Appointment appointment, ActionResult meetingNote)
     {
-        statusText = text;
-        statusClass = cssClass;
+        if (meetingNote.Kind == ActionKind.Done && meetingNote.Reason != ActionReason.Unchanged
+            && !appointment.AllDay && State.TimesCommandFound)
+        {
+            bookingOffer = (appointment, meetingNote.Text);
+        }
     }
+
+    private async Task BookConfirmed(Confirmation confirmed)
+    {
+        if (bookingOffer is not { } offer || running)
+        {
+            return;
+        }
+
+        running = true;
+        ActionResult booked;
+        try
+        {
+            booked = await Actions.BookMeeting(offer.Appointment, offer.Note, confirmed);
+        }
+        finally
+        {
+            running = false;
+            bookingOffer = null;
+        }
+
+        ShowStatus(DesktopText.OneLine(booked.Text), booked.Kind == ActionKind.Done ? "accent" : "red");
+    }
+
+    private void CancelBooking() => bookingOffer = null;
+
+    // Job 455: Main's messages go to the status bar; an empty text clears only Main's own latest message.
+    private void ShowStatus(string text, string cssClass) => statusId = Bar.Update(statusId, text, cssClass);
 }

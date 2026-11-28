@@ -10,6 +10,11 @@ public sealed class NotesPanelTests : IDisposable
 {
     private readonly DesktopFixture data = new();
 
+    private IRenderedComponent<StatusBarView>? bar;
+
+    // 455: feedback goes to the status bar, which Main renders; tests render the bar next to the panel.
+    private IRenderedComponent<StatusBarView> Bar => bar ??= data.Bunit.Render<StatusBarView>();
+
     public void Dispose() => data.Dispose();
 
     // 240 AC-1: the stored entries that name an existing note, newest first; an entry naming no note (deleted or
@@ -98,8 +103,8 @@ public sealed class NotesPanelTests : IDisposable
     {
         IElement[] buttons = bar.QuerySelectorAll(".notes-bar-buttons button").ToArray();
         Assert.Equal(
-            ["triage-open", "people-open", "tags-open", "todos-open", "settings-open"], buttons.Select(b => b.ClassList.First()).ToArray());
-        Assert.Equal(["Triage", "People", "Tags", "Todos", "Settings"], buttons.Select(b => b.GetAttribute("aria-label")!).ToArray());
+            ["triage-open", "people-open", "tags-open", "todos-open", "decisions-open", "settings-open"], buttons.Select(b => b.ClassList.First()).ToArray());
+        Assert.Equal(["Triage", "People", "Tags", "Todos", "Decisions", "Settings"], buttons.Select(b => b.GetAttribute("aria-label")!).ToArray());
     }
 
     // 192 AC-1, AC-2: icon buttons with names, typed, svg child, no visible text, safe decorative svg.
@@ -108,6 +113,7 @@ public sealed class NotesPanelTests : IDisposable
     [InlineData("people-open", "People")]
     [InlineData("tags-open", "Tags")]
     [InlineData("todos-open", "Todos")]
+    [InlineData("decisions-open", "Decisions")]
     [InlineData("settings-open", "Settings")]
     public async Task BarButtons_AreIconOnly_WithSafeSvg(string cls, string label)
     {
@@ -129,13 +135,35 @@ public sealed class NotesPanelTests : IDisposable
         Assert.DoesNotContain("#", markup, StringComparison.Ordinal);
     }
 
-    // 331 AC-1: the Todos button's icon is an exclamation mark (a line and a dot), decorative and unfocusable.
+    // 488 AC-3: the Todos button's icon is a checkbox (a rounded square and a tick), decorative and unfocusable.
     [Fact]
-    public async Task TodosButton_ExclamationMarkIcon()
+    public async Task TodosButton_CheckboxIcon()
     {
         IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
 
-        IElement svg = cut.Find(".notes-bar-buttons button.todos-open svg");
+        IElement button = cut.Find(".notes-bar-buttons button.todos-open");
+        Assert.Equal("Todos", button.GetAttribute("aria-label"));
+        Assert.Equal("Todos", button.GetAttribute("title"));
+        IElement svg = Assert.Single(button.QuerySelectorAll("svg"));
+        Assert.Equal("false", svg.GetAttribute("focusable"));
+        Assert.Equal("currentColor", svg.GetAttribute("stroke"));
+        Assert.Equal("2", svg.GetAttribute("stroke-width"));
+        Assert.Equal("0 0 24 24", svg.GetAttribute("viewBox"));
+        Assert.Equal("18", svg.GetAttribute("width"));
+        Assert.Equal("18", svg.GetAttribute("height"));
+        Assert.Single(svg.QuerySelectorAll("rect"));
+        Assert.Equal(1, svg.QuerySelectorAll("polyline").Length + svg.QuerySelectorAll("path").Length);
+        Assert.Empty(svg.QuerySelectorAll("line"));
+        Assert.Empty(svg.QuerySelectorAll("circle"));
+    }
+
+    // 488 AC-4: the Decisions button's icon is the exclamation mark (a line and a dot), decorative and unfocusable.
+    [Fact]
+    public async Task DecisionsButton_ExclamationMarkIcon()
+    {
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+
+        IElement svg = cut.Find(".notes-bar-buttons button.decisions-open svg");
         Assert.Equal("false", svg.GetAttribute("focusable"));
         Assert.Equal("currentColor", svg.GetAttribute("stroke"));
         Assert.Equal("0 0 24 24", svg.GetAttribute("viewBox"));
@@ -185,7 +213,7 @@ public sealed class NotesPanelTests : IDisposable
         Assert.All(removes, b => Assert.Equal("×", b.TextContent));
         Assert.All(nav.QuerySelectorAll("button"), b => Assert.Equal("button", b.GetAttribute("type")));
 
-        await entries[0].ClickAsync(new MouseEventArgs());
+        await StaleClick.FireAsync(cut, () => cut.Find("nav.saved-searches").QuerySelectorAll("button.saved-search")[0], e => e.ClickAsync(new MouseEventArgs()));
 
         Assert.Equal(["#job1234 and not #done"], searched);
     }
@@ -239,23 +267,23 @@ public sealed class NotesPanelTests : IDisposable
             "{\"savedSearches\":[{\"name\":\"Work\",\"query\":\"#work\"},{\"name\":\"Home\",\"query\":\"#home\"}]}");
         IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
 
-        await cut.Find("button.saved-search-remove[aria-label='Remove Work']").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.saved-search-remove[aria-label='Remove Work']");
 
         cut.WaitForAssertion(() => Assert.Equal(
             ["Home"], cut.FindAll("button.saved-search").Select(b => b.TextContent).ToArray()), Wait);
-        cut.WaitForAssertion(() => Assert.Equal(
-            "Removed saved search Work.", cut.Find("p.saved-search-result").TextContent), Wait);
-        Assert.True(cut.Find("p.saved-search-result").ClassList.Contains("grey"));
-        Assert.Equal("status", cut.Find("p.saved-search-result").GetAttribute("role"));
-        Assert.Null(cut.Find("p.saved-search-result").Closest("nav"));
+        Bar.WaitForAssertion(() => Assert.Equal(
+            "Removed saved search Work.", data.StatusBar.Text), Wait);
+        Assert.Equal("grey", data.StatusBar.Css);
+        Assert.Equal("status", Bar.Find("p.main-status").GetAttribute("role"));
+        Assert.Empty(cut.FindAll("p.saved-search-result"));
 
         // Removed outside the app, not yet refreshed: the button is still shown.
         data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":[]}");
-        await cut.Find("button.saved-search-remove[aria-label='Remove Home']").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.saved-search-remove[aria-label='Remove Home']");
 
-        cut.WaitForAssertion(() => Assert.Equal(
-            "That saved search is gone. Nothing was done.", cut.Find("p.saved-search-result").TextContent), Wait);
-        Assert.True(cut.Find("p.saved-search-result").ClassList.Contains("red"));
+        Bar.WaitForAssertion(() => Assert.Equal(
+            "That saved search is gone. Nothing was done.", data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
     }
 
     // AC-4: an empty folder shows the empty state.
@@ -357,20 +385,20 @@ public sealed class NotesPanelTests : IDisposable
         await data.RefreshAsync();
         IRenderedComponent<NotesPanel> cut = data.Bunit.Render<NotesPanel>(p => p.Add(n => n.OnOpen, (string name) => opened.Add(name)));
 
-        await cut.Find(".note-new-title").InputAsync(new ChangeEventArgs { Value = "Plan.md" });
+        await StaleClick.InputAsync(cut, ".note-new-title", new ChangeEventArgs { Value = "Plan.md" });
         if (enter)
         {
-            await cut.Find(".note-new-title").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
+            await StaleClick.KeyDownAsync(cut, ".note-new-title", new KeyboardEventArgs { Key = "Enter" });
         }
         else
         {
-            await cut.Find(".note-new-title").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
+            await StaleClick.KeyDownAsync(cut, ".note-new-title", new KeyboardEventArgs { Key = "Enter" });
         }
 
         Assert.Equal("# Plan\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
         Assert.Equal(["Plan"], opened);
         cut.WaitForAssertion(() => Assert.Equal(string.Empty, cut.Find(".note-new-title").GetAttribute("value")), Wait);
-        IElement status = cut.Find(".note-entry-result");
+        IElement status = Bar.Find(".main-status");
         Assert.Equal("Created Plan", status.TextContent);
         Assert.True(status.ClassList.Contains("accent"));
         Assert.Equal("status", status.GetAttribute("role"));
@@ -391,18 +419,19 @@ public sealed class NotesPanelTests : IDisposable
         await data.RefreshAsync();
         IRenderedComponent<NotesPanel> cut = data.Bunit.Render<NotesPanel>(p => p.Add(n => n.OnOpen, (string name) => opened.Add(name)));
 
-        await cut.Find(".note-new-title").InputAsync(new ChangeEventArgs { Value = title });
-        await cut.Find(".note-new-title").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
+        await StaleClick.InputAsync(cut, ".note-new-title", new ChangeEventArgs { Value = title });
+        await StaleClick.KeyDownAsync(cut, ".note-new-title", new KeyboardEventArgs { Key = "Enter" });
 
-        IElement status = cut.Find(".note-entry-result");
+        IElement status = Bar.Find(".main-status");
         Assert.Equal(text, status.TextContent);
         Assert.True(status.ClassList.Contains("red"));
         Assert.Equal("status", status.GetAttribute("role"));
         Assert.Equal(title, cut.Find(".note-new-title").GetAttribute("value"));
         Assert.Equal(text, status.GetAttribute("title"));
         Assert.Empty(opened);
-        await cut.Find(".note-new-title").InputAsync(new ChangeEventArgs { Value = "x" });
+        await StaleClick.InputAsync(cut, ".note-new-title", new ChangeEventArgs { Value = "x" });
         Assert.Empty(cut.FindAll(".note-entry-result"));
+        Assert.Equal(string.Empty, data.StatusBar.Text);
         Assert.Equal("a", File.ReadAllText(Path.Combine(data.Root, "Alpha.md")));
     }
 
@@ -419,7 +448,7 @@ public sealed class NotesPanelTests : IDisposable
 
         IElement button = cut.Find(".notes button.people-open");
         Assert.Equal("button", button.GetAttribute("type"));
-        await button.ClickAsync(new MouseEventArgs());
+        await StaleClick.FireAsync(cut, () => cut.Find(".notes button.people-open"), e => e.ClickAsync(new MouseEventArgs()));
 
         Assert.Equal(1, asked);
         Assert.Equal(before, FileSnapshot.Take(data.Root));
@@ -438,7 +467,7 @@ public sealed class NotesPanelTests : IDisposable
         IElement button = cut.Find(".notes button.tags-open");
         Assert.Equal("Tags", button.GetAttribute("aria-label"));
         Assert.Equal("button", button.GetAttribute("type"));
-        await button.ClickAsync(new MouseEventArgs());
+        await StaleClick.FireAsync(cut, () => cut.Find(".notes button.tags-open"), e => e.ClickAsync(new MouseEventArgs()));
 
         Assert.Equal(1, asked);
         Assert.Equal(before, FileSnapshot.Take(data.Root));
@@ -457,7 +486,7 @@ public sealed class NotesPanelTests : IDisposable
         IElement button = cut.Find(".notes button.settings-open");
         Assert.Equal("Settings", button.GetAttribute("aria-label"));
         Assert.Equal("button", button.GetAttribute("type"));
-        await button.ClickAsync(new MouseEventArgs());
+        await StaleClick.FireAsync(cut, () => cut.Find(".notes button.settings-open"), e => e.ClickAsync(new MouseEventArgs()));
 
         Assert.Equal(1, asked);
         Assert.Equal(before, FileSnapshot.Take(data.Root));
@@ -475,12 +504,53 @@ public sealed class NotesPanelTests : IDisposable
         IElement button = cut.Find(".notes button.import");
         Assert.Equal("Import", button.TextContent);
         Assert.Equal("button", button.GetAttribute("type"));
-        await button.ClickAsync(new MouseEventArgs());
+        await StaleClick.FireAsync(cut, () => cut.Find(".notes button.import"), e => e.ClickAsync(new MouseEventArgs()));
 
         Assert.Equal(1, data.Dialog.ImportOpens);
         Assert.Empty(cut.FindAll(".import-result p"));
         Assert.Equal("status", cut.Find(".import-result").GetAttribute("role"));
         Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(before, Files());
+        Assert.Equal(builds, data.State.Builds);
+    }
+
+    // 385 AC-6: a cancelled picker after an import clears the previous result lines (Done, red or Not replaced),
+    // keeps the status region in the page, calls no action and changes no file.
+    [Theory]
+    [InlineData("done")]
+    [InlineData("red")]
+    [InlineData("notreplaced")]
+    public async Task Import_CancelledAfterAnImport_ClearsTheLines(string kind)
+    {
+        data.WriteNote("Plan", "old\n");
+        string source = kind switch
+        {
+            "done" => Source("Fresh.md", "fresh\n"),
+            "red" => data.Outside("Gone.md"),
+            _ => Source("Plan.md", "new\n"),
+        };
+        data.Dialog.ImportPaths = [source];
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+
+        await StaleClick.ClickAsync(cut, "button.import");
+        if (kind == "notreplaced")
+        {
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog]")), Wait);
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+        }
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".import-result p")), Wait);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        SortedDictionary<string, string> before = Files();
+        int builds = data.State.Builds;
+        data.Dialog.ImportPaths = [];
+
+        await StaleClick.ClickAsync(cut, "button.import");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".import-result p")), Wait);
+        Assert.Equal(2, data.Dialog.ImportOpens);
+        Assert.Equal("status", cut.Find(".import-result").GetAttribute("role"));
         Assert.Equal(before, Files());
         Assert.Equal(builds, data.State.Builds);
     }
@@ -495,7 +565,7 @@ public sealed class NotesPanelTests : IDisposable
         data.Dialog.ImportPaths = [beta, missing, alpha];
         IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
 
-        await cut.Find("button.import").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.import");
 
         Assert.Equal(1, data.Dialog.ImportOpens);
         IElement region = cut.Find(".import-result");
@@ -526,7 +596,7 @@ public sealed class NotesPanelTests : IDisposable
         data.Dialog.ImportPaths = Enumerable.Range(0, 101).Select(i => Source($"N{i}.md", "x\n")).ToList();
         IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
 
-        await cut.Find("button.import").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.import");
 
         IElement line = Assert.Single(cut.FindAll(".import-result p"));
         Assert.Equal("Choose at most 100 files.", line.TextContent);
@@ -541,7 +611,7 @@ public sealed class NotesPanelTests : IDisposable
         data.Dialog.ImportPaths = Enumerable.Range(0, 100).Select(i => Source($"N{i}.md", "x\n")).ToList();
         IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
 
-        await cut.Find("button.import").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.import");
 
         Assert.Equal(100, cut.FindAll(".import-result p.accent").Count);
         Assert.Equal(100, Files().Count);
@@ -558,7 +628,7 @@ public sealed class NotesPanelTests : IDisposable
         data.Dialog.ImportPaths = [plan, other];
         IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
 
-        await cut.Find("button.import").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.import");
 
         Assert.Equal("old\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
         Assert.Equal("other\n", File.ReadAllText(Path.Combine(data.Root, "Other.md")));
@@ -567,7 +637,7 @@ public sealed class NotesPanelTests : IDisposable
         Assert.Equal("Replace", dialog.QuerySelector("button.confirm")!.TextContent);
         Assert.StartsWith("Imported Other.", Assert.Single(cut.FindAll(".import-result p")).TextContent, StringComparison.Ordinal);
 
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.Equal("new\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
@@ -593,17 +663,17 @@ public sealed class NotesPanelTests : IDisposable
         data.Dialog.ImportPaths = [Source("Plan.md", "new\n"), Source("Fresh.md", "fresh\n"), Source("Ideas.md", "new\n")];
         IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
 
-        await cut.Find("button.import").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.import");
 
         Assert.Equal("Replace 2 notes? Plan, Ideas", cut.Find("[role=dialog] .question").TextContent);
         SortedDictionary<string, string> before = Files();
         if (esc)
         {
-            await cut.Find("[role=dialog]").KeyDownAsync(new KeyboardEventArgs { Key = "Escape" });
+            await StaleClick.KeyDownAsync(cut, "[role=dialog]", new KeyboardEventArgs { Key = "Escape" });
         }
         else
         {
-            await cut.Find("[role=dialog] button.cancel").ClickAsync(new MouseEventArgs());
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
         }
 
         Assert.Empty(cut.FindAll("[role=dialog]"));
@@ -633,7 +703,7 @@ public sealed class NotesPanelTests : IDisposable
         data.Dialog.ImportPaths = [source, Path.Combine(folder, "Gone.md")];
         IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
 
-        await cut.Find("button.import").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.import");
 
         IReadOnlyList<IElement> lines = cut.FindAll(".import-result p");
         Assert.Equal(2, lines.Count);
@@ -735,7 +805,7 @@ public sealed class NotesPanelTests : IDisposable
         await data.RefreshAsync();
         IRenderedComponent<NotesPanel> cut = data.Bunit.Render<NotesPanel>(p => p.Add(n => n.OnOpen, (string name) => opened.Add(name)));
 
-        await cut.Find("button.name[title='Meetings/Meeting 1']").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "button.name[title='Meetings/Meeting 1']");
 
         Assert.Equal(["Meetings/Meeting 1"], opened);
     }
@@ -775,6 +845,69 @@ public sealed class NotesPanelTests : IDisposable
 
         Assert.Equal("No notes yet", cut.Find(".notes p").TextContent);
         Assert.Empty(cut.FindAll("p.recent-empty"));
+    }
+
+    // 338 AC-3: stored person pages are left out of the sidebar and of State.Recent; building the state writes nothing.
+    [Fact]
+    public async Task Recent_StoredPersonPages_LeftOut_FileUnchanged()
+    {
+        data.WriteNote("A", "a");
+        data.WriteNote("B", "b");
+        data.WriteNote("people", "# people\n");
+        data.WriteFile(Path.Combine("people", "Anna.md"), "# Anna\n");
+        data.WriteFile(Path.Combine("people", "Bob.md"), "# Bob\n");
+        data.WriteRecent("people/Anna", "A", "people/Bob", "B");
+        string path = Path.Combine(data.Root, RecentNotesStore.FileName);
+        byte[] before = File.ReadAllBytes(path);
+
+        data.CreateState();
+        Assert.Equal(before, File.ReadAllBytes(path));
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+
+        Assert.Equal(["A", "B"], cut.FindAll("ul.recent-notes button.name").Select(b => b.GetAttribute("title")!).ToArray());
+        Assert.Equal(["A", "B"], data.State!.Recent);
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    // 338 AC-4: with 10 stored names, 2 of them person pages, all 8 plain notes are listed in stored order.
+    [Fact]
+    public async Task Recent_TenStored_TwoPersonPages_EightListed()
+    {
+        string[] plain = Enumerable.Range(1, 8).Select(i => $"N{i}").ToArray();
+        foreach (string name in plain)
+        {
+            data.WriteNote(name, "x");
+        }
+
+        data.WriteNote("people", "# people\n");
+        data.WriteFile(Path.Combine("people", "Anna.md"), "# Anna\n");
+        data.WriteFile(Path.Combine("people", "Bob.md"), "# Bob\n");
+        data.WriteRecent(["N1", "people/Anna", "N2", "N3", "N4", "N5", "people/Bob", "N6", "N7", "N8"]);
+
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+
+        Assert.Equal(plain, cut.FindAll("ul.recent-notes button.name").Select(b => b.GetAttribute("title")!).ToArray());
+    }
+
+    // 338 AC-5: a pinned person page shows only the person's name, with no grey parent; a plain subpage keeps it.
+    [Fact]
+    public async Task Pinned_PersonPage_NoParent_SubpageKeepsIt()
+    {
+        data.WriteNote("people", "# people\n");
+        data.WriteFile(Path.Combine("people", "Anna.md"), "# Anna\n");
+        data.WriteNote("X", "# X\n");
+        data.WriteFile(Path.Combine("X", "Y.md"), "# Y\n");
+        data.WritePinned("people/Anna", "X/Y");
+
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+
+        IReadOnlyList<IElement> rows = cut.FindAll("ul.pinned-notes button.name");
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("Anna", rows[0].TextContent);
+        Assert.Equal("people/Anna", rows[0].GetAttribute("title"));
+        Assert.Null(rows[0].QuerySelector("span.note-parent"));
+        Assert.Equal("X/Y", rows[1].GetAttribute("title"));
+        Assert.Equal("X", rows[1].QuerySelector("span.note-parent")!.TextContent);
     }
 
     // 278 AC-5: the pinned list sits above the recent list, in pinned order; an entry naming no note is left out.
@@ -880,7 +1013,7 @@ public sealed class NotesPanelTests : IDisposable
         await data.RefreshAsync();
         IRenderedComponent<NotesPanel> cut = data.Bunit.Render<NotesPanel>(p => p.Add(n => n.OnOpen, (string name) => opened.Add(name)));
 
-        await cut.Find("ul.pinned-notes button.name[title='Meetings/Meeting 1']").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "ul.pinned-notes button.name[title='Meetings/Meeting 1']");
 
         Assert.Equal(["Meetings/Meeting 1"], opened);
     }
@@ -916,4 +1049,170 @@ public sealed class NotesPanelTests : IDisposable
             ["Plan", "Meetings/Meeting 1"],
             cut.FindAll("ul.recent-notes button.name").Select(b => b.GetAttribute("title")!).ToArray());
     }
+
+    // 451 AC-5: pinned rows are draggable, recent rows are not; dragging C onto A re-renders C, A, B and writes it.
+    [Fact]
+    public async Task Pinned_DragOntoRow_MovesAndWrites()
+    {
+        data.WriteNote("A", "a");
+        data.WriteNote("B", "b");
+        data.WriteNote("C", "c");
+        data.WriteNote("R", "r");
+        data.WriteRecent("R");
+        data.WritePinned("A", "B", "C");
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        WaitPinnedOrder(cut, "A", "B", "C");
+
+        Assert.All(cut.FindAll("ul.pinned-notes > li"), li => Assert.Equal("true", li.GetAttribute("draggable")));
+        IElement recent = Assert.Single(cut.FindAll("ul.recent-notes > li"));
+        Assert.Null(recent.GetAttribute("draggable"));
+
+        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+
+        WaitPinnedOrder(cut, "C", "A", "B");
+        Assert.Equal(["C", "A", "B"], new PinnedNotesStore(data.Root).Read());
+    }
+
+    // 451 AC-5: a drop with nothing dragged (or after the drag ended) does nothing.
+    [Fact]
+    public async Task Pinned_DropWithoutDrag_NothingChanges()
+    {
+        data.WriteNote("A", "a");
+        data.WriteNote("B", "b");
+        data.WritePinned("A", "B");
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        WaitPinnedOrder(cut, "A", "B");
+        SortedDictionary<string, string> before = Files();
+
+        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await PinnedRow(cut, "B").TriggerEventAsync("ondragend", new DragEventArgs());
+        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+
+        Assert.Equal(["A", "B"], PinnedOrder(cut));
+        Assert.Equal(before, Files());
+    }
+
+    // 451 AC-6: Alt+ArrowDown on A moves it below B; Alt+ArrowUp on C moves it above B; each name carries the shortcuts.
+    [Fact]
+    public async Task Pinned_AltArrows_MoveOneRow()
+    {
+        data.WriteNote("A", "a");
+        data.WriteNote("B", "b");
+        data.WriteNote("C", "c");
+        data.WritePinned("A", "B", "C");
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        WaitPinnedOrder(cut, "A", "B", "C");
+        Assert.All(
+            cut.FindAll("ul.pinned-notes button.name"),
+            b => Assert.Equal("Alt+ArrowUp Alt+ArrowDown", b.GetAttribute("aria-keyshortcuts")));
+
+        await PinnedName(cut, "A").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
+        WaitPinnedOrder(cut, "B", "A", "C");
+        Assert.Equal(["B", "A", "C"], new PinnedNotesStore(data.Root).Read());
+
+        await PinnedName(cut, "C").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        WaitPinnedOrder(cut, "B", "C", "A");
+        Assert.Equal(["B", "C", "A"], new PinnedNotesStore(data.Root).Read());
+    }
+
+    // 451 AC-6: Alt+ArrowUp on the first row, Alt+ArrowDown on the last and ArrowDown without Alt change nothing.
+    [Fact]
+    public async Task Pinned_ArrowsAtTheEnds_OrWithoutAlt_NothingChanges()
+    {
+        data.WriteNote("A", "a");
+        data.WriteNote("B", "b");
+        data.WriteNote("C", "c");
+        data.WritePinned("A", "B", "C");
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        WaitPinnedOrder(cut, "A", "B", "C");
+        SortedDictionary<string, string> before = Files();
+
+        await PinnedName(cut, "A").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        await PinnedName(cut, "C").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
+        await PinnedName(cut, "A").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowDown" });
+
+        Assert.Equal(["A", "B", "C"], PinnedOrder(cut));
+        Assert.Equal(before, Files());
+    }
+
+    // 451 AC-7: with an entry that names no note, the key move of B up and the drop of B on A both give B, A, Gone.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pinned_EntryNamingNoNote_KeepsItsPlace(bool drop)
+    {
+        data.WriteNote("A", "a");
+        data.WriteNote("B", "b");
+        data.WritePinned("A", "Gone", "B");
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        WaitPinnedOrder(cut, "A", "B");
+
+        if (drop)
+        {
+            await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
+            await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        }
+        else
+        {
+            await PinnedName(cut, "B").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        }
+
+        WaitPinnedOrder(cut, "B", "A");
+        Assert.Equal(["B", "A", "Gone"], new PinnedNotesStore(data.Root).Read());
+    }
+
+    // 451 AC-8: a drop or key move that fails to write shows the red result line; the rows keep their order. The next
+    // move that succeeds clears it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pinned_MoveFails_RedLine_OrderKept(bool drop)
+    {
+        data.WriteNote("A", "a");
+        data.WriteNote("B", "b");
+        data.WritePinned("A", "B");
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        WaitPinnedOrder(cut, "A", "B");
+        string file = Path.Combine(data.Root, PinnedNotesStore.FileName);
+        File.Delete(file);
+        Directory.CreateDirectory(file);
+
+        if (drop)
+        {
+            await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
+            await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        }
+        else
+        {
+            await PinnedName(cut, "B").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        }
+
+        Bar.WaitForAssertion(() => Assert.Equal("Can't write pinned.json.", data.StatusBar.Text), Wait);
+        IElement line = Bar.Find(".main-status");
+        Assert.True(line.ClassList.Contains("red"));
+        Assert.Equal("status", line.GetAttribute("role"));
+        Assert.Equal(["A", "B"], PinnedOrder(cut));
+        Assert.Equal(["A", "B"], data.State!.Pinned);
+
+        Directory.Delete(file);
+        await PinnedName(cut, "B").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+
+        WaitPinnedOrder(cut, "B", "A");
+        Bar.WaitForAssertion(() => Assert.Equal(string.Empty, data.StatusBar.Text), Wait);
+        Assert.Empty(cut.FindAll("p.pinned-result"));
+    }
+
+    private static string[] PinnedOrder(IRenderedComponent<NotesPanel> cut) =>
+        cut.FindAll("ul.pinned-notes button.name").Select(b => b.GetAttribute("title")!).ToArray();
+
+    private static void WaitPinnedOrder(IRenderedComponent<NotesPanel> cut, params string[] names) =>
+        cut.WaitForAssertion(() => Assert.Equal(names, PinnedOrder(cut)), Wait);
+
+    private static IElement PinnedRow(IRenderedComponent<NotesPanel> cut, string name) =>
+        cut.Find($"ul.pinned-notes button.name[title='{name}']").ParentElement!;
+
+    private static IElement PinnedName(IRenderedComponent<NotesPanel> cut, string name) =>
+        cut.Find($"ul.pinned-notes button.name[title='{name}']");
 }

@@ -81,9 +81,11 @@ internal sealed record ActionResult
         EditableNote? note = null,
         DateOnly? nextDue = null,
         IReadOnlyList<AttachmentLine>? attached = null,
-        string? name = null)
+        string? name = null,
+        DecisionEdits? decisions = null)
     {
         Name = name;
+        Decisions = decisions;
         Kind = kind;
         Reason = reason;
         Text = text;
@@ -94,6 +96,12 @@ internal sealed record ActionResult
 
     /// <summary>For <see cref="DesktopActions.RenameNote"/> when done: the note's new full name; else <c>null</c>.</summary>
     public string? Name { get; }
+
+    /// <summary>
+    /// For a <see cref="DesktopActions.SaveNote"/> that numbered or removed <c>#!d</c> markers (job 343): the edits, whose
+    /// <see cref="DecisionEdits.Text"/> is what was saved; else <c>null</c>.
+    /// </summary>
+    public DecisionEdits? Decisions { get; }
 
     /// <summary>For <see cref="DesktopActions.AttachFiles"/>: one line per dropped file, in drop order; else <c>null</c>.</summary>
     public IReadOnlyList<AttachmentLine>? Attached { get; }
@@ -240,6 +248,12 @@ internal sealed class DesktopActions
     public const string FetchTitlesOnText = "Page titles on.";
     public const string FetchTitlesOffText = "Page titles off.";
     public const string SettingsNotSavedText = "Can't save settings.json.";
+
+    /// <summary>The red status text when the sidebar layout couldn't be saved (job 490).</summary>
+    public const string SidebarsNotSavedText = "Can't save the sidebar layout.";
+    public const string ThemeSystemText = "Theme: System.";
+    public const string ThemeLightText = "Theme: Light.";
+    public const string ThemeDarkText = "Theme: Dark.";
     public const string RepositoryBlankText = "Type a folder path.";
     public const string RepositoryRelativeText = "Type an absolute folder path.";
     public const string RepositoryTooLongText = "A folder path can be at most 400 characters.";
@@ -290,6 +304,8 @@ internal sealed class DesktopActions
     private readonly TodoStore todos;
     private readonly DesktopState state;
     private readonly INoteLauncher launcher;
+    private readonly IUrlLauncher? urlLauncher;
+    private readonly ITimesRunner? timesRunner;
     private readonly CalendarLink? calendarLink;
     private readonly CalendarFeed? calendarFeed;
     private readonly Func<DateTime> localNow;
@@ -331,8 +347,12 @@ internal sealed class DesktopActions
         CalendarStore? calendar = null,
         string? timesFolder = null,
         INotifier? notifier = null,
-        IScreenCapture? screenCapture = null)
+        IScreenCapture? screenCapture = null,
+        IUrlLauncher? urlLauncher = null,
+        ITimesRunner? timesRunner = null)
     {
+        this.timesRunner = timesRunner;
+        this.urlLauncher = urlLauncher;
         this.screenCapture = screenCapture;
         this.notifier = notifier;
         this.localNow = localNow ?? (() => DateTime.Now);
@@ -395,6 +415,33 @@ internal sealed class DesktopActions
 
     /// <summary>The answer of <see cref="AutoDayEnd"/> when <c>settings.json</c> can't be read or written.</summary>
     public const string SettingsUnreadableText = "Can't read settings.json. The day was not closed automatically.";
+
+    /// <summary>Job 343: the red line while no decision numbers are left (<see cref="DesktopState.DecisionNumbersRanOut"/>).</summary>
+    public const string DecisionNumbersRanOutText =
+        "No decision numbers are left, so new !d markers stay unnumbered.";
+
+    /// <summary>Job 349: the notice after saving a note whose <c>decision-folder::</c> line names another folder.</summary>
+    public const string DecisionForeignText = "Decisions in notes from another folder are not numbered.";
+
+    /// <summary>
+    /// Job 349: what a save did to the note's decision markers that the user should know, or <c>null</c>: markers left
+    /// as typed because no numbers are left (<see cref="DecisionNumbersRanOutText"/>), or a note from another folder
+    /// that is never numbered (<see cref="DecisionForeignText"/>). Fixed texts only, never note text.
+    /// </summary>
+    public static string? DecisionNoticeText(DecisionEdits? decisions)
+    {
+        if (decisions is null)
+        {
+            return null;
+        }
+
+        if (decisions.Foreign)
+        {
+            return DecisionForeignText;
+        }
+
+        return decisions.Unnumbered > 0 ? DecisionNumbersRanOutText : null;
+    }
 
     /// <summary>The red line when the top-level <c>briefings</c> note is sensitive.</summary>
     public const string BriefingSensitiveText = Briefing.FolderName + " is sensitive, so no briefing can be written.";
@@ -461,6 +508,9 @@ internal sealed class DesktopActions
     /// <summary>The red line when an attachment link can't be opened.</summary>
     public static string OpenAttachmentText(string name) => $"Can't open {name}.";
 
+    /// <summary>The red line when a web link can't be (or may not be) opened (job 354).</summary>
+    public const string OpenWebLinkText = "Can't open this link.";
+
     /// <summary>The red line when a delete fails.</summary>
     public static string DeleteFailedText(string name) => $"Can't delete {name}.";
 
@@ -522,6 +572,12 @@ internal sealed class DesktopActions
 
     /// <summary>The red line when the file to import is missing (or is a folder).</summary>
     public static string NoSuchFileText(string path) => $"No such file: {path}";
+
+    /// <summary>The red line when the file to import is empty or not a regular file (a FIFO, a device).</summary>
+    public static string ImportSpecialText(string path) => $"Can't import an empty or special file: {path}";
+
+    /// <summary>The red line when the file to import doesn't end in <c>.md</c> (see <see cref="NoteStore.IsImportSource"/>).</summary>
+    public static string ImportNotMarkdownText(string path) => $"Can't import a file that isn't .md: {path}";
 
     /// <summary>The red line when the file to import is over <see cref="NoteStore.MaxImportBytes"/>.</summary>
     public static string ImportTooLargeText(string path) => $"Can't import a file over 5 MB: {path}";
@@ -957,6 +1013,9 @@ internal sealed class DesktopActions
     /// previous bytes kept as a version), up to <see cref="LinkUpdateTries"/> tries when it changed on disk. Done
     /// texts: <see cref="RenamedText"/>, <see cref="RenamedLinksText"/>, or <see cref="ActionReason.LinksLeft"/> with
     /// <see cref="LinksLeftText"/>. The result's <see cref="ActionResult.Name"/> is the new full name when done.
+    /// Job 353: a first line <c># &lt;old name&gt;</c> (<see cref="NoteTitleLine.Rewrite"/>) is rewritten to the new
+    /// name, a plain note in the same history save as its own links (never counted as a link update), a sensitive one
+    /// in memory before it is sealed.
     /// </summary>
     public Task<ActionResult> RenameNote(string name, string newTitle, Confirmation? confirmed) =>
         Run(() => RenameNoteNow(name, newTitle, confirmed));
@@ -985,6 +1044,21 @@ internal sealed class DesktopActions
     /// note's full name when done.
     /// </summary>
     public Task<ActionResult> CreateSubpage(string parent, string title) => Run(() => CreateSubpageNow(parent, title));
+
+    /// <summary>
+    /// Creates the note <paramref name="title"/> under the appointment page <c>Meetings/&lt;title part&gt;</c> of
+    /// <paramref name="appointment"/> (job 397), the parent of its dated meeting notes. The title is checked first with
+    /// the <see cref="CreateSubpage"/> rules (the <see cref="NoteStore.ValidateTitle"/> text; with a title part of at most
+    /// <see cref="MeetingNote.MaxTitlePart"/> the full name stays under <see cref="NoteStore.MaxNameLength"/>, which
+    /// <see cref="CreateSubpage"/>'s code still checks); a sensitive top-level <c>Meetings</c> is
+    /// Refused/<see cref="ActionReason.Locked"/> with <see cref="NoSubpagesText"/>; none of these writes anything or
+    /// asks for a key. Otherwise the missing <c>Meetings</c> and <c>Meetings/&lt;part&gt;</c> are created through
+    /// <see cref="MeetingNote.EnsurePage"/> and the note through <see cref="CreateSubpage"/>'s code, with its texts (a
+    /// sibling with that title, in any case, is Refused/<see cref="ActionReason.Exists"/>). A failed write is Failed
+    /// with <see cref="CreateFailedText"/>; parents made before it stay. The result's text is the full name when done.
+    /// </summary>
+    public Task<ActionResult> CreateAppointmentNote(Appointment appointment, string title) =>
+        Run(() => CreateAppointmentNoteNow(appointment, title));
 
     /// <summary>
     /// Creates the note a clicked <c>[[link]]</c> to a missing note names. The name is the note part of
@@ -1083,6 +1157,22 @@ internal sealed class DesktopActions
     /// </summary>
     public Task<ActionResult> RemoveRepository(string folder) => Run(() => RemoveRepositoryNow(folder));
 
+    /// <summary>
+    /// Activates Suite Pro (job 367): the key is trimmed, verified against this build's table and revocations, written
+    /// to the licence store and then to <c>activation.json</c>. Refused with nothing stored: empty
+    /// (<see cref="DesktopText.ProEmptyKeyText"/>), a key that does not verify (<see cref="DesktopText.ProKeyRefusedText"/>
+    /// with the fixed reason), an OS without a store and the store's own refusal (the shared <c>dotnet</c> host). A
+    /// failed file write removes the stored key again. The key never appears in a result. No refresh: Settings reloads
+    /// its own line.
+    /// </summary>
+    public Task<ActionResult> ActivatePro(string key) => Run(() => ActivateProNow(key), refresh: false);
+
+    /// <summary>
+    /// Removes the Suite Pro licence (job 367): the stored key, then <c>activation.json</c>. Needs a
+    /// <see cref="Confirmation"/>. No refresh.
+    /// </summary>
+    public Task<ActionResult> RemovePro(Confirmation? confirmation) => Run(() => RemoveProNow(confirmation), refresh: false);
+
     /// <summary>The name of today's daily note (<see cref="DailyNote.NameFor"/>), by the injected local clock.</summary>
     public string DailyNoteName() => DailyNoteName(DateOnly.FromDateTime(localNow()));
 
@@ -1097,6 +1187,46 @@ internal sealed class DesktopActions
     /// result's text is the note's name when done, else <see cref="MeetingNote.WriteFailedText"/>.
     /// </summary>
     public Task<ActionResult> OpenMeetingNote(Appointment appointment) => Run(() => OpenMeetingNoteNow(appointment));
+
+    /// <summary>
+    /// The appointment <c>/meeting</c> picks (job 381): <see cref="MeetingNote.Select"/> on the injected local clock, so
+    /// a blank argument is the current or next appointment; <c>null</c> with the CLI's error text otherwise.
+    /// </summary>
+    public Appointment? SelectMeeting(IReadOnlyList<Appointment> appointments, string argument, out string? error) =>
+        MeetingNote.Select(appointments, argument, localNow(), out error);
+
+    /// <summary>
+    /// Books <paramref name="appointment"/> as a Times checkpoint (job 381) once the user said <c>Book</c> in the
+    /// <see cref="ConfirmDialog"/>: <see cref="MeetingNote.BookingArguments"/> (the first work item of the note
+    /// <paramref name="noteName"/>, read only, against Times' quicklist) through the <see cref="ITimesRunner"/>, never a
+    /// shell. Done with <see cref="MeetingNote.BookedText"/>, else Failed with the CLI's text; without a confirmation,
+    /// or for an all-day appointment, Refused and nothing runs. Nothing in the data folder is written.
+    /// </summary>
+    public Task<ActionResult> BookMeeting(Appointment appointment, string noteName, Confirmation? confirmed) =>
+        confirmed is null
+            ? Task.FromResult(Refused(ActionReason.NotConfirmed, NotConfirmedText))
+            : Run(() => BookMeetingNow(appointment, noteName), refresh: false);
+
+    /// <summary>
+    /// Books <paramref name="action"/> in Times from the sidebar's Times panel (job 383) at the injected local clock's
+    /// time (<c>H:mm</c>): <see cref="TimesBooking.Arguments"/> through the <see cref="ITimesRunner"/>, never a shell; a
+    /// missing runner or one that throws counts as <see cref="TimesBooking.NotFoundText"/>. A checkpoint takes the
+    /// quicklist <paramref name="workItemPosition"/> (1-based; the caller keeps it within the quicklist it showed,
+    /// Times checks the number itself) and <paramref name="name"/>; a name that is blank after
+    /// <see cref="TimesBooking.CleanName"/> is Refused/<see cref="ActionReason.Invalid"/> with
+    /// <see cref="TimesBooking.NameBlankText"/> and nothing runs. Done with <see cref="TimesBooking.BookedText"/>, else
+    /// Failed with <see cref="TimesBooking.Outcome"/>'s text. Nothing in the data folder or Times' folder is written
+    /// here; Times writes its own folder.
+    /// </summary>
+    public Task<ActionResult> BookTimes(TimesAction action, int? workItemPosition = null, string? name = null)
+    {
+        if (action == TimesAction.Checkpoint && TimesBooking.CleanName(name).Length == 0)
+        {
+            return Task.FromResult(Refused(ActionReason.Invalid, TimesBooking.NameBlankText));
+        }
+
+        return Run(() => BookTimesNow(action, workItemPosition, name), refresh: false);
+    }
 
     /// <summary>
     /// Makes sure today's daily note (<see cref="DailyNoteName"/>, the day from the injected local clock) exists
@@ -1219,6 +1349,31 @@ internal sealed class DesktopActions
     public Task<ActionResult> ConvertTodoMarkers() => Run(ConvertTodoMarkersNow, refresh: false);
 
     /// <summary>
+    /// The one-time move of job 343's <c>#!d</c> markers to <c>!d &lt;prefix&gt;-&lt;n&gt;</c> (job 349), called only by
+    /// <c>Program.cs</c> at start, after the todo marker conversion and before the watcher, the first refresh and the
+    /// first numbering: <see cref="DesktopState.MigrateDecisions"/> (with the history, so every rewritten note keeps its
+    /// old bytes as a version). Done/<see cref="ActionReason.Unchanged"/> when the folder was migrated already or no
+    /// note changed, Done when notes changed, Failed/<see cref="ActionReason.WriteFailed"/> when a note failed (the
+    /// next start runs again) or the folder id can't be read. No text. Never refreshes or throws.
+    /// </summary>
+    public Task<ActionResult> MigrateDecisions() => Run(MigrateDecisionsNow, refresh: false);
+
+    /// <summary>The test hook of <see cref="MigrateDecisions"/>: called with each note's name before its save.</summary>
+    internal Action<string>? BeforeDecisionMigrationSave { get; set; }
+
+    private ActionResult MigrateDecisionsNow()
+    {
+        if (state.MigrateDecisions(BeforeDecisionMigrationSave) is not { } result || result.Failed.Count > 0)
+        {
+            return new ActionResult(ActionKind.Failed, ActionReason.WriteFailed, string.Empty);
+        }
+
+        return result.Notes > 0
+            ? new ActionResult(ActionKind.Done, ActionReason.None, string.Empty)
+            : new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+    }
+
+    /// <summary>
     /// Moves the note <paramref name="name"/> and its subpages under the note <paramref name="newParent"/> (matched
     /// through <see cref="NoteStore.TryFind"/> only, never a path; blank = the top level) through
     /// <see cref="NoteStore.Move"/>. Already there gives <see cref="ActionReason.Unchanged"/> (done, nothing written,
@@ -1237,14 +1392,16 @@ internal sealed class DesktopActions
     /// Records that the note <paramref name="name"/> (a full name) was opened (job 240): it moves to the front of
     /// <see cref="DesktopState.Recent"/> right away, then, off the calling thread, <see cref="DesktopState.Changed"/> is
     /// raised and <c>recent.json</c> is written. Runs outside the one-at-a-time gate, so it is never refused as Busy;
-    /// never refreshes, never rescans the notes folder and never throws. A name that could not name a note is ignored.
+    /// never refreshes, never rescans the notes folder and never throws. A name that could not name a note, or a person
+    /// page (job 338), is ignored.
     /// A failed write is swallowed and the in-memory list stays. The task ends after the write.
     /// </summary>
     public Task RecordOpened(string name)
     {
         try
         {
-            if (!RecentNotes.IsValidName(name))
+            // 338: a person page never enters the list, so opening one changes nothing and writes nothing.
+            if (People.PersonOf(name) is not null || !RecentNotes.IsValidName(name))
             {
                 return Task.CompletedTask;
             }
@@ -1374,6 +1531,42 @@ internal sealed class DesktopActions
         return new ActionResult(ActionKind.Done, ActionReason.None, name);
     }
 
+    /// <summary>
+    /// Moves the pinned note <paramref name="name"/> to the place of the pinned note <paramref name="target"/>
+    /// (<see cref="PinnedNotes.Move"/>, job 451) and writes <c>pinned.json</c>. Done with the name; Done/
+    /// <see cref="ActionReason.Unchanged"/> when the names are equal or either is not pinned, nothing written. A failed
+    /// write is Failed (<see cref="PinWriteFailedText"/>) and leaves the in-memory order as it was (the file is written
+    /// first). Raises <see cref="DesktopState.Changed"/> after a change; never refreshes.
+    /// </summary>
+    public Task<ActionResult> MovePinned(string name, string target) => Run(() => MovePinnedNow(name, target), refresh: false);
+
+    private ActionResult MovePinnedNow(string name, string target)
+    {
+        lock (pinnedWriteGate)
+        {
+            IReadOnlyList<string> current = state.Pinned;
+            IReadOnlyList<string> next = PinnedNotes.Move(current, name, target);
+            if (next.SequenceEqual(current, StringComparer.Ordinal))
+            {
+                return new ActionResult(ActionKind.Done, ActionReason.Unchanged, name);
+            }
+
+            try
+            {
+                pinnedStore.Write(next);
+            }
+            catch (Exception)
+            {
+                return Failed(ActionReason.WriteFailed, PinWriteFailedText);
+            }
+
+            state.ChangePinned(_ => next);
+        }
+
+        state.RaiseChanged();
+        return new ActionResult(ActionKind.Done, ActionReason.None, name);
+    }
+
     // Changes the pinned list after a rename, move, merge or delete (on the action's worker thread) and writes it when
     // it changed. Never throws; a failed write is swallowed and the in-memory list follows the note anyway.
     private void ChangePinned(Func<IReadOnlyList<string>, IReadOnlyList<string>> step)
@@ -1417,13 +1610,33 @@ internal sealed class DesktopActions
         Run(() => AttachFilesNow(name, count, files), refresh: false);
 
     /// <summary>
+    /// Stores the pictures pasted into the plain note <paramref name="name"/> (job 435) with the <see cref="AttachFiles"/>
+    /// rules (sensitive or missing note, <see cref="NoteAttachments.MaxFilesPerDrop"/>, 10 MB), but under the name
+    /// <c>paste-yyyyMMdd-HHmmss.&lt;ext&gt;</c> from the local clock, the extension taken from the sniffed bytes
+    /// (<c>png</c>, <c>jpg</c>, <c>gif</c>, <c>webp</c>); the clipboard's name is never used. Bytes that are none of these
+    /// four images are refused with <see cref="AttachUnsupportedText"/>. A clash gets <c>-2</c>.. through
+    /// <see cref="NoteAttachments.Add"/>. Never touches the note file or <c>context.db</c> and never refreshes.
+    /// </summary>
+    public Task<ActionResult> PasteImages(string name, int count, IReadOnlyList<DroppedFile> files) =>
+        Run(() => PasteImagesNow(name, count, files), refresh: false);
+
+    /// <summary>
     /// Opens the attachment PDF the link <paramref name="src"/> of the plain note <paramref name="name"/> points to in
     /// the system viewer: <see cref="INoteLauncher.Launch"/> once, only with a path <see cref="NoteAttachments.TryResolve"/>
-    /// accepted as a PDF; anything else is Refused <c>Can't open &lt;name&gt;.</c> (Failed when the launcher throws).
-    /// Never writes or refreshes.
+    /// accepted as a PDF, or (job 384) as an Excalidraw drawing that the note's own text links among its
+    /// <see cref="NoteAttachments.DrawingSources"/>; anything else is Refused <c>Can't open &lt;name&gt;.</c> (Failed when
+    /// the launcher throws). Never writes or refreshes.
     /// </summary>
     public Task<ActionResult> OpenAttachment(string name, string src) =>
         Run(() => OpenAttachmentNow(name, src), refresh: false);
+
+    /// <summary>
+    /// Opens the web link <paramref name="href"/> (a Cmd/Ctrl+click in the editor, job 354) in the default browser or
+    /// mail app: <see cref="IUrlLauncher.Open"/> once, only with a <see cref="Uri"/> <see cref="WebLink.TryParse"/>
+    /// accepted; anything else is Refused <see cref="OpenWebLinkText"/> (Failed when the launcher throws). Never goes
+    /// through the <see cref="INoteLauncher"/>, never writes and never refreshes.
+    /// </summary>
+    public Task<ActionResult> OpenWebLink(string? href) => Run(() => OpenWebLinkNow(href), refresh: false);
 
     /// <summary>
     /// Opens the crash folder of <paramref name="hint"/> in the OS file manager through the <see cref="INoteLauncher"/>
@@ -1724,6 +1937,78 @@ internal sealed class DesktopActions
 
         return new ActionResult(ActionKind.Done, ActionReason.None, on ? FetchTitlesOnText : FetchTitlesOffText);
     }
+
+    /// <summary>
+    /// Stores the theme (job 341, <c>"appearance":{"theme":…}</c> in <c>settings.json</c>, every other property kept).
+    /// Done with <see cref="ThemeSystemText"/>, <see cref="ThemeLightText"/> or <see cref="ThemeDarkText"/>; a file that
+    /// can't be read, would be too large or can't be written is not changed: Refused or Failed with
+    /// <see cref="SettingsNotSavedText"/>.
+    /// </summary>
+    public Task<ActionResult> SetTheme(AppTheme theme) => Run(() => SetThemeNow(theme));
+
+    private ActionResult SetThemeNow(AppTheme theme)
+    {
+        try
+        {
+            settings.SaveTheme(theme);
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SettingsNotSavedText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SettingsNotSavedText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SettingsNotSavedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, ThemeText(theme));
+    }
+
+    /// <summary>
+    /// Stores the sidebar layout (job 490, <c>"sidebars"</c> in <c>settings.json</c>, every other property kept) without
+    /// a refresh: no note or todo changes. Done with an empty text; a width out of bounds is Refused, a file that can't be
+    /// read, would be too large or can't be written is not changed: Refused or Failed, all with
+    /// <see cref="SidebarsNotSavedText"/>.
+    /// </summary>
+    public Task<ActionResult> SetSidebars(SidebarLayout layout) => Run(() => SetSidebarsNow(layout), refresh: false);
+
+    private ActionResult SetSidebarsNow(SidebarLayout layout)
+    {
+        try
+        {
+            settings.SaveSidebars(layout);
+        }
+        catch (ArgumentException)
+        {
+            return Refused(ActionReason.Invalid, SidebarsNotSavedText);
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SidebarsNotSavedText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SidebarsNotSavedText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SidebarsNotSavedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, string.Empty);
+    }
+
+    /// <summary>The Done text for <paramref name="theme"/>.</summary>
+    public static string ThemeText(AppTheme theme) => theme switch
+    {
+        AppTheme.Light => ThemeLightText,
+        AppTheme.Dark => ThemeDarkText,
+        _ => ThemeSystemText,
+    };
 
     /// <summary>The notification and result text for a screenshot that was not stored: <c>Screenshot not saved: &lt;reason&gt;.</c></summary>
     public static string ScreenshotNotSavedText(string reason) => $"Screenshot not saved: {reason}.";
@@ -2343,11 +2628,21 @@ internal sealed class DesktopActions
 
         try
         {
+            // Job 343: bare #!d markers get their numbers (reserved before the write, so a failed write only leaves a
+            // gap) and markers owned by another note go; an unreadable index saves the text as typed.
+            DecisionEdits? decisions = state.NumberDecisions(opened.Name, text);
+            if (decisions is not null && System.Text.Encoding.UTF8.GetByteCount(decisions.Text) > MaxNoteBytes)
+            {
+                decisions = null;
+            }
+
+            text = decisions?.Text ?? text;
             NoteHistory? history = KeepsVersion(opened, auto) ? state.HistoryStore : null;
             NoteSaveResult saved = notes.SaveIfUnchanged(opened, text, out EditableNote? savedNote, history);
             return saved switch
             {
-                NoteSaveResult.Saved => new ActionResult(ActionKind.Done, ActionReason.None, opened.Name, savedNote),
+                NoteSaveResult.Saved => new ActionResult(
+                    ActionKind.Done, ActionReason.None, opened.Name, savedNote, decisions: decisions),
                 NoteSaveResult.Unchanged => new ActionResult(ActionKind.Done, ActionReason.Unchanged, opened.Name, opened),
                 NoteSaveResult.ChangedOnDisk => Refused(ActionReason.ChangedOnDisk, ChangedOnDiskText(opened.Name)),
                 NoteSaveResult.TooLarge => Refused(ActionReason.Invalid, TooLargeText(opened.Name)),
@@ -2485,7 +2780,13 @@ internal sealed class DesktopActions
                 return Refused(ActionReason.Exists, CaptureSensitiveText);
             }
 
-            return Inbox.Capture(notes, cleaned, localNow(), BeforeCaptureSave) switch
+            CaptureResult captured = Inbox.Capture(notes, cleaned, localNow(), BeforeCaptureSave);
+            if (captured == CaptureResult.Captured)
+            {
+                NumberWritten(Inbox.NoteName);
+            }
+
+            return captured switch
             {
                 CaptureResult.Captured => new ActionResult(ActionKind.Done, ActionReason.None, CapturedText),
                 CaptureResult.TooLarge => Refused(ActionReason.Invalid, CaptureTooLargeText),
@@ -2533,7 +2834,8 @@ internal sealed class DesktopActions
 
                 EditableNote opened = notes.ReadForEdit(found);
                 BeforeNoteTodaySave?.Invoke(attempt);
-                NoteSaveResult result = notes.SaveIfUnchanged(opened, Appended(opened.Text, line), out _, state.HistoryStore);
+                NoteSaveResult result = notes.SaveIfUnchanged(
+                    opened, Numbered(found.Name, Appended(opened.Text, line)), out _, state.HistoryStore);
                 switch (result)
                 {
                     case NoteSaveResult.Saved:
@@ -2571,7 +2873,7 @@ internal sealed class DesktopActions
         NoteInfo created;
         try
         {
-            created = notes.CreateWithText(title, $"# {normalized}\n\n{item.Text}\n");
+            created = notes.CreateWithText(title, Numbered(normalized, $"# {normalized}\n\n{item.Text}\n"));
         }
         catch (NoteExistsException e)
         {
@@ -2667,7 +2969,11 @@ internal sealed class DesktopActions
                 }
 
                 EditableNote opened = notes.ReadForEdit(found);
-                NoteSaveResult result = notes.SaveIfUnchanged(opened, Appended(opened.Text, item.Text), out EditableNote? saved);
+                string appended = Appended(opened.Text, item.Text);
+                string text = Numbered(found.Name, appended);
+                // Job 351: a numbering rewrites the user's text, so the note's previous bytes are kept first.
+                NoteHistory? history = string.Equals(text, appended, StringComparison.Ordinal) ? null : state.HistoryStore;
+                NoteSaveResult result = notes.SaveIfUnchanged(opened, text, out EditableNote? saved, history);
                 switch (result)
                 {
                     case NoteSaveResult.Saved:
@@ -2776,6 +3082,20 @@ internal sealed class DesktopActions
             : new ActionResult(ActionKind.Failed, ActionReason.LineKept, TriageKeptText(target), saved);
     }
 
+    // Job 343, 349: the text an app write other than SaveNote puts into the plain note `name`: its !d markers numbered
+    // with the folder's prefix (DesktopState.NumberDecisions). As given when nothing
+    // changes, the index can't be read or the numbered text would be too large.
+    private string Numbered(string name, string text) =>
+        state.NumberDecisions(name, text) is { Changed: true } edits
+            && System.Text.Encoding.UTF8.GetByteCount(edits.Text) <= MaxNoteBytes
+            ? edits.Text
+            : text;
+
+    // Job 343, 349: after a write in Core (capture, import, the day's end, a merge) of the plain note `name`: numbers it
+    // in a second write that goes through only while the file is as it was read (else the next save numbers it). Never
+    // throws; a sealed note is never found here, so it is never numbered.
+    private void NumberWritten(string name) => state.NumberWritten(name);
+
     // The note text with "- <text>\n" appended, after a missing final newline.
     private static string Appended(string text, string line) =>
         (text.Length == 0 || text.EndsWith('\n') ? text : text + "\n") + "- " + line + "\n";
@@ -2801,7 +3121,7 @@ internal sealed class DesktopActions
         DateOnly day = DateOnly.FromDateTime(localNow());
         try
         {
-            BriefingResult result = Briefing.Ensure(notes, day, () => ComposeBriefing(day));
+            BriefingResult result = Briefing.Ensure(notes, day, () => Numbered(Briefing.NameFor(day), ComposeBriefing(day)));
             return result.Kind switch
             {
                 BriefingKind.Created => new ActionResult(ActionKind.Done, ActionReason.None, result.Name),
@@ -2827,7 +3147,7 @@ internal sealed class DesktopActions
 
         try
         {
-            BriefingResult result = Briefing.Ensure(notes, day, () => ComposeBriefing(day));
+            BriefingResult result = Briefing.Ensure(notes, day, () => Numbered(Briefing.NameFor(day), ComposeBriefing(day)));
             switch (result.Kind)
             {
                 case BriefingKind.Created:
@@ -2926,12 +3246,14 @@ internal sealed class DesktopActions
     private ActionResult EndDayNow(DateOnly day)
     {
         DayEndResult result = dayEnd.CloseDay(day);
+        NumberDayEnd(result);
         return DayEndAnswer(result, DayClosedText(result.Moved.Count, result.To));
     }
 
     private ActionResult WriteStandupNow(DateOnly day)
     {
         DayEndResult result = dayEnd.RefreshStandup(day, calendar.Zone);
+        NumberDayEnd(result);
         return result.Kind switch
         {
             DayEndKind.Done => new ActionResult(
@@ -2949,6 +3271,7 @@ internal sealed class DesktopActions
     {
         DateTime now = localNow();
         DayEndResult result = dayEnd.AutoClose(DateOnly.FromDateTime(now), now);
+        NumberDayEnd(result);
         if (result.Kind == DayEndKind.SettingsUnreadable)
         {
             return new ActionResult(
@@ -2961,6 +3284,15 @@ internal sealed class DesktopActions
         }
 
         return DayEndAnswer(result, result.Name);
+    }
+
+    // A day's end that wrote its daily note numbers it (job 343).
+    private void NumberDayEnd(DayEndResult result)
+    {
+        if (result.Changed && result.Kind == DayEndKind.Done)
+        {
+            NumberWritten(result.Name);
+        }
     }
 
     // The answer for a day's end result; a partial write still counts as a change, so the state is refreshed.
@@ -2977,6 +3309,57 @@ internal sealed class DesktopActions
             DayEndKind.TodosUnreadable => new ActionResult(failed, ActionReason.Unreadable, DayEndTodosUnreadableText),
             _ => new ActionResult(failed, ActionReason.WriteFailed, DayEndWriteFailedText(result.Name)),
         };
+    }
+
+    private ActionResult BookMeetingNow(Appointment appointment, string noteName)
+    {
+        if (appointment.AllDay)
+        {
+            return Refused(ActionReason.Invalid, MeetingNote.AllDayBookingText);
+        }
+
+        string text = string.Empty;
+        try
+        {
+            if (notes.TryOpen(noteName, out Note? note) && note is not null)
+            {
+                text = note.Text;
+            }
+        }
+        catch (Exception)
+        {
+            // No note text: no quicklist number, the booking goes on with the name only.
+        }
+
+        IReadOnlyList<string> arguments =
+            MeetingNote.BookingArguments(appointment, text, TimesProjects.Read(timesFolder));
+        TimesRunResult result = timesRunner is null
+            ? TimesRunResult.NotFound()
+            : timesRunner.Run(arguments).GetAwaiter().GetResult();
+        return MeetingNote.BookingOutcome(appointment, result, out string shown)
+            ? new ActionResult(ActionKind.Done, ActionReason.None, shown)
+            : Failed(ActionReason.None, shown);
+    }
+
+    private ActionResult BookTimesNow(TimesAction action, int? workItemPosition, string? name)
+    {
+        TimeOnly now = TimeOnly.FromDateTime(localNow());
+        IReadOnlyList<string> arguments = TimesBooking.Arguments(action, now, workItemPosition, name);
+        TimesRunResult result;
+        try
+        {
+            result = timesRunner is null
+                ? TimesRunResult.NotFound()
+                : timesRunner.Run(arguments).GetAwaiter().GetResult();
+        }
+        catch (Exception)
+        {
+            result = TimesRunResult.NotFound();
+        }
+
+        return TimesBooking.Outcome(result, out string shown)
+            ? new ActionResult(ActionKind.Done, ActionReason.None, TimesBooking.BookedText(action, now, name))
+            : Failed(ActionReason.None, shown);
     }
 
     private ActionResult OpenMeetingNoteNow(Appointment appointment)
@@ -3115,9 +3498,10 @@ internal sealed class DesktopActions
                 string oldName = source.Name;
                 ChangeRecent(list => RecentNotes.Renamed(list, oldName, renamedName));
                 ChangePinned(list => PinnedNotes.Renamed(list, oldName, renamedName));
+                state.MoveDecisionOwners(oldName, renamedName);
             }
 
-            return UpdateLinks(plan, renamedName);
+            return UpdateLinks(plan, renamedName, plain ? source.Name : null);
         }
         catch (NoteExistsException e)
         {
@@ -3136,15 +3520,26 @@ internal sealed class DesktopActions
     }
 
     // After the rename: rewrites the links in every planned note (each under its name after the rename). Never throws;
-    // a note that can't be updated is named in the LinksLeft text and the others are still updated.
-    private ActionResult UpdateLinks(LinkRenamePlan plan, string renamedName)
+    // a note that can't be updated is named in the LinksLeft text and the others are still updated. With titleFrom
+    // (the plain note's name before the rename, job 353), the renamed note's matching "# <old name>" line is rewritten
+    // in the same save as its own links, or in one save of its own when it links nowhere to itself; that save never
+    // counts as a link update, and a failed one leaves the old line (the rename stays done).
+    private ActionResult UpdateLinks(LinkRenamePlan plan, string renamedName, string? titleFrom)
     {
         int updated = 0;
         List<string> left = [];
+        if (titleFrom is not null
+            && !plan.Notes.Any(planned => string.Equals(
+                NoteLinkRewriter.Moved(planned, plan.OldName, plan.NewName) ?? planned, renamedName, StringComparison.Ordinal)))
+        {
+            _ = UpdateLinksIn(plan, renamedName, links: false, titleFrom, renamedName);
+        }
+
         foreach (string planned in plan.Notes)
         {
             string current = NoteLinkRewriter.Moved(planned, plan.OldName, plan.NewName) ?? planned;
-            switch (UpdateLinksIn(plan, current))
+            bool self = titleFrom is not null && string.Equals(current, renamedName, StringComparison.Ordinal);
+            switch (UpdateLinksIn(plan, current, links: true, self ? titleFrom : null, renamedName))
             {
                 case NoteSaveResult.Saved:
                     updated++;
@@ -3297,6 +3692,8 @@ internal sealed class DesktopActions
             string mergedName = merged.Name;
             ChangeRecent(list => RecentNotes.Removed(list, mergedName));
             ChangePinned(list => PinnedNotes.Removed(list, mergedName));
+            // Job 349: with the source gone its numbers pass to the kept note; new !d markers get numbers.
+            NumberWritten(kept.Name);
             return UpdateMergeLinks(plan, merged.Name, kept.Name);
         }
         catch (Exception)
@@ -3338,7 +3735,13 @@ internal sealed class DesktopActions
 
     // One note's link update: read, rewrite, save with the history; read again when it changed on disk in between.
     // Saved or Unchanged when done; any other value (a failed check counts as Missing) means the links are left.
-    private NoteSaveResult UpdateLinksIn(LinkRenamePlan plan, string current)
+    // With links false only the title line is rewritten (titleFrom to titleTo, NoteTitleLine) and BeforeLinkSave is
+    // not called; with titleFrom set the title line is rewritten after the links, in the same save.
+    private NoteSaveResult UpdateLinksIn(LinkRenamePlan plan, string current) =>
+        UpdateLinksIn(plan, current, links: true, null, null);
+
+    private NoteSaveResult UpdateLinksIn(
+        LinkRenamePlan plan, string current, bool links, string? titleFrom, string? titleTo)
     {
         try
         {
@@ -3350,10 +3753,16 @@ internal sealed class DesktopActions
                 }
 
                 EditableNote opened = notes.ReadForEdit(found);
-                if (!NoteLinkRewriter.TryRewrite(
-                    opened.Text, plan.Before, plan.After, plan.OldName, plan.NewName, out string rewritten))
+                string rewritten = opened.Text;
+                if (links && !NoteLinkRewriter.TryRewrite(
+                    opened.Text, plan.Before, plan.After, plan.OldName, plan.NewName, out rewritten))
                 {
                     return NoteSaveResult.Missing;
+                }
+
+                if (titleFrom is not null && titleTo is not null)
+                {
+                    rewritten = NoteTitleLine.Rewrite(rewritten, titleFrom, titleTo);
                 }
 
                 if (ReferenceEquals(rewritten, opened.Text))
@@ -3361,8 +3770,13 @@ internal sealed class DesktopActions
                     return NoteSaveResult.Unchanged;
                 }
 
-                BeforeLinkSave?.Invoke(current);
-                NoteSaveResult result = notes.SaveIfUnchanged(opened, rewritten, out _, state.HistoryStore);
+                if (links)
+                {
+                    BeforeLinkSave?.Invoke(current);
+                }
+
+                NoteSaveResult result = notes.SaveIfUnchanged(
+                    opened, Numbered(found.Name, rewritten), out _, state.HistoryStore);
                 if (result != NoteSaveResult.ChangedOnDisk)
                 {
                     return result;
@@ -3413,6 +3827,33 @@ internal sealed class DesktopActions
         {
             return Failed(ActionReason.WriteFailed, CreateFailedText);
         }
+    }
+
+    private ActionResult CreateAppointmentNoteNow(Appointment appointment, string title)
+    {
+        string normalized = NoteStore.NormalizeTitle(title);
+        string? invalid = NoteStore.ValidateTitle(normalized);
+        if (invalid is not null)
+        {
+            return Refused(ActionReason.Invalid, invalid);
+        }
+
+        NoteInfo parent;
+        try
+        {
+            if (notes.TryFindSensitive(MeetingNote.FolderName, out _))
+            {
+                return Refused(ActionReason.Locked, NoSubpagesText(MeetingNote.FolderName));
+            }
+
+            parent = MeetingNote.EnsurePage(notes, appointment);
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, CreateFailedText);
+        }
+
+        return CreateSubpageNow(parent.Name, title);
     }
 
     private ActionResult CreateLinkedNoteNow(string target)
@@ -3575,6 +4016,112 @@ internal sealed class DesktopActions
         }
     }
 
+    private ActionResult ActivateProNow(string key)
+    {
+        string trimmed = key.Trim();
+        if (trimmed.Length == 0)
+        {
+            return Refused(ActionReason.Invalid, DesktopText.ProEmptyKeyText);
+        }
+
+        Pro pro = state.Pro;
+        LicenceCheck check = pro.Check(trimmed);
+        if (check.Licence is not { } licence)
+        {
+            return Refused(ActionReason.Invalid, DesktopText.ProKeyRefusedText(check.Problem ?? LicenceKey.Malformed));
+        }
+
+        ILicenceStore store = pro.Store;
+        if (!store.IsSupported)
+        {
+            return Refused(ActionReason.NoKeys, DesktopText.ProUnsupportedText);
+        }
+
+        if (store.WriteRefusal is { } refusal)
+        {
+            return Refused(ActionReason.NoKeys, refusal);
+        }
+
+        try
+        {
+            store.Write(trimmed);
+        }
+        catch (Exception)
+        {
+            pro.Forget();
+            return Failed(ActionReason.WriteFailed, DesktopText.ProStoreFailedText);
+        }
+
+        pro.Forget();
+        try
+        {
+            state.ActivationFile?.Write(licence);
+        }
+        catch (Exception)
+        {
+            try
+            {
+                store.Delete();
+            }
+            catch (Exception)
+            {
+                return Failed(ActionReason.WriteFailed, DesktopText.ProFileFailedKeyLeftText);
+            }
+            finally
+            {
+                pro.Forget();
+            }
+
+            return Failed(ActionReason.WriteFailed, DesktopText.ProFileFailedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, DesktopText.ProActivatedText(licence.Name, licence.Until));
+    }
+
+    private ActionResult RemoveProNow(Confirmation? confirmation)
+    {
+        if (confirmation is null)
+        {
+            return Refused(ActionReason.NotConfirmed, NotConfirmedText);
+        }
+
+        Pro pro = state.Pro;
+        ILicenceStore store = pro.Store;
+        if (!store.IsSupported)
+        {
+            return Refused(ActionReason.NoKeys, DesktopText.ProUnsupportedText);
+        }
+
+        bool removed;
+        try
+        {
+            removed = store.Delete();
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, DesktopText.ProRemoveFailedText);
+        }
+        finally
+        {
+            pro.Forget();
+        }
+
+        try
+        {
+            state.ActivationFile?.Delete();
+        }
+        catch (Exception)
+        {
+            return removed
+                ? Failed(ActionReason.WriteFailed, DesktopText.ProFileLeftText)
+                : Failed(ActionReason.WriteFailed, DesktopText.ProRemoveFailedText);
+        }
+
+        return removed
+            ? new ActionResult(ActionKind.Done, ActionReason.None, DesktopText.ProRemovedText)
+            : new ActionResult(ActionKind.Done, ActionReason.Unchanged, DesktopText.ProNothingToRemoveText);
+    }
+
     private ActionResult RemoveRepositoryNow(string folder)
     {
         try
@@ -3726,6 +4273,7 @@ internal sealed class DesktopActions
                 string oldName = source.Name;
                 ChangeRecent(list => RecentNotes.Renamed(list, oldName, moved.Name));
                 ChangePinned(list => PinnedNotes.Renamed(list, oldName, moved.Name));
+                state.MoveDecisionOwners(oldName, moved.Name);
             }
 
             return new ActionResult(ActionKind.Done, ActionReason.None, moved.Name);
@@ -3825,7 +4373,54 @@ internal sealed class DesktopActions
         }
     }
 
-    private ActionResult AttachFilesNow(string name, int count, IReadOnlyList<DroppedFile> files)
+    private ActionResult AttachFilesNow(string name, int count, IReadOnlyList<DroppedFile> files) =>
+        AttachEach(name, count, files, AttachOne);
+
+    private ActionResult PasteImagesNow(string name, int count, IReadOnlyList<DroppedFile> files)
+    {
+        string stem = "paste-" + localNow().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        return AttachEach(name, count, files, (note, file) => PasteOne(note, stem, file));
+    }
+
+    // Job 435: one pasted picture, named from the paste's clock second and its sniffed bytes only.
+    private AttachmentLine PasteOne(string name, string stem, DroppedFile file)
+    {
+        string? extension = file.Bytes is null ? null : PastedExtension(file.Bytes);
+        string shown = extension is null ? stem : stem + "." + extension;
+        if (file.Size > NoteAttachments.MaxBytes || file.Bytes is { LongLength: > NoteAttachments.MaxBytes })
+        {
+            return new AttachmentLine(ActionKind.Refused, AttachTooLargeText(shown));
+        }
+
+        if (file.Bytes is null)
+        {
+            return new AttachmentLine(ActionKind.Failed, AttachFailedText(shown));
+        }
+
+        if (extension is null)
+        {
+            return new AttachmentLine(ActionKind.Refused, AttachUnsupportedText(shown));
+        }
+
+        return AttachOne(name, new DroppedFile(shown, file.Size, file.Bytes));
+    }
+
+    // The extension of a PNG, JPEG, GIF or WebP by its magic bytes (Sniff with each image extension), else null.
+    private static string? PastedExtension(byte[] bytes)
+    {
+        foreach (string extension in (string[])["png", "jpg", "gif", "webp"])
+        {
+            if (NoteAttachments.IsImage(NoteAttachments.Sniff("paste." + extension, bytes)))
+            {
+                return extension;
+            }
+        }
+
+        return null;
+    }
+
+    private ActionResult AttachEach(
+        string name, int count, IReadOnlyList<DroppedFile> files, Func<string, DroppedFile, AttachmentLine> attachOne)
     {
         try
         {
@@ -3850,7 +4445,7 @@ internal sealed class DesktopActions
         List<AttachmentLine> lines = [];
         foreach (DroppedFile file in files)
         {
-            lines.Add(AttachOne(name, file));
+            lines.Add(attachOne(name, file));
         }
 
         bool any = lines.Any(l => l.Kind == ActionKind.Done);
@@ -3873,6 +4468,17 @@ internal sealed class DesktopActions
         try
         {
             AttachmentAdd added = attachments.Add(name, file.Name, file.Bytes);
+            if (added is { Kind: AttachmentAddKind.Added, Type: AttachmentType.Excalidraw, Name: not null, Src: not null })
+            {
+                // Job 384: a drawing that renders is inserted as an image of its SVG, else as a plain link.
+                string? svg = ExcalidrawSvg.Render(file.Bytes);
+                return svg is null
+                    ? new AttachmentLine(ActionKind.Done, AttachedText(added.Name), added.Src, added.Name, false,
+                        NoteAttachments.MimeOf(added.Type), null)
+                    : new AttachmentLine(ActionKind.Done, AttachedText(added.Name), added.Src, added.Name, true,
+                        ExcalidrawSvg.Mime, Convert.ToBase64String(Encoding.UTF8.GetBytes(svg)));
+            }
+
             return added.Kind switch
             {
                 AttachmentAddKind.Added when added.Name is not null && added.Src is not null => new AttachmentLine(
@@ -3898,17 +4504,20 @@ internal sealed class DesktopActions
     {
         int slash = src.LastIndexOfAny(['/', '\\']);
         string shown = src[(slash + 1)..];
+        bool drawing = NoteAttachments.IsDrawingSrc(src);
         ResolvedAttachment? resolved;
         try
         {
-            resolved = attachments.TryResolve(name, src);
+            // Job 384: a drawing opens only when the note's own text links it.
+            resolved = !drawing || LinksDrawing(name, src) ? attachments.TryResolve(name, src) : null;
         }
         catch (Exception)
         {
             resolved = null;
         }
 
-        if (resolved is null || resolved.Type != AttachmentType.Pdf)
+        AttachmentType expected = drawing ? AttachmentType.Excalidraw : AttachmentType.Pdf;
+        if (resolved is null || resolved.Type != expected)
         {
             return Refused(ActionReason.Invalid, OpenAttachmentText(shown));
         }
@@ -3921,6 +4530,29 @@ internal sealed class DesktopActions
         catch (Exception)
         {
             return Failed(ActionReason.WriteFailed, OpenAttachmentText(shown));
+        }
+    }
+
+    // True when the plain note's text holds src among its drawing sources; reads the note, never a sensitive one.
+    private bool LinksDrawing(string name, string src) =>
+        notes.TryFind(name, out NoteInfo? note) && note is not null
+        && NoteAttachments.DrawingSources(notes.Read(note)).Contains(src, StringComparer.Ordinal);
+
+    private ActionResult OpenWebLinkNow(string? href)
+    {
+        if (urlLauncher is null || !WebLink.TryParse(href, out Uri uri))
+        {
+            return Refused(ActionReason.Invalid, OpenWebLinkText);
+        }
+
+        try
+        {
+            urlLauncher.Open(uri);
+            return new ActionResult(ActionKind.Done, ActionReason.None, string.Empty);
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, OpenWebLinkText);
         }
     }
 
@@ -3942,6 +4574,12 @@ internal sealed class DesktopActions
             if (notes.Contains(source))
             {
                 return Refused(ActionReason.Invalid, ImportInsideText);
+            }
+
+            // The dialog filter is not trusted: only a .md file is read.
+            if (!NoteStore.IsImportSource(source))
+            {
+                return Refused(ActionReason.Invalid, ImportNotMarkdownText(shown));
             }
 
             title = NoteStore.NormalizeTitle(Path.GetFileName(source));
@@ -3975,6 +4613,10 @@ internal sealed class DesktopActions
         {
             return Refused(ActionReason.Invalid, ImportTooLargeText(shown));
         }
+        catch (SpecialImportFileException)
+        {
+            return Refused(ActionReason.Invalid, ImportSpecialText(shown));
+        }
         catch (Exception)
         {
             return Failed(ActionReason.Unreadable, CantReadText(shown));
@@ -3982,14 +4624,16 @@ internal sealed class DesktopActions
 
         try
         {
-            // Replacing a note destroys its text: only with the user's confirmation. The text is the note's name.
-            if (confirmed is null && notes.TryFind(title, out NoteInfo? existing) && existing is not null)
-            {
-                return Refused(ActionReason.NotConfirmed, existing.Name);
-            }
-
-            (NoteInfo note, bool replaced) = notes.Save(title, content);
+            // Replacing a note destroys its text: only with the user's confirmation. Without one the save is
+            // create-only, so a note that appears after any check is never replaced either.
+            (NoteInfo note, bool replaced) = notes.Save(title, content, createOnly: confirmed is null);
+            NumberWritten(note.Name);
             return new ActionResult(ActionKind.Done, ActionReason.None, ImportedText(note.Name, shown, replaced));
+        }
+        catch (NoteTakenException e)
+        {
+            // The text is the note's name, for the replace question.
+            return Refused(ActionReason.NotConfirmed, e.Name);
         }
         catch (NoteExistsException e)
         {
@@ -4498,7 +5142,9 @@ internal sealed class DesktopActions
             return Refused(ActionReason.ChangedOnDisk, ChangedText(source.Name));
         }
 
-        byte[] file = SealedNote.Seal(title, SensitiveSession.ToSealedText(open, open.Text), recipients);
+        // Job 353: a matching "# <old name>" first line is rewritten in memory only, before sealing.
+        string text = NoteTitleLine.Rewrite(open.Text, source.Name, title);
+        byte[] file = SealedNote.Seal(title, SensitiveSession.ToSealedText(open, text), recipients);
         string target = Path.Combine(notes.Root, title + NoteStore.SensitiveExtension);
         try
         {
@@ -4529,7 +5175,7 @@ internal sealed class DesktopActions
         }
 
         notes.DeleteSensitive(source.Name);
-        state.Session.Open(new EditableNote(title, target, open.Text, EditableNote.Hash(file), open.HadCrlf, open.HadBom, open.LineCrlf));
+        state.Session.Open(new EditableNote(title, target, text, EditableNote.Hash(file), open.HadCrlf, open.HadBom, open.LineCrlf));
         return new ActionResult(ActionKind.Done, ActionReason.None, title);
     }
 

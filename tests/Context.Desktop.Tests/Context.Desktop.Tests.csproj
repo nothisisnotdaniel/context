@@ -5,6 +5,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- A test that runs longer than 60 s aborts the run and the log names it (VSTest hang blame, job 491).
+         No memory dump is written, so no fixture text lands in a file. -->
+    <VSTestBlameHang>true</VSTestBlameHang>
+    <VSTestBlameHangTimeout>60s</VSTestBlameHangTimeout>
+    <VSTestBlameHangDumpType>none</VSTestBlameHangDumpType>
   </PropertyGroup>
 
   <ItemGroup>
@@ -23,6 +28,10 @@
     <Compile Include="..\Context.Tests\FakeHttpHandler.cs" Link="FakeHttpHandler.cs" />
     <Compile Include="..\Context.Tests\RemovedFeature.cs" Link="RemovedFeature.cs" />
     <Compile Include="..\Context.Tests\FakeCommitLog.cs" Link="FakeCommitLog.cs" />
+    <Compile Include="..\Context.Tests\TodoArchiveFile.cs" Link="TodoArchiveFile.cs" />
+    <Compile Include="..\Context.Tests\TestLicences.cs" Link="TestLicences.cs" />
+    <Compile Include="..\Context.Tests\FakeLicenceStore.cs" Link="FakeLicenceStore.cs" />
+    <Compile Include="..\Context.Tests\FakeTimesRunner.cs" Link="FakeTimesRunner.cs" />
   </ItemGroup>
 
   <ItemGroup>

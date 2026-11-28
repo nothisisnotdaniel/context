@@ -147,7 +147,56 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#404](backlog/404-todos-page-opened-from-an-exclamation.md) Todos page opened from an exclamation-mark icon in the left sidebar → 331-todos-page-icon
 - [x] [#405](backlog/405-affiliation-as-a-comma-separated-list.md) Affiliation as a comma-separated list → 332-affiliation-list
 - [x] [#401](backlog/401-say-why-the-app-ended-in.md) Say why the app ended in the crash log → 334-exit-reason-log
-- [ ] [#103](backlog/103-meeting-flow.md) Meeting flow (after: Times#4)
+- [x] [#398](backlog/398-people-should-never-show-up-in.md) People should never show up in the recent notes list → 338-person-pages-flat
+- [x] [#377](backlog/377-dependency-list-with-licence-links.md) Dependency list with licence links → 339-dependency-licence-list
+- [x] [#310](backlog/310-choose-light-dark-or-system-theme.md) Choose light, dark or system theme in Settings → 341-theme-setting
+- [x] [#255](backlog/255-decisions-longer-than-one-line-a.md) Numbered #!d decisions: a marked paragraph, referenced as #!d1234 → 343-numbered-decisions
+- [x] [#419](backlog/419-decision-markers-app-numbered-d-with.md) Decision markers: app-numbered !d with a folder prefix, #!d references with a picker → 349-decision-folder-prefix
+- [x] [#416](backlog/416-keep-a-history-version-when-the.md) Keep a history version when the app numbers decisions → 351-decision-number-history
+- [x] [#262](backlog/262-rename-a-note-update-its-title.md) Rename a note: update its # title line too → 353-rename-updates-title
+- [x] [#257](backlog/257-web-links-work-in-the-note.md) Web links work in the note editor → 354-web-links-editor
+- [x] [#191](backlog/191-archive-done-todos-a-month-after.md) Archive done todos a month after they are done → 361-archive-done-todos
+- [x] [#77](backlog/077-quick-switcher.md) Quick switcher → 364-quick-switcher
+- [x] [#108](backlog/108-pro-licence-in-context.md) Pro licence in Context (after: Times#39) → 367-pro-licence-context
+- [x] [#454](backlog/454-fix-flaky-repository-settings-page-test.md) Fix flaky repository settings page test → 382-fix-flaky-settings-test
+- [x] [#509](backlog/509-paste-pictures-into-notes.md) Paste pictures into notes → 435-paste-pictures-notes.ac0afeedfce14720bd523830ffc78437
+- [x] [#504](backlog/504-long-lines-wrap-in-code-blocks.md) Long lines wrap in code blocks → 438-code-blocks-wrap.6805ce6deb0f40749187f79a95292a72
+- [x] [#505](backlog/505-tab-key-indents-in-code-blocks.md) Tab key indents in code blocks → 447-tab-indents-code-blocks.917164b0c5024f5d8c1ab24596218497
+- [x] [#510](backlog/510-sort-pinned-notes-by-drag-and.md) Sort pinned notes by drag and drop → 451-pinned-drag-order.428674b500794b029971364936de52ff
+- [x] [#506](backlog/506-always-visible-status-bar-for-feedback.md) Always-visible status bar for feedback messages → 455-status-bar-feedback.6ce4016f7e024aa28109de18e4727b3a
+- [x] [#490](backlog/490-attendees-by-role-on-the-appointment.md) Attendees by role on the appointment page → 483-attendees-by-role.7e6bcb6115c34d74ab8fe7e19bd682ff
+- [x] [#493](backlog/493-show-note-todos-on-the-person.md) Show note todos on the person's page → 487-person-note-todos.67b86604ce9643509d12bed49684c969
+- [x] [#495](backlog/495-checkbox-icon-for-todos-and-the.md) Checkbox icon for Todos, and the ! button opens the decision overview → 488-todo-checkbox-decisions-button.5a0356d9890440c29c256f1650cdaf07
+- [x] [#503](backlog/503-middle-bar-stays-in-place-while.md) Middle bar stays in place while the note scrolls → 489-middle-bar-sticky.001d9c2090bd4cb388735a46c69f941d
+- [x] [#507](backlog/507-resizable-and-collapsible-sidebars.md) Resizable and collapsible sidebars → 490-resizable-sidebars.8c566ce65db54dc2bc0011fe4e3162c6
+- [x] [#508](backlog/508-wider-search-box-with-matches-while.md) Wider search box with matches while typing → 492-wider-live-search.e2b34718d0884679b7c0cd70d48a6314
+- [ ] [#313](backlog/313-slim-claude-md-into-docs.md) Slim CLAUDE.md into docs
+- [ ] [#526](backlog/526-skip-the-ci-tests-for-backlog.md) Skip the CI tests for backlog and lessons changes (after: factory#85)
+- [ ] [#238](backlog/238-stable-tests-and-locked-restore-on.md) Stable tests and locked restore on CI
+- [ ] [#334](backlog/334-fix-flaky-sensitiveflowtests-markandmakeplain-dirt.md) Fix flaky SensitiveFlowTests.MarkAndMakePlain_Dirty_AskToSaveFirst test
+- [ ] [#335](backlog/335-fix-flaky-open-anyroute-putsitfirst-once.md) Fix flaky Open_AnyRoute_PutsItFirst_Once test
+- [ ] [#353](backlog/353-fix-flaky-record-whileanotheractionisbusy-stilllis.md) Fix flaky Record_WhileAnotherActionIsBusy_StillListed test
+- [ ] [#22](backlog/022-concurrent-todo-writes.md) Concurrent todo writes
+- [ ] [#354](backlog/354-merge-notes-refuse-the-delete-when.md) Merge notes: refuse the delete when the second history save fails
+- [ ] [#263](backlog/263-show-the-error-when-saving-on.md) Show the error when saving on window close fails
+- [ ] [#229](backlog/229-note-tree-operation-fixes.md) Note tree operation fixes
+- [stop] Auto stops here
+- [ ] [#476](backlog/476-journal-view-of-the-days-with.md) Journal view of the days with content
+- [ ] [#511](backlog/511-keep-capture-visible-in-narrow-desktop.md) Keep Capture visible in narrow desktop windows
+- [ ] [#512](backlog/512-focus-the-editor-when-the-quick.md) Focus the editor when the quick switcher reselects the current note
+- [ ] [#513](backlog/513-raise-the-contrast-of-desktop-text.md) Raise the contrast of desktop text placeholders in dark mode
+- [ ] [#514](backlog/514-size-the-top-bar-day-picker.md) Size the top-bar day picker to its calendar grid
+- [ ] [#515](backlog/515-give-sidebar-outline-links-sufficient-contrast.md) Give sidebar outline links sufficient contrast on the panel
+- [ ] [#516](backlog/516-suppress-the-browser-menu-on-non.md) Suppress the browser menu on non-editable chips inside the note editor
+- [ ] [#517](backlog/517-serve-the-bundled-mermaid-renderer-script.md) Serve the bundled Mermaid renderer script to the Windows desktop frame
+- [ ] [#518](backlog/518-restore-and-raise-the-existing-windows.md) Restore and raise the existing Windows window on repeated desktop starts
+- [ ] [#89](backlog/089-call-to-meeting-note.md) Call to meeting note
+- [h] [#462](backlog/462-check-suite-pro-licence-storage-by.md) Check Suite Pro licence storage by hand on macOS
+- [h] [#463](backlog/463-check-suite-pro-licence-storage-by.md) Check Suite Pro licence storage by hand on Windows
+- [?] [#59](backlog/059-ask-context.md) Ask Context
+- [x] [#64](backlog/064-search-across-context-and-times.md) Search across Context and Times → 379-search-context-times
+- [x] [#83](backlog/083-glossary.md) Glossary → 380-glossary-terms
+- [x] [#103](backlog/103-meeting-flow.md) Meeting flow (after: Times#4) → 381-meeting-flow
 - [x] [#234](backlog/234-release-and-ci-workflow-hardening.md) Release and CI workflow hardening → 272-release-ci-hardening
 - [x] [#113](backlog/113-refuse-removed-secret-options-after-a.md) Refuse removed secret options after a command → 273-refuse-removed-secret-options
 - [x] [#114](backlog/114-owner-only-file-mode-for-all.md) Owner-only file mode for all data files → 274-owner-only-file-mode
@@ -159,213 +208,157 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#73](backlog/073-mail-digest.md) Mail digest → 286-mail-digest
 - [x] [#75](backlog/075-todos-tied-to-meetings.md) Todos tied to meetings → 287-todos-tied-to-meetings
 - [x] [#76](backlog/076-done-log.md) Done log → 293-done-log
+- [x] [#92](backlog/092-times-inside-the-context-desktop-app.md) Times inside the Context desktop app → 383-times-desktop-panel
 - [ ] [#23](backlog/023-voice-capture-spike.md) Voice capture spike
-- [ ] [#24](backlog/024-voice-notes.md) Voice notes (after: #23)
 - [x] [#27](backlog/027-todo-dates-with-years.md) Todo dates with years → already done (job 294 closed it, no build)
+- [ ] [#24](backlog/024-voice-notes.md) Voice notes (after: #23)
 - [x] [#232](backlog/232-search-index-limits-and-accessibility.md) Search index limits and accessibility → 295-search-index-limits
 - [x] [#37](backlog/037-note-store-cleanup.md) Note store cleanup → 298-note-store-cleanup
-- [?] [#92](backlog/092-times-inside-the-context-desktop-app.md) Times inside the Context desktop app
-- [?] [#93](backlog/093-phone-companion-app.md) Phone companion app
-- [?] [#94](backlog/094-browser-extension.md) Browser extension
+- [ ] [#98](backlog/098-sharing-notes-with-key-exchange.md) Sharing notes with key exchange spike
+- [h] [#93](backlog/093-phone-companion-app.md) Phone companion app
+- [h] [#94](backlog/094-browser-extension.md) Browser extension
 - [?] [#95](backlog/095-local-ai-for-ask-context.md) Local AI for Ask Context
-- [?] [#96](backlog/096-excalidraw-drawings.md) Excalidraw drawings
+- [x] [#96](backlog/096-excalidraw-drawings.md) Excalidraw drawings → 384-excalidraw-drawings
 - [?] [#97](backlog/097-azure-devops-status.md) Azure DevOps status
-- [?] [#98](backlog/098-sharing-notes-with-key-exchange.md) Sharing notes with key exchange spike
-- [ ] [#236](backlog/236-import-refusals-and-safe-save.md) Import refusals and safe save
-- [ ] [#100](backlog/100-revisit-ac-8-texts-with-json.md) Revisit AC-8 texts with --json
+- [x] [#236](backlog/236-import-refusals-and-safe-save.md) Import refusals and safe save → 385-import-refusals-safe-save
 - [x] [#117](backlog/117-make-the-github-repo-public.md) Make the GitHub repo public
 - [ ] [#233](backlog/233-sensitive-notes-recovery-rules.md) Sensitive-notes recovery rules
 - [ ] [#129](backlog/129-pin-the-windows-certificate-by-thumbprint.md) Pin the Windows certificate by thumbprint
-- [ ] [#131](backlog/131-check-the-sensitive-setup-dialog-input.md) Check the sensitive-setup dialog input widths by eye
-- [h] [#133](backlog/133-run-the-sensitive-notes-manual-checks.md) Run the sensitive-notes manual checks on macOS and Windows
+- [h] [#464](backlog/464-run-the-sensitive-notes-manual-checks.md) Run the sensitive-notes manual checks on macOS
+- [h] [#465](backlog/465-run-the-sensitive-notes-manual-checks.md) Run the sensitive-notes manual checks on Windows
 - [ ] [#228](backlog/228-tags-and-links-panel-fixes.md) Tags and links panel fixes
 - [h] [#138](backlog/138-look-at-the-tags-and-links.md) Look at the tags and links panels in a running window
 - [ ] [#225](backlog/225-settings-calendar-link-field.md) Settings calendar link field
 - [h] [#145](backlog/145-look-at-the-notes-bar-buttons.md) Look at the notes bar buttons in a narrow sidebar
-- [h] [#146](backlog/146-check-desktop-settings-key-details-on.md) Check desktop settings key details on Windows and macOS
+- [h] [#466](backlog/466-check-desktop-settings-key-details-on.md) Check desktop settings key details on macOS
+- [h] [#467](backlog/467-check-desktop-settings-key-details-on.md) Check desktop settings key details on Windows
 - [ ] [#151](backlog/151-clear-the-capture-status-line-on.md) Clear the capture status line on new input
-- [h] [#152](backlog/152-check-the-capture-row-at-the.md) Check the capture row at the minimum window size
-- [h] [#153](backlog/153-check-the-unsaved-changes-dot-in.md) Check the unsaved-changes dot in both themes
+- [x] [#153](backlog/153-check-the-unsaved-changes-dot-in.md) Check the unsaved-changes dot in both themes
 - [ ] [#154](backlog/154-ignore-held-enter-repeats-on-a.md) Ignore held Enter repeats on a focused chip
-- [h] [#155](backlog/155-check-chip-keyboard-focus-in-the.md) Check chip keyboard focus in the desktop web view
+- [h] [#468](backlog/468-check-chip-keyboard-focus-in-the.md) Check chip keyboard focus in the desktop web view on macOS
+- [x] [#469](backlog/469-check-chip-keyboard-focus-in-the.md) Check chip keyboard focus in the desktop web view on Windows
 - [ ] [#156](backlog/156-hide-the-empty-editor-box-when.md) Hide the empty editor box when the editor fails to start
 - [ ] [#226](backlog/226-cli-and-console-todo-hints.md) CLI and console todo hints
-- [ ] [#160](backlog/160-replace-the-console-text-parity-rule.md) Replace the console text-parity rule in CLAUDE.md
 - [ ] [#235](backlog/235-signing-hardening-and-windows-signing.md) Signing hardening and Windows signing
 - [h] [#164](backlog/164-set-up-apple-signing-and-check.md) Set up Apple signing and check the first signed build
 - [h] [#167](backlog/167-check-the-first-todos-json-id.md) Check the first todos.json id migration
 - [ ] [#121](backlog/121-open-empty-notes-in-the-default.md) Open empty notes in the default editor on macOS and Linux
-- [ ] [#101](backlog/101-work-item-references.md) Work item references
+- [x] [#101](backlog/101-work-item-references.md) Work item references
 - [ ] [#91](backlog/091-windows-device-check-at-open.md) Windows device check at open
-- [ ] [#89](backlog/089-call-to-meeting-note.md) Call to meeting note
 - [ ] [#88](backlog/088-vacation-handover.md) Vacation handover
-- [ ] [#83](backlog/083-glossary.md) Glossary
 - [ ] [#67](backlog/067-email-to-note.md) Email to note
-- [ ] [#64](backlog/064-search-across-context-and-times.md) Search across Context and Times
-- [ ] [#59](backlog/059-ask-context.md) Ask Context
 - [ ] [#58](backlog/058-flagged-mail-to-the-inbox.md) Flagged mail to the inbox
 - [ ] [#56](backlog/056-one-project-list.md) One project list
-- [ ] [#42](backlog/042-label-shared-tag-rows.md) Label shared-tag rows
-- [ ] [#41](backlog/041-zone-in-calendarlinkview.md) Zone in CalendarLinkView
-- [ ] [#40](backlog/040-view-doc-tidy-ups.md) View doc tidy-ups
-- [ ] [#39](backlog/039-safe-tostring-on-all-records.md) Safe ToString on all records
 - [ ] [#34](backlog/034-clearer-calendar-display.md) Clearer calendar display
 - [ ] [#20](backlog/020-complete-checks-the-whole-todo.md) Complete checks the whole todo
-- [ ] [#21](backlog/021-test-for-a-todo-removed-elsewhere.md) Test for a todo removed elsewhere
-- [ ] [#22](backlog/022-concurrent-todo-writes.md) Concurrent todo writes
 - [ ] [#30](backlog/030-tag-help-and-input.md) Tag help and input
-- [ ] [#31](backlog/031-limit-current-rows.md) Limit /current rows
 - [ ] [#33](backlog/033-sturdier-calendar-parsing.md) Sturdier calendar parsing
-- [ ] [#38](backlog/038-core-dependency-test-tidy-ups.md) Core dependency test tidy-ups
 - [ ] [#61](backlog/061-resurfacing.md) Resurfacing
-- [ ] [#77](backlog/077-quick-switcher.md) Quick switcher
 - [ ] [#106](backlog/106-claude-code-mcp-server.md) Claude Code MCP server (after: #101; #17; Times#37)
 - [ ] [#107](backlog/107-own-cloud-sync-spike.md) Own-cloud sync spike
-- [ ] [#108](backlog/108-pro-licence-in-context.md) Pro licence in Context (after: Times#39)
 - [ ] [#109](backlog/109-install-guide-for-the-unsigned-desktop.md) Install guide for the unsigned desktop app
-- [ ] [#229](backlog/229-note-tree-operation-fixes.md) Note tree operation fixes
-- [ ] [#238](backlog/238-stable-tests-and-locked-restore-on.md) Stable tests and locked restore on CI
 - [ ] [#230](backlog/230-clean-invisible-and-control-characters-in.md) Clean invisible and control characters in text
 - [x] [#183](backlog/183-turn-a-typed-name-into-a.md) Turn a typed @[Name] into a mention chip right away (merged into #295)
 - [ ] [#237](backlog/237-code-spans-and-fences-in-tags.md) Code spans and fences in tags, links and mentions
-- [ ] [#189](backlog/189-resolve-person-aliases-without-an-allocation.md) Resolve person aliases without an allocation per mention row
 - [ ] [#190](backlog/190-show-the-unreadable-todos-line-at.md) Show the unreadable-todos line at the top of the person page
-- [ ] [#191](backlog/191-archive-done-todos-a-month-after.md) Archive done todos a month after they are done
-- [ ] [#192](backlog/192-keep-match-words-visible-next-to.md) Keep match words visible next to long related-note titles
-- [?] [#193](backlog/193-give-the-related-notes-row-a.md) Give the related-notes row a proper row header
-- [?] [#194](backlog/194-show-confirmed-overrides-of-a-cancelled.md) Show confirmed overrides of a cancelled recurring series
+- [ ] [#194](backlog/194-show-confirmed-overrides-of-a-cancelled.md) Show confirmed overrides of a cancelled recurring series
 - [ ] [#227](backlog/227-template-and-daily-note-messages.md) Template and daily note messages
-- [?] [#205](backlog/205-say-why-done-did-nothing-while.md) Say why /done did nothing while a dialog is open
 - [?] [#212](backlog/212-add-a-line-to-a-daily.md) Add a line to a daily note from the CLI
-- [?] [#214](backlog/214-say-which-versions-the-history-diff.md) Say which versions the history diff compares
-- [?] [#215](backlog/215-cap-the-total-size-of-note.md) Cap the total size of note history
-- [?] [#220](backlog/220-open-a-pdf-attachment-from-the.md) Open a PDF attachment from the keyboard
-- [?] [#221](backlog/221-stop-a-hung-reminder-notification-process.md) Stop a hung reminder notification process
-- [?] [#222](backlog/222-give-the-todo-time-field-a.md) Give the todo time field a visible label
-- [?] [#223](backlog/223-open-the-palette-with-ctrl-k.md) Open the palette with Ctrl+K from a triage text field
-- [?] [#239](backlog/239-wider-text-column-in-the-decisions.md) Wider text column in the Decisions panel
-- [?] [#240](backlog/240-cap-the-rows-read-for-the.md) Cap the rows read for the decision log
-- [?] [#241](backlog/241-see-decisions-past-the-first-100.md) See decisions past the first 100
+- [ ] [#214](backlog/214-say-which-versions-the-history-diff.md) Say which versions the history diff compares
+- [ ] [#221](backlog/221-stop-a-hung-reminder-notification-process.md) Stop a hung reminder notification process
+- [ ] [#223](backlog/223-open-the-palette-with-ctrl-k.md) Open the palette with Ctrl+K from a triage text field
+- [ ] [#239](backlog/239-wider-text-column-in-the-decisions.md) Wider text column in the Decisions panel
+- [ ] [#240](backlog/240-cap-the-rows-read-for-the.md) Cap the rows read for the decision log
+- [ ] [#241](backlog/241-see-decisions-past-the-first-100.md) See decisions past the first 100
 - [x] [#242](backlog/242-tidy-the-desktop-layout-icon-buttons.md) Tidy the desktop layout: icon buttons, no dates, set-apart capture bar → 192-tidy-desktop-layout
 - [x] [#243](backlog/243-open-triage-tags-and-settings-as.md) Open Triage, Tags and Settings as their own pages with an × close → 193-page-views-close-x
-- [ ] [#255](backlog/255-decisions-longer-than-one-line-a.md) Numbered #!d decisions: a marked paragraph, referenced as #!d1234
 - [x] [#256](backlog/256-no-prerelease-for-backlog-only-pushes.md) No prerelease for backlog-only pushes → 231-no-prerelease-backlog-pushes
-- [ ] [#257](backlog/257-web-links-work-in-the-note.md) Web links work in the note editor
-- [h] [#259](backlog/259-check-the-capture-popover-in-a.md) Check the Capture popover in a narrow window
-- [?] [#260](backlog/260-return-focus-to-the-button-after.md) Return focus to the … button after a menu item or outside click
-- [?] [#261](backlog/261-check-context-db-in-the-todo.md) Check context.db in the todo done tests for note todos
-- [ ] [#262](backlog/262-rename-a-note-update-its-title.md) Rename a note: update its # title line too
-- [ ] [#263](backlog/263-show-the-error-when-saving-on.md) Show the error when saving on window close fails
-- [h] [#264](backlog/264-check-auto-save-by-hand-in.md) Check auto save by hand in the desktop app
-- [?] [#265](backlog/265-rename-ask-again-when-the-link.md) Rename: ask again when the link count changed before Confirm
-- [?] [#266](backlog/266-tag-filters-decide-on-number-tags.md) Tag filters: decide on number tags like #1234
-- [?] [#267](backlog/267-saved-searches-icon-for-the-remove.md) Saved searches: icon for the × remove button
-- [h] [#273](backlog/273-check-outline-link-contrast-in-the.md) Check outline link contrast in the right sidebar
-- [?] [#274](backlog/274-visible-heading-for-the-sidebar-outline.md) Visible heading for the sidebar outline
-- [?] [#275](backlog/275-one-helper-for-opening-a-daily.md) One helper for opening a daily note in Main.razor
-- [?] [#276](backlog/276-feedback-when-a-day-pick-is.md) Feedback when a day pick is ignored while busy
-- [?] [#277](backlog/277-arrow-and-page-keys-in-the.md) Arrow and Page keys in the Pick a day calendar do not scroll the page
-- [?] [#280](backlog/280-keep-the-old-appointment-rows-dimmed.md) Keep the old appointment rows dimmed while stepping days
-- [?] [#281](backlog/281-one-reset-helper-for-the-pending.md) One reset helper for the pending state in Main.razor
-- [?] [#283](backlog/283-spacing-for-the-no-note-placeholder.md) Spacing for the no-note placeholder in the note area
-- [?] [#284](backlog/284-cap-the-length-of-each-text.md) Cap the length of each text field read from Outlook
-- [?] [#285](backlog/285-don-t-start-a-new-outlook.md) Don't start a new Outlook read while an earlier one hangs
-- [?] [#286](backlog/286-culture-safe-dates-in-the-outlook.md) Culture-safe dates in the Outlook Restrict filter
-- [?] [#287](backlog/287-show-loading-in-the-mail-panel.md) Show Loading in the mail panel during the first read
-- [?] [#288](backlog/288-don-t-let-a-blocked-outlook.md) Don't let a blocked Outlook delay every refresh
-- [?] [#301](backlog/301-meeting-note-title-shows-the-meeting.md) Meeting note title shows the meeting name, not only the date
-- [?] [#302](backlog/302-one-path-to-endreload-in-statecomponent.md) One path to EndReload in StateComponent
-- [?] [#304](backlog/304-same-selector-for-the-re-found.md) Same selector for the re-found note button in ReviewPanelTests
-- [h] [#308](backlog/308-check-right-click-in-a-release.md) Check right click in a Release build on macOS and Windows
-- [h] [#309](backlog/309-check-the-narrower-pick-a-day.md) Check the narrower Pick a day popover in light and dark mode
-- [ ] [#310](backlog/310-choose-light-dark-or-system-theme.md) Choose light, dark or system theme in Settings
-- [?] [#311](backlog/311-skip-one-outlook-item-when-its.md) Skip one Outlook item when its Sensitivity can't be read
-- [?] [#312](backlog/312-ask-before-a-link-with-creates.md) Ask before a link with # creates a note
-- [ ] [#313](backlog/313-slim-claude-md-into-docs.md) Slim CLAUDE.md into docs
-- [?] [#314](backlog/314-enter-adds-the-attribute-row-in.md) Enter adds the attribute row in the Attributes box
-- [?] [#315](backlog/315-keep-keyboard-focus-after-adding-or.md) Keep keyboard focus after adding or removing an attribute
-- [?] [#316](backlog/316-add-attributes-to-a-note-that.md) Add attributes to a note that has none
-- [?] [#317](backlog/317-attribute-value-with-a-control-character.md) Attribute value with a control character isn't counted as changed
-- [?] [#318](backlog/318-attribute-values-show-bidi-controls-as.md) Attribute values show bidi controls as placeholders
-- [?] [#319](backlog/319-crash-hint-bar-doesn-t-cover.md) Crash hint bar doesn't cover the header
-- [?] [#320](backlog/320-crash-log-link-checks-close-the.md) Crash log link checks: close the check-then-act window
+- [ ] [#260](backlog/260-return-focus-to-the-button-after.md) Return focus to the … button after a menu item or outside click
+- [x] [#264](backlog/264-check-auto-save-by-hand-in.md) Check auto save by hand in the desktop app
+- [ ] [#265](backlog/265-rename-ask-again-when-the-link.md) Rename: ask again when the link count changed before Confirm
+- [ ] [#266](backlog/266-tag-filters-decide-on-number-tags.md) Tag filters: work item numbers like #1234
+- [ ] [#274](backlog/274-visible-heading-for-the-sidebar-outline.md) Visible heading for the sidebar outline
+- [ ] [#277](backlog/277-arrow-and-page-keys-in-the.md) Arrow and Page keys in the Pick a day calendar do not scroll the page
+- [ ] [#285](backlog/285-don-t-start-a-new-outlook.md) Don't start a new Outlook read while an earlier one hangs
+- [ ] [#286](backlog/286-culture-safe-dates-in-the-outlook.md) Culture-safe dates in the Outlook Restrict filter
+- [ ] [#288](backlog/288-don-t-let-a-blocked-outlook.md) Don't let a blocked Outlook delay every refresh
+- [ ] [#301](backlog/301-meeting-note-title-shows-the-meeting.md) Meeting note title shows the meeting name, not only the date
+- [h] [#470](backlog/470-check-right-click-in-a-release.md) Check right click in a Release build on macOS
+- [h] [#471](backlog/471-check-right-click-in-a-release.md) Check right click in a Release build on Windows
+- [ ] [#311](backlog/311-skip-one-outlook-item-when-its.md) Skip one Outlook item when its Sensitivity can't be read
+- [ ] [#312](backlog/312-ask-before-a-link-with-creates.md) Ask before a link with # creates a note
+- [ ] [#316](backlog/316-add-attributes-to-a-note-that.md) Add attributes to a note that has none
+- [ ] [#317](backlog/317-attribute-value-with-a-control-character.md) Attribute value with a control character isn't counted as changed
 - [x] [#321](backlog/321-fix-flaky-palettemeeting-privateappointment-notnum.md) Fix flaky PaletteMeeting_PrivateAppointment_NotNumbered test → 246-flaky-palette-tests
-- [?] [#322](backlog/322-recent-notes-sidebar-keep-the-parent.md) Recent notes sidebar: keep the parent name visible on long titles
-- [?] [#323](backlog/323-tag-board-cache-note-reads-by.md) Tag board: cache note reads by note version
-- [?] [#324](backlog/324-tag-board-show-the-target-column.md) Tag board: show the target column name on the move buttons
-- [?] [#325](backlog/325-tag-board-hint-when-a-card.md) Tag board: hint when a card is dropped on No status
-- [?] [#326](backlog/326-tag-board-highlight-a-column-while.md) Tag board: highlight a column while a card is dragged over it
-- [?] [#327](backlog/327-person-page-mark-overdue-waiting-for.md) Person page: mark overdue waiting-for follow-ups
-- [?] [#328](backlog/328-smart-paste-don-t-fetch-page.md) Smart paste: don't fetch page titles from local or private addresses
-- [?] [#329](backlog/329-smart-paste-limit-concurrent-page-title.md) Smart paste: limit concurrent page-title fetches
-- [?] [#330](backlog/330-smart-paste-say-why-a-page.md) Smart paste: say why a page title wasn't used
+- [ ] [#327](backlog/327-person-page-mark-overdue-waiting-for.md) Person page: mark overdue waiting-for follow-ups
+- [ ] [#328](backlog/328-smart-paste-don-t-fetch-page.md) Smart paste: don't fetch page titles from local or private addresses
+- [ ] [#329](backlog/329-smart-paste-limit-concurrent-page-title.md) Smart paste: limit concurrent page-title fetches
 - [h] [#331](backlog/331-check-cmd-shift-v-plain-paste.md) Check Cmd+Shift+V plain paste in the macOS app
-- [?] [#332](backlog/332-carry-over-and-k-more-line.md) Carry-over: "… and k more" line is not an open point
+- [ ] [#332](backlog/332-carry-over-and-k-more-line.md) Carry-over: "… and k more" line is not an open point
 - [x] [#333](backlog/333-fix-flaky-editingflowtests-palettecurrent-isnocomm.md) Fix flaky EditingFlowTests.PaletteCurrent_IsNoCommand test → 246-flaky-palette-tests
-- [?] [#334](backlog/334-fix-flaky-sensitiveflowtests-markandmakeplain-dirt.md) Fix flaky SensitiveFlowTests.MarkAndMakePlain_Dirty_AskToSaveFirst test
-- [?] [#335](backlog/335-fix-flaky-open-anyroute-putsitfirst-once.md) Fix flaky Open_AnyRoute_PutsItFirst_Once test
-- [?] [#336](backlog/336-cap-the-total-size-of-embedded.md) Cap the total size of embedded images in a shared note
-- [?] [#337](backlog/337-split-notehtml-cs-into-block-and.md) Split NoteHtml.cs into block and inline renderers
-- [?] [#338](backlog/338-fix-the-stale-comment-above-sharenotenow.md) Fix the stale comment above ShareNoteNow
-- [?] [#339](backlog/339-share-a-note-as-pdf.md) Share a note as PDF
-- [?] [#340](backlog/340-briefing-links-for-note-names-with.md) Briefing links for note names with brackets
-- [?] [#342](backlog/342-cap-the-screenshot-folder-watcher-s.md) Cap the screenshot folder watcher's seen set
-- [h] [#343](backlog/343-check-the-screenshot-hotkey-and-watched.md) Check the screenshot hotkey and watched folder on macOS
-- [?] [#344](backlog/344-harden-the-mermaid-svg-blob-url.md) Harden the mermaid SVG blob: URL
-- [h] [#345](backlog/345-check-the-spacing-of-the-drawing.md) Check the spacing of the Drawing diagram hint
-- [?] [#346](backlog/346-redraw-diagrams-when-the-system-theme.md) Redraw diagrams when the system theme changes
-- [?] [#347](backlog/347-keep-the-old-diagram-while-it.md) Keep the old diagram while it redraws
-- [?] [#348](backlog/348-descriptive-alt-text-for-diagrams.md) Descriptive alt text for diagrams
-- [h] [#349](backlog/349-check-that-mermaid-diagrams-draw-on.md) Check that mermaid diagrams draw on macOS and Windows
-- [?] [#350](backlog/350-standup-catch-feed-and-calendar-errors.md) Standup: catch feed and calendar errors while composing
-- [?] [#351](backlog/351-standup-opens-today-s-note-before.md) /standup opens today's note before writing
-- [?] [#353](backlog/353-fix-flaky-record-whileanotheractionisbusy-stilllis.md) Fix flaky Record_WhileAnotherActionIsBusy_StillListed test
-- [?] [#354](backlog/354-merge-notes-refuse-the-delete-when.md) Merge notes: refuse the delete when the second history save fails
-- [?] [#355](backlog/355-merge-notes-clearer-message-when-a.md) Merge notes: clearer message when a step after the save fails
-- [?] [#356](backlog/356-merge-notes-re-check-subpages-right.md) Merge notes: re-check subpages right before the delete
-- [?] [#357](backlog/357-similar-notes-limit-pairs-when-many.md) Similar notes: limit pairs when many notes share a title
-- [?] [#358](backlog/358-release-check-target-is-a-commit.md) Release: check TARGET is a commit sha in the version checks
-- [?] [#359](backlog/359-refuse-lookalike-spellings-of-the-removed.md) Refuse lookalike spellings of the removed secret options
-- [?] [#360](backlog/360-test-the-full-removed-option-sentence.md) Test the full removed-option sentence in CLAUDE.md
-- [?] [#361](backlog/361-tag-index-explicit-handling-of-a.md) Tag index: explicit handling of a symlinked context.db
-- [?] [#362](backlog/362-notes-refuse-a-note-swapped-for.md) Notes: refuse a note swapped for a symlink between listing and reading
-- [?] [#363](backlog/363-calendar-skip-symlinked-ics-files.md) Calendar: skip symlinked .ics files
-- [?] [#364](backlog/364-times-panel-narrow-the-catch-in.md) Times panel: narrow the catch in DesktopState.TimesNow
-- [?] [#365](backlog/365-pin-icon-contrast-on-the-open.md) Pin icon contrast on the open note row
-- [?] [#366](backlog/366-pinned-list-roll-back-the-in.md) Pinned list: roll back the in-memory change when the file write fails
-- [?] [#367](backlog/367-commit-log-turn-off-signature-checks.md) Commit log: turn off signature checks in git log
-- [?] [#368](backlog/368-desktop-request-folder-tighten-an-existing.md) Desktop request folder: tighten an existing .desktop folder and refuse a symlinked lock
-- [?] [#369](backlog/369-work-item-read-the-linked-repos.md) Work item: read the linked repos in parallel
-- [?] [#370](backlog/370-command-bar-show-a-running-line.md) Command bar: show a running line while a command runs
-- [?] [#371](backlog/371-command-bar-fit-the-window-to.md) Command bar: fit the window to its content and check the rounded corners
-- [?] [#375](backlog/375-code-block-copy-announce-the-result.md) Code block Copy: announce the result to screen readers
-- [?] [#376](backlog/376-code-blocks-track-changed-blocks-by.md) Code blocks: track changed blocks by identity, not index
-- [ ] [#377](backlog/377-dependency-list-with-licence-links.md) Dependency list with licence links
-- [?] [#378](backlog/378-app-icon-full-bleed-variant-for.md) App icon: full-bleed variant for Windows and Linux
-- [?] [#379](backlog/379-search-page-arrow-keys-move-between.md) Search page: arrow keys move between results without scrolling the page
-- [?] [#380](backlog/380-mail-digest-hint-under-the-settings.md) Mail digest: hint under the Settings checkbox
-- [?] [#381](backlog/381-mail-digest-keep-mail-text-inert.md) Mail digest: keep mail text inert in meeting notes
-- [?] [#382](backlog/382-mail-digest-strip-unicode-format-characters.md) Mail digest: strip Unicode format characters from suggestions
-- [?] [#383](backlog/383-mail-digest-keep-read-mail-disabled.md) Mail digest: keep Read mail disabled while a timed-out read still runs
-- [?] [#386](backlog/386-meeting-todos-cap-and-clean-a.md) Meeting todos: cap and clean a stored meeting title on read
-- [?] [#387](backlog/387-meeting-todos-move-focus-to-the.md) Meeting todos: move focus to the meeting picker when Push finds no next meeting
-- [?] [#389](backlog/389-appointmentpaneltests-read-both-elements-of-an.md) AppointmentPanelTests: read both elements of an order check at the same moment
-- [?] [#390](backlog/390-sidebar-day-picker-fit-the-calendar.md) Sidebar day picker: fit the calendar in a narrow sidebar
-- [?] [#391](backlog/391-editor-type-an-inline-code-span.md) Editor: type an inline code span that holds a backtick
-- [?] [#392](backlog/392-notes-clean-up-escapes-saved-by.md) Notes: clean up escapes saved by the old editor
-- [?] [#393](backlog/393-tests-find-the-rare-unnamed-debug.md) Tests: find the rare unnamed Debug failure in Context.Desktop.Tests
-- [?] [#394](backlog/394-search-index-skip-the-full-note.md) Search index: skip the full note_text repair pass when nothing needs it
-- [?] [#396](backlog/396-reproduce-the-recent-json-test-race.md) Reproduce the recent.json test race on a slow runner
-- [?] [#397](backlog/397-notestore-contains-match-unicode-normalised-paths.md) NoteStore.Contains: match Unicode-normalised paths
-- [?] [#398](backlog/398-people-should-never-show-up-in.md) People should never show up in the recent notes list
+- [ ] [#336](backlog/336-cap-the-total-size-of-embedded.md) Cap the total size of embedded images in a shared note
+- [ ] [#339](backlog/339-share-a-note-as-pdf.md) Share a note as PDF
+- [ ] [#340](backlog/340-briefing-links-for-note-names-with.md) Briefing links for note names with brackets
+- [h] [#472](backlog/472-check-the-screenshot-capture-on-macos.md) Check the screenshot capture on macOS
+- [h] [#473](backlog/473-check-the-screenshot-capture-on-windows.md) Check the screenshot capture on Windows
+- [ ] [#344](backlog/344-harden-the-mermaid-svg-blob-url.md) Harden the mermaid SVG blob: URL
+- [ ] [#346](backlog/346-redraw-diagrams-when-the-system-theme.md) Redraw diagrams when the system theme changes
+- [h] [#474](backlog/474-check-that-mermaid-diagrams-draw-on.md) Check that mermaid diagrams draw on macOS
+- [h] [#475](backlog/475-check-that-mermaid-diagrams-draw-on.md) Check that mermaid diagrams draw on Windows
+- [ ] [#350](backlog/350-standup-catch-feed-and-calendar-errors.md) Standup: catch feed and calendar errors while composing
+- [ ] [#351](backlog/351-standup-opens-today-s-note-before.md) /standup opens today's note before writing
+- [ ] [#356](backlog/356-merge-notes-re-check-subpages-right.md) Merge notes: re-check subpages right before the delete
+- [ ] [#357](backlog/357-similar-notes-limit-pairs-when-many.md) Similar notes: limit pairs when many notes share a title
+- [ ] [#366](backlog/366-pinned-list-roll-back-the-in.md) Pinned list: roll back the in-memory change when the file write fails
+- [ ] [#370](backlog/370-command-bar-show-a-running-line.md) Command bar: show a running line while a command runs
+- [ ] [#376](backlog/376-code-blocks-track-changed-blocks-by.md) Code blocks: track changed blocks by identity, not index
+- [ ] [#378](backlog/378-app-icon-full-bleed-variant-for.md) App icon: full-bleed variant for Windows and Linux
+- [ ] [#379](backlog/379-search-page-arrow-keys-move-between.md) Search page: arrow keys move between results without scrolling the page
+- [ ] [#381](backlog/381-mail-digest-keep-mail-text-inert.md) Mail digest: keep mail text inert in meeting notes
+- [ ] [#383](backlog/383-mail-digest-keep-read-mail-disabled.md) Mail digest: keep Read mail disabled while a timed-out read still runs
+- [ ] [#391](backlog/391-editor-type-an-inline-code-span.md) Editor: type an inline code span that holds a backtick
+- [ ] [#392](backlog/392-notes-clean-up-escapes-saved-by.md) Notes: clean up escapes saved by the old editor
+- [ ] [#393](backlog/393-tests-find-the-rare-unnamed-debug.md) Tests: find the rare unnamed Debug failure in Context.Desktop.Tests
+- [ ] [#396](backlog/396-reproduce-the-recent-json-test-race.md) Reproduce the recent.json test race on a slow runner
+- [ ] [#397](backlog/397-notestore-contains-match-unicode-normalised-paths.md) NoteStore.Contains: match Unicode-normalised paths
 - [?] [#399](backlog/399-payment-provider-spike.md) Payment provider spike
 - [ ] [#402](backlog/402-throttle-repeated-show-requests.md) Throttle repeated show requests
-- [h] [#403](backlog/403-check-the-second-start-on-windows.md) Check the second start on Windows
-- [?] [#408](backlog/408-tooltip-on-the-global-todo-marker.md) Tooltip on the global todo marker
-- [?] [#409](backlog/409-build-notehistory-after-the-todo-braces.md) Build NoteHistory after the todo-braces record check
-- [?] [#410](backlog/410-check-the-carry-over-arrow-box.md) Check the carry-over arrow box width in both themes
-- [?] [#411](backlog/411-loading-state-and-group-counts-on.md) Loading state and group counts on the Todos page
-- [?] [#412](backlog/412-check-the-contrast-of-grey-source.md) Check the contrast of grey source buttons in dark mode
+- [ ] [#408](backlog/408-tooltip-on-the-global-todo-marker.md) Tooltip on the global todo marker
+- [x] [#410](backlog/410-check-the-carry-over-arrow-box.md) Check the carry-over arrow box width in both themes
+- [ ] [#423](backlog/423-tell-the-user-when-a-rename.md) Tell the user when a rename cannot update the title line
+- [ ] [#424](backlog/424-refuse-web-links-with-invisible-unicode.md) Refuse web links with invisible Unicode format characters
+- [ ] [#425](backlog/425-drop-attach-and-other-risky-query.md) Drop attach and other risky query parts from mailto links
+- [ ] [#426](backlog/426-show-the-punycode-host-in-a.md) Show the punycode host in a web link title
+- [ ] [#429](backlog/429-keep-reference-style-links-byte-for.md) Keep reference-style links byte for byte on save
+- [ ] [#431](backlog/431-scroll-the-selected-quick-switcher-row.md) Scroll the selected quick switcher row into view
+- [?] [#440](backlog/440-let-n-work-item-searches-be.md) Let #<n> work-item searches be saved
+- [ ] [#477](backlog/477-calendar-markers-for-notes-and-appointments.md) Calendar markers for notes and appointments (after: #476)
+- [ ] [#478](backlog/478-focus-mode-for-writing.md) Focus mode for writing
+- [ ] [#479](backlog/479-active-status-and-priority-for-todos.md) Active status and priority for todos
+- [ ] [#480](backlog/480-todo-detail-view-and-undo-of.md) Todo detail view and undo of a Done
+- [ ] [#481](backlog/481-todos-of-the-whole-meeting-series.md) Todos of the whole meeting series
+- [ ] [#482](backlog/482-backup-to-zip-and-restore-into.md) Backup to ZIP and restore into a separate folder
+- [ ] [#483](backlog/483-thin-out-note-history-with-protected.md) Thin out note history with protected versions
+- [ ] [#484](backlog/484-word-diff-in-note-history.md) Word diff in note history
+- [ ] [#485](backlog/485-shared-ai-layer-with-preview-budget.md) Shared AI layer with preview, budget and logs
+- [ ] [#486](backlog/486-ai-meeting-summary.md) AI meeting summary (after: #485)
+- [ ] [#487](backlog/487-ai-task-suggestions-with-evidence.md) AI task suggestions with evidence (after: #485)
+- [ ] [#488](backlog/488-ai-writing-help.md) AI writing help (after: #485)
+- [ ] [#489](backlog/489-sources-for-a-note.md) Sources for a note
+- [ ] [#491](backlog/491-earlier-meetings-of-a-series-on.md) Earlier meetings of a series on the appointment page
+- [ ] [#492](backlog/492-import-a-logseq-graph.md) Import a LogSeq graph
+- [x] [#494](backlog/494-new-notes-can-be-added-after.md) New notes can be added after a note is linked to an appointment → 395-new-note-after-appointment
+- [ ] [#497](backlog/497-show-feedback-while-the-appointment-page.md) Show feedback while the appointment page checks for a meeting note
+- [x] [#498](backlog/498-show-the-app-version-and-log.md) Show the app version and log each update check → 396-version-and-update-log
+- [x] [#499](backlog/499-new-notes-from-an-appointment-page.md) New notes from an appointment page go under that appointment → 397-appointment-note-hierarchy
+- [ ] [#500](backlog/500-refuse-a-fifo-or-device-node.md) Refuse a FIFO or device node as a log file
+- [ ] [#501](backlog/501-plain-wording-for-a-failed-update.md) Plain wording for a failed update check
+- [ ] [#502](backlog/502-hide-the-home-folder-in-the.md) Hide the home folder in the update log only at a path boundary
+- [ ] [#521](backlog/521-caret-move-entry-in-the-editor.md) Caret-move entry in the editor test hook
+- [ ] [#522](backlog/522-drag-cursor-and-drop-indicator-for.md) Drag cursor and drop indicator for pinned notes
+- [ ] [#525](backlog/525-make-timing-and-jint-bundle-tests.md) Make timing and Jint bundle tests reliable under load
+- [ ] [#527](backlog/527-changelog-note-per-version-shown-on.md) Changelog note per version, shown on first start
+- [ ] [#529](backlog/529-find-the-one-off-desktop-test.md) Find the one-off Desktop test failure under parallel runs
 
 ## Dropped with the terminal UI
 

@@ -12,6 +12,11 @@ public sealed class OutlookSettingsActionsTests : IDisposable
 
     private readonly DesktopFixture data = new();
 
+    private IRenderedComponent<StatusBarView>? bar;
+
+    // 455: feedback goes to the status bar, which Main renders; tests render the bar next to the panel.
+    private IRenderedComponent<StatusBarView> Bar => bar ??= data.Bunit.Render<StatusBarView>();
+
     public void Dispose() => data.Dispose();
 
     private string SettingsPath => Path.Combine(data.Root, SettingsStore.FileName);
@@ -184,11 +189,14 @@ public sealed class OutlookSettingsActionsTests : IDisposable
         Assert.Equal("Suggest todos from Outlook mail", cut.Find("label.mail-digest-line").TextContent.Trim());
         Assert.Equal("outlook-hint grey", box.ParentElement!.PreviousElementSibling!.ClassName);
 
-        await cut.Find("input.mail-digest-enabled").ChangeAsync(new ChangeEventArgs { Value = true });
+        await StaleClick.ChangeAsync(cut, "input.mail-digest-enabled", new ChangeEventArgs { Value = true });
 
+        Bar.WaitForAssertion(() =>
+        {
+            Assert.Equal("Mail suggestions on.", data.StatusBar.Text);
+        }, Wait);
         cut.WaitForAssertion(() =>
         {
-            Assert.Equal("Mail suggestions on.", cut.Find(".outlook-result").TextContent);
             Assert.True(cut.Find("input.mail-digest-enabled").HasAttribute("checked"));
         }, Wait);
         Assert.True(new SettingsStore(data.Root).ReadMailDigest());

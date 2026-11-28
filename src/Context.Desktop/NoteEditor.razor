@@ -68,19 +68,6 @@
     {
         <p class="red editor-failed" role="alert">The editor couldn't start. @DisplayName was not changed.</p>
     }
-    <p class="status @statusClass" role="status">
-        @if (statusLines.Count > 0)
-        {
-            @foreach ((string text, string css) in statusLines)
-            {
-                <span class="line cut @css" title="@text">@text</span>
-            }
-        }
-        else
-        {
-            @statusText
-        }
-    </p>
     <div class="editor-host" @ref="host"></div>
 </section>
 
@@ -88,15 +75,16 @@
     private ElementReference host;
     private EditableNote? opened;
     private bool mounted;
+    // True from the mount until what it loads (attributes, outline, decisions, glossary) is in and drawn.
+    private bool loadingAfterMount;
     private bool unreadable;
     private bool editorFailed;
     // The sensitive session locked: the editor is about to go, so the toolbar goes at once.
     private bool locked;
     private bool saving;
     private bool dirty;
-    private string statusText = string.Empty;
-    private string statusClass = string.Empty;
-    private List<(string Text, string Css)> statusLines = [];
+    // The id of the editor's own latest message in the status bar (job 455), so clearing it never clears another's.
+    private long statusId;
     private readonly SemaphoreSlim saveGate = new(1, 1);
     private CancellationTokenSource? pause;
     private bool disposed;
@@ -160,6 +148,21 @@
     [Parameter]
     public string? Heading { get; set; }
 
+    /// <summary>
+    /// The decision to jump to once the note is mounted, as its marker's token is written in this note (lower case,
+    /// <c>ab12-1234</c>; jobs 343 and 349); read on the first mount only.
+    /// </summary>
+    [Parameter]
+    public string? Decision { get; set; }
+
+    /// <summary>
+    /// Called with the owner's name and the marker's token there when a reference to a decision in another note is
+    /// clicked (jobs 343 and 349);
+    /// the parent saves this note first. Without a delegate the owner is opened through <see cref="OnOpenNote"/>.
+    /// </summary>
+    [Parameter]
+    public EventCallback<(string Name, string Decision)> OnOpenDecision { get; set; }
+
     /// <summary>Called with the person's name (as found by PersonParser) when a mention in the text is clicked.</summary>
     [Parameter]
     public EventCallback<string> OnPerson { get; set; }
@@ -168,9 +171,20 @@
     [Parameter]
     public EventCallback<DroppedFiles> OnAttach { get; set; }
 
+    /// <summary>
+    /// Called once per paste of pictures into the editor (job 435); the parent stores them and calls
+    /// <see cref="ShowAttachedAsync"/>.
+    /// </summary>
+    [Parameter]
+    public EventCallback<DroppedFiles> OnPasteImages { get; set; }
+
     /// <summary>Called with the href of a clicked attachment PDF link; the parent opens it.</summary>
     [Parameter]
     public EventCallback<string> OnOpenAttachment { get; set; }
+
+    /// <summary>Called with the href of a Cmd/Ctrl+clicked web link (job 354); the parent opens it.</summary>
+    [Parameter]
+    public EventCallback<string> OnOpenWebLink { get; set; }
 
     /// <summary>True when <see cref="Name"/> is a sensitive note: it is unlocked instead of read.</summary>
     [Parameter]
@@ -210,7 +224,7 @@
     internal bool HasUnsaved => mounted && !disposed && (dirty || saving || pause is not null);
 
     /// <summary>True when a note is open in the mounted editor and no save runs: a save can start at once.</summary>
-    internal bool IsReady => opened is not null && mounted && !saving;
+    internal bool IsReady => opened is not null && mounted && !saving && !loadingAfterMount;
 
     /// <summary>
     /// Before the parent leaves the note: waits for a running save, then saves what is still unsaved. True when
@@ -249,9 +263,11 @@
             }
 
             string text = edited ? await Interop.GetMarkdownAsync(host) : note.Text;
-            (string Text, string Css, List<(string Text, string Css)> Lines) before = (statusText, statusClass, statusLines);
+            StatusBar.Message before = Bar.Current;
+            long previousId = statusId;
             saving = true;
             ShowStatus("Saving…", "grey");
+            long savingId = statusId;
             StateHasChanged();
             ActionResult result = await Actions.SaveNote(note, text, auto);
             if (disposed)
@@ -261,7 +277,9 @@
 
             if (auto && result.Kind == ActionKind.Refused && result.Reason == ActionReason.Busy)
             {
-                (statusText, statusClass, statusLines) = before;
+                // Job 455: the bar shows what it showed before, as long as nothing else replaced Saving… meanwhile.
+                Bar.Restore(savingId, before);
+                statusId = previousId;
                 RestartPause();
             }
             else if (result.Kind == ActionKind.Done)
@@ -271,7 +289,17 @@
                     opened = saved;
                 }
 
-                if (edited)
+                if (result.Decisions is { Changed: true } decisions)
+                {
+                    // The save numbered or stripped markers (job 343): the page replays the same edits, out of the undo
+                    // history, and is clean only when its text is what was written (nothing typed during the save).
+                    dirty = !await ApplyDecisionEditsAsync(decisions);
+                    if (dirty)
+                    {
+                        RestartPause();
+                    }
+                }
+                else if (edited)
                 {
                     // Compared and marked in one turn of the page: what was typed during the save stays unsaved.
                     dirty = !await Interop.MarkCleanIfAsync(host, text);
@@ -284,8 +312,19 @@
                 // Nothing was edited, so the page is already clean; it is not marked clean again, so text typed while
                 // this save ran stays unsaved and its own pause saves it.
 
-                ShowStatus(auto ? "Saved." : $"Saved {DesktopText.OneLine(result.Text)}.", auto ? "grey" : "accent");
+                string savedText = auto ? "Saved." : $"Saved {DesktopText.OneLine(result.Text)}.";
+                if (DesktopActions.DecisionNoticeText(result.Decisions) is { } notice)
+                {
+                    // Job 343: numbers that ran out, a clash kept or a marker removed is never silent.
+                    ShowStatus($"{savedText} {notice}", "red");
+                }
+                else
+                {
+                    ShowStatus(savedText, auto ? "grey" : "accent");
+                }
                 await LoadOutlineAsync();
+                await LoadDecisionTitlesAsync();
+                await LoadGlossaryAsync();
             }
             else
             {
@@ -353,9 +392,7 @@
             shown.Insert(shown.Count, (DesktopText.OneLine(line.Text), css));
         }
 
-        statusText = string.Empty;
-        statusClass = string.Empty;
-        statusLines = shown;
+        statusId = Bar.Show(shown);
         StateHasChanged();
     }
 
@@ -387,6 +424,9 @@
             dirty = false;
             await LoadAttributesAsync();
             await LoadOutlineAsync();
+            await LoadDecisionPrefixesAsync(note.Text);
+            await LoadDecisionTitlesAsync();
+            await LoadGlossaryAsync();
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -417,6 +457,9 @@
             ShowStatus(string.Empty, string.Empty);
             await LoadAttributesAsync();
             await LoadOutlineAsync();
+            await LoadDecisionPrefixesAsync(saved.Text);
+            await LoadDecisionTitlesAsync();
+            await LoadGlossaryAsync();
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -446,8 +489,13 @@
         Interop.PersonClicked -= PersonClicked;
         Interop.DirtyChanged -= DirtyChanged;
         Interop.FilesDropped -= FilesDropped;
+        Interop.ImagesPasted -= ImagesPasted;
         Interop.AttachmentClicked -= AttachmentClicked;
+        Interop.WebLinkClicked -= WebLinkClicked;
         Interop.LinkPasted -= LinkPasted;
+        Interop.DecisionClicked -= DecisionClicked;
+        Interop.DecisionCopied -= DecisionCopied;
+        Interop.DecisionPicksSource = null;
         Interop.Changed -= EditorChanged;
         await Interop.DestroyAsync();
     }
@@ -480,8 +528,13 @@
             Interop.PersonClicked += PersonClicked;
             Interop.DirtyChanged += DirtyChanged;
             Interop.FilesDropped += FilesDropped;
+            Interop.ImagesPasted += ImagesPasted;
             Interop.AttachmentClicked += AttachmentClicked;
+            Interop.WebLinkClicked += WebLinkClicked;
             Interop.LinkPasted += LinkPasted;
+            Interop.DecisionClicked += DecisionClicked;
+            Interop.DecisionCopied += DecisionCopied;
+            Interop.DecisionPicksSource = State.DecisionPicks;
             Interop.Changed += EditorChanged;
 
             // A sensitive note shows no images: nothing next to it is read.
@@ -489,6 +542,7 @@
             await Interop.MountAsync(host, note.Text, images, Name);
             opened = note;
             mounted = true;
+            loadingAfterMount = true;
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -509,12 +563,20 @@
 
             await LoadAttributesAsync();
             await LoadOutlineAsync();
+            await LoadDecisionPrefixesAsync(note.Text);
+            await LoadDecisionTitlesAsync();
+            await LoadGlossaryAsync();
             if (Heading is { } heading)
             {
                 await JumpToHeadingAsync(heading);
             }
+            else if (Decision is string decision)
+            {
+                await JumpToDecisionAsync(decision);
+            }
         }
 
+        loadingAfterMount = false;
         StateHasChanged();
     }
 
@@ -716,6 +778,305 @@
             // The page is gone; the editor stays where it is.
         }
     }
+
+    /// <summary>
+    /// Jobs 343 and 349: puts the cursor at the start of the paragraph whose marker has <paramref name="token"/> (lower
+    /// case, <c>ab12-1234</c>) in the open note, scrolls to it and flashes it, keeping unsaved text; without such a
+    /// decision, says so in grey and stays where it is.
+    /// </summary>
+    internal async Task JumpToDecisionAsync(string token)
+    {
+        if (!mounted || disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!DecisionParser.TryParseReference(token, out DecisionRef wanted) || wanted.Text != token)
+            {
+                return;
+            }
+
+            if (!await Interop.ScrollToDecisionAsync(host, wanted.Text))
+            {
+                ShowStatus($"{DisplayName} has no decision {DecisionParser.Format(wanted.Prefix, wanted.Number)}.", "grey");
+            }
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The page is gone; the editor stays where it is.
+        }
+    }
+
+    // Replays a save's decision edits on the page; true when the page is then clean. A page that is gone stays dirty.
+    private async Task<bool> ApplyDecisionEditsAsync(DecisionEdits decisions)
+    {
+        try
+        {
+            return await Interop.ApplyDecisionEditsAsync(host, DecisionEditsJson(decisions), decisions.Text);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return false;
+        }
+    }
+
+    // {"set":[[k, old or null, new]…],"folder":guid or null} (job 349): every token rebuilt from its parsed parts.
+    internal static string DecisionEditsJson(DecisionEdits decisions)
+    {
+        using MemoryStream stream = new MemoryStream();
+        using (Utf8JsonWriter writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteStartArray("set");
+            foreach (DecisionSet set in decisions.Set)
+            {
+                writer.WriteStartArray();
+                writer.WriteNumberValue(set.Index);
+                if (set.Old is string old)
+                {
+                    writer.WriteStringValue(old.ToLowerInvariant());
+                }
+                else
+                {
+                    writer.WriteNullValue();
+                }
+
+                writer.WriteStringValue(set.New);
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndArray();
+            if (decisions.Folder is Guid folder)
+            {
+                writer.WriteString("folder", folder.ToString("D"));
+            }
+            else
+            {
+                writer.WriteNull("folder");
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    // Job 349: tells the page the folder's prefix (and the clash alias of this note's folder) for the Copy reference
+    // buttons. A sensitive note gets none: its decisions are never numbered or indexed.
+    private async Task LoadDecisionPrefixesAsync(string text)
+    {
+        if (!mounted || disposed || Sensitive)
+        {
+            return;
+        }
+
+        try
+        {
+            if (await State.DecisionPrefixes(text) is { } prefixes && !disposed)
+            {
+                await Interop.SetDecisionPrefixesAsync(host, prefixes.Own, prefixes.Alias);
+            }
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The page is gone; no Copy reference buttons.
+        }
+    }
+
+    // Jobs 343 and 349: reads the references the mounted editor holds, looks up their headlines (a plain note syncs
+    // the index first; a sensitive note's lookups only read it) and draws the references. A failure draws none.
+    private async Task LoadDecisionTitlesAsync()
+    {
+        if (!mounted || disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            List<DecisionRef> numbers = ParseReferences(await Interop.DecisionReferencesAsync(host));
+            if (numbers.Count == 0)
+            {
+                await Interop.SetDecisionTitlesAsync(host, "[]");
+                return;
+            }
+
+            IReadOnlyDictionary<DecisionRef, string>? titles = await State.DecisionTitles(numbers, !Sensitive);
+            if (titles is null || disposed)
+            {
+                return;
+            }
+
+            await Interop.SetDecisionTitlesAsync(host, DecisionTitlesJson(numbers, titles));
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The page is gone; the references stay as they are drawn.
+        }
+    }
+
+    // Job 380: the glossary terms and their meanings for the hover, from the index (synced first for a plain note; a
+    // sensitive note only reads it). A failure keeps the terms the editor already has.
+    private async Task LoadGlossaryAsync()
+    {
+        if (!mounted || disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            IReadOnlyList<(string Term, string Title)>? terms = await State.GlossaryTitles(!Sensitive);
+            if (terms is null || disposed)
+            {
+                return;
+            }
+
+            await Interop.SetGlossaryAsync(host, terms);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The page is gone; the terms stay as they are drawn.
+        }
+    }
+
+    // The page's JSON array of references ("1234", "ab12-1234"), each checked; anything else gives none.
+    internal static List<DecisionRef> ParseReferences(string json)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Array
+                || document.RootElement.GetArrayLength() > DesktopState.MaxDecisionReferences)
+            {
+                return [];
+            }
+
+            DecisionRef[] references = new DecisionRef[document.RootElement.GetArrayLength()];
+            int at = 0;
+            foreach (JsonElement element in document.RootElement.EnumerateArray())
+            {
+                if (element.ValueKind != JsonValueKind.String
+                    || element.GetString() is not string text
+                    || text.StartsWith(DecisionParser.Token, StringComparison.Ordinal)
+                    || !DecisionParser.TryParseReference(text, out DecisionRef reference)
+                    || reference.Text != text)
+                {
+                    return [];
+                }
+
+                references[at++] = reference;
+            }
+
+            return references.Distinct().Count() != references.Length ? [] : [.. references];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    // [[ref, headline or null], …]: each headline through OneLine and cut to 1000 chars (never inside a surrogate pair).
+    private static string DecisionTitlesJson(List<DecisionRef> numbers, IReadOnlyDictionary<DecisionRef, string> titles)
+    {
+        using MemoryStream stream = new MemoryStream();
+        using (Utf8JsonWriter writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartArray();
+            foreach (DecisionRef number in numbers)
+            {
+                writer.WriteStartArray();
+                writer.WriteStringValue(number.Text);
+                if (titles.TryGetValue(number, out string? headline))
+                {
+                    string title = DesktopText.OneLine(headline);
+                    if (title.Length > DecisionParser.MaxTextLength)
+                    {
+                        int cut = char.IsHighSurrogate(title[DecisionParser.MaxTextLength - 1])
+                            ? DecisionParser.MaxTextLength - 1
+                            : DecisionParser.MaxTextLength;
+                        title = title[..cut];
+                    }
+
+                    writer.WriteStringValue(title);
+                }
+                else
+                {
+                    writer.WriteNullValue();
+                }
+
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndArray();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    // A clicked reference (jobs 343 and 349): the owner from the index (a decision in this note is a jump in place,
+    // another note's opens that note at it, the parent saving this one first); a reference the index doesn't know is
+    // still found in this note when its marker is written so, else says so in grey.
+    private Task DecisionClicked(DecisionRef reference) => InvokeAsync(async () =>
+    {
+        if (!mounted || disposed)
+        {
+            return;
+        }
+
+        Used();
+        (string Note, string Token)? owner = Sensitive ? null : await State.DecisionNote(reference);
+        if (owner is { } found && !string.Equals(found.Note, Name, StringComparison.Ordinal))
+        {
+            if (OnOpenDecision.HasDelegate)
+            {
+                await OnOpenDecision.InvokeAsync((found.Note, found.Token));
+                return;
+            }
+
+            await OnOpenNote.InvokeAsync(found.Note);
+            return;
+        }
+
+        string? token = owner?.Token;
+        if (token is null)
+        {
+            string? own = reference.Prefix ?? (await State.DecisionPrefixes(string.Empty))?.Own;
+            token = own is null ? null : DecisionParser.Label(own, reference.Number);
+        }
+
+        bool here = false;
+        try
+        {
+            here = token is not null && await Interop.ScrollToDecisionAsync(host, token);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return;
+        }
+
+        if (!here)
+        {
+            ShowStatus(owner is null
+                ? $"No decision {DecisionParser.Format(reference.Prefix, reference.Number)}."
+                : $"{DisplayName} has no decision {DecisionParser.Format(reference.Prefix, reference.Number)}.", "grey");
+            StateHasChanged();
+        }
+    });
+
+    // Job 349: a Copy reference button in the note copied; says so in grey.
+    private Task DecisionCopied(DecisionRef reference) => InvokeAsync(() =>
+    {
+        if (!mounted || disposed)
+        {
+            return;
+        }
+
+        ShowStatus($"Copied {DecisionParser.Format(reference.Prefix, reference.Number)}.", "grey");
+        StateHasChanged();
+    });
 
     /// <summary>
     /// An outline button: moves to the <paramref name="index"/>-th heading of the mounted editor (by index only) and
@@ -921,7 +1282,12 @@
     // A drop goes to the parent, which stores the files (the action refuses a sensitive note).
     private Task FilesDropped(DroppedFiles dropped) => InvokeAsync(() => OnAttach.InvokeAsync(dropped));
 
+    // Pasted pictures go to the parent the same way (job 435).
+    private Task ImagesPasted(DroppedFiles pasted) => InvokeAsync(() => OnPasteImages.InvokeAsync(pasted));
+
     private Task AttachmentClicked(string href) => InvokeAsync(() => OnOpenAttachment.InvokeAsync(href));
+
+    private Task WebLinkClicked(string href) => InvokeAsync(() => OnOpenWebLink.InvokeAsync(href));
 
     // A lone link was pasted: in a plain note, its page title is looked up in the background (DesktopState.PageTitle
     // asks nothing while the setting is off). A sensitive note's links never leave it.
@@ -969,10 +1335,6 @@
         titleFetches = new CancellationTokenSource();
     }
 
-    private void ShowStatus(string text, string cssClass)
-    {
-        statusText = text;
-        statusClass = cssClass;
-        statusLines = [];
-    }
+    // Job 455: the editor's messages go to the status bar; an empty text clears only the editor's own latest message.
+    private void ShowStatus(string text, string cssClass) => statusId = Bar.Update(statusId, text, cssClass);
 }

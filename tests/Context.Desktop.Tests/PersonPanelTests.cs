@@ -1,6 +1,7 @@
 using System.Reflection;
 using AngleSharp.Dom;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 
 namespace Context.Tests;
@@ -14,6 +15,11 @@ public sealed class PersonPanelTests : IDisposable
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
     private readonly DesktopFixture data = new();
+
+    private IRenderedComponent<StatusBarView>? bar;
+
+    // 455: feedback goes to the status bar, which Main renders; tests render the bar next to the panel.
+    private IRenderedComponent<StatusBarView> Bar => bar ??= data.Bunit.Render<StatusBarView>();
 
     public void Dispose() => data.Dispose();
 
@@ -41,7 +47,7 @@ public sealed class PersonPanelTests : IDisposable
         Assert.Equal("Sync", cut.Find(".person-appointment:nth-child(2) .title").GetAttribute("title"));
         Assert.Empty(cut.FindAll("p[role=status]"));
 
-        await cut.FindAll(".person-notes button")[1].ClickAsync(new MouseEventArgs());
+        await StaleClick.FireAsync(cut, () => cut.FindAll(".person-notes button")[1], e => e.ClickAsync(new MouseEventArgs()));
 
         Assert.Equal(["Review"], opened);
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
@@ -372,16 +378,17 @@ public sealed class PersonPanelTests : IDisposable
             cut.FindAll("h2").Select(h => h.TextContent).ToArray()), Wait);
         Assert.Equal(["budget|Plan", "hiring|Plan"], TopicRows(cut));
 
-        await cut.Find("li.topic .topic-note").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "li.topic .topic-note");
         Assert.Equal(["Plan"], opened);
 
-        cut.FindAll("li.topic input.done")[0].Change(true);
+        StaleClick.Fire(() => cut.FindAll("li.topic input.done")[0], e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
         Assert.Contains("budget", cut.Find("[role=dialog]").TextContent, StringComparison.Ordinal);
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
         cut.WaitForAssertion(() => Assert.Equal(["hiring|Plan"], TopicRows(cut)), Wait);
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.Empty(cut.FindAll("p.topic-result"));
+        Assert.Equal(string.Empty, data.StatusBar.Text);
         Assert.Equal(
             "# Plan\r\n- [x] next: @[Ann Lee] budget\r\nnext: @[Ann] hiring\r\n",
             File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
@@ -401,7 +408,7 @@ public sealed class PersonPanelTests : IDisposable
         Assert.Empty(cut.FindAll(".topics-list"));
     }
 
-    // 253 AC-7: a topic whose line changed since the render shows the red line right under the list and writes nothing.
+    // 253 AC-7: a topic whose line changed since the render shows the red line in the status bar and writes nothing.
     [Fact]
     public async Task Tick_TopicChanged_RedLine()
     {
@@ -411,11 +418,11 @@ public sealed class PersonPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("li.topic")), Wait);
         data.WriteNote("Plan", "next: @[Ann Lee] budget later\n");
 
-        cut.Find("li.topic input.done").Change(true);
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        StaleClick.Fire(() => cut.Find("li.topic input.done"), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
-        cut.WaitForAssertion(() => Assert.True(cut.Find("p.topic-result").ClassList.Contains("red")), Wait);
-        Assert.True(cut.Find("p.topic-result").PreviousElementSibling!.ClassList.Contains("topics-list"));
+        Bar.WaitForAssertion(() => Assert.Equal("red", data.StatusBar.Css), Wait);
+        Assert.Empty(cut.FindAll("p.topic-result"));
         Assert.Equal("next: @[Ann Lee] budget later\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
     }
 
@@ -443,4 +450,161 @@ public sealed class PersonPanelTests : IDisposable
                 + "DTSTART:20261029T100000Z\r\nDTEND:20261029T110000Z\r\nEND:VEVENT\r\n",
             DesktopFixture.Event("Other", "20261029T120000Z", "20261029T130000Z")));
     }
+
+    // 361 AC-7: an archived done todo shows under Done todos like any other; a bad archive shows the red line
+    // `Can't read the todo archive.` and the todos.json done todos still show.
+    [Fact]
+    public async Task Render_ArchivedTodos_AndBadArchiveRedLine()
+    {
+        WriteAnna();
+        data.AddTodo("Thank @[Anna]", DesktopFixture.Today.AddDays(-4));
+        await data.RefreshAsync();
+        CompleteTodo("Thank @[Anna]", 22);
+        TodoArchiveFile.Archive(data.Root, Guid.NewGuid(), "Old lunch with @[Anna]", new DateTime(2026, 8, 10, 12, 0, 0, DateTimeKind.Utc));
+
+        IRenderedComponent<PersonPanel> cut = Render("Anna");
+
+        cut.WaitForAssertion(
+            () =>
+            {
+                Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal);
+                Assert.Equal(["2026-10-22|Thank @[Anna]", "2026-08-10|Old lunch with @[Anna]"], TodoRows(cut, "done-todos"));
+            },
+            Wait);
+        Assert.Empty(cut.FindAll("p.todo-archive-unreadable"));
+
+        data.WriteFile(TodoStore.ArchiveFileName, "not json");
+        IRenderedComponent<PersonPanel> bad = Render("Anna");
+
+        bad.WaitForAssertion(
+            () =>
+            {
+                Assert.DoesNotContain("Loading…", bad.Markup, StringComparison.Ordinal);
+                Assert.Equal(["2026-10-22|Thank @[Anna]"], TodoRows(bad, "done-todos"));
+            },
+            Wait);
+        IElement line = bad.Find("p.todo-archive-unreadable");
+        Assert.Equal("Can't read the todo archive.", line.TextContent);
+        Assert.True(line.ClassList.Contains("red"));
+    }
+
+    // 487 AC-7: Todos in notes (date only when dated, text, note) after Open todos and before Done todos, no checkbox.
+    [Fact]
+    public async Task Render_NoteTodos_BetweenOpenAndDone()
+    {
+        WriteAnna();
+        data.WriteNote("Meet", "# Meet\n- { } plan @[Anna] with @[Bob]\n- { } call @[Anna] due:2026-11-02\n- { } only @[Bob]\n");
+        data.AddTodo("Ask @[Anna]", DesktopFixture.Today);
+        data.AddTodo("Thank @[Anna]", DesktopFixture.Today.AddDays(-4));
+        await data.RefreshAsync();
+        CompleteTodo("Thank @[Anna]", 22);
+
+        IRenderedComponent<PersonPanel> cut = Render("Anna");
+
+        cut.WaitForAssertion(
+            () =>
+            {
+                Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal);
+                Assert.Equal(
+                    ["Mentioned in", "Appointments", "Open todos", "Todos in notes", "Done todos"],
+                    cut.FindAll("h2").Select(h => h.TextContent).ToArray());
+            },
+            Wait);
+        Assert.Equal(["2026-11-02|call @[Anna]|Meet", "|plan @[Anna] with @[Bob]|Meet"], NoteTodoRows(cut));
+        Assert.Empty(cut.FindAll("ul.note-todos li:nth-child(2) .date"));
+        Assert.True(cut.Find("ul.note-todos li .date").ClassList.Contains("grey"));
+        Assert.Equal("Meet", cut.Find("ul.note-todos li .todo-note").GetAttribute("title"));
+        Assert.All(cut.FindAll("ul.note-todos li"), li => Assert.True(li.ClassList.Contains("person-todo")));
+        Assert.All(cut.FindAll("ul.note-todos button"), b => Assert.Equal("button", b.GetAttribute("type")));
+        Assert.True(cut.Find("ul.note-todos").ClassList.Contains("person-todos"));
+        Assert.Empty(cut.FindAll("input"));
+    }
+
+    // 487 AC-7: no matching note todo, no section.
+    [Fact]
+    public async Task Render_NoNoteTodos_NoSection()
+    {
+        WriteAnna();
+        data.WriteNote("Meet", "- { } only @[Bob]\n- {x} done @[Anna]\n");
+        await data.RefreshAsync();
+
+        IRenderedComponent<PersonPanel> cut = Render("Anna");
+
+        cut.WaitForAssertion(
+            () =>
+            {
+                Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal);
+                Assert.Equal(["Mentioned in", "Appointments"], cut.FindAll("h2").Select(h => h.TextContent).ToArray());
+            },
+            Wait);
+        Assert.Empty(cut.FindAll("ul.note-todos"));
+    }
+
+    // 487 AC-8: the note button reports the full note name; a mention reports the normalized name, not OnOpen.
+    [Fact]
+    public async Task Click_NoteTodo_NoteOpens_MentionOpensPerson()
+    {
+        data.WriteNote("Plans", "# Plans\n");
+        data.WriteFile(Path.Combine("Plans", "Q4 meeting.md"), "- { } ask @[ Bob  Berg ] about @[Anna]\n");
+        await data.RefreshAsync();
+        List<string> opened = [];
+        List<string> people = [];
+
+        IRenderedComponent<PersonPanel> cut = data.Bunit.Render<PersonPanel>(p => p
+            .Add(c => c.Person, "Anna")
+            .Add(c => c.OnOpen, (string name) => opened.Add(name))
+            .Add(c => c.OnPerson, (string name) => people.Add(name)));
+
+        cut.WaitForAssertion(
+            () =>
+            {
+                Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal);
+                Assert.Equal(["Mentioned in", "Todos in notes"], cut.FindAll("h2").Select(h => h.TextContent).ToArray());
+            },
+            Wait);
+        Assert.Equal(
+            ["@[ Bob Berg ]", "@[Anna]"],
+            cut.FindAll("ul.note-todos button.mention").Select(b => b.GetAttribute("title")!).ToArray());
+
+        await StaleClick.ClickAsync(cut, "ul.note-todos button.mention");
+
+        Assert.Equal(["Bob Berg"], people);
+        Assert.Empty(opened);
+
+        await StaleClick.ClickAsync(cut, "ul.note-todos button.todo-note");
+
+        Assert.Equal(["Plans/Q4 meeting"], opened);
+        Assert.Equal(["Bob Berg"], people);
+    }
+
+    // 487 AC-10: a person mentioned only by a note todo on their own page gets the row, not the grey line; the text
+    // goes through OneLine (no raw control characters) and is never markup.
+    [Fact]
+    public async Task Render_OwnPageNoteTodo_RowNotGreyLine_OneLine()
+    {
+        data.WriteNote("people", "# people\n");
+        data.WriteFile(Path.Combine("people", "Carl.md"), "# Carl\n- { } call @[Carl] <b>soon</b>\u0007\tnow\n");
+        await data.RefreshAsync();
+
+        IRenderedComponent<PersonPanel> cut = Render("Carl");
+
+        cut.WaitForAssertion(
+            () =>
+            {
+                Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal);
+                Assert.Equal(["Todos in notes"], cut.FindAll("h2").Select(h => h.TextContent).ToArray());
+            },
+            Wait);
+        Assert.Empty(cut.FindAll("p[role=status]"));
+        Assert.Equal(["|call @[Carl] <b>soon</b>\uFFFD now|people/Carl"], NoteTodoRows(cut));
+        Assert.Equal("call @[Carl] <b>soon</b>\uFFFD now", cut.Find("ul.note-todos .text").GetAttribute("title"));
+        Assert.Empty(cut.FindAll("b"));
+        Assert.DoesNotContain(cut.Find("ul.note-todos").TextContent, c => char.IsControl(c) && c != '\n' && c != ' ');
+    }
+
+    private static string[] NoteTodoRows(IRenderedComponent<PersonPanel> cut) =>
+        cut.FindAll("ul.note-todos li.note-todo")
+            .Select(r => (r.QuerySelector(".date")?.TextContent ?? string.Empty) + "|" + r.QuerySelector(".text")!.TextContent
+                + "|" + r.QuerySelector(".todo-note")!.TextContent)
+            .ToArray();
 }

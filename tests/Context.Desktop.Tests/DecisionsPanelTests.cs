@@ -4,7 +4,8 @@ using Microsoft.AspNetCore.Components.Web;
 
 namespace Context.Tests;
 
-// 180 AC-8, AC-9: the panel of /decisions [tag]: every Decision: line, newest first, with its date, note and people.
+// 180 AC-8, AC-9, 343 AC-10, 349 AC-5, AC-9: the panel of /decisions [tag]: every !d decision, newest first, with its
+// date, label, note, people and headline, Copy reference, the notes holding a copy, the full text on demand.
 public sealed class DecisionsPanelTests : IDisposable
 {
     private const string NotADatabase = "this is not a database, just some text that fills the header....";
@@ -14,16 +15,24 @@ public sealed class DecisionsPanelTests : IDisposable
 
     private readonly DesktopFixture data = new();
 
+    public DecisionsPanelTests() => data.WriteDecisionFolder();
+
+    private IRenderedComponent<StatusBarView>? bar;
+
+    // 455: feedback goes to the status bar, which Main renders; tests render the bar next to the panel.
+    private IRenderedComponent<StatusBarView> Bar => bar ??= data.Bunit.Render<StatusBarView>();
+
     public void Dispose() => data.Dispose();
 
-    // AC-8: heading, Close, per row a grey date, a note button (full name in title), grey people and the text cut by
-    // CSS with the full text in title; nothing is written but context.db.
+    // AC-8, 343 AC-10: heading, Close, per row a grey date, the number (or grey unnumbered), a note button with the
+    // title (full name in title), grey people and the headline cut by CSS with it in title; nothing is written but
+    // context.db.
     [Fact]
-    public async Task Render_Rows_HeadingDateNotePeopleText()
+    public async Task Render_Rows_HeadingDateNumberNotePeopleText()
     {
         data.WriteNote("meetings", "# meetings\n");
-        data.WriteFile(Path.Combine("meetings", "2026-11-10 Weekly sync.md"), "# x\nDecision: ship it with @[Anna] and @[Bo]\n");
-        data.WriteNote("2026-11-12", "- decision: paint the wall\n");
+        data.WriteFile(Path.Combine("meetings", "2026-11-10 Weekly sync.md"), "# x\n!d ab12-12 ship it with @[Anna] and @[Bo]\nsecond line\n");
+        data.WriteNote("2026-11-12", "- !d paint the wall\n");
         await data.RefreshAsync();
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
         List<string> opened = [];
@@ -41,7 +50,14 @@ public sealed class DecisionsPanelTests : IDisposable
         AngleSharp.Dom.IElement date = row.QuerySelector(".date")!;
         Assert.Equal("2026-11-10", date.TextContent);
         Assert.True(date.ClassList.Contains("grey"));
-        Assert.Equal("meetings/2026-11-10 Weekly sync", row.QuerySelector("button.note-button")!.GetAttribute("title"));
+        Assert.Equal("Decision 12", row.QuerySelector(".decision-number button")!.TextContent);
+        AngleSharp.Dom.IElement unnumbered = cut.FindAll(".decision-rows li")[0].QuerySelector(".decision-number")!;
+        Assert.Equal("unnumbered", unnumbered.TextContent);
+        Assert.True(unnumbered.ClassList.Contains("grey"));
+        Assert.Null(unnumbered.QuerySelector("button"));
+        AngleSharp.Dom.IElement note = row.QuerySelector("button.note-button")!;
+        Assert.Equal("2026-11-10 Weekly sync", note.TextContent);
+        Assert.Equal("meetings/2026-11-10 Weekly sync", note.GetAttribute("title"));
         AngleSharp.Dom.IElement people = row.QuerySelector(".people")!;
         Assert.Equal("Anna, Bo", people.TextContent);
         Assert.True(people.ClassList.Contains("grey"));
@@ -50,15 +66,131 @@ public sealed class DecisionsPanelTests : IDisposable
         Assert.Equal("ship it with @[Anna] and @[Bo]", text.GetAttribute("title"));
         Assert.True(text.ClassList.Contains("cut"));
         Assert.Null(cut.FindAll(".decision-rows li")[0].QuerySelector(".people"));
+        Assert.Empty(cut.FindAll("p.decision-full"));
         Assert.All(cut.FindAll("button"), b => Assert.Equal("button", b.GetAttribute("type")));
         Assert.Empty(cut.FindAll("p[role=status]"));
 
-        await row.QuerySelector("button.note-button")!.ClickAsync(new MouseEventArgs());
-        await cut.Find("button.close").ClickAsync(new MouseEventArgs());
+        await StaleClick.FireAsync(cut, () => cut.FindAll(".decision-rows li")[1].QuerySelector("button.note-button")!, e => e.ClickAsync(new MouseEventArgs()));
+        await StaleClick.ClickAsync(cut, "button.close");
 
         Assert.Equal(["meetings/2026-11-10 Weekly sync"], opened);
         Assert.Equal(1, closed);
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 343 AC-10: Show full text unfolds the whole paragraph (each line one clean line) below the row and folds it again.
+    [Fact]
+    public async Task Expand_ShowsAndHidesFullText()
+    {
+        data.WriteNote("2026-11-10 Plan", "!d ab12-3 one\ntwo\u0007 words\n");
+        await data.RefreshAsync();
+        IRenderedComponent<DecisionsPanel> cut = Render(string.Empty);
+        cut.WaitForAssertion(() => Assert.Equal(["2026-11-10 Plan"], NoteNames(cut)), Wait);
+        Assert.Equal("false", cut.Find("button.decision-expand").GetAttribute("aria-expanded"));
+        Assert.Equal("Show full text", cut.Find("button.decision-expand").TextContent);
+
+        await StaleClick.ClickAsync(cut, "button.decision-expand");
+
+        Assert.Equal("true", cut.Find("button.decision-expand").GetAttribute("aria-expanded"));
+        Assert.Equal("Hide full text", cut.Find("button.decision-expand").TextContent);
+        Assert.Equal("one\ntwo\uFFFD words", cut.Find("p.decision-full").TextContent);
+
+        await StaleClick.ClickAsync(cut, "button.decision-expand");
+
+        Assert.Empty(cut.FindAll("p.decision-full"));
+        Assert.Equal("false", cut.Find("button.decision-expand").GetAttribute("aria-expanded"));
+    }
+
+    // 343 AC-10: the number and the headline open the note at the decision; an unnumbered decision's headline opens
+    // the note at the top.
+    [Fact]
+    public async Task Jump_NumberAndHeadline_OpenDecision_UnnumberedOpensNote()
+    {
+        data.WriteNote("2026-11-10 Plan", "!d AB12-3 go\n");
+        data.WriteNote("2026-11-09 Old", "!d stay\n");
+        await data.RefreshAsync();
+        List<string> opened = [];
+        List<(string Name, string Decision)> jumps = [];
+        IRenderedComponent<DecisionsPanel> cut = data.Bunit.Render<DecisionsPanel>(p => p
+            .Add(c => c.Tag, string.Empty)
+            .Add(c => c.OnOpen, (string name) => opened.Add(name))
+            .Add(c => c.OnOpenDecision, ((string Name, string Decision) d) => jumps.Add(d)));
+        cut.WaitForAssertion(() => Assert.Equal(["2026-11-10 Plan", "2026-11-09 Old"], NoteNames(cut)), Wait);
+
+        await StaleClick.FireAsync(cut, () => cut.FindAll(".decision-rows li")[0].QuerySelector(".decision-number button")!, e => e.ClickAsync(new MouseEventArgs()));
+        await StaleClick.FireAsync(cut, () => cut.FindAll(".decision-rows li")[0].QuerySelector(".text button")!, e => e.ClickAsync(new MouseEventArgs()));
+        await StaleClick.FireAsync(cut, () => cut.FindAll(".decision-rows li")[1].QuerySelector(".text button")!, e => e.ClickAsync(new MouseEventArgs()));
+
+        Assert.Equal([("2026-11-10 Plan", "ab12-3"), ("2026-11-10 Plan", "ab12-3")], jumps);
+        Assert.Equal(["2026-11-09 Old"], opened);
+    }
+
+    // 349 AC-9: own decisions show as Decision <n>, other prefixes as Decision <p>-<n>; Copy reference copies #!d<ref>
+    // through copyText and shows the grey Copied line; nothing is written.
+    [Fact]
+    public async Task Labels_AndCopyReference()
+    {
+        data.WriteNote("2026-11-10 Plan", $"{DesktopFixture.DecisionFolderLine}\n!d ab12-1234 we ship\n");
+        data.WriteNote("2026-11-09 Theirs", "!d zz99-4 they ship\n");
+        await data.RefreshAsync();
+        data.Bunit.JSInterop.Setup<string>("ContextEditor.copyToClipboard", _ => true).SetResult("Copied");
+        IRenderedComponent<DecisionsPanel> cut = Render(string.Empty);
+        cut.WaitForAssertion(() => Assert.Equal(["2026-11-10 Plan", "2026-11-09 Theirs"], NoteNames(cut)), Wait);
+        Assert.Empty(cut.FindAll("p[role=status]"));
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName);
+
+        Assert.Equal(
+            ["Decision 1234", "Decision zz99-4"],
+            cut.FindAll(".decision-number button").Select(b => b.TextContent));
+        AngleSharp.Dom.IElement copy = cut.FindAll("button.decision-copy")[1];
+        Assert.Equal("Copy", copy.TextContent);
+        Assert.Equal("Copy reference to Decision zz99-4", copy.GetAttribute("aria-label"));
+
+        await StaleClick.FireAsync(cut, () => cut.FindAll("button.decision-copy")[0], e => e.ClickAsync(new MouseEventArgs()));
+        Bar.WaitForAssertion(() => Assert.Equal("Copied #!d1234.", data.StatusBar.Text), Wait);
+        Assert.Equal("grey", data.StatusBar.Css);
+
+        await StaleClick.FireAsync(cut, () => cut.FindAll("button.decision-copy")[1], e => e.ClickAsync(new MouseEventArgs()));
+        Bar.WaitForAssertion(() => Assert.Equal("Copied #!dzz99-4.", data.StatusBar.Text), Wait);
+
+        Assert.Equal(
+            ["#!d1234", "#!dzz99-4"],
+            data.JsCalls("ContextEditor.copyToClipboard").Select(i => (string)i.Arguments[0]!));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName));
+    }
+
+    // 349 AC-9: a clipboard that refuses shows the red line.
+    [Fact]
+    public async Task CopyReference_Refused_RedLine()
+    {
+        data.WriteNote("2026-11-10 Plan", $"{DesktopFixture.DecisionFolderLine}\n!d ab12-7 go\n");
+        await data.RefreshAsync();
+        data.Bunit.JSInterop.Setup<string>("ContextEditor.copyToClipboard", _ => true).SetResult("Can't copy");
+        IRenderedComponent<DecisionsPanel> cut = Render(string.Empty);
+        cut.WaitForAssertion(() => Assert.Equal(["2026-11-10 Plan"], NoteNames(cut)), Wait);
+
+        await StaleClick.ClickAsync(cut, "button.decision-copy");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Can't copy #!d7.", data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
+    }
+
+    // 349 AC-5: a copy (same token, same text) in other notes is one row for the owner, with Also in naming them.
+    [Fact]
+    public async Task Copies_OneRow_AlsoIn()
+    {
+        data.WriteNote("2026-11-10 Plan", $"{DesktopFixture.DecisionFolderLine}\n!d ab12-5 we ship\n");
+        File.SetLastWriteTimeUtc(Path.Combine(data.Root, "2026-11-10 Plan.md"), new DateTime(2026, 11, 10, 9, 0, 0, DateTimeKind.Utc));
+        data.WriteNote("Copy B", $"{DesktopFixture.DecisionFolderLine}\n!d ab12-5 we ship\n");
+        data.WriteNote("Copy A", $"{DesktopFixture.DecisionFolderLine}\n- !d ab12-5 we ship\n");
+        await data.RefreshAsync();
+
+        IRenderedComponent<DecisionsPanel> cut = Render(string.Empty);
+
+        cut.WaitForAssertion(() => Assert.Equal(["2026-11-10 Plan"], NoteNames(cut)), Wait);
+        AngleSharp.Dom.IElement places = cut.Find(".decision-places");
+        Assert.Equal("Also in: Copy A, Copy B", places.TextContent);
+        Assert.True(places.ClassList.Contains("grey"));
     }
 
     // AC-8: a tag filters and is in the heading.
@@ -68,8 +200,8 @@ public sealed class DecisionsPanelTests : IDisposable
     [InlineData("[work]")]
     public async Task Render_Tag_FiltersAndHeading(string tag)
     {
-        data.WriteNote("2026-11-10 Plan", "#work\nDecision: go\n");
-        data.WriteNote("2026-11-11 Home", "#home\nDecision: paint\n");
+        data.WriteNote("2026-11-10 Plan", "#work\n\n!d go\n");
+        data.WriteNote("2026-11-11 Home", "#home\n\n!d paint\n");
         await data.RefreshAsync();
 
         IRenderedComponent<DecisionsPanel> cut = Render(tag);
@@ -84,7 +216,7 @@ public sealed class DecisionsPanelTests : IDisposable
     {
         for (int i = 0; i < DecisionsPanel.MaxRows + 3; i++)
         {
-            data.WriteNote($"2026-11-10 n{i:D3}", "Decision: x\n");
+            data.WriteNote($"2026-11-10 n{i:D3}", "!d x\n");
         }
 
         await data.RefreshAsync();
@@ -103,7 +235,7 @@ public sealed class DecisionsPanelTests : IDisposable
     {
         for (int i = 0; i < DecisionsPanel.MaxRows; i++)
         {
-            data.WriteNote($"2026-11-10 n{i:D3}", "Decision: x\n");
+            data.WriteNote($"2026-11-10 n{i:D3}", "!d x\n");
         }
 
         await data.RefreshAsync();
@@ -134,7 +266,7 @@ public sealed class DecisionsPanelTests : IDisposable
     [Fact]
     public async Task Render_BadIndex_RedLine()
     {
-        data.WriteNote("Plan", "Decision: x\n");
+        data.WriteNote("Plan", "!d x\n");
         data.WriteFile(TagIndex.FileName, NotADatabase);
         await data.RefreshAsync();
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
@@ -153,7 +285,7 @@ public sealed class DecisionsPanelTests : IDisposable
     [InlineData("#")]
     public async Task Render_InvalidTag_RedLine_NothingRead(string tag)
     {
-        data.WriteNote("Plan", "Decision: x\n");
+        data.WriteNote("Plan", "!d x\n");
         await data.RefreshAsync();
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
 
@@ -173,7 +305,7 @@ public sealed class DecisionsPanelTests : IDisposable
         IRenderedComponent<DecisionsPanel> cut = Render(string.Empty);
         cut.WaitForAssertion(() => Assert.Equal("No decisions yet.", cut.Find("p[role=status]").TextContent), Wait);
 
-        data.WriteNote("2026-11-10 Plan", "Decision: go\n");
+        data.WriteNote("2026-11-10 Plan", "!d go\n");
         File.SetLastWriteTimeUtc(Path.Combine(data.Root, "2026-11-10 Plan.md"), new DateTime(2030, 1, 1, 12, 0, 0, DateTimeKind.Utc));
         await data.State!.Refresh();
 
@@ -184,8 +316,8 @@ public sealed class DecisionsPanelTests : IDisposable
     [Fact]
     public async Task TagChanges_StaleResultDropped_UnderIndexGate()
     {
-        data.WriteNote("2026-11-10 Plan", "#alpha\nDecision: a\n");
-        data.WriteNote("2026-11-11 Review", "#omega\nDecision: o\n");
+        data.WriteNote("2026-11-10 Plan", "#alpha\n\n!d a\n");
+        data.WriteNote("2026-11-11 Review", "#omega\n\n!d o\n");
         await data.RefreshAsync();
         object gate = DesktopFixture.IndexGate(data.State!);
         IRenderedComponent<DecisionsPanel> cut;
@@ -212,7 +344,7 @@ public sealed class DecisionsPanelTests : IDisposable
     [Fact]
     public async Task Render_HostileText_AsText()
     {
-        data.WriteNote("2026-11-10 <b>x<b>", "Decision: say <img src=x>\u0007 with @[<i>e</i>]\n");
+        data.WriteNote("2026-11-10 <b>x<b>", "!d say <img src=x>\u0007 with @[<i>e</i>]\n");
         await data.RefreshAsync();
 
         IRenderedComponent<DecisionsPanel> cut = Render(string.Empty);
@@ -238,5 +370,5 @@ public sealed class DecisionsPanelTests : IDisposable
         data.Bunit.Render<DecisionsPanel>(p => p.Add(c => c.Tag, tag));
 
     private static string[] NoteNames(IRenderedComponent<DecisionsPanel> cut) =>
-        cut.FindAll(".decision-rows button.note-button").Select(b => b.TextContent).ToArray();
+        cut.FindAll(".decision-rows button.note-button").Select(b => b.GetAttribute("title")!).ToArray();
 }

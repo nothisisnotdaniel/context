@@ -4,19 +4,25 @@
 // .NET may answer with its page title through setLinkTitle.
 import { EditorState, Selection, TextSelection, Plugin, PluginKey } from "prosemirror-state";
 import { EditorView, Decoration, DecorationSet } from "prosemirror-view";
-import { Fragment } from "prosemirror-model";
+import { Fragment, Slice } from "prosemirror-model";
 import { keymap } from "prosemirror-keymap";
-import { history, undo, redo, closeHistory } from "prosemirror-history";
+import { history, undo, redo, closeHistory, undoDepth } from "prosemirror-history";
 import { baseKeymap, toggleMark, setBlockType, chainCommands, newlineInCode } from "prosemirror-commands";
 import { splitListItem, liftListItem, sinkListItem } from "prosemirror-schema-list";
 import { inputRules, wrappingInputRule, textblockTypeInputRule, InputRule } from "prosemirror-inputrules";
 import { schema, taskClass } from "./schema.js";
-import { smartPaste, linkMeta, linkTitleTransaction } from "./paste.js";
+import { smartPaste, linkMeta, linkTitleTransaction, webLinkContent, pastedImages } from "./paste.js";
 import { codeBlockView, mermaidEditing, isMermaidFence } from "./mermaid.js";
 import { tokens, firstWord, languageOptions, withLanguage } from "./highlight.js";
-import { parse, serialize, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite } from "./markdown.js";
+import { parse, serialize, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite } from "./markdown.js";
+import { Token, readEdits, applySet, hasFolderLine, withFolderLine, decisionReferences as decisionReferencesText, leadingMarker, label, parseReference, referenceAt, referenceMayStart, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs, isPrefix } from "./decisions.js";
+import { readGlossary, bucketTerms, matchTerms } from "./glossary.js";
 
 const editors = new WeakMap();
+
+// Job 489: the sticky editor bar's height (--editor-bar-height in app.css) plus ProseMirror's default 5, so the caret
+// scrolled into view never ends up under the bar.
+export const EditorBarMargin = 49;
 
 // The limits .NET checks again: NoteAttachments.MaxBytes and MaxFilesPerDrop.
 const maxAttachmentBytes = 10 * 1024 * 1024;
@@ -25,7 +31,8 @@ const maxFilesPerDrop = 10;
 // The pasted links an editor still waits on a title for; the oldest is dropped past this.
 const maxPendingLinks = 20;
 
-// An attachment PDF link: the only href a click opens (through .NET, in the system viewer).
+// An attachment PDF link: a plain click opens it (through .NET, in the system viewer). A web link (webHref) opens on
+// Cmd/Ctrl+click (job 354); no other href is ever opened.
 const attachmentPdf = /^\.attachments\/[^/\\]+\.pdf$/;
 
 // A blob: URL for base64 bytes .NET checked (magic bytes and extension); never a URL from the note text.
@@ -38,17 +45,52 @@ function blobUrl(mime, base64) {
   return URL.createObjectURL(new Blob([bytes], { type: mime }));
 }
 
-// An image whose src .NET gave bytes for is an <img> with a blob: URL; any other stays the grey placeholder.
+// An Excalidraw drawing stored next to the note (job 384); .NET renders it to an SVG and passes those bytes.
+const attachmentDrawing = /^\.attachments\/[^/\\]+\.excalidraw$/;
+
+export function isDrawingSrc(src) {
+  return typeof src === "string" && attachmentDrawing.test(src);
+}
+
+// An image whose src .NET gave bytes for is an <img> with a blob: URL; any other stays the grey placeholder. A drawing
+// with a URL also gets an "Open in Excalidraw" button under it, which only asks .NET to open the file.
 function imageView(editor) {
   return node => {
     const alt = node.attrs.alt || "";
-    const url = editor.images.get(node.attrs.src);
+    const src = node.attrs.src;
+    const url = editor.images.get(src);
     if (url) {
       const img = document.createElement("img");
       img.src = url;
       img.alt = alt;
       img.title = alt;
-      return { dom: img };
+      if (!isDrawingSrc(src)) {
+        return { dom: img };
+      }
+      const wrap = document.createElement("span");
+      wrap.className = "drawing";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "drawing-open";
+      button.textContent = "Open in Excalidraw";
+      // A name per drawing, so several drawings in one note can be told apart by a screen reader.
+      button.setAttribute("aria-label", alt ? "Open " + alt + " in Excalidraw" : "Open in Excalidraw");
+      button.contentEditable = "false";
+      button.addEventListener("click", event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const call = editor.dotnet.invokeMethodAsync("OnAttachment", src);
+        if (call && typeof call.catch === "function") {
+          call.catch(() => {});
+        }
+      });
+      wrap.appendChild(img);
+      wrap.appendChild(button);
+      return {
+        dom: wrap,
+        stopEvent(event) { return event.target === button; },
+        ignoreMutation() { return true; },
+      };
     }
     const span = document.createElement("span");
     span.className = "image-placeholder grey";
@@ -58,8 +100,14 @@ function imageView(editor) {
   };
 }
 
-// Reads the dropped files (each at most maxAttachmentBytes; a bigger one is not read) and makes one .NET call.
-async function sendDrop(dotnet, files) {
+// Test hook (job 384): the image node view factory for a fake editor.
+export function imageViewTest(editor) {
+  return imageView(editor);
+}
+
+// Reads the dropped or pasted files (each at most maxAttachmentBytes; a bigger one is not read) and makes one .NET
+// call: OnDrop for a drop, OnPasteImages for pasted pictures (job 435).
+async function sendDrop(dotnet, files, pasted = false) {
   const count = files.length;
   const sent = [];
   if (count <= maxFilesPerDrop) {
@@ -75,16 +123,26 @@ async function sendDrop(dotnet, files) {
       sent.push({ name: file.name, size: file.size, bytes });
     }
   }
-  await dotnet.invokeMethodAsync("OnDrop", count, sent).catch(() => {});
+  const call = pasted ? dotnet.invokeMethodAsync("OnPasteImages", count, sent) : dotnet.invokeMethodAsync("OnDrop", count, sent);
+  await call.catch(() => {});
 }
 
-// The href of an attachment PDF link at pos, or null.
-function attachmentAt(view, pos) {
-  const node = view.state.doc.nodeAt(pos);
-  const marks = (node ? node.marks : []).concat(view.state.doc.resolve(pos).marks());
+// What a click at pos of doc opens (job 354): { kind: "attachment", href } for an attachment PDF link (any click),
+// { kind: "web", href } for a webHref link clicked with Mod (Cmd on macOS, Ctrl elsewhere), else null: a plain click
+// on a web link only places the caret, and any other href is never opened.
+export function linkClick(doc, pos, mod) {
+  const node = doc.nodeAt(pos);
+  const marks = (node ? node.marks : []).concat(doc.resolve(pos).marks());
   for (const mark of marks) {
-    if (mark.type === schema.marks.link && attachmentPdf.test(mark.attrs.href || "")) {
-      return mark.attrs.href;
+    if (mark.type !== schema.marks.link) {
+      continue;
+    }
+    const href = mark.attrs.href || "";
+    if (attachmentPdf.test(href)) {
+      return { kind: "attachment", href };
+    }
+    if (mod && webHref(href)) {
+      return { kind: "web", href };
     }
   }
   return null;
@@ -144,6 +202,18 @@ function plainText(state, from, end) {
   return plain;
 }
 
+// True when no text between from and end has the code mark.
+function noCodeBetween(state, from, end) {
+  let plain = true;
+  state.doc.nodesBetween(from, end, node => {
+    if (node.marks.some(m => m.type.spec.code)) {
+      plain = false;
+    }
+    return true;
+  });
+  return plain;
+}
+
 function rules() {
   const tagWord = new RegExp("(^|\\s)(#\\p{L}[\\p{L}\\p{Nd}_-]*)([\\s.,;:!?)])$", "u");
   const tagRule = new InputRule(tagWord, (state, match, start, end) => {
@@ -161,6 +231,23 @@ function rules() {
       return null;
     }
     return state.tr.replaceWith(start, end, schema.nodes.noteLink.create({ raw: match[0], target }));
+  });
+  // Job 354: [text](url) becomes a link on text once ")" is typed, when the parser reads it as one link to a webHref
+  // URL; never in code, after "!" or "\\". The link keeps the typed characters as its source; the next character is plain.
+  const webLinkRule = new InputRule(/\[[^\[\]\n\ufffc]+\]\((?:[^\s()\ufffc]|\([^\s()\ufffc]*\))+\)$/, (state, match, start, end) => {
+    if (inCode(state, start) || !noCodeBetween(state, start, end)) {
+      return null;
+    }
+    const $start = state.doc.resolve(start);
+    const before = $start.parentOffset > 0 ? state.doc.textBetween(start - 1, start, "\n", "\ufffc") : "";
+    const content = webLinkContent(match[0], before);
+    if (content === null) {
+      return null;
+    }
+    const outer = state.doc.resolve(start + 1).marks().filter(m => m.type !== schema.marks.link && !m.type.spec.code);
+    const nodes = [];
+    content.forEach(node => nodes.push(node.mark(outer.reduce((set, m) => m.addToSet(set), node.marks))));
+    return state.tr.replaceWith(start, end, nodes).setStoredMarks(outer);
   });
   // @[Person name] as markdown.js and PersonParser read it: '@' at the start of the textblock or after whitespace,
   // '[', text up to the first ']' on the line, a name normalizePerson accepts; only plain text, never in code.
@@ -205,6 +292,7 @@ function rules() {
       inlineCodeRule(),
       tagRule,
       linkRule,
+      webLinkRule,
       mentionRule,
       mentionParenRule,
     ],
@@ -325,13 +413,48 @@ function inlineCodeRule() {
     if (!plain) {
       return null;
     }
+    const text = codeSource(state.doc, from + 1, end);
+    if (text === null) {
+      return null;
+    }
     const marks = state.doc.resolve(from + 1).marks();
     const code = schema.marks.code.create();
-    const tr = state.tr.replaceWith(from, end, schema.text(match[2], code.addToSet(marks)));
+    const tr = state.tr.replaceWith(from, end, schema.text(text, code.addToSet(marks)));
     return tr.setStoredMarks(code.removeFromSet(marks));
   });
   rule.inCodeMark = false;
   return rule;
+}
+
+// The text from..to becomes as code (job 354): its characters, a whole link with a source as that source ([x](url)),
+// so the code holds what was typed. Null when a link crosses from or to.
+function codeSource(doc, from, to) {
+  const linkOf = node => (node ? node.marks.find(m => m.type === schema.marks.link) : undefined);
+  const first = linkOf(doc.resolve(from).nodeBefore);
+  const after = linkOf(doc.resolve(to).nodeAfter);
+  if ((first && first.isInSet(doc.resolve(from).nodeAfter ? doc.resolve(from).nodeAfter.marks : []))
+    || (after && after.isInSet(doc.resolve(to).nodeBefore ? doc.resolve(to).nodeBefore.marks : []))) {
+    return null;
+  }
+  let out = "";
+  let last = null;
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isText) {
+      return true;
+    }
+    const link = linkOf(node);
+    if (link && typeof link.attrs.raw === "string") {
+      if (last === null || !link.eq(last)) {
+        out += link.attrs.raw;
+      }
+      last = link;
+      return false;
+    }
+    out += node.text.slice(Math.max(0, from - pos), to - pos);
+    last = null;
+    return false;
+  });
+  return out;
 }
 
 // A paragraph whose whole text is ``` or ```lang (lang: no whitespace, no backtick).
@@ -569,6 +692,11 @@ export function copyText(text, options) {
   return written.then(() => "Copied", () => fallback());
 }
 
+/** Copies text (a reference .NET built) through copyText with the page's clipboard; resolves to "Copied" or "Can't copy". */
+export function copyToClipboard(text) {
+  return copyText(String(text), { writeText: clipboardWrite(), execCopy: copyThroughSelection });
+}
+
 // The page's clipboard: navigator.clipboard.writeText when there is one.
 function clipboardWrite() {
   const clipboard = globalThis.navigator && globalThis.navigator.clipboard;
@@ -690,6 +818,139 @@ const lineBreak = chainCommands(newlineInCode, (state, dispatch) => {
   return true;
 });
 
+// Tab in a code block (job 447). Tab indents by two spaces and Shift-Tab removes up to two spaces or one tab, on the
+// lines the selection touches. Esc in a code block lets the next Tab or Shift-Tab through to the browser (focus moves
+// on); any other key or a selection or text change takes that back.
+const escapeKey = new PluginKey("codeEscape");
+const IndentUnit = "  ";
+
+function escapePlugin() {
+  return new Plugin({
+    key: escapeKey,
+    state: {
+      init: () => false,
+      apply: (tr, value) => {
+        const meta = tr.getMeta(escapeKey);
+        if (meta !== undefined) {
+          return meta;
+        }
+        return tr.selectionSet || tr.docChanged ? false : value;
+      },
+    },
+    props: {
+      handleKeyDown(view, event) {
+        if (["Shift", "Control", "Alt", "Meta", "Tab"].includes(event.key)) {
+          return false;
+        }
+        noteKey(view.state, event.key === "Esc" ? "Escape" : event.key, tr => view.dispatch(tr));
+        return false;
+      },
+    },
+  });
+}
+
+function inCodeBlock(state) {
+  const { $from, $to } = state.selection;
+  return $from.parent.type === schema.nodes.code_block && $from.sameParent($to);
+}
+
+// Escape in a code block sets the flag; any other key (Tab and Shift-Tab clear it themselves) clears it.
+function noteKey(state, key, dispatch) {
+  const escaped = escapeKey.getState(state) === true;
+  if (key === "Escape" && inCodeBlock(state)) {
+    if (!escaped) {
+      dispatch(state.tr.setMeta(escapeKey, true));
+    }
+  } else if (escaped && key !== "Tab" && key !== "Shift-Tab") {
+    dispatch(state.tr.setMeta(escapeKey, false));
+  }
+}
+
+// Start offsets (in the block's text) of the lines the selection touches; a selection ending at a line start leaves
+// that line out.
+function touchedLines(state) {
+  const { $from, $to, empty } = state.selection;
+  const text = $from.parent.textContent;
+  const starts = [];
+  let at = 0;
+  for (const line of text.split("\n")) {
+    starts.push(at);
+    at += line.length + 1;
+  }
+  const from = $from.parentOffset;
+  const to = $to.parentOffset;
+  const result = [];
+  for (let i = 0; i < starts.length; i++) {
+    const end = i + 1 < starts.length ? starts[i + 1] - 1 : text.length;
+    const touched = empty ? from >= starts[i] && from <= end : starts[i] < to && end >= from;
+    if (touched) {
+      result.push(starts[i]);
+    }
+  }
+  return { text, starts: result, base: $from.start() };
+}
+
+function indentCode(state, dispatch) {
+  if (!inCodeBlock(state)) {
+    return false;
+  }
+  if (dispatch) {
+    const sel = state.selection;
+    if (sel.empty) {
+      dispatch(state.tr.insertText(IndentUnit).scrollIntoView());
+      return true;
+    }
+    const { starts, base } = touchedLines(state);
+    const tr = state.tr;
+    for (const start of starts.slice().reverse()) {
+      tr.insert(base + start, schema.text(IndentUnit));
+    }
+    const anchor = tr.mapping.map(sel.anchor, sel.anchor <= sel.head ? 1 : -1);
+    const head = tr.mapping.map(sel.head, sel.head < sel.anchor ? 1 : -1);
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, anchor, head)).scrollIntoView());
+  }
+  return true;
+}
+
+function outdentCode(state, dispatch) {
+  if (!inCodeBlock(state)) {
+    return false;
+  }
+  if (dispatch) {
+    const { text, starts, base } = touchedLines(state);
+    const tr = state.tr;
+    for (const start of starts.slice().reverse()) {
+      let remove = 0;
+      if (text[start] === "\t") {
+        remove = 1;
+      } else {
+        while (remove < 2 && text[start + remove] === " ") {
+          remove++;
+        }
+      }
+      if (remove > 0) {
+        tr.delete(base + start, base + start + remove);
+      }
+    }
+    dispatch(tr.docChanged ? tr.scrollIntoView() : state.tr);
+  }
+  return true;
+}
+
+// Tab or Shift-Tab: after Esc in a code block the key is left to the browser (and the flag cleared).
+function tabCommand(codeCommand, listCommand) {
+  const chain = chainCommands(codeCommand, listCommand);
+  return (state, dispatch) => {
+    if (escapeKey.getState(state) === true) {
+      if (dispatch) {
+        dispatch(state.tr.setMeta(escapeKey, false));
+      }
+      return false;
+    }
+    return chain(state, dispatch);
+  };
+}
+
 // The editor's own key bindings, in front of baseKeymap. Enter in a code block is a newline first, so a code block in
 // a list item never splits the item; Mod-Enter (baseKeymap's exitCode) still leaves the block.
 function editorKeys() {
@@ -704,12 +965,14 @@ function editorKeys() {
     "Mod-Alt-c": toggleCodeBlock,
     "Mod-Alt-n": carryCommand,
     "Enter": chainCommands(newlineInCode, enterFence, splitItem),
-    "Tab": sinkListItem(schema.nodes.list_item),
-    "Shift-Tab": liftListItem(schema.nodes.list_item),
+    "Tab": tabCommand(indentCode, sinkListItem(schema.nodes.list_item)),
+    "Shift-Tab": tabCommand(outdentCode, liftListItem(schema.nodes.list_item)),
     "Shift-Ctrl-0": setBlockType(schema.nodes.paragraph),
     "Mod-s": swallow,
     "Mod-k": swallow,
     "Ctrl-k": swallow,
+    "Mod-p": swallow,
+    "Ctrl-p": swallow,
     "Shift-Enter": lineBreak,
   };
 }
@@ -791,6 +1054,382 @@ function listItemView(node, view, getPos) {
     stopEvent(event) { return box !== null && event.target === box; },
     ignoreMutation(mutation) { return box !== null && mutation.target === box; },
   };
+}
+
+// Decisions (jobs 343 and 349). A transaction that replays a save's marker edits: kept out of the undo history, and no
+// OnChanged (the text was just saved).
+const decisionEditMeta = "decisionEdits";
+const decisionKey = new PluginKey("decisions");
+const maxTitleLength = 1000;
+
+// The text of a textblock with one char per document position (every leaf one U+FFFC) and its code-marked runs.
+function positionText(node) {
+  let text = "";
+  const code = [];
+  node.forEach(child => {
+    const start = text.length;
+    if (child.isText) {
+      text += child.text;
+      if (child.marks.some(mark => mark.type.name === "code")) {
+        code.push([start, text.length]);
+      }
+    } else {
+      text += "￼";
+    }
+  });
+  return { text, code };
+}
+
+// The marker that starts a paragraph's text and is followed by more of the paragraph (a decision), or null.
+function paragraphMarker(node) {
+  if (node.type.name !== "paragraph") {
+    return null;
+  }
+  const { text, code } = positionText(node);
+  if (code.some(([from]) => from === 0)) {
+    return null;
+  }
+  const found = leadingMarker(text);
+  return found !== null && text.slice(found.end).trim().length > 0 ? found : null;
+}
+
+// How a marker's decision is shown and referred to here, given .NET's prefixes ({ own, alias }): { label, ref }, or
+// null for a bare or plain-number marker or before .NET told the prefixes. A marker with the own prefix in a note of a
+// clashing folder shows as the alias; the own folder's decisions show as the plain number.
+function markerReference(found, prefixes) {
+  if (found.prefix === null || found.number === null || prefixes === null) {
+    return null;
+  }
+  const key = found.prefix === prefixes.own && prefixes.alias !== null ? prefixes.alias : found.prefix;
+  const ref = key === prefixes.own ? String(found.number) : label(key, found.number);
+  return { label: ref, ref };
+}
+
+// The Copy reference button after a marker (copyButtonAttrs); a click copies the reference and changes no text.
+function copyWidget(editor, shown) {
+  return () => {
+    const attrs = copyButtonAttrs(shown.label, shown.ref);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = attrs.class;
+    button.setAttribute("aria-label", attrs["aria-label"]);
+    button.title = attrs.title;
+    button.contentEditable = "false";
+    button.textContent = attrs.text;
+    button.addEventListener("mousedown", event => event.preventDefault());
+    button.addEventListener("click", event => {
+      event.preventDefault();
+      copyText(attrs.copy, { writeText: clipboardWrite(), execCopy: copyThroughSelection }).then(result => {
+        button.textContent = result;
+        if (result === "Copied") {
+          editor.dotnet.invokeMethodAsync("OnCopiedDecision", shown.ref).catch(() => {});
+        }
+      });
+    });
+    button.addEventListener("mouseleave", () => {
+      button.textContent = attrs.text;
+    });
+    return button;
+  };
+}
+
+// The reference decorations of doc (every #!d<ref> that titles knows, outside code) and, with prefixes, the Copy
+// reference widget after every prefixed marker (editor null: the widgets' specs only, for the tests).
+function referenceDecorations(doc, titles, prefixes, editor) {
+  const decorations = [];
+  doc.descendants((node, pos) => {
+    if (node.type.spec.code) {
+      return false;
+    }
+    if (!node.isTextblock) {
+      return true;
+    }
+    const own = paragraphMarker(node);
+    const shown = own !== null ? markerReference(own, prefixes) : null;
+    if (shown !== null) {
+      const at = pos + 1 + own.end;
+      decorations.push(Decoration.widget(at, editor !== null ? copyWidget(editor, shown) : () => null,
+        { side: 1, ignoreSelection: true, stopEvent: () => true, key: "decision-copy-" + shown.ref, decisionCopy: shown }));
+    }
+    if (titles.size === 0) {
+      return false;
+    }
+    const { text, code } = positionText(node);
+    let i = 0;
+    while (i < text.length) {
+      const run = code.find(([from, to]) => i >= from && i < to);
+      if (run) {
+        i = run[1];
+        continue;
+      }
+      if (text[i] === "#" && referenceMayStart(text, i)) {
+        const ref = referenceAt(text, i);
+        if (ref !== null) {
+          if (titles.has(ref.ref)) {
+            const title = titles.get(ref.ref);
+            const attrs = typeof title === "string"
+              ? { class: "decision-ref", role: "link", title, "data-decision": ref.ref }
+              : { class: "decision-ref-unknown", title: "No decision #!d" + ref.ref + "." };
+            decorations.push(Decoration.inline(pos + 1 + i, pos + 1 + ref.end, attrs));
+          }
+          i = ref.end;
+          continue;
+        }
+      }
+      i++;
+    }
+    return false;
+  });
+  return decorations;
+}
+
+// References drawn from the titles .NET looked up and the Copy reference widgets (no text change), and the flash on
+// the paragraph a jump landed on.
+function decisionPlugin(editor) {
+  const build = (doc, flash) => {
+    const decorations = referenceDecorations(doc, editor.decisionTitles, editor.decisionPrefixes, editor);
+    if (flash !== null) {
+      const node = doc.nodeAt(flash);
+      if (node) {
+        decorations.push(Decoration.node(flash, flash + node.nodeSize, { class: "decision-flash" }));
+      }
+    }
+    return { set: DecorationSet.create(doc, decorations), flash };
+  };
+  return new Plugin({
+    key: decisionKey,
+    state: {
+      init(config, state) { return build(state.doc, null); },
+      apply(tr, value, oldState, newState) {
+        const meta = tr.getMeta(decisionKey);
+        if (meta !== undefined) {
+          return build(newState.doc, typeof meta.flash === "number" ? meta.flash : (tr.docChanged ? null : value.flash));
+        }
+        return tr.docChanged ? build(newState.doc, null) : value;
+      },
+    },
+    props: {
+      decorations(state) { return decisionKey.getState(state).set; },
+    },
+  });
+}
+
+// Job 380: the glossary decorations of doc: every known term outside code blocks and code marks, as an inline
+// span.glossary-term with its meanings as the native title. Code-marked runs become U+FFFC before matching, so a term
+// never matches into or out of one.
+const glossaryKey = new PluginKey("glossary");
+
+function glossaryDecorations(doc, glossary) {
+  const decorations = [];
+  if (glossary === null || glossary.terms.length === 0) {
+    return decorations;
+  }
+  doc.descendants((node, pos) => {
+    if (node.type.spec.code) {
+      return false;
+    }
+    if (!node.isTextblock) {
+      return true;
+    }
+    const { text, code } = positionText(node);
+    let plain = text;
+    for (const [from, to] of code) {
+      plain = plain.slice(0, from) + "￼".repeat(to - from) + plain.slice(to);
+    }
+    for (const [from, to, index] of matchTerms(plain, glossary.buckets)) {
+      decorations.push(Decoration.inline(pos + 1 + from, pos + 1 + to,
+        { class: "glossary-term", title: glossary.terms[index].title }));
+    }
+    return false;
+  });
+  return decorations;
+}
+
+function glossaryState(terms) {
+  return terms === null ? null : { terms, buckets: bucketTerms(terms) };
+}
+
+// Draws the glossary terms .NET sent (setGlossary); a meta transaction only, so no text, dirty state or undo changes.
+function glossaryPlugin(editor) {
+  const build = doc => DecorationSet.create(doc, glossaryDecorations(doc, editor.glossary));
+  return new Plugin({
+    key: glossaryKey,
+    state: {
+      init(config, state) { return build(state.doc); },
+      apply(tr, value, oldState, newState) {
+        if (tr.getMeta(glossaryKey) !== undefined || tr.docChanged) {
+          return build(newState.doc);
+        }
+        return value;
+      },
+    },
+    props: {
+      decorations(state) { return glossaryKey.getState(state); },
+    },
+  });
+}
+
+// The picker (job 349): the #!d text the cursor ends, as { from, to, query } in document positions, or null (a
+// selection, code, or no #!d). The rules are decisions.js's pickerQuery on the text block before the cursor.
+function pickerRange(state) {
+  const { selection } = state;
+  if (!selection.empty) {
+    return null;
+  }
+  const $pos = selection.$from;
+  const parent = $pos.parent;
+  if (!parent.isTextblock || parent.type.spec.code) {
+    return null;
+  }
+  const { text, code } = positionText(parent);
+  const offset = $pos.parentOffset;
+  const before = text.slice(0, offset);
+  const query = pickerQuery(before, before.length);
+  if (query === null) {
+    return null;
+  }
+  const from = offset - query.length - Token.length;
+  if (code.some(([start, end]) => from < end && offset > start)) {
+    return null;
+  }
+  const blockStart = $pos.start();
+  return { from: blockStart + from, to: blockStart + offset, query };
+}
+
+// The picker popup: opens while the cursor ends a #!d text, asks .NET for the matching decisions (DecisionPicks), draws
+// pickerRows and handles keys through pickerKey; Esc closes it until the cursor leaves that #!d, a blur closes it.
+function decisionPicker(editor) {
+  let popup = null;
+  let open = null;
+  let closedAt = null;
+  let asked = 0;
+  const close = () => {
+    open = null;
+    if (popup !== null) {
+      popup.remove();
+      popup = null;
+    }
+  };
+  const draw = view => {
+    if (open === null) {
+      return;
+    }
+    if (popup === null) {
+      const attrs = pickerAttrs();
+      popup = document.createElement("ul");
+      popup.className = attrs.class;
+      popup.setAttribute("role", attrs.role);
+      popup.setAttribute("aria-label", "Decisions");
+      popup.addEventListener("mousedown", event => event.preventDefault());
+      (view.dom.parentNode || document.body).appendChild(popup);
+    }
+    popup.textContent = "";
+    open.rows.forEach((row, i) => {
+      const item = document.createElement("li");
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", i === open.selected ? "true" : "false");
+      item.className = row.selectable ? (i === open.selected ? "selected" : "") : "decision-picker-none";
+      if (!row.selectable) {
+        item.setAttribute("aria-disabled", "true");
+      }
+      item.textContent = row.text;
+      item.addEventListener("click", () => {
+        if (open !== null) {
+          open.selected = i;
+          act(view, "Enter");
+        }
+      });
+      popup.appendChild(item);
+    });
+    const at = view.coordsAtPos(open.from);
+    const box = popup.offsetParent ? popup.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
+    popup.style.left = (at.left - box.left) + "px";
+    popup.style.top = (at.bottom - box.top + 4) + "px";
+  };
+  const act = (view, key) => {
+    const result = pickerKey(open, key);
+    switch (result.action) {
+      case "move":
+        open.selected = result.selected;
+        draw(view);
+        return true;
+      case "insert":
+        close();
+        view.dispatch(view.state.tr.insertText(result.insert, result.from, result.to).scrollIntoView());
+        return true;
+      case "none":
+        return true;
+      case "close":
+        closedAt = open.from;
+        close();
+        return key !== " " && key !== "Space";
+      default:
+        return false;
+    }
+  };
+  const refresh = view => {
+    const range = view.hasFocus() ? pickerRange(view.state) : null;
+    if (range === null || range.from === closedAt) {
+      if (range === null) {
+        closedAt = null;
+      }
+      close();
+      return;
+    }
+    const ask = ++asked;
+    const keep = open !== null && open.from === range.from ? open : null;
+    open = { rows: keep ? keep.rows : [], selected: keep ? keep.selected : 0, from: range.from, to: range.to };
+    editor.dotnet.invokeMethodAsync("DecisionPicks", range.query).then(json => {
+      if (ask !== asked || open === null) {
+        return;
+      }
+      let picks = [];
+      try {
+        picks = JSON.parse(String(json));
+      } catch {
+        picks = [];
+      }
+      open.rows = pickerRows(picks, range.query);
+      open.selected = Math.min(open.selected, open.rows.length - 1);
+      draw(view);
+    }).catch(() => {});
+  };
+  return new Plugin({
+    view(view) {
+      return {
+        update(view, prev) {
+          if (!prev || !view.state.doc.eq(prev.doc) || !view.state.selection.eq(prev.selection)) {
+            refresh(view);
+          }
+        },
+        destroy() {
+          close();
+        },
+      };
+    },
+    props: {
+      handleKeyDown(view, event) {
+        if (open === null || open.rows.length === 0) {
+          return false;
+        }
+        const key = event.key === "Esc" ? "Escape" : event.key;
+        if (event.ctrlKey || event.metaKey || event.altKey) {
+          return false;
+        }
+        const handled = act(view, key);
+        if (handled) {
+          event.preventDefault();
+        }
+        return handled;
+      },
+      handleDOMEvents: {
+        blur() {
+          close();
+          return false;
+        },
+      },
+    },
+  });
 }
 
 // True when the document or the attribute block changed since the editor was opened or last marked clean.
@@ -924,7 +1563,7 @@ function markedState(markdown) {
   const state = EditorState.create({
     doc,
     selection: TextSelection.create(doc, open, head),
-    plugins: [plugin, codeHighlight(), history(), keymap(editorKeys()), keymap(baseKeymap)],
+    plugins: [plugin, codeHighlight(), history(), escapePlugin(), keymap(editorKeys()), keymap(baseKeymap)],
   });
   return { state, plugin };
 }
@@ -945,6 +1584,47 @@ export function commandMarkdown(markdown, key, typed, before) {
   chainCommands(...commands)(state, tr => { state = state.apply(tr); });
   state = typeText(state, marked.plugin, typed === undefined ? "" : typed);
   return serialize(state.doc);
+}
+
+/**
+ * Test hook (job 447): the keys applied in order on one state (history and the Esc flag included) of markdown with the
+ * ⟦ ⟧ selection. Returns { handled: [bool per key], markdown, undone } where undone is the markdown after a final Mod-z.
+ * DOM-free.
+ */
+export function keySequenceMarkdown(markdown, keys) {
+  let state = markedState(markdown).state;
+  const dispatch = tr => { state = state.apply(tr); };
+  const press = key => {
+    noteKey(state, key, dispatch);
+    const commands = [editorKeys()[key], baseKeymap[key]].filter(Boolean);
+    return commands.length > 0 && chainCommands(...commands)(state, dispatch);
+  };
+  const handled = Array.from(keys, key => press(String(key)));
+  const result = serialize(state.doc);
+  press("Mod-z");
+  return { handled, markdown: result, undone: serialize(state.doc) };
+}
+
+/**
+ * Test hook (job 354): what a click at the ⟦ caret of markdown opens, as JSON: { kind: "web" | "attachment", href }
+ * or null (a plain click on a web link, any other href). mod is Cmd on macOS, Ctrl elsewhere. DOM-free.
+ */
+export function clickedLinkJson(markdown, mod) {
+  const { state } = markedState(markdown);
+  return JSON.stringify(linkClick(state.doc, state.selection.from, !!mod));
+}
+
+/** Test hook (job 354): the toDOM spec of the first link mark in markdown, as JSON; null without a link. DOM-free. */
+export function linkDomJson(markdown) {
+  let found = null;
+  parse(String(markdown)).descendants(node => {
+    const link = found === null ? node.marks.find(m => m.type === schema.marks.link) : null;
+    if (link) {
+      found = schema.marks.link.spec.toDOM(link, true);
+    }
+    return found === null;
+  });
+  return JSON.stringify(found);
 }
 
 /** Test hook: the markdown after typing text at the ⟦ caret (or over the ⟦ ⟧ selection) of markdown. DOM-free. */
@@ -1016,7 +1696,10 @@ export function mount(element, markdown, dotnet, images, name) {
   const { head, body: afterHead } = JSON.parse(splitTitle(markdown, name));
   const { attrs, body } = attributeSplit(afterHead);
   const doc = parse(body);
-  const editor = { view: null, head, attrs, cleanAttrs: attrs, clean: doc, dirty: false, dotnet, images: new Map(), dropPos: null, links: [], shift: false, lastKey: 0 };
+  const editor = {
+    view: null, head, attrs, cleanAttrs: attrs, clean: doc, dirty: false, dotnet, images: new Map(), dropPos: null, links: [], shift: false, lastKey: 0,
+    decisionTitles: new Map(), decisionPrefixes: null, name: typeof name === "string" ? name : "", glossary: null,
+  };
   for (const image of images || []) {
     if (image && typeof image.src === "string" && !editor.images.has(image.src)) {
       editor.images.set(image.src, blobUrl(image.mime, image.base64));
@@ -1029,14 +1712,19 @@ export function mount(element, markdown, dotnet, images, name) {
       mermaidEditing(),
       history(),
       codeHighlight(),
+      escapePlugin(),
       keymap(editorKeys()),
       keymap(baseKeymap),
+      decisionPlugin(editor),
+      decisionPicker(editor),
+      glossaryPlugin(editor),
     ],
   });
   const view = new EditorView(element, {
     state,
     nodeViews: { list_item: listItemView, image: imageView(editor), code_block: codeView },
     attributes: { class: "note-editor-body", spellcheck: "true" },
+    scrollMargin: { top: EditorBarMargin, right: 5, bottom: 5, left: 5 },
     dispatchTransaction(tr) {
       view.updateState(view.state.apply(tr));
       if (tr.docChanged) {
@@ -1047,6 +1735,9 @@ export function mount(element, markdown, dotnet, images, name) {
           link.from = tr.mapping.map(link.from, 1);
           link.to = tr.mapping.map(link.to, -1);
         }
+        if (tr.getMeta(decisionEditMeta)) {
+          return;
+        }
         reportDirty(editor);
         // Every text change restarts .NET's auto-save pause; .NET reads nothing until the pause elapses.
         dotnet.invokeMethodAsync("OnChanged").catch(() => {});
@@ -1055,12 +1746,26 @@ export function mount(element, markdown, dotnet, images, name) {
     handleClickOn(view, pos, node) {
       return openChip(node, dotnet);
     },
-    handleClick(view, pos) {
-      const href = attachmentAt(view, pos);
-      if (href === null) {
+    handleClick(view, pos, event) {
+      const target = event && event.target;
+      const ref = target && typeof target.closest === "function" ? target.closest(".decision-ref") : null;
+      if (ref !== null) {
+        const reference = parseReference(ref.getAttribute("data-decision"));
+        if (reference !== null) {
+          dotnet.invokeMethodAsync("OnDecision", reference).catch(() => {});
+          return true;
+        }
+      }
+      const mod = !!event && (onMac ? event.metaKey : event.ctrlKey);
+      const link = linkClick(view.state.doc, pos, mod);
+      if (link === null) {
         return false;
       }
-      dotnet.invokeMethodAsync("OnAttachment", href).catch(() => {});
+      if (link.kind === "web") {
+        dotnet.invokeMethodAsync("OnWebLink", link.href).catch(() => {});
+      } else {
+        dotnet.invokeMethodAsync("OnAttachment", link.href).catch(() => {});
+      }
       return true;
     },
     // Smart paste (paste.js): a table or a lone link gets its own transaction; anything else, and every
@@ -1069,6 +1774,15 @@ export function mount(element, markdown, dotnet, images, name) {
       const data = event && event.clipboardData;
       if (!data) {
         return false;
+      }
+      // Pasted pictures (job 435): image files with no text go to .NET like a drop, at the selection start, whether
+      // or not Shift is held; no transaction until .NET answers with insertAttachment.
+      const images = pastedImages(data.files, data.getData("text/plain"));
+      if (images !== null) {
+        event.preventDefault();
+        editor.dropPos = view.state.selection.from;
+        sendDrop(dotnet, images, true);
+        return true;
       }
       const tr = smartPaste(view.state, data.getData("text/plain"), editor.shift && editor.lastKey !== 45);
       if (tr === null) {
@@ -1319,5 +2033,340 @@ export function setAttributes(element, editsJson) {
   }
   editor.attrs = attrs;
   reportDirty(editor);
+  return true;
+}
+
+// The transaction that turns state's document into the one parsed from body (a save's decision edits replayed; only
+// the changed range is replaced, so the selection maps), out of the undo history.
+function decisionEditTransaction(state, body) {
+  const tr = state.tr.setMeta("addToHistory", false).setMeta(decisionEditMeta, true);
+  if (body === serialize(state.doc)) {
+    return tr;
+  }
+  const next = parse(body);
+  if (state.doc.content.findDiffStart(next.content) === null) {
+    return tr;
+  }
+  // Each changed text block gets its own small replace, so the cursor (and every other position) maps through the
+  // edits and stays in its paragraph; when the blocks don't pair up, one replace over the whole changed range.
+  const before = textBlocks(state.doc);
+  const after = textBlocks(next);
+  if (before.length === after.length && before.every((b, i) => b.node.type === after[i].node.type)) {
+    for (let i = 0; i < before.length; i++) {
+      const changed = diffRange(before[i].node.content, after[i].node.content);
+      if (changed !== null) {
+        const at = before[i].pos + 1;
+        tr.replace(tr.mapping.map(at + changed.start), tr.mapping.map(at + changed.endA),
+          new Slice(after[i].node.content.cut(changed.start, changed.endB), 0, 0));
+      }
+    }
+    if (tr.doc.eq(next)) {
+      return tr;
+    }
+  }
+  const whole = state.tr.setMeta("addToHistory", false).setMeta(decisionEditMeta, true);
+  const changed = diffRange(state.doc.content, next.content);
+  return whole.replace(changed.start, changed.endA, next.slice(changed.start, changed.endB));
+}
+
+/** The text blocks of doc in document order, each with its position. */
+function textBlocks(doc) {
+  const blocks = [];
+  doc.descendants((node, pos) => {
+    if (node.isTextblock) {
+      blocks.push({ node, pos });
+      return false;
+    }
+    return true;
+  });
+  return blocks;
+}
+
+/** Where fragment b differs from a ({ start, endA, endB }, fragment offsets), or null when they are equal. */
+function diffRange(a, b) {
+  const start = a.findDiffStart(b);
+  if (start === null) {
+    return null;
+  }
+  let { a: endA, b: endB } = a.findDiffEnd(b);
+  const overlap = start - Math.min(endA, endB);
+  if (overlap > 0) {
+    endA += overlap;
+    endB += overlap;
+  }
+  return { start, endA, endB };
+}
+
+/**
+ * The editor's parts after a save's edits (editsJson, see decisions.js applyDecisionEditsText) on its whole text
+ * (head, attrs, body): { head, attrs, body }, or null for malformed edits. The tokens are only ever in the body; an
+ * added decision-folder:: line goes in after the title, so the text is split again as mount splits it.
+ */
+function editedParts(name, head, attrs, body, editsJson) {
+  const edits = readEdits(editsJson);
+  if (edits === null) {
+    return null;
+  }
+  const full = joinTitle(head, attrs + body);
+  const prefix = full.length - body.length;
+  const set = applySet(full, edits.set);
+  if (edits.folder === null || hasFolderLine(set)) {
+    return { head, attrs, body: set.slice(prefix) };
+  }
+  const split = JSON.parse(splitTitle(withFolderLine(set, edits.folder), name));
+  const rest = attributeSplit(split.body);
+  return { head: split.head, attrs: rest.attrs, body: rest.body };
+}
+
+/**
+ * Test hook, DOM-free: an "x" typed at document position cursor (its own history step), then the edits of editsJson
+ * replayed on markdown opened as a note called name (see mount), as JSON { markdown, paragraph, undo }: the whole text
+ * afterwards, the text of the paragraph that holds the cursor, and the whole text after one undo (the edits are not in
+ * the history, so the "x" is undone); null for malformed edits.
+ */
+export function decisionEditsMarkdown(markdown, editsJson, cursor, name) {
+  const { head, body: afterHead } = JSON.parse(splitTitle(String(markdown), name));
+  const { attrs, body } = attributeSplit(afterHead);
+  let state = EditorState.create({ doc: parse(body), plugins: [history()] });
+  const at = Math.max(1, Math.min(Number(cursor) || 1, state.doc.content.size - 1));
+  state = state.apply(state.tr.setSelection(Selection.near(state.doc.resolve(at))));
+  state = state.apply(state.tr.insertText("x"));
+  state = state.apply(closeHistory(state.tr));
+  const parts = editedParts(name, head, attrs, serialize(state.doc), editsJson);
+  if (parts === null) {
+    return JSON.stringify(null);
+  }
+  state = state.apply(decisionEditTransaction(state, parts.body));
+  const paragraph = state.selection.$from.parent.textContent;
+  const edited = joinTitle(parts.head, parts.attrs + serialize(state.doc));
+  let undone = edited;
+  undo(state, t => { undone = joinTitle(parts.head, parts.attrs + serialize(state.apply(t).doc)); });
+  return JSON.stringify({ markdown: edited, paragraph, undo: undone });
+}
+
+/**
+ * Test hook, DOM-free: the decorations of markdown given titlesJson (as setDecisionTitles takes it) and prefixesJson
+ * (as setDecisionPrefixes takes it, or null), as JSON [{ text, class, title, decision }] for the references and
+ * [{ pos, label, ref, offset }] for the Copy reference widgets (offset: the widget's index in the paragraph's text).
+ */
+export function decisionRefsJson(markdown, titlesJson, prefixesJson) {
+  const doc = parse(String(markdown));
+  const titles = readTitles(titlesJson) || new Map();
+  const prefixes = prefixesJson === undefined || prefixesJson === null ? null : readPrefixes(prefixesJson);
+  const found = referenceDecorations(doc, titles, prefixes, null);
+  const refs = found.filter(d => d.from !== d.to).map(d => ({
+    text: doc.textBetween(d.from, d.to),
+    class: d.type.attrs.class,
+    title: d.type.attrs.title,
+    decision: d.type.attrs["data-decision"] || null,
+  }));
+  const widgets = found.filter(d => d.from === d.to).map(d => ({
+    pos: d.from,
+    label: d.spec.decisionCopy.label,
+    ref: d.spec.decisionCopy.ref,
+    offset: d.from - doc.resolve(d.from).start(),
+    attrs: copyButtonAttrs(d.spec.decisionCopy.label, d.spec.decisionCopy.ref),
+  }));
+  return JSON.stringify(prefixes === null && (prefixesJson === undefined || prefixesJson === null) ? refs : { refs, widgets });
+}
+
+/**
+ * Replays a save's decision edits (editsJson { set, folder }, see decisions.js applyDecisionEditsText) on the live
+ * editor in one transaction, out of the undo history and without OnChanged; the cursor is mapped and stays in its
+ * paragraph, and an added decision-folder:: line joins the hidden attribute block. Then marks the editor clean when its
+ * text equals saved (the text the save wrote) and returns whether it did; an edit typed during the save keeps it
+ * dirty. False, changing nothing, without an editor or for malformed edits.
+ */
+export function applyDecisionEdits(element, editsJson, saved) {
+  const editor = editors.get(element);
+  if (!editor) {
+    return false;
+  }
+  const view = editor.view;
+  const parts = editedParts(editor.name, editor.head, editor.attrs, serialize(view.state.doc), editsJson);
+  if (parts === null) {
+    return false;
+  }
+  editor.head = parts.head;
+  editor.attrs = parts.attrs;
+  const tr = decisionEditTransaction(view.state, parts.body);
+  if (tr.docChanged) {
+    view.dispatch(tr);
+  }
+  if (typeof saved === "string" && markCleanIf(element, saved)) {
+    return true;
+  }
+  reportDirty(editor);
+  return false;
+}
+
+/** The references of the live document ("1234", "ab12-1234"), as a JSON array (at most 500); "[]" without an editor. */
+export function decisionReferencesIn(element) {
+  const editor = editors.get(element);
+  return editor ? decisionReferencesText(editorMarkdown(editor)) : "[]";
+}
+
+// [[ref, headline or null], ...] as a Map, or null when malformed (a ref parseReference doesn't give back as is).
+function readTitles(titlesJson) {
+  let rows;
+  try {
+    rows = JSON.parse(String(titlesJson));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(rows) || rows.length > 500) {
+    return null;
+  }
+  const titles = new Map();
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== "string" || parseReference(row[0]) !== row[0]) {
+      return null;
+    }
+    const title = row[1];
+    if (title !== null && (typeof title !== "string" || title.length > maxTitleLength)) {
+      return null;
+    }
+    titles.set(row[0], title);
+  }
+  return titles;
+}
+
+// { own, alias } (lower-case prefixes; alias null or the prefix this note's own-prefix markers show as), or null.
+function readPrefixes(prefixesJson) {
+  let value;
+  try {
+    value = JSON.parse(String(prefixesJson));
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== "object" || !isPrefix(value.own) || value.own !== value.own.toLowerCase()) {
+    return null;
+  }
+  const alias = value.alias === undefined ? null : value.alias;
+  if (alias !== null && (!isPrefix(alias) || alias !== alias.toLowerCase())) {
+    return null;
+  }
+  return { own: value.own, alias };
+}
+
+/**
+ * Job 380: sets the glossary terms from json ([[term, title], ...], at most 500) and redraws them as span.glossary-term
+ * with the title. A meta transaction only (out of the undo history): the text, the dirty state and undo stay. Returns
+ * false, changing nothing, without an editor or for malformed JSON.
+ */
+export function setGlossary(element, json) {
+  const editor = editors.get(element);
+  const terms = editor ? readGlossary(json) : null;
+  if (terms === null) {
+    return false;
+  }
+  editor.glossary = glossaryState(terms);
+  editor.view.dispatch(editor.view.state.tr.setMeta(glossaryKey, {}).setMeta("addToHistory", false));
+  return true;
+}
+
+/**
+ * Test hook, DOM-free: the glossary decorations of markdown given termsJson (as setGlossary takes it), as JSON
+ * [{ text, class, title }]; "[]" for malformed terms.
+ */
+export function glossaryDecorationsJson(markdown, termsJson) {
+  const doc = parse(String(markdown));
+  const found = glossaryDecorations(doc, glossaryState(readGlossary(termsJson)));
+  return JSON.stringify(found.map(d => ({
+    text: doc.textBetween(d.from, d.to),
+    class: d.type.attrs.class,
+    title: d.type.attrs.title,
+  })));
+}
+
+/**
+ * Test hook, DOM-free: applies setGlossary's transaction to a state of markdown with history and the glossary plugin
+ * (one edit made first, so there is an undo step), as JSON { spans, sameDoc, undoBefore, undoAfter, changed }.
+ */
+export function glossaryMetaJson(markdown, termsJson) {
+  const editor = { glossary: null };
+  let state = EditorState.create({ doc: parse(String(markdown)), plugins: [history(), glossaryPlugin(editor)] });
+  state = state.apply(state.tr.insertText(" x", state.doc.content.size - 1));
+  const before = state;
+  editor.glossary = glossaryState(readGlossary(termsJson));
+  const tr = state.tr.setMeta(glossaryKey, {}).setMeta("addToHistory", false);
+  state = state.apply(tr);
+  return JSON.stringify({
+    spans: glossaryKey.getState(state).find().length,
+    sameDoc: state.doc.eq(before.doc),
+    undoBefore: undoDepth(before),
+    undoAfter: undoDepth(state),
+    changed: tr.docChanged,
+  });
+}
+
+/**
+ * Sets the titles of the referenced decisions from titlesJson ([[ref, headline or null], ...]; null for a reference
+ * with no decision) and redraws the references. Returns false, changing nothing, without an editor or for malformed
+ * JSON.
+ */
+export function setDecisionTitles(element, titlesJson) {
+  const editor = editors.get(element);
+  const titles = editor ? readTitles(titlesJson) : null;
+  if (titles === null) {
+    return false;
+  }
+  editor.decisionTitles = titles;
+  editor.view.dispatch(editor.view.state.tr.setMeta(decisionKey, {}));
+  return true;
+}
+
+/**
+ * Sets the folder prefixes ({ own, alias }: the own folder's prefix, and the alias this note's own-prefix markers show
+ * as when it is a clashing folder's note) and draws a Copy reference button after every prefixed marker. Returns false,
+ * changing nothing, without an editor or for malformed JSON.
+ */
+export function setDecisionPrefixes(element, prefixesJson) {
+  const editor = editors.get(element);
+  const prefixes = editor ? readPrefixes(prefixesJson) : null;
+  if (prefixes === null) {
+    return false;
+  }
+  editor.decisionPrefixes = prefixes;
+  editor.view.dispatch(editor.view.state.tr.setMeta(decisionKey, {}));
+  return true;
+}
+
+/**
+ * Puts the cursor at the start of the paragraph whose marker has token (as written, lower case: "ab12-1234"), scrolls
+ * it into view and flashes it (decision-flash, a CSS animation). Returns false, changing nothing, for a token not in
+ * the note or without an editor.
+ */
+export function scrollToDecision(element, token) {
+  const editor = editors.get(element);
+  const wanted = typeof token === "string" ? parseReference(token) : null;
+  if (!editor || wanted === null || wanted !== token) {
+    return false;
+  }
+  const view = editor.view;
+  let found = -1;
+  view.state.doc.descendants((node, pos) => {
+    if (found >= 0 || node.type.spec.code) {
+      return false;
+    }
+    if (node.type.name === "paragraph") {
+      const marker = paragraphMarker(node);
+      if (marker !== null && marker.number !== null && label(marker.prefix, marker.number) === wanted) {
+        found = pos;
+      }
+      return false;
+    }
+    return !node.isTextblock;
+  });
+  if (found < 0) {
+    return false;
+  }
+  const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, found + 1)).setMeta(decisionKey, { flash: found });
+  view.dispatch(tr.scrollIntoView());
+  view.focus();
+  const dom = view.nodeDOM(found);
+  if (dom && typeof dom.scrollIntoView === "function") {
+    dom.scrollIntoView({ block: "center" });
+  }
   return true;
 }

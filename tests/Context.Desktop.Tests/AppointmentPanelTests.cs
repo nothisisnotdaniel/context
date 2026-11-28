@@ -21,7 +21,12 @@ public sealed class AppointmentPanelTests : IDisposable
 
     private readonly DesktopFixture data = new();
 
+    private IRenderedComponent<StatusBarView>? bar;
+
     public void Dispose() => data.Dispose();
+
+    // 455: feedback goes to the status bar, which Main renders; tests render the bar next to the panel.
+    private IRenderedComponent<StatusBarView> Bar => bar ??= data.Bunit.Render<StatusBarView>();
 
     private static string Event(string title, string start, string end, params string[] attendees) =>
         DesktopFixture.Event(title, start, end).Replace(
@@ -317,7 +322,7 @@ public sealed class AppointmentPanelTests : IDisposable
 
         await ClickItem(cut, 0);
         WaitForPage(cut);
-        Assert.Empty(cut.FindAll(".appointment-page .note-button"));
+        Assert.Empty(cut.FindAll(".appointment-page .appointment-notes .note-button"));
         IElement link = cut.Find(".appointment-page button.create-note-link");
         Assert.Equal("Create a new note", link.TextContent);
         Assert.Equal("button", link.GetAttribute("type"));
@@ -350,8 +355,341 @@ public sealed class AppointmentPanelTests : IDisposable
         IElement line = cut.Find(".appointment-page p.red");
         Assert.Equal("Can't read the related notes.", line.TextContent);
         Assert.Empty(cut.FindAll(".appointment-page .create-note-link"));
-        Assert.Empty(cut.FindAll(".appointment-page .note-button"));
+        Assert.Empty(cut.FindAll(".appointment-page .appointment-notes .note-button"));
         Assert.Equal(3, cut.FindAll(".day-appointments .appointment-item").Count);
+    }
+
+    private const string BudgetMeeting = "Meetings/Budget/2026-10-29";
+
+    private const string TitleField = ".appointment-page .create-note-entry input.create-note-title";
+
+    // The Budget meeting note of 2026-10-29 with its parents, as /meeting writes them.
+    private void WriteBudgetMeeting()
+    {
+        data.WriteNote("Meetings", "# Meetings\n");
+        data.WriteFile(Path.Combine("Meetings", "Budget.md"), "# Budget\n");
+        data.WriteFile(Path.Combine("Meetings", "Budget", "2026-10-29.md"), "# 2026-10-29\n\n#meeting\n");
+    }
+
+    // Renders Main, opens the first Budget appointment's page and waits until it lists its related notes.
+    private async Task<IRenderedComponent<Main>> BudgetPage()
+    {
+        IRenderedComponent<Main> cut = await RenderMain();
+        await ClickItem(cut, 0);
+        WaitForPage(cut);
+        Assert.NotEmpty(cut.FindAll(".appointment-page .note-button"));
+        return cut;
+    }
+
+    // "the title field shows", then one empty dispatcher call, so the render that showed it has run its after-render
+    // focus call (that call renders nothing, so no wait could see it); the last focus call went to the field.
+    private async Task WaitForTitleField(IRenderedComponent<Main> cut)
+    {
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(TitleField)), Wait);
+        await cut.InvokeAsync(() => { });
+        Assert.Equal(TitleFieldId(cut), LastFocusId());
+    }
+
+    // "the field is gone", then as above: the last focus call went to the create link.
+    private async Task WaitForLinkFocus(IRenderedComponent<Main> cut)
+    {
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".appointment-page .create-note-entry")), Wait);
+        await cut.InvokeAsync(() => { });
+        Assert.Equal(cut.FindComponent<AppointmentPanel>().Instance.CreateLinkReference.Id, LastFocusId());
+    }
+
+    private static string TitleFieldId(IRenderedComponent<Main> cut)
+    {
+        string id = cut.FindComponent<AppointmentPanel>().Instance.TitleFieldReference.Id;
+        Assert.False(string.IsNullOrEmpty(id));
+        return id;
+    }
+
+    private string? LastFocusId() =>
+        data.JsCalls().LastOrDefault(i => i.Identifier == "Blazor._internal.domWrapper.focus") is
+            { Arguments: [ElementReference target, ..] }
+            ? target.Id
+            : null;
+
+    private async Task TypeTitle(IRenderedComponent<Main> cut, string title, string? key)
+    {
+        await cut.InvokeAsync(() => cut.Find(TitleField).InputAsync(new ChangeEventArgs { Value = title }));
+        if (key is not null)
+        {
+            await cut.InvokeAsync(() => cut.Find(TitleField).KeyDownAsync(new KeyboardEventArgs { Key = key }));
+        }
+    }
+
+    // ".note-title is <name>, a new editor is mounted and .main-status is the accent Created <name>".
+    private void WaitForCreated(IRenderedComponent<Main> cut, EditorJs js, int mounts, string name)
+    {
+        cut.WaitForAssertion(() => Assert.Equal(name, cut.Find(".note-title").GetAttribute("title")), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
+        cut.WaitForAssertion(() => Assert.Equal("Created " + name, cut.Find(".main-status").TextContent), Wait);
+        Assert.Contains("accent", cut.Find(".main-status").ClassList);
+    }
+
+    // 395 AC-1: with related notes listed, the create link shows after the list.
+    [Fact]
+    public async Task Related_CreateLink_ShowsAfterTheList()
+    {
+        WriteDay();
+        WriteNotes();
+        IRenderedComponent<Main> cut = await BudgetPage();
+
+        IElement link = Assert.Single(cut.FindAll(".appointment-page button.create-note-link"));
+        Assert.Equal("Create a new note", link.TextContent);
+        Assert.Equal("button", link.GetAttribute("type"));
+        Assert.True(Before(cut.Find(".appointment-page ul.appointment-notes"), link));
+        Assert.Empty(cut.FindAll(".appointment-page > p.grey"));
+        Assert.Empty(cut.FindAll(".appointment-page .create-note-entry"));
+    }
+
+    // 395 AC-1: once the meeting note exists (its Meetings/Budget parent is related), the link still shows.
+    [Fact]
+    public async Task MeetingNoteExists_CreateLinkStillShows()
+    {
+        WriteDay();
+        WriteBudgetMeeting();
+        IRenderedComponent<Main> cut = await BudgetPage();
+
+        Assert.Contains("Meetings/Budget", Notes(cut).Select(n => n.Title));
+        Assert.Single(cut.FindAll(".appointment-page button.create-note-link"));
+    }
+
+    // 395 AC-1: with no matching appointment but related notes, the list shows with the link; with neither, the grey
+    // line stays and there is no link.
+    [Fact]
+    public async Task NoAppointment_RelatedListedWithLink_NoneGreyLine()
+    {
+        WriteDay();
+        data.WriteNote("Nothing much", "# Nothing\n");
+        await data.RefreshAsync();
+
+        IRenderedComponent<AppointmentPanel> cut = data.Bunit.Render<AppointmentPanel>(p => p
+            .Add(c => c.Title, "Nothing")
+            .Add(c => c.Day, new DateOnly(2026, 10, 29)));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".appointment-page .note-button")), Wait);
+        Assert.Single(cut.FindAll(".appointment-page button.create-note-link"));
+
+        IRenderedComponent<AppointmentPanel> none = data.Bunit.Render<AppointmentPanel>(p => p
+            .Add(c => c.Title, "Zilch")
+            .Add(c => c.Day, new DateOnly(2026, 10, 29)));
+        none.WaitForAssertion(() =>
+            Assert.DoesNotContain("Loading…", none.Find(".appointment-page").TextContent, StringComparison.Ordinal), Wait);
+        Assert.Equal("No related notes.", none.Find(".appointment-page p.grey").TextContent);
+        Assert.Empty(none.FindAll(".appointment-page .create-note-link"));
+    }
+
+    // 395 AC-2: related notes listed but no meeting note yet: the link runs the /meeting steps.
+    [Fact]
+    public async Task Related_NoMeetingNote_CreateLink_MakesAndOpensMeetingNote()
+    {
+        WriteDay();
+        WriteNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await BudgetPage();
+
+        await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
+
+        WaitForCreated(cut, js, 0, BudgetMeeting);
+        Assert.Contains(
+            "11:00", File.ReadAllText(Path.Combine(data.Root, "Meetings", "Budget", "2026-10-29.md")), StringComparison.Ordinal);
+        Assert.Empty(cut.FindAll(".appointment-page"));
+    }
+
+    // 395 AC-3: the meeting note exists: the link opens the title field (prefilled, focused) and writes nothing;
+    // Create note makes the note, opens it and shows Created. 397 AC-1: the note goes under Meetings/Budget.
+    [Fact]
+    public async Task MeetingNoteExists_CreateLink_ShowsField_CreateMakesAndOpensNote()
+    {
+        WriteDay();
+        WriteBudgetMeeting();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await BudgetPage();
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, ".desktop");
+
+        await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
+        await WaitForTitleField(cut);
+
+        IElement input = cut.Find(TitleField);
+        Assert.Equal("text", input.GetAttribute("type"));
+        Assert.Equal("Note title", input.GetAttribute("aria-label"));
+        Assert.Equal("Note title", input.GetAttribute("placeholder"));
+        Assert.Equal("200", input.GetAttribute("maxlength"));
+        Assert.Equal("Budget", input.GetAttribute("value"));
+        Assert.Equal(
+            ["create-note-title", "create-note-confirm", "create-note-cancel"],
+            cut.FindAll(".appointment-page .create-note-entry > *").Select(e => e.ClassName ?? string.Empty).ToArray());
+        Assert.Equal("Create note", cut.Find(".create-note-entry button.create-note-confirm").TextContent);
+        Assert.Equal("Cancel", cut.Find(".create-note-entry button.create-note-cancel").TextContent);
+        Assert.True(Before(cut.Find(".appointment-page button.create-note-link"), cut.Find(".appointment-page .create-note-entry")));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, ".desktop"));
+
+        await Click(cut, () => cut.Find(".create-note-entry button.create-note-confirm"));
+
+        WaitForCreated(cut, js, 0, "Meetings/Budget/Budget");
+        Assert.Equal("# Budget\n", File.ReadAllText(Path.Combine(data.Root, "Meetings", "Budget", "Budget.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Budget.md")));
+        Assert.Empty(cut.FindAll(".appointment-page"));
+    }
+
+    // 395 AC-3: Enter in the field creates the typed title; 397 AC-1: under Meetings/Budget, not at the top level.
+    [Fact]
+    public async Task MeetingNoteExists_EnterCreatesTypedTitle()
+    {
+        WriteDay();
+        WriteBudgetMeeting();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await BudgetPage();
+        await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
+        await WaitForTitleField(cut);
+
+        await TypeTitle(cut, "Budget follow-up", "Enter");
+
+        WaitForCreated(cut, js, 0, "Meetings/Budget/Budget follow-up");
+        Assert.Equal(
+            "# Budget follow-up\n",
+            File.ReadAllText(Path.Combine(data.Root, "Meetings", "Budget", "Budget follow-up.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Budget follow-up.md")));
+    }
+
+    // 397 AC-2: with only the legacy top-level meeting note, Meetings and Meetings/Budget are created first and the
+    // note goes under them.
+    [Fact]
+    public async Task LegacyMeetingNoteOnly_CreatesParentsThenNote()
+    {
+        WriteDay();
+        data.WriteNote("2026-10-29 Budget", "# 2026-10-29 Budget\n\n#meeting\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await BudgetPage();
+        await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
+        await WaitForTitleField(cut);
+
+        await TypeTitle(cut, "Plan", "Enter");
+
+        WaitForCreated(cut, js, 0, "Meetings/Budget/Plan");
+        Assert.Equal("# Meetings\n", File.ReadAllText(Path.Combine(data.Root, "Meetings.md")));
+        Assert.Equal("# Budget\n", File.ReadAllText(Path.Combine(data.Root, "Meetings", "Budget.md")));
+        Assert.Equal("# Plan\n", File.ReadAllText(Path.Combine(data.Root, "Meetings", "Budget", "Plan.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Plan.md")));
+    }
+
+    // 397 AC-2: with no appointment of the title on the day, the page title names the parent.
+    [Fact]
+    public async Task NoAppointment_CreatesUnderPageOfTheTitle()
+    {
+        WriteDay();
+        data.WriteNote("Nothing much", "# Nothing\n");
+        await data.RefreshAsync();
+        IRenderedComponent<AppointmentPanel> cut = data.Bunit.Render<AppointmentPanel>(p => p
+            .Add(c => c.Title, "Nothing")
+            .Add(c => c.Day, new DateOnly(2026, 10, 29)));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".appointment-page .note-button")), Wait);
+
+        await cut.InvokeAsync(() => cut.Find(".appointment-page button.create-note-link").ClickAsync(new MouseEventArgs()));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".appointment-page input.create-note-title")), Wait);
+        await cut.InvokeAsync(() => cut.Find(".appointment-page input.create-note-title").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" }));
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".appointment-page .create-note-entry")), Wait);
+        Assert.Equal("# Nothing\n", File.ReadAllText(Path.Combine(data.Root, "Meetings", "Nothing", "Nothing.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Nothing.md")));
+    }
+
+    // 397 AC-5: a top-level note with the same title doesn't block the note under the page.
+    [Fact]
+    public async Task MeetingNoteExists_TopLevelSameTitle_CreatedUnderPage()
+    {
+        WriteDay();
+        WriteNotes();
+        WriteBudgetMeeting();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await BudgetPage();
+        await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
+        await WaitForTitleField(cut);
+
+        await TypeTitle(cut, "Budget 2027", "Enter");
+
+        WaitForCreated(cut, js, 0, "Meetings/Budget/Budget 2027");
+        Assert.Equal("# Budget\n", File.ReadAllText(Path.Combine(data.Root, "Budget 2027.md")));
+    }
+
+    // 395 AC-3: Esc and Cancel close the field, write nothing and give the focus back to the link.
+    [Theory]
+    [InlineData("Escape")]
+    [InlineData("Cancel")]
+    public async Task MeetingNoteExists_EscOrCancel_ClosesNothingWritten(string how)
+    {
+        WriteDay();
+        WriteBudgetMeeting();
+        IRenderedComponent<Main> cut = await BudgetPage();
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, ".desktop");
+        await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
+        await WaitForTitleField(cut);
+        await TypeTitle(cut, "Typed", how == "Escape" ? "Escape" : null);
+        if (how == "Cancel")
+        {
+            await Click(cut, () => cut.Find(".create-note-entry button.create-note-cancel"));
+        }
+
+        await WaitForLinkFocus(cut);
+        Assert.Single(cut.FindAll(".appointment-page"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, ".desktop"));
+    }
+
+    // 395 AC-3, 397 AC-3: a sibling under Meetings/Budget (any case, the dated meeting note too), an invalid title or a
+    // too-long full name shows the refusal in red and keeps the field and its text.
+    [Theory]
+    [InlineData("2026-10-29", "Note Meetings/Budget/2026-10-29 already exists.")]
+    [InlineData("SIBLING", "Note Meetings/Budget/SIBLING already exists.")]
+    [InlineData("a/b", null)]
+    public async Task MeetingNoteExists_Refused_RedLineFieldKept(string title, string? text)
+    {
+        WriteDay();
+        WriteNotes();
+        WriteBudgetMeeting();
+        data.WriteFile(Path.Combine("Meetings", "Budget", "Sibling.md"), "# Sibling\n");
+        IRenderedComponent<Main> cut = await BudgetPage();
+        await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
+        await WaitForTitleField(cut);
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, ".desktop");
+
+        await TypeTitle(cut, title, "Enter");
+
+        cut.WaitForAssertion(() => Assert.True(cut.Find(".main-status").ClassList.Contains("red")), Wait);
+        Assert.Empty(cut.FindAll(".appointment-page p.create-note-result"));
+        IElement line = cut.Find(".main-status");
+        Assert.Equal(text ?? NoteStore.ValidateTitle(title), line.TextContent);
+        Assert.Equal(title, cut.Find(TitleField).GetAttribute("value"));
+        Assert.Single(cut.FindAll(".appointment-page"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, ".desktop"));
+    }
+
+    // 395 AC-3: with a dirty editor whose save fails, the note is made and the discard question asks, as for the notes
+    // bar's entry row; Discard opens the new note.
+    [Fact]
+    public async Task MeetingNoteExists_DirtyEditor_CreatedThenDiscardAsked()
+    {
+        WriteDay();
+        WriteBudgetMeeting();
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await RenderMain();
+        await OpenFromList(cut, js, "Plan");
+        await ClickItem(cut, 0);
+        WaitForPage(cut);
+        await Click(cut, () => cut.Find(".appointment-page button.create-note-link"));
+        await WaitForTitleField(cut);
+        js.EditUnsavable("# Plan\n\nUnsaved\n");
+
+        await TypeTitle(cut, "Fresh", "Enter");
+
+        cut.WaitForAssertion(() => Assert.Equal("Discard changes to Plan?", cut.Find("[role=dialog] .question").TextContent), Wait);
+        Assert.True(File.Exists(Path.Combine(data.Root, "Meetings", "Budget", "Fresh.md")));
+        int mounts = js.Calls("ContextEditor.mount").Count;
+        await Click(cut, () => cut.Find("[role=dialog] button.confirm"));
+        cut.WaitForAssertion(() => Assert.Equal("Meetings/Budget/Fresh", cut.Find(".note-title").GetAttribute("title")), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
     }
 
     private static string[] TopicRows(IRenderedComponent<Main> cut) =>
@@ -407,7 +745,7 @@ public sealed class AppointmentPanelTests : IDisposable
     {
         await data.State!.ReloadsSettled().WaitAsync(Wait);
         await cut.InvokeAsync(() => { });
-        await cut.FindAll(".appointment-page li.topic input.done")[0].ChangeAsync(new ChangeEventArgs { Value = true });
+        await StaleClick.FireAsync(cut, () => cut.FindAll(".appointment-page li.topic input.done")[0], e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
     }
 
     // "the dialog question is Mark this topic done? budget", then the confirm click.
@@ -426,6 +764,7 @@ public sealed class AppointmentPanelTests : IDisposable
             "- [x] next: @[Anna] budget\n- next: @[anna] hiring\nnext: @[Bob] travel\n",
             File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
         Assert.Empty(cut.FindAll(".appointment-page p.topic-result"));
+        Assert.NotEqual("red", data.StatusBar.Css);
     }
 
     // 253 AC-8: an appointment without matching attendees has no section.topics.
@@ -531,7 +870,7 @@ public sealed class AppointmentPanelTests : IDisposable
     private Task ClickItem(IRenderedComponent<Main> cut, int index) => Click(cut, () => Item(cut, index));
 
     private static (string Text, string? Title, string Matches)[] Notes(IRenderedComponent<Main> cut) =>
-        cut.FindAll(".appointment-page li")
+        cut.FindAll(".appointment-page ul.appointment-notes li")
             .Select(li => (li.QuerySelector(".note-button")!.TextContent, li.QuerySelector(".note-button")!.GetAttribute("title"), li.QuerySelector(".matches")!.TextContent))
             .ToArray();
 
@@ -671,7 +1010,8 @@ public sealed class AppointmentPanelTests : IDisposable
 
         await Act(cut, () => cut.Find("button.push-todo").ClickAsync(new MouseEventArgs()));
 
-        cut.WaitForAssertion(() => Assert.Equal("Moved to 2026-11-05.", cut.Find(".meeting-todos p.accent").TextContent), Wait);
+        Bar.WaitForAssertion(() => Assert.Equal("Moved to 2026-11-05.", data.StatusBar.Text), Wait);
+        Assert.Equal("accent", data.StatusBar.Css);
         cut.WaitForAssertion(() => Assert.Empty(TiedRows(cut)), Wait);
         TodoItem moved = store.List().Single(t => t.Id == todo.Id);
         Assert.Equal(new DateOnly(2026, 11, 5), moved.Due);
@@ -698,7 +1038,8 @@ public sealed class AppointmentPanelTests : IDisposable
 
         await Act(cut, () => cut.FindAll(".meeting-picker button.pick-meeting")[1].ClickAsync(new MouseEventArgs()));
 
-        cut.WaitForAssertion(() => Assert.Equal("Moved to 2026-11-05.", cut.Find(".meeting-todos p.accent").TextContent), Wait);
+        Bar.WaitForAssertion(() => Assert.Equal("Moved to 2026-11-05.", data.StatusBar.Text), Wait);
+        Assert.Equal("accent", data.StatusBar.Css);
         cut.WaitForAssertion(() => Assert.Empty(TiedRows(cut)), Wait);
         Assert.Empty(cut.FindAll(".meeting-picker"));
         TodoItem moved = store.List().Single(t => t.Id == todo.Id);
@@ -737,8 +1078,8 @@ public sealed class AppointmentPanelTests : IDisposable
 
         await Act(cut, () => cut.Find("button.push-todo").ClickAsync(new MouseEventArgs()));
 
-        cut.WaitForAssertion(() => Assert.Equal(
-            "The todo list changed. Nothing was moved.", cut.Find(".meeting-todos p.red").TextContent), Wait);
+        Bar.WaitForAssertion(() => Assert.Equal("The todo list changed. Nothing was moved.", data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
         Assert.Equal(before, File.ReadAllBytes(TodosPath));
     }
 
@@ -755,8 +1096,8 @@ public sealed class AppointmentPanelTests : IDisposable
 
         await Act(cut, () => cut.Find("select.tie-todo").ChangeAsync(new ChangeEventArgs { Value = todo.Id.ToString("D") }));
 
-        cut.WaitForAssertion(() => Assert.Equal(
-            "The todo list changed. Nothing was moved.", cut.Find(".meeting-todos p.red").TextContent), Wait);
+        Bar.WaitForAssertion(() => Assert.Equal("The todo list changed. Nothing was moved.", data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
         Assert.Equal(before, File.ReadAllBytes(TodosPath));
     }
 
@@ -789,5 +1130,193 @@ public sealed class AppointmentPanelTests : IDisposable
     {
         await data.State!.ReloadsSettled().WaitAsync(Wait);
         await cut.InvokeAsync(act);
+    }
+
+    // Job 483: two Budget appointments with an organizer and required and optional attendees (Cy is optional in the
+    // first and required in the second), and a Retro with nobody. Every value is an @x.org address.
+    private void WritePeopleDay() =>
+        data.WriteCalendar("work.ics", DesktopFixture.Calendar(
+            DesktopFixture.Event("Budget", "20261029T110000", "20261029T120000").Replace(
+                "END:VEVENT",
+                "ORGANIZER;CN=\"Ann Lee\":mailto:ann@x.org\r\n"
+                + "ATTENDEE;ROLE=REQ-PARTICIPANT;CN=Bob:mailto:bob@x.org\r\n"
+                + "ATTENDEE;ROLE=OPT-PARTICIPANT;CN=Cy:mailto:cy@x.org\r\n"
+                + "END:VEVENT",
+                StringComparison.Ordinal),
+            Event("Retro", "20261029T130000", "20261029T140000"),
+            DesktopFixture.Event("Budget", "20261029T150000", "20261029T160000").Replace(
+                "END:VEVENT",
+                "ATTENDEE;CN=cy:mailto:cy2@x.org\r\n"
+                + "ATTENDEE;ROLE=OPT-PARTICIPANT;CN=Dee:mailto:dee@x.org\r\n"
+                + "END:VEVENT",
+                StringComparison.Ordinal)));
+
+    // (name, title, role) of each People row.
+    private static (string Name, string? Title, string Role)[] PeopleRows(IRenderedComponent<AppointmentPanel> cut) =>
+        cut.FindAll(".appointment-page section.appointment-people li.meeting-person")
+            .Select(li => (
+                li.QuerySelector("button")!.TextContent,
+                li.QuerySelector("button")!.GetAttribute("title"),
+                li.QuerySelector("span.role")!.TextContent))
+            .ToArray();
+
+    // ".appointment-page shows no Loading…, its .meeting-todos has h3 Todos and section.appointment-people is shown".
+    private static void WaitForPeople(IRenderedComponent<AppointmentPanel> cut)
+    {
+        WaitForMeetingTodos(cut);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".appointment-page section.appointment-people")), Wait);
+    }
+
+    // Job 483 AC-4, AC-7, AC-8: People sits between the panel bar and Topics, its h3 labels its list, and each row is
+    // a person link (text and title through OneLine) with its grey role: organizer, required, then optional.
+    [Fact]
+    public async Task People_ByRole_BetweenBarAndTopics()
+    {
+        WritePeopleDay();
+        data.WriteNote("Plan", "next: @[Bob] travel\n");
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Budget");
+        WaitForPeople(cut);
+
+        IElement section = cut.Find(".appointment-page section.appointment-people");
+        IElement heading = section.QuerySelector("h3")!;
+        Assert.Equal("People", heading.TextContent);
+        Assert.False(string.IsNullOrEmpty(heading.Id));
+        Assert.Equal(heading.Id, section.GetAttribute("aria-labelledby"));
+        Assert.Equal(heading.Id, section.QuerySelector("ul")!.GetAttribute("aria-labelledby"));
+        Assert.True(Before(cut.Find(".appointment-page .panel-bar"), section));
+        Assert.True(Before(section, cut.Find(".appointment-page section.topics")));
+        Assert.Equal(
+            [("Ann Lee", "Ann Lee", "Organizer"), ("Bob", "Bob", "Required"), ("Cy", "Cy", "Required"), ("Dee", "Dee", "Optional")],
+            PeopleRows(cut));
+        foreach (IElement li in cut.FindAll(".appointment-page li.meeting-person"))
+        {
+            IElement button = li.QuerySelector("button")!;
+            Assert.Equal("button", button.GetAttribute("type"));
+            Assert.Contains("person-link", button.ClassList);
+            Assert.Contains("note-button", button.ClassList);
+            Assert.Contains("cut", button.ClassList);
+            Assert.Contains("grey", li.QuerySelector("span.role")!.ClassList);
+        }
+    }
+
+    // Job 483 AC-8: an appointment with nobody shows no People section, and none shows while Loading… does.
+    [Fact]
+    public async Task People_None_NoSection()
+    {
+        WritePeopleDay();
+        await data.RefreshAsync();
+        IRenderedComponent<AppointmentPanel> cut = data.Bunit.Render<AppointmentPanel>(p => p
+            .Add(c => c.Title, "Retro")
+            .Add(c => c.Day, DesktopFixture.Today));
+        if (cut.Find(".appointment-page").TextContent.Contains("Loading…", StringComparison.Ordinal))
+        {
+            Assert.Empty(cut.FindAll(".appointment-page section.appointment-people"));
+        }
+
+        WaitForMeetingTodos(cut);
+
+        Assert.Empty(cut.FindAll(".appointment-page section.appointment-people"));
+    }
+
+    // Job 483 AC-7: People is read before the index, so a bad context.db still shows it next to the red line.
+    [Fact]
+    public async Task People_CorruptIndex_StillShown()
+    {
+        WritePeopleDay();
+        data.WriteFile(TagIndex.FileName, NotADatabase);
+        await data.RefreshAsync();
+        IRenderedComponent<AppointmentPanel> cut = data.Bunit.Render<AppointmentPanel>(p => p
+            .Add(c => c.Title, "Budget")
+            .Add(c => c.Day, DesktopFixture.Today));
+
+        cut.WaitForAssertion(
+            () => Assert.Equal("Can't read the related notes.", cut.Find(".appointment-page p.red").TextContent), Wait);
+        WaitForPeople(cut);
+
+        Assert.Equal(["Ann Lee", "Bob", "Cy", "Dee"], PeopleRows(cut).Select(r => r.Name));
+        AppointmentPageView view = await data.State!.AppointmentPage("Budget", DesktopFixture.Today).WaitAsync(Wait);
+        Assert.True(view.IndexUnreadable);
+        Assert.Equal(4, view.People.Count);
+    }
+
+    // Job 483 AC-7: with Outlook on, its appointments of the title join the files' people; Outlook's optional
+    // attendees are optional.
+    [Fact]
+    public async Task People_OutlookOn_JoinsFilePeople()
+    {
+        WritePeopleDay();
+        new SettingsStore(data.Root).SaveOutlook(true);
+        data.Outlook.Days[DesktopFixture.Today] =
+        [
+            new Appointment(
+                "Budget", null, new DateTime(2026, 10, 29, 17, 0, 0), new DateTime(2026, 10, 29, 18, 0, 0), false,
+                ["Eve", "Fay"], "Olga", ["Fay"]),
+        ];
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Budget");
+        WaitForPeople(cut);
+
+        Assert.Equal(
+            [("Ann Lee", "Organizer"), ("Bob", "Required"), ("Cy", "Required"), ("Eve", "Required"), ("Dee", "Optional"), ("Fay", "Optional")],
+            PeopleRows(cut).Select(r => (r.Name, r.Role)));
+    }
+
+    // Job 483 AC-9: a click on a person link calls OnPerson with the raw name.
+    [Fact]
+    public async Task People_Click_CallsOnPersonWithName()
+    {
+        WritePeopleDay();
+        await data.RefreshAsync();
+        List<string> asked = [];
+        IRenderedComponent<AppointmentPanel> cut = data.Bunit.Render<AppointmentPanel>(p => p
+            .Add(c => c.Title, "Budget")
+            .Add(c => c.Day, DesktopFixture.Today)
+            .Add(c => c.OnPerson, (string name) => asked.Add(name)));
+        WaitForPeople(cut);
+
+        await Act(cut, () => cut.FindAll(".appointment-page li.meeting-person button.person-link")[2].ClickAsync(new MouseEventArgs()));
+
+        Assert.Equal(["Cy"], asked);
+    }
+
+    // Job 483 AC-9: in Main a person link goes to OpenMention: a dirty editor asks Discard changes to <name>? first,
+    // then the person page opens.
+    [Fact]
+    public async Task People_Main_DirtyEditor_AsksThenOpensPerson()
+    {
+        WritePeopleDay();
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await RenderMain();
+        await OpenFromList(cut, js, "Plan");
+        await ClickItem(cut, 0);
+        WaitForPage(cut);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".appointment-page section.appointment-people")), Wait);
+        js.EditUnsavable("# Plan\n\nUnsaved\n");
+
+        await Click(cut, () => cut.FindAll(".appointment-page button.person-link")[0]);
+        cut.WaitForAssertion(
+            () => Assert.Equal("Discard changes to Plan?", cut.Find("[role=dialog] .question").TextContent),
+            Wait);
+        Assert.False(File.Exists(Path.Combine(data.Root, "people", "Ann Lee.md")));
+        await Click(cut, () => cut.Find("[role=dialog] button.confirm"));
+
+        cut.WaitForAssertion(() => Assert.Equal("Ann Lee", cut.Find(".note-title").TextContent), Wait);
+        Assert.True(File.Exists(Path.Combine(data.Root, "people", "Ann Lee.md")));
+    }
+
+    // Job 483 AC-10: no address from an ORGANIZER/ATTENDEE value reaches the markup or the view's text.
+    [Fact]
+    public async Task People_NoAddressInMarkup()
+    {
+        WritePeopleDay();
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Budget");
+        WaitForPeople(cut);
+
+        Assert.DoesNotContain("@x.org", cut.Markup, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("mailto", cut.Markup, StringComparison.OrdinalIgnoreCase);
+        AppointmentPageView view = await data.State!.AppointmentPage("Budget", DesktopFixture.Today).WaitAsync(Wait);
+        Assert.Equal("AppointmentPageView", view.ToString());
+        Assert.Equal("MeetingPerson", view.People[0].ToString());
+        Assert.DoesNotContain(view.People, p => p.Name.Contains('@', StringComparison.Ordinal));
     }
 }

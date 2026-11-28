@@ -9,11 +9,17 @@ public sealed class CliTests : IDisposable
     private static readonly DateOnly Today = new(2026, 10, 29);
     private static readonly DateTime Now = new(2026, 10, 29, 9, 0, 0, DateTimeKind.Utc);
 
+    private static readonly Guid DecisionFolderGuid = new("11111111-2222-3333-4444-555555555555");
+
     private readonly string parent;
     private readonly string root;
     private readonly string outside;
     private readonly string times;
     private FakeHttpHandler http = FakeHttpHandler.Ok(CalendarFeedTests.Ics);
+
+    // 381: the local time the Cli sees, and the Times runner meeting --book uses (null: no runner given).
+    private DateTime clock = Now;
+    private FakeTimesRunner? runner = new FakeTimesRunner();
 
     public CliTests()
     {
@@ -41,7 +47,13 @@ public sealed class CliTests : IDisposable
     {
         StringWriter stdout = new StringWriter();
         StringWriter stderr = new StringWriter();
-        Cli cli = new Cli(stdout, stderr, root, () => Today, () => Now, http, TimeZoneInfo.Utc, times);
+        // 349: a new decision-folder.json gets the prefix ab12 and DecisionFolderGuid, never a random one.
+        Queue<int> prefix = new([10, 11, 1, 2]);
+        Cli cli = new Cli(stdout, stderr, root, () => Today, () => clock, http, TimeZoneInfo.Utc, times, timesRunner: runner)
+        {
+            DecisionRandom = _ => prefix.Count > 0 ? prefix.Dequeue() : 0,
+            DecisionGuid = () => DecisionFolderGuid,
+        };
         int code = cli.Run(args);
         return new Result(code, stdout.ToString(), stderr.ToString());
     }
@@ -102,8 +114,8 @@ public sealed class CliTests : IDisposable
             "capture <text...>", "todos", "todo add <yyyy-MM-dd|today|tomorrow> [HH:mm] <text...>",
             "todo add every <weekday|day|month> <text...>", "todo done <text...>", "notes",
             "note show <name...>", "tags [tag...]", "find <attribute> <value...>",
-            "search <text...>", "current", "review", "new <title...> [--template <name>]", "import <path>",
-            "export <note> <path>", "version", "dayend [today|yyyy-MM-dd]", "decisions [tag...]",
+            "search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text...>", "current", "review", "new <title...> [--template <name>]", "import <path>",
+            "export <note> <path>", "version", "dayend [today|yyyy-MM-dd]", "decisions [--full] [tag...]", "decisions <reference>",
         })
         {
             Assert.Contains($"context {usage} ", result.Out, StringComparison.Ordinal);
@@ -771,11 +783,13 @@ public sealed class CliTests : IDisposable
     [Fact]
     public void TodoTexts_NameNoNumber()
     {
-        // Every help line except meeting's (167 AC-7 lists "meeting <n>") and item's (280 lists "item <n>").
+        // Every help line except meeting's (167 AC-7, 381 list "meeting [<n>|...]"), item's (280 lists "item <n>") and the
+        // decision reference's (349 lists "decisions <reference>").
         string help = string.Join(
             '\n',
-            Run("help").Out.Split('\n').Where(l => !l.StartsWith("context meeting <n>", StringComparison.Ordinal)
-                && !l.StartsWith("context item <n>", StringComparison.Ordinal)));
+            Run("help").Out.Split('\n').Where(l => !l.StartsWith("context meeting [<n>|<H:mm>|<title...>] [--book] ", StringComparison.Ordinal)
+                && !l.StartsWith("context item <n>", StringComparison.Ordinal)
+                && !l.StartsWith("context decisions <reference>", StringComparison.Ordinal)));
         string text = help + Run("todo").Err + Run("todo", "done").Err;
 
         Assert.Contains("todo done <text...>", text, StringComparison.Ordinal);
@@ -1331,14 +1345,17 @@ public sealed class CliTests : IDisposable
 
     // Round 2 ------------------------------------------------------------------------------------
 
+    // 385 AC-2 (was round 2): a FIFO reports length 0, so it is never opened and never hangs; it is refused and an
+    // existing note keeps its bytes.
     [Fact]
-    public async Task Import_Fifo_ReturnsWithoutBlocking()
+    public async Task Import_Fifo_IsRefusedWithoutBlocking()
     {
         if (OperatingSystem.IsWindows())
         {
             return;
         }
 
+        WriteNote("pipe", "keep\n");
         string fifo = Path.Combine(outside, "pipe.md");
         using (System.Diagnostics.Process mkfifo = System.Diagnostics.Process.Start("mkfifo", fifo))
         {
@@ -1347,8 +1364,48 @@ public sealed class CliTests : IDisposable
 
         Task<Result> run = Task.Run(() => Run("import", fifo));
         Assert.Same(run, await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(5))));
-        // A FIFO reports length 0, so it is never opened: it imports as an empty note and never hangs.
-        Assert.Equal(0, (await run).Code);
+        AssertError(await run, 1, "Can't import an empty or special file: " + fifo);
+        Assert.Equal("keep\n", Read("pipe.md"));
+    }
+
+    // 385 AC-2: an empty file is refused, so it can't wipe the note it names.
+    [Fact]
+    public void Import_EmptyFile_IsRefusedAndKeepsTheNote()
+    {
+        WriteNote("Plan", "keep\n");
+        string source = Path.Combine(outside, "Plan.md");
+        File.WriteAllBytes(source, []);
+
+        AssertError(Run("import", source), 1, "Can't import an empty or special file: " + source);
+        Assert.Equal("keep\n", Read("Plan.md"));
+        Assert.Equal(["Plan.md"], Directory.GetFiles(root, "*.md").Select(Path.GetFileName));
+    }
+
+    // 385 AC-3: a source that doesn't end in .md (ignoring case) is refused before it is read.
+    [Theory]
+    [InlineData("notes.txt")]
+    [InlineData("notes")]
+    [InlineData("notes.md.txt")]
+    public void Import_NotMarkdown_IsRefused(string name)
+    {
+        string source = Path.Combine(outside, name);
+        File.WriteAllText(source, "# Notes\n");
+
+        AssertError(Run("import", source), 1, "Can't import a file that isn't .md: " + source);
+        Assert.Empty(Directory.Exists(root) ? Directory.GetFiles(root, "*.md") : []);
+    }
+
+    // 385 AC-3: the .md ending is matched ignoring case.
+    [Fact]
+    public void Import_UpperCaseMd_IsAccepted()
+    {
+        string source = Path.Combine(outside, "a.MD");
+        File.WriteAllText(source, "# a\n");
+
+        Result result = Run("import", source);
+
+        Assert.Equal(0, result.Code);
+        Assert.Equal("# a\n", Read("a.md"));
     }
 
     [Fact]
@@ -1644,6 +1701,84 @@ public sealed class CliTests : IDisposable
         Assert.Equal(string.Empty, result.Err);
     }
 
+    // 379: a day file in Times' entries format: "Work" on #1234 08:00-09:30, then "Code Review" (no item) 09:30-10:00.
+    private void WriteTimesDay(string day)
+    {
+        Directory.CreateDirectory(times);
+        File.WriteAllText(Path.Combine(times, day + ".json"), "{\"entries\":["
+            + "{\"kind\":\"checkpoint\",\"time\":\"08:00\",\"name\":\"Work\",\"workItem\":1234},"
+            + "{\"kind\":\"checkpoint\",\"time\":\"09:30\",\"name\":\"Code\\u0007 Review\"},"
+            + "{\"kind\":\"leaving\",\"time\":\"10:00\"}]}");
+    }
+
+    // 379 AC-10: plain lines stay as they are; --times adds one times row per booking, newest first; --from/--to limit
+    // both (the notes by their date in the zone, UTC here).
+    [Fact]
+    public void Search_Times_RowsAfterNotes_AndRange()
+    {
+        WriteNote("A", "# A\nfix #1234 today");
+        WriteNote("B", "#12345 only");
+        File.SetLastWriteTimeUtc(Path.Combine(root, "A.md"), new DateTime(2026, 10, 10, 12, 0, 0, DateTimeKind.Utc));
+        WriteTimesDay("2026-10-05");
+        WriteTimesDay("2026-10-20");
+
+        Result plain = Run("search", "#1234");
+        Assert.Equal(0, plain.Code);
+        Assert.Equal("A\t2\tfix #1234 today\n", plain.Out);
+
+        Result withTimes = Run("search", "--times", "#1234");
+        Assert.Equal(0, withTimes.Code);
+        Assert.Equal(string.Empty, withTimes.Err);
+        Assert.Equal(
+            "A\t2\tfix #1234 today\ntimes\t2026-10-20\t#1234\tWork\t1:30\ntimes\t2026-10-05\t#1234\tWork\t1:30\n",
+            withTimes.Out);
+
+        Assert.Equal(
+            "times\t2026-10-20\t\tCode� Review\t0:30\n",
+            Run("search", "--FROM", "2026-10-11", "--times", "--to", "2026-10-31", "review").Out);
+        Assert.Equal(
+            "A\t2\tfix #1234 today\ntimes\t2026-10-05\t#1234\tWork\t1:30\n",
+            Run("search", "--to", "2026-10-10", "--times", "#1234").Out);
+        Assert.Equal("A\t2\tfix #1234 today\n", Run("search", "--from", "2026-10-10", "--to", "2026-10-10", "#1234").Out);
+    }
+
+    // 379 AC-10, AC-6: unreadable day files and an unlistable folder are reported after the rows, exit 1.
+    [Fact]
+    public void Search_Times_SkippedFile_ReportedAfterRows()
+    {
+        WriteNote("A", "nothing");
+        WriteTimesDay("2026-10-05");
+        File.WriteAllText(Path.Combine(times, "2026-10-06.json"), "{ broken");
+
+        Result result = Run("search", "--times", "#1234");
+
+        Assert.Equal(1, result.Code);
+        Assert.Equal("times\t2026-10-05\t#1234\tWork\t1:30\n", result.Out);
+        Assert.Equal(["Skipped 1 unreadable Times day file(s)."], result.ErrLines);
+    }
+
+    // 379 AC-5, AC-10: a bad date, a missing date, a repeated --from/--to or a start after the end is a usage error
+    // before the folder is read.
+    [Theory]
+    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>. Run 'context help'.", "--from", "2026-13-01", "abc")]
+    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>. Run 'context help'.", "--to", "1.10.2026", "abc")]
+    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>. Run 'context help'.", "--from")]
+    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>. Run 'context help'.", "--from", "2026-10-01", "--from", "2026-10-02", "abc")]
+    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>. Run 'context help'.", "--to", "2026-10-01", "--TO", "2026-10-02", "abc")]
+    [InlineData("The start date is after the end date. Run 'context help'.", "--from", "2026-10-02", "--to", "2026-10-01", "abc")]
+    [InlineData("Type: context search <text>. Run 'context help'.", "--times", "--from", "2026-10-02")]
+    public void Search_BadRange_UsageError_FolderNotRead(string error, params string[] words)
+    {
+        Result result = Run(["search", .. words]);
+
+        AssertUsage(result);
+        Assert.Equal(error, result.Err.TrimEnd('\n'));
+        Assert.Equal(Cli.ExitUsage, result.Code);
+        Assert.Equal(2, Cli.ExitUsage);
+        Assert.False(Directory.Exists(root));
+        Assert.False(Directory.Exists(times));
+    }
+
     [Theory]
     [InlineData("search")]
     [InlineData("search", " ")]
@@ -1683,15 +1818,31 @@ public sealed class CliTests : IDisposable
         Assert.Equal(before, Snapshot());
     }
 
-    // 180 ------------------------------------------------------------------------------------------
+    // 180, 343, 349 --------------------------------------------------------------------------------
 
-    // 180 AC-7: one line per decision, date, note, people and text, newest first, each field one clean line.
+    private const string DecisionsUsage = "Type: context decisions [--full] [tag] or context decisions <reference>. Run 'context help'.";
+
+    private static readonly string FolderLine = "decision-folder:: " + DecisionFolderGuid.ToString("D");
+
+    private void WriteDecisionFolder(string prefix = "ab12")
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            Path.Combine(root, DecisionFolder.FileName),
+            "{\"prefix\":\"" + prefix + "\",\"guid\":\"" + DecisionFolderGuid.ToString("D") + "\",\"migrated\":true}");
+    }
+
+    // 349 AC-12 (343 AC-11): one line per decision: date, reference (#!d<n> for the own prefix, #!d<prefix>-<n> for
+    // another, empty for a bare marker), note name, people and headline, newest first, each field one clean line.
     [Fact]
     public void Decisions_PrintsOneLinePerDecision()
     {
-        WriteNote("2026-11-10 Weekly sync", "# x\nDecision: ship it with @[Anna] and @[Bo]\n");
-        WriteNote("2026-11-12", "- decision: a\u0007b\tc\n");
-        WriteNote("Plans", "Decision: later");
+        WriteDecisionFolder();
+        WriteNote("meetings", "# meetings\n");
+        Directory.CreateDirectory(Path.Combine(root, "meetings"));
+        WriteNote("meetings/2026-11-10 Weekly sync", "# x\n!d ab12-12 ship it with @[Anna]\nand @[Bo]\n");
+        WriteNote("2026-11-12", "- !d a\u0007b\tc\n");
+        WriteNote("Plans", "!d later\n\n!d zz99-4 theirs\n\nDecision: old");
         File.SetLastWriteTimeUtc(Path.Combine(root, "Plans.md"), new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc));
 
         Result result = Run("decisions");
@@ -1699,17 +1850,128 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, result.Code);
         Assert.Equal(string.Empty, result.Err);
         Assert.Equal(
-            "2026-11-12\t2026-11-12\t\ta\uFFFDb c\n"
-                + "2026-11-10\t2026-11-10 Weekly sync\tAnna, Bo\tship it with @[Anna] and @[Bo]\n"
-                + "2026-11-01\tPlans\t\tlater\n",
+            "2026-11-12\t\t2026-11-12\t\ta\uFFFDb c\n"
+                + "2026-11-10\t#!d12\tmeetings/2026-11-10 Weekly sync\tAnna, Bo\tship it with @[Anna]\n"
+                + "2026-11-01\t\tPlans\t\tlater\n"
+                + "2026-11-01\t#!dzz99-4\tPlans\t\ttheirs\n",
             result.Out);
+    }
+
+    // 349 AC-2, AC-12: a folder without decision-folder.json gets one on the first decisions run, from the fakes.
+    [Fact]
+    public void Decisions_CreatesDecisionFolderFile()
+    {
+        WriteNote("Plan", "!d ab12-3 one\n");
+
+        Assert.Equal(0, Run("decisions").Code);
+
+        DecisionFolder? folder = DecisionFolder.Read(root);
+        Assert.Equal(new DecisionFolder("ab12", DecisionFolderGuid, false), folder);
+    }
+
+    // 343 AC-11: --full (any case) prints the whole text through OneLine instead of the headline.
+    [Theory]
+    [InlineData("--full")]
+    [InlineData("--FULL")]
+    public void Decisions_Full_PrintsWholeText(string flag)
+    {
+        WriteDecisionFolder();
+        WriteNote("Plan", "!d ab12-3 one\ntwo\n");
+        File.SetLastWriteTimeUtc(Path.Combine(root, "Plan.md"), new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc));
+
+        Result result = Run("decisions", flag);
+
+        Assert.Equal(0, result.Code);
+        Assert.Equal("2026-11-01\t#!d3\tPlan\t\tone two\n", result.Out);
+    }
+
+    // 349 AC-12: decisions <ref> in every form and case prints one decision with its note, date, people, a blank line
+    // and the text.
+    [Theory]
+    [InlineData("3")]
+    [InlineData("#!d3")]
+    [InlineData("ab12-3")]
+    [InlineData("AB12-3")]
+    [InlineData("#!dab12-3")]
+    [InlineData("#!DAB12-3")]
+    public void Decisions_Reference_PrintsOne(string reference)
+    {
+        WriteDecisionFolder();
+        WriteNote("Plan", "!d ab12-3 one @[Anna]\ntwo\u0007\n");
+        File.SetLastWriteTimeUtc(Path.Combine(root, "Plan.md"), new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc));
+
+        Result result = Run("decisions", reference);
+
+        Assert.Equal(0, result.Code);
+        Assert.Equal(string.Empty, result.Err);
+        Assert.Equal("#!d3\nNote: Plan\nDate: 2026-11-01\nPeople: Anna\n\none @[Anna]\ntwo\uFFFD\n", result.Out);
+    }
+
+    // 349 AC-12: another prefix's decision is shown with its prefix.
+    [Fact]
+    public void Decisions_OtherPrefix_PrintsOne()
+    {
+        WriteDecisionFolder();
+        WriteNote("Plan", "!d zz99-7 theirs\n");
+        File.SetLastWriteTimeUtc(Path.Combine(root, "Plan.md"), new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc));
+
+        Result result = Run("decisions", "ZZ99-7");
+
+        Assert.Equal(0, result.Code);
+        Assert.Equal("#!dzz99-7\nNote: Plan\nDate: 2026-11-01\nPeople: \n\ntheirs\n", result.Out);
+    }
+
+    // 349 AC-5, AC-12: a decision with copies in other notes lists them in an Also in: line.
+    [Fact]
+    public void Decisions_Reference_WithCopies_PrintsAlsoIn()
+    {
+        WriteDecisionFolder();
+        WriteNote("Plan", $"{FolderLine}\n!d ab12-3 one\n");
+        WriteNote("Copy B", $"{FolderLine}\n!d ab12-3 one\n");
+        WriteNote("Copy A", $"{FolderLine}\n!d ab12-3 one\n");
+        File.SetLastWriteTimeUtc(Path.Combine(root, "Plan.md"), new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(Path.Combine(root, "Copy A.md"), new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(Path.Combine(root, "Copy B.md"), new DateTime(2026, 11, 3, 8, 0, 0, DateTimeKind.Utc));
+
+        Result result = Run("decisions", "3");
+
+        Assert.Equal(0, result.Code);
+        Assert.Equal("#!d3\nNote: Plan\nDate: 2026-11-01\nPeople: \nAlso in: Copy A, Copy B\n\none\n", result.Out);
+    }
+
+    // 349 AC-12: an unknown reference is an error with exit 1, shown as the user would type it.
+    [Theory]
+    [InlineData("4", "No decision #!d4.")]
+    [InlineData("ab12-4", "No decision #!d4.")]
+    [InlineData("ZZ99-4", "No decision #!dzz99-4.")]
+    public void Decisions_UnknownReference_IsError(string reference, string error)
+    {
+        WriteDecisionFolder();
+        WriteNote("Plan", "!d ab12-3 one");
+
+        AssertError(Run("decisions", reference), 1, error);
+    }
+
+    // 343 AC-11: a reference mixed with a tag or --full is the usage error, before the folder is read.
+    [Theory]
+    [InlineData("3", "work")]
+    [InlineData("work", "#!d3")]
+    [InlineData("--full", "3")]
+    [InlineData("--full", "ab12-3")]
+    public void Decisions_NumberWithOthers_UsageError(params string[] args)
+    {
+        Result result = Run(["decisions", .. args]);
+
+        AssertUsage(result);
+        Assert.Equal(DecisionsUsage, result.ErrLines[0]);
+        Assert.False(Directory.Exists(root));
     }
 
     // 180 AC-7: no decisions prints nothing and exits 0.
     [Fact]
     public void Decisions_None_NoOutput_ExitZero()
     {
-        WriteNote("A", "nothing");
+        WriteNote("A", "nothing\n\nDecision: old\n\n#!d old marker");
 
         Result result = Run("decisions");
 
@@ -1726,18 +1988,18 @@ public sealed class CliTests : IDisposable
     [InlineData("decisions", "#[project", "alpha]")]
     public void Decisions_Tag_Filters(params string[] args)
     {
-        WriteNote("Plan", "#work #[project alpha]\nDecision: go");
-        WriteNote("Home", "#home\nDecision: paint");
+        WriteNote("Plan", "#work #[project alpha]\n\n!d go");
+        WriteNote("Home", "#home\n\n!d paint");
         File.SetLastWriteTimeUtc(Path.Combine(root, "Plan.md"), new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc));
         string[] full = args[0].Equals("decisions", StringComparison.OrdinalIgnoreCase) ? args : ["decisions", .. args];
 
         Result result = Run(full);
 
         Assert.Equal(0, result.Code);
-        Assert.Equal("2026-11-01\tPlan\t\tgo\n", result.Out);
+        Assert.Equal("2026-11-01\t\tPlan\t\tgo\n", result.Out);
     }
 
-    // 180 AC-7: an invalid tag is a usage error and the folder is not read.
+    // 343 AC-11: an invalid tag is the usage error and the folder is not read.
     [Theory]
     [InlineData("#1x")]
     [InlineData("#")]
@@ -1746,7 +2008,7 @@ public sealed class CliTests : IDisposable
         Result result = Run("decisions", tag);
 
         AssertUsage(result);
-        Assert.Equal("Type: context decisions [tag]. Run 'context help'.", result.ErrLines[0]);
+        Assert.Equal(DecisionsUsage, result.ErrLines[0]);
         Assert.False(Directory.Exists(root));
     }
 
@@ -1764,12 +2026,98 @@ public sealed class CliTests : IDisposable
     [Fact]
     public void Decisions_BadContextDb_IsError()
     {
-        WriteNote("A", "Decision: x");
+        WriteDecisionFolder();
+        WriteNote("A", "!d x");
         File.WriteAllText(Path.Combine(root, TagIndex.FileName), "not a database at all, not at all, really not");
         Dictionary<string, string> before = Snapshot();
 
         AssertError(Run("decisions"), 1, "Can't read context.db.");
         Assert.Equal(before, Snapshot());
+    }
+
+    // 349 AC-11: capture numbers the inbox's !d markers in a second write and adds the folder line (a captured line
+    // starts with its time, so it is no marker itself).
+    [Fact]
+    public void Capture_NumbersDecision()
+    {
+        WriteDecisionFolder();
+        WriteNote("inbox", "# inbox\n!d we ship\n\n");
+
+        Assert.Equal(0, Run("capture", "more").Code);
+
+        Assert.Equal($"# inbox\n{FolderLine}\n!d ab12-1 we ship\n\n- 2026-10-29 09:00 more\n", Read("inbox.md"));
+    }
+
+    // 351 AC-6: the numbering write keeps the inbox as captured (the 3 still there) as one version in .history first.
+    [Fact]
+    public void Capture_NumbersDecision_KeepsCapturedBytesAsVersion()
+    {
+        WriteDecisionFolder();
+        WriteNote("inbox", "# inbox\n!d 3 people hired\n\n");
+
+        Assert.Equal(0, Run("capture", "more").Code);
+
+        Assert.Equal($"# inbox\n{FolderLine}\n!d ab12-1 people hired\n\n- 2026-10-29 09:00 more\n", Read("inbox.md"));
+        string version = Assert.Single(Directory.GetFiles(Path.Combine(root, NoteHistory.FolderName, "inbox")));
+        Assert.Equal(
+            Encoding.UTF8.GetBytes("# inbox\n!d 3 people hired\n\n- 2026-10-29 09:00 more\n"),
+            File.ReadAllBytes(version));
+    }
+
+    // 351 AC-6: a capture that numbers nothing keeps no version.
+    [Fact]
+    public void Capture_NothingNumbered_KeepsNoVersion()
+    {
+        WriteDecisionFolder();
+        WriteNote("inbox", "# inbox\n");
+
+        Assert.Equal(0, Run("capture", "more").Code);
+
+        Assert.False(Directory.Exists(Path.Combine(root, NoteHistory.FolderName)));
+    }
+
+    // 349 AC-11: dayend numbers the day's note after its write.
+    [Fact]
+    public void Dayend_NumbersDecision()
+    {
+        WriteDecisionFolder();
+        WriteNote("2026-10-29", "# 2026-10-29\n!d we stop\n");
+
+        Assert.Equal(0, Run("dayend").Code);
+
+        string note = Read("2026-10-29.md");
+        Assert.StartsWith($"# 2026-10-29\n{FolderLine}\n!d ab12-1 we stop\n", note, StringComparison.Ordinal);
+    }
+
+    // 349 AC-11: import numbers the imported note's bare marker and keeps the source unchanged.
+    [Fact]
+    public void Import_NumbersDecision()
+    {
+        WriteDecisionFolder();
+        string source = Path.Combine(outside, "Plan.md");
+        File.WriteAllText(source, "# Plan\n!d go\n");
+
+        Assert.Equal(0, Run("import", source).Code);
+
+        Assert.Equal($"# Plan\n{FolderLine}\n!d ab12-1 go\n", Read("Plan.md"));
+        Assert.Equal("# Plan\n!d go\n", File.ReadAllText(source));
+    }
+
+    // 349 AC-11: new with a template numbers the template's markers; an unreadable decision-folder.json leaves them.
+    [Fact]
+    public void New_WithTemplate_NumbersDecision_UnlessFolderFileBad()
+    {
+        WriteDecisionFolder();
+        Directory.CreateDirectory(Path.Combine(root, "templates"));
+        File.WriteAllText(Path.Combine(root, "templates", "Dec.md"), "# {{title}}\n!d pick one\n");
+
+        Assert.Equal(0, Run("new", "Choice", "--template", "Dec").Code);
+        Assert.Equal($"# Choice\n{FolderLine}\n!d ab12-1 pick one\n", Read("Choice.md"));
+
+        File.WriteAllText(Path.Combine(root, DecisionFolder.FileName), "{broken");
+        Assert.Equal(0, Run("new", "Other", "--template", "Dec").Code);
+        Assert.Equal("# Other\n!d pick one\n", Read("Other.md"));
+        Assert.Equal("{broken", Read(DecisionFolder.FileName));
     }
 
     // 180 AC-7: context with no arguments still creates no folder.
@@ -1997,7 +2345,8 @@ public sealed class CliTests : IDisposable
 
         const string Expected =
             "# 2026-10-29\n\n#meeting\n\n- Title: Review: Q4/plan\n- Time: 2026-10-29 10:00-11:00\n"
-            + "- Location: Room 1\n- Attendees: @[Anna Schmidt], @[Bob]\n";
+            + "- Location: Room 1\n- Attendees: @[Anna Schmidt], @[Bob]\n"
+            + "\n## Notes\n\n## Decisions\n\n## Actions\n";
         string file = Path.Combine("Meetings", "Review Q4 plan", "2026-10-29.md");
         Assert.Equal((0, Expected, string.Empty), (first.Code, first.Out, first.Err));
         Assert.Equal(Expected, Read(file));
@@ -2102,17 +2451,17 @@ public sealed class CliTests : IDisposable
         Assert.Equal(before, Snapshot());
     }
 
-    // 167 AC-5/AC-7: a missing, extra, non-digit, zero or overflowing number, or --json, is a usage error before the
-    // folder is read; help lists meeting <n>.
+    // 167 AC-5/AC-7, 381 AC-2/AC-10: a zero or overflowing number, --json, --book twice or --book with --json is a
+    // usage error before the folder is read (the other rows of 167 now pick by AC-1/AC-4); help lists meeting.
     [Theory]
-    [InlineData("meeting")]
-    [InlineData("meeting", "")]
-    [InlineData("meeting", "1", "2")]
-    [InlineData("meeting", "x")]
-    [InlineData("meeting", "-1")]
-    [InlineData("meeting", "+1")]
-    [InlineData("meeting", "1.5")]
     [InlineData("meeting", "0")]
+    [InlineData("meeting", "00")]
+    [InlineData("meeting", "0", "--book")]
+    [InlineData("meeting", "--book", "--book")]
+    [InlineData("meeting", "--BOOK", "Review", "--book")]
+    [InlineData("meeting", "--book", "--json")]
+    [InlineData("--json", "meeting", "Review", "--book")]
+    [InlineData("meeting", "--json")]
     [InlineData("meeting", "2147483648")]
     [InlineData("meeting", "99999999999999999999999")]
     [InlineData("meeting", "1", "--json")]
@@ -2126,7 +2475,293 @@ public sealed class CliTests : IDisposable
     [Fact]
     public void Meeting_HelpListsIt()
     {
-        Assert.Contains(Run("help").Out.Split('\n'), l => l.StartsWith("context meeting <n> ", StringComparison.Ordinal));
+        Assert.Contains(
+            Run("help").Out.Split('\n'),
+            l => l.StartsWith("context meeting [<n>|<H:mm>|<title...>] [--book] ", StringComparison.Ordinal));
+    }
+
+    // 381 ----------------------------------------------------------------------------------------
+
+    // An all-day Holiday, Standup 08:00-08:15, Review 10:00-11:00, Plan 10:30-11:30 and Retro 14:00-15:00 today.
+    private void WriteDayCalendar()
+    {
+        WriteIcs(
+            "day.ics",
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:20261029\r\nEND:VEVENT\r\n"
+            + Event("Standup", "20261029T080000Z", "20261029T081500Z")
+            + Event("Review", "20261029T100000Z", "20261029T110000Z")
+            + Event("Plan", "20261029T103000Z", "20261029T113000Z")
+            + Event("Retro", "20261029T140000Z", "20261029T150000Z")
+            + "END:VCALENDAR\r\n");
+    }
+
+    private static string TitleLine(Result result) =>
+        result.Out.Split('\n').Single(l => l.StartsWith("- Title: ", StringComparison.Ordinal))["- Title: ".Length..];
+
+    private void WriteQuicklist() =>
+        WriteFile(
+            Path.Combine(times, TimesProjects.FileName),
+            "{\"projects\":[{\"workItem\":77,\"title\":\"x\"},{\"workItem\":1234,\"title\":\"Sprint\"}]}");
+
+    private static void WriteFile(string path, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+    }
+
+    // 381 AC-1: no argument (or a blank one) picks the running timed appointment, else the next one; never all-day.
+    [Theory]
+    [InlineData(7, 0, "Standup")]
+    [InlineData(8, 5, "Standup")]
+    [InlineData(8, 15, "Review")]
+    [InlineData(9, 0, "Review")]
+    [InlineData(10, 45, "Review")]
+    [InlineData(11, 15, "Plan")]
+    [InlineData(11, 30, "Retro")]
+    public void Meeting_NoArgument_PicksCurrentOrNext(int hour, int minute, string title)
+    {
+        WriteDayCalendar();
+        clock = new DateTime(2026, 10, 29, hour, minute, 0, DateTimeKind.Utc);
+
+        foreach (string[] args in new[] { new[] { "meeting" }, new[] { "meeting", "" }, new[] { "meeting", " " } })
+        {
+            Result result = Run(args);
+            Assert.Equal((0, string.Empty), (result.Code, result.Err));
+            Assert.Equal(title, TitleLine(result));
+        }
+
+        Assert.Empty(runner!.Calls);
+    }
+
+    // 381 AC-1: after the last timed appointment (an all-day one is still on), one stderr line, nothing written.
+    [Fact]
+    public void Meeting_NoArgument_AfterLast_ErrorNothingWritten()
+    {
+        WriteDayCalendar();
+        clock = new DateTime(2026, 10, 29, 15, 0, 0, DateTimeKind.Utc);
+        Dictionary<string, string> before = Snapshot();
+
+        AssertError(Run("meeting"), 1, "There is no current or next appointment today.");
+        AssertError(Run("meeting", "--book"), 1, "There is no current or next appointment today.");
+        Assert.Equal(before, Snapshot());
+        Assert.Empty(runner!.Calls);
+    }
+
+    // 381 AC-2: a number still picks as current lists it (the all-day one included).
+    [Fact]
+    public void Meeting_Number_PicksAsBefore()
+    {
+        WriteDayCalendar();
+
+        Assert.Equal("Holiday", TitleLine(Run("meeting", "1")));
+        Assert.Equal("Review", TitleLine(Run("meeting", "3")));
+        AssertError(Run("meeting", "6"), 1, "There is no appointment 6 today.");
+    }
+
+    // 381 AC-3: H:mm or HH:mm picks the first timed appointment running then; none gives one stderr line.
+    [Fact]
+    public void Meeting_Time_PicksTheOneRunningThen()
+    {
+        WriteDayCalendar();
+
+        Assert.Equal("Standup", TitleLine(Run("meeting", "8:00")));
+        Assert.Equal("Review", TitleLine(Run("meeting", "10:30")));
+        Assert.Equal("Plan", TitleLine(Run("meeting", "11:00")));
+        Dictionary<string, string> before = Snapshot();
+        AssertError(Run("meeting", "08:15"), 1, "There is no appointment at 8:15 today.");
+        AssertError(Run("meeting", "23:59"), 1, "There is no appointment at 23:59 today.");
+        Assert.Equal(before, Snapshot());
+    }
+
+    // 381 AC-4: other words are a title (joined by one space): exact match ignoring case first, else contains.
+    [Fact]
+    public void Meeting_Title_ExactThenContains()
+    {
+        WriteDayCalendar();
+
+        Assert.Equal("Plan", TitleLine(Run("meeting", "PLAN")));
+        Assert.Equal("Retro", TitleLine(Run("meeting", "etr")));
+        Assert.Equal("Standup", TitleLine(Run("meeting", "stand", "--book")));
+    }
+
+    // 381 AC-4: words that were usage errors in 167 are now a title that matches nothing: one line, nothing written.
+    [Theory]
+    [InlineData("1 2", "1", "2")]
+    [InlineData("x", "x")]
+    [InlineData("-1", "-1")]
+    [InlineData("+1", "+1")]
+    [InlineData("1.5", "1.5")]
+    [InlineData("25:00", "25:00")]
+    [InlineData("Re view", "Re", " view ")]
+    public void Meeting_UnknownTitle_ErrorNothingWritten(string shown, params string[] words)
+    {
+        WriteDayCalendar();
+        Dictionary<string, string> before = Snapshot();
+
+        AssertError(Run(["meeting", .. words]), 1, $"There is no appointment called {shown} today.");
+        Assert.Equal(before, Snapshot());
+    }
+
+    // 381 AC-6: a todo written under Actions is listed by todos like any other note todo.
+    [Fact]
+    public void Meeting_TodoUnderActions_ListedByTodos()
+    {
+        WriteDayCalendar();
+        MarkConverted();
+        Assert.Equal(0, Run("meeting", "Review").Code);
+        string file = Path.Combine(root, "Meetings", "Review", "2026-10-29.md");
+        File.AppendAllText(file, "- { } Send minutes\n");
+
+        Result result = Run("todos");
+
+        Assert.Equal((0, string.Empty), (result.Code, result.Err));
+        Assert.Equal("-\tSend minutes\tMeetings/Review/2026-10-29\n", result.Out);
+    }
+
+    // 381 AC-7: a meeting note whose title holds AB#1234 is listed under Notes by item 1234.
+    [Fact]
+    public void Meeting_AzureReferenceInTitle_ListedByItem()
+    {
+        WriteIcs("sprint.ics", "BEGIN:VCALENDAR\r\n" + Event("Sprint AB#1234", "20261029T100000Z", "20261029T110000Z") + "END:VCALENDAR\r\n");
+        Assert.Equal(0, Run("meeting").Code);
+
+        Result result = Run("item", "1234");
+
+        Assert.Equal((0, string.Empty), (result.Code, result.Err));
+        string[] lines = result.Out.Split('\n');
+        int notes = Array.IndexOf(lines, "Notes");
+        Assert.True(notes >= 0);
+        Assert.Contains("Sprint AB#1234", lines[notes + 1], StringComparison.Ordinal);
+    }
+
+    // 381 AC-8: without --book nothing runs Times and stdout is the note, as in 167.
+    [Fact]
+    public void Meeting_WithoutBook_NeverRunsTimes()
+    {
+        WriteMeetingCalendar();
+        WriteQuicklist();
+
+        Result first = Run("meeting", "2");
+        Result second = Run("meeting", "Review");
+
+        Assert.Equal((0, string.Empty), (first.Code, first.Err));
+        Assert.Equal(Run("note", "show", "Meetings/Review Q4 plan/2026-10-29").Out, first.Out);
+        Assert.Equal(first.Out, second.Out);
+        Assert.Empty(runner!.Calls);
+    }
+
+    // 381 AC-9: --book in any position and case prints the note, runs checkpoint once, then the Booked line.
+    [Theory]
+    [InlineData("meeting", "Sprint", "--book")]
+    [InlineData("meeting", "--book", "Sprint")]
+    [InlineData("meeting", "--BOOK")]
+    [InlineData("MEETING", "10:00", "--Book")]
+    [InlineData("meeting", "1", "--book")]
+    public void Meeting_Book_RunsCheckpointOnQuicklist(params string[] args)
+    {
+        WriteIcs("sprint.ics", "BEGIN:VCALENDAR\r\n" + Event("Sprint  AB#1234 #5", "20261029T100000Z", "20261029T110000Z") + "END:VCALENDAR\r\n");
+        WriteQuicklist();
+
+        Result result = Run(args);
+
+        string note = Run("meeting", "Sprint").Out;
+        Assert.Equal((0, note + "Booked 10:00 Sprint in Times.\n", string.Empty), (result.Code, result.Out, result.Err));
+        Assert.Equal([["checkpoint", "10:00", "#2", "Sprint"]], runner!.Calls);
+    }
+
+    // 381 (security review): a title whose first word starts with # or - never reaches tm as a project or an option;
+    // with a quicklist hit there is still exactly one #<position>.
+    [Fact]
+    public void Meeting_Book_HashTitle_OnePositionOnly()
+    {
+        WriteIcs("weekly.ics", "BEGIN:VCALENDAR\r\n" + Event("#05 Weekly AB#1234", "20261029T091500Z", "20261029T100000Z") + "END:VCALENDAR\r\n");
+        WriteQuicklist();
+
+        Result result = Run("meeting", "--book");
+
+        Assert.Equal((0, string.Empty), (result.Code, result.Err));
+        Assert.EndsWith("\nBooked 9:15 05 Weekly in Times.\n", result.Out, StringComparison.Ordinal);
+        Assert.Equal([["checkpoint", "9:15", "#2", "05 Weekly"]], runner!.Calls);
+    }
+
+    // 381 AC-9: a work item not on the quicklist (or none at all) books without a position; an empty name is Meeting.
+    [Theory]
+    [InlineData("Planning #99", "Planning")]
+    [InlineData("Planning", "Planning")]
+    [InlineData("AB#1234", "Meeting")]
+    [InlineData("#05 Weekly", "05 Weekly")]
+    [InlineData("--version", "version")]
+    public void Meeting_Book_NoQuicklistHit_NoPosition(string title, string name)
+    {
+        WriteIcs("one.ics", "BEGIN:VCALENDAR\r\n" + Event(title, "20261029T091500Z", "20261029T100000Z") + "END:VCALENDAR\r\n");
+        WriteQuicklist();
+
+        Result result = Run("meeting", "--book");
+
+        Assert.Equal((0, string.Empty), (result.Code, result.Err));
+        Assert.EndsWith($"\nBooked 9:15 {name} in Times.\n", result.Out, StringComparison.Ordinal);
+        Assert.Equal(
+            title == "AB#1234" ? [["checkpoint", "9:15", "#2", name]] : [["checkpoint", "9:15", name]],
+            runner!.Calls);
+    }
+
+    // 381 AC-10: a failed run still prints the note, then one stderr line and exit 1.
+    [Theory]
+    [InlineData("notfound", "Times isn't installed, so nothing was booked.")]
+    [InlineData("timedout", "Times didn't answer in time.")]
+    [InlineData("refused", "Times refused the booking: no project Sprint")]
+    [InlineData("quiet", "Times refused the booking: exit code 3")]
+    [InlineData("norunner", "Times isn't installed, so nothing was booked.")]
+    public void Meeting_Book_Failure_NotePrintedErrorLine(string kind, string line)
+    {
+        WriteMeetingCalendar();
+        runner = kind == "norunner" ? null : new FakeTimesRunner
+        {
+            Result = kind switch
+            {
+                "notfound" => TimesRunResult.NotFound(),
+                "timedout" => TimesRunResult.TimedOut(),
+                "refused" => new TimesRunResult(TimesRunKind.Done, 2, "ignored\n", "\n  no project\tSprint \nmore"),
+                _ => new TimesRunResult(TimesRunKind.Done, 3, string.Empty, string.Empty),
+            },
+        };
+
+        Result result = Run("meeting", "Review", "--book");
+
+        Assert.Equal(1, result.Code);
+        Assert.Equal(Run("note", "show", "Meetings/Review Q4 plan/2026-10-29").Out, result.Out);
+        Assert.Equal([line], result.ErrLines);
+    }
+
+    // 381 AC-10: an all-day appointment prints its note and the all-day line, and starts no run.
+    [Fact]
+    public void Meeting_Book_AllDay_NoRun()
+    {
+        WriteDayCalendar();
+
+        Result result = Run("meeting", "Holiday", "--book");
+
+        Assert.Equal(1, result.Code);
+        Assert.StartsWith("# 2026-10-29\n\n#meeting\n\n- Title: Holiday\n", result.Out, StringComparison.Ordinal);
+        Assert.Equal(["All-day appointments can't be booked in Times."], result.ErrLines);
+        Assert.Empty(runner!.Calls);
+    }
+
+    // 381 AC-10: when the note can't be made (sensitive, failed write) --book gives the same error and runs nothing.
+    [Fact]
+    public void Meeting_Book_NoteNotMade_NoRun()
+    {
+        WriteIcs("work.ics", MeetingIcs);
+        WriteSealed("2026-10-29 Review Q4 plan");
+        AssertError(Run("meeting", "1", "--book"), 1, Cli.SensitiveText("2026-10-29 Review Q4 plan"));
+
+        File.Delete(Directory.GetFiles(root, "2026-10-29 Review Q4 plan*").Single());
+        WriteNested("Meetings", "# Meetings\n");
+        WriteNested("Meetings/Review Q4 plan", "# Review Q4 plan\n");
+        Directory.CreateDirectory(Path.Combine(root, "Meetings", "Review Q4 plan", "2026-10-29.md"));
+        AssertError(Run("meeting", "--book", "1"), 1, "Can't write Meetings/Review Q4 plan/2026-10-29.");
+
+        Assert.Empty(runner!.Calls);
     }
 
     // 167 AC-5: current's text and JSON output stay byte for byte as before (no numbers).

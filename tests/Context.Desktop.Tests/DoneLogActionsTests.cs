@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 
 namespace Context.Tests;
@@ -9,6 +10,11 @@ public sealed class DoneLogActionsTests : IDisposable
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
 
     private readonly DesktopFixture data = new();
+
+    private IRenderedComponent<StatusBarView>? bar;
+
+    // 455: feedback goes to the status bar, which Main renders; tests render the bar next to the panel.
+    private IRenderedComponent<StatusBarView> Bar => bar ??= data.Bunit.Render<StatusBarView>();
 
     public void Dispose() => data.Dispose();
 
@@ -92,14 +98,17 @@ public sealed class DoneLogActionsTests : IDisposable
         File.WriteAllBytes(DonePath, full);
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
 
-        cut.Find("li.todo input[type=checkbox]").Change(true);
-        await cut.Find("[role=dialog] button.confirm").ClickAsync(new MouseEventArgs());
+        StaleClick.Fire(() => cut.Find("li.todo input[type=checkbox]"), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
-        cut.WaitForAssertion(() =>
+        Bar.WaitForAssertion(() =>
         {
-            AngleSharp.Dom.IElement shown = cut.Find("p.result");
+            AngleSharp.Dom.IElement shown = Bar.Find(".main-status");
             Assert.Equal("Done, but it couldn't be added to the done log.", shown.TextContent);
             Assert.True(shown.ClassList.Contains("red"));
+        }, Wait);
+        cut.WaitForAssertion(() =>
+        {
             Assert.Empty(cut.FindAll("li.todo"));
         }, Wait);
         Assert.Equal(full, File.ReadAllBytes(DonePath));

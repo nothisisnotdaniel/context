@@ -71,7 +71,7 @@ public sealed record InlineImage
 /// <c>ContextEditor</c>) for one host element and passes its tag, link and mention clicks and its dirty flips back as
 /// events. It never changes data: its <see cref="JSInvokableAttribute"/> methods only raise <see cref="TagClicked"/>,
 /// <see cref="LinkClicked"/>, <see cref="PersonClicked"/>, <see cref="DirtyChanged"/>, <see cref="FilesDropped"/>,
-/// <see cref="AttachmentClicked"/>, <see cref="LinkPasted"/> and <see cref="Changed"/>, and the component decides what to open, show or store.
+/// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/> and <see cref="Changed"/>, and the component decides what to open, show or store.
 /// </summary>
 internal sealed class EditorInterop
 {
@@ -108,14 +108,41 @@ internal sealed class EditorInterop
     /// <summary>Raised once per drop of files onto the editor.</summary>
     public event Func<DroppedFiles, Task>? FilesDropped;
 
+    /// <summary>Raised once per paste of pictures into the editor (job 435; raw, untrusted: .NET sniffs the bytes).</summary>
+    public event Func<DroppedFiles, Task>? ImagesPasted;
+
     /// <summary>Raised with the href of a clicked attachment PDF link, as written (<c>.attachments/x.pdf</c>).</summary>
     public event Func<string, Task>? AttachmentClicked;
+
+    /// <summary>
+    /// Raised with the href of a web link Cmd/Ctrl+clicked in the editor (job 354; raw, untrusted: the editor's
+    /// <c>webHref</c> passed it, and the app's open action checks it again).
+    /// </summary>
+    public event Func<string, Task>? WebLinkClicked;
 
     /// <summary>
     /// Raised with the URL of a lone link just pasted into the editor as plain text (raw, untrusted); the component
     /// decides whether to look up its page title.
     /// </summary>
     public event Func<string, Task>? LinkPasted;
+
+    /// <summary>
+    /// Raised with a clicked decision reference (<c>#!d1234</c> or <c>#!dab12-1234</c>, jobs 343 and 349), checked
+    /// through <see cref="DecisionParser.TryParseReference"/>; the component decides where to jump.
+    /// </summary>
+    public event Func<DecisionRef, Task>? DecisionClicked;
+
+    /// <summary>
+    /// Raised with the reference a note's Copy reference button just copied (job 349), checked like
+    /// <see cref="DecisionClicked"/>; the component shows <c>Copied #!d&lt;ref&gt;.</c>
+    /// </summary>
+    public event Func<DecisionRef, Task>? DecisionCopied;
+
+    /// <summary>
+    /// Answers the picker's query (job 349): the matching decisions as (label, reference, headline). Set by the
+    /// component; without it the picker shows no rows.
+    /// </summary>
+    public Func<string, Task<IReadOnlyList<(string Label, string Reference, string Headline)>>>? DecisionPicksSource { get; set; }
 
     /// <summary>
     /// Opens <paramref name="markdown"/> in a new editor inside <paramref name="element"/>, showing the
@@ -189,6 +216,76 @@ internal sealed class EditorInterop
     public ValueTask<bool> ScrollToHeadingAsync(ElementReference element, int index) =>
         js.InvokeAsync<bool>("ContextEditor.scrollToHeading", element, index);
 
+    /// <summary>
+    /// Replays a save's decision edits (<paramref name="editsJson"/>, <c>{"set":[[k, old or null, new]…],"folder":guid
+    /// or null}</c>, built by .NET from validated tokens)
+    /// on the live document, out of the undo history, then marks the editor clean when its text equals
+    /// <paramref name="saved"/> (the text the save wrote). <c>true</c> when it is clean; <c>false</c> when it was edited
+    /// during the save and stays dirty.
+    /// </summary>
+    public ValueTask<bool> ApplyDecisionEditsAsync(ElementReference element, string editsJson, string saved) =>
+        js.InvokeAsync<bool>("ContextEditor.applyDecisionEdits", element, editsJson, saved);
+
+    /// <summary>The references of the live document (<c>1234</c>, <c>ab12-1234</c>), as a JSON array of strings (at most 500).</summary>
+    public ValueTask<string> DecisionReferencesAsync(ElementReference element) =>
+        js.InvokeAsync<string>("ContextEditor.decisionReferencesIn", element);
+
+    /// <summary>
+    /// Draws the references from <paramref name="titlesJson"/> (<c>[[ref, headline or null], …]</c>, built by .NET; null
+    /// for a reference with no decision); <c>false</c> when the editor refused it.
+    /// </summary>
+    public ValueTask<bool> SetDecisionTitlesAsync(ElementReference element, string titlesJson) =>
+        js.InvokeAsync<bool>("ContextEditor.setDecisionTitles", element, titlesJson);
+
+    /// <summary>
+    /// Sets the glossary terms the editor decorates (job 380): each term (one line, already cleaned) with its hover title
+    /// (its meanings, one per line), sent as the JSON array <c>[[term, title], ...]</c>. Draws only: no text, dirty state
+    /// or undo step changes.
+    /// </summary>
+    public ValueTask<bool> SetGlossaryAsync(ElementReference element, IReadOnlyList<(string Term, string Title)> terms) =>
+        js.InvokeAsync<bool>(
+            "ContextEditor.setGlossary",
+            element,
+            System.Text.Json.JsonSerializer.Serialize(terms.Select(t => new[] { t.Term, t.Title }).ToList()));
+
+    /// <summary>
+    /// Puts the cursor at the start of the paragraph whose marker has <paramref name="token"/> (lower case,
+    /// <c>ab12-1234</c>), scrolls to it and flashes it; <c>false</c> when the note has no such decision.
+    /// </summary>
+    public ValueTask<bool> ScrollToDecisionAsync(ElementReference element, string token) =>
+        js.InvokeAsync<bool>("ContextEditor.scrollToDecision", element, token);
+
+    /// <summary>
+    /// Sets the prefixes the Copy reference buttons are drawn with (job 349): <paramref name="own"/> and, for a clashing
+    /// foreign folder's note, the <paramref name="alias"/> its own-prefix markers show as. Both checked prefixes.
+    /// </summary>
+    public ValueTask<bool> SetDecisionPrefixesAsync(ElementReference element, string own, string? alias) =>
+        js.InvokeAsync<bool>(
+            "ContextEditor.setDecisionPrefixes",
+            element,
+            System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string?> { ["own"] = own, ["alias"] = alias }));
+
+    /// <summary>
+    /// Copies <paramref name="text"/> (a reference built by .NET) through the editor's <c>copyText</c> (the clipboard,
+    /// else a hidden selection); <c>true</c> when it was copied. Needs no mounted editor.
+    /// </summary>
+    public async ValueTask<bool> CopyTextAsync(string text) =>
+        await js.InvokeAsync<string>("ContextEditor.copyToClipboard", text) == "Copied";
+
+    /// <summary>
+    /// Applies <paramref name="theme"/> to the page (job 341): <c>ContextEditor.setTheme</c> with one of the fixed
+    /// names <c>system</c>, <c>light</c> or <c>dark</c>. Needs no mounted editor.
+    /// </summary>
+    public ValueTask SetThemeAsync(AppTheme theme) =>
+        js.InvokeVoidAsync("ContextEditor.setTheme", SettingsStore.ThemeName(theme));
+
+    /// <summary>
+    /// Applies the sidebar widths to the page (job 490): <c>ContextEditor.setSidebars</c> with two integers, which the
+    /// bundle checks again and sets as <c>--left-width</c>/<c>--right-width</c>. Needs no mounted editor.
+    /// </summary>
+    public ValueTask SetSidebarsAsync(int left, int right) =>
+        js.InvokeVoidAsync("ContextEditor.setSidebars", left, right);
+
     /// <summary>Called by the editor when a tag is clicked.</summary>
     [JSInvokable]
     public Task OnTag(string raw) => TagClicked?.Invoke(raw) ?? Task.CompletedTask;
@@ -210,9 +307,18 @@ internal sealed class EditorInterop
     public Task OnDrop(int count, DroppedFile[] files) =>
         FilesDropped?.Invoke(new DroppedFiles(count, files)) ?? Task.CompletedTask;
 
+    /// <summary>Called by the editor once per paste of pictures (job 435): the number pasted and the files (none over the limit).</summary>
+    [JSInvokable]
+    public Task OnPasteImages(int count, DroppedFile[] files) =>
+        ImagesPasted?.Invoke(new DroppedFiles(count, files)) ?? Task.CompletedTask;
+
     /// <summary>Called by the editor when an attachment PDF link is clicked.</summary>
     [JSInvokable]
     public Task OnAttachment(string href) => AttachmentClicked?.Invoke(href) ?? Task.CompletedTask;
+
+    /// <summary>Called by the editor when a web link is Cmd/Ctrl+clicked (job 354).</summary>
+    [JSInvokable]
+    public Task OnWebLink(string href) => WebLinkClicked?.Invoke(href) ?? Task.CompletedTask;
 
     /// <summary>Called by the editor on every change of its text.</summary>
     [JSInvokable]
@@ -221,6 +327,80 @@ internal sealed class EditorInterop
     /// <summary>Called by the editor when a lone link was pasted.</summary>
     [JSInvokable]
     public Task OnPasteLink(string url) => LinkPasted?.Invoke(url) ?? Task.CompletedTask;
+
+    /// <summary>Called by the editor when a decision reference is clicked; anything but a reference is ignored.</summary>
+    [JSInvokable]
+    public Task OnDecision(string reference) =>
+        reference is not null && reference.Length <= 30 && DecisionParser.TryParseReference(reference, out DecisionRef parsed)
+            ? DecisionClicked?.Invoke(parsed) ?? Task.CompletedTask
+            : Task.CompletedTask;
+
+    /// <summary>Called by the editor when a Copy reference button copied; anything but a reference is ignored.</summary>
+    [JSInvokable]
+    public Task OnCopiedDecision(string reference) =>
+        reference is not null && reference.Length <= 30 && DecisionParser.TryParseReference(reference, out DecisionRef parsed)
+            ? DecisionCopied?.Invoke(parsed) ?? Task.CompletedTask
+            : Task.CompletedTask;
+
+    /// <summary>
+    /// Called by the picker with the text typed after <c>#!d</c> (at most 30 chars, else no rows): the matching
+    /// decisions as a JSON array of <c>{label, ref, headline}</c>, each reference rebuilt by .NET from its parsed parts
+    /// and each headline one line, cut to 200 chars. <c>[]</c> without a source or on any failure.
+    /// </summary>
+    [JSInvokable]
+    public async Task<string> DecisionPicks(string query)
+    {
+        if (DecisionPicksSource is not { } source || query is null || query.Length > 30)
+        {
+            return "[]";
+        }
+
+        IReadOnlyList<(string Label, string Reference, string Headline)> picks;
+        try
+        {
+            picks = await source(query);
+        }
+        catch (Exception)
+        {
+            return "[]";
+        }
+
+        return PicksJson(picks);
+    }
+
+    /// <summary>The picker's rows as JSON (see <see cref="DecisionPicks"/>); a row whose reference doesn't parse is left out.</summary>
+    internal static string PicksJson(IReadOnlyList<(string Label, string Reference, string Headline)> picks)
+    {
+        using MemoryStream stream = new MemoryStream();
+        using (System.Text.Json.Utf8JsonWriter writer = new System.Text.Json.Utf8JsonWriter(stream))
+        {
+            writer.WriteStartArray();
+            foreach ((string label, string reference, string headline) in picks.Take(DesktopState.MaxDecisionPicks))
+            {
+                if (!DecisionParser.TryParseReference(reference, out DecisionRef parsed)
+                    || !DecisionParser.TryParseReference(label, out DecisionRef shown))
+                {
+                    continue;
+                }
+
+                string line = DesktopText.OneLine(headline);
+                if (line.Length > 200)
+                {
+                    line = line[..(char.IsHighSurrogate(line[199]) ? 199 : 200)];
+                }
+
+                writer.WriteStartObject();
+                writer.WriteString("label", shown.Text);
+                writer.WriteString("ref", parsed.Text);
+                writer.WriteString("headline", line);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+    }
 
     /// <summary>Removes the editor from the page and drops the reference the page holds.</summary>
     public async Task DestroyAsync()
