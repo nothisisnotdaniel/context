@@ -117,6 +117,32 @@ public sealed class StatusBarViewTests : IDisposable
         Assert.Equal("Can't attach b.exe", lines[1].GetAttribute("title"));
     }
 
+    // A recovery warning wraps in full, can be focused, and lists its paths; a later message replaces it.
+    [Fact]
+    public void View_Recovery_WrapsAndListsThePaths()
+    {
+        data.CreateState();
+        IRenderedComponent<StatusBarView> bar = data.Bunit.Render<StatusBarView>();
+        string odd = "C:\\notes\\a\nb.md";
+
+        long id = data.StatusBar.ShowRecovery("Marked Plan sensitive, but readable history may remain.", "red", ["C:\\notes\\Plan.md", odd]);
+
+        bar.WaitForAssertion(() => Assert.Single(bar.FindAll("footer.status-bar.recovery")), Wait);
+        IElement status = bar.Find("p.main-status");
+        Assert.Equal(["main-status", "recovery-status", "red"], status.ClassList.ToArray());
+        Assert.Equal("0", status.GetAttribute("tabindex"));
+        Assert.Null(status.GetAttribute("title"));
+        Assert.Equal("Marked Plan sensitive, but readable history may remain.", status.TextContent);
+        IReadOnlyList<IElement> inputs = bar.FindAll("details.recovery-paths input[readonly]");
+        Assert.Equal(["C:\\notes\\Plan.md", System.Text.Json.JsonSerializer.Serialize(odd)], inputs.Select(i => i.GetAttribute("value") ?? string.Empty).ToArray());
+
+        data.StatusBar.Update(id, "Saved.", "accent");
+
+        bar.WaitForAssertion(() => Assert.Empty(bar.FindAll("footer.status-bar.recovery")), Wait);
+        Assert.Empty(bar.FindAll("details.recovery-paths"));
+        Assert.Equal("Saved.", bar.Find("p.main-status.cut").TextContent);
+    }
+
     // AC-7: the bar is fixed at the bottom, and .layout leaves its height free through the same variable.
     [Fact]
     public void AppCss_BarFixedAtTheBottom_LayoutReservesItsHeight()
