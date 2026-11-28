@@ -604,8 +604,9 @@ internal sealed class DesktopState
                 using JournalDirectory.Edit edit = new(target.Source as JournalDirectory ?? owned ?? throw new IOException(), page);
                 return new JournalDirectory.Edit.DeleteSelection(edit, below.Prepend(page));
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception)
             {
+                // Any failure captures nothing, so the confirmed delete fails closed with its red line.
                 return null;
             }
         });

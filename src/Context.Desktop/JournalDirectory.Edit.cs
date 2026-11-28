@@ -565,8 +565,9 @@ internal sealed partial class JournalDirectory
         {
             string oldName = Path.GetFileName(from), newName = Path.GetFileName(to);
             bool removed = false, restored = false;
-            // A read entry is copied only up to its read bound; an unread one has no hash to check and is copied whole.
-            long bound = expected.Hash is null ? long.MaxValue : expected.Limit;
+            // A read entry is copied only up to its read bound; an unread one has no hash to check and is copied up to
+            // the largest file of its kind.
+            long bound = expected.Hash is null ? UnreadLimit(from) : expected.Limit;
             changes.Add(new(Undo, () => { item.Dispose(); originalFolder.Dispose(); destination.Dispose(); },
                 discard ? Finish : null, FinishLast: discard && from == selected, VerifyRetired: discard ? VerifyOriginal : null,
                 From: from, StagedPath: discard ? to : null));
@@ -685,6 +686,16 @@ internal sealed partial class JournalDirectory
             {
                 return false;
             }
+        }
+
+        // The largest file of the kind at path: a kept version, an attachment, or else a note (plain, or sealed with
+        // the version bound as SealedNote.MaxFileBytes).
+        private long UnreadLimit(string path)
+        {
+            string[] parts = Path.GetRelativePath(source.root, path).Split(Path.DirectorySeparatorChar);
+            return parts.Contains(NoteHistory.FolderName, StringComparer.Ordinal) ? NoteHistory.MaxVersionBytes
+                : parts.Contains(NoteAttachments.FolderName, StringComparer.Ordinal) ? NoteAttachments.MaxBytes
+                : Math.Max(NoteStore.MaxEditBytes, NoteHistory.MaxVersionBytes);
         }
 
         private EntryIdentity RestoreCopy(SafeFileHandle parent, string name, SafeFileHandle item, bool plainHistory, long limit)
