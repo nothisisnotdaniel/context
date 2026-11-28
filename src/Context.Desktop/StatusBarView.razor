@@ -1,14 +1,20 @@
 @* The status bar (job 455): one footer fixed along the bottom of the window, rendered once by Main outside the layout,
    holding the one feedback message of StatusBar in p.main-status (role="status", the full text in title; a multi-line
-   message as one span.line per line). *@
+   message as one span.line per line; a recovery warning wraps and lists its RecoveryPaths). *@
 @implements IDisposable
 
 @{
     // One read per render, so a change between reads never draws a mix of two messages.
     StatusBar.Message shown = Bar.Current;
 }
-<footer class="status-bar">
-    @if (shown.Lines is { Count: > 0 } lines)
+<footer class="status-bar@(shown.Recovery ? " recovery" : null)">
+    @if (shown.Recovery)
+    {
+        @* A recovery warning wraps in full (no title), can be focused, and lists its paths below. *@
+        <p class="main-status recovery-status @shown.Css" role="status" tabindex="0">@shown.Text</p>
+        <RecoveryPaths Paths="shown.RecoveryPaths" />
+    }
+    else if (shown.Lines is { Count: > 0 } lines)
     {
         <p class="main-status cut" role="status" title="@string.Join(" ", lines.Select(l => l.Text))">
             @foreach ((string text, string css) in lines)

@@ -283,6 +283,31 @@ ol {
     min-width: 0;
 }
 
+/* A recovery warning grows the bar upwards instead of cutting the text, so the full folder and files stay readable. */
+.status-bar.recovery {
+    align-items: stretch;
+    flex-direction: column;
+    height: auto;
+    max-height: 50vh;
+    min-height: var(--status-bar-height);
+    overflow-y: auto;
+    padding: 4px 16px;
+}
+
+.status-bar .recovery-status {
+    flex: 0 0 auto;
+    overflow-wrap: anywhere;
+    user-select: text;
+    white-space: normal;
+}
+
+.recovery-paths input {
+    box-sizing: border-box;
+    display: block;
+    margin-top: 4px;
+    width: 100%;
+}
+
 /* A multi-line message (the editor's one line per dropped file) shares the bar's one row. */
 .status-bar .main-status .line {
     display: inline-block;
