@@ -186,7 +186,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#533](backlog/533-recovery-bar-follow-ups-from-the-pr-7-review.md) Recovery bar follow-ups from the PR #7 review
 - [ ] [#534](backlog/534-bound-the-rollback-length-of-a-removed-attachment.md) Bound the rollback length of a removed attachment
 - [stop] Auto stops here
-- [ ] [#476](backlog/476-journal-view-of-the-days-with.md) Journal view of the days with content
+- [x] [#476](backlog/476-journal-view-of-the-days-with.md) Journal view of the days with content → 398-journal-view-of-the-days.c71256cffb364068ad89ae4a2b4a13da
 - [ ] [#511](backlog/511-keep-capture-visible-in-narrow-desktop.md) Keep Capture visible in narrow desktop windows
 - [ ] [#512](backlog/512-focus-the-editor-when-the-quick.md) Focus the editor when the quick switcher reselects the current note
 - [ ] [#513](backlog/513-raise-the-contrast-of-desktop-text.md) Raise the contrast of desktop text placeholders in dark mode

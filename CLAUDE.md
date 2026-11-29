@@ -362,6 +362,26 @@ Every factory agent reads this file before working on Context. Keep it short and
     yyyy-MM-dd` when set (`app.css` lays the rows out like the review's todo rows); grey `Nothing done yet.` without entries, red `Can't read the done log.` when unreadable;
     it reloads on `State.Changed` (also when `done.md` changes on disk) keeping the shown rows. `done.md` is an
     ordinary note: it is listed, searched and indexed like any other.
+  - **Journal (job 476, backlog #476):** palette `/journal` (argument ignored) shows `JournalPanel`
+    (`section.page.journal-panel`, `Page.Journal`, `main.current-region.journal-region`) over the current page;
+    Close (and any other page, tag, find, decisions, similar or review) returns to the page it was opened over
+    (`journalReturn`). It lists the days with content, newest first from today: per day an `h3` `yyyy-MM-dd`, the
+    daily note's button `button.journal-open` named after the note, its body (`div.journal-body`, without a first
+    `# <name>` line, `SafeText.Clean`ed), `button.journal-meeting` per meeting note (a dated note in a
+    subfolder, a dated note matching an appointment, or a dated note tagged `#meeting`) and
+    `button.journal-appointment` per appointment (time and one-line title; a click opens the appointment page).
+    Core's `Journal` (`Journal.cs`) reads 14 days per `ReadBatch()` back to the oldest dated note or calendar
+    occurrence (`CalendarStore.Oldest`, Outlook's `IOutlookSource.Oldest`); IO and access errors leave a note out,
+    and `JournalPanel` turns any other exception (opening or a batch) into the red `The journal could not be loaded.`
+    (`JournalPanel.LoadFailedText`), keeping the shown days. `wwwroot/journal.js` (`ContextJournal.watch/stop`, an
+    `IntersectionObserver` on `div.journal-bottom`) calls `EditorInterop.OnJournalBottom` for the next batch.
+    `DesktopState.OpenJournal` binds `JournalFiles` (the notes, `calendar/` and feed cache directories, each a
+    `JournalDirectory` held for the journal's life) so every read comes from the directories the journal opened; a
+    click opens the note through `JournalNoteLink` (bound again on open; `Can't read <name>.` in the journal when that
+    fails), and the editor, history, links, rename, move and delete then use that link's `NoteReference`
+    (`Main.StoredTarget`). Outlook in the journal needs consent read from the bound settings file
+    (`JournalDirectory.ReadOutlook`, `SettingsStore.ReadOutlook(FileStream)`); turning Outlook off
+    (`DesktopState.ForgetOutlook`) also stops an open journal's queued and later Outlook reads (`OutlookReadKind.Off`).
   - **Current view:** all relevant information for now: today's appointments, due todos and linked notes.
     `CurrentView.Build` in Core reads the data (including the untruncated appointments, the time text and the
     calendar's `Zone`, in which a front end shows the cache time); `context current` prints it as text; the desktop
@@ -544,7 +564,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     `IKeyStore` or `SealedNote`; `DllImport`/`LibraryImport`/`extern ` appear only in `MacKeyStore.cs`,
     `OutlookComSource.cs`, (job 260, 282) `MacGlobalHotkey.cs`, (job 334) `SessionEndWatcher.cs`, (job 367)
     `MacLicenceStore.cs` and `WindowsLicenceStore.cs`, and (PR #7) `JournalDirectory.cs` (the editor file layer's
-    handle calls: `ntdll`/`kernel32` on Windows, `libc` elsewhere); `X509Store`
+    and the journal's handle calls: `ntdll`/`kernel32` on Windows, `libc` elsewhere); `X509Store`
     and `CngKey` only in `WindowsKeyStore.cs`; no test references `WindowsKeyStore`, `MacKeyStore` or
     `PhotinoFileDialog` (tests use `FakeKeyStore`, which counts `Agree` and can throw, and `FakeFileDialog`), so
     `dotnet test` never touches a real key store, Keychain or file dialog; no new NuGet package.
@@ -1217,7 +1237,9 @@ Every factory agent reads this file before working on Context. Keep it short and
     The editor file layer (PR #7): `JournalDirectory.cs` (a verified note directory held by handle, with its native
     calls), `JournalDirectory.Listing.cs`, `JournalDirectory.Mutations.cs` (create, move and remove by handle) and
     `JournalDirectory.Edit.cs` (`NoteFileEdit` for the editor: observed entries, undo, retirement and recovery
-    locations), over Core's `NoteFileEdit.cs` and `NoteReference.cs`.
+    locations), over Core's `NoteFileEdit.cs` and `NoteReference.cs`. The journal (job 476): `JournalPanel.razor`,
+    `JournalFiles.cs` (the journal's bound directories), `JournalNoteLink.cs` (a listed note bound for the editor),
+    `JournalOutlook.cs` (the journal's Outlook status and days), `wwwroot/journal.js`, and Core's `Journal.cs`.
     `LinkRenamePlan.cs` (job 206) works out, read-only, which plain notes a rename's link rewrite
     changes (for `DesktopState.LinkUpdateCount` and `DesktopActions.RenameNote`). `DesktopState` builds a `DesktopSnapshot` (`Failed`, `Today`, `CurrentView? Current`,
     `Todos`, `Notes`, unreadable flags, `Folder`) off the UI thread with `Refresh()` (one at a time; requests during a run
@@ -1330,7 +1352,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     file bytes, read through `BoundedFile`): a bigger or non-seekable note can't be opened (`Can't read <name>.`), a save
     that would be bigger is refused, and a file that grew past it counts as changed on disk. New components are styled
     in `app.css`; `editor.css` holds only `.note-editor-body` and ProseMirror's own classes. `TagPanel` lists `DesktopState.NotesWithTag`. `CommandPalette` (Ctrl/Cmd+K) ranks
-    `/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/glossary`, `/import`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
+    `/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/glossary`, `/import`, `/journal`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
     in Levenshtein score are ordered by `SwapDistance`, which counts an adjacent swap as one edit, so `/opne` runs `/open`).
     `QuickSwitcher` (Ctrl/Cmd+P, job 364; `div.dialog.switcher` like the palette, opened by `Main.OpenSwitcher` under
     the palette's guards and never with the palette, which in turn doesn't open over it) lists `NoteSwitcher.Match`
@@ -2163,7 +2185,8 @@ Every factory agent reads this file before working on Context. Keep it short and
     note or failing `headings` shows none, and a locked sensitive note's outline goes with its editor (its headings are only ever read from the unlocked editor, never indexed).
     **Outlook** (job 217, Windows with classic Outlook only): `IOutlookSource` (`Availability()` `Unsupported`/
     `NotInstalled`/`Available`; `Appointments(day, zone)` gives `OutlookRead<T>` with a
-    kind `Ok`/`NotRunning`/`Denied`/`Failed` and the items, never an exception text; `RecentMail(sinceUtc, max)` for
+    kind `Ok`/`NotRunning`/`Denied`/`Failed` (`Off`: consent withdrawn before the call, job 476) and the items; `Oldest(today, zone)`
+    the date of the oldest visible appointment up to today, for the journal, never an exception text; `RecentMail(sinceUtc, max)` for
     the Mail digest, below. Job 223 removed the old mail panel. The Mail digest's read is the only Inbox read: opt-in,
     only on a click of Read mail, private items skipped, `Body` capped). `Program.cs` is the only file naming `OutlookComSource` (Windows; elsewhere `UnsupportedOutlookSource`),
     and no test does (tests use `FakeOutlookSource`: availability, kind and items per call, call counts, `Throws`, a
@@ -2384,7 +2407,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     develop|stable channel.`; grey `Update status unknown.` without an `UpdateStatus` service) and `p.update-last`
     (`role="status"`, grey `No update check yet.` or `Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when
     failed); it re-renders on `UpdateStatus.Changed` and has no button and no dialog.
-    `wwwroot/index.html` (CSP meta tag, `img-src 'self' blob:` for attachment images, `frame-src 'self'` for the Mermaid frame (job 263), only `_framework/blazor.webview.js` and `editor/editor.js`), `wwwroot/app.css`
+    `wwwroot/index.html` (CSP meta tag, `img-src 'self' blob:` for attachment images, `frame-src 'self'` for the Mermaid frame (job 263), only `journal.js`, `_framework/blazor.webview.js` and `editor/editor.js`), `wwwroot/app.css`
     and `wwwroot/editor/editor.css`.
   - **Desktop rules:** the Core writing calls (`Create`, `Save`, `SaveIfUnchanged`, `Add`, `Complete` (also `NoteTodos.Complete`), `Set`, `Clear`, `Delete`,
     `Rename`, `CreateChild`, `Move`, `MoveWithNote`, `RemoveUnlinked` (`NoteAttachments`), `ClearCache`, `Capture` (`Inbox.Capture`), `MarkNotified` (named only in `TodoStore.cs` and `DesktopActions.cs`), `Snooze` (`InboxTriage.Snooze`; `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure` (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note history (`Keep`, `RemoveHistory`, `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText` (`CreateNoteFromTemplate`), the day's end (`CloseDay`, `RefreshWorked`, `RefreshStandup`, `MoveTodos`, `AutoClose`, `MoveDue`, `SaveDayEnd`), and for sensitive notes `Seal`, `AddRecipient`, `DeleteSensitive`, `CreateMachineKey`,
