@@ -599,6 +599,91 @@ public sealed class MainTests : IDisposable
         Assert.Empty(cut.FindAll("[role=dialog]"));
     }
 
+    // PR #7 review: when Delete can't capture what it would remove (here a kept version is larger than
+    // NoteHistory.MaxVersionBytes), the confirmed dialog deletes nothing and shows the red line.
+    [Fact]
+    public async Task Delete_CaptureFails_ConfirmDeletesNothing()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        string path = Path.Combine(data.Root, "Plan.md");
+        string text = File.ReadAllText(path);
+        NoteHistory history = new(new NoteStore(data.Root), () => data.UtcNow);
+        string id = Assert.IsType<string>(history.Keep(path, "Old plan"u8.ToArray()));
+        string version = Path.Combine(NoteHistory.FolderFor(path), NoteHistory.FileName(id, null));
+        File.WriteAllBytes(version, new byte[NoteHistory.MaxVersionBytes + 1]);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await ChooseAsync(cut, "delete");
+        cut.WaitForAssertion(() => Assert.Equal("Delete Plan? This can't be undone.", cut.Find("[role=dialog] .question").TextContent), Wait);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("Can't delete Plan.", cut.Find(".main-status").TextContent), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(text, File.ReadAllText(path));
+        Assert.True(Directory.Exists(NoteHistory.FolderFor(path)));
+        Assert.Equal(NoteHistory.MaxVersionBytes + 1, new FileInfo(version).Length);
+        Assert.Contains(data.State!.Snapshot!.Notes, n => n.Name == "Plan");
+        Assert.Equal("Plan", cut.Find(".note-title").TextContent);
+    }
+
+    // PR #7 review: a capture that fails with an exception other than an I/O one (here InvalidOperationException from
+    // the capture seam) also captures nothing, so the confirmed dialog deletes nothing and shows the red line.
+    [Fact]
+    public async Task Delete_CaptureFailsWithNonIoException_ConfirmDeletesNothing()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        string path = Path.Combine(data.Root, "Plan.md");
+        string text = File.ReadAllText(path);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        bool thrown = false;
+        data.State!.BeforeCaptureDelete = () =>
+        {
+            thrown = true;
+            throw new InvalidOperationException("Not an I/O failure.");
+        };
+
+        await ChooseAsync(cut, "delete");
+        cut.WaitForAssertion(() => Assert.Equal("Delete Plan? This can't be undone.", cut.Find("[role=dialog] .question").TextContent), Wait);
+        Assert.True(thrown);
+        data.State.BeforeCaptureDelete = null;
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("Can't delete Plan.", cut.Find(".main-status").TextContent), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(text, File.ReadAllText(path));
+        Assert.Contains(data.State.Snapshot!.Notes, n => n.Name == "Plan");
+        Assert.Equal("Plan", cut.Find(".note-title").TextContent);
+    }
+
+    // PR #7 review: the confirmed Delete of a plain note also removes the sealed versions it kept as a former
+    // sensitive note, when no sensitive note with that stem owns them.
+    [Fact]
+    public async Task Delete_PlainNote_RemovesFormerSealedVersions()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        string folder = Path.Combine(data.Root, NoteHistory.FolderName, "Plan");
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, NoteHistory.FileName("20261029T080000000Z", "Plan")), [8]);
+        File.WriteAllText(Path.Combine(folder, NoteHistory.FileName("20261029T070000000Z", null)), "old\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await ChooseAsync(cut, "delete");
+        cut.WaitForAssertion(() => Assert.Equal("Delete Plan? This can't be undone.", cut.Find("[role=dialog] .question").TextContent), Wait);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("Deleted Plan", cut.Find(".main-status").TextContent), Wait);
+        Assert.False(File.Exists(Path.Combine(data.Root, "Plan.md")));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteHistory.FolderName)));
+    }
+
     // 134 AC-8: Open in default editor launches the note's path; a failure shows the red text.
     [Fact]
     public async Task OpenInDefaultEditor_LaunchesOrShowsRedText()

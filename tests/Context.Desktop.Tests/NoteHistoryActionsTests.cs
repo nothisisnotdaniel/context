@@ -272,9 +272,30 @@ public sealed class NoteHistoryActionsTests : IDisposable
         Assert.Equal((ActionKind.Done, ActionReason.PlainHistoryLeft, "Plan"), (result.Kind, result.Reason, result.Text));
         Assert.Equal(
             [".history/Plan/" + Id + ".md", ".history/Plan/" + Id + "~Plan.ctxs", "Plan.ctxs"], RootFiles());
-        Assert.Equal(
-            "Marked Plan sensitive, but its old readable versions couldn't be removed. Delete .history/Plan in the data folder.",
-            DesktopActions.PlainHistoryLeftText("Plan"));
+        string warning = DesktopActions.PlainHistoryLeftText(result);
+        Assert.Contains(folder, warning);
+        Assert.Contains(Path.Combine(folder, Id + ".md"), warning);
+        Assert.Contains("Keep the .ctxs files.", warning);
+    }
+
+    // PR #7 review: an incomplete recovery says where the recovered files are, what to do and what is safe to remove,
+    // and leaves a path with special characters (line breaks, bidi controls) out of the sentence.
+    [Fact]
+    public void RecoveryLocationText_GuidesAndKeepsSpecialPathsOutOfTheSentence()
+    {
+        const string Next = " Copy back what you need; delete a kept file only once you have it.";
+        Assert.Equal(" Recovered files are kept at /notes/.a.tmp." + Next,
+            DesktopActions.RecoveryLocationText(["/notes/.a.tmp", "/notes/.a.tmp"]));
+        Assert.Equal(" Recovered files are kept at /notes/a.md, /notes/.a.tmp. A recovered file may differ from the original."
+            + Next,
+            DesktopActions.RecoveryLocationText(["/notes/a.md", "/notes/.a.tmp"], changed: true));
+        Assert.Equal(" Recovered files are kept at /notes/.a.tmp. Open Recovery paths for the exact locations." + Next,
+            DesktopActions.RecoveryLocationText(["/notes/.a.tmp", "/notes/b\n.tmp", "/notes/\u202Egpj.tmp", "/notes/\u2066d.tmp"]));
+        Assert.Equal(" Recovered files are kept. Open Recovery paths for the exact locations." + Next,
+            DesktopActions.RecoveryLocationText(["/notes/c\n.tmp", "/notes/\u202Egpj.tmp"]));
+        Assert.Equal(" No recovery location could be verified. Look for hidden .tmp files next to the note, in its history "
+            + "and attachments folders and at the top of the notes folder, and keep them until you have copied what you need.",
+            DesktopActions.RecoveryLocationText([]));
     }
 
     // AC-9: a version that isn't UTF-8 fails the mark; no sealed version is left and the plain ones stay byte for byte.
