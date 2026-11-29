@@ -565,9 +565,11 @@ internal sealed partial class JournalDirectory
         {
             string oldName = Path.GetFileName(from), newName = Path.GetFileName(to);
             bool removed = false, restored = false;
-            // A read entry is copied only up to its read bound; an unread one has no hash to check and is copied up to
-            // the largest file of its kind.
-            long bound = expected.Hash is null ? UnreadLimit(from) : expected.Limit;
+            // A removed file is copied back up to the length its retained handle had when it was removed: a read
+            // entry was just verified within its read bound, and an unread one (an attachment added by hand can
+            // exceed every kind limit) keeps all its bytes. A writer that grows it later cannot make the copy
+            // unbounded.
+            long removedLength = 0;
             changes.Add(new(Undo, () => { item.Dispose(); originalFolder.Dispose(); destination.Dispose(); },
                 discard ? Finish : null, FinishLast: discard && from == selected, VerifyRetired: discard ? VerifyOriginal : null,
                 From: from, StagedPath: discard ? to : null));
@@ -588,6 +590,7 @@ internal sealed partial class JournalDirectory
                     throw Ineligible();
                 }
                 VerifyOriginal();
+                removedLength = RandomAccess.GetLength(item);
                 RemoveAt(destination, newName, false, item, plainHistory);
                 removed = true;
                 entries.Remove(to);
@@ -608,7 +611,7 @@ internal sealed partial class JournalDirectory
                     EntryIdentity identity;
                     if (removed)
                     {
-                        identity = RestoreCopy(originalFolder, oldName, item, plainHistory, bound);
+                        identity = RestoreCopy(originalFolder, oldName, item, plainHistory, removedLength, out _);
                     }
                     else
                     {
@@ -630,11 +633,14 @@ internal sealed partial class JournalDirectory
                     }
                     else if (!expected.Directory)
                     {
+                        // The last copy takes the bytes up to the removed (or current) length even if the retained
+                        // file has since grown or shrunk, so the user is pointed to a named file rather than nothing.
                         string leaf = plainHistory ? TempName(true) : RecoveryName(from);
-                        EntryIdentity copy = RestoreCopy(originalFolder, leaf, item, plainHistory, bound);
+                        long length = removed ? removedLength : RandomAccess.GetLength(item);
+                        EntryIdentity copy = RestoreCopy(originalFolder, leaf, item, plainHistory, length, out string digest, snapshot: true);
                         using SafeFileHandle file = OpenHandle(leaf, false, originalFolder, shareDelete: true);
                         if (source.Stamp(file, false) == copy && NamedLocation(Path.Combine(Path.GetDirectoryName(from)!, leaf),
-                            originalFolder, leaf, false, file, expected.Hash ?? CopyAndHash(item, bound), bound) is { } verified)
+                            originalFolder, leaf, false, file, digest, length) is { } verified)
                         {
                             recoveryLocations[from] = verified;
                         }
@@ -652,11 +658,13 @@ internal sealed partial class JournalDirectory
         {
             try
             {
+                // An unhashed file is proven by the length its handle has now, never read without a bound.
+                long observed = directory || hash is not null ? limit : RandomAccess.GetLength(original);
                 RecoveryLocation named = new()
                 {
                     Key = key, Path = Path.Combine(CheckedPath(folder, true), name),
                     Folder = DirectoryId(folder), Item = Identity(original, directory), Directory = directory,
-                    Hash = directory ? null : hash ?? CopyAndHash(original, long.MaxValue), Limit = hash is null ? long.MaxValue : limit,
+                    Hash = directory ? null : hash ?? CopyAndHash(original, observed), Limit = hash is null ? observed : limit,
                 };
                 return CanReopen(named) ? named : null;
             }
@@ -688,39 +696,36 @@ internal sealed partial class JournalDirectory
             }
         }
 
-        // The largest file of the kind at path: a kept version, an attachment, or else a note (plain, or sealed with
-        // the version bound as SealedNote.MaxFileBytes).
-        private long UnreadLimit(string path)
-        {
-            string[] parts = Path.GetRelativePath(source.root, path).Split(Path.DirectorySeparatorChar);
-            return parts.Contains(NoteHistory.FolderName, StringComparer.Ordinal) ? NoteHistory.MaxVersionBytes
-                : parts.Contains(NoteAttachments.FolderName, StringComparer.Ordinal) ? NoteAttachments.MaxBytes
-                : Math.Max(NoteStore.MaxEditBytes, NoteHistory.MaxVersionBytes);
-        }
-
-        private EntryIdentity RestoreCopy(SafeFileHandle parent, string name, SafeFileHandle item, bool plainHistory, long limit)
+        // A snapshot copies the first limit bytes the retained file still holds and tolerates a later change in length.
+        private EntryIdentity RestoreCopy(SafeFileHandle parent, string name, SafeFileHandle item, bool plainHistory, long limit,
+            out string digest, bool snapshot = false)
         {
             using SafeFileHandle folder = ReopenFolder(parent, shareDelete: false);
-            string? digest = null;
+            string? copied = null;
             using CreatedFile restored = JournalDirectory.WriteNew(folder, name, stream =>
             {
-                digest = CopyAndHash(item, limit, stream);
+                copied = CopyAndHash(item, limit, stream, snapshot);
                 stream.Flush();
                 File.SetLastWriteTimeUtc(stream.SafeFileHandle, File.GetLastWriteTimeUtc(item));
             }, plainHistory: plainHistory);
             using SafeFileHandle readable = OpenHandle(name, false, folder, shareDelete: true);
-            if (!restored.Matches(folder, readable) || CopyAndHash(readable, limit) != digest)
+            if (!restored.Matches(folder, readable) || CopyAndHash(readable, limit) != copied)
             {
                 throw Ineligible();
             }
+            digest = copied!;
             return source.Stamp(readable, false);
         }
 
         // Read from the retained handle without taking ownership of it or changing its position.
-        private static string CopyAndHash(SafeFileHandle file, long limit, Stream? copy = null)
+        private static string CopyAndHash(SafeFileHandle file, long limit, Stream? copy = null, bool snapshot = false)
         {
             long length = RandomAccess.GetLength(file);
-            if (length > limit)
+            if (snapshot)
+            {
+                length = Math.Min(length, limit);
+            }
+            else if (length > limit)
             {
                 throw new FileTooLargeException();
             }
@@ -738,7 +743,7 @@ internal sealed partial class JournalDirectory
                 copy?.Write(buffer, 0, count);
                 offset += count;
             }
-            if (RandomAccess.GetLength(file) != length)
+            if (!snapshot && RandomAccess.GetLength(file) != length)
             {
                 throw Ineligible();
             }

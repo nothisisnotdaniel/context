@@ -137,6 +137,9 @@ public sealed class StatusBarViewTests : IDisposable
         Assert.Equal("Marked Plan sensitive, but readable history may remain.", status.TextContent);
         IReadOnlyList<IElement> inputs = bar.FindAll("details.recovery-paths input[readonly]");
         Assert.Equal(["C:\\notes\\Plan.md", System.Text.Json.JsonSerializer.Serialize(odd)], inputs.Select(i => i.GetAttribute("value") ?? string.Empty).ToArray());
+        Assert.Equal("Recovery path 1 of 2", inputs[0].GetAttribute("aria-label"));
+        Assert.Equal("Recovery path 2 of 2, with special characters (JSON string)",
+            bar.Find("details.recovery-paths label").TextContent.Trim());
 
         data.StatusBar.Update(id, "Saved.", "accent");
 

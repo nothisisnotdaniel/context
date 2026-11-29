@@ -591,11 +591,15 @@ internal sealed class DesktopState
         }
     });
 
+    // Test seam: runs inside the capture, so a test can fail it with an exception that is not an I/O one.
+    internal Action? BeforeCaptureDelete { get; set; }
+
     internal Task<JournalDirectory.Edit.DeleteSelection?> CaptureDelete(NoteReference target, IReadOnlyList<NoteInfo> below) =>
         Task.Run(() =>
         {
             try
             {
+                BeforeCaptureDelete?.Invoke();
                 if (!notes.TryFind(target, out NoteInfo? page) || page is null)
                 {
                     return null;

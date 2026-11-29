@@ -69,7 +69,14 @@ internal sealed partial class JournalDirectory
         }
         catch
         {
-            RenameNew(parentHandle, claimed, parentHandle, leaf, directory);
+            try
+            {
+                RenameNew(parentHandle, claimed, parentHandle, leaf, directory);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // A failed rollback never replaces the original failure.
+            }
             throw;
         }
     }

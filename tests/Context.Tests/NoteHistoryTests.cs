@@ -344,18 +344,13 @@ public sealed class NoteHistoryTests : IDisposable
     }
 
     // PR #7 review: where the file system ignores case, plan.md and Plan.ctxs share .history/Plan, so a stem that
-    // differs only in case still owns its kind of versions and deleting the other note keeps them.
+    // differs only in case still owns its kind of versions and deleting the other note keeps them. Where case
+    // matters, each spelling has its own folder and the same outcome holds.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void CaseVariantStem_OwnsItsVersions(bool deleteSealed)
     {
-        if (!NoteStore.FolderIgnoresCase(root))
-        {
-            // A case-sensitive file system gives each spelling its own history folder.
-            return;
-        }
-
         NoteInfo plain = store.Create("plan");
         string sealedPath = Path.Combine(root, "Plan" + NoteStore.SensitiveExtension);
         File.WriteAllBytes(sealedPath, [7]);
@@ -364,6 +359,10 @@ public sealed class NoteHistoryTests : IDisposable
         string sealedId = Assert.IsType<string>(history.Keep(sealedPath, [8], "Plan"));
         now = now.AddSeconds(1);
         Assert.IsType<string>(history.Keep(plain.Path, [9]));
+        // Where case is ignored both spellings share one history folder; elsewhere each has its own. Either way
+        // each note owns only its kind of versions.
+        Assert.Equal(NoteStore.FolderIgnoresCase(root) ? 1 : 2,
+            Directory.GetDirectories(Path.Combine(root, NoteHistory.FolderName)).Length);
 
         if (deleteSealed)
         {

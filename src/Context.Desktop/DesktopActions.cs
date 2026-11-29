@@ -565,7 +565,7 @@ internal sealed class DesktopActions
         string folderText = result.RecoveryFolderNeedsDisclosure ? "Check its history folder for hidden files. "
             : $"Check its history folder {result.RecoveryFolder}, including hidden files. ";
         return $"Deleted {result.Text}, but readable history may remain. {folderText}{RecoveryFilesText(result)}"
-            + "Secure your plaintext files before removing them.";
+            + "Copy anything you need, then delete these files.";
     }
 
     private static string RecoveryFilesText(ActionResult result)
@@ -582,8 +582,21 @@ internal sealed class DesktopActions
             ? "An earlier history recovery is still pending." : "Recovery is incomplete.")
             + RecoveryLocationText(recovery.Locations)) with { HasRecoveryDetails = true, RecoveryFiles = recovery.Locations };
 
-    private static string RecoveryLocationText(IReadOnlyList<string> paths) =>
-        paths.Count > 0 ? $" Check {string.Join(", ", paths.Distinct(StringComparer.Ordinal))}." : " No recovery location could be verified.";
+    // What to look for after an incomplete recovery, and what is safe to remove. Only paths that read as one plain line
+    // go into the sentence; the others are named only under Recovery paths.
+    internal static string RecoveryLocationText(IReadOnlyList<string> paths)
+    {
+        string[] distinct = paths.Distinct(StringComparer.Ordinal).ToArray();
+        if (distinct.Length == 0)
+        {
+            return " No recovery location could be verified. Look for hidden .tmp files next to the note and in its "
+                + "history folder, and keep them until you have copied what you need.";
+        }
+        string[] literal = distinct.Where(path => DesktopText.OneLine(path) == path).ToArray();
+        string kept = literal.Length > 0 ? $" The original files are kept at {string.Join(", ", literal)}." : " The original files are kept.";
+        string disclosure = literal.Length < distinct.Length ? " Open Recovery paths for the exact locations." : string.Empty;
+        return kept + disclosure + " Copy back what you need; delete a kept file only once you have it.";
+    }
 
     /// <summary>The red line when a sensitive note must be open for the action.</summary>
     public static string UnlockFirstText(string name) => $"Unlock {name} first.";

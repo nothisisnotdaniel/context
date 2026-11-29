@@ -77,6 +77,22 @@ public sealed class JournalEditorIntegrityTests : IDisposable
         return (note, Assert.IsType<string>(history.Keep(note.Path, Encoding.UTF8.GetBytes(version))));
     }
 
+    // PR #7 review: an incomplete recovery says where the originals are, what to do and what is safe to remove, and
+    // leaves a path with special characters out of the sentence.
+    [Fact]
+    public void RecoveryLocationText_GuidesAndKeepsSpecialPathsOutOfTheSentence()
+    {
+        const string Next = " Copy back what you need; delete a kept file only once you have it.";
+        Assert.Equal(" The original files are kept at /notes/.a.tmp." + Next,
+            DesktopActions.RecoveryLocationText(["/notes/.a.tmp", "/notes/.a.tmp"]));
+        Assert.Equal(" The original files are kept at /notes/.a.tmp. Open Recovery paths for the exact locations." + Next,
+            DesktopActions.RecoveryLocationText(["/notes/.a.tmp", "/notes/b\n.tmp"]));
+        Assert.Equal(" The original files are kept. Open Recovery paths for the exact locations." + Next,
+            DesktopActions.RecoveryLocationText(["/notes/c\n.tmp"]));
+        Assert.Equal(" No recovery location could be verified. Look for hidden .tmp files next to the note and in its "
+            + "history folder, and keep them until you have copied what you need.", DesktopActions.RecoveryLocationText([]));
+    }
+
     private static string VersionPath(NoteInfo note, string id) => Path.Combine(NoteHistory.FolderFor(note.Path), id + ".md");
 
     [Theory]
@@ -1243,6 +1259,38 @@ public sealed class JournalEditorIntegrityTests : IDisposable
         }
         Assert.Equal("![Shared](.attachments/photo.png)", File.ReadAllText(Path.Combine(data.Root, "Sibling.md")));
         Assert.Equal(Image(5), File.ReadAllBytes(Path.Combine(data.Root, ".attachments", "photo.png")));
+    }
+
+    // PR #7 review: an attachment added by hand can be larger than NoteAttachments.MaxBytes. When the confirmed delete
+    // has already removed it and a later removal is refused, the rollback copies it back whole from the retained file.
+    [Fact]
+    public async Task RefusedDeleteAfterRemovingAnOverLimitAttachment_RestoresItWhole()
+    {
+        (NoteInfo note, string id) = Prepare(data, Body, "Earlier", 6);
+        string photo = Path.Combine(data.Root, ".attachments", "photo.png");
+        byte[] large = new byte[NoteAttachments.MaxBytes + 1];
+        Image(6).CopyTo(large, 0);
+        large[^1] = 0x5a;
+        File.WriteAllBytes(photo, large);
+        await data.RefreshAsync().WaitAsync(Wait);
+        using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root));
+        bool attachmentRemoved = false;
+        directory.RemovalAvailable = path =>
+        {
+            attachmentRemoved |= Path.GetFileName(path) == "photo.png";
+            return path != note.Path;
+        };
+        using BoundNote link = new(note, directory);
+        Assert.True(await link.Bind().WaitAsync(Wait));
+
+        ActionResult result = await data.Actions!.DeleteNote(link.Target, new Confirmation()).WaitAsync(Wait);
+
+        Assert.True(attachmentRemoved);
+        Assert.NotEqual(ActionKind.Done, result.Kind);
+        Assert.Equal(large, File.ReadAllBytes(photo));
+        Assert.Equal(Body, File.ReadAllText(note.Path));
+        Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(photo)!, ".recovery-*"));
     }
 
     [Theory]

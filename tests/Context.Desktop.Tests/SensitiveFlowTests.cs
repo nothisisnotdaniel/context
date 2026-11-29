@@ -611,6 +611,7 @@ public sealed class SensitiveFlowTests : IDisposable
         }
 
         Assert.Contains(version, cut.Find(".main-status").TextContent);
+        Assert.EndsWith("Copy anything you need, then delete these files.", cut.Find(".main-status").TextContent, StringComparison.Ordinal);
         Assert.Contains("red", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(data.Root, "Plan.ctxs")));
         Assert.Equal("old\n", File.ReadAllText(version));

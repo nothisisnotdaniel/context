@@ -2,15 +2,17 @@
 {
     <details class="recovery-paths">
         <summary id="@SummaryId">Recovery paths</summary>
-        @foreach (string path in Paths)
+        @for (int i = 0; i < Paths.Count; i++)
         {
+            string path = Paths[i];
+            int number = i + 1;
             @if (DesktopText.OneLine(path) == path)
             {
-                <input type="text" readonly aria-label="Recovery path" value="@path" />
+                <input type="text" readonly aria-label="@($"Recovery path {number} of {Paths.Count}")" value="@path" />
             }
             else
             {
-                <label>Path with special characters (JSON string)
+                <label>Recovery path @number of @Paths.Count, with special characters (JSON string)
                     <input type="text" readonly value="@System.Text.Json.JsonSerializer.Serialize(path)" />
                 </label>
             }

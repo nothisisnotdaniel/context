@@ -354,6 +354,15 @@ public sealed class DesktopSourceTests
         Assert.Contains(selector, css, StringComparison.Ordinal);
     }
 
+    // PR #7 review: the Recovery paths summary opens on a click, so it shows the hand pointer.
+    [Fact]
+    public void AppCss_RecoveryPathsSummary_ShowsThePointer()
+    {
+        string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+
+        Assert.Contains(".recovery-paths summary {\n    cursor: pointer;\n}", css.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
     // 192 AC-5: the capture bar is a band; the note time rule is gone.
     [Fact]
     public void AppCss_TopBarIsABand_NoNoteTimeRule()

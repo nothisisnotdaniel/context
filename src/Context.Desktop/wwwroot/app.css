@@ -308,6 +308,10 @@ ol {
     white-space: normal;
 }
 
+.recovery-paths summary {
+    cursor: pointer;
+}
+
 .recovery-paths label {
     display: block;
     margin-top: 4px;

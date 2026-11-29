@@ -629,6 +629,38 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Plan", cut.Find(".note-title").TextContent);
     }
 
+    // PR #7 review: a capture that fails with an exception other than an I/O one (here InvalidOperationException from
+    // the capture seam) also captures nothing, so the confirmed dialog deletes nothing and shows the red line.
+    [Fact]
+    public async Task Delete_CaptureFailsWithNonIoException_ConfirmDeletesNothing()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        string path = Path.Combine(data.Root, "Plan.md");
+        string text = File.ReadAllText(path);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        bool thrown = false;
+        data.State!.BeforeCaptureDelete = () =>
+        {
+            thrown = true;
+            throw new InvalidOperationException("Not an I/O failure.");
+        };
+
+        await ChooseAsync(cut, "delete");
+        cut.WaitForAssertion(() => Assert.Equal("Delete Plan? This can't be undone.", cut.Find("[role=dialog] .question").TextContent), Wait);
+        Assert.True(thrown);
+        data.State.BeforeCaptureDelete = null;
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("Can't delete Plan.", cut.Find(".main-status").TextContent), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(text, File.ReadAllText(path));
+        Assert.Contains(data.State.Snapshot!.Notes, n => n.Name == "Plan");
+        Assert.Equal("Plan", cut.Find(".note-title").TextContent);
+    }
+
     // PR #7 review: the confirmed Delete of a plain note also removes the sealed versions it kept as a former
     // sensitive note, when no sensitive note with that stem owns them.
     [Fact]

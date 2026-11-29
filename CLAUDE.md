@@ -541,7 +541,8 @@ Every factory agent reads this file before working on Context. Keep it short and
     sensitive note `Make plain` and `Lock` instead of `Open in default editor`; both mark and make-plain ask in a
     `ConfirmDialog` and need a saved note.
   - **Rules (tests):** no file in `src/Context.Core/` or `src/Context/` mentions `AesGcm`, `ECDiffieHellman`,
-    `IKeyStore` or `SealedNote`; `DllImport`/`LibraryImport`/`extern ` appear only in `MacKeyStore.cs`, `OutlookComSource.cs`, (job 260, 282) `MacGlobalHotkey.cs`, (job 334) `SessionEndWatcher.cs` and (job 367) `MacLicenceStore.cs` and `WindowsLicenceStore.cs`; `X509Store`
+    `IKeyStore` or `SealedNote`; `DllImport`/`LibraryImport`/`extern ` appear only in `MacKeyStore.cs`, `OutlookComSource.cs`, (job 260, 282) `MacGlobalHotkey.cs`, (job 334) `SessionEndWatcher.cs`, (job 367) `MacLicenceStore.cs` and `WindowsLicenceStore.cs`, and (PR #7)
+    `JournalDirectory.cs` (the editor file layer's handle calls: `ntdll`/`kernel32` on Windows, `libc` elsewhere); `X509Store`
     and `CngKey` only in `WindowsKeyStore.cs`; no test references `WindowsKeyStore`, `MacKeyStore` or
     `PhotinoFileDialog` (tests use `FakeKeyStore`, which counts `Agree` and can throw, and `FakeFileDialog`), so
     `dotnet test` never touches a real key store, Keychain or file dialog; no new NuGet package.
@@ -610,7 +611,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   If rollback retains an ordinary destination note or version, its source owner's private location record
   identifies the publication by its relative path, parent, file identity and content hash on later conversion.
   Done/`PlainHistoryLeft` shows a red status-bar warning with the verified folder and readable recovery paths.
-  The disclosure has selectable paths. Paths containing control characters use a labeled, reversible JSON string.
+  The disclosure has selectable paths, each labelled `Recovery path <n> of <count>`. Paths containing control
+  characters use a labeled, reversible JSON string.
   The user can secure plaintext files
   and keep the `.ctxs` files. During reversible version removal an empty `.<id>.reserved` file keeps that ID
   occupied for other editors until the operation finishes. `MakePlain` (question ends `Its history will be
@@ -1209,7 +1211,11 @@ Every factory agent reads this file before working on Context. Keep it short and
   - `src/Context.Desktop/`: the desktop app (`Microsoft.NET.Sdk.Razor`, `WinExe`, references `Context.Core`
     only, never the command-line project; components and classes in `namespace Context`). `Program.cs` only wires
     things up (stores built like `Cli`'s, Photino window `Context` 1100x750, dev tools
-    only in Debug). App icon (job 284): `Assets/` holds `context-icon.svg` and the committed `Context.icns`/`.ico`/`.png` made from it by `Assets/make-icons.sh` (macOS only, never run by the build; see `Assets/README.md`); the three are content in the output and publish folders, `Context.ico` is the `ApplicationIcon` and `vpk pack --icon`, `macos-app.sh` copies `Context.icns` to `Contents/Resources/` (`CFBundleIconFile` `Context`), and `Program.cs` calls `SetIconFile` with `AppIcon.File(AppContext.BaseDirectory, OperatingSystem.IsWindows())` (`.ico` on Windows, else `.png`; null or a Photino failure keeps the default icon). `LinkRenamePlan.cs` (job 206) works out, read-only, which plain notes a rename's link rewrite
+    only in Debug). App icon (job 284): `Assets/` holds `context-icon.svg` and the committed `Context.icns`/`.ico`/`.png` made from it by `Assets/make-icons.sh` (macOS only, never run by the build; see `Assets/README.md`); the three are content in the output and publish folders, `Context.ico` is the `ApplicationIcon` and `vpk pack --icon`, `macos-app.sh` copies `Context.icns` to `Contents/Resources/` (`CFBundleIconFile` `Context`), and `Program.cs` calls `SetIconFile` with `AppIcon.File(AppContext.BaseDirectory, OperatingSystem.IsWindows())` (`.ico` on Windows, else `.png`; null or a Photino failure keeps the default icon).
+    The editor file layer (PR #7): `JournalDirectory.cs` (a verified note directory held by handle, with its native
+    calls), `JournalDirectory.Listing.cs`, `JournalDirectory.Mutations.cs` (create, move and remove by handle) and
+    `JournalDirectory.Edit.cs` (`NoteFileEdit` for the editor: observed entries, undo, retirement and recovery
+    locations), over Core's `NoteFileEdit.cs` and `NoteReference.cs`. `LinkRenamePlan.cs` (job 206) works out, read-only, which plain notes a rename's link rewrite
     changes (for `DesktopState.LinkUpdateCount` and `DesktopActions.RenameNote`). `DesktopState` builds a `DesktopSnapshot` (`Failed`, `Today`, `CurrentView? Current`,
     `Todos`, `Notes`, unreadable flags, `Folder`) off the UI thread with `Refresh()` (one at a time; requests during a run
     coalesce into one more run) and raises `Changed`; `Tick()` refreshes when the day changed or 5 min passed.
@@ -2380,8 +2386,11 @@ Every factory agent reads this file before working on Context. Keep it short and
   - **Desktop rules:** the Core writing calls (`Create`, `Save`, `SaveIfUnchanged`, `Add`, `Complete` (also `NoteTodos.Complete`), `Set`, `Clear`, `Delete`,
     `Rename`, `CreateChild`, `Move`, `MoveWithNote`, `RemoveUnlinked` (`NoteAttachments`), `ClearCache`, `Capture` (`Inbox.Capture`), `MarkNotified` (named only in `TodoStore.cs` and `DesktopActions.cs`), `Snooze` (`InboxTriage.Snooze`; `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure` (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note history (`Keep`, `RemoveHistory`, `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText` (`CreateNoteFromTemplate`), the day's end (`CloseDay`, `RefreshWorked`, `RefreshStandup`, `MoveTodos`, `AutoClose`, `MoveDue`, `SaveDayEnd`), and for sensitive notes `Seal`, `AddRecipient`, `DeleteSensitive`, `CreateMachineKey`,
     `StoreRecoveryPublicKey`) appear only in `DesktopActions.cs` (exemptions: `DotNetObjectReference.Create(` once in
-    `EditorInterop.cs`, `ECDiffieHellman.Create(` in `SealedNote.cs`, and `WindowsKeyStore.cs`, whose .NET calls change
-    the certificate store and which names no Core store, `File.`, `Directory.` or `Path.`; the reads still write
+    `EditorInterop.cs`, `ECDiffieHellman.Create(` in `SealedNote.cs`, `WindowsKeyStore.cs`, whose .NET calls change
+    the certificate store and which names no Core store, `File.`, `Directory.` or `Path.`, and (PR #7) the editor file
+    layer, which writes only for `DesktopActions`: `JournalDirectory.Mutations.cs` with its two managed moves on held
+    Windows directories (`Directory.Move`, `File.Move` without overwrite) and `JournalDirectory.Edit.cs` with its
+    in-memory observation, undo and recovery records; the reads still write
     only through `TagIndex.Sync` and `CalendarFeed.Fetch`, as on the command line). `DesktopActions` is named only by
     `.razor` files, `Program.cs` and `StateComponent`, never by `DesktopState`, `DataWatcher` or `DesktopSnapshot`, so
     nothing writes on render, refresh, the watcher or the tick. The named exception (jobs 171 and 172): `Program.cs`'s
