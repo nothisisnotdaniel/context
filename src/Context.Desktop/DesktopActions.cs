@@ -580,12 +580,14 @@ internal sealed class DesktopActions
     private static ActionResult RecoveryFailed(string operation, JournalDirectory.Edit.RecoveryFailure recovery) =>
         Failed(ActionReason.WriteFailed, $"Couldn't {operation}. " + (recovery.EarlierHistory
             ? "An earlier history recovery is still pending." : "Recovery is incomplete.")
-            + RecoveryLocationText(recovery.Locations)) with { HasRecoveryDetails = true, RecoveryFiles = recovery.Locations };
+            + RecoveryLocationText(recovery.Locations, recovery.Changed))
+            with { HasRecoveryDetails = true, RecoveryFiles = recovery.Locations };
 
     // What to look for after an incomplete recovery, and what is safe to remove. Only paths that read as one plain line
     // without bidi controls go into the sentence; the others are named only under Recovery paths. A location can be a
-    // copy (of the bytes a retained file held), so the sentence never calls it the original.
-    internal static string RecoveryLocationText(IReadOnlyList<string> paths)
+    // copy (of the bytes a retained file held), so the sentence never calls it the original; when one is known to have
+    // changed, it says that a recovered file may differ from the original.
+    internal static string RecoveryLocationText(IReadOnlyList<string> paths, bool changed = false)
     {
         string[] distinct = paths.Distinct(StringComparer.Ordinal).ToArray();
         if (distinct.Length == 0)
@@ -596,7 +598,8 @@ internal sealed class DesktopActions
         string[] literal = distinct.Where(path => DesktopText.NoteName(path) == path).ToArray();
         string kept = literal.Length > 0 ? $" Recovered files are kept at {string.Join(", ", literal)}." : " Recovered files are kept.";
         string disclosure = literal.Length < distinct.Length ? " Open Recovery paths for the exact locations." : string.Empty;
-        return kept + disclosure + " Copy back what you need; delete a kept file only once you have it.";
+        string differs = changed ? " A recovered file may differ from the original." : string.Empty;
+        return kept + differs + disclosure + " Copy back what you need; delete a kept file only once you have it.";
     }
 
     /// <summary>The red line when a sensitive note must be open for the action.</summary>
@@ -3635,7 +3638,7 @@ internal sealed class DesktopActions
         int updated = 0;
         List<string> left = [];
         List<string> recoveryFiles = [];
-        bool incomplete = false, headingLeft = false;
+        bool incomplete = false, headingLeft = false, recoveryChanged = false;
         if (titleFrom is not null
             && !plan.Notes.Any(planned => string.Equals(
                 NoteLinkRewriter.Moved(planned, plan.OldName, plan.NewName) ?? planned, renamedName, StringComparison.Ordinal)))
@@ -3669,7 +3672,7 @@ internal sealed class DesktopActions
             }
             if (incomplete)
             {
-                warning += " Recovery is incomplete." + RecoveryLocationText(recoveryFiles);
+                warning += " Recovery is incomplete." + RecoveryLocationText(recoveryFiles, recoveryChanged);
             }
             return new ActionResult(ActionKind.Done, ActionReason.LinksLeft, warning, name: renamedName)
             {
@@ -3690,6 +3693,7 @@ internal sealed class DesktopActions
             {
                 incomplete = true;
                 recoveryFiles.AddRange(failure.Locations);
+                recoveryChanged |= failure.Changed;
                 return NoteSaveResult.Missing;
             }
         }

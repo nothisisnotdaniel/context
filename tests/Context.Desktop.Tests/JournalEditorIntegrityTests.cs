@@ -1371,9 +1371,13 @@ public sealed class JournalEditorIntegrityTests : IDisposable
     }
 
     // PR #7 review: a version changed through a handle held elsewhere after the delete removed it comes back with what
-    // it holds now; the recovery then counts as incomplete and names the restored file, so it isn't taken as the original.
-    [Fact]
-    public async Task RefusedDeleteAfterAVersionChangedOnceRemoved_ReportsTheRestoredCopy()
+    // it holds now; the recovery then counts as incomplete and names the restored file, so it isn't taken as the original,
+    // and still keeps a recovery copy of the original bytes the delete read (round 7). With its restore refused, the
+    // snapshot of what it holds now is reported the same way and doesn't stand in for the original either.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefusedDeleteAfterAVersionChangedOnceRemoved_ReportsTheRestoredCopy(bool restoreRefused)
     {
         (NoteInfo note, string id) = Prepare(data, Body, "Earlier", 6);
         string version = VersionPath(note, id);
@@ -1394,6 +1398,10 @@ public sealed class JournalEditorIntegrityTests : IDisposable
             }
             return path != note.Path;
         };
+        if (restoreRefused)
+        {
+            directory.RecoveryAvailable = path => path != version;
+        }
         using BoundNote link = new(note, directory);
         Assert.True(await link.Bind().WaitAsync(Wait));
 
@@ -1410,8 +1418,22 @@ public sealed class JournalEditorIntegrityTests : IDisposable
         Assert.NotNull(writer);
         Assert.NotEqual(ActionKind.Done, result.Kind);
         Assert.Contains("Recovery is incomplete", result.Text);
-        Assert.Equal("Larlier", File.ReadAllText(version));
-        Assert.Contains(result.RecoveryFiles, path => Path.GetFileName(path) == id + ".md" && File.ReadAllText(path) == "Larlier");
+        if (restoreRefused)
+        {
+            Assert.False(File.Exists(version));
+            Assert.Contains(result.RecoveryFiles,
+                path => Path.GetFileName(path) != id + ".md" && File.Exists(path) && File.ReadAllText(path) == "Larlier");
+        }
+        else
+        {
+            Assert.Equal("Larlier", File.ReadAllText(version));
+            Assert.Contains(result.RecoveryFiles, path => Path.GetFileName(path) == id + ".md" && File.ReadAllText(path) == "Larlier");
+        }
+        string original = Assert.Single(result.RecoveryFiles, path => File.Exists(path) && File.ReadAllText(path) == "Earlier");
+        Assert.StartsWith(".recovery-", Path.GetFileName(original), StringComparison.Ordinal);
+        Assert.EndsWith(".tmp", original, StringComparison.Ordinal);
+        Assert.Equal(Path.GetFileName(Path.GetDirectoryName(version)), Path.GetFileName(Path.GetDirectoryName(original)));
+        Assert.Contains("A recovered file may differ from the original.", result.Text);
         Assert.Equal(Body, File.ReadAllText(note.Path));
     }
 

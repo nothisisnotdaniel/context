@@ -54,6 +54,9 @@ internal sealed partial class JournalDirectory
         private readonly Dictionary<string, Observation> originalFolders = new(StringComparer.Ordinal);
         private readonly Dictionary<string, EntryIdentity> restoredEntries = new(StringComparer.Ordinal);
         private readonly Dictionary<string, RecoveryLocation> recoveryLocations = new(StringComparer.Ordinal);
+        // Copies of what a read entry held after it changed through a handle held elsewhere. They are reported, but never
+        // stand in for the entry's original, so rollback still keeps the captured original bytes beside them.
+        private readonly Dictionary<string, RecoveryLocation> changedCopies = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Observation> entries = new(StringComparer.Ordinal);
         private readonly Dictionary<FileId, SafeFileHandle> witnesses = [];
         private readonly HashSet<string> absent = new(StringComparer.Ordinal);
@@ -643,7 +646,14 @@ internal sealed partial class JournalDirectory
                         if ((KeepSnapshot(originalFolder, Path.GetDirectoryName(from)!, plainHistory ? TempName(true) : RecoveryName(from),
                             plainHistory, length) ?? KeepSnapshot(source.original, source.root, RecoveryName(from), false, length)) is { } verified)
                         {
-                            recoveryLocations[from] = verified;
+                            if (expected.Hash is not null && verified.Hash != expected.Hash)
+                            {
+                                changedCopies[verified.Path] = verified;
+                            }
+                            else
+                            {
+                                recoveryLocations[from] = verified;
+                            }
                         }
                     }
                     throw;
@@ -658,7 +668,7 @@ internal sealed partial class JournalDirectory
                         if (source.Stamp(file, false) == restoredEntries[from] && NamedLocation(from, originalFolder, oldName, false,
                             file, restoredDigest, removedLength) is { } copy)
                         {
-                            recoveryLocations[from] = copy;
+                            changedCopies[copy.Path] = copy;
                         }
                     }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -1183,10 +1193,13 @@ internal sealed partial class JournalDirectory
         {
             internal IReadOnlyList<string> Locations { get; }
             internal bool EarlierHistory { get; }
-            internal RecoveryFailure(IReadOnlyList<string> locations, bool earlierHistory = false)
+            // Some location is a copy of what a file held after it changed, so it may differ from the original.
+            internal bool Changed { get; }
+            internal RecoveryFailure(IReadOnlyList<string> locations, bool earlierHistory = false, bool changed = false)
             {
                 Locations = locations;
                 EarlierHistory = earlierHistory;
+                Changed = changed;
             }
         }
 
@@ -1243,7 +1256,9 @@ internal sealed partial class JournalDirectory
             changes.Clear();
             if (incomplete)
             {
-                throw new RecoveryFailure(recoveryLocations.Values.Where(CanReopen).Select(file => file.Path).Distinct(StringComparer.Ordinal).ToArray());
+                RecoveryLocation[] changed = changedCopies.Values.Where(CanReopen).ToArray();
+                throw new RecoveryFailure(recoveryLocations.Values.Where(CanReopen).Concat(changed).Select(file => file.Path)
+                    .Distinct(StringComparer.Ordinal).ToArray(), changed: changed.Length > 0);
             }
 
             void CheckOriginals()

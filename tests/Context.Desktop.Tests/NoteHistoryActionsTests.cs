@@ -286,6 +286,9 @@ public sealed class NoteHistoryActionsTests : IDisposable
         const string Next = " Copy back what you need; delete a kept file only once you have it.";
         Assert.Equal(" Recovered files are kept at /notes/.a.tmp." + Next,
             DesktopActions.RecoveryLocationText(["/notes/.a.tmp", "/notes/.a.tmp"]));
+        Assert.Equal(" Recovered files are kept at /notes/a.md, /notes/.a.tmp. A recovered file may differ from the original."
+            + Next,
+            DesktopActions.RecoveryLocationText(["/notes/a.md", "/notes/.a.tmp"], changed: true));
         Assert.Equal(" Recovered files are kept at /notes/.a.tmp. Open Recovery paths for the exact locations." + Next,
             DesktopActions.RecoveryLocationText(["/notes/.a.tmp", "/notes/b\n.tmp", "/notes/\u202Egpj.tmp", "/notes/\u2066d.tmp"]));
         Assert.Equal(" Recovered files are kept. Open Recovery paths for the exact locations." + Next,
