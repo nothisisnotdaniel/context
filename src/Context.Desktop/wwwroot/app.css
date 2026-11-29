@@ -3385,6 +3385,15 @@ ul.search-pop-hits mark {
     white-space: normal;
     overflow-wrap: anywhere;
     display: block;
+    margin-block: 4px;
+    text-align: left;
+}
+
+/* An appointment opens its page, not a note: a lighter row, transparent with a dashed border and grey text. */
+.journal-panel article button.journal-appointment {
+    background: transparent;
+    border-style: dashed;
+    color: var(--grey);
 }
 
 .journal-bottom {

@@ -366,15 +366,21 @@ Every factory agent reads this file before working on Context. Keep it short and
     (`section.page.journal-panel`, `Page.Journal`, `main.current-region.journal-region`) over the current page;
     Close (and any other page, tag, find, decisions, similar or review) returns to the page it was opened over
     (`journalReturn`). It lists the days with content, newest first from today: per day an `h3` `yyyy-MM-dd`, the
-    daily note's button `button.journal-open` named after the note, its body (`div.journal-body`, without a first
-    `# <name>` line, `SafeText.Clean`ed), `button.journal-meeting` per meeting note (a dated note in a
-    subfolder, a dated note matching an appointment, or a dated note tagged `#meeting`) and
-    `button.journal-appointment` per appointment (time and one-line title; a click opens the appointment page).
+    daily note's button `button.journal-open` named after the note (`aria-label` `Open <name>`), its body
+    (`div.journal-body`, without a first `# <name>` line, `SafeText.Clean`ed), `button.journal-meeting` per meeting
+    note (a dated note in a subfolder, a dated note matching an appointment, or a dated note tagged `#meeting`) and
+    `button.journal-appointment` per appointment (time and one-line title, lighter dashed style, `title`
+    `Open the appointment page`; a click opens the appointment page). Note names go through `DesktopText.NoteName`.
     Core's `Journal` (`Journal.cs`) reads 14 days per `ReadBatch()` back to the oldest dated note or calendar
-    occurrence (`CalendarStore.Oldest`, Outlook's `IOutlookSource.Oldest`); IO and access errors leave a note out,
-    and `JournalPanel` turns any other exception (opening or a batch) into the red `The journal could not be loaded.`
-    (`JournalPanel.LoadFailedText`), keeping the shown days. `wwwroot/journal.js` (`ContextJournal.watch/stop`, an
-    `IntersectionObserver` on `div.journal-bottom`) calls `EditorInterop.OnJournalBottom` for the next batch.
+    occurrence (`CalendarStore.Oldest`, Outlook's `IOutlookSource.Oldest`); calendar and Outlook history is clamped
+    to `Journal.CalendarYears` (10) years before today, and before that only days with a dated note are read, so
+    an event at year 1 can't make the journal step through every empty day. IO and access errors leave a note out,
+    and `JournalPanel` turns any other exception (opening or a batch) into the red `The journal could not be loaded.
+    Close and reopen the journal to try again.` (`LoadFailedText`, `RetryText`), keeping the shown days. While more
+    days may come, the bottom shows a grey `Loading…`. `wwwroot/journal.js` (`ContextJournal.watch/stop`, an
+    `IntersectionObserver` on `div.journal-bottom`) calls `EditorInterop.OnJournalBottom` for the next batch; after
+    `JournalPanel.EmptyBatchesBeforePause` (4) batches in a row without an entry the panel stops watching and shows
+    `button.journal-more` `Show older days` instead, which loads on.
     `DesktopState.OpenJournal` binds `JournalFiles` (the notes, `calendar/` and feed cache directories, each a
     `JournalDirectory` held for the journal's life) so every read comes from the directories the journal opened; a
     click opens the note through `JournalNoteLink` (bound again on open; `Can't read <name>.` in the journal when that
@@ -2185,8 +2191,9 @@ Every factory agent reads this file before working on Context. Keep it short and
     note or failing `headings` shows none, and a locked sensitive note's outline goes with its editor (its headings are only ever read from the unlocked editor, never indexed).
     **Outlook** (job 217, Windows with classic Outlook only): `IOutlookSource` (`Availability()` `Unsupported`/
     `NotInstalled`/`Available`; `Appointments(day, zone)` gives `OutlookRead<T>` with a
-    kind `Ok`/`NotRunning`/`Denied`/`Failed` (`Off`: consent withdrawn before the call, job 476) and the items; `Oldest(today, zone)`
-    the date of the oldest visible appointment up to today, for the journal, never an exception text; `RecentMail(sinceUtc, max)` for
+    kind `Ok`/`NotRunning`/`Denied`/`Failed` (`Off`: consent withdrawn before the call, job 476) and the items, never
+    an exception text; `Oldest(today, zone)` for the journal, the date of the oldest visible appointment up to today
+    (only each item's `Sensitivity`, `Start` and `AllDayEvent` are read); `RecentMail(sinceUtc, max)` for
     the Mail digest, below. Job 223 removed the old mail panel. The Mail digest's read is the only Inbox read: opt-in,
     only on a click of Read mail, private items skipped, `Body` capped). `Program.cs` is the only file naming `OutlookComSource` (Windows; elsewhere `UnsupportedOutlookSource`),
     and no test does (tests use `FakeOutlookSource`: availability, kind and items per call, call counts, `Throws`, a
@@ -2407,7 +2414,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     develop|stable channel.`; grey `Update status unknown.` without an `UpdateStatus` service) and `p.update-last`
     (`role="status"`, grey `No update check yet.` or `Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when
     failed); it re-renders on `UpdateStatus.Changed` and has no button and no dialog.
-    `wwwroot/index.html` (CSP meta tag, `img-src 'self' blob:` for attachment images, `frame-src 'self'` for the Mermaid frame (job 263), only `journal.js`, `_framework/blazor.webview.js` and `editor/editor.js`), `wwwroot/app.css`
+    `wwwroot/index.html` (CSP meta tag, `img-src 'self' blob:` for attachment images, `frame-src 'self'` for the Mermaid frame (job 263), only `journal.js`, `editor/editor.js` and `_framework/blazor.webview.js`), `wwwroot/app.css`
     and `wwwroot/editor/editor.css`.
   - **Desktop rules:** the Core writing calls (`Create`, `Save`, `SaveIfUnchanged`, `Add`, `Complete` (also `NoteTodos.Complete`), `Set`, `Clear`, `Delete`,
     `Rename`, `CreateChild`, `Move`, `MoveWithNote`, `RemoveUnlinked` (`NoteAttachments`), `ClearCache`, `Capture` (`Inbox.Capture`), `MarkNotified` (named only in `TodoStore.cs` and `DesktopActions.cs`), `Snooze` (`InboxTriage.Snooze`; `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure` (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note history (`Keep`, `RemoveHistory`, `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText` (`CreateNoteFromTemplate`), the day's end (`CloseDay`, `RefreshWorked`, `RefreshStandup`, `MoveTodos`, `AutoClose`, `MoveDue`, `SaveDayEnd`), and for sensitive notes `Seal`, `AddRecipient`, `DeleteSensitive`, `CreateMachineKey`,

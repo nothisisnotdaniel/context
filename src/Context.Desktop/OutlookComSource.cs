@@ -69,9 +69,9 @@ internal sealed class OutlookComSource : IOutlookSource
                     {
                         return new OutlookRead<DateOnly>(OutlookReadKind.Failed);
                     }
-                    if (ReadAppointment(item, zone) is { } appointment && DateOnly.FromDateTime(appointment.Start) <= today)
+                    if (ReadStart(item, zone) is { } start && start <= today)
                     {
-                        return new OutlookRead<DateOnly>(OutlookReadKind.Ok, [DateOnly.FromDateTime(appointment.Start)]);
+                        return new OutlookRead<DateOnly>(OutlookReadKind.Ok, [start]);
                     }
                 }
                 finally
@@ -225,6 +225,28 @@ internal sealed class OutlookComSource : IOutlookSource
 
         held.Push(running);
         return running;
+    }
+
+    // The journal's history bound needs only an item's start day: Sensitivity first (private items are skipped as in
+    // ReadAppointment), then Start and AllDayEvent, nothing else of the item.
+    private static DateOnly? ReadStart(dynamic item, TimeZoneInfo zone)
+    {
+        try
+        {
+            object? sensitivity = item.Sensitivity;
+            if (OutlookSensitivity.IsPrivate(sensitivity))
+            {
+                return null;
+            }
+
+            DateTime start = (DateTime)item.Start;
+            return DateOnly.FromDateTime((bool)item.AllDayEvent ? start.Date : ToZone(start, zone));
+        }
+        catch (Exception e) when (e is RuntimeBinderException or InvalidCastException or ArgumentException)
+        {
+            // Not an appointment item, or a time that doesn't exist in the zone: skipped.
+            return null;
+        }
     }
 
     private static Appointment? ReadAppointment(dynamic item, TimeZoneInfo zone)

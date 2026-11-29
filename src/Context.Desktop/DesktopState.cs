@@ -1060,6 +1060,9 @@ internal sealed class DesktopState
 
     internal Action<DateOnly>? BeforeJournalDay { get; set; }
 
+    // Runs as a journal opens, after its files are bound (a test can make the open fail).
+    internal Action? BeforeJournalOpen { get; set; }
+
     public Task<(Journal Journal, JournalOutlook Outlook)> OpenJournal() => Task.Run(() => OpenJournal(null));
 
     internal JournalFiles BindJournalFiles() => new(notes, calendar, feed);
@@ -1072,6 +1075,7 @@ internal sealed class DesktopState
         bool Consent() => files.ReadOutlook() && optOutsAtOpen == Volatile.Read(ref outlookOptOuts);
         try
         {
+            BeforeJournalOpen?.Invoke();
             DateOnly day = today();
             DateOnly? localStart = calendar.Oldest(day, files.ReadCache(), files.ReadCalendars());
             (OutlookStatus status, IReadOnlyList<DateOnly> dates) = OutlookOn(Consent) ? JournalHistory(day, Consent) : (OutlookStatus.Off, []);

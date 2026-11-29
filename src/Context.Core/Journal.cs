@@ -19,7 +19,12 @@ internal sealed class Journal : IDisposable
     private readonly DateOnly? oldestLocal;
     private readonly Func<DateOnly?>? outlookStart;
     private readonly IDisposable? sources;
+    private readonly DateOnly horizon;
     private DateOnly? next;
+
+    // Calendar and Outlook history (untrusted data: a feed event can say year 1) reaches back at most this far. Older
+    // days are read only where a dated note is, so a batch never steps through empty days before the horizon.
+    internal const int CalendarYears = 10;
 
     public Journal(Func<IReadOnlyList<NoteInfo>> listNotes, Func<NoteInfo, FileStream> openPlain,
         DateOnly today, DateOnly? calendarStart, Func<DateOnly, IReadOnlyList<Appointment>> appointments,
@@ -29,7 +34,8 @@ internal sealed class Journal : IDisposable
         this.appointments = appointments;
         this.outlookStart = outlookStart;
         this.sources = sources;
-        oldestLocal = calendarStart;
+        horizon = today.AddYears(-CalendarYears);
+        oldestLocal = Bounded(calendarStart);
         IReadOnlyList<NoteInfo> notes;
         try
         {
@@ -78,8 +84,22 @@ internal sealed class Journal : IDisposable
     public void Dispose() => sources?.Dispose();
 
     // A failed Outlook day read withdraws its bound. Notes and readable calendars keep their own bound.
-    private DateOnly? Oldest => outlookStart?.Invoke() is { } date && (oldestLocal is null || date < oldestLocal)
+    private DateOnly? Oldest => Bounded(outlookStart?.Invoke()) is { } date && (oldestLocal is null || date < oldestLocal)
         ? date : oldestLocal;
+
+    private DateOnly? Bounded(DateOnly? calendar) => calendar < horizon ? horizon : calendar;
+
+    // The day before date, or, before the horizon, the newest dated note older than date; null once the history ends.
+    private DateOnly? Before(DateOnly date)
+    {
+        if (Oldest is not { } oldest || date <= oldest)
+        {
+            return null;
+        }
+        DateOnly previous = date.AddDays(-1);
+        return previous >= horizon ? previous
+            : candidates.Keys.Where(day => day < date && day >= oldest).Select(day => (DateOnly?)day).Max();
+    }
 
     public IReadOnlyList<JournalDay> ReadBatch()
     {
@@ -126,7 +146,7 @@ internal sealed class Journal : IDisposable
             {
                 result.Add(new JournalDay { Date = date, Daily = daily, Body = body, Meetings = meetings, Appointments = items });
             }
-            next = Oldest is { } oldest && date > oldest ? date.AddDays(-1) : null;
+            next = Before(date);
         }
         return result;
     }

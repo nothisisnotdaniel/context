@@ -21,7 +21,7 @@
             <h3>@entry.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</h3>
             @if (entry.Daily is { } daily)
             {
-                <button type="button" class="journal-open" @onclick="() => OpenNote(entry.Date, daily)">@DesktopText.OneLine(daily)</button>
+                <button type="button" class="journal-open" aria-label="@OpenLabel(daily)" @onclick="() => OpenNote(entry.Date, daily)">@DesktopText.NoteName(daily)</button>
                 @ReadError(daily)
                 @if (entry.Body is { } body)
                 {
@@ -30,23 +30,31 @@
             }
             @foreach (string meeting in entry.Meetings)
             {
-                <button type="button" class="journal-meeting" @onclick="() => OpenNote(entry.Date, meeting)">@DesktopText.OneLine(meeting)</button>
+                <button type="button" class="journal-meeting" @onclick="() => OpenNote(entry.Date, meeting)">@DesktopText.NoteName(meeting)</button>
                 @ReadError(meeting)
             }
             @foreach (Appointment item in entry.Appointments)
             {
                 string title = DesktopText.OneLine(item.Title.Length == 0 ? "(no title)" : item.Title);
-                <button type="button" class="journal-appointment" @onclick="() => OnAppointment.InvokeAsync((item.Title, entry.Date))">@CurrentView.Time(item, start, start.AddDays(1)) @title</button>
+                <button type="button" class="journal-appointment" title="@AppointmentHint" @onclick="() => OnAppointment.InvokeAsync((item.Title, entry.Date))">@CurrentView.Time(item, start, start.AddDays(1)) @title</button>
             }
         </article>
     }
     @if (failed)
     {
-        <p class="red" role="status">@LoadFailedText</p>
+        <p class="red" role="status">@LoadFailedText @RetryText</p>
+    }
+    else if (paused)
+    {
+        <button type="button" class="journal-more" @onclick="LoadOlder">@OlderText</button>
+    }
+    else if (!exhausted)
+    {
+        <p class="grey" role="status">Loading…</p>
     }
     else if (entries.Count == 0)
     {
-        <p class="grey" role="status">@(exhausted ? "No journal entries." : "Loading…")</p>
+        <p class="grey" role="status">No journal entries.</p>
     }
     <div class="journal-bottom" @ref="marker"></div>
 </section>
@@ -70,12 +78,21 @@
     private bool loading;
     private bool exhausted;
     private bool watch;
+    // Batches in a row without an entry; at EmptyBatchesBeforePause the panel waits for OlderText instead of loading on.
+    private int emptyBatches;
+    private bool paused;
     private bool disposed;
     // Set when opening the journal or reading a batch threw: the red line replaces Loading… and no more batches load.
     private bool failed;
     private string? refused;
 
     internal const string LoadFailedText = "The journal could not be loaded.";
+    internal const string RetryText = "Close and reopen the journal to try again.";
+    internal const string OlderText = "Show older days";
+    internal const string AppointmentHint = "Open the appointment page";
+    internal const int EmptyBatchesBeforePause = 4;
+
+    internal static string OpenLabel(string name) => "Open " + DesktopText.NoteName(name);
 
     internal void ShowReadError(string name)
     {
@@ -86,7 +103,7 @@
     private RenderFragment ReadError(string name) => @<text>
         @if (name == refused)
         {
-            <p class="red" role="status">@DesktopText.OneLine(DesktopActions.CantReadText(name))</p>
+            <p class="red" role="status">@DesktopText.NoteName(DesktopActions.CantReadText(name))</p>
         }
     </text>;
 
@@ -118,6 +135,13 @@
 
     private Task SignalBottom() => InvokeAsync(Load);
 
+    private Task LoadOlder()
+    {
+        paused = false;
+        emptyBatches = 0;
+        return Load();
+    }
+
     private Task OpenNote(DateOnly date, string name)
     {
         refused = null;
@@ -126,7 +150,7 @@
 
     private async Task Load()
     {
-        if (disposed || loading || journal is null || exhausted || failed)
+        if (disposed || loading || journal is null || exhausted || failed || paused)
         {
             return;
         }
@@ -142,7 +166,11 @@
             }
             entries.AddRange(batch);
             exhausted = journal.Exhausted;
-            watch = !exhausted;
+            emptyBatches = batch.Count == 0 ? emptyBatches + 1 : 0;
+            // An empty batch leaves the bottom in view, so the observer would load the next one at once: after a few
+            // in a row, wait for the user instead of stepping on through a long empty history.
+            paused = !exhausted && emptyBatches >= EmptyBatchesBeforePause;
+            watch = !exhausted && !paused;
         }
         catch (Exception)
         {

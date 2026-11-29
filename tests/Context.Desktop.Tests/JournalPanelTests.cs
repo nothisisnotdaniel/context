@@ -1777,7 +1777,8 @@ public sealed class JournalPanelTests : IDisposable
         Assert.Empty(cut.FindAll("[role=status]"));
     }
 
-    // The daily note's button names the note it opens (its date), as a meeting's button does, not a bare "Open".
+    // The daily note's button shows the note it opens (its date), as a meeting's button does; its accessible name adds
+    // the verb, since the heading above already reads the date. An appointment's button hints at the page it opens.
     [Fact]
     public void DailyNoteButton_ShowsTheNoteName()
     {
@@ -1787,8 +1788,9 @@ public sealed class JournalPanelTests : IDisposable
         IRenderedComponent<JournalPanel> cut = data.Bunit.Render<JournalPanel>();
 
         cut.WaitForAssertion(() => Assert.Equal(Date(0), cut.Find(".journal-open").TextContent), Wait);
-        Assert.Null(cut.Find(".journal-open").GetAttribute("aria-label"));
+        Assert.Equal("Open " + Date(0), cut.Find(".journal-open").GetAttribute("aria-label"));
         Assert.Equal(Date(0) + " Standup", cut.Find(".journal-meeting").TextContent);
+        Assert.Null(cut.Find(".journal-meeting").GetAttribute("aria-label"));
     }
 
     // A batch that fails with anything but an IO or access error (which Journal turns into missing entries) ends
@@ -1810,11 +1812,75 @@ public sealed class JournalPanelTests : IDisposable
         };
 
         await cut.InvokeAsync(cut.Instance.Bridge.OnJournalBottom).WaitAsync(Wait);
-        cut.WaitForAssertion(() => Assert.Equal(JournalPanel.LoadFailedText, cut.Find("p.red[role=status]").TextContent), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(JournalPanel.LoadFailedText + " " + JournalPanel.RetryText,
+            cut.Find("p.red[role=status]").TextContent), Wait);
         Assert.Equal(Date(0), Assert.Single(cut.FindAll("h3")).TextContent);
         await cut.InvokeAsync(cut.Instance.Bridge.OnJournalBottom).WaitAsync(Wait);
         Assert.Equal(1, Volatile.Read(ref reads));
         Assert.Empty(cut.FindAll(".grey[role=status]"));
+    }
+
+    // Opening the journal that throws anything (not only an IO or access error) shows the red line with what to do in
+    // place of Loading…, and the bottom marker reads no batch afterwards.
+    [Fact]
+    public async Task FailedOpen_ShowsTheRedLineAndReadsNoBatch()
+    {
+        data.WriteNote(Date(0), "Today");
+        DesktopState state = data.CreateState();
+        state.BeforeJournalOpen = () => throw new InvalidOperationException("Not an IO error.");
+        ConcurrentQueue<DateOnly> reads = new();
+        state.BeforeJournalDay = reads.Enqueue;
+        IRenderedComponent<JournalPanel> cut = data.Bunit.Render<JournalPanel>();
+
+        cut.WaitForAssertion(() => Assert.Equal(JournalPanel.LoadFailedText + " " + JournalPanel.RetryText,
+            cut.Find("p.red[role=status]").TextContent), Wait);
+        Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal);
+        await cut.InvokeAsync(cut.Instance.Bridge.OnJournalBottom).WaitAsync(Wait);
+        Assert.Empty(reads);
+        Assert.Empty(cut.FindAll("article"));
+    }
+
+    // While more days may come, a grey Loading… line stays below the entries. After EmptyBatchesBeforePause empty
+    // batches in a row (here towards an untrusted year-1 event) the panel stops watching the bottom and offers
+    // Show older days, which reads the next batch and watches again.
+    [Fact]
+    public async Task EmptyBatches_PauseUntilShowOlderDays()
+    {
+        data.WriteNote(Date(0), "Today");
+        data.WriteCalendar("feed.ics", DesktopFixture.Calendar(DesktopFixture.Event("Ancient", "00010101T090000", "00010101T100000")));
+        data.CreateState();
+        IRenderedComponent<JournalPanel> cut = data.Bunit.Render<JournalPanel>();
+        Assert.True(await watching.WaitAsync(Wait));
+        cut.WaitForAssertion(() => Assert.Equal(Date(0), cut.Find("h3").TextContent), Wait);
+        Assert.Equal("Loading…", cut.Find("p.grey[role=status]").TextContent);
+        int reads = 0;
+        Func<Journal, Task<IReadOnlyList<JournalDay>>> read = cut.Instance.ReadBatchAsync;
+        cut.Instance.ReadBatchAsync = journal =>
+        {
+            Interlocked.Increment(ref reads);
+            return read(journal);
+        };
+
+        for (int batch = 1; batch <= JournalPanel.EmptyBatchesBeforePause; batch++)
+        {
+            await cut.InvokeAsync(cut.Instance.Bridge.OnJournalBottom).WaitAsync(Wait);
+            if (batch < JournalPanel.EmptyBatchesBeforePause)
+            {
+                Assert.True(await watching.WaitAsync(Wait));
+            }
+        }
+        cut.WaitForAssertion(() => Assert.Equal(JournalPanel.OlderText, cut.Find("button.journal-more").TextContent), Wait);
+        Assert.Empty(cut.FindAll("p.grey[role=status]"));
+        Assert.Equal(0, watching.CurrentCount);
+        await cut.InvokeAsync(cut.Instance.Bridge.OnJournalBottom).WaitAsync(Wait);
+        Assert.Equal(JournalPanel.EmptyBatchesBeforePause, Volatile.Read(ref reads));
+
+        await StaleClick.ClickAsync(cut, "button.journal-more");
+        Assert.True(await watching.WaitAsync(Wait));
+        Assert.Equal(JournalPanel.EmptyBatchesBeforePause + 1, Volatile.Read(ref reads));
+        cut.WaitForAssertion(() => Assert.Equal("Loading…", cut.Find("p.grey[role=status]").TextContent), Wait);
+        Assert.Empty(cut.FindAll("button.journal-more"));
+        Assert.Equal(Date(0), Assert.Single(cut.FindAll("h3")).TextContent);
     }
 
     [Theory]

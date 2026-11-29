@@ -314,6 +314,39 @@ public sealed class JournalTests : IDisposable
         Assert.Equal("Review", Assert.Single(entry.Appointments).Title);
     }
 
+    // An untrusted calendar event at year 1 bounds the history at Journal.CalendarYears before today: the journal is
+    // exhausted after that many years of day reads, and a dated note older than the horizon is reached without
+    // reading the empty days between.
+    [Fact]
+    public void YearOneEvent_ClampsCalendarHistoryAndSkipsToOlderNotes()
+    {
+        CalendarStore calendar = new(root, TimeZoneInfo.Utc);
+        Directory.CreateDirectory(calendar.Folder);
+        File.WriteAllText(Path.Combine(calendar.Folder, "feed.ics"),
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Ancient\nDTSTART:00010101\nEND:VEVENT\nEND:VCALENDAR");
+        DateOnly? oldest = Oldest(calendar);
+        Assert.Equal(DateOnly.MinValue, oldest);
+        NoteStore notes = new(root);
+        DateOnly old = Today.AddYears(-Journal.CalendarYears - 5);
+        notes.CreateWithText(old.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "Old day");
+        DateOnly horizon = Today.AddYears(-Journal.CalendarYears);
+        int calls = 0;
+        using Journal journal = Open(notes, oldest, _ =>
+        {
+            calls++;
+            return [];
+        });
+        int days = Today.DayNumber - horizon.DayNumber + 1;
+        List<JournalDay> entries = [];
+        for (int batch = 0; batch <= days / 14 + 1 && !journal.Exhausted; batch++)
+        {
+            entries.AddRange(journal.ReadBatch());
+        }
+        Assert.True(journal.Exhausted);
+        Assert.Equal(old, Assert.Single(entries).Date);
+        Assert.Equal(days + 1, calls);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
