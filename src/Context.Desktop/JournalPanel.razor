@@ -3,7 +3,7 @@
 <section class="page journal-panel" aria-label="Journal">
     <div class="panel-bar">
         <h2>Journal</h2>
-        <button type="button" class="close" aria-label="Close" title="Close" @onclick="OnClose"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
+        <button type="button" class="close" aria-label="Close" title="Close" @ref="closeButton" @onclick="OnClose"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
     </div>
     @for (int index = 0; index <= entries.Count; index++)
     {
@@ -18,7 +18,14 @@
         JournalDay entry = entries[index];
         DateTime start = entry.Date.ToDateTime(TimeOnly.MinValue);
         <article @key="entry.Date">
-            <h3>@entry.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</h3>
+            @if (index == olderIndex)
+            {
+                <h3 tabindex="-1" @ref="olderHeading">@entry.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</h3>
+            }
+            else
+            {
+                <h3>@entry.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</h3>
+            }
             @if (entry.Daily is { } daily)
             {
                 <button type="button" class="journal-open" aria-label="@OpenLabel(daily)" @onclick="() => OpenNote(entry.Date, daily)">@DesktopText.NoteName(daily)</button>
@@ -46,7 +53,8 @@
     }
     else if (paused)
     {
-        <button type="button" class="journal-more" @onclick="LoadOlder">@OlderText</button>
+        <p class="grey" role="status">@SkippedText</p>
+        <button type="button" class="journal-more" @ref="moreButton" @onclick="LoadOlder">@OlderText</button>
     }
     else if (!exhausted)
     {
@@ -70,6 +78,17 @@
 
     private readonly List<JournalDay> entries = [];
     private ElementReference marker;
+    private ElementReference closeButton;
+    private ElementReference moreButton;
+    private ElementReference olderHeading;
+    // The first day a Show older days click brought (its heading takes the focus), -1 before one.
+    private int olderIndex = -1;
+    // Set by a Show older days click, which removes the focused button: the batches it starts move the focus to their
+    // first day, to the button when they pause again, or to Close when the journal ends without one, never the page.
+    private bool focusOlder;
+    private FocusTarget focusNext;
+
+    private enum FocusTarget { None, Heading, More, Close }
     private Journal? journal;
     private JournalFiles? files;
     private JournalOutlook? outlook;
@@ -89,8 +108,14 @@
     internal const string LoadFailedText = "The journal could not be loaded.";
     internal const string RetryText = "Close and reopen the journal to try again.";
     internal const string OlderText = "Show older days";
+    // EmptyBatchesBeforePause batches of 14 days each.
+    internal const string SkippedText = "8 empty weeks skipped.";
     internal const string AppointmentHint = "Open the appointment page";
     internal const int EmptyBatchesBeforePause = 4;
+
+    /// <summary>The button and heading a Show older days click can move the focus to (for tests).</summary>
+    internal ElementReference MoreReference => moreButton;
+    internal ElementReference OlderHeadingReference => olderHeading;
 
     internal static string OpenLabel(string name) => "Open " + DesktopText.NoteName(name);
 
@@ -139,6 +164,7 @@
     {
         paused = false;
         emptyBatches = 0;
+        focusOlder = true;
         return Load();
     }
 
@@ -164,6 +190,10 @@
                 statusIndex = entries.Count;
                 status = outlook.Status;
             }
+            if (focusOlder && batch.Count > 0)
+            {
+                olderIndex = entries.Count;
+            }
             entries.AddRange(batch);
             exhausted = journal.Exhausted;
             emptyBatches = batch.Count == 0 ? emptyBatches + 1 : 0;
@@ -171,6 +201,11 @@
             // in a row, wait for the user instead of stepping on through a long empty history.
             paused = !exhausted && emptyBatches >= EmptyBatchesBeforePause;
             watch = !exhausted && !paused;
+            if (focusOlder && (batch.Count > 0 || paused || exhausted))
+            {
+                focusOlder = false;
+                focusNext = batch.Count > 0 ? FocusTarget.Heading : paused ? FocusTarget.More : FocusTarget.Close;
+            }
         }
         catch (Exception)
         {
@@ -178,6 +213,11 @@
             // calendar reads threw ends loading with the red line, the entries already shown stay.
             failed = true;
             watch = false;
+            if (focusOlder)
+            {
+                focusOlder = false;
+                focusNext = FocusTarget.Close;
+            }
         }
         finally
         {
@@ -191,6 +231,18 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (focusNext != FocusTarget.None && !disposed)
+        {
+            // The references are set by this render, so they are read here, not when the batch arrived.
+            ElementReference target = focusNext switch
+            {
+                FocusTarget.Heading => olderHeading,
+                FocusTarget.More => moreButton,
+                _ => closeButton,
+            };
+            focusNext = FocusTarget.None;
+            await target.FocusAsync();
+        }
         if (watch && !disposed)
         {
             watch = false;

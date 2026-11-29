@@ -1793,6 +1793,20 @@ public sealed class JournalPanelTests : IDisposable
         Assert.Null(cut.Find(".journal-meeting").GetAttribute("aria-label"));
     }
 
+    // A note name is shown through DesktopText.NoteName: a bidi override in a meeting's name becomes the placeholder,
+    // so it can't reorder the text around it.
+    [Fact]
+    public void BidiControlInMeetingName_IsNeutralised()
+    {
+        data.WriteNote(Date(0) + " Stand‮up", "#meeting");
+        data.CreateState();
+        IRenderedComponent<JournalPanel> cut = data.Bunit.Render<JournalPanel>();
+
+        cut.WaitForAssertion(() => Assert.Equal(Date(0) + " Stand" + SafeText.Placeholder + "up",
+            cut.Find(".journal-meeting").TextContent), Wait);
+        Assert.DoesNotContain('‮', cut.Markup);
+    }
+
     // A batch that fails with anything but an IO or access error (which Journal turns into missing entries) ends
     // loading at the panel with the red line; the entries already shown stay and no further batch is read.
     [Fact]
@@ -1870,7 +1884,7 @@ public sealed class JournalPanelTests : IDisposable
             }
         }
         cut.WaitForAssertion(() => Assert.Equal(JournalPanel.OlderText, cut.Find("button.journal-more").TextContent), Wait);
-        Assert.Empty(cut.FindAll("p.grey[role=status]"));
+        Assert.Equal(JournalPanel.SkippedText, cut.Find("p.grey[role=status]").TextContent);
         Assert.Equal(0, watching.CurrentCount);
         await cut.InvokeAsync(cut.Instance.Bridge.OnJournalBottom).WaitAsync(Wait);
         Assert.Equal(JournalPanel.EmptyBatchesBeforePause, Volatile.Read(ref reads));
@@ -1881,7 +1895,53 @@ public sealed class JournalPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal("Loading…", cut.Find("p.grey[role=status]").TextContent), Wait);
         Assert.Empty(cut.FindAll("button.journal-more"));
         Assert.Equal(Date(0), Assert.Single(cut.FindAll("h3")).TextContent);
+        Assert.Null(LastFocusId());
+
+        // The click's batches pause again without a day: the focus comes back to the new Show older days button.
+        for (int batch = 2; batch <= JournalPanel.EmptyBatchesBeforePause; batch++)
+        {
+            await cut.InvokeAsync(cut.Instance.Bridge.OnJournalBottom).WaitAsync(Wait);
+            if (batch < JournalPanel.EmptyBatchesBeforePause)
+            {
+                Assert.True(await watching.WaitAsync(Wait));
+            }
+        }
+        cut.WaitForElement("button.journal-more", Wait);
+        cut.WaitForAssertion(() => Assert.Equal(cut.Instance.MoreReference.Id, LastFocusId()), Wait);
     }
+
+    // Show older days removes the focused button: the focus moves to the first day its batch brought, never the page.
+    [Fact]
+    public async Task ShowOlderDays_FocusesTheFirstNewDay()
+    {
+        int older = 14 * (JournalPanel.EmptyBatchesBeforePause + 1) + 3;
+        data.WriteNote(Date(0), "Today");
+        data.WriteNote(Date(older), "Older");
+        data.CreateState();
+        IRenderedComponent<JournalPanel> cut = data.Bunit.Render<JournalPanel>();
+        Assert.True(await watching.WaitAsync(Wait));
+        for (int batch = 1; batch <= JournalPanel.EmptyBatchesBeforePause; batch++)
+        {
+            await cut.InvokeAsync(cut.Instance.Bridge.OnJournalBottom).WaitAsync(Wait);
+            if (batch < JournalPanel.EmptyBatchesBeforePause)
+            {
+                Assert.True(await watching.WaitAsync(Wait));
+            }
+        }
+        cut.WaitForElement("button.journal-more", Wait);
+
+        await StaleClick.ClickAsync(cut, "button.journal-more");
+        cut.WaitForAssertion(() => Assert.Equal([Date(0), Date(older)], cut.FindAll("h3").Select(h => h.TextContent)), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(cut.Instance.OlderHeadingReference.Id, LastFocusId()), Wait);
+        Assert.Equal("-1", cut.FindAll("h3")[1].GetAttribute("tabindex"));
+        Assert.Null(cut.FindAll("h3")[0].GetAttribute("tabindex"));
+    }
+
+    // The id of the element the last domWrapper.focus call focused, null before one (JSRuntimeInvocation is a struct,
+    // so the calls are mapped to ids before taking the last).
+    private string? LastFocusId() => data.JsCalls("Blazor._internal.domWrapper.focus")
+        .Select(i => Assert.IsType<ElementReference>(i.Arguments[0]).Id)
+        .LastOrDefault();
 
     [Theory]
     [InlineData(true, false, false)]

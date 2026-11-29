@@ -370,7 +370,8 @@ Every factory agent reads this file before working on Context. Keep it short and
     (`div.journal-body`, without a first `# <name>` line, `SafeText.Clean`ed), `button.journal-meeting` per meeting
     note (a dated note in a subfolder, a dated note matching an appointment, or a dated note tagged `#meeting`) and
     `button.journal-appointment` per appointment (time and one-line title, lighter dashed style, `title`
-    `Open the appointment page`; a click opens the appointment page). Note names go through `DesktopText.NoteName`.
+    `Open the appointment page`; a click opens the appointment page; hovered or pressed it stays transparent). Note
+    names go through `DesktopText.NoteName`, appointment titles through `DesktopText.OneLine` as in the other panels.
     Core's `Journal` (`Journal.cs`) reads 14 days per `ReadBatch()` back to the oldest dated note or calendar
     occurrence (`CalendarStore.Oldest`, Outlook's `IOutlookSource.Oldest`); calendar and Outlook history is clamped
     to `Journal.CalendarYears` (10) years before today, and before that only days with a dated note are read, so
@@ -380,7 +381,9 @@ Every factory agent reads this file before working on Context. Keep it short and
     days may come, the bottom shows a grey `Loading…`. `wwwroot/journal.js` (`ContextJournal.watch/stop`, an
     `IntersectionObserver` on `div.journal-bottom`) calls `EditorInterop.OnJournalBottom` for the next batch; after
     `JournalPanel.EmptyBatchesBeforePause` (4) batches in a row without an entry the panel stops watching and shows
-    `button.journal-more` `Show older days` instead, which loads on.
+    a grey `8 empty weeks skipped.` (`SkippedText`) and `button.journal-more` `Show older days` instead, which loads
+    on; the click's batches move the focus to the first day they bring (its `h3`, `tabindex=-1`), to the new button
+    when they pause again, or to Close when the journal ends or fails first.
     `DesktopState.OpenJournal` binds `JournalFiles` (the notes, `calendar/` and feed cache directories, each a
     `JournalDirectory` held for the journal's life) so every read comes from the directories the journal opened; a
     click opens the note through `JournalNoteLink` (bound again on open; `Can't read <name>.` in the journal when that

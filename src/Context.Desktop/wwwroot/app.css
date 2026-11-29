@@ -3396,6 +3396,13 @@ ul.search-pop-hits mark {
     color: var(--grey);
 }
 
+/* Hovered or pressed it stays transparent (the global button rule only colours the border) and its text darkens. */
+.journal-panel article button.journal-appointment:hover:not(:disabled),
+.journal-panel article button.journal-appointment:active:not(:disabled) {
+    background: transparent;
+    color: var(--text);
+}
+
 .journal-bottom {
     height: 1px;
     overflow-anchor: none;

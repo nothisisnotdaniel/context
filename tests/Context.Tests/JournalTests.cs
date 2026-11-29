@@ -347,6 +347,31 @@ public sealed class JournalTests : IDisposable
         Assert.Equal(days + 1, calls);
     }
 
+    // Outlook's oldest date is as untrusted as a calendar file's (a COM item can say 1601): a year-1 start is clamped
+    // to the same horizon, so the journal reads every day back to it and no further, then ends.
+    [Fact]
+    public void YearOneOutlookStart_ClampsTheHistory()
+    {
+        NoteStore notes = new(root);
+        notes.CreateWithText(Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "Today");
+        JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(notes.Root));
+        int calls = 0;
+        using Journal journal = new(directory.ListNotes, directory.OpenNote, Today, null, _ =>
+        {
+            calls++;
+            return [];
+        }, outlookStart: () => DateOnly.MinValue, sources: directory);
+        int days = Today.DayNumber - Today.AddYears(-Journal.CalendarYears).DayNumber + 1;
+        List<JournalDay> entries = [];
+        for (int batch = 0; batch <= days / 14 + 1 && !journal.Exhausted; batch++)
+        {
+            entries.AddRange(journal.ReadBatch());
+        }
+        Assert.True(journal.Exhausted);
+        Assert.Equal(Today, Assert.Single(entries).Date);
+        Assert.Equal(days, calls);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
