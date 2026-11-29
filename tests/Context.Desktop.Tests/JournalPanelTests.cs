@@ -1773,8 +1773,48 @@ public sealed class JournalPanelTests : IDisposable
         await append.WaitAsync(Wait);
         cut.WaitForAssertion(() => Assert.Equal(Date(14), cut.Find("h3").TextContent), Wait);
         Assert.Equal("Last day", cut.Find(".journal-body").TextContent);
-        Assert.Equal("Open " + Date(14), cut.Find(".journal-open").GetAttribute("aria-label"));
+        Assert.Equal(Date(14), cut.Find(".journal-open").TextContent);
         Assert.Empty(cut.FindAll("[role=status]"));
+    }
+
+    // The daily note's button names the note it opens (its date), as a meeting's button does, not a bare "Open".
+    [Fact]
+    public void DailyNoteButton_ShowsTheNoteName()
+    {
+        data.WriteNote(Date(0), "Today");
+        data.WriteNote(Date(0) + " Standup", "#meeting");
+        data.CreateState();
+        IRenderedComponent<JournalPanel> cut = data.Bunit.Render<JournalPanel>();
+
+        cut.WaitForAssertion(() => Assert.Equal(Date(0), cut.Find(".journal-open").TextContent), Wait);
+        Assert.Null(cut.Find(".journal-open").GetAttribute("aria-label"));
+        Assert.Equal(Date(0) + " Standup", cut.Find(".journal-meeting").TextContent);
+    }
+
+    // A batch that fails with anything but an IO or access error (which Journal turns into missing entries) ends
+    // loading at the panel with the red line; the entries already shown stay and no further batch is read.
+    [Fact]
+    public async Task FailedBatch_ShowsTheRedLineAndKeepsTheShownEntries()
+    {
+        data.WriteNote(Date(0), "Today");
+        data.WriteNote(Date(14), "Older");
+        data.CreateState();
+        IRenderedComponent<JournalPanel> cut = data.Bunit.Render<JournalPanel>();
+        Assert.True(await watching.WaitAsync(Wait));
+        cut.WaitForAssertion(() => Assert.Equal(Date(0), cut.Find("h3").TextContent), Wait);
+        int reads = 0;
+        cut.Instance.ReadBatchAsync = _ =>
+        {
+            Interlocked.Increment(ref reads);
+            throw new InvalidOperationException("Not an IO error.");
+        };
+
+        await cut.InvokeAsync(cut.Instance.Bridge.OnJournalBottom).WaitAsync(Wait);
+        cut.WaitForAssertion(() => Assert.Equal(JournalPanel.LoadFailedText, cut.Find("p.red[role=status]").TextContent), Wait);
+        Assert.Equal(Date(0), Assert.Single(cut.FindAll("h3")).TextContent);
+        await cut.InvokeAsync(cut.Instance.Bridge.OnJournalBottom).WaitAsync(Wait);
+        Assert.Equal(1, Volatile.Read(ref reads));
+        Assert.Empty(cut.FindAll(".grey[role=status]"));
     }
 
     [Theory]

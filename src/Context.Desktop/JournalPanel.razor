@@ -21,7 +21,7 @@
             <h3>@entry.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</h3>
             @if (entry.Daily is { } daily)
             {
-                <button type="button" class="journal-open" aria-label="Open @daily" @onclick="() => OpenNote(entry.Date, daily)">Open</button>
+                <button type="button" class="journal-open" @onclick="() => OpenNote(entry.Date, daily)">@DesktopText.OneLine(daily)</button>
                 @ReadError(daily)
                 @if (entry.Body is { } body)
                 {
@@ -40,7 +40,11 @@
             }
         </article>
     }
-    @if (entries.Count == 0)
+    @if (failed)
+    {
+        <p class="red" role="status">@LoadFailedText</p>
+    }
+    else if (entries.Count == 0)
     {
         <p class="grey" role="status">@(exhausted ? "No journal entries." : "Loading…")</p>
     }
@@ -67,7 +71,11 @@
     private bool exhausted;
     private bool watch;
     private bool disposed;
+    // Set when opening the journal or reading a batch threw: the red line replaces Loading… and no more batches load.
+    private bool failed;
     private string? refused;
+
+    internal const string LoadFailedText = "The journal could not be loaded.";
 
     internal void ShowReadError(string name)
     {
@@ -85,11 +93,20 @@
     protected override async Task OnInitializedAsync()
     {
         Bridge.JournalBottom += SignalBottom;
-        (journal, outlook) = await Task.Run(() =>
+        try
         {
-            files = State.BindJournalFiles();
-            return State.OpenJournal(files);
-        });
+            (journal, outlook) = await Task.Run(() =>
+            {
+                files = State.BindJournalFiles();
+                return State.OpenJournal(files);
+            });
+        }
+        catch (Exception)
+        {
+            // The panel boundary: whatever opening the journal threw, the panel says so instead of failing the page.
+            failed = true;
+            return;
+        }
         if (disposed)
         {
             journal.Dispose();
@@ -109,7 +126,7 @@
 
     private async Task Load()
     {
-        if (disposed || loading || journal is null || exhausted)
+        if (disposed || loading || journal is null || exhausted || failed)
         {
             return;
         }
@@ -126,6 +143,13 @@
             entries.AddRange(batch);
             exhausted = journal.Exhausted;
             watch = !exhausted;
+        }
+        catch (Exception)
+        {
+            // The panel boundary: Journal turns IO and access errors into missing entries; anything else it or the
+            // calendar reads threw ends loading with the red line, the entries already shown stay.
+            failed = true;
+            watch = false;
         }
         finally
         {
