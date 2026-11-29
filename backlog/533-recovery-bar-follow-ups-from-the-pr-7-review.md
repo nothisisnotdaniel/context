@@ -14,10 +14,14 @@ Category: ux
 - **Remove race:** close the window in `NoteHistory.Remove` between the ownership re-check and the deletes (for example, rename the stem folder to a staging name before checking and deleting), or document the limit.
 - **Real file-system test:** next to the hook in `SensitiveFlowTests.MarkSensitive_PlainVersionsLeft_RedStatus`, keep a case that makes a plain version really unremovable, using `FileHold` where it blocks.
 
+- **Name the changed copy:** when a recovered file may differ from the original, say which listed file is the changed one (when its path is literal) and tell the user to compare them before deleting one (`DesktopActions.RecoveryLocationText`).
+- **Cap hand-placed recovery files:** `ReadableRecovery` hashes a `.recovery-*` file in full, twice, with no upper cap. Cap it at a generous ceiling and list larger files under Recovery paths without hashing them.
+- **Report a refused snapshot:** in `KeepSnapshot`'s "folder unavailable" case, a copy that `CanReopen` refused can stay in `.attachments` unreported. Report it under Recovery paths.
+
 ## Why
 
 The collaborator's reviews of PR #7 found these. A recovery warning that a later message silently replaces, or that a screen reader never announces, can lose the only pointer to a user's recovered files.
 
 ## Notes
 
-Nits 1, 4, 6, 7, 9, 13 and 18 of the collaborator's review of PR #7 (on 64beff3, branch `editor-file-safety`), left as follow-ups there. Related: #530 (spaces in recovery warnings), #531, #532.
+Nits 1, 4, 6, 7, 9, 13 and 18 of the collaborator's review of PR #7 (on 64beff3, branch `editor-file-safety`), left as follow-ups there, plus the round-8 nits of our own review. Related: #530 (spaces in recovery warnings), #531, #532.
