@@ -541,8 +541,10 @@ Every factory agent reads this file before working on Context. Keep it short and
     sensitive note `Make plain` and `Lock` instead of `Open in default editor`; both mark and make-plain ask in a
     `ConfirmDialog` and need a saved note.
   - **Rules (tests):** no file in `src/Context.Core/` or `src/Context/` mentions `AesGcm`, `ECDiffieHellman`,
-    `IKeyStore` or `SealedNote`; `DllImport`/`LibraryImport`/`extern ` appear only in `MacKeyStore.cs`, `OutlookComSource.cs`, (job 260, 282) `MacGlobalHotkey.cs`, (job 334) `SessionEndWatcher.cs`, (job 367) `MacLicenceStore.cs` and `WindowsLicenceStore.cs`, and (PR #7)
-    `JournalDirectory.cs` (the editor file layer's handle calls: `ntdll`/`kernel32` on Windows, `libc` elsewhere); `X509Store`
+    `IKeyStore` or `SealedNote`; `DllImport`/`LibraryImport`/`extern ` appear only in `MacKeyStore.cs`,
+    `OutlookComSource.cs`, (job 260, 282) `MacGlobalHotkey.cs`, (job 334) `SessionEndWatcher.cs`, (job 367)
+    `MacLicenceStore.cs` and `WindowsLicenceStore.cs`, and (PR #7) `JournalDirectory.cs` (the editor file layer's
+    handle calls: `ntdll`/`kernel32` on Windows, `libc` elsewhere); `X509Store`
     and `CngKey` only in `WindowsKeyStore.cs`; no test references `WindowsKeyStore`, `MacKeyStore` or
     `PhotinoFileDialog` (tests use `FakeKeyStore`, which counts `Agree` and can throw, and `FakeFileDialog`), so
     `dotnet test` never touches a real key store, Keychain or file dialog; no new NuGet package.
@@ -1215,7 +1217,8 @@ Every factory agent reads this file before working on Context. Keep it short and
     The editor file layer (PR #7): `JournalDirectory.cs` (a verified note directory held by handle, with its native
     calls), `JournalDirectory.Listing.cs`, `JournalDirectory.Mutations.cs` (create, move and remove by handle) and
     `JournalDirectory.Edit.cs` (`NoteFileEdit` for the editor: observed entries, undo, retirement and recovery
-    locations), over Core's `NoteFileEdit.cs` and `NoteReference.cs`. `LinkRenamePlan.cs` (job 206) works out, read-only, which plain notes a rename's link rewrite
+    locations), over Core's `NoteFileEdit.cs` and `NoteReference.cs`.
+    `LinkRenamePlan.cs` (job 206) works out, read-only, which plain notes a rename's link rewrite
     changes (for `DesktopState.LinkUpdateCount` and `DesktopActions.RenameNote`). `DesktopState` builds a `DesktopSnapshot` (`Failed`, `Today`, `CurrentView? Current`,
     `Todos`, `Notes`, unreadable flags, `Folder`) off the UI thread with `Refresh()` (one at a time; requests during a run
     coalesce into one more run) and raises `Changed`; `Tick()` refreshes when the day changed or 5 min passed.

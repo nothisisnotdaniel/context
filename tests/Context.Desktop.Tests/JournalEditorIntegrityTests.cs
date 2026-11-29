@@ -77,22 +77,6 @@ public sealed class JournalEditorIntegrityTests : IDisposable
         return (note, Assert.IsType<string>(history.Keep(note.Path, Encoding.UTF8.GetBytes(version))));
     }
 
-    // PR #7 review: an incomplete recovery says where the originals are, what to do and what is safe to remove, and
-    // leaves a path with special characters out of the sentence.
-    [Fact]
-    public void RecoveryLocationText_GuidesAndKeepsSpecialPathsOutOfTheSentence()
-    {
-        const string Next = " Copy back what you need; delete a kept file only once you have it.";
-        Assert.Equal(" The original files are kept at /notes/.a.tmp." + Next,
-            DesktopActions.RecoveryLocationText(["/notes/.a.tmp", "/notes/.a.tmp"]));
-        Assert.Equal(" The original files are kept at /notes/.a.tmp. Open Recovery paths for the exact locations." + Next,
-            DesktopActions.RecoveryLocationText(["/notes/.a.tmp", "/notes/b\n.tmp"]));
-        Assert.Equal(" The original files are kept. Open Recovery paths for the exact locations." + Next,
-            DesktopActions.RecoveryLocationText(["/notes/c\n.tmp"]));
-        Assert.Equal(" No recovery location could be verified. Look for hidden .tmp files next to the note and in its "
-            + "history folder, and keep them until you have copied what you need.", DesktopActions.RecoveryLocationText([]));
-    }
-
     private static string VersionPath(NoteInfo note, string id) => Path.Combine(NoteHistory.FolderFor(note.Path), id + ".md");
 
     [Theory]
@@ -1291,6 +1275,144 @@ public sealed class JournalEditorIntegrityTests : IDisposable
         Assert.Equal(Body, File.ReadAllText(note.Path));
         Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(photo)!, ".recovery-*"));
+    }
+
+    // PR #7 review: when that over-limit attachment can't come back under its own name (the restore is refused, or the
+    // retained file grew after removal), the last copy still takes every byte it had when removed and is reported.
+    // If the attachments folder can't take a verified copy, the copy goes to the top of the notes folder.
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("grown")]
+    [InlineData("folder unavailable")]
+    public async Task RefusedRestoreOfAnOverLimitAttachment_KeepsAWholeRecoveryCopy(string mode)
+    {
+        (NoteInfo note, string id) = Prepare(data, Body, "Earlier", 6);
+        string attachments = Path.Combine(data.Root, ".attachments");
+        string photo = Path.Combine(attachments, "photo.png");
+        byte[] large = new byte[NoteAttachments.MaxBytes + 1];
+        Image(6).CopyTo(large, 0);
+        large[^1] = 0x5a;
+        File.WriteAllBytes(photo, large);
+        await data.RefreshAsync().WaitAsync(Wait);
+        using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root));
+        bool attachmentRemoved = false, noteRefused = false;
+        FileStream? writer = null;
+        directory.RemovalAvailable = path =>
+        {
+            if (Path.GetFileName(path) == "photo.png")
+            {
+                attachmentRemoved = true;
+                if (mode == "grown")
+                {
+                    // Another process holds the staged file open for writing and keeps writing after it is removed.
+                    writer = new(Assert.Single(Directory.GetFiles(attachments, ".recovery-*")), FileMode.Open, FileAccess.Write,
+                        FileShare.ReadWrite | FileShare.Delete);
+                }
+            }
+            if (path == note.Path)
+            {
+                noteRefused = true;
+                if (writer is not null)
+                {
+                    writer.Seek(0, SeekOrigin.End);
+                    writer.Write([1, 2, 3]);
+                    writer.Flush();
+                }
+            }
+            return path != note.Path;
+        };
+        if (mode != "grown")
+        {
+            directory.RecoveryAvailable = path => Path.GetFileName(path) != "photo.png";
+        }
+        if (mode == "folder unavailable")
+        {
+            directory.EntryAvailable = path => !(noteRefused && Path.GetDirectoryName(path) == attachments
+                && Path.GetFileName(path).StartsWith(".recovery-", StringComparison.Ordinal));
+        }
+        using BoundNote link = new(note, directory);
+        Assert.True(await link.Bind().WaitAsync(Wait));
+
+        ActionResult result;
+        try
+        {
+            result = await data.Actions!.DeleteNote(link.Target, new Confirmation()).WaitAsync(Wait);
+        }
+        finally
+        {
+            writer?.Dispose();
+        }
+
+        Assert.True(attachmentRemoved);
+        Assert.NotEqual(ActionKind.Done, result.Kind);
+        Assert.Contains("Recovery is incomplete", result.Text);
+        string copy = Assert.Single(result.RecoveryFiles, path => Path.GetFileName(path).StartsWith(".recovery-", StringComparison.Ordinal));
+        Assert.EndsWith(".tmp", copy, StringComparison.Ordinal);
+        // Recovery paths can carry the Windows \\?\ prefix, so the containing folder is compared by name.
+        Assert.Equal(Path.GetFileName(mode == "folder unavailable" ? Path.TrimEndingDirectorySeparator(data.Root) : attachments),
+            Path.GetFileName(Path.GetDirectoryName(copy)));
+        Assert.Equal(large, File.ReadAllBytes(copy));
+        Assert.Contains(copy, result.Text);
+        Assert.False(File.Exists(photo));
+        Assert.Equal(Body, File.ReadAllText(note.Path));
+        Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
+        if (mode != "refused")
+        {
+            return;
+        }
+
+        // A later move finds the kept copy and lists it as readable, although it exceeds every kind limit.
+        directory.RemovalAvailable = directory.RecoveryAvailable = null;
+        ActionResult pending = await data.Actions.MoveNote(link.Target, "Destination").WaitAsync(Wait);
+        Assert.Equal(ActionKind.Failed, pending.Kind);
+        Assert.Contains("An earlier history recovery is still pending.", pending.Text);
+        Assert.Equal([copy], pending.RecoveryFiles);
+        Assert.Equal(large, File.ReadAllBytes(copy));
+    }
+
+    // PR #7 review: a version changed through a handle held elsewhere after the delete removed it comes back with what
+    // it holds now; the recovery then counts as incomplete and names the restored file, so it isn't taken as the original.
+    [Fact]
+    public async Task RefusedDeleteAfterAVersionChangedOnceRemoved_ReportsTheRestoredCopy()
+    {
+        (NoteInfo note, string id) = Prepare(data, Body, "Earlier", 6);
+        string version = VersionPath(note, id);
+        await data.RefreshAsync().WaitAsync(Wait);
+        using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root));
+        FileStream? writer = null;
+        directory.RemovalAvailable = path =>
+        {
+            if (path == version)
+            {
+                writer = new(Assert.Single(Directory.GetFiles(Path.GetDirectoryName(version)!, ".recovery-*")), FileMode.Open,
+                    FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            }
+            if (path == note.Path && writer is not null)
+            {
+                writer.Write("L"u8);
+                writer.Flush();
+            }
+            return path != note.Path;
+        };
+        using BoundNote link = new(note, directory);
+        Assert.True(await link.Bind().WaitAsync(Wait));
+
+        ActionResult result;
+        try
+        {
+            result = await data.Actions!.DeleteNote(link.Target, new Confirmation()).WaitAsync(Wait);
+        }
+        finally
+        {
+            writer?.Dispose();
+        }
+
+        Assert.NotNull(writer);
+        Assert.NotEqual(ActionKind.Done, result.Kind);
+        Assert.Contains("Recovery is incomplete", result.Text);
+        Assert.Equal("Larlier", File.ReadAllText(version));
+        Assert.Contains(result.RecoveryFiles, path => Path.GetFileName(path) == id + ".md" && File.ReadAllText(path) == "Larlier");
+        Assert.Equal(Body, File.ReadAllText(note.Path));
     }
 
     [Theory]

@@ -602,6 +602,7 @@ internal sealed partial class JournalDirectory
                 {
                     return;
                 }
+                string? restoredDigest = null;
                 try
                 {
                     if (source.RecoveryAvailable?.Invoke(from) == false)
@@ -611,7 +612,8 @@ internal sealed partial class JournalDirectory
                     EntryIdentity identity;
                     if (removed)
                     {
-                        identity = RestoreCopy(originalFolder, oldName, item, plainHistory, removedLength, out _);
+                        identity = RestoreCopy(originalFolder, oldName, item, plainHistory, removedLength, out string digest);
+                        restoredDigest = digest;
                     }
                     else
                     {
@@ -635,20 +637,52 @@ internal sealed partial class JournalDirectory
                     {
                         // The last copy takes the bytes up to the removed (or current) length even if the retained
                         // file has since grown or shrunk, so the user is pointed to a named file rather than nothing.
-                        string leaf = plainHistory ? TempName(true) : RecoveryName(from);
+                        // If the file's own folder can't take a verified copy, the store root keeps one in the same
+                        // per-note namespace (as KeepRecoveryCopy does) before the held handle is released.
                         long length = removed ? removedLength : RandomAccess.GetLength(item);
-                        EntryIdentity copy = RestoreCopy(originalFolder, leaf, item, plainHistory, length, out string digest, snapshot: true);
-                        using SafeFileHandle file = OpenHandle(leaf, false, originalFolder, shareDelete: true);
-                        if (source.Stamp(file, false) == copy && NamedLocation(Path.Combine(Path.GetDirectoryName(from)!, leaf),
-                            originalFolder, leaf, false, file, digest, length) is { } verified)
+                        if ((KeepSnapshot(originalFolder, Path.GetDirectoryName(from)!, plainHistory ? TempName(true) : RecoveryName(from),
+                            plainHistory, length) ?? KeepSnapshot(source.original, source.root, RecoveryName(from), false, length)) is { } verified)
                         {
                             recoveryLocations[from] = verified;
                         }
                     }
                     throw;
                 }
+                // A read entry changed through a handle held elsewhere after its removal: the restored file is only a
+                // copy of what it holds now, so the recovery counts as incomplete and names it as a recovered file.
+                if (expected.Hash is not null && restoredDigest is not null && restoredDigest != expected.Hash)
+                {
+                    try
+                    {
+                        using SafeFileHandle file = OpenHandle(oldName, false, originalFolder, shareDelete: true);
+                        if (source.Stamp(file, false) == restoredEntries[from] && NamedLocation(from, originalFolder, oldName, false,
+                            file, restoredDigest, removedLength) is { } copy)
+                        {
+                            recoveryLocations[from] = copy;
+                        }
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        // Still incomplete; the red line then says no location could be verified.
+                    }
+                    throw Ineligible();
+                }
             }
 
+            RecoveryLocation? KeepSnapshot(SafeFileHandle folder, string folderKey, string leaf, bool plain, long length)
+            {
+                try
+                {
+                    EntryIdentity copy = RestoreCopy(folder, leaf, item, plain, length, out string digest, snapshot: true);
+                    using SafeFileHandle file = OpenHandle(leaf, false, folder, shareDelete: true);
+                    return source.Stamp(file, false) == copy
+                        ? NamedLocation(Path.Combine(folderKey, leaf), folder, leaf, false, file, digest, length) : null;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    return null;
+                }
+            }
         }
 
         // Resolve the containing directory, then reopen the reported name there. A retained
@@ -1122,8 +1156,11 @@ internal sealed partial class JournalDirectory
                 {
                     CheckAvailable(Path.Combine(key, name));
                     using SafeFileHandle file = OpenHandle(name, false, folder, shareDelete: true);
-                    string hash = CopyAndHash(file, NoteAttachments.MaxBytes);
-                    CollectVerifiedFile(readable, Path.Combine(key, name), folder, file, hash, NoteAttachments.MaxBytes);
+                    // A last-resort copy of an attachment added by hand can exceed every kind limit; it is read within
+                    // the length it has now, and a change during the read fails the check.
+                    long length = RandomAccess.GetLength(file);
+                    string hash = CopyAndHash(file, length);
+                    CollectVerifiedFile(readable, Path.Combine(key, name), folder, file, hash, length);
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {

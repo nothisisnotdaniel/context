@@ -570,7 +570,7 @@ internal sealed class DesktopActions
 
     private static string RecoveryFilesText(ActionResult result)
     {
-        string[] literalFiles = result.RecoveryFiles.Where(path => DesktopText.OneLine(path) == path).ToArray();
+        string[] literalFiles = result.RecoveryFiles.Where(path => DesktopText.NoteName(path) == path).ToArray();
         string filesText = literalFiles.Length > 0 ? $"Readable recovery files remain at {string.Join(", ", literalFiles)}. " : string.Empty;
         string disclosure = result.RecoveryFolderNeedsDisclosure || literalFiles.Length < result.RecoveryFiles.Count
             ? "Open Recovery paths for the exact locations. " : string.Empty;
@@ -583,17 +583,18 @@ internal sealed class DesktopActions
             + RecoveryLocationText(recovery.Locations)) with { HasRecoveryDetails = true, RecoveryFiles = recovery.Locations };
 
     // What to look for after an incomplete recovery, and what is safe to remove. Only paths that read as one plain line
-    // go into the sentence; the others are named only under Recovery paths.
+    // without bidi controls go into the sentence; the others are named only under Recovery paths. A location can be a
+    // copy (of the bytes a retained file held), so the sentence never calls it the original.
     internal static string RecoveryLocationText(IReadOnlyList<string> paths)
     {
         string[] distinct = paths.Distinct(StringComparer.Ordinal).ToArray();
         if (distinct.Length == 0)
         {
-            return " No recovery location could be verified. Look for hidden .tmp files next to the note and in its "
-                + "history folder, and keep them until you have copied what you need.";
+            return " No recovery location could be verified. Look for hidden .tmp files next to the note, in its history "
+                + "and attachments folders and at the top of the notes folder, and keep them until you have copied what you need.";
         }
-        string[] literal = distinct.Where(path => DesktopText.OneLine(path) == path).ToArray();
-        string kept = literal.Length > 0 ? $" The original files are kept at {string.Join(", ", literal)}." : " The original files are kept.";
+        string[] literal = distinct.Where(path => DesktopText.NoteName(path) == path).ToArray();
+        string kept = literal.Length > 0 ? $" Recovered files are kept at {string.Join(", ", literal)}." : " Recovered files are kept.";
         string disclosure = literal.Length < distinct.Length ? " Open Recovery paths for the exact locations." : string.Empty;
         return kept + disclosure + " Copy back what you need; delete a kept file only once you have it.";
     }
