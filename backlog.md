@@ -183,6 +183,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#530](backlog/530-preserve-consecutive-spaces-in-recovery-warnings.md) Preserve consecutive spaces in recovery warnings
 - [ ] [#531](backlog/531-rename-through-the-open-handle-on-windows.md) Rename through the open handle on Windows
 - [ ] [#532](backlog/532-probe-case-rules-inside-the-notes-folder.md) Probe case rules inside the notes folder
+- [ ] [#533](backlog/533-recovery-bar-follow-ups-from-the-pr-7-review.md) Recovery bar follow-ups from the PR #7 review
 - [stop] Auto stops here
 - [ ] [#476](backlog/476-journal-view-of-the-days-with.md) Journal view of the days with content
 - [ ] [#511](backlog/511-keep-capture-visible-in-narrow-desktop.md) Keep Capture visible in narrow desktop windows
