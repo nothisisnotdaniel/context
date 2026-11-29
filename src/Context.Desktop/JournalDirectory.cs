@@ -33,6 +33,8 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
 
     public static JournalDirectory? Bind(string root) => Bind(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), null);
 
+    public JournalDirectory? BindCalendar() => Bind(Path.Combine(root, CalendarStore.FolderName), this);
+
     private static JournalDirectory? Bind(string root, JournalDirectory? parent)
     {
         try
@@ -155,6 +157,37 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
         }
     }
 
+    public IEnumerable<(string Name, string? Text)> ReadCalendars() =>
+        CalendarNames().Select(name => (name, ReadCalendar(name)));
+
+    private IReadOnlyList<string> CalendarNames()
+    {
+        try
+        {
+            using SafeFileHandle directory = OpenCurrent(enumerate: true, shareDelete: true);
+            return ListDirectory(directory, root).Calendars.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    // Consent belongs to the store to which this journal was bound. Reopen its settings for every
+    // decision so an atomic settings save (including turning Outlook off) takes effect during paging.
+    public bool ReadOutlook()
+    {
+        lock (original)
+        {
+            if (original.IsClosed)
+            {
+                return false;
+            }
+            using FileStream settings = OpenChildFile(original, SettingsStore.FileName, CheckedPath(original, directory: true));
+            return SettingsStore.ReadOutlook(settings);
+        }
+    }
+
     public FileStream OpenNote(NoteInfo note) => OpenNote(note, null);
 
     internal FileStream OpenNote(NoteInfo note, Func<SafeFileHandle>? openFile,
@@ -238,12 +271,35 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
         }
     }
 
-    private static FileStream CheckedStream(SafeFileHandle file, string expectedPath)
+    public string? ReadCalendar(string name)
+    {
+        if (name != Path.GetFileName(name) || !Path.GetExtension(name).Equals(".ics", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        try
+        {
+            using SafeFileHandle folder = OpenCurrent();
+            using FileStream file = OpenChildFile(folder, name, resolvedRoot);
+            return CalendarStore.ReadText(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    // The filesystem resolves this one name in the verified parent, with its own case rules.
+    // No intermediate component or file link is followed. Check the type of the returned handle.
+    private static FileStream OpenChildFile(SafeFileHandle folder, string name, string expectedDirectory) =>
+        CheckedStream(OpenHandle(name, directory: false, folder), expectedDirectory, compareParent: true);
+
+    private static FileStream CheckedStream(SafeFileHandle file, string expectedPath, bool compareParent = false)
     {
         try
         {
             string path = CheckedPath(file, directory: false);
-            if (!string.Equals(path, expectedPath, StringComparison.Ordinal))
+            if (!string.Equals(compareParent ? Path.GetDirectoryName(path) : path, expectedPath, StringComparison.Ordinal))
             {
                 throw Ineligible();
             }
