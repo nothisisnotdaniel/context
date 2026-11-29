@@ -364,6 +364,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#525](backlog/525-make-timing-and-jint-bundle-tests.md) Make timing and Jint bundle tests reliable under load
 - [ ] [#527](backlog/527-changelog-note-per-version-shown-on.md) Changelog note per version, shown on first start
 - [ ] [#529](backlog/529-find-the-one-off-desktop-test.md) Find the one-off Desktop test failure under parallel runs
+- [?] [#535](backlog/535-release-only-from-main-not-from.md) Release only from main, not from a pushed tag
 
 ## Dropped with the terminal UI
 
