@@ -6,7 +6,7 @@ Category: feature
 
 ## What
 
-An image in the editor can be selected and deleted with a button or the Delete key. The image link leaves the note. The stored image file is removed only when no other note uses it, after the user confirms.
+An image in the editor can be selected and deleted with a button or the Delete key. The image link leaves the note. The stored image file is removed only when nothing else uses it under the existing rules of `NoteAttachments.DiscardUnlinked` (sensitive notes, unreadable notes and history versions, the note's own included, count as users), and only a name that `NoteAttachments.TryResolve` accepts is ever deleted, after the user confirms.
 
 ## Why
 

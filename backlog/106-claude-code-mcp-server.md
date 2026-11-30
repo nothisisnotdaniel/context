@@ -14,4 +14,4 @@ Developers already using Claude Code are the easiest buyers to reach, and giving
 
 ## Notes
 
-Other MCP clients (for example GitHub Copilot) should work too, not only Claude Code. With several folders (#537) the server uses the active graph, and the user can choose which one.
+Other MCP clients (for example GitHub Copilot) should work too, not only Claude Code. With several folders (#537) the server uses the graph the user sets when it starts (the active graph if none is given), and no tool call changes it.

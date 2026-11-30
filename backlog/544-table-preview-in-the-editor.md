@@ -14,4 +14,4 @@ Tables in Markdown source are hard to read.
 
 ## Notes
 
-Share HTML already renders tables as paragraphs only; this story is about the editor.
+Share HTML does not render tables; their text comes out as a paragraph. This story is about the editor.

@@ -6,7 +6,7 @@ Category: feature
 
 ## What
 
-Let the user register several data folders (graphs), each with its own notes, todos, calendar and index, and switch the active one in the desktop app. One graph is active at a time. The command line can switch too: `--graph <name>` for one call, the environment variable `CONTEXT_GRAPH` for a shell, and a saved choice shared with the desktop app. Order of precedence: `--graph`, `CONTEXT_GRAPH`, saved choice, default folder. A command lists the known graphs.
+Let the user register several data folders (graphs), each with its own notes, todos, calendar and index, and switch the active one in the desktop app. One graph is active at a time. The command line can switch too: `--graph <name>` for one call, the environment variable `CONTEXT_GRAPH` for a shell, and a saved choice shared with the desktop app. Order of precedence: `--graph`, `CONTEXT_GRAPH`, saved choice, default folder. A name is only matched against the registered graphs and never turned into a path. An unknown name, or one whose folder is missing, is an error and never falls through to the next source. The registry and the saved choice are kept in the app's own data folder, `<ApplicationData>/Context`, whichever graph is active. A command lists the known graphs.
 
 ## Why
 
@@ -14,4 +14,4 @@ A single data folder mixes everything. Separate graphs keep contexts apart and m
 
 ## Notes
 
-Today there is one root, `<ApplicationData>/Context`. The active graph should also be selectable for the MCP server (#106) and the Logseq import (#492).
+Today there is one root, `<ApplicationData>/Context`. The graph should also be selectable for the MCP server (#106) and the Logseq import (#492). For the MCP server the user sets it when the server starts, and no tool call changes it.
