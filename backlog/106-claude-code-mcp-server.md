@@ -11,3 +11,7 @@ A `context mcp` command that runs a local MCP server over stdio (using the offic
 ## Why
 
 Developers already using Claude Code are the easiest buyers to reach, and giving Claude the context of their own workday is something no notes or time tool offers. Write tools (booking time, adding todos) can follow once reading is safe.
+
+## Notes
+
+Other MCP clients (for example GitHub Copilot) should work too, not only Claude Code. With several folders (#537) the server uses the active graph, and the user can choose which one.
