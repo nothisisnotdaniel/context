@@ -366,6 +366,16 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#529](backlog/529-find-the-one-off-desktop-test.md) Find the one-off Desktop test failure under parallel runs
 - [ ] [#535](backlog/535-release-only-from-main-not-from.md) Release only from main, not from a pushed tag
 - [ ] [#536](backlog/536-find-out-why-a-release-run.md) Find out why a Release run on develop failed on 29 November
+- [ ] [#537](backlog/537-switch-between-several-folders.md) Switch between several folders (graphs)
+- [ ] [#538](backlog/538-back-and-forward-between-notes.md) Back and forward between notes
+- [ ] [#539](backlog/539-keyboard-shortcut-for-full-text.md) Keyboard shortcut for full-text search
+- [ ] [#540](backlog/540-jump-to-last-closed-task.md) Jump to the last closed task
+- [ ] [#541](backlog/541-collapse-bullet-lists-in-the-editor.md) Collapse bullet lists in the editor
+- [ ] [#542](backlog/542-delete-images-from-a-note.md) Delete images from a note
+- [ ] [#543](backlog/543-copy-button-for-inline-code.md) Copy button for inline code
+- [ ] [#544](backlog/544-table-preview-in-the-editor.md) Table preview in the editor
+- [ ] [#545](backlog/545-pointer-cursor-on-web-links.md) Pointer cursor on web links
+- [ ] [#546](backlog/546-link-placeholder-when-no-title.md) Link placeholder when no title is found
 
 ## Dropped with the terminal UI
 
