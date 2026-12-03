@@ -263,6 +263,10 @@ public sealed class RecentNotesActionsTests : IDisposable
             // held, so no load the open started is still running when the test checks the list and file or ends.
             await Open(cut, js, "Plan");
             WaitListed(cut, "Plan");
+            // 396: reproduced the race job 297 removed here. With the write held (HoldRecentWrites) until the first
+            // check of the old line (bUnit's WaitForAssertion on the store's Read() equal to ["Plan"]) had run, the
+            // assertion was checked once and timed out (11 of 11 runs), although recent.json held ["Plan"] right
+            // after: the write renders nothing, so bUnit never re-checked. Polling the pending count passed 11 of 11.
             data.WaitForRecentWrites();
             Assert.Equal(["Plan"], new RecentNotesStore(data.Root).Read());
             Assert.False(busy.IsCompleted);
