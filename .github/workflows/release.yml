@@ -21,6 +21,8 @@
 #     could be downloaded, and the feed files (releases.<channel>.json, assets.<channel>.json, RELEASES*).
 #   Both desktop jobs need the release job: they take its version, tag and commit (job outputs) and upload to
 #   the draft it created; re-running a desktop job replaces its own assets (--clobber).
+#   The uploads and the publish step's read run through .github/scripts/gh-retry.sh (up to 3 tries), so one
+#   failed GitHub API call (gh can report it as "release not found") does not leave the draft unpublished.
 # - The release is a draft until the publish job runs. publish needs all three other jobs, checks that the
 #   draft sits on the release's commit and holds the command-line tool package, both macOS zips and the Windows
 #   installer, full package and feed, and only then publishes it. A failed desktop job leaves an unpublished
@@ -456,7 +458,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$TAG" "Context-$VERSION-osx-arm64.zip" "Context-$VERSION-osx-x64.zip" --clobber
+          sh .github/scripts/gh-retry.sh release upload "$TAG" "Context-$VERSION-osx-arm64.zip" "Context-$VERSION-osx-x64.zip" --clobber
 
   # The desktop app for Windows: a Velopack installer that updates itself, plus the packages and feed it reads.
   desktop-windows:
@@ -589,7 +591,7 @@ jobs:
           if [ -f "$DELTA" ]; then
             set -- "$@" "$DELTA"
           fi
-          gh release upload "$TAG" "$@" --clobber
+          sh .github/scripts/gh-retry.sh release upload "$TAG" "$@" --clobber
 
   # Makes the draft public. It needs all three jobs and has no if:, so it is skipped when one of them fails
   # (or is skipped): the release then stays an unpublished draft.
@@ -649,7 +651,7 @@ jobs:
           esac
           # One read: line 1 is the draft flag, line 2 the commit the release sits on, then one asset name a line
           # (only fully uploaded assets: the parentheses matter, | binds looser than ,).
-          INFO="$(gh release view "$TAG" --json isDraft,targetCommitish,assets --jq '.isDraft, .targetCommitish, (.assets[] | select(.state == "uploaded") | .name)')"
+          INFO="$(sh .github/scripts/gh-retry.sh release view "$TAG" --json isDraft,targetCommitish,assets --jq '.isDraft, .targetCommitish, (.assets[] | select(.state == "uploaded") | .name)')"
           DRAFT="$(sed -n '1p' <<< "$INFO")"
           COMMIT="$(sed -n '2p' <<< "$INFO")"
           ASSETS="$(sed -n '3,$p' <<< "$INFO")"
