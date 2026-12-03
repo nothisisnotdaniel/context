@@ -1064,16 +1064,18 @@ Every factory agent reads this file before working on Context. Keep it short and
   and on every pull request: `dotnet restore`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`, at the repo root.
   Read-only token, no secrets, actions pinned to commit SHAs; `CiWorkflowTests.cs` checks the file as text.
 - **Release:** `.github/workflows/release.yml` (next to `ci.yml` there is no third workflow; `contents: write`; secrets only in the macOS signing step, see Signing)
-  has three triggers: a push to `develop`, a merged `develop` -> `main` pull request titled exactly `release vX.Y.Z`,
-  and a pushed `vX.Y.Z` tag. Four jobs: `release` (`ubuntu-latest`), then `desktop-macos` (`macos-latest`) and
-  `desktop-windows` (`windows-latest`, `shell: bash`), which both `needs: release`, then `publish` (`ubuntu-latest`,
-  `needs` all three). Each job has a `timeout-minutes` (`release` 30, `desktop-macos` 60, `desktop-windows` 45,
-  `publish` 15). The workflow-level `concurrency` group `release` (`cancel-in-progress: false`) covers all three
-  triggers, so two runs never create, upload, publish or prune at once; GitHub keeps only one pending run per group, so
-  a newer push cancels an older pending run (for example a queued release-PR run): re-run the cancelled run. The
-  Version step and the three `Check version` steps refuse a version, tag or target that holds a line feed or carriage
-  return before anything is written to `$GITHUB_ENV`/`$GITHUB_OUTPUT`. The root `nuget.config` has `<clear />`, the
-  one source `nuget.org` and a `packageSourceMapping` of `*` to it (a second source needs its own patterns). Steps of
+  has two triggers: a push to `develop` and a merged `develop` -> `main` pull request titled exactly
+  `release vX.Y.Z`. A pushed tag starts no release; proper releases come only from a merged release PR on main (any
+  other event reaching the Version step is refused). Four jobs: `release` (`ubuntu-latest`), then `desktop-macos`
+  (`macos-latest`) and `desktop-windows` (`windows-latest`, `shell: bash`), which both `needs: release`, then
+  `publish` (`ubuntu-latest`, `needs` all three). Each job has a `timeout-minutes` (`release` 30, `desktop-macos` 60,
+  `desktop-windows` 45, `publish` 15). The workflow-level `concurrency` group `release` (`cancel-in-progress: false`)
+  covers both triggers, so two runs never create, upload, publish or prune at once; GitHub keeps only one pending run
+  per group, so a newer push cancels an older pending run (for example a queued release-PR run): re-run the cancelled
+  run. The Version step and the three `Check version` steps refuse a version, tag or target that holds a line feed or
+  carriage return before anything is written to `$GITHUB_ENV`/`$GITHUB_OUTPUT`. The root `nuget.config` has
+  `<clear />`, the one source `nuget.org` and a `packageSourceMapping` of `*` to it (a second source needs its own
+  patterns). Steps of
   `release`: check out,
   set up .NET, Version, `dotnet test -c Release`,
   `dotnet pack src/Context -c Release -p:Version="$VERSION"`, smoke check, create the GitHub release (notes start
@@ -1115,7 +1117,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     prerelease. A release PR takes its version from
     the title (`.github/scripts/release-pr-version.sh`: a plain `X.Y.Z`, no prerelease label, tag not there yet); the release and its tag are
     made on the merge commit, and closed-unmerged PRs, PRs from other branches and fork PRs never reach a step. A pushed
-    tag gives its own version, must be on `main`, and a `-develop` tag is refused. The version is checked against SemVer
+    tag starts no release. The version is checked against SemVer
     in the Version step and again by the `ValidateVersion` target in `Context.csproj` (`<Version>0.1.0</Version>` there
     is only the local default).
   - **What ships:** on every release, three things. (1) The command-line tool as the .NET tool package
