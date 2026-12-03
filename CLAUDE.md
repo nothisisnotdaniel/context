@@ -1062,6 +1062,13 @@ Every factory agent reads this file before working on Context. Keep it short and
   Element reference ids are read from the component's field (`ElementRefs.Id<TComponent, TRoot>(cut, path)`), never
   from the markup's `blazor:elementReference`. `UnboundedWaitSourceTests` checks the waits, the events and the csproj
   properties.
+- **Tests under load (job 539):** the linear-time checks on hostile input in `PersonParserTests`, `TagParserTests`
+  and `NoteLinkParserTests` use `ScaledTiming.AssertWithin(bound, limit, text, work)` (Context.Tests): up to 5
+  tries, each after a plain reference loop over the same text; it passes on the first try within `HostileBound` (2 s,
+  the old bound) or, when longer, `HostileLimit` (25) times the fastest reference, so one stall fails nothing.
+  Every Jint engine of the editor-bundle tests comes from `BundleEngine.Create()`: a runaway script stops at
+  `BundleEngine.MaxStatements` (10,000,000 statements per call) instead of a clock, and a regex match at 45 s, below
+  the hang timeout; `BundleEngineTests` checks the count and that no other test file makes its own `Engine`.
 - **CI:** `.github/workflows/ci.yml` (GitHub Actions, `ubuntu-latest`) runs on every push to `develop` and `main`
   and on every pull request: `dotnet restore --force`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`,
   at the repo root. `--force` (job 535) re-checks the lock files even when an `obj/` is left over; `CiWorkflowTests`

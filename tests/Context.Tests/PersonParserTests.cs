@@ -2,6 +2,14 @@ namespace Context.Tests;
 
 public sealed class PersonParserTests
 {
+    // 525: a hostile parse may take HostileBound (the fixed bound these tests always had) or, on a machine slower than
+    // that allows, HostileLimit times the reference loop of ScaledTiming. Measured (Apple silicon): at most 4.5 times
+    // idle, up to 13 times in a full run next to two Desktop runs (load 37); a parse that rescans to the end of the
+    // line from every opener takes seconds and hundreds of times the reference on these lines.
+    private const double HostileLimit = 25;
+
+    private static readonly TimeSpan HostileBound = TimeSpan.FromSeconds(2);
+
     // 156 AC-1: at the start of a line or after whitespace; trimmed, whitespace runs collapsed, in order.
     [Fact]
     public void Parse_FindsMentions_TrimmedAndCollapsed_InOrder()
@@ -165,11 +173,7 @@ public sealed class PersonParserTests
     public void Parse_LongHostileLine_IsFast(string unit)
     {
         string line = string.Concat(Enumerable.Repeat(unit, 200_000)) + "]";
-        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-
-        PersonParser.Parse(line);
-
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+        ScaledTiming.AssertWithin(HostileBound, HostileLimit, line, () => PersonParser.Parse(line));
     }
 
     // 156: person pages are the direct subpages of the top-level people note, in any case.
@@ -201,11 +205,9 @@ public sealed class PersonParserTests
     public void Parse_ManyUnmatchedRuns_IsFast()
     {
         string line = string.Concat(Enumerable.Range(1, 3000).Select(k => new string('`', k) + "a #t [[x]] @[P] "));
-        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-
         IReadOnlyList<string> names = PersonParser.Parse(line);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+        ScaledTiming.AssertWithin(HostileBound, HostileLimit, line, () => PersonParser.Parse(line));
         Assert.Equal(["P"], names);
     }
 }

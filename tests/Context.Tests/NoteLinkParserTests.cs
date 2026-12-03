@@ -2,6 +2,14 @@ namespace Context.Tests;
 
 public sealed class NoteLinkParserTests
 {
+    // 525: a hostile parse may take HostileBound (the fixed bound these tests always had) or, on a machine slower than
+    // that allows, HostileLimit times the reference loop of ScaledTiming. Measured (Apple silicon): at most 4.5 times
+    // idle, up to 13 times in a full run next to two Desktop runs (load 37); a parse that rescans to the end of the
+    // line from every opener takes seconds and hundreds of times the reference on these lines.
+    private const double HostileLimit = 25;
+
+    private static readonly TimeSpan HostileBound = TimeSpan.FromSeconds(2);
+
     // AC-1
     [Fact]
     public void Parse_SpecExample_TrimsAndKeepsOrder()
@@ -105,11 +113,7 @@ public sealed class NoteLinkParserTests
     public void Parse_LongHostileLine_IsFast(string unit)
     {
         string line = string.Concat(Enumerable.Repeat(unit, 200_000)) + "]]";
-        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-
-        NoteLinkParser.Parse(line);
-
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+        ScaledTiming.AssertWithin(HostileBound, HostileLimit, line, () => NoteLinkParser.Parse(line));
     }
 
     // 156 AC-2: a mention is no link, "@[[x]]" is neither, and a link is no mention.
@@ -166,11 +170,9 @@ public sealed class NoteLinkParserTests
     public void Parse_ManyUnmatchedRuns_IsFast()
     {
         string line = string.Concat(Enumerable.Range(1, 3000).Select(k => new string('`', k) + "a #t [[x]] @[P] "));
-        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-
         IReadOnlyList<string> targets = NoteLinkParser.Parse(line);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+        ScaledTiming.AssertWithin(HostileBound, HostileLimit, line, () => NoteLinkParser.Parse(line));
         Assert.Equal(["x"], targets);
     }
 
