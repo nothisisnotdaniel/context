@@ -45,6 +45,10 @@ internal sealed class DesktopState
 
     // Guards the Outlook cache: one call per day (appointments), each with its start time.
     private readonly object outlookGate = new();
+    private readonly object journalDayGate = new();
+    private OutlookCall<Appointment>? lastJournalDay;
+    private int outlookOptOuts;
+    private (DateOnly Day, OutlookCall<DateOnly> Call)? outlookHistory;
     private Dictionary<DateOnly, OutlookCall<Appointment>> outlookDays = new();
 
     // The mail suggestions accepted or dismissed in this session (job 286); never written to disk.
@@ -201,6 +205,8 @@ internal sealed class DesktopState
 
     /// <summary>How long one Outlook source call may take before it counts as timed out.</summary>
     public TimeSpan OutlookTimeout { get; }
+
+    internal TaskScheduler OutlookScheduler { get; set; } = TaskScheduler.Default;
 
     /// <summary>The kept versions of the notes, with the same clock as this state.</summary>
     public NoteHistory HistoryStore { get; }
@@ -1052,27 +1058,99 @@ internal sealed class DesktopState
     private DateTime LocalNow() =>
         TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc), calendar.Zone);
 
+    internal Action<DateOnly>? BeforeJournalDay { get; set; }
+
+    // Runs as a journal opens, after its files are bound (a test can make the open fail).
+    internal Action? BeforeJournalOpen { get; set; }
+
+    public Task<(Journal Journal, JournalOutlook Outlook)> OpenJournal() => Task.Run(() => OpenJournal(null));
+
+    internal JournalFiles BindJournalFiles() => new(notes, calendar, feed);
+
+    internal (Journal Journal, JournalOutlook Outlook) OpenJournal(JournalFiles? boundFiles)
+    {
+        int optOutsAtOpen = Volatile.Read(ref outlookOptOuts);
+        JournalFiles files = boundFiles ?? BindJournalFiles();
+        // An explicit opt-out also applies to an open journal whose original store has since been moved.
+        bool Consent() => files.ReadOutlook() && optOutsAtOpen == Volatile.Read(ref outlookOptOuts);
+        try
+        {
+            BeforeJournalOpen?.Invoke();
+            DateOnly day = today();
+            DateOnly? localStart = calendar.Oldest(day, files.ReadCache(), files.ReadCalendars());
+            (OutlookStatus status, IReadOnlyList<DateOnly> dates) = OutlookOn(Consent) ? JournalHistory(day, Consent) : (OutlookStatus.Off, []);
+            JournalOutlook journalOutlook = new(status, dates.Count > 0 ? dates[0] : null, date => JournalOutlookDay(date, Consent));
+            return (new Journal(files.ListNotes, files.OpenNote, day, localStart, date =>
+            {
+                BeforeJournalDay?.Invoke(date);
+                return ReadDay(date, journalOutlook.Day(date), files.ReadCache(), files.ReadCalendars()).Appointments;
+            }, () => journalOutlook.Oldest, files), journalOutlook);
+        }
+        catch
+        {
+            files.Dispose();
+            throw;
+        }
+    }
+
+    private (OutlookStatus Status, IReadOnlyList<DateOnly> Dates) JournalHistory(DateOnly day, Func<bool> consent)
+    {
+        OutlookCall<DateOnly> call;
+        lock (outlookGate)
+        {
+            if (outlookHistory is { } pending && !pending.Call.Read.IsCompleted)
+            {
+                // An earlier day's unfinished search cannot answer a new date or start another Outlook thread.
+                if (pending.Day != day)
+                {
+                    return (OutlookStatus.TimedOut, []);
+                }
+                call = pending.Call;
+            }
+            else
+            {
+                call = Start(utcNow(), () => outlook.Oldest(day, calendar.Zone), consent);
+                outlookHistory = (day, call);
+            }
+        }
+        return Finish(call, consent);
+    }
+
+    // A later journal, even on a different date, shares the outstanding-call limit until Outlook returns.
+    private (OutlookStatus Status, IReadOnlyList<Appointment> Items) JournalOutlookDay(DateOnly day, Func<bool> consent)
+    {
+        lock (journalDayGate)
+        {
+            return OutlookDay(day, consent);
+        }
+    }
+
     // The day's appointments from the calendar files, the feed's cached copy and Outlook's; never downloads.
     private CalendarDay ReadDay(DateOnly day, IReadOnlyList<Appointment> fromOutlook) =>
         ReadDay(day, fromOutlook, feed?.ReadCache());
 
     // ReadDay with the feed's cached text already read (null: no cache).
-    private CalendarDay ReadDay(DateOnly day, IReadOnlyList<Appointment> fromOutlook, string? cached)
+    private CalendarDay ReadDay(DateOnly day, IReadOnlyList<Appointment> fromOutlook, string? cached,
+        IEnumerable<(string Name, string? Text)>? sources = null)
     {
         IReadOnlyList<Appointment> fromFeed = cached is null
             ? []
             : CurrentView.FeedEvents(new CalendarFeedResult(CalendarFeedStatus.Stale, cached), calendar.Zone, day);
-        return calendar.Day(day, [.. fromFeed, .. fromOutlook]);
+        return calendar.Day(day, [.. fromFeed, .. fromOutlook], sources);
     }
 
     /// <summary>
     /// Forgets every cached Outlook read, so the next read asks the source again. Called when the Outlook setting
     /// changes.
     /// </summary>
-    public void ForgetOutlook()
+    public void ForgetOutlook(bool disabled)
     {
         lock (outlookGate)
         {
+            if (disabled)
+            {
+                Interlocked.Increment(ref outlookOptOuts);
+            }
             outlookDays = new Dictionary<DateOnly, OutlookCall<Appointment>>();
         }
     }
@@ -1281,11 +1359,12 @@ internal sealed class DesktopState
     }
 
     // Outlook is read only when the setting is on and the source can read it; an unreadable settings.json is off.
-    private bool OutlookOn()
+    private bool OutlookOn(Func<bool>? journalConsent = null)
     {
         try
         {
-            return new SettingsStore(notes.Root).ReadOutlook() && outlook.Availability() == OutlookAvailability.Available;
+            bool enabled = journalConsent?.Invoke() ?? new SettingsStore(notes.Root).ReadOutlook();
+            return enabled && outlook.Availability() == OutlookAvailability.Available;
         }
         catch (Exception)
         {
@@ -1294,13 +1373,17 @@ internal sealed class DesktopState
     }
 
     // Outlook's appointments of the day, through the cache; Off and nothing asked when Outlook is off. Never throws.
-    private (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookDay(DateOnly day)
+    private (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookDay(DateOnly day, Func<bool>? journalConsent = null)
     {
         try
         {
-            if (!OutlookOn())
+            if (!OutlookOn(journalConsent))
             {
                 return (OutlookStatus.Off, []);
+            }
+            if (journalConsent is not null && lastJournalDay?.Read.IsCompleted == false)
+            {
+                return (OutlookStatus.TimedOut, []);
             }
 
             DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
@@ -1310,14 +1393,18 @@ internal sealed class DesktopState
             {
                 if (!outlookDays.TryGetValue(day, out OutlookCall<Appointment>? cached) || !cached.Usable(nowUtc))
                 {
-                    cached = Start(nowUtc, () => outlook.Appointments(day, zone));
+                    cached = Start(nowUtc, () => outlook.Appointments(day, zone), journalConsent);
                     outlookDays[day] = cached;
                 }
 
                 call = cached;
             }
 
-            return Finish(call);
+            if (journalConsent is not null)
+            {
+                lastJournalDay = call;
+            }
+            return Finish(call, journalConsent);
         }
         catch (Exception)
         {
@@ -1327,13 +1414,14 @@ internal sealed class DesktopState
 
     // One source call on its own thread (it may block on Outlook or its security prompt for long, so it neither waits
     // for nor holds a pool thread); a call that throws reads as Failed.
-    private static OutlookCall<T> Start<T>(DateTime startedUtc, Func<OutlookRead<T>> read) =>
+    private OutlookCall<T> Start<T>(DateTime startedUtc, Func<OutlookRead<T>> read, Func<bool>? journalConsent = null) =>
         new(startedUtc, Task.Factory.StartNew(
             () =>
             {
                 try
                 {
-                    return read();
+                    // Consent can be withdrawn after this read is queued.
+                    return journalConsent is null || journalConsent() ? read() : new OutlookRead<T>(OutlookReadKind.Off);
                 }
                 catch (Exception)
                 {
@@ -1342,12 +1430,18 @@ internal sealed class DesktopState
             },
             CancellationToken.None,
             TaskCreationOptions.LongRunning,
-            TaskScheduler.Default));
+            OutlookScheduler));
 
     // Waits for the call at most OutlookTimeout; the call itself keeps running and stays cached while it does.
-    private (OutlookStatus Status, IReadOnlyList<T> Items) Finish<T>(OutlookCall<T> call)
+    private (OutlookStatus Status, IReadOnlyList<T> Items) Finish<T>(OutlookCall<T> call, Func<bool>? journalConsent = null)
     {
-        if (!call.Read.Wait(OutlookTimeout))
+        bool completed = call.Read.Wait(OutlookTimeout);
+        // A source call may have been running when the user turned Outlook off.
+        if (journalConsent is not null && !journalConsent())
+        {
+            return (OutlookStatus.Off, []);
+        }
+        if (!completed)
         {
             return (OutlookStatus.TimedOut, []);
         }
@@ -1355,6 +1449,7 @@ internal sealed class DesktopState
         OutlookRead<T> read = call.Read.Result;
         return read.Kind switch
         {
+            OutlookReadKind.Off => (OutlookStatus.Off, []),
             OutlookReadKind.Ok => (OutlookStatus.Ok, read.Items),
             OutlookReadKind.NotRunning => (OutlookStatus.NotRunning, []),
             OutlookReadKind.Denied => (OutlookStatus.Denied, []),
@@ -1392,7 +1487,7 @@ internal sealed class DesktopState
             }
 
             TimeSpan age = nowUtc - StartedUtc;
-            return age >= TimeSpan.Zero && age < OutlookCacheAge;
+            return Read.Result.Kind != OutlookReadKind.Off && age >= TimeSpan.Zero && age < OutlookCacheAge;
         }
     }
 

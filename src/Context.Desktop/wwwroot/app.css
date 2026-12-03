@@ -3363,3 +3363,47 @@ ul.search-pop-hits mark {
     align-items: center;
     flex-wrap: wrap;
 }
+
+.journal-region {
+    /* Reserve a classic scrollbar's width from the first batch, including in older WebViews. */
+    overflow-y: scroll;
+    overflow-anchor: none;
+}
+
+.journal-body {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.journal-panel article {
+    padding-block: 0.5rem;
+    border-bottom: 1px solid var(--line);
+}
+
+.journal-panel article button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: block;
+    margin-block: 4px;
+    text-align: left;
+}
+
+/* An appointment opens its page, not a note: a lighter row, transparent with a dashed border and grey text. */
+.journal-panel article button.journal-appointment {
+    background: transparent;
+    border-style: dashed;
+    color: var(--grey);
+}
+
+/* Hovered or pressed it stays transparent (the global button rule only colours the border) and its text darkens. */
+.journal-panel article button.journal-appointment:hover:not(:disabled),
+.journal-panel article button.journal-appointment:active:not(:disabled) {
+    background: transparent;
+    color: var(--text);
+}
+
+.journal-bottom {
+    height: 1px;
+    overflow-anchor: none;
+}

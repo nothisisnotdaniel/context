@@ -44,6 +44,56 @@ internal sealed class OutlookComSource : IOutlookSource
         }
     }
 
+    public OutlookRead<DateOnly> Oldest(DateOnly today, TimeZoneInfo zone)
+    {
+        Stack<object> held = new();
+        try
+        {
+            if (Attach(held) is not { } application)
+            {
+                return new OutlookRead<DateOnly>(OutlookReadKind.NotRunning);
+            }
+            dynamic ns = Hold(held, application.GetNamespace("MAPI"));
+            dynamic folder = Hold(held, ns.GetDefaultFolder(CalendarFolder));
+            dynamic items = Hold(held, folder.Items);
+            items.Sort("[Start]");
+            items.IncludeRecurrences = true;
+            DateTime end = ToMachine(today.AddDays(1).ToDateTime(TimeOnly.MinValue), zone);
+            dynamic visible = Hold(held, items.Restrict("[Start] < '" + Filter(end) + "' AND ([Sensitivity] = 0 OR [Sensitivity] = 1)"));
+            int walked = 0;
+            for (object? item = visible.GetFirst(); item is not null; item = visible.GetNext())
+            {
+                try
+                {
+                    if (walked++ >= MaxItems)
+                    {
+                        return new OutlookRead<DateOnly>(OutlookReadKind.Failed);
+                    }
+                    if (ReadStart(item, zone) is { } start && start <= today)
+                    {
+                        return new OutlookRead<DateOnly>(OutlookReadKind.Ok, [start]);
+                    }
+                }
+                finally
+                {
+                    if (Marshal.IsComObject(item))
+                    {
+                        Marshal.ReleaseComObject(item);
+                    }
+                }
+            }
+            return new OutlookRead<DateOnly>(OutlookReadKind.Ok);
+        }
+        catch (Exception e)
+        {
+            return new OutlookRead<DateOnly>(KindOf(e));
+        }
+        finally
+        {
+            Release(held);
+        }
+    }
+
     public OutlookRead<Appointment> Appointments(DateOnly day, TimeZoneInfo zone)
     {
         Stack<object> held = new();
@@ -175,6 +225,28 @@ internal sealed class OutlookComSource : IOutlookSource
 
         held.Push(running);
         return running;
+    }
+
+    // The journal's history bound needs only an item's start day: Sensitivity first (private items are skipped as in
+    // ReadAppointment), then Start and AllDayEvent, nothing else of the item.
+    private static DateOnly? ReadStart(dynamic item, TimeZoneInfo zone)
+    {
+        try
+        {
+            object? sensitivity = item.Sensitivity;
+            if (OutlookSensitivity.IsPrivate(sensitivity))
+            {
+                return null;
+            }
+
+            DateTime start = (DateTime)item.Start;
+            return DateOnly.FromDateTime((bool)item.AllDayEvent ? start.Date : ToZone(start, zone));
+        }
+        catch (Exception e) when (e is RuntimeBinderException or InvalidCastException or ArgumentException)
+        {
+            // Not an appointment item, or a time that doesn't exist in the zone: skipped.
+            return null;
+        }
     }
 
     private static Appointment? ReadAppointment(dynamic item, TimeZoneInfo zone)

@@ -1,0 +1,260 @@
+@implements IAsyncDisposable
+
+<section class="page journal-panel" aria-label="Journal">
+    <div class="panel-bar">
+        <h2>Journal</h2>
+        <button type="button" class="close" aria-label="Close" title="Close" @ref="closeButton" @onclick="OnClose"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
+    </div>
+    @for (int index = 0; index <= entries.Count; index++)
+    {
+        if (index == statusIndex && OutlookStatusLine.Text(status) is { } line)
+        {
+            <p class="@OutlookStatusLine.Css(status)" role="status">@line</p>
+        }
+        if (index == entries.Count)
+        {
+            break;
+        }
+        JournalDay entry = entries[index];
+        DateTime start = entry.Date.ToDateTime(TimeOnly.MinValue);
+        <article @key="entry.Date">
+            @if (index == olderIndex)
+            {
+                <h3 tabindex="-1" @ref="olderHeading">@entry.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</h3>
+            }
+            else
+            {
+                <h3>@entry.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</h3>
+            }
+            @if (entry.Daily is { } daily)
+            {
+                <button type="button" class="journal-open" aria-label="@OpenLabel(daily)" @onclick="() => OpenNote(entry.Date, daily)">@DesktopText.NoteName(daily)</button>
+                @ReadError(daily)
+                @if (entry.Body is { } body)
+                {
+                    <div class="journal-body">@body</div>
+                }
+            }
+            @foreach (string meeting in entry.Meetings)
+            {
+                <button type="button" class="journal-meeting" @onclick="() => OpenNote(entry.Date, meeting)">@DesktopText.NoteName(meeting)</button>
+                @ReadError(meeting)
+            }
+            @foreach (Appointment item in entry.Appointments)
+            {
+                string title = DesktopText.OneLine(item.Title.Length == 0 ? "(no title)" : item.Title);
+                <button type="button" class="journal-appointment" title="@AppointmentHint" @onclick="() => OnAppointment.InvokeAsync((item.Title, entry.Date))">@CurrentView.Time(item, start, start.AddDays(1)) @title</button>
+            }
+        </article>
+    }
+    @if (failed)
+    {
+        <p class="red" role="status">@LoadFailedText @RetryText</p>
+    }
+    else if (paused)
+    {
+        <p class="grey" role="status">@SkippedText</p>
+        <button type="button" class="journal-more" @ref="moreButton" @onclick="LoadOlder">@OlderText</button>
+    }
+    else if (!exhausted)
+    {
+        <p class="grey" role="status">Loading…</p>
+    }
+    else if (entries.Count == 0)
+    {
+        <p class="grey" role="status">No journal entries.</p>
+    }
+    <div class="journal-bottom" @ref="marker"></div>
+</section>
+
+@code {
+    [Inject] internal DesktopState State { get; set; } = null!;
+    [Inject] internal EditorInterop Bridge { get; set; } = null!;
+    [Parameter] public EventCallback<JournalNoteLink> OnOpen { get; set; }
+    [Parameter] public EventCallback<(string Title, DateOnly Day)> OnAppointment { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    internal Func<Journal, Task<IReadOnlyList<JournalDay>>> ReadBatchAsync { get; set; } = journal => Task.Run(journal.ReadBatch);
+
+    private readonly List<JournalDay> entries = [];
+    private ElementReference marker;
+    private ElementReference closeButton;
+    private ElementReference moreButton;
+    private ElementReference olderHeading;
+    // The first day a Show older days click brought (its heading takes the focus), -1 before one.
+    private int olderIndex = -1;
+    // Set by a Show older days click, which removes the focused button: the batches it starts move the focus to their
+    // first day, to the button when they pause again, or to Close when the journal ends without one, never the page.
+    private bool focusOlder;
+    private FocusTarget focusNext;
+
+    private enum FocusTarget { None, Heading, More, Close }
+    private Journal? journal;
+    private JournalFiles? files;
+    private JournalOutlook? outlook;
+    private OutlookStatus status = OutlookStatus.Off;
+    private int statusIndex;
+    private bool loading;
+    private bool exhausted;
+    private bool watch;
+    // Batches in a row without an entry; at EmptyBatchesBeforePause the panel waits for OlderText instead of loading on.
+    private int emptyBatches;
+    private bool paused;
+    private bool disposed;
+    // Set when opening the journal or reading a batch threw: the red line replaces Loading… and no more batches load.
+    private bool failed;
+    private string? refused;
+
+    internal const string LoadFailedText = "The journal could not be loaded.";
+    internal const string RetryText = "Close and reopen the journal to try again.";
+    internal const string OlderText = "Show older days";
+    // EmptyBatchesBeforePause batches of 14 days each.
+    internal const string SkippedText = "8 empty weeks skipped.";
+    internal const string AppointmentHint = "Open the appointment page";
+    internal const int EmptyBatchesBeforePause = 4;
+
+    /// <summary>The button and heading a Show older days click can move the focus to (for tests).</summary>
+    internal ElementReference MoreReference => moreButton;
+    internal ElementReference OlderHeadingReference => olderHeading;
+
+    internal static string OpenLabel(string name) => "Open " + DesktopText.NoteName(name);
+
+    internal void ShowReadError(string name)
+    {
+        refused = name;
+        StateHasChanged();
+    }
+
+    private RenderFragment ReadError(string name) => @<text>
+        @if (name == refused)
+        {
+            <p class="red" role="status">@DesktopText.NoteName(DesktopActions.CantReadText(name))</p>
+        }
+    </text>;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Bridge.JournalBottom += SignalBottom;
+        try
+        {
+            (journal, outlook) = await Task.Run(() =>
+            {
+                files = State.BindJournalFiles();
+                return State.OpenJournal(files);
+            });
+        }
+        catch (Exception)
+        {
+            // The panel boundary: whatever opening the journal threw, the panel says so instead of failing the page.
+            failed = true;
+            return;
+        }
+        if (disposed)
+        {
+            journal.Dispose();
+            return;
+        }
+        status = outlook.Status;
+        await Load();
+    }
+
+    private Task SignalBottom() => InvokeAsync(Load);
+
+    private Task LoadOlder()
+    {
+        paused = false;
+        emptyBatches = 0;
+        focusOlder = true;
+        return Load();
+    }
+
+    private Task OpenNote(DateOnly date, string name)
+    {
+        refused = null;
+        return OnOpen.InvokeAsync(files!.Link(journal!.NoteFor(date, name)));
+    }
+
+    private async Task Load()
+    {
+        if (disposed || loading || journal is null || exhausted || failed || paused)
+        {
+            return;
+        }
+        loading = true;
+        try
+        {
+            IReadOnlyList<JournalDay> batch = await ReadBatchAsync(journal);
+            if (outlook!.Status != status)
+            {
+                // Put a new status with this batch so previously visible headings keep their positions.
+                statusIndex = entries.Count;
+                status = outlook.Status;
+            }
+            if (focusOlder && batch.Count > 0)
+            {
+                olderIndex = entries.Count;
+            }
+            entries.AddRange(batch);
+            exhausted = journal.Exhausted;
+            emptyBatches = batch.Count == 0 ? emptyBatches + 1 : 0;
+            // An empty batch leaves the bottom in view, so the observer would load the next one at once: after a few
+            // in a row, wait for the user instead of stepping on through a long empty history.
+            paused = !exhausted && emptyBatches >= EmptyBatchesBeforePause;
+            watch = !exhausted && !paused;
+            if (focusOlder && (batch.Count > 0 || paused || exhausted))
+            {
+                focusOlder = false;
+                focusNext = batch.Count > 0 ? FocusTarget.Heading : paused ? FocusTarget.More : FocusTarget.Close;
+            }
+        }
+        catch (Exception)
+        {
+            // The panel boundary: Journal turns IO and access errors into missing entries; anything else it or the
+            // calendar reads threw ends loading with the red line, the entries already shown stay.
+            failed = true;
+            watch = false;
+            if (focusOlder)
+            {
+                focusOlder = false;
+                focusNext = FocusTarget.Close;
+            }
+        }
+        finally
+        {
+            loading = false;
+        }
+        if (!disposed)
+        {
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusNext != FocusTarget.None && !disposed)
+        {
+            // The references are set by this render, so they are read here, not when the batch arrived.
+            ElementReference target = focusNext switch
+            {
+                FocusTarget.Heading => olderHeading,
+                FocusTarget.More => moreButton,
+                _ => closeButton,
+            };
+            focusNext = FocusTarget.None;
+            await target.FocusAsync();
+        }
+        if (watch && !disposed)
+        {
+            watch = false;
+            await Bridge.WatchJournal(marker);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        Bridge.JournalBottom -= SignalBottom;
+        journal?.Dispose();
+        await Bridge.StopJournal(marker);
+    }
+}

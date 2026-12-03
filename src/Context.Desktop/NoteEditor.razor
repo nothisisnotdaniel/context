@@ -122,7 +122,10 @@
     [EditorRequired]
     public string Name { get; set; } = string.Empty;
 
-    private Task<EditableNote?> ReadPlain() => State.ReadForEdit(Name, storedName: true);
+    [Parameter]
+    public JournalNoteLink? JournalLink { get; set; }
+
+    private Task<EditableNote?> ReadPlain() => JournalLink?.ReadForEdit() ?? State.ReadForEdit(Name, storedName: true);
 
     /// <summary>Called with the tag (as found by TagParser) when a tag in the text is clicked.</summary>
     [Parameter]
