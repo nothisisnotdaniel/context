@@ -364,7 +364,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#525](backlog/525-make-timing-and-jint-bundle-tests.md) Make timing and Jint bundle tests reliable under load
 - [ ] [#527](backlog/527-changelog-note-per-version-shown-on.md) Changelog note per version, shown on first start
 - [ ] [#529](backlog/529-find-the-one-off-desktop-test.md) Find the one-off Desktop test failure under parallel runs
-- [ ] [#535](backlog/535-release-only-from-main-not-from.md) Release only from main, not from a pushed tag
+- [x] [#535](backlog/535-release-only-from-main-not-from.md) Release only from main, not from a pushed tag → 524-release-main-only.d634210ed0504e98aea52e1351c62f2c
 - [x] [#536](backlog/536-find-out-why-a-release-run.md) Find out why a Release run on develop failed on 29 November → 521-release-run-not-found.85ba288fff60410d9d112885d5541a13
 - [ ] [#537](backlog/537-switch-between-several-folders.md) Switch between several folders (graphs)
 - [ ] [#538](backlog/538-back-and-forward-between-notes.md) Back and forward between notes
