@@ -21,6 +21,18 @@ internal static class ScaledTiming
     /// <summary>After this long in all, no further try starts (a regression fails here, before the hang timeout).</summary>
     public static readonly TimeSpan GiveUpAfter = TimeSpan.FromSeconds(30);
 
+    // 525: what the parser tests' hostile parses (PersonParserTests, TagParserTests, NoteLinkParserTests) may take:
+    // HostileBound (the fixed bound these tests always had) or, on a machine slower than that allows, HostileLimit times
+    // the reference loop. Measured (Apple silicon): at most 4.5 times idle, up to 13 times in a full run next to two
+    // Desktop runs (load 37); a parse that rescans to the end of the line from every opener takes seconds and hundreds
+    // of times the reference on these lines.
+
+    /// <summary>The fixed bound of a hostile parse in the parser tests.</summary>
+    public static readonly TimeSpan HostileBound = TimeSpan.FromSeconds(2);
+
+    /// <summary>How many times the reference loop a hostile parse in the parser tests may take.</summary>
+    public const double HostileLimit = 25;
+
     private static int sink;
 
     /// <summary>
