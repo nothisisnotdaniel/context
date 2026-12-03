@@ -13,15 +13,15 @@ LC_ALL=C
 export LC_ALL
 
 tries=3
-wait="${GH_RETRY_WAIT-20}"
+wait_s="${GH_RETRY_WAIT-20}"
 
 if [ "$#" -eq 0 ]; then
   echo "usage: sh gh-retry.sh <gh arguments...>" >&2
   exit 2
 fi
-case "$wait" in
+case "$wait_s" in
   '' | *[!0-9]*)
-    printf "GH_RETRY_WAIT '%s' is not a whole number of seconds\n" "$wait" >&2
+    printf "GH_RETRY_WAIT '%s' is not a whole number of seconds\n" "$wait_s" >&2
     exit 2
     ;;
 esac
@@ -38,6 +38,6 @@ while :; do
     exit 1
   fi
   printf 'gh %s failed (try %s of %s); retrying\n' "$1" "$try" "$tries" >&2
-  sleep "$wait"
+  sleep "$wait_s"
   try=$((try + 1))
 done
