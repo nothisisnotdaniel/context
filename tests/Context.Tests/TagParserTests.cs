@@ -220,11 +220,10 @@ public sealed class TagParserTests
     public void Parse_ManyUnmatchedRuns_IsFast()
     {
         string line = string.Concat(Enumerable.Range(1, 3000).Select(k => new string('`', k) + "a #t [[x]] @[P] "));
-        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-
         IReadOnlyList<string> tags = TagParser.Parse(line);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+        ScaledTiming.AssertWithin(
+            ScaledTiming.HostileBound, ScaledTiming.HostileLimit, line, () => TagParser.Parse(line));
         Assert.Equal(["t"], tags);
     }
 

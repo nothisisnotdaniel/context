@@ -11,7 +11,7 @@ public sealed class EditorBundle
     public EditorBundle()
     {
         string path = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.js");
-        engine = new Engine(options => options.TimeoutInterval(TimeSpan.FromSeconds(30)));
+        engine = BundleEngine.Create();
         engine.Execute(File.ReadAllText(path));
     }
 
@@ -502,7 +502,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     private static Engine LoadWithRecordedListeners()
     {
         string path = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.js");
-        Engine engine = new Engine(options => options.TimeoutInterval(TimeSpan.FromSeconds(30)));
+        Engine engine = BundleEngine.Create();
         engine.Execute("var seen = null; var added = []; globalThis.addEventListener = function (type, handler) { added.push([type, handler]); };");
         engine.Execute(File.ReadAllText(path));
         return engine;

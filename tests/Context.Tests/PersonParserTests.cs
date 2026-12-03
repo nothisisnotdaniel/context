@@ -165,11 +165,8 @@ public sealed class PersonParserTests
     public void Parse_LongHostileLine_IsFast(string unit)
     {
         string line = string.Concat(Enumerable.Repeat(unit, 200_000)) + "]";
-        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-
-        PersonParser.Parse(line);
-
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+        ScaledTiming.AssertWithin(
+            ScaledTiming.HostileBound, ScaledTiming.HostileLimit, line, () => PersonParser.Parse(line));
     }
 
     // 156: person pages are the direct subpages of the top-level people note, in any case.
@@ -201,11 +198,10 @@ public sealed class PersonParserTests
     public void Parse_ManyUnmatchedRuns_IsFast()
     {
         string line = string.Concat(Enumerable.Range(1, 3000).Select(k => new string('`', k) + "a #t [[x]] @[P] "));
-        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-
         IReadOnlyList<string> names = PersonParser.Parse(line);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+        ScaledTiming.AssertWithin(
+            ScaledTiming.HostileBound, ScaledTiming.HostileLimit, line, () => PersonParser.Parse(line));
         Assert.Equal(["P"], names);
     }
 }
