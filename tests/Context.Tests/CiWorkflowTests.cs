@@ -34,11 +34,11 @@ public sealed class CiWorkflowTests
         Assert.DoesNotContain("tags", text);
     }
 
-    // AC-3
+    // AC-3 (529 AC-6: the build job's steps, after the changes job's two)
     [Fact]
     public void Steps_AreCheckoutSetupRestoreBuildTest_InThatOrder()
     {
-        string text = Workflow();
+        string text = Job(Workflow(), "build");
         string[] steps =
         [
             "uses: actions/checkout@",
@@ -51,11 +51,49 @@ public sealed class CiWorkflowTests
 
         int[] indexes = [.. steps.Select(step => text.IndexOf(step, StringComparison.Ordinal))];
 
-        Assert.All(indexes, index => Assert.True(index >= 0, "A step is missing from the workflow."));
+        Assert.All(indexes, index => Assert.True(index >= 0, "A step is missing from the build job."));
         Assert.Equal(indexes.Order(), indexes);
         // Nothing else runs: exactly these two actions and these three commands.
         Assert.Equal(2, Regex.Matches(text, @"^\s*(- )?uses:", RegexOptions.Multiline).Count);
         Assert.Equal(3, Regex.Matches(text, @"^\s*(- )?run:", RegexOptions.Multiline).Count);
+        Assert.Equal(
+            ["Check out", "Set up .NET", "Restore", "Build", "Test"],
+            StepNames(JobMap("build")));
+    }
+
+    // 529 AC-6: two jobs, changes then build; build waits for changes and runs only when it says tests=true.
+    [Fact]
+    public void Jobs_AreChangesThenBuild_AndBuildRunsOnlyWhenTestsAreNeeded()
+    {
+        YamlMapping jobs = Map(Map(WorkflowYaml.Parse(Workflow()))["jobs"]);
+
+        Assert.Equal(["changes", "build"], jobs.Keys);
+        YamlMapping build = Map(jobs["build"]);
+        Assert.Equal("changes", Scalar(build["needs"]));
+        Assert.Equal("needs.changes.outputs.tests == 'true'", Scalar(build["if"]));
+        Assert.False(Map(jobs["changes"]).ContainsKey("needs"));
+        Assert.False(Map(jobs["changes"]).ContainsKey("if"));
+    }
+
+    // 529 AC-6: the changes job checks out the whole history without credentials and runs only the script.
+    [Fact]
+    public void ChangesJob_ChecksOutFullHistory_AndRunsTheScript()
+    {
+        YamlMapping changes = JobMap("changes");
+
+        Assert.Equal("${{ steps.changes.outputs.tests }}", Scalar(Map(changes["outputs"])["tests"]));
+        Assert.Equal(["Check out", "Check what changed"], StepNames(changes));
+        YamlSequence steps = (YamlSequence)changes["steps"];
+        YamlMapping checkout = Map(steps.Items[0]);
+        Assert.StartsWith("actions/checkout@", Scalar(checkout["uses"]), StringComparison.Ordinal);
+        YamlMapping with = Map(checkout["with"]);
+        Assert.Equal("0", Scalar(with["fetch-depth"]));
+        Assert.Equal("false", Scalar(with["persist-credentials"]));
+        YamlMapping script = Map(steps.Items[1]);
+        Assert.Equal("changes", Scalar(script["id"]));
+        Assert.Equal("python3 .github/scripts/ci_changes.py", Scalar(script["run"]));
+        Assert.Equal(["name", "id", "run"], script.Keys);
+        Assert.True(File.Exists(Path.Combine(RepoRoot(), ".github", "scripts", "ci_changes.py")));
     }
 
     // AC-4
@@ -106,12 +144,15 @@ public sealed class CiWorkflowTests
         // No permission value grants write access (a comment may still use the word).
         Assert.DoesNotMatch(new Regex(@"^[^#\n]*:\s*write\b", RegexOptions.Multiline), text);
 
-        int checkout = text.IndexOf("uses: actions/checkout@", StringComparison.Ordinal);
-        int setup = text.IndexOf("uses: actions/setup-dotnet@", StringComparison.Ordinal);
-        Assert.True(checkout >= 0 && setup > checkout);
-        Assert.Matches(
-            new Regex(@"^\s+persist-credentials: false$", RegexOptions.Multiline),
-            text[checkout..setup]);
+        // Every checkout (one per job) drops its credentials.
+        foreach (string job in (string[])["changes", "build"])
+        {
+            YamlMapping checkout = Map(((YamlSequence)JobMap(job)["steps"]).Items[0]);
+            Assert.StartsWith("actions/checkout@", Scalar(checkout["uses"]), StringComparison.Ordinal);
+            Assert.Equal("false", Scalar(Map(checkout["with"])["persist-credentials"]));
+        }
+
+        Assert.Equal(2, Regex.Matches(text, @"^\s+persist-credentials: false$", RegexOptions.Multiline).Count);
     }
 
     // AC-6
@@ -127,20 +168,45 @@ public sealed class CiWorkflowTests
         Assert.DoesNotContain("secrets.", text);
         Assert.NotEmpty(runs);
         // Each run value is one line of fixed text: no expression, and no block scalar that could hide one.
-        Assert.All(runs, line => Assert.Matches(@"run: dotnet [a-z -]+$", line));
+        Assert.All(runs, line => Assert.Matches(@"run: (dotnet [a-z -]+|python3 \.github/scripts/ci_changes\.py)$", line));
         Assert.All(runs, line => Assert.DoesNotContain("${{", line));
     }
 
-    // AC-7
+    // AC-7 (529 AC-6: each of the two jobs)
     [Fact]
-    public void Job_RunsOnUbuntu_WithATimeoutWithinTheFactoryWait()
+    public void Jobs_RunOnUbuntu_WithATimeoutWithinTheFactoryWait()
     {
         string text = Workflow();
 
-        Match timeout = Assert.Single(Regex.Matches(text, @"^    timeout-minutes: (\d+)$", RegexOptions.Multiline));
-        Assert.InRange(int.Parse(timeout.Groups[1].Value), 1, 8);
-        Assert.Single(Regex.Matches(text, @"^    runs-on: ubuntu-latest$", RegexOptions.Multiline));
-        Assert.Single(Regex.Matches(text, @"runs-on:"));
+        MatchCollection timeouts = Regex.Matches(text, @"^    timeout-minutes: (\d+)$", RegexOptions.Multiline);
+        Assert.Equal(2, timeouts.Count);
+        Assert.All(timeouts, timeout => Assert.InRange(int.Parse(timeout.Groups[1].Value), 1, 8));
+        Assert.Equal(2, Regex.Matches(text, @"^    runs-on: ubuntu-latest$", RegexOptions.Multiline).Count);
+        Assert.Equal(2, Regex.Matches(text, @"runs-on:").Count);
+        foreach (string job in (string[])["changes", "build"])
+        {
+            YamlMapping map = JobMap(job);
+            Assert.Equal("ubuntu-latest", Scalar(map["runs-on"]));
+            Assert.InRange(int.Parse(Scalar(map["timeout-minutes"])), 1, 8);
+        }
+    }
+
+    private static YamlMapping Map(YamlNode node) => Assert.IsType<YamlMapping>(node);
+
+    private static string Scalar(YamlNode node) => Assert.IsType<YamlScalar>(node).Value;
+
+    private static YamlMapping JobMap(string name) => Map(Map(Map(WorkflowYaml.Parse(Workflow()))["jobs"])[name]);
+
+    private static string[] StepNames(YamlMapping job) =>
+        [.. ((YamlSequence)job["steps"]).Items.Select(step => Scalar(Map(step)["name"]))];
+
+    /// <summary>The text of one job: from its <c>  name:</c> line to the next job or the end.</summary>
+    private static string Job(string text, string name)
+    {
+        int start = text.IndexOf("\n  " + name + ":\n", StringComparison.Ordinal);
+        Assert.True(start >= 0, "No job " + name + " in the workflow.");
+        Match next = new Regex(@"^  [A-Za-z0-9_-]+:$", RegexOptions.Multiline).Match(text, start + name.Length + 4);
+        return next.Success ? text[start..next.Index] : text[start..];
     }
 
     private static string Workflow() =>

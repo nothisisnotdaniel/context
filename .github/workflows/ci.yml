@@ -1,6 +1,10 @@
 # Builds Context with 0 warnings and runs the tests on a clean Linux machine.
 # - Runs on every push to develop and main, and on every pull request. There is no file filter:
 #   the factory's CI wait looks up runs by commit, so every pushed commit must get a run.
+# - The changes job runs .github/scripts/ci_changes.py first. When a push or pull request only
+#   changes the backlog (backlog.md, backlog/) or lines inside the Lessons section of the root
+#   CLAUDE.md, it outputs tests=false and the build job is skipped; the run still ends green.
+#   Any doubt (no usable base, an unreadable event, a git error) runs the build job.
 # - The three commands are the local ones, at the repo root against Context.slnx.
 # - The token is read-only, and the commands are fixed text: no repository credentials and no
 #   event fields reach the shell.
@@ -19,7 +23,27 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      tests: ${{ steps.changes.outputs.tests }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The whole history, so the script can find the push's base or the pull request's merge base.
+          fetch-depth: 0
+          # No later step needs git credentials, so the token is not left in .git/config.
+          persist-credentials: false
+
+      - name: Check what changed
+        id: changes
+        run: python3 .github/scripts/ci_changes.py
+
   build:
+    needs: changes
+    if: needs.changes.outputs.tests == 'true'
     runs-on: ubuntu-latest
     # The factory waits 8 minutes for a run.
     timeout-minutes: 8
