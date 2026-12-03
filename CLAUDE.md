@@ -1063,6 +1063,12 @@ Every factory agent reads this file before working on Context. Keep it short and
 - **CI:** `.github/workflows/ci.yml` (GitHub Actions, `ubuntu-latest`) runs on every push to `develop` and `main`
   and on every pull request: `dotnet restore`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`, at the repo root.
   Read-only token, no secrets, actions pinned to commit SHAs; `CiWorkflowTests.cs` checks the file as text.
+  Two jobs (job 529): `changes` (2 min, full-history checkout) runs `.github/scripts/ci_changes.py`, a copy of the
+  factory's script; `build` (`needs: changes`) runs only when it outputs `tests=true`. It outputs `tests=false` only
+  when every changed file is `backlog.md`, under `backlog/`, or the root `CLAUDE.md` changed only inside `## Lessons`
+  (a push compares `before..GITHUB_SHA`, a pull request from the merge base); any doubt runs the tests, and a skipped
+  `build` still leaves the run green. No `paths` filter, so every pushed commit gets a run. `CiChangesScriptTests.cs`
+  runs the script in temp git repos.
 - **Release:** `.github/workflows/release.yml` (next to `ci.yml` there is no third workflow; `contents: write`; secrets only in the macOS signing step, see Signing)
   has two triggers: a push to `develop` and a merged `develop` -> `main` pull request titled exactly
   `release vX.Y.Z`. A pushed tag starts no release; proper releases come only from a merged release PR on main (any
@@ -2467,7 +2473,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     Colours by CSS class (`accent`, `grey`, `red`, dates `overdue`/`today`/`later`); long lines
     cut by CSS with the full text in `title`.
   - `tests/Context.Tests/`: references both projects; test files use the file-scoped `namespace Context.Tests;`;
-    one test class per production class (Core and `Cli` alike), `CiWorkflowTests.cs`, `ReleaseWorkflowTests.cs` and
+    one test class per production class (Core and `Cli` alike), `CiWorkflowTests.cs`, `CiChangesScriptTests.cs`, `ReleaseWorkflowTests.cs` and
     `CoreDependencyTests.cs` and `StrongNameTests.cs` (the workflows and their four jobs, the release scripts and the tool packaging, with
     `WorkflowYaml.cs` and its `WorkflowYamlTests.cs`; the architecture test: no P/Invoke and no sealing code in Core,
     and no terminal UI assembly, package or source mention in any project; the strong-name test: the `Context.snk` key on
