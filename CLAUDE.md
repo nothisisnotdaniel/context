@@ -426,7 +426,9 @@ Every factory agent reads this file before working on Context. Keep it short and
     same `UID` replaces the occurrence starting then (cancelled or private: only removes); a cancelled or private series
     and its overrides show nothing. Bounds: without `COUNT` the rule skips ahead to the day; at most `RecurrenceRule.MaxPeriodsPerEvent`
     (50,000) periods per event and `RecurrenceBudget.StepsPerParse` (1,000,000) steps per `Parse`, after which events
-    show only DTSTART and `RDATE`s. Not supported: `VTIMEZONE`, `EXRULE`, `RANGE=THISANDFUTURE`, occurrences on
+    show only DTSTART and `RDATE`s. `CalendarStoreTests.Day_HostileRules_FastAndReadable` bounds a hostile 5 MB file
+    at `HostileSlowdownLimit` (4) times a plain file of the same size, best of 3 each and interleaved, not at a fixed
+    wall-clock time (job 535). Not supported: `VTIMEZONE`, `EXRULE`, `RANGE=THISANDFUTURE`, occurrences on
     person pages. The current view shows each appointment with its time
     text (`CurrentView.TimeText`: `all day` or `HH:mm-HH:mm`, `…` for a side outside today, a midnight end shows
     as `00:00`), its one-line summary or `(no title)` and its one-line location; with none, `No appointments
@@ -1061,7 +1063,9 @@ Every factory agent reads this file before working on Context. Keep it short and
   from the markup's `blazor:elementReference`. `UnboundedWaitSourceTests` checks the waits, the events and the csproj
   properties.
 - **CI:** `.github/workflows/ci.yml` (GitHub Actions, `ubuntu-latest`) runs on every push to `develop` and `main`
-  and on every pull request: `dotnet restore`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`, at the repo root.
+  and on every pull request: `dotnet restore --force`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`,
+  at the repo root. `--force` (job 535) re-checks the lock files even when an `obj/` is left over; `CiWorkflowTests`
+  fails on any `dotnet restore` line in `ci.yml` or `release.yml` without it.
   Read-only token, no secrets, actions pinned to commit SHAs; `CiWorkflowTests.cs` checks the file as text.
   Two jobs (job 529): `changes` (2 min, full-history checkout) runs `.github/scripts/ci_changes.py`, a copy of the
   factory's script; `build` (`needs: changes`) runs only when it outputs `tests=true`. It outputs `tests=false` only

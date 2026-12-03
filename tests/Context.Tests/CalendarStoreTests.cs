@@ -215,8 +215,16 @@ public sealed class CalendarStoreTests : IDisposable
         Assert.Equal(new DateTime(1990, 1, 1, 9, 0, 0), a.Start);
     }
 
-    // 162 AC-8, AC-9: a file just under 5 MB of rules that never match (and of bad rules) returns within 5 s
-    // and is not unreadable; the good event after them still shows.
+    // 238: how many times slower than the plain baseline file the hostile file may parse. Measured idle (Apple
+    // M-series, best of 3 each): hostile/baseline ≈ 0.8 (190 ms against 237 ms); 4.0 is 5 times that, so a busy
+    // machine slows both runs alike and passes, while a parser that spends 10 times as long on the hostile rules (job
+    // 535 AC-4: a 100,000,000-step budget made it 3.9 s, 16.5 times the baseline) fails.
+    private const double HostileSlowdownLimit = 4.0;
+
+    // 162 AC-8, AC-9 (bound since job 535): a file just under 5 MB of rules that never match (and of bad rules) parses
+    // within HostileSlowdownLimit times a plain file of the same size, and is not unreadable; the good event after them
+    // still shows. Both files run through the same CalendarStore.Day, interleaved, best of 3 each, so machine load
+    // weighs on both alike.
     [Fact]
     public void Day_HostileRules_FastAndReadable()
     {
@@ -242,11 +250,43 @@ public sealed class CalendarStoreTests : IDisposable
         File.WriteAllText(Path.Combine(folder, "hostile.ics"), text.ToString());
         Assert.True(new FileInfo(Path.Combine(folder, "hostile.ics")).Length <= CalendarStore.MaxFileBytes);
 
-        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-        CalendarDay day = Day();
-        watch.Stop();
+        // The baseline: plain events without a rule, on another day, up to the same size, in a data folder of its own.
+        string baselineRoot = Path.Combine(root, "baseline");
+        string baselineFolder = Path.Combine(baselineRoot, CalendarStore.FolderName);
+        System.Text.StringBuilder plain = new System.Text.StringBuilder("BEGIN:VCALENDAR\r\n");
+        while (plain.Length < text.Length - 64)
+        {
+            plain.Append(Event("x", ":20250101T090000"));
+        }
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+        plain.Append(Event("Real", ":20261029T100000"));
+        plain.Append("END:VCALENDAR\r\n");
+        Directory.CreateDirectory(baselineFolder);
+        File.WriteAllText(Path.Combine(baselineFolder, "plain.ics"), plain.ToString());
+        Assert.True(new FileInfo(Path.Combine(baselineFolder, "plain.ics")).Length <= CalendarStore.MaxFileBytes);
+        CalendarStore baselineStore = new CalendarStore(baselineRoot, IcsParserTests.Zone);
+
+        TimeSpan hostileBest = TimeSpan.MaxValue;
+        TimeSpan baselineBest = TimeSpan.MaxValue;
+        CalendarDay day = null!;
+        for (int run = 0; run < 3; run++)
+        {
+            System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+            CalendarDay baselineDay = baselineStore.Day(Today);
+            watch.Stop();
+            Assert.Equal(["Real"], Titles(baselineDay));
+            baselineBest = watch.Elapsed < baselineBest ? watch.Elapsed : baselineBest;
+
+            watch.Restart();
+            day = Day();
+            watch.Stop();
+            hostileBest = watch.Elapsed < hostileBest ? watch.Elapsed : hostileBest;
+        }
+
+        Assert.True(
+            hostileBest.TotalMilliseconds <= HostileSlowdownLimit * baselineBest.TotalMilliseconds,
+            $"hostile best of 3 took {hostileBest.TotalMilliseconds:F0} ms, the plain baseline {baselineBest.TotalMilliseconds:F0} ms; "
+            + $"the limit is {HostileSlowdownLimit} times the baseline");
         Assert.Empty(day.Unreadable);
         Assert.Equal(["Real"], Titles(day));
     }

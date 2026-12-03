@@ -12,6 +12,9 @@ public sealed class MainTests : IDisposable
     // runner. Every wait passes this bounded timeout; a real failure still fails within it.
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
+    // The note area's other panels that load behind Task.Run (Main.razor); Open waits until each one on the page is in.
+    private static readonly string[] BackgroundPanels = [".person-panel", ".item-panel", ".history-panel"];
+
     private readonly DesktopFixture data = new();
 
     private IRenderedComponent<StatusBarView>? bar;
@@ -1363,7 +1366,7 @@ public sealed class MainTests : IDisposable
         data.WriteNote("Plan", "# Plan\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Plan");
+        await Open(cut, js, "Plan");
 
         await cut.InvokeAsync(() => js.Page().OnDrop(1, [new DroppedFile("shot.png", png.Length, png)]));
 
@@ -1384,7 +1387,7 @@ public sealed class MainTests : IDisposable
         data.WriteNote("Plan", "# Plan\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Plan");
+        await Open(cut, js, "Plan");
 
         await cut.InvokeAsync(() => js.Page().OnDrop(11, []));
 
@@ -1406,7 +1409,7 @@ public sealed class MainTests : IDisposable
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
-        await OpenFull(cut, js, "Plan");
+        await Open(cut, js, "Plan");
 
         InlineImage image = Assert.Single(js.MountedImages());
         Assert.Equal((".attachments/shot.png", "image/png", Convert.ToBase64String(png)), (image.Src, image.Mime, image.Base64));
@@ -1421,7 +1424,7 @@ public sealed class MainTests : IDisposable
         File.WriteAllText(Path.Combine(data.Root, ".attachments", "plan.pdf"), "%PDF-1.7\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Plan");
+        await Open(cut, js, "Plan");
 
         await cut.InvokeAsync(() => js.Page().OnAttachment(".attachments/plan.pdf"));
         cut.WaitForAssertion(() => Assert.Single(data.Launcher.Launched), Wait);
@@ -1442,7 +1445,7 @@ public sealed class MainTests : IDisposable
         data.WriteNote("Plan", "# Plan\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Plan");
+        await Open(cut, js, "Plan");
 
         await cut.InvokeAsync(() => js.Page().OnDrop(1, [new DroppedFile("sketch.excalidraw", drawing.Length, drawing)]));
 
@@ -1466,7 +1469,7 @@ public sealed class MainTests : IDisposable
         data.WriteFile(Path.Combine(".attachments", "d.excalidraw"), json);
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Plan");
+        await Open(cut, js, "Plan");
 
         InlineImage image = Assert.Single(js.MountedImages());
         Assert.Equal((".attachments/d.excalidraw", "image/svg+xml"), (image.Src, image.Mime));
@@ -1486,7 +1489,7 @@ public sealed class MainTests : IDisposable
         data.WriteNote("Plan", "# Plan\n\n[Site](https://example.com/a)\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Plan");
+        await Open(cut, js, "Plan");
 
         await cut.InvokeAsync(() => js.Page().OnWebLink("https://example.com/a"));
         cut.WaitForAssertion(() => Assert.Single(data.UrlLauncher.Opened), Wait);
@@ -1520,19 +1523,6 @@ public sealed class MainTests : IDisposable
             Wait);
     }
 
-    // Opens a note by its full name through /open (since job 240 the sidebar lists only recently opened notes).
-    private static async Task OpenFull(IRenderedComponent<Main> cut, EditorJs js, string name)
-    {
-        int mounts = js.Calls("ContextEditor.mount").Count;
-        await NoteOpener.OpenAsync(cut, name);
-        cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
-        cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
-
-        // 175: the links panel loads behind Task.Run on its own schedule; its render re-parses the whole markup, so
-        // a test that reads the page before it lands can compare elements from two renders. Wait until it is in.
-        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".links-panel").TextContent, StringComparison.Ordinal), Wait);
-    }
-
     // 152 AC-14: a subpage shows the breadcrumb above the toolbar; a top-level note shows none.
     [Fact]
     public async Task Breadcrumb_ChildOnly_AncestorsAsButtons_CurrentAsText()
@@ -1544,7 +1534,7 @@ public sealed class MainTests : IDisposable
         await Open(cut, js, "Meetings");
         Assert.Empty(cut.FindAll("nav.breadcrumb"));
 
-        await OpenFull(cut, js, "Meetings/Meeting 1/Notes");
+        await Open(cut, js, "Meetings/Meeting 1/Notes");
 
         cut.WaitForAssertion(() => Assert.Equal("Notes", cut.Find(".note-title").TextContent), Wait);
         IElement nav = cut.Find("nav[aria-label=Breadcrumb]");
@@ -1573,7 +1563,7 @@ public sealed class MainTests : IDisposable
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
-        await OpenFull(cut, js, "Meetings/Meeting 1/Notes");
+        await Open(cut, js, "Meetings/Meeting 1/Notes");
 
         cut.WaitForAssertion(() => Assert.Equal("Notes", cut.Find(".note-title").TextContent), Wait);
         Assert.Equal("Meetings/Meeting 1/Notes", cut.Find(".note-title").GetAttribute("title"));
@@ -1594,7 +1584,7 @@ public sealed class MainTests : IDisposable
         WriteMeetings();
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Meetings/Meeting 1");
+        await Open(cut, js, "Meetings/Meeting 1");
         js.EditUnsavable("# Meeting 1\n\nUnsaved\n");
 
         await StaleClick.ClickAsync(cut, "nav.breadcrumb button.crumb");
@@ -1622,7 +1612,7 @@ public sealed class MainTests : IDisposable
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
-        await OpenFull(cut, js, "Projects");
+        await Open(cut, js, "Projects");
 
         IElement nav = cut.Find("nav.subpages[aria-label=Subpages]");
         Assert.Equal("Subpages", nav.QuerySelector("h2")!.TextContent);
@@ -1658,7 +1648,7 @@ public sealed class MainTests : IDisposable
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
-        await OpenFull(cut, js, "Projects");
+        await Open(cut, js, "Projects");
 
         IElement row = cut.FindAll("nav.subpages li").Single(li => li.QuerySelector("button.subpage-link")!.TextContent == "Beta");
         Assert.Equal("2 subpages", row.QuerySelector("span.subpage-count")!.TextContent);
@@ -1676,10 +1666,10 @@ public sealed class MainTests : IDisposable
         Assert.Single(cut.FindAll("p.no-note"));
         Assert.Empty(cut.FindAll("nav.subpages"));
 
-        await OpenFull(cut, js, "Plan");
+        await Open(cut, js, "Plan");
         Assert.Empty(cut.FindAll("nav.subpages"));
 
-        await OpenFull(cut, js, "Projects/alpha");
+        await Open(cut, js, "Projects/alpha");
         Assert.Empty(cut.FindAll("nav.subpages"));
     }
 
@@ -1717,7 +1707,7 @@ public sealed class MainTests : IDisposable
         WriteProjects();
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Projects");
+        await Open(cut, js, "Projects");
 
         await StaleClick.ClickAsync(cut, "nav.subpages button.subpage-link[title='Projects/Beta']");
 
@@ -1734,7 +1724,7 @@ public sealed class MainTests : IDisposable
         WriteProjects();
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Projects");
+        await Open(cut, js, "Projects");
         js.EditUnsavable("# Projects\n\nUnsaved\n");
 
         await StaleClick.ClickAsync(cut, "nav.subpages button.subpage-link[title='Projects/alpha']");
@@ -1754,7 +1744,7 @@ public sealed class MainTests : IDisposable
         data.WriteFile(Path.Combine("Projects", "Beta.md"), "# Beta\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Projects");
+        await Open(cut, js, "Projects");
         Assert.Equal(["Beta"], cut.FindAll("nav.subpages button.subpage-link").Select(b => b.TextContent).ToArray());
 
         data.WriteFile(Path.Combine("Projects", "Alpha.md"), "# Alpha\n");
@@ -1787,7 +1777,7 @@ public sealed class MainTests : IDisposable
     // 338: opens a note through /open and waits until its title, links and (on a person page) person panel are in.
     private static async Task OpenAndSettle(IRenderedComponent<Main> cut, EditorJs js, string name)
     {
-        await OpenFull(cut, js, name);
+        await Open(cut, js, name);
         cut.WaitForAssertion(() =>
         {
             Assert.Equal(name, cut.Find("h2.note-title").GetAttribute("title"));
@@ -1846,7 +1836,7 @@ public sealed class MainTests : IDisposable
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
-        await OpenFull(cut, js, "Projects");
+        await Open(cut, js, "Projects");
 
         IElement link = cut.Find("nav.subpages button.subpage-link");
         Assert.Equal("ab�cd", link.TextContent);
@@ -1953,7 +1943,7 @@ public sealed class MainTests : IDisposable
         WriteMeetings();
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Meetings/Meeting 1");
+        await Open(cut, js, "Meetings/Meeting 1");
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
         js.EditUnsavable("# Meeting 1\n\nUnsaved\n");
 
@@ -1973,7 +1963,7 @@ public sealed class MainTests : IDisposable
         WriteMeetings();
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Meetings/Meeting 1");
+        await Open(cut, js, "Meetings/Meeting 1");
 
         await ChooseAsync(cut, "move");
         IElement field = cut.Find(".note-toolbar input.move-parent");
@@ -2005,7 +1995,7 @@ public sealed class MainTests : IDisposable
         WriteMeetings();
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Meetings/Meeting 1");
+        await Open(cut, js, "Meetings/Meeting 1");
         await ChooseAsync(cut, "move");
         await StaleClick.InputAsync(cut, ".move-parent", new ChangeEventArgs { Value = "" });
 
@@ -2057,7 +2047,7 @@ public sealed class MainTests : IDisposable
         WriteMeetings();
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Meetings/Meeting 1");
+        await Open(cut, js, "Meetings/Meeting 1");
 
         await ChooseAsync(cut, "rename");
         cut.WaitForAssertion(() => Assert.Equal("Meeting 1", cut.Find(".rename-title").GetAttribute("value")), Wait);
@@ -2119,7 +2109,7 @@ public sealed class MainTests : IDisposable
         data.Dialog.ExportPath = data.Outside("m1.md");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Meetings/Meeting 1");
+        await Open(cut, js, "Meetings/Meeting 1");
 
         await ChooseAsync(cut, "export");
 
@@ -2135,7 +2125,7 @@ public sealed class MainTests : IDisposable
         data.Dialog.SharePath = data.Outside("m1.html");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await OpenFull(cut, js, "Meetings/Meeting 1");
+        await Open(cut, js, "Meetings/Meeting 1");
 
         await ChooseAsync(cut, "share");
         await StaleClick.FireAsync(cut, () => cut.WaitForElement(".dialog button.confirm", Wait), e => e.ClickAsync(new MouseEventArgs()));
@@ -2474,6 +2464,7 @@ public sealed class MainTests : IDisposable
         File.WriteAllText(Path.Combine(folder, id + ".md"), text);
     }
 
+    // Opens a note by its full name through /open (since job 240 the sidebar lists only recently opened notes).
     private static async Task Open(IRenderedComponent<Main> cut, EditorJs js, string name)
     {
         int mounts = js.Calls("ContextEditor.mount").Count;
@@ -2481,8 +2472,16 @@ public sealed class MainTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
         cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
 
-        // 200: the links panel loads behind Task.Run; wait until it is in before the menu is opened or compared.
+        // 175/200/238: the note area's panels (links, person, work item, history) load behind Task.Run on their own
+        // schedule; each render re-parses the whole markup, so a test that reads the page before they land can
+        // compare elements from two renders. Wait until every one that is on the page is in.
         cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".links-panel").TextContent, StringComparison.Ordinal), Wait);
+        foreach (string panel in BackgroundPanels)
+        {
+            cut.WaitForAssertion(
+                () => Assert.All(cut.FindAll(panel), p => Assert.DoesNotContain("Loading…", p.TextContent, StringComparison.Ordinal)),
+                Wait);
+        }
     }
 
     // 278 AC-3: the Pinned item is a menuitemcheckbox after History; choosing it pins the open note (pinned.json), the
