@@ -259,7 +259,9 @@ public sealed class RecentNotesActionsTests : IDisposable
         Assert.True(entered.Wait(Wait));
         try
         {
-            await NoteOpener.OpenAsync(cut, "Plan");
+            // 353: the open settles (editor mounted and ready, titled, links panel loaded) while the action is still
+            // held, so no load the open started is still running when the test checks the list and file or ends.
+            await Open(cut, js, "Plan");
             WaitListed(cut, "Plan");
             data.WaitForRecentWrites();
             Assert.Equal(["Plan"], new RecentNotesStore(data.Root).Read());
