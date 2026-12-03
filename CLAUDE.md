@@ -1075,9 +1075,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   run. The Version step and the three `Check version` steps refuse a version, tag or target that holds a line feed or
   carriage return before anything is written to `$GITHUB_ENV`/`$GITHUB_OUTPUT`. The root `nuget.config` has
   `<clear />`, the one source `nuget.org` and a `packageSourceMapping` of `*` to it (a second source needs its own
-  patterns). Steps of
-  `release`: check out,
-  set up .NET, Version, `dotnet test -c Release`,
+  patterns). Steps of `release`: check out, set up .NET, Version, `dotnet test -c Release`,
   `dotnet pack src/Context -c Release -p:Version="$VERSION"`, smoke check, create the GitHub release (notes start
   with the output of `.github/scripts/release-notes.sh <macos>`, written to `$RUNNER_TEMP/release-notes.md`: how to
   open the desktop builds), created with `--draft`. Before the create, stale-draft deletion: the step lists the drafts
