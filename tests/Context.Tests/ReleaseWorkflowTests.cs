@@ -4410,7 +4410,11 @@ public sealed class ReleaseWorkflowTests
             + "  tag) cat \"$VERSION_STUB_TAGS\" ;;\n"
             + "  *) exit 1 ;;\n"
             + "esac\n");
-        File.SetUnixFileMode(git, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(git, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
         string tagFile = Path.Combine(folder, "version-tags.txt");
         File.WriteAllText(tagFile, tags);
         string env = Path.Combine(folder, "github-env");
