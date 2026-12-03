@@ -124,15 +124,44 @@ internal sealed class EditorJs
     /// Holds every later <c>ContextEditor.headings</c> call until the returned plan's <c>SetResult</c> (a newer
     /// <see cref="SetHeadings"/> answers the calls after it); <c>Asked</c> completes once such a call came in.
     /// </summary>
-    public (JSRuntimeInvocationHandler<string> Plan, Task Asked) HoldHeadings()
+    public (HeldHeadings Plan, Task Asked) HoldHeadings()
     {
-        TaskCompletionSource asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        JSRuntimeInvocationHandler<string> plan = js.Setup<string>("ContextEditor.headings", _ =>
+        HeldHeadings plan = new HeldHeadings();
+        js.AddInvocationHandler(plan);
+        return (plan, plan.Asked);
+    }
+
+    /// <summary>
+    /// A <c>ContextEditor.headings</c> plan whose calls wait for <see cref="SetResult"/> however long that takes.
+    /// bunit's own plan without a result fails its calls with <see cref="JSRuntimeInvocationNotSetException"/> after
+    /// <see cref="BunitContext.DefaultWaitTimeout"/> (1 s), which a loaded machine can reach before the test answers
+    /// (job 537: <c>OutlinePanelTests.Main_StaleReportFromOldEditor_Ignored</c>).
+    /// </summary>
+    internal sealed class HeldHeadings() : JSRuntimeInvocationHandlerBase<string>(
+        i => i.Identifier == "ContextEditor.headings", isCatchAllHandler: false)
+    {
+        private readonly TaskCompletionSource asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private readonly TaskCompletionSource<string> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes once a call came in.</summary>
+        public Task Asked => asked.Task;
+
+        /// <summary>Answers every call this plan holds, and every later one, with <paramref name="json"/>.</summary>
+        public void SetResult(string json) => answer.TrySetResult(json);
+
+        protected override Task<string> HandleAsync(JSRuntimeInvocation invocation)
         {
+            // The base records the call (for Calls); its own task fails after bunit's timeout, so it is only
+            // observed here and the caller gets the held answer instead.
+            _ = base.HandleAsync(invocation).ContinueWith(
+                t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
             asked.TrySetResult();
-            return true;
-        });
-        return (plan, asked.Task);
+            return answer.Task;
+        }
     }
 
     /// <summary>The heading indexes passed to <c>ContextEditor.scrollToHeading</c> so far, in order.</summary>
