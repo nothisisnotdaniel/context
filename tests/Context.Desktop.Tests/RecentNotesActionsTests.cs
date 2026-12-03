@@ -31,17 +31,25 @@ public sealed class RecentNotesActionsTests : IDisposable
         await Open(cut, js, "Plan");
         WaitListed(cut, "Plan");
 
+        // 335: each click waits until the note opened before it has settled (editor mounted and ready, links panel
+        // loaded), so no load that note started lands between finding the next button and clicking it.
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".links-panel button.name")), Wait);
+        int mounts = js.Calls("ContextEditor.mount").Count;
         await StaleClick.ClickAsync(cut, ".links-panel button.name");
         cut.WaitForAssertion(() => Assert.Equal("Other", cut.Find(".note-title").TextContent), Wait);
+        WaitSettled(cut, js, mounts, "Other");
         WaitListed(cut, "Other", "Plan");
 
+        mounts = js.Calls("ContextEditor.mount").Count;
         await StaleClick.ClickAsync(cut, "button.today-open");
         cut.WaitForAssertion(() => Assert.Equal("2026-10-29", cut.Find(".note-title").TextContent), Wait);
+        WaitSettled(cut, js, mounts, "2026-10-29");
         WaitListed(cut, "2026-10-29", "Other", "Plan");
 
+        mounts = js.Calls("ContextEditor.mount").Count;
         await StaleClick.ClickAsync(cut, "ul.recent-notes button.name[title='Plan']");
         cut.WaitForAssertion(() => Assert.Equal("Plan", cut.Find(".note-title").TextContent), Wait);
+        WaitSettled(cut, js, mounts, "Plan");
         WaitListed(cut, "Plan", "2026-10-29", "Other");
         Assert.Equal("page", cut.Find("ul.recent-notes button.name[title='Plan']").GetAttribute("aria-current"));
     }
@@ -475,6 +483,13 @@ public sealed class RecentNotesActionsTests : IDisposable
     {
         int mounts = js.Calls("ContextEditor.mount").Count;
         await NoteOpener.OpenAsync(cut, name);
+        WaitSettled(cut, js, mounts, name);
+    }
+
+    // Waits until the note opened after `mounts` editor mounts has settled: mounted once more, ready, titled and with
+    // its links panel loaded.
+    private static void WaitSettled(IRenderedComponent<Main> cut, EditorJs js, int mounts, string name)
+    {
         cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
         cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
         cut.WaitForAssertion(() => Assert.Equal(name, cut.Find(".note-title").GetAttribute("title")), Wait);
