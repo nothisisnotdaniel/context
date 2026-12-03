@@ -414,6 +414,8 @@ public sealed class SensitiveFlowTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
         js.EditUnsavable("unsaved\n");
+        // The open started a recent.json write on a pool thread; let it finish so neither snapshot catches it.
+        data.WaitForRecentWrites();
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 
         await MainTests.ChooseAsync(cut, button);
