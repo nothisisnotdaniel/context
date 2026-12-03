@@ -44,7 +44,7 @@ public sealed class CiWorkflowTests
             "uses: actions/checkout@",
             "uses: actions/setup-dotnet@",
             "dotnet-version: \"10.0.x\"",
-            "run: dotnet restore\n",
+            "run: dotnet restore --force\n",
             "run: dotnet build --no-restore -warnaserror\n",
             "run: dotnet test --no-build\n",
         ];
@@ -59,6 +59,20 @@ public sealed class CiWorkflowTests
         Assert.Equal(
             ["Check out", "Set up .NET", "Restore", "Build", "Test"],
             StepNames(JobMap("build")));
+    }
+
+    // 535 AC-6: every restore forces a new restore, so a persistent obj/ can't skip the locked-mode check of
+    // packages.lock.json (#180). release.yml has no restore step today; this guards one that is added later.
+    [Theory]
+    [InlineData("ci.yml")]
+    [InlineData("release.yml")]
+    public void EveryDotnetRestore_IsForced(string file)
+    {
+        string text = File.ReadAllText(Path.Combine(RepoRoot(), ".github", "workflows", file)).ReplaceLineEndings("\n");
+
+        string[] restores = [.. text.Split('\n').Where(line => line.Contains("dotnet restore", StringComparison.Ordinal))];
+
+        Assert.All(restores, line => Assert.Matches(@"\bdotnet restore\b.*\s--force(\s|$)", line));
     }
 
     // 529 AC-6: two jobs, changes then build; build waits for changes and runs only when it says tests=true.
