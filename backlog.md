@@ -376,6 +376,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#544](backlog/544-table-preview-in-the-editor.md) Table preview in the editor
 - [ ] [#545](backlog/545-pointer-cursor-on-web-links.md) Pointer cursor on web links
 - [ ] [#546](backlog/546-link-placeholder-when-no-title.md) Link placeholder when no title is found
+- [ ] [#547](backlog/547-fix-flaky-pending-disablesbuttons-secondclickrunsn.md) Fix flaky Pending_DisablesButtons_SecondClickRunsNothing test
 
 ## Dropped with the terminal UI
 
