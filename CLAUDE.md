@@ -2525,3 +2525,4 @@ Every factory agent reads this file before working on Context. Keep it short and
 - Guard async UI work against disposal: set a disposed flag in Dispose, check it before InvokeAsync or StateHasChanged, and catch exceptions in fire-and-forget tasks.
 - Wrap new comment and doc lines to the width of the lines around them; never leave one very long line.
 - Before you call the build clean, run dotnet build --no-incremental -warnaserror; an incremental build skips the analyzers.
+- In bUnit tests, wait for the page's own loads to finish before the next click or check; WaitForAssertion retries only after a render.
