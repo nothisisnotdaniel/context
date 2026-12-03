@@ -43,8 +43,13 @@ public sealed class ReleaseWorkflowTests
         "MACOS_CERTIFICATE_P12", "MACOS_CERTIFICATE_PASSWORD", "NOTARY_KEY_P8", "NOTARY_KEY_ID", "NOTARY_ISSUER_ID",
     ];
 
+    // 521 AC-5: the macOS upload, retried by gh-retry.sh.
+    private const string MacUploadCommand =
+        "sh .github/scripts/gh-retry.sh release upload \"$TAG\" \"Context-$VERSION-osx-arm64.zip\""
+        + " \"Context-$VERSION-osx-x64.zip\" --clobber";
+
     private const string ViewCommand =
-        "gh release view \"$TAG\" --json isDraft,targetCommitish,assets"
+        "sh .github/scripts/gh-retry.sh release view \"$TAG\" --json isDraft,targetCommitish,assets"
         + " --jq '.isDraft, .targetCommitish, (.assets[] | select(.state == \"uploaded\") | .name)'";
 
     // 272 AC-6: the drafts of this exact tag, listed before the create.
@@ -237,8 +242,8 @@ public sealed class ReleaseWorkflowTests
     }
 
     // 146 AC-10: the Windows job is byte-for-byte what it was before signing came to the macOS job (272 changed it
-    // on purpose: timeout, line-break check, gh-based delta download; 284 added vpk's --icon), and nothing in the
-    // workflow signs a Windows build.
+    // on purpose: timeout, line-break check, gh-based delta download; 284 added vpk's --icon; 521 the upload's
+    // retry through gh-retry.sh), and nothing in the workflow signs a Windows build.
     [Fact]
     public void WindowsJob_IsUnchanged_AndNothingSignsForWindows()
     {
@@ -249,7 +254,7 @@ public sealed class ReleaseWorkflowTests
         string job = workflow[start..end];
 
         Assert.Equal(
-            "6DB8CE316BF3AE08046E14DED18725488E28A39C713A861C40BA80708329558F",
+            "5F0091894B97B0BC826428A7D2F36E49D141AC9A18F295E45DF534A15F633326",
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(job))));
         Assert.All(AllRunScripts(workflow), script =>
         {
@@ -335,8 +340,8 @@ public sealed class ReleaseWorkflowTests
                     + "      - name: Install vpk again\n        run: "),
             "expression in a desktop run" => ReplaceOnce(
                 workflow,
-                "gh release upload \"$TAG\" \"$@\" --clobber",
-                "gh release upload \"${{ needs.release.outputs.tag }}\" \"$@\" --clobber"),
+                "gh-retry.sh release upload \"$TAG\" \"$@\" --clobber",
+                "gh-retry.sh release upload \"${{ needs.release.outputs.tag }}\" \"$@\" --clobber"),
             "credentials kept in a desktop job" => ReplaceNth(
                 workflow, "          persist-credentials: false\n", "          persist-credentials: true\n", 2),
             "desktop job without needs" => ReplaceNth(workflow, "    needs: release\n", string.Empty, 1),
@@ -400,8 +405,8 @@ public sealed class ReleaseWorkflowTests
                 workflow, "--target \"$TARGET\" --draft $PRERELEASE", "--target \"$TARGET\" $PRERELEASE"),
             "second script that publishes" => ReplaceOnce(
                 workflow,
-                "gh release upload \"$TAG\" \"$@\" --clobber",
-                "gh release upload \"$TAG\" \"$@\" --clobber\n          gh release edit \"$TAG\" --draft=false"),
+                "gh-retry.sh release upload \"$TAG\" \"$@\" --clobber",
+                "gh-retry.sh release upload \"$TAG\" \"$@\" --clobber\n          gh release edit \"$TAG\" --draft=false"),
             "prune before publish" => ReplaceOnce(
                 ReplaceOnce(workflow, "      - name: Publish GitHub release\n", "      - name: Prune old prereleases\n"),
                 "      - name: Prune old prereleases\n        continue-on-error: true\n",
@@ -480,6 +485,7 @@ public sealed class ReleaseWorkflowTests
             ".github/scripts/macos-notarize.sh",
             ".github/scripts/release-notes.sh",
             ".github/scripts/macos-entitlements.plist",
+            ".github/scripts/gh-retry.sh",
             "allow-jit only",
             "It fails closed",
             "nothing falls back to the ad-hoc signature",
@@ -1338,6 +1344,13 @@ public sealed class ReleaseWorkflowTests
     [InlineData(".github/scripts/develop-version.sh")]
     [InlineData(".github/scripts/release-pr-version.sh")]
     [InlineData(".github/scripts/old-prereleases.sh")]
+    [InlineData(".github/scripts/gh-retry.sh")]
+    // 521 AC-7: the 29 November failure, the retry and what to do with the leftover draft.
+    [InlineData("Release run 46264808539 (29 November)")]
+    [InlineData("a transient GraphQL failure was masked as \"not found\"")]
+    [InlineData("re-run the failed jobs of run 46264808539")]
+    [InlineData("publishes `v0.2.1-develop.225`")]
+    [InlineData("delete that draft by hand in the GitHub UI instead. Nothing deletes it automatically.")]
     [InlineData("merge commit")]
     [InlineData("`backlog.md`")]
     [InlineData("`backlog/**`")]
@@ -1468,7 +1481,7 @@ public sealed class ReleaseWorkflowTests
             bundle);
 
         Assert.Equal(
-            ["gh release upload \"$TAG\" \"Context-$VERSION-osx-arm64.zip\" \"Context-$VERSION-osx-x64.zip\" --clobber"],
+            [MacUploadCommand],
             Lines(JobScript("desktop-macos", "Upload")));
     }
 
@@ -2151,8 +2164,87 @@ public sealed class ReleaseWorkflowTests
 
             Assert.NotEqual(0, result.Code);
             List<string> log = StubLog(folder);
-            Assert.StartsWith("gh [token] release view v" + version + " ", Assert.Single(log), StringComparison.Ordinal);
+            // 521 AC-6: a failing read is tried 3 times (gh-retry.sh), every other refusal reads once.
+            Assert.Equal(situation == "view fails" ? 3 : 1, log.Count);
+            Assert.All(
+                log,
+                line => Assert.StartsWith("gh [token] release view v" + version + " ", line, StringComparison.Ordinal));
             Assert.DoesNotContain(log, line => line.Contains(" edit ", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 521 AC-5: an upload that fails once with `release not found` (run 46264808539) is retried with the same files,
+    // and the step succeeds.
+    [Fact]
+    public async Task WindowsUploadStep_RetriesAFailedUpload()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            const string Version = "0.2.1-develop.225";
+            WriteReleases(
+                folder,
+                [
+                    "ContextDesktop-develop-Setup.exe", "ContextDesktop-develop-Portable.zip",
+                    "ContextDesktop-" + Version + "-develop-full.nupkg", "releases.develop.json", "assets.develop.json",
+                    "RELEASES-develop",
+                ]);
+
+            ScriptResult result = await RunStep(
+                folder, JobScript("desktop-windows", "Upload"), Version, uploadFails: 1);
+
+            Assert.True(result.Code == 0, "Upload exit " + result.Code + ": " + result.Err);
+            string expected = "gh [token] release upload v" + Version
+                + " Releases/ContextDesktop-develop-Setup.exe Releases/ContextDesktop-develop-Portable.zip"
+                + " Releases/ContextDesktop-" + Version + "-develop-full.nupkg Releases/releases.develop.json"
+                + " Releases/assets.develop.json Releases/RELEASES-develop --clobber";
+            Assert.Equal([expected, expected], StubLog(folder));
+            Assert.Contains("release not found", result.Err, StringComparison.Ordinal);
+            Assert.Contains("gh release failed (try 1 of 3); retrying", result.Err, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 521 AC-6: a read that fails once and then returns a complete draft still publishes it.
+    [Fact]
+    public async Task PublishStep_RetriesAFailedRead()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            const string Version = "1.2.4-develop.7";
+            ScriptResult result = await RunStep(
+                folder,
+                JobScript("publish", "Publish GitHub release"),
+                Version,
+                view: ReleaseView("true", ReleaseTarget, PublishAssets(Version)),
+                viewFails: 1);
+
+            Assert.True(result.Code == 0, "Publish exit " + result.Code + ": " + result.Err);
+            List<string> log = StubLog(folder);
+            Assert.Equal(4, log.Count);
+            Assert.All(
+                log[..2],
+                line => Assert.StartsWith("gh [token] release view v" + Version + " ", line, StringComparison.Ordinal));
+            Assert.Equal(LsRemoteLog(Version), log[2]);
+            Assert.Equal("gh [token] release edit v" + Version + " --draft=false --prerelease", log[3]);
         }
         finally
         {
@@ -2273,16 +2365,19 @@ public sealed class ReleaseWorkflowTests
     {
         string workflow = ReadWorkflow();
 
+        Assert.Contains(MacUploadCommand, JobScript("desktop-macos", "Upload"), StringComparison.Ordinal);
         Assert.Contains(
-            "gh release upload \"$TAG\" \"Context-$VERSION-osx-arm64.zip\" \"Context-$VERSION-osx-x64.zip\" --clobber",
-            JobScript("desktop-macos", "Upload"),
+            "sh .github/scripts/gh-retry.sh release upload \"$TAG\" \"$@\" --clobber",
+            JobScript("desktop-windows", "Upload"),
             StringComparison.Ordinal);
-        Assert.Contains(
-            "gh release upload \"$TAG\" \"$@\" --clobber", JobScript("desktop-windows", "Upload"), StringComparison.Ordinal);
-        Assert.Equal(2, AllRunScripts(workflow).Count(script => script.Contains("gh release upload", StringComparison.Ordinal)));
+        // 521 AC-5: both uploads go through the retry script; no bare `gh release upload` is left.
+        Assert.Equal(
+            2,
+            AllRunScripts(workflow).Count(script => script.Contains("gh-retry.sh release upload", StringComparison.Ordinal)));
+        Assert.DoesNotContain("gh release upload", workflow, StringComparison.Ordinal);
         Assert.All(
             JobRunScripts(workflow, "release").Concat(JobRunScripts(workflow, "publish")),
-            script => Assert.DoesNotContain("gh release upload", script, StringComparison.Ordinal));
+            script => Assert.DoesNotContain("release upload", script, StringComparison.Ordinal));
     }
 
     // 146 AC-9: the release notes header comes from release-notes.sh. Off (or empty) is the text the header file
@@ -2474,7 +2569,7 @@ public sealed class ReleaseWorkflowTests
             "the umask is not put back before macos-app.sh");
         Assert.Contains("trap cleanup EXIT\n", script, StringComparison.Ordinal);
         Assert.Equal(
-            ["gh release upload \"$TAG\" \"Context-$VERSION-osx-arm64.zip\" \"Context-$VERSION-osx-x64.zip\" --clobber"],
+            [MacUploadCommand],
             Lines(JobScript("desktop-macos", "Upload")));
         Assert.Equal("Upload", MacStepNames[^1]);
     }
@@ -3545,10 +3640,11 @@ public sealed class ReleaseWorkflowTests
         List<string> lines = [.. Lines(script).Where(line => !line.StartsWith('#'))];
         Assert.Equal("gh release edit \"$TAG\" --draft=false $PRE", lines[^1]);
         Assert.Single(lines, line => line.Contains("gh release edit", StringComparison.Ordinal));
-        Assert.Equal("INFO=\"$(" + ViewCommand + ")\"", Assert.Single(lines, line => line.Contains("gh release view", StringComparison.Ordinal)));
+        Assert.Equal("INFO=\"$(" + ViewCommand + ")\"", Assert.Single(lines, line => line.Contains("release view", StringComparison.Ordinal)));
         // 272 AC-9: the tag check comes after the asset checks and right before the edit; gh is git's only
         // credential helper and the token is never named in the script (it stays in env).
-        Assert.Equal(3, Regex.Matches(CodeOnly(script), @"\bgh ").Count);
+        // 521: the read runs through gh-retry.sh, so only the credential helper and the edit name gh.
+        Assert.Equal(2, Regex.Matches(CodeOnly(script), @"\bgh ").Count);
         int lsRemote = lines.FindIndex(line => line.Contains("ls-remote", StringComparison.Ordinal));
         Assert.Equal("if ! REFS=\"$(" + LsRemoteCommand + ")\"; then", Assert.Single(lines, line => line.Contains("ls-remote", StringComparison.Ordinal)));
         Assert.True(lsRemote > lines.IndexOf("done"), "the tag check runs after the asset checks");
@@ -3923,14 +4019,23 @@ public sealed class ReleaseWorkflowTests
     /// looks up the line of <paramref name="downloads"/> that starts with the tag (<c>&lt;tag&gt; &lt;exit&gt;
     /// &lt;files…&gt;</c>), creates those files in <c>Releases/</c> and exits with that code (no line: exit 1);
     /// <c>gh api</c> prints <paramref name="drafts"/>, and <c>gh api -X DELETE …/&lt;id&gt;</c> fails for the ids in
-    /// <paramref name="deleteFails"/>; <c>git</c> prints <paramref name="lsRemote"/>.
+    /// <paramref name="deleteFails"/>; <c>git</c> prints <paramref name="lsRemote"/>. The first
+    /// <paramref name="uploadFails"/> <c>gh release upload</c> and <paramref name="viewFails"/> <c>gh release view</c>
+    /// calls print <c>release not found</c> and exit 1 (521). <c>.github/scripts/gh-retry.sh</c> is copied into the
+    /// folder and runs with <c>GH_RETRY_WAIT=0</c>, so no retry waits.
     /// </summary>
     private static async Task<ScriptResult> RunStep(
         string folder, string script, string version, int packExit = 0, string view = "",
         int viewExit = 0, int editExit = 0, string list = "", int listExit = 0, string downloads = "",
         string drafts = "", int draftsExit = 0, string deleteFails = "", string lsRemote = "", int gitExit = 0,
-        int createExit = 0, IDictionary<string, string>? extra = null)
+        int createExit = 0, IDictionary<string, string>? extra = null, int uploadFails = 0, int viewFails = 0)
     {
+        string scripts = Path.Combine(folder, ".github", "scripts");
+        Directory.CreateDirectory(scripts);
+        File.Copy(
+            Path.Combine(RepoRoot, ".github", "scripts", "gh-retry.sh"),
+            Path.Combine(scripts, "gh-retry.sh"),
+            overwrite: true);
         string tools = Path.Combine(folder, ".dotnet", "tools");
         string bin = Path.Combine(folder, "stub-bin");
         Directory.CreateDirectory(tools);
@@ -3949,6 +4054,14 @@ public sealed class ReleaseWorkflowTests
             + "    fi\n"
             + "    cat \"$STUB_DRAFTS\"; exit \"$STUB_DRAFTS_EXIT\" ;;\n"
             + "esac\n"
+            + "if [ \"$1\" = release ] && [ -f \"$STUB_FAILS.$2\" ]; then\n"
+            + "  n=\"$(cat \"$STUB_FAILS.$2\")\"\n"
+            + "  if [ \"$n\" -gt 0 ]; then\n"
+            + "    echo \"$((n - 1))\" > \"$STUB_FAILS.$2\"\n"
+            + "    echo 'release not found' >&2\n"
+            + "    exit 1\n"
+            + "  fi\n"
+            + "fi\n"
             + "case \"$2\" in\n"
             + "  view) cat \"$STUB_VIEW\"; exit \"$STUB_VIEW_EXIT\" ;;\n"
             + "  edit) exit \"$STUB_EDIT_EXIT\" ;;\n"
@@ -4011,7 +4124,11 @@ public sealed class ReleaseWorkflowTests
             ["STUB_DELETE_FAILS"] = StubFile("stub-delete-fails.txt", deleteFails),
             ["STUB_LS_REMOTE"] = StubFile("stub-ls-remote.txt", lsRemote),
             ["STUB_GIT_EXIT"] = Code(gitExit),
+            ["STUB_FAILS"] = Path.Combine(folder, "stub-fails"),
+            ["GH_RETRY_WAIT"] = "0",
         };
+        StubFile("stub-fails.upload", Code(uploadFails));
+        StubFile("stub-fails.view", Code(viewFails));
         foreach (KeyValuePair<string, string> variable in extra ?? new Dictionary<string, string>())
         {
             environment[variable.Key] = variable.Value;

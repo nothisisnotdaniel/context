@@ -1085,7 +1085,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   - **Draft, then publish:** The release is a draft until `publish` runs: `release` creates it, the desktop jobs upload
     into the draft, and `publish` (no `if:`, so it is skipped when a needed job fails) makes it public. Its steps: check
     out, the version re-check, `Publish GitHub release`, `Prune old prereleases`. The publish step reads the release
-    once (`gh release view "$TAG" --json isDraft,targetCommitish,assets`, counting only assets whose `state` is
+    once (`sh .github/scripts/gh-retry.sh release view "$TAG" --json isDraft,targetCommitish,assets`, counting only assets whose `state` is
     `uploaded`) and fails, publishing nothing, unless it is
     a draft whose `targetCommitish` is the release's commit and that holds `Context.<version>.nupkg`, both macOS zips,
     the Windows `Setup.exe`, this version's full `.nupkg` and `releases.<channel>.json`. Then the tag check: `git ls-remote` of `refs/tags/$TAG` (the token only through `gh auth
@@ -1098,6 +1098,17 @@ Every factory agent reads this file before working on Context. Keep it short and
     uploaded first. A draft has no git tag until it is published (develop and release-PR runs); GitHub then creates
     the tag on the draft's commit. Re-running the whole workflow works: the release job deletes this tag's stale draft
     first.
+  - **Retries (job 521):** both Upload steps and the publish step's read run `gh` through
+    `.github/scripts/gh-retry.sh` (POSIX `sh`; up to 3 tries, `GH_RETRY_WAIT` seconds between them, default 20, all
+    digits or refused with exit 2; each failed try prints `gh <subcommand> failed (try <n> of 3); retrying`, the last
+    `gh <subcommand> failed after 3 tries`, exit 1; stdout is only the successful try's). The create, stale-draft
+    delete, edit, list and download calls are not retried. Why: in Release run 46264808539 (29 November) the
+    `desktop-windows` Upload of `v0.2.1-develop.225` ended with `release not found` although the draft existed (the
+    macOS zips had gone into it 23 s earlier); gh looks a draft up by REST (always 404 for a draft) and GraphQL at
+    once and, when both fail, shows only the 404, so a transient GraphQL failure was masked as "not found" and the
+    single, unretried upload failed the run. The leftover draft: re-run the failed jobs of run 46264808539, which
+    uploads the Windows files (`--clobber`) and then publishes `v0.2.1-develop.225`; if a newer develop prerelease
+    has been published by then, delete that draft by hand in the GitHub UI instead. Nothing deletes it automatically.
   - **Versions:** a `develop` push makes a prerelease `X.Y.(Z+1)-develop.<run number>`, one patch above the highest
     release tag (`.github/scripts/develop-version.sh`; `0.0.1-develop.<n>` while there is no tag). A push whose changes
     are all in the root `backlog.md` and/or `backlog/**` (the user stories) is skipped (`paths-ignore`) and makes no
@@ -1127,7 +1138,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     runs without `GH_TOKEN`; no `--token` appears anywhere in the workflow.
     The desktop jobs get version, tag and commit from the `release` job's outputs (job-level `env:` `VERSION`,
     `TAG`; checkout `ref`), re-check the version against SemVer before any `dotnet` call, and upload with
-    `gh release upload "$TAG" ... --clobber`, so re-running a failed desktop job works.
+    `sh .github/scripts/gh-retry.sh release upload "$TAG" ... --clobber`, so re-running a failed desktop job works.
   - **Channels and updater:** two channels. A prerelease version is packed with `--channel develop`, a proper
     release with vpk's default channel (`win`). A copy installed by `Setup.exe` updates itself at start-up
     (`StartupUpdate`, see the desktop layout) from the channel it was installed from; the portable copy and the
@@ -1176,7 +1187,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     and higher prereleases stay. With immutable releases on, GitHub may refuse the delete; the step then only warns.
   - **Rules:** actions pinned to commit SHAs (the same two as `ci.yml`, tag in the trailing comment); no `${{ }}`
     inside a `run:` script: PR fields, refs and the token reach the shell only through `env:` and the runner's own
-    variables. `github.token` is the only credential of every other step than the signing step (the create, publish and prune steps, the Windows `Pack` and the two uploads). The new scripts are POSIX `sh` in the style of `macos-app.sh` (`set -eu`, usage refusal before anything is created, arguments never evaluated, no `set -x`). The three version scripts are Times' (`release-pr-version.sh` differs in one pattern: it refuses every prerelease label, Times' only `-develop`). `ReleaseWorkflowTests.cs` reads `release.yml`
+    variables. `github.token` is the only credential of every other step than the signing step (the create, publish and prune steps, the Windows `Pack` and the two uploads). The new scripts (also `.github/scripts/gh-retry.sh`) are POSIX `sh` in the style of `macos-app.sh` (`set -eu`, usage refusal before anything is created, arguments never evaluated, no `set -x`). The three version scripts are Times' (`release-pr-version.sh` differs in one pattern: it refuses every prerelease label, Times' only `-develop`). `ReleaseWorkflowTests.cs` reads `release.yml`
     only through the small YAML reader `tests/Context.Tests/WorkflowYaml.cs` (block mappings and sequences, plain and
     quoted scalars, `|` and `>` blocks, comments; anything else throws), so reformatting the YAML does not break the
     tests, and it runs the scripts with `bash` (also the Version, `Check version` and create steps, the Windows `Pack` and `Upload` steps and the publish step, against stub `vpk`, `gh` and `git` commands, and the macOS signing step and scripts against stub `codesign`, `security`, `xcrun`, `spctl` and `ditto` that log their calls and can fail or answer `Invalid`; never a real keychain, certificate or Apple account). `/factory release --project Context` opens the release PR.
