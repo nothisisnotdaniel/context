@@ -172,7 +172,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#508](backlog/508-wider-search-box-with-matches-while.md) Wider search box with matches while typing → 492-wider-live-search.e2b34718d0884679b7c0cd70d48a6314
 - [ ] [#313](backlog/313-slim-claude-md-into-docs.md) Slim CLAUDE.md into docs
 - [x] [#526](backlog/526-skip-the-ci-tests-for-backlog.md) Skip the CI tests for backlog and lessons changes (after: factory#85) → 529-skip-the-ci.da57887c35b241bca376c06e082613bf
-- [ ] [#238](backlog/238-stable-tests-and-locked-restore-on.md) Stable tests and locked restore on CI
+- [x] [#238](backlog/238-stable-tests-and-locked-restore-on.md) Stable tests and locked restore on CI → 535-flaky-test-238.3ba3256f84264f7a8a7bb25cdcac76a7
 - [x] [#334](backlog/334-fix-flaky-sensitiveflowtests-markandmakeplain-dirt.md) Fix flaky SensitiveFlowTests.MarkAndMakePlain_Dirty_AskToSaveFirst test → 531-flaky-test-334.4747ae7b8b9b4d718a51be7c68a03175
 - [x] [#335](backlog/335-fix-flaky-open-anyroute-putsitfirst-once.md) Fix flaky Open_AnyRoute_PutsItFirst_Once test → 533-flaky-test-335.61c99a1effbf41dd979e6da4d08b1f56
 - [x] [#353](backlog/353-fix-flaky-record-whileanotheractionisbusy-stilllis.md) Fix flaky Record_WhileAnotherActionIsBusy_StillListed test → 534-flaky-test-353.feb66299f8b74386a2baa8c401e6d4fe
