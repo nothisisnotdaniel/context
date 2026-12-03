@@ -363,7 +363,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#522](backlog/522-drag-cursor-and-drop-indicator-for.md) Drag cursor and drop indicator for pinned notes
 - [x] [#525](backlog/525-make-timing-and-jint-bundle-tests.md) Make timing and Jint bundle tests reliable under load → 539-flaky-test-525.1d1e2b4a5a404c6193c65e33f2b8d027
 - [ ] [#527](backlog/527-changelog-note-per-version-shown-on.md) Changelog note per version, shown on first start
-- [ ] [#529](backlog/529-find-the-one-off-desktop-test.md) Find the one-off Desktop test failure under parallel runs
+- [x] [#529](backlog/529-find-the-one-off-desktop-test.md) Find the one-off Desktop test failure under parallel runs → 540-flaky-test-529.c0840b70e24a422f92d9a1cb73a4d135
 - [x] [#535](backlog/535-release-only-from-main-not-from.md) Release only from main, not from a pushed tag → 524-release-main-only.d634210ed0504e98aea52e1351c62f2c
 - [x] [#536](backlog/536-find-out-why-a-release-run.md) Find out why a Release run on develop failed on 29 November → 521-release-run-not-found.85ba288fff60410d9d112885d5541a13
 - [ ] [#537](backlog/537-switch-between-several-folders.md) Switch between several folders (graphs)
