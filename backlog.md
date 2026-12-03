@@ -171,7 +171,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#507](backlog/507-resizable-and-collapsible-sidebars.md) Resizable and collapsible sidebars → 490-resizable-sidebars.8c566ce65db54dc2bc0011fe4e3162c6
 - [x] [#508](backlog/508-wider-search-box-with-matches-while.md) Wider search box with matches while typing → 492-wider-live-search.e2b34718d0884679b7c0cd70d48a6314
 - [ ] [#313](backlog/313-slim-claude-md-into-docs.md) Slim CLAUDE.md into docs
-- [ ] [#526](backlog/526-skip-the-ci-tests-for-backlog.md) Skip the CI tests for backlog and lessons changes (after: factory#85)
+- [x] [#526](backlog/526-skip-the-ci-tests-for-backlog.md) Skip the CI tests for backlog and lessons changes (after: factory#85) → 529-skip-the-ci.da57887c35b241bca376c06e082613bf
 - [ ] [#238](backlog/238-stable-tests-and-locked-restore-on.md) Stable tests and locked restore on CI
 - [ ] [#334](backlog/334-fix-flaky-sensitiveflowtests-markandmakeplain-dirt.md) Fix flaky SensitiveFlowTests.MarkAndMakePlain_Dirty_AskToSaveFirst test
 - [ ] [#335](backlog/335-fix-flaky-open-anyroute-putsitfirst-once.md) Fix flaky Open_AnyRoute_PutsItFirst_Once test
