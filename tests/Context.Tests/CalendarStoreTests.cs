@@ -269,12 +269,12 @@ public sealed class CalendarStoreTests : IDisposable
         TimeSpan hostileBest = TimeSpan.MaxValue;
         TimeSpan baselineBest = TimeSpan.MaxValue;
         CalendarDay day = null!;
+        CalendarDay baselineDay = null!;
         for (int run = 0; run < 3; run++)
         {
             System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-            CalendarDay baselineDay = baselineStore.Day(Today);
+            baselineDay = baselineStore.Day(Today);
             watch.Stop();
-            Assert.Equal(["Real"], Titles(baselineDay));
             baselineBest = watch.Elapsed < baselineBest ? watch.Elapsed : baselineBest;
 
             watch.Restart();
@@ -287,6 +287,7 @@ public sealed class CalendarStoreTests : IDisposable
             hostileBest.TotalMilliseconds <= HostileSlowdownLimit * baselineBest.TotalMilliseconds,
             $"hostile best of 3 took {hostileBest.TotalMilliseconds:F0} ms, the plain baseline {baselineBest.TotalMilliseconds:F0} ms; "
             + $"the limit is {HostileSlowdownLimit} times the baseline");
+        Assert.Equal(["Real"], Titles(baselineDay));
         Assert.Empty(day.Unreadable);
         Assert.Equal(["Real"], Titles(day));
     }

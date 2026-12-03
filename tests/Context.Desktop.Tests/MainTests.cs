@@ -2475,7 +2475,14 @@ public sealed class MainTests : IDisposable
         // 175/200/238: the note area's panels (links, person, work item, history) load behind Task.Run on their own
         // schedule; each render re-parses the whole markup, so a test that reads the page before they land can
         // compare elements from two renders. Wait until every one that is on the page is in.
-        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".links-panel").TextContent, StringComparison.Ordinal), Wait);
+        cut.WaitForAssertion(
+            () =>
+            {
+                IReadOnlyList<IElement> links = cut.FindAll(".links-panel");
+                Assert.NotEmpty(links);
+                Assert.All(links, p => Assert.DoesNotContain("Loading…", p.TextContent, StringComparison.Ordinal));
+            },
+            Wait);
         foreach (string panel in BackgroundPanels)
         {
             cut.WaitForAssertion(
