@@ -502,7 +502,10 @@ public sealed class ReleaseWorkflowTests
             "the publish job deletes every -develop prerelease below X.Y.Z",
             "This is what makes immutable releases work",
             // 272 AC-11: the concurrency group, the timeouts, stale-draft deletion, the delta base and the tag check.
-            "concurrency group \"release\" (cancel-in-progress: false) covers all three triggers",
+            "concurrency group \"release\" (cancel-in-progress: false) covers both triggers",
+            // 524 AC-7: no tag trigger.
+            "A pushed tag starts no release; proper releases come only from a merged release PR on main",
+            "(develop prerelease, release PR)",
             "a newer run cancels an older pending one",
             "re-run it",
             "Each job has a timeout (release 30 minutes, desktop-macos 60, desktop-windows 45, publish 15)",
@@ -517,6 +520,9 @@ public sealed class ReleaseWorkflowTests
         ];
         Assert.All(expected, text => Assert.Contains(text, flat, StringComparison.Ordinal));
         Assert.DoesNotContain("there is no desktop build", flat, StringComparison.Ordinal);
+        Assert.DoesNotContain("A pushed version tag", flat, StringComparison.Ordinal);
+        Assert.DoesNotContain("three triggers", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("release PR, tag)", flat, StringComparison.Ordinal);
         Assert.DoesNotContain("leaves a release with fewer assets", flat, StringComparison.Ordinal);
         Assert.DoesNotContain("Nothing is signed", flat, StringComparison.Ordinal);
         Assert.DoesNotContain("release-notes-header", workflow, StringComparison.Ordinal);
@@ -582,9 +588,10 @@ public sealed class ReleaseWorkflowTests
         Assert.All(all, script => Assert.DoesNotContain("eval", script, StringComparison.Ordinal));
     }
 
-    // AC-4: pull_request first, then the develop push, then the tag push; one SemVer check after all three.
+    // AC-4, 524 AC-2: pull_request first, then the develop push, then a final else that only refuses; one SemVer
+    // check after them.
     [Fact]
-    public void VersionStep_HasThreeBranches_ThenOneSemVerCheck()
+    public void VersionStep_HasTwoBranchesThenRefusal_ThenOneSemVerCheck()
     {
         string script = VersionScript();
 
@@ -597,10 +604,7 @@ public sealed class ReleaseWorkflowTests
         int tag = script.IndexOf("TAG=\"v$VERSION\"", branch, StringComparison.Ordinal);
         int developTarget = script.IndexOf("TARGET=\"$GITHUB_SHA\"", branch, StringComparison.Ordinal);
         int otherwise = LineIndex(script, "else", branch);
-        int fromRef = script.IndexOf("VERSION=\"${GITHUB_REF_NAME#v}\"", StringComparison.Ordinal);
-        int refTag = script.IndexOf("TAG=\"$GITHUB_REF_NAME\"", StringComparison.Ordinal);
-        int refTarget = script.IndexOf("TARGET=\"$GITHUB_SHA\"", refTag, StringComparison.Ordinal);
-        int fi = LineIndex(script, "fi", refTarget);
+        int fi = LineIndex(script, "fi", otherwise);
         int check = script.IndexOf(SemVerGrep, StringComparison.Ordinal);
 
         Assert.True(pr >= 0, "no GITHUB_EVENT_NAME pull_request test");
@@ -608,10 +612,39 @@ public sealed class ReleaseWorkflowTests
         Assert.True(
             branch < compute && compute < tag && tag < developTarget && developTarget < otherwise,
             "the develop branch must compute VERSION, TAG and TARGET");
-        Assert.True(
-            otherwise < fromRef && fromRef < refTag && refTag < refTarget && refTarget < fi,
-            "a tag push must take VERSION and TAG from the ref and TARGET from GITHUB_SHA");
-        Assert.True(fi < check, "the SemVer check must come after all three branches");
+        Assert.True(otherwise < fi && fi < check, "the SemVer check must come after both branches and the refusal");
+        Assert.Single(Regex.Matches(script, @"^\s*elif ", RegexOptions.Multiline));
+
+        // The final else only refuses: one message to stderr, then exit 1, and nothing else.
+        string[] refusal = [.. script[script.IndexOf('\n', otherwise)..fi]
+            .Split('\n')
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0 && !line.StartsWith('#'))];
+        Assert.Equal(
+            [
+                "echo \"Only a push to develop or a merged release pull request makes a release\" >&2",
+                "exit 1",
+            ],
+            refusal);
+    }
+
+    // 524 AC-2, AC-6: no tag branch is left in the Version step or the workflow; the publish job's tag check stays.
+    [Fact]
+    public void Workflow_HasNoTagTriggerOrTagBranch()
+    {
+        string workflow = ReadWorkflow();
+        string script = VersionScript();
+
+        Assert.DoesNotContain("GITHUB_REF_NAME#v", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("*-develop*)", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("TAG=\"$GITHUB_REF_NAME\"", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"$GITHUB_SHA\" origin/main", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n    tags:", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"v*\"\n", workflow, StringComparison.Ordinal);
+        Assert.False(Map(Map(Map(WorkflowYaml.Parse(workflow))["on"])["push"]).ContainsKey("tags"));
+
+        // AC-6: the publish job still reads refs/tags/$TAG before it publishes.
+        Assert.Contains(LsRemoteCommand, JobScript("publish", "Publish GitHub release"), StringComparison.Ordinal);
     }
 
     // AC-4: the release PR branch re-checks what the job's if: checked, and the merge commit, before the version.
@@ -662,30 +695,115 @@ public sealed class ReleaseWorkflowTests
             "the PR checks must run before dotnet test");
     }
 
-    // AC-4: a pushed tag is refused when it is a -develop tag or not on main, before its version is taken.
-    [Fact]
-    public void VersionStep_TagPushRefusesDevelopTagsAndTagsNotOnMain()
+    // 524 AC-3: an event that is neither a release PR nor a branch push (a tag push, should one ever reach the step)
+    // is refused before anything is written and before git is asked anything.
+    [Theory]
+    [InlineData("push", "tag", "v1.2.3")]
+    [InlineData("push", "tag", "v1.2.3-develop.4")]
+    [InlineData("workflow_dispatch", "", "develop")]
+    public async Task VersionStep_RefusesEveryOtherEvent(string eventName, string refType, string refName)
     {
-        string all = string.Join("\n", RunScripts(ReadWorkflow()));
-        string script = VersionScript();
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
 
-        int otherwise = LineIndex(script, "else", 0);
-        int develop = script.IndexOf("*-develop*)", StringComparison.Ordinal);
-        int main = script.IndexOf(
-            "if ! git merge-base --is-ancestor \"$GITHUB_SHA\" origin/main; then",
-            StringComparison.Ordinal);
-        int fromRef = script.IndexOf("VERSION=\"${GITHUB_REF_NAME#v}\"", StringComparison.Ordinal);
-        Assert.True(otherwise >= 0 && develop > otherwise, "no -develop refusal in the tag branch");
-        Assert.True(main > develop, "no main-ancestor check after the -develop refusal");
-        Assert.True(fromRef > main, "both checks must run before VERSION is taken from the tag");
-        Assert.Contains(">&2", script[develop..main], StringComparison.Ordinal);
-        Assert.Contains("exit 1", script[develop..main], StringComparison.Ordinal);
-        Assert.Contains(">&2", script[main..fromRef], StringComparison.Ordinal);
-        Assert.Contains("exit 1", script[main..fromRef], StringComparison.Ordinal);
+        string folder = NewTempFolder();
+        try
+        {
+            VersionRun run = await RunVersionStep(
+                folder,
+                new Dictionary<string, string>
+                {
+                    ["GITHUB_EVENT_NAME"] = eventName,
+                    ["GITHUB_REF_TYPE"] = refType,
+                    ["GITHUB_REF_NAME"] = refName,
+                    ["GITHUB_SHA"] = ReleaseTarget,
+                    ["GITHUB_RUN_NUMBER"] = "7",
+                },
+                head: ReleaseTarget,
+                tags: "v1.2.2\n");
 
-        int test = all.IndexOf("dotnet test", StringComparison.Ordinal);
-        Assert.True(all.IndexOf("--is-ancestor", StringComparison.Ordinal) < test, "main check before dotnet test");
-        Assert.True(all.IndexOf("*-develop*)", StringComparison.Ordinal) < test, "-develop check before dotnet test");
+            Assert.NotEqual(0, run.Result.Code);
+            Assert.Equal(
+                "Only a push to develop or a merged release pull request makes a release\n",
+                run.Result.Err);
+            Assert.Equal(string.Empty, run.Env);
+            Assert.Equal(string.Empty, run.Output);
+            Assert.Empty(StubLog(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 524 AC-4: a merged release PR and a develop push still write the three values to $GITHUB_ENV and
+    // $GITHUB_OUTPUT.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task VersionStep_ReleasePrAndDevelopPushWriteVersionTagAndTarget(bool releasePr)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            VersionRun run = await RunVersionStep(
+                folder,
+                releasePr ? ReleasePrEnvironment("release v1.2.3") : DevelopPushEnvironment("7", ReleaseTarget),
+                head: ReleaseTarget,
+                tags: "v1.2.2\nv1.2.3-develop.4\n");
+
+            string version = releasePr ? "1.2.3" : "1.2.3-develop.7";
+            Assert.True(run.Result.Code == 0, "Version exit " + run.Result.Code + ": " + run.Result.Err);
+            Assert.Equal(
+                "VERSION=" + version + "\nTAG=v" + version + "\nTARGET=" + ReleaseTarget + "\n",
+                run.Env);
+            Assert.Equal(
+                "version=" + version + "\ntag=v" + version + "\ntarget=" + ReleaseTarget + "\n",
+                run.Output);
+            Assert.Equal(
+                releasePr
+                    ? ["git rev-parse HEAD", "git merge-base --is-ancestor " + ReleaseTarget + " origin/main", "git tag --list v*"]
+                    : ["git tag --list v*"],
+                StubLog(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 524 AC-4: a release PR whose merge commit is not on main, or whose tag already exists, still makes nothing.
+    [Theory]
+    [InlineData(1, "v1.2.2\n")]
+    [InlineData(0, "v1.2.2\nv1.2.3\n")]
+    public async Task VersionStep_ReleasePrRefusesOffMainOrExistingTag(int onMainExit, string tags)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            VersionRun run = await RunVersionStep(
+                folder, ReleasePrEnvironment("release v1.2.3"), head: ReleaseTarget, tags: tags, onMainExit: onMainExit);
+
+            Assert.NotEqual(0, run.Result.Code);
+            Assert.Equal(string.Empty, run.Env);
+            Assert.Equal(string.Empty, run.Output);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     // AC-4: the version is checked against SemVer under LC_ALL=C where it enters, before it is exported.
@@ -713,62 +831,85 @@ public sealed class ReleaseWorkflowTests
         Assert.Equal(3, Regex.Matches(script, Regex.Escape(">> \"$GITHUB_OUTPUT\"")).Count);
     }
 
-    // 272 AC-4: the Version step (tag branch, stub git) refuses a tag or commit with a line feed or carriage return
-    // and writes nothing to $GITHUB_ENV or $GITHUB_OUTPUT; the line-based SemVer check alone would let 'v1.2.3<LF>X=y'
-    // through. A valid tag still writes the six lines.
+    // 272 AC-4, 524 AC-5: the Version step (release PR and develop branches, stub git) refuses a PR title or a
+    // develop commit with a line feed or carriage return and writes nothing to $GITHUB_ENV or $GITHUB_OUTPUT; the
+    // line-based SemVer check alone would let 'v1.2.3<LF>X=y' through. A valid title or commit still writes six lines.
     [Theory]
-    [InlineData("v1.2.3\nX=y", "")]
-    [InlineData("v1.2.3\rX=y", "")]
-    [InlineData("v1.2.3\n", "")]
-    [InlineData("v1.2.3\r", "")]
-    [InlineData("v1.2.3", "\nX=y")]
-    [InlineData("v1.2.3", "\r")]
-    [InlineData("v1.2.3", "")]
-    public async Task VersionStep_RefusesLineBreaksBeforeAnyWrite(string refName, string shaSuffix)
+    [InlineData("pr", "release v1.2.3\nX=y")]
+    [InlineData("pr", "release v1.2.3\rX=y")]
+    [InlineData("pr", "release v1.2.3\n")]
+    [InlineData("pr", "release v1.2.3\r")]
+    [InlineData("pr", "release v1.2.3")]
+    [InlineData("develop", "\nX=y")]
+    [InlineData("develop", "\r")]
+    [InlineData("develop", "\n")]
+    [InlineData("develop", "")]
+    public async Task VersionStep_RefusesLineBreaksBeforeAnyWrite(string trigger, string value)
     {
         if (OperatingSystem.IsWindows())
         {
             return;
         }
 
-        bool valid = refName == "v1.2.3" && shaSuffix.Length == 0;
+        bool releasePr = trigger == "pr";
+        bool valid = !value.Contains('\n', StringComparison.Ordinal) && !value.Contains('\r', StringComparison.Ordinal);
         string folder = NewTempFolder();
         try
         {
-            string env = Path.Combine(folder, "github-env");
-            string output = Path.Combine(folder, "github-output");
-            File.WriteAllText(env, string.Empty);
-            File.WriteAllText(output, string.Empty);
-            ScriptResult result = await RunStep(
+            VersionRun run = await RunVersionStep(
                 folder,
-                VersionScript(),
-                "unused",
-                extra: new Dictionary<string, string>
-                {
-                    ["GITHUB_EVENT_NAME"] = "push",
-                    ["GITHUB_REF_TYPE"] = "tag",
-                    ["GITHUB_REF_NAME"] = refName,
-                    ["GITHUB_SHA"] = ReleaseTarget + shaSuffix,
-                    ["GITHUB_ENV"] = env,
-                    ["GITHUB_OUTPUT"] = output,
-                });
+                releasePr ? ReleasePrEnvironment(value) : DevelopPushEnvironment("7", ReleaseTarget + value),
+                head: ReleaseTarget,
+                tags: "v1.2.2\n");
 
-            Assert.Equal(
-                "git [token] merge-base --is-ancestor " + ReleaseTarget + shaSuffix + " origin/main\n",
-                File.ReadAllText(Path.Combine(folder, "stub.log")));
+            string version = releasePr ? "1.2.3" : "1.2.3-develop.7";
             if (valid)
             {
-                Assert.True(result.Code == 0, "Version exit " + result.Code + ": " + result.Err);
-                Assert.Equal(["VERSION=1.2.3", "TAG=v1.2.3", "TARGET=" + ReleaseTarget], File.ReadAllLines(env));
-                Assert.Equal(["version=1.2.3", "tag=v1.2.3", "target=" + ReleaseTarget], File.ReadAllLines(output));
+                Assert.True(run.Result.Code == 0, "Version exit " + run.Result.Code + ": " + run.Result.Err);
+                Assert.Equal(
+                    "VERSION=" + version + "\nTAG=v" + version + "\nTARGET=" + ReleaseTarget + "\n",
+                    run.Env);
+                Assert.Equal(
+                    "version=" + version + "\ntag=v" + version + "\ntarget=" + ReleaseTarget + "\n",
+                    run.Output);
             }
             else
             {
-                Assert.NotEqual(0, result.Code);
-                Assert.Contains("line break", result.Err, StringComparison.Ordinal);
-                Assert.Equal(string.Empty, File.ReadAllText(env));
-                Assert.Equal(string.Empty, File.ReadAllText(output));
+                Assert.NotEqual(0, run.Result.Code);
+                Assert.Contains("line break", run.Result.Err, StringComparison.Ordinal);
+                Assert.Equal(string.Empty, run.Env);
+                Assert.Equal(string.Empty, run.Output);
             }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 524 AC-5: a develop run number with a line feed or carriage return is refused (by develop-version.sh, before
+    // the Version step's own line-break check) and nothing is written.
+    [Theory]
+    [InlineData("7\nX=y")]
+    [InlineData("7\r")]
+    [InlineData("7\n")]
+    public async Task VersionStep_RefusesRunNumberWithLineBreak(string runNumber)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            VersionRun run = await RunVersionStep(
+                folder, DevelopPushEnvironment(runNumber, ReleaseTarget), head: ReleaseTarget, tags: "v1.2.2\n");
+
+            Assert.NotEqual(0, run.Result.Code);
+            Assert.Contains("is not a positive whole number", run.Result.Err, StringComparison.Ordinal);
+            Assert.Equal(string.Empty, run.Env);
+            Assert.Equal(string.Empty, run.Output);
         }
         finally
         {
@@ -1339,7 +1480,6 @@ public sealed class ReleaseWorkflowTests
     [InlineData(".github/workflows/release.yml")]
     [InlineData("push to `develop`")]
     [InlineData("`release vX.Y.Z`")]
-    [InlineData("`vX.Y.Z` tag")]
     [InlineData("`X.Y.(Z+1)-develop.<run number>`")]
     [InlineData(".github/scripts/develop-version.sh")]
     [InlineData(".github/scripts/release-pr-version.sh")]
@@ -1405,7 +1545,10 @@ public sealed class ReleaseWorkflowTests
     [InlineData("This is what makes immutable releases work")]
     // 272 AC-11: the concurrency group, the timeouts, stale-draft deletion, the published-only delta base, the tag
     // check and the cancelled pending run.
-    [InlineData("concurrency` group `release` (`cancel-in-progress: false`) covers all three triggers")]
+    [InlineData("concurrency` group `release` (`cancel-in-progress: false`) covers both triggers")]
+    // 524 AC-7: two triggers; a pushed tag starts nothing.
+    [InlineData("has two triggers: a push to `develop` and a merged `develop` -> `main` pull request")]
+    [InlineData("A pushed tag starts no release")]
     [InlineData("a newer push cancels an older pending run")]
     [InlineData("re-run the cancelled run")]
     [InlineData("`timeout-minutes` (`release` 30, `desktop-macos` 60, `desktop-windows` 45, `publish` 15)")]
@@ -1433,6 +1576,11 @@ public sealed class ReleaseWorkflowTests
         Assert.DoesNotContain("console app only", text, StringComparison.Ordinal);
         Assert.DoesNotContain("leaves a release with fewer assets", Regex.Replace(text, @"\s+", " "), StringComparison.Ordinal);
         Assert.DoesNotContain("Three jobs", text, StringComparison.Ordinal);
+        // 524 AC-7: no pushed tag makes a release any more.
+        Assert.DoesNotContain("A pushed version tag", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("a pushed `vX.Y.Z` tag", Regex.Replace(text, @"\s+", " "), StringComparison.Ordinal);
+        Assert.DoesNotContain("three triggers", Regex.Replace(text, @"\s+", " "), StringComparison.Ordinal);
+        Assert.DoesNotContain("tag gives its own version", Regex.Replace(text, @"\s+", " "), StringComparison.Ordinal);
         Assert.DoesNotContain("only the root `backlog.md` is skipped", Regex.Replace(text, @"\s+", " "), StringComparison.Ordinal);
         Assert.DoesNotContain("release-notes-header", text, StringComparison.Ordinal);
         Assert.DoesNotContain("builds are only ad-hoc signed", Regex.Replace(text, @"\s+", " "), StringComparison.Ordinal);
@@ -3480,15 +3628,15 @@ public sealed class ReleaseWorkflowTests
         // Exact key sets: no workflow- or job-level env:, defaults:, container: or services: next to the write token.
         Assert.Equal(["concurrency", "jobs", "name", "on", "permissions"], Sorted(root.Keys));
 
-        // 272 AC-2: one run at a time across all three triggers; a running job is never cancelled.
+        // 272 AC-2: one run at a time across both triggers; a running job is never cancelled.
         Assert.Equal(["cancel-in-progress=false", "group=release"], Pairs(root["concurrency"]));
 
         YamlMapping on = Map(root["on"]);
         Assert.Equal(["pull_request", "push"], Sorted(on.Keys));
         YamlMapping push = Map(on["push"]);
-        Assert.Equal(["branches", "paths-ignore", "tags"], Sorted(push.Keys));
+        // 524 AC-1: a pushed tag starts no release, so push has no tags: filter.
+        Assert.Equal(["branches", "paths-ignore"], Sorted(push.Keys));
         Assert.Equal(["develop"], Strings(push["branches"]));
-        Assert.Equal(["v*"], Strings(push["tags"]));
         Assert.Equal(["backlog.md", "backlog/**"], Strings(push["paths-ignore"]));
         YamlMapping pullRequest = Map(on["pull_request"]);
         Assert.Equal(["branches", "types"], Sorted(pullRequest.Keys));
@@ -4204,6 +4352,84 @@ public sealed class ReleaseWorkflowTests
         string.Join("\n", source.Split('\n').Where(line => !line.TrimStart().StartsWith('#')));
 
     private static string VersionScript() => Scalar(Step(ReadWorkflow(), "Version")["run"]);
+
+    /// <summary>What a run of the Version step left: its result and the text of $GITHUB_ENV and $GITHUB_OUTPUT.</summary>
+    private sealed record VersionRun(ScriptResult Result, string Env, string Output);
+
+    /// <summary>The Version step's environment for a merged release PR from develop in this repository (524).</summary>
+    private static Dictionary<string, string> ReleasePrEnvironment(string title) => new Dictionary<string, string>
+    {
+        ["GITHUB_EVENT_NAME"] = "pull_request",
+        ["GITHUB_REF_TYPE"] = "branch",
+        ["GITHUB_REF_NAME"] = "main",
+        ["GITHUB_SHA"] = ReleaseTarget,
+        ["PR_TITLE"] = title,
+        ["PR_MERGED"] = "true",
+        ["PR_HEAD_REF"] = "develop",
+        ["PR_HEAD_REPO"] = "owner/repo",
+        ["MERGE_SHA"] = ReleaseTarget,
+    };
+
+    /// <summary>The Version step's environment for a push to develop (524).</summary>
+    private static Dictionary<string, string> DevelopPushEnvironment(string runNumber, string sha) =>
+        new Dictionary<string, string>
+        {
+            ["GITHUB_EVENT_NAME"] = "push",
+            ["GITHUB_REF_TYPE"] = "branch",
+            ["GITHUB_REF_NAME"] = "develop",
+            ["GITHUB_SHA"] = sha,
+            ["GITHUB_RUN_NUMBER"] = runNumber,
+        };
+
+    /// <summary>
+    /// Runs the Version step through <see cref="RunStep"/> in <paramref name="folder"/>, with the two version scripts
+    /// copied in and a stub <c>git</c> ahead of RunStep's on the PATH: <c>git rev-parse HEAD</c> prints
+    /// <paramref name="head"/>, <c>git merge-base</c> exits <paramref name="onMainExit"/>, <c>git tag --list</c>
+    /// prints <paramref name="tags"/>; every call is logged to <c>stub.log</c> as <c>git &lt;arguments&gt;</c>.
+    /// </summary>
+    private static async Task<VersionRun> RunVersionStep(
+        string folder, IDictionary<string, string> variables, string head, string tags, int onMainExit = 0)
+    {
+        string scripts = Path.Combine(folder, ".github", "scripts");
+        Directory.CreateDirectory(scripts);
+        foreach (string name in new[] { "release-pr-version.sh", "develop-version.sh" })
+        {
+            File.Copy(Path.Combine(RepoRoot, ".github", "scripts", name), Path.Combine(scripts, name), overwrite: true);
+        }
+
+        string bin = Path.Combine(folder, "version-bin");
+        Directory.CreateDirectory(bin);
+        string git = Path.Combine(bin, "git");
+        File.WriteAllText(
+            git,
+            "#!/bin/sh\n"
+            + "printf 'git %s\\n' \"$*\" >> \"$STUB_LOG\"\n"
+            + "case \"$1\" in\n"
+            + "  rev-parse) printf '%s\\n' \"$VERSION_STUB_HEAD\" ;;\n"
+            + "  merge-base) exit \"$VERSION_STUB_ON_MAIN\" ;;\n"
+            + "  tag) cat \"$VERSION_STUB_TAGS\" ;;\n"
+            + "  *) exit 1 ;;\n"
+            + "esac\n");
+        File.SetUnixFileMode(git, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        string tagFile = Path.Combine(folder, "version-tags.txt");
+        File.WriteAllText(tagFile, tags);
+        string env = Path.Combine(folder, "github-env");
+        string output = Path.Combine(folder, "github-output");
+        File.WriteAllText(env, string.Empty);
+        File.WriteAllText(output, string.Empty);
+
+        Dictionary<string, string> extra = new Dictionary<string, string>(variables)
+        {
+            ["PATH"] = bin + ":" + Path.Combine(folder, "stub-bin") + ":" + Environment.GetEnvironmentVariable("PATH"),
+            ["VERSION_STUB_HEAD"] = head,
+            ["VERSION_STUB_ON_MAIN"] = onMainExit.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["VERSION_STUB_TAGS"] = tagFile,
+            ["GITHUB_ENV"] = env,
+            ["GITHUB_OUTPUT"] = output,
+        };
+        ScriptResult result = await RunStep(folder, VersionScript(), "unused", extra: extra);
+        return new VersionRun(result, File.ReadAllText(env), File.ReadAllText(output));
+    }
 
     private static string SmokeScript() => Scalar(Step(ReadWorkflow(), "Smoke check the packed tool")["run"]);
 

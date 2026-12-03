@@ -7,12 +7,11 @@
 # - A merged pull request from develop into main titled "release vX.Y.Z" makes the release vX.Y.Z
 #   (and its tag) on the merge commit (.github/scripts/release-pr-version.sh). Closed-unmerged PRs,
 #   PRs from other branches and fork PRs are skipped by the job's if:.
-# - A pushed version tag vX.Y.Z makes the release for that tag. The tag's commit must be on main,
-#   and -develop tags are refused (those are only made by develop builds).
+# - A pushed tag starts no release; proper releases come only from a merged release PR on main.
 # - After a proper release vX.Y.Z is published, the publish job deletes every -develop prerelease below X.Y.Z
 #   with its tag (.github/scripts/old-prereleases.sh); proper releases and newer prereleases stay. A failed
 #   prune only warns (continue-on-error), the release still counts.
-# - What ships, on every release (develop prerelease, release PR, tag):
+# - What ships, on every release (develop prerelease, release PR):
 #   - the command-line tool as the .NET tool package Context.<version>.nupkg (command context), from the release job;
 #   - the desktop app for macOS as Context-<version>-osx-arm64.zip and Context-<version>-osx-x64.zip (a
 #     Context.app built by .github/scripts/macos-app.sh), from the desktop-macos job;
@@ -30,8 +29,8 @@
 #   This is what makes immutable releases work: GitHub refuses uploads into a published immutable release,
 #   so every asset is uploaded before the release is published. A draft has no git tag yet (develop and
 #   release-PR runs); GitHub creates the tag on the draft's commit when it is published.
-# - One run at a time: the workflow-level concurrency group "release" (cancel-in-progress: false) covers all
-#   three triggers, so two runs never create, upload, publish or prune at once. GitHub keeps only one pending
+# - One run at a time: the workflow-level concurrency group "release" (cancel-in-progress: false) covers both
+#   triggers, so two runs never create, upload, publish or prune at once. GitHub keeps only one pending
 #   run per group: a newer run cancels an older pending one (for example a queued release-PR run); re-run it.
 #   Each job has a timeout (release 30 minutes, desktop-macos 60, desktop-windows 45, publish 15).
 # - Stale drafts: before it creates the draft, the release job deletes every draft of this run's tag (left by
@@ -87,8 +86,6 @@ on:
   push:
     branches:
       - "develop"
-    tags:
-      - "v*"
     paths-ignore:
       - "backlog.md"
       - "backlog/**"
@@ -101,14 +98,14 @@ on:
 permissions:
   contents: write
 
-# One run at a time across all three triggers; a running job is never cancelled (see the header).
+# One run at a time across both triggers; a running job is never cancelled (see the header).
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
   release:
-    # Every push runs; a pull_request event runs only for a merged PR from develop in this repository.
+    # Every push to develop runs; a pull_request event runs only for a merged PR from develop in this repository.
     if: github.event_name == 'push' || (github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -191,20 +188,9 @@ jobs:
             TAG="v$VERSION"
             TARGET="$GITHUB_SHA"
           else
-            # Pushed tag: refuse develop tags and tags whose commit is not on main.
-            case "$GITHUB_REF_NAME" in
-              *-develop*)
-                echo "Tag '$GITHUB_REF_NAME' is a develop tag; only develop builds make those" >&2
-                exit 1
-                ;;
-            esac
-            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-              echo "Tag '$GITHUB_REF_NAME' is not on main; release tags must be made on main" >&2
-              exit 1
-            fi
-            VERSION="${GITHUB_REF_NAME#v}"
-            TAG="$GITHUB_REF_NAME"
-            TARGET="$GITHUB_SHA"
+            # Anything else (a pushed tag cannot start this workflow) is refused before anything is written.
+            echo "Only a push to develop or a merged release pull request makes a release" >&2
+            exit 1
           fi
           # A line break would let a second line past the line-based SemVer check below and into $GITHUB_ENV or
           # $GITHUB_OUTPUT (for example a tag 'v1.2.3<LF>X=y'), so it is refused before anything is written.
@@ -671,7 +657,7 @@ jobs:
               exit 1
             fi
           done
-          # The tag, when it already exists (a pushed tag, or one made by hand), must point at the draft's commit:
+          # The tag, when it already exists (a tag made by hand), must point at the draft's commit:
           # GitHub would publish the draft on the tag as it is. git reads the token from GH_TOKEN through gh,
           # never from argv, and never prompts (GIT_TERMINAL_PROMPT=0). A tag pushed after this check is not caught.
           if ! REFS="$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c 'credential.helper=!gh auth git-credential' ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/tags/$TAG" "refs/tags/$TAG^{}")"; then
