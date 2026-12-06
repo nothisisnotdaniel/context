@@ -22,6 +22,7 @@ internal sealed class DataWatcher : IDisposable
     private FileSystemWatcher? watcher;
     private bool disposed;
     private bool scheduled;
+    private bool firing;
     private Task? refresh;
     private int events;
 
@@ -52,7 +53,7 @@ internal sealed class DataWatcher : IDisposable
         {
             lock (gate)
             {
-                return !scheduled && (refresh is null || refresh.IsCompleted);
+                return !scheduled && !firing && (refresh is null || refresh.IsCompleted);
             }
         }
     }
@@ -240,7 +241,22 @@ internal sealed class DataWatcher : IDisposable
                 return;
             }
 
-            refresh = state.Refresh();
+            firing = true;
+        }
+
+        // Refresh runs outside the gate, as before job 570; only the task it returns is kept, for Quiet.
+        Task? started = null;
+        try
+        {
+            started = state.Refresh();
+        }
+        finally
+        {
+            lock (gate)
+            {
+                refresh = started ?? refresh;
+                firing = false;
+            }
         }
     }
 
