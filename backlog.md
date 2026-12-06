@@ -386,6 +386,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#554](backlog/554-card-layout-in-the-style-of.md) Card layout in the style of the Woday app (after: #553) → 577-card-layout.b1a985f4342b44b99228fc087161d027
 - [h] [#555](backlog/555-look-at-the-cream-theme-on.md) Look at the Cream theme on screen (after: #553)
 - [ ] [#556](backlog/556-card-layout-top-bar-as-a.md) Card layout: top bar as a frame row with a pill search field (after: #554)
+- [ ] [#557](backlog/557-card-layout-sidebar-icon-rows-with.md) Card layout: sidebar icon rows with foldable sections (after: #554)
 
 ## Dropped with the terminal UI
 
