@@ -21,6 +21,16 @@ Read this before you change a workflow, a package or lock file, the strong-name 
 
 ## Hang timeout
 
+- **Watcher tests (job 570):** on macOS fseventsd can hand a write to a `FileSystemWatcher` 20 to 50 s late, or
+  drop it, on a busy machine. So `DataWatcher`, `OpenRequestWatcher` and `ScreenshotFolderWatcher` take their events
+  from an internal `IFolderWatch` made by their `Watches` factory (`FolderWatch.cs`; default `FolderWatch.Real`, one
+  `FileSystemWatcher` with the same folder, subfolder and filter settings as before). Their tests set `Watches` to
+  `FakeFolderWatches.Create` and raise the events of the files they wrote on the test's thread
+  (`FakeFolderWatch.RaiseCreated`/`Changed`/`Deleted`/`Renamed`/`Error`); no test waits on the OS. Real-watcher event
+  tests were dropped (not reliable under load); each class checks that `Watches` defaults to `FolderWatch.Real` and
+  which folder spec it asks for. A negative check waits for `DataWatcher.Quiet`. The burst test retries a try in
+  which raising the events took longer than the debounce, at most `ScaledTiming.Runs` times.
+  `WatcherTestSourceTests` keeps `Task.Delay`, `Thread.Sleep` and `DateTime.Now`/`UtcNow` out of the three files.
 - **Hang timeout (job 491):** both test `.csproj` files set `VSTestBlameHang` `true`, `VSTestBlameHangTimeout` `60s`
   and `VSTestBlameHangDumpType` `none`, so plain `dotnet test` (locally and in CI, `ci.yml` unchanged) aborts a run
   in which a test runs 60 s and prints that test's name; no dump is written. Desktop tests and fakes never block a

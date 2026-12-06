@@ -158,7 +158,8 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     never throws. The lock is held until `Main` exits. `DesktopRequest.IsShow` accepts exactly `show` (optional final
     `\n`/`\r\n`), `TryTake(root, out item, out show)` tells it apart, and the watcher raises `ShowRequested`, which
     `Program.cs` turns into restore-and-raise of the main window on its thread (`SetMinimized(false)`, `SetTopMost`
-    on and off). Tests wait on the watcher's `Processed` count with a bounded `SpinWait`.
+    on and off). Tests wait on the watcher's `Processed` count with a bounded `SpinWait`, after raising the event on a fake
+    watch (job 570, see [Watcher tests](release.md#hang-timeout)).
   - **Attributes and page types:** (job 157) `AttributeParser.Parse` finds `key:: value` lines outside fences (key at
     column 0: a letter, then letters, digits, `-`, `_`, at most 50, lower-cased invariant, directly followed by `::`;
     value trimmed, whitespace runs one space, 1 to 400 chars, so `role::` is no attribute); a key may repeat, pairs

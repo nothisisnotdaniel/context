@@ -206,3 +206,4 @@ Every factory agent reads this file before working on Context. Keep it short and
 - Wrap new comment and doc lines to the width of the lines around them; never leave one very long line.
 - Before you call the build clean, run dotnet build --no-incremental -warnaserror; an incremental build skips the analyzers.
 - In bUnit tests, wait for the page's own loads to finish before the next click or check; WaitForAssertion retries only after a render.
+- In tests, wait for an event or state the code reports, never for a fixed time; a time limit only bounds that wait.

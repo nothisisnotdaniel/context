@@ -443,7 +443,8 @@ ignored). The real parts are macOS only and picked in `Program.cs`: `MacScreenCa
 Pasting): the hotkey line (`DesktopState.IsMac`, injected by `DesktopFixture.IsMac`), the folder status (grey
 `Folder: <path>`, red `Folder not found.`, red `Can't read the screenshot folder setting.`), `input.screenshot-folder-field`,
 `Save folder`, `Remove folder`. Tests: `ScreenshotInboxTests`, `ScreenshotActionsTests`,
-`ScreenshotFolderWatcherTests` (bounded `SpinWait` on `Processed`), with `FakeScreenCapture` and `FakeGlobalHotkey`.
+`ScreenshotFolderWatcherTests` (events from a fake watch, bounded `SpinWait` on `Processed`, job 570), with
+`FakeScreenCapture` and `FakeGlobalHotkey`.
 
 ## Command bar
 

@@ -13,7 +13,7 @@ internal sealed class OpenRequestWatcher : IDisposable
 {
     private readonly object gate = new();
     private readonly string root;
-    private FileSystemWatcher? watcher;
+    private IFolderWatch? watcher;
     private bool disposed;
     private int processed;
 
@@ -32,6 +32,11 @@ internal sealed class OpenRequestWatcher : IDisposable
     public int Processed => Volatile.Read(ref processed);
 
     /// <summary>
+    /// Where the events come from (job 570): <see cref="FolderWatch.Real"/> in the app, a fake in the tests.
+    /// </summary>
+    internal Func<FolderWatchSpec, IFolderWatch> Watches { get; init; } = FolderWatch.Real;
+
+    /// <summary>
     /// Creates <c>.desktop</c> when missing (<see cref="PrivateFile.CreateFolder"/>), starts watching it and handles a
     /// request that is already there. Never throws: a folder that can't be made or watched is left alone.
     /// </summary>
@@ -48,16 +53,15 @@ internal sealed class OpenRequestWatcher : IDisposable
             try
             {
                 PrivateFile.CreateFolder(folder);
-                FileSystemWatcher made = new FileSystemWatcher(folder)
-                {
-                    IncludeSubdirectories = false,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
-                };
+                IFolderWatch made = Watches(new FolderWatchSpec(
+                    folder,
+                    includeSubdirectories: false,
+                    NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size));
                 made.Created += OnEvent;
                 made.Changed += OnEvent;
                 made.Renamed += OnEvent;
                 made.Error += (_, _) => Drain();
-                made.EnableRaisingEvents = true;
+                made.Start();
                 watcher = made;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
@@ -72,7 +76,7 @@ internal sealed class OpenRequestWatcher : IDisposable
 
     public void Dispose()
     {
-        FileSystemWatcher? old;
+        IFolderWatch? old;
         lock (gate)
         {
             disposed = true;

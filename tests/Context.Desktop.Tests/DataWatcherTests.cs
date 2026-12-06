@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Bunit;
 
 namespace Context.Tests;
@@ -9,6 +10,7 @@ public sealed class DataWatcherTests : IDisposable
     private static readonly string Root = Path.Combine(Path.GetTempPath(), "watch-root", "Context");
 
     private readonly DesktopFixture data = new();
+    private readonly FakeFolderWatches watches = new();
 
     public void Dispose() => data.Dispose();
 
@@ -126,32 +128,27 @@ public sealed class DataWatcherTests : IDisposable
     }
 
     // AC-9: a burst of writes to todos.json triggers exactly one refresh, and the panel then shows the new todo.
+    // 570: the events come from a fake source, raised right after the writes. A try only proves one refresh when its
+    // five events all came within the debounce, so a try the machine held up that long starts again with fresh state,
+    // at most ScaledTiming.Runs times.
     [Fact]
     public async Task Watcher_BurstOfWrites_OneRefresh()
     {
-        data.AddTodo("First", DesktopFixture.Today);
-        IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
-        DesktopState state = data.State!;
-        Assert.Equal(1, state.Builds);
-        using DataWatcher watcher = new DataWatcher(data.Root, state);
-        watcher.Start();
-        await Task.Delay(500);
-
-        for (int i = 0; i < 5; i++)
+        List<string> overLong = [];
+        for (int run = 0; run < ScaledTiming.Runs; run++)
         {
-            data.AddTodo($"New {i}", DesktopFixture.Today);
+            using DesktopFixture fresh = new();
+            string? tooLong = await Burst(fresh);
+            if (tooLong is null)
+            {
+                return;
+            }
+
+            overLong.Add(tooLong);
         }
 
-        DateTime until = DateTime.UtcNow.AddSeconds(10);
-        while (state.Builds < 2 && DateTime.UtcNow < until)
-        {
-            await Task.Delay(20);
-        }
-
-        await Task.Delay(1000);
-        Assert.Equal(2, state.Builds);
-        cut.WaitForAssertion(() => Assert.Contains("New 4", cut.Markup), Wait);
-        Assert.Equal(6, cut.FindAll("li.todo").Count);
+        Assert.Fail($"no burst fit the {DataWatcher.Debounce.TotalMilliseconds} ms debounce in {overLong.Count} "
+            + $"tries: {string.Join("; ", overLong)}");
     }
 
     // AC-9: a write to a file the window doesn't show triggers no refresh.
@@ -161,26 +158,133 @@ public sealed class DataWatcherTests : IDisposable
         DesktopState state = data.CreateState();
         Directory.CreateDirectory(data.Root);
         await state.Refresh();
-        using DataWatcher watcher = new DataWatcher(data.Root, state);
+        using DataWatcher watcher = new DataWatcher(data.Root, state) { Watches = watches.Create };
         watcher.Start();
-        await Task.Delay(500);
 
         data.WriteFile("calendar-link.txt", "x");
         data.WriteFile("context.db-journal", "x");
-        await Task.Delay(1500);
+        watches.Last.RaiseChanged("calendar-link.txt");
+        watches.Last.RaiseCreated("context.db-journal");
+        WaitQuiet(watcher);
 
         Assert.Equal(1, state.Builds);
     }
+
+    // 570: the watcher asks for the data folder with its subfolders and the same changes as before the fake source.
+    [Fact]
+    public void Start_WatchesTheRootWithSubfolders()
+    {
+        Directory.CreateDirectory(data.Root);
+        using DataWatcher watcher = new DataWatcher(data.Root, data.CreateState()) { Watches = watches.Create };
+
+        watcher.Start();
+
+        FakeFolderWatch watch = Assert.Single(watches.Made);
+        Assert.True(watch.Started);
+        Assert.Equal(Path.GetFullPath(data.Root), watch.Spec.Path);
+        Assert.True(watch.Spec.IncludeSubdirectories);
+        Assert.Equal(
+            NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size
+                | NotifyFilters.CreationTime,
+            watch.Spec.Filter);
+    }
+
+    // 570: in the app the events come from the real FileSystemWatcher.
+    [Fact]
+    public void Watches_DefaultsToTheRealWatcher()
+    {
+        using DataWatcher watcher = new DataWatcher(data.Root, data.CreateState());
+
+        Assert.Equal(FolderWatch.Real, watcher.Watches);
+    }
+
+    // AC-9: a subpage renamed into place (a temp file moved onto it) refreshes once.
+    [Fact]
+    public async Task Watcher_RenamedSubpage_Refreshes()
+    {
+        DesktopState state = data.CreateState();
+        Directory.CreateDirectory(data.Root);
+        await state.Refresh();
+        using DataWatcher watcher = new DataWatcher(data.Root, state) { Watches = watches.Create };
+        watcher.Start();
+
+        data.WriteFile(Path.Combine("Meetings", "Plan.md"), "p");
+        watches.Last.RaiseRenamed(Path.Combine("Meetings", "Plan.md"), Path.Combine("Meetings", ".Plan.md.tmp"));
+
+        Assert.True(SpinWait.SpinUntil(() => state.Builds >= 2, Wait), $"waited {Wait} for the refresh (Builds >= 2)");
+        WaitQuiet(watcher);
+        Assert.Equal(2, state.Builds);
+    }
+
+    // The watcher broke (an Error event): it drops that watch and refreshes once, since it may have missed changes.
+    [Fact]
+    public async Task Watcher_Error_DropsTheWatchAndRefreshes()
+    {
+        DesktopState state = data.CreateState();
+        Directory.CreateDirectory(data.Root);
+        await state.Refresh();
+        using DataWatcher watcher = new DataWatcher(data.Root, state) { Watches = watches.Create };
+        watcher.Start();
+
+        watches.Last.RaiseError();
+
+        Assert.True(watches.Last.Disposed);
+        Assert.True(SpinWait.SpinUntil(() => state.Builds >= 2, Wait), $"waited {Wait} for the refresh (Builds >= 2)");
+        WaitQuiet(watcher);
+        Assert.Equal(2, state.Builds);
+    }
+
+    // One try of the burst test on its own fixture. Null when it ran (its asserts passed); else why it doesn't count.
+    private static async Task<string?> Burst(DesktopFixture fixture)
+    {
+        fixture.AddTodo("First", DesktopFixture.Today);
+        IRenderedComponent<TodoPanel> cut = await fixture.RenderAsync<TodoPanel>();
+        DesktopState state = fixture.State!;
+        Assert.Equal(1, state.Builds);
+        FakeFolderWatches source = new();
+        using DataWatcher watcher = new DataWatcher(fixture.Root, state) { Watches = source.Create };
+        watcher.Start();
+
+        for (int i = 0; i < 5; i++)
+        {
+            fixture.AddTodo($"New {i}", DesktopFixture.Today);
+        }
+
+        Stopwatch clock = Stopwatch.StartNew();
+        for (int i = 0; i < 5; i++)
+        {
+            source.Last.RaiseChanged(TodoStore.FileName);
+        }
+
+        TimeSpan events = clock.Elapsed;
+        Assert.True(SpinWait.SpinUntil(() => state.Builds >= 2, Wait), $"waited {Wait} for the refresh (Builds >= 2)");
+        cut.WaitForAssertion(() => Assert.Contains("New 4", cut.Markup), Wait);
+        WaitQuiet(watcher);
+        if (events >= DataWatcher.Debounce)
+        {
+            return $"the events took {events.TotalMilliseconds:0} ms";
+        }
+
+        Assert.Equal(2, state.Builds);
+        Assert.Equal(6, cut.FindAll("li.todo").Count);
+        return null;
+    }
+
+    private static void WaitQuiet(DataWatcher watcher) =>
+        Assert.True(
+            SpinWait.SpinUntil(() => watcher.Quiet, Wait),
+            $"waited {Wait} for the watcher to be quiet (no debounce pending, no refresh running)");
 
     // A missing folder is not created by the watcher.
     [Fact]
     public void Start_MissingFolder_NotCreated()
     {
         DesktopState state = data.CreateState();
-        using DataWatcher watcher = new DataWatcher(data.Root, state);
+        using DataWatcher watcher = new DataWatcher(data.Root, state) { Watches = watches.Create };
 
         watcher.Start();
 
         Assert.False(Directory.Exists(data.Root));
+        Assert.Empty(watches.Made);
     }
 }

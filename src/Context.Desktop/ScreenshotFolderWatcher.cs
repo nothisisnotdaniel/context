@@ -64,7 +64,7 @@ internal sealed class ScreenshotFolderWatcher : IDisposable
     private readonly SemaphoreSlim draining = new(1, 1);
     private ConcurrentQueue<string> pending = new();
     private ConcurrentDictionary<string, bool> seen = new(StringComparer.Ordinal);
-    private FileSystemWatcher? watcher;
+    private IFolderWatch? watcher;
     private string? folder;
     private bool started;
     private bool disposed;
@@ -96,6 +96,11 @@ internal sealed class ScreenshotFolderWatcher : IDisposable
 
     /// <summary>How many new paths were handled (imported, skipped or given up on); for tests to wait on.</summary>
     public int Processed => Volatile.Read(ref processed);
+
+    /// <summary>
+    /// Where the events come from (job 570): <see cref="FolderWatch.Real"/> in the app, a fake in the tests.
+    /// </summary>
+    internal Func<FolderWatchSpec, IFolderWatch> Watches { get; init; } = FolderWatch.Real;
 
     /// <summary>True for an extension in <see cref="Extensions"/>, ignoring case.</summary>
     public static bool HasImageExtension(string name) =>
@@ -142,7 +147,7 @@ internal sealed class ScreenshotFolderWatcher : IDisposable
             wanted = null;
         }
 
-        FileSystemWatcher? old = null;
+        IFolderWatch? old = null;
         lock (gate)
         {
             if (disposed || (watcher is not null && string.Equals(folder, wanted, StringComparison.Ordinal)))
@@ -171,7 +176,7 @@ internal sealed class ScreenshotFolderWatcher : IDisposable
 
     public void Dispose()
     {
-        FileSystemWatcher? old;
+        IFolderWatch? old;
         lock (gate)
         {
             if (disposed)
@@ -189,19 +194,16 @@ internal sealed class ScreenshotFolderWatcher : IDisposable
         debounce.Dispose();
     }
 
-    private FileSystemWatcher? TryWatch(string path)
+    private IFolderWatch? TryWatch(string path)
     {
         try
         {
-            FileSystemWatcher created = new FileSystemWatcher(path)
-            {
-                IncludeSubdirectories = false,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
-            };
+            IFolderWatch created = Watches(new FolderWatchSpec(
+                path, includeSubdirectories: false, NotifyFilters.FileName | NotifyFilters.DirectoryName));
             created.Created += OnCreated;
             created.Renamed += OnRenamed;
             created.Error += OnError;
-            created.EnableRaisingEvents = true;
+            created.Start();
             return created;
         }
         catch (Exception e) when (e is IOException || e is ArgumentException || e is UnauthorizedAccessException
@@ -219,7 +221,7 @@ internal sealed class ScreenshotFolderWatcher : IDisposable
     // The watcher broke (for example its buffer overflowed): drop it, so the next Sync starts a new one.
     private void OnError(object sender, ErrorEventArgs e)
     {
-        FileSystemWatcher? old = null;
+        IFolderWatch? old = null;
         lock (gate)
         {
             if (ReferenceEquals(watcher, sender))
