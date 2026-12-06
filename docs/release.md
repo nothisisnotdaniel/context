@@ -1,0 +1,201 @@
+# Release, CI and build rules
+
+Read this before you change a workflow, a package or lock file, the strong-name signing, the hang timeout or a timing test.
+
+## Strong name
+
+- **Strong name:** (job 161) every assembly is public-signed (`PublicSign`) with the committed `Context.snk`, which
+  holds the public key only; no private key exists anywhere, so no real signing happens. Its purpose is that
+  `InternalsVisibleTo` names friends by name and `PublicKey`, so an assembly that only copies a friend's name gets no
+  access to internals. It is not a security boundary: the key is public, anyone can public-sign with it, and .NET does
+  not verify strong-name signatures. `Context.Desktop` suppresses CS8002 (Photino has no strong name); no other project does.
+
+## Package lock files
+
+- **Package lock files:** every project commits its `packages.lock.json` (`RestorePackagesWithLockFile` in
+  `Directory.Build.props`; direct and transitive packages with their `contentHash`; `Context.Core` and
+  `Context.Desktop` list `RuntimeIdentifiers` `osx-arm64;osx-x64;win-x64`, the RIDs `release.yml` publishes, so the
+  lock files hold those runtime sections too). On GitHub Actions (`CI=true`) every restore runs locked
+  (`RestoreLockedMode`), so a lock file that doesn't match fails CI and the release; locally restores update them.
+  A package change has to commit the updated lock files (run `dotnet restore`). `PackageLockTests.cs` checks them.
+
+## Hang timeout
+
+- **Watcher tests (job 570):** on macOS fseventsd can hand a write to a `FileSystemWatcher` 2 to 45 s late, drop
+  writes made before the stream runs, and report a write made just before `Start()` after it. So the three watcher
+  test classes run in `WatcherCollection` (no parallelization) with the watcher's internal `EventSeen` hook set to
+  `WatcherReady.Saw`, and wait through `WatcherReady.WaitLive` (a `.watcher-probe` written every 2 s until reported,
+  bounded) before their first write. A negative check waits for its `.watcher-sentinel` and then `DataWatcher.Quiet`.
+  The burst test calls `WatcherReady.Settle` first and retries a try that doesn't count, at most `ScaledTiming.Runs`
+  times. `WatcherTestSourceTests` keeps `Task.Delay`, `Thread.Sleep` and `DateTime.Now`/`UtcNow` out of the three
+  files.
+- **Hang timeout (job 491):** both test `.csproj` files set `VSTestBlameHang` `true`, `VSTestBlameHangTimeout` `60s`
+  and `VSTestBlameHangDumpType` `none`, so plain `dotnet test` (locally and in CI, `ci.yml` unchanged) aborts a run
+  in which a test runs 60 s and prints that test's name; no dump is written. Desktop tests and fakes never block a
+  thread without a bound: no `.Wait()`/`.WaitOne()` without a timeout, no one-argument `SpinWait.SpinUntil(`, no
+  `.GetAwaiter().GetResult()` without `.WaitAsync(` in its statement (`BoundedWait.Result(task, bound, what)`), no
+  `await` while a `Monitor` is held (`GateHold.Take(gate)` holds it on its own thread); a bound that runs out throws
+  a message naming what it waited for. Recorded JS calls are read on the renderer's dispatcher
+  (`DesktopFixture.JsCalls(identifier?)`, `EditorJs.Calls`), never by enumerating `JSInterop.Invocations` from the
+  test thread. Every event a test fires on an element it found goes through `StaleClick` (`ClickAsync`/`InputAsync`/...,
+  `FireAsync(cut, finder, fire)`, or the blocking `Fire(finder, fire)` instead of bUnit's synchronous `Click()`), which
+  finds the element again when a render dropped its handler; finding and firing inside `cut.InvokeAsync` needs none.
+  Element reference ids are read from the component's field (`ElementRefs.Id<TComponent, TRoot>(cut, path)`), never
+  from the markup's `blazor:elementReference`. `UnboundedWaitSourceTests` checks the waits, the events and the csproj
+  properties.
+
+## Tests under load
+
+- **Tests under load (job 539):** the linear-time checks on hostile input in `PersonParserTests`, `TagParserTests`
+  and `NoteLinkParserTests` use `ScaledTiming.AssertWithin(bound, limit, text, work)` (Context.Tests): up to 5
+  tries, each after a plain reference loop over the same text; it passes on the first try within
+  `ScaledTiming.HostileBound` (2 s, the old bound) or, when longer, `ScaledTiming.HostileLimit` (25) times the fastest
+  reference, so one stall fails nothing.
+  Every Jint engine of the editor-bundle tests comes from `BundleEngine.Create()`: a runaway script stops at
+  `BundleEngine.MaxStatements` (10,000,000 statements per call) instead of a clock, and a regex match at 45 s, below
+  the hang timeout; `BundleEngineTests` checks the count and that no other test file makes its own `Engine`.
+
+## CI
+
+- **CI:** `.github/workflows/ci.yml` (GitHub Actions, `ubuntu-latest`) runs on every push to `develop` and `main`
+  and on every pull request: `dotnet restore --force`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`,
+  at the repo root. `--force` (job 535) re-checks the lock files even when an `obj/` is left over; `CiWorkflowTests`
+  fails on any `dotnet restore` line in `ci.yml` or `release.yml` without it.
+  Read-only token, no secrets, actions pinned to commit SHAs; `CiWorkflowTests.cs` checks the file as text.
+  Two jobs (job 529): `changes` (2 min, full-history checkout) runs `.github/scripts/ci_changes.py`, a copy of the
+  factory's script; `build` (`needs: changes`) runs only when it outputs `tests=true`. It outputs `tests=false` only
+  when every changed file is `backlog.md`, under `backlog/`, or the root `CLAUDE.md` changed only inside `## Lessons`
+  (a push compares `before..GITHUB_SHA`, a pull request from the merge base); any doubt runs the tests, and a skipped
+  `build` still leaves the run green. No `paths` filter, so every pushed commit gets a run. `CiChangesScriptTests.cs`
+  runs the script in temp git repos.
+
+## Release
+
+- **Release:** `.github/workflows/release.yml` (next to `ci.yml` there is no third workflow; `contents: write`; secrets only in the macOS signing step, see Signing)
+  has two triggers: a push to `develop` and a merged `develop` -> `main` pull request titled exactly
+  `release vX.Y.Z`. A pushed tag starts no release; proper releases come only from a merged release PR on main (any
+  other event reaching the Version step is refused). Four jobs: `release` (`ubuntu-latest`), then `desktop-macos`
+  (`macos-latest`) and `desktop-windows` (`windows-latest`, `shell: bash`), which both `needs: release`, then
+  `publish` (`ubuntu-latest`, `needs` all three). Each job has a `timeout-minutes` (`release` 30, `desktop-macos` 60,
+  `desktop-windows` 45, `publish` 15). The workflow-level `concurrency` group `release` (`cancel-in-progress: false`)
+  covers both triggers, so two runs never create, upload, publish or prune at once; GitHub keeps only one pending run
+  per group, so a newer push cancels an older pending run (for example a queued release-PR run): re-run the cancelled
+  run. The Version step and the three `Check version` steps refuse a version, tag or target that holds a line feed or
+  carriage return before anything is written to `$GITHUB_ENV`/`$GITHUB_OUTPUT`. The root `nuget.config` has
+  `<clear />`, the one source `nuget.org` and a `packageSourceMapping` of `*` to it (a second source needs its own
+  patterns). Steps of `release`: check out, set up .NET, Version, `dotnet test -c Release`,
+  `dotnet pack src/Context -c Release -p:Version="$VERSION"`, smoke check, create the GitHub release (notes start
+  with the output of `.github/scripts/release-notes.sh <macos>`, written to `$RUNNER_TEMP/release-notes.md`: how to
+  open the desktop builds), created with `--draft`. Before the create, stale-draft deletion: the step lists the drafts
+  of this exact tag (`gh api "repos/$GITHUB_REPOSITORY/releases" --paginate`, jq `select(.draft == true and .tag_name
+  == env.TAG)`), checks every id is all digits, deletes each (`gh api -X DELETE`, printing `Deleted stale draft <id> of
+  <tag>`) and fails before the create when the list, a check or a delete fails; drafts of other tags stay.
+  - **Draft, then publish:** The release is a draft until `publish` runs: `release` creates it, the desktop jobs upload
+    into the draft, and `publish` (no `if:`, so it is skipped when a needed job fails) makes it public. Its steps: check
+    out, the version re-check, `Publish GitHub release`, `Prune old prereleases`. The publish step reads the release
+    once (`sh .github/scripts/gh-retry.sh release view "$TAG" --json isDraft,targetCommitish,assets`, counting only assets whose `state` is
+    `uploaded`) and fails, publishing nothing, unless it is
+    a draft whose `targetCommitish` is the release's commit and that holds `Context.<version>.nupkg`, both macOS zips,
+    the Windows `Setup.exe`, this version's full `.nupkg` and `releases.<channel>.json`. Then the tag check: `git ls-remote` of `refs/tags/$TAG` (the token only through `gh auth
+    git-credential` as the credential helper, never in argv); when the tag exists and its commit (the peeled `^{}` one
+    when present) is not the draft's, it prints `Tag <tag> points at <sha>, not at <target>; nothing is published` and
+    fails. A tag pushed between that check and the publish is not caught. Only then it runs
+    `gh release edit "$TAG" --draft=false` (plus `--prerelease` for a prerelease version). A failed desktop job leaves
+    an unpublished draft that neither users nor the updater see (re-run the failed job; `publish` then runs). This is
+    what makes immutable releases work: GitHub refuses uploads into a published immutable release, so every asset is
+    uploaded first. A draft has no git tag until it is published (develop and release-PR runs); GitHub then creates
+    the tag on the draft's commit. Re-running the whole workflow works: the release job deletes this tag's stale draft
+    first.
+  - **Retries (job 521):** both Upload steps and the publish step's read run `gh` through
+    `.github/scripts/gh-retry.sh` (POSIX `sh`; up to 3 tries, `GH_RETRY_WAIT` seconds between them, default 20, all
+    digits or refused with exit 2; each failed try prints `gh <subcommand> failed (try <n> of 3); retrying`, the last
+    `gh <subcommand> failed after 3 tries`, exit 1; stdout is only the successful try's). The create, stale-draft
+    delete, edit, list and download calls are not retried. Why: in Release run 46264808539 (29 November) the
+    `desktop-windows` Upload of `v0.2.1-develop.225` ended with `release not found` although the draft existed (the
+    macOS zips had gone into it 23 s earlier); gh looks a draft up by REST (always 404 for a draft) and GraphQL at
+    once and, when both fail, shows only the 404, so a transient GraphQL failure was masked as "not found" and the
+    single, unretried upload failed the run. The leftover draft: re-run the failed jobs of run 46264808539, which
+    uploads the Windows files (`--clobber`) and then publishes `v0.2.1-develop.225`; if a newer develop prerelease
+    has been published by then, delete that draft by hand in the GitHub UI instead. Nothing deletes it automatically.
+  - **Versions:** a `develop` push makes a prerelease `X.Y.(Z+1)-develop.<run number>`, one patch above the highest
+    release tag (`.github/scripts/develop-version.sh`; `0.0.1-develop.<n>` while there is no tag). A push whose changes
+    are all in the root `backlog.md` and/or `backlog/**` (the user stories) is skipped (`paths-ignore`) and makes no
+    prerelease. A release PR takes its version from
+    the title (`.github/scripts/release-pr-version.sh`: a plain `X.Y.Z`, no prerelease label, tag not there yet); the release and its tag are
+    made on the merge commit, and closed-unmerged PRs, PRs from other branches and fork PRs never reach a step. A pushed
+    tag starts no release. The version is checked against SemVer
+    in the Version step and again by the `ValidateVersion` target in `Context.csproj` (`<Version>0.1.0</Version>` there
+    is only the local default).
+  - **What ships:** on every release, three things. (1) The command-line tool as the .NET tool package
+    `Context.<version>.nupkg` (`PackAsTool`, command `context`, written to the ignored `nupkg/` folder). The smoke
+    check installs it from a throwaway nuget.config that knows only the local folder, requires
+    `context --version` to print `Context <version>`, and runs `context tags` on a fresh data folder so a missing
+    SQLite native library fails the release. Nothing goes to nuget.org. (2) The desktop app for macOS:
+    `Context-<version>-osx-arm64.zip` and `Context-<version>-osx-x64.zip`, each a `Context.app` built by
+    `.github/scripts/macos-app.sh <publish-dir> <version> <out-dir>` (Info.plist + all published files in
+    `Contents/MacOS/` + `Contents/Resources/Context.icns`, refusing a publish folder without `Assets/Context.icns`; it neither signs nor zips), then either ad-hoc signed (`codesign -s -`) and zipped with
+    `ditto`, or signed with a Developer ID and notarized (see Signing); the asset names are the same either way. (3) The desktop app for Windows, packed by `vpk` (`--packId ContextDesktop`, `--mainExe
+    Context.Desktop.exe`): `Setup.exe`, the portable zip, this version's full `.nupkg`, a delta `.nupkg` when an
+    earlier published release of the channel came down, and the feed
+    files (`releases.<channel>.json`, `assets.<channel>.json`, `RELEASES*`); never a package of an older version.
+    The delta base is published-only: `Pack` lists `gh release list --exclude-drafts --limit 10` (plus
+    `--exclude-pre-releases` for a proper release), skips lines that are not `v`+SemVer and the run's own tag, and
+    runs `gh release download <tag> --pattern "releases.<channel>.json" --pattern "ContextDesktop-*-full.nupkg"
+    --dir Releases` per tag until one exits 0 with both kinds of file (else `Releases/` is emptied and the next tag
+    tried). With none it warns `No earlier release downloaded; packing without a delta` and still packs; `vpk pack`
+    runs without `GH_TOKEN`; no `--token` appears anywhere in the workflow.
+    The desktop jobs get version, tag and commit from the `release` job's outputs (job-level `env:` `VERSION`,
+    `TAG`; checkout `ref`), re-check the version against SemVer before any `dotnet` call, and upload with
+    `sh .github/scripts/gh-retry.sh release upload "$TAG" ... --clobber`, so re-running a failed desktop job works.
+  - **Channels and updater:** two channels. A prerelease version is packed with `--channel develop`, a proper
+    release with vpk's default channel (`win`). A copy installed by `Setup.exe` updates itself at start-up
+    (`StartupUpdate`, see the desktop layout) from the channel it was installed from; the portable copy and the
+    macOS zips never update. **Trust model:** the macOS app can be signed and notarized, the Windows build is unsigned,
+    and the updater checks no signature (no signature check in the updater; Windows signing is a later backlog
+    item). An update is trusted only as an HTTPS download from this
+    repository's GitHub releases, which only the release workflow writes, so whoever can write a release here can run
+    code on every installed copy. The repository URL is fixed in every installed copy: never rename, transfer or
+    delete the repository or the account while installed copies exist (whoever registers the old name afterwards
+    controls their update feed); ship a build with the new URL first. No token is embedded in the app; while the repository is private the
+    unauthenticated updater finds nothing and stays silent apart from the Settings *Version* section and `.logs/update.log` (job 396). The installer cannot run in `dotnet test`: after a change
+    to the desktop jobs, the next develop run is the real check.
+  - **Signing (macOS only):** the switch is the repository variable `MACOS_SIGNING` (empty, `off` or `on`, exact
+    case). `vars.` appears only as `vars.MACOS_SIGNING` in the job-level `env:` of `release` and `desktop-macos`;
+    scripts and step `if:`s read `env.MACOS_SIGNING`. Each job reads the variable when it starts, so change it only
+    between runs (else the notes can name the other kind of build). The macOS `Check version` step fails on any other value, and
+    `release-notes.sh` refuses it too. Not `on` (the default): the step `Bundle, ad-hoc sign and zip`
+    (`if: env.MACOS_SIGNING != 'on'`) runs as before and no secret is read. `on`: the step `Bundle, sign, notarize and
+    zip` (`if: env.MACOS_SIGNING == 'on'`) runs instead; it is the only place a secret appears (its `env:`, no
+    `GH_TOKEN`): `MACOS_CERTIFICATE_P12` (base64 of the Developer ID Application `.p12`),
+    `MACOS_CERTIFICATE_PASSWORD`, `NOTARY_KEY_P8` (the text of the App Store Connect API key file), `NOTARY_KEY_ID`,
+    `NOTARY_ISSUER_ID`. The step checks that all five are set (one stderr line with the name, never a value), then
+    under `umask 077` (put back before the first bundle is built, so the shipped app keeps the ad-hoc build's file
+    modes) makes a folder in `$RUNNER_TEMP` with the decoded `.p12`, the `.p8` and a new keychain with a
+    random password (`security create-keychain`, `import -P` with the password in argv on the single-use runner,
+    `set-key-partition-list`, `list-keychains -s`), requires exactly one `Developer ID Application:` identity and
+    passes its SHA-1 hash on; a `trap` deletes the keychain and the folder on every exit. Per architecture:
+    `macos-app.sh`, then `.github/scripts/macos-sign.sh <Context.app> <identity> <entitlements>` (every regular file
+    under `Contents/MacOS` except the main executable, then the main executable, then the bundle, each `codesign
+    --force --timestamp --options runtime --entitlements <file> -s <identity>`; never `--deep` for signing, identity
+    `-` refused; then `codesign --verify --deep --strict`; exit 2 sign, 3 verify) with
+    `.github/scripts/macos-entitlements.plist` (one key, `com.apple.security.cs.allow-jit`), then
+    `.github/scripts/macos-notarize.sh <Context.app> <zip> <key.p8> <key-id> <issuer-id>` (`ditto` zip, `xcrun
+    notarytool submit --wait` whose reported status must be `Accepted`, `xcrun stapler staple` and `validate`, `spctl
+    --assess --type execute`, then the final zip again from the stapled app, moved into place last; exit 2 notarize,
+    3 staple, 4 assess, 5 final zip). It fails closed: a failure prints `macOS signing failed: <stage>
+    (<architecture>); nothing is uploaded` (stages `import`, `bundle`, `sign`, `verify`, `notarize`, `staple`,
+    `assess`), leaves no file at that architecture's asset name, starts no later architecture, skips `Upload` and
+    never falls back to ad-hoc, so the release stays an unpublished draft. The signing secrets are reachable by
+    every `develop` push, as the release token is; setting the variable back to `off` (repository admins only)
+    quietly ships ad-hoc builds again. Real signing, notarization and the first start under the hardened runtime
+    cannot run in `dotnet test`: the first develop run with the switch `on` is the real check.
+  - **Pruning:** after a proper release `vX.Y.Z` is published the `Prune old prereleases` step (`continue-on-error`;
+    it runs in `publish`, after the publish step) deletes the
+    `-develop` prereleases with core <= X.Y.Z and their tags (`.github/scripts/old-prereleases.sh`); proper releases
+    and higher prereleases stay. With immutable releases on, GitHub may refuse the delete; the step then only warns.
+  - **Rules:** actions pinned to commit SHAs (the same two as `ci.yml`, tag in the trailing comment); no `${{ }}`
+    inside a `run:` script: PR fields, refs and the token reach the shell only through `env:` and the runner's own
+    variables. `github.token` is the only credential of every other step than the signing step (the create, publish and prune steps, the Windows `Pack` and the two uploads). The new scripts (also `.github/scripts/gh-retry.sh`) are POSIX `sh` in the style of `macos-app.sh` (`set -eu`, usage refusal before anything is created, arguments never evaluated, no `set -x`). The three version scripts are Times' (`release-pr-version.sh` differs in one pattern: it refuses every prerelease label, Times' only `-develop`). `ReleaseWorkflowTests.cs` reads `release.yml`
+    only through the small YAML reader `tests/Context.Tests/WorkflowYaml.cs` (block mappings and sequences, plain and
+    quoted scalars, `|` and `>` blocks, comments; anything else throws), so reformatting the YAML does not break the
+    tests, and it runs the scripts with `bash` (also the Version, `Check version` and create steps, the Windows `Pack` and `Upload` steps and the publish step, against stub `vpk`, `gh` and `git` commands, and the macOS signing step and scripts against stub `codesign`, `security`, `xcrun`, `spctl` and `ditto` that log their calls and can fail or answer `Invalid`; never a real keychain, certificate or Apple account). `/factory release --project Context` opens the release PR.

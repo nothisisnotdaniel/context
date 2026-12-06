@@ -44,7 +44,7 @@ internal static class RemovedConsole
     /// <summary>What <c>Program.cs</c> may not contain: reading keys, the terminal library, the loop, registering.</summary>
     public static readonly string[] ProgramWords = ["ReadKey", "AnsiConsole", "App(", "Register("];
 
-    /// <summary>What <c>CLAUDE.md</c> may not contain.</summary>
+    /// <summary>What <c>CLAUDE.md</c> and the <c>docs/*.md</c> files may not contain.</summary>
     public static readonly string[] ConventionWords =
     [
         "Spectre",

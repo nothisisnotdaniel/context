@@ -11,7 +11,7 @@ namespace Context.Tests;
 /// Checks the release flow: <c>.github/workflows/release.yml</c> (read only through <see cref="WorkflowYaml"/>), the
 /// scripts in <c>.github/scripts/</c> and the Windows pack and upload steps and the publish step (run with
 /// <c>bash</c>, no network; the steps against stub <c>vpk</c>, <c>gh</c> and <c>git</c> commands), the tool packaging in <c>Context.csproj</c>, the Velopack
-/// version in <c>Context.Desktop.csproj</c> and the release entry in <c>CLAUDE.md</c>.
+/// version in <c>Context.Desktop.csproj</c> and the release entry in <c>docs/release.md</c>.
 /// </summary>
 public sealed class ReleaseWorkflowTests
 {
@@ -1018,7 +1018,7 @@ public sealed class ReleaseWorkflowTests
     }
 
     // AC-6: only a plain X.Y.Z comes out. (Times' copy of this script also lets a prerelease label through; here
-    // the one pattern line is tighter, see CLAUDE.md.)
+    // the one pattern line is tighter, see docs/release.md.)
     [Theory]
     [InlineData("release v1.2.3", "", "1.2.3", true)]
     [InlineData("release v0.1.0", "", "0.1.0", true)]
@@ -1474,7 +1474,7 @@ public sealed class ReleaseWorkflowTests
         Assert.True(process.ExitCode == 0, "git check-ignore exit " + process.ExitCode + ": " + error);
     }
 
-    // AC-13: CLAUDE.md describes the release flow, and no longer calls ci.yml the only workflow.
+    // AC-13: docs/release.md describes the release flow, and no conventions file calls ci.yml the only workflow.
     [Theory]
     [InlineData("- **Release:**")]
     [InlineData(".github/workflows/release.yml")]
@@ -1564,11 +1564,12 @@ public sealed class ReleaseWorkflowTests
     [InlineData("`nuget.config`")]
     public void ClaudeMd_DescribesTheReleaseFlow(string expected)
     {
-        string text = File.ReadAllText(Path.Combine(RepoRoot, "CLAUDE.md")).ReplaceLineEndings("\n");
-        int start = text.IndexOf("\n- **Release:**", StringComparison.Ordinal);
-        Assert.True(start >= 0, "CLAUDE.md has no '- **Release:**' entry");
-        int end = text.IndexOf("\n- **", start + 1, StringComparison.Ordinal);
-        string entry = Regex.Replace(text[start..(end < 0 ? text.Length : end)], @"\s+", " ");
+        string release = File.ReadAllText(Path.Combine(RepoRoot, "docs", "release.md")).ReplaceLineEndings("\n");
+        string text = RemovedFeature.ConventionText(RepoRoot).ReplaceLineEndings("\n");
+        int start = release.IndexOf("\n- **Release:**", StringComparison.Ordinal);
+        Assert.True(start >= 0, "docs/release.md has no '- **Release:**' entry");
+        int end = release.IndexOf("\n- **", start + 1, StringComparison.Ordinal);
+        string entry = Regex.Replace(release[start..(end < 0 ? release.Length : end)], @"\s+", " ");
 
         Assert.Contains(expected, entry, StringComparison.Ordinal);
         Assert.DoesNotContain("the only workflow", text, StringComparison.Ordinal);

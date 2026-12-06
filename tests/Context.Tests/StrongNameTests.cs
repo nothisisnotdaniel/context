@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 namespace Context.Tests;
 
 // Architecture test: every assembly is public-signed with the committed public key in Context.snk, and every
-// InternalsVisibleTo names its friend by name and key (see "Strong name" in CLAUDE.md).
+// InternalsVisibleTo names its friend by name and key (see "Strong name" in docs/release.md).
 // Like CoreDependencyTests, it is an exception to "one test class per production class".
 public sealed class StrongNameTests
 {
@@ -124,7 +124,7 @@ public sealed class StrongNameTests
     [Fact]
     public void ClaudeMd_LayoutBulletNamesTheKeyFileAndPublicKey()
     {
-        string bullet = CoreLayoutBullet(File.ReadAllText(Path.Combine(RepoRoot(), "CLAUDE.md")));
+        string bullet = CoreLayoutBullet(File.ReadAllText(Path.Combine(RepoRoot(), "docs", "layout.md")));
 
         Assert.Contains("InternalsVisibleTo", bullet, StringComparison.Ordinal);
         Assert.Contains("Context.snk", bullet, StringComparison.Ordinal);
@@ -173,7 +173,7 @@ public sealed class StrongNameTests
     {
         string[] lines = claudeMd.ReplaceLineEndings("\n").Split('\n');
         int start = Array.FindIndex(lines, l => l.StartsWith("  - `src/Context.Core/`", StringComparison.Ordinal));
-        Assert.True(start >= 0, "CLAUDE.md has no src/Context.Core/ layout bullet");
+        Assert.True(start >= 0, "docs/layout.md has no src/Context.Core/ layout bullet");
 
         int end = start + 1;
         while (end < lines.Length && !lines[end].TrimStart().StartsWith("- ", StringComparison.Ordinal))

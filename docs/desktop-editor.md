@@ -1,0 +1,32 @@
+# Desktop editor bundle
+
+Read this before you change the editor bundle in `src/Context.Desktop/editor/`: code in notes, code blocks, the theme and the Jint test hooks.
+
+## Code in notes, theme and test hooks
+
+Code in notes (job 283): `toggleInlineCode` (`Mod-e`, also `Mod-`` `) and
+`toggleCodeBlock` (`Mod-Alt-c`; touched paragraphs and headings become one block, a block becomes one paragraph per
+line) in `view.js`; typed (job 290): `` `text` `` becomes inline code on the closing backtick (`inlineCodeRule`: no
+empty span, none after a backtick or backslash, none over a chip or code text; the next character is plain), and
+```` ```lang ```` + Space at a line start or Enter on a paragraph that is only ```` ```lang ```` (`enterFence`) makes a
+code block with that `params`. No text is ever escaped on save (`markdown.js` writes `node.text` as is; the parser
+keeps `\*` and `&amp;` as their source characters through `keep_escapes`, so they show raw and round-trip). The two toggles are also run by the `div.format-bar` toolbar (`EditorInterop.ToggleInlineCodeAsync` /
+`ToggleCodeBlockAsync`, shown only while mounted and not locked). Enter in a code block is a newline (also in a list
+item); Tab in a code block (job 447, `indentCode`/`outdentCode` before the list bindings, also inside a list item) adds two spaces at the caret or at the start of each touched line and Shift-Tab removes up to two spaces or one tab; Esc there lets the next Tab or Shift-Tab move focus on (`escapePlugin`; test hook `keySequenceMarkdown`); the block input rules carry `inCodeMark = false`. `src/highlight.js` (DOM-free; `lowlight` 3.3.0 MIT and
+`highlight.js` 11.11.2 BSD-3, only the 11 languages of its `Languages` table, no auto-detection) gives `tokens(text,
+lang)`, drawn as class decorations by the `codeHighlight` plugin for the blocks `changedCodeBlocks` names (over
+20,000 chars stay plain). Long code lines wrap at the block's edge (job 438: `pre-wrap` +
+`overflow-wrap: anywhere`, also in `NoteHtml`; display only, text, Markdown and Copy unchanged). The non-Mermaid code-block view has a header with `select.code-language` (replaces the first
+params word, one undo step) and `button.code-copy` (`copyText`: clipboard, else `execCommand("copy")`). Colours are
+the `--code-*` variables in the theme blocks of `app.css`. Theme (job 341, `src/theme.js`): `setTheme(name)` sets
+`data-theme` on `document.documentElement` for `light`/`dark` and removes it otherwise; `app.css` has
+`:root[data-theme="light"]` (`color-scheme: light`, the first `:root {` block's light variables),
+`:root[data-theme="dark"]` (`color-scheme: dark` and the same dark variables as the media block, kept equal by
+`DesktopSourceTests`) and `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {…} }`; no other
+`.css` under `wwwroot/` (but `commandbar/`, which follows the OS) or `editor/src/` queries `prefers-color-scheme`,
+and text fields use `color-scheme: inherit`. Each Mermaid render message carries `theme` (`currentMermaidTheme()`:
+`mermaidTheme(dataTheme, prefersDark)`, a pure test hook: `dark` for `data-theme="dark"`, or no `data-theme` and a dark
+system, else `default`); the frame re-initializes Mermaid per render with it, anything but `dark` counting as
+`default`. Drawn diagrams are not redrawn on a change. Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` is typed first; the key runs `editorKeys`, then `baseKeymap`)
+and `typedAtMarkdown` (`⟦ ⟧` mark the selection, a lone `⟦` the caret), `changedCodeBlocksJson`, `tokensJson`,
+`languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a promise.

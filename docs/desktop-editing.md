@@ -1,0 +1,223 @@
+# Desktop: editing, meeting and daily notes, day end and briefing
+
+Read this before you change the note editor, auto save, meeting or daily notes, the day's end, Times corrections or the morning briefing.
+
+## Editing
+
+**Editing:** clicking a note name (`NotesPanel` button), a link or `/open` in the palette shows `NoteEditor` in the
+main region (`Main` keeps the open name; a dirty editor saves first, job 203, and asks `Discard changes to <name>?`
+only when that save failed). `NoteEditor`
+reads through `DesktopState.ReadForEdit` (`NoteStore.ReadForEdit` -> `EditableNote`: text with `\n`, raw-byte
+SHA-256 `Version`, CRLF and BOM flags; job 271: `HadCrlf` is the most common ending (a tie goes to the first
+break), `LineCrlf` one flag per `\n` for a mixed file, `null` when uniform; `LineEndings.Read`/`Apply` is the one
+place for endings, used by `NoteStore` and `SensitiveSession`: lines `TextDiff.Lines` marks `Same` keep their
+ending, added lines and a `TooDifferent` diff get the majority), mounts the page editor through `EditorInterop`
+(the only class that touches
+`IJSRuntime`; `[JSInvokable]` `OnTag`/`OnLink`/`OnPerson`/`OnAttachment`/`OnWebLink` only navigate (`OnWebLink` raises `WebLinkClicked`, `NoteEditor.OnOpenWebLink`), `OnDrop` only raises `FilesDropped`, `OnChanged` only raises `Changed`) and saves through
+`DesktopActions.SaveNote` -> `NoteStore.SaveIfUnchanged` (unchanged text writes nothing; version re-checked before
+the move; per-line endings and BOM kept, `saved` has the flags of the bytes written; temp file mode `0600`).
+
+## Auto save
+
+**Auto save** (job 203): `view.js` calls `OnChanged` on every
+`docChanged` transaction; each `Changed` restarts the pause (`IAutoSavePause`, real `AutoSavePause.Pause` = 1 s,
+tests `FakeAutoSavePause.Elapse()`), and when it elapses a dirty editor saves. `NoteEditor.SaveAsync(bool auto)` is
+the one save path, serialized by a `SemaphoreSlim` (cancels the pending pause, waits for a running save): grey
+`Saving…`, then grey `Saved.` (auto) or accent `Saved <name>.` (Ctrl/Cmd+S, `/save`, `LockOpen`); a
+refusal or failure shows its red text, keeps the text (no remount) and starts no new save without a new edit; an
+auto save refused as `Busy` restores the previous status and waits for the next pause. After `Done` the editor is
+marked clean only through `ContextEditor.markCleanIf(element, markdown)` (compare and mark in one JS turn), so text
+typed during a save stays dirty and saves after the next pause. The pause is cancelled on reload, `ShowSavedAsync`,
+an explicit save and dispose; an unedited note is never saved. `SaveFirstAsync()` (true when nothing unsaved is
+left) is what `Main` calls before leaving the note (`KeptUnsaved`: `RequestOpen`, mentions, `/today`, `/briefing`,
+`/meeting`) and before every `Save <name> first.` refusal; the source rule that only bound handlers call a method
+that calls `Actions` exempts exactly `SaveFirstAsync`/`AutoSaveAsync` -> `SaveAsync`, and `SaveAsync` counts as
+bound only through the bound key handler `Save` (Ctrl/Cmd+S). Window close: `Program`'s
+closing handler asks the singleton `CloseGuard` (wired by `Main` through `Attach`/`Detach`, `HasUnsaved` read
+without the dispatcher): with unsaved changes it cancels the close, saves first asynchronously and closes once
+through the window thread (`PhotinoWindow.Invoke`), or shows `Discard changes to <name>?` (Discard closes, Cancel
+keeps the window). `DesktopActions.SaveNote(opened, text, auto)`: an auto save keeps a history version only when the
+note has none or its newest is at least `AutoVersionGap` (5 min, history clock; `NoteHistory.KeptWithin`). While the page's editor differs from the saved text, a
+`span.dirty-dot` (`role="img"`, `Unsaved changes`) shows right after the note title: the page calls
+`EditorInterop.OnDirty(bool)` only when that state flips (`DirtyChanged`), a `Done` save and a reload clear it, and
+it is display only (every decision still asks `IsDirtyAsync`). Tag and note-link chips are tab stops (`chipDom` in
+`schema.js`: `tabindex="0"`, role `button` / `link`, a `:focus-visible` ring in `editor.css`), and a bare Enter on a
+focused chip (`opensChip` in `view.js`) calls the same `OnTag` / `OnLink` as a click; every other key on a chip
+reaches no keymap. Open and save both stop at `NoteStore.MaxEditBytes` (5 MB of plain
+file bytes, read through `BoundedFile`): a bigger or non-seekable note can't be opened (`Can't read <name>.`), a save
+that would be bigger is refused, and a file that grew past it counts as changed on disk. New components are styled
+in `app.css`; `editor.css` holds only `.note-editor-body` and ProseMirror's own classes. `TagPanel` lists `DesktopState.NotesWithTag`. `CommandPalette` (Ctrl/Cmd+K) ranks
+`/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/glossary`, `/import`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
+in Levenshtein score are ordered by `SwapDistance`, which counts an adjacent swap as one edit, so `/opne` runs `/open`).
+`QuickSwitcher` (Ctrl/Cmd+P, job 364; `div.dialog.switcher` like the palette, opened by `Main.OpenSwitcher` under
+the palette's guards and never with the palette, which in turn doesn't open over it) lists `NoteSwitcher.Match`
+(Core, pure: the trimmed query's non-whitespace characters in order, `OrdinalIgnoreCase` per char; recent, then
+pinned, then the rest with a one-run match first, then by name; at most `MaxRows` 50) over `Snapshot.Notes` plus
+`Snapshot.Sensitive` (a sensitive row shows `locked`); Enter or a click opens through `RequestOpen`, a query that
+matches nothing offers `Create "<query>"` (`Actions.CreateNote`, as `/new`), Esc or a backdrop click closes and
+focus returns to `.layout` (`tabindex="-1"`). The bundle swallows `Mod-p`/`Ctrl-p` and `index.js` prevents the
+default of Ctrl/Cmd+P (no Alt/Shift) on `globalThis`, so the web view never prints.
+`/todo every <weekday|day|month> <text>` (job 168) adds a recurring todo (`TryParseRepeat`, then `AddTodo`), accent
+`Added: <text>`; a missing or bad unit or missing text is red `Type /todo every <weekday|day|month> <text>.`; a bad
+date stays red `Type /todo <yyyy-MM-dd|today|tomorrow> <text>.`. `/done <text>` picks among `Snapshot.Todos` with
+`TodoPicker.Pick` (blank: red `Type /done <text>.`; unreadable list: `TodosUnreadableText`; then the CLI's red
+texts) and opens `TodoPanel`'s `Mark this todo done? <text>` dialog; nothing is written before Confirm.
+`/new <title> [--template <name>]` (job 165): the first whitespace-separated `--template` token (ignoring case)
+splits the trimmed title from the trimmed template name and calls `DesktopActions.CreateNoteFromTemplate(title,
+template)` (`NoteTemplates.Prepare` with the injected local clock, then `CreateWithText`; the Templates texts, no
+key-store call); Done opens the note through `RequestOpen` with accent `Created <name>`, else the red text; a blank
+title or template is red `Type /new <title> --template <template>.`; without the token `/new` is unchanged.
+`/today` (argument ignored; the top bar's `Today` button runs the same `Main.ShowToday`, job 216) asks `Discard changes to <name>?` first when another note has unsaved changes (not
+when the open note is today's note itself: the editor stays as it is, unsaved text included), then
+calls `DesktopActions.OpenDailyNote()` and opens the note (a sensitive one through the unlock flow), with the
+accent `Created <name>` after a create and the red failure text otherwise. With today's note already open it keeps
+the editor and only closes a shown page (Triage, People, Tags, Settings, Appointment).
+`/meeting [<number>|<H:mm>|<title>]` (jobs 167, 381) picks the appointment from the shown `Snapshot.Current`
+through `DesktopActions.SelectMeeting` (`MeetingNote.Select`, the CLI's rules and texts; numbered as `context
+current` numbers them, the desktop no longer shows the numbers, job 216) and works like `/today` through
+`DesktopActions.OpenMeetingNote(appointment)`; an all-digits argument that is no valid number is red
+`Type /meeting [<number>|<H:mm>|<title>].`, the CLI's texts in red otherwise, a failed write red `Can't write
+<name>.`. When the note was just created (also after a discard), the appointment is timed and
+`DesktopState.TimesCommandFound` is true, a `ConfirmDialog` asks `Book <name> at <H:mm> in Times?` (`Book`/Cancel,
+Escape cancels, nothing runs); `Book` calls `DesktopActions.BookMeeting(appointment, note, confirmation)`
+(`NotConfirmed` without one, all-day refused) with the CLI's arguments through the injected `ITimesRunner` and
+shows accent `Booked <H:mm> <name> in Times.` or the CLI's failure text in red. The appointment page's create
+link offers no booking.
+`/briefing` (job 172, hint `Open today's briefing`, argument ignored) works like `/today` through
+`DesktopActions.OpenBriefing()` (`BriefingName()` for the unsaved-changes check): accent `Created <name>` after a
+create, red `briefings is sensitive, so no briefing can be written.` (`BriefingSensitiveText`) or
+`Can't write <name>.` (`BriefingFailedText`).
+
+## Meeting note
+
+**Meeting note:** `MeetingNote` (Core) names the note `Meetings/<title part>/yyyy-MM-dd` (job 220; local start
+date, invariant). `TitlePartFor`: the one-line title with `/ \ : * ? " < > |` and control characters as spaces,
+collapsed, trimmed, cut to `MaxTitlePart` (100) without splitting a surrogate pair, trailing `.md`, dots and spaces
+stripped, then leading dots and spaces; a part `ValidateTitle` still refuses (a Windows-reserved stem) becomes
+`Meeting <part>` (cut and trimmed again), an empty one `Meeting`; always valid and equal to `NormalizeTitle`.
+`LegacyNameFor` keeps the old top-level `yyyy-MM-dd <title>` rule (89-character cut, leading dots kept);
+`IsNoteOf(appointment, name)` is true for either name, ignoring case (the desktop's unsaved-changes checks for
+`/meeting` and `Create a new note`). `Format` writes `# yyyy-MM-dd`, `#meeting`, `- Title:`, `- Time:`
+(`MeetingNote.Time`), `- Location:` (only when set), `- Attendees:` (`@[name]` mentions, or `none`) and, since
+job 381, empty `## Notes`, `## Decisions` and `## Actions` sections (`SectionsText`; todos under Actions are
+ordinary note todos).
+`Ensure(notes, appointment)` returns `Existing` for an existing new-style note (any case), else `Existing` or
+`Sensitive` for a top-level legacy note, all without writing; else it creates the missing `Meetings`
+(`# Meetings\n`) and `Meetings/<part>` (`# <part>\n`) through `Create`/`CreateChild` (existing ones in any case are
+reused, their spelling kept) and the note through `CreateChild` (a race counts as existing). A sensitive
+top-level `Meetings` throws a plain `IOException` (the `Can't write <name>.` line). Existing legacy notes are
+never moved. **Carry-over** (job 245, `MeetingCarryOver.cs`): only when `Ensure` creates the note, it appends
+`MeetingCarryOver.Section` for the previous occurrence: `Previous(notes, meetingPage, date)` is the latest direct
+subpage of the same `Meetings/<part>` page (any case) titled exactly `yyyy-MM-dd` (a real date) before the day;
+`Extract(markdown)` gives, in line order, every open `NoteTodoParser` todo and checkbox (`Parse` plus
+`ParseCheckboxes`, job 329; `Raw`, leading spaces/tabs removed), every `ParseCarried` line (job 330) as `- [ ] `
+and the text after its marker as written (also inside an Open points section, once)
+and the lines of every ATX `Open points` section (ignoring case, outside fences, up to the next heading of the same
+or higher level outside fences; copied as written without its heading, outer blank lines dropped; a todo in it once),
+`\r` dropped; `Section(name, lines)` writes `\n## From last time\n\nFrom [[<name>]]:\n\n` (plain `From <name>:`
+for a name with `[`, `]`, `#` or a backtick) and at most `MaxLines` (200) lines, then `- … and <k> more in the
+previous note.`. The previous note is read through `BoundedFile` at `MaxPreviousBytes` (1 MiB), never written; too
+large, unreadable (`IOException`, `UnauthorizedAccessException`) or nothing open: no section. `Ensure`'s
+`beforeReadPrevious` is the test hook. **Topics** (job 253): `Ensure(..., topics)` writes, only when it creates the
+note and the list is non-empty, `TopicsSection(topics)` before the carry-over: `\n## Topics\n\n`, then
+`- @[<Person>]: <OneLine text> (from [[<note>]])` per topic (plain `(from <note>)` for a name with `[`, `]`, `#` or
+a backtick), at most `MeetingCarryOver.MaxLines` (200), then `- … and <k> more.`; null or empty: today's bytes. `Today(calendar, feed, day)` gives the numbered list (`CurrentView` order: files plus feed).
+
+## Daily note
+
+**Daily note:** `DailyNote` (Core) names the note `yyyy-MM-dd` (invariant) for the local day. `Ensure(notes, day,
+compose)` returns `Existing` or `Sensitive` for a note of that name without calling `compose` or writing, else
+creates the top-level note through `CreateWithText` (a `NoteExistsException` race counts as existing).
+`Compose` writes `# <name>`, `## Appointments` (`CurrentView.Time` lines, `(no title)`, ` (<location>)`,
+`- No appointments.`, unreadable calendar files and a failed feed as lines) and `## Todos` (open todos due on or
+before the day, overdue ones with ` (due yyyy-MM-dd)`, `- Nothing due.` or `- Can't read todos.json.`); every
+inserted text is one line; it shares `Fetch`, `FeedEvents` and `DueOn` with `CurrentView` and never opens
+`context.db`. An existing daily note is never read, changed or replaced (except by the day's end below).
+
+## Day's end
+
+**Day's end** (job 171, Core `TimesDay.cs`, `DayEnd.cs`, `SettingsStore.cs`): `TimesFolder.Resolve(value)` gives
+the Times app's data folder from `TIMES_DATA_DIR` (absolute, no whitespace at either end; `null`/empty:
+`<ApplicationData>/Times`; anything else `null`). `TimesDay.Read(folder, day)` reads `<folder>/yyyy-MM-dd.json`
+read-only through `BoundedFile` (64 KiB, BOM dropped, duplicate properties refused; never throws): `Missing`,
+`Unreadable`, `Absence` or `Entries` (Times' entries format or the legacy `arrival`/`leaving` one) with `Arrival`,
+`Leaving`, `HasLeft`, `WorkTime`, `IsWorking`, `WorkTimeAt(now)` (job 277) and `Groups` (per work item or name, in first-booked order). Nothing in
+Context ever writes into the Times folder; the desktop's Times panel (job 383) and `meeting --book` only run `tm`
+through `ITimesRunner`, which writes it. `DayEnd(notes, todos, calendar, feed, timesFolder, settings?)`: `RefreshWorked(D)` replaces
+or adds D's `## Worked` section (`- Arrived HH:mm, left HH:mm, worked h:mm`, a missing arrival `--:--`, one line
+per group; or the missing/unreadable/absent/not-left line), creating the daily note through `DailyNote.Ensure`;
+`RefreshStandup(D, zone)` (job 265) replaces or adds D's `## Standup` section (`## Standup\n\n` + `Standup.Compose`)
+the same way (never for a sensitive D). **Standup:** `Standup.Compose(todos, calendar, feed, timesFolder, today,
+zone[, out todosUnreadable])` (Core, read only) gives `Yesterday (<last workday>)` (`Standup.LastWorkday`: the
+latest of today-1..today-7 with Times entries, an unreadable file met first, else the latest Monday to Friday
+with `- No Times bookings in the last 7 days.`; the groups as `DayEnd.FormatGroup`, then `- Done: <text>` for todos
+done (local date in zone) from that day to yesterday, oldest first; else `- Nothing logged.`), `Today` (the daily
+note's appointment lines via `DailyNote.AppendAppointmentLines` without `- No appointments.`, then the due
+non-waiting todos as in `## Todos`; else `- Nothing planned.`) and `Blocked` (every open waiting-for todo, `- Person:
+Rest (follow up yyyy-MM-dd)`, `- Person (follow up …)` when there is no rest; else `- Nothing blocked.`), blank lines
+between blocks; a bad `todos.json` puts `- Can't read todos.json.` in place of each block's todo lines.
+`MoveTodos(D)` calls `TodoStore.MoveDue(D, D+1)` (open todos due on or before D get due D+1, id/created/repeat
+kept, one write, none when nothing is due) and appends `- <text>` lines to `## Moved to tomorrow` in D's note and
+`## Moved from <D>` in D+1's (created after the move); `CloseDay(D)` does both. Every edit is `ReadForEdit` +
+`SaveIfUnchanged` with 3 retries; a sensitive D (or D+1 for the move) is never read or written.
+`AutoClose(today, now)` (only with a `SettingsStore`): `<root>/settings.json` `{"dayEnd":{"worked":
+"yyyy-MM-ddTHH:mm","moved":"yyyy-MM-dd"}}` (other properties kept, temp file + move, a broken file is never
+overwritten and stops the run) records each step before it runs: catch-up for yesterday (left, not yet moved),
+today's Worked refresh once per new leaving that is not later than `now`, and today's move once at a leaving at or
+after `EveningCutoff` (17:00) when tomorrow is not sensitive. Manual runs (`CloseDay`, the CLI, the button) never
+touch `settings.json`. **Saved searches** (job 207) live in the same file: `"savedSearches":[{"name":"…","query":"…"}]`
+in saved order (`SettingsStore.ReadSavedSearches`/`SaveSavedSearches`, `SavedSearch(Name, Query)`; rules in
+`SavedSearches`: name trimmed with whitespace runs collapsed, 1 to `MaxNameLength` (50) chars, no control
+or format characters (bidi marks, zero-width) or lone surrogates, unique ignoring case; query a valid tag filter of at most 200 chars or a full-text text of 3 to 200;
+at most `MaxCount` (50)). A non-array, an item that isn't an object with exactly string `name` and `query`, or a
+broken rule throws `SettingsStoreException`; a saved-search write re-checks `dayEnd` and `savedSearches` and never
+overwrites a broken file. Every write uses relaxed JSON escaping (non-ASCII as is) and throws
+`SettingsTooLargeException` (an `IOException`), writing nothing, when the file would be over 64 KiB. `ReadDayEnd`/`SaveDayEnd` ignore and keep `savedSearches`. `DesktopActions.SaveSearch(name,
+query)` (texts `Type a name for the search.`, `A search name can be at most 50 characters, without control
+characters.`, `Can't save that search.`, `A saved search named <name> already exists.`, `Can't save more than 50
+searches.`, `settings.json would be over 64 KiB. Nothing was saved.`, Failed `Can't read settings.json. Nothing was saved.`, Done `Saved search <name>.`) and
+`RemoveSavedSearch(name)` (ignoring case; a name that can't be normalized is gone; Refused/`Missing` `That saved search is gone. Nothing was done.`, Done
+`Removed saved search <name>.`) are the only writers. End the day (`end-day`) is the first item of the More actions menu while today's daily note is open (job 216, plain
+and sensitive alike; job 200 had it on the dashboard). `Main.RunPageAction("end-day")` saves unsaved editor text
+first (a failed save is red `Save <name> first.` and nothing is written), calls
+`DesktopActions.EndDay(Snapshot.Today)`, shows the result in the status bar (grey on Done/Unchanged, `Day closed.
+Moved <n> todo(s) to <D+1>.`, else red) and then reloads the editor (`NoteEditor.ReloadAsync`) so the new
+`## Worked` and `## Moved to tomorrow` sections show and a later save is not refused as changed on disk; Standup
+(`standup`, job 265) is the next item on today's note and works the same way through
+`DesktopActions.WriteStandup(Snapshot.Today)` (grey `Standup written to <D>.`, red `<D> is sensitive, so no standup
+can be written.` or `Can't write <name>.`); `/standup` (hint `Write today's standup`, argument ignored) runs it
+on today's note, opening it first (from another note it writes, then opens today's note); `Program.cs` calls `DesktopActions.AutoDayEnd()`
+at start and every `DayEndInterval` (30 s) from its own timer (Busy: Refused, skipped), followed by `AutoBriefing()`.
+
+## Corrections and balance
+
+**Corrections and balance** (job 172): `TimesDay.Corrections` reads Times' `"corrections":[{"minutes":<int>,
+"reason":<string>}]` (exactly those two properties; minutes never 0, at most `MaxCorrectionMinutes` 59999 either
+way) for entries and absence files; any other shape makes the file `Unreadable`. `TimesBalance.Compute(folder,
+through)` lists only the folder's top-level files named exactly `yyyy-MM-dd.json` (a real date) on or before
+`through` and reads each through `TimesDay.Read`: an arrival day adds `WorkTime - target`, an absence day 0, every
+readable day its corrections; `Counted` is the days with an arrival, an absence or a correction, `Skipped` the
+unreadable files; `NoFolder` (null or missing) and `Unlistable` (listing threw). The target is
+`{"settings":{"daily-target":N}}` from `<folder>/settings.json` (`ReadTarget`, `BoundedFile` 64 KiB, 0 to 1440,
+duplicates refused), else 480. Nothing ever writes into the Times folder.
+
+## Morning briefing
+
+**Morning briefing** (job 172, Core `Briefing.cs`): the stored page `briefings/yyyy-MM-dd`, a subpage of the
+top-level `briefings` note (`# briefings\n`, created when missing). `Compose(todos, calendar, feed, timesFolder,
+today, reviews)` writes `# yyyy-MM-dd`, the daily note's `## Appointments` and `## Todos` byte for byte
+(`DailyNote.AppendSections`), `## Follow-ups` (job 243, see Waiting for), `## To review` (job 256, see Review dates), `## Open checkpoint` (one `- <date>: #<n> <names>` / `- <date>: <name>` line per
+open group of the latest day from today-1 back to today-7 with at least one entry; else `- None open on <date>.`,
+`- No Times bookings in the last 7 days.` or `- Can't read Times' day file for <date>.` for the first unreadable
+file met) and `## Flexitime balance` (`- <+|->H:mm through <today-1>.`, `+0:00` for zero, plus `- Skipped <n>
+Times day file(s) that can't be read.`; else `- No Times bookings.` or `- Can't read Times' folder.`); every Times
+name is one line through `SafeText.Clean`. `Ensure(notes, day, compose)`: a sensitive `briefings` is `Sensitive`
+(nothing read or written), an existing page `Existing` without calling `compose`, else `CreateChild` (a race counts
+as existing); an existing page or `briefings` note is never changed. `ShouldCreate(today, timesToday, atStart)`:
+today's Times file has an arrival, or `atStart` on Monday to Friday and today is no absence day.
+`DesktopActions.AutoBriefing()` (the first call that runs is the start) creates the page once per day when
+`ShouldCreate` holds and then offers it through `DesktopState.OfferBriefing(name)`; an existing page is only
+remembered, never offered. `Main` takes the offer (`State.TakeBriefing()`, in `OnInitialized` and after every
+state change) and opens the page when no note has unsaved changes and no dialog or edit field is open; otherwise the
+editor is left alone and the accent status reads `Today's briefing is ready: briefings/<day>. Type /briefing to open
+it.`. The page is a snapshot, never refreshed.

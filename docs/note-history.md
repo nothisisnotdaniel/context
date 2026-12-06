@@ -1,0 +1,59 @@
+# Note history
+
+Read this before you change note versions, the history panel or `NoteHistory` and `TextDiff`.
+
+## Note history
+
+- **Note history** (job 174, `NoteHistory.cs`, `TextDiff.cs`, desktop only): `NoteHistory(NoteStore, utcNow)` keeps a
+  note `<folder>/<Title>.md`'s versions in `<folder>/.history/<Title>/<id>.md` and a sensitive `<Title>.ctxs`'s in
+  `<root>/.history/<Title>/<id>~<sealed title>.ctxs` (`<id>` = `yyyyMMdd'T'HHmmssfff'Z'[-n]` from the clock;
+  `CreateNew`, `0600`; split at the first `~`, last `.ctxs` stripped). `Keep(notePath, bytes, sealedTitle?)` writes
+  nothing when the bytes equal the newest version, then prunes the oldest to at most `MaxVersionsPerNote` (50) and
+  `MaxBytesPerNote` (25 MB), never the new one; any failure is `NoteHistoryException`. Prune lists only versions of the
+  written kind, so in a folder shared by a plain and a sealed note both caps apply per kind (intended).
+  `Versions`/`TryRead` never
+  follow a link or reparse point and list only regular files with a valid name (newest first, `NoteVersion`).
+  History uses the exact stored file stem, including a final space before the extension of a legacy note.
+  A conversion holds the files it creates and their parent directories until it either commits or rolls back.
+  `NoteStore.SaveIfUnchanged(..., history)` keeps the previous bytes after the version check, before the move; only
+  `DesktopActions.SaveNote` and the link rewrites of `DesktopActions.RenameNote` (job 206, always a version, no
+  `KeptWithin` gap) pass one, and (job 351) every decision-numbering write after a write that was not a save
+  (`DecisionNumbering.NumberWritten`, desktop and CLI) and a `TriageAppend` that numbers; plain capture, day's end,
+  briefing, import and other CLI writes keep none. So the CLI also creates `.history/` (the todo marker conversion
+  and, job 351, a decision numbering), which a backup or sync of the root picks up. `Rename`/`Move`
+  move `.history/<Title>/` along (never over an existing one; moved back when the note move fails); only `DeleteNote`
+  passes `removeHistory: true` to `Delete`/`DeleteSensitive`. Each removes both kinds of versions in the shared
+  folder unless a note of the other kind with the same stem owns them (a stem that differs only in case counts where
+  the file system ignores case, `NoteStore.FolderIgnoresCase`); a sensitive delete whose former plain
+  versions can't go returns Done/`PlainHistoryLeft` (`DeletedPlainHistoryLeftText`), never a plain Done.
+  `List()` drops top-level dot-files. Sensitive: a save
+  copies the old sealed file byte for byte (zero `Agree`); a rename seals the new file, moves the history (a clash
+  removes the new file: Refused `Exists`), then `DeleteSensitive`. `MarkSensitive` seals each plain version (up to
+  50, public keys only) before the note. It verifies the sealed copies through plaintext removal. An incomplete
+  rollback verifies the original data from the first staged write and keeps sealed copies needed for recovery.
+  Save, Rename and Move check
+  the published pages, kept versions and linked files through retirement, including those carried by a subpage.
+  A recovery snapshot uses the exact note's history key in its filename. If a version or image directory is
+  unavailable, the snapshot can be kept at the bound store root. Unresolved recovery files keep the note at
+  its original location. Rollback refreshes the open editor after temporary directories have been removed.
+  Move checks attachment ownership against current notes and kept versions.
+  A missing relative image can move unchanged when it also stays missing at the destination.
+  If rollback retains an ordinary destination note or version, its source owner's private location record
+  identifies the publication by its relative path, parent, file identity and content hash on later conversion.
+  Done/`PlainHistoryLeft` shows a red status-bar warning with the verified folder and readable recovery paths.
+  The disclosure has selectable paths, each labelled `Recovery path <n> of <count>`. Paths containing control
+  characters use a labeled, reversible JSON string.
+  The user can secure plaintext files
+  and keep the `.ctxs` files. During reversible version removal an empty `.<id>.reserved` file keeps that ID
+  occupied for other editors until the operation finishes. `MakePlain` (question ends `Its history will be
+  removed.`) removes the sealed ones. `DesktopState.History(name)` (`HistoryView`) and `ReadVersion(name, id)` (a
+  sealed version only while the note is open, one `Agree` with its `<sealed title>` as AAD) read only.
+  `TextDiff.Lines(old, current)` is a Myers line diff (`\n` split, trailing `\r` dropped) bounded at
+  `MaxChangedLines` (1000, else `TooDifferent`). `HistoryPanel` (the `History` menu item, a `menuitemcheckbox`, under `NoteEditor`)
+  lists versions in local `yyyy-MM-dd HH:mm:ss` and the chosen one's diff (`-` red, `+` accent, unchanged grey);
+  `Restore this version` asks in `ConfirmDialog` (`Restore <name> to the version from <time>? The current text is kept
+  as a version.`, dirty editor `Save <name> first.`) and `DesktopActions.RestoreVersion` saves through `SaveNote`, then
+  the editor reloads (`NoteEditor.ShowSavedAsync`) with accent `Restored <name> to <time>.` Plain Restore uses the chosen
+  ID and stored bytes, including its BOM and line endings. Known limits (README): the
+  old title of a renamed sensitive note stays in its version file names; ~130-character file names can hit the Windows
+  path limit; a broken `.history` blocks saves at that level until the user removes it.
