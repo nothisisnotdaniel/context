@@ -11,8 +11,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   window, see the desktop layout) and the command line (one command per process, see Command line). There is no
   terminal UI: `context` without arguments is a usage error.
 - **Data is plain, except sensitive notes:** every file in the data folder is stored as plain bytes, except the notes
-  the desktop user marked sensitive (`<Title>.ctxs`, see Sensitive notes). Todos, the inbox, calendar files and
-  `context.db` are never sealed.
+  the desktop user marked sensitive (`<Title>.ctxs`, see [Sensitive notes](docs/sensitive-notes.md) for keys, recovery
+  and sealing). Todos, the inbox, calendar files and `context.db` are never sealed.
 - **Owner-only files:** off Windows every data file Context writes is `0600` and every data folder it creates (missing
   parents too) `0700`, both through `PrivateFile` (`Create`/`Write` with `CreateNew`, `CreateFolder`; `Tighten` sets
   an existing `context.db` with group or other bits to `0600` before SQLite opens it; `OpenLock(path)` opens a lock

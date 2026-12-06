@@ -971,12 +971,12 @@ public sealed class DesktopSourceTests
     // 209 AC-9: README and CLAUDE.md mention no Save button in the note editor, and still name Ctrl/Cmd+S and /save.
     [Theory]
     [InlineData("README.md")]
-    [InlineData("CLAUDE.md")]
+    [InlineData("conventions")]
     public void Docs_NameNoEditorSaveButton_ButKeepTheKeyboardSaves(string file)
     {
-        // CLAUDE.md stands for every conventions file; the keyboard saves are in docs/desktop-editing.md.
+        // "conventions" means CLAUDE.md plus docs/*.md; the keyboard saves are in docs/desktop-editing.md.
         string root = RepoFiles.Root();
-        bool conventions = file == "CLAUDE.md";
+        bool conventions = file == "conventions";
         string text = conventions ? RemovedFeature.ConventionText(root) : File.ReadAllText(Path.Combine(root, file));
         string saves = conventions ? File.ReadAllText(Path.Combine(root, "docs", "desktop-editing.md")) : text;
 
