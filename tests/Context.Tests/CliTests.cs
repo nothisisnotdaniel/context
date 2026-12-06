@@ -273,7 +273,7 @@ public sealed class CliTests : IDisposable
         Assert.Contains($"- 2026-10-29 09:00 {string.Join(' ', words)}\n", Read("inbox.md"), StringComparison.Ordinal);
     }
 
-    // 273 AC-7: the conventions file says the removed secret option is refused anywhere.
+    // 273 AC-7: the conventions (docs/cli.md) say the removed secret option is refused anywhere.
     [Fact]
     public void ClaudeMd_SaysTheRemovedSecretOptionIsRefusedAnywhere()
     {
@@ -284,7 +284,7 @@ public sealed class CliTests : IDisposable
         }
 
         Assert.NotNull(dir);
-        string text = File.ReadAllText(Path.Combine(dir.FullName, "CLAUDE.md"));
+        string text = File.ReadAllText(Path.Combine(dir.FullName, "docs", "cli.md"));
         Assert.Contains("the removed secret option is a usage error in any position", text, StringComparison.Ordinal);
     }
 

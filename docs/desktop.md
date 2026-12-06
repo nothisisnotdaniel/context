@@ -1,0 +1,86 @@
+# Desktop layout
+
+Read this before you change anything in `src/Context.Desktop/`: how the app is wired, its state, watcher, actions and components; then read the `desktop-*.md` file for the area you touch.
+
+## Desktop project
+
+- `src/Context.Desktop/`: the desktop app (`Microsoft.NET.Sdk.Razor`, `WinExe`, references `Context.Core`
+only, never the command-line project; components and classes in `namespace Context`). `Program.cs` only wires
+things up (stores built like `Cli`'s, Photino window `Context` 1100x750, dev tools
+only in Debug). App icon (job 284): `Assets/` holds `context-icon.svg` and the committed `Context.icns`/`.ico`/`.png` made from it by `Assets/make-icons.sh` (macOS only, never run by the build; see `Assets/README.md`); the three are content in the output and publish folders, `Context.ico` is the `ApplicationIcon` and `vpk pack --icon`, `macos-app.sh` copies `Context.icns` to `Contents/Resources/` (`CFBundleIconFile` `Context`), and `Program.cs` calls `SetIconFile` with `AppIcon.File(AppContext.BaseDirectory, OperatingSystem.IsWindows())` (`.ico` on Windows, else `.png`; null or a Photino failure keeps the default icon).
+The editor file layer (PR #7): `JournalDirectory.cs` (a verified note directory held by handle, with its native
+calls), `JournalDirectory.Listing.cs`, `JournalDirectory.Mutations.cs` (create, move and remove by handle) and
+`JournalDirectory.Edit.cs` (`NoteFileEdit` for the editor: observed entries, undo, retirement and recovery
+locations), over Core's `NoteFileEdit.cs` and `NoteReference.cs`.
+`LinkRenamePlan.cs` (job 206) works out, read-only, which plain notes a rename's link rewrite
+changes (for `DesktopState.LinkUpdateCount` and `DesktopActions.RenameNote`). `DesktopState` builds a `DesktopSnapshot` (`Failed`, `Today`, `CurrentView? Current`,
+`Todos`, `Notes`, unreadable flags, `Folder`) off the UI thread with `Refresh()` (one at a time; requests during a run
+coalesce into one more run) and raises `Changed`; `Tick()` refreshes when the day changed or 5 min passed.
+`DataWatcher` (one `FileSystemWatcher` with subfolders, `IsRelevant` filter: the top-level files as before, plus
+a `.md` at any depth except under a folder starting with `.` or under the top-level `calendar/`, the top-level
+`todos-archive.json` (job 361), and the top-level
+`settings.json` (job 207: saved searches edited outside the app; any case, not in a subfolder); 300 ms
+debounce, 30 s tick timer; never creates the folder) calls them. Components (`App`, `Main`, `TodoPanel`, `AllTodosPanel`, `NotesPanel`, `TagsPanel`, `PeoplePanel`, `LinksPanel`, `OutlinePanel`, `DayAppointmentsPanel`, `TimesTodayPanel`, `AppointmentPanel`, `PersonPanel`, `ItemPanel`, `ReviewPanel`, `TriagePanel`, `MailDigestPanel`, `ToReviewPanel`, `SimilarPanel`)
+inherit `StateComponent`, which injects the state and `DesktopActions` (internal types can't be
+public parameters). **Status bar (job 455):** every feedback message (the result of a save, share, move, copy, setting change or failed action) goes to the one `StatusBar` singleton (`StatusBar.cs`, also injected by `StateComponent` as `Bar`; tests use `DesktopFixture.StatusBar`): `Show(text, css)` / `Show(lines)` replace the shown message (all text through `DesktopText.OneLine`) and return its id, `Clear(id)` and `Update(id, "", css)` empty the bar only while that id is still shown (so one panel never clears another's newer message), `Restore(id, before)` puts back the editor's previous message after a save refused as Busy. `ShowRecovery(text, css, paths)` shows a recovery warning (an `ActionResult` with `HasRecoveryDetails` or `PlainHistoryLeft`, from `Main`/`NoteEditor.ShowStatus`): `footer.status-bar.recovery` grows up to half the window and scrolls, `p.main-status.recovery-status` wraps in full and takes focus (`aria-describedby` names the `RecoveryPaths` summary when there are paths), `RecoveryPaths` lists the paths below it, and `.layout` keeps 50vh bottom padding while it shows; the next message replaces it. `StatusBarView` (rendered once by `Main`, outside `.layout` and the snapshot branches) draws `footer.status-bar` with `p.main-status.cut[role=status]` (`title` = full text; a multi-line message is one `span.line.cut` per line); `app.css` fixes it at `bottom: 0` and `.layout` leaves `--status-bar-height` free. The panels' own result lines (`*-result`, `p.status`, `p.triage-status`, the copied line, the todo `p.result`) are gone. Lines that stay in their panels: `Loading…`, empty states, `Can't read …`, usage hints, `import-result`, `update-mode`/`update-last`, `pro-state`, `decision-clash`, `role=alert` lines and `CrashHintBar`. `DesktopActions` (with `ActionResult`: `ActionKind` `Done`/`Refused`/`Failed`, `ActionReason`,
+raw text) is the only write path: it never throws, runs one action at a time (`Busy`), refreshes the state after a change and has the test
+hook `BeforeWrite`. `CompleteTodo(todo, confirmation)` removes the todo with `todo.Id` through
+`TodoStore.Complete(id, today, out next)` (today from the local clock; `ActionResult.NextDue` holds the next todo's
+due date for a recurring one; a todo no longer stored: `The todo list changed. Nothing was done.`).
+`AddTodo(text, due, repeat?, time?)`. **Reminders** (job 178): `AutoReminders()` (through `Run`, no refresh) reads
+`DueReminders` with the injected local clock, calls `MarkNotified` once, then `INotifier.Show("Context",
+"<HH:mm> <one-line text>")` per marked todo, or one `Show("Context", "<n> todos are due.")` for more than
+`MaxSingleReminders` (3); a throwing `Show` is swallowed (the todo stays notified), a bad `todos.json` is Failed
+with no write and no `Show`, nothing due writes nothing. `DesktopActions` takes the notifier as its last
+constructor argument; `Program.cs` passes `SystemNotifier` (macOS: `/usr/bin/osascript` with a fixed `on run argv`
+script, title and body as argv; Windows: `powershell.exe` under `Environment.SystemDirectory`, `-NoProfile
+-NonInteractive -EncodedCommand` of a fixed script that reads the text from `CONTEXT_NOTIFY_TITLE`/`BODY` and builds
+the toast through XML text nodes; no shell, no window; text one line, at most 200 chars, never starting with `-`;
+every failure swallowed). `TodoPanel`'s entry row has `<input type="time" class="todo-time" aria-label="Due
+time">` (empty, cleared after a Done add) and a timed row a grey `span.time` after the date; `/todo <date> [HH:mm]
+<text>` in the palette (a bad time or no text: red `Type /todo <yyyy-MM-dd|today|tomorrow> [HH:mm] <text>.`).
+Note actions: `CreateNote(title)` (`NoteStore.Create`; invalid: Refused/`Invalid` with the `ValidateTitle` text;
+existing: Refused/`Exists` `Note <name> already exists.`; else Failed `Can't create that note. Nothing was done.`),
+`RenameNote(name, newTitle, confirmation)` (`NoteStore.Rename`; same name: Done/`Unchanged`, no refresh; same
+invalid/exists texts; gone: Refused/`Missing` `<name> no longer exists. Nothing was done.`; job 206: `LinkRenamePlan`
+first finds the plain notes whose links `NoteLinkRewriter` would change, a failed round trip is Refused/`Invalid`
+`Links to <old> can't be written with the name <new>. Nothing was renamed.`, and with notes to change and no
+confirmation Refused/`NotConfirmed`, both writing nothing; then the note is renamed and each note is read, rewritten
+and saved through `SaveIfUnchanged(..., HistoryStore)` (a version always kept), up to 3 tries on changed on disk; job 353:
+a first line `# <old name>` of the renamed note (`NoteTitleLine.Rewrite(text, oldName, newName)`, Core, pure: the
+editor's `titleSplit` rule, a leading U+FEFF skipped and kept, `\r` kept; the new full name when it matched the full
+name, else the new last segment; same instance when nothing changes or case-only) becomes the new name in the same
+save as its own link rewrite, else in one save of its own (never counted, no confirmation; a failed one leaves the
+line, the rename stays Done); a sensitive note's open text is rewritten in memory before sealing; `MoveNote` and
+case-only renames never touch it, and `NoteStore.Rename` (CLI) keeps the bytes unchanged; Done
+`Renamed to <new>.`, `Renamed to <new>. Updated links in <n> notes.` or Done/`LinksLeft` `Renamed to <new>, but links
+in <k> notes couldn't be updated: <up to 3 names>[ and <m> more].`; `ActionResult.Name` is the new full name; one
+refresh. `DesktopState.LinkUpdateCount(name, newTitle)` gives that count read-only (0 for same, case-only, invalid
+or taken names); Main asks `Rename <old> to <new>? Links in <n> notes will be updated.` (`Rename`, focus on Cancel;
+Cancel/Esc keeps the name field) when it is above 0), `DeleteNote(name, confirmation)` (no
+confirmation: `NotConfirmed`; `NoteStore.Delete`, the whole subtree), `CreateSubpage(parent, title)`
+(`NoteStore.CreateChild`; Done text is the full name; the `CreateNote` texts, a missing parent `<parent> no longer
+exists. Nothing was done.`, too long `A note's full name can be at most 400 characters.`, below `calendar`
+`<parent> can't have subpages. Nothing was done.`), `CreateLinkedNote(target)` (job 233: the note part of
+`NoteLinkParser.Split(target)`, trimmed, one trailing `.md` dropped, split at `/`, each segment trimmed and normalized;
+every segment through `ValidateTitle` and the 400-character full name, else Refused/`Invalid` with that text; a
+top-level `calendar` parent Refused/`Invalid` and a sensitive top-level parent Refused/`Locked`, both
+`<parent> can't have subpages. Nothing was done.`, checked before any write, no key-store call; an existing note,
+any case, Done/`Unchanged` with its name; else each missing parent through `Create`/`CreateChild` (`# <title>\n`,
+existing ones reused with their spelling) and the note; a failed write Failed `Can't create that note. Nothing was
+done.`, parents made before it stay; Done text is the full name), `MoveNote(name, newParent)` (`NoteStore.Move`; the parent is
+matched through `TryFind` only, unknown: Refused/`Missing` `No note called <parent>. Nothing was moved.`; under
+itself: `A note can't move under itself or one of its subpages. Nothing was moved.`; already there:
+Done/`Unchanged`; Done text is the new full name) and `OpenExternally(name)`, which never writes or refreshes: it
+resolves `name` through `TryFind` and calls `INoteLauncher.Launch(path)` once, only when the path is `.md`, inside
+the root (`NoteStore.Contains`) and a regular file (no symlink/reparse point, seekable; an empty file is refused off
+Windows because it can't be told from a FIFO), else Refused `Can't open <name> in another app.` (Failed with the
+same text when the launcher throws). `DesktopActions` takes the launcher in its constructor; `Program.cs` passes
+`ShellNoteLauncher` (`Process.Start` with `UseShellExecute = true`, the path as `FileName`, no arguments). `ConfirmDialog` (in-window
+`role="dialog"` overlay, focus on `Cancel`, Esc cancels, `Busy` disables it) is the only creator of a
+`Confirmation` (public sealed, internal constructor), which destructive actions require. The desktop shows no todo
+numbers (not in `TodoPanel`, not in the `Due` table): `TodoPanel` shows each todo as a `<label>` line with a
+checkbox, date and text (a person mention in the text is a `mention` button, job 159); ticking it opens the dialog (the box stays ticked while it is open), and a
+`role="status"` result line shows `Done: <text>` (accent), `Done: <text>. Next due yyyy-MM-dd.` for a recurring
+todo, or the fixed red text. A recurring todo has a grey `span.repeat` after its text (`TodoRepeat.Label`, same
+`title`). `TodoPanel.AskDone(todo)` opens the same dialog for the palette's `/done`.

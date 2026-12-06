@@ -1,0 +1,559 @@
+# Desktop: editor extras, sidebar panels, Outlook, mail and update
+
+Read this before you change review dates, the attribute box, decisions or heading links in the editor, the sidebar appointments or Times panels, meeting todos, Outlook and the Mail digest, smart paste, web links, screenshots, the command bar, the crash log or the update.
+
+## Review dates
+
+**Review dates (job 256, Core `ReviewDateParser.cs`, `NoteReviews.cs`):** the first line outside fences that is
+optional spaces/tabs, optionally `-`/`*`/`+` and one space, `review:` (ASCII case ignored), optional spaces/tabs,
+`yyyy-MM-dd` (ASCII digits, a real date) and only trailing spaces/tabs is the note's review date
+(`ParsedReview(Line, Due, Raw)`; `SetDate(raw, day)` swaps only the date). `TagIndex.Reviews()` gives
+`NoteReview(Note, Line, Due, Raw)` rows of notes with a stored time; `NoteReviews.Due(reviews, today)` keeps
+`Due <= today`, ordered by due, note ignoring case, then ordinal. `NoteReviews.Reschedule(store, review, day,
+history?)` and `Remove(store, review, history?)` (the line and its line end; a last line without one takes the line
+end before it) work like `NoteTodos.Complete` (same `NoteTodoResult` and texts). `DesktopSnapshot.Reviews` (the due
+rows) and `ReviewsUnreadable` are filled in `DesktopState.Build` under the index lock after `NoteTodos.Load`;
+`DesktopActions.RescheduleReview(review, months)` (today from the local clock + `AddMonths`, 1-120) and
+`RemoveReview(review, confirmation)`. `ToReviewPanel` (after `TodoPanel` in `aside.todos-region`, only with due
+rows or unreadable: `section.to-review`, `h3 To review`, red `Can't read the review dates.`) has per
+`li.review-item` `button.review-note` (opens), grey `since yyyy-MM-dd` when overdue, `button.review-3m`,
+`button.review-1y` and `button.review-remove` (`ConfirmDialog` `Remove the review date from <name>?`); a
+non-Done result is red in the status bar. `Main.ReviewHeld` refuses with `Save <name> first.` when the note is
+open with unsaved changes (nothing saved); `Main.Reviewed` reloads the open, clean note. `Briefing.Compose` writes
+`## To review` after `## Follow-ups`: `- [[<name>]]` per due note (` (due yyyy-MM-dd)` when overdue), else
+`- Nothing to review.` or, with `null` reviews (`DesktopState.ReviewsForBriefing`), `- Can't read the review
+dates.`. The CLI is unchanged.
+`Briefing.Compose` writes `## Follow-ups` after `## Todos`: `- <Person>: <Rest>` per open stored one with
+`Due <= today` (` (due yyyy-MM-dd)` when overdue), else `- No follow-ups due.` or `- Can't read todos.json.`.
+Triage's `Delegate (W)` (after Todo; key w) form has Person (focused), Todo text (prefilled) and Follow-up date
+(empty: today+7); `DesktopActions.TriageDelegate` adds `WaitingFor.Compose(person, text)` through `AddTodo` and
+removes the line like `TriageToTodo`; a name `NormalizeTyped` refuses or that doesn't read back (a `]`) is red
+`Type a person's name.` (`TriagePersonText`).
+`TodoPanel` has an entry row (`DesktopActions.AddTodo`). `NotesPanel` has a new-note entry row (text field + `New
+note`; Enter or the button calls `CreateNote`; on Done the field clears, the note opens through `Main`'s `RequestOpen`
+(a dirty editor asks first) and a `role="status"` line shows `Created <name>` (accent), else the red text). While a
+note is open its actions are in the top bar's More actions menu (also when the note can't be read; job 200), and
+`.note-toolbar` above it exists only while a form is open: `Rename` swaps in a prefilled name
+field (Enter or `Save name` renames and reopens the note under the new name; Esc or `Cancel` closes the form;
+a dirty editor is refused with red `Save <name> first.`), `Delete` asks `Delete <name>? This can't be undone.`
+(`ConfirmDialog`, confirm label `Delete`; on confirm the main region shows the `p.no-note` placeholder) and `Open in
+default editor` calls `OpenExternally` (red text on failure). Recently opened notes (job 240, replacing job 152's tree):
+`NotesPanel` draws only the notes opened most recently, one flat `ul.note-list.recent-notes` (no toggles, no nested
+lists): the entries of `State.Recent` that name an existing note (ordinal match against `Snapshot.Notes` or
+`Snapshot.Sensitive`), newest first, at most `RecentNotes.MaxCount` (10). Each `li.note` holds a `button.name.cut`
+with `DesktopText.NoteName(Title)`, for a subpage followed by a grey `span.note-parent` with the parent's full name
+(through `OneLine`; none for a person page, job 338); its `title` is the full name, the row of `OpenName` has `aria-current="page"`, and a sensitive
+note keeps the visible `locked`. With notes but no listed entry it shows grey `No recently opened notes.`
+(`p.recent-empty`); `No notes yet` and the red unreadable line stay. Core `RecentNotes.cs` holds the pure steps
+(`Touch`, `Renamed`, `Removed`, `IsValidName`, `WithoutPeople`) and `RecentNotesStore`. **Person pages** (job 338,
+`People.PersonOf`) never enter the list: `Touch` returns the list without that name, `Renamed` drops an entry that
+becomes a person page, `RecordOpened` returns early for one (no change, no `Changed`, no write), and the list read
+from `recent.json` goes through `WithoutPeople` in memory only (start-up writes nothing; the next normal write
+rewrites the file). In search results (text and tag filter) a person page's button text is
+`DesktopText.NoteName(<person>)`, the full name stays in its `title`. `RecentNotesStore`: `<root>/recent.json`,
+`{"recent":[…]}` UTF-8 without BOM, relaxed escaping, temp file then move, never creating the root; read through
+`BoundedFile` (64 KiB), anything broken, of another shape or with an invalid name reads as empty and the next write
+replaces it. `DataWatcher` ignores the file; the CLI never names it. `DesktopState` loads the list once
+(`Recent`, `ChangeRecent`). `Main.ShowNote` calls `Actions.RecordOpened(name)` whenever the open name becomes a
+different non-null name (every route, also today's note at start), except the reopen after a rename or move of the
+open note (`record: false`), since the action already applied `Renamed`. `RecordOpened` runs outside `Run` (never
+Busy), never refreshes or throws, raises `Changed` and writes the file on `Task.Run` under its own lock (a failed
+write is swallowed, the in-memory list stays); it is the one `Actions.` call `DesktopSourceTests` lets a non-handler
+method make. `RenameNote`/`MoveNote` apply `Renamed` and `DeleteNote` applies `Removed` when Done. In tests,
+`NoteOpener.OpenAsync` opens a note through `/open`, and `DesktopFixture.WriteRecent` seeds the file before the
+state is built. A test that snapshots the data folder after an open first calls `DesktopFixture.WaitForRecentWrites()`,
+a bounded poll until the internal `DesktopActions.PendingRecentWrites` (writes `RecordOpened` started, counted with
+`Interlocked`, uncounted in the task's `finally`) is 0; `DesktopFixture.HoldRecentWrites()` holds the write gate on a
+thread of its own (job 246). `FileSnapshot.Take` also leaves out the temp files of every ignored file
+(`.<name>.<anything>.tmp` in that file's own folder, checked on the path before any read), so a snapshot that
+ignores `recent.json` never sees or reads a write in flight; a test that proves no temp file is left lists the
+folder itself (job 267). Pinned notes (job 278): the note menu's `pin` item (`menuitemcheckbox` `Pinned`, after
+`History`, `aria-checked` from `State.Pinned`; only with a note open, plain or sensitive) calls
+`Actions.SetPinned(name, pinned)` (`Run`, `refresh: false`): an already matching state is Done/Unchanged, a 21st pin
+Refused with red `You can pin at most 20 notes.`, a failed write Failed with red `Can't write pinned.json.` (the file
+is written first, `DesktopState.ChangePinned` only after, so the in-memory list stays). `NotesPanel` draws
+`ul.note-list.pinned-notes` (`aria-label="Pinned notes"`, pinned order, existing notes only) above the recent list
+with the same rows plus an inline svg `span.pin-icon` (`role="img"`, `aria-label`/`<title>` `Pinned`,
+`currentColor`) after the name; the recent list leaves pinned notes out (all pinned: grey `No recently opened
+notes.`). Core `PinnedNotes.cs` holds the pure steps (`Pin`, `Unpin`, `Renamed`, `Removed`, at most 20) and
+`PinnedNotesStore` (`<root>/pinned.json`, `{"pinned":[…]}`), sharing `NameListFile` (in `RecentNotes.cs`) with
+`RecentNotesStore`, so it has the same read and write rules. Rename/move apply `Renamed`, delete/merge `Removed`,
+writing the file only when the list changes (so tests that never pin never see it). `DataWatcher` ignores it; the
+CLI never names it. `DesktopFixture.WritePinned` seeds the file before the state is built. Order (job 451):
+`PinnedNotes.Move(list, name, target)` puts `name` at the index `target` had (down lands after, up before; same
+list for equal or unlisted names; entries naming no note keep their relative places); `Actions.MovePinned(name,
+target)` (`Run`, `refresh: false`, under `pinnedWriteGate`, file first) is Done, Done/Unchanged with nothing written,
+or Failed/WriteFailed `Can't write pinned.json.`. Each pinned `li` is `draggable="true"` (`dragstart` remembers the
+rendered name, `dragend` forgets it, `drop` on another pinned row moves; nothing is read from `DataTransfer`);
+Alt+ArrowUp/Down on a pinned `button.name` (`aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"`) moves it past the
+visible pinned row above/below. A failed move shows red in the status bar until
+the next Done move. Recent rows are not draggable. A whole-folder snapshot that includes `context.db` while panels may still load goes
+through `DesktopFixture.SnapshotUnderIndexGate(syncFirst)` (under `IndexGate`; `syncFirst: true` for "before"), since
+reading the file during a panel's index sync fails on macOS. An open subpage shows `<nav class="breadcrumb" aria-label="Breadcrumb">`
+as the first child of `.note-area`: each ancestor a `button.crumb` opening it through `RequestOpen`, the last item a span with
+`aria-current="page"`.
+Below `NoteEditor`, before `HistoryPanel`, `PersonPanel` and `LinksPanel`, a note with subpages shows `<nav
+class="subpages" aria-label="Subpages">` (`h2` `Subpages`; job 238): one `button.subpage-link cut` per direct child
+from `Snapshot.Notes` (no disk read; `Title` ignoring case, then ordinal), text `DesktopText.NoteName(Title)`,
+`title` the full name through `OneLine`, opening it through `RequestOpen`, and a grey `span.subpage-count`
+(`1 subpage`/`<n> subpages`) for a child with children of its own; no children, no `nav`. A person page
+(`People.PersonOf`, job 338) is a flat page: no `nav.subpages` even with children, and its More actions leave out
+`New subpage` and `Move` (menu only; the actions themselves don't refuse). `people` and deeper pages keep both.
+Below it the editor's `h2.note-title` shows only the page's own name (the last segment) and its `title` attribute
+holds the full name (job 235); the unreadable and editor-failed lines and the status lines keep the full name. Both
+go through `DesktopText.NoteName` (`OneLine`, then every bidi control U+202A-202E/U+2066-2069 becomes `�`).
+The plain-note menu also has `New subpage` (field `Subpage title`, `Create subpage` /
+`Cancel`, Enter/Esc; Done opens the page and shows `Created <full name>`) and `Move` (field `New parent`, prefilled
+with the parent, empty = top level, `Move here` / `Cancel`; Done reopens the note and shows `Moved to <name>`);
+both, like Rename, refuse a dirty editor with `Save <name> first.`. Rename prefills `Title`, Export suggests
+`<Title>.md`, and Delete of a note with subpages asks `Delete <name> and its <n> subpages? This can't be undone.`
+(`1 subpage` for one). The palette's `/new <title>` does what the entry row
+does (`/new` alone: red `Type /new <title>.`). The page editor is `wwwroot/editor/editor.js`
+(`globalThis.ContextEditor`), built from `editor/src/` (`schema.js`, `markdown.js` with markdown-it `html: false`,
+`view.js`, `index.js`, `mermaid.js`, `paste.js`); the JS `isLossless` stays for the bundle tests, but the desktop never calls it (job 210: no
+reformat line, no `.lossy`, no `EditorInterop.IsLosslessAsync`).
+Job 263 (Mermaid): `code_block` keeps its opening fence in the `fence` attr, so ```` ``` ````, `~~~` and longer fences
+round-trip for every code block (the serializer keeps the fence character and makes it longer than any run of it in
+the text). A fence whose first info word is `mermaid` (any ASCII case, `isMermaidFence`) gets the node view in
+`mermaid.js`: the code (contentDOM), a grey hint (`Drawing diagram…`, `Can't draw this diagram.`) and the diagram as
+an `<img alt="Diagram">` from a `blob:` URL (revoked on redraw and destroy); the code is hidden while drawn unless the
+selection is in the block (`mermaid-editing` decoration), and a click on the diagram moves the cursor there. Mermaid
+runs only in one lazily made hidden iframe per page, `wwwroot/mermaid/frame.html` (hand-written; its own CSP
+`default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action
+'none'`; one script `mermaid-frame.js`), with `sandbox="allow-scripts"` only: never `allow-same-origin`, never loosen
+its `script-src`. Messages are checked by `event.source` both ways and posted with target `"*"` (the frame's origin
+is opaque); the page takes only `mermaidResult`-checked SVG strings (`<svg`, at most 5,000,000 chars) and sends
+only text that passes `shouldRender` (not blank, at most 50,000 chars), one request per block at a time. Mermaid
+is initialised with `securityLevel: "strict"` and no HTML labels; its error text never leaves the frame. The frame
+element's off-screen rule `.mermaid-frame` is in `app.css` (`editor.css` styles only `.note-editor-body`).
+Share HTML, export and the CLI show Mermaid fences as code.
+Job 202: `NoteEditor` passes `Name` to `mount` (5th argument); `splitTitle(markdown, name)` keeps a
+first line `# <name>` (ignoring case and surrounding spaces, or the name's last segment) and the blank lines after
+it as a hidden head that is never parsed and that `getMarkdown`/`roundTrip` put back byte for byte, and inside the
+editor a level-1 heading keeps `level` 1 (saved as `# `) but is drawn as `h2.heading-level-1` (`headingDom`; job 215: `editor.css` sizes it 2em, `h2` 1.6em, `h3` 1.3em, h4–h6 keep the browser defaults), while typing `# ` makes level 2 (`typedBlock` tests the input rules without a view).
+Job 353: the desktop `RenameNote` rewrites such a title line (`NoteTitleLine.Rewrite`, the same rule) to the new
+name, so it stays hidden after a rename; `NoteStore.Rename` (CLI) still leaves the bytes unchanged.
+
+## Attribute box
+
+**Attribute box** (job 236): `attributeSplit(body)` (internal; test hook `attributeSplitJson`) cuts the body after the
+head into `attrs` (the run of attribute-shaped lines from the first body line on: a column-0 key per `KeyEnd`, at most
+50 chars, directly followed by `::`, any value; plus the blank lines right after) and the rest; `mount` keeps `attrs`/
+`cleanAttrs` raw and parses only the rest, `getMarkdown`/`markCleanIf`/`roundTrip` use `joinTitle(head, attrs +
+serialize(doc))`, `isDirty` is also true when `attrs !== cleanAttrs`. `attributeRows(markdown, name)` and
+`attributes(element)` give `[{key,value}]` (key as written, value trimmed); `editAttributes(attrs, editsJson)` (pure;
+`[{line,key,value}]`, `line` -1 for a new row; unchanged rows keep their bytes, changed/new ones `key:: value` with the
+block's line ending, control characters as spaces, malformed edits give `null`) and `setAttributes(element, json)`.
+.NET reads rows with `NoteAttribute.Parse` (all or nothing, at most 1000) and `NoteEditor` shows `details.note-attributes`
+(never `open`) right after `div.editor-bar`, re-read after every mount, `ReloadAsync` and `ShowSavedAsync`; edits
+(value `@onchange`, Remove, Add with `AttributeParser.NormalizeKey`, values `CollapseWhitespace`d) re-read the rows,
+set the dot from `isDirty` and restart the pause.
+A note that was read (or unlocked) but whose page editor didn't start (`mount` threw) shows red
+`The editor couldn't start. <name> was not changed.` (`p.editor-failed`, never together with `.unreadable`) and
+can't be saved, while a failed `focus` after a mount shows nothing.
+
+## Decisions in the editor
+
+**Decisions in the editor** (jobs 343, 349; `editor/src/decisions.js`, DOM-free, mirrors `DecisionParser` char for
+char, checked by Jint parity tables: `decisionsJson` (each decision with its token and marker end), `decisionReferences`
+(JSON `["5","ab12-9"]`, distinct, at most 500), `parseReference`, `applyDecisionEditsText` (`{"set":[[index,old,new]],
+"folder":guid|null}`: each set replaces that marker's token, then `withFolderLine`), the picker (`pickerQuery(text,
+pos)`, `pickerRows(decisions, query)` at most 20 `Decision <label>  <headline>` rows, else the one unselectable
+`No matching decisions.`, `pickerKey(state, key)`, `pickerAttrs()`) and `copyButtonAttrs(label, ref)`). In `view.js`:
+after a `Done` save whose `ActionResult.Decisions` changed, `NoteEditor` calls `applyDecisionEdits(element, editsJson,
+saved)`: the edits replace only the changed range in one transaction with `addToHistory` false and no `OnChanged`,
+then `markCleanIf(saved)`; true when clean, else it stays dirty and the pause restarts. Paste changes no marker (job
+349: copies keep their token; the strip-on-paste of job 343 is gone). **Picker**: typing `#!d` opens
+`ul.decision-picker` (`role="listbox"`, `aria-label` `Decisions`, `li` `role="option"`) at the cursor with rows from
+`EditorInterop.DecisionPicks(query)` (`[JSInvokable]`) -> `DesktopState.DecisionPicks` (numbered decisions of the
+log whose headline contains the query or whose label starts with it, own ones labelled by the number; plain JSON
+strings, never a sensitive note's, at most `MaxDecisionPicks` 20); arrows move, Enter/Tab insert `#!d<ref> ` in one
+transaction (one undo step), Esc, space, a click outside or leaving the `#!d` text close it. **Copy reference**:
+each numbered marker gets a `button.decision-copy` widget at its marker end (`setDecisionPrefixes(element, {own,
+alias})`, from `DesktopState.DecisionPrefixes(text)`, which only reads `decision-folder.json`); a click copies
+`#!d<ref>` and calls `OnCopiedDecision(ref)`, and the note shows grey `Copied #!d<ref>.`. References are a decoration
+plugin (no text change): `setDecisionTitles(element, [[ref, headline|null]…])` draws a known one as
+`span.decision-ref` (role `link`, `title` the headline, through `OneLine` in .NET, `data-decision`) and an unknown one
+as grey `span.decision-ref-unknown` (`title` `No decision #!d<ref>.`); code marks, code blocks and a paragraph's own
+marker are skipped. `NoteEditor` reads `decisionReferencesIn` after mount, reload, restore and every `Done` save,
+looks them up with `DesktopState.DecisionTitles(refs, sync: !Sensitive)` and sends the titles; a click on a
+reference calls `OnDecision(ref)` -> `EditorInterop.DecisionClicked`: in the open note `scrollToDecision` jumps in
+place, else `DesktopState.DecisionNote(ref)` and `OnOpenDecision` -> `Main.RequestOpen(name, null, ref)`; no owner:
+grey `No decision #!d<ref>.`. `scrollToDecision(element, token)` puts the cursor at the start of the decision
+paragraph with that token, scrolls it into view and adds the node decoration `decision-flash` (none with reduced
+motion); false when there is none, and the note shows grey `<name> has no decision #!d<ref>.`. The `Decision`
+parameter jumps once after mount, like `Heading`. The picker, the copy buttons and `p.decision-clash` take every
+colour from the theme variables and have `:focus-visible` rings.
+
+## Heading links and the outline
+
+**Heading links and the outline** (job 205): `outline(markdown, name)` (no DOM) and `headings(element)` (the live
+document) return JSON `[{level,text}]` of the body's headings in document order (the hidden title left out; text is
+the text nodes plus each chip's raw text, marks dropped, a line break as a space, trimmed); `scrollToHeading(element,
+index)` puts the cursor at the start of the index-th heading, scrolls it into view and returns true (out of range:
+false, nothing changes). `EditorInterop.HeadingsAsync`/`ScrollToHeadingAsync`; .NET reads the list with
+`OutlineHeading.Parse` (all or nothing: a malformed entry, a level outside 1-6 or more than `MaxHeadings` (1000)
+gives none) and sends JS only an integer index. A clicked `[[Plan#Goals]]` resolves through
+`DesktopState.ResolveLink`; another note goes to `NoteEditor.OnOpenHeading` -> `Main.RequestOpen(name, heading)`
+(saves first like any link; the new editor gets `Heading` and jumps once after its mount), while `[[#Goals]]` or a
+heading of the open note jumps in place (no remount, unsaved text kept). The jump picks the first heading whose
+text matches (`OutlineHeading.IndexOf`: trimmed, whitespace runs as one space, case ignored); none: the note stays
+at the top and grey `<name> has no heading <heading>.` (both through `DesktopText.OneLine`). **A link to a missing note**
+(job 233) with a non-empty note part goes to `NoteEditor.OnCreateNote` with the target as written (no brackets);
+`Main.CreateLinked` saves first (`KeptUnsaved`; a failed save asks `Discard changes to <name>?` with the target in
+`pendingLink`), keeps the `running` gate, calls `DesktopActions.CreateLinkedNote` and opens the note through
+`ShowDaily` (accent `Created <name>`, else the red one-line refusal). Without an `OnCreateNote` delegate the editor
+still shows grey `No note named <target>.`. `OutlinePanel` (`nav.outline-panel`, `aria-label="Outline"`) sits in `Main`'s right sidebar
+after `DayAppointmentsPanel` in `aside.todos-region`, before `TodoPanel` (job 210; `.todos-region .outline-panel`: own 40vh
+scroll, `--line` border), and shows one `button type="button"` (`outline-item level-<n>`, plain text) per heading from
+`OutlinePanel.MinHeadings` (3) on; a click calls `scrollToHeading` with its index and never takes focus by itself.
+
+## Sidebar appointments
+
+**Sidebar appointments** (job 214): `DayAppointmentsPanel` (`section.day-appointments`, `aria-label="Appointments"`)
+is the first child of `aside.todos-region`'s `div.sidebar-panels` (job 490) in every state. Its `h2.day-appointments-day` reads `Today` for
+`Snapshot.Today`, else `dddd, d MMM yyyy` (invariant, job 289), `title` always the full `dddd, d MMMM yyyy`;
+icon-only `button.day-prev`/`day-next` (`Previous day`/`Next day`) step the day, disabled at 1900-01-01/2100-12-31 (the chosen day is in memory only; back on today it follows the
+snapshot). Job 289: the `h2` holds one `button.day-appointments-open` (`aria-haspopup="dialog"`, `aria-expanded`)
+that toggles a `DayPicker` (see Top bar) inside the section, on the shown day, with `button.day-pick-today`
+(`Today`); a pick or Today shows that day as the arrows do and closes it; Esc, the backdrop, a pick and Today give
+the focus back to the heading button (`DayAppointmentsPanel.OpenButtonReference` for tests). Off today the bar ends
+in `button.day-today` (`Today`, `title` `Back to today`), which shows today. CSS: the section is `position: relative`,
+its `.day-pick` centred under the bar (`max-width: 100%`, z-index above the top bar's icons). It lists `DesktopState.DayAppointments(day)` (calendar files plus the feed's cached copy through
+`ReadCache` + `CurrentView.FeedEvents`, never a download; `Task.Run`, never throws, with the state's UTC clock in
+`Zone` as `LocalNow`) through `AppointmentList.Shown` (Core, pure: on today the last past appointment, `End <= now`,
+last in `CalendarStore.Day` order, plus every one not yet past; other days all) as `button.appointment-item`
+(`CurrentView.Time` for that day, `OneLine` title or `(no title)`); grey `No appointments.`, red
+`Can't read calendar/<file>`; it reloads on `State.Changed` keeping the rows, a day change shows `Loading…`.
+
+## Sidebar Times
+
+**Sidebar Times** (job 277): `TimesTodayPanel` (a `StateComponent`) is right after `DayAppointmentsPanel` in
+`aside.todos-region`. `DesktopState` takes the optional `timesFolder` (`Program.cs` resolves it once and passes it to
+the state and the actions); `TimesNow()` (`Task.Run`, never throws) reads `TimesNow.Read` for today and now from the
+state's UTC clock in `Zone`, and every `Tick()` raises `TimesChanged`. The panel renders nothing while
+`DesktopState.HasTimes()` (job 383: the folder is set and a directory) is false and before its first load; else
+`section.times-today` (`aria-label="Times"`) with one grey `p.times-line` (cut, line in `title`) for a booked day:
+`Arrived HH:mm[ · Left HH:mm] · Time left H:mm[ · #<n> <name>| · <name>]` (names through `OneLine`), or only
+`Can't read Times' day file.` (no buttons). It reloads on `State.Changed` and `TimesChanged` keeping the shown line
+(no `Loading…`). **Buttons** (job 383) in `div.times-actions`, by `TimesNow.State`: `Out`/`Left` `button.times-arrive`
+`Arrive`; `Working` `button.times-break` `Break`, `button.times-checkpoint` `Checkpoint…` (`aria-expanded`) and
+`button.times-leave` `Leave`; `OnBreak` `button.times-breakend` `End break`. Each runs `DesktopActions.BookTimes(action
+[, position, name])` (Core `TimesBooking.Arguments`: `arrive|break|breakend|leave <H:mm>` or `checkpoint <H:mm>
+[#<position>] <CleanName>`, the actions' local clock; one `ITimesRunner` run through `Run(refresh: false)`; a blank
+cleaned name is Refused `Name the checkpoint.` with no run). Checkpoint… opens `div.times-form`:
+`select.times-project` (`No project`, then `DesktopState.TimesProjects()` rows as `#<n> <title>` through `OneLine`,
+value the 1-based position), `input.times-name` (maxlength 200, focused on open), `button.times-book`,
+`button.times-cancel`; Enter books, Esc (field or select) and Cancel close it and focus Checkpoint…. The result is
+the status bar: accent `TimesBooking.BookedText` (`Booked <arrival|break|break end|leaving|checkpoint
+<name>> at <H:mm> in Times.`), then the form closes and the panel reads `TimesNow` once; or red `TimesBooking.Outcome`'s
+text (the form keeps its input). While a run is pending every control is `disabled`, the section `aria-busy="true"`,
+and a second click runs nothing. Context never writes the Times folder: `tm` does. `StateComponent.OnDisposing` is the hook to drop extra subscriptions. A click
+goes to `Main.OpenAppointment` (save first, else `Discard changes to <name>?`; Discard drops the note and shows the page
+over the placeholder): `Page.Appointment` shows `AppointmentPanel` (`section.page.appointment-page`, `h2` title, icon-only × `button.close`, `h3 Notes` above every state, the list `aria-labelledby` it;
+the outline is hidden, opening any note closes it). Same-titled appointments (ordinal) on the day share one page (a
+second click keeps it, no reload). It lists `DesktopState.AppointmentPage(title, day)` (`MeetingPrep.Related(...,
+max: null)` over the title and the union of the attendees of those appointments; `Sync`, `NoteTags()`, `List()`
+under `indexGate`; any failure gives `IndexUnreadable`, red `Can't read the related notes.`) as `note-button`s
+(title, full name in `title`, grey `.matches`) through `RequestOpen`; job 483: above Topics (right after the panel
+bar), when `AppointmentPageView.People` (`MeetingPeople.For` over those appointments, read before the index, so also
+set with `IndexUnreadable`) isn't empty, `section.appointment-people` (`h3` `People` labelling its `ul`) has one
+`li.meeting-person` each: `button.person-link.note-button.cut` (name through `OneLine`, also in `title`) and grey
+`span.role` `Organizer`/`Required`/`Optional`; a click calls `OnPerson(name)`, which `Main` wires to `OpenMention`; with none (and no appointment on the day,
+grey `No related notes.`). Job 395: `button.create-note-link` `Create a new note` follows the list too, whenever
+related notes are listed or the appointment is on the day (not with `Loading…` or the red line). A click checks
+`DesktopState.MeetingNoteExists(first)` (`MeetingNote.Exists`: today's `Meetings/<part>/yyyy-MM-dd` or the legacy
+name; off the UI thread, false on any error): missing, it runs the `/meeting` steps (`Main.CreateAppointmentNote`,
+the first such appointment re-read through `DayAppointments`) and opens the meeting note with accent
+`Created <name>`; present, it shows `div.create-note-entry` below the list: `input.create-note-title`
+(`aria-label`/placeholder `Note title`, `maxlength` 200, prefilled with `MeetingNote.TitlePartFor`, focused),
+`button.create-note-confirm` `Create note` and `button.create-note-cancel` `Cancel`. Enter or Create calls
+`DesktopActions.CreateAppointmentNote(first, title)` (job 397; with no appointment of the title on the day a
+midnight stand-in with the page's title): the note goes under the appointment page `Meetings/<TitlePartFor>`, the
+parent of the dated notes; the title is checked first (`ValidateTitle` text, nothing written), a sensitive
+top-level `Meetings` is Refused/`Locked` `Meetings can't have subpages. Nothing was done.`, then
+`MeetingNote.EnsurePage` (missing `Meetings`/`Meetings/<part>` created as `Ensure` does, existing ones reused in
+any case) and `CreateSubpage`'s code with its texts (a sibling, the dated note included: `Note <name> already
+exists.`), in one `Run`; Done closes the field and `OnCreated` goes to `Main.AppointmentNoteCreated`
+(`RequestOpen`, so a dirty editor asks first, then accent `Created <name>`); a refusal shows the red
+the status bar and keeps the field, its text and focus. Esc or Cancel closes it with
+nothing written and focuses the link again; a second click while open focuses the field.
+
+## Meeting todos
+
+**Meeting todos** (job 287; the desktop has no `/current`, so the appointment page stands in for it and for the
+appointment's menu; `context current` is unchanged): `MeetingTodosPanel` (`section.meeting-todos`, `h3 Todos`) sits
+on the appointment page below the topics and, in `Main`, above the editor of a note named `Meetings/<part>/yyyy-MM-dd`
+(`DesktopState.MeetingNoteDay`). It reads `DesktopState.MeetingAppointments(day, title, noteName)` on `Task.Run`
+(the day's appointments with the title, or those `MeetingNote.IsNoteOf` the note; none renders nothing) and
+`MeetingTodos(appointments)` (the snapshot's open todos whose `Meeting` `Matches` one, `List()` order). The first
+appointment without a usable Uid gives grey `This appointment can't hold todos.` and no controls. Else, in keyboard
+order: `input.meeting-todo-text` (placeholder and `aria-label` `Todo for this meeting`, max 200) and `Add`
+(`Actions.AddMeetingTodo(first, text)`: due the first's date, tied to it), `select.tie-todo` (`Tie an open todo…`,
+then the untied open todos; a choice runs `Actions.TieTodo(id, first)`), then each tied todo's checkbox (the usual
+`Mark this todo done?` dialog) and `button.push-todo` `Push to next meeting`: `DesktopState.NextMeeting(todo)`
+(`MeetingLink.NextOccurrence` over files, the feed cache, never a download, and Outlook when on) and `TieTodo` to
+it, accent `Moved to yyyy-MM-dd.`; with none, `No next meeting found. Pick another appointment:` and
+`button.pick-meeting`s (`yyyy-MM-dd HH:mm Title`) of `UpcomingAppointments(today)` (today..+13, with a Uid) minus the
+current occurrence, or grey `No other appointments in the next 14 days.` A todo done or gone meanwhile is red
+`The todo list changed. Nothing was moved.` (`TieTodo` writes nothing). `TodoPanel` shows a tied todo's
+`MeetingLink.Title` as grey `span.todo-meeting` (cut, full title in `title`) and grey `Meeting cancelled or moved`
+for ids in `DesktopSnapshot.MeetingHints`: open tied todos due today..+100 whose occurrence is `Missing`, an
+`outlook:` Uid only from an `Ok` Outlook read of the day, any other from the files plus the cached feed when no
+calendar file is unreadable (without a cache, only a Uid the files have); never a download.
+`NoteEditor` renders none: it reloads the list after the mount, after every `Done` save (auto or explicit),
+`ReloadAsync` and `ShowSavedAsync` and reports each through `OnOutline` (empty when disposed or locked); `Main` keeps
+the current editor's latest list (each editor's callback carries the generation it was rendered with, so a report
+from an older editor is ignored; its receiver is no component, so only a changed list renders `Main`; opening
+another note, closing or locking clears it), hides it while a page or the
+search panel is shown, and `OnJump` calls `NoteEditor.JumpToIndexAsync`. An editor that didn't start, an unreadable
+note or failing `headings` shows none, and a locked sensitive note's outline goes with its editor (its headings are only ever read from the unlocked editor, never indexed).
+
+## Outlook
+
+**Outlook** (job 217, Windows with classic Outlook only): `IOutlookSource` (`Availability()` `Unsupported`/
+`NotInstalled`/`Available`; `Appointments(day, zone)` gives `OutlookRead<T>` with a
+kind `Ok`/`NotRunning`/`Denied`/`Failed` and the items, never an exception text; `RecentMail(sinceUtc, max)` for
+the Mail digest, below. Job 223 removed the old mail panel. The Mail digest's read is the only Inbox read: opt-in,
+only on a click of Read mail, private items skipped, `Body` capped). `Program.cs` is the only file naming `OutlookComSource` (Windows; elsewhere `UnsupportedOutlookSource`),
+and no test does (tests use `FakeOutlookSource`: availability, kind and items per call, call counts, `Throws`, a
+`ManualResetEventSlim` gate released on dispose). `OutlookComSource` is late-bound (`dynamic`, no interop package),
+attaches only through `ole32!CLSIDFromProgID` + `oleaut32!GetActiveObject` (never `Activator.CreateInstance`, never
+starts Outlook), reads only `Sensitivity`, `Subject`, `Location`, `Start`, `End`, `AllDayEvent` and (job 483, after the private
+check) `Organizer`, `RequiredAttendees`, `OptionalAttendees` of the default Calendar (9; `Sort("[Start]")`, `IncludeRecurrences`, `Restrict` built only from the day in current-culture
+`g`), walks `GetFirst`/`GetNext` (never `Count`; 500 items), converts machine time to the
+calendar zone and `FinalReleaseComObject`s every COM object; it writes nothing (no `.Save(`/`.Send(`/`.Delete(`/
+`.Move(`/`.Display(`) and reads no `HTMLBody`/`Recipients`/`SenderEmailAddress` (and `Body` only
+in the Mail digest's capped read), and has no exemption from any other source scan. Private items (job 227, always on, no setting): `ReadAppointment` reads
+`Sensitivity` first and skips the item, before reading anything else of it, unless `OutlookSensitivity.IsPrivate`
+sees a number equal to 0 (Normal) or 1 (Personal); Private (2), Confidential (3), any other or unreadable value is
+hidden (fails closed; `OutlookSensitivity.cs`, `OutlookSensitivityTests`). Attendees (job 483, `OutlookAttendees.cs`,
+pure, `OutlookAttendeesTests`): `Names(list)` splits Outlook's `;` display names, trims and `PersonParser.Normalize`s
+each, dropping empty, invalid and any `@` entry (`null` = none); `Name` filters `Organizer` the same way; `People`
+gives `Attendees` = required then optional names, `OptionalAttendees` = the optional ones. On = `SettingsStore.ReadOutlook()` (exactly `"outlook":{"enabled":true}`;
+anything else or a broken file is off) and `Available`; off asks the source nothing. `DesktopState` caches each
+day's appointments (one `OutlookCall` with its start time under `outlookGate`; a running call is shared,
+a finished one kept `OutlookCacheAge` = 5 min by the UTC clock), waits at most `OutlookTimeout` (10 s, ctor
+parameter) and maps the result to `OutlookStatus` (`Off`, `Ok`, `NotRunning`, `Denied`, `Failed` incl. a throwing
+call, `TimedOut`). Outlook's appointments join the feed's through `CurrentView.Build(..., extra)` /
+`CalendarStore.Day(d, extra)` in the snapshot, `DayAppointments` and `AppointmentPage`; `DayAppointmentsPanel`
+shows `p.outlook-status` (`OutlookStatusLine`: grey `Outlook isn't running. Start it to see its
+appointments.`, red `Can't read Outlook (access denied).`/`(error).`/`(timed out).`); it is the last Outlook panel in
+`aside.todos-region` (the Mail panel was removed in job 223). Settings: `h3` `Outlook` between the calendar and the key (grey `Outlook is only
+available on Windows.` / `Classic Outlook isn't installed. The new Outlook can't be read; use a calendar link
+instead.`, else the checkbox `input.outlook-enabled` `Read calendar from Outlook` and grey `Outlook may ask
+whether Context may access it.`); `DesktopActions.SetOutlookEnabled(on)` (`SaveOutlook`, then `ForgetOutlook`; Done
+`Outlook on.`/`Outlook off.`, Refused when turning on without `Available`, Failed `Can't read settings.json. Nothing
+was saved.` for a broken file). Nothing from Outlook is stored on disk; the CLI, `review` and the briefing don't
+read it.
+
+## Mail digest
+
+**Mail digest** (job 286, opt-in, no model): `MailDigest.cs` (Core, pure): `MailMessage(Subject, Sender, Received
+UTC, MessageClass, Body)`, `MailSuggestion(Kind, Text, Due?, Title?, Source)` with `MailSuggestionKind`
+`Todo`/`FollowUp`/`MeetingNote`, and `MailDigest.Suggest(messages, today, hidden)`: newest mail first; a
+`MessageClass` starting with `IPM.Schedule.Meeting.Request` (ordinal, any case) gives only a MeetingNote whose
+`TitleFor(subject)` turns path characters and controls into spaces, collapses and trims, cuts to 100 (never inside
+a surrogate pair), strips leading/trailing dots and spaces and a trailing `.md`, else `Mail note`; any other mail
+gives up to 3 Todos for sentences (split after `.`/`!`/`?` before whitespace or the line end) starting with
+please/can you/could you/bitte/kannst du/könntest du (then a non-letter), controls removed, cut to 200, plus one
+FollowUp `Reply to <Sender>: <Subject>` (same cleaning, due today + 2) when a body line ends in `?`; deduped by
+kind and text, at most 50 (`MailDigestTests`). `OutlookComSource.RecentMail` reads the Inbox (6) only: `Restrict`
+on `[ReceivedTime]` from the date alone, `Sort("[ReceivedTime]", true)`, `GetFirst`/`GetNext` up to 200; `ReadMail`
+reads `Sensitivity` first and skips private items, then only `Subject`, `SenderName`, `ReceivedTime`,
+`MessageClass` and `Body` cut to `MailDigest.MaxBodyLength` (4000). On = `SettingsStore.ReadMailDigest()`
+(`"mailDigest":{"enabled":true}`), the Outlook setting and `Available` (`DesktopState.MailDigestOn()`); Settings
+has the checkbox `input.mail-digest-enabled` `Suggest todos from Outlook mail` under the Outlook checkbox
+(`DesktopActions.SetMailDigestEnabled`, Done `Mail suggestions on.`/`off.`, Refused without `Available`).
+`MailDigestPanel` (`Page.MailDigest`, palette `/digest`): grey `Turn on mail suggestions in Settings.` when off;
+else `button.read-mail` `Read mail` is the only thing that reads (`DesktopState.MailDigest()`: 7 days, 200 mails,
+`OutlookTimeout`, never cached, never on open or on a state change), `Reading mail…` meanwhile, then
+`OutlookStatusLine.MailText` (NotRunning `Outlook isn't running. Start it to see its mail.`) or rows
+`li.digest-row` (kind, text as one line, grey `Sender · yyyy-MM-dd HH:mm`, `button.digest-accept`/`.digest-dismiss`;
+focus moves to the next row's Accept). `DesktopActions.AcceptSuggestion`: Todo `AddTodo(text, today)`, FollowUp
+`AddTodo(text, due)`, MeetingNote `CreateWithText(Title, "# Title\n\nFrom mail by <Sender>, <yyyy-MM-dd>.\n")`
+(Refused/Invalid with the `ValidateTitle` text, Refused/Exists with `ExistsText(Title)`); Done hides the row,
+Refused/Failed keep it with a red status-bar line. Accepted and dismissed suggestions are hidden for the session in
+memory only (`DesktopState.HideMailSuggestion`); no mail text is written, logged or cached in files, and the CLI,
+`review` and the briefing never see it (`MailDigestPanelTests`, `MailDigestActionsTests`).
+
+## Smart paste
+
+**Smart paste** (job 244): `editor/src/paste.js` (DOM-free): `tableText` (CRLF/CR to `\n`, one trailing `\n`
+dropped, 2-500 lines, equal tabs 1-49, no `|` in a cell; trimmed cells, header, `---` row), `loneLink` (trimmed,
+one `http(s)` URL with a host, no whitespace, at most 2048), `smartPaste(state, text, plain)` (null for plain, a
+non-paragraph or code; a table replaces the selection as its own paragraph; a link goes in as unmarked text with
+meta `linkMeta`), `linkTitleTransaction` (only while the mapped range still holds exactly the unmarked URL and the
+block saves and parses back with the same link runs; `closeHistory`, one undo step), test hooks `pastedMarkdown`
+and `titledMarkdown` (`SmartPasteBundleTests`). Job 435: `pastedImages(files, text)` gives the PNG/JPEG/GIF/WebP files only when `text/plain` is empty after trimming, else null; `handlePaste` asks it first and, with a list, sets `dropPos` to `selection.from` and sends them through `sendDrop` to `OnPasteImages` (no transaction, Shift ignored); test hook `pastedImagesJson` (`PasteImageBundleTests`). `view.js` `handlePaste` treats a paste as plain while Shift is held
+(own keydown/keyup tracking, ProseMirror's rule incl. key 45), records each pasted link (`maxPendingLinks` 20,
+mapped on every transaction) and calls `OnPasteLink(url)`; `setLinkTitle(element, url, title)` applies a title.
+
+## Web links
+
+**Web links** (job 354): the `link` mark has `href, title, raw, dest, sig, inner`; `markdown.js` wraps markdown-it's
+`link`/`autolink` rules (`sourceRule`) to keep the source (`raw`), the destination as written (`dest`) and a signature
+of the link's content (`sig`); `href` is the destination unescaped but not percent-encoded. The serializer
+(`linkSources`) writes an unchanged link run as its `raw`, and a renamed one as `[<new text>](<dest as written>)`
+(`destination(href, title)` for a link without `dest`); reference links stay lossy. `webHref(href)` (1 to 2048 chars,
+`http:`, `https:` or `mailto:`, no whitespace or control char) gates the input rule `webLinkRule` in `view.js` (on the
+closing `)`, never in code, never after `!` or `\`; the outer marks carried over), the paste (`paste.js`
+`linkedSlice`: each inline `[text](url)` of a normal paste becomes a link, a plain paste stays text) and clicks
+(`linkClick(doc, pos, mod)`: an attachment PDF on any click `{kind:"attachment"}`, a `webHref` link only with Mod
+(Cmd on macOS, Ctrl elsewhere) `{kind:"web"}`, which alone calls `OnWebLink`). Inline code typed around a link keeps
+its source (`codeSource`). `toDOM` stays `span.link` with `title` = href (no live href); `editor.css` colours it
+`var(--accent-strong)` with the underline. Test hooks `clickedLinkJson(markdown, mod)`, `pastedDocJson(text, plain,
+start)`, `linkDomJson(markdown)`, `webHref` (`WebLinkBundleTests`, `RoundTrip/lossless/web-links.md`).
+`markdown.js` escapes no text at all (job 290; `RoundTrip/lossless/table.md`, `escaped-pipe.md`). Core `PageTitle.cs`:
+`IPageTitleSource`, `PageTitleFetcher(handler, timeout)` (one GET, `Accept` HTML, 2xx, final URI http(s), media type
+absent/`text/html`/`application/xhtml+xml`, first `MaxBodyBytes` 256 KiB, declared charset else UTF-8, first
+`<title>` HTML-decoded, bidi controls removed, control/whitespace runs one space, cut to 200; user info or a padded URL refused; never
+throws, never logs). `SettingsStore.ReadFetchTitles` (exactly `"paste":{"fetchTitles":true}`, a broken file
+throws) / `SaveFetchTitles` (other keys kept). `DesktopState.FetchTitlesSetting()` (false on error) and
+`PageTitle(url, token)` (null when off, cancelled or no source); `Program.cs` passes its own `SocketsHttpHandler`
+(`UseCookies = false`, no credentials, 5 redirects) with a 3 s timeout. `NoteEditor` handles `LinkPasted` only for a
+plain mounted note (`LastTitleFetch` for tests) and cancels pending fetches on reload, `ShowSavedAsync` and dispose.
+Settings `h3` `Pasting` (after Outlook): `input.fetch-titles` `Fetch page titles for pasted links`, grey hint;
+`DesktopActions.SetFetchTitles(on)`: accent `Page titles on.`/`Page titles off.`, else red `Can't save
+settings.json.` with the box back. Tests use `FakePageTitles` and `FakeHttpHandler` (`RedirectTo`). Manual check:
+Cmd+Shift+V in WKWebView (README).
+
+## Screenshots into the inbox
+
+**Screenshots into the inbox** (job 260): Core `ScreenshotInbox.Add(store, attachments, fileName, bytes, now)`
+(size, then `CleanName` + `Sniff` must give a PNG/JPEG/GIF/WebP whose extension matches, then a sensitive inbox is
+refused by name, a missing inbox is created as `# inbox\n`, `NoteAttachments.Add` stores the image, and
+`Inbox.Capture` appends `- yyyy-MM-dd HH:mm Screenshot ![<name>](.attachments/<name>)`; when the capture fails the
+stored file is deleted again, never through a link). `ScreenshotInbox.HotkeyName(now)` is
+`screenshot-yyyyMMdd-HHmmss.png`. Settings: `"screenshots":{"folder":<absolute path>}` through
+`SettingsStore.ReadScreenshotFolder` (null when missing, a broken shape throws) / `SaveScreenshotFolder` (invalid
+shape: `ArgumentException`) / `RemoveScreenshotFolder` (false and no write when not set), every other key kept.
+`DesktopActions.CaptureScreenshot()` (sensitive inbox refused before the area picker, cancel writes and shows
+nothing), `ImportScreenshot(path, lastTry)` (only a direct, non-dot, non-link image child of the saved folder;
+others are Refused/`Missing` and quiet; the source stays; `Locked`/`Unreadable`/`Busy` show only on the last try),
+`SetScreenshotFolder` (absolute, at most 1024, existing, outside the Context folder; each refusal its own text) and
+`ClearScreenshotFolder`; every result goes to the notifier as `Screenshot added to inbox.` or
+`Screenshot not saved: <reason>.` `ScreenshotFolderWatcher` (one non-recursive `FileSystemWatcher`, Created and
+Renamed, 300 ms debounce, one file at a time, each path once, 1 + `MaxRetries` 5 tries with the `RetryDelay` hook,
+`Processed` for tests) follows `DesktopState.Changed`, so saving or removing the folder restarts or stops it; a
+missing folder is never created. `ScreenshotHotkey` runs one capture per press (a press during a capture is
+ignored). The real parts are macOS only and picked in `Program.cs`: `MacScreenCapture` (`/usr/sbin/screencapture
+-i -x <root>/.tmp/screenshot-<guid>.png`, no shell, the temp file removed) and `MacGlobalHotkey` (Carbon
+`RegisterEventHotKey`, Control+Option+Shift+S); other systems get neither. Settings `h3` `Screenshots` (after
+Pasting): the hotkey line (`DesktopState.IsMac`, injected by `DesktopFixture.IsMac`), the folder status (grey
+`Folder: <path>`, red `Folder not found.`, red `Can't read the screenshot folder setting.`), `input.screenshot-folder-field`,
+`Save folder`, `Remove folder`. Tests: `ScreenshotInboxTests`, `ScreenshotActionsTests`,
+`ScreenshotFolderWatcherTests` (bounded `SpinWait` on `Processed`), with `FakeScreenCapture` and `FakeGlobalHotkey`.
+
+## Command bar
+
+**Command bar** (job 282, macOS only): a second global hotkey, Control+Option+Space (`GlobalHotkeys`: key codes,
+modifiers and the ids 1 screenshot / 2 bar; `MacGlobalHotkey(keyCode, modifiers, id)` answers only events whose
+`GetEventParameter` id is its own), opens `PhotinoCommandBarWindow` (a chromeless, topmost 640x300 child window
+serving only `wwwroot/commandbar/commandbar.{html,js,css}` through its `ctxbar:` scheme; CSP `'self'`; the page sets
+text only through `textContent`). `CommandBarHotkey` shows the bar when none is open and focuses it otherwise.
+Each bar gets a `CommandBarHost`: JSON messages `complete`/`run`/`close` (over 4 KiB, malformed or unknown: no
+answer), answers `suggestions`/`result`/`close`/`focus`; one run at a time; an `ok` result closes after
+`CloseDelay` (1.5 s, through the injected `delay`). `CommandBarRouter` (pure): `Route` sends `todo`/`note`/`capture`
+to Context, everything else to Times as separate arguments (one leading `times`/`tm` dropped; in `cp`/`checkpoint`
+a quicklist work item becomes `#<position>`); `Suggest` ranks command names with `CommandMatcher` and lists
+quicklist rows after `cp `. Core `TimesProjects.Read(timesFolder)` reads Times' `projects.json` (read-only, 64 KiB,
+any bad row: empty). `ITimesRunner`, `TimesExecutable` and `TimesProcessRunner` live in Core since job 381 (the
+CLI's `meeting --book` uses them too). `TimesExecutable.Find` looks in `~/.dotnet/tools` then `PATH` (`tm`,
+`tm.exe` on Windows); `TimesProcessRunner` runs it with `ArgumentList`, stdin closed, `NO_COLOR=1`, 64 KiB per stream, killed after 10 s.
+Context lines go through `CommandBarContext` (a singleton) to `Main.RunFromBar`, which Main registers in
+`OnInitialized` and unregisters on dispose (the one Actions caller not bound to an event attribute, allowed by
+`ActionCallProblems`); `todo` uses `TodoCommand.TryParse` (shared with the palette's `/todo`), `note` calls
+`DesktopActions.NoteToday` (`- HH:mm <text>` at the end of today's daily note, 1-1000 chars, 3 retries, sensitive
+refused). Settings `h3` `Command bar` (after Screenshots): the hotkey line and, when `DesktopState.TimesCommandFound`
+is false (`DesktopFixture.TimesCommand`), a grey "tm not found" line. Tests: `CommandBarRouterTests`,
+`CommandBarHostTests`, `CommandBarHotkeyTests`, `CommandBarMainTests`, `NoteTodayActionsTests`,
+`TimesExecutableTests`, `TimesProcessRunnerTests`, `TimesProjectsTests`.
+
+## Crash log
+
+**Crash log** (job 237, `CrashLog.cs`, desktop only): `CrashLog(root, utcNow, version, os, home)` writes into
+`<root>/.logs/` (a dot folder, so `List()` and `DataWatcher` ignore it). `Write(source, e)` writes
+`crash-yyyyMMdd-HHmmss-fff.log` (UTC; `-2`..`-99` on a clash, `FileMode.CreateNew`) holding only the UTC time, the
+version, the OS, the source and per exception (depth first, `InnerException` and every
+`AggregateException.InnerExceptions` entry, at most `MaxDepth` 10 levels) the full type name, the message and the
+stack trace, each through `SafeText.Clean`, the home folder replaced by `~` (ignoring case) and cut to `MaxText`
+(2000; only the home folder becomes `~`, other absolute paths in messages and stacks stay); never `Data`, environment, arguments or a machine/user field; below `MaxBytes` (64 KiB, later entries left
+out). It then keeps the newest `MaxLogs` (10) regular files named exactly like a log (no link; `File.Delete`, its only
+writing call besides `File.WriteAllText` and the `CreateNew` stream) and returns the path, or `null`; it never throws.
+The session file `.logs/session` holds `running <ISO-8601 UTC start>`, `running <start> <code>` or `clean <start>`
+(written in place). **Exit reason** (job 334, `ExitReason.cs`): `RecordExit(ExitReason)` rewrites it as
+`running <start> <code>` (codes `process-exit`, `logoff`, `shutdown`, `close-app`; `ExitReasons.Code`/`Text`/
+`FromCode`); only the first reason counts, nothing is written before `Begin()` (a second copy) or after `End()`
+(a normal exit raises `ProcessExit` after it), `End()` after it still writes `clean <start>`; the decision and every
+session write happen under `gate`; it never throws. `ExitReasons.FromEndSession(ending, flags)` maps `WM_ENDSESSION`
+(`ending` false: null; `ENDSESSION_LOGOFF` 0x80000000: `Logoff`; else `ENDSESSION_CLOSEAPP` 0x1: `CloseApp`; else
+`Shutdown`; `ENDSESSION_CRITICAL` ignored).
+`Begin()` reads it (missing, unreadable, over 200 bytes or malformed, including `clean <S> <code>` and four or more
+words: no session, no hint; a third word that is none of the four codes is no reason), returns a
+`CrashHint(LogPath, Folder)` for the newest log whose name time is at or after the previous start, or after a
+`running` session with none writes an `unclean-exit` log (`CrashLog.UncleanText(start, reason?)`: with a reason
+`No exception was caught. The app recorded how it ended: <text>. Previous start: <S>.`, the texts `the .NET runtime
+shut down (Environment.Exit or a normal process exit)`, `Windows was logging off`, `Windows was shutting down or
+restarting (also for updates)`, `Windows asked the app to close (an installer or update)`; without one `No exception
+was caught and no exit reason was recorded; the process was killed or ended without warning. Previous start: <S>.`)
+and returns that; then writes `running <now>`, where now is read after that
+write and is at least 1 ms after the newest log's name time (so a shown log never shows again on the next start).
+`End()` writes `clean <start>`. Nothing is written through a link: when `.logs` is a link, a reparse point or not a
+folder (`CrashLog.IsPlainFolder`), or `session` is a link, a folder or a reparse point, the write is skipped.
+`Program.cs` builds it right after `VelopackApp.Build().Run()` (`NoteStore.DefaultFolder()`, OS description +
+architecture, `StartupUpdate.CurrentVersion`, the user profile), hooks `AppDomain.UnhandledException` (`unhandled`)
+and `TaskScheduler.UnobservedTaskException` (`unobserved-task`, then `SetObserved()`) and `AppDomain.ProcessExit`
+(`RecordExit(ExitReason.ProcessExit)`; job 334), calls `Begin()` only through
+`DesktopStartup.Begin` once it holds `<root>/.desktop/running.lock` (job 315: a second copy never reads or writes
+`session`), on Windows after the hand-over return starts `SessionEndWatcher` (job 334, user32 P/Invoke, no
+package: a background thread with a hidden top-level window of its own class and a `GetMessage` loop;
+`WM_QUERYENDSESSION` answers TRUE and records nothing, `WM_ENDSESSION` records `FromEndSession`'s reason before it
+returns; never throws, a failed start leaves the app without it; no test loads it), registers the
+log and the hint (when there is one) as singletons, and calls `End()` after `app.Run()`. `App.razor` wraps `<Main />`
+in `CrashBoundary` (`ErrorBoundaryBase`; `OnErrorAsync` writes source `component`; shows red `p.crash-boundary`
+`Something went wrong. Crash log: <path>. Close and reopen Context.`). `Main` renders `CrashHintBar` first: with a
+hint `.crash-hint` (fixed at the top, theme colours) reads `Context closed unexpectedly last time. Crash log: <path>`
+(path in `title`) with `Open folder` (`DesktopActions.OpenCrashFolder(hint)`, the launcher with `CrashHint.Folder`,
+only when it is a plain folder at click time; otherwise, or on a throw, red `Can't open the folder.`) and `Dismiss`. Both components get the optional services through
+`IServiceProvider.GetService`. `CrashLog.cs` names no `NoteStore`, `DesktopActions` or `Console.` (`DesktopSourceTests`).
+Not covered: a web-view render crash while the app keeps running (only the next start's `unclean-exit` sees it);
+WebView2 `ProcessFailed` (Photino exposes no `CoreWebView2`); restart versus shutdown; macOS logout (SIGTERM shows as
+`process-exit`). Manual check on Windows: sign out or restart with the app open, then the next log names it;
+after `taskkill /F` it says no reason was recorded.
+
+## Update
+
+**Update:** `Program.Main` starts with `VelopackApp.Build().Run()` (Velopack's install/update hooks), and before
+the window opens `StartupUpdate(IUpdateSource).Start()` runs the silent update on a pool thread: it returns at once
+and never throws. Not `IsInstalled`: nothing is called. Otherwise `CheckAsync`; when a newer version is found,
+`DownloadAsync` once, then `ApplyOnExit` once (put in place after the app closes, no restart; Velopack's updater waits
+only 60 s for the app to close, and after that `VelopackApp.Build().Run()` applies the pending package at the
+next start and restarts into it). Any exception or
+cancellation is swallowed with no output on screen; the next start tries again. Job 396: each run ends in one
+`UpdateOutcome(Utc, Version, Kind, NewVersion, Error)` (`UpdateResultKind` `NotInstalled`, `NoNewer`, `Downloaded`
+(`IUpdateSource.FoundVersion`), `Failed`; `Text` `not installed`, `no newer version`, `downloaded <v>, applies on
+exit`, `failed: <type>: <message>`, the message one line, cut to `MaxMessage` 200, no stack trace, through
+`UpdateOutcome.OneLine`: CR/LF/tab to spaces, `SafeText.Clean`, a URL's query and fragment dropped).
+`StartupUpdate(source, UpdateStatus, record, utcNow)` sets `UpdateStatus.Installed` (`bool?`, null until read or
+when `IsInstalled` threw), calls `record` (a throw swallowed) and then sets `UpdateStatus.Last`; `UpdateStatus`
+(thread-safe, a singleton service `Program.cs` registers) raises `Changed`, a throwing listener ignored.
+`UpdateLog(root, utcNow, home)`.`Write` (the `record` Program passes, never throws) appends
+`yyyy-MM-ddTHH:mm:ssZ <ShownVersion> <Text>` (home folder as `~`, line cut to 1000) to `<root>/.logs/update.log`:
+folder through `PrivateFile.CreateFolder` and `CrashLog.IsPlainFolder`, a linked or non-file `update.log` left
+alone, existing lines read as strict UTF-8 (oversized or unreadable: start over), the newest `MaxLines` 100 kept
+and the oldest dropped until under `CrashLog.MaxBytes`, written through `PrivateFile.Rewrite`/`OpenNew`; the crash
+log's rotation never touches it. `StartupUpdate.ShownVersion(v)` drops `+<commit>` (blank: `development build`).
+Velopack may keep its own log under `%LOCALAPPDATA%\ContextDesktop`; Context never relies on it. `StartupUpdate.IncludePrereleases(version)`
+is true only for a SemVer version with a prerelease label (`StartupUpdate.CurrentVersion` is the assembly's
+informational version). `VelopackUpdateSource` is the one real source: Velopack's `UpdateManager` over
+`GithubSource` with the fixed repository URL, no access token (so it can never list a draft release), no explicit channel and no downgrade; installed
+means Windows, installed by `Setup.exe` and not the portable copy. The only update UI is the read-only *Version*
+section last in `SettingsPanel` (after *Suite Pro*): `h3#version-heading`, `p.app-version` `Version <ShownVersion>`,
+`p.update-mode` (grey `Checking for updates…` before the first outcome, `Couldn't tell whether this copy updates
+itself.`, `This copy doesn't update itself (not installed by Setup.exe).`, else `Updates itself from the
+develop|stable channel.`; grey `Update status unknown.` without an `UpdateStatus` service) and `p.update-last`
+(`role="status"`, grey `No update check yet.` or `Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when
+failed); it re-renders on `UpdateStatus.Changed` and has no button and no dialog.
+`wwwroot/index.html` (CSP meta tag, `img-src 'self' blob:` for attachment images, `frame-src 'self'` for the Mermaid frame (job 263), only `_framework/blazor.webview.js` and `editor/editor.js`), `wwwroot/app.css`
+and `wwwroot/editor/editor.css`.
