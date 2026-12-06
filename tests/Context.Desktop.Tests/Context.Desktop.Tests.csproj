@@ -33,6 +33,7 @@
     <Compile Include="..\Context.Tests\FakeLicenceStore.cs" Link="FakeLicenceStore.cs" />
     <Compile Include="..\Context.Tests\FakeTimesRunner.cs" Link="FakeTimesRunner.cs" />
     <Compile Include="..\Context.Tests\FileHold.cs" Link="FileHold.cs" />
+    <Compile Include="..\Context.Tests\ScaledTiming.cs" Link="ScaledTiming.cs" />
   </ItemGroup>
 
   <ItemGroup>

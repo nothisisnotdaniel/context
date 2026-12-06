@@ -21,6 +21,9 @@ internal sealed class DataWatcher : IDisposable
     private readonly Timer ticker;
     private FileSystemWatcher? watcher;
     private bool disposed;
+    private bool scheduled;
+    private Task? refresh;
+    private int events;
 
     public DataWatcher(string root, DesktopState state)
     {
@@ -28,6 +31,30 @@ internal sealed class DataWatcher : IDisposable
         this.state = state;
         debounce = new Timer(_ => Fire(), null, Timeout.Infinite, Timeout.Infinite);
         ticker = new Timer(_ => OnTick(), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    /// <summary>
+    /// Test hook (job 570): called with the full path of every event the watcher receives, before any filtering, on
+    /// the watcher's thread. Null in the app.
+    /// </summary>
+    internal Action<string>? EventSeen { get; set; }
+
+    /// <summary>How many events the watcher received, relevant or not (tests wait on it).</summary>
+    internal int Events => Volatile.Read(ref events);
+
+    /// <summary>
+    /// True when no debounce is pending and the refresh the watcher started last (with its coalesced extra run) has
+    /// finished; tests wait on it before they check that no further refresh came.
+    /// </summary>
+    internal bool Quiet
+    {
+        get
+        {
+            lock (gate)
+            {
+                return !scheduled && (refresh is null || refresh.IsCompleted);
+            }
+        }
     }
 
     /// <summary>Starts watching (if the folder exists) and the tick timer.</summary>
@@ -155,6 +182,7 @@ internal sealed class DataWatcher : IDisposable
 
     private void OnEvent(object sender, FileSystemEventArgs e)
     {
+        Seen(e.FullPath);
         if (IsRelevant(root, e.FullPath))
         {
             Schedule();
@@ -163,10 +191,17 @@ internal sealed class DataWatcher : IDisposable
 
     private void OnRenamed(object sender, RenamedEventArgs e)
     {
+        Seen(e.FullPath);
         if (IsRelevant(root, e.FullPath) || IsRelevant(root, e.OldFullPath))
         {
             Schedule();
         }
+    }
+
+    private void Seen(string path)
+    {
+        Interlocked.Increment(ref events);
+        EventSeen?.Invoke(path);
     }
 
     // The watcher's buffer overflowed or it broke: refresh once, and start a new one on the next tick.
@@ -189,6 +224,7 @@ internal sealed class DataWatcher : IDisposable
         {
             if (!disposed)
             {
+                scheduled = true;
                 debounce.Change(Debounce, Timeout.InfiniteTimeSpan);
             }
         }
@@ -198,13 +234,14 @@ internal sealed class DataWatcher : IDisposable
     {
         lock (gate)
         {
+            scheduled = false;
             if (disposed)
             {
                 return;
             }
-        }
 
-        _ = state.Refresh();
+            refresh = state.Refresh();
+        }
     }
 
     // A watcher started late (the folder appeared, or the old one broke) may have missed changes: refresh once.

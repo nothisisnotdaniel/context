@@ -4,6 +4,7 @@ using System.Text;
 namespace Context.Tests;
 
 // 280 AC-10: the desktop's watcher of <root>/.desktop/open-request.
+[Collection(WatcherCollection.Name)]
 public sealed class OpenRequestWatcherTests : IDisposable
 {
     // The watcher handles requests on pool threads; every wait is bounded by this timeout.
@@ -11,6 +12,7 @@ public sealed class OpenRequestWatcherTests : IDisposable
 
     private readonly string root = Path.Combine(Path.GetTempPath(), "context-watch-" + Guid.NewGuid().ToString("N"));
     private readonly ConcurrentQueue<int> requested = new ConcurrentQueue<int>();
+    private readonly WatcherReady ready = new WatcherReady();
     private int shown;
 
     public OpenRequestWatcherTests()
@@ -31,7 +33,16 @@ public sealed class OpenRequestWatcherTests : IDisposable
         OpenRequestWatcher watcher = new OpenRequestWatcher(root);
         watcher.ItemRequested += requested.Enqueue;
         watcher.ShowRequested += () => Interlocked.Increment(ref shown);
+        watcher.EventSeen = ready.Saw;
         watcher.Start();
+        return watcher;
+    }
+
+    // 570: started, and its watcher has reported a probe file in .desktop (not a request: no Drain, no Processed).
+    private OpenRequestWatcher StartLive()
+    {
+        OpenRequestWatcher watcher = Start();
+        ready.WaitLive(DesktopRequest.Folder(root), Wait, nameof(OpenRequestWatcher));
         return watcher;
     }
 
@@ -63,7 +74,7 @@ public sealed class OpenRequestWatcherTests : IDisposable
     [Fact]
     public void LaterRequests_Handled()
     {
-        using OpenRequestWatcher watcher = Start();
+        using OpenRequestWatcher watcher = StartLive();
         Assert.True(Directory.Exists(DesktopRequest.Folder(root)));
         Assert.Equal(0, watcher.Processed);
 
@@ -87,7 +98,7 @@ public sealed class OpenRequestWatcherTests : IDisposable
     [InlineData("")]
     public void InvalidContent_DeletedAndIgnored(string content)
     {
-        using OpenRequestWatcher watcher = Start();
+        using OpenRequestWatcher watcher = StartLive();
 
         WriteRaw(Encoding.UTF8.GetBytes(content));
         WaitProcessed(watcher, 1);
@@ -115,7 +126,7 @@ public sealed class OpenRequestWatcherTests : IDisposable
     [Fact]
     public void Disposed_HandlesNothing()
     {
-        OpenRequestWatcher watcher = Start();
+        OpenRequestWatcher watcher = StartLive();
         watcher.Dispose();
 
         DesktopRequest.WriteItem(root, 9);
@@ -132,7 +143,7 @@ public sealed class OpenRequestWatcherTests : IDisposable
     [InlineData("show\r\n")]
     public void ShowRequest_RaisesShowOnce(string content)
     {
-        using OpenRequestWatcher watcher = Start();
+        using OpenRequestWatcher watcher = StartLive();
 
         WriteRaw(Encoding.ASCII.GetBytes(content));
         WaitProcessed(watcher, 1);
@@ -164,7 +175,7 @@ public sealed class OpenRequestWatcherTests : IDisposable
     [InlineData("show                                                            \n")]
     public void NearShow_DeletedAndIgnored(string content)
     {
-        using OpenRequestWatcher watcher = Start();
+        using OpenRequestWatcher watcher = StartLive();
 
         WriteRaw(Encoding.ASCII.GetBytes(content));
         WaitProcessed(watcher, 1);
@@ -196,7 +207,7 @@ public sealed class OpenRequestWatcherTests : IDisposable
     [Fact]
     public void ItemRequest_RaisesNoShow()
     {
-        using OpenRequestWatcher watcher = Start();
+        using OpenRequestWatcher watcher = StartLive();
 
         DesktopRequest.WriteItem(root, 3);
         WaitProcessed(watcher, 1);

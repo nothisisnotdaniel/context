@@ -1,10 +1,16 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using Bunit;
 
 namespace Context.Tests;
 
+[Collection(WatcherCollection.Name)]
 public sealed class DataWatcherTests : IDisposable
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
+
+    // The burst test's whole time; below the 60 s hang blame, so a slow run fails with a message instead.
+    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(50);
 
     private static readonly string Root = Path.Combine(Path.GetTempPath(), "watch-root", "Context");
 
@@ -126,32 +132,28 @@ public sealed class DataWatcherTests : IDisposable
     }
 
     // AC-9: a burst of writes to todos.json triggers exactly one refresh, and the panel then shows the new todo.
+    // 570: a burst only proves that when its writes, and the events they gave, all came within the debounce; on a
+    // busy machine fseventsd may hand them over seconds apart, so such a try starts again with fresh state, at most
+    // ScaledTiming.Runs times and while the test's budget lasts (every wait of a try is bounded by what is left).
     [Fact]
     public async Task Watcher_BurstOfWrites_OneRefresh()
     {
-        data.AddTodo("First", DesktopFixture.Today);
-        IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
-        DesktopState state = data.State!;
-        Assert.Equal(1, state.Builds);
-        using DataWatcher watcher = new DataWatcher(data.Root, state);
-        watcher.Start();
-        await Task.Delay(500);
-
-        for (int i = 0; i < 5; i++)
+        Stopwatch total = Stopwatch.StartNew();
+        List<string> overLong = [];
+        for (int run = 0; run < ScaledTiming.Runs && total.Elapsed < ScaledTiming.GiveUpAfter; run++)
         {
-            data.AddTodo($"New {i}", DesktopFixture.Today);
+            using DesktopFixture fresh = new();
+            string? tooLong = await Burst(fresh, () => Left(total));
+            if (tooLong is null)
+            {
+                return;
+            }
+
+            overLong.Add(tooLong);
         }
 
-        DateTime until = DateTime.UtcNow.AddSeconds(10);
-        while (state.Builds < 2 && DateTime.UtcNow < until)
-        {
-            await Task.Delay(20);
-        }
-
-        await Task.Delay(1000);
-        Assert.Equal(2, state.Builds);
-        cut.WaitForAssertion(() => Assert.Contains("New 4", cut.Markup), Wait);
-        Assert.Equal(6, cut.FindAll("li.todo").Count);
+        Assert.Fail($"no burst fit the {DataWatcher.Debounce.TotalMilliseconds} ms debounce in {overLong.Count} "
+            + $"tries: {string.Join("; ", overLong)}");
     }
 
     // AC-9: a write to a file the window doesn't show triggers no refresh.
@@ -161,16 +163,102 @@ public sealed class DataWatcherTests : IDisposable
         DesktopState state = data.CreateState();
         Directory.CreateDirectory(data.Root);
         await state.Refresh();
-        using DataWatcher watcher = new DataWatcher(data.Root, state);
+        WatcherReady ready = new();
+        using DataWatcher watcher = new DataWatcher(data.Root, state) { EventSeen = ready.Saw };
         watcher.Start();
-        await Task.Delay(500);
+        ready.WaitLive(data.Root, Wait, nameof(DataWatcher));
 
         data.WriteFile("calendar-link.txt", "x");
         data.WriteFile("context.db-journal", "x");
-        await Task.Delay(1500);
+        ready.WaitSentinel(data.Root, Wait, nameof(DataWatcher));
+        WaitQuiet(watcher, Wait);
 
         Assert.Equal(1, state.Builds);
     }
+
+    // One try of the burst test on its own fixture. Null when it ran (its asserts passed); else why it doesn't count.
+    private static async Task<string?> Burst(DesktopFixture fixture, Func<TimeSpan> bound)
+    {
+        fixture.AddTodo("First", DesktopFixture.Today);
+        IRenderedComponent<TodoPanel> cut = await fixture.RenderAsync<TodoPanel>();
+        DesktopState state = fixture.State!;
+        Assert.Equal(1, state.Builds);
+
+        // A busy fseventsd can hand over the fixture's own earlier writes after the start: let it catch up first.
+        WatcherReady.Settle(fixture.Root, bound());
+        WatcherReady ready = new();
+        Stopwatch clock = Stopwatch.StartNew();
+        ConcurrentQueue<TimeSpan> arrivals = new();
+        using DataWatcher watcher = new DataWatcher(fixture.Root, state)
+        {
+            EventSeen = path =>
+            {
+                ready.Saw(path);
+                if (DataWatcher.IsRelevant(fixture.Root, path))
+                {
+                    arrivals.Enqueue(clock.Elapsed);
+                }
+            },
+        };
+        watcher.Start();
+        ready.WaitLive(fixture.Root, bound(), nameof(DataWatcher));
+
+        // Should an earlier write still come, it comes before the probe; the try then doesn't count.
+        WaitQuiet(watcher, bound());
+        if (state.Builds != 1)
+        {
+            return "an earlier write was reported after the start and refreshed before the burst";
+        }
+
+        arrivals.Clear();
+        TimeSpan first = clock.Elapsed;
+        for (int i = 0; i < 5; i++)
+        {
+            fixture.AddTodo($"New {i}", DesktopFixture.Today);
+        }
+
+        TimeSpan writes = clock.Elapsed - first;
+        TimeSpan wait = bound();
+        Assert.True(SpinWait.SpinUntil(() => state.Builds >= 2, wait), $"waited {wait} for the refresh (Builds >= 2)");
+        cut.WaitForAssertion(() => Assert.Contains("New 4", cut.Markup), Wait);
+        ready.WaitSentinel(fixture.Root, bound(), nameof(DataWatcher));
+        WaitQuiet(watcher, bound());
+
+        TimeSpan gap = LongestGap(arrivals.ToArray());
+        if (writes >= DataWatcher.Debounce || gap >= DataWatcher.Debounce)
+        {
+            return $"writes took {writes.TotalMilliseconds:0} ms, events {gap.TotalMilliseconds:0} ms apart";
+        }
+
+        Assert.Equal(2, state.Builds);
+        Assert.Equal(6, cut.FindAll("li.todo").Count);
+        return null;
+    }
+
+    // What a wait of the burst test may take: Wait, or less once the test's budget runs low (the hang blame is 60 s).
+    private static TimeSpan Left(Stopwatch total)
+    {
+        TimeSpan left = Budget - total.Elapsed;
+        return left < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : left < Wait ? left : Wait;
+    }
+
+    // The longest time between two events in a row that the watcher acted on.
+    private static TimeSpan LongestGap(TimeSpan[] times)
+    {
+        TimeSpan longest = TimeSpan.Zero;
+        for (int i = 1; i < times.Length; i++)
+        {
+            TimeSpan gap = times[i] - times[i - 1];
+            longest = gap > longest ? gap : longest;
+        }
+
+        return longest;
+    }
+
+    private static void WaitQuiet(DataWatcher watcher, TimeSpan bound) =>
+        Assert.True(
+            SpinWait.SpinUntil(() => watcher.Quiet, bound),
+            $"waited {bound} for the watcher to be quiet (no debounce pending, no refresh running)");
 
     // A missing folder is not created by the watcher.
     [Fact]

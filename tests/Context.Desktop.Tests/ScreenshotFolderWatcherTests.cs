@@ -5,7 +5,10 @@ namespace Context.Tests;
 
 // 260 AC-7, AC-9: ScreenshotFolderWatcher over a temp watched folder next to the fixture's data folder. Every test
 // waits for an observable state (the Processed count, the watched Folder) with the one bounded Wait; retries use the
-// RetryDelay hook, so no real backoff runs.
+// RetryDelay hook, so no real backoff runs. 570: before a test writes into the folder, its watcher has reported a
+// probe file (WatcherReady); the probe is a dot name, handled once with no import call, so it adds one to Processed,
+// and every count the tests wait for is offset by it.
+[Collection(WatcherCollection.Name)]
 public sealed class ScreenshotFolderWatcherTests : IDisposable
 {
     // File-system events and the debounce run on the thread pool; the one bounded wait for them.
@@ -17,7 +20,9 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
 
     private readonly DesktopFixture data = new();
     private readonly ConcurrentQueue<(string Path, bool Last)> calls = new();
+    private readonly WatcherReady ready = new();
     private ScreenshotFolderWatcher? watcher;
+    private int probes;
 
     public void Dispose()
     {
@@ -38,7 +43,16 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
         Assert.Equal(ActionKind.Done, (await data.Actions!.SetScreenshotFolder(folder)).Kind);
         Start(import);
         WaitUntil(() => watcher!.Folder is not null, "the watcher to start");
+        WaitLive();
         return folder;
+    }
+
+    // The watched folder's watcher has reported the probe and handled it (Processed counts it once: same path).
+    private void WaitLive()
+    {
+        ready.WaitLive(watcher!.Folder!, Wait, nameof(ScreenshotFolderWatcher));
+        WaitUntil(() => watcher.Processed >= 1, "the probe file to be handled");
+        probes = watcher.Processed;
     }
 
     private void Start(Func<string, bool, Task<ActionResult>>? import = null)
@@ -53,6 +67,7 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
             })
         {
             RetryDelay = _ => Task.CompletedTask,
+            EventSeen = ready.Saw,
         };
         watcher.Start();
     }
@@ -61,7 +76,9 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
         Assert.True(SpinWait.SpinUntil(condition, Wait), $"waited {Wait} for {what}");
 
     private void WaitProcessed(int count) =>
-        WaitUntil(() => watcher!.Processed >= count, $"{count} processed file(s), got {watcher!.Processed}");
+        WaitUntil(
+            () => watcher!.Processed >= probes + count,
+            $"{count} processed file(s) after the probe, got {watcher!.Processed - probes}");
 
     private int Added() => data.Notifier.Shown.Count(s => s.Body == DesktopActions.ScreenshotAddedText);
 
@@ -205,6 +222,7 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
         Assert.Equal(ActionKind.Done, (await data.Actions!.SetScreenshotFolder(folder)).Kind);
         WaitUntil(() => watcher.Folder is not null, "the watcher to start");
         Assert.Equal(Path.TrimEndingDirectorySeparator(folder), watcher.Folder);
+        WaitLive();
 
         File.WriteAllBytes(Path.Combine(folder, "a.png"), Png);
         WaitProcessed(1);

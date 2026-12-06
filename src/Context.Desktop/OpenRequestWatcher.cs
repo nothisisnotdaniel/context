@@ -16,6 +16,7 @@ internal sealed class OpenRequestWatcher : IDisposable
     private FileSystemWatcher? watcher;
     private bool disposed;
     private int processed;
+    private int events;
 
     public OpenRequestWatcher(string root)
     {
@@ -30,6 +31,15 @@ internal sealed class OpenRequestWatcher : IDisposable
 
     /// <summary>How many request files were read, deleted and handed on so far, valid or not (tests wait on it).</summary>
     public int Processed => Volatile.Read(ref processed);
+
+    /// <summary>
+    /// Test hook (job 570): called with the full path of every event the watcher receives, before any filtering, on
+    /// the watcher's thread. Null in the app.
+    /// </summary>
+    internal Action<string>? EventSeen { get; set; }
+
+    /// <summary>How many events the watcher received, for the request file or not (tests wait on it).</summary>
+    internal int Events => Volatile.Read(ref events);
 
     /// <summary>
     /// Creates <c>.desktop</c> when missing (<see cref="PrivateFile.CreateFolder"/>), starts watching it and handles a
@@ -85,6 +95,8 @@ internal sealed class OpenRequestWatcher : IDisposable
 
     private void OnEvent(object sender, FileSystemEventArgs e)
     {
+        Interlocked.Increment(ref events);
+        EventSeen?.Invoke(e.FullPath);
         if (string.Equals(e.Name, DesktopRequest.RequestFileName, StringComparison.Ordinal))
         {
             Drain();

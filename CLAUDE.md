@@ -161,7 +161,8 @@ Every factory agent reads this file before working on Context. Keep it short and
     never throws. The lock is held until `Main` exits. `DesktopRequest.IsShow` accepts exactly `show` (optional final
     `\n`/`\r\n`), `TryTake(root, out item, out show)` tells it apart, and the watcher raises `ShowRequested`, which
     `Program.cs` turns into restore-and-raise of the main window on its thread (`SetMinimized(false)`, `SetTopMost`
-    on and off). Tests wait on the watcher's `Processed` count with a bounded `SpinWait`.
+    on and off). Tests wait on the watcher's `Processed` count with a bounded `SpinWait`, after the readiness wait
+    (job 570, below).
   - **Attributes and page types:** (job 157) `AttributeParser.Parse` finds `key:: value` lines outside fences (key at
     column 0: a letter, then letters, digits, `-`, `_`, at most 50, lower-cased invariant, directly followed by `::`;
     value trimmed, whitespace runs one space, 1 to 400 chars, so `role::` is no attribute); a key may repeat, pairs
@@ -1048,6 +1049,20 @@ Every factory agent reads this file before working on Context. Keep it short and
   (`RestoreLockedMode`), so a lock file that doesn't match fails CI and the release; locally restores update them.
   A package change has to commit the updated lock files (run `dotnet restore`). `PackageLockTests.cs` checks them.
 - **Test command:** `dotnet test`
+- **Watcher tests (job 570):** on macOS a `FileSystemWatcher` gets its events from fseventsd, which on a busy machine
+  (a full test run writes thousands of temp files) hands a write over 2 to 45 s late, drops writes made before the
+  stream is running, and can report a write made just before `Start()` after it. So `DataWatcherTests`,
+  `OpenRequestWatcherTests` and `ScreenshotFolderWatcherTests` are in the `WatcherCollection` (no parallelization: xUnit
+  runs it after every parallel test), set the watcher's internal `EventSeen` hook (every raw event's path, before any
+  filtering; `Events` counts them) to `WatcherReady.Saw`, and before their first write call
+  `WatcherReady.WaitLive(folder, bound, name)`: it writes the dot-named probe `.watcher-probe` again every `TryBound`
+  (2 s) until the watcher reports it, failing with a named message at the bound. A negative check writes
+  `.watcher-sentinel` after its files (`WaitSentinel`; events come in order), then waits for `DataWatcher.Quiet` (no
+  debounce pending, the last refresh it started done) before it asserts `Builds`. The burst test first lets fseventsd
+  catch up (`WatcherReady.Settle`, a watcher of the test's own) and retries a try that doesn't count (writes or event
+  gaps over the debounce, or an earlier write refreshed before the burst) with a fresh fixture, at most
+  `ScaledTiming.Runs` times (linked from `Context.Tests`) within a 50 s budget. `WatcherTestSourceTests` keeps
+  `Task.Delay`, `Thread.Sleep` and `DateTime.Now`/`UtcNow` out of the three files.
 - **Hang timeout (job 491):** both test `.csproj` files set `VSTestBlameHang` `true`, `VSTestBlameHangTimeout` `60s`
   and `VSTestBlameHangDumpType` `none`, so plain `dotnet test` (locally and in CI, `ci.yml` unchanged) aborts a run
   in which a test runs 60 s and prints that test's name; no dump is written. Desktop tests and fakes never block a
@@ -2310,7 +2325,8 @@ Every factory agent reads this file before working on Context. Keep it short and
     Pasting): the hotkey line (`DesktopState.IsMac`, injected by `DesktopFixture.IsMac`), the folder status (grey
     `Folder: <path>`, red `Folder not found.`, red `Can't read the screenshot folder setting.`), `input.screenshot-folder-field`,
     `Save folder`, `Remove folder`. Tests: `ScreenshotInboxTests`, `ScreenshotActionsTests`,
-    `ScreenshotFolderWatcherTests` (bounded `SpinWait` on `Processed`), with `FakeScreenCapture` and `FakeGlobalHotkey`.
+    `ScreenshotFolderWatcherTests` (bounded `SpinWait` on `Processed`, offset by the readiness probe, job 570), with
+    `FakeScreenCapture` and `FakeGlobalHotkey`.
     **Command bar** (job 282, macOS only): a second global hotkey, Control+Option+Space (`GlobalHotkeys`: key codes,
     modifiers and the ids 1 screenshot / 2 bar; `MacGlobalHotkey(keyCode, modifiers, id)` answers only events whose
     `GetEventParameter` id is its own), opens `PhotinoCommandBarWindow` (a chromeless, topmost 640x300 child window

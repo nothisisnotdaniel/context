@@ -69,6 +69,7 @@ internal sealed class ScreenshotFolderWatcher : IDisposable
     private bool started;
     private bool disposed;
     private int processed;
+    private int events;
 
     public ScreenshotFolderWatcher(
         SettingsStore settings, DesktopState state, Func<string, bool, Task<ActionResult>> import)
@@ -96,6 +97,15 @@ internal sealed class ScreenshotFolderWatcher : IDisposable
 
     /// <summary>How many new paths were handled (imported, skipped or given up on); for tests to wait on.</summary>
     public int Processed => Volatile.Read(ref processed);
+
+    /// <summary>
+    /// Test hook (job 570): called with the full path of every Created or Renamed event a watcher receives, before any
+    /// filtering, on the watcher's thread. Null in the app.
+    /// </summary>
+    internal Action<string>? EventSeen { get; set; }
+
+    /// <summary>How many Created or Renamed events the watchers received, queued or not (tests wait on it).</summary>
+    internal int Events => Volatile.Read(ref events);
 
     /// <summary>True for an extension in <see cref="Extensions"/>, ignoring case.</summary>
     public static bool HasImageExtension(string name) =>
@@ -234,6 +244,8 @@ internal sealed class ScreenshotFolderWatcher : IDisposable
 
     private void Queue(object sender, string path)
     {
+        Interlocked.Increment(ref events);
+        EventSeen?.Invoke(path);
         lock (gate)
         {
             if (disposed || !ReferenceEquals(watcher, sender))
