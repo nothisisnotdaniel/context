@@ -388,6 +388,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#556](backlog/556-card-layout-top-bar-as-a.md) Card layout: top bar as a frame row with a pill search field (after: #554)
 - [ ] [#557](backlog/557-card-layout-sidebar-icon-rows-with.md) Card layout: sidebar icon rows with foldable sections (after: #554)
 - [ ] [#558](backlog/558-card-layout-page-header-with-large.md) Card layout: page header with large title and pill actions (after: #554)
+- [ ] [#559](backlog/559-card-layout-two-line-todo-rows.md) Card layout: two-line todo rows with round checkboxes (after: #554)
 
 ## Dropped with the terminal UI
 
