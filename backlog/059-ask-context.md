@@ -11,3 +11,7 @@ Ask a question in plain language in the desktop app; Context picks the most rele
 ## Why
 
 Search finds words, but a question often needs an answer pieced together from several notes. Sending passages to a model is a privacy decision, so it's off by default and asks each time, showing what would be sent.
+
+## Notes
+
+Backlog grooming 2026-12-06: #485 covers the preview/approval part; trim this item to what is left once #485 is done.

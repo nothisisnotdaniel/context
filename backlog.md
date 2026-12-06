@@ -198,7 +198,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#89](backlog/089-call-to-meeting-note.md) Call to meeting note
 - [h] [#462](backlog/462-check-suite-pro-licence-storage-by.md) Check Suite Pro licence storage by hand on macOS
 - [h] [#463](backlog/463-check-suite-pro-licence-storage-by.md) Check Suite Pro licence storage by hand on Windows
-- [?] [#59](backlog/059-ask-context.md) Ask Context
+- [?] [#59](backlog/059-ask-context.md) Ask Context (after: #485)
 - [x] [#64](backlog/064-search-across-context-and-times.md) Search across Context and Times → 379-search-context-times
 - [x] [#83](backlog/083-glossary.md) Glossary → 380-glossary-terms
 - [x] [#103](backlog/103-meeting-flow.md) Meeting flow (after: Times#4) → 381-meeting-flow
@@ -222,7 +222,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#98](backlog/098-sharing-notes-with-key-exchange.md) Sharing notes with key exchange spike
 - [h] [#93](backlog/093-phone-companion-app.md) Phone companion app
 - [h] [#94](backlog/094-browser-extension.md) Browser extension
-- [?] [#95](backlog/095-local-ai-for-ask-context.md) Local AI for Ask Context
+- [?] [#95](backlog/095-local-ai-for-ask-context.md) Local AI for Ask Context (after: #485)
 - [x] [#96](backlog/096-excalidraw-drawings.md) Excalidraw drawings → 384-excalidraw-drawings
 - [?] [#97](backlog/097-azure-devops-status.md) Azure DevOps status
 - [x] [#236](backlog/236-import-refusals-and-safe-save.md) Import refusals and safe save → 385-import-refusals-safe-save
@@ -232,11 +232,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [h] [#464](backlog/464-run-the-sensitive-notes-manual-checks.md) Run the sensitive-notes manual checks on macOS
 - [h] [#465](backlog/465-run-the-sensitive-notes-manual-checks.md) Run the sensitive-notes manual checks on Windows
 - [ ] [#228](backlog/228-tags-and-links-panel-fixes.md) Tags and links panel fixes
-- [h] [#138](backlog/138-look-at-the-tags-and-links.md) Look at the tags and links panels in a running window
 - [ ] [#225](backlog/225-settings-calendar-link-field.md) Settings calendar link field
-- [h] [#145](backlog/145-look-at-the-notes-bar-buttons.md) Look at the notes bar buttons in a narrow sidebar
-- [h] [#466](backlog/466-check-desktop-settings-key-details-on.md) Check desktop settings key details on macOS
-- [h] [#467](backlog/467-check-desktop-settings-key-details-on.md) Check desktop settings key details on Windows
 - [ ] [#151](backlog/151-clear-the-capture-status-line-on.md) Clear the capture status line on new input
 - [x] [#153](backlog/153-check-the-unsaved-changes-dot-in.md) Check the unsaved-changes dot in both themes
 - [ ] [#154](backlog/154-ignore-held-enter-repeats-on-a.md) Ignore held Enter repeats on a focused chip
@@ -245,8 +241,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#156](backlog/156-hide-the-empty-editor-box-when.md) Hide the empty editor box when the editor fails to start
 - [ ] [#226](backlog/226-cli-and-console-todo-hints.md) CLI and console todo hints
 - [ ] [#235](backlog/235-signing-hardening-and-windows-signing.md) Signing hardening and Windows signing
-- [h] [#164](backlog/164-set-up-apple-signing-and-check.md) Set up Apple signing and check the first signed build
-- [h] [#167](backlog/167-check-the-first-todos-json-id.md) Check the first todos.json id migration
+- [h] [#164](backlog/164-set-up-apple-signing-and-check.md) Set up Apple signing and check the first signed build (after: #235)
 - [ ] [#121](backlog/121-open-empty-notes-in-the-default.md) Open empty notes in the default editor on macOS and Linux
 - [x] [#101](backlog/101-work-item-references.md) Work item references
 - [ ] [#91](backlog/091-windows-device-check-at-open.md) Windows device check at open
@@ -254,9 +249,9 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#67](backlog/067-email-to-note.md) Email to note
 - [ ] [#58](backlog/058-flagged-mail-to-the-inbox.md) Flagged mail to the inbox
 - [ ] [#56](backlog/056-one-project-list.md) One project list
-- [ ] [#34](backlog/034-clearer-calendar-display.md) Clearer calendar display
+- [ ] [#34](backlog/034-clearer-calendar-display.md) Calendar: a later STATUS line no longer wins over an earlier one
 - [ ] [#20](backlog/020-complete-checks-the-whole-todo.md) Complete checks the whole todo
-- [ ] [#30](backlog/030-tag-help-and-input.md) Tag help and input
+- [ ] [#30](backlog/030-tag-help-and-input.md) Say when a tag has no notes in the CLI
 - [ ] [#33](backlog/033-sturdier-calendar-parsing.md) Sturdier calendar parsing
 - [ ] [#61](backlog/061-resurfacing.md) Resurfacing
 - [ ] [#106](backlog/106-claude-code-mcp-server.md) Claude Code MCP server (after: #101; #17; Times#37)
@@ -269,11 +264,9 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#194](backlog/194-show-confirmed-overrides-of-a-cancelled.md) Show confirmed overrides of a cancelled recurring series
 - [ ] [#227](backlog/227-template-and-daily-note-messages.md) Template and daily note messages
 - [?] [#212](backlog/212-add-a-line-to-a-daily.md) Add a line to a daily note from the CLI
-- [ ] [#214](backlog/214-say-which-versions-the-history-diff.md) Say which versions the history diff compares
 - [ ] [#221](backlog/221-stop-a-hung-reminder-notification-process.md) Stop a hung reminder notification process
 - [ ] [#223](backlog/223-open-the-palette-with-ctrl-k.md) Open the palette with Ctrl+K from a triage text field
 - [ ] [#239](backlog/239-wider-text-column-in-the-decisions.md) Wider text column in the Decisions panel
-- [ ] [#240](backlog/240-cap-the-rows-read-for-the.md) Cap the rows read for the decision log
 - [ ] [#241](backlog/241-see-decisions-past-the-first-100.md) See decisions past the first 100
 - [x] [#242](backlog/242-tidy-the-desktop-layout-icon-buttons.md) Tidy the desktop layout: icon buttons, no dates, set-apart capture bar → 192-tidy-desktop-layout
 - [x] [#243](backlog/243-open-triage-tags-and-settings-as.md) Open Triage, Tags and Settings as their own pages with an × close → 193-page-views-close-x
@@ -318,7 +311,6 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#370](backlog/370-command-bar-show-a-running-line.md) Command bar: show a running line while a command runs
 - [ ] [#376](backlog/376-code-blocks-track-changed-blocks-by.md) Code blocks: track changed blocks by identity, not index
 - [ ] [#378](backlog/378-app-icon-full-bleed-variant-for.md) App icon: full-bleed variant for Windows and Linux
-- [ ] [#379](backlog/379-search-page-arrow-keys-move-between.md) Search page: arrow keys move between results without scrolling the page
 - [ ] [#381](backlog/381-mail-digest-keep-mail-text-inert.md) Mail digest: keep mail text inert in meeting notes
 - [ ] [#383](backlog/383-mail-digest-keep-read-mail-disabled.md) Mail digest: keep Read mail disabled while a timed-out read still runs
 - [ ] [#391](backlog/391-editor-type-an-inline-code-span.md) Editor: type an inline code span that holds a backtick
@@ -331,7 +323,6 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#408](backlog/408-tooltip-on-the-global-todo-marker.md) Tooltip on the global todo marker
 - [x] [#410](backlog/410-check-the-carry-over-arrow-box.md) Check the carry-over arrow box width in both themes
 - [ ] [#423](backlog/423-tell-the-user-when-a-rename.md) Tell the user when a rename cannot update the title line
-- [ ] [#424](backlog/424-refuse-web-links-with-invisible-unicode.md) Refuse web links with invisible Unicode format characters
 - [ ] [#425](backlog/425-drop-attach-and-other-risky-query.md) Drop attach and other risky query parts from mailto links
 - [ ] [#426](backlog/426-show-the-punycode-host-in-a.md) Show the punycode host in a web link title
 - [ ] [#429](backlog/429-keep-reference-style-links-byte-for.md) Keep reference-style links byte for byte on save
@@ -379,17 +370,16 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#547](backlog/547-fix-flaky-pending-disablesbuttons-secondclickrunsn.md) Fix flaky Pending_DisablesButtons_SecondClickRunsNothing test
 - [x] [#548](backlog/548-make-the-filesystemwatcher-tests-reliable-under.md) Make the FileSystemWatcher tests reliable under full-suite load → 570-watcher-tests-reliable.bc719f5bd1924753beaa97a1af3a6635
 - [x] [#549](backlog/549-drive-the-watcher-tests-from-a.md) Drive the watcher tests from a fake event source
-- [ ] [#550](backlog/550-openrequestwatcher-pick-up-a-request-written.md) OpenRequestWatcher: pick up a request written before the watcher is live
+- [ ] [#550](backlog/550-openrequestwatcher-pick-up-a-request-written.md) OpenRequestWatcher: pick up a request written between Drain() and the live event stream
 - [ ] [#551](backlog/551-datawatcher-fire-do-not-keep-an.md) DataWatcher.Fire: do not keep an old refresh task when Refresh throws
 - [ ] [#552](backlog/552-folderwatch-dispose-the-watcher-when-start.md) FolderWatch: dispose the watcher when Start() throws
 - [x] [#553](backlog/553-cream-theme-in-the-style-of.md) Cream theme in the style of the Woday app → 575-cream-theme.47bb9ed94ce34792ae0885f1602a2bda
 - [x] [#554](backlog/554-card-layout-in-the-style-of.md) Card layout in the style of the Woday app (after: #553) → 577-card-layout.b1a985f4342b44b99228fc087161d027
 - [h] [#555](backlog/555-look-at-the-cream-theme-on.md) Look at every theme on screen (after: #554)
-- [ ] [#556](backlog/556-card-layout-top-bar-as-a.md) Card layout: top bar as a frame row with a pill search field (after: #554)
-- [ ] [#557](backlog/557-card-layout-sidebar-icon-rows-with.md) Card layout: sidebar icon rows with foldable sections (after: #554)
-- [ ] [#558](backlog/558-card-layout-page-header-with-large.md) Card layout: page header with large title and pill actions (after: #554)
+- [ ] [#556](backlog/556-card-layout-top-bar-as-a.md) Card layout: top bar as a frame row with a pill search field (after: #554; #538; #539)
+- [ ] [#557](backlog/557-card-layout-sidebar-icon-rows-with.md) Card layout: sidebar icon rows with foldable sections (after: #554; #538; #539)
+- [ ] [#558](backlog/558-card-layout-page-header-with-large.md) Card layout: page header with large title and pill actions (after: #554; #538; #539)
 - [ ] [#559](backlog/559-card-layout-two-line-todo-rows.md) Card layout: two-line todo rows with round checkboxes (after: #554)
-- [ ] [#560](backlog/560-tick-mark-in-checked-round-todo.md) Tick mark in checked round todo checkboxes (after: #554)
 
 ## Dropped with the terminal UI
 

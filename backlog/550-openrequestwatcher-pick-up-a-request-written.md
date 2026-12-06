@@ -1,4 +1,4 @@
-# 550 OpenRequestWatcher: pick up a request written before the watcher is live
+# 550 OpenRequestWatcher: pick up a request written between Drain() and the live event stream
 
 Category: bug
 
@@ -13,3 +13,5 @@ Under heavy load fseventsd drops writes made before its stream is live (seen in 
 ## Notes
 
 Found in job 570 (#548).
+
+Backlog grooming 2026-12-06: Start() already calls Drain(), so a request present at start is handled. The gap left is a request written after Drain() but before FSEvents is live (factory/jobs/570-*/build.md).

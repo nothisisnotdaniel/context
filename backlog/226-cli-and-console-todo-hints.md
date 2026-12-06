@@ -29,3 +29,5 @@ Category: ux
 - #159: Proposed by job 145-remove-interactive-console (`factory/jobs/145-remove-interactive-console/`).
 - #165: Proposed by job 148-cli-json-output (`factory/jobs/148-cli-json-output/`).
 - #171: Proposed by job 151-survive-bad-todo-id (`factory/jobs/151-survive-bad-todo-id/`).
+
+Backlog grooming 2026-12-06: the console was removed; only the CLI hints are left.

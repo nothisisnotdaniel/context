@@ -29,3 +29,5 @@ Check the Capture popover in a narrow window: Open the desktop app in a narrow w
 ## Folded in from #152 (backlog audit, 2026-11-26)
 
 Check the capture row at the minimum window size: Open the desktop app, shrink the window to its minimum size, and check that the capture row wraps cleanly and nothing is cut off; report anything wrong as a backlog item.
+
+Backlog grooming 2026-12-06: also look at the notes bar buttons in a narrow sidebar (was [h] #145; the Notes heading it named is gone).

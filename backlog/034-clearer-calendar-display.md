@@ -1,4 +1,4 @@
-# 034 Clearer calendar display
+# 034 Calendar: a later STATUS line no longer wins over an earlier one
 
 As a Context user, I want calendar events and errors shown clearly, so that I can trust what `/current` tells me.
 
@@ -11,3 +11,7 @@ An event that ends exactly at the next midnight shows `23:00-…` (not `23:00-00
 ## Why
 
 An event ending at midnight shows oddly, "Can't read calendar/<file>" doesn't say why, and duplicate `STATUS` lines are handled differently from other properties.
+
+## Notes
+
+Backlog grooming 2026-12-06: the 'Can't read calendar/<file>' message no longer exists; what is left is STATUS last-wins in IcsParser.cs.
