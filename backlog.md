@@ -381,6 +381,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#549](backlog/549-drive-the-watcher-tests-from-a.md) Drive the watcher tests from a fake event source
 - [ ] [#550](backlog/550-openrequestwatcher-pick-up-a-request-written.md) OpenRequestWatcher: pick up a request written before the watcher is live
 - [ ] [#551](backlog/551-datawatcher-fire-do-not-keep-an.md) DataWatcher.Fire: do not keep an old refresh task when Refresh throws
+- [ ] [#552](backlog/552-folderwatch-dispose-the-watcher-when-start.md) FolderWatch: dispose the watcher when Start() throws
 
 ## Dropped with the terminal UI
 
