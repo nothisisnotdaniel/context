@@ -377,7 +377,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#545](backlog/545-pointer-cursor-on-web-links.md) Pointer cursor on web links
 - [ ] [#546](backlog/546-link-placeholder-when-no-title.md) Link placeholder when no title is found
 - [ ] [#547](backlog/547-fix-flaky-pending-disablesbuttons-secondclickrunsn.md) Fix flaky Pending_DisablesButtons_SecondClickRunsNothing test
-- [ ] [#548](backlog/548-make-the-filesystemwatcher-tests-reliable-under.md) Make the FileSystemWatcher tests reliable under full-suite load
+- [x] [#548](backlog/548-make-the-filesystemwatcher-tests-reliable-under.md) Make the FileSystemWatcher tests reliable under full-suite load → 570-watcher-tests-reliable.bc719f5bd1924753beaa97a1af3a6635
 
 ## Dropped with the terminal UI
 
