@@ -384,6 +384,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#552](backlog/552-folderwatch-dispose-the-watcher-when-start.md) FolderWatch: dispose the watcher when Start() throws
 - [x] [#553](backlog/553-cream-theme-in-the-style-of.md) Cream theme in the style of the Woday app → 575-cream-theme.47bb9ed94ce34792ae0885f1602a2bda
 - [ ] [#554](backlog/554-card-layout-in-the-style-of.md) Card layout in the style of the Woday app (after: #553)
+- [h] [#555](backlog/555-look-at-the-cream-theme-on.md) Look at the Cream theme on screen (after: #553)
 
 ## Dropped with the terminal UI
 
