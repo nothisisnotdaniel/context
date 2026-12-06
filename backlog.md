@@ -170,7 +170,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#503](backlog/503-middle-bar-stays-in-place-while.md) Middle bar stays in place while the note scrolls → 489-middle-bar-sticky.001d9c2090bd4cb388735a46c69f941d
 - [x] [#507](backlog/507-resizable-and-collapsible-sidebars.md) Resizable and collapsible sidebars → 490-resizable-sidebars.8c566ce65db54dc2bc0011fe4e3162c6
 - [x] [#508](backlog/508-wider-search-box-with-matches-while.md) Wider search box with matches while typing → 492-wider-live-search.e2b34718d0884679b7c0cd70d48a6314
-- [ ] [#313](backlog/313-slim-claude-md-into-docs.md) Slim CLAUDE.md into docs
+- [x] [#313](backlog/313-slim-claude-md-into-docs.md) Slim CLAUDE.md into docs → 568-slim-claude-md.9b4d436211a3479d8745cbf625e9c55e
 - [x] [#526](backlog/526-skip-the-ci-tests-for-backlog.md) Skip the CI tests for backlog and lessons changes (after: factory#85) → 529-skip-the-ci.da57887c35b241bca376c06e082613bf
 - [x] [#238](backlog/238-stable-tests-and-locked-restore-on.md) Stable tests and locked restore on CI → 535-flaky-test-238.3ba3256f84264f7a8a7bb25cdcac76a7
 - [x] [#334](backlog/334-fix-flaky-sensitiveflowtests-markandmakeplain-dirt.md) Fix flaky SensitiveFlowTests.MarkAndMakePlain_Dirty_AskToSaveFirst test → 531-flaky-test-334.4747ae7b8b9b4d718a51be7c68a03175
