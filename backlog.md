@@ -380,6 +380,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#557](backlog/557-card-layout-sidebar-icon-rows-with.md) Card layout: sidebar icon rows with foldable sections (after: #554; #538; #539)
 - [ ] [#558](backlog/558-card-layout-page-header-with-large.md) Card layout: page header with large title and pill actions (after: #554; #538; #539)
 - [ ] [#559](backlog/559-card-layout-two-line-todo-rows.md) Card layout: two-line todo rows with round checkboxes (after: #554)
+- [ ] [#560](backlog/560-global-todos-show-twice-after-a.md) Global todos show twice after a meeting note is copied
 
 ## Dropped with the terminal UI
 
