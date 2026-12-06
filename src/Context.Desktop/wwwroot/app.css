@@ -27,6 +27,11 @@
     /* 329: the line backgrounds of a note checkbox (- [ ]) and a global todo (- { }) in the editor (editor.css). */
     --task-local-bg: #f2f2f4;
     --task-global-bg: #e8f3ff;
+    /* 577: the frame the cards float on (body, layout, left sidebar), the selected note row and the tag chips. */
+    --frame: #f2f2f4;
+    --selected-row: #e4e4e8;
+    --tag-bg: #e3ecfa;
+    --tag-text: #1f4f99;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -52,6 +57,10 @@
         --code-attr: #7ee787;
         --task-local-bg: #262628;
         --task-global-bg: #1a2a3c;
+        --frame: #111113;
+        --selected-row: #2c2c2e;
+        --tag-bg: #1a2a3c;
+        --tag-text: #a5d6ff;
     }
 }
 
@@ -83,13 +92,17 @@
     --code-attr: #7ee787;
     --task-local-bg: #262628;
     --task-global-bg: #1a2a3c;
+    --frame: #111113;
+    --selected-row: #2c2c2e;
+    --tag-bg: #1a2a3c;
+    --tag-text: #a5d6ff;
 }
 
 /* 575: Cream, a fourth Settings theme. A near-black frame (left sidebar, top bar, status bar) with warm off-white
    cards (the main and right regions, dialogs) that float on it with rounded corners. The frame block sets every
    variable of :root, so no OS-dark value from the media block leaks in; the card block sets them all again for the
-   cards. The top bar (inside the main region) takes the frame values back and the shapes follow, at the end of this
-   file, so they come after the rules they change. */
+   cards. The top bar (inside the main region) and a collapsed right rail take the frame values back, at the end of
+   this file; the shapes (577) are the same in every theme and follow there too. */
 :root[data-theme="cream"] {
     color-scheme: dark;
     --accent: #ff6a5c;
@@ -114,7 +127,10 @@
     --code-attr: #7ee787;
     --task-local-bg: #262628;
     --task-global-bg: #1a2a3c;
+    --frame: #0d0d0f;
     --selected-row: #2a2a2c;
+    --tag-bg: #1a2a3c;
+    --tag-text: #a5d6ff;
 }
 
 :root[data-theme="cream"] .current-region,
@@ -143,6 +159,9 @@
     --code-attr: #116329;
     --task-local-bg: #f0eee9;
     --task-global-bg: #e6eefa;
+    /* Nothing inside a card is drawn on the frame (the collapsed rail takes the frame block back, below); this light
+       value only keeps the card text readable should a rule use it. */
+    --frame: #f0efec;
     --selected-row: #e6e4df;
     /* The editor's tag chips (.chip.tag): one soft blue tint pill. */
     --tag-bg: #e3ecfa;
@@ -162,7 +181,7 @@ body {
 body {
     /* 455: the height of the status bar along the bottom; .layout leaves exactly this much room for it. */
     --status-bar-height: 28px;
-    background: var(--background);
+    background: var(--frame);
     color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
     font-size: 14px;
@@ -184,6 +203,9 @@ h2 {
 h1 {
     color: var(--accent-strong);
     font-size: 20px;
+    /* 577: a bold, slightly tight title in every theme. */
+    font-weight: 700;
+    letter-spacing: -0.02em;
 }
 
 h2 {
@@ -205,10 +227,15 @@ ol {
     padding: 0;
 }
 
+/* 577: the frame. The cards sit 8px from its top and right edges (the separators give the gap between them; the
+   bottom gap is the cards' margin, so a recovery warning's padding stays); the left sidebar is the frame itself. */
 .layout {
+    background: var(--frame);
     display: grid;
     grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);
     height: calc(100% - var(--status-bar-height));
+    padding-right: 8px;
+    padding-top: 8px;
 }
 
 /* 490: a collapsed sidebar is a 32px rail with its toggle; its separator is not rendered, so its column is 0. */
@@ -286,6 +313,7 @@ ol {
 
 .sidebar-toggle {
     align-items: center;
+    border-radius: 50%;
     color: var(--text);
     display: inline-flex;
     flex: none;
@@ -317,6 +345,12 @@ ol {
 .layout.right-collapsed > .todos-region {
     overflow: hidden;
     padding: 8px 3px;
+}
+
+/* 577: a collapsed right sidebar is a rail on the frame, not a card. */
+.layout.right-collapsed > .todos-region {
+    background: var(--frame);
+    border-radius: 0;
 }
 
 .layout.left-collapsed > .notes-region .sidebar-head,
@@ -407,11 +441,8 @@ ol {
 }
 
 .notes-region {
-    border-right: 1px solid var(--line);
-}
-
-.todos-region {
-    border-left: 1px solid var(--line);
+    background: var(--frame);
+    border-right: none;
 }
 
 .notes-region h2,
@@ -655,7 +686,6 @@ th {
 button {
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 6px;
     color: var(--text);
     cursor: pointer;
     font: inherit;
@@ -1213,6 +1243,7 @@ p.decision-clash button {
     justify-content: center;
     width: 30px;
     height: 30px;
+    border-radius: 50%;
     padding: 0;
     color: var(--text);
 }
@@ -1714,6 +1745,7 @@ ul.search-pop-hits .line {
     justify-content: center;
     width: 30px;
     height: 30px;
+    border-radius: 50%;
     padding: 0;
     color: var(--text);
 }
@@ -2272,8 +2304,10 @@ ul.search-pop-hits .line {
 }
 
 .note-list .note .name[aria-current="page"] {
-    background: var(--panel);
-    box-shadow: inset 2px 0 0 var(--accent-strong);
+    /* 577: marked by its fill and its weight, with no accent bar. */
+    background: var(--selected-row);
+    border-radius: 8px;
+    box-shadow: none;
     color: var(--text);
     font-weight: 600;
 }
@@ -3428,7 +3462,9 @@ ul.search-pop-hits mark {
     flex-wrap: wrap;
 }
 
-/* 575: Cream's top bar is part of the frame, though it sits inside the main region's card. */
+/* 575: Cream's top bar is part of the frame, though it sits inside the main region's card; 577: so is a collapsed
+   right rail, which would else take the card's dark text. */
+:root[data-theme="cream"] .layout.right-collapsed > .todos-region,
 :root[data-theme="cream"] .top-bar {
     color-scheme: dark;
     --accent: #ff6a5c;
@@ -3453,23 +3489,16 @@ ul.search-pop-hits mark {
     --code-attr: #7ee787;
     --task-local-bg: #262628;
     --task-global-bg: #1a2a3c;
+    --frame: #0d0d0f;
     --selected-row: #2a2a2c;
+    --tag-bg: #1a2a3c;
+    --tag-text: #a5d6ff;
 }
 
-/* 575: the Cream shapes. The cards sit 8px from the frame's edges (the separators give the gap between them; the
-   bottom gap is the cards' margin, so a recovery warning's padding stays); the left sidebar is the frame itself. */
-:root[data-theme="cream"] .layout {
-    padding-right: 8px;
-    padding-top: 8px;
-}
-
-:root[data-theme="cream"] .notes-region {
-    background: var(--background);
-    border-right: none;
-}
-
-:root[data-theme="cream"] .current-region,
-:root[data-theme="cream"] .todos-region {
+/* 577: the cards and shapes, the same in every theme (only the colours above differ). The main and right regions
+   are cards on the frame; buttons and tag chips are pills. */
+.current-region,
+.todos-region {
     background: var(--background);
     border-left: none;
     border-radius: 15px;
@@ -3477,25 +3506,40 @@ ul.search-pop-hits mark {
     margin-bottom: 8px;
 }
 
-:root[data-theme="cream"] button,
-:root[data-theme="cream"] .tag-button {
+button,
+.tag-button {
     border-radius: 999px;
 }
 
-:root[data-theme="cream"] .chip.tag {
+/* The editor's tag chip; :root raises it above editor.css's own chip rule (two classes), which loads later. */
+:root .chip.tag {
     background: var(--tag-bg);
     border-color: transparent;
     border-radius: 999px;
     color: var(--tag-text);
 }
 
-:root[data-theme="cream"] h1 {
-    font-weight: 700;
-    letter-spacing: -0.02em;
+/* A todo's checkbox is a round, real checkbox: a grey ring, filled with the accent while checked; the focus ring of
+   every checkbox stays. */
+.todo input.done {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+    border: 1.5px solid var(--grey);
+    border-radius: 50%;
+    cursor: pointer;
+    height: 16px;
+    width: 16px;
 }
 
-:root[data-theme="cream"] .note-list .note .name[aria-current="page"] {
-    background: var(--selected-row);
-    border-radius: 8px;
-    box-shadow: none;
+/* Checked is a filled dot inside the ring (a gap in the card's background between them), so it differs from the
+   empty ring by shape, not only by colour. */
+.todo input.done:checked {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    box-shadow: inset 0 0 0 2px var(--background);
+}
+
+.todo input.done:disabled {
+    opacity: 0.5;
 }

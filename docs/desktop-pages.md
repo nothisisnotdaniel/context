@@ -42,7 +42,10 @@ which `Main` shows red in the status bar (the layout stays for the session; the 
 (`ContextEditor.setSidebars`, `editor/src/sidebars.js`: sets `--left-width`/`--right-width` in px on the root
 element only for integers in bounds). `.layout` has five fixed columns (`var(--left-width,240px) 6px
 minmax(0,1fr) 6px var(--right-width,280px)`) and the classes `left-collapsed`/`right-collapsed` (a 32px rail, that
-separator not rendered, its column 0) and `resizing` (no text selection). Each aside (`#left-sidebar`,
+separator not rendered, its column 0) and `resizing` (no text selection). Job 577: the layout is the frame
+(`--frame`, 8px padding on its top and right), the left sidebar lies flat on it, and the main and right regions are
+rounded cards with the frame between them (a collapsed right rail stays flat; see the theme paragraph in
+[desktop-editor.md](desktop-editor.md)). Each aside (`#left-sidebar`,
 `#right-sidebar`) holds `div.sidebar-head` with the icon-only `button.sidebar-toggle.left-toggle`/`.right-toggle`
 (`Collapse/Expand left/right sidebar` as `aria-label` and `title`, `aria-expanded`, `aria-controls`) and
 `div.sidebar-panels`, `hidden` while collapsed (the panels stay mounted). Between the regions,

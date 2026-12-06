@@ -24,12 +24,19 @@ the `--code-*` variables in the theme blocks of `app.css`. Theme (job 341, `src/
 `:root[data-theme="dark"]` (`color-scheme: dark` and the same dark variables as the media block, kept equal by
 `DesktopSourceTests`), `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {…} }` and, after it,
 Cream's two blocks (job 575): `:root[data-theme="cream"]` (the dark frame: `color-scheme: dark`, every variable of the
-first `:root {` block plus `--selected-row`, so no OS-dark value leaks in) and
+first `:root {` block, so no OS-dark value leaks in) and
 `:root[data-theme="cream"] .current-region, … .todos-region, … .dialog` (the light cards: `color-scheme: light`, the
-same variables again plus `--tag-bg`/`--tag-text` for `.chip.tag`); at the end of the file
-`:root[data-theme="cream"] .top-bar` takes the frame values back and the Cream-only shapes follow (rounded cards, pill
-buttons, bold `h1`, the selected note row on `--selected-row`); `DesktopSourceTests` checks every variable, the 4.5:1
-contrasts and that these values appear in no rule outside Cream; no other
+same variables again); at the end of the file `:root[data-theme="cream"] .layout.right-collapsed > .todos-region,
+… .top-bar` takes the frame values back. Every colour block (not `:root[data-theme="light"]`) also sets `--frame`
+(the frame the cards float on), `--selected-row`, `--tag-bg` and `--tag-text` (job 577). The shapes are the same in
+every theme (job 577, unscoped rules): `body`, `.layout` and `.notes-region` on `--frame`, the layout 8px in from the
+top and right; `.current-region, .todos-region` are cards (`--background`, 15px radius, 8px bottom gap), a collapsed
+right rail stays flat on the frame; pill `button, .tag-button` and `:root .chip.tag` (on
+`--tag-bg`/`--tag-text`); round icon buttons and sidebar toggles; a round `.todo input.done` (a grey ring, filled
+with `--accent-strong` while checked, the checkbox focus ring kept); a bold `h1` with tight letter spacing; the
+selected note row filled with `--selected-row`, rounded, without the accent bar. `DesktopSourceTests` checks every
+variable, the 4.5:1 contrasts (3:1 for the focus ring on `--frame` and `--background`) and that no theme-scoped rule
+sets a shape, size or weight; no other
 `.css` under `wwwroot/` (but `commandbar/`, which follows the OS) or `editor/src/` queries `prefers-color-scheme`,
 and text fields use `color-scheme: inherit`. Each Mermaid render message carries `theme` (`currentMermaidTheme()`:
 `mermaidTheme(dataTheme, prefersDark)`, a pure test hook: `dark` for `data-theme="dark"`, or no `data-theme` and a dark
