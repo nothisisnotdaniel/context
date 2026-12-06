@@ -4068,7 +4068,10 @@ public sealed class DesktopSourceTests
         Assert.Contains("appearance: none;", box, StringComparison.Ordinal);
         Assert.Contains("border-radius: 50%;", box, StringComparison.Ordinal);
         Assert.Matches(@"border: [0-9.]+px solid var\(--grey\);", box);
-        Assert.Contains("background: var(--accent-strong);", UnscopedRule(app, ".todo input.done:checked"), StringComparison.Ordinal);
+        string checkedBox = UnscopedRule(app, ".todo input.done:checked");
+        Assert.Contains("background: var(--accent-strong);", checkedBox, StringComparison.Ordinal);
+        // PR review: a shape cue as well (a dot inside the ring), not only the accent colour.
+        Assert.Matches(@"box-shadow: inset 0 0 0 \d+px var\(--background\);", checkedBox);
         Assert.Contains("outline: 2px solid var(--accent-strong);", UnscopedRule(app, "input[type=\"checkbox\"]:focus-visible, select.code-language:focus-visible"), StringComparison.Ordinal);
         foreach ((string Selector, string Body) rule in CssRules(app).Where(r => r.Selector.Contains("input", StringComparison.Ordinal)))
         {
