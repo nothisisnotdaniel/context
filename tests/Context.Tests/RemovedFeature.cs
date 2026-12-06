@@ -23,7 +23,8 @@ internal static class RemovedFeature
     public static readonly byte[] Magic = [0x00, 0x43, 0x54, 0x58, 0x45, 0x01];
 
     /// <summary>
-    /// The words no file under <c>src/</c> or <c>tests/</c> and not <c>CLAUDE.md</c> may contain (ignoring case).
+    /// The words no file under <c>src/</c> or <c>tests/</c> and no conventions file (<c>CLAUDE.md</c>,
+    /// <c>docs/*.md</c>) may contain (ignoring case).
     /// 136: the generic word for sealing data is no longer in this list, because .NET names such as
     /// <c>PbeEncryptionAlgorithm</c> contain it and sensitive notes need them.
     /// 149: the bare method name is no longer in this list, because <c>TodoStore.Migrate()</c> stores todo ids; the
@@ -40,4 +41,19 @@ internal static class RemovedFeature
         "encryption.Migr" + "ate(",
         "Migr" + "ationResult",
     ];
+
+    /// <summary>
+    /// The conventions files under <paramref name="root"/>: <c>CLAUDE.md</c> and every <c>docs/*.md</c> file (sorted),
+    /// as full paths. The word bans on the conventions read all of them.
+    /// </summary>
+    public static List<string> ConventionFiles(string root)
+    {
+        List<string> files = [Path.Combine(root, "CLAUDE.md")];
+        files.AddRange(Directory.GetFiles(Path.Combine(root, "docs"), "*.md").Order(StringComparer.Ordinal));
+        return files;
+    }
+
+    /// <summary>The text of every file in <see cref="ConventionFiles"/>, joined by a line feed.</summary>
+    public static string ConventionText(string root) =>
+        string.Join("\n", ConventionFiles(root).Select(File.ReadAllText));
 }

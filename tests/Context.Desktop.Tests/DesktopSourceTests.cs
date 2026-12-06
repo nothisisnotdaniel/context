@@ -974,11 +974,15 @@ public sealed class DesktopSourceTests
     [InlineData("CLAUDE.md")]
     public void Docs_NameNoEditorSaveButton_ButKeepTheKeyboardSaves(string file)
     {
-        string text = File.ReadAllText(Path.Combine(RepoFiles.Root(), file));
+        // CLAUDE.md stands for every conventions file; the keyboard saves are in docs/desktop-editing.md.
+        string root = RepoFiles.Root();
+        bool conventions = file == "CLAUDE.md";
+        string text = conventions ? RemovedFeature.ConventionText(root) : File.ReadAllText(Path.Combine(root, file));
+        string saves = conventions ? File.ReadAllText(Path.Combine(root, "docs", "desktop-editing.md")) : text;
 
         Assert.DoesNotContain("Save button", text, StringComparison.Ordinal);
-        Assert.Contains("`/save`", text, StringComparison.Ordinal);
-        Assert.Matches(@"Ctrl/Cmd\+S|Ctrl\+S \(Cmd\+S", text);
+        Assert.Contains("`/save`", saves, StringComparison.Ordinal);
+        Assert.Matches(@"Ctrl/Cmd\+S|Ctrl\+S \(Cmd\+S", saves);
     }
 
     private static string RuleBody(string css, string selector)
@@ -2670,25 +2674,28 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain("inbox", section, StringComparison.OrdinalIgnoreCase);
     }
 
-    // 223 AC-8: CLAUDE.md names no removed mail panel or summary.
+    // 223 AC-8: no conventions file (CLAUDE.md, docs/*.md) names a removed mail panel or summary.
     [Theory]
     [InlineData("RecentMailPanel")]
     [InlineData("MailSummary")]
     public void ClaudeMd_NamesNoMailPanel(string forbidden)
     {
-        string text = File.ReadAllText(Path.Combine(RepoFiles.Root(), "CLAUDE.md"));
+        string text = RemovedFeature.ConventionText(RepoFiles.Root());
 
         Assert.DoesNotContain(forbidden, text, StringComparison.Ordinal);
     }
 
-    // 286 AC-12: CLAUDE.md no longer says Context never reads the Inbox; it names the Mail digest's read as the only one.
+    // 286 AC-12: no conventions file says Context never reads the Inbox; docs/desktop-features.md names the Mail digest's
+    // read as the only one.
     [Fact]
     public void ClaudeMd_NamesTheMailDigestInboxRead()
     {
-        string text = File.ReadAllText(Path.Combine(RepoFiles.Root(), "CLAUDE.md"));
+        string root = RepoFiles.Root();
+        string text = RemovedFeature.ConventionText(root);
+        string mail = File.ReadAllText(Path.Combine(root, "docs", "desktop-features.md"));
 
         Assert.DoesNotContain("never reads the Inbox", text, StringComparison.Ordinal);
-        Assert.Contains("The Mail digest's read is the only Inbox read", text, StringComparison.Ordinal);
+        Assert.Contains("The Mail digest's read is the only Inbox read", mail, StringComparison.Ordinal);
     }
 
     // 136 AC-10: the certificate store and CNG are used only in the Windows key store.
@@ -3290,10 +3297,10 @@ public sealed class DesktopSourceTests
             Assert.DoesNotContain("Return to", File.ReadAllText(f));
         }
 
-        string md = File.ReadAllText(Path.Combine(root, "CLAUDE.md"));
+        string md = RemovedFeature.ConventionText(root);
         Assert.DoesNotContain("Sidebar logo", md);
         Assert.DoesNotContain("svg.logo", md);
-        Assert.Contains("Return to", md);
+        Assert.Contains("Return to", File.ReadAllText(Path.Combine(root, "docs", "desktop-pages.md")));
     }
 
     // 198 AC-2: the top bar's buttons align right, the icons are 18px like the sidebar's, no URL in TopBar.razor.
