@@ -13,10 +13,9 @@ internal sealed class OpenRequestWatcher : IDisposable
 {
     private readonly object gate = new();
     private readonly string root;
-    private FileSystemWatcher? watcher;
+    private IFolderWatch? watcher;
     private bool disposed;
     private int processed;
-    private int events;
 
     public OpenRequestWatcher(string root)
     {
@@ -33,13 +32,9 @@ internal sealed class OpenRequestWatcher : IDisposable
     public int Processed => Volatile.Read(ref processed);
 
     /// <summary>
-    /// Test hook (job 570): called with the full path of every event the watcher receives, before any filtering, on
-    /// the watcher's thread. Null in the app.
+    /// Where the events come from (job 570): <see cref="FolderWatch.Real"/> in the app, a fake in the tests.
     /// </summary>
-    internal Action<string>? EventSeen { get; set; }
-
-    /// <summary>How many events the watcher received, for the request file or not (tests wait on it).</summary>
-    internal int Events => Volatile.Read(ref events);
+    internal Func<FolderWatchSpec, IFolderWatch> Watches { get; init; } = FolderWatch.Real;
 
     /// <summary>
     /// Creates <c>.desktop</c> when missing (<see cref="PrivateFile.CreateFolder"/>), starts watching it and handles a
@@ -58,16 +53,15 @@ internal sealed class OpenRequestWatcher : IDisposable
             try
             {
                 PrivateFile.CreateFolder(folder);
-                FileSystemWatcher made = new FileSystemWatcher(folder)
-                {
-                    IncludeSubdirectories = false,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
-                };
+                IFolderWatch made = Watches(new FolderWatchSpec(
+                    folder,
+                    includeSubdirectories: false,
+                    NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size));
                 made.Created += OnEvent;
                 made.Changed += OnEvent;
                 made.Renamed += OnEvent;
                 made.Error += (_, _) => Drain();
-                made.EnableRaisingEvents = true;
+                made.Start();
                 watcher = made;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
@@ -82,7 +76,7 @@ internal sealed class OpenRequestWatcher : IDisposable
 
     public void Dispose()
     {
-        FileSystemWatcher? old;
+        IFolderWatch? old;
         lock (gate)
         {
             disposed = true;
@@ -95,8 +89,6 @@ internal sealed class OpenRequestWatcher : IDisposable
 
     private void OnEvent(object sender, FileSystemEventArgs e)
     {
-        Interlocked.Increment(ref events);
-        EventSeen?.Invoke(e.FullPath);
         if (string.Equals(e.Name, DesktopRequest.RequestFileName, StringComparison.Ordinal))
         {
             Drain();

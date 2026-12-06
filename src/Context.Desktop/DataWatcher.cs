@@ -19,12 +19,11 @@ internal sealed class DataWatcher : IDisposable
     private readonly DesktopState state;
     private readonly Timer debounce;
     private readonly Timer ticker;
-    private FileSystemWatcher? watcher;
+    private IFolderWatch? watcher;
     private bool disposed;
     private bool scheduled;
     private bool firing;
     private Task? refresh;
-    private int events;
 
     public DataWatcher(string root, DesktopState state)
     {
@@ -35,13 +34,9 @@ internal sealed class DataWatcher : IDisposable
     }
 
     /// <summary>
-    /// Test hook (job 570): called with the full path of every event the watcher receives, before any filtering, on
-    /// the watcher's thread. Null in the app.
+    /// Where the events come from (job 570): <see cref="FolderWatch.Real"/> in the app, a fake in the tests.
     /// </summary>
-    internal Action<string>? EventSeen { get; set; }
-
-    /// <summary>How many events the watcher received, relevant or not (tests wait on it).</summary>
-    internal int Events => Volatile.Read(ref events);
+    internal Func<FolderWatchSpec, IFolderWatch> Watches { get; init; } = FolderWatch.Real;
 
     /// <summary>
     /// True when no debounce is pending and the refresh the watcher started last (with its coalesced extra run) has
@@ -127,7 +122,7 @@ internal sealed class DataWatcher : IDisposable
 
     public void Dispose()
     {
-        FileSystemWatcher? old;
+        IFolderWatch? old;
         lock (gate)
         {
             disposed = true;
@@ -157,18 +152,17 @@ internal sealed class DataWatcher : IDisposable
 
             try
             {
-                FileSystemWatcher created = new FileSystemWatcher(root)
-                {
-                    IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
-                        | NotifyFilters.Size | NotifyFilters.CreationTime,
-                };
+                IFolderWatch created = Watches(new FolderWatchSpec(
+                    root,
+                    includeSubdirectories: true,
+                    NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
+                        | NotifyFilters.Size | NotifyFilters.CreationTime));
                 created.Changed += OnEvent;
                 created.Created += OnEvent;
                 created.Deleted += OnEvent;
                 created.Renamed += OnRenamed;
                 created.Error += OnError;
-                created.EnableRaisingEvents = true;
+                created.Start();
                 watcher = created;
                 return true;
             }
@@ -183,7 +177,6 @@ internal sealed class DataWatcher : IDisposable
 
     private void OnEvent(object sender, FileSystemEventArgs e)
     {
-        Seen(e.FullPath);
         if (IsRelevant(root, e.FullPath))
         {
             Schedule();
@@ -192,23 +185,16 @@ internal sealed class DataWatcher : IDisposable
 
     private void OnRenamed(object sender, RenamedEventArgs e)
     {
-        Seen(e.FullPath);
         if (IsRelevant(root, e.FullPath) || IsRelevant(root, e.OldFullPath))
         {
             Schedule();
         }
     }
 
-    private void Seen(string path)
-    {
-        Interlocked.Increment(ref events);
-        EventSeen?.Invoke(path);
-    }
-
     // The watcher's buffer overflowed or it broke: refresh once, and start a new one on the next tick.
     private void OnError(object sender, ErrorEventArgs e)
     {
-        FileSystemWatcher? old;
+        IFolderWatch? old;
         lock (gate)
         {
             old = watcher;
