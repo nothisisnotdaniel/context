@@ -389,6 +389,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#557](backlog/557-card-layout-sidebar-icon-rows-with.md) Card layout: sidebar icon rows with foldable sections (after: #554)
 - [ ] [#558](backlog/558-card-layout-page-header-with-large.md) Card layout: page header with large title and pill actions (after: #554)
 - [ ] [#559](backlog/559-card-layout-two-line-todo-rows.md) Card layout: two-line todo rows with round checkboxes (after: #554)
+- [ ] [#560](backlog/560-tick-mark-in-checked-round-todo.md) Tick mark in checked round todo checkboxes (after: #554)
 
 ## Dropped with the terminal UI
 
