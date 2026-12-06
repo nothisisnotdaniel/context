@@ -27,7 +27,10 @@ internal sealed class SettingsTooLargeException : IOException
     }
 }
 
-/// <summary>The desktop colour theme (job 341): follow the OS, or always light or dark.</summary>
+/// <summary>
+/// The desktop colour theme (job 341): follow the OS, or always light or dark; or Cream (job 575), a dark frame with
+/// light cards.
+/// </summary>
 internal enum AppTheme
 {
     /// <summary>Follow the OS colour scheme.</summary>
@@ -38,6 +41,9 @@ internal enum AppTheme
 
     /// <summary>Always dark.</summary>
     Dark,
+
+    /// <summary>A near-black frame with warm off-white cards (job 575).</summary>
+    Cream,
 }
 
 /// <summary>
@@ -488,8 +494,8 @@ internal sealed class SettingsStore
     }
 
     /// <summary>
-    /// The saved theme (job 341): <c>appearance</c> exactly <c>{"theme":"system"|"light"|"dark"}</c> (lower-case
-    /// strings). A missing file or section, or any other value, gives <see cref="AppTheme.System"/>. Throws
+    /// The saved theme (job 341): <c>appearance</c> exactly <c>{"theme":"system"|"light"|"dark"|"cream"}</c>
+    /// (lower-case strings). A missing file or section, or any other value, gives <see cref="AppTheme.System"/>. Throws
     /// <see cref="SettingsStoreException"/> only when the file itself can't be read or isn't a JSON object.
     /// </summary>
     public AppTheme ReadTheme() => ThemeOf(ReadRoot());
@@ -545,12 +551,15 @@ internal sealed class SettingsStore
         Write(document);
     }
 
-    /// <summary>The stored and JS name of <paramref name="theme"/>: <c>system</c>, <c>light</c> or <c>dark</c>.</summary>
+    /// <summary>
+    /// The stored and JS name of <paramref name="theme"/>: <c>system</c>, <c>light</c>, <c>dark</c> or <c>cream</c>.
+    /// </summary>
     public static string ThemeName(AppTheme theme) => theme switch
     {
         AppTheme.System => "system",
         AppTheme.Light => "light",
         AppTheme.Dark => "dark",
+        AppTheme.Cream => "cream",
         _ => throw new ArgumentOutOfRangeException(nameof(theme)),
     };
 
@@ -973,6 +982,7 @@ internal sealed class SettingsStore
         {
             "light" => AppTheme.Light,
             "dark" => AppTheme.Dark,
+            "cream" => AppTheme.Cream,
             _ => AppTheme.System,
         };
     }

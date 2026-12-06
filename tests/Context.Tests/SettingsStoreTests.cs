@@ -801,7 +801,7 @@ public sealed class SettingsStoreTests : IDisposable
 
     // ---- 341: the theme ----
 
-    // 341 AC-1: a missing file or section, or anything but exactly {"theme":"system"|"light"|"dark"}, is System; a
+    // 341 AC-1: a missing file or section, or anything but exactly {"theme":"system"|"light"|"dark"|"cream"}, is System; a
     // missing file creates nothing.
     [Theory]
     [InlineData(null)]
@@ -811,6 +811,8 @@ public sealed class SettingsStoreTests : IDisposable
     [InlineData("{\"appearance\":{\"theme\":\"LIGHT\"}}")]
     [InlineData("{\"appearance\":{\"theme\":\" dark\"}}")]
     [InlineData("{\"appearance\":{\"theme\":\"blue\"}}")]
+    [InlineData("{\"appearance\":{\"theme\":\"Cream\"}}")]
+    [InlineData("{\"appearance\":{\"theme\":\"CREAM\"}}")]
     [InlineData("{\"appearance\":{\"theme\":1}}")]
     [InlineData("{\"appearance\":{\"theme\":null}}")]
     [InlineData("{\"appearance\":{\"theme\":[\"dark\"]}}")]
@@ -836,6 +838,7 @@ public sealed class SettingsStoreTests : IDisposable
     [InlineData("light", nameof(AppTheme.Light))]
     [InlineData("dark", nameof(AppTheme.Dark))]
     [InlineData("system", nameof(AppTheme.System))]
+    [InlineData("cream", nameof(AppTheme.Cream))]
     public void ReadTheme_ValidValue_GivesTheme(string name, string expectedName)
     {
         AppTheme expected = Enum.Parse<AppTheme>(expectedName);
@@ -873,6 +876,7 @@ public sealed class SettingsStoreTests : IDisposable
     [InlineData(nameof(AppTheme.System), "system")]
     [InlineData(nameof(AppTheme.Light), "light")]
     [InlineData(nameof(AppTheme.Dark), "dark")]
+    [InlineData(nameof(AppTheme.Cream), "cream")]
     public void SaveTheme_WritesName_ReplacesAppearance_KeepsOthers(string themeName, string name)
     {
         AppTheme theme = Enum.Parse<AppTheme>(themeName);
@@ -951,6 +955,7 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal("system", SettingsStore.ThemeName(AppTheme.System));
         Assert.Equal("light", SettingsStore.ThemeName(AppTheme.Light));
         Assert.Equal("dark", SettingsStore.ThemeName(AppTheme.Dark));
+        Assert.Equal("cream", SettingsStore.ThemeName(AppTheme.Cream));
         Assert.Throws<ArgumentOutOfRangeException>(() => SettingsStore.ThemeName((AppTheme)7));
     }
 

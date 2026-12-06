@@ -326,6 +326,7 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
 
     // AC-10: inline code and code blocks use the monospace stack on --code-bg, the hljs classes are coloured through
     // --code-* variables, and every --code-* variable editor.css uses is defined in app.css's light and dark blocks.
+    // 575: and in both Cream blocks.
     [Fact]
     public void CodeColours_AreThemeVariables()
     {
@@ -344,6 +345,8 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
         string light = Block(app, ":root {");
         string dark = Block(app, "@media (prefers-color-scheme: dark) {");
         string chosenDark = Block(app, ":root[data-theme=\"dark\"] {");
+        string creamFrame = Block(app, ":root[data-theme=\"cream\"] {");
+        string creamCard = Block(app, ":root[data-theme=\"cream\"] .current-region,");
         List<string> used = Regex.Matches(editor, @"var\((--code-[a-z-]+)\)").Select(m => m.Groups[1].Value).Distinct().ToList();
         Assert.True(used.Count >= 9, string.Join(", ", used));
         foreach (string name in used)
@@ -351,6 +354,8 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
             Assert.Contains(name + ":", light, StringComparison.Ordinal);
             Assert.Contains(name + ":", dark, StringComparison.Ordinal);
             Assert.Contains(name + ":", chosenDark, StringComparison.Ordinal);
+            Assert.Contains(name + ":", creamFrame, StringComparison.Ordinal);
+            Assert.Contains(name + ":", creamCard, StringComparison.Ordinal);
         }
     }
 

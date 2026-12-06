@@ -774,21 +774,23 @@ public sealed class SettingsPanelTests : IDisposable
 
     private string SettingsPath => Path.Combine(data.Root, SettingsStore.FileName);
 
-    private static readonly string[] ThemeButtons = ["button.theme-system", "button.theme-light", "button.theme-dark"];
+    private static readonly string[] ThemeButtons = ["button.theme-system", "button.theme-light", "button.theme-dark", "button.theme-cream"];
 
-    // The aria-pressed values of System, Light and Dark, in order.
+    // The aria-pressed values of System, Light, Dark and Cream (575), in order.
     private static string[] Pressed<T>(IRenderedComponent<T> cut)
         where T : IComponent =>
         ThemeButtons.Select(b => cut.Find(b).GetAttribute("aria-pressed") ?? "missing").ToArray();
 
-    // 341 AC-3: Appearance is the first section: its heading, then a labelled group of three plain buttons in order,
-    // exactly the saved one pressed, an empty status line and no new input.
+    // 341 AC-3: Appearance is the first section: its heading, then a labelled group of plain buttons in order (575: four,
+    // Cream last), exactly the saved one pressed, an empty status line and no new input.
     [Theory]
     [InlineData(null, 0)]
     [InlineData("{\"appearance\":{\"theme\":\"system\"}}", 0)]
     [InlineData("{\"appearance\":{\"theme\":\"light\"}}", 1)]
     [InlineData("{\"appearance\":{\"theme\":\"dark\"}}", 2)]
+    [InlineData("{\"appearance\":{\"theme\":\"cream\"}}", 3)]
     [InlineData("{\"appearance\":{\"theme\":\"Dark\"}}", 0)]
+    [InlineData("{\"appearance\":{\"theme\":\"Cream\"}}", 0)]
     [InlineData("not json", 0)]
     public async Task Appearance_Section_GroupButtonsAndPressedState(string? settings, int pressed)
     {
@@ -809,12 +811,12 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal(heading.Id, group.GetAttribute("aria-labelledby"));
         Assert.Single(cut.FindAll("#" + heading.Id));
         IElement[] buttons = group.Children.ToArray();
-        Assert.Equal(["BUTTON", "BUTTON", "BUTTON"], buttons.Select(b => b.TagName).ToArray());
-        Assert.Equal(["theme-system", "theme-light", "theme-dark"], buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
-        Assert.Equal(["System", "Light", "Dark"], buttons.Select(b => b.TextContent).ToArray());
+        Assert.Equal(["BUTTON", "BUTTON", "BUTTON", "BUTTON"], buttons.Select(b => b.TagName).ToArray());
+        Assert.Equal(["theme-system", "theme-light", "theme-dark", "theme-cream"], buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
+        Assert.Equal(["System", "Light", "Dark", "Cream"], buttons.Select(b => b.TextContent).ToArray());
         Assert.All(buttons, b => Assert.Equal("button", b.GetAttribute("type")));
         Assert.All(buttons, b => Assert.False(b.HasAttribute("disabled")));
-        string[] expected = ["false", "false", "false"];
+        string[] expected = ["false", "false", "false", "false"];
         expected[pressed] = "true";
         Assert.Equal(expected, Pressed(cut));
         IElement result = Bar.Find(".main-status");
@@ -856,8 +858,8 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Empty(cut.FindAll("p.theme-state"));
     }
 
-    // 341 AC-4: clicking Light then Dark then System saves each through SetTheme (other properties kept), moves the
-    // pressed state, shows the accent line and has Main call setTheme once per save with the fixed name.
+    // 341 AC-4: clicking Light then Dark then (575) Cream then System saves each through SetTheme (other properties
+    // kept), moves the pressed state, shows the accent line and has Main call setTheme once per save with the fixed name.
     [Fact]
     public async Task Appearance_Click_SavesMovesPressedAndAppliesTheme()
     {
@@ -867,9 +869,10 @@ public sealed class SettingsPanelTests : IDisposable
 
         (string Button, string Name, string Text, string[] Pressed)[] steps =
         [
-            ("button.theme-light", "light", "Theme: Light.", ["false", "true", "false"]),
-            ("button.theme-dark", "dark", "Theme: Dark.", ["false", "false", "true"]),
-            ("button.theme-system", "system", "Theme: System.", ["true", "false", "false"]),
+            ("button.theme-light", "light", "Theme: Light.", ["false", "true", "false", "false"]),
+            ("button.theme-dark", "dark", "Theme: Dark.", ["false", "false", "true", "false"]),
+            ("button.theme-cream", "cream", "Theme: Cream.", ["false", "false", "false", "true"]),
+            ("button.theme-system", "system", "Theme: System.", ["true", "false", "false", "false"]),
         ];
         List<string> applied = ["system"];
         await Settled(cut);
@@ -903,7 +906,7 @@ public sealed class SettingsPanelTests : IDisposable
         await StaleClick.ClickAsync(cut, "button.theme-dark");
 
         Assert.Equal(string.Empty, data.StatusBar.Text);
-        Assert.Equal(["false", "false", "true"], Pressed(cut));
+        Assert.Equal(["false", "false", "true", "false"], Pressed(cut));
         Assert.Equal(["dark"], data.Themes());
         Assert.Equal(before, File.ReadAllBytes(SettingsPath));
         Assert.Equal(builds, data.State.Builds);
@@ -923,7 +926,7 @@ public sealed class SettingsPanelTests : IDisposable
         cut.WaitForAssertion(
             () => Assert.Equal(DesktopActions.SettingsNotSavedText, data.StatusBar.Text), Wait);
         Assert.Equal("red", data.StatusBar.Css);
-        Assert.Equal(["false", "true", "false"], Pressed(cut));
+        Assert.Equal(["false", "true", "false", "false"], Pressed(cut));
         Assert.Equal(["light"], data.Themes());
         Assert.Equal(before, File.ReadAllBytes(SettingsPath));
     }
@@ -941,7 +944,7 @@ public sealed class SettingsPanelTests : IDisposable
         cut.WaitForAssertion(
             () => Assert.Equal(DesktopActions.SettingsNotSavedText, data.StatusBar.Text), Wait);
         Assert.Equal("red", data.StatusBar.Css);
-        Assert.Equal(["true", "false", "false"], Pressed(cut));
+        Assert.Equal(["true", "false", "false", "false"], Pressed(cut));
         Assert.Equal(["system"], data.Themes());
         Assert.Equal(before, File.ReadAllBytes(SettingsPath));
     }
@@ -972,7 +975,7 @@ public sealed class SettingsPanelTests : IDisposable
             cut.WaitForAssertion(
                 () => Assert.Equal(DesktopActions.SettingsNotSavedText, data.StatusBar.Text), Wait);
             Assert.Equal("red", data.StatusBar.Css);
-            Assert.Equal(["false", "false", "true"], Pressed(cut));
+            Assert.Equal(["false", "false", "true", "false"], Pressed(cut));
             Assert.Equal(before, File.ReadAllBytes(SettingsPath));
         }
         finally
@@ -981,7 +984,7 @@ public sealed class SettingsPanelTests : IDisposable
         }
     }
 
-    // 341 AC-4: while SetTheme runs all three buttons are disabled; afterwards they are enabled again.
+    // 341 AC-4: while SetTheme runs all the buttons are disabled; afterwards they are enabled again.
     [Fact]
     public async Task Appearance_WhileSaving_ButtonsDisabled()
     {
@@ -1009,7 +1012,7 @@ public sealed class SettingsPanelTests : IDisposable
         await click;
         Bar.WaitForAssertion(() => Assert.Equal("Theme: Dark.", data.StatusBar.Text), Wait);
         Assert.All(ThemeButtons, b => Assert.False(cut.Find(b).HasAttribute("disabled"), b));
-        Assert.Equal(["false", "false", "true"], Pressed(cut));
+        Assert.Equal(["false", "false", "true", "false"], Pressed(cut));
     }
 
     // 363: the theme buttons are enabled, nothing shows Loading…, every state reload has finished and the renderer has

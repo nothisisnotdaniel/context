@@ -274,7 +274,7 @@ internal sealed class EditorInterop
 
     /// <summary>
     /// Applies <paramref name="theme"/> to the page (job 341): <c>ContextEditor.setTheme</c> with one of the fixed
-    /// names <c>system</c>, <c>light</c> or <c>dark</c>. Needs no mounted editor.
+    /// names <c>system</c>, <c>light</c>, <c>dark</c> or <c>cream</c>. Needs no mounted editor.
     /// </summary>
     public ValueTask SetThemeAsync(AppTheme theme) =>
         js.InvokeVoidAsync("ContextEditor.setTheme", SettingsStore.ThemeName(theme));

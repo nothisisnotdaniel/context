@@ -15,14 +15,14 @@ unsaved editor text survives. Each page's root has class `page` and an icon-only
 **Settings:** `SettingsPanel` (the `Settings` button in `NotesPanel`, or `/settings`; `Main`'s `page`;
 a page in place of the note area; the × (job 193), opening a note or `Today` hides it) has these sections (the *Repository folders* one is job 280's, see Work items), all
 reloaded after every `State.Changed`. **Appearance** (job 341, the first section): `h3#appearance-heading` `Appearance`, then
-`div.theme-choice` (`role="group"`, `aria-labelledby` the heading) with `button.theme-system`/`-light`/`-dark`
-(`System`, `Light`, `Dark`, in a flex row; exactly the saved one `aria-pressed="true"`, filled with `--accent-strong` and `--on-accent`; all disabled while busy; grey `Loading…` in
+`div.theme-choice` (`role="group"`, `aria-labelledby` the heading) with `button.theme-system`/`-light`/`-dark`/`-cream`
+(`System`, `Light`, `Dark`, `Cream` (job 575), in a flex row; exactly the saved one `aria-pressed="true"`, filled with `--accent-strong` and `--on-accent`; all disabled while busy; grey `Loading…` in
 `p.theme-state` until `DesktopState.ThemeSetting()` (never throws, `System` on error) has loaded) and
 the status bar. Clicking a button that isn't pressed runs `DesktopActions.SetTheme(AppTheme)`
-(Core `SettingsStore.ReadTheme`/`SaveTheme`, exactly `"appearance":{"theme":"system"|"light"|"dark"}`, anything else
+(Core `SettingsStore.ReadTheme`/`SaveTheme`, exactly `"appearance":{"theme":"system"|"light"|"dark"|"cream"}`, anything else
 reads as `System`, a broken file throws only when it can't be read or isn't an object; the save replaces
 `appearance`, keeps the rest, re-checks `dayEnd` and `savedSearches`, 64 KiB limit; `SettingsStore.ThemeName` gives
-the fixed lower-case names): Done gives accent `Theme: System.`/`Theme: Light.`/`Theme: Dark.`
+the fixed lower-case names): Done gives accent `Theme: System.`/`Theme: Light.`/`Theme: Dark.`/`Theme: Cream.`
 (`DesktopActions.ThemeText`) and raises `OnThemeChanged`, Refused or Failed red `SettingsNotSavedText` with the
 pressed state kept. `Main` (which injects its own `EditorInterop` as `ThemeInterop`) calls
 `EditorInterop.SetThemeAsync(ThemeSetting())` (`ContextEditor.setTheme` with the fixed name) on its first render and

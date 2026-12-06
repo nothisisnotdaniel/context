@@ -262,6 +262,7 @@ internal sealed class DesktopActions
     public const string ThemeSystemText = "Theme: System.";
     public const string ThemeLightText = "Theme: Light.";
     public const string ThemeDarkText = "Theme: Dark.";
+    public const string ThemeCreamText = "Theme: Cream.";
     public const string RepositoryBlankText = "Type a folder path.";
     public const string RepositoryRelativeText = "Type an absolute folder path.";
     public const string RepositoryTooLongText = "A folder path can be at most 400 characters.";
@@ -2004,9 +2005,9 @@ internal sealed class DesktopActions
 
     /// <summary>
     /// Stores the theme (job 341, <c>"appearance":{"theme":…}</c> in <c>settings.json</c>, every other property kept).
-    /// Done with <see cref="ThemeSystemText"/>, <see cref="ThemeLightText"/> or <see cref="ThemeDarkText"/>; a file that
-    /// can't be read, would be too large or can't be written is not changed: Refused or Failed with
-    /// <see cref="SettingsNotSavedText"/>.
+    /// Done with <see cref="ThemeSystemText"/>, <see cref="ThemeLightText"/>, <see cref="ThemeDarkText"/> or
+    /// <see cref="ThemeCreamText"/>; a file that can't be read, would be too large or can't be written is not changed:
+    /// Refused or Failed with <see cref="SettingsNotSavedText"/>.
     /// </summary>
     public Task<ActionResult> SetTheme(AppTheme theme) => Run(() => SetThemeNow(theme));
 
@@ -2071,6 +2072,7 @@ internal sealed class DesktopActions
     {
         AppTheme.Light => ThemeLightText,
         AppTheme.Dark => ThemeDarkText,
+        AppTheme.Cream => ThemeCreamText,
         _ => ThemeSystemText,
     };
 
