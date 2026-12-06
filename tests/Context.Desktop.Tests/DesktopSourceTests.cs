@@ -796,7 +796,7 @@ public sealed class DesktopSourceTests
 
     // 215 AC-3: the resolver's inputs: body is 14px, nothing around the editor sets a font-size, and the only app.css
     // heading selectors are the global h1/h2 and the panel ones (219: plus the appointment page's h3 Notes; 243: the
-    // sidebar's Waiting for h3; 256: the To review h3; 575: Cream's bold h1, which sets no font-size).
+    // sidebar's Waiting for h3; 256: the To review h3; 577: the bold h1 is the global one again).
     [Fact]
     public void EditorHeadings_ResolverInputsHold()
     {
@@ -824,7 +824,7 @@ public sealed class DesktopSourceTests
             "h1", "h2", ".notes-region h2", ".todos-region h2", ".panel-bar h2", ".settings-panel h3", ".person-panel h2",
             ".links-panel h2", ".review-panel h3", ".review-panel h4.review-day", ".history-bar h2", ".appointment-page h3",
             ".subpages h2", ".board-column h3", ".todos .waiting-for h3", ".todos-region .to-review h3", ".item-panel h2",
-            ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3", ":root[data-theme=\"cream\"] h1",
+            ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3",
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), headings);
     }
@@ -3922,50 +3922,221 @@ public sealed class DesktopSourceTests
         AtLeast(card, "--tag-text", "--tag-bg");
     }
 
-    // 575 AC-7: the Cream shapes (rounded cards, pill buttons, bold tight headings, a soft tag chip, a selected note row
-    // on --selected-row) exist, and every rule in app.css or editor.css that uses one of these values names only
-    // [data-theme="cream"] selectors, so the Light, Dark and System rules stay as they were.
-    [Fact]
-    public void Css_Cream_ShapeRules_OnlyUnderCream()
+    // ---- 577: the card layout in every theme ----
+
+    // The theme blocks that declare colours (not :root[data-theme="light"], which inherits the first :root block), by
+    // theme name.
+    private static (string Name, string Block)[] ColourBlocks(string app) =>
+    [
+        ("Light", ThemeBlock(app, ":root {")),
+        ("System dark", ThemeBlock(app, "@media (prefers-color-scheme: dark) {")),
+        ("Dark", ThemeBlock(app, ":root[data-theme=\"dark\"] {")),
+        ("Cream frame", ThemeBlock(app, CreamFrameHead)),
+        ("Cream card", ThemeBlock(app, CreamCardHead)),
+        ("Cream top bar", ThemeBlock(app, CreamTopBarHead)),
+    ];
+
+    // The top-level rules of app.css (outside the @media block, comments dropped) whose selectors name no
+    // [data-theme=, as (selector list joined by ", ", body).
+    private static List<(string Selector, string Body)> UnscopedRules(string app)
     {
-        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
-        string app = File.ReadAllText(Path.Combine(desktop, "wwwroot", "app.css"));
-        string editor = File.ReadAllText(Path.Combine(desktop, "editor", "src", "editor.css"));
-        const string Cream = @":root\[data-theme=""cream""\] ";
+        string media = ThemeBlock(app, "@media (prefers-color-scheme: dark) {");
+        return CssRules(app.Replace(media, string.Empty, StringComparison.Ordinal))
+            .Where(r => !r.Selector.Contains("[data-theme=", StringComparison.Ordinal))
+            .Select(r => (string.Join(", ", r.Selector.Split(',').Select(sel => sel.Trim())), r.Body))
+            .ToList();
+    }
 
-        Match cards = Regex.Match(app, Cream + @"\.current-region,\s*" + Cream + @"\.todos-region \{([^}]*)\}");
-        Assert.True(cards.Success);
-        Match radius = Regex.Match(cards.Groups[1].Value, @"border-radius: (\d+)px;");
-        Assert.True(radius.Success);
-        Assert.InRange(int.Parse(radius.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 14, 16);
-        Assert.Contains("border-left: none;", cards.Groups[1].Value, StringComparison.Ordinal);
-        Assert.Contains("border-right: none;", cards.Groups[1].Value, StringComparison.Ordinal);
-        Assert.Matches(Cream + @"button,\s*" + Cream + @"\.tag-button \{[^}]*border-radius: 999px;", app);
-        Assert.Matches(Cream + @"h1 \{[^}]*font-weight: 700;[^}]*letter-spacing: -[0-9.]+(em|px);", app);
-        Assert.Matches(Cream + @"\.chip\.tag \{[^}]*background: var\(--tag-bg\);[^}]*border-radius: 999px;[^}]*color: var\(--tag-text\);", app);
-        string selected = ThemeBlock(app, ":root[data-theme=\"cream\"] .note-list .note .name[aria-current=\"page\"] {");
-        Assert.Contains("background: var(--selected-row);", selected, StringComparison.Ordinal);
-        Assert.Contains("border-radius:", selected, StringComparison.Ordinal);
-        Assert.Contains("box-shadow: none;", selected, StringComparison.Ordinal);
+    // The body of the one unscoped rule with exactly this selector list.
+    private static string UnscopedRule(string app, string selector) =>
+        Assert.Single(UnscopedRules(app), r => r.Selector == selector).Body;
 
-        // Every top-level rule that uses a Cream value lists only Cream selectors.
-        string[] creamValues = ["999px", "var(--selected-row)", "--selected-row:", "var(--tag-", "--tag-bg:", "font-weight: 700", "letter-spacing: -"];
-        int checkedRules = 0;
-        foreach (Match rule in Regex.Matches(app + "\n" + editor, @"(?m)^([^\s{}/@][^{}]*)\{([^{}]*)\}"))
+    // 577 AC-1: every colour block declares the frame, selected row and tag colours, and each theme keeps its text,
+    // grey, selected row, tag chip and focus ring readable on them.
+    [Fact]
+    public void Css_CardLayout_ThemeColoursReadable()
+    {
+        string app = AppCss();
+        foreach ((string name, string block) in ColourBlocks(app))
         {
-            if (!creamValues.Any(v => rule.Groups[2].Value.Contains(v, StringComparison.Ordinal)))
+            foreach (string variable in new[] { "--frame", "--selected-row", "--tag-bg", "--tag-text" })
             {
-                continue;
+                Assert.True(Variables(block).ContainsKey(variable), $"{name}: {variable}");
             }
 
-            checkedRules++;
-            foreach (string selector in rule.Groups[1].Value.Split(','))
+            void AtLeast(double minimum, string text, string background)
             {
-                Assert.StartsWith(":root[data-theme=\"cream\"]", selector.Trim(), StringComparison.Ordinal);
+                double ratio = Contrast(Colour(block, text), Colour(block, background));
+                Assert.True(ratio >= minimum, $"{name}: {text} on {background}: {ratio:F2}");
             }
+
+            foreach (string text in new[] { "--text", "--grey" })
+            {
+                foreach (string background in new[] { "--frame", "--background", "--panel" })
+                {
+                    AtLeast(4.5, text, background);
+                }
+            }
+
+            AtLeast(4.5, "--text", "--selected-row");
+            AtLeast(4.5, "--tag-text", "--tag-bg");
+            AtLeast(3, "--accent-strong", "--frame");
+            AtLeast(3, "--accent-strong", "--background");
         }
 
-        Assert.True(checkedRules >= 7, checkedRules.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Empty(Variables(ThemeBlock(app, ":root[data-theme=\"light\"] {")));
+    }
+
+    // 577 AC-2: the body, the layout and the left sidebar are the frame; the layout leaves 8px on its top and right,
+    // and the separators keep their columns.
+    [Fact]
+    public void Css_CardLayout_Frame()
+    {
+        string app = AppCss();
+        Assert.Contains(UnscopedRules(app), r => r.Selector == "body" && r.Body.Contains("background: var(--frame);", StringComparison.Ordinal));
+        string layout = UnscopedRule(app, ".layout");
+        Assert.Contains("background: var(--frame);", layout, StringComparison.Ordinal);
+        Assert.Contains("padding-right: 8px;", layout, StringComparison.Ordinal);
+        Assert.Contains("padding-top: 8px;", layout, StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
+        Assert.Contains("grid-column: 2;", UnscopedRule(app, ".layout > .left-resizer"), StringComparison.Ordinal);
+        Assert.Contains("grid-column: 4;", UnscopedRule(app, ".layout > .right-resizer"), StringComparison.Ordinal);
+
+        string notes = UnscopedRule(app, ".notes-region");
+        Assert.Contains("background: var(--frame);", notes, StringComparison.Ordinal);
+        Assert.Contains("border-right: none;", notes, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"border-right:\s*1px", string.Concat(UnscopedRules(app).Where(r => r.Selector.Split(", ").Contains(".notes-region")).Select(r => r.Body)));
+    }
+
+    // 577 AC-3: the main and right regions are rounded cards with an 8px bottom gap; a collapsed right rail is flat on
+    // the frame.
+    [Fact]
+    public void Css_CardLayout_Cards()
+    {
+        string app = AppCss();
+        string cards = UnscopedRule(app, ".current-region, .todos-region");
+        Assert.Contains("background: var(--background);", cards, StringComparison.Ordinal);
+        Match radius = Regex.Match(cards, @"border-radius: (\d+)px;");
+        Assert.True(radius.Success);
+        Assert.InRange(int.Parse(radius.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 14, 16);
+        Assert.Contains("border-left: none;", cards, StringComparison.Ordinal);
+        Assert.Contains("border-right: none;", cards, StringComparison.Ordinal);
+        Assert.Contains("margin-bottom: 8px;", cards, StringComparison.Ordinal);
+
+        string rail = UnscopedRule(app, ".layout.right-collapsed > .todos-region");
+        Assert.Contains("background: var(--frame);", rail, StringComparison.Ordinal);
+        Assert.Contains("border-radius: 0;", rail, StringComparison.Ordinal);
+    }
+
+    // 577 AC-4: buttons are pills and a tag chip is a tinted pill (:root .chip.tag outranks editor.css's
+    // .note-editor-body .chip).
+    [Fact]
+    public void Css_CardLayout_Pills()
+    {
+        string app = AppCss();
+        Assert.Contains("border-radius: 999px;", UnscopedRule(app, "button, .tag-button"), StringComparison.Ordinal);
+        // The editor's own .note-editor-body .chip rule loads later, so :root raises the tag rule above it.
+        string chip = UnscopedRule(app, ":root .chip.tag");
+        Assert.Contains("background: var(--tag-bg);", chip, StringComparison.Ordinal);
+        Assert.Contains("color: var(--tag-text);", chip, StringComparison.Ordinal);
+        Assert.Contains("border-radius: 999px;", chip, StringComparison.Ordinal);
+        Assert.Contains("border-color: transparent;", chip, StringComparison.Ordinal);
+    }
+
+    // 577 AC-5: the icon buttons of the top bar and the notes bar and the sidebar toggles are round.
+    [Theory]
+    [InlineData(".top-bar-buttons button")]
+    [InlineData(".notes-bar-buttons button")]
+    [InlineData(".sidebar-toggle")]
+    public void Css_CardLayout_RoundIconButtons(string selector)
+    {
+        string body = UnscopedRule(AppCss(), selector);
+        Match width = Regex.Match(body, @"(?m)^\s*width: (\d+px);");
+        Match height = Regex.Match(body, @"(?m)^\s*height: (\d+px);");
+        Assert.True(width.Success && height.Success, selector);
+        Assert.Equal(width.Groups[1].Value, height.Groups[1].Value);
+        Assert.Contains("border-radius: 50%;", body, StringComparison.Ordinal);
+    }
+
+    // 577 AC-6: a todo's checkbox is drawn round with a grey ring, filled with the accent while checked, keeps the
+    // checkbox focus ring and stays a real checkbox in every panel.
+    [Fact]
+    public void Css_CardLayout_RoundTodoCheckbox()
+    {
+        string app = AppCss();
+        string box = UnscopedRule(app, ".todo input.done");
+        Assert.Contains("appearance: none;", box, StringComparison.Ordinal);
+        Assert.Contains("border-radius: 50%;", box, StringComparison.Ordinal);
+        Assert.Matches(@"border: [0-9.]+px solid var\(--grey\);", box);
+        Assert.Contains("background: var(--accent-strong);", UnscopedRule(app, ".todo input.done:checked"), StringComparison.Ordinal);
+        Assert.Contains("outline: 2px solid var(--accent-strong);", UnscopedRule(app, "input[type=\"checkbox\"]:focus-visible, select.code-language:focus-visible"), StringComparison.Ordinal);
+        foreach ((string Selector, string Body) rule in CssRules(app).Where(r => r.Selector.Contains("input", StringComparison.Ordinal)))
+        {
+            Assert.DoesNotMatch(@"outline:\s*(none|0)\b", rule.Body);
+        }
+
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        foreach (string panel in new[] { "TodoPanel.razor", "AllTodosPanel.razor", "MeetingTodosPanel.razor" })
+        {
+            Assert.Contains("<input type=\"checkbox\" class=\"done\"", File.ReadAllText(Path.Combine(desktop, panel)), StringComparison.Ordinal);
+        }
+    }
+
+    // 577 AC-7: a bold, tight title and a small grey h2 label.
+    [Fact]
+    public void Css_CardLayout_TitleAndLabels()
+    {
+        string app = AppCss();
+        string h1 = UnscopedRule(app, "h1");
+        Assert.Contains("font-weight: 700;", h1, StringComparison.Ordinal);
+        Assert.Matches(@"letter-spacing: -[0-9.]+(em|px);", h1);
+        string h2 = UnscopedRule(app, "h2");
+        Assert.Contains("color: var(--grey);", h2, StringComparison.Ordinal);
+        Match size = Regex.Match(h2, @"font-size: (\d+)px;");
+        Assert.True(size.Success);
+        Assert.True(int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) <= 13);
+    }
+
+    // 577 AC-8: the selected note row is a rounded fill without the accent bar.
+    [Fact]
+    public void Css_CardLayout_SelectedRow()
+    {
+        string row = UnscopedRule(AppCss(), ".note-list .note .name[aria-current=\"page\"]");
+        Assert.Contains("background: var(--selected-row);", row, StringComparison.Ordinal);
+        Match radius = Regex.Match(row, @"border-radius: (\d+)px;");
+        Assert.True(radius.Success);
+        Assert.InRange(int.Parse(radius.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 6, 10);
+        Assert.Contains("box-shadow: none;", row, StringComparison.Ordinal);
+        Assert.Contains("font-weight: 600;", row, StringComparison.Ordinal);
+    }
+
+    // 577 AC-9 (replaces 575's Css_Cream_ShapeRules_OnlyUnderCream): only colours are theme specific; no rule under
+    // [data-theme= or in the prefers-color-scheme block sets a shape, size or weight.
+    [Fact]
+    public void Css_CardLayout_ThemeRulesSetOnlyColours()
+    {
+        string app = AppCss();
+        string media = ThemeBlock(app, "@media (prefers-color-scheme: dark) {");
+        List<(string Selector, string Body)> themed = CssRules(app.Replace(media, string.Empty, StringComparison.Ordinal))
+            .Where(r => r.Selector.Contains("[data-theme=", StringComparison.Ordinal))
+            .Concat(CssRules(media))
+            .ToList();
+        Assert.True(themed.Count >= 6, themed.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        string[] properties = ["border-radius", "width", "height", "padding", "margin", "font-weight", "letter-spacing", "appearance"];
+        foreach ((string selector, string body) in themed)
+        {
+            foreach (Match declaration in Regex.Matches(body, @"(?m)^\s*([a-z-]+)\s*:"))
+            {
+                string property = declaration.Groups[1].Value;
+                Assert.False(
+                    properties.Any(p => property == p || property.StartsWith(p + "-", StringComparison.Ordinal) || property.EndsWith("-" + p, StringComparison.Ordinal)),
+                    $"{selector}: {property}");
+            }
+
+            Assert.DoesNotContain("999px", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("font-weight: 700", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("letter-spacing: -", body, StringComparison.Ordinal);
+        }
     }
 
     // The custom properties (--name: value) set directly in a block, by name.
