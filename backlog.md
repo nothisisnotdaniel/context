@@ -384,7 +384,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#552](backlog/552-folderwatch-dispose-the-watcher-when-start.md) FolderWatch: dispose the watcher when Start() throws
 - [x] [#553](backlog/553-cream-theme-in-the-style-of.md) Cream theme in the style of the Woday app → 575-cream-theme.47bb9ed94ce34792ae0885f1602a2bda
 - [x] [#554](backlog/554-card-layout-in-the-style-of.md) Card layout in the style of the Woday app (after: #553) → 577-card-layout.b1a985f4342b44b99228fc087161d027
-- [h] [#555](backlog/555-look-at-the-cream-theme-on.md) Look at the Cream theme on screen (after: #553)
+- [h] [#555](backlog/555-look-at-the-cream-theme-on.md) Look at every theme on screen (after: #554)
 - [ ] [#556](backlog/556-card-layout-top-bar-as-a.md) Card layout: top bar as a frame row with a pill search field (after: #554)
 - [ ] [#557](backlog/557-card-layout-sidebar-icon-rows-with.md) Card layout: sidebar icon rows with foldable sections (after: #554)
 - [ ] [#558](backlog/558-card-layout-page-header-with-large.md) Card layout: page header with large title and pill actions (after: #554)
