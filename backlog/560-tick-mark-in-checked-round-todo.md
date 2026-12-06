@@ -6,7 +6,7 @@ Category: ui
 
 ## What
 
-In every theme, a checked round todo checkbox (.todo input.done:checked) shows a tick mark inside the accent fill, drawn without an SVG url() (for example a rotated border on a ::after pseudo-element is not possible on an input, so use a CSS-only approach such as a background gradient pair or a wrapping element if needed). It stays a real checkbox: clicks, keys, focus ring and the confirm flow are unchanged.
+In every theme, a checked round todo checkbox (.todo input.done:checked) shows a tick mark inside the accent fill, drawn without an SVG url() (an input has no ::after, so use CSS only, for example two linear-gradient backgrounds, or a wrapping element if that is cleaner). It stays a real checkbox: clicks, keys, focus ring and the confirm flow are unchanged.
 
 ## Why
 
