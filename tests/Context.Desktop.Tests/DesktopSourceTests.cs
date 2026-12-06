@@ -796,7 +796,7 @@ public sealed class DesktopSourceTests
 
     // 215 AC-3: the resolver's inputs: body is 14px, nothing around the editor sets a font-size, and the only app.css
     // heading selectors are the global h1/h2 and the panel ones (219: plus the appointment page's h3 Notes; 243: the
-    // sidebar's Waiting for h3; 256: the To review h3).
+    // sidebar's Waiting for h3; 256: the To review h3; 575: Cream's bold h1, which sets no font-size).
     [Fact]
     public void EditorHeadings_ResolverInputsHold()
     {
@@ -824,7 +824,7 @@ public sealed class DesktopSourceTests
             "h1", "h2", ".notes-region h2", ".todos-region h2", ".panel-bar h2", ".settings-panel h3", ".person-panel h2",
             ".links-panel h2", ".review-panel h3", ".review-panel h4.review-day", ".history-bar h2", ".appointment-page h3",
             ".subpages h2", ".board-column h3", ".todos .waiting-for h3", ".todos-region .to-review h3", ".item-panel h2",
-            ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3",
+            ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3", ":root[data-theme=\"cream\"] h1",
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), headings);
     }
@@ -3821,6 +3821,151 @@ public sealed class DesktopSourceTests
 
         Assert.Single(Regex.Matches(app, "color-scheme: light dark;"));
         Assert.Matches(@"input\[type=""password""\] \{[^}]*color-scheme: inherit;", app);
+    }
+
+    // ---- 575: the Cream theme ----
+
+    private const string CreamFrameHead = ":root[data-theme=\"cream\"] {";
+    private const string CreamCardHead = ":root[data-theme=\"cream\"] .current-region,";
+    private const string CreamTopBarHead = ":root[data-theme=\"cream\"] .top-bar {";
+
+    // 575 AC-5: the frame block and the card block (main and right regions, dialogs) come after the media block, set
+    // their colour scheme and every custom property of the first :root block and every --code-* variable editor.css
+    // uses, so no OS-dark value leaks in; the top bar takes exactly the frame's values back.
+    [Fact]
+    public void Css_Cream_FrameAndCardBlocks_DeclareEveryVariable()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        string app = File.ReadAllText(Path.Combine(desktop, "wwwroot", "app.css"));
+        string editor = File.ReadAllText(Path.Combine(desktop, "editor", "src", "editor.css"));
+        string frame = ThemeBlock(app, CreamFrameHead);
+        string card = ThemeBlock(app, CreamCardHead);
+        string topBar = ThemeBlock(app, CreamTopBarHead);
+
+        int media = app.IndexOf("@media (prefers-color-scheme: dark) {", StringComparison.Ordinal);
+        Assert.True(app.IndexOf(CreamFrameHead, StringComparison.Ordinal) > media);
+        Assert.True(app.IndexOf(CreamCardHead, StringComparison.Ordinal) > media);
+        Assert.Single(Regex.Matches(app, Regex.Escape(CreamFrameHead)));
+        Assert.Matches(
+            @"^:root\[data-theme=""cream""\] \.current-region,\s*:root\[data-theme=""cream""\] \.todos-region,\s*"
+            + @":root\[data-theme=""cream""\] \.dialog \{",
+            card);
+        Assert.Contains("color-scheme: dark;", frame, StringComparison.Ordinal);
+        Assert.Contains("color-scheme: light;", card, StringComparison.Ordinal);
+        Assert.Contains("color-scheme: dark;", topBar, StringComparison.Ordinal);
+
+        Dictionary<string, string> rootVars = Variables(ThemeBlock(app, ":root {"));
+        Dictionary<string, string> frameVars = Variables(frame);
+        Dictionary<string, string> cardVars = Variables(card);
+        Assert.True(rootVars.Count >= 20, string.Join(", ", rootVars.Keys));
+        List<string> codeVars = Regex.Matches(editor, @"var\((--code-[a-z-]+)\)").Select(m => m.Groups[1].Value).Distinct().ToList();
+        Assert.True(codeVars.Count >= 9, string.Join(", ", codeVars));
+        foreach (string name in rootVars.Keys.Concat(codeVars).Append("--selected-row"))
+        {
+            Assert.True(frameVars.ContainsKey(name), "frame " + name);
+            Assert.True(cardVars.ContainsKey(name), "card " + name);
+        }
+
+        foreach (string name in frameVars.Keys)
+        {
+            Assert.True(cardVars.ContainsKey(name), "card " + name);
+            Assert.Matches("^#[0-9a-f]{6}$", frameVars[name]);
+            Assert.Matches("^#[0-9a-f]{6}$", cardVars[name]);
+        }
+
+        Assert.Equal(frameVars.OrderBy(p => p.Key, StringComparer.Ordinal), Variables(topBar).OrderBy(p => p.Key, StringComparer.Ordinal));
+        Assert.Contains("--tag-bg", cardVars.Keys);
+        Assert.Contains("--tag-text", cardVars.Keys);
+    }
+
+    // 575 AC-6: in both Cream blocks the text colours keep 4.5:1 on the background and the panel, the accent text on
+    // the accent, the text on the selected row (frame), the tag chip text on its tint (card), every code colour on the
+    // code background, and the text and grey on both task line backgrounds.
+    [Fact]
+    public void Css_Cream_Contrast()
+    {
+        string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+        string frame = ThemeBlock(app, CreamFrameHead);
+        string card = ThemeBlock(app, CreamCardHead);
+
+        void AtLeast(string block, string text, string background)
+        {
+            double ratio = Contrast(Colour(block, text), Colour(block, background));
+            Assert.True(ratio >= 4.5, $"{block[..30]}: {text} on {background}: {ratio:F2}");
+        }
+
+        foreach (string theme in new[] { frame, card })
+        {
+            foreach (string background in new[] { "--background", "--panel" })
+            {
+                foreach (string text in new[] { "--text", "--grey", "--accent-strong", "--red", "--yellow" })
+                {
+                    AtLeast(theme, text, background);
+                }
+            }
+
+            AtLeast(theme, "--on-accent", "--accent");
+            AtLeast(theme, "--on-accent", "--accent-strong");
+            foreach (string name in Variables(theme).Keys.Where(k => k.StartsWith("--code-", StringComparison.Ordinal) && k != "--code-bg"))
+            {
+                AtLeast(theme, name, "--code-bg");
+            }
+
+            foreach (string background in new[] { "--task-local-bg", "--task-global-bg" })
+            {
+                AtLeast(theme, "--text", background);
+                AtLeast(theme, "--grey", background);
+            }
+        }
+
+        AtLeast(frame, "--text", "--selected-row");
+        AtLeast(card, "--tag-text", "--tag-bg");
+    }
+
+    // 575 AC-7: the Cream shapes (rounded cards, pill buttons, bold tight headings, a soft tag chip, a selected note row
+    // on --selected-row) exist, and every rule in app.css or editor.css that uses one of these values names only
+    // [data-theme="cream"] selectors, so the Light, Dark and System rules stay as they were.
+    [Fact]
+    public void Css_Cream_ShapeRules_OnlyUnderCream()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        string app = File.ReadAllText(Path.Combine(desktop, "wwwroot", "app.css"));
+        string editor = File.ReadAllText(Path.Combine(desktop, "editor", "src", "editor.css"));
+        const string Cream = @":root\[data-theme=""cream""\] ";
+
+        Match cards = Regex.Match(app, Cream + @"\.current-region,\s*" + Cream + @"\.todos-region \{([^}]*)\}");
+        Assert.True(cards.Success);
+        Match radius = Regex.Match(cards.Groups[1].Value, @"border-radius: (\d+)px;");
+        Assert.True(radius.Success);
+        Assert.InRange(int.Parse(radius.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 14, 16);
+        Assert.Contains("border-left: none;", cards.Groups[1].Value, StringComparison.Ordinal);
+        Assert.Contains("border-right: none;", cards.Groups[1].Value, StringComparison.Ordinal);
+        Assert.Matches(Cream + @"button,\s*" + Cream + @"\.tag-button \{[^}]*border-radius: 999px;", app);
+        Assert.Matches(Cream + @"h1 \{[^}]*font-weight: 700;[^}]*letter-spacing: -[0-9.]+(em|px);", app);
+        Assert.Matches(Cream + @"\.chip\.tag \{[^}]*background: var\(--tag-bg\);[^}]*border-radius: 999px;[^}]*color: var\(--tag-text\);", app);
+        string selected = ThemeBlock(app, ":root[data-theme=\"cream\"] .note-list .note .name[aria-current=\"page\"] {");
+        Assert.Contains("background: var(--selected-row);", selected, StringComparison.Ordinal);
+        Assert.Contains("border-radius:", selected, StringComparison.Ordinal);
+        Assert.Contains("box-shadow: none;", selected, StringComparison.Ordinal);
+
+        // Every top-level rule that uses a Cream value lists only Cream selectors.
+        string[] creamValues = ["999px", "var(--selected-row)", "--selected-row:", "var(--tag-", "--tag-bg:", "font-weight: 700", "letter-spacing: -"];
+        int checkedRules = 0;
+        foreach (Match rule in Regex.Matches(app + "\n" + editor, @"(?m)^([^\s{}/@][^{}]*)\{([^{}]*)\}"))
+        {
+            if (!creamValues.Any(v => rule.Groups[2].Value.Contains(v, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            checkedRules++;
+            foreach (string selector in rule.Groups[1].Value.Split(','))
+            {
+                Assert.StartsWith(":root[data-theme=\"cream\"]", selector.Trim(), StringComparison.Ordinal);
+            }
+        }
+
+        Assert.True(checkedRules >= 7, checkedRules.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     // The custom properties (--name: value) set directly in a block, by name.

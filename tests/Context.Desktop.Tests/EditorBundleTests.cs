@@ -1562,12 +1562,14 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
 
     // ---- 341: the theme ----
 
-    // 341 AC-6: setTheme sets data-theme on the root element for "light" and "dark", and removes it for "system" and
-    // any other value; it starts from a set attribute so a removal shows.
+    // 341 AC-6: setTheme sets data-theme on the root element for "light", "dark" and (575) "cream", and removes it for
+    // "system" and any other value; it starts from a set attribute so a removal shows.
     [Theory]
     [InlineData("\"light\"", "light")]
     [InlineData("\"dark\"", "dark")]
+    [InlineData("\"cream\"", "cream")]
     [InlineData("\"system\"", null)]
+    [InlineData("\"Cream\"", null)]
     [InlineData("\"Dark\"", null)]
     [InlineData("\"blue\"", null)]
     [InlineData("\"\"", null)]
@@ -1664,6 +1666,8 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     [InlineData("\"\"", "false", "default")]
     [InlineData("\"blue\"", "true", "default")]
     [InlineData("\"Dark\"", "false", "default")]
+    [InlineData("\"cream\"", "true", "default")]
+    [InlineData("\"cream\"", "false", "default")]
     public void MermaidTheme_EveryCombination(string dataTheme, string prefersDark, string expected)
     {
         Assert.Equal(Js(expected), bundle.Json($"ContextEditor.mermaidTheme({dataTheme}, {prefersDark})"));

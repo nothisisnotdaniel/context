@@ -19,14 +19,21 @@ lang)`, drawn as class decorations by the `codeHighlight` plugin for the blocks 
 `overflow-wrap: anywhere`, also in `NoteHtml`; display only, text, Markdown and Copy unchanged). The non-Mermaid code-block view has a header with `select.code-language` (replaces the first
 params word, one undo step) and `button.code-copy` (`copyText`: clipboard, else `execCommand("copy")`). Colours are
 the `--code-*` variables in the theme blocks of `app.css`. Theme (job 341, `src/theme.js`): `setTheme(name)` sets
-`data-theme` on `document.documentElement` for `light`/`dark` and removes it otherwise; `app.css` has
+`data-theme` on `document.documentElement` for `light`/`dark`/`cream` and removes it otherwise; `app.css` has
 `:root[data-theme="light"]` (`color-scheme: light`, the first `:root {` block's light variables),
 `:root[data-theme="dark"]` (`color-scheme: dark` and the same dark variables as the media block, kept equal by
-`DesktopSourceTests`) and `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {…} }`; no other
+`DesktopSourceTests`), `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {…} }` and, after it,
+Cream's two blocks (job 575): `:root[data-theme="cream"]` (the dark frame: `color-scheme: dark`, every variable of the
+first `:root {` block plus `--selected-row`, so no OS-dark value leaks in) and
+`:root[data-theme="cream"] .current-region, … .todos-region, … .dialog` (the light cards: `color-scheme: light`, the
+same variables again plus `--tag-bg`/`--tag-text` for `.chip.tag`); at the end of the file
+`:root[data-theme="cream"] .top-bar` takes the frame values back and the Cream-only shapes follow (rounded cards, pill
+buttons, bold `h1`, the selected note row on `--selected-row`); `DesktopSourceTests` checks every variable, the 4.5:1
+contrasts and that these values appear in no rule outside Cream; no other
 `.css` under `wwwroot/` (but `commandbar/`, which follows the OS) or `editor/src/` queries `prefers-color-scheme`,
 and text fields use `color-scheme: inherit`. Each Mermaid render message carries `theme` (`currentMermaidTheme()`:
 `mermaidTheme(dataTheme, prefersDark)`, a pure test hook: `dark` for `data-theme="dark"`, or no `data-theme` and a dark
-system, else `default`); the frame re-initializes Mermaid per render with it, anything but `dark` counting as
+system, else `default`, so `cream`, whose diagrams sit on its light cards, too); the frame re-initializes Mermaid per render with it, anything but `dark` counting as
 `default`. Drawn diagrams are not redrawn on a change. Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` is typed first; the key runs `editorKeys`, then `baseKeymap`)
 and `typedAtMarkdown` (`⟦ ⟧` mark the selection, a lone `⟦` the caret), `changedCodeBlocksJson`, `tokensJson`,
 `languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a promise.

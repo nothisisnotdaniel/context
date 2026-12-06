@@ -18,6 +18,7 @@ public sealed class ThemeActionsTests : IDisposable
     [InlineData(nameof(AppTheme.Light), "Theme: Light.", "light")]
     [InlineData(nameof(AppTheme.Dark), "Theme: Dark.", "dark")]
     [InlineData(nameof(AppTheme.System), "Theme: System.", "system")]
+    [InlineData(nameof(AppTheme.Cream), "Theme: Cream.", "cream")]
     public async Task SetTheme_Done_StoresIt_KeepsOthers_Refreshes(string themeName, string text, string stored)
     {
         AppTheme theme = Enum.Parse<AppTheme>(themeName);
@@ -37,11 +38,13 @@ public sealed class ThemeActionsTests : IDisposable
     }
 
     // 341 AC-4: a broken file is Failed, an over-64-KiB result is Refused, both with SettingsNotSavedText and nothing
-    // written.
+    // written (575: Cream too).
     [Theory]
-    [InlineData("broken", nameof(ActionKind.Failed))]
-    [InlineData("large", nameof(ActionKind.Refused))]
-    public async Task SetTheme_NotSaved_RefusedOrFailed_Unchanged(string state, string kind)
+    [InlineData("broken", nameof(ActionKind.Failed), nameof(AppTheme.Dark))]
+    [InlineData("large", nameof(ActionKind.Refused), nameof(AppTheme.Dark))]
+    [InlineData("broken", nameof(ActionKind.Failed), nameof(AppTheme.Cream))]
+    [InlineData("large", nameof(ActionKind.Refused), nameof(AppTheme.Cream))]
+    public async Task SetTheme_NotSaved_RefusedOrFailed_Unchanged(string state, string kind, string themeName)
     {
         data.WriteFile(
             SettingsStore.FileName,
@@ -49,7 +52,7 @@ public sealed class ThemeActionsTests : IDisposable
         byte[] before = File.ReadAllBytes(SettingsPath);
         await data.RefreshAsync();
 
-        ActionResult result = await data.Actions!.SetTheme(AppTheme.Dark);
+        ActionResult result = await data.Actions!.SetTheme(Enum.Parse<AppTheme>(themeName));
 
         Assert.Equal((kind, DesktopActions.SettingsNotSavedText), (result.Kind.ToString(), result.Text));
         Assert.Equal(before, File.ReadAllBytes(SettingsPath));
@@ -60,6 +63,7 @@ public sealed class ThemeActionsTests : IDisposable
     [InlineData(null, nameof(AppTheme.System))]
     [InlineData("{\"appearance\":{\"theme\":\"dark\"}}", nameof(AppTheme.Dark))]
     [InlineData("{\"appearance\":{\"theme\":\"light\"}}", nameof(AppTheme.Light))]
+    [InlineData("{\"appearance\":{\"theme\":\"cream\"}}", nameof(AppTheme.Cream))]
     [InlineData("not json", nameof(AppTheme.System))]
     [InlineData("[1]", nameof(AppTheme.System))]
     public async Task ThemeSetting_SavedOrSystem(string? settings, string expected)
@@ -89,6 +93,7 @@ public sealed class ThemeActionsTests : IDisposable
     [Theory]
     [InlineData("dark", "dark")]
     [InlineData("light", "light")]
+    [InlineData("cream", "cream")]
     [InlineData("broken", "system")]
     [InlineData("folder", "system")]
     [InlineData("none", "system")]

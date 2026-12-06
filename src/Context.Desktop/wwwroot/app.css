@@ -85,6 +85,70 @@
     --task-global-bg: #1a2a3c;
 }
 
+/* 575: Cream, a fourth Settings theme. A near-black frame (left sidebar, top bar, status bar) with warm off-white
+   cards (the main and right regions, dialogs) that float on it with rounded corners. The frame block sets every
+   variable of :root, so no OS-dark value from the media block leaks in; the card block sets them all again for the
+   cards. The top bar (inside the main region) takes the frame values back and the shapes follow, at the end of this
+   file, so they come after the rules they change. */
+:root[data-theme="cream"] {
+    color-scheme: dark;
+    --accent: #ff6a5c;
+    --accent-strong: #ff6a5c;
+    --text: #e5e5e7;
+    --grey: #9a9a9e;
+    --red: #ff453a;
+    --yellow: #ffd60a;
+    --background: #0d0d0f;
+    --panel: #1e1e20;
+    --line: #2a2a2c;
+    --on-accent: #0d0d0f;
+    --code-bg: #2c2c2e;
+    --code-text: #f5f5f7;
+    --code-keyword: #ff7b72;
+    --code-string: #a5d6ff;
+    --code-comment: #8b949e;
+    --code-number: #79c0ff;
+    --code-title: #d2a8ff;
+    --code-built-in: #ffa657;
+    --code-literal: #79c0ff;
+    --code-attr: #7ee787;
+    --task-local-bg: #262628;
+    --task-global-bg: #1a2a3c;
+    --selected-row: #2a2a2c;
+}
+
+:root[data-theme="cream"] .current-region,
+:root[data-theme="cream"] .todos-region,
+:root[data-theme="cream"] .dialog {
+    color-scheme: light;
+    --accent: #c4392b;
+    --accent-strong: #c4392b;
+    --text: #111111;
+    --grey: #6b6b70;
+    --red: #b8321f;
+    --yellow: #8a6100;
+    --background: #fefdfb;
+    --panel: #f0efec;
+    --line: #e2e0dc;
+    --on-accent: #ffffff;
+    --code-bg: #f3f1ed;
+    --code-text: #111111;
+    --code-keyword: #b42318;
+    --code-string: #0a3069;
+    --code-comment: #57606a;
+    --code-number: #0550ae;
+    --code-title: #6e40c9;
+    --code-built-in: #8a3600;
+    --code-literal: #0550ae;
+    --code-attr: #116329;
+    --task-local-bg: #f0eee9;
+    --task-global-bg: #e6eefa;
+    --selected-row: #e6e4df;
+    /* The editor's tag chips (.chip.tag): one soft blue tint pill. */
+    --tag-bg: #e3ecfa;
+    --tag-text: #1f4f99;
+}
+
 * {
     box-sizing: border-box;
 }
@@ -3362,4 +3426,76 @@ ul.search-pop-hits mark {
     gap: 8px;
     align-items: center;
     flex-wrap: wrap;
+}
+
+/* 575: Cream's top bar is part of the frame, though it sits inside the main region's card. */
+:root[data-theme="cream"] .top-bar {
+    color-scheme: dark;
+    --accent: #ff6a5c;
+    --accent-strong: #ff6a5c;
+    --text: #e5e5e7;
+    --grey: #9a9a9e;
+    --red: #ff453a;
+    --yellow: #ffd60a;
+    --background: #0d0d0f;
+    --panel: #1e1e20;
+    --line: #2a2a2c;
+    --on-accent: #0d0d0f;
+    --code-bg: #2c2c2e;
+    --code-text: #f5f5f7;
+    --code-keyword: #ff7b72;
+    --code-string: #a5d6ff;
+    --code-comment: #8b949e;
+    --code-number: #79c0ff;
+    --code-title: #d2a8ff;
+    --code-built-in: #ffa657;
+    --code-literal: #79c0ff;
+    --code-attr: #7ee787;
+    --task-local-bg: #262628;
+    --task-global-bg: #1a2a3c;
+    --selected-row: #2a2a2c;
+}
+
+/* 575: the Cream shapes. The cards sit 8px from the frame's edges (the separators give the gap between them; the
+   bottom gap is the cards' margin, so a recovery warning's padding stays); the left sidebar is the frame itself. */
+:root[data-theme="cream"] .layout {
+    padding-right: 8px;
+    padding-top: 8px;
+}
+
+:root[data-theme="cream"] .notes-region {
+    background: var(--background);
+    border-right: none;
+}
+
+:root[data-theme="cream"] .current-region,
+:root[data-theme="cream"] .todos-region {
+    background: var(--background);
+    border-left: none;
+    border-radius: 15px;
+    border-right: none;
+    margin-bottom: 8px;
+}
+
+:root[data-theme="cream"] button,
+:root[data-theme="cream"] .tag-button {
+    border-radius: 999px;
+}
+
+:root[data-theme="cream"] .chip.tag {
+    background: var(--tag-bg);
+    border-color: transparent;
+    border-radius: 999px;
+    color: var(--tag-text);
+}
+
+:root[data-theme="cream"] h1 {
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+
+:root[data-theme="cream"] .note-list .note .name[aria-current="page"] {
+    background: var(--selected-row);
+    border-radius: 8px;
+    box-shadow: none;
 }
