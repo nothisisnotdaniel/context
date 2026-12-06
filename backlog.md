@@ -378,6 +378,9 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#546](backlog/546-link-placeholder-when-no-title.md) Link placeholder when no title is found
 - [ ] [#547](backlog/547-fix-flaky-pending-disablesbuttons-secondclickrunsn.md) Fix flaky Pending_DisablesButtons_SecondClickRunsNothing test
 - [x] [#548](backlog/548-make-the-filesystemwatcher-tests-reliable-under.md) Make the FileSystemWatcher tests reliable under full-suite load → 570-watcher-tests-reliable.bc719f5bd1924753beaa97a1af3a6635
+- [ ] [#549](backlog/549-drive-the-watcher-tests-from-a.md) Drive the watcher tests from a fake event source
+- [ ] [#550](backlog/550-openrequestwatcher-pick-up-a-request-written.md) OpenRequestWatcher: pick up a request written before the watcher is live
+- [ ] [#551](backlog/551-datawatcher-fire-do-not-keep-an.md) DataWatcher.Fire: do not keep an old refresh task when Refresh throws
 
 ## Dropped with the terminal UI
 
