@@ -222,6 +222,30 @@ public sealed class ThemeActionsTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(SettingsPath));
     }
 
+    // 580 AC-5: choosing Dim Cream stores preset:dim-cream and writes no theme file; an unknown preset is Refused with
+    // settings.json unchanged; the state resolves the preset to Cream with its card colours.
+    [Fact]
+    public async Task SetTheme_Preset_StoresIt_UnknownRefused_NoThemeFile()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"outlook\":{\"enabled\":true}}");
+        await data.RefreshAsync();
+
+        ActionResult chosen = await data.Actions!.SetTheme(ThemeChoice.Preset(ThemePresets.DimCream));
+        byte[] before = File.ReadAllBytes(SettingsPath);
+        ActionResult unknown = await data.Actions.SetTheme(ThemeChoice.Preset("nope"));
+
+        Assert.Equal((ActionKind.Done, "Theme: Dim Cream."), (chosen.Kind, chosen.Text));
+        Assert.Contains("\"theme\": \"preset:dim-cream\"", File.ReadAllText(SettingsPath), StringComparison.Ordinal);
+        Assert.True(new SettingsStore(data.Root).ReadOutlook());
+        Assert.Equal((ActionKind.Refused, DesktopActions.ThemeMissingText), (unknown.Kind, unknown.Text));
+        Assert.Equal(before, File.ReadAllBytes(SettingsPath));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, ThemeStore.FolderName)));
+
+        ResolvedTheme shown = await data.State!.ChosenTheme();
+        Assert.Equal((ThemeChoice.Preset("dim-cream"), AppTheme.Cream), (shown.Shown, shown.Base));
+        Assert.Equal(ThemePresets.Find("dim-cream")!.CardColours, shown.CardColours);
+    }
+
     // 579 AC-9: Rename keeps the slug and the file; a bad name or a missing theme is Refused with the file unchanged.
     [Fact]
     public async Task RenameTheme_KeepsSlug_RefusedLeavesFile()

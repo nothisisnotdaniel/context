@@ -279,3 +279,10 @@ Read this before you change how notes, subpages, templates, attachments or todos
     are no slugs), sorted by name (ignoring case, then ordinal, then slug), at most 50. `settings.json` stores the choice as
     `"appearance":{"theme":"custom:<slug>"}` (`ThemeChoice.Parse`; `ReadTheme()` still gives `System` for it); a
     chosen theme whose file is gone resolves to System and the setting stays.
+  - **Preset themes** (job 580, `ThemePresets.cs`): theme files in the same format shipped with the app as embedded
+    resources of `Context.Core` (`src/Context.Core/Themes/<slug>.json`, resource `Context.Themes.<slug>.json`), read
+    by the same checked parser (`ThemeStore.Parse`) and never from disk. The only one is Dim Cream (`dim-cream`, base
+    Cream, no frame overrides, dimmer warm cards: background `#eee9df`, panel `#e6e0d4`, accent `#9f362d`; every
+    contrast pair and the focus ring on its cards at least 4.5:1, `ThemePresetsTests`). It is chosen as
+    `"appearance":{"theme":"preset:<slug>"}` (`ThemeChoice.Preset`; no clash with `custom:<slug>`); a preset value
+    the app doesn't ship resolves to System. Presets are read-only: New theme… copies one into `themes/`.

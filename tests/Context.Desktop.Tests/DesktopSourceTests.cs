@@ -4174,6 +4174,24 @@ public sealed class DesktopSourceTests
         }
     }
 
+    // 580 AC-1/AC-3: the shipped Dim Cream file is the one in the source tree, and Cream's card red and yellow (no
+    // theme keys, so Dim Cream keeps them) still reach 4.5:1 on Dim Cream's card background.
+    [Fact]
+    public void DimCream_ShippedFile_CardRedAndYellowReadable()
+    {
+        string source = Path.Combine(RepoFiles.Root(), "src", "Context.Core", "Themes", "dim-cream.json");
+        Assert.Equal(File.ReadAllBytes(source), ThemePresets.Bytes(ThemePresets.DimCream));
+
+        string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+        Dictionary<string, string> card = Variables(ThemeBlock(app, ":root[data-theme=\"cream\"] .current-region,"));
+        string background = ThemePresets.Find(ThemePresets.DimCream)!.CardColours["background"];
+        foreach (string name in new[] { "--red", "--yellow" })
+        {
+            double ratio = ThemeColours.Contrast(card[name].ToLowerInvariant(), background);
+            Assert.True(ratio >= ThemeColours.MinimumContrast, $"{name} on {background}: {ratio:0.00}");
+        }
+    }
+
     // The custom properties (--name: value) set directly in a block, by name.
     private static Dictionary<string, string> Variables(string block) =>
         Regex.Matches(block, @"(--[a-z0-9-]+):\s*([^;]+);")

@@ -791,6 +791,8 @@ public sealed class SettingsPanelTests : IDisposable
     [InlineData("{\"appearance\":{\"theme\":\"cream\"}}", 3)]
     [InlineData("{\"appearance\":{\"theme\":\"Dark\"}}", 0)]
     [InlineData("{\"appearance\":{\"theme\":\"Cream\"}}", 0)]
+    [InlineData("{\"appearance\":{\"theme\":\"preset:dim-cream\"}}", 4)]
+    [InlineData("{\"appearance\":{\"theme\":\"preset:nope\"}}", 0)]
     [InlineData("not json", 0)]
     public async Task Appearance_Section_GroupButtonsAndPressedState(string? settings, int pressed)
     {
@@ -811,14 +813,17 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal(heading.Id, group.GetAttribute("aria-labelledby"));
         Assert.Single(cut.FindAll("#" + heading.Id));
         IElement[] buttons = group.Children.ToArray();
-        Assert.Equal(["BUTTON", "BUTTON", "BUTTON", "BUTTON"], buttons.Select(b => b.TagName).ToArray());
-        Assert.Equal(["theme-system", "theme-light", "theme-dark", "theme-cream"], buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
-        Assert.Equal(["System", "Light", "Dark", "Cream"], buttons.Select(b => b.TextContent).ToArray());
+        Assert.Equal(["BUTTON", "BUTTON", "BUTTON", "BUTTON", "BUTTON"], buttons.Select(b => b.TagName).ToArray());
+        Assert.Equal(
+            ["theme-system", "theme-light", "theme-dark", "theme-cream", "theme-preset"],
+            buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
+        Assert.Equal(["System", "Light", "Dark", "Cream", "Dim Cream"], buttons.Select(b => b.TextContent).ToArray());
+        Assert.Equal("dim-cream", buttons[4].GetAttribute("data-slug"));
         Assert.All(buttons, b => Assert.Equal("button", b.GetAttribute("type")));
         Assert.All(buttons, b => Assert.False(b.HasAttribute("disabled")));
-        string[] expected = ["false", "false", "false", "false"];
+        string[] expected = ["false", "false", "false", "false", "false"];
         expected[pressed] = "true";
-        Assert.Equal(expected, Pressed(cut));
+        Assert.Equal(expected, buttons.Select(b => b.GetAttribute("aria-pressed") ?? "missing").ToArray());
         IElement result = Bar.Find(".main-status");
         Assert.Empty(cut.FindAll(".theme-result"));
         Assert.Equal("status", result.GetAttribute("role"));
@@ -1054,10 +1059,12 @@ public sealed class SettingsPanelTests : IDisposable
 
         IElement[] buttons = cut.Find("div.theme-choice").Children.ToArray();
         Assert.Equal(
-            ["theme-system", "theme-light", "theme-dark", "theme-cream", "theme-custom", "theme-custom"],
+            ["theme-system", "theme-light", "theme-dark", "theme-cream", "theme-preset", "theme-custom", "theme-custom"],
             buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
-        Assert.Equal(["Bay side", "Ocean"], buttons[4..].Select(b => b.TextContent).ToArray());
-        Assert.Equal(["false", "false", "false", "false", "false", "true"], buttons.Select(b => b.GetAttribute("aria-pressed") ?? "missing").ToArray());
+        Assert.Equal(["Bay side", "Ocean"], buttons[5..].Select(b => b.TextContent).ToArray());
+        Assert.Equal(
+            ["false", "false", "false", "false", "false", "false", "true"],
+            buttons.Select(b => b.GetAttribute("aria-pressed") ?? "missing").ToArray());
         Assert.Equal(["Bay side", "Ocean"], cut.FindAll("li.theme-row .theme-name").Select(n => n.TextContent).ToArray());
         Assert.Equal("[\"dark\",{\"colours\":{\"accent\":\"#00aaff\"}}]", LastThemeCall());
 
@@ -1074,6 +1081,68 @@ public sealed class SettingsPanelTests : IDisposable
 
         Bar.WaitForAssertion(() => Assert.Equal("Theme: Light.", data.StatusBar.Text), Wait);
         await WaitForTheme(c => c == "[\"light\"]");
+    }
+
+    // 580 AC-6: Dim Cream follows Cream; clicking it stores preset:dim-cream, presses it, shows its line and has the
+    // page apply Cream with its card colours; Cream then applies plain Cream. It has no row in the theme list.
+    [Fact]
+    public async Task Preset_DimCream_AfterCream_ClickStoresAndApplies()
+    {
+        WriteTheme("ocean", "{\"name\":\"Ocean\",\"base\":\"dark\"}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        Assert.Equal("false", cut.Find("button.theme-preset[data-slug=\"dim-cream\"]").GetAttribute("aria-pressed"));
+        Assert.Equal(["Ocean"], cut.FindAll("li.theme-row .theme-name").Select(n => n.TextContent).ToArray());
+
+        await StaleClick.ClickAsync(cut, "button.theme-preset[data-slug=\"dim-cream\"]");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Dim Cream.", data.StatusBar.Text), Wait);
+        Assert.Equal("accent", data.StatusBar.Css);
+        cut.WaitForAssertion(
+            () => Assert.Equal("true", cut.Find("button.theme-preset[data-slug=\"dim-cream\"]").GetAttribute("aria-pressed")), Wait);
+        Assert.Equal(["false", "false", "false", "false"], Pressed(cut));
+        Assert.Equal(ThemeChoice.Preset("dim-cream"), new SettingsStore(data.Root).ReadThemeChoice());
+        await WaitForTheme(c => c.StartsWith("[\"cream\",{\"cardColours\":{\"background\":\"#eee9df\"", StringComparison.Ordinal));
+        Assert.Empty(cut.FindAll("li.theme-row[data-slug=\"dim-cream\"]"));
+        Assert.False(File.Exists(ThemeFile("dim-cream")));
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "button.theme-cream");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Cream.", data.StatusBar.Text), Wait);
+        await WaitForTheme(c => c == "[\"cream\"]");
+    }
+
+    // 580 AC-7: New theme… can start from Dim Cream: the editor opens on Cream with its card colours, and Save writes
+    // a new custom theme holding them; the preset stays.
+    [Fact]
+    public async Task NewTheme_FromPreset_CopiesDimCream()
+    {
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+
+        await StaleClick.ClickAsync(cut, "button.base-theme-preset[data-slug=\"dim-cream\"]");
+        Assert.Equal("true", cut.Find("button.base-theme-preset").GetAttribute("aria-pressed"));
+        Assert.Equal("Dim Cream", cut.Find("button.base-theme-preset").TextContent);
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Evening" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+
+        Assert.Equal("Based on Cream.", cut.Find("p.theme-editor-base").TextContent);
+        Assert.Equal("#eee9df", cut.Find("input.theme-card-colour-field[data-key=\"background\"]").GetAttribute("value"));
+        Assert.Equal("#9f362d", cut.Find("input.theme-card-colour-field[data-key=\"accent\"]").GetAttribute("value"));
+        Assert.Equal("#1e1e20", cut.Find("input.theme-colour-field[data-key=\"panel\"]").GetAttribute("value"));
+        Assert.Empty(cut.FindAll("p.theme-contrast"));
+
+        await StaleClick.ClickAsync(cut, "button.theme-save");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Evening.", data.StatusBar.Text), Wait);
+        CustomTheme saved = new ThemeStore(data.Root).Read("evening")!;
+        Assert.Equal(AppTheme.Cream, saved.Base);
+        Assert.Empty(saved.Colours);
+        Assert.Equal(ThemePresets.Find("dim-cream")!.CardColours, saved.CardColours);
+        Assert.Equal(ThemeChoice.Custom("evening"), new SettingsStore(data.Root).ReadThemeChoice());
+        Assert.Equal("Dim Cream", ThemePresets.Find("dim-cream")!.Name);
     }
 
     // 579 AC-5/AC-4: a chosen theme whose file is gone shows System pressed and applied.
@@ -1105,9 +1174,9 @@ public sealed class SettingsPanelTests : IDisposable
 
         IElement[] bases = cut.Find("div.theme-base-choice").Children.ToArray();
         Assert.Equal(
-            ["base-theme-system", "base-theme-light", "base-theme-dark", "base-theme-cream", "base-theme-custom"],
+            ["base-theme-system", "base-theme-light", "base-theme-dark", "base-theme-cream", "base-theme-preset", "base-theme-custom"],
             bases.Select(b => b.ClassName ?? string.Empty).ToArray());
-        Assert.Equal(["true", "false", "false", "false", "false"], bases.Select(b => b.GetAttribute("aria-pressed") ?? "missing").ToArray());
+        Assert.Equal(["true", "false", "false", "false", "false", "false"], bases.Select(b => b.GetAttribute("aria-pressed") ?? "missing").ToArray());
         await StaleClick.ClickAsync(cut, "button.base-theme-custom[data-slug=\"ocean\"]");
         Assert.Equal("true", cut.Find("button.base-theme-custom").GetAttribute("aria-pressed"));
         await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Copy" });
