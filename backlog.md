@@ -382,7 +382,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#559](backlog/559-card-layout-two-line-todo-rows.md) Card layout: two-line todo rows with round checkboxes (after: #554)
 - [x] [#560](backlog/560-global-todos-show-twice-after-a.md) Global todos show twice after a meeting note is copied → 578-global-todo-duplicates.8bdf5f6f7bff4812b0a8822ef7633bf2
 - [ ] [#561](backlog/561-tick-mark-in-checked-round-todo.md) Tick mark in checked round todo checkboxes
-- [ ] [#562](backlog/562-build-your-own-theme-from-an.md) Build your own theme from an existing one
+- [x] [#562](backlog/562-build-your-own-theme-from-an.md) Build your own theme from an existing one → 579-own-theme-builder.f700de74256847da80f18f1b4269bf8a
 - [ ] [#563](backlog/563-dim-cream-theme-a-less-bright.md) Dim Cream theme, a less bright Cream (after: #562)
 
 ## Dropped with the terminal UI
