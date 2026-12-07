@@ -1889,10 +1889,12 @@ ul.search-pop-hits .line {
     color: var(--on-accent);
 }
 
-/* 579: custom themes. A custom theme's button and row cut a long name; the list, the New theme… form and the editor
-   sit below the theme buttons. */
+/* 579: custom themes. A custom theme's button and row cut a long name (580: a preset's button too); the list, the
+   New theme… form and the editor sit below the theme buttons. */
 .settings-panel .theme-custom,
-.settings-panel .base-theme-custom {
+.settings-panel .base-theme-custom,
+.settings-panel .theme-preset,
+.settings-panel .base-theme-preset {
     max-width: 220px;
     overflow: hidden;
     text-overflow: ellipsis;
