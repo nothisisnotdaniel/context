@@ -58,6 +58,9 @@ internal static class NoteTodoParser
     /// <summary>The done box of a note todo.</summary>
     public const string DoneTodoBox = "{x}";
 
+    /// <summary>The done box of a note todo written with a capital X; <see cref="ParseDone"/> reads it too.</summary>
+    public const string DoneTodoBoxUpper = "{X}";
+
     private const string DuePrefix = "due:";
     private const string DayFormat = "yyyy-MM-dd";
 
@@ -85,6 +88,27 @@ internal static class NoteTodoParser
     /// <see cref="OpenBox"/>. Only the meeting carry-over reads them; they are never note todos.
     /// </summary>
     public static IReadOnlyList<ParsedNoteTodo> ParseCarried(string markdown) => Parse(markdown, CarryBox);
+
+    /// <summary>
+    /// The done note todos (<c>- {x} text</c> or <c>- {X} text</c>, job 578) in <paramref name="markdown"/>, in line
+    /// order, by the same rules as <see cref="Parse(string)"/> with <see cref="DoneTodoBox"/> or
+    /// <see cref="DoneTodoBoxUpper"/> in place of <see cref="TodoBox"/> (due token removed, a topic line is none). Only
+    /// the index reads them, to hide the older copies a meeting carry-over left (<see cref="NoteTodos.DropCarriedCopies"/>).
+    /// </summary>
+    public static IReadOnlyList<ParsedNoteTodo> ParseDone(string markdown)
+    {
+        List<ParsedNoteTodo> found = [];
+        foreach ((int number, string line) in TagParser.NumberedLinesOutsideFences(markdown))
+        {
+            ParsedNoteTodo? todo = ParseLine(number, line, DoneTodoBox) ?? ParseLine(number, line, DoneTodoBoxUpper);
+            if (todo is not null)
+            {
+                found.Add(todo);
+            }
+        }
+
+        return found;
+    }
 
     /// <summary>The todo on the one <paramref name="line"/> (numbered <paramref name="number"/>), or <c>null</c>.</summary>
     internal static ParsedNoteTodo? ParseLine(int number, string line) => ParseLine(number, line, TodoBox);

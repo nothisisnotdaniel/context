@@ -389,7 +389,7 @@ public sealed class TagIndexTests : IDisposable
         index.Sync(store);
 
         Assert.Equal(TagIndex.ParserVersion, UserVersion());
-        Assert.Equal(20, TagIndex.ParserVersion);
+        Assert.Equal(21, TagIndex.ParserVersion);
     }
 
     // 024 AC-6
@@ -438,13 +438,13 @@ public sealed class TagIndexTests : IDisposable
         using (SqliteConnection connection = Open())
         {
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "PRAGMA user_version = 20";
+            command.CommandText = "PRAGMA user_version = 21";
             command.ExecuteNonQuery();
         }
 
         index.Sync(store);
 
-        Assert.Equal(20, UserVersion());
+        Assert.Equal(21, UserVersion());
     }
 
     // 048 AC-4: the old constructor means a tag link only.
@@ -847,7 +847,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(20, TagIndex.ParserVersion);
+        Assert.Equal(21, TagIndex.ParserVersion);
         Assert.Equal(TagIndex.ParserVersion, UserVersion());
         Assert.Equal(["A", "Beta"], NoteRows());
         Assert.Equal([("A", "work"), ("Beta", "home")], Rows());
@@ -1056,7 +1056,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(20, UserVersion());
+        Assert.Equal(21, UserVersion());
         Assert.Equal([("Anna", "[[ACME]]"), ("Anna", "Beta GmbH")], index.AttributeValues("affiliation"));
     }
 
@@ -1273,7 +1273,7 @@ public sealed class TagIndexTests : IDisposable
         Assert.Equal(["Anna|1", "AS|1"], index.People().Select(Describe));
         Assert.Empty(index.NotesMentioning("Anna Schmidt"));
         Assert.Equal(TagIndex.ParserVersion, UserVersion());
-        Assert.Equal(20, TagIndex.ParserVersion);
+        Assert.Equal(21, TagIndex.ParserVersion);
     }
 
     // 170 ----------------------------------------------------------------------------------------
@@ -1542,7 +1542,7 @@ public sealed class TagIndexTests : IDisposable
     [Fact]
     public void Sync_Version17Database_AddsPrefix_Reparses()
     {
-        Assert.Equal(20, TagIndex.ParserVersion);
+        Assert.Equal(21, TagIndex.ParserVersion);
         WriteDecisionFolder();
         WriteNoteAt("Plan", "!d ab12-5 new", Day1);
         index.Sync(store);
@@ -2012,7 +2012,7 @@ public sealed class TagIndexTests : IDisposable
         index.Sync(store);
 
         Assert.Equal(["Plan|2|-|b|- { } b"], index.NoteTodos().Select(Describe));
-        Assert.Equal(20, UserVersion());
+        Assert.Equal(21, UserVersion());
     }
 
     // 253 AC-3: a sensitive .ctxs note never has topic rows.
@@ -2087,7 +2087,7 @@ public sealed class TagIndexTests : IDisposable
         index.Sync(store);
 
         Assert.Equal(["Plan|1|2026-12-01|review:2026-12-01"], ReviewRows(index));
-        Assert.Equal(20, UserVersion());
+        Assert.Equal(21, UserVersion());
     }
 
     // 256 AC-2, AC-9: a sensitive .ctxs note never has a review row.
@@ -2614,7 +2614,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(20, UserVersion());
+        Assert.Equal(21, UserVersion());
         (List<(long Row, string Note)> text, List<(long Row, string Note)> map) = TextRowIds();
         Assert.Equal(["A", "B"], text.Select(r => r.Note).Order(StringComparer.Ordinal));
         Assert.Equal(text, map);
@@ -2665,11 +2665,11 @@ public sealed class TagIndexTests : IDisposable
         Assert.Equal(0, Count("SELECT COUNT(*) FROM note_glossary WHERE note IN ('A', 'Secret')"));
     }
 
-    // 380 AC-2: an index at version 18 (no note_glossary rows yet) re-parses every unchanged note once and ends at the current version (20 since job 381).
+    // 380 AC-2: an index at version 18 (no note_glossary rows yet) re-parses every unchanged note once and ends at the current version (21 since job 578).
     [Fact]
     public void Glossary_Version18Database_ReparsesOnce_EndsAtCurrentVersion()
     {
-        Assert.Equal(20, TagIndex.ParserVersion);
+        Assert.Equal(21, TagIndex.ParserVersion);
         WriteNoteAt("A", "API:: first\n", Day1);
         index.Sync(store);
         using (SqliteConnection connection = Open())
@@ -2681,7 +2681,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(20, UserVersion());
+        Assert.Equal(21, UserVersion());
         Assert.Equal(["A|0|API|API|first"], GlossaryRows());
         using (SqliteConnection connection = Open())
         {
@@ -2693,6 +2693,51 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
         Assert.Equal(["A|0|API|API|kept"], GlossaryRows());
+    }
+
+    private List<string> DoneTodoRows()
+    {
+        using SqliteConnection connection = Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT note, line, text FROM note_done_todos ORDER BY note, line";
+        using SqliteDataReader reader = command.ExecuteReader();
+        List<string> rows = [];
+        while (reader.Read())
+        {
+            rows.Add(reader.GetString(0) + "|" + reader.GetInt64(1) + "|" + reader.GetString(2));
+        }
+
+        return rows;
+    }
+
+    // 578 AC-9: a version-20 index (no note_done_todos rows yet) re-parses every unchanged note once and ends at 21;
+    // a done line's row goes when the line is unticked or its note is deleted.
+    [Fact]
+    public void DoneTodos_Version20Database_ReparsesOnce_RowsFollowTheNote()
+    {
+        Assert.Equal(21, TagIndex.ParserVersion);
+        WriteNoteAt("A", "- {x} sent due:2026-12-01\n- { } open\n", Day1);
+        WriteNoteAt("B", "- {X} other\n", Day1);
+        index.Sync(store);
+        using (SqliteConnection connection = Open())
+        {
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "DROP TABLE note_done_todos; PRAGMA user_version = 20;";
+            command.ExecuteNonQuery();
+        }
+
+        index.Sync(store);
+
+        Assert.Equal(21, UserVersion());
+        Assert.Equal(["A|1|sent", "B|1|other"], DoneTodoRows());
+
+        WriteNoteAt("A", "- { } sent due:2026-12-01\n- { } open\n", Day2);
+        index.Sync(store);
+        Assert.Equal(["B|1|other"], DoneTodoRows());
+
+        File.Delete(Path.Combine(root, "B.md"));
+        index.Sync(store);
+        Assert.Empty(DoneTodoRows());
     }
 
     private static string RepoRoot()

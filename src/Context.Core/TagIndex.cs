@@ -260,6 +260,11 @@ internal sealed class TagIndex
             text TEXT NOT NULL,
             raw TEXT NOT NULL,
             PRIMARY KEY(note, line));
+        CREATE TABLE IF NOT EXISTS note_done_todos(
+            note TEXT NOT NULL,
+            line INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            PRIMARY KEY(note, line));
         CREATE TABLE IF NOT EXISTS note_topics(
             note TEXT NOT NULL,
             line INTEGER NOT NULL,
@@ -319,8 +324,9 @@ internal sealed class TagIndex
     /// and <c>decision_owners</c> is keyed by <c>(prefix, number)</c>.
     /// 19: <c>Term:: meaning</c> glossary lines (job 380, <c>note_glossary</c>).
     /// 20: work item references also as <c>AB#&lt;n&gt;</c> (job 381, <c>note_items</c>).
+    /// 21: done <c>- {x}</c> note todos (job 578, <c>note_done_todos</c>), which hide older meeting copies.
     /// </summary>
-    public const int ParserVersion = 20;
+    public const int ParserVersion = 21;
 
     /// <summary>
     /// How long opening <c>context.db</c> and starting <see cref="Sync"/>'s write transaction wait while another
@@ -440,6 +446,7 @@ internal sealed class TagIndex
                 IReadOnlyList<PageAttribute> attributes;
                 IReadOnlyList<ParsedDecision> decisions;
                 IReadOnlyList<ParsedNoteTodo> noteTodos;
+                IReadOnlyList<ParsedNoteTodo> doneTodos;
                 IReadOnlyList<ParsedTopic> topics;
                 IReadOnlyList<GlossaryLine> glossary;
                 ParsedReview? review;
@@ -458,6 +465,7 @@ internal sealed class TagIndex
                     attributes = AttributeParser.Parse(text);
                     decisions = DecisionParser.Parse(text);
                     noteTodos = NoteTodoParser.Parse(text);
+                    doneTodos = NoteTodoParser.ParseDone(text);
                     topics = TopicParser.Parse(text);
                     glossary = GlossaryParser.Parse(text);
                     review = ReviewDateParser.Parse(text);
@@ -472,6 +480,7 @@ internal sealed class TagIndex
                     attributes = [];
                     decisions = [];
                     noteTodos = [];
+                    doneTodos = [];
                     topics = [];
                     glossary = [];
                     review = null;
@@ -576,6 +585,18 @@ internal sealed class TagIndex
                         ("$raw", todo.Raw));
                 }
 
+                Execute(connection, transaction, "DELETE FROM note_done_todos WHERE note = $note", ("$note", note.Name));
+                foreach (ParsedNoteTodo todo in doneTodos)
+                {
+                    Execute(
+                        connection,
+                        transaction,
+                        "INSERT INTO note_done_todos(note, line, text) VALUES($note, $line, $text)",
+                        ("$note", note.Name),
+                        ("$line", todo.Line),
+                        ("$text", todo.Text));
+                }
+
                 Execute(connection, transaction, "DELETE FROM note_topics WHERE note = $note", ("$note", note.Name));
                 foreach (ParsedTopic topic in topics)
                 {
@@ -671,6 +692,7 @@ internal sealed class TagIndex
                 Execute(connection, transaction, "DELETE FROM note_attributes WHERE note = $note", ("$note", gone));
                 Execute(connection, transaction, "DELETE FROM note_decisions WHERE note = $note", ("$note", gone));
                 Execute(connection, transaction, "DELETE FROM note_todos WHERE note = $note", ("$note", gone));
+                Execute(connection, transaction, "DELETE FROM note_done_todos WHERE note = $note", ("$note", gone));
                 Execute(connection, transaction, "DELETE FROM note_topics WHERE note = $note", ("$note", gone));
                 Execute(connection, transaction, "DELETE FROM note_glossary WHERE note = $note", ("$note", gone));
                 Execute(connection, transaction, "DELETE FROM note_reviews WHERE note = $note", ("$note", gone));
@@ -687,6 +709,7 @@ internal sealed class TagIndex
             Execute(connection, transaction, "DELETE FROM note_attributes WHERE note NOT IN (SELECT name FROM notes)");
             Execute(connection, transaction, "DELETE FROM note_decisions WHERE note NOT IN (SELECT name FROM notes)");
             Execute(connection, transaction, "DELETE FROM note_todos WHERE note NOT IN (SELECT name FROM notes)");
+            Execute(connection, transaction, "DELETE FROM note_done_todos WHERE note NOT IN (SELECT name FROM notes)");
             Execute(connection, transaction, "DELETE FROM note_topics WHERE note NOT IN (SELECT name FROM notes)");
             Execute(connection, transaction, "DELETE FROM note_glossary WHERE note NOT IN (SELECT name FROM notes)");
             Execute(connection, transaction, "DELETE FROM note_reviews WHERE note NOT IN (SELECT name FROM notes)");
@@ -1090,7 +1113,9 @@ internal sealed class TagIndex
 
     /// <summary>
     /// Every row of <c>note_todos</c> of a note with a stored time, unsorted (<see cref="NoteTodos.Merge"/> orders
-    /// them). A row edited by hand out of range (line, a due that is no <c>yyyy-MM-dd</c> date) is skipped.
+    /// them). A row edited by hand out of range (line, a due that is no <c>yyyy-MM-dd</c> date) is skipped. The copies
+    /// a meeting carry-over left in older occurrences are left out (<see cref="Context.NoteTodos.DropCarriedCopies"/>,
+    /// with the <c>note_done_todos</c> rows of notes with a stored time).
     /// </summary>
     public IReadOnlyList<NoteTodo> NoteTodos() => Run(connection =>
     {
@@ -1128,7 +1153,19 @@ internal sealed class TagIndex
             rows.Add(new NoteTodo(reader.GetString(0), (int)line, reader.GetString(3), due, reader.GetString(4)));
         }
 
-        return (IReadOnlyList<NoteTodo>)rows;
+        List<(string Note, string Text)> done = [];
+        using SqliteCommand doneCommand = Command(
+            connection,
+            null,
+            "SELECT d.note, d.text FROM note_done_todos d "
+                + "JOIN notes n ON n.name = d.note WHERE n.modified IS NOT NULL");
+        using SqliteDataReader doneReader = doneCommand.ExecuteReader();
+        while (doneReader.Read())
+        {
+            done.Add((doneReader.GetString(0), doneReader.GetString(1)));
+        }
+
+        return Context.NoteTodos.DropCarriedCopies(rows, done);
     });
 
     /// <summary>
