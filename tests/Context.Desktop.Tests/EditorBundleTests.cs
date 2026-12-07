@@ -1606,6 +1606,85 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("true", bundle.Json("ContextEditor.setTheme(\"dark\") === undefined"));
     }
 
+    // 579 AC-10: a custom theme's overrides become one adopted sheet after the others, holding only the fixed keys
+    // with a lower-case #rrggbb value (in key order, on the base's selectors; Cream adds its card and bar blocks); a
+    // built-in theme then removes that sheet and keeps the others.
+    [Fact]
+    public void SetTheme_Overrides_AdoptOneCheckedSheet_BuiltInRemovesIt()
+    {
+        string json = bundle.Json("""
+            (() => {
+              const attrs = {};
+              const root = {
+                setAttribute(name, value) { attrs[name] = String(value); },
+                removeAttribute(name) { delete attrs[name]; },
+              };
+              class FakeSheet {
+                constructor() { this.text = null; }
+                replaceSync(text) { this.text = text; }
+              }
+              const app = { text: "app" };
+              const doc = { documentElement: root, adoptedStyleSheets: [app] };
+              globalThis.document = doc;
+              globalThis.CSSStyleSheet = FakeSheet;
+              const texts = () => doc.adoptedStyleSheets.map((sheet) => sheet.text);
+              try {
+                const colours = Object.create({ inherited: "#000000" });
+                Object.assign(colours, {
+                  text: "#AABBCC", accent: "#abcdef", bogus: "#000000", panel: "red", background: "#fff;}",
+                  line: "url(x)", frame: "#123456; color: red", grey: 5, "tag-bg": "#0a0b0c",
+                });
+                ContextEditor.setTheme("cream", {
+                  colours,
+                  cardColours: { background: "#fffff0", "tag-text": null, "x}y": "#111111" },
+                });
+                const cream = texts();
+                ContextEditor.setTheme("dark", { colours: { accent: "#010203" } });
+                const dark = texts();
+                ContextEditor.setTheme("system", { colours: { evil: "#010203", text: "} body { x" } });
+                const empty = texts();
+                ContextEditor.setTheme("dark", { colours: { accent: "#010203" } });
+                ContextEditor.setTheme("light");
+                return { cream, dark, empty, light: texts(), theme: attrs["data-theme"] };
+              } finally {
+                delete globalThis.document;
+                delete globalThis.CSSStyleSheet;
+              }
+            })()
+            """);
+
+        using JsonDocument result = JsonDocument.Parse(json);
+        string[] Texts(string name) => result.RootElement.GetProperty(name).EnumerateArray().Select(e => e.GetString()!).ToArray();
+        Assert.Equal(
+            [
+                "app",
+                ":root[data-theme=\"cream\"] { --accent: #abcdef; --tag-bg: #0a0b0c; }\n"
+                    + ":root[data-theme=\"cream\"] .current-region, :root[data-theme=\"cream\"] .todos-region, "
+                    + ":root[data-theme=\"cream\"] .dialog { --background: #fffff0; }\n"
+                    + ":root[data-theme=\"cream\"] .layout.right-collapsed > .todos-region, :root[data-theme=\"cream\"] .top-bar "
+                    + "{ --accent: #abcdef; --tag-bg: #0a0b0c; }\n",
+            ],
+            Texts("cream"));
+        Assert.Equal(["app", ":root[data-theme=\"dark\"] { --accent: #010203; }\n"], Texts("dark"));
+        Assert.Equal(["app"], Texts("empty"));
+        Assert.Equal(["app"], Texts("light"));
+        Assert.Equal("light", result.RootElement.GetProperty("theme").GetString());
+        Assert.Equal("\"undefined\"", bundle.Json("typeof CSSStyleSheet"));
+    }
+
+    // 579 AC-10: themeCss gives System's overrides on :root:not([data-theme]) and nothing for a missing set.
+    [Theory]
+    [InlineData("\"system\", { colours: { panel: \"#0f0f0f\" } }", ":root:not([data-theme]) { --panel: #0f0f0f; }\n")]
+    [InlineData("\"blue\", { colours: { panel: \"#0f0f0f\" } }", ":root:not([data-theme]) { --panel: #0f0f0f; }\n")]
+    [InlineData("\"light\", { cardColours: { panel: \"#0f0f0f\" } }", "")]
+    [InlineData("\"light\", null", "")]
+    [InlineData("\"light\", \"--text: red\"", "")]
+    [InlineData("\"light\"", "")]
+    public void ThemeCss_ChecksTheOverrides(string arguments, string expected)
+    {
+        Assert.Equal(Js(expected), bundle.Json($"ContextEditor.themeCss({arguments})"));
+    }
+
     // ---- 490: the sidebar widths ----
 
     // 490 AC-9: setSidebars sets --left-width and --right-width on the root element for integers in bounds and

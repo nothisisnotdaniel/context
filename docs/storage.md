@@ -264,3 +264,18 @@ Read this before you change how notes, subpages, templates, attachments or todos
     (`Done: <text>`, else the `NoteTodos` texts on stderr, exit 1).
     `today` is injected as `Func<DateOnly>` (and `TodoStore` takes an optional UTC clock), so tests never
     use the real clock.
+  - **Custom themes** (job 579, `ThemeStore.cs`, colours in `ThemeColours.cs`, desktop only): each theme is
+    `<root>/themes/<slug>.json` (a slug is runs of `a-z0-9` joined by single `-`, at most 40 characters, made from the
+    name by `SlugOf`; a taken slug gets `-2`, `-3`, … with the stem cut so the whole stays within 40), holding
+    `{"name":"…","base":"system"|"light"|"dark"|"cream","colours":{…},"cardColours":{…}}`. `colours` (and, for a Cream
+    base only, `cardColours`) hold only the keys that differ from the base's built-in values
+    (`ThemeColours.Keys`: `background`, `panel`, `frame`, `text`, `grey`, `line`, `accent`, `accent-strong`,
+    `on-accent`, `selected-row`, `tag-bg`, `tag-text`; each `#rrggbb`, lower-case; `ThemeColours.BuiltIn` mirrors
+    `app.css`, checked by `DesktopSourceTests`). Writes go through `PrivateFile` (folder 0700, file 0600 on Unix) as a
+    temp file `.<slug>.json.<guid>.tmp` moved into place; a file over 16 KiB is never written. `Read(slug)` never
+    throws: a bad slug, a missing file, one over 16 KiB, broken JSON, duplicate properties, a non-object or a name
+    that is empty once cleaned to one line give null; an unknown base reads as System and unknown keys or bad values
+    are dropped. `List()` lists only `<slug>.json` files (at most 1000 entries looked at; dot files and temp files
+    are no slugs), sorted by name (ignoring case, then ordinal, then slug), at most 50. `settings.json` stores the choice as
+    `"appearance":{"theme":"custom:<slug>"}` (`ThemeChoice.Parse`; `ReadTheme()` still gives `System` for it); a
+    chosen theme whose file is gone resolves to System and the setting stays.

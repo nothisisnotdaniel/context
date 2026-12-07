@@ -7,7 +7,7 @@ import { decisionsJson, decisionReferences, applyDecisionEditsText, withFolderLi
 import { pastedMarkdown, pastedDocJson, titledMarkdown, pastedImagesJson } from "./paste.js";
 import { isMermaidFence, mermaidResultJson, shouldRender } from "./mermaid.js";
 import { tokensJson, languageOptionsJson, withLanguage } from "./highlight.js";
-import { setTheme, mermaidTheme } from "./theme.js";
+import { setTheme, themeCss, mermaidTheme } from "./theme.js";
 import { setSidebars } from "./sidebars.js";
 
 // A file dropped anywhere in the window must never navigate the web view: the editor handles its own drops.
@@ -67,8 +67,9 @@ globalThis.ContextEditor = Object.freeze({
   isMermaidFence,
   mermaidResultJson,
   shouldRender,
-  // Theme (job 341): the root's data-theme, and the pure Mermaid theme rule.
+  // Theme (job 341): the root's data-theme, and the pure Mermaid theme rule; job 579: a custom theme's sheet.
   setTheme,
+  themeCss,
   mermaidTheme,
   // Sidebars (job 490): the two width variables on the root element, integers in bounds only.
   setSidebars,

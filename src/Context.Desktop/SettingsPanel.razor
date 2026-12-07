@@ -1,6 +1,7 @@
 @inherits StateComponent
-@* The settings: the theme (job 341, DesktopState.ThemeSetting; Main applies it to the page through OnThemeChanged),
-   the Exchange calendar link (set, replace, remove), whether Context reads classic Outlook (Windows
+@* The settings: the theme (job 341; job 579: DesktopState.ChosenTheme and ThemeList, the custom themes with their
+   editor, whose colour changes Main shows through OnThemePreview; Main applies the saved theme through
+   OnThemeChanged), the Exchange calendar link (set, replace, remove), whether Context reads classic Outlook (Windows
    only; DesktopState.OutlookSetting), whether a pasted link's page title may be downloaded
    (DesktopState.FetchTitlesSetting, off by default), the watched screenshot folder and the screenshot hotkey (job 260,
    DesktopState.ScreenshotFolderSetting) and the key that opens sensitive notes. The link
@@ -19,7 +20,7 @@
         <button type="button" class="close" disabled="@busy" aria-label="Close" title="Close" @onclick="Close"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
     </div>
     <h3 id="appearance-heading">Appearance</h3>
-    @if (theme is not AppTheme shownTheme)
+    @if (chosenTheme is not ResolvedTheme shownTheme || customThemes is not IReadOnlyList<CustomTheme> listed)
     {
         <p class="theme-state grey">Loading…</p>
     }
@@ -28,10 +29,108 @@
         <div class="theme-choice" role="group" aria-labelledby="appearance-heading">
             @foreach ((AppTheme option, string css, string label) in ThemeOptions)
             {
-                <button type="button" class="@css" aria-pressed="@(option == shownTheme ? "true" : "false")"
-                        disabled="@busy" @onclick="() => ChooseTheme(option)">@label</button>
+                <button type="button" class="@css" aria-pressed="@(ThemeChoice.Of(option) == shownTheme.Shown ? "true" : "false")"
+                        disabled="@busy" @onclick="() => ChooseTheme(ThemeChoice.Of(option))">@label</button>
+            }
+            @foreach (CustomTheme custom in listed)
+            {
+                <button type="button" class="theme-custom" data-slug="@custom.Slug" title="@DesktopText.OneLine(custom.Name)"
+                        aria-pressed="@(custom.Slug == shownTheme.Shown.Slug ? "true" : "false")"
+                        disabled="@busy" @onclick="() => ChooseTheme(ThemeChoice.Custom(custom.Slug))">@DesktopText.OneLine(custom.Name)</button>
             }
         </div>
+        @if (listed.Count > 0)
+        {
+            <ul class="theme-list" aria-label="Your themes">
+                @foreach (CustomTheme custom in listed)
+                {
+                    <li class="theme-row" data-slug="@custom.Slug">
+                        @if (renamingSlug == custom.Slug)
+                        {
+                            <input type="text" class="theme-rename-field" maxlength="@ThemeStore.MaxNameLength" value="@typedRename"
+                                   aria-label="New theme name" spellcheck="false" disabled="@busy"
+                                   @oninput="RenameTyped" @onkeydown="e => SaveRename(e)" />
+                            <button type="button" class="theme-rename-save" disabled="@busy" @onclick="() => SaveRename(null)">Save name</button>
+                            <button type="button" class="theme-rename-cancel" disabled="@busy" @onclick="CancelRename">Cancel</button>
+                        }
+                        else
+                        {
+                            <span class="theme-name" title="@DesktopText.OneLine(custom.Name)">@DesktopText.OneLine(custom.Name)</span>
+                            <button type="button" class="theme-edit" disabled="@busy" @onclick="() => EditTheme(custom)">Edit</button>
+                            <button type="button" class="theme-rename" disabled="@busy" @onclick="() => StartRename(custom)">Rename</button>
+                            <button type="button" class="theme-delete" disabled="@busy" @onclick="() => AskDeleteTheme(custom)">Delete</button>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        @if (draft is null && newTheme is null)
+        {
+            <div class="theme-tools">
+                <button type="button" class="theme-new" disabled="@busy" @onclick="StartNewTheme">New theme…</button>
+            </div>
+        }
+        @if (newTheme is ThemeChoice newBase)
+        {
+            <div class="theme-new-form" role="group" aria-label="New theme">
+                <p class="theme-new-label">Start from</p>
+                <div class="theme-base-choice" role="group" aria-label="Start from">
+                    @foreach ((AppTheme option, string css, string label) in ThemeOptions)
+                    {
+                        <button type="button" class="base-@css" aria-pressed="@(ThemeChoice.Of(option) == newBase ? "true" : "false")"
+                                disabled="@busy" @onclick="() => ChooseNewBase(ThemeChoice.Of(option))">@label</button>
+                    }
+                    @foreach (CustomTheme custom in listed)
+                    {
+                        <button type="button" class="base-theme-custom" data-slug="@custom.Slug" title="@DesktopText.OneLine(custom.Name)"
+                                aria-pressed="@(custom.Slug == newBase.Slug ? "true" : "false")"
+                                disabled="@busy" @onclick="() => ChooseNewBase(ThemeChoice.Custom(custom.Slug))">@DesktopText.OneLine(custom.Name)</button>
+                    }
+                </div>
+                <input type="text" class="theme-name-field" maxlength="@ThemeStore.MaxNameLength" aria-label="Theme name"
+                       placeholder="Theme name" spellcheck="false" disabled="@busy" value="@typedThemeName" @oninput="ThemeNameTyped" />
+                <button type="button" class="theme-new-next" disabled="@busy" @onclick="OpenNewTheme">Edit colours</button>
+                <button type="button" class="theme-new-cancel" disabled="@busy" @onclick="CancelNewTheme">Cancel</button>
+            </div>
+        }
+        @if (draft is ThemeDraft editing)
+        {
+            <div class="theme-editor" role="group" aria-labelledby="theme-editor-heading">
+                <h4 id="theme-editor-heading">Theme: @DesktopText.OneLine(editing.Name)</h4>
+                <p class="theme-editor-base grey">Based on @BaseLabel(editing.Base).</p>
+                <div class="theme-colours" role="group" aria-label="@(editing.Base == AppTheme.Cream ? "Frame colours" : "Colours")">
+                    @foreach (string colourKey in ThemeColours.Keys)
+                    {
+                        <label class="theme-colour">
+                            <input type="color" class="theme-colour-field" data-key="@colourKey" value="@editing.Colours[colourKey]"
+                                   disabled="@busy" @oninput="e => ColourChanged(false, colourKey, e)" />
+                            @ColourLabel(colourKey)
+                        </label>
+                    }
+                </div>
+                @if (editing.Base == AppTheme.Cream)
+                {
+                    <div class="theme-card-colours" role="group" aria-label="Card colours">
+                        @foreach (string colourKey in ThemeColours.Keys)
+                        {
+                            <label class="theme-colour">
+                                <input type="color" class="theme-card-colour-field" data-key="@colourKey" value="@editing.CardColours[colourKey]"
+                                       disabled="@busy" @oninput="e => ColourChanged(true, colourKey, e)" />
+                                Cards: @ColourLabel(colourKey)
+                            </label>
+                        }
+                    </div>
+                }
+                @foreach (string warning in ContrastWarnings(editing))
+                {
+                    <p class="theme-contrast yellow">@warning</p>
+                }
+                <div class="theme-editor-buttons">
+                    <button type="button" class="theme-save" disabled="@busy" @onclick="SaveDraft">Save</button>
+                    <button type="button" class="theme-cancel" disabled="@busy" @onclick="CancelDraft">Cancel</button>
+                </div>
+            </div>
+        }
     }
     <h3>Exchange calendar</h3>
     @if (link is null)
@@ -219,6 +318,11 @@
         <ConfirmDialog Question="@RemoveQuestion" ConfirmLabel="Remove" Busy="busy"
                        OnConfirm="RemoveConfirmed" OnCancel="CancelDialog" />
     }
+    @if (deletingTheme is CustomTheme doomed)
+    {
+        <ConfirmDialog Question="@DeleteThemeQuestion(doomed.Name)" ConfirmLabel="Delete" Busy="busy"
+                       OnConfirm="DeleteThemeConfirmed" OnCancel="CancelDialog" />
+    }
     <h3 id="pro-heading" tabindex="-1" @ref="proHeading">@DesktopText.ProHeading</h3>
     @if (pro is null)
     {
@@ -310,9 +414,20 @@
     private OutlookSettingView? outlook;
     // Job 455: the id of this section's latest result in the status bar.
     private long outlookResultId;
-    private AppTheme? theme;
+    // Job 579: the chosen theme as shown and the custom themes; null while loading.
+    private ResolvedTheme? chosenTheme;
+    private IReadOnlyList<CustomTheme>? customThemes;
     // Job 455: the id of this section's latest result in the status bar.
     private long themeResultId;
+
+    // Job 579: New theme… (its chosen base while the form is open), the typed name, the open editor, the theme being
+    // renamed and its typed name, and the theme the delete dialog asks about.
+    private ThemeChoice? newTheme;
+    private string typedThemeName = string.Empty;
+    private ThemeDraft? draft;
+    private string? renamingSlug;
+    private string typedRename = string.Empty;
+    private CustomTheme? deletingTheme;
     private bool? fetchTitles;
     // Job 455: the id of this section's latest result in the status bar.
     private long fetchTitlesResultId;
@@ -367,9 +482,16 @@
     [Parameter]
     public int ProFocusRequest { get; set; }
 
-    /// <summary>Raised once a theme was saved, so the page applies the saved theme.</summary>
+    /// <summary>
+    /// Raised once a theme was saved, and when the theme editor is cancelled (job 579), so the page applies the saved
+    /// theme.
+    /// </summary>
     [Parameter]
     public EventCallback OnThemeChanged { get; set; }
+
+    /// <summary>Raised with the theme editor's colours after each change (job 579), so the page shows them at once.</summary>
+    [Parameter]
+    public EventCallback<ThemePreview> OnThemePreview { get; set; }
 
     /// <summary>The line about how this copy updates: the text and its theme class.</summary>
     internal static (string Text, string Css) UpdateModeLine(bool? installed, UpdateOutcome? last) => installed switch
@@ -584,7 +706,8 @@
     private async Task Load()
     {
         int mine = ++request;
-        AppTheme themeNow = await State.ThemeSetting();
+        ResolvedTheme themeNow = await State.ChosenTheme();
+        IReadOnlyList<CustomTheme> themesNow = await State.ThemeList();
         CalendarLinkView linkNow = await State.CalendarLinkSetting();
         OutlookSettingView outlookNow = await State.OutlookSetting();
         bool fetchTitlesNow = await State.FetchTitlesSetting();
@@ -598,7 +721,8 @@
             link = linkNow;
             outlook = outlookNow;
             fetchTitles = fetchTitlesNow;
-            theme = themeNow;
+            chosenTheme = themeNow;
+            customThemes = themesNow;
             key = keyNow;
         }
     }
@@ -741,11 +865,12 @@
         await Load();
     }
 
-    // A theme button: a pressed one does nothing; otherwise stores the choice and, once saved, has the page apply it.
-    // A failed save leaves the saved theme pressed and the page as it was.
-    private async Task ChooseTheme(AppTheme chosen)
+    // A theme button: the stored choice does nothing; otherwise stores the choice and, once saved, has the page apply
+    // it. A failed save leaves the saved theme pressed and the page as it was. Job 579: a custom theme too; while the
+    // chosen custom theme's file is missing System is pressed, and choosing System then stores it.
+    private async Task ChooseTheme(ThemeChoice chosen)
     {
-        if (busy || theme is not AppTheme current || chosen == current)
+        if (busy || chosenTheme is not ResolvedTheme current || chosen == current.Stored)
         {
             return;
         }
@@ -763,16 +888,305 @@
 
         if (result.Kind == ActionKind.Done)
         {
-            theme = chosen;
-            themeResultId = Bar.Update(themeResultId, DesktopActions.ThemeText(chosen), "accent");
+            chosenTheme = new ResolvedTheme(chosen, customThemes?.FirstOrDefault(t => t.Slug == chosen.Slug));
+            themeResultId = Bar.Update(themeResultId, DesktopText.OneLine(result.Text), "accent");
             await OnThemeChanged.InvokeAsync();
         }
         else
         {
-            themeResultId = Bar.Update(themeResultId, DesktopActions.SettingsNotSavedText, "red");
+            themeResultId = Bar.Update(themeResultId, DesktopText.OneLine(result.Text), "red");
         }
 
         await Load();
+    }
+
+    // ---- Job 579: custom themes ----
+
+    // The editor's labels of the colour keys.
+    private static string ColourLabel(string colourKey) => colourKey switch
+    {
+        "background" => "Background",
+        "panel" => "Panel",
+        "frame" => "Frame",
+        "text" => "Text",
+        "grey" => "Muted text",
+        "line" => "Lines",
+        "accent" => "Accent",
+        "accent-strong" => "Links and focus",
+        "on-accent" => "Text on accent",
+        "selected-row" => "Selected row",
+        "tag-bg" => "Tag background",
+        "tag-text" => "Tag text",
+        _ => colourKey,
+    };
+
+    private static string BaseLabel(AppTheme baseTheme) =>
+        ThemeOptions.First(o => o.Theme == baseTheme).Label;
+
+    /// <summary>The delete dialog's question (the name cleaned to one line).</summary>
+    internal static string DeleteThemeQuestion(string name) =>
+        $"Delete the theme {DesktopText.OneLine(name)}? Its file is removed.";
+
+    private static IReadOnlyList<string> ContrastWarnings(ThemeDraft editing) =>
+        ThemeColours.ContrastWarnings(editing.Base, editing.Colours, editing.CardColours);
+
+    // New theme…: the form with System as the base and an empty name.
+    private void StartNewTheme()
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        newTheme = ThemeChoice.Of(AppTheme.System);
+        typedThemeName = string.Empty;
+        renamingSlug = null;
+    }
+
+    private void ChooseNewBase(ThemeChoice chosen)
+    {
+        if (!busy && newTheme is not null)
+        {
+            newTheme = chosen;
+        }
+    }
+
+    private void ThemeNameTyped(ChangeEventArgs e) => typedThemeName = e.Value?.ToString() ?? string.Empty;
+
+    private void CancelNewTheme()
+    {
+        if (!busy)
+        {
+            newTheme = null;
+            typedThemeName = string.Empty;
+        }
+    }
+
+    // Edit colours: a name of 1 to 60 characters opens the editor on the chosen base (a custom base gives its base and
+    // colours); nothing is written until Save.
+    private async Task OpenNewTheme()
+    {
+        if (busy || newTheme is not ThemeChoice from)
+        {
+            return;
+        }
+
+        if (ThemeStore.CheckedName(typedThemeName) is not string name)
+        {
+            themeResultId = Bar.Update(themeResultId, DesktopActions.ThemeNameInvalidText, "red");
+            return;
+        }
+
+        CustomTheme? source = from.Slug is null ? null : customThemes?.FirstOrDefault(t => t.Slug == from.Slug);
+        AppTheme baseTheme = source?.Base ?? from.BuiltIn;
+        newTheme = null;
+        typedThemeName = string.Empty;
+        await OpenDraft(new ThemeDraft(null, name, baseTheme, source?.Colours, source?.CardColours));
+    }
+
+    // Edit: the editor on the theme's own colours.
+    private async Task EditTheme(CustomTheme custom)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        newTheme = null;
+        renamingSlug = null;
+        await OpenDraft(new ThemeDraft(custom.Slug, custom.Name, custom.Base, custom.Colours, custom.CardColours));
+    }
+
+    private async Task OpenDraft(ThemeDraft opened)
+    {
+        draft = opened;
+        await Preview(opened);
+    }
+
+    // A picker's change: a #rrggbb value is kept (lower-case) and shown on the window at once.
+    private async Task ColourChanged(bool card, string colourKey, ChangeEventArgs e)
+    {
+        if (busy || draft is not ThemeDraft editing || !ThemeColours.IsColour(e.Value?.ToString()))
+        {
+            return;
+        }
+
+        (card ? editing.CardColours : editing.Colours)[colourKey] = e.Value!.ToString()!.ToLowerInvariant();
+        await Preview(editing);
+    }
+
+    private Task Preview(ThemeDraft editing) =>
+        OnThemePreview.InvokeAsync(new ThemePreview(
+            editing.Base,
+            new Dictionary<string, string>(editing.Colours, StringComparer.Ordinal),
+            new Dictionary<string, string>(editing.CardColours, StringComparer.Ordinal)));
+
+    // Save: a new theme is created, an existing one written anew; either becomes the chosen theme.
+    private async Task SaveDraft()
+    {
+        if (busy || draft is not ThemeDraft editing)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = editing.Slug is null
+                ? await Actions.CreateTheme(editing.Name, editing.Base, editing.Colours, editing.CardColours)
+                : await Actions.SaveTheme(editing.Slug, editing.Name, editing.Base, editing.Colours, editing.CardColours);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            draft = null;
+            themeResultId = Bar.Update(themeResultId, DesktopText.OneLine(result.Text), "accent");
+            await OnThemeChanged.InvokeAsync();
+        }
+        else
+        {
+            themeResultId = Bar.Update(themeResultId, DesktopText.OneLine(result.Text), "red");
+        }
+
+        await Load();
+    }
+
+    // Cancel: nothing is written and the page shows the saved theme again.
+    private async Task CancelDraft()
+    {
+        if (busy || draft is null)
+        {
+            return;
+        }
+
+        draft = null;
+        await OnThemeChanged.InvokeAsync();
+    }
+
+    private void StartRename(CustomTheme custom)
+    {
+        if (!busy)
+        {
+            renamingSlug = custom.Slug;
+            typedRename = custom.Name;
+        }
+    }
+
+    private void RenameTyped(ChangeEventArgs e) => typedRename = e.Value?.ToString() ?? string.Empty;
+
+    private void CancelRename()
+    {
+        if (!busy)
+        {
+            renamingSlug = null;
+            typedRename = string.Empty;
+        }
+    }
+
+    // Save name or Enter in the field: the name changes, the slug and file stay.
+    private async Task SaveRename(KeyboardEventArgs? pressed)
+    {
+        if ((pressed is not null && pressed.Key != "Enter") || busy || renamingSlug is not string slug)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.RenameTheme(slug, typedRename);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            renamingSlug = null;
+            typedRename = string.Empty;
+        }
+
+        themeResultId = Bar.Update(themeResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
+        await Load();
+    }
+
+    private void AskDeleteTheme(CustomTheme custom)
+    {
+        if (!busy)
+        {
+            deletingTheme = custom;
+        }
+    }
+
+    // The dialog's Delete: the file goes; a deleted chosen theme leaves the window on System (settings.json unchanged).
+    private async Task DeleteThemeConfirmed(Confirmation confirmed)
+    {
+        if (busy || deletingTheme is not CustomTheme doomed)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.DeleteTheme(doomed.Slug, confirmed);
+        }
+        finally
+        {
+            busy = false;
+            deletingTheme = null;
+        }
+
+        themeResultId = Bar.Update(themeResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
+        if (result.Kind == ActionKind.Done)
+        {
+            if (draft?.Slug == doomed.Slug)
+            {
+                draft = null;
+            }
+
+            await OnThemeChanged.InvokeAsync();
+        }
+
+        await Load();
+    }
+
+    // The theme the editor shows: its slug (null for a new one), name, base and the full colour sets (each key's
+    // override or else the base's built-in value).
+    private sealed class ThemeDraft
+    {
+        public ThemeDraft(
+            string? slug,
+            string name,
+            AppTheme baseTheme,
+            IReadOnlyDictionary<string, string>? colours,
+            IReadOnlyDictionary<string, string>? cardColours)
+        {
+            Slug = slug;
+            Name = name;
+            Base = baseTheme;
+            Colours = new Dictionary<string, string>(ThemeColours.Merged(colours, ThemeColours.BuiltIn(baseTheme)), StringComparer.Ordinal);
+            CardColours = new Dictionary<string, string>(
+                ThemeColours.Merged(cardColours, ThemeColours.BuiltIn(baseTheme, card: true)), StringComparer.Ordinal);
+        }
+
+        public string? Slug { get; }
+
+        public string Name { get; }
+
+        public AppTheme Base { get; }
+
+        public Dictionary<string, string> Colours { get; }
+
+        public Dictionary<string, string> CardColours { get; }
     }
 
     // The pasting checkbox: stores the new value, then shows what is stored (the old value when the save failed).
@@ -929,6 +1343,7 @@
             replacing = false;
             removing = false;
             removingPro = false;
+            deletingTheme = null;
         }
     }
 

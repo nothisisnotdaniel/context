@@ -1882,6 +1882,127 @@ ul.search-pop-hits .line {
     color: var(--on-accent);
 }
 
+/* 579: the chosen base of New theme… looks like the chosen theme. */
+.settings-panel .theme-base-choice button[aria-pressed="true"] {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+}
+
+/* 579: custom themes. A custom theme's button and row cut a long name; the list, the New theme… form and the editor
+   sit below the theme buttons. */
+.settings-panel .theme-custom,
+.settings-panel .base-theme-custom {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.settings-panel .theme-list {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+}
+
+.settings-panel .theme-row {
+    align-items: center;
+    display: flex;
+    gap: 6px;
+    padding: 2px 0;
+}
+
+.settings-panel .theme-row .theme-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.settings-panel .theme-row .theme-rename-field {
+    flex: 1 1 200px;
+}
+
+.settings-panel .theme-tools {
+    margin-bottom: 8px;
+}
+
+.settings-panel .theme-new-form,
+.settings-panel .theme-editor {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    margin-bottom: 8px;
+    padding: 10px;
+}
+
+.settings-panel .theme-new-label {
+    margin: 0 0 6px;
+}
+
+.settings-panel .theme-base-choice {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.settings-panel .theme-name-field {
+    margin-right: 6px;
+    width: 240px;
+}
+
+.settings-panel .theme-editor h4 {
+    margin: 0 0 4px;
+    overflow-wrap: anywhere;
+}
+
+.settings-panel .theme-colours,
+.settings-panel .theme-card-colours {
+    display: grid;
+    gap: 6px 16px;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    margin: 8px 0;
+}
+
+.settings-panel .theme-colour {
+    align-items: center;
+    display: flex;
+    gap: 8px;
+}
+
+.settings-panel .theme-contrast {
+    margin: 4px 0;
+}
+
+.settings-panel .theme-editor-buttons {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+/* 579: the colour pickers of the theme editor, ringed like the other fields. */
+input[type="color"] {
+    background: var(--background);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    cursor: pointer;
+    height: 28px;
+    padding: 2px;
+    width: 44px;
+}
+
+input[type="color"]:focus-visible {
+    border-color: var(--accent-strong);
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 0;
+}
+
+input[type="color"]:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
 .key-details th {
     width: 110px;
 }

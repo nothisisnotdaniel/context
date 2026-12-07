@@ -27,6 +27,8 @@ public sealed class DataWatcherTests : IDisposable
     [InlineData("calendar/WORK.ICS")]
     [InlineData("settings.json")]
     [InlineData("SETTINGS.JSON")]
+    [InlineData("themes/ocean.json")] // 579 AC-11
+    [InlineData("Themes/Ocean.JSON")]
     public void IsRelevant_DataFiles_True(string relative)
     {
         Assert.True(DataWatcher.IsRelevant(Root, Path.Combine(Root, relative)));
@@ -86,6 +88,12 @@ public sealed class DataWatcherTests : IDisposable
     [InlineData("Meetings/work.ics")]
     [InlineData("Meetings/Meeting 1.ctxs")]
     [InlineData("Meetings/.md")]
+    [InlineData("themes/sub/x.json")] // 579 AC-11
+    [InlineData("themes/x.tmp")]
+    [InlineData("themes/.x.json")]
+    [InlineData("themes/.ocean.json.0123456789abcdef.tmp")]
+    [InlineData("themes")]
+    [InlineData("sub/themes/x.json")]
     [InlineData(".history/Plan/20261029T090000000Z.md")]
     [InlineData("Work/Projects/.history/N/20261029T090000000Z.md")]
     [InlineData(".history/Plan/20261029T090000000Z~Plan.ctxs")]
@@ -149,6 +157,25 @@ public sealed class DataWatcherTests : IDisposable
 
         Assert.Fail($"no burst fit the {DataWatcher.Debounce.TotalMilliseconds} ms debounce in {overLong.Count} "
             + $"tries: {string.Join("; ", overLong)}");
+    }
+
+    // 579 AC-11: a theme file added outside the app refreshes the state, whose theme list then shows it.
+    [Fact]
+    public async Task Watcher_ThemeFileAdded_StateListsIt()
+    {
+        DesktopState state = data.CreateState();
+        Directory.CreateDirectory(data.Root);
+        await state.Refresh();
+        Assert.Empty(await state.ThemeList());
+        using DataWatcher watcher = new DataWatcher(data.Root, state) { Watches = watches.Create };
+        watcher.Start();
+
+        data.WriteFile(Path.Combine(ThemeStore.FolderName, "ocean.json"), "{\"name\":\"Ocean\",\"base\":\"dark\"}");
+        watches.Last.RaiseCreated(Path.Combine(ThemeStore.FolderName, "ocean.json"));
+
+        Assert.True(SpinWait.SpinUntil(() => state.Builds >= 2, Wait), $"waited {Wait} for the refresh (Builds >= 2)");
+        CustomTheme listed = Assert.Single(await state.ThemeList());
+        Assert.Equal(("ocean", "Ocean", AppTheme.Dark), (listed.Slug, listed.Name, listed.Base));
     }
 
     // AC-9: a write to a file the window doesn't show triggers no refresh.
