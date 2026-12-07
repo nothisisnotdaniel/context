@@ -121,10 +121,12 @@
                         }
                     </div>
                 }
-                @foreach (string warning in ContrastWarnings(editing))
-                {
-                    <p class="theme-contrast yellow">@warning</p>
-                }
+                <div class="theme-contrast-lines" role="status" aria-live="polite">
+                    @foreach (string warning in ContrastWarnings(editing))
+                    {
+                        <p class="theme-contrast yellow">@warning</p>
+                    }
+                </div>
                 <div class="theme-editor-buttons">
                     <button type="button" class="theme-save" disabled="@busy" @onclick="SaveDraft">Save</button>
                     <button type="button" class="theme-cancel" disabled="@busy" @onclick="CancelDraft">Cancel</button>
@@ -1073,7 +1075,7 @@
         if (!busy)
         {
             renamingSlug = custom.Slug;
-            typedRename = custom.Name;
+            typedRename = DesktopText.OneLine(custom.Name);
         }
     }
 

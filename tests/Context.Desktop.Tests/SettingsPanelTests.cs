@@ -1230,7 +1230,25 @@ public sealed class SettingsPanelTests : IDisposable
             ["Low contrast: Text on Background 3.5:1 (needs 4.5:1).", "Low contrast: Text on Panel 3.2:1 (needs 4.5:1)."],
             cut.FindAll("p.theme-contrast").Select(p => p.TextContent).ToArray()), Wait);
         Assert.All(cut.FindAll("p.theme-contrast"), p => Assert.Contains("yellow", p.ClassList));
+        Assert.All(cut.FindAll("p.theme-contrast"), p =>
+        {
+            Assert.Equal("status", p.ParentElement?.GetAttribute("role"));
+            Assert.Equal("polite", p.ParentElement?.GetAttribute("aria-live"));
+        });
         Assert.False(cut.Find("button.theme-save").HasAttribute("disabled"));
+    }
+
+    // 579 nit: the rename field starts with the cleaned, one-line name, not the raw name from the file.
+    [Fact]
+    public async Task CustomTheme_Rename_StartsWithCleanedName()
+    {
+        WriteTheme("bay", "{\"name\":\"Bay\\nside\",\"base\":\"light\",\"colours\":{\"text\":\"#101010\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "li.theme-row[data-slug=\"bay\"] button.theme-rename");
+
+        Assert.Equal("Bay side", cut.Find("input.theme-rename-field").GetAttribute("value"));
     }
 
     // 579 AC-9: Edit opens the theme's colours; Rename changes the name and keeps slug and file; Delete asks, then
