@@ -28,7 +28,30 @@ pressed state kept. `Main` (which injects its own `EditorInterop` as `ThemeInter
 `EditorInterop.SetThemeAsync(ThemeSetting())` (`ContextEditor.setTheme` with the fixed name) on its first render and
 on each `OnThemeChanged`. `DesktopFixture` plans `ContextEditor.setTheme` for every test, records the calls
 (`Themes()`) and releases `ThemeSet` once per call; `ThemeActionsTests` covers the action, the state read and
-`Main`'s first call. **Sidebars** (job 490, no Settings section): `SidebarLayout(LeftWidth, LeftCollapsed,
+`Main`'s first call. **Custom themes** (job 579, files in `docs/storage.md`): after the four buttons, one
+`button.theme-custom` (`data-slug`, name cleaned to one line, cut with an ellipsis, `title` the full name) per theme
+of `DesktopState.ThemeList()`; the pressed one follows `DesktopState.ChosenTheme()` (`ResolvedTheme`: the stored
+`ThemeChoice`, the `Shown` one, which is System while the chosen custom file is missing, and the base and colours).
+Clicking runs `DesktopActions.SetTheme(ThemeChoice)` (custom: `"custom:<slug>"`, Done `Theme: <name>.`, a theme
+whose file is gone Refused `That theme no longer exists.`). `ul.theme-list` has one `li.theme-row` per theme with
+`span.theme-name`, `Edit`, `Rename` (an `input.theme-rename-field` with `Save name`/Enter and `Cancel`;
+`RenameTheme`, the slug stays, Done `Renamed theme to <name>.`) and `Delete` (a `ConfirmDialog` `Delete the theme
+<name>? Its file is removed.`; `DeleteTheme(slug, Confirmation)` removes only the file, Done `Deleted theme
+<name>.`; a deleted chosen theme leaves the window on System and `settings.json` unchanged). `New theme…` opens
+`div.theme-new-form`: `Start from` buttons (`base-theme-system`/`-light`/`-dark`/`-cream` and `base-theme-custom`
+per theme, System pressed first), `input.theme-name-field` and `Edit colours` (a name not 1 to 60 characters gives
+red `A theme name must be 1 to 60 characters.`) and `Cancel`; nothing is written yet. The editor `div.theme-editor`
+(`h4` `Theme: <name>`, `Based on <base>.`) has one labelled `input type="color"` (`.theme-colour-field`,
+`data-key`) per `ThemeColours.Keys` and, for a Cream base, the card set (`.theme-card-colour-field`, labels
+`Cards: …`); each change shows at once through `OnThemePreview` (`ThemePreview`) and `Main` calls
+`EditorInterop.SetThemeAsync(base, colours, cardColours)`, which sends `ContextEditor.setTheme(name, {colours,
+cardColours})` with only the checked overrides (the plain one-argument call when there are none); `theme.js`
+builds a constructed stylesheet from the twelve known keys and `#rrggbb` values only (`themeCss`), adopted after
+`app.css` with the theme's own selectors (Cream: also the card and the top-bar/collapsed-rail blocks), and drops it
+for a built-in theme. Yellow `p.theme-contrast` lines warn of pairs below 4.5:1 (`ThemeColours.ContrastWarnings`;
+Save still works). `Save` runs `CreateTheme` (new, then chosen) or `SaveTheme` (existing; only the keys that differ
+from the base are written); `Cancel` writes nothing and `OnThemeChanged` puts the saved theme back. While previewing
+`Main` ignores state changes; leaving Settings re-applies the saved theme. **Sidebars** (job 490, no Settings section): `SidebarLayout(LeftWidth, LeftCollapsed,
 RightWidth, RightCollapsed)` (Core `SidebarLayout.cs`, with `SidebarSide`; `Default` 240/open, 280/open; bounds
 left 160-480, right 200-520, `Step` 16; `WithWidth` clamps, `EdgeMoved(side, delta)` widens the left and narrows the
 right as the edge moves right) is stored as `"sidebars":{"left":{"width":N,"collapsed":B},"right":{…}}`

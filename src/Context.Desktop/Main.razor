@@ -73,7 +73,7 @@
                 }
                 @if (page == Page.Settings)
                 {
-                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" ProFocusRequest="proFocusRequest" />
+                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" />
                 }
                 @if (page == Page.Appointment && appointmentShown is { } shownAppointment)
                 {
@@ -420,6 +420,13 @@ else
     private const string LeftRegionId = "left-sidebar";
     private const string RightRegionId = "right-sidebar";
     private SidebarLayout sidebars = SidebarLayout.Default;
+
+    // Job 579: what the page's theme is now (base and checked colours), whether the theme editor's preview is shown,
+    // whether the first theme was applied, and the latest theme request (an older read is dropped).
+    private string? appliedTheme;
+    private bool previewing;
+    private bool themeStarted;
+    private int themeRequest;
     private SidebarDrag? resize;
     private SidebarSide? focusToggle;
     private ElementReference leftToggle;
@@ -580,6 +587,8 @@ else
     // line points to /briefing.
     protected override async Task OnStateChangedAsync()
     {
+        FollowTheme();
+
         // Job 349: a clash line is taken apart from the rest, only when the index saw one not yet shown, so a state
         // change never waits on the index for it.
         if (State.DecisionClashesDue)
@@ -620,6 +629,12 @@ else
         {
             await ApplySavedTheme();
             await ApplySavedSidebars();
+        }
+
+        // Job 579: a theme preview ends when Settings closes, so the page shows the saved theme again.
+        if (previewing && page != Page.Settings)
+        {
+            await ApplySavedTheme();
         }
 
         if (focusToggle is { } toggle)
@@ -890,8 +905,70 @@ else
     private void CloseSettings() => page = Page.None;
 
     // Job 341: the saved theme, at first render and after each theme saved in Settings; the page only ever gets a fixed
-    // name, and an unreadable settings.json gives System.
-    private async Task ApplySavedTheme() => await ThemeInterop.SetThemeAsync(await State.ThemeSetting());
+    // name, and an unreadable settings.json gives System. Job 579: a custom theme also sends its checked colours; the
+    // theme editor's preview ends here (Save and Cancel), and a state change (a theme file or settings.json changed on
+    // disk) applies the chosen theme again unless a preview is shown.
+    private async Task ApplySavedTheme()
+    {
+        previewing = false;
+        themeStarted = true;
+        int mine = ++themeRequest;
+        ResolvedTheme chosen = await State.ChosenTheme();
+        if (disposed || previewing || mine != themeRequest)
+        {
+            return;
+        }
+
+        await ApplyTheme(chosen.Base, chosen.Colours, chosen.CardColours);
+    }
+
+    // Job 579: the theme editor's unsaved colours, until Save or Cancel (OnThemeChanged) or the page closes.
+    private async Task PreviewTheme(ThemePreview preview)
+    {
+        previewing = true;
+        themeRequest++;
+        await ApplyTheme(preview.Base, preview.Colours, preview.CardColours);
+    }
+
+    // Sends the theme unless the page shows exactly it already.
+    private async Task ApplyTheme(
+        AppTheme baseTheme, IReadOnlyDictionary<string, string> colours, IReadOnlyDictionary<string, string> cardColours)
+    {
+        string signature = SettingsStore.ThemeName(baseTheme) + "|"
+            + string.Join(",", ThemeColours.Checked(colours).Select(p => p.Key + "=" + p.Value)) + "|"
+            + (baseTheme == AppTheme.Cream ? string.Join(",", ThemeColours.Checked(cardColours).Select(p => p.Key + "=" + p.Value)) : string.Empty);
+        if (string.Equals(signature, appliedTheme, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        appliedTheme = signature;
+        await ThemeInterop.SetThemeAsync(baseTheme, colours, cardColours);
+    }
+
+    // Job 579: after a state change the chosen theme is applied again (a theme file may have changed); fire and forget,
+    // so the reload never waits for it, and a failure (a closed window) is observed here.
+    private void FollowTheme()
+    {
+        if (!themeStarted || previewing || disposed)
+        {
+            return;
+        }
+
+        _ = FollowThemeAsync();
+    }
+
+    private async Task FollowThemeAsync()
+    {
+        try
+        {
+            await ApplySavedTheme();
+        }
+        catch (Exception)
+        {
+            // The window is closing or the page is gone; the next change applies the theme again.
+        }
+    }
 
     // Job 490: the saved sidebar layout at first render; an unreadable settings.json gives the default, with no error.
     private async Task ApplySavedSidebars()

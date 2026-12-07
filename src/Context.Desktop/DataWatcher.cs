@@ -63,7 +63,8 @@ internal sealed class DataWatcher : IDisposable
     /// <summary>
     /// True for a path whose change the window shows: a top-level <c>*.md</c> note (any case),
     /// <c>todos.json</c>, <c>todos-archive.json</c>, <c>settings.json</c> (saved searches edited outside the app), <c>calendar-link.ics</c> or a top-level <c>calendar/*.ics</c>
-    /// file, and a subpage: a <c>*.md</c> file at any depth below a folder. False for the index (<c>context.db*</c>),
+    /// file, a custom theme <c>themes/&lt;name&gt;.json</c> (job 579), and a subpage: a <c>*.md</c> file at any depth
+    /// below a folder. False for the index (<c>context.db*</c>),
     /// temp files, <c>calendar-link.txt</c>, a <c>.md</c> below a folder whose name starts with <c>.</c> or below the
     /// top-level <c>calendar/</c>, and anything outside <paramref name="root"/>. A successful <see cref="CalendarFeed.Fetch"/> rewrites
     /// <c>calendar-link.ics</c>, so it causes one extra refresh; that one is served from the fresh cache (no request).
@@ -106,6 +107,12 @@ internal sealed class DataWatcher : IDisposable
         if (Same(parts[0], CalendarStore.FolderName))
         {
             return parts.Length == 2 && HasExtension(parts[1], ".ics");
+        }
+
+        // Job 579: a custom theme file, themes/<name>.json (not a hidden temp file, nothing in a subfolder).
+        if (Same(parts[0], ThemeStore.FolderName) && HasExtension(parts[^1], ".json"))
+        {
+            return parts.Length == 2 && !parts[1].StartsWith('.');
         }
 
         // A subpage at any depth, except below a hidden folder (temp files, tool folders).

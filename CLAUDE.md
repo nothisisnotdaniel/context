@@ -140,8 +140,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   has `type="button"`; no plain HTML event attributes (`on<event>=` without `@`); only `EditorInterop.cs` mentions
   `IJSRuntime`/`JSRuntime`/`JSInvokable`, and its `[JSInvokable]` methods only raise events (never `Actions.`). The
   editor sources (`editor/src/*.js`) use no `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`
-  or `new Function`. Every `<input>` is `type="checkbox"`, `"text"`, `"date"`, `"time"`, `"search"` or `"password"`,
-  without `@bind`, and there is no `<textarea>`. No CDN or external fonts; error lines are fixed texts, never
+  or `new Function`. Every `<input>` is `type="checkbox"`, `"text"`, `"date"`, `"time"`, `"search"`, `"password"` or
+  `"color"`, without `@bind`, and there is no `<textarea>`. No CDN or external fonts; error lines are fixed texts, never
   exception messages.
   The calendar link is a bearer secret: in `Context.Desktop` the type `CalendarLink` is named only in `Program.cs`,
   `DesktopState.cs` and `DesktopActions.cs`; no file calls `.Get()` on it or reads `.AbsoluteUri`, `.OriginalString`,

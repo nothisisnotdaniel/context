@@ -1144,6 +1144,53 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// The chosen theme as the window shows it (job 579), off the calling thread: the stored choice and, for a custom
+    /// one, its theme file. Never throws: an unreadable <c>settings.json</c> gives System, and a custom theme whose file
+    /// is gone or can't be read shows System with no overrides.
+    /// </summary>
+    public Task<ResolvedTheme> ChosenTheme() => Task.Run(ChosenThemeNow);
+
+    private ResolvedTheme ChosenThemeNow()
+    {
+        ThemeChoice stored;
+        try
+        {
+            stored = new SettingsStore(notes.Root).ReadThemeChoice();
+        }
+        catch (Exception)
+        {
+            stored = ThemeChoice.Of(AppTheme.System);
+        }
+
+        try
+        {
+            return new ThemeStore(notes.Root).Resolve(stored);
+        }
+        catch (Exception)
+        {
+            return new ResolvedTheme(stored, null);
+        }
+    }
+
+    /// <summary>
+    /// The custom themes in <c>themes/</c> (job 579), sorted by name, at most <see cref="ThemeStore.MaxThemes"/>, off
+    /// the calling thread. Never throws: a folder that can't be read lists nothing.
+    /// </summary>
+    public Task<IReadOnlyList<CustomTheme>> ThemeList() => Task.Run(ThemeListNow);
+
+    private IReadOnlyList<CustomTheme> ThemeListNow()
+    {
+        try
+        {
+            return new ThemeStore(notes.Root).List();
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
     /// The saved sidebar layout (job 490, <c>"sidebars"</c> in <c>settings.json</c>), off the calling thread. Never
     /// throws: a missing, broken or unreadable <c>settings.json</c> gives <see cref="SidebarLayout.Default"/>.
     /// </summary>

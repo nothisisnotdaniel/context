@@ -643,12 +643,14 @@ public sealed class DesktopSourceTests
         const int SidebarDayPickerRings = 2;
         const int DecisionPickerAndCopyRings = 2; // Job 349: the picker and its rows; the Copy and clash buttons.
         const int SidebarResizeRings = 2; // Job 490: the separators and the sidebar toggles.
+        const int ColourFieldRing = 1; // Job 579: the theme editor's colour pickers.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
 
         Assert.Equal(
-            RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings,
+            RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
+                + ColourFieldRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
@@ -796,7 +798,8 @@ public sealed class DesktopSourceTests
 
     // 215 AC-3: the resolver's inputs: body is 14px, nothing around the editor sets a font-size, and the only app.css
     // heading selectors are the global h1/h2 and the panel ones (219: plus the appointment page's h3 Notes; 243: the
-    // sidebar's Waiting for h3; 256: the To review h3; 577: the bold h1 is the global one again).
+    // sidebar's Waiting for h3; 256: the To review h3; 577: the bold h1 is the global one again; 579: the theme editor's
+    // h4).
     [Fact]
     public void EditorHeadings_ResolverInputsHold()
     {
@@ -824,7 +827,7 @@ public sealed class DesktopSourceTests
             "h1", "h2", ".notes-region h2", ".todos-region h2", ".panel-bar h2", ".settings-panel h3", ".person-panel h2",
             ".links-panel h2", ".review-panel h3", ".review-panel h4.review-day", ".history-bar h2", ".appointment-page h3",
             ".subpages h2", ".board-column h3", ".todos .waiting-for h3", ".todos-region .to-review h3", ".item-panel h2",
-            ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3",
+            ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3", ".settings-panel .theme-editor h4",
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), headings);
     }
@@ -1222,8 +1225,8 @@ public sealed class DesktopSourceTests
         Assert.Equal(untyped, UntypedButtons(razor).Count);
     }
 
-    // 080 round 2 / 094 AC-12 / 136 / 178: every <input> is a checkbox, text, date, time, search or password field (the recovery
-    // password in SensitiveSetup), nothing binds a value with
+    // 080 round 2 / 094 AC-12 / 136 / 178 / 579: every <input> is a checkbox, text, date, time, search, password (the
+    // recovery password in SensitiveSetup) or colour field (the theme editor), nothing binds a value with
     // @bind and there is no <textarea> (the note editor is the bundled editor, not a form field).
     [Fact]
     public void Razor_InputsAreAllowedTypesOnly()
@@ -1239,7 +1242,7 @@ public sealed class DesktopSourceTests
         }
 
         Assert.True(inputs >= 1, "Expected the todo checkboxes, found " + inputs);
-        Assert.True(found.Count == 0, "Inputs other than checkbox, text, date, time, search or password: " + string.Join(", ", found));
+        Assert.True(found.Count == 0, "Inputs other than checkbox, text, date, time, search, password or color: " + string.Join(", ", found));
     }
 
     // 080 round 2 / 094 (control): the input check.
@@ -1252,6 +1255,9 @@ public sealed class DesktopSourceTests
     [InlineData("<input>", 1)]
     [InlineData("<input type=\"password\" />", 0)]
     [InlineData("<input type=\"password\" @bind=\"secret\" />", 1)]
+    [InlineData("<input type=\"color\" value=\"@c\" @oninput=\"Changed\" />", 0)]
+    [InlineData("<input type=\"color\" @bind=\"c\" />", 1)]
+    [InlineData("<input type=\"range\" />", 1)]
     [InlineData("<input type=\"text\" @bind=\"x\" />", 1)]
     [InlineData("<input type=\"hidden\" />", 1)]
     [InlineData("<INPUT type=\"file\">", 1)]
@@ -3005,12 +3011,12 @@ public sealed class DesktopSourceTests
             .Select(f => Path.GetFileNameWithoutExtension(f))
             .ToHashSet(StringComparer.Ordinal);
 
-    // Every <input> that is not type="checkbox", "text", "date", "time", "search" or "password" or that uses @bind, and every
-    // <textarea>.
+    // Every <input> that is not type="checkbox", "text", "date", "time", "search", "password" or "color" or that uses @bind,
+    // and every <textarea>.
     private static List<string> BadInputs(string razor) =>
         Tag.Matches(MarkupOf(razor))
             .Where(m => m.Groups[1].Value.Equals("input", StringComparison.OrdinalIgnoreCase)
-                ? !Regex.IsMatch(m.Groups[2].Value, @"(?<![\w-])type\s*=\s*""(checkbox|text|date|time|search|password)""")
+                ? !Regex.IsMatch(m.Groups[2].Value, @"(?<![\w-])type\s*=\s*""(checkbox|text|date|time|search|password|color)""")
                     || m.Groups[2].Value.Contains("@bind", StringComparison.Ordinal)
                 : m.Groups[1].Value.Equals("textarea", StringComparison.OrdinalIgnoreCase))
             .Select(m => m.Value)
@@ -3221,6 +3227,7 @@ public sealed class DesktopSourceTests
     [InlineData("date")]
     [InlineData("search")]
     [InlineData("password")]
+    [InlineData("color")]
     public void AppCss_FocusAndDisabledRules_NameTheStateForEveryInputType(string type)
     {
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
@@ -4139,6 +4146,31 @@ public sealed class DesktopSourceTests
             Assert.DoesNotContain("999px", body, StringComparison.Ordinal);
             Assert.DoesNotContain("font-weight: 700", body, StringComparison.Ordinal);
             Assert.DoesNotContain("letter-spacing: -", body, StringComparison.Ordinal);
+        }
+    }
+
+    // 579 AC-12: the theme editor's start values are app.css's: light from :root, dark from the dark block (an unset key
+    // from :root), Cream's frame and card sets from its two blocks; the bar block repeats the frame set.
+    [Fact]
+    public void ThemeColours_BuiltIn_MatchAppCss()
+    {
+        string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+        Dictionary<string, string> light = Variables(ThemeBlock(app, ":root {"));
+        Dictionary<string, string> dark = Variables(ThemeBlock(app, ":root[data-theme=\"dark\"] {"));
+        Dictionary<string, string> frame = Variables(ThemeBlock(app, ":root[data-theme=\"cream\"] {"));
+        Dictionary<string, string> card = Variables(ThemeBlock(app, ":root[data-theme=\"cream\"] .current-region,"));
+        Dictionary<string, string> bar = Variables(ThemeBlock(app, ":root[data-theme=\"cream\"] .layout.right-collapsed > .todos-region,"));
+
+        foreach (string key in ThemeColours.Keys)
+        {
+            string name = "--" + key;
+            Assert.Equal(light[name].ToLowerInvariant(), ThemeColours.BuiltIn(AppTheme.Light)[key]);
+            Assert.Equal(light[name].ToLowerInvariant(), ThemeColours.BuiltIn(AppTheme.System)[key]);
+            string darkValue = dark.TryGetValue(name, out string? set) ? set : light[name];
+            Assert.Equal(darkValue.ToLowerInvariant(), ThemeColours.BuiltIn(AppTheme.Dark)[key]);
+            Assert.Equal(frame[name].ToLowerInvariant(), ThemeColours.BuiltIn(AppTheme.Cream)[key]);
+            Assert.Equal(card[name].ToLowerInvariant(), ThemeColours.BuiltIn(AppTheme.Cream, card: true)[key]);
+            Assert.Equal(frame[name], bar[name]);
         }
     }
 

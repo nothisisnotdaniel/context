@@ -280,6 +280,43 @@ internal sealed class EditorInterop
         js.InvokeVoidAsync("ContextEditor.setTheme", SettingsStore.ThemeName(theme));
 
     /// <summary>
+    /// Applies a theme with colour overrides (job 579): <c>ContextEditor.setTheme</c> with the base's fixed name and
+    /// <c>{"colours":{…},"cardColours":{…}}</c>, holding only keys of <see cref="ThemeColours.Keys"/> whose value is
+    /// <c>#rrggbb</c> (lower-case); card colours only for Cream. With no override left this is the plain
+    /// <see cref="SetThemeAsync(AppTheme)"/>, which removes the custom stylesheet. The bundle checks both again.
+    /// </summary>
+    public ValueTask SetThemeAsync(
+        AppTheme baseTheme, IReadOnlyDictionary<string, string>? colours, IReadOnlyDictionary<string, string>? cardColours)
+    {
+        Dictionary<string, Dictionary<string, string>> overrides = ThemeOverrides(baseTheme, colours, cardColours);
+        return overrides.Count == 0
+            ? SetThemeAsync(baseTheme)
+            : js.InvokeVoidAsync("ContextEditor.setTheme", SettingsStore.ThemeName(baseTheme), overrides);
+    }
+
+    /// <summary>The checked overrides sent to the page; empty when no colour is left.</summary>
+    internal static Dictionary<string, Dictionary<string, string>> ThemeOverrides(
+        AppTheme baseTheme, IReadOnlyDictionary<string, string>? colours, IReadOnlyDictionary<string, string>? cardColours)
+    {
+        Dictionary<string, Dictionary<string, string>> overrides = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        Dictionary<string, string> frame = new Dictionary<string, string>(ThemeColours.Checked(colours), StringComparer.Ordinal);
+        Dictionary<string, string> card = baseTheme == AppTheme.Cream
+            ? new Dictionary<string, string>(ThemeColours.Checked(cardColours), StringComparer.Ordinal)
+            : new Dictionary<string, string>(StringComparer.Ordinal);
+        if (frame.Count > 0)
+        {
+            overrides["colours"] = frame;
+        }
+
+        if (card.Count > 0)
+        {
+            overrides["cardColours"] = card;
+        }
+
+        return overrides;
+    }
+
+    /// <summary>
     /// Applies the sidebar widths to the page (job 490): <c>ContextEditor.setSidebars</c> with two integers, which the
     /// bundle checks again and sets as <c>--left-width</c>/<c>--right-width</c>. Needs no mounted editor.
     /// </summary>

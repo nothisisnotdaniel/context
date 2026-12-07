@@ -504,9 +504,23 @@ internal sealed class SettingsStore
     /// Writes <c>"appearance":{"theme":"<lower-case name>"}</c>, replacing whatever <c>appearance</c> held and keeping
     /// every other property, creating the root folder if needed. Throws like <see cref="SaveOutlook"/>.
     /// </summary>
-    public void SaveTheme(AppTheme theme)
+    public void SaveTheme(AppTheme theme) => SaveThemeChoice(ThemeChoice.Of(theme));
+
+    /// <summary>
+    /// The saved theme choice (job 579): like <see cref="ReadTheme"/>, and <c>custom:&lt;slug&gt;</c> with a valid slug
+    /// gives that custom theme; a malformed custom value (<c>custom:</c>, <c>custom:../x</c>) gives System. Throws like
+    /// <see cref="ReadTheme"/>.
+    /// </summary>
+    public ThemeChoice ReadThemeChoice() => ThemeChoiceOf(ReadRoot());
+
+    /// <summary>
+    /// Writes <c>"appearance":{"theme":"&lt;stored value&gt;"}</c> (<see cref="ThemeChoice.Stored"/>), replacing whatever
+    /// <c>appearance</c> held and keeping every other property. Throws like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveThemeChoice(ThemeChoice choice)
     {
-        string name = ThemeName(theme);
+        ArgumentNullException.ThrowIfNull(choice);
+        string name = choice.Stored;
         JsonObject document = ReadRoot();
         DayEndOf(document);
         SavedSearchesOf(document);
@@ -965,6 +979,20 @@ internal sealed class SettingsStore
             JsonValueKind.False => false,
             _ => null,
         };
+    }
+
+    // The stored choice, or System when "appearance" is missing or anything other than exactly {"theme":<known value>}.
+    private static ThemeChoice ThemeChoiceOf(JsonObject document)
+    {
+        if (!document.TryGetPropertyValue(AppearanceKey, out JsonNode? node)
+            || node is not JsonObject section
+            || section.Count != 1
+            || !section.TryGetPropertyValue(ThemeKey, out JsonNode? themeNode))
+        {
+            return ThemeChoice.Of(AppTheme.System);
+        }
+
+        return ThemeChoice.Parse(StringOf(themeNode));
     }
 
     // The stored theme, or System when "appearance" is missing or anything other than exactly {"theme":<known name>}.

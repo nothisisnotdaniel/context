@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
 
 namespace Context.Tests;
 
@@ -1120,5 +1121,40 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Throws<SettingsTooLargeException>(() => new SettingsStore(root).SaveSidebars(SidebarLayout.Default));
         Assert.Equal(before, File.ReadAllBytes(FilePath));
         Assert.Equal([SettingsStore.FileName], Directory.GetFiles(root).Select(f => Path.GetFileName(f)!).ToArray());
+    }
+
+    // 579 AC-4: a custom theme choice.
+    [Fact]
+    public void SaveThemeChoice_Custom_StoresPrefixedSlug_AndKeepsOtherProperties()
+    {
+        Directory.CreateDirectory(root);
+        string settingsPath = Path.Combine(root, SettingsStore.FileName);
+        File.WriteAllText(settingsPath, "{\"other\":{\"x\":1},\"appearance\":{\"theme\":\"dark\"}}");
+        SettingsStore settings = new SettingsStore(root);
+
+        settings.SaveThemeChoice(ThemeChoice.Custom("ocean"));
+
+        JsonObject saved = JsonNode.Parse(File.ReadAllText(settingsPath))!.AsObject();
+        Assert.Equal(1, (int?)saved["other"]!["x"]);
+        Assert.Equal("custom:ocean", (string?)saved["appearance"]!["theme"]);
+        Assert.Equal(ThemeChoice.Custom("ocean"), settings.ReadThemeChoice());
+        Assert.Equal(AppTheme.System, settings.ReadTheme());
+    }
+
+    [Theory]
+    [InlineData("custom:")]
+    [InlineData("custom:../x")]
+    [InlineData("custom:A")]
+    [InlineData("Custom:ocean")]
+    [InlineData("custom:a/b")]
+    public void ReadThemeChoice_Malformed_IsSystem(string value)
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, SettingsStore.FileName), new JsonObject
+        {
+            ["appearance"] = new JsonObject { ["theme"] = value },
+        }.ToJsonString());
+
+        Assert.Equal(ThemeChoice.Of(AppTheme.System), new SettingsStore(root).ReadThemeChoice());
     }
 }

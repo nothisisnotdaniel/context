@@ -263,6 +263,12 @@ internal sealed class DesktopActions
     public const string ThemeLightText = "Theme: Light.";
     public const string ThemeDarkText = "Theme: Dark.";
     public const string ThemeCreamText = "Theme: Cream.";
+
+    // Job 579: custom themes.
+    public const string ThemeNameInvalidText = "A theme name must be 1 to 60 characters.";
+    public const string ThemeMissingText = "That theme no longer exists.";
+    public const string ThemeNotSavedText = "Can't save the theme.";
+    public const string ThemeNotDeletedText = "Can't delete the theme.";
     public const string RepositoryBlankText = "Type a folder path.";
     public const string RepositoryRelativeText = "Type an absolute folder path.";
     public const string RepositoryTooLongText = "A folder path can be at most 400 characters.";
@@ -321,6 +327,7 @@ internal sealed class DesktopActions
     private readonly CalendarStore calendar;
     private readonly DayEnd dayEnd;
     private readonly SettingsStore settings;
+    private readonly ThemeStore themes;
     private readonly RecentNotesStore recentStore;
 
     // One write of recent.json at a time; each writes the list as it is when the write starts, so the last one wins.
@@ -367,6 +374,7 @@ internal sealed class DesktopActions
         this.localNow = localNow ?? (() => DateTime.Now);
         this.calendar = calendar ?? new CalendarStore(notes.Root, TimeZoneInfo.Local);
         settings = new SettingsStore(notes.Root);
+        themes = new ThemeStore(notes.Root);
         recentStore = new RecentNotesStore(notes.Root);
         pinnedStore = new PinnedNotesStore(notes.Root);
         dayEnd = new DayEnd(notes, todos, this.calendar, calendarFeed, timesFolder, settings);
@@ -2031,6 +2039,247 @@ internal sealed class DesktopActions
         }
 
         return new ActionResult(ActionKind.Done, ActionReason.None, ThemeText(theme));
+    }
+
+    /// <summary>
+    /// Stores the theme choice (job 579): a built-in one as <see cref="SetTheme(AppTheme)"/>, a custom one as
+    /// <c>custom:&lt;slug&gt;</c> once its file can be read (else Refused/<see cref="ActionReason.Missing"/> with
+    /// <see cref="ThemeMissingText"/>, nothing written). Done with <see cref="CustomThemeText"/>; settings that can't
+    /// be saved are Refused or Failed with <see cref="SettingsNotSavedText"/>.
+    /// </summary>
+    public Task<ActionResult> SetTheme(ThemeChoice choice) => Run(() => SetThemeChoiceNow(choice));
+
+    private ActionResult SetThemeChoiceNow(ThemeChoice choice)
+    {
+        if (choice.Slug is not { } slug)
+        {
+            return SetThemeNow(choice.BuiltIn);
+        }
+
+        if (themes.Read(slug) is not { } theme)
+        {
+            return Refused(ActionReason.Missing, ThemeMissingText);
+        }
+
+        return ChooseSaved(theme) ?? new ActionResult(ActionKind.Done, ActionReason.None, CustomThemeText(theme.Name), name: slug);
+    }
+
+    /// <summary>
+    /// Writes a new custom theme (job 579) named <paramref name="name"/> under a free slug made from it, holding only the
+    /// colours that differ from <paramref name="baseTheme"/>, and makes it the chosen theme. A name that is not 1 to 60
+    /// characters after trimming is Refused with <see cref="ThemeNameInvalidText"/>; an unreadable
+    /// <c>settings.json</c> is Failed with <see cref="SettingsNotSavedText"/>; both write nothing. A theme that can't be
+    /// written is Failed with <see cref="ThemeNotSavedText"/>. Done with <see cref="CustomThemeText"/> and the new slug
+    /// as <see cref="ActionResult.Name"/>.
+    /// </summary>
+    public Task<ActionResult> CreateTheme(
+        string name,
+        AppTheme baseTheme,
+        IReadOnlyDictionary<string, string> colours,
+        IReadOnlyDictionary<string, string> cardColours) =>
+        Run(() => CreateThemeNow(name, baseTheme, colours, cardColours));
+
+    private ActionResult CreateThemeNow(
+        string name,
+        AppTheme baseTheme,
+        IReadOnlyDictionary<string, string> colours,
+        IReadOnlyDictionary<string, string> cardColours)
+    {
+        if (ThemeStore.CheckedName(name) is null)
+        {
+            return Refused(ActionReason.Invalid, ThemeNameInvalidText);
+        }
+
+        if (SettingsUnreadable() is { } unreadable)
+        {
+            return unreadable;
+        }
+
+        CustomTheme theme;
+        try
+        {
+            theme = themes.Create(name, baseTheme, colours, cardColours);
+        }
+        catch (ArgumentException)
+        {
+            return Refused(ActionReason.Invalid, ThemeNameInvalidText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, ThemeNotSavedText);
+        }
+
+        return ChooseSaved(theme) ?? new ActionResult(ActionKind.Done, ActionReason.None, CustomThemeText(theme.Name), name: theme.Slug);
+    }
+
+    /// <summary>
+    /// Writes the custom theme <paramref name="slug"/> (job 579) anew with <paramref name="name"/>, its base and only
+    /// the colours that differ from it, and makes it the chosen theme. Refused with <see cref="ThemeNameInvalidText"/>
+    /// for a bad name and with <see cref="ThemeMissingText"/> when the theme can't be read; otherwise like
+    /// <see cref="CreateTheme"/>.
+    /// </summary>
+    public Task<ActionResult> SaveTheme(
+        string slug,
+        string name,
+        AppTheme baseTheme,
+        IReadOnlyDictionary<string, string> colours,
+        IReadOnlyDictionary<string, string> cardColours) =>
+        Run(() => SaveThemeNow(slug, name, baseTheme, colours, cardColours));
+
+    private ActionResult SaveThemeNow(
+        string slug,
+        string name,
+        AppTheme baseTheme,
+        IReadOnlyDictionary<string, string> colours,
+        IReadOnlyDictionary<string, string> cardColours)
+    {
+        if (ThemeStore.CheckedName(name) is null)
+        {
+            return Refused(ActionReason.Invalid, ThemeNameInvalidText);
+        }
+
+        if (themes.Read(slug) is null)
+        {
+            return Refused(ActionReason.Missing, ThemeMissingText);
+        }
+
+        if (SettingsUnreadable() is { } unreadable)
+        {
+            return unreadable;
+        }
+
+        CustomTheme theme;
+        try
+        {
+            theme = themes.Save(slug, name, baseTheme, colours, cardColours);
+        }
+        catch (ArgumentException)
+        {
+            return Refused(ActionReason.Invalid, ThemeNameInvalidText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, ThemeNotSavedText);
+        }
+
+        return ChooseSaved(theme) ?? new ActionResult(ActionKind.Done, ActionReason.None, CustomThemeText(theme.Name), name: slug);
+    }
+
+    /// <summary>
+    /// Renames the custom theme <paramref name="slug"/> (job 579): the name in its file changes; its slug, file, base and
+    /// colours stay, and so does the chosen theme. Refused with <see cref="ThemeNameInvalidText"/> or
+    /// <see cref="ThemeMissingText"/>, Failed with <see cref="ThemeNotSavedText"/>; Done with
+    /// <see cref="ThemeRenamedText"/>.
+    /// </summary>
+    public Task<ActionResult> RenameTheme(string slug, string name) => Run(() => RenameThemeNow(slug, name));
+
+    private ActionResult RenameThemeNow(string slug, string name)
+    {
+        if (ThemeStore.CheckedName(name) is null)
+        {
+            return Refused(ActionReason.Invalid, ThemeNameInvalidText);
+        }
+
+        CustomTheme renamed;
+        try
+        {
+            renamed = themes.Rename(slug, name);
+        }
+        catch (FileNotFoundException)
+        {
+            return Refused(ActionReason.Missing, ThemeMissingText);
+        }
+        catch (ArgumentException)
+        {
+            return Refused(ActionReason.Invalid, ThemeNameInvalidText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, ThemeNotSavedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, ThemeRenamedText(renamed.Name), name: slug);
+    }
+
+    /// <summary>
+    /// Deletes the custom theme file <paramref name="slug"/> (job 579) once the user <paramref name="confirmed"/> it
+    /// (else Refused/<see cref="ActionReason.NotConfirmed"/>). <c>settings.json</c> is never written: a deleted chosen
+    /// theme shows System. Refused with <see cref="ThemeMissingText"/> when there is no such theme, Failed with
+    /// <see cref="ThemeNotDeletedText"/>; Done with <see cref="ThemeDeletedText"/>.
+    /// </summary>
+    public Task<ActionResult> DeleteTheme(string slug, Confirmation? confirmed) => Run(() => DeleteThemeNow(slug, confirmed));
+
+    private ActionResult DeleteThemeNow(string slug, Confirmation? confirmed)
+    {
+        if (confirmed is null)
+        {
+            return Refused(ActionReason.NotConfirmed, NotConfirmedText);
+        }
+
+        string name = themes.Read(slug)?.Name ?? slug;
+        try
+        {
+            themes.Delete(slug);
+        }
+        catch (Exception e) when (e is FileNotFoundException || e is ArgumentException)
+        {
+            return Refused(ActionReason.Missing, ThemeMissingText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, ThemeNotDeletedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, ThemeDeletedText(name), name: slug);
+    }
+
+    /// <summary>The Done text of a chosen custom theme (raw name): <c>Theme: &lt;name&gt;.</c></summary>
+    public static string CustomThemeText(string name) => $"Theme: {name}.";
+
+    /// <summary>The Done text of <see cref="RenameTheme"/> (raw name).</summary>
+    public static string ThemeRenamedText(string name) => $"Renamed theme to {name}.";
+
+    /// <summary>The Done text of <see cref="DeleteTheme"/> (raw name).</summary>
+    public static string ThemeDeletedText(string name) => $"Deleted theme {name}.";
+
+    // Null when settings.json can be read; else Failed with SettingsNotSavedText, so nothing is written.
+    private ActionResult? SettingsUnreadable()
+    {
+        try
+        {
+            settings.ReadThemeChoice();
+            return null;
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SettingsNotSavedText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.Unreadable, SettingsNotSavedText);
+        }
+    }
+
+    // Stores the custom theme as the chosen one; null when done, else the Refused or Failed answer.
+    private ActionResult? ChooseSaved(CustomTheme theme)
+    {
+        try
+        {
+            settings.SaveThemeChoice(ThemeChoice.Custom(theme.Slug));
+            return null;
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SettingsNotSavedText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SettingsNotSavedText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SettingsNotSavedText);
+        }
     }
 
     /// <summary>
