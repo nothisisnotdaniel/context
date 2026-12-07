@@ -40,27 +40,38 @@ internal sealed record CustomTheme
 
 /// <summary>
 /// The stored theme choice (job 579): one of the built-in themes, or a custom theme by its slug
-/// (<c>custom:&lt;slug&gt;</c> in <c>settings.json</c>).
+/// (<c>custom:&lt;slug&gt;</c> in <c>settings.json</c>), or (job 580) a preset theme shipped with the app
+/// (<c>preset:&lt;slug&gt;</c>, <see cref="ThemePresets"/>).
 /// </summary>
 internal sealed record ThemeChoice
 {
     /// <summary>The prefix of a custom choice in <c>settings.json</c>.</summary>
     public const string CustomPrefix = "custom:";
 
-    private ThemeChoice(AppTheme builtIn, string? slug)
+    /// <summary>The prefix of a preset choice in <c>settings.json</c> (job 580).</summary>
+    public const string PresetPrefix = "preset:";
+
+    private ThemeChoice(AppTheme builtIn, string? slug, bool isPreset = false)
     {
         BuiltIn = builtIn;
         Slug = slug;
+        IsPreset = isPreset;
     }
 
     /// <summary>The built-in theme; System for a custom choice.</summary>
     public AppTheme BuiltIn { get; }
 
-    /// <summary>The custom theme's slug, or null for a built-in choice.</summary>
+    /// <summary>The custom or preset theme's slug, or null for a built-in choice.</summary>
     public string? Slug { get; }
 
-    /// <summary>The stored value: <c>system</c>, <c>light</c>, <c>dark</c>, <c>cream</c> or <c>custom:&lt;slug&gt;</c>.</summary>
-    public string Stored => Slug is null ? SettingsStore.ThemeName(BuiltIn) : CustomPrefix + Slug;
+    /// <summary>Whether <see cref="Slug"/> names a preset (job 580) rather than a custom theme file.</summary>
+    public bool IsPreset { get; }
+
+    /// <summary>
+    /// The stored value: <c>system</c>, <c>light</c>, <c>dark</c>, <c>cream</c>, <c>custom:&lt;slug&gt;</c> or
+    /// <c>preset:&lt;slug&gt;</c>.
+    /// </summary>
+    public string Stored => Slug is null ? SettingsStore.ThemeName(BuiltIn) : (IsPreset ? PresetPrefix : CustomPrefix) + Slug;
 
     /// <summary>The built-in <paramref name="theme"/>.</summary>
     public static ThemeChoice Of(AppTheme theme) => new(theme, null);
@@ -76,9 +87,20 @@ internal sealed record ThemeChoice
         return new ThemeChoice(AppTheme.System, slug);
     }
 
+    /// <summary>The preset theme <paramref name="slug"/> (job 580); throws <see cref="ArgumentException"/> for a bad slug.</summary>
+    public static ThemeChoice Preset(string slug)
+    {
+        if (!ThemeStore.IsSlug(slug))
+        {
+            throw new ArgumentException("Not a theme slug.", nameof(slug));
+        }
+
+        return new ThemeChoice(AppTheme.System, slug, isPreset: true);
+    }
+
     /// <summary>
-    /// The choice a stored value names: exactly a lower-case built-in name, or <c>custom:</c> and a valid slug. Anything
-    /// else (<c>custom:</c>, <c>custom:../x</c>, <c>Dark</c>) gives System.
+    /// The choice a stored value names: exactly a lower-case built-in name, or <c>custom:</c> or <c>preset:</c> and a
+    /// valid slug. Anything else (<c>custom:</c>, <c>preset:../x</c>, <c>Dark</c>) gives System.
     /// </summary>
     public static ThemeChoice Parse(string? stored) => stored switch
     {
@@ -87,6 +109,8 @@ internal sealed record ThemeChoice
         "cream" => Of(AppTheme.Cream),
         not null when stored.StartsWith(CustomPrefix, StringComparison.Ordinal)
             && ThemeStore.IsSlug(stored[CustomPrefix.Length..]) => new ThemeChoice(AppTheme.System, stored[CustomPrefix.Length..]),
+        not null when stored.StartsWith(PresetPrefix, StringComparison.Ordinal)
+            && ThemeStore.IsSlug(stored[PresetPrefix.Length..]) => Preset(stored[PresetPrefix.Length..]),
         _ => Of(AppTheme.System),
     };
 
@@ -95,7 +119,8 @@ internal sealed record ThemeChoice
 
 /// <summary>
 /// What the window shows (job 579): the stored choice, the custom theme it names when that file could be read, and
-/// the base theme. A custom choice whose file is gone or can't be read shows System with no overrides.
+/// the base theme. A custom choice whose file is gone or can't be read, and (job 580) a preset choice the app does not
+/// ship, show System with no overrides.
 /// </summary>
 internal sealed record ResolvedTheme
 {
@@ -110,10 +135,10 @@ internal sealed record ResolvedTheme
     /// <summary>The choice in <c>settings.json</c>.</summary>
     public ThemeChoice Stored { get; }
 
-    /// <summary>The custom theme that is shown, or null.</summary>
+    /// <summary>The custom or preset theme that is shown, or null.</summary>
     public CustomTheme? Theme { get; }
 
-    /// <summary>The choice that is shown: the stored one, or System when its custom file is missing.</summary>
+    /// <summary>The choice that is shown: the stored one, or System when its custom file or preset is missing.</summary>
     public ThemeChoice Shown => Stored.Slug is null || Theme is not null ? Stored : ThemeChoice.Of(AppTheme.System);
 
     /// <summary>The base theme that is shown.</summary>
@@ -297,6 +322,21 @@ internal sealed class ThemeStore
             return null;
         }
 
+        return Parse(slug!, bytes);
+    }
+
+    /// <summary>
+    /// The theme <paramref name="slug"/> held in <paramref name="bytes"/> (a theme file's content, job 580: also a
+    /// preset's), or null when the slug is not valid, or the bytes are over <see cref="MaxBytes"/>, not a JSON object
+    /// or have no name that is left after cleaning. Unknown keys and bad colours are dropped. Never throws.
+    /// </summary>
+    public static CustomTheme? Parse(string? slug, ReadOnlySpan<byte> bytes)
+    {
+        if (!IsSlug(slug) || bytes.Length > MaxBytes)
+        {
+            return null;
+        }
+
         JsonObject document;
         try
         {
@@ -332,9 +372,14 @@ internal sealed class ThemeStore
         return new CustomTheme(slug!, name, baseTheme, colours, cardColours);
     }
 
-    /// <summary>What the window shows for <paramref name="stored"/>: its custom theme when that can be read.</summary>
+    /// <summary>
+    /// What the window shows for <paramref name="stored"/>: its custom theme when that can be read, or (job 580) its
+    /// preset when the app ships it.
+    /// </summary>
     public ResolvedTheme Resolve(ThemeChoice stored) =>
-        new ResolvedTheme(stored, stored.Slug is null ? null : Read(stored.Slug));
+        new ResolvedTheme(
+            stored,
+            stored.Slug is null ? null : stored.IsPreset ? ThemePresets.Find(stored.Slug) : Read(stored.Slug));
 
     /// <summary>
     /// Writes a new theme named <paramref name="name"/> under a free slug made from it (<c>-2</c>, <c>-3</c>, … when

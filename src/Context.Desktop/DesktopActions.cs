@@ -2044,8 +2044,10 @@ internal sealed class DesktopActions
     /// <summary>
     /// Stores the theme choice (job 579): a built-in one as <see cref="SetTheme(AppTheme)"/>, a custom one as
     /// <c>custom:&lt;slug&gt;</c> once its file can be read (else Refused/<see cref="ActionReason.Missing"/> with
-    /// <see cref="ThemeMissingText"/>, nothing written). Done with <see cref="CustomThemeText"/>; settings that can't
-    /// be saved are Refused or Failed with <see cref="SettingsNotSavedText"/>.
+    /// <see cref="ThemeMissingText"/>, nothing written), and (job 580) a preset as <c>preset:&lt;slug&gt;</c> once the
+    /// app ships it (else the same Refused answer; nothing is written under <c>themes/</c>). Done with
+    /// <see cref="CustomThemeText"/>; settings that can't be saved are Refused or Failed with
+    /// <see cref="SettingsNotSavedText"/>.
     /// </summary>
     public Task<ActionResult> SetTheme(ThemeChoice choice) => Run(() => SetThemeChoiceNow(choice));
 
@@ -2054,6 +2056,17 @@ internal sealed class DesktopActions
         if (choice.Slug is not { } slug)
         {
             return SetThemeNow(choice.BuiltIn);
+        }
+
+        if (choice.IsPreset)
+        {
+            if (ThemePresets.Find(slug) is not { } preset)
+            {
+                return Refused(ActionReason.Missing, ThemeMissingText);
+            }
+
+            return Choose(ThemeChoice.Preset(slug))
+                ?? new ActionResult(ActionKind.Done, ActionReason.None, CustomThemeText(preset.Name), name: slug);
         }
 
         if (themes.Read(slug) is not { } theme)
@@ -2261,11 +2274,14 @@ internal sealed class DesktopActions
     }
 
     // Stores the custom theme as the chosen one; null when done, else the Refused or Failed answer.
-    private ActionResult? ChooseSaved(CustomTheme theme)
+    private ActionResult? ChooseSaved(CustomTheme theme) => Choose(ThemeChoice.Custom(theme.Slug));
+
+    // Stores the choice; null when done, else the Refused or Failed answer.
+    private ActionResult? Choose(ThemeChoice choice)
     {
         try
         {
-            settings.SaveThemeChoice(ThemeChoice.Custom(theme.Slug));
+            settings.SaveThemeChoice(choice);
             return null;
         }
         catch (SettingsTooLargeException)

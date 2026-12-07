@@ -32,14 +32,18 @@ on each `OnThemeChanged`. `DesktopFixture` plans `ContextEditor.setTheme` for ev
 `button.theme-custom` (`data-slug`, name cleaned to one line, cut with an ellipsis, `title` the full name) per theme
 of `DesktopState.ThemeList()`; the pressed one follows `DesktopState.ChosenTheme()` (`ResolvedTheme`: the stored
 `ThemeChoice`, the `Shown` one, which is System while the chosen custom file is missing, and the base and colours).
-Clicking runs `DesktopActions.SetTheme(ThemeChoice)` (custom: `"custom:<slug>"`, Done `Theme: <name>.`, a theme
-whose file is gone Refused `That theme no longer exists.`). `ul.theme-list` has one `li.theme-row` per theme with
-`span.theme-name`, `Edit`, `Rename` (an `input.theme-rename-field` with `Save name`/Enter and `Cancel`;
+Clicking runs `DesktopActions.SetTheme(ThemeChoice)` (custom: `"custom:<slug>"`, Done `Theme: <name>.`, a theme whose
+file is gone Refused `That theme no longer exists.`). **Presets** (job 580, `ThemePresets.All`, Dim Cream): one
+`button.theme-preset` (`data-slug`) each right after Cream and before the custom themes; clicking stores
+`"preset:<slug>"` (Done `Theme: Dim Cream.`, an unknown preset Refused as a missing theme) and `Main` applies its base
+and colours like a custom theme's; presets have no `li.theme-row`. `ul.theme-list` has one `li.theme-row` per theme
+with `span.theme-name`, `Edit`, `Rename` (an `input.theme-rename-field` with `Save name`/Enter and `Cancel`;
 `RenameTheme`, the slug stays, Done `Renamed theme to <name>.`) and `Delete` (a `ConfirmDialog` `Delete the theme
-<name>? Its file is removed.`; `DeleteTheme(slug, Confirmation)` removes only the file, Done `Deleted theme
-<name>.`; a deleted chosen theme leaves the window on System and `settings.json` unchanged). `New theme…` opens
-`div.theme-new-form`: `Start from` buttons (`base-theme-system`/`-light`/`-dark`/`-cream` and `base-theme-custom`
-per theme, System pressed first), `input.theme-name-field` and `Edit colours` (a name not 1 to 60 characters gives
+<name>? Its file is removed.`; `DeleteTheme(slug, Confirmation)` removes only the file, Done `Deleted theme <name>.`;
+a deleted chosen theme leaves the window on System and `settings.json` unchanged). `New theme…` opens
+`div.theme-new-form`: `Start from` buttons (`base-theme-system`/`-light`/`-dark`/`-cream` and `base-theme-custom` per
+theme, System pressed first; job 580: `base-theme-preset` per preset after Cream, copying its base and colours),
+`input.theme-name-field` and `Edit colours` (a name not 1 to 60 characters gives
 red `A theme name must be 1 to 60 characters.`) and `Cancel`; nothing is written yet. The editor `div.theme-editor`
 (`h4` `Theme: <name>`, `Based on <base>.`) has one labelled `input type="color"` (`.theme-colour-field`,
 `data-key`) per `ThemeColours.Keys` and, for a Cream base, the card set (`.theme-card-colour-field`, labels

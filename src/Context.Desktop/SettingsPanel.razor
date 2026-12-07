@@ -12,7 +12,8 @@
    is typed into a password field with no value that is built anew after an activation, and ProFocusRequest moves the
    focus to its heading (Main's OpenProSettings). Version (job 396) comes after it: the running version, whether this copy
    updates itself and from which channel, and this start's update outcome from the optional UpdateStatus service,
-   re-rendered whenever it changes; plain text only, never a dialog. *@
+   re-rendered whenever it changes; plain text only, never a dialog. Job 580: the read-only presets of ThemePresets
+   follow the built-in theme buttons and New theme… bases. *@
 
 <section class="page settings-panel" aria-label="Settings">
     <div class="panel-bar">
@@ -32,10 +33,16 @@
                 <button type="button" class="@css" aria-pressed="@(ThemeChoice.Of(option) == shownTheme.Shown ? "true" : "false")"
                         disabled="@busy" @onclick="() => ChooseTheme(ThemeChoice.Of(option))">@label</button>
             }
+            @foreach (CustomTheme preset in ThemePresets.All)
+            {
+                <button type="button" class="theme-preset" data-slug="@preset.Slug" title="@DesktopText.OneLine(preset.Name)"
+                        aria-pressed="@(ThemeChoice.Preset(preset.Slug) == shownTheme.Shown ? "true" : "false")"
+                        disabled="@busy" @onclick="() => ChooseTheme(ThemeChoice.Preset(preset.Slug))">@DesktopText.OneLine(preset.Name)</button>
+            }
             @foreach (CustomTheme custom in listed)
             {
                 <button type="button" class="theme-custom" data-slug="@custom.Slug" title="@DesktopText.OneLine(custom.Name)"
-                        aria-pressed="@(custom.Slug == shownTheme.Shown.Slug ? "true" : "false")"
+                        aria-pressed="@(ThemeChoice.Custom(custom.Slug) == shownTheme.Shown ? "true" : "false")"
                         disabled="@busy" @onclick="() => ChooseTheme(ThemeChoice.Custom(custom.Slug))">@DesktopText.OneLine(custom.Name)</button>
             }
         </div>
@@ -80,10 +87,16 @@
                         <button type="button" class="base-@css" aria-pressed="@(ThemeChoice.Of(option) == newBase ? "true" : "false")"
                                 disabled="@busy" @onclick="() => ChooseNewBase(ThemeChoice.Of(option))">@label</button>
                     }
+                    @foreach (CustomTheme preset in ThemePresets.All)
+                    {
+                        <button type="button" class="base-theme-preset" data-slug="@preset.Slug" title="@DesktopText.OneLine(preset.Name)"
+                                aria-pressed="@(ThemeChoice.Preset(preset.Slug) == newBase ? "true" : "false")"
+                                disabled="@busy" @onclick="() => ChooseNewBase(ThemeChoice.Preset(preset.Slug))">@DesktopText.OneLine(preset.Name)</button>
+                    }
                     @foreach (CustomTheme custom in listed)
                     {
                         <button type="button" class="base-theme-custom" data-slug="@custom.Slug" title="@DesktopText.OneLine(custom.Name)"
-                                aria-pressed="@(custom.Slug == newBase.Slug ? "true" : "false")"
+                                aria-pressed="@(ThemeChoice.Custom(custom.Slug) == newBase ? "true" : "false")"
                                 disabled="@busy" @onclick="() => ChooseNewBase(ThemeChoice.Custom(custom.Slug))">@DesktopText.OneLine(custom.Name)</button>
                     }
                 </div>
@@ -890,7 +903,7 @@
 
         if (result.Kind == ActionKind.Done)
         {
-            chosenTheme = new ResolvedTheme(chosen, customThemes?.FirstOrDefault(t => t.Slug == chosen.Slug));
+            chosenTheme = new ResolvedTheme(chosen, ThemeOf(chosen));
             themeResultId = Bar.Update(themeResultId, DesktopText.OneLine(result.Text), "accent");
             await OnThemeChanged.InvokeAsync();
         }
@@ -964,8 +977,8 @@
         }
     }
 
-    // Edit colours: a name of 1 to 60 characters opens the editor on the chosen base (a custom base gives its base and
-    // colours); nothing is written until Save.
+    // Edit colours: a name of 1 to 60 characters opens the editor on the chosen base (a custom base, and a preset (job
+    // 580), gives its base and colours); nothing is written until Save.
     private async Task OpenNewTheme()
     {
         if (busy || newTheme is not ThemeChoice from)
@@ -979,12 +992,18 @@
             return;
         }
 
-        CustomTheme? source = from.Slug is null ? null : customThemes?.FirstOrDefault(t => t.Slug == from.Slug);
+        CustomTheme? source = ThemeOf(from);
         AppTheme baseTheme = source?.Base ?? from.BuiltIn;
         newTheme = null;
         typedThemeName = string.Empty;
         await OpenDraft(new ThemeDraft(null, name, baseTheme, source?.Colours, source?.CardColours));
     }
+
+    // The custom or (job 580) preset theme a choice names, or null for a built-in one or one that is gone.
+    private CustomTheme? ThemeOf(ThemeChoice choice) =>
+        choice.Slug is null ? null
+            : choice.IsPreset ? ThemePresets.Find(choice.Slug)
+            : customThemes?.FirstOrDefault(t => t.Slug == choice.Slug);
 
     // Edit: the editor on the theme's own colours.
     private async Task EditTheme(CustomTheme custom)
