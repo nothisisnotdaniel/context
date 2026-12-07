@@ -222,7 +222,8 @@ Read this before you change how notes, subpages, templates, attachments or todos
     open there, the todo shows once (with that line's due date); done there, nowhere. Nothing is written to the older
     notes, which keep their `{ }`; deleting the latest copy brings the previous one back. Daily notes and other notes
     are never filtered and never hide anything; same-text lines in one note all stay. Every view that reads
-    `NoteTodos()` (todo panel, Todos page, person page, board, briefing, `context todos`) shows the result; `NoteTodos.Merge(stored, notes)` gives the `TodoEntry` list both front ends show: by due date,
+    `NoteTodos()` (todo panel, Todos page, person page, board, briefing, `context todos`) shows the result;
+    `NoteTodos.Merge(stored, notes)` gives the `TodoEntry` list both front ends show: by due date,
     on one date the `todos.json` todos first (`List()` order), then note todos by note name ignoring case, then ordinal,
     then line; undated note todos last. `TodoPicker.PickEntry(entries, query)` applies the `Pick` rules to that list.
     `NoteTodos.Complete(store, todo, history?)` (a Core write) re-reads the note (`ReadForEdit`), and only when line
