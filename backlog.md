@@ -384,6 +384,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#561](backlog/561-tick-mark-in-checked-round-todo.md) Tick mark in checked round todo checkboxes
 - [x] [#562](backlog/562-build-your-own-theme-from-an.md) Build your own theme from an existing one → 579-own-theme-builder.f700de74256847da80f18f1b4269bf8a
 - [ ] [#563](backlog/563-dim-cream-theme-a-less-bright.md) Dim Cream theme, a less bright Cream (after: #562)
+- [ ] [#564](backlog/564-readable-contrast-warning-text-in-the.md) Readable contrast-warning text in the theme editor (after: #562)
 
 ## Dropped with the terminal UI
 
