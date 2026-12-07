@@ -213,7 +213,16 @@ Read this before you change how notes, subpages, templates, attachments or todos
     `todos.Migrate()`; a non-empty report is offered through `DesktopState.OfferConversion`/`TakeConversion` and `Main`
     shows it in the status bar (accent when lines changed, red otherwise).
     `TagIndex` stores them per plain note (`note_todos`); the note stays the only source. `NoteTodos.Load(store, index)`
-    syncs and returns them; `NoteTodos.Merge(stored, notes)` gives the `TodoEntry` list both front ends show: by due date,
+    syncs and returns them. **Carried copies** (job 578): `TagIndex` also stores the done lines (`- {x}`/`- {X}`,
+    `NoteTodoParser.ParseDone`, same rules as `Parse`) in `note_done_todos(note, line, text)`, and `NoteTodos()`
+    passes its rows through `NoteTodos.DropCarriedCopies(open, done)`: a note is an occurrence when its name is
+    `<page>/yyyy-MM-dd` (non-empty page, a real date, as in `MeetingCarryOver.Previous`); an open todo in occurrence
+    `P/D` is left out when a later occurrence of the same page (ignoring case) has an open or done todo with the same
+    `Text` (ordinal, so a differing `due:` alone is the same todo). The latest occurrence holding the text decides:
+    open there, the todo shows once (with that line's due date); done there, nowhere. Nothing is written to the older
+    notes, which keep their `{ }`; deleting the latest copy brings the previous one back. Daily notes and other notes
+    are never filtered and never hide anything; same-text lines in one note all stay. Every view that reads
+    `NoteTodos()` (todo panel, Todos page, person page, board, briefing, `context todos`) shows the result; `NoteTodos.Merge(stored, notes)` gives the `TodoEntry` list both front ends show: by due date,
     on one date the `todos.json` todos first (`List()` order), then note todos by note name ignoring case, then ordinal,
     then line; undated note todos last. `TodoPicker.PickEntry(entries, query)` applies the `Pick` rules to that list.
     `NoteTodos.Complete(store, todo, history?)` (a Core write) re-reads the note (`ReadForEdit`), and only when line

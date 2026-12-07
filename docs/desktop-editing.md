@@ -117,7 +117,9 @@ or higher level outside fences; copied as written without its heading, outer bla
 `\r` dropped; `Section(name, lines)` writes `\n## From last time\n\nFrom [[<name>]]:\n\n` (plain `From <name>:`
 for a name with `[`, `]`, `#` or a backtick) and at most `MaxLines` (200) lines, then `- … and <k> more in the
 previous note.`. The previous note is read through `BoundedFile` at `MaxPreviousBytes` (1 MiB), never written; too
-large, unreadable (`IOException`, `UnauthorizedAccessException`) or nothing open: no section. `Ensure`'s
+large, unreadable (`IOException`, `UnauthorizedAccessException`) or nothing open: no section. The copied
+`- { }` lines stay open in the older occurrences, but the todo views show each such todo once: the latest
+occurrence holding the text decides (job 578, carried copies in [storage.md](storage.md)). `Ensure`'s
 `beforeReadPrevious` is the test hook. **Topics** (job 253): `Ensure(..., topics)` writes, only when it creates the
 note and the list is non-empty, `TopicsSection(topics)` before the carry-over: `\n## Topics\n\n`, then
 `- @[<Person>]: <OneLine text> (from [[<note>]])` per topic (plain `(from <note>)` for a name with `[`, `]`, `#` or

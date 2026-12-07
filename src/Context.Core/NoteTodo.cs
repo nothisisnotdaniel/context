@@ -85,6 +85,8 @@ internal enum NoteTodoResult
 /// <summary>Todos inside notes: loading them from the index, merging them with <c>todos.json</c> and ticking them.</summary>
 internal static class NoteTodos
 {
+    private const string OccurrenceFormat = "yyyy-MM-dd";
+
     /// <summary>The refusal for <see cref="NoteTodoResult.Changed"/>; <paramref name="note"/> is the shown note name.</summary>
     public static string ChangedText(string note) =>
         $"The todo's line in {note} changed. Open the note and tick it there.";
@@ -129,6 +131,84 @@ internal static class NoteTodos
 
         merged.AddRange(sortedNotes.Where(t => t.Due is null).Select(t => new TodoEntry(t)));
         return merged;
+    }
+
+    /// <summary>
+    /// The open note todos of <paramref name="open"/> without the copies a meeting carry-over left behind (job 578), in
+    /// the order given. A note is an occurrence when its name is <c>&lt;page&gt;/&lt;title&gt;</c> with a non-empty page
+    /// and a title of exactly <c>yyyy-MM-dd</c> (ASCII digits, a real date), as in <see cref="MeetingCarryOver.Previous"/>.
+    /// An open todo in occurrence <c>P/D</c> is left out when another occurrence of the same page (ignoring case) with a
+    /// later date has an open todo (in <paramref name="open"/>) or a done todo (in <paramref name="done"/>) with the same
+    /// text (ordinal): the latest occurrence holding the text decides. A todo in a note that is no occurrence is always
+    /// kept and never hides another.
+    /// </summary>
+    internal static IReadOnlyList<NoteTodo> DropCarriedCopies(
+        IReadOnlyList<NoteTodo> open,
+        IReadOnlyList<(string Note, string Text)> done)
+    {
+        // Page (ignoring case) -> text (ordinal) -> the latest date of an occurrence holding that text.
+        Dictionary<string, Dictionary<string, DateOnly>> latest = new(StringComparer.OrdinalIgnoreCase);
+        foreach ((string note, string text) in open.Select(t => (t.Note, t.Text)).Concat(done))
+        {
+            if (!TryOccurrence(note, out string page, out DateOnly day))
+            {
+                continue;
+            }
+
+            if (!latest.TryGetValue(page, out Dictionary<string, DateOnly>? texts))
+            {
+                texts = new Dictionary<string, DateOnly>(StringComparer.Ordinal);
+                latest[page] = texts;
+            }
+
+            if (!texts.TryGetValue(text, out DateOnly seen) || day > seen)
+            {
+                texts[text] = day;
+            }
+        }
+
+        List<NoteTodo> kept = new(open.Count);
+        foreach (NoteTodo todo in open)
+        {
+            if (TryOccurrence(todo.Note, out string page, out DateOnly day)
+                && latest[page].TryGetValue(todo.Text, out DateOnly last)
+                && last > day)
+            {
+                continue;
+            }
+
+            kept.Add(todo);
+        }
+
+        return kept;
+    }
+
+    // True when the note name is "<page>/<yyyy-MM-dd>" with a non-empty page and a real date.
+    private static bool TryOccurrence(string note, out string page, out DateOnly day)
+    {
+        page = string.Empty;
+        day = default;
+        int slash = note.LastIndexOf('/');
+        if (slash <= 0)
+        {
+            return false;
+        }
+
+        string title = note[(slash + 1)..];
+        if (title.Length != OccurrenceFormat.Length
+            || !title.All(c => char.IsAsciiDigit(c) || c == '-')
+            || !DateOnly.TryParseExact(
+                title,
+                OccurrenceFormat,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None,
+                out day))
+        {
+            return false;
+        }
+
+        page = note[..slash];
+        return true;
     }
 
     /// <summary>

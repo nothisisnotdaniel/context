@@ -199,4 +199,34 @@ public sealed class NoteTodoParserTests
     {
         Assert.Empty(NoteTodoParser.ParseCarried(markdown));
     }
+
+    // 578 AC-7: ParseDone finds "{x}" and "{X}" todo lines (due token removed), not an open todo, a fenced line or a
+    // ticked checkbox; Parse and ParseCheckboxes give the same as before on the same text.
+    [Fact]
+    public void ParseDone_DoneTodoLines_Only()
+    {
+        string markdown = "- {x} a\n* {X} b due:2026-12-01\n- { } c\n```\n- {x} fenced\n```\n- [x] d\n- [ ] e\n";
+
+        IReadOnlyList<ParsedNoteTodo> done = NoteTodoParser.ParseDone(markdown);
+
+        Assert.Equal([(1, "a", "- {x} a"), (2, "b", "* {X} b due:2026-12-01")], done.Select(t => (t.Line, t.Text, t.Raw)));
+        Assert.Equal(new DateOnly(2026, 12, 1), done[1].Due);
+        Assert.Equal([(3, "c")], NoteTodoParser.Parse(markdown).Select(t => (t.Line, t.Text)));
+        Assert.Equal([(8, "e")], NoteTodoParser.ParseCheckboxes(markdown).Select(t => (t.Line, t.Text)));
+    }
+
+    // 578 AC-7: lines that are no done todo.
+    [Theory]
+    [InlineData("- {x}")]
+    [InlineData("- {x} ")]
+    [InlineData("- {x} due:2026-12-01")]
+    [InlineData("- {y} a")]
+    [InlineData("-{x} a")]
+    [InlineData("- {x}a")]
+    [InlineData("1. {x} a")]
+    [InlineData("- [X] a")]
+    public void ParseDone_NotADoneTodo_GivesNothing(string line)
+    {
+        Assert.Empty(NoteTodoParser.ParseDone(line));
+    }
 }
