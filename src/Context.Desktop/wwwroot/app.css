@@ -137,6 +137,8 @@
 :root[data-theme="cream"] .todos-region,
 :root[data-theme="cream"] .dialog {
     color-scheme: light;
+    /* 581: body's color resolves the frame's light --text; each card sets its own, so inherited text is dark. */
+    color: var(--text);
     --accent: #c4392b;
     --accent-strong: #c4392b;
     --text: #111111;
@@ -3590,6 +3592,8 @@ ul.search-pop-hits mark {
 :root[data-theme="cream"] .layout.right-collapsed > .todos-region,
 :root[data-theme="cream"] .top-bar {
     color-scheme: dark;
+    /* 581: the frame's light --text again for text drawn in these frame parts. */
+    color: var(--text);
     --accent: #ff6a5c;
     --accent-strong: #ff6a5c;
     --text: #e5e5e7;
