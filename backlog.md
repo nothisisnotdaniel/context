@@ -388,6 +388,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#564](backlog/564-readable-contrast-warning-text-in-the.md) Readable contrast-warning text in the theme editor (after: #562)
 - [ ] [#565](backlog/565-scope-the-colour-input-css-rule.md) Scope the colour input CSS rule to Settings (after: #562)
 - [ ] [#567](backlog/567-finer-theme-colour-keys-sidebar-text.md) Finer theme colour keys (sidebar text, todo text, warning colours) (after: #566)
+- [ ] [#568](backlog/568-start-context-with-a-throwaway-settings.md) Start Context with a throwaway settings folder for visual checks
 
 ## Dropped with the terminal UI
 
