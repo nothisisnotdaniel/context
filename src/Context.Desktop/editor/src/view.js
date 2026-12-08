@@ -2412,10 +2412,11 @@ export function setAttributes(element, editsJson) {
 }
 
 // The transaction that turns state's document into the one parsed from body (a save's decision edits replayed; only
-// the changed range is replaced, so the selection maps), out of the undo history.
-function decisionEditTransaction(state, body) {
+// the changed range is replaced, so the selection maps), out of the undo history. toBody is how the editor turns its
+// document into body text (an outline note's empty bullet is no text, job 584).
+function decisionEditTransaction(state, body, toBody = serialize) {
   const tr = state.tr.setMeta("addToHistory", false).setMeta(decisionEditMeta, true);
-  if (body === serialize(state.doc)) {
+  if (body === toBody(state.doc)) {
     return tr;
   }
   const next = parse(body);
@@ -2564,7 +2565,7 @@ export function applyDecisionEdits(element, editsJson, saved) {
   }
   editor.head = parts.head;
   editor.attrs = parts.attrs;
-  const tr = decisionEditTransaction(view.state, parts.body);
+  const tr = decisionEditTransaction(view.state, parts.body, doc => bodyMarkdown(editor, doc));
   if (tr.docChanged) {
     view.dispatch(tr);
   }
