@@ -3972,7 +3972,10 @@ public sealed class MainTests : IDisposable
 
         IElement bar = cut.Find(".top-bar");
         Assert.Equal(["top-bar-start", "top-bar-buttons"], bar.Children.Select(c => c.ClassName ?? string.Empty).ToArray());
-        Assert.Equal(string.Empty, cut.Find(".top-bar-start").InnerHtml);
+        // Job 582: the start holds only Back and Forward.
+        Assert.Equal(
+            ["note-back", "note-forward"],
+            cut.Find(".top-bar-start").Children.Select(c => c.ClassName ?? string.Empty).ToArray());
         foreach ((string css, string label) in new[] { ("today-open", "Today"), ("day-pick-open", "Pick a day") })
         {
             IElement button = cut.Find(".top-bar-buttons button." + css);
