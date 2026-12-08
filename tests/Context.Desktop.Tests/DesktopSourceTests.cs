@@ -1066,6 +1066,7 @@ public sealed class DesktopSourceTests
             // 455: Bar.Clear( empties the status bar (StatusBar, in memory), never a store or the data folder.
             text = Regex.Replace(text, @"\bBar\.Clear\(", string.Empty);
 
+            // Job 582: the note trail appends to its own in-memory list of names; it touches no store or file.
             // The adapter records observations, undo steps and recovery locations in memory.
             // Its two managed moves use held Windows directories and require a free destination.
             (string Call, int Count)[] fileOperations = file switch
@@ -1076,6 +1077,7 @@ public sealed class DesktopSourceTests
                     [("changes.Add(new(() => RemoveAt", 1), ("changes.Add(new(() =>", 1), ("changes.Add(new(Undo,", 1), ("changes.Clear();", 2),
                         ("absent.Add(path);", 1), ("absent.Add(to + child[from.Length..]);", 1), ("absent.Add(from);", 1),
                         ("readable.Add(location.Path);", 1), ("entries.Clear();", 1), ("absent.Clear();", 1)],
+                "src/Context.Desktop/NoteTrail.cs" => [("entries.Add(name);", 1)],
                 _ => [],
             };
             foreach ((string operation, int count) in fileOperations)
@@ -3325,10 +3327,10 @@ public sealed class DesktopSourceTests
         Assert.Contains("width: 18px;", svg);
         Assert.Contains("height: 18px;", svg);
         Assert.DoesNotContain("http", razor, StringComparison.Ordinal);
-        // Capture, Search (job 218), Today, Pick a day, and (job 213) the calendar's Previous and Next month arrows,
-        // which job 289 moved into DayPicker.razor.
+        // Back and Forward (job 582), Capture, Search (job 218), Today, Pick a day, and (job 213) the calendar's
+        // Previous and Next month arrows, which job 289 moved into DayPicker.razor.
         string picker = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "DayPicker.razor"));
-        Assert.Equal(4, Regex.Matches(razor, "stroke=\"currentColor\"").Count);
+        Assert.Equal(6, Regex.Matches(razor, "stroke=\"currentColor\"").Count);
         Assert.Equal(2, Regex.Matches(picker, "stroke=\"currentColor\"").Count);
         Assert.DoesNotContain("http", picker, StringComparison.Ordinal);
     }
@@ -4053,6 +4055,7 @@ public sealed class DesktopSourceTests
     // 577 AC-5: the icon buttons of the top bar and the notes bar and the sidebar toggles are round.
     [Theory]
     [InlineData(".top-bar-buttons button")]
+    [InlineData(".top-bar-start button")]
     [InlineData(".notes-bar-buttons button")]
     [InlineData(".sidebar-toggle")]
     public void Css_CardLayout_RoundIconButtons(string selector)
