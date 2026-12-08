@@ -390,6 +390,12 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#562](backlog/562-build-your-own-theme-from-an.md) Build your own theme from an existing one → 579-own-theme-builder.f700de74256847da80f18f1b4269bf8a
 - [x] [#563](backlog/563-dim-cream-theme-a-less-bright.md) Dim Cream theme, a less bright Cream (after: #562) → 580-dim-cream-theme.5ae6274987374c5db3cf4353544ea611
 - [ ] [#568](backlog/568-start-context-with-a-throwaway-settings.md) Start Context with a throwaway settings folder for visual checks
+- [?] [#570](backlog/570-nit-from-pr-19-src-context.md) Nit from PR #19: src/Context.Desktop/wwwroot/app.css:588 — `--todo-text` colours
+- [?] [#571](backlog/571-nit-from-pr-19-src-context.md) Nit from PR #19: src/Context.Desktop/SettingsPanel.razor:927 — for the Cream bas
+- [?] [#572](backlog/572-nit-from-pr-19-src-context.md) Nit from PR #19: src/Context.Desktop/wwwroot/app.css:588 — "Todo text" applies o
+- [?] [#573](backlog/573-nit-from-pr-19-src-context.md) Nit from PR #19: src/Context.Desktop/wwwroot/app.css:2027 — the new colours and
+- [?] [#574](backlog/574-nit-from-pr-19-src-context.md) Nit from PR #19: src/Context.Desktop/SettingsPanel.razor:927 — For a Cream base,
+- [?] [#575](backlog/575-nit-from-pr-19-src-context.md) Nit from PR #19: src/Context.Desktop/SettingsPanel.razor:1043 — Once `Sidebar te
 
 ## Dropped with the terminal UI
 
