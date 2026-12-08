@@ -389,6 +389,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#562](backlog/562-build-your-own-theme-from-an.md) Build your own theme from an existing one → 579-own-theme-builder.f700de74256847da80f18f1b4269bf8a
 - [x] [#563](backlog/563-dim-cream-theme-a-less-bright.md) Dim Cream theme, a less bright Cream (after: #562) → 580-dim-cream-theme.5ae6274987374c5db3cf4353544ea611
 - [ ] [#568](backlog/568-start-context-with-a-throwaway-settings.md) Start Context with a throwaway settings folder for visual checks
+- [ ] [#569](backlog/569-outline-notes-every-line-is-a.md) Outline notes: every line is a bullet
 
 ## Dropped with the terminal UI
 
