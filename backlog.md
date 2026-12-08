@@ -186,7 +186,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#561](backlog/561-tick-mark-in-checked-round-todo.md) Tick mark in checked round todo checkboxes
 - [ ] [#564](backlog/564-readable-contrast-warning-text-in-the.md) Readable contrast-warning text in the theme editor (after: #562)
 - [ ] [#565](backlog/565-scope-the-colour-input-css-rule.md) Scope the colour input CSS rule to Settings (after: #562)
-- [ ] [#567](backlog/567-finer-theme-colour-keys-sidebar-text.md) Finer theme colour keys (sidebar text, todo text, warning colours) (after: #566)
+- [x] [#567](backlog/567-finer-theme-colour-keys-sidebar-text.md) Finer theme colour keys (sidebar text, todo text, warning colours) (after: #566) → 583-finer-theme-colour-keys.b661e81a49dd47df9d4a26f275112e07
 - [ ] [#22](backlog/022-concurrent-todo-writes.md) Concurrent todo writes
 - [ ] [#354](backlog/354-merge-notes-refuse-the-delete-when.md) Merge notes: refuse the delete when the second history save fails
 - [ ] [#263](backlog/263-show-the-error-when-saving-on.md) Show the error when saving on window close fails
