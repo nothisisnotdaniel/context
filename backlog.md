@@ -387,6 +387,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#563](backlog/563-dim-cream-theme-a-less-bright.md) Dim Cream theme, a less bright Cream (after: #562) → 580-dim-cream-theme.5ae6274987374c5db3cf4353544ea611
 - [ ] [#564](backlog/564-readable-contrast-warning-text-in-the.md) Readable contrast-warning text in the theme editor (after: #562)
 - [ ] [#565](backlog/565-scope-the-colour-input-css-rule.md) Scope the colour input CSS rule to Settings (after: #562)
+- [ ] [#567](backlog/567-finer-theme-colour-keys-sidebar-text.md) Finer theme colour keys (sidebar text, todo text, warning colours) (after: #566)
 
 ## Dropped with the terminal UI
 
