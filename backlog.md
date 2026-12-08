@@ -177,6 +177,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#335](backlog/335-fix-flaky-open-anyroute-putsitfirst-once.md) Fix flaky Open_AnyRoute_PutsItFirst_Once test → 533-flaky-test-335.61c99a1effbf41dd979e6da4d08b1f56
 - [x] [#353](backlog/353-fix-flaky-record-whileanotheractionisbusy-stilllis.md) Fix flaky Record_WhileAnotherActionIsBusy_StillListed test → 534-flaky-test-353.feb66299f8b74386a2baa8c401e6d4fe
 - [x] [#566](backlog/566-readable-text-in-cream-cards-todos.md) Readable text in Cream cards (todos, right sidebar) → 581-cream-card-text.610b7cab13d245debd22b31045b738e1
+- [ ] [#538](backlog/538-back-and-forward-between-notes.md) Back and forward between notes
 - [ ] [#541](backlog/541-collapse-bullet-lists-in-the-editor.md) Collapse bullet lists in the editor
 - [ ] [#556](backlog/556-card-layout-top-bar-as-a.md) Card layout: top bar as a frame row with a pill search field (after: #554; #538; #539)
 - [ ] [#557](backlog/557-card-layout-sidebar-icon-rows-with.md) Card layout: sidebar icon rows with foldable sections (after: #554; #538; #539)
@@ -368,7 +369,6 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#535](backlog/535-release-only-from-main-not-from.md) Release only from main, not from a pushed tag → 524-release-main-only.d634210ed0504e98aea52e1351c62f2c
 - [x] [#536](backlog/536-find-out-why-a-release-run.md) Find out why a Release run on develop failed on 29 November → 521-release-run-not-found.85ba288fff60410d9d112885d5541a13
 - [ ] [#537](backlog/537-switch-between-several-folders.md) Switch between several folders (graphs)
-- [ ] [#538](backlog/538-back-and-forward-between-notes.md) Back and forward between notes
 - [ ] [#539](backlog/539-keyboard-shortcut-for-full-text.md) Keyboard shortcut for full-text search
 - [ ] [#540](backlog/540-jump-to-last-closed-task.md) Jump to the last closed task
 - [ ] [#542](backlog/542-delete-images-from-a-note.md) Delete images from a note
