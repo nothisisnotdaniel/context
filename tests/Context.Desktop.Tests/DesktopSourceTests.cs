@@ -3876,8 +3876,10 @@ public sealed class DesktopSourceTests
         foreach (string name in frameVars.Keys)
         {
             Assert.True(cardVars.ContainsKey(name), "card " + name);
-            Assert.Matches("^#[0-9a-f]{6}$", frameVars[name]);
-            Assert.Matches("^#[0-9a-f]{6}$", cardVars[name]);
+            // 583: a derived key follows the block's own --text.
+            string value = ThemeColours.IsDerived(name[2..]) ? "^var\\(--text\\)$" : "^#[0-9a-f]{6}$";
+            Assert.Matches(value, frameVars[name]);
+            Assert.Matches(value, cardVars[name]);
         }
 
         Assert.Equal(frameVars.OrderBy(p => p.Key, StringComparer.Ordinal), Variables(topBar).OrderBy(p => p.Key, StringComparer.Ordinal));
@@ -4150,18 +4152,41 @@ public sealed class DesktopSourceTests
     }
 
     // 579 AC-12: the theme editor's start values are app.css's: light from :root, dark from the dark block (an unset key
-    // from :root), Cream's frame and card sets from its two blocks; the bar block repeats the frame set.
+    // from :root), Cream's frame and card sets from its two blocks; the bar block repeats the frame set. 583 AC-1/AC-2:
+    // the derived keys are var(--text) in every theme block (the OS-dark media block too) and the set's text in the
+    // table; red and yellow come from each block.
     [Fact]
     public void ThemeColours_BuiltIn_MatchAppCss()
     {
         string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         Dictionary<string, string> light = Variables(ThemeBlock(app, ":root {"));
+        Dictionary<string, string> media = Variables(ThemeBlock(app, "@media (prefers-color-scheme: dark) {"));
         Dictionary<string, string> dark = Variables(ThemeBlock(app, ":root[data-theme=\"dark\"] {"));
         Dictionary<string, string> frame = Variables(ThemeBlock(app, ":root[data-theme=\"cream\"] {"));
         Dictionary<string, string> card = Variables(ThemeBlock(app, ":root[data-theme=\"cream\"] .current-region,"));
         Dictionary<string, string> bar = Variables(ThemeBlock(app, ":root[data-theme=\"cream\"] .layout.right-collapsed > .todos-region,"));
+        Assert.Equal(["sidebar-text", "todo-text"], ThemeColours.DerivedKeys);
+        List<string> keys = ThemeColours.Keys.ToList();
+        Assert.Equal(["text", "sidebar-text", "todo-text"], keys.Skip(keys.IndexOf("text")).Take(3));
+        Assert.Equal(["red", "yellow"], ThemeColours.Keys.TakeLast(2));
+        foreach (string key in ThemeColours.DerivedKeys)
+        {
+            foreach (Dictionary<string, string> block in new[] { light, media, dark, frame, card, bar })
+            {
+                Assert.Equal("var(--text)", block["--" + key]);
+            }
 
-        foreach (string key in ThemeColours.Keys)
+            foreach (IReadOnlyDictionary<string, string> set in new[]
+            {
+                ThemeColours.BuiltIn(AppTheme.System), ThemeColours.BuiltIn(AppTheme.Light), ThemeColours.BuiltIn(AppTheme.Dark),
+                ThemeColours.BuiltIn(AppTheme.Cream), ThemeColours.BuiltIn(AppTheme.Cream, card: true),
+            })
+            {
+                Assert.Equal(set["text"], set[key]);
+            }
+        }
+
+        foreach (string key in ThemeColours.Keys.Where(k => !ThemeColours.IsDerived(k)))
         {
             string name = "--" + key;
             Assert.Equal(light[name].ToLowerInvariant(), ThemeColours.BuiltIn(AppTheme.Light)[key]);
@@ -4174,22 +4199,56 @@ public sealed class DesktopSourceTests
         }
     }
 
-    // 580 AC-1/AC-3: the shipped Dim Cream file is the one in the source tree, and Cream's card red and yellow (no
-    // theme keys, so Dim Cream keeps them) still reach 4.5:1 on Dim Cream's card background.
+    // 580 AC-1/AC-3: the shipped Dim Cream file is the one in the source tree. 583 AC-6: Dim Cream's card red (Cream's)
+    // and its own card yellow reach 4.5:1 on its card background and panel.
     [Fact]
     public void DimCream_ShippedFile_CardRedAndYellowReadable()
     {
         string source = Path.Combine(RepoFiles.Root(), "src", "Context.Core", "Themes", "dim-cream.json");
         Assert.Equal(File.ReadAllBytes(source), ThemePresets.Bytes(ThemePresets.DimCream));
 
-        string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
-        Dictionary<string, string> card = Variables(ThemeBlock(app, ":root[data-theme=\"cream\"] .current-region,"));
-        string background = ThemePresets.Find(ThemePresets.DimCream)!.CardColours["background"];
-        foreach (string name in new[] { "--red", "--yellow" })
+        CustomTheme dim = ThemePresets.Find(ThemePresets.DimCream)!;
+        IReadOnlyDictionary<string, string> cards = ThemeColours.Merged(dim.CardColours, ThemeColours.BuiltIn(AppTheme.Cream, card: true));
+        Assert.Equal("#7a5600", dim.CardColours["yellow"]);
+        foreach (string text in new[] { "red", "yellow" })
         {
-            double ratio = ThemeColours.Contrast(card[name].ToLowerInvariant(), background);
-            Assert.True(ratio >= ThemeColours.MinimumContrast, $"{name} on {background}: {ratio:0.00}");
+            foreach (string background in new[] { "background", "panel" })
+            {
+                double ratio = ThemeColours.Contrast(cards[text], cards[background]);
+                Assert.True(ratio >= ThemeColours.MinimumContrast, $"{text} on {background}: {ratio:0.00}");
+            }
         }
+    }
+
+    // 583 AC-2: exactly one rule colours text with --sidebar-text, the expanded right sidebar, after the Cream card
+    // block (same weight); no rule naming the main region, dialogs or the collapsed rail uses it; a todo's text uses
+    // --todo-text. 564 / AC-7: a contrast warning line has a left border in the warning colour.
+    [Fact]
+    public void Css_SidebarAndTodoText_ContrastBorder()
+    {
+        string app = AppCss();
+        List<(string Selector, string Body)> rules = CssRules(app)
+            .Select(r => (Regex.Replace(r.Selector, @"\s+", " ").Trim(), r.Body))
+            .ToList();
+        (string Selector, string Body) sidebar = Assert.Single(rules, r => Regex.IsMatch(r.Body, @"(?m)^\s*color: var\(--sidebar-text\);"));
+        Assert.Equal(".layout:not(.right-collapsed) > .todos-region", sidebar.Selector);
+        Assert.True(
+            app.IndexOf(".layout:not(.right-collapsed) > .todos-region {", StringComparison.Ordinal)
+                > app.IndexOf(CreamCardHead, StringComparison.Ordinal));
+        foreach ((string selector, string body) in rules.Where(r => r.Selector.Contains(".current-region", StringComparison.Ordinal)
+            || r.Selector.Contains(".dialog", StringComparison.Ordinal) || r.Selector.Contains(".right-collapsed", StringComparison.Ordinal)))
+        {
+            if (selector == sidebar.Selector)
+            {
+                continue;
+            }
+
+            Assert.DoesNotContain("var(--sidebar-text)", body, StringComparison.Ordinal);
+        }
+
+        Assert.Single(rules, r => r.Body.Contains("var(--todo-text)", StringComparison.Ordinal));
+        Assert.Contains("color: var(--todo-text);", UnscopedRule(app, ".todo .text"), StringComparison.Ordinal);
+        Assert.Matches(@"border-left: \d+px solid var\(--yellow\);", UnscopedRule(app, ".settings-panel .theme-contrast"));
     }
 
     // ---- 581: readable text in Cream cards ----

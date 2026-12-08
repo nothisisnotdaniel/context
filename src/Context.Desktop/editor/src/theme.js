@@ -7,8 +7,8 @@
 
 /** The colour keys a custom theme can set (the CSS variable without "--"). */
 export const THEME_KEYS = [
-  "background", "panel", "frame", "text", "grey", "line", "accent", "accent-strong", "on-accent", "selected-row",
-  "tag-bg", "tag-text",
+  "background", "panel", "frame", "text", "sidebar-text", "todo-text", "grey", "line", "accent", "accent-strong",
+  "on-accent", "selected-row", "tag-bg", "tag-text", "red", "yellow",
 ];
 
 const COLOUR = /^#[0-9a-f]{6}$/;
