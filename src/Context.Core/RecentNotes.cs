@@ -127,7 +127,15 @@ internal static class NameListFile
     /// <paramref name="maxCount"/> names, a duplicate (ordinal) or a name that fails <see cref="RecentNotes.IsValidName"/>.
     /// Never throws.
     /// </summary>
-    public static IReadOnlyList<string> Read(string path, string key, int maxCount, long maxBytes)
+    public static IReadOnlyList<string> Read(string path, string key, int maxCount, long maxBytes) =>
+        TryRead(path, key, maxCount, maxBytes) ?? [];
+
+    /// <summary>
+    /// As <see cref="Read"/>, but null instead of empty when the file is there and can't be used (unreadable, over
+    /// <paramref name="maxBytes"/>, not valid JSON or not of the shape); empty only when it is missing (job 584: a
+    /// store that must never overwrite a broken file tells the two apart). Never throws.
+    /// </summary>
+    public static IReadOnlyList<string>? TryRead(string path, string key, int maxCount, long maxBytes)
     {
         try
         {
@@ -137,7 +145,7 @@ internal static class NameListFile
                 || document[key] is not JsonArray array
                 || array.Count > maxCount)
             {
-                return [];
+                return null;
             }
 
             List<string> names = [];
@@ -149,7 +157,7 @@ internal static class NameListFile
                     || !RecentNotes.IsValidName(name)
                     || names.Contains(name, StringComparer.Ordinal))
                 {
-                    return [];
+                    return null;
                 }
 
                 names.Add(name);
@@ -157,9 +165,13 @@ internal static class NameListFile
 
             return names;
         }
-        catch (Exception)
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             return [];
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 

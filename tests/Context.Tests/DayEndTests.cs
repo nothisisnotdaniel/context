@@ -11,6 +11,13 @@ public sealed class DayEndTests : IDisposable
     private const string NewDayNote =
         "# 2026-11-14\n\n## Appointments\n- No appointments.\n\n## Todos\n- Nothing due.\n";
 
+    // Job 584: a daily note the day's end creates is bullet form, and so are the sections it gets.
+    private const string NewBulletNote =
+        "# 2026-11-14\n- ## Appointments\n  - No appointments.\n- ## Todos\n  - Nothing due.\n";
+
+    private const string BulletWorked =
+        "- ## Worked\n  - Arrived 08:00, left 17:00, worked 8:30\n  - #12 A: 4:00\n  - B: 4:30\n";
+
     private const string ExampleWorked =
         "## Worked\n- Arrived 08:00, left 17:00, worked 8:30\n- #12 A: 4:00\n- B: 4:30\n";
 
@@ -98,7 +105,7 @@ public sealed class DayEndTests : IDisposable
 
         Assert.Equal(DayEndKind.Done, result.Kind);
         Assert.True(result.Changed);
-        Assert.Equal(NewDayNote + "\n" + ExampleWorked, Note(Day));
+        Assert.Equal(NewBulletNote + BulletWorked, Note(Day));
         Assert.False(File.Exists(SettingsPath));
     }
 
@@ -120,7 +127,7 @@ public sealed class DayEndTests : IDisposable
 
         Make().RefreshWorked(Day);
 
-        Assert.Equal(NewDayNote + "\n## Worked\n" + line + "\n", Note(Day));
+        Assert.Equal(NewBulletNote + "- ## Worked\n  " + line + "\n", Note(Day));
     }
 
     // AC-3: no Times folder at all.
@@ -129,7 +136,7 @@ public sealed class DayEndTests : IDisposable
     {
         Make(timesFolder: null).RefreshWorked(Day);
 
-        Assert.EndsWith("\n## Worked\n- No Times bookings for this day.\n", Note(Day), StringComparison.Ordinal);
+        Assert.EndsWith("\n- ## Worked\n  - No Times bookings for this day.\n", Note(Day), StringComparison.Ordinal);
     }
 
     // AC-3: names cleaned to one line (no heading can start), an open group, several names of one work item.
@@ -151,7 +158,7 @@ public sealed class DayEndTests : IDisposable
         Make().RefreshWorked(Day);
 
         Assert.EndsWith(
-            "\n## Worked\n- Arrived 07:45, left 11:00, worked 3:15\n- #3 Spec ## Hack, Review: 3:15\n- Late: 0:00 (open)\n",
+            "\n- ## Worked\n  - Arrived 07:45, left 11:00, worked 3:15\n  - #3 Spec ## Hack, Review: 3:15\n  - Late: 0:00 (open)\n",
             Note(Day),
             StringComparison.Ordinal);
     }
@@ -164,7 +171,7 @@ public sealed class DayEndTests : IDisposable
 
         Make().RefreshWorked(Day);
 
-        Assert.EndsWith("\n## Worked\n- Arrived --:--, left 17:00, worked 0:00\n", Note(Day), StringComparison.Ordinal);
+        Assert.EndsWith("\n- ## Worked\n  - Arrived --:--, left 17:00, worked 0:00\n", Note(Day), StringComparison.Ordinal);
     }
 
     // AC-4: an existing section is replaced up to the next "## " line; the rest stays byte for byte; no second one.
@@ -260,8 +267,8 @@ public sealed class DayEndTests : IDisposable
             "# 2026-11-14\n\n## Worked\n- Absent (sick).\n\n## Moved to tomorrow\n- Late line\n- Due\n\n## Notes\nkeep\n",
             Note(Day));
         Assert.Equal(
-            "# 2026-11-15\n\n## Appointments\n- No appointments.\n\n## Todos\n- Late line\n- Due\n" +
-            "\n## Moved from 2026-11-14\n- Late line\n- Due\n",
+            "# 2026-11-15\n- ## Appointments\n  - No appointments.\n- ## Todos\n  - Late line\n  - Due\n" +
+            "- ## Moved from 2026-11-14\n  - Late line\n  - Due\n",
             Note(Next));
         Assert.Equal(new DateOnly(2026, 11, 16), todos.List().Single(t => t.Id == later.Id).Due);
         Assert.Equal(Day, todos.ListDone().Single().Due);
@@ -362,7 +369,7 @@ public sealed class DayEndTests : IDisposable
         Assert.Equal(DayEndKind.Sensitive, result.Kind);
         Assert.Equal("2026-11-15", result.Name);
         Assert.Empty(result.Moved);
-        Assert.Equal(NewDayNote.Replace("- Nothing due.", "- Task") + "\n" + ExampleWorked, Note(Day));
+        Assert.Equal(NewBulletNote.Replace("- Nothing due.", "- Task") + BulletWorked, Note(Day));
         Assert.Equal(todosBefore, File.ReadAllText(Path.Combine(root, TodoStore.FileName)));
         Assert.False(NoteExists(Next));
         Assert.Equal(SealedFixture, File.ReadAllText(Path.Combine(root, "2026-11-15.ctxs")));
@@ -379,7 +386,7 @@ public sealed class DayEndTests : IDisposable
         DayEndResult result = Make().CloseDay(Day);
 
         Assert.Equal(DayEndKind.TodosUnreadable, result.Kind);
-        Assert.EndsWith("\n" + ExampleWorked, Note(Day), StringComparison.Ordinal);
+        Assert.EndsWith("\n" + BulletWorked, Note(Day), StringComparison.Ordinal);
         Assert.Equal("not json", File.ReadAllText(Path.Combine(root, TodoStore.FileName)));
         Assert.False(NoteExists(Next));
     }
@@ -410,10 +417,111 @@ public sealed class DayEndTests : IDisposable
         Assert.Equal("2026-11-14", result.Name);
         Assert.Single(result.Moved);
         Assert.Equal(
-            NewDayNote.Replace("- Nothing due.", "- Task") + "\n" + ExampleWorked + "\n## Moved to tomorrow\n- Task\n",
+            NewBulletNote.Replace("- Nothing due.", "- Task") + BulletWorked + "- ## Moved to tomorrow\n  - Task\n",
             Note(Day));
-        Assert.EndsWith("\n## Moved from 2026-11-14\n- Task\n", Note(Next), StringComparison.Ordinal);
+        Assert.EndsWith("\n- ## Moved from 2026-11-14\n  - Task\n", Note(Next), StringComparison.Ordinal);
         Assert.False(File.Exists(SettingsPath));
+    }
+
+    // Job 584 AC-15: the form of a daily note's text.
+    [Theory]
+    [InlineData("# 2026-11-14\n- ## Appointments\n  - x\n", true)]
+    [InlineData("# 2026-11-14\n\n- a\n\n  more\n", true)]
+    [InlineData("- a\n- b\n", true)]
+    [InlineData("# 2026-11-14\n", false)]
+    [InlineData("# 2026-11-14\n\n\n", false)]
+    [InlineData("", false)]
+    [InlineData(NewDayNote, false)]
+    [InlineData("# 2026-11-14\n- a\ntext\n", false)]
+    [InlineData("# 2026-11-14\n- a\n * b\n", false)]
+    [InlineData("# 2026-11-14\r\n- a\r\n  - b\r\n", true)]
+    public void DailyForm_BulletOnlyWhenEveryLineIsInTheList(string text, bool bullet)
+    {
+        Assert.Equal(bullet ? DailyNoteForm.Bullet : DailyNoteForm.Prose, DayEnd.DailyForm(text));
+    }
+
+    // Job 584 AC-15: a prose daily note (one written before job 584) gets prose sections, byte for byte as before.
+    [Fact]
+    public void CloseDay_ProseNote_KeepsTheProseForm()
+    {
+        WriteTimes(Day, TimesDayTests.Example);
+        Todos().Add("Task", Day);
+        WriteNote("2026-11-14", NewDayNote);
+        WriteNote("2026-11-15", "# 2026-11-15\n\n## Todos\n- Task\n");
+
+        Make().CloseDay(Day);
+
+        Assert.Equal(NewDayNote + "\n" + ExampleWorked + "\n## Moved to tomorrow\n- Task\n", Note(Day));
+        Assert.Equal("# 2026-11-15\n\n## Todos\n- Task\n\n## Moved from 2026-11-14\n- Task\n", Note(Next));
+    }
+
+    // Job 584 AC-16: a second Worked run replaces only that bullet; the other bullets and their order stay.
+    [Fact]
+    public void RefreshWorked_BulletNote_ReplacesOnlyItsBullet()
+    {
+        WriteNote("2026-11-14", "# 2026-11-14\n- ## Appointments\n  - x\n- ## Worked\n  - old\n    - deeper\n- ## Notes\n  - keep\n");
+        WriteTimes(Day, "{\"absence\":\"sick\"}");
+        Make().RefreshWorked(Day);
+        Assert.Equal(
+            "# 2026-11-14\n- ## Appointments\n  - x\n- ## Worked\n  - Absent (sick).\n- ## Notes\n  - keep\n", Note(Day));
+
+        WriteTimes(Day, TimesDayTests.Example);
+        Make().RefreshWorked(Day);
+        Assert.Equal("# 2026-11-14\n- ## Appointments\n  - x\n" + BulletWorked + "- ## Notes\n  - keep\n", Note(Day));
+    }
+
+    // Job 584 AC-16: a bullet note without Worked gets it appended as the last bullet, after any trailing blank lines
+    // are dropped, so the note stays one list; a note without a final newline gets one.
+    [Fact]
+    public void RefreshWorked_BulletNote_AppendsAsLastBullet()
+    {
+        WriteTimes(Day, "{\"absence\":\"sick\"}");
+        WriteNote("2026-11-14", "# 2026-11-14\n- a\n  - b\n\n");
+        Make().RefreshWorked(Day);
+        Assert.Equal("# 2026-11-14\n- a\n  - b\n- ## Worked\n  - Absent (sick).\n", Note(Day));
+
+        WriteNote("2026-11-14", "# 2026-11-14\n- a");
+        Make().RefreshWorked(Day);
+        Assert.Equal("# 2026-11-14\n- a\n- ## Worked\n  - Absent (sick).\n", Note(Day));
+    }
+
+    // Job 584 AC-16: moved todos are added as children at the end of existing bullets in both notes; a new moved
+    // bullet goes right after Worked's children.
+    [Fact]
+    public void MoveTodos_BulletNotes_ChildrenOfTheirBullets()
+    {
+        Todos().Add("Second", Day);
+        WriteNote("2026-11-14", "# 2026-11-14\n- ## Worked\n  - Absent (sick).\n- ## Notes\n  - keep\n");
+        WriteNote("2026-11-15", "# 2026-11-15\n- ## Moved from 2026-11-14\n  - First\n- ## Later\n  - x\n");
+
+        Make().MoveTodos(Day);
+
+        Assert.Equal(
+            "# 2026-11-14\n- ## Worked\n  - Absent (sick).\n- ## Moved to tomorrow\n  - Second\n- ## Notes\n  - keep\n",
+            Note(Day));
+        Assert.Equal("# 2026-11-15\n- ## Moved from 2026-11-14\n  - First\n  - Second\n- ## Later\n  - x\n", Note(Next));
+
+        Todos().Add("Third", Day);
+        Make().MoveTodos(Day);
+        Assert.Equal(
+            "# 2026-11-14\n- ## Worked\n  - Absent (sick).\n- ## Moved to tomorrow\n  - Second\n  - Third\n- ## Notes\n  - keep\n",
+            Note(Day));
+    }
+
+    // Job 584 AC-16: without a Worked bullet the moved bullet goes at the end; D+1 created by the move is bullet form.
+    [Fact]
+    public void MoveTodos_BulletNoteWithoutWorked_AppendsAndCreatesBulletNextDay()
+    {
+        Todos().Add("Task", Day);
+        WriteNote("2026-11-14", "# 2026-11-14\n- notes\n");
+
+        Make().MoveTodos(Day);
+
+        Assert.Equal("# 2026-11-14\n- notes\n- ## Moved to tomorrow\n  - Task\n", Note(Day));
+        Assert.Equal(
+            "# 2026-11-15\n- ## Appointments\n  - No appointments.\n- ## Todos\n  - Task\n- ## Moved from 2026-11-14\n  - Task\n",
+            Note(Next));
+        Assert.Contains("2026-11-15", new OutlineNotesStore(root).Read());
     }
 
     // AC-10 and AC-11: the day's sequence of leavings.
@@ -429,7 +537,7 @@ public sealed class DayEndTests : IDisposable
         DayEndResult lunch = dayEnd.AutoClose(Day, At(12, 1));
         Assert.True(lunch.Changed);
         Assert.Empty(lunch.Moved);
-        Assert.EndsWith("## Worked\n- Arrived 08:00, left 12:00, worked 4:00\n", Note(Day), StringComparison.Ordinal);
+        Assert.EndsWith("- ## Worked\n  - Arrived 08:00, left 12:00, worked 4:00\n", Note(Day), StringComparison.Ordinal);
         Assert.Equal(Day, todos.List().Single().Due);
         Assert.Contains("\"worked\": \"2026-11-14T12:00\"", File.ReadAllText(SettingsPath), StringComparison.Ordinal);
 
@@ -455,8 +563,8 @@ public sealed class DayEndTests : IDisposable
         DayEndResult evening = dayEnd.AutoClose(Day, At(17, 0));
         Assert.Equal(DayEndKind.Done, evening.Kind);
         Assert.Equal([task.Id], evening.Moved.Select(t => t.Id));
-        Assert.Contains("left 17:00, worked 8:00\n\n## Moved to tomorrow\n- Task\n", Note(Day), StringComparison.Ordinal);
-        Assert.EndsWith("## Moved from 2026-11-14\n- Task\n", Note(Next), StringComparison.Ordinal);
+        Assert.Contains("left 17:00, worked 8:00\n- ## Moved to tomorrow\n  - Task\n", Note(Day), StringComparison.Ordinal);
+        Assert.EndsWith("- ## Moved from 2026-11-14\n  - Task\n", Note(Next), StringComparison.Ordinal);
         Assert.Contains("\"moved\": \"2026-11-14\"", File.ReadAllText(SettingsPath), StringComparison.Ordinal);
 
         // A later 18:00 leaving refreshes Worked but moves nothing again.
@@ -465,7 +573,7 @@ public sealed class DayEndTests : IDisposable
         DayEndResult late = dayEnd.AutoClose(Day, At(18, 0));
         Assert.True(late.Changed);
         Assert.Empty(late.Moved);
-        Assert.Contains("left 18:00, worked 8:30\n\n## Moved to tomorrow\n- Task\n", Note(Day), StringComparison.Ordinal);
+        Assert.Contains("left 18:00, worked 8:30\n- ## Moved to tomorrow\n  - Task\n", Note(Day), StringComparison.Ordinal);
         Assert.Equal(Day, todos.List().Single(t => t.Text == "Added after").Due);
 
         // Repeated ticks with the same leaving write nothing.
@@ -501,8 +609,9 @@ public sealed class DayEndTests : IDisposable
         Assert.Equal(DayEndKind.Done, result.Kind);
         Assert.Equal([old.Id], result.Moved.Select(t => t.Id));
         Assert.Equal(Day, todos.List().Single().Due);
-        Assert.Contains("## Worked\n- Arrived 08:00, left 16:00, worked 8:00\n\n## Moved to tomorrow\n- Old\n", Note(Before), StringComparison.Ordinal);
-        Assert.EndsWith("## Moved from 2026-11-13\n- Old\n", Note(Day), StringComparison.Ordinal);
+        Assert.Contains(
+            "- ## Worked\n  - Arrived 08:00, left 16:00, worked 8:00\n- ## Moved to tomorrow\n  - Old\n", Note(Before), StringComparison.Ordinal);
+        Assert.EndsWith("- ## Moved from 2026-11-13\n  - Old\n", Note(Day), StringComparison.Ordinal);
         Assert.Contains("\"moved\": \"2026-11-13\"", File.ReadAllText(SettingsPath), StringComparison.Ordinal);
         Assert.False(NoteExists(new DateOnly(2026, 11, 12)));
 

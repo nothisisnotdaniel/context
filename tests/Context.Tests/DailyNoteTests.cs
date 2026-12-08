@@ -83,17 +83,18 @@ public sealed class DailyNoteTests : IDisposable
             false,
             [new DueTodo(new DateOnly(2026, 10, 27), "old one", true), new DueTodo(Today, "call Anna", false)]);
 
+        // Job 584 AC-14: the bullet form, each line a child of its heading bullet, no blank lines.
         Assert.Equal(
-            "# 2026-10-29\n\n## Appointments\n"
-            + "- all day Holiday\n"
-            + "- 09:00-09:30 Standup (Room 1)\n"
-            + "- …-01:00 (no title)\n"
-            + "- 23:00-… Late\n"
-            + "- Can't read calendar/bad.ics.\n"
-            + "- Can't download the Exchange calendar (HTTP 500).\n"
-            + "\n## Todos\n"
-            + "- old one (due 2026-10-27)\n"
-            + "- call Anna\n",
+            "# 2026-10-29\n- ## Appointments\n"
+            + "  - all day Holiday\n"
+            + "  - 09:00-09:30 Standup (Room 1)\n"
+            + "  - …-01:00 (no title)\n"
+            + "  - 23:00-… Late\n"
+            + "  - Can't read calendar/bad.ics.\n"
+            + "  - Can't download the Exchange calendar (HTTP 500).\n"
+            + "- ## Todos\n"
+            + "  - old one (due 2026-10-27)\n"
+            + "  - call Anna\n",
             text);
     }
 
@@ -102,10 +103,10 @@ public sealed class DailyNoteTests : IDisposable
     public void Format_Empty_AndUnreadableTodos()
     {
         Assert.Equal(
-            "# 2026-10-29\n\n## Appointments\n- No appointments.\n\n## Todos\n- Nothing due.\n",
+            "# 2026-10-29\n- ## Appointments\n  - No appointments.\n- ## Todos\n  - Nothing due.\n",
             DailyNote.Format(Today, [], [], CalendarFeedStatus.NotConfigured, null, false, []));
         Assert.Equal(
-            "# 2026-10-29\n\n## Appointments\n- No appointments.\n\n## Todos\n- Can't read todos.json.\n",
+            "# 2026-10-29\n- ## Appointments\n  - No appointments.\n- ## Todos\n  - Can't read todos.json.\n",
             DailyNote.Format(Today, [], [], CalendarFeedStatus.Stale, "timed out", true, []));
     }
 
@@ -123,11 +124,12 @@ public sealed class DailyNoteTests : IDisposable
             [new DueTodo(Today, "t\n# evil\ttab", false)]);
 
         string[] lines = text.Split('\n');
-        Assert.Equal(["# 2026-10-29", "## Appointments", "## Todos"], lines.Where(l => l.StartsWith('#')).ToArray());
-        Assert.Contains("- 09:00-10:00 A # Heading B (x y�)", lines);
-        Assert.Contains("- Can't read calendar/f ## Todos.", lines);
-        Assert.Contains("- Can't download the Exchange calendar (r x).", lines);
-        Assert.Contains("- t # evil    tab", lines);
+        Assert.Equal(["# 2026-10-29"], lines.Where(l => l.StartsWith('#')).ToArray());
+        Assert.Equal(["- ## Appointments", "- ## Todos"], lines.Where(l => l.StartsWith("- ", StringComparison.Ordinal)).ToArray());
+        Assert.Contains("  - 09:00-10:00 A # Heading B (x y�)", lines);
+        Assert.Contains("  - Can't read calendar/f ## Todos.", lines);
+        Assert.Contains("  - Can't download the Exchange calendar (r x).", lines);
+        Assert.Contains("  - t # evil    tab", lines);
         Assert.EndsWith("\n", text, StringComparison.Ordinal);
         Assert.DoesNotContain("\r", text, StringComparison.Ordinal);
     }
@@ -149,8 +151,8 @@ public sealed class DailyNoteTests : IDisposable
         string text = Compose();
 
         Assert.Equal(
-            "# 2026-10-29\n\n## Appointments\n- 09:00-09:30 Weekly\n\n## Todos\n"
-            + "- overdue (due 2026-10-01)\n- due today\n",
+            "# 2026-10-29\n- ## Appointments\n  - 09:00-09:30 Weekly\n- ## Todos\n"
+            + "  - overdue (due 2026-10-01)\n  - due today\n",
             text);
         Assert.False(File.Exists(Path.Combine(root, TagIndex.FileName)));
     }
@@ -163,8 +165,8 @@ public sealed class DailyNoteTests : IDisposable
         WriteFile(Path.Combine(CalendarStore.FolderName, "bad.ics"), "not a calendar");
 
         Assert.Equal(
-            "# 2026-10-29\n\n## Appointments\n- No appointments.\n- Can't read calendar/bad.ics.\n\n## Todos\n"
-            + "- Can't read todos.json.\n",
+            "# 2026-10-29\n- ## Appointments\n  - No appointments.\n  - Can't read calendar/bad.ics.\n- ## Todos\n"
+            + "  - Can't read todos.json.\n",
             Compose());
     }
 
@@ -179,7 +181,36 @@ public sealed class DailyNoteTests : IDisposable
         Assert.Equal(DailyNoteKind.Created, result.Kind);
         Assert.Equal("2026-10-29", result.Name);
         Assert.Equal(Encoding.UTF8.GetBytes("# 2026-10-29\nü\n"), File.ReadAllBytes(Path.Combine(root, "2026-10-29.md")));
-        Assert.Equal(["2026-10-29.md"], Directory.GetFiles(root).Select(f => Path.GetFileName(f)).OfType<string>().ToArray());
+        // Job 584 AC-14: the created note is an outline note.
+        Assert.Equal(
+            ["2026-10-29.md", OutlineNotesStore.FileName],
+            Directory.GetFiles(root).Select(f => Path.GetFileName(f)).OfType<string>().Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(["2026-10-29"], new OutlineNotesStore(root).Read());
+    }
+
+    // Job 584 AC-14: a flag that can't be written (a broken outline-notes.json, left as it is) still creates the note.
+    [Fact]
+    public void Ensure_FlagWriteFails_StillCreated()
+    {
+        WriteFile(OutlineNotesStore.FileName, "{ broken");
+
+        DailyNoteResult result = DailyNote.Ensure(new NoteStore(root), Today, () => "# 2026-10-29\n");
+
+        Assert.Equal(DailyNoteKind.Created, result.Kind);
+        Assert.Equal("# 2026-10-29\n", File.ReadAllText(Path.Combine(root, "2026-10-29.md")));
+        Assert.Equal("{ broken", File.ReadAllText(Path.Combine(root, OutlineNotesStore.FileName)));
+    }
+
+    // Job 584 AC-14: a folder named outline-notes.json can't be written either; the note is still created.
+    [Fact]
+    public void Ensure_FlagFileIsFolder_StillCreated()
+    {
+        Directory.CreateDirectory(Path.Combine(root, OutlineNotesStore.FileName));
+
+        DailyNoteResult result = DailyNote.Ensure(new NoteStore(root), Today, () => "# 2026-10-29\n");
+
+        Assert.Equal(DailyNoteKind.Created, result.Kind);
+        Assert.True(File.Exists(Path.Combine(root, "2026-10-29.md")));
     }
 
     // AC-5: an existing plain or sensitive note: compose is never called and nothing changes.

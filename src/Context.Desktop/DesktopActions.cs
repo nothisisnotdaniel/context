@@ -340,6 +340,11 @@ internal sealed class DesktopActions
 
     // One change and write of pinned.json at a time (job 278).
     private readonly object pinnedWriteGate = new();
+
+    private readonly OutlineNotesStore outlineStore;
+
+    // One change and write of outline-notes.json at a time (job 584).
+    private readonly object outlineWriteGate = new();
     private readonly string? timesFolder;
     private readonly INotifier? notifier;
     private readonly IScreenCapture? screenCapture;
@@ -377,6 +382,7 @@ internal sealed class DesktopActions
         themes = new ThemeStore(notes.Root);
         recentStore = new RecentNotesStore(notes.Root);
         pinnedStore = new PinnedNotesStore(notes.Root);
+        outlineStore = new OutlineNotesStore(notes.Root);
         dayEnd = new DayEnd(notes, todos, this.calendar, calendarFeed, timesFolder, settings);
         this.timesFolder = timesFolder;
         this.calendarLink = calendarLink;
@@ -1058,9 +1064,10 @@ internal sealed class DesktopActions
     /// <summary>
     /// Creates the note <paramref name="title"/> through <see cref="NoteStore.Create"/>. An invalid title is refused
     /// with the <see cref="NoteStore.ValidateTitle"/> text, an existing note with <see cref="ExistsText"/>. The result's
-    /// text is the new note's name when done.
+    /// text is the new note's name when done. Job 584: the new note is added to <c>outline-notes.json</c>
+    /// (<see cref="SetOutline"/>), best-effort: a failed flag write leaves it a prose note.
     /// </summary>
-    public Task<ActionResult> CreateNote(string title) => Run(() => CreateNoteNow(title));
+    public Task<ActionResult> CreateNote(string title) => Run(() => FlagCreated(CreateNoteNow(title)));
 
     /// <summary>
     /// Creates the top-level note <paramref name="title"/> from the template <paramref name="template"/>
@@ -1113,9 +1120,10 @@ internal sealed class DesktopActions
     /// <summary>
     /// Creates the subpage <paramref name="title"/> of the note <paramref name="parent"/> through
     /// <see cref="NoteStore.CreateChild"/>, with the <see cref="CreateNote"/> texts. The result's text is the new
-    /// note's full name when done.
+    /// note's full name when done. Job 584: the new note is an outline note, as with <see cref="CreateNote"/>.
     /// </summary>
-    public Task<ActionResult> CreateSubpage(NoteReference parent, string title) => Run(() => CreateSubpageNow(parent, title));
+    public Task<ActionResult> CreateSubpage(NoteReference parent, string title) =>
+        Run(() => FlagCreated(CreateSubpageNow(parent, title)));
 
     /// <summary>
     /// Creates the note <paramref name="title"/> under the appointment page <c>Meetings/&lt;title part&gt;</c> of
@@ -1145,9 +1153,10 @@ internal sealed class DesktopActions
     /// <see cref="NoteStore.CreateChild"/>; an existing parent is reused (exact case first, then ignoring case, its own
     /// spelling kept). A note that already exists is Done/<see cref="ActionReason.Unchanged"/> with its name and nothing
     /// written. A failed write is Failed with <see cref="CreateFailedText"/>; parents created before it stay. The
-    /// result's text is the note's full name when done.
+    /// result's text is the note's full name when done. Job 584: the note it creates (not its new parents, not an
+    /// existing note) is an outline note, as with <see cref="CreateNote"/>.
     /// </summary>
-    public Task<ActionResult> CreateLinkedNote(string target) => Run(() => CreateLinkedNoteNow(target));
+    public Task<ActionResult> CreateLinkedNote(string target) => Run(() => FlagCreated(CreateLinkedNoteNow(target)));
 
     /// <summary>
     /// Opens the page of the person <paramref name="name"/> (<c>Anna Schmidt</c> or <c>@[Anna Schmidt]</c>, normalized
@@ -1638,6 +1647,108 @@ internal sealed class DesktopActions
 
         state.RaiseChanged();
         return new ActionResult(ActionKind.Done, ActionReason.None, name);
+    }
+
+    /// <summary>
+    /// Makes the note <paramref name="name"/> (a full name) an outline note (<paramref name="outline"/> true) or a
+    /// prose note and writes <c>outline-notes.json</c> (job 584). The note's file is never written. Done with the name;
+    /// Done/<see cref="ActionReason.Unchanged"/> when it already was one, nothing written. Refused with
+    /// <see cref="OutlineMissingText"/> for a note that is not a plain note, with <see cref="OutlineNotEmptyText"/>
+    /// when making a note with text after its title line an outline note; Failed (<see cref="OutlineWriteFailedText"/>)
+    /// when the file can't be written or is broken (it is then left as it is). Raises
+    /// <see cref="DesktopState.Changed"/> after a change; never refreshes.
+    /// </summary>
+    public Task<ActionResult> SetOutline(string name, bool outline) => Run(() => SetOutlineNow(name, outline), refresh: false);
+
+    /// <summary>The refusal when the note to make an outline or prose note is not a plain note.</summary>
+    public static string OutlineMissingText(string name) => $"{name} is not a plain note. Nothing was changed.";
+
+    /// <summary>
+    /// The refusal when a note with text is to become an outline note (existing notes are never converted).
+    /// </summary>
+    public static string OutlineNotEmptyText(string name) =>
+        $"{name} already has text. Only an empty note can become an outline note.";
+
+    /// <summary>The failure when <c>outline-notes.json</c> can't be written.</summary>
+    public const string OutlineWriteFailedText = "Can't save the outline notes (outline-notes.json). Nothing was changed.";
+
+    private ActionResult SetOutlineNow(string name, bool outline)
+    {
+        if (!RecentNotes.IsValidName(name))
+        {
+            return Refused(ActionReason.Invalid, OutlineMissingText(name));
+        }
+
+        try
+        {
+            if (!notes.TryFind(name, out NoteInfo? note) || note is null
+                || !string.Equals(note.Name, name, StringComparison.Ordinal))
+            {
+                return Refused(ActionReason.Missing, OutlineMissingText(name));
+            }
+
+            if (outline && !OutlineNotes.IsBodyEmpty(notes.ReadForEdit(note).Text, note.Name))
+            {
+                return Refused(ActionReason.Invalid, OutlineNotEmptyText(name));
+            }
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, OutlineWriteFailedText);
+        }
+
+        lock (outlineWriteGate)
+        {
+            IReadOnlyList<string> current = outlineStore.Read();
+            if (current.Contains(name, StringComparer.Ordinal) == outline)
+            {
+                state.SetOutline(current);
+                return new ActionResult(ActionKind.Done, ActionReason.Unchanged, name);
+            }
+
+            try
+            {
+                state.SetOutline(outlineStore.Change(
+                    list => outline ? OutlineNotes.Add(list, name) : OutlineNotes.Remove(list, name)));
+            }
+            catch (Exception)
+            {
+                state.SetOutline(outlineStore.Read());
+                return Failed(ActionReason.WriteFailed, OutlineWriteFailedText);
+            }
+        }
+
+        state.RaiseChanged();
+        return new ActionResult(ActionKind.Done, ActionReason.None, name);
+    }
+
+    // Job 584: a note New note, New subpage or a link just created (Done, no reason) becomes an outline note. A failed
+    // write is swallowed: the note was created and opens as prose.
+    private ActionResult FlagCreated(ActionResult created)
+    {
+        if (created.Kind == ActionKind.Done && created.Reason == ActionReason.None)
+        {
+            ChangeOutline(list => OutlineNotes.Add(list, created.Text));
+        }
+
+        return created;
+    }
+
+    // Changes outline-notes.json after a create, rename, move, merge, delete or seal (on the action's worker thread);
+    // the in-memory set then follows the file. Never throws; a failed or refused write (a broken file) changes nothing.
+    private void ChangeOutline(Func<IReadOnlyList<string>, IReadOnlyList<string>> step)
+    {
+        lock (outlineWriteGate)
+        {
+            try
+            {
+                state.SetOutline(outlineStore.Change(step));
+            }
+            catch (Exception)
+            {
+                state.SetOutline(outlineStore.Read());
+            }
+        }
     }
 
     // Changes the pinned list after a rename, move, merge or delete (on the action's worker thread) and writes it when
@@ -3186,6 +3297,7 @@ internal sealed class DesktopActions
         try
         {
             DailyNoteResult ensured = DailyNote.Ensure(notes, day, () => DailyNote.Compose(todos, calendar, calendarFeed, day));
+            state.ReloadOutline();
             if (ensured.Kind == DailyNoteKind.Sensitive)
             {
                 return Refused(ActionReason.Locked, NoteSensitiveText(ensured.Name));
@@ -3472,6 +3584,7 @@ internal sealed class DesktopActions
         try
         {
             DailyNoteResult result = DailyNote.Ensure(notes, day, () => DailyNote.Compose(todos, calendar, calendarFeed, day));
+            state.ReloadOutline();
             return new ActionResult(
                 ActionKind.Done,
                 result.Kind == DailyNoteKind.Created ? ActionReason.None : ActionReason.Unchanged,
@@ -3870,6 +3983,7 @@ internal sealed class DesktopActions
                 string oldName = source.Name;
                 ChangeRecent(list => RecentNotes.Renamed(list, oldName, renamedName));
                 ChangePinned(list => PinnedNotes.Renamed(list, oldName, renamedName));
+                ChangeOutline(list => OutlineNotes.Renamed(list, oldName, renamedName));
                 state.MoveDecisionOwners(oldName, renamedName);
             }
 
@@ -4096,6 +4210,7 @@ internal sealed class DesktopActions
             string mergedName = merged.Name;
             ChangeRecent(list => RecentNotes.Removed(list, mergedName));
             ChangePinned(list => PinnedNotes.Removed(list, mergedName));
+            ChangeOutline(list => OutlineNotes.Removed(list, mergedName));
             // Job 349: with the source gone its numbers pass to the kept note; new !d markers get numbers.
             NumberWritten(kept.Name);
             return UpdateMergeLinks(plan, merged.Name, kept.Name);
@@ -4681,6 +4796,7 @@ internal sealed class DesktopActions
                 string oldName = source.Name;
                 ChangeRecent(list => RecentNotes.Renamed(list, oldName, moved.Name));
                 ChangePinned(list => PinnedNotes.Renamed(list, oldName, moved.Name));
+                ChangeOutline(list => OutlineNotes.Renamed(list, oldName, moved.Name));
                 state.MoveDecisionOwners(oldName, moved.Name);
             }
 
@@ -4742,6 +4858,7 @@ internal sealed class DesktopActions
                 }
                 ChangeRecent(list => RecentNotes.Removed(list, plain.Name));
                 ChangePinned(list => PinnedNotes.Removed(list, plain.Name));
+                ChangeOutline(list => OutlineNotes.Removed(list, plain.Name));
 
                 return new ActionResult(ActionKind.Done, ActionReason.None, reference.Name);
             }
@@ -4753,6 +4870,7 @@ internal sealed class DesktopActions
                 state.Session.Close(locked.Name);
                 ChangeRecent(list => RecentNotes.Removed(list, locked.Name));
                 ChangePinned(list => PinnedNotes.Removed(list, locked.Name));
+                ChangeOutline(list => OutlineNotes.Removed(list, locked.Name));
                 if (plainLeft.Count > 0)
                 {
                     // Readable versions from before the note was sealed are still on disk: never a plain Done.
@@ -5436,6 +5554,12 @@ internal sealed class DesktopActions
             }
             JournalDirectory.Edit.ConversionOutcome outcome = edit.FinishConversion(source, versions, BeforePlainHistoryCleanup,
                 out IReadOnlyList<string> recoveryFiles);
+            if (outcome != JournalDirectory.Edit.ConversionOutcome.Restored)
+            {
+                // Job 584: a sealed note opens as prose; its name leaves outline-notes.json.
+                string sealedName = source.Name;
+                ChangeOutline(list => OutlineNotes.Remove(list, sealedName));
+            }
             if (outcome == JournalDirectory.Edit.ConversionOutcome.Restored)
             {
                 return Failed(ActionReason.WriteFailed, $"Couldn't mark {source.Name} sensitive. The original note and its history are available.");

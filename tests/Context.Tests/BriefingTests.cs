@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Context.Tests;
 
 // 172: the morning briefing in Core (compose AC-3, ensure AC-4, when to write AC-5), Times only read (AC-9).
@@ -77,6 +79,16 @@ public sealed class BriefingTests : IDisposable
         + checkpoint + "\n## Flexitime balance\n" + balance;
 
     // AC-3: the exact page: the daily note's sections byte for byte, the open groups and the balance through today-1.
+    // Job 584 AC-18: the briefing keeps the prose form of the daily note's sections, while a new daily note is now
+    // bullet form; the same lines, each in its own form.
+    private string ProseDaily()
+    {
+        StringBuilder text = new StringBuilder();
+        text.Append("# ").Append(DailyNote.NameFor(Today)).Append('\n');
+        DailyNote.AppendSections(text, Todos(), Calendar(), null, Today, DailyNoteForm.Prose);
+        return text.ToString();
+    }
+
     [Fact]
     public void Compose_FullPage_ExactText()
     {
@@ -88,8 +100,7 @@ public sealed class BriefingTests : IDisposable
 
         string text = Compose();
 
-        string daily = DailyNote.Compose(Todos(), Calendar(), null, Today);
-        Assert.StartsWith(daily, text, StringComparison.Ordinal);
+        Assert.StartsWith(ProseDaily(), text, StringComparison.Ordinal);
         Assert.Equal(
             "# 2026-11-13\n\n## Appointments\n- No appointments.\n\n## Todos\n- call Anna\n\n## Follow-ups\n- No follow-ups due.\n\n## To review\n- Nothing to review.\n\n## Open checkpoint\n"
             + "- 2026-11-12: #12 A, C line\n\n## Flexitime balance\n- -4:00 through 2026-11-12.\n",
@@ -204,7 +215,7 @@ public sealed class BriefingTests : IDisposable
             "\n\n## Follow-ups\n- Bob: contract\uFFFD draft (due 2026-11-11)\n- Anna Schmidt: send the slides\n\n## To review\n- Nothing to review.\n\n## Open checkpoint\n",
             text,
             StringComparison.Ordinal);
-        Assert.StartsWith(DailyNote.Compose(Todos(), Calendar(), null, Today), text, StringComparison.Ordinal);
+        Assert.StartsWith(ProseDaily(), text, StringComparison.Ordinal);
         Assert.DoesNotContain("Cleo", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Dora", text, StringComparison.Ordinal);
     }
@@ -219,7 +230,7 @@ public sealed class BriefingTests : IDisposable
         File.WriteAllText(Path.Combine(root, TodoStore.FileName), "{ broken");
         string text = Compose();
         Assert.Contains("\n\n## Follow-ups\n- Can't read todos.json.\n\n## To review\n- Nothing to review.\n\n## Open checkpoint\n", text, StringComparison.Ordinal);
-        Assert.StartsWith(DailyNote.Compose(Todos(), Calendar(), null, Today), text, StringComparison.Ordinal);
+        Assert.StartsWith(ProseDaily(), text, StringComparison.Ordinal);
     }
 
     [Theory]

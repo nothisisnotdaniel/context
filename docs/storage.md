@@ -286,3 +286,15 @@ Read this before you change how notes, subpages, templates, attachments or todos
     contrast pair and the focus ring on its cards at least 4.5:1, `ThemePresetsTests`). It is chosen as
     `"appearance":{"theme":"preset:<slug>"}` (`ThemeChoice.Preset`; no clash with `custom:<slug>`); a preset value
     the app doesn't ship resolves to System. Presets are read-only: New theme… copies one into `themes/`.
+  - **Outline notes** (job 584, `OutlineNotes.cs`): `OutlineNotesStore` keeps `<root>/outline-notes.json`,
+    `{"outline":["<full name>", …]}` (distinct names, each `RecentNotes.IsValidName`; order carries no meaning), the
+    notes the desktop editor opens in outline mode. It holds names only, never note text, and the flag is never
+    written into a note. Read through `BoundedFile` (1 MiB, `NameListFile.Read`); written through `PrivateFile` (0600,
+    temp file + move, `NameListFile.Write`). Unlike `pinned.json` a broken, foreign-shaped or oversized file reads as
+    empty (every note opens as prose) and is never overwritten: `Write` throws an `IOException` and leaves its bytes
+    (`NameListFile.TryRead` is null for such a file, `[]` for a missing one). Pure steps `OutlineNotes.Add`, `Remove`,
+    `Renamed` (the note and its `name/…` subpages), `Removed` (the same, dropped) and `IsBodyEmpty(text, name)` (only
+    blank lines after a `# <name or last part>` title line); `Change(step)` writes only when the list changes.
+    `DailyNote.Ensure` adds a daily note it creates (best effort: a failed write still returns `Created`); the desktop
+    adds New note, New subpage and link-created notes, carries the flag on rename and move and drops it on delete,
+    merge and seal (`DesktopActions`), never for a sensitive note.

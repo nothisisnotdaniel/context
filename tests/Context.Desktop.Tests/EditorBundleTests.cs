@@ -1795,3 +1795,315 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         };
     }
 }
+
+// Job 584: outline notes in the bundled editor (AC-3 to AC-12, AC-14, AC-17), run in Jint over the DOM-free hooks. ⟦
+// marks the caret; "type:<text>" in a key list types the text through the input rules.
+public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposable
+{
+    private readonly EditorBundle bundle;
+    private readonly string parent;
+    private readonly string root;
+
+    public OutlineBundleTests(EditorBundle bundle)
+    {
+        this.bundle = bundle;
+        parent = Path.Combine(Path.GetTempPath(), "context-outline-bundle-" + Guid.NewGuid().ToString("N"));
+        root = Path.Combine(parent, "Context");
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(parent))
+        {
+            Directory.Delete(parent, recursive: true);
+        }
+    }
+
+    // AC-3: an empty body or exactly one lossless bullet list after the title and the attribute block.
+    [Theory]
+    [InlineData("# N\n", true)]
+    [InlineData("# N", true)]
+    [InlineData("", true)]
+    [InlineData("# N\n- a\n", true)]
+    [InlineData("- a\n  - b\n", true)]
+    [InlineData("# N\nstatus:: open\n\n- a\n", true)]
+    [InlineData("# N\n- a\n\n  more\n", true)]
+    [InlineData("# N\n- ## H\n  - child\n", true)]
+    [InlineData("# N\n- a\n- ```js\n  x\n  ```\n", true)]
+    [InlineData("# N\npara\n", false)]
+    [InlineData("# N\n## H\n- a\n", false)]
+    [InlineData("# N\n- a\n\n# h\n", false)]
+    [InlineData("# N\n- a\n\npara\n", false)]
+    [InlineData("# N\n1. a\n", false)]
+    [InlineData("# N\n- a\n\n\n- b\n", false)]
+    [InlineData("# N\n* a\n", false)]
+    public void IsOutlineBody(string markdown, bool outline)
+    {
+        Assert.Equal(outline ? "true" : "false", bundle.Json($"ContextEditor.isOutlineBody({Js(markdown)}, \"N\")"));
+    }
+
+    // AC-3: a flagged note whose body is not one bullet list opens as prose, unchanged and clean.
+    [Fact]
+    public void Opened_FlaggedProse_OpensAsProse()
+    {
+        Opened opened = Open("# N\nprose\n", true);
+
+        Assert.False(opened.Outline);
+        Assert.Equal("# N\nprose\n", opened.Markdown);
+        Assert.False(opened.Dirty);
+    }
+
+    // AC-3: a flagged bullet list opens in outline mode, an unflagged one as prose.
+    [Fact]
+    public void Opened_FlaggedList_OpensAsOutline_UnflaggedAsProse()
+    {
+        Assert.True(Open("# N\n- a\n  - b\n", true).Outline);
+        Assert.False(Open("# N\n- a\n  - b\n", false).Outline);
+        Assert.Equal("# N\n- a\n  - b\n", Open("# N\n- a\n  - b\n", true).Markdown);
+    }
+
+    // AC-4: an empty outline note shows one empty bullet with the caret in it; unchanged it saves the same bytes.
+    [Theory]
+    [InlineData("# N\n")]
+    [InlineData("# N")]
+    public void Opened_EmptyOutline_OneBullet_CaretInIt_Clean(string markdown)
+    {
+        Opened opened = Open(markdown, true);
+
+        Assert.True(opened.Outline);
+        Assert.Equal(1, opened.Bullets);
+        Assert.True(opened.CaretInBullet);
+        Assert.False(opened.Dirty);
+        Assert.Equal(markdown, opened.Markdown);
+    }
+
+    // AC-5: Enter at the end makes an empty sibling, in the middle it splits; Shift-Enter breaks the line in the
+    // bullet.
+    [Theory]
+    [InlineData("- a⟦\n", "Enter", "- a\n- \n")]
+    [InlineData("- a⟦b\n", "Enter", "- a\n- b\n")]
+    [InlineData("- x\n  - a⟦\n", "Enter", "- x\n  - a\n  - \n")]
+    [InlineData("- a⟦b\n", "Shift-Enter", "- a\\\n  b\n")]
+    public void Enter_MakesASibling(string markdown, string key, string expected)
+    {
+        KeyResult result = Keys(markdown, key);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+    }
+
+    // AC-6: Tab and Shift-Tab move the bullet with its children; at the edges nothing changes but the key is handled.
+    [Theory]
+    [InlineData("- a\n- b⟦\n  - c\n", "Tab", "- a\n  - b\n    - c\n")]
+    [InlineData("- a\n  - b⟦\n    - c\n", "Shift-Tab", "- a\n- b\n  - c\n")]
+    [InlineData("- a⟦\n", "Tab", "- a\n")]
+    [InlineData("- a\n  - b\n  - c⟦\n", "Tab", "- a\n  - b\n    - c\n")]
+    [InlineData("- a⟦\n- b\n", "Shift-Tab", "- a\n- b\n")]
+    public void Tab_MovesTheSubtree(string markdown, string key, string expected)
+    {
+        KeyResult result = Keys(markdown, key);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+        Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), result.Undone);
+    }
+
+    // AC-6: inside a code block in a bullet, Tab and Shift-Tab still indent and outdent code (job 447).
+    [Fact]
+    public void Tab_InCodeInABullet_IndentsCode()
+    {
+        Assert.Equal("- a\n- ```js\n  x  \n  ```\n", Keys("- a\n- ```js\n  x⟦\n  ```\n", "Tab").Markdown);
+        Assert.Equal("- a\n- ```js\n  x\n  ```\n", Keys("- a\n- ```js\n  \tx⟦\n  ```\n", "Shift-Tab").Markdown);
+    }
+
+    // AC-7: Enter on an empty indented bullet outdents it; on an empty top-level bullet it is handled and changes
+    // nothing, so the list never ends.
+    [Fact]
+    public void Enter_OnEmptyBullet_OutdentsButNeverEndsTheList()
+    {
+        Assert.Equal("- a\n- \n", Keys("- a\n  - ⟦\n", "Enter").Markdown);
+
+        KeyResult top = Keys("- a\n- ⟦\n", "Enter");
+        Assert.Equal([true], top.Handled);
+        Assert.Equal("- a\n- \n", top.Markdown);
+
+        KeyResult typed = Keys("- ⟦\n", "type:x", "Enter", "type:y", "Tab", "Enter", "Enter", "Enter");
+        Assert.Equal("- x\n  - y\n- \n", typed.Markdown);
+    }
+
+    // AC-8: Backspace at a bullet's start joins its text to the bullet above, its children stay; at the first bullet
+    // nothing changes.
+    [Fact]
+    public void Backspace_JoinsWithTheBulletAbove()
+    {
+        Assert.Equal("- ab\n  - c\n", Keys("- a\n- ⟦b\n  - c\n", "Backspace").Markdown);
+
+        KeyResult first = Keys("- ⟦a\n- b\n", "Backspace");
+        Assert.Equal([true], first.Handled);
+        Assert.Equal("- a\n- b\n", first.Markdown);
+    }
+
+    // AC-9: Alt-Up / Alt-Down swap the bullet with its children; at the first / last sibling nothing changes; each move
+    // is one undo step.
+    [Fact]
+    public void AltArrows_SwapSiblings_OneUndoStepEach()
+    {
+        KeyResult up = Keys("- a\n- b\n- c⟦\n", "Alt-ArrowUp", "Alt-ArrowUp");
+        Assert.Equal([true, true], up.Handled);
+        Assert.Equal("- c\n- a\n- b\n", up.Markdown);
+        Assert.Equal("- a\n- c\n- b\n", up.Undone);
+
+        KeyResult down = Keys("- a⟦\n  - c\n- b\n", "Alt-ArrowDown");
+        Assert.Equal("- b\n- a\n  - c\n", down.Markdown);
+        Assert.Equal("- a\n  - c\n- b\n", down.Undone);
+
+        Assert.Equal("- a\n- b\n", Keys("- ⟦a\n- b\n", "Alt-ArrowUp").Markdown);
+        Assert.Equal("- a\n- b\n", Keys("- a\n- ⟦b\n", "Alt-ArrowDown").Markdown);
+    }
+
+    // AC-10: n non-empty pasted lines are n sibling bullets at the caret's level; markers are not doubled.
+    [Theory]
+    [InlineData("- a\n  - ⟦\n", "x\n\n- y\n", "- a\n  - x\n  - y\n")]
+    [InlineData("- a⟦\n", "x\ny\n", "- a\n- x\n- y\n")]
+    [InlineData("- a⟦\n", "- x\r\n* y\r\n+ z\r\n", "- a\n- x\n- y\n- z\n")]
+    public void Paste_LinesBecomeSiblings(string markdown, string text, string expected)
+    {
+        Assert.Equal(Js(expected), bundle.Json($"ContextEditor.outlinePastedMarkdown({Js(markdown)}, {Js(text)})"));
+    }
+
+    // AC-10: a single line is left to the usual paste.
+    [Fact]
+    public void Paste_OneLine_IsTheUsualPaste()
+    {
+        Assert.Equal("null", bundle.Json($"ContextEditor.outlinePastedMarkdown({Js("- a⟦\n")}, \"x\")"));
+    }
+
+    // AC-11: typed block syntax stays inside the bullet; the note stays one bullet list.
+    [Theory]
+    [InlineData("type:# x", "- a\n- ## x\n")]
+    [InlineData("type:```js ", "- a\n- ```js\n  \n  ```\n")]
+    [InlineData("type:| a | b |", "- a\n- | a | b |\n")]
+    [InlineData("type:[ ] x", "- a\n- [ ] x\n")]
+    [InlineData("type:- [ ] x", "- a\n- [ ] x\n")]
+    [InlineData("type:> ", "- a\n- > \n")]
+    public void Typed_BlockSyntax_StaysInTheBullet(string key, string expected)
+    {
+        Assert.Equal(expected, Keys("- a\n- ⟦\n", key).Markdown);
+        Assert.Equal("true", bundle.Json($"ContextEditor.isOutlineBody({Js("# N\n" + expected)}, \"N\")"));
+    }
+
+    // AC-11: a fence typed in a bullet, Mermaid too, keeps its content under the bullet.
+    [Theory]
+    [InlineData("```js")]
+    [InlineData("```mermaid")]
+    public void Typed_Fence_StaysInTheBullet(string fence)
+    {
+        KeyResult result = Keys("- a\n- ⟦\n", "type:" + fence, "Enter", "type:x");
+
+        Assert.Equal("- a\n- " + fence + "\n  x\n  ```\n", result.Markdown);
+    }
+
+    // AC-11: a heading bullet with a child round-trips byte for byte.
+    [Fact]
+    public void HeadingBullet_RoundTrips()
+    {
+        Assert.Equal("- ## H\n  - child\n", bundle.Call("roundTrip", "- ## H\n  - child\n"));
+    }
+
+    // AC-12: prose notes keep today's keys: Enter on an empty bullet ends the list, Alt-Up is not handled.
+    [Fact]
+    public void Prose_KeysUnchanged()
+    {
+        Assert.Equal("- a\n", ProseKeys("- a\n- ⟦\n", "Enter").Markdown);
+
+        KeyResult alt = ProseKeys("- a\n- b⟦\n", "Alt-ArrowUp");
+        Assert.Equal([false], alt.Handled);
+        Assert.Equal("- a\n- b\n", alt.Markdown);
+    }
+
+    // AC-14: a new daily note's bullet form is one bullet list that round-trips in the editor.
+    [Fact]
+    public void DailyNote_Format_IsAnOutlineBody()
+    {
+        Directory.CreateDirectory(root);
+        string text = DailyNote.Compose(
+            new TodoStore(root), new CalendarStore(root, TimeZoneInfo.Utc), null, new DateOnly(2026, 11, 14));
+
+        AssertOutline(text, "2026-11-14");
+    }
+
+    // AC-17: after the day's end and the standup the new daily note is still one bullet list that round-trips.
+    [Fact]
+    public void DailyNote_AfterCloseDayAndStandup_IsAnOutlineBody()
+    {
+        DateOnly day = new DateOnly(2026, 11, 14);
+        string times = Path.Combine(parent, "Times");
+        Directory.CreateDirectory(times);
+        File.WriteAllText(
+            Path.Combine(times, "2026-11-14.json"),
+            "{\"entries\":[{\"kind\":\"arrival\",\"time\":\"08:00\"},"
+            + "{\"kind\":\"checkpoint\",\"time\":\"08:00\",\"name\":\"A\",\"workItem\":12},"
+            + "{\"kind\":\"leaving\",\"time\":\"12:00\"}]}");
+        DateTime clock = new DateTime(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc);
+        TodoStore todos = new TodoStore(root, () => clock = clock.AddMinutes(1));
+        CalendarStore calendar = new CalendarStore(root, TimeZoneInfo.Utc);
+        DayEnd dayEnd = new DayEnd(new NoteStore(root), todos, calendar, null, times, null);
+        DailyNote.Ensure(new NoteStore(root), day, () => DailyNote.Compose(todos, calendar, null, day));
+        todos.Add("Task", day);
+
+        Assert.Equal(DayEndKind.Done, dayEnd.CloseDay(day).Kind);
+        Assert.Equal(DayEndKind.Done, dayEnd.RefreshStandup(day, TimeZoneInfo.Utc).Kind);
+
+        string text = File.ReadAllText(Path.Combine(root, "2026-11-14.md"));
+        Assert.Contains("- ## Worked\n", text, StringComparison.Ordinal);
+        Assert.Contains("- ## Moved to tomorrow\n  - Task\n", text, StringComparison.Ordinal);
+        Assert.Contains("- ## Standup\n", text, StringComparison.Ordinal);
+        AssertOutline(text, "2026-11-14");
+        AssertOutline(File.ReadAllText(Path.Combine(root, "2026-11-15.md")), "2026-11-15");
+    }
+
+    private void AssertOutline(string text, string name)
+    {
+        Assert.Equal("true", bundle.Json($"ContextEditor.isOutlineBody({Js(text)}, {Js(name)})"));
+        Assert.Equal(text, JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.roundTrip({Js(text)}, {Js(name)})")));
+        Opened opened = Open(text, true, name);
+        Assert.True(opened.Outline);
+        Assert.Equal(text, opened.Markdown);
+        Assert.False(opened.Dirty);
+    }
+
+    private sealed record KeyResult(List<bool> Handled, string Markdown, string Undone);
+
+    private sealed record Opened(bool Outline, string Markdown, int Bullets, bool CaretInBullet, bool Dirty);
+
+    private KeyResult Keys(string markdown, params string[] keys) => Sequence("outlineKeySequenceMarkdown", markdown, keys);
+
+    private KeyResult ProseKeys(string markdown, params string[] keys) => Sequence("keySequenceMarkdown", markdown, keys);
+
+    private KeyResult Sequence(string hook, string markdown, string[] keys)
+    {
+        using JsonDocument doc = JsonDocument.Parse(bundle.Json(
+            $"ContextEditor.{hook}({Js(markdown)}, {JsonSerializer.Serialize(keys)})"));
+        JsonElement result = doc.RootElement;
+        return new KeyResult(
+            result.GetProperty("handled").EnumerateArray().Select(e => e.GetBoolean()).ToList(),
+            result.GetProperty("markdown").GetString()!,
+            result.GetProperty("undone").GetString()!);
+    }
+
+    private Opened Open(string markdown, bool outline, string name = "N")
+    {
+        string json = JsonSerializer.Deserialize<string>(bundle.Json(
+            $"ContextEditor.openedJson({Js(markdown)}, {Js(name)}, {(outline ? "true" : "false")})"))!;
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement result = doc.RootElement;
+        return new Opened(
+            result.GetProperty("outline").GetBoolean(),
+            result.GetProperty("markdown").GetString()!,
+            result.GetProperty("bullets").GetInt32(),
+            result.GetProperty("caretInBullet").GetBoolean(),
+            result.GetProperty("dirty").GetBoolean());
+    }
+
+    private static string Js(string text) => JsonSerializer.Serialize(text);
+}

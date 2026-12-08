@@ -46,3 +46,30 @@ system, else `default`, so `cream`, whose diagrams sit on its light cards, too);
 `default`. Drawn diagrams are not redrawn on a change. Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` is typed first; the key runs `editorKeys`, then `baseKeymap`)
 and `typedAtMarkdown` (`⟦ ⟧` mark the selection, a lone `⟦` the caret), `changedCodeBlocksJson`, `tokensJson`,
 `languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a promise.
+
+## Outline notes
+
+Outline notes (job 584): `mount(element, markdown, dotnet, images, name, outline)` opens a note in outline mode when
+`outline` is true (`NoteEditor` passes `State.IsOutline(name)`, never for a sensitive note) and `isOutlineBody(markdown,
+name)` (`markdown.js`) holds: the body after the hidden title and the attribute block is empty or exactly one bullet
+list that round-trips losslessly. Any other body opens as prose; nothing is written and the flag stays. An empty
+body opens as one empty bullet with the caret in it (`emptyOutline`) and saves back as the empty body
+(`serializeOutline`), so opening and leaving it changes nothing; the body gets class `outline-note`. In outline mode
+`outlinePlugin` (an `appendTransaction` that wraps any top-level block into the list) and `keymap(outlineKeys())` run
+in front of `editorKeys`: Enter at a bullet's end makes an empty sibling, in the middle splits it; Enter on an empty
+indented bullet outdents it, on an empty top-level bullet it is handled and changes nothing (the list never ends);
+Shift-Enter is a hard break in the bullet; Tab / Shift-Tab sink / lift the bullet with its children (no previous
+sibling or top level: handled, no change; inside a code block the job 447 code indent runs first); Backspace at a
+bullet's start joins its text to the bullet above (children stay; at the first bullet no change); Alt-ArrowUp /
+Alt-ArrowDown swap the bullet with its children with its sibling (one undo step; none at the edges). Pasting plain
+text with two or more non-empty lines (`outlinePaste`, after smart paste's table and link handling) inserts one
+sibling bullet per line at the caret's level (a leading `- `, `* ` or `+ ` is dropped, blank lines too). The block
+input rules don't wrap a bullet's first paragraph (`notFirstInItem`), so typed `# `, fences, `> ` and `[ ] ` stay
+inside the bullet; `list_item` content is `block+` (`schema.js`), so `- ## Heading` and a fenced block under a bullet
+parse and save indented two spaces. Prose notes keep every key as before (Alt-ArrowUp is not bound there). The More
+actions item `outline-note` (`Outline note`, `menuitemcheckbox`) shows checked on an outline note and, on a prose
+note, unchecked only while its body is empty; choosing it saves unsaved text first, calls
+`Actions.SetOutline(name, bool)` and remounts. Jint test hooks: `isOutlineBody`, `outlineKeySequenceMarkdown(markdown,
+keys)` (as `keySequenceMarkdown`, outline keymap first; a `type:<text>` key types through the input rules),
+`outlinePastedMarkdown(markdown, text)` (null when the usual paste runs) and `openedJson(markdown, name, outline)`
+(`{outline, markdown, bullets, caretInBullet, dirty}`).

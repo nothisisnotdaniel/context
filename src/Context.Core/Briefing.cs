@@ -67,7 +67,7 @@ internal static class Briefing
     {
         StringBuilder text = new StringBuilder();
         text.Append("# ").Append(DailyNote.NameFor(today)).Append('\n');
-        DailyNote.AppendSections(text, todos, calendar, feed, today);
+        DailyNote.AppendSections(text, todos, calendar, feed, today, DailyNoteForm.Prose);
         AppendFollowUps(text, todos, today);
         AppendReviews(text, reviews, today);
         AppendOpenCheckpoint(text, timesFolder, today);

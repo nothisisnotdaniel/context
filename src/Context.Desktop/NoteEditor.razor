@@ -193,6 +193,15 @@
     [Parameter]
     public bool Sensitive { get; set; }
 
+    // Job 584: the editor opens in outline mode for a plain note listed in outline-notes.json; never a sensitive one.
+    private bool Outline => !Sensitive && State.IsOutline(Name);
+
+    /// <summary>
+    /// True when the open plain note's text, as last read or saved, has nothing after its title line (job 584): only
+    /// then may it become an outline note. Known by the time <see cref="OnOutline"/> is called after a mount.
+    /// </summary>
+    public bool OpenedBodyEmpty => !Sensitive && opened is { } note && OutlineNotes.IsBodyEmpty(note.Text, Name);
+
     /// <summary>Called when the open sensitive note sat unused for too long; the parent saves and locks it.</summary>
     [Parameter]
     public EventCallback OnIdle { get; set; }
@@ -422,7 +431,7 @@
 
         try
         {
-            await Interop.MountAsync(host, note.Text, await State.InlineImages(note.Target, note.Text), Name);
+            await Interop.MountAsync(host, note.Text, await State.InlineImages(note.Target, note.Text), Name, Outline);
             opened = note;
             dirty = false;
             await LoadAttributesAsync();
@@ -454,7 +463,8 @@
         CancelTitleFetches();
         try
         {
-            await Interop.MountAsync(host, saved.Text, Sensitive ? [] : await State.InlineImages(saved.Target, saved.Text), Name);
+            await Interop.MountAsync(
+                host, saved.Text, Sensitive ? [] : await State.InlineImages(saved.Target, saved.Text), Name, Outline);
             opened = saved;
             dirty = false;
             ShowStatus(string.Empty, string.Empty);
@@ -542,7 +552,7 @@
 
             // A sensitive note shows no images: nothing next to it is read.
             IReadOnlyList<InlineImage> images = Sensitive ? [] : await State.InlineImages(note.Target, note.Text);
-            await Interop.MountAsync(host, note.Text, images, Name);
+            await Interop.MountAsync(host, note.Text, images, Name, Outline);
             opened = note;
             mounted = true;
             loadingAfterMount = true;

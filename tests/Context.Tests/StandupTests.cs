@@ -227,7 +227,9 @@ public sealed class StandupTests : IDisposable
         string text = Compose(feed);
 
         string daily = DailyNote.Compose(Todos(), Calendar(), feed, Today);
-        string appointments = daily.Split("## Appointments\n")[1].Split("\n## Todos")[0];
+        // Job 584: the daily note is bullet form; its appointment lines are children two spaces in.
+        string appointments = string.Concat(daily.Split("- ## Appointments\n")[1].Split("- ## Todos\n")[0]
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line[2..] + "\n"));
         Assert.Equal(
             "- 09:30-09:45 Standup (Room)\n- Can't read calendar/bad.ics.\n- Can't download the Exchange calendar (HTTP 404).\n",
             appointments);
@@ -307,9 +309,33 @@ public sealed class StandupTests : IDisposable
         Assert.Equal(DayEndKind.Done, second.Kind);
         Assert.False(second.Changed);
         Assert.Equal(once, File.ReadAllBytes(path));
+        // Job 584 AC-16: on the new (bullet-form) daily note the standup is one bullet, its labels children and their
+        // lines grandchildren, blank lines dropped.
+        string nested = string.Concat(Compose().Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => (line.StartsWith("- ", StringComparison.Ordinal) ? "    " : "  - ") + line + "\n"));
         Assert.Equal(
-            DailyNote.Compose(Todos(), Calendar(), null, Today) + "\n## Standup\n\n" + Compose(),
+            DailyNote.Compose(Todos(), Calendar(), null, Today) + "- ## Standup\n" + nested,
             File.ReadAllText(path));
+        Assert.StartsWith(
+            "  - Yesterday (2026-11-13)\n    - No Times bookings in the last 7 days.\n  - Today\n",
+            nested,
+            StringComparison.Ordinal);
+    }
+
+    // Job 584 AC-16: an existing standup bullet is replaced in place; the bullets around it keep their order.
+    [Fact]
+    public void RefreshStandup_BulletNote_ReplacesOnlyItsBullet()
+    {
+        WriteFile("2026-11-16.md", "# 2026-11-16\n- ## Standup\n  - old\n    - line\n- ## Notes\n  - keep\n");
+        DayEnd dayEnd = new DayEnd(new NoteStore(root), Todos(), Calendar(), null, times, null);
+
+        Assert.Equal(DayEndKind.Done, dayEnd.RefreshStandup(Today, Zone).Kind);
+
+        string text = File.ReadAllText(Path.Combine(root, "2026-11-16.md"));
+        Assert.StartsWith("# 2026-11-16\n- ## Standup\n  - Yesterday (2026-11-13)\n", text, StringComparison.Ordinal);
+        Assert.EndsWith("    - Nothing blocked.\n- ## Notes\n  - keep\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("old", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n\n", text, StringComparison.Ordinal);
     }
 
     // AC-8: an existing section is replaced up to the next heading; the rest stays byte for byte, CRLF line ends kept.

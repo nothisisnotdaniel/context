@@ -147,13 +147,16 @@ internal sealed class EditorInterop
     /// <summary>
     /// Opens <paramref name="markdown"/> in a new editor inside <paramref name="element"/>, showing the
     /// <paramref name="images"/> (already checked by <see cref="NoteAttachments.TryResolve"/>) inline. A first line
-    /// <c># &lt;title&gt;</c> matching <paramref name="name"/> is not shown and is saved back unchanged.
+    /// <c># &lt;title&gt;</c> matching <paramref name="name"/> is not shown and is saved back unchanged. With
+    /// <paramref name="outline"/> (job 584) a body that the editor's <c>isOutlineBody</c> accepts opens in outline
+    /// mode; any other body opens as prose.
     /// </summary>
-    public async Task MountAsync(ElementReference element, string markdown, IReadOnlyList<InlineImage> images, string name)
+    public async Task MountAsync(
+        ElementReference element, string markdown, IReadOnlyList<InlineImage> images, string name, bool outline)
     {
         self ??= DotNetObjectReference.Create(this);
         host = element;
-        await js.InvokeVoidAsync("ContextEditor.mount", element, markdown, self, images, name);
+        await js.InvokeVoidAsync("ContextEditor.mount", element, markdown, self, images, name, outline);
     }
 
     /// <summary>

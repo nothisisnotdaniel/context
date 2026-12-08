@@ -448,7 +448,13 @@ public sealed class SensitiveFlowTests : IDisposable
         Assert.Equal("# Plan\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
         Assert.Empty(cut.FindAll("li.note .locked"));
         cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
-        Assert.Equal(["Rename", "Delete", "History", "Pinned", "New subpage", "Move", "Open in default editor", "Export", "Share", "Mark sensitive"], await MenuLabelsAsync(cut));
+        // Job 584: the plain note has only its title, so Outline note is offered.
+        Assert.Equal(
+            [
+                "Rename", "Delete", "History", "Pinned", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
+                "Share", "Mark sensitive",
+            ],
+            await MenuLabelsAsync(cut));
         Assert.Equal(1, data.Keys.Agrees);
     }
 
@@ -505,7 +511,13 @@ public sealed class SensitiveFlowTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
 
-        Assert.Equal(["Rename", "Delete", "History", "Pinned", "New subpage", "Move", "Open in default editor", "Export", "Share"], await MenuLabelsAsync(cut));
+        // Job 584: the note has only its title, so Outline note is offered.
+        Assert.Equal(
+            [
+                "Rename", "Delete", "History", "Pinned", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
+                "Share",
+            ],
+            await MenuLabelsAsync(cut));
         Assert.Empty(cut.FindAll(".sensitive-entry"));
         Assert.Empty(cut.FindAll("button.sensitive-setup-open"));
         Assert.Empty(cut.FindAll("button.sensitive-restore-open"));
