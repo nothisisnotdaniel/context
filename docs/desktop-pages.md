@@ -393,10 +393,10 @@ one, else null (the button is disabled). A step runs like `RequestOpen`: `KeptUn
 `Discard changes to <name>?` dialog with the step in `pendingStep` (Discard steps and moves the position, Keep editing
 clears it and the position stays). A step clears `Back to search` like any opening and opens the note at the top. The
 layout div's `@onmouseup` maps `MouseEventArgs.Button` 3 to Back and 4 to Forward (other buttons render nothing);
-none of them acts while the discard, delete or another dialog, the palette or the quick switcher is shown. Its
-`@onmouseup:preventDefault` is set for every button, since Blazor can't prevent per button; a mouse up has no other
-default action in the web view, and preventing it keeps WebView2's own history navigation on the side buttons from
-reloading the page.
+none of them acts while an action runs or the discard, delete or another dialog, the palette or the quick switcher is
+shown. Its `@onmouseup:preventDefault` is set for every button, since Blazor can't prevent per button; a mouse up
+has no other default action in the web view, and preventing it keeps WebView2's own history navigation on the side
+buttons from reloading the page.
 
 ## More actions menu
 

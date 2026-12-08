@@ -30,9 +30,7 @@ internal sealed class NoteTrail
         }
 
         entries.RemoveRange(position + 1, entries.Count - position - 1);
-        // Inserted at the end: the desktop's writing-call guard (DesktopSourceTests) reads a list's add call by its
-        // name as a store write, and this list is memory only.
-        entries.Insert(entries.Count, name);
+        entries.Add(name);
         if (entries.Count > MaxEntries)
         {
             entries.RemoveRange(0, entries.Count - MaxEntries);

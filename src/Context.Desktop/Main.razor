@@ -1434,7 +1434,7 @@ else
 
     private async Task Step(NoteTrail.Target? target)
     {
-        if (target is null || discarding || deleting || marking || unsealing || sharing || paletteOpen || switcherOpen)
+        if (target is null || running || discarding || deleting || marking || unsealing || sharing || paletteOpen || switcherOpen)
         {
             return;
         }

@@ -1066,6 +1066,7 @@ public sealed class DesktopSourceTests
             // 455: Bar.Clear( empties the status bar (StatusBar, in memory), never a store or the data folder.
             text = Regex.Replace(text, @"\bBar\.Clear\(", string.Empty);
 
+            // Job 582: the note trail appends to its own in-memory list of names; it touches no store or file.
             // The adapter records observations, undo steps and recovery locations in memory.
             // Its two managed moves use held Windows directories and require a free destination.
             (string Call, int Count)[] fileOperations = file switch
@@ -1076,6 +1077,7 @@ public sealed class DesktopSourceTests
                     [("changes.Add(new(() => RemoveAt", 1), ("changes.Add(new(() =>", 1), ("changes.Add(new(Undo,", 1), ("changes.Clear();", 2),
                         ("absent.Add(path);", 1), ("absent.Add(to + child[from.Length..]);", 1), ("absent.Add(from);", 1),
                         ("readable.Add(location.Path);", 1), ("entries.Clear();", 1), ("absent.Clear();", 1)],
+                "src/Context.Desktop/NoteTrail.cs" => [("entries.Add(name);", 1)],
                 _ => [],
             };
             foreach ((string operation, int count) in fileOperations)
