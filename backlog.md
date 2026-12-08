@@ -176,6 +176,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#334](backlog/334-fix-flaky-sensitiveflowtests-markandmakeplain-dirt.md) Fix flaky SensitiveFlowTests.MarkAndMakePlain_Dirty_AskToSaveFirst test → 531-flaky-test-334.4747ae7b8b9b4d718a51be7c68a03175
 - [x] [#335](backlog/335-fix-flaky-open-anyroute-putsitfirst-once.md) Fix flaky Open_AnyRoute_PutsItFirst_Once test → 533-flaky-test-335.61c99a1effbf41dd979e6da4d08b1f56
 - [x] [#353](backlog/353-fix-flaky-record-whileanotheractionisbusy-stilllis.md) Fix flaky Record_WhileAnotherActionIsBusy_StillListed test → 534-flaky-test-353.feb66299f8b74386a2baa8c401e6d4fe
+- [ ] [#566](backlog/566-readable-text-in-cream-cards-todos.md) Readable text in Cream cards (todos, right sidebar)
 - [ ] [#22](backlog/022-concurrent-todo-writes.md) Concurrent todo writes
 - [ ] [#354](backlog/354-merge-notes-refuse-the-delete-when.md) Merge notes: refuse the delete when the second history save fails
 - [ ] [#263](backlog/263-show-the-error-when-saving-on.md) Show the error when saving on window close fails
