@@ -11,6 +11,7 @@
     "accent": "#9f362d",
     "accent-strong": "#9f362d",
     "selected-row": "#e0d9cc",
-    "tag-bg": "#dde3ea"
+    "tag-bg": "#dde3ea",
+    "yellow": "#7a5600"
   }
 }

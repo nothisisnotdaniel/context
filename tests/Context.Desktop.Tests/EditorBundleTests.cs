@@ -1685,6 +1685,38 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(Js(expected), bundle.Json($"ContextEditor.themeCss({arguments})"));
     }
 
+    // 583 AC-1: THEME_KEYS is ThemeColours.Keys in the same order: every key given (in reverse order) comes out once, in
+    // Keys order, and nothing else does.
+    [Fact]
+    public void ThemeCss_KeysAreThemeColoursKeys_InOrder()
+    {
+        string colours = "{ " + string.Join(", ", ThemeColours.Keys.Reverse().Append("code-bg").Select(k => $"\"{k}\": \"#010203\"")) + " }";
+
+        string css = JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.themeCss(\"light\", {{ colours: {colours} }})"))!;
+
+        string expected = ":root[data-theme=\"light\"] {" + string.Concat(ThemeColours.Keys.Select(k => $" --{k}: #010203;")) + " }\n";
+        Assert.Equal(expected, css);
+    }
+
+    // 583 AC-4: the new keys are emitted on the same selectors as the other keys (Cream's frame, card and bar blocks);
+    // an invalid value is dropped.
+    [Fact]
+    public void ThemeCss_NewKeys_SameSelectors_InvalidDropped()
+    {
+        string arguments = "\"cream\", { colours: { \"sidebar-text\": \"#111111\", red: \"#222222\", yellow: \"#ffd60a; x\" }, "
+            + "cardColours: { \"todo-text\": \"#333333\", yellow: \"#7a5600\", red: \"red\" } }";
+
+        string css = JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.themeCss({arguments})"))!;
+
+        Assert.Equal(
+            ":root[data-theme=\"cream\"] { --sidebar-text: #111111; --red: #222222; }\n"
+                + ":root[data-theme=\"cream\"] .current-region, :root[data-theme=\"cream\"] .todos-region, "
+                + ":root[data-theme=\"cream\"] .dialog { --todo-text: #333333; --yellow: #7a5600; }\n"
+                + ":root[data-theme=\"cream\"] .layout.right-collapsed > .todos-region, :root[data-theme=\"cream\"] .top-bar "
+                + "{ --sidebar-text: #111111; --red: #222222; }\n",
+            css);
+    }
+
     // ---- 490: the sidebar widths ----
 
     // 490 AC-9: setSidebars sets --left-width and --right-width on the root element for integers in bounds and

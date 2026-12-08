@@ -1187,7 +1187,7 @@ public sealed class SettingsPanelTests : IDisposable
         IElement[] fields = cut.FindAll("input.theme-colour-field").ToArray();
         Assert.Equal(ThemeColours.Keys, fields.Select(f => f.GetAttribute("data-key") ?? "missing").ToArray());
         Assert.All(fields, f => Assert.Equal("color", f.GetAttribute("type")));
-        Assert.Equal("Links and focus", fields[7].ParentElement!.TextContent.Trim());
+        Assert.Equal("Links and focus", fields[9].ParentElement!.TextContent.Trim());
         Assert.Equal("#00aaff", cut.Find("input.theme-colour-field[data-key=\"accent\"]").GetAttribute("value"));
         Assert.Equal("#1e1e20", cut.Find("input.theme-colour-field[data-key=\"panel\"]").GetAttribute("value"));
         IElement[] cards = cut.FindAll("input.theme-card-colour-field").ToArray();
@@ -1295,8 +1295,14 @@ public sealed class SettingsPanelTests : IDisposable
 
         await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"text\"]", new ChangeEventArgs { Value = "#888888" });
 
+        // 583: the sidebar and todo text follow Text, so their pairs warn too.
         cut.WaitForAssertion(() => Assert.Equal(
-            ["Low contrast: Text on Background 3.5:1 (needs 4.5:1).", "Low contrast: Text on Panel 3.2:1 (needs 4.5:1)."],
+            [
+                "Low contrast: Text on Background 3.5:1 (needs 4.5:1).",
+                "Low contrast: Text on Panel 3.2:1 (needs 4.5:1).",
+                "Low contrast: Sidebar text on Background 3.5:1 (needs 4.5:1).",
+                "Low contrast: Todo text on Background 3.5:1 (needs 4.5:1).",
+            ],
             cut.FindAll("p.theme-contrast").Select(p => p.TextContent).ToArray()), Wait);
         Assert.All(cut.FindAll("p.theme-contrast"), p => Assert.Contains("yellow", p.ClassList));
         Assert.All(cut.FindAll("p.theme-contrast"), p =>
@@ -1305,6 +1311,109 @@ public sealed class SettingsPanelTests : IDisposable
             Assert.Equal("polite", p.ParentElement?.GetAttribute("aria-live"));
         });
         Assert.False(cut.Find("button.theme-save").HasAttribute("disabled"));
+    }
+
+    // 583 AC-7: one picker per key in Keys order, frame and cards, with the new keys' labels; a yellow on the Light
+    // base below 4.5:1 warns with its pair, on a line that keeps the class yellow.
+    [Fact]
+    public async Task Editor_NewKeys_LabelsInOrder_YellowWarns()
+    {
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+        await StaleClick.ClickAsync(cut, "button.base-theme-cream");
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Keys" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+
+        IElement[] fields = cut.FindAll("input.theme-colour-field").ToArray();
+        IElement[] cards = cut.FindAll("input.theme-card-colour-field").ToArray();
+        Assert.Equal(ThemeColours.Keys, fields.Select(f => f.GetAttribute("data-key") ?? "missing").ToArray());
+        Assert.Equal(ThemeColours.Keys, cards.Select(f => f.GetAttribute("data-key") ?? "missing").ToArray());
+        string Label(IElement field) => field.ParentElement!.TextContent.Trim();
+        (string Key, string Label)[] added =
+        [
+            ("sidebar-text", "Sidebar text"), ("todo-text", "Todo text"), ("red", "Red (errors)"), ("yellow", "Yellow (warnings)"),
+        ];
+        foreach ((string key, string label) in added)
+        {
+            Assert.Equal(label, Label(cut.Find($"input.theme-colour-field[data-key=\"{key}\"]")));
+            Assert.Equal("Cards: " + label, Label(cut.Find($"input.theme-card-colour-field[data-key=\"{key}\"]")));
+        }
+
+        Assert.Equal("#8a6100", cut.Find("input.theme-card-colour-field[data-key=\"yellow\"]").GetAttribute("value"));
+        Assert.Equal("#ff453a", cut.Find("input.theme-colour-field[data-key=\"red\"]").GetAttribute("value"));
+        Assert.Empty(cut.FindAll("p.theme-contrast"));
+        await StaleClick.ClickAsync(cut, "button.theme-cancel");
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("div.theme-editor")), Wait);
+
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+        await StaleClick.ClickAsync(cut, "button.base-theme-light");
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Bright" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"yellow\"]", new ChangeEventArgs { Value = "#ffd60a" });
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            ["Low contrast: Yellow on Background 1.4:1 (needs 4.5:1).", "Low contrast: Yellow on Panel 1.2:1 (needs 4.5:1)."],
+            cut.FindAll("p.theme-contrast").Select(p => p.TextContent).ToArray()), Wait);
+        Assert.All(cut.FindAll("p.theme-contrast"), p => Assert.Contains("yellow", p.ClassList));
+    }
+
+    // 583 AC-3: changing Text moves the untouched Sidebar text picker; once Sidebar text was changed it keeps its own
+    // value. Saving writes text and the changed sidebar text, never the untouched todo text.
+    [Fact]
+    public async Task Editor_DerivedPickers_FollowTextUntilChanged_SaveWritesOnlyChanged()
+    {
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+        await StaleClick.ClickAsync(cut, "button.base-theme-dark");
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Follow" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("div.theme-editor input.theme-colour-field")), Wait);
+        string Value(string key) => cut.Find($"input.theme-colour-field[data-key=\"{key}\"]").GetAttribute("value") ?? "missing";
+        Assert.Equal("#f5f5f7", Value("sidebar-text"));
+
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"text\"]", new ChangeEventArgs { Value = "#EEEEEE" });
+
+        cut.WaitForAssertion(() => Assert.Equal(["#eeeeee", "#eeeeee"], new[] { Value("sidebar-text"), Value("todo-text") }), Wait);
+
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"sidebar-text\"]", new ChangeEventArgs { Value = "#cccccc" });
+        cut.WaitForAssertion(() => Assert.Equal("#cccccc", Value("sidebar-text")), Wait);
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"text\"]", new ChangeEventArgs { Value = "#dddddd" });
+
+        cut.WaitForAssertion(() => Assert.Equal("#dddddd", Value("todo-text")), Wait);
+        Assert.Equal("#cccccc", Value("sidebar-text"));
+
+        await StaleClick.ClickAsync(cut, "button.theme-save");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Follow.", data.StatusBar.Text), Wait);
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("div.theme-editor")), Wait);
+        System.Text.Json.Nodes.JsonObject written = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ThemeFile("follow")))!["colours"]!.AsObject();
+        Assert.Equal(["text", "sidebar-text"], written.Select(p => p.Key).ToArray());
+        Assert.Equal("#dddddd", (string?)written["text"]);
+        Assert.Equal("#cccccc", (string?)written["sidebar-text"]);
+    }
+
+    // 583 AC-3: a theme whose only change is Text saves no derived key.
+    [Fact]
+    public async Task Editor_OnlyTextChanged_SavesNoDerivedKeys()
+    {
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+        await StaleClick.ClickAsync(cut, "button.base-theme-light");
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Text only" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"text\"]", new ChangeEventArgs { Value = "#101010" });
+        await WaitForTheme(c => c.Contains("\"sidebar-text\":\"#101010\"", StringComparison.Ordinal));
+
+        await StaleClick.ClickAsync(cut, "button.theme-save");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Text only.", data.StatusBar.Text), Wait);
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("div.theme-editor")), Wait);
+        Assert.Equal(new Dictionary<string, string> { ["text"] = "#101010" }, new ThemeStore(data.Root).Read("text-only")!.Colours);
+        System.Text.Json.Nodes.JsonObject written = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ThemeFile("text-only")))!["colours"]!.AsObject();
+        Assert.Equal(["text"], written.Select(p => p.Key).ToArray());
     }
 
     // 579 nit: the rename field starts with the cleaned, one-line name, not the raw name from the file.
