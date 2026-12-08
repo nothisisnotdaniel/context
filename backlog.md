@@ -177,6 +177,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#335](backlog/335-fix-flaky-open-anyroute-putsitfirst-once.md) Fix flaky Open_AnyRoute_PutsItFirst_Once test → 533-flaky-test-335.61c99a1effbf41dd979e6da4d08b1f56
 - [x] [#353](backlog/353-fix-flaky-record-whileanotheractionisbusy-stilllis.md) Fix flaky Record_WhileAnotherActionIsBusy_StillListed test → 534-flaky-test-353.feb66299f8b74386a2baa8c401e6d4fe
 - [x] [#566](backlog/566-readable-text-in-cream-cards-todos.md) Readable text in Cream cards (todos, right sidebar) → 581-cream-card-text.610b7cab13d245debd22b31045b738e1
+- [ ] [#561](backlog/561-tick-mark-in-checked-round-todo.md) Tick mark in checked round todo checkboxes
 - [ ] [#564](backlog/564-readable-contrast-warning-text-in-the.md) Readable contrast-warning text in the theme editor (after: #562)
 - [ ] [#565](backlog/565-scope-the-colour-input-css-rule.md) Scope the colour input CSS rule to Settings (after: #562)
 - [ ] [#567](backlog/567-finer-theme-colour-keys-sidebar-text.md) Finer theme colour keys (sidebar text, todo text, warning colours) (after: #566)
@@ -385,7 +386,6 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#558](backlog/558-card-layout-page-header-with-large.md) Card layout: page header with large title and pill actions (after: #554; #538; #539)
 - [ ] [#559](backlog/559-card-layout-two-line-todo-rows.md) Card layout: two-line todo rows with round checkboxes (after: #554)
 - [x] [#560](backlog/560-global-todos-show-twice-after-a.md) Global todos show twice after a meeting note is copied → 578-global-todo-duplicates.8bdf5f6f7bff4812b0a8822ef7633bf2
-- [ ] [#561](backlog/561-tick-mark-in-checked-round-todo.md) Tick mark in checked round todo checkboxes
 - [x] [#562](backlog/562-build-your-own-theme-from-an.md) Build your own theme from an existing one → 579-own-theme-builder.f700de74256847da80f18f1b4269bf8a
 - [x] [#563](backlog/563-dim-cream-theme-a-less-bright.md) Dim Cream theme, a less bright Cream (after: #562) → 580-dim-cream-theme.5ae6274987374c5db3cf4353544ea611
 - [ ] [#568](backlog/568-start-context-with-a-throwaway-settings.md) Start Context with a throwaway settings folder for visual checks
