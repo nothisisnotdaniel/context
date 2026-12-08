@@ -178,6 +178,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#353](backlog/353-fix-flaky-record-whileanotheractionisbusy-stilllis.md) Fix flaky Record_WhileAnotherActionIsBusy_StillListed test → 534-flaky-test-353.feb66299f8b74386a2baa8c401e6d4fe
 - [x] [#566](backlog/566-readable-text-in-cream-cards-todos.md) Readable text in Cream cards (todos, right sidebar) → 581-cream-card-text.610b7cab13d245debd22b31045b738e1
 - [x] [#538](backlog/538-back-and-forward-between-notes.md) Back and forward between notes → 582-back-forward-notes.ab86e514f63e49f189da69360855ffe5
+- [ ] [#569](backlog/569-outline-notes-every-line-is-a.md) Outline notes: every line is a bullet
 - [ ] [#541](backlog/541-collapse-bullet-lists-in-the-editor.md) Collapse bullet lists in the editor
 - [ ] [#556](backlog/556-card-layout-top-bar-as-a.md) Card layout: top bar as a frame row with a pill search field (after: #554; #538; #539)
 - [ ] [#557](backlog/557-card-layout-sidebar-icon-rows-with.md) Card layout: sidebar icon rows with foldable sections (after: #554; #538; #539)
@@ -389,7 +390,6 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#562](backlog/562-build-your-own-theme-from-an.md) Build your own theme from an existing one → 579-own-theme-builder.f700de74256847da80f18f1b4269bf8a
 - [x] [#563](backlog/563-dim-cream-theme-a-less-bright.md) Dim Cream theme, a less bright Cream (after: #562) → 580-dim-cream-theme.5ae6274987374c5db3cf4353544ea611
 - [ ] [#568](backlog/568-start-context-with-a-throwaway-settings.md) Start Context with a throwaway settings folder for visual checks
-- [ ] [#569](backlog/569-outline-notes-every-line-is-a.md) Outline notes: every line is a bullet
 
 ## Dropped with the terminal UI
 
