@@ -1213,7 +1213,8 @@ p.decision-clash button {
     flex: none;
 }
 
-/* The top bar: a slim bar flush to the top and the sides of the main region, icons on the right. */
+/* The top bar: a slim bar flush to the top and the sides of the main region, Back and Forward on the left (job 582),
+   the other icons on the right. */
 .top-bar {
     align-items: center;
     background: var(--panel);
@@ -1226,7 +1227,31 @@ p.decision-clash button {
 }
 
 .top-bar-start {
+    display: flex;
     flex: 1 1 auto;
+    gap: 2px;
+    padding: 2px 8px;
+}
+
+/* Job 582: Back and Forward, drawn like the icons on the right; disabled ones keep the global 0.5 opacity. */
+.top-bar-start button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    padding: 0;
+    color: var(--text);
+}
+
+.top-bar-start button:hover:not(:disabled) {
+    color: var(--accent-strong);
+}
+
+.top-bar-start button svg {
+    width: 18px;
+    height: 18px;
 }
 
 .top-bar-buttons {
@@ -1254,6 +1279,7 @@ p.decision-clash button {
     color: var(--accent-strong);
 }
 
+.top-bar-start button:focus-visible,
 .top-bar-buttons button:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 1px;

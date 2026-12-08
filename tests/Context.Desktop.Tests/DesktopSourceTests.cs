@@ -3325,10 +3325,10 @@ public sealed class DesktopSourceTests
         Assert.Contains("width: 18px;", svg);
         Assert.Contains("height: 18px;", svg);
         Assert.DoesNotContain("http", razor, StringComparison.Ordinal);
-        // Capture, Search (job 218), Today, Pick a day, and (job 213) the calendar's Previous and Next month arrows,
-        // which job 289 moved into DayPicker.razor.
+        // Back and Forward (job 582), Capture, Search (job 218), Today, Pick a day, and (job 213) the calendar's
+        // Previous and Next month arrows, which job 289 moved into DayPicker.razor.
         string picker = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "DayPicker.razor"));
-        Assert.Equal(4, Regex.Matches(razor, "stroke=\"currentColor\"").Count);
+        Assert.Equal(6, Regex.Matches(razor, "stroke=\"currentColor\"").Count);
         Assert.Equal(2, Regex.Matches(picker, "stroke=\"currentColor\"").Count);
         Assert.DoesNotContain("http", picker, StringComparison.Ordinal);
     }
@@ -4053,6 +4053,7 @@ public sealed class DesktopSourceTests
     // 577 AC-5: the icon buttons of the top bar and the notes bar and the sidebar toggles are round.
     [Theory]
     [InlineData(".top-bar-buttons button")]
+    [InlineData(".top-bar-start button")]
     [InlineData(".notes-bar-buttons button")]
     [InlineData(".sidebar-toggle")]
     public void Css_CardLayout_RoundIconButtons(string selector)

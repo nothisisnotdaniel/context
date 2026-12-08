@@ -11,7 +11,7 @@
     }
     else
     {
-        <div class="@LayoutClass" tabindex="-1" @ref="layout" @onkeydown="LayoutKey"
+        <div class="@LayoutClass" tabindex="-1" @ref="layout" @onkeydown="LayoutKey" @onmouseup="LayoutMouseUp" @onmouseup:preventDefault="true"
              @onpointermove="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, ResizeMove))"
              @onpointerup="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, EndResize))"
              @onpointercancel="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, EndResize))">
@@ -42,7 +42,9 @@
             }
             <main class="current-region">
                 <TopBar Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
-                        PageActionsDisabled="@(running || renaming || subpaging || moving)" OnPageAction="RunPageAction" />
+                        PageActionsDisabled="@(running || renaming || subpaging || moving)" OnPageAction="RunPageAction"
+                        CanGoBack="@(trail.BackTarget(NoteExists) is not null)" CanGoForward="@(trail.ForwardTarget(NoteExists) is not null)"
+                        OnBack="GoBack" OnForward="GoForward" />
                 @if (State.DecisionNumbersRanOut)
                 {
                     <p class="red decision-notice" role="alert">@DesktopActions.DecisionNumbersRanOutText</p>
@@ -342,6 +344,16 @@ else
 
     // A search result whose opening waits for the unsaved-changes dialog.
     private (string Note, string Text)? pendingSearchBack;
+
+    // Job 582: the notes opened in this session, for Back and Forward (in memory only).
+    private readonly NoteTrail trail = new NoteTrail();
+    // A Back/Forward step waiting for the unsaved-changes dialog.
+    private NoteTrail.Target? pendingStep;
+    // The step ShowNote is showing right now: it moves the trail's position instead of adding an entry.
+    private NoteTrail.Target? showingStep;
+    // The note names of the snapshot NoteExists last looked at.
+    private DesktopSnapshot? existingFor;
+    private HashSet<string> existing = new HashSet<string>(StringComparer.Ordinal);
     private string? decisionsShown;
 
     // Job 380: the filter typed after /glossary, and a new number per /glossary so the panel resets its field.
@@ -1414,6 +1426,88 @@ else
     // save failed; the editor then shows why in red, and the caller asks to discard or refuses as before.
     private async Task<bool> KeptUnsaved() => editor is not null && openName is not null && !await editor.SaveFirstAsync();
 
+    // Job 582: Back and Forward (the top bar's buttons, the mouse's side buttons) step through the notes opened in this
+    // session, skipping notes that no longer exist; unsaved changes are saved first, or the discard dialog asks.
+    private Task GoBack() => Step(trail.BackTarget(NoteExists));
+
+    private Task GoForward() => Step(trail.ForwardTarget(NoteExists));
+
+    private async Task Step(NoteTrail.Target? target)
+    {
+        if (target is null || discarding || deleting || marking || unsealing || sharing || paletteOpen || switcherOpen)
+        {
+            return;
+        }
+
+        if (await KeptUnsaved())
+        {
+            pendingName = null;
+            pendingHeading = null;
+            pendingDecision = null;
+            pendingPerson = null;
+            pendingLink = null;
+            pendingToday = false;
+            pendingPickedDay = null;
+            pendingBriefing = false;
+            pendingMeeting = null;
+            pendingAppointment = null;
+            pendingSearchBack = null;
+            pendingStep = target;
+            discarding = true;
+            return;
+        }
+
+        ShowStep(target);
+    }
+
+    // Shows a step's note; ShowNote moves the trail's position to it instead of adding an entry.
+    private void ShowStep(NoteTrail.Target target)
+    {
+        showingStep = target;
+        try
+        {
+            ShowNote(target.Name);
+        }
+        finally
+        {
+            showingStep = null;
+        }
+    }
+
+    // A mouse button released anywhere in the layout: button 3 (the side "back" button) is Back, 4 is Forward. Their
+    // browser default (the web view's own history) is prevented on the element; every other button renders nothing.
+    private Task LayoutMouseUp(MouseEventArgs e)
+    {
+        switch (e.Button)
+        {
+            case 3:
+                return GoBack();
+            case 4:
+                return GoForward();
+            default:
+                quietEvent = true;
+                return Task.CompletedTask;
+        }
+    }
+
+    // A trail entry exists while the snapshot lists it as a note or a sensitive note; the set is made once per snapshot.
+    private bool NoteExists(string name)
+    {
+        if (Snapshot is not { } snapshot)
+        {
+            return false;
+        }
+
+        if (!ReferenceEquals(existingFor, snapshot))
+        {
+            existing = snapshot.Notes.Select(n => n.Name).Concat(snapshot.Sensitive.Select(n => n.Name))
+                .ToHashSet(StringComparer.Ordinal);
+            existingFor = snapshot;
+        }
+
+        return existing.Contains(name);
+    }
+
     // A mention was clicked in the editor or in the todo list: opens the person's page, making it (and people) on this click only.
     // Asks first when the open note has unsaved changes, like RequestOpen.
     private async Task OpenMention(string person)
@@ -1638,6 +1732,13 @@ else
             return;
         }
 
+        if (pendingStep is { } step)
+        {
+            pendingStep = null;
+            ShowStep(step);
+            return;
+        }
+
         if (pendingPerson is not { } person)
         {
             ShowNote(pendingName, pendingHeading, decision: pendingDecision);
@@ -1680,6 +1781,7 @@ else
         pendingMeeting = null;
         pendingAppointment = null;
         pendingSearchBack = null;
+        pendingStep = null;
     }
 
     // Opens the person page Actions gave, or shows why there is none.
@@ -1724,6 +1826,8 @@ else
     }
 
     // record false: the open note was just renamed or moved, and the action already changed its recent entry in place.
+    // A Back/Forward step (ShowStep) moves the trail's position; a rename or move renames the open note's entries;
+    // every other shown note is a new entry (job 582).
     private void ShowNote(string? name, string? heading = null, bool record = true, string? decision = null)
     {
         (string? Name, bool Sensitive) before = (openName, openSensitive);
@@ -1732,6 +1836,20 @@ else
             // Never throws, never Busy; the sidebar lists the note first (job 240).
             _ = Actions.RecordOpened(name);
         }
+
+        if (name is not null)
+        {
+            if (!record && before.Name is { } oldName)
+            {
+                trail.Renamed(oldName, name);
+            }
+            else if (showingStep is not { } step || !string.Equals(step.Name, name, StringComparison.Ordinal) || !trail.MoveTo(step))
+            {
+                trail.Visit(name);
+            }
+        }
+
+        pendingStep = null;
 
         openName = name;
         openHeading = name is null ? null : heading;

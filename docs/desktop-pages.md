@@ -330,7 +330,7 @@ Rules (`DesktopSourceTests`): `WritePlainCopy` and `ReadImport` are named in
 ## Top bar
 
 **Top bar (job 198):** `TopBar` replaces the capture box as the first child of `Main`'s `main.current-region` (not with
-`Can't read the data folder.`): an empty `.top-bar-start` and right-aligned `.top-bar-buttons` with icon buttons in the order Today, Search, Capture, Pick a day, More actions (job 241)
+`Can't read the data folder.`): `.top-bar-start` (Back and Forward since job 582, below) and right-aligned `.top-bar-buttons` with icon buttons in the order Today, Search, Capture, Pick a day, More actions (job 241)
 `button.today-open` (`Today`), `button.search-open` (`Search`, job 218: the magnifying glass; a `.search-pop` popover
 with a `.search-pop-backdrop`, styled like `.capture-pop`, with one `input[type=text]` `aria-label="Search"`,
 placeholder `Search notes`, maxlength 200, empty and focused on each opening; Return calls `OnSearch(text)` once
@@ -379,6 +379,24 @@ no-argument `OpenDailyNote()`/`DailyNoteName()` use the local clock's day), the 
 as it is; another dirty note is saved first (`KeptUnsaved`), and when that fails the day waits in
 `pendingPickedDay` behind the `Discard changes to <name>?` dialog. There is no read-only day view and no dashboard: `CurrentPanel` was
 removed in job 216.
+
+**Back and Forward (job 582):** `.top-bar-start` holds `button.note-back` and `button.note-forward` (icon-only arrows,
+`aria-label`/`title` `Back` and `Forward`, fixed texts only), `disabled` while `TopBar`'s `CanGoBack`/`CanGoForward`
+is false; a click calls `OnBack`/`OnForward` (`Main.GoBack`/`GoForward`). `Main` keeps one `NoteTrail`
+(`NoteTrail.cs`, in memory only, never written): the note names opened in this session plus a position, at most
+`NoteTrail.MaxEntries` (100, the oldest goes first). `ShowNote` calls `Visit(name)` for every note it shows (sidebar,
+link, search hit, Today, a day, today's note at start; the current entry again adds nothing, a new one drops every
+later entry), `MoveTo(target)` when the note is shown by a step, and `Renamed(old, new)` after a rename or move of the
+open note (`record: false`; its subpages' entries take the new prefix). `BackTarget(exists)`/`ForwardTarget(exists)`
+give the nearest earlier/later entry that exists (in `Snapshot.Notes` or `Snapshot.Sensitive`) and is not the current
+one, else null (the button is disabled). A step runs like `RequestOpen`: `KeptUnsaved()` first, else the
+`Discard changes to <name>?` dialog with the step in `pendingStep` (Discard steps and moves the position, Keep editing
+clears it and the position stays). A step clears `Back to search` like any opening and opens the note at the top. The
+layout div's `@onmouseup` maps `MouseEventArgs.Button` 3 to Back and 4 to Forward (other buttons render nothing);
+none of them acts while the discard, delete or another dialog, the palette or the quick switcher is shown. Its
+`@onmouseup:preventDefault` is set for every button, since Blazor can't prevent per button; a mouse up has no other
+default action in the web view, and preventing it keeps WebView2's own history navigation on the side buttons from
+reloading the page.
 
 ## More actions menu
 
