@@ -27,11 +27,13 @@ Cream's two blocks (job 575): `:root[data-theme="cream"]` (the dark frame: `colo
 first `:root {` block, so no OS-dark value leaks in) and
 `:root[data-theme="cream"] .current-region, … .todos-region, … .dialog` (the light cards: `color-scheme: light`, the
 same variables again); at the end of the file `:root[data-theme="cream"] .layout.right-collapsed > .todos-region,
-… .top-bar` takes the frame values back. Every colour block (not `:root[data-theme="light"]`) also sets `--frame`
-(the frame the cards float on), `--selected-row`, `--tag-bg` and `--tag-text` (job 577). The shapes are the same in
-every theme (job 577, unscoped rules): `body`, `.layout` and `.notes-region` on `--frame`, the layout 8px in from the
-top and right; `.current-region, .todos-region` are cards (`--background`, 15px radius, 8px bottom gap), a collapsed
-right rail stays flat on the frame; pill `button, .tag-button` and `:root .chip.tag` (on
+… .top-bar` takes the frame values back. Both the card block and this bar block also set `color: var(--text)`
+(job 581), so text without its own colour rule follows the region it is drawn in, not body's frame text. Every colour
+block (not `:root[data-theme="light"]`) also sets `--frame` (the frame the cards float on), `--selected-row`,
+`--tag-bg` and `--tag-text` (job 577). The shapes are the same in every theme (job 577, unscoped rules): `body`,
+`.layout` and `.notes-region` on `--frame`, the layout 8px in from the top and right;
+`.current-region, .todos-region` are cards (`--background`, 15px radius, 8px bottom gap), a collapsed right rail
+stays flat on the frame; pill `button, .tag-button` and `:root .chip.tag` (on
 `--tag-bg`/`--tag-text`); round icon buttons and sidebar toggles; a round `.todo input.done` (a grey ring, filled
 with `--accent-strong` while checked, the checkbox focus ring kept); a bold `h1` with tight letter spacing; the
 selected note row filled with `--selected-row`, rounded, without the accent bar. `DesktopSourceTests` checks every

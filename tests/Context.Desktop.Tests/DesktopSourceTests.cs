@@ -4192,6 +4192,79 @@ public sealed class DesktopSourceTests
         }
     }
 
+    // ---- 581: readable text in Cream cards ----
+
+    // The selector list of the block that opens with start (up to its brace), whitespace folded to single spaces.
+    private static string BlockSelector(string css, string start)
+    {
+        string block = ThemeBlock(css, start);
+        return Regex.Replace(block[..block.IndexOf('{', StringComparison.Ordinal)], @"\s+", " ").Trim();
+    }
+
+    // The text of a const in theme.js built from single-quoted parts joined with +.
+    private static string ThemeJsConst(string js, string name)
+    {
+        Match match = Regex.Match(js, @"const " + name + @" = ([^;]+);");
+        Assert.True(match.Success, name);
+        return string.Concat(Regex.Matches(match.Groups[1].Value, "'([^']*)'").Select(m => m.Groups[1].Value));
+    }
+
+    // 581 AC-1/AC-2/AC-3: the Cream card block and the bar block (top bar, collapsed rail) each set the text colour
+    // from their own --text, on the same selectors theme.js keys a custom Cream theme's overrides on, and that text
+    // keeps 4.5:1 on what it is drawn on (card background, frame).
+    [Fact]
+    public void Css_Cream_RegionsSetTextColour()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        string app = File.ReadAllText(Path.Combine(desktop, "wwwroot", "app.css"));
+        string js = File.ReadAllText(Path.Combine(desktop, "editor", "src", "theme.js"));
+        const string BarHead = ":root[data-theme=\"cream\"] .layout.right-collapsed > .todos-region,";
+        string card = ThemeBlock(app, CreamCardHead);
+        string bar = ThemeBlock(app, BarHead);
+
+        Assert.Single(Regex.Matches(card, @"(?m)^\s*color\s*:"));
+        Assert.Single(Regex.Matches(bar, @"(?m)^\s*color\s*:"));
+        Assert.Matches(@"(?m)^\s*color: var\(--text\);", card);
+        Assert.Matches(@"(?m)^\s*color: var\(--text\);", bar);
+        Assert.Equal(ThemeJsConst(js, "CREAM_CARD_SELECTOR"), BlockSelector(app, CreamCardHead));
+        Assert.Equal(ThemeJsConst(js, "CREAM_BAR_SELECTOR"), BlockSelector(app, BarHead));
+        Assert.True(Contrast(Colour(card, "--text"), Colour(card, "--background")) >= 4.5);
+        Assert.True(Contrast(Colour(bar, "--text"), Colour(bar, "--frame")) >= 4.5);
+    }
+
+    // 581 AC-3: Dim Cream sets no card text, so its cards draw Cream's card --text, which keeps 4.5:1 on Dim Cream's
+    // card background and panel.
+    [Fact]
+    public void DimCream_CardTextReadable()
+    {
+        string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+        Dictionary<string, string> card = Variables(ThemeBlock(app, CreamCardHead));
+        CustomTheme dim = ThemePresets.Find(ThemePresets.DimCream)!;
+        Assert.False(dim.CardColours.ContainsKey("text"));
+        foreach (string key in new[] { "background", "panel" })
+        {
+            double ratio = ThemeColours.Contrast(card["--text"].ToLowerInvariant(), dim.CardColours[key]);
+            Assert.True(ratio >= ThemeColours.MinimumContrast, $"--text on {key}: {ratio:0.00}");
+        }
+    }
+
+    // 581 AC-4: no other theme rule (Light, Dark, the media block, Cream's frame block) sets a text colour.
+    [Fact]
+    public void Css_Cream_TextColourOnlyInCreamRegions()
+    {
+        string app = AppCss();
+        string media = ThemeBlock(app, "@media (prefers-color-scheme: dark) {");
+        List<string> withColour = CssRules(app.Replace(media, string.Empty, StringComparison.Ordinal))
+            .Where(r => r.Selector.Contains("[data-theme=", StringComparison.Ordinal))
+            .Concat(CssRules(media))
+            .Where(r => Regex.IsMatch(r.Body, @"(?m)^\s*color\s*:"))
+            .Select(r => Regex.Replace(r.Selector, @"\s+", " ").Trim())
+            .ToList();
+        Assert.Equal(2, withColour.Count);
+        Assert.Contains(withColour, sel => sel.StartsWith(CreamCardHead, StringComparison.Ordinal));
+        Assert.Contains(withColour, sel => sel.EndsWith(":root[data-theme=\"cream\"] .top-bar", StringComparison.Ordinal));
+    }
+
     // The custom properties (--name: value) set directly in a block, by name.
     private static Dictionary<string, string> Variables(string block) =>
         Regex.Matches(block, @"(--[a-z0-9-]+):\s*([^;]+);")
