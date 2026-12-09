@@ -42,10 +42,13 @@ public sealed class ThemeStoreTests : IDisposable
     public void Create_WritesOnlyDifferingKeys_LowerCase_NoCardColoursForLight()
     {
         ThemeStore store = new ThemeStore(root);
+        // 583: the full set as the editor gives it, whose derived keys followed the changed text.
         Dictionary<string, string> colours = new Dictionary<string, string>(ThemeColours.BuiltIn(AppTheme.Light), StringComparer.Ordinal)
         {
             ["accent"] = "#AA00FF",
             ["text"] = "#101010",
+            ["sidebar-text"] = "#101010",
+            ["todo-text"] = "#101010",
         };
 
         CustomTheme theme = store.Create("Violet", AppTheme.Light, colours, Colours(("panel", "#000000")));
@@ -397,5 +400,166 @@ public sealed class ThemeStoreTests : IDisposable
         Assert.Equal(
             ["Low contrast (cards): Text on Background 2.2:1 (needs 4.5:1).", "Low contrast (cards): Text on Panel 2.0:1 (needs 4.5:1)."],
             ThemeColours.ContrastWarnings(AppTheme.Cream, ThemeColours.BuiltIn(AppTheme.Cream), card));
+    }
+
+    // ---- 583: finer colour keys ----
+
+    // 583 AC-3: a derived key without a value follows the merged text of its set; one with a value keeps it.
+    [Fact]
+    public void Merged_DerivedKeys_FollowMergedText_UnlessSet()
+    {
+        IReadOnlyDictionary<string, string> light = ThemeColours.BuiltIn(AppTheme.Light);
+
+        IReadOnlyDictionary<string, string> follows = ThemeColours.Merged(Colours(("text", "#101010")), light);
+        IReadOnlyDictionary<string, string> own = ThemeColours.Merged(Colours(("text", "#101010"), ("sidebar-text", "#202020")), light);
+        IReadOnlyDictionary<string, string> card = ThemeColours.Merged(
+            Colours(("text", "#303030")), ThemeColours.BuiltIn(AppTheme.Cream, card: true));
+
+        Assert.Equal("#101010", follows["sidebar-text"]);
+        Assert.Equal("#101010", follows["todo-text"]);
+        Assert.Equal("#202020", own["sidebar-text"]);
+        Assert.Equal("#101010", own["todo-text"]);
+        Assert.Equal("#303030", card["sidebar-text"]);
+        Assert.Equal(light["red"], follows["red"]);
+        Assert.Equal(ThemeColours.Keys, follows.Keys);
+    }
+
+    // 583 AC-3: Differing drops a derived key equal to the merged text of its set and keeps one that differs from it
+    // (even when that equals the base's text); red and yellow compare with the base like every other key.
+    [Fact]
+    public void Differing_DerivedKeys_ComparedWithMergedText()
+    {
+        IReadOnlyDictionary<string, string> light = ThemeColours.BuiltIn(AppTheme.Light);
+
+        Assert.Equal(
+            Colours(("text", "#101010")),
+            ThemeColours.Differing(Colours(("text", "#101010"), ("sidebar-text", "#101010"), ("todo-text", "#101010")), light));
+        Assert.Equal(
+            Colours(("text", "#101010"), ("sidebar-text", "#1d1d1f")),
+            ThemeColours.Differing(Colours(("text", "#101010"), ("sidebar-text", "#1d1d1f"), ("todo-text", "#101010")), light));
+        Assert.Empty(ThemeColours.Differing(Colours(("sidebar-text", "#1d1d1f"), ("red", "#d70015")), light));
+        Assert.Equal(Colours(("yellow", "#7a5600")), ThemeColours.Differing(Colours(("yellow", "#7a5600")), light));
+        Assert.Empty(ThemeColours.Differing(ThemeColours.Merged(Colours(("todo-text", "#1d1d1f")), light), light));
+    }
+
+    // 583 AC-3: saving a full set whose only change is Text (the derived keys moved with it) writes text alone; a
+    // changed Sidebar text is written.
+    [Fact]
+    public void Save_OnlyTextChanged_WritesNoDerivedKeys_ChangedSidebarIsWritten()
+    {
+        ThemeStore store = new ThemeStore(root);
+        Dictionary<string, string> colours = new Dictionary<string, string>(ThemeColours.BuiltIn(AppTheme.Dark), StringComparer.Ordinal)
+        {
+            ["text"] = "#eeeeee",
+            ["sidebar-text"] = "#eeeeee",
+            ["todo-text"] = "#eeeeee",
+        };
+        store.Create("Plain", AppTheme.Dark, colours, null);
+
+        Assert.Equal(["text"], JsonNode.Parse(File.ReadAllText(PathOf("plain")))!["colours"]!.AsObject().Select(p => p.Key));
+
+        colours["sidebar-text"] = "#cccccc";
+        store.Save("plain", "Plain", AppTheme.Dark, colours, null);
+
+        JsonObject written = JsonNode.Parse(File.ReadAllText(PathOf("plain")))!["colours"]!.AsObject();
+        Assert.Equal(["text", "sidebar-text"], written.Select(p => p.Key));
+        Assert.Equal("#cccccc", (string?)written["sidebar-text"]);
+    }
+
+    // 583 AC-4: the new keys round-trip in a Cream file's frame and card sets.
+    [Fact]
+    public void NewKeys_RoundTrip_FrameAndCards()
+    {
+        ThemeStore store = new ThemeStore(root);
+        Dictionary<string, string> frame = Colours(("sidebar-text", "#a1a1a1"), ("todo-text", "#b2b2b2"), ("red", "#c3c3c3"), ("yellow", "#d4d4d4"));
+        Dictionary<string, string> cards = Colours(("sidebar-text", "#010101"), ("todo-text", "#020202"), ("red", "#030303"), ("yellow", "#040404"));
+
+        store.Create("All keys", AppTheme.Cream, frame, cards);
+
+        CustomTheme read = Assert.IsType<CustomTheme>(store.Read("all-keys"));
+        Assert.Equal(frame, read.Colours);
+        Assert.Equal(cards, read.CardColours);
+        Assert.Equal(["sidebar-text", "todo-text", "red", "yellow"], read.Colours.Keys);
+    }
+
+    // 583 AC-4: an invalid value of a new key is dropped like any other.
+    [Fact]
+    public void NewKeys_BadValues_Dropped()
+    {
+        WriteFile("odd.json", new JsonObject
+        {
+            ["name"] = "Odd",
+            ["base"] = "light",
+            ["colours"] = new JsonObject
+            {
+                ["sidebar-text"] = "red", ["todo-text"] = "#123", ["red"] = "#ff0000;}", ["yellow"] = "#ABCDEF",
+            },
+        }.ToJsonString());
+
+        CustomTheme read = Assert.IsType<CustomTheme>(new ThemeStore(root).Read("odd"));
+
+        Assert.Equal(Colours(("yellow", "#abcdef")), read.Colours);
+    }
+
+    // 583 AC-4: a file written before this job (none of the new keys) parses to the same overrides as before, and its
+    // pickers start the derived keys at its text and red and yellow at the base's.
+    [Fact]
+    public void OldFile_WithoutNewKeys_ParsesAsBefore()
+    {
+        WriteFile("old.json", """
+            {
+              "name": "Old",
+              "base": "cream",
+              "colours": {
+                "text": "#eeeeee",
+                "accent": "#00aaff"
+              },
+              "cardColours": {
+                "background": "#fffff0"
+              }
+            }
+            """);
+
+        CustomTheme read = Assert.IsType<CustomTheme>(new ThemeStore(root).Read("old"));
+
+        Assert.Equal(Colours(("text", "#eeeeee"), ("accent", "#00aaff")), read.Colours);
+        Assert.Equal(Colours(("background", "#fffff0")), read.CardColours);
+        IReadOnlyDictionary<string, string> frame = ThemeColours.Merged(read.Colours, ThemeColours.BuiltIn(AppTheme.Cream));
+        Assert.Equal("#eeeeee", frame["sidebar-text"]);
+        Assert.Equal("#eeeeee", frame["todo-text"]);
+        Assert.Equal("#ff453a", frame["red"]);
+        Assert.Equal("#ffd60a", frame["yellow"]);
+    }
+
+    // 583 AC-5: the new pairs are checked; a light yellow on the Light base names its pair and the cut ratio.
+    [Fact]
+    public void ContrastWarnings_NewPairs()
+    {
+        Assert.Equal(
+            ["Sidebar text on Background", "Todo text on Background", "Red on Background", "Red on Panel", "Yellow on Background", "Yellow on Panel"],
+            ThemeColours.ContrastPairs.Select(p => p.Label).TakeLast(6));
+        Dictionary<string, string> colours = new Dictionary<string, string>(ThemeColours.BuiltIn(AppTheme.Light), StringComparer.Ordinal)
+        {
+            ["yellow"] = "#ffd60a",
+        };
+
+        IReadOnlyList<string> warnings = ThemeColours.ContrastWarnings(AppTheme.Light, colours, ThemeColours.BuiltIn(AppTheme.Light));
+
+        Assert.Equal(["Low contrast: Yellow on Background 1.4:1 (needs 4.5:1).", "Low contrast: Yellow on Panel 1.2:1 (needs 4.5:1)."], warnings);
+
+        Dictionary<string, string> sidebar = new Dictionary<string, string>(ThemeColours.BuiltIn(AppTheme.Light), StringComparer.Ordinal)
+        {
+            ["sidebar-text"] = "#aaaaaa",
+            ["todo-text"] = "#aaaaaa",
+            ["red"] = "#ff8888",
+        };
+        Assert.Equal(
+            [
+                "Low contrast: Sidebar text on Background 2.3:1 (needs 4.5:1).",
+                "Low contrast: Todo text on Background 2.3:1 (needs 4.5:1).",
+                "Low contrast: Red on Background 2.3:1 (needs 4.5:1).",
+                "Low contrast: Red on Panel 2.1:1 (needs 4.5:1).",
+            ],
+            ThemeColours.ContrastWarnings(AppTheme.Light, sidebar, ThemeColours.BuiltIn(AppTheme.Light)));
     }
 }

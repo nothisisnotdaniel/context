@@ -924,6 +924,8 @@
         "panel" => "Panel",
         "frame" => "Frame",
         "text" => "Text",
+        "sidebar-text" => "Sidebar text",
+        "todo-text" => "Todo text",
         "grey" => "Muted text",
         "line" => "Lines",
         "accent" => "Accent",
@@ -932,6 +934,8 @@
         "selected-row" => "Selected row",
         "tag-bg" => "Tag background",
         "tag-text" => "Tag text",
+        "red" => "Red (errors)",
+        "yellow" => "Yellow (warnings)",
         _ => colourKey,
     };
 
@@ -1024,7 +1028,8 @@
         await Preview(opened);
     }
 
-    // A picker's change: a #rrggbb value is kept (lower-case) and shown on the window at once.
+    // A picker's change: a #rrggbb value is kept (lower-case) and shown on the window at once. Job 583: Text also
+    // moves every derived picker of the same set that has no value of its own; a changed derived picker keeps its own.
     private async Task ColourChanged(bool card, string colourKey, ChangeEventArgs e)
     {
         if (busy || draft is not ThemeDraft editing || !ThemeColours.IsColour(e.Value?.ToString()))
@@ -1032,7 +1037,25 @@
             return;
         }
 
-        (card ? editing.CardColours : editing.Colours)[colourKey] = e.Value!.ToString()!.ToLowerInvariant();
+        string colour = e.Value!.ToString()!.ToLowerInvariant();
+        Dictionary<string, string> set = card ? editing.CardColours : editing.Colours;
+        Dictionary<string, bool> follows = card ? editing.CardFollowsText : editing.FollowsText;
+        set[colourKey] = colour;
+        if (ThemeColours.IsDerived(colourKey))
+        {
+            follows[colourKey] = false;
+        }
+        else if (colourKey == ThemeColours.DerivedSource)
+        {
+            foreach (string derived in ThemeColours.DerivedKeys)
+            {
+                if (follows[derived])
+                {
+                    set[derived] = colour;
+                }
+            }
+        }
+
         await Preview(editing);
     }
 
@@ -1181,7 +1204,8 @@
     }
 
     // The theme the editor shows: its slug (null for a new one), name, base and the full colour sets (each key's
-    // override or else the base's built-in value).
+    // override or else the base's built-in value), and (job 583) whether each derived key of each set still follows
+    // Text: true until it has a value of its own (in the file, or once its picker changed).
     private sealed class ThemeDraft
     {
         public ThemeDraft(
@@ -1197,6 +1221,8 @@
             Colours = new Dictionary<string, string>(ThemeColours.Merged(colours, ThemeColours.BuiltIn(baseTheme)), StringComparer.Ordinal);
             CardColours = new Dictionary<string, string>(
                 ThemeColours.Merged(cardColours, ThemeColours.BuiltIn(baseTheme, card: true)), StringComparer.Ordinal);
+            FollowsText = Following(colours);
+            CardFollowsText = Following(cardColours);
         }
 
         public string? Slug { get; }
@@ -1208,6 +1234,16 @@
         public Dictionary<string, string> Colours { get; }
 
         public Dictionary<string, string> CardColours { get; }
+
+        public Dictionary<string, bool> FollowsText { get; }
+
+        public Dictionary<string, bool> CardFollowsText { get; }
+
+        private static Dictionary<string, bool> Following(IReadOnlyDictionary<string, string>? colours)
+        {
+            IReadOnlyDictionary<string, string> overrides = ThemeColours.Checked(colours);
+            return ThemeColours.DerivedKeys.ToDictionary(k => k, k => !overrides.ContainsKey(k), StringComparer.Ordinal);
+        }
     }
 
     // The pasting checkbox: stores the new value, then shows what is stored (the old value when the save failed).

@@ -5,6 +5,9 @@
     --accent: #63b8ff;
     --accent-strong: #1e78c8;
     --text: #1d1d1f;
+    /* 583: the right sidebar's and the todos' text; they follow this block's --text unless a theme sets them. */
+    --sidebar-text: var(--text);
+    --todo-text: var(--text);
     --grey: #6e6e73;
     --red: #d70015;
     /* 367: a warning that is not an error (a Suite Pro licence that does not cover this build); 4.5:1 or more. */
@@ -38,6 +41,8 @@
     :root:not([data-theme="light"]) {
         --accent-strong: #63b8ff;
         --text: #f5f5f7;
+        --sidebar-text: var(--text);
+        --todo-text: var(--text);
         --grey: #98989d;
         --red: #ff453a;
         --yellow: #ffd60a;
@@ -73,6 +78,8 @@
     color-scheme: dark;
     --accent-strong: #63b8ff;
     --text: #f5f5f7;
+    --sidebar-text: var(--text);
+    --todo-text: var(--text);
     --grey: #98989d;
     --red: #ff453a;
     --yellow: #ffd60a;
@@ -108,6 +115,8 @@
     --accent: #ff6a5c;
     --accent-strong: #ff6a5c;
     --text: #e5e5e7;
+    --sidebar-text: var(--text);
+    --todo-text: var(--text);
     --grey: #9a9a9e;
     --red: #ff453a;
     --yellow: #ffd60a;
@@ -142,6 +151,8 @@
     --accent: #c4392b;
     --accent-strong: #c4392b;
     --text: #111111;
+    --sidebar-text: var(--text);
+    --todo-text: var(--text);
     --grey: #6b6b70;
     --red: #b8321f;
     --yellow: #8a6100;
@@ -168,6 +179,12 @@
     /* The editor's tag chips (.chip.tag): one soft blue tint pill. */
     --tag-bg: #e3ecfa;
     --tag-text: #1f4f99;
+}
+
+/* 583: the expanded right sidebar draws in --sidebar-text in every theme. Its weight equals the Cream card block's, so
+   it follows that block; the main region, dialogs and a collapsed rail keep --text. */
+.layout:not(.right-collapsed) > .todos-region {
+    color: var(--sidebar-text);
 }
 
 * {
@@ -565,6 +582,11 @@ ol {
 .todo .text {
     flex: 1 1 auto;
     min-width: 0;
+}
+
+/* 583: a todo's text has a colour key of its own (--todo-text, which follows --text unless a theme sets it). */
+.todo .text {
+    color: var(--todo-text);
 }
 
 /* A sensitive note's marker in the notes list: the word, not a colour. */
@@ -2002,7 +2024,10 @@ ul.search-pop-hits .line {
 }
 
 .settings-panel .theme-contrast {
+    /* 564: a warning line is marked by a bar in the warning colour, not only by its text colour. */
+    border-left: 3px solid var(--yellow);
     margin: 4px 0;
+    padding-left: 8px;
 }
 
 .settings-panel .theme-editor-buttons {
@@ -3623,6 +3648,8 @@ ul.search-pop-hits mark {
     --accent: #ff6a5c;
     --accent-strong: #ff6a5c;
     --text: #e5e5e7;
+    --sidebar-text: var(--text);
+    --todo-text: var(--text);
     --grey: #9a9a9e;
     --red: #ff453a;
     --yellow: #ffd60a;

@@ -28,7 +28,11 @@ first `:root {` block, so no OS-dark value leaks in) and
 `:root[data-theme="cream"] .current-region, … .todos-region, … .dialog` (the light cards: `color-scheme: light`, the
 same variables again); at the end of the file `:root[data-theme="cream"] .layout.right-collapsed > .todos-region,
 … .top-bar` takes the frame values back. Both the card block and this bar block also set `color: var(--text)`
-(job 581), so text without its own colour rule follows the region it is drawn in, not body's frame text. Every colour
+(job 581), so text without its own colour rule follows the region it is drawn in, not body's frame text. Job 583:
+every colour block (`:root`, the media block, dark, Cream's frame, card and bar blocks) sets `--sidebar-text` and
+`--todo-text` to `var(--text)`, resolved in that block; `.layout:not(.right-collapsed) > .todos-region` (after the
+card block, same weight) draws the expanded right sidebar in `--sidebar-text` and `.todo .text` uses
+`--todo-text`, so a theme that sets neither looks as before. Every colour
 block (not `:root[data-theme="light"]`) also sets `--frame` (the frame the cards float on), `--selected-row`,
 `--tag-bg` and `--tag-text` (job 577). The shapes are the same in every theme (job 577, unscoped rules): `body`,
 `.layout` and `.notes-region` on `--frame`, the layout 8px in from the top and right;

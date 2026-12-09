@@ -269,9 +269,11 @@ Read this before you change how notes, subpages, templates, attachments or todos
     name by `SlugOf`; a taken slug gets `-2`, `-3`, … with the stem cut so the whole stays within 40), holding
     `{"name":"…","base":"system"|"light"|"dark"|"cream","colours":{…},"cardColours":{…}}`. `colours` (and, for a Cream
     base only, `cardColours`) hold only the keys that differ from the base's built-in values
-    (`ThemeColours.Keys`: `background`, `panel`, `frame`, `text`, `grey`, `line`, `accent`, `accent-strong`,
-    `on-accent`, `selected-row`, `tag-bg`, `tag-text`; each `#rrggbb`, lower-case; `ThemeColours.BuiltIn` mirrors
-    `app.css`, checked by `DesktopSourceTests`). Writes go through `PrivateFile` (folder 0700, file 0600 on Unix) as a
+    (`ThemeColours.Keys`: `background`, `panel`, `frame`, `text`, `sidebar-text`, `todo-text`, `grey`, `line`,
+    `accent`, `accent-strong`, `on-accent`, `selected-row`, `tag-bg`, `tag-text`, `red`, `yellow`; each `#rrggbb`,
+    lower-case; `ThemeColours.BuiltIn` mirrors `app.css`, checked by `DesktopSourceTests`). Job 583: `sidebar-text`
+    and `todo-text` are derived keys: without a value they follow the same set's `text` (`Merged` gives them its
+    merged `text`, `Differing` drops one equal to it), so a file written before job 583 reads as before. Writes go through `PrivateFile` (folder 0700, file 0600 on Unix) as a
     temp file `.<slug>.json.<guid>.tmp` moved into place; a file over 16 KiB is never written. `Read(slug)` never
     throws: a bad slug, a missing file, one over 16 KiB, broken JSON, duplicate properties, a non-object or a name
     that is empty once cleaned to one line give null; an unknown base reads as System and unknown keys or bad values
@@ -282,7 +284,8 @@ Read this before you change how notes, subpages, templates, attachments or todos
   - **Preset themes** (job 580, `ThemePresets.cs`): theme files in the same format shipped with the app as embedded
     resources of `Context.Core` (`src/Context.Core/Themes/<slug>.json`, resource `Context.Themes.<slug>.json`), read
     by the same checked parser (`ThemeStore.Parse`) and never from disk. The only one is Dim Cream (`dim-cream`, base
-    Cream, no frame overrides, dimmer warm cards: background `#eee9df`, panel `#e6e0d4`, accent `#9f362d`; every
+    Cream, no frame overrides, dimmer warm cards: background `#eee9df`, panel `#e6e0d4`, accent `#9f362d`, yellow
+    `#7a5600` (job 583); every
     contrast pair and the focus ring on its cards at least 4.5:1, `ThemePresetsTests`). It is chosen as
     `"appearance":{"theme":"preset:<slug>"}` (`ThemeChoice.Preset`; no clash with `custom:<slug>`); a preset value
     the app doesn't ship resolves to System. Presets are read-only: New theme… copies one into `themes/`.
