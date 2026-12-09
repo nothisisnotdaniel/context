@@ -68,6 +68,11 @@ internal sealed class DesktopState
     private readonly object pinnedGate = new();
     private IReadOnlyList<string> pinned;
 
+    // The outline notes (job 584): read from outline-notes.json at start and on every refresh, and set by the actions
+    // after each write, so a daily note that Core flagged when it created it shows up with the next refresh.
+    private readonly object outlineGate = new();
+    private HashSet<string> outline;
+
     // Counts the Changed handlers' reloads that are still running (StateComponent), for tests to wait on.
     private readonly object reloadGate = new();
     private int reloads;
@@ -125,7 +130,33 @@ internal sealed class DesktopState
         // 338: stored person pages are dropped in memory only; the file changes only with the next normal write.
         recent = RecentNotes.WithoutPeople(new RecentNotesStore(notes.Root).Read());
         pinned = new PinnedNotesStore(notes.Root).Read();
+        outline = new HashSet<string>(new OutlineNotesStore(notes.Root).Read(), StringComparer.Ordinal);
     }
+
+    /// <summary>
+    /// True when <paramref name="name"/> (a full name) is an outline note (job 584): listed in
+    /// <c>outline-notes.json</c> as last read or written. Never touches the disk.
+    /// </summary>
+    public bool IsOutline(string name)
+    {
+        lock (outlineGate)
+        {
+            return outline.Contains(name);
+        }
+    }
+
+    /// <summary>Replaces the outline notes in memory with <paramref name="names"/> (nothing is written).</summary>
+    internal void SetOutline(IReadOnlyList<string> names)
+    {
+        HashSet<string> next = new HashSet<string>(names, StringComparer.Ordinal);
+        lock (outlineGate)
+        {
+            outline = next;
+        }
+    }
+
+    /// <summary>Reads <c>outline-notes.json</c> again (a broken or missing file is empty). Never throws.</summary>
+    internal void ReloadOutline() => SetOutline(new OutlineNotesStore(notes.Root).Read());
 
     /// <summary>
     /// The full names of the pinned notes in pinned order (<see cref="PinnedNotes"/>), as read once from
@@ -2388,6 +2419,7 @@ internal sealed class DesktopState
     private DesktopSnapshot Build()
     {
         string folder = notes.Root;
+        ReloadOutline();
         DateOnly day = default;
         try
         {

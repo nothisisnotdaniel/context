@@ -339,9 +339,74 @@ function keepEscapes(state) {
 
 md.core.ruler.before("text_join", "keep_escapes", keepEscapes);
 
-const tokenizer = { parse: (text, env) => tidy(md.parse(text, env)) };
+const tokenizer = { parse: (text, env) => listTightness(tidy(md.parse(text, env)), text) };
+
+// The index of the token that closes the block opened at tokens[i] (same level, nesting -1), or tokens.length.
+function closeIndex(tokens, i) {
+  const level = tokens[i].level;
+  for (let j = i + 1; j < tokens.length; j++) {
+    if (tokens[j].level === level && tokens[j].nesting === -1) {
+      return j;
+    }
+  }
+  return tokens.length;
+}
+
+// Job 584: every list gets its tight flag as meta.tight on its open token. markdown-it hides the paragraphs of a tight
+// list, so the first paragraph straight inside one of its items tells. A list whose items hold no paragraph of their
+// own (only "- ## Heading" items, fenced blocks, nested lists or empty items) gets it from the source, as markdown-it
+// decides it: loose when a blank line ends an item that is not the last, or stands between two blocks of an item.
+function listTightness(tokens, text) {
+  const lines = text.split("\n");
+  const blank = n => n >= 0 && n < lines.length && /^[ \t]*$/.test(lines[n]);
+  for (let i = 0; i < tokens.length; i++) {
+    const open = tokens[i];
+    if (open.type !== "bullet_list_open" && open.type !== "ordered_list_open") {
+      continue;
+    }
+    const end = closeIndex(tokens, i);
+    let paragraph = null;
+    const items = [];
+    for (let j = i + 1; j < end; j++) {
+      if (paragraph === null && tokens[j].level === open.level + 2 && tokens[j].type === "paragraph_open") {
+        paragraph = tokens[j].hidden;
+      }
+      if (tokens[j].level === open.level + 1 && tokens[j].type === "list_item_open") {
+        items.push(j);
+      }
+    }
+    if (paragraph !== null) {
+      open.meta = Object.assign({}, open.meta, { tight: paragraph });
+      continue;
+    }
+    let tight = true;
+    items.forEach((at, k) => {
+      const map = tokens[at].map;
+      if (k < items.length - 1 && map && map[1] - map[0] > 1 && blank(map[1] - 1)) {
+        tight = false;
+      }
+      const children = [];
+      const close = closeIndex(tokens, at);
+      for (let j = at + 1; j < close; j++) {
+        if (tokens[j].level === tokens[at].level + 1 && tokens[j].nesting !== -1 && tokens[j].map) {
+          children.push(tokens[j].map);
+        }
+      }
+      for (let c = 1; c < children.length; c++) {
+        for (let n = children[c - 1][1] - 1; n < children[c][0]; n++) {
+          tight = tight && !blank(n);
+        }
+      }
+    });
+    open.meta = Object.assign({}, open.meta, { tight });
+  }
+  return tokens;
+}
 
 function listIsTight(tokens, i) {
+  if (tokens[i].meta && typeof tokens[i].meta.tight === "boolean") {
+    return tokens[i].meta.tight;
+  }
   while (++i < tokens.length) {
     if (tokens[i].type !== "list_item_open") {
       return tokens[i].hidden;
@@ -952,4 +1017,45 @@ export function headingList(doc) {
 export function outline(markdown, name) {
   const { body } = titleSplit(markdown, name);
   return JSON.stringify(headingList(parse(attributeSplit(typeof body === "string" ? body : "").body)));
+}
+
+// ---- Job 584: outline notes ----
+
+/** The document an outline note with an empty body opens as: one bullet list holding one empty bullet. */
+export function emptyOutline() {
+  return schema.topNodeType.create(null, schema.nodes.bullet_list.create(null,
+    schema.nodes.list_item.create(null, schema.nodes.paragraph.create())));
+}
+
+// True when doc is exactly emptyOutline(): one plain bullet whose only content is an empty paragraph.
+function isEmptyOutline(doc) {
+  if (doc.childCount !== 1 || doc.firstChild.type !== schema.nodes.bullet_list || doc.firstChild.childCount !== 1) {
+    return false;
+  }
+  const item = doc.firstChild.firstChild;
+  return item.attrs.checked === null && item.childCount === 1
+    && item.firstChild.type === schema.nodes.paragraph && item.firstChild.content.size === 0;
+}
+
+/** An outline note's document as Markdown: serialize, except that the one empty bullet of an empty note is "". */
+export function serializeOutline(doc) {
+  return isEmptyOutline(doc) ? "" : serialize(doc);
+}
+
+/**
+ * True when the body of markdown (after the hidden title of name and the attribute block) is empty, or is exactly one
+ * bullet list at top level that comes back byte for byte when opened and saved. False for anything else at top level
+ * (a heading, a paragraph, a second list, an ordered list). An outline note opens in outline mode only when it is true.
+ */
+export function isOutlineBody(markdown, name) {
+  if (typeof markdown !== "string") {
+    return false;
+  }
+  const { body } = titleSplit(markdown, name);
+  const rest = attributeSplit(body).body;
+  if (rest.length === 0) {
+    return true;
+  }
+  const doc = parse(rest);
+  return doc.childCount === 1 && doc.firstChild.type === schema.nodes.bullet_list && serialize(doc) === rest;
 }

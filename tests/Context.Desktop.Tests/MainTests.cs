@@ -295,14 +295,26 @@ public sealed class MainTests : IDisposable
         await OpenMenuAsync(cut);
         IReadOnlyList<IElement> items = cut.FindAll(".page-menu button");
         Assert.Equal(
-            ["rename", "delete", "history", "pin", "new-subpage", "move", "open-external", "export", "share", "mark-sensitive"],
+            [
+                "rename", "delete", "history", "pin", "new-subpage", "move", "outline-note", "open-external", "export", "share",
+                "mark-sensitive",
+            ],
             items.Select(b => b.ClassName ?? string.Empty).ToArray());
         Assert.Equal(
-            ["Rename", "Delete", "History", "Pinned", "New subpage", "Move", "Open in default editor", "Export", "Share", "Mark sensitive"], items.Select(b => b.TextContent).ToArray());
+            [
+                "Rename", "Delete", "History", "Pinned", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
+                "Share", "Mark sensitive",
+            ],
+            items.Select(b => b.TextContent).ToArray());
         Assert.All(items, b => Assert.Equal("button", b.GetAttribute("type")));
         Assert.Equal("menuitemcheckbox", cut.Find(".page-menu button.history").GetAttribute("role"));
         Assert.Equal("menuitemcheckbox", cut.Find(".page-menu button.pin").GetAttribute("role"));
-        Assert.All(items.Where(b => b.ClassName is not ("history" or "pin")), b => Assert.Equal("menuitem", b.GetAttribute("role")));
+        // Job 584: on an empty prose note Outline note is offered, unchecked.
+        Assert.Equal("menuitemcheckbox", cut.Find(".page-menu button.outline-note").GetAttribute("role"));
+        Assert.Equal("false", cut.Find(".page-menu button.outline-note").GetAttribute("aria-checked"));
+        Assert.All(
+            items.Where(b => b.ClassName is not ("history" or "pin" or "outline-note")),
+            b => Assert.Equal("menuitem", b.GetAttribute("role")));
     }
 
     // 134 AC-8: the toolbar also shows when the note can't be read, and Delete still works there.
@@ -1811,12 +1823,17 @@ public sealed class MainTests : IDisposable
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
+        // Job 584: every page here has only its title, so each offers Outline note.
         await OpenAndSettle(cut, js, "people/Anna");
         Assert.Equal(
-            ["rename", "delete", "history", "pin", "open-external", "export", "share", "mark-sensitive"],
+            ["rename", "delete", "history", "pin", "outline-note", "open-external", "export", "share", "mark-sensitive"],
             await MenuIdsAsync(cut));
 
-        string[] full = ["rename", "delete", "history", "pin", "new-subpage", "move", "open-external", "export", "share", "mark-sensitive"];
+        string[] full =
+        [
+            "rename", "delete", "history", "pin", "new-subpage", "move", "outline-note", "open-external", "export", "share",
+            "mark-sensitive",
+        ];
         await OpenAndSettle(cut, js, "people");
         Assert.Equal(full, await MenuIdsAsync(cut));
 
@@ -2617,6 +2634,72 @@ public sealed class MainTests : IDisposable
     }
 
     // 200: chooses a page action through the More actions menu (the item's class is the action's id).
+    // Job 584 AC-13: on an outline note Outline note shows checked; choosing it makes the note prose: the entry is
+    // removed, the file is not written and the editor mounts again with outline false.
+    [Fact]
+    public async Task OutlineNote_Checked_ChoosingItMakesTheNoteProse()
+    {
+        data.WriteNote("Plan", "# Plan\n- a\n  - b\n");
+        new OutlineNotesStore(data.Root).Write(["Plan"]);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        Assert.Equal(true, js.Calls("ContextEditor.mount")[^1].Arguments[5]);
+        await OpenMenuAsync(cut);
+        Assert.Equal("true", cut.Find(".page-menu button.outline-note").GetAttribute("aria-checked"));
+        Assert.Equal("Outline note", cut.Find(".page-menu button.outline-note").TextContent);
+        await StaleClick.ClickAsync(cut, ".page-menu-backdrop");
+        int mounts = js.Calls("ContextEditor.mount").Count;
+
+        await ChooseAsync(cut, "outline-note");
+
+        cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
+        Assert.Equal(false, js.Calls("ContextEditor.mount")[^1].Arguments[5]);
+        Assert.Empty(new OutlineNotesStore(data.Root).Read());
+        Assert.Equal("# Plan\n- a\n  - b\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
+        Assert.DoesNotContain("outline-note", await MenuIdsAsync(cut));
+    }
+
+    // Job 584 AC-13: on a prose note with only its title Outline note shows unchecked; choosing it makes it an outline
+    // note and the editor mounts again with outline true.
+    [Fact]
+    public async Task OutlineNote_EmptyProseNote_ChoosingItMakesAnOutlineNote()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        Assert.Equal(false, js.Calls("ContextEditor.mount")[^1].Arguments[5]);
+        int mounts = js.Calls("ContextEditor.mount").Count;
+
+        await ChooseAsync(cut, "outline-note");
+
+        cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
+        Assert.Equal(true, js.Calls("ContextEditor.mount")[^1].Arguments[5]);
+        Assert.Equal(["Plan"], new OutlineNotesStore(data.Root).Read());
+        Assert.Equal("# Plan\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
+        await OpenMenuAsync(cut);
+        Assert.Equal("true", cut.Find(".page-menu button.outline-note").GetAttribute("aria-checked"));
+    }
+
+    // Job 584 AC-13: a prose note with text has no Outline note item; a new note mounts as an outline note.
+    [Fact]
+    public async Task OutlineNote_ProseNoteWithText_NoItem_NewNoteIsOutline()
+    {
+        data.WriteNote("Plan", "# Plan\n\nText\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        Assert.DoesNotContain("outline-note", await MenuIdsAsync(cut));
+        Assert.Equal(false, js.Calls("ContextEditor.mount")[^1].Arguments[5]);
+        Assert.Equal(ActionKind.Done, (await data.Actions!.CreateNote("Ideas").WaitAsync(Wait)).Kind);
+        await Open(cut, js, "Ideas");
+        Assert.Equal(true, js.Calls("ContextEditor.mount")[^1].Arguments[5]);
+    }
+
     internal static async Task ChooseAsync(IRenderedComponent<Main> cut, string id)
     {
         await OpenMenuAsync(cut);
@@ -2815,7 +2898,7 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Equal("2026-10-29", cut.Find(".note-title").TextContent), Wait);
         Assert.Equal(
-            "# 2026-10-29\n\n## Appointments\n- No appointments.\n\n## Todos\n- call Anna\n",
+            "# 2026-10-29\n- ## Appointments\n  - No appointments.\n- ## Todos\n  - call Anna\n",
             File.ReadAllText(Path.Combine(data.Root, "2026-10-29.md")));
         Assert.Equal("Created 2026-10-29", cut.Find(".main-status").TextContent);
         Assert.True(cut.Find(".main-status").ClassList.Contains("accent"));
@@ -4010,7 +4093,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Created 2026-10-29", cut.Find(".main-status").TextContent);
         Assert.True(cut.Find(".main-status").ClassList.Contains("accent"));
         Assert.Equal(
-            "# 2026-10-29\n\n## Appointments\n- No appointments.\n\n## Todos\n- call Anna\n",
+            "# 2026-10-29\n- ## Appointments\n  - No appointments.\n- ## Todos\n  - call Anna\n",
             File.ReadAllText(Path.Combine(data.Root, "2026-10-29.md")));
         Assert.Equal("2026-10-29", js.MountedName());
         Assert.Single(cut.FindAll(".note-editor"));
@@ -4286,7 +4369,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Created 2026-11-20", cut.Find(".main-status").TextContent);
         Assert.True(cut.Find(".main-status").ClassList.Contains("accent"));
         Assert.Equal(
-            "# 2026-11-20\n\n## Appointments\n- 10:00-10:30 Planning\n\n## Todos\n- Ship\n",
+            "# 2026-11-20\n- ## Appointments\n  - 10:00-10:30 Planning\n- ## Todos\n  - Ship\n",
             File.ReadAllText(Path.Combine(data.Root, "2026-11-20.md")));
         Assert.Single(cut.FindAll(".note-editor"));
         Assert.Empty(cut.FindAll("p.no-note"));
@@ -4422,8 +4505,8 @@ public sealed class MainTests : IDisposable
         Assert.Equal(line.TextContent, line.GetAttribute("title"));
         Assert.True(line.ClassList.Contains("grey"));
         string closed = File.ReadAllText(Path.Combine(data.Root, "2026-10-29.md"));
-        Assert.Contains("## Worked\n- Arrived 08:00, left 16:00, worked 8:00\n", closed, StringComparison.Ordinal);
-        Assert.Contains("## Moved to tomorrow\n", closed, StringComparison.Ordinal);
+        Assert.Contains("- ## Worked\n  - Arrived 08:00, left 16:00, worked 8:00\n", closed, StringComparison.Ordinal);
+        Assert.Contains("- ## Moved to tomorrow\n  - call Anna\n", closed, StringComparison.Ordinal);
         Assert.Equal(closed, js.MountedText());
         Assert.False(File.Exists(Path.Combine(data.Root, SettingsStore.FileName)));
         Assert.Empty(cut.FindAll(".page-menu"));
@@ -4541,8 +4624,8 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Standup written to 2026-10-29.", line.TextContent);
         Assert.True(line.ClassList.Contains("grey"));
         string text = File.ReadAllText(Path.Combine(data.Root, "2026-10-29.md"));
-        Assert.Contains("\n## Standup\n\nYesterday (", text, StringComparison.Ordinal);
-        Assert.Contains("\nToday\n- call Anna\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n- ## Standup\n  - Yesterday (", text, StringComparison.Ordinal);
+        Assert.Contains("\n  - Today\n    - call Anna\n", text, StringComparison.Ordinal);
         Assert.Equal(text, js.MountedText());
         Assert.Equal(times, FileSnapshot.Take(data.TimesFolder));
         Assert.False(File.Exists(Path.Combine(data.Root, SettingsStore.FileName)));
@@ -4645,7 +4728,7 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
         Assert.Equal("Standup written to 2026-10-29.", cut.Find("p.main-status").TextContent);
-        Assert.Contains("\n## Standup\n\n", js.MountedText(), StringComparison.Ordinal);
+        Assert.Contains("\n- ## Standup\n  - ", js.MountedText(), StringComparison.Ordinal);
     }
 
     // 212 AC-5: another note's unsaved changes are saved first, then the picked day's note opens.
@@ -4851,8 +4934,12 @@ public sealed class MainTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
         await PickAndOpen(cut, js, "2026-11-20", "2026-11-20");
+        // Job 584: the new daily note is an outline note, so Outline note shows (checked).
         Assert.Equal(
-            ["rename", "delete", "history", "pin", "new-subpage", "move", "open-external", "export", "share", "mark-sensitive"],
+            [
+                "rename", "delete", "history", "pin", "new-subpage", "move", "outline-note", "open-external", "export", "share",
+                "mark-sensitive",
+            ],
             await MenuIdsAsync(cut));
 
         await PickDate(cut, "2026-11-21");

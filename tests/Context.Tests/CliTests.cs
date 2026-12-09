@@ -2143,10 +2143,12 @@ public sealed class CliTests : IDisposable
 
         Result first = Run("today");
 
+        // Job 584 AC-14: the bullet form, and the note is an outline note.
         const string Expected =
-            "# 2026-10-29\n\n## Appointments\n- 09:00-09:15 Standup\n\n## Todos\n- call Anna\n";
+            "# 2026-10-29\n- ## Appointments\n  - 09:00-09:15 Standup\n- ## Todos\n  - call Anna\n";
         Assert.Equal((0, Expected, string.Empty), (first.Code, first.Out, first.Err));
         Assert.Equal(Expected, Read("2026-10-29.md"));
+        Assert.Equal("{\"outline\":[\"2026-10-29\"]}\n", Read(OutlineNotesStore.FileName));
         Assert.Equal(Run("note", "show", "2026-10-29").Out, first.Out);
 
         Dictionary<string, string> before = Snapshot();
@@ -2983,10 +2985,11 @@ public sealed class CliTests : IDisposable
         Assert.Equal(string.Empty, result.Err);
         Assert.Equal("Updated 2026-10-29.\nMoved 1 todo(s) to 2026-10-30.\n", result.Out);
         Assert.Contains(
-            "## Worked\n- Arrived 08:00, left 17:00, worked 8:30\n- #12 A: 4:00\n- B: 4:30\n\n## Moved to tomorrow\n- call Anna\n",
+            "- ## Worked\n  - Arrived 08:00, left 17:00, worked 8:30\n  - #12 A: 4:00\n  - B: 4:30\n"
+            + "- ## Moved to tomorrow\n  - call Anna\n",
             Read("2026-10-29.md"),
             StringComparison.Ordinal);
-        Assert.EndsWith("## Moved from 2026-10-29\n- call Anna\n", Read("2026-10-30.md"), StringComparison.Ordinal);
+        Assert.EndsWith("- ## Moved from 2026-10-29\n  - call Anna\n", Read("2026-10-30.md"), StringComparison.Ordinal);
         Assert.Equal("broken", Read(SettingsStore.FileName));
         Assert.Equal(timesBefore, FileSnapshot.Take(times));
 
@@ -3004,7 +3007,7 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal(0, result.Code);
         Assert.Equal("Updated 2026-11-14.\nMoved 1 todo(s) to 2026-11-15.\n", result.Out);
-        Assert.Contains("## Worked\n- No Times bookings for this day.\n", Read("2026-11-14.md"), StringComparison.Ordinal);
+        Assert.Contains("- ## Worked\n  - No Times bookings for this day.\n", Read("2026-11-14.md"), StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(root, SettingsStore.FileName)));
     }
 

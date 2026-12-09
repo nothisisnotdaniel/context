@@ -35,6 +35,21 @@ internal sealed record DailyNoteResult
 }
 
 /// <summary>
+/// The two forms a daily note's sections take (job 584): <see cref="Prose"/>, a <c>## Heading</c> after a blank line
+/// with <c>- </c> lines under it (notes written before job 584, and the briefing); <see cref="Bullet"/>, one bullet
+/// list with a <c>- ## Heading</c> bullet per section and its lines as <c>  - </c> children, no blank lines (an
+/// outline note).
+/// </summary>
+internal enum DailyNoteForm
+{
+    /// <summary>Headings and <c>- </c> lines, each section after a blank line.</summary>
+    Prose,
+
+    /// <summary>One bullet list: <c>- ## Heading</c>, then <c>  - &lt;line&gt;</c> children.</summary>
+    Bullet,
+}
+
+/// <summary>
 /// The daily note: the top-level note <c>yyyy-MM-dd</c> for a day. When it is missing it is created with a title,
 /// the day's appointments and the due todos; an existing one (plain or sensitive) is never read, changed or replaced.
 /// </summary>
@@ -46,10 +61,11 @@ internal static class DailyNote
     public static string NameFor(DateOnly day) => day.ToString(NameFormat, CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// The text of a new daily note: <c># &lt;name&gt;</c>, then <c>## Appointments</c> with one line per
-    /// appointment (or <c>- No appointments.</c>) and one per calendar problem, then <c>## Todos</c> with one line per
-    /// due todo (or <c>- Nothing due.</c>, or <c>- Can't read todos.json.</c>). Every inserted text is cleaned to one
-    /// line, so it can't start a heading or a line of its own. <c>\n</c> line ends, ending in <c>\n</c>.
+    /// The text of a new daily note in the bullet form (job 584): <c># &lt;name&gt;</c>, then the bullet
+    /// <c>- ## Appointments</c> with one <c>  - </c> child per appointment (or <c>  - No appointments.</c>) and one
+    /// per calendar problem, then <c>- ## Todos</c> with one child per due todo (or <c>  - Nothing due.</c>, or
+    /// <c>  - Can't read todos.json.</c>), no blank lines. Every inserted text is cleaned to one line, so it can't start a heading or a
+    /// line of its own. <c>\n</c> line ends, ending in <c>\n</c>.
     /// </summary>
     public static string Format(
         DateOnly day,
@@ -60,33 +76,36 @@ internal static class DailyNote
         bool todosUnreadable,
         IReadOnlyList<DueTodo> due)
     {
+        StringBuilder sections = new StringBuilder();
+        AppendAppointments(sections, day, appointments, unreadableCalendarFiles, status, reason);
+        AppendTodos(sections, todosUnreadable, due);
         StringBuilder text = new StringBuilder();
-        text.Append("# ").Append(NameFor(day)).Append('\n');
-        AppendAppointments(text, day, appointments, unreadableCalendarFiles, status, reason);
-        AppendTodos(text, todosUnreadable, due);
+        text.Append("# ").Append(NameFor(day)).Append('\n').Append(Bulleted(sections.ToString()));
         return text.ToString();
     }
 
     /// <summary>
-    /// The text of a new daily note for <paramref name="today"/>: the open todos due on or before it
-    /// (<see cref="TodoStore.List"/> order), the day's appointments from the calendar files and the feed (fetched
-    /// once, like <see cref="CurrentView.Build"/>) and their problems. Never touches <c>context.db</c>.
+    /// The text of a new daily note for <paramref name="today"/>, in the bullet form of <see cref="Format"/>: the open
+    /// todos due on or before it (<see cref="TodoStore.List"/> order), the day's appointments from the calendar files
+    /// and the feed (fetched once, like <see cref="CurrentView.Build"/>) and their problems. Never touches
+    /// <c>context.db</c>.
     /// </summary>
     public static string Compose(TodoStore todos, CalendarStore calendar, CalendarFeed? feed, DateOnly today)
     {
         StringBuilder text = new StringBuilder();
         text.Append("# ").Append(NameFor(today)).Append('\n');
-        AppendSections(text, todos, calendar, feed, today);
+        AppendSections(text, todos, calendar, feed, today, DailyNoteForm.Bullet);
         return text.ToString();
     }
 
     /// <summary>
-    /// Appends the daily note's <c>## Appointments</c> and <c>## Todos</c> sections for <paramref name="today"/>
-    /// (each after a blank line), read like <see cref="Compose"/>: the feed is fetched once and <c>context.db</c> is
-    /// never opened. Shared with the morning briefing, so both hold the same bytes for the same data.
+    /// Appends the daily note's <c>## Appointments</c> and <c>## Todos</c> sections for <paramref name="today"/> in
+    /// <paramref name="form"/> (prose: each after a blank line), read like <see cref="Compose"/>: the feed is fetched
+    /// once and <c>context.db</c> is never opened. Shared with the morning briefing, which passes the prose form, so
+    /// both hold the same lines for the same data, each in its own form.
     /// </summary>
     internal static void AppendSections(
-        StringBuilder text, TodoStore todos, CalendarStore calendar, CalendarFeed? feed, DateOnly today)
+        StringBuilder text, TodoStore todos, CalendarStore calendar, CalendarFeed? feed, DateOnly today, DailyNoteForm form)
     {
         CalendarFeedResult result = CurrentView.Fetch(feed);
         CalendarDay day = calendar.Day(today, CurrentView.FeedEvents(result, calendar.Zone, today));
@@ -102,8 +121,31 @@ internal static class DailyNote
             todosUnreadable = true;
         }
 
-        AppendAppointments(text, today, day.Appointments, day.Unreadable, result.Status, result.Reason);
-        AppendTodos(text, todosUnreadable, due);
+        StringBuilder sections = new StringBuilder();
+        AppendAppointments(sections, today, day.Appointments, day.Unreadable, result.Status, result.Reason);
+        AppendTodos(sections, todosUnreadable, due);
+        text.Append(form == DailyNoteForm.Bullet ? Bulleted(sections.ToString()) : sections.ToString());
+    }
+
+    /// <summary>
+    /// The prose sections in <paramref name="prose"/> in the bullet form: blank lines dropped, a <c>## Heading</c> line
+    /// becomes the bullet <c>- ## Heading</c> and every other line a child two spaces in (<c>- x</c> becomes
+    /// <c>  - x</c>). <c>\n</c> line ends; each line ends in <c>\n</c>.
+    /// </summary>
+    internal static string Bulleted(string prose)
+    {
+        StringBuilder text = new StringBuilder();
+        foreach (string line in prose.Split('\n'))
+        {
+            if (line.Trim().Length == 0)
+            {
+                continue;
+            }
+
+            text.Append(line.StartsWith("## ", StringComparison.Ordinal) ? "- " : "  ").Append(line).Append('\n');
+        }
+
+        return text.ToString();
     }
 
     /// <summary>
@@ -111,8 +153,10 @@ internal static class DailyNote
     /// <see cref="DailyNoteKind.Existing"/> and a sensitive one <see cref="DailyNoteKind.Sensitive"/>, both without
     /// calling <paramref name="compose"/> or writing anything. Otherwise the top-level note is created with
     /// <paramref name="compose"/>'s text through <see cref="NoteStore.CreateWithText"/> (temp file and a move that
-    /// never overwrites); a note that appeared in between counts as existing. Throws <see cref="IOException"/> or
-    /// <see cref="UnauthorizedAccessException"/> when the folder can't be read or written.
+    /// never overwrites); a note that appeared in between counts as existing. A created note is added to
+    /// <c>outline-notes.json</c> (job 584, <see cref="OutlineNotesStore"/>), best-effort: when that write fails the
+    /// result is still <see cref="DailyNoteKind.Created"/> and the note opens as prose. Throws
+    /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> when the folder can't be read or written.
     /// </summary>
     public static DailyNoteResult Ensure(NoteStore notes, DateOnly today, Func<string> compose)
     {
@@ -125,11 +169,25 @@ internal static class DailyNote
         try
         {
             NoteInfo created = notes.CreateWithText(name, compose());
+            FlagOutline(notes.Root, created.Name);
             return new DailyNoteResult(DailyNoteKind.Created, created.Name);
         }
         catch (NoteExistsException)
         {
             return Existing(notes, name) ?? new DailyNoteResult(DailyNoteKind.Existing, name);
+        }
+    }
+
+    // Adds a created daily note to outline-notes.json; a failed write (a broken file, a read-only folder) is ignored.
+    private static void FlagOutline(string root, string name)
+    {
+        try
+        {
+            new OutlineNotesStore(root).Change(list => OutlineNotes.Add(list, name));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The note stays prose; nothing else depends on the flag.
         }
     }
 

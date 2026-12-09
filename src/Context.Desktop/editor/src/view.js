@@ -4,7 +4,7 @@
 // .NET may answer with its page title through setLinkTitle.
 import { EditorState, Selection, TextSelection, Plugin, PluginKey } from "prosemirror-state";
 import { EditorView, Decoration, DecorationSet } from "prosemirror-view";
-import { Fragment, Slice } from "prosemirror-model";
+import { Fragment, Slice, NodeRange } from "prosemirror-model";
 import { keymap } from "prosemirror-keymap";
 import { history, undo, redo, closeHistory, undoDepth } from "prosemirror-history";
 import { baseKeymap, toggleMark, setBlockType, chainCommands, newlineInCode } from "prosemirror-commands";
@@ -14,7 +14,7 @@ import { schema, taskClass } from "./schema.js";
 import { smartPaste, linkMeta, linkTitleTransaction, webLinkContent, pastedImages } from "./paste.js";
 import { codeBlockView, mermaidEditing, isMermaidFence } from "./mermaid.js";
 import { tokens, firstWord, languageOptions, withLanguage } from "./highlight.js";
-import { parse, serialize, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite } from "./markdown.js";
+import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite } from "./markdown.js";
 import { Token, readEdits, applySet, hasFolderLine, withFolderLine, decisionReferences as decisionReferencesText, leadingMarker, label, parseReference, referenceAt, referenceMayStart, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs, isPrefix } from "./decisions.js";
 import { readGlossary, bucketTerms, matchTerms } from "./glossary.js";
 
@@ -214,7 +214,19 @@ function noCodeBetween(state, from, end) {
   return plain;
 }
 
-function rules() {
+// Job 584: a list item may now start with any block, but a list item's first block is still never wrapped in a quote
+// or another list by typing ("- " there stays text, as before).
+function notFirstInItem(rule) {
+  return new InputRule(rule.match, (state, match, start, end) => {
+    const $start = state.doc.resolve(start);
+    if ($start.depth >= 2 && $start.node(-1).type === schema.nodes.list_item && $start.index(-1) === 0) {
+      return null;
+    }
+    return rule.handler(state, match, start, end);
+  });
+}
+
+function rules(outline = false) {
   const tagWord = new RegExp("(^|\\s)(#\\p{L}[\\p{L}\\p{Nd}_-]*)([\\s.,;:!?)])$", "u");
   const tagRule = new InputRule(tagWord, (state, match, start, end) => {
     const from = start + match[1].length;
@@ -274,14 +286,14 @@ function rules() {
   // The block rules never fire in a code block (inputrules skips rules without inCode there) nor in inline code: the
   // builders take no options, so inCodeMark is set on each returned rule.
   const blockRules = [
-    wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
-    wrappingInputRule(/^\s*-\s$/, schema.nodes.bullet_list),
-    wrappingInputRule(/^(\d+)\.\s$/, schema.nodes.ordered_list, m => ({ order: +m[1] })),
+    notFirstInItem(wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote)),
+    notFirstInItem(wrappingInputRule(/^\s*-\s$/, schema.nodes.bullet_list)),
+    notFirstInItem(wrappingInputRule(/^(\d+)\.\s$/, schema.nodes.ordered_list, m => ({ order: +m[1] }))),
     // "# " gives level 2 too: the page title is the only level-1 heading.
     textblockTypeInputRule(/^(#{1,6})\s$/, schema.nodes.heading, m => ({ level: Math.max(m[1].length, 2) })),
     // ``` and an optional language (no whitespace, no backtick) at the start of the line, then Space (job 290).
     textblockTypeInputRule(/^```([^\s`]*) $/, schema.nodes.code_block, m => ({ params: m[1] })),
-    ...taskRules(),
+    ...taskRules(outline),
   ];
   for (const rule of blockRules) {
     rule.inCodeMark = false;
@@ -312,11 +324,18 @@ function taskAttrs(box) {
 // or the box and a space at the start of an empty plain list item (what "- " leaves), turns the block into a task item
 // of that kind at once. The typed text goes and the caret stays where it was put: right after the box, at the item's
 // text start.
-function taskRules() {
+function taskRules(outline) {
   const paragraphRule = new InputRule(/^\s*[-*+]\s(\[[ xX>]\]|\{[ x]\})\s$/, (state, match, start, end) => {
     const $start = state.doc.resolve(start);
     if ($start.parent.type !== schema.nodes.paragraph) {
       return null;
+    }
+    if ($start.depth >= 2 && $start.node(-1).type === schema.nodes.list_item && $start.index(-1) === 0) {
+      // Job 584: at a bullet's start an outline note makes that bullet the task item; a prose note keeps the text.
+      const item = $start.node(-1);
+      return outline && item.attrs.checked === null
+        ? state.tr.delete(start, end).setNodeMarkup($start.before(-1), null, taskAttrs(match[1]))
+        : null;
     }
     const tr = state.tr.delete(start, end);
     const range = tr.doc.resolve(start).blockRange();
@@ -977,6 +996,285 @@ function editorKeys() {
   };
 }
 
+// ---- Job 584: outline notes. Every top-level block is a bullet of one bullet list. ----
+
+// The innermost list item around the selection's start whose list is a bullet or ordered list, as { depth, item,
+// list, index }: item at depth, its list at depth - 1 and its index there; null outside a list.
+function itemAt($pos) {
+  for (let depth = $pos.depth; depth > 1; depth--) {
+    if ($pos.node(depth).type === schema.nodes.list_item) {
+      return { depth, item: $pos.node(depth), list: $pos.node(depth - 1), index: $pos.index(depth - 1) };
+    }
+  }
+  return null;
+}
+
+// True when the item holds only one empty paragraph (no text, no children).
+function emptyItem(item) {
+  return item.childCount === 1 && item.firstChild.type === schema.nodes.paragraph && item.firstChild.content.size === 0;
+}
+
+// The attrs of a new sibling of item: an unchecked task of the same kind for a task item (a carried one: a plain
+// checkbox), like splitItem; null for a plain item.
+function siblingAttrs(item) {
+  if (item.attrs.checked === null) {
+    return null;
+  }
+  return { checked: false, kind: item.attrs.kind === "carry" ? "local" : item.attrs.kind };
+}
+
+// Enter in outline mode. A fence line becomes a code block in its bullet (enterFence); in a code block the editor's
+// Enter adds a line. An empty nested bullet moves one level out; an empty top-level one stays (the list never ends).
+// At the end of a bullet's first block an empty sibling follows the bullet and its children; elsewhere the bullet is
+// split at the caret.
+function outlineEnter(state, dispatch) {
+  if (state.selection.$from.parent.type.spec.code) {
+    return false;
+  }
+  if (enterFence(state, dispatch)) {
+    return true;
+  }
+  const { $from, empty } = state.selection;
+  const found = itemAt($from);
+  if (found === null) {
+    return false;
+  }
+  if (empty && emptyItem(found.item)) {
+    if (found.depth > 2) {
+      return liftListItem(schema.nodes.list_item)(state, dispatch);
+    }
+    return true;
+  }
+  if (empty && $from.depth === found.depth + 1 && $from.index(found.depth) === 0 && $from.parentOffset === $from.parent.content.size) {
+    if (dispatch) {
+      const after = $from.after(found.depth);
+      const sibling = schema.nodes.list_item.create(siblingAttrs(found.item), schema.nodes.paragraph.create());
+      const tr = state.tr.insert(after, sibling);
+      tr.setSelection(TextSelection.create(tr.doc, after + 2));
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  }
+  return splitItem(state, dispatch) || true;
+}
+
+// Tab and Shift-Tab in outline mode: in a code block (or after Esc there) the editor's own binding runs; otherwise the
+// bullet moves with its children, and a bullet that can't move is left as it is with the key handled.
+function outlineTab(state, dispatch) {
+  if (escapeKey.getState(state) === true || inCodeBlock(state) || itemAt(state.selection.$from) === null) {
+    return false;
+  }
+  sinkListItem(schema.nodes.list_item)(state, dispatch);
+  return true;
+}
+
+function outlineShiftTab(state, dispatch) {
+  if (escapeKey.getState(state) === true || inCodeBlock(state)) {
+    return false;
+  }
+  const found = itemAt(state.selection.$from);
+  if (found === null) {
+    return false;
+  }
+  if (found.depth > 2) {
+    liftListItem(schema.nodes.list_item)(state, dispatch);
+  }
+  return true;
+}
+
+// Backspace at the start of a bullet's first block (an empty selection): its text joins the end of the bullet above
+// (the previous textblock) and its children go under that bullet. At the start of the note's first bullet nothing
+// changes. Code blocks keep the editor's own Backspace.
+function outlineBackspace(state, dispatch) {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parentOffset !== 0 || $from.parent.type.spec.code) {
+    return false;
+  }
+  const found = itemAt($from);
+  if (found === null || $from.depth !== found.depth + 1 || $from.index(found.depth) !== 0) {
+    return false;
+  }
+  const start = $from.before(found.depth);
+  const before = Selection.findFrom(state.doc.resolve(start), -1, true);
+  if (before === null || before.from >= start) {
+    return true;
+  }
+  const $target = before.$from;
+  if ($target.parent.type.spec.code) {
+    return false;
+  }
+  const above = itemAt($target);
+  if (above === null) {
+    return false;
+  }
+  if (dispatch) {
+    const end = $from.after(found.depth);
+    const text = $from.parent.content;
+    const rest = found.item.content.cut($from.parent.nodeSize);
+    const target = $target.pos;
+    const tr = state.tr;
+    if (found.index === 0) {
+      // The bullet above is the parent: the children take the bullet's place in its list.
+      const items = [];
+      rest.forEach(block => {
+        if (block.type === schema.nodes.bullet_list || block.type === schema.nodes.ordered_list) {
+          block.forEach(item => items.push(item));
+        } else {
+          items.push(schema.nodes.list_item.create(null, block));
+        }
+      });
+      if (items.length === 0 && found.list.childCount === 1) {
+        tr.delete($from.before(found.depth - 1), $from.after(found.depth - 1));
+      } else {
+        tr.replaceWith(start, end, items);
+      }
+    } else {
+      tr.delete(start, end);
+      if (rest.size > 0) {
+        tr.insert($target.end(above.depth), rest);
+      }
+    }
+    tr.insert(target, text);
+    tr.setSelection(TextSelection.create(tr.doc, target));
+    dispatch(tr.scrollIntoView());
+  }
+  return true;
+}
+
+// Alt-Up (dir -1) and Alt-Down (dir 1) in outline mode: the bullet with its children swaps places with the sibling
+// before or after it, as one undo step; the first or last sibling stays where it is.
+function outlineMove(dir) {
+  return (state, dispatch) => {
+    const { $from, $to } = state.selection;
+    const found = itemAt($from);
+    if (found === null) {
+      return false;
+    }
+    const start = $from.before(found.depth);
+    const end = $from.after(found.depth);
+    const other = found.index + dir;
+    if (other < 0 || other >= found.list.childCount || $to.pos > end) {
+      return true;
+    }
+    if (dispatch) {
+      const sibling = found.list.child(other);
+      const tr = state.tr;
+      let shift;
+      if (dir < 0) {
+        tr.replaceWith(start - sibling.nodeSize, end, [found.item, sibling]);
+        shift = -sibling.nodeSize;
+      } else {
+        tr.replaceWith(start, end + sibling.nodeSize, [sibling, found.item]);
+        shift = sibling.nodeSize;
+      }
+      const { anchor, head } = state.selection;
+      tr.setSelection(TextSelection.create(tr.doc, anchor + shift, head + shift));
+      dispatch(closeHistory(tr).scrollIntoView());
+    }
+    return true;
+  };
+}
+
+/** The keys of outline mode, in front of editorKeys. */
+function outlineKeys() {
+  return {
+    "Enter": outlineEnter,
+    "Tab": outlineTab,
+    "Shift-Tab": outlineShiftTab,
+    "Backspace": outlineBackspace,
+    "Alt-ArrowUp": outlineMove(-1),
+    "Alt-ArrowDown": outlineMove(1),
+  };
+}
+
+// The transaction that makes doc one bullet list again: every other top-level block is wrapped in a bullet, an ordered
+// list becomes a bullet list and neighbouring lists are joined. Null when doc already is one bullet list.
+function outlineFix(state) {
+  const doc = state.doc;
+  if (doc.childCount === 1 && doc.firstChild.type === schema.nodes.bullet_list) {
+    return null;
+  }
+  const tr = state.tr;
+  let pos = doc.content.size;
+  for (let i = doc.childCount - 1; i >= 0; i--) {
+    const child = doc.child(i);
+    pos -= child.nodeSize;
+    if (child.type === schema.nodes.ordered_list) {
+      tr.setNodeMarkup(pos, schema.nodes.bullet_list, { tight: child.attrs.tight });
+    } else if (child.type !== schema.nodes.bullet_list) {
+      const range = new NodeRange(tr.doc.resolve(pos), tr.doc.resolve(pos + child.nodeSize), 0);
+      tr.wrap(range, [{ type: schema.nodes.bullet_list }, { type: schema.nodes.list_item }]);
+    }
+  }
+  let boundary = 0;
+  const bounds = [];
+  for (let i = 0; i < tr.doc.childCount - 1; i++) {
+    boundary += tr.doc.child(i).nodeSize;
+    bounds.push(boundary);
+  }
+  for (const at of bounds.reverse()) {
+    tr.join(at);
+  }
+  return tr;
+}
+
+// Outline mode's plugin: keeps the document one bullet list after every change, and pastes plain text of two or more
+// lines as bullets.
+function outlinePlugin() {
+  return new Plugin({
+    appendTransaction(transactions, oldState, newState) {
+      return transactions.some(tr => tr.docChanged) ? outlineFix(newState) : null;
+    },
+    props: {
+      handlePaste(view, event) {
+        const data = event && event.clipboardData;
+        const tr = data ? outlinePaste(view.state, data.getData("text/plain")) : null;
+        if (tr === null) {
+          return false;
+        }
+        view.dispatch(tr.setMeta("paste", true).setMeta("uiEvent", "paste"));
+        return true;
+      },
+    },
+  });
+}
+
+// A leading "- ", "* " or "+ " (after any indentation) of a pasted line.
+const pastedBullet = /^[ \t]*(?:[-*+][ \t]+)?/;
+
+// The transaction that pastes text of two or more non-empty lines as that many sibling bullets after the caret's
+// bullet (which they replace when it is empty), one per line: leading whitespace and one bullet marker dropped, blank
+// lines left out, the text as typed. Null for one line, outside a bullet or in code (the usual paste runs then).
+export function outlinePaste(state, text) {
+  if (typeof text !== "string") {
+    return null;
+  }
+  const lines = text.replace(/\r\n?/g, "\n").split("\n")
+    .map(line => line.replace(pastedBullet, "").replace(/[ \t]+$/, ""))
+    .filter(line => line.length > 0);
+  const { $from } = state.selection;
+  const found = itemAt($from);
+  if (lines.length < 2 || found === null || $from.parent.type.spec.code) {
+    return null;
+  }
+  const items = lines.map(line => schema.nodes.list_item.create(null, schema.nodes.paragraph.create(null, schema.text(line))));
+  const start = $from.before(found.depth);
+  const end = $from.after(found.depth);
+  const tr = state.tr;
+  let at;
+  if (emptyItem(found.item) && found.item.attrs.checked === null) {
+    tr.replaceWith(start, end, items);
+    at = start;
+  } else {
+    tr.insert(end, items);
+    at = end;
+  }
+  const last = items[items.length - 1];
+  const caret = at + items.reduce((size, item) => size + item.nodeSize, 0) - last.nodeSize + 2 + last.firstChild.content.size;
+  tr.setSelection(TextSelection.create(tr.doc, caret));
+  return tr.scrollIntoView();
+}
+
 // A task item: a clickable box (not an input, so the browser never toggles it on its own) and the content.
 function listItemView(node, view, getPos) {
   const dom = document.createElement("li");
@@ -1439,7 +1737,22 @@ function editorDirty(editor) {
 
 // The editor's whole text: the hidden head, the attribute block as kept, then the document.
 function editorMarkdown(editor) {
-  return joinTitle(editor.head, editor.attrs + serialize(editor.view.state.doc));
+  return joinTitle(editor.head, editor.attrs + bodyMarkdown(editor, editor.view.state.doc));
+}
+
+// The body of the editor's text for doc: an outline note's empty bullet is no text (job 584).
+function bodyMarkdown(editor, doc) {
+  return editor.outline ? serializeOutline(doc) : serialize(doc);
+}
+
+// Job 584: what mount opens. With outline and a body isOutlineBody accepts, the note opens in outline mode (an empty
+// body as one empty bullet); otherwise as prose, with nothing written.
+function openedDoc(markdown, name, outline) {
+  const { head, body: afterHead } = JSON.parse(splitTitle(markdown, name));
+  const { attrs, body } = attributeSplit(afterHead);
+  const outlined = outline === true && isOutlineBody(markdown, name);
+  const doc = outlined && body.length === 0 ? emptyOutline() : parse(body);
+  return { head, attrs, doc, outline: outlined };
 }
 
 // Tells .NET when the editor's dirty state flipped (never per keystroke); it only shows a marker there.
@@ -1508,12 +1821,13 @@ function typedDoc(text) {
 }
 
 // Types text one character at a time through the input rules of plugin, as the view does; returns the new state.
-function typeText(start, plugin, text) {
+// With appended, every change also runs the plugins' appendTransaction (the outline plugin).
+function typeText(start, plugin, text, appended) {
   let state = start;
   const typing = {
     get state() { return state; },
     composing: false,
-    dispatch(tr) { state = state.apply(tr); },
+    dispatch(tr) { state = appended ? state.applyTransaction(tr).state : state.apply(tr); },
   };
   for (const ch of Array.from(String(text))) {
     const { from, to } = state.selection;
@@ -1547,8 +1861,8 @@ function markerPos(doc, marker) {
 
 // The state the test hooks start from: markdown parsed, the ⟦ ⟧ markers taken out and made the selection (a lone
 // ⟦ is a caret), with the page editor's input rules, highlighting, history and keymaps.
-function markedState(markdown) {
-  const plugin = rules();
+function markedState(markdown, outline = false) {
+  const plugin = rules(outline);
   let doc = parse(String(markdown));
   const close = markerPos(doc, SelectionClose);
   if (close !== -1) {
@@ -1563,7 +1877,11 @@ function markedState(markdown) {
   const state = EditorState.create({
     doc,
     selection: TextSelection.create(doc, open, head),
-    plugins: [plugin, codeHighlight(), history(), escapePlugin(), keymap(editorKeys()), keymap(baseKeymap)],
+    plugins: [
+      plugin, codeHighlight(), history(), escapePlugin(),
+      ...(outline ? [outlinePlugin(), keymap(outlineKeys())] : []),
+      keymap(editorKeys()), keymap(baseKeymap),
+    ],
   });
   return { state, plugin };
 }
@@ -1603,6 +1921,64 @@ export function keySequenceMarkdown(markdown, keys) {
   const result = serialize(state.doc);
   press("Mod-z");
   return { handled, markdown: result, undone: serialize(state.doc) };
+}
+
+/**
+ * Test hook (job 584): as keySequenceMarkdown, in outline mode: the outline keys run first, then editorKeys, then
+ * baseKeymap, and every change goes through the outline plugin (the document stays one bullet list). Returns
+ * { handled, markdown, undone }, written as an outline note is (serializeOutline). DOM-free.
+ */
+export function outlineKeySequenceMarkdown(markdown, keys) {
+  const marked = markedState(markdown, true);
+  let state = marked.state;
+  const dispatch = tr => { state = state.applyTransaction(tr).state; };
+  const press = key => {
+    noteKey(state, key, dispatch);
+    const commands = [outlineKeys()[key], editorKeys()[key], baseKeymap[key]].filter(Boolean);
+    return commands.length > 0 && chainCommands(...commands)(state, dispatch);
+  };
+  const typing = text => { state = typeText(state, marked.plugin, text, true); };
+  const handled = Array.from(keys, key => {
+    const name = String(key);
+    if (name.startsWith("type:")) {
+      typing(name.slice(5));
+      return true;
+    }
+    return press(name);
+  });
+  const result = serializeOutline(state.doc);
+  press("Mod-z");
+  return { handled, markdown: result, undone: serializeOutline(state.doc) };
+}
+
+/**
+ * Test hook (job 584): the markdown after pasting the plain text at the ⟦ caret of markdown in outline mode, or null
+ * when the outline paste leaves it to the usual paste (one line, code). DOM-free.
+ */
+export function outlinePastedMarkdown(markdown, text) {
+  const { state } = markedState(markdown, true);
+  const tr = outlinePaste(state, String(text));
+  return tr === null ? null : serializeOutline(state.applyTransaction(tr).state.doc);
+}
+
+/**
+ * Test hook (job 584): how mount opens markdown for name with the outline flag, as JSON: { outline (the mode it
+ * chose), markdown (what saving it unchanged writes), bullets (top-level bullet count), caretInBullet (the start
+ * selection is in a bullet's paragraph), dirty (false: nothing changed) }. DOM-free.
+ */
+export function openedJson(markdown, name, outline) {
+  const opened = openedDoc(String(markdown), name, outline === true);
+  const state = EditorState.create({ doc: opened.doc });
+  const $caret = state.selection.$from;
+  const bullets = opened.doc.firstChild && opened.doc.firstChild.type === schema.nodes.bullet_list ? opened.doc.firstChild.childCount : 0;
+  const editor = { head: opened.head, attrs: opened.attrs, cleanAttrs: opened.attrs, clean: opened.doc, outline: opened.outline, view: { state } };
+  return JSON.stringify({
+    outline: opened.outline,
+    markdown: editorMarkdown(editor),
+    bullets,
+    caretInBullet: $caret.parent.type === schema.nodes.paragraph && $caret.depth >= 2 && $caret.node(-1).type === schema.nodes.list_item,
+    dirty: editorDirty(editor),
+  });
 }
 
 /**
@@ -1691,14 +2067,12 @@ export function changedCodeBlocksJson(markdown, text) {
  * getMarkdown writes it back unchanged. The attribute block right after it (attributeSplit) is not shown either: it
  * stays on the editor as attrs, changed only through setAttributes, and getMarkdown writes it back before the body.
  */
-export function mount(element, markdown, dotnet, images, name) {
+export function mount(element, markdown, dotnet, images, name, outline) {
   destroy(element);
-  const { head, body: afterHead } = JSON.parse(splitTitle(markdown, name));
-  const { attrs, body } = attributeSplit(afterHead);
-  const doc = parse(body);
+  const { head, attrs, doc, outline: outlined } = openedDoc(markdown, name, outline);
   const editor = {
     view: null, head, attrs, cleanAttrs: attrs, clean: doc, dirty: false, dotnet, images: new Map(), dropPos: null, links: [], shift: false, lastKey: 0,
-    decisionTitles: new Map(), decisionPrefixes: null, name: typeof name === "string" ? name : "", glossary: null,
+    decisionTitles: new Map(), decisionPrefixes: null, name: typeof name === "string" ? name : "", glossary: null, outline: outlined,
   };
   for (const image of images || []) {
     if (image && typeof image.src === "string" && !editor.images.has(image.src)) {
@@ -1708,11 +2082,12 @@ export function mount(element, markdown, dotnet, images, name) {
   const state = EditorState.create({
     doc,
     plugins: [
-      rules(),
+      rules(outlined),
       mermaidEditing(),
       history(),
       codeHighlight(),
       escapePlugin(),
+      ...(outlined ? [outlinePlugin(), keymap(outlineKeys())] : []),
       keymap(editorKeys()),
       keymap(baseKeymap),
       decisionPlugin(editor),
@@ -1723,7 +2098,7 @@ export function mount(element, markdown, dotnet, images, name) {
   const view = new EditorView(element, {
     state,
     nodeViews: { list_item: listItemView, image: imageView(editor), code_block: codeView },
-    attributes: { class: "note-editor-body", spellcheck: "true" },
+    attributes: { class: outlined ? "note-editor-body outline-note" : "note-editor-body", spellcheck: "true" },
     scrollMargin: { top: EditorBarMargin, right: 5, bottom: 5, left: 5 },
     dispatchTransaction(tr) {
       view.updateState(view.state.apply(tr));
@@ -2037,10 +2412,11 @@ export function setAttributes(element, editsJson) {
 }
 
 // The transaction that turns state's document into the one parsed from body (a save's decision edits replayed; only
-// the changed range is replaced, so the selection maps), out of the undo history.
-function decisionEditTransaction(state, body) {
+// the changed range is replaced, so the selection maps), out of the undo history. toBody is how the editor turns its
+// document into body text (an outline note's empty bullet is no text, job 584).
+function decisionEditTransaction(state, body, toBody = serialize) {
   const tr = state.tr.setMeta("addToHistory", false).setMeta(decisionEditMeta, true);
-  if (body === serialize(state.doc)) {
+  if (body === toBody(state.doc)) {
     return tr;
   }
   const next = parse(body);
@@ -2183,13 +2559,13 @@ export function applyDecisionEdits(element, editsJson, saved) {
     return false;
   }
   const view = editor.view;
-  const parts = editedParts(editor.name, editor.head, editor.attrs, serialize(view.state.doc), editsJson);
+  const parts = editedParts(editor.name, editor.head, editor.attrs, bodyMarkdown(editor, view.state.doc), editsJson);
   if (parts === null) {
     return false;
   }
   editor.head = parts.head;
   editor.attrs = parts.attrs;
-  const tr = decisionEditTransaction(view.state, parts.body);
+  const tr = decisionEditTransaction(view.state, parts.body, doc => bodyMarkdown(editor, doc));
   if (tr.docChanged) {
     view.dispatch(tr);
   }

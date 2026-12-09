@@ -87,8 +87,13 @@ public sealed class StandupActionsTests : IDisposable
         Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
         string text = File.ReadAllText(NotePath);
         Assert.StartsWith("# 2026-10-29\n", text, StringComparison.Ordinal);
-        Assert.Contains("\n## Todos\n", text, StringComparison.Ordinal);
-        Assert.EndsWith("\n\n" + Expected, text, StringComparison.Ordinal);
+        // Job 584: the note it creates is a new (bullet-form) daily note, so the standup is one nested bullet.
+        Assert.Contains("\n- ## Todos\n", text, StringComparison.Ordinal);
+        Assert.EndsWith(
+            "\n- ## Standup\n  - Yesterday (2026-10-28)\n    - #12 A: 1:00\n  - Today\n    - call Anna\n  - Blocked\n"
+            + "    - Ben: slides (follow up 2026-11-03)\n",
+            text,
+            StringComparison.Ordinal);
     }
 
     // AC-9: a sensitive daily note: Refused with the fixed text, nothing read or written, no key-store call.

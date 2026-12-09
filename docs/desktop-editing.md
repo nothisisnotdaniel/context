@@ -135,6 +135,13 @@ creates the top-level note through `CreateWithText` (a `NoteExistsException` rac
 before the day, overdue ones with ` (due yyyy-MM-dd)`, `- Nothing due.` or `- Can't read todos.json.`); every
 inserted text is one line; it shares `Fetch`, `FeedEvents` and `DueOn` with `CurrentView` and never opens
 `context.db`. An existing daily note is never read, changed or replaced (except by the day's end below).
+**Forms** (job 584, `DailyNoteForm`): `Format`/`Compose` write the bullet form, one bullet list with no blank lines:
+`# <name>\n- ## Appointments\n  - <line>\n- ## Todos\n  - <line>\n` (each former `- <text>` line becomes `  - <text>`
+under its heading bullet; `No appointments.`, `Nothing due.` and `Can't read todos.json.` too), and `Ensure` adds the
+created name to `outline-notes.json` (see storage), so the desktop opens it as an outline note; an `Existing` or
+`Sensitive` note is not added, and a failed flag write still returns `Created` (the note then opens as prose).
+`AppendSections(text, …, form)` writes either form; the briefing passes `Prose`, so the old "same bytes as the daily
+note" rule now holds per form. Notes written before job 584 stay prose and are never converted.
 
 ## Day's end
 
@@ -162,6 +169,14 @@ between blocks; a bad `todos.json` puts `- Can't read todos.json.` in place of e
 kept, one write, none when nothing is due) and appends `- <text>` lines to `## Moved to tomorrow` in D's note and
 `## Moved from <D>` in D+1's (created after the move); `CloseDay(D)` does both. Every edit is `ReadForEdit` +
 `SaveIfUnchanged` with 3 retries; a sensitive D (or D+1 for the move) is never read or written.
+**Forms** (job 584): `DayEnd.DailyForm(text)` is `Bullet` when the body after the `# ` title line is non-empty and
+every non-blank line starts with `- ` or two spaces, else `Prose`, chosen per note. A prose note gets every section
+above byte for byte as before. A bullet note keeps one bullet list: `RefreshWorked` replaces or appends the top-level
+bullet `- ## Worked` with its lines as `  - <line>` children (other bullets and their order kept; trailing blank lines
+dropped before an append); `MoveTodos` adds `  - <text>` children to `- ## Moved to tomorrow` in D (a new one right
+after Worked's children, else at the end) and to `- ## Moved from <D>` in D+1 (a D+1 it creates is a new bullet-form
+daily note); `RefreshStandup` writes `- ## Standup` with each block's label as `  - <label>` and its `- ` lines as
+`    - <text>`, blank lines dropped (`Standup.Compose` itself is unchanged).
 `AutoClose(today, now)` (only with a `SettingsStore`): `<root>/settings.json` `{"dayEnd":{"worked":
 "yyyy-MM-ddTHH:mm","moved":"yyyy-MM-dd"}}` (other properties kept, temp file + move, a broken file is never
 overwritten and stops the run) records each step before it runs: catch-up for yesterday (left, not yet moved),

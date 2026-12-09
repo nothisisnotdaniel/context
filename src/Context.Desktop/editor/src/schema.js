@@ -84,7 +84,8 @@ export const schema = new Schema({
       toDOM() { return ["ul", 0]; },
     },
     list_item: {
-      content: "paragraph block*",
+      // Job 584: any block may come first, so "- ## Heading" and a fenced block under a bullet parse (outline notes).
+      content: "block+",
       defining: true,
       // checked null: a plain item; true / false: a task item. kind "global": a note todo (- {x} / - { }) that the
       // todo views list; "local": a checkbox that stays in its note (- [x] / - [ ]); "carry": a local checkbox carried

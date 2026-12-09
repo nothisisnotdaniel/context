@@ -325,6 +325,10 @@ else
     // The receiver of the editors' outline reports: not a component, so a report renders this page only when it
     // changes what the sidebar shows (ShowOutline), not after every save.
     private readonly object outlineReceiver = new();
+
+    // Job 584: whether the shown plain note had no text after its title line when its editor last reported (an empty
+    // prose note offers Outline note in More actions).
+    private bool openBodyEmpty;
     private string? tagShown;
     private Page page;
     private bool reviewShown;
@@ -1864,6 +1868,7 @@ else
             // A new editor (or none): the old one's outline goes, and its later reports are ignored.
             editorGeneration++;
             outline = [];
+            openBodyEmpty = false;
         }
         pendingName = null;
         pendingPerson = null;
@@ -3195,12 +3200,19 @@ else
     // ignored, and an unchanged list renders nothing.
     private void ShowOutline(int generation, IReadOnlyList<OutlineHeading> headings)
     {
-        if (generation != editorGeneration || openName is null || outline.SequenceEqual(headings))
+        if (generation != editorGeneration || openName is null)
+        {
+            return;
+        }
+
+        bool empty = editor?.OpenedBodyEmpty == true;
+        if (outline.SequenceEqual(headings) && empty == openBodyEmpty)
         {
             return;
         }
 
         outline = headings;
+        openBodyEmpty = empty;
         StateHasChanged();
     }
 
@@ -3321,10 +3333,13 @@ else
 
         // 338: a person page is a flat page, so it has no New subpage and no Move.
         bool person = openName is { } shown && People.PersonOf(shown) is not null;
+        // Job 584: checked on an outline note; on a prose note offered only while its body is empty.
+        bool outlined = openName is { } current && State.IsOutline(current);
         PageAction[] plain =
         [
             .. common,
             .. person ? Array.Empty<PageAction>() : [new PageAction("new-subpage", "New subpage"), new PageAction("move", "Move")],
+            .. outlined || openBodyEmpty ? [new PageAction("outline-note", "Outline note", outlined)] : Array.Empty<PageAction>(),
             new PageAction("open-external", "Open in default editor"),
             new PageAction("export", "Export"),
             new PageAction("share", "Share"),
@@ -3391,6 +3406,54 @@ else
                 else
                 {
                     ShowStatus(DesktopText.OneLine(pinned.Text), "red");
+                }
+
+                break;
+            }
+            case "outline-note":
+            {
+                // Job 584: unsaved text is saved first; the flag changes in outline-notes.json only (the file is never
+                // written) and the editor remounts in the other mode.
+                if (running || page != Page.None || openName is not { } name || openSensitive)
+                {
+                    return;
+                }
+
+                if (await KeptUnsaved())
+                {
+                    ShowStatus($"Save {DesktopText.OneLine(name)} first.", "red");
+                    return;
+                }
+
+                if (running || !string.Equals(openName, name, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                bool makeOutline = !State.IsOutline(name);
+                running = true;
+                ActionResult changed;
+                try
+                {
+                    changed = await Actions.SetOutline(name, makeOutline);
+                }
+                finally
+                {
+                    running = false;
+                }
+
+                if (changed.Kind == ActionKind.Done)
+                {
+                    ShowStatus(string.Empty, string.Empty);
+                }
+                else
+                {
+                    ShowStatus(DesktopText.OneLine(changed.Text), "red");
+                }
+
+                if (editor is not null && string.Equals(openName, name, StringComparison.Ordinal))
+                {
+                    await editor.ReloadAsync();
                 }
 
                 break;
