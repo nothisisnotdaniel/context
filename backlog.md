@@ -179,7 +179,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#566](backlog/566-readable-text-in-cream-cards-todos.md) Readable text in Cream cards (todos, right sidebar) → 581-cream-card-text.610b7cab13d245debd22b31045b738e1
 - [x] [#538](backlog/538-back-and-forward-between-notes.md) Back and forward between notes → 582-back-forward-notes.ab86e514f63e49f189da69360855ffe5
 - [x] [#569](backlog/569-outline-notes-every-line-is-a.md) Outline notes: every line is a bullet → 584-outline-notes-bullets.10ccd40c35cd4547b8c95f24a4101a48
-- [ ] [#576](backlog/576-pick-a-day-calendar-shows-an.md) Pick a day calendar shows an empty panel
+- [x] [#576](backlog/576-pick-a-day-calendar-shows-an.md) Pick a day calendar shows an empty panel → 585-day-pick-grid-width.7bb711a740944f2eb0fa68aa91666901
 - [ ] [#541](backlog/541-collapse-bullet-lists-in-the-editor.md) Collapse bullet lists in the editor
 - [ ] [#556](backlog/556-card-layout-top-bar-as-a.md) Card layout: top bar as a frame row with a pill search field (after: #554; #538; #539)
 - [ ] [#557](backlog/557-card-layout-sidebar-icon-rows-with.md) Card layout: sidebar icon rows with foldable sections (after: #554; #538; #539)
