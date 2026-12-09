@@ -88,8 +88,8 @@ decorations)` reads: the `li` gets `has-children` and `collapsed`, and a parent 
 (`contentEditable=false`, `role=button`, `aria-expanded`, `aria-label` `Collapse`/`Expand`, title `Collapse (Cmd+Up)`
 or `Expand (Cmd+Down)`, Ctrl off macOS); a mousedown on it toggles the item. `Mod-ArrowUp` / `Mod-ArrowDown`
 (`editorKeys`, so in prose and outline notes) collapse / expand the innermost item holding the caret; in an item
-without sub-items, or one already in that state, the key is handled and changes nothing; outside a list it is not
-handled. A toggle is a meta transaction with `addToHistory: false` and no doc change, so the note stays clean and it
+without sub-items, or one already in that state, the key is handled and changes nothing (so inside a list they
+replace the macOS Cmd+Up/Down jump to the document's start/end); outside a list it is not handled. A toggle is a meta transaction with `addToHistory: false` and no doc change, so the note stays clean and it
 is no undo step; collapsing with the selection in the item's sub-items moves the caret to the end of its first
 paragraph. Enter at the end of a collapsed item's first paragraph (`collapsedEnter`, before `splitItem`) inserts the
 new empty sibling after the item, which stays collapsed. `editor.css`: a parent that isn't collapsed draws a 1px

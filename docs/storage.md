@@ -312,3 +312,5 @@ Read this before you change how notes, subpages, templates, attachments or todos
     its entry). The desktop loads it once into `DesktopState` (`CollapsedOf`) and stores the editor's `OnCollapsed`
     reports through `DesktopActions.SetCollapsed` (outside the busy gate, like `RecordOpened`; refused for a sensitive
     or missing note). Entries are not carried on rename or move and not dropped on delete; a stale path is ignored.
+    No count of notes is capped and stale entries stay, so a file that grows past 1 MiB reads as broken and later
+    writes refuse (collapse state is then no longer saved; deleting the file starts it again).

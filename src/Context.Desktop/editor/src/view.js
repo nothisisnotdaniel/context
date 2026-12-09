@@ -1409,6 +1409,8 @@ function collapsePlugin(paths) {
         }
         const next = new Set();
         for (const pos of value.collapsed) {
+          // assoc 1: an insert exactly at an item's start (a bullet added above it) moves the mark on with the item;
+          // the collapsibleAt filter below drops it if it then sits on anything but a bullet item with sub-items.
           const mapped = tr.mapping.mapResult(pos, 1);
           if (!mapped.deleted) {
             next.add(mapped.pos);
