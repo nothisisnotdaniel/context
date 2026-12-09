@@ -877,14 +877,24 @@ public sealed class TopBarTests : IDisposable
                 break;
             }
 
-            int close = css.IndexOf('}', open);
             string selector = css[at..open];
             int comment = selector.LastIndexOf("*/", StringComparison.Ordinal);
             selector = (comment >= 0 ? selector[(comment + 2)..] : selector).Trim();
+            // An at-rule block (@media) holds rules of its own: step inside it, and skip its closing brace later.
+            int ends = selector.LastIndexOf('}');
+            selector = (ends >= 0 ? selector[(ends + 1)..] : selector).Trim();
+            if (selector.StartsWith('@'))
+            {
+                at = open + 1;
+                continue;
+            }
+
+            int close = css.IndexOf('}', open);
             rules.Add((selector, css[(open + 1)..close]));
             at = close + 1;
         }
 
+        Assert.Contains(rules, r => r.Selector.StartsWith(":root:not(", StringComparison.Ordinal));
         string grid = Assert.Single(rules, r => r.Selector == ".day-pick .day-pick-grid").Body;
         Assert.Contains("width: auto;", grid, StringComparison.Ordinal);
         Assert.Contains("table-layout: auto;", grid, StringComparison.Ordinal);
