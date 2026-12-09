@@ -1458,8 +1458,12 @@ ul.search-pop-hits .line {
     color: var(--grey);
 }
 
+/* Own width rules: the global table rule (width: 100%, fixed layout) inside the max-content popover made the grid
+   about 1,000,000px wide and pushed the month off-screen (job 585). */
 .day-pick .day-pick-grid {
     border-collapse: collapse;
+    table-layout: auto;
+    width: auto;
 }
 
 .day-pick .day-pick-grid th {
