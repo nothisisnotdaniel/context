@@ -482,7 +482,81 @@ public sealed class DesktopActionsTests : IDisposable
         Assert.False(data.State!.IsOutline("Empty"));
     }
 
+    // Job 587 AC-8: SetCollapsed stores a plain note's paths (sorted, distinct), writes only when they differ, an empty
+    // list removes the entry, CollapsedOf follows and no Changed is raised; the note's file is never written.
+    [Fact]
+    public async Task SetCollapsed_PlainNote_StoresOnlyWhenChanged()
+    {
+        data.WriteNote("Plan", "# Plan\n- a\n  - b\n");
+        await data.RefreshAsync();
+        int changed = 0;
+        data.State!.Changed += () => Interlocked.Increment(ref changed);
+
+        ActionResult set = await data.Actions!.SetCollapsed("Plan", ["0.1", "0.0", "0.1"]).WaitAsync(Wait);
+        DateTime written = File.GetLastWriteTimeUtc(CollapsedPath);
+        File.SetLastWriteTimeUtc(CollapsedPath, written.AddDays(-1));
+        ActionResult again = await data.Actions.SetCollapsed("Plan", ["0.0", "0.1"]).WaitAsync(Wait);
+
+        Assert.Equal((ActionKind.Done, ActionReason.None, "Plan"), (set.Kind, set.Reason, set.Text));
+        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (again.Kind, again.Reason));
+        Assert.Equal(written.AddDays(-1), File.GetLastWriteTimeUtc(CollapsedPath));
+        Assert.Equal("{\"notes\":{\"Plan\":[\"0.0\",\"0.1\"]}}\n", File.ReadAllText(CollapsedPath));
+        Assert.Equal(["0.0", "0.1"], data.State.CollapsedOf("Plan"));
+
+        ActionResult cleared = await data.Actions.SetCollapsed("Plan", []).WaitAsync(Wait);
+
+        Assert.Equal((ActionKind.Done, ActionReason.None), (cleared.Kind, cleared.Reason));
+        Assert.Equal("{\"notes\":{}}\n", File.ReadAllText(CollapsedPath));
+        Assert.Empty(data.State.CollapsedOf("Plan"));
+        Assert.Equal(0, Volatile.Read(ref changed));
+        Assert.Equal("# Plan\n- a\n  - b\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(CollapsedPath));
+        }
+    }
+
+    // Job 587 AC-8: a sensitive, missing or invalid note and invalid paths are refused and nothing is written; a broken
+    // file gives Failed with the fixed text and keeps its bytes.
+    [Fact]
+    public async Task SetCollapsed_Refusals_AndBrokenFile()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteNote("Plan", "# Plan\n- a\n  - b\n");
+        data.WriteSensitive("Secret", "# Secret\n- a\n  - b\n");
+        await data.RefreshAsync();
+
+        AssertRefused(
+            await data.Actions!.SetCollapsed("Secret", ["0.0"]).WaitAsync(Wait),
+            ActionReason.Missing,
+            DesktopActions.CollapsedMissingText("Secret"));
+        AssertRefused(
+            await data.Actions.SetCollapsed("Missing", ["0.0"]).WaitAsync(Wait),
+            ActionReason.Missing,
+            DesktopActions.CollapsedMissingText("Missing"));
+        AssertRefused(
+            await data.Actions.SetCollapsed("../x", ["0.0"]).WaitAsync(Wait),
+            ActionReason.Invalid,
+            DesktopActions.CollapsedMissingText("../x"));
+        AssertRefused(
+            await data.Actions.SetCollapsed("Plan", ["0..1"]).WaitAsync(Wait),
+            ActionReason.Invalid,
+            DesktopActions.CollapsedInvalidText);
+        Assert.False(File.Exists(CollapsedPath));
+        Assert.Empty(data.State!.CollapsedOf("Secret"));
+
+        File.WriteAllText(CollapsedPath, "{ broken");
+        ActionResult failed = await data.Actions.SetCollapsed("Plan", ["0.0"]).WaitAsync(Wait);
+
+        Assert.Equal((ActionKind.Failed, DesktopActions.CollapsedWriteFailedText), (failed.Kind, failed.Text));
+        Assert.Equal("{ broken", File.ReadAllText(CollapsedPath));
+        Assert.Empty(data.State.CollapsedOf("Plan"));
+        Assert.Empty(Directory.GetFiles(data.Root, ".collapsed-bullets.json.*"));
+    }
+
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+
+    private string CollapsedPath => Path.Combine(data.Root, CollapsedBulletsStore.FileName);
 
     private string OutlinePath => Path.Combine(data.Root, OutlineNotesStore.FileName);
 

@@ -2661,6 +2661,35 @@ public sealed class MainTests : IDisposable
         Assert.DoesNotContain("outline-note", await MenuIdsAsync(cut));
     }
 
+    // Job 587 AC-8, AC-9: a plain note mounts with its stored collapsed paths; a change the editor reports is stored
+    // (the note's file is untouched); a sensitive note always mounts with none, and its reports never reach the store.
+    [Fact]
+    public async Task CollapsedBullets_MountedAndStored_SensitiveNever()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteNote("Plan", "# Plan\n- a\n  - b\n- c\n  - d\n");
+        data.WriteSensitive("Secret", "- a\n  - b\n");
+        new CollapsedBulletsStore(data.Root).Set("Plan", ["0.0"]);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await Open(cut, js, "Secret");
+        Assert.Empty(Assert.IsAssignableFrom<IEnumerable<string>>(js.Calls("ContextEditor.mount")[^1].Arguments[6]));
+        await cut.InvokeAsync(() => js.Page().OnCollapsed("[\"0.0\"]"));
+
+        await Open(cut, js, "Plan");
+        Assert.Equal(["0.0"], Assert.IsAssignableFrom<IEnumerable<string>>(js.Calls("ContextEditor.mount")[^1].Arguments[6]));
+        await cut.InvokeAsync(() => js.Page().OnCollapsed("[\"0.1\",\"0.0\"]"));
+
+        // The store write runs behind Task.Run: wait for the file to show it.
+        cut.WaitForAssertion(
+            () => Assert.Equal(["0.0", "0.1"], new CollapsedBulletsStore(data.Root).Read().GetValueOrDefault("Plan") ?? []),
+            Wait);
+        Assert.Equal(["Plan"], new CollapsedBulletsStore(data.Root).Read().Keys);
+        Assert.Equal("# Plan\n- a\n  - b\n- c\n  - d\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.Empty(cut.FindAll(".main-status.red"));
+    }
+
     // Job 584 AC-13: on a prose note with only its title Outline note shows unchecked; choosing it makes it an outline
     // note and the editor mounts again with outline true.
     [Fact]

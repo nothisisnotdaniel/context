@@ -72,6 +72,8 @@ internal sealed class DesktopState
     // after each write, so a daily note that Core flagged when it created it shows up with the next refresh.
     private readonly object outlineGate = new();
     private HashSet<string> outline;
+    private readonly object collapsedGate = new();
+    private readonly Dictionary<string, IReadOnlyList<string>> collapsed;
 
     // Counts the Changed handlers' reloads that are still running (StateComponent), for tests to wait on.
     private readonly object reloadGate = new();
@@ -131,6 +133,36 @@ internal sealed class DesktopState
         recent = RecentNotes.WithoutPeople(new RecentNotesStore(notes.Root).Read());
         pinned = new PinnedNotesStore(notes.Root).Read();
         outline = new HashSet<string>(new OutlineNotesStore(notes.Root).Read(), StringComparer.Ordinal);
+        collapsed = new Dictionary<string, IReadOnlyList<string>>(new CollapsedBulletsStore(notes.Root).Read(), StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// The index paths of the bullets of <paramref name="name"/> (a full name) that open collapsed (job 587), as read
+    /// from <c>collapsed-bullets.json</c> at start and set through the app's SetCollapsed action since; empty
+    /// when it has none. Never touches the disk.
+    /// </summary>
+    public IReadOnlyList<string> CollapsedOf(string name)
+    {
+        lock (collapsedGate)
+        {
+            return collapsed.TryGetValue(name, out IReadOnlyList<string>? paths) ? paths : [];
+        }
+    }
+
+    /// <summary>Sets the collapsed paths of <paramref name="name"/> in memory (an empty list removes it; nothing is written).</summary>
+    internal void SetCollapsed(string name, IReadOnlyList<string> paths)
+    {
+        lock (collapsedGate)
+        {
+            if (paths.Count == 0)
+            {
+                collapsed.Remove(name);
+            }
+            else
+            {
+                collapsed[name] = paths;
+            }
+        }
     }
 
     /// <summary>

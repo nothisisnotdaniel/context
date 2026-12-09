@@ -345,6 +345,11 @@ internal sealed class DesktopActions
 
     // One change and write of outline-notes.json at a time (job 584).
     private readonly object outlineWriteGate = new();
+
+    private readonly CollapsedBulletsStore collapsedStore;
+
+    // One change and write of collapsed-bullets.json at a time (job 587).
+    private readonly object collapsedWriteGate = new();
     private readonly string? timesFolder;
     private readonly INotifier? notifier;
     private readonly IScreenCapture? screenCapture;
@@ -383,6 +388,7 @@ internal sealed class DesktopActions
         recentStore = new RecentNotesStore(notes.Root);
         pinnedStore = new PinnedNotesStore(notes.Root);
         outlineStore = new OutlineNotesStore(notes.Root);
+        collapsedStore = new CollapsedBulletsStore(notes.Root);
         dayEnd = new DayEnd(notes, todos, this.calendar, calendarFeed, timesFolder, settings);
         this.timesFolder = timesFolder;
         this.calendarLink = calendarLink;
@@ -1720,6 +1726,84 @@ internal sealed class DesktopActions
 
         state.RaiseChanged();
         return new ActionResult(ActionKind.Done, ActionReason.None, name);
+    }
+
+    /// <summary>
+    /// Stores the index paths of the collapsed bullets of the note <paramref name="name"/> (a full name) in
+    /// <c>collapsed-bullets.json</c> (job 587); an empty list removes its entry. The note's file is never written. Done
+    /// with the name; Done/<see cref="ActionReason.Unchanged"/> when the file already held them, nothing written.
+    /// Refused with <see cref="CollapsedMissingText"/> for a note that is not a plain note (a sensitive or missing one)
+    /// and with <see cref="CollapsedInvalidText"/> for paths that are not valid; Failed with
+    /// <see cref="CollapsedWriteFailedText"/> when the file can't be written or is broken (its bytes are kept). Updates
+    /// <see cref="DesktopState.CollapsedOf"/>; raises no <see cref="DesktopState.Changed"/> and never refreshes. It
+    /// runs outside the one-action gate (as <see cref="RecordOpened"/>), so a collapse during a save is never refused
+    /// as busy; its own lock keeps one write at a time.
+    /// </summary>
+    public Task<ActionResult> SetCollapsed(string name, IReadOnlyList<string> paths)
+    {
+        try
+        {
+            return Task.Run(() =>
+            {
+                try
+                {
+                    return SetCollapsedNow(name, paths);
+                }
+                catch (Exception)
+                {
+                    return Failed(ActionReason.WriteFailed, CollapsedWriteFailedText);
+                }
+            });
+        }
+        catch (Exception)
+        {
+            return Task.FromResult(Failed(ActionReason.WriteFailed, CollapsedWriteFailedText));
+        }
+    }
+
+    /// <summary>The refusal when the note whose bullets collapsed is not a plain note (sensitive or missing).</summary>
+    public static string CollapsedMissingText(string name) => $"{name} is not a plain note. Nothing was changed.";
+
+    /// <summary>The refusal for collapsed paths that are not valid.</summary>
+    public const string CollapsedInvalidText = "Those collapsed bullets can't be saved. Nothing was changed.";
+
+    /// <summary>The failure when <c>collapsed-bullets.json</c> can't be written or is broken.</summary>
+    public const string CollapsedWriteFailedText =
+        "Can't save the collapsed bullets (collapsed-bullets.json). Nothing was changed.";
+
+    private ActionResult SetCollapsedNow(string name, IReadOnlyList<string> paths)
+    {
+        if (name is null || !RecentNotes.IsValidName(name))
+        {
+            return Refused(ActionReason.Invalid, CollapsedMissingText(name ?? string.Empty));
+        }
+
+        if (CollapsedBullets.Normalize(paths) is not { } normalized)
+        {
+            return Refused(ActionReason.Invalid, CollapsedInvalidText);
+        }
+
+        if (!notes.TryFind(name, out NoteInfo? note) || note is null
+            || !string.Equals(note.Name, name, StringComparison.Ordinal))
+        {
+            return Refused(ActionReason.Missing, CollapsedMissingText(name));
+        }
+
+        lock (collapsedWriteGate)
+        {
+            bool changed;
+            try
+            {
+                changed = collapsedStore.Set(name, normalized);
+            }
+            catch (Exception)
+            {
+                return Failed(ActionReason.WriteFailed, CollapsedWriteFailedText);
+            }
+
+            state.SetCollapsed(name, normalized);
+            return new ActionResult(ActionKind.Done, changed ? ActionReason.None : ActionReason.Unchanged, name);
+        }
     }
 
     // Job 584: a note New note, New subpage or a link just created (Done, no reason) becomes an outline note. A failed

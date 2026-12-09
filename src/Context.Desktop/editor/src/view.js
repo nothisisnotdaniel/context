@@ -100,6 +100,11 @@ function imageView(editor) {
   };
 }
 
+// Test hook (job 587): the list item node view for a fake document, node and decorations.
+export function listItemViewTest(node, view, getPos, decorations) {
+  return listItemView(node, view, getPos, decorations);
+}
+
 // Test hook (job 384): the image node view factory for a fake editor.
 export function imageViewTest(editor) {
   return imageView(editor);
@@ -983,7 +988,7 @@ function editorKeys() {
     "Mod-`": toggleInlineCode,
     "Mod-Alt-c": toggleCodeBlock,
     "Mod-Alt-n": carryCommand,
-    "Enter": chainCommands(newlineInCode, enterFence, splitItem),
+    "Enter": chainCommands(newlineInCode, enterFence, collapsedEnter, splitItem),
     "Tab": tabCommand(indentCode, sinkListItem(schema.nodes.list_item)),
     "Shift-Tab": tabCommand(outdentCode, liftListItem(schema.nodes.list_item)),
     "Shift-Ctrl-0": setBlockType(schema.nodes.paragraph),
@@ -993,6 +998,9 @@ function editorKeys() {
     "Mod-p": swallow,
     "Ctrl-p": swallow,
     "Shift-Enter": lineBreak,
+    // Job 587: collapse and expand the bullet holding the caret.
+    "Mod-ArrowUp": collapseKeyCommand(true),
+    "Mod-ArrowDown": collapseKeyCommand(false),
   };
 }
 
@@ -1275,13 +1283,310 @@ export function outlinePaste(state, text) {
   return tr.scrollIntoView();
 }
 
-// A task item: a clickable box (not an input, so the browser never toggles it on its own) and the content.
-function listItemView(node, view, getPos) {
+// ---- Job 587: collapsed bullets. A bullet list item with sub-items can be collapsed: its nested lists are hidden. ----
+// The state is a sorted list of the collapsed items' start positions, mapped through every transaction and never part
+// of the document, so the note's Markdown, its dirty state and the undo history never change by it. .NET keeps it as
+// index paths (collapsedPaths) in collapsed-bullets.json.
+
+const collapseKey = new PluginKey("collapse");
+
+// The most paths mount reads and the longest path, as .NET's CollapsedBulletsStore checks them.
+const maxCollapsedPaths = 1000;
+const maxPathLength = 64;
+const collapsedPath = /^\d+(\.\d+)*$/;
+
+/** True when item (a list_item) holds a nested list: it has sub-items. */
+function hasSubItems(item) {
+  let found = false;
+  item.forEach(child => {
+    if (child.type === schema.nodes.bullet_list || child.type === schema.nodes.ordered_list) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+// True when the node at pos of doc is a list item of a bullet list with sub-items: only such an item collapses.
+function collapsibleAt(doc, pos) {
+  if (!Number.isInteger(pos) || pos < 0 || pos >= doc.content.size) {
+    return false;
+  }
+  const $pos = doc.resolve(pos);
+  const node = $pos.nodeAfter;
+  return node !== null && node.type === schema.nodes.list_item && $pos.parent.type === schema.nodes.bullet_list
+    && hasSubItems(node);
+}
+
+// The index path of the node starting at pos: the child indices from the doc down to it, joined by ".".
+function pathOf(doc, pos) {
+  const $pos = doc.resolve(pos);
+  const parts = [];
+  for (let depth = 0; depth <= $pos.depth; depth++) {
+    parts.push($pos.index(depth));
+  }
+  return parts.join(".");
+}
+
+// The start position of the node path names in doc, or -1 when it names none.
+function posOfPath(doc, path) {
+  if (typeof path !== "string" || path.length === 0 || path.length > maxPathLength || !collapsedPath.test(path)) {
+    return -1;
+  }
+  let node = doc;
+  let pos = -1;
+  for (const part of path.split(".")) {
+    const index = Number(part);
+    if (!Number.isSafeInteger(index) || index >= node.childCount) {
+      return -1;
+    }
+    let start = pos + 1;
+    for (let i = 0; i < index; i++) {
+      start += node.child(i).nodeSize;
+    }
+    pos = start;
+    node = node.child(index);
+  }
+  return pos;
+}
+
+// The sorted, distinct positions of the items paths names that can collapse in doc; any other path is ignored.
+function positionsOf(doc, paths) {
+  const found = new Set();
+  if (Array.isArray(paths)) {
+    for (const path of paths.slice(0, maxCollapsedPaths)) {
+      const pos = posOfPath(doc, path);
+      if (pos >= 0 && collapsibleAt(doc, pos)) {
+        found.add(pos);
+      }
+    }
+  }
+  return Array.from(found).sort((a, b) => a - b);
+}
+
+/** The collapsed items of state as index paths, sorted (ordinal); [] without the collapse plugin. */
+function collapsedPaths(state) {
+  const value = collapseKey.getState(state);
+  if (!value) {
+    return [];
+  }
+  return value.collapsed.map(pos => pathOf(state.doc, pos)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+// The node decorations of every item that can collapse: no attributes (the list item view draws its classes), only
+// the spec { bulletParent, collapsed } the view reads.
+function collapseDecorations(doc, collapsed) {
+  const set = new Set(collapsed);
+  const decorations = [];
+  doc.descendants((node, pos, parent) => {
+    if (node.isTextblock) {
+      return false;
+    }
+    if (node.type === schema.nodes.list_item && parent.type === schema.nodes.bullet_list && hasSubItems(node)) {
+      decorations.push(Decoration.node(pos, pos + node.nodeSize, {}, { bulletParent: true, collapsed: set.has(pos) }));
+    }
+    return true;
+  });
+  return DecorationSet.create(doc, decorations);
+}
+
+function collapseValue(doc, collapsed) {
+  return { collapsed, decorations: collapseDecorations(doc, collapsed) };
+}
+
+// The plugin: starts with the items paths names, maps them through every change (an item whose start was deleted, or
+// that lost its last sub-item, is no longer collapsed) and applies a transaction's { pos, collapsed } meta.
+function collapsePlugin(paths) {
+  return new Plugin({
+    key: collapseKey,
+    state: {
+      init(config, state) {
+        return collapseValue(state.doc, positionsOf(state.doc, paths));
+      },
+      apply(tr, value, oldState, newState) {
+        const meta = tr.getMeta(collapseKey);
+        if (!tr.docChanged && !meta) {
+          return value;
+        }
+        const next = new Set();
+        for (const pos of value.collapsed) {
+          const mapped = tr.mapping.mapResult(pos, 1);
+          if (!mapped.deleted) {
+            next.add(mapped.pos);
+          }
+        }
+        if (meta && Number.isInteger(meta.pos)) {
+          if (meta.collapsed) {
+            next.add(meta.pos);
+          } else {
+            next.delete(meta.pos);
+          }
+        }
+        const collapsed = Array.from(next).filter(pos => collapsibleAt(newState.doc, pos)).sort((a, b) => a - b);
+        if (!tr.docChanged && collapsed.length === value.collapsed.length && collapsed.every((pos, i) => pos === value.collapsed[i])) {
+          return value;
+        }
+        return collapseValue(newState.doc, collapsed);
+      },
+    },
+    props: {
+      decorations(state) {
+        return collapseKey.getState(state).decorations;
+      },
+    },
+  });
+}
+
+/** True when the item at pos of state is collapsed. */
+function isCollapsed(state, pos) {
+  const value = collapseKey.getState(state);
+  return !!value && value.collapsed.includes(pos);
+}
+
+// The transaction that collapses (collapsed true) or expands the item at pos, or null when it can't (no collapse
+// plugin, not an item with sub-items, already so). No document change and no undo step. Collapsing with the selection
+// inside its sub-items puts the caret at the end of the item's first block.
+function collapseTransaction(state, pos, collapsed) {
+  if (!collapseKey.getState(state) || !collapsibleAt(state.doc, pos) || isCollapsed(state, pos) === collapsed) {
+    return null;
+  }
+  const tr = state.tr.setMeta(collapseKey, { pos, collapsed }).setMeta("addToHistory", false);
+  if (collapsed) {
+    const item = state.doc.nodeAt(pos);
+    const { from, to } = state.selection;
+    let inside = false;
+    let start = pos + 1;
+    item.forEach(child => {
+      const end = start + child.nodeSize;
+      if ((child.type === schema.nodes.bullet_list || child.type === schema.nodes.ordered_list)
+        && ((from > start && from < end) || (to > start && to < end))) {
+        inside = true;
+      }
+      start = end;
+    });
+    if (inside) {
+      const first = item.firstChild;
+      tr.setSelection(first.isTextblock
+        ? TextSelection.create(state.doc, pos + first.nodeSize)
+        : Selection.near(state.doc.resolve(pos + 1)));
+    }
+  }
+  return tr;
+}
+
+/** The transaction of a click on the toggle of the item at pos: collapses or expands it; null when it can't. */
+function toggleCollapse(state, pos) {
+  return collapseTransaction(state, pos, !isCollapsed(state, pos));
+}
+
+// Mod-ArrowUp (collapsed true) and Mod-ArrowDown: the innermost list item holding the caret collapses or expands.
+// Inside a list the key is always handled (an item without sub-items, or already so, stays); outside it is not.
+function collapseKeyCommand(collapsed) {
+  return (state, dispatch) => {
+    const found = itemAt(state.selection.$from);
+    if (found === null || !collapseKey.getState(state)) {
+      return false;
+    }
+    const tr = collapseTransaction(state, state.selection.$from.before(found.depth), collapsed);
+    if (tr && dispatch) {
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
+}
+
+// Enter at the end of a collapsed item's first block (an empty selection): a new empty sibling follows the item, whose
+// sub-items stay inside it and stay hidden. Anything else is left to the next Enter binding.
+function collapsedEnter(state, dispatch) {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parent.type.spec.code || !collapseKey.getState(state)) {
+    return false;
+  }
+  const found = itemAt($from);
+  if (found === null || $from.depth !== found.depth + 1 || $from.index(found.depth) !== 0
+    || $from.parentOffset !== $from.parent.content.size || !isCollapsed(state, $from.before(found.depth))) {
+    return false;
+  }
+  if (dispatch) {
+    const after = $from.after(found.depth);
+    const sibling = schema.nodes.list_item.create(siblingAttrs(found.item), schema.nodes.paragraph.create());
+    const tr = state.tr.insert(after, sibling);
+    tr.setSelection(TextSelection.create(tr.doc, after + 2));
+    dispatch(tr.scrollIntoView());
+  }
+  return true;
+}
+
+// The collapse decoration of a list item view's outer decorations: { bulletParent, collapsed }.
+function bulletState(decorations) {
+  for (const decoration of decorations || []) {
+    if (decoration && decoration.spec && decoration.spec.bulletParent) {
+      return { parent: true, collapsed: decoration.spec.collapsed === true };
+    }
+  }
+  return { parent: false, collapsed: false };
+}
+
+const collapseKeyTitle = onMac ? "Cmd+Up" : "Ctrl+Up";
+const expandKeyTitle = onMac ? "Cmd+Down" : "Ctrl+Down";
+
+// Tells .NET the collapsed paths when they differ from the last ones reported (or opened with): once per transaction
+// that changed them, as a JSON array of path strings.
+function reportCollapsed(editor) {
+  const json = JSON.stringify(collapsedPaths(editor.view.state));
+  if (json !== editor.collapsedJson) {
+    editor.collapsedJson = json;
+    editor.dotnet.invokeMethodAsync("OnCollapsed", json).catch(() => {});
+  }
+}
+
+// A task item: a clickable box (not an input, so the browser never toggles it on its own) and the content. Job 587:
+// an item with sub-items (its collapse decoration) has the classes has-children and, while collapsed, collapsed, and a
+// toggle (span.bullet-toggle) in front whose mouse down collapses or expands it.
+function listItemView(node, view, getPos, decorations) {
   const dom = document.createElement("li");
   const content = document.createElement("div");
   let box = null;
+  let toggle = null;
+  let bullet = bulletState(decorations);
+  const paintToggle = () => {
+    if (!bullet.parent) {
+      if (toggle !== null) {
+        dom.removeChild(toggle);
+        toggle = null;
+      }
+      return;
+    }
+    if (toggle === null) {
+      toggle = document.createElement("span");
+      toggle.className = "bullet-toggle";
+      toggle.setAttribute("role", "button");
+      toggle.contentEditable = "false";
+      toggle.addEventListener("mousedown", event => {
+        event.preventDefault();
+        const pos = getPos();
+        if (typeof pos === "number") {
+          const tr = toggleCollapse(view.state, pos);
+          if (tr) {
+            view.dispatch(tr);
+          }
+        }
+      });
+      dom.insertBefore(toggle, dom.firstChild);
+    }
+    toggle.setAttribute("aria-expanded", bullet.collapsed ? "false" : "true");
+    toggle.setAttribute("aria-label", bullet.collapsed ? "Expand" : "Collapse");
+    toggle.title = bullet.collapsed ? "Expand (" + expandKeyTitle + ")" : "Collapse (" + collapseKeyTitle + ")";
+  };
   const paint = () => {
-    dom.className = node.attrs.checked === null ? "" : taskClass(node);
+    const classes = node.attrs.checked === null ? [] : [taskClass(node)];
+    if (bullet.parent) {
+      classes.push("has-children");
+    }
+    if (bullet.collapsed) {
+      classes.push("collapsed");
+    }
+    dom.className = classes.join(" ");
+    paintToggle();
     if (box) {
       box.setAttribute("aria-checked", node.attrs.checked ? "true" : "false");
       // Job 330: an open local box names how to carry it to the next meeting (or take that back).
@@ -1339,18 +1644,21 @@ function listItemView(node, view, getPos) {
   return {
     dom,
     contentDOM: content,
-    update(next) {
+    update(next, nextDecorations) {
       if (next.type !== node.type
         || (next.attrs.checked === null) !== (node.attrs.checked === null)
         || next.attrs.kind !== node.attrs.kind) {
         return false;
       }
       node = next;
+      bullet = bulletState(nextDecorations);
       paint();
       return true;
     },
-    stopEvent(event) { return box !== null && event.target === box; },
-    ignoreMutation(mutation) { return box !== null && mutation.target === box; },
+    stopEvent(event) { return (box !== null && event.target === box) || (toggle !== null && event.target === toggle); },
+    ignoreMutation(mutation) {
+      return (box !== null && mutation.target === box) || (toggle !== null && mutation.target === toggle);
+    },
   };
 }
 
@@ -1952,6 +2260,78 @@ export function outlineKeySequenceMarkdown(markdown, keys) {
 }
 
 /**
+ * Test hook (job 587): the collapse keys on markdown with the ⟦ ⟧ selection, opened with the collapsed paths, in
+ * outline mode or prose. keys are as outlineKeySequenceMarkdown's ("type:<text>" types text), plus "toggle:<path>", a
+ * mouse down on the toggle of the item at path. Every transaction is reported as the page's mount does. Returns
+ * { handled, markdown, collapsed (paths after the keys), parents (paths of every item that can collapse), caret (the
+ * markdown with ⟦ at the selection head), dirty (the document changed), changes (transactions that changed it),
+ * reported (the OnCollapsed payloads, "OnCollapsed <json>") }. A toggle key is handled when it made a transaction.
+ * DOM-free.
+ */
+export function collapseJson(markdown, collapsed, keys, outline) {
+  const outlined = outline === true;
+  const marked = markedState(markdown, outlined);
+  let state = marked.state.reconfigure({ plugins: [...marked.state.plugins, collapsePlugin(collapsed)] });
+  const start = state.doc;
+  const reported = [];
+  const editor = {
+    collapsedJson: JSON.stringify(collapsedPaths(state)),
+    view: { get state() { return state; } },
+    dotnet: { invokeMethodAsync(method, json) { reported.push({ method, json }); return Promise.resolve(); } },
+  };
+  let changes = 0;
+  const dispatch = tr => {
+    const before = state;
+    state = before.applyTransaction(tr).state;
+    if (collapseKey.getState(state) !== collapseKey.getState(before)) {
+      reportCollapsed(editor);
+    }
+    if (tr.docChanged) {
+      changes++;
+    }
+  };
+  const write = doc => (outlined ? serializeOutline(doc) : serialize(doc));
+  const handled = Array.from(keys || [], key => {
+    const name = String(key);
+    if (name.startsWith("type:")) {
+      const typing = { get state() { return state; }, composing: false, dispatch };
+      for (const ch of Array.from(name.slice(5))) {
+        const { from, to } = state.selection;
+        if (!marked.plugin.props.handleTextInput(typing, from, to, ch)) {
+          dispatch(state.tr.insertText(ch, from, to));
+        }
+      }
+      return true;
+    }
+    if (name.startsWith("toggle:")) {
+      const pos = posOfPath(state.doc, name.slice(7));
+      const tr = pos >= 0 ? toggleCollapse(state, pos) : null;
+      if (tr) {
+        dispatch(tr);
+      }
+      return tr !== null;
+    }
+    noteKey(state, name, dispatch);
+    const commands = [...(outlined ? [outlineKeys()[name]] : []), editorKeys()[name], baseKeymap[name]].filter(Boolean);
+    return commands.length > 0 && chainCommands(...commands)(state, dispatch);
+  });
+  const parents = [];
+  collapseKey.getState(state).decorations.find().forEach(decoration => parents.push(pathOf(state.doc, decoration.from)));
+  parents.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const caret = state.apply(state.tr.insertText(SelectionOpen, state.selection.head)).doc;
+  return JSON.stringify({
+    handled,
+    markdown: write(state.doc),
+    collapsed: collapsedPaths(state),
+    parents,
+    caret: write(caret),
+    dirty: !state.doc.eq(start),
+    changes,
+    reported: reported.map(call => call.method + " " + call.json),
+  });
+}
+
+/**
  * Test hook (job 584): the markdown after pasting the plain text at the ⟦ caret of markdown in outline mode, or null
  * when the outline paste leaves it to the usual paste (one line, code). DOM-free.
  */
@@ -2066,13 +2446,16 @@ export function changedCodeBlocksJson(markdown, text) {
  * name, a first line "# <name>" (and the blank lines after it) is not shown: it stays on the editor as head and
  * getMarkdown writes it back unchanged. The attribute block right after it (attributeSplit) is not shown either: it
  * stays on the editor as attrs, changed only through setAttributes, and getMarkdown writes it back before the body.
+ * collapsed (job 587) is the array of index paths of the bullets that open collapsed; a path that names no bullet with
+ * sub-items is ignored. Every transaction that changes the collapsed paths calls OnCollapsed with them as JSON.
  */
-export function mount(element, markdown, dotnet, images, name, outline) {
+export function mount(element, markdown, dotnet, images, name, outline, collapsed) {
   destroy(element);
   const { head, attrs, doc, outline: outlined } = openedDoc(markdown, name, outline);
   const editor = {
     view: null, head, attrs, cleanAttrs: attrs, clean: doc, dirty: false, dotnet, images: new Map(), dropPos: null, links: [], shift: false, lastKey: 0,
     decisionTitles: new Map(), decisionPrefixes: null, name: typeof name === "string" ? name : "", glossary: null, outline: outlined,
+    collapsedJson: "[]",
   };
   for (const image of images || []) {
     if (image && typeof image.src === "string" && !editor.images.has(image.src)) {
@@ -2093,15 +2476,21 @@ export function mount(element, markdown, dotnet, images, name, outline) {
       decisionPlugin(editor),
       decisionPicker(editor),
       glossaryPlugin(editor),
+      collapsePlugin(collapsed),
     ],
   });
+  editor.collapsedJson = JSON.stringify(collapsedPaths(state));
   const view = new EditorView(element, {
     state,
     nodeViews: { list_item: listItemView, image: imageView(editor), code_block: codeView },
     attributes: { class: outlined ? "note-editor-body outline-note" : "note-editor-body", spellcheck: "true" },
     scrollMargin: { top: EditorBarMargin, right: 5, bottom: 5, left: 5 },
     dispatchTransaction(tr) {
-      view.updateState(view.state.apply(tr));
+      const before = view.state;
+      view.updateState(before.apply(tr));
+      if (collapseKey.getState(view.state) !== collapseKey.getState(before)) {
+        reportCollapsed(editor);
+      }
       if (tr.docChanged) {
         if (editor.dropPos !== null) {
           editor.dropPos = tr.mapping.map(editor.dropPos);
