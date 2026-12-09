@@ -14,7 +14,7 @@ Category: security
 
 ## Why
 
-- #182: Today @[Anna​Schmidt] creates a second person page that looks the same as Anna Schmidt, and U+202E can reorder a title on screen. That is confusing and can be used to disguise a page.
+- #182: Today @[Anna<U+200B>Schmidt] creates a second person page that looks the same as Anna Schmidt, and U+202E can reorder a title on screen. That is confusing and can be used to disguise a page.
 - #203: An unpaired surrogate from .ics data passes ValidateTitle, and APFS may reject it, so /meeting shows "Can't write <name>." for an appointment whose title only has one broken character.
 - #210: Day end copies Times checkpoint names and todo texts into notes through SafeText, which lets these characters through, so a crafted name could display reversed or split.
 - #213: Names are cleaned to one line but otherwise written verbatim, so Times data can create real tags and links in Context's index.
