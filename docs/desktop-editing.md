@@ -13,7 +13,7 @@ break), `LineCrlf` one flag per `\n` for a mixed file, `null` when uniform; `Lin
 place for endings, used by `NoteStore` and `SensitiveSession`: lines `TextDiff.Lines` marks `Same` keep their
 ending, added lines and a `TooDifferent` diff get the majority), mounts the page editor through `EditorInterop`
 (the only class that touches
-`IJSRuntime`; `[JSInvokable]` `OnTag`/`OnLink`/`OnPerson`/`OnAttachment`/`OnWebLink` only navigate (`OnWebLink` raises `WebLinkClicked`, `NoteEditor.OnOpenWebLink`), `OnDrop` only raises `FilesDropped`, `OnChanged` only raises `Changed`) and saves through
+`IJSRuntime`; `[JSInvokable]` `OnTag`/`OnLink`/`OnPerson`/`OnAttachment`/`OnWebLink` only navigate (`OnWebLink` raises `WebLinkClicked`, `NoteEditor.OnOpenWebLink`), `OnDrop` only raises `FilesDropped`, `OnChanged` only raises `Changed`, `OnCollapsed` only raises `CollapseChanged` for a valid path list (job 587; `Main.SaveCollapsed` stores it through `Actions.SetCollapsed`, never for a sensitive note; see desktop-editor and storage)) and saves through
 `DesktopActions.SaveNote` -> `NoteStore.SaveIfUnchanged` (unchanged text writes nothing; version re-checked before
 the move; per-line endings and BOM kept, `saved` has the flags of the bytes written; temp file mode `0600`).
 

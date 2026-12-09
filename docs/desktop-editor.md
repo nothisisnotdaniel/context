@@ -77,3 +77,26 @@ note, unchecked only while its body is empty; choosing it saves unsaved text fir
 keys)` (as `keySequenceMarkdown`, outline keymap first; a `type:<text>` key types through the input rules),
 `outlinePastedMarkdown(markdown, text)` (null when the usual paste runs) and `openedJson(markdown, name, outline)`
 (`{outline, markdown, bullets, caretInBullet, dirty}`).
+
+## Collapsed bullets
+
+Collapsed bullets (job 587, `view.js` `collapsePlugin`): a `list_item` of a bullet list whose content holds a nested
+list has sub-items and can be collapsed (ordered list items can't). The plugin state is a sorted set of collapsed item
+positions, mapped through every transaction (an item that is deleted, or loses its last sub-item, drops out) and drawn
+as node decorations (empty attrs; spec `{bulletParent, collapsed}`) that `listItemView(node, view, getPos,
+decorations)` reads: the `li` gets `has-children` and `collapsed`, and a parent draws `span.bullet-toggle` first
+(`contentEditable=false`, `role=button`, `aria-expanded`, `aria-label` `Collapse`/`Expand`, title `Collapse (Cmd+Up)`
+or `Expand (Cmd+Down)`, Ctrl off macOS); a mousedown on it toggles the item. `Mod-ArrowUp` / `Mod-ArrowDown`
+(`editorKeys`, so in prose and outline notes) collapse / expand the innermost item holding the caret; in an item
+without sub-items, or one already in that state, the key is handled and changes nothing (so inside a list they
+replace the macOS Cmd+Up/Down jump to the document's start/end); outside a list it is not handled. A toggle is a meta transaction with `addToHistory: false` and no doc change, so the note stays clean and it
+is no undo step; collapsing with the selection in the item's sub-items moves the caret to the end of its first
+paragraph. Enter at the end of a collapsed item's first paragraph (`collapsedEnter`, before `splitItem`) inserts the
+new empty sibling after the item, which stays collapsed. `editor.css`: a parent that isn't collapsed draws a 1px
+thread line in `var(--line)` from under its bullet (`li.has-children:not(.collapsed)::after`); a collapsed item hides
+its nested lists and always shows its toggle (pointing right); no theme-scoped rule. `mount(…, outline, collapsed)`
+takes the stored paths (child indices from the doc down to the item joined by `.`, for example `0.1.1.0`; a path that
+names no collapsible item is ignored) and, after every transaction that changes the list, calls `OnCollapsed(json)`
+once with the sorted JSON array. Jint test hooks: `collapseJson(markdown, collapsed, keys, outline)` (keys as
+`outlineKeySequenceMarkdown`, plus `toggle:<path>`; `{handled, markdown, collapsed, parents, caret, dirty, changes,
+reported}`) and `listItemViewTest`.

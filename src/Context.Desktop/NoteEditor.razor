@@ -196,6 +196,16 @@
     // Job 584: the editor opens in outline mode for a plain note listed in outline-notes.json; never a sensitive one.
     private bool Outline => !Sensitive && State.IsOutline(Name);
 
+    // Job 587: the index paths of the bullets that open collapsed; never any for a sensitive note.
+    private IReadOnlyList<string> Collapsed => Sensitive ? [] : State.CollapsedOf(Name);
+
+    /// <summary>
+    /// Called with the note's name and the index paths of its collapsed bullets each time they change in the editor
+    /// (job 587); the parent stores them. Never called for a sensitive note.
+    /// </summary>
+    [Parameter]
+    public EventCallback<(string Name, IReadOnlyList<string> Paths)> OnCollapse { get; set; }
+
     /// <summary>
     /// True when the open plain note's text, as last read or saved, has nothing after its title line (job 584): only
     /// then may it become an outline note. Known by the time <see cref="OnOutline"/> is called after a mount.
@@ -431,7 +441,7 @@
 
         try
         {
-            await Interop.MountAsync(host, note.Text, await State.InlineImages(note.Target, note.Text), Name, Outline);
+            await Interop.MountAsync(host, note.Text, await State.InlineImages(note.Target, note.Text), Name, Outline, Collapsed);
             opened = note;
             dirty = false;
             await LoadAttributesAsync();
@@ -464,7 +474,7 @@
         try
         {
             await Interop.MountAsync(
-                host, saved.Text, Sensitive ? [] : await State.InlineImages(saved.Target, saved.Text), Name, Outline);
+                host, saved.Text, Sensitive ? [] : await State.InlineImages(saved.Target, saved.Text), Name, Outline, Collapsed);
             opened = saved;
             dirty = false;
             ShowStatus(string.Empty, string.Empty);
@@ -510,6 +520,7 @@
         Interop.DecisionCopied -= DecisionCopied;
         Interop.DecisionPicksSource = null;
         Interop.Changed -= EditorChanged;
+        Interop.CollapseChanged -= CollapseChanged;
         await Interop.DestroyAsync();
     }
 
@@ -549,10 +560,11 @@
             Interop.DecisionCopied += DecisionCopied;
             Interop.DecisionPicksSource = State.DecisionPicks;
             Interop.Changed += EditorChanged;
+            Interop.CollapseChanged += CollapseChanged;
 
             // A sensitive note shows no images: nothing next to it is read.
             IReadOnlyList<InlineImage> images = Sensitive ? [] : await State.InlineImages(note.Target, note.Text);
-            await Interop.MountAsync(host, note.Text, images, Name, Outline);
+            await Interop.MountAsync(host, note.Text, images, Name, Outline, Collapsed);
             opened = note;
             mounted = true;
             loadingAfterMount = true;
@@ -1301,6 +1313,10 @@
     private Task AttachmentClicked(string href) => InvokeAsync(() => OnOpenAttachment.InvokeAsync(href));
 
     private Task WebLinkClicked(string href) => InvokeAsync(() => OnOpenWebLink.InvokeAsync(href));
+
+    // Job 587: the editor's collapsed bullets changed; a plain note's go to the parent, a sensitive note's go nowhere.
+    private Task CollapseChanged(IReadOnlyList<string> paths) => InvokeAsync(
+        () => Sensitive || disposed || !mounted ? Task.CompletedTask : OnCollapse.InvokeAsync((Name, paths)));
 
     // A lone link was pasted: in a plain note, its page title is looked up in the background (DesktopState.PageTitle
     // asks nothing while the setting is off). A sensitive note's links never leave it.

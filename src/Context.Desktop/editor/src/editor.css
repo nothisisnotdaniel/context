@@ -51,6 +51,59 @@
   margin: 0;
 }
 
+/* 587: a bullet item with sub-items has a toggle left of its bullet (shown on hover, always when collapsed) and a thin
+   thread line from under its bullet down past its sub-items. A collapsed item hides its sub-lists, draws no line and
+   keeps its toggle (pointing right) as the marker that something is hidden. Colours come from the theme variables, so
+   there is no theme-scoped rule here. */
+.note-editor-body li.has-children {
+  position: relative;
+}
+
+.note-editor-body .bullet-toggle {
+  position: absolute;
+  top: 0;
+  left: -34px;
+  width: 14px;
+  color: var(--grey);
+  cursor: pointer;
+  text-align: center;
+  user-select: none;
+  visibility: hidden;
+}
+
+.note-editor-body li.task > .bullet-toggle {
+  left: -14px;
+}
+
+.note-editor-body .bullet-toggle::before {
+  content: "\25BE";
+}
+
+.note-editor-body li.has-children:hover > .bullet-toggle,
+.note-editor-body li.collapsed > .bullet-toggle {
+  visibility: visible;
+}
+
+.note-editor-body li.collapsed > .bullet-toggle::before {
+  content: "\25B8";
+}
+
+.note-editor-body li.has-children:not(.collapsed)::after {
+  content: "";
+  position: absolute;
+  top: 1.3em;
+  bottom: 0;
+  left: -17px;
+  width: 0;
+  border-left: 1px solid var(--line);
+  pointer-events: none;
+}
+
+.note-editor-body li.collapsed > div > ul,
+.note-editor-body li.collapsed > div > ol {
+  display: none;
+}
+
 .note-editor-body li.task {
   list-style: none;
   display: flex;

@@ -71,7 +71,8 @@ public sealed record InlineImage
 /// <c>ContextEditor</c>) for one host element and passes its tag, link and mention clicks and its dirty flips back as
 /// events. It never changes data: its <see cref="JSInvokableAttribute"/> methods only raise <see cref="TagClicked"/>,
 /// <see cref="LinkClicked"/>, <see cref="PersonClicked"/>, <see cref="DirtyChanged"/>, <see cref="FilesDropped"/>,
-/// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/> and <see cref="Changed"/>, and the component decides what to open, show or store.
+/// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/>, <see cref="CollapseChanged"/> and <see cref="Changed"/>, and the component
+/// decides what to open, show or store.
 /// </summary>
 internal sealed class EditorInterop
 {
@@ -104,6 +105,12 @@ internal sealed class EditorInterop
     /// auto-save pause. Nothing is read or written here.
     /// </summary>
     public event Func<Task>? Changed;
+
+    /// <summary>
+    /// Raised with the index paths of the editor's collapsed bullets (job 587) each time they change, checked by
+    /// <see cref="OnCollapsed"/>; the component decides whether to store them.
+    /// </summary>
+    public event Func<IReadOnlyList<string>, Task>? CollapseChanged;
 
     /// <summary>Raised once per drop of files onto the editor.</summary>
     public event Func<DroppedFiles, Task>? FilesDropped;
@@ -149,14 +156,20 @@ internal sealed class EditorInterop
     /// <paramref name="images"/> (already checked by <see cref="NoteAttachments.TryResolve"/>) inline. A first line
     /// <c># &lt;title&gt;</c> matching <paramref name="name"/> is not shown and is saved back unchanged. With
     /// <paramref name="outline"/> (job 584) a body that the editor's <c>isOutlineBody</c> accepts opens in outline
-    /// mode; any other body opens as prose.
+    /// mode; any other body opens as prose. The bullets at the index paths <paramref name="collapsed"/> (job 587) open
+    /// collapsed; a path that names no bullet with sub-items is ignored.
     /// </summary>
     public async Task MountAsync(
-        ElementReference element, string markdown, IReadOnlyList<InlineImage> images, string name, bool outline)
+        ElementReference element,
+        string markdown,
+        IReadOnlyList<InlineImage> images,
+        string name,
+        bool outline,
+        IReadOnlyList<string> collapsed)
     {
         self ??= DotNetObjectReference.Create(this);
         host = element;
-        await js.InvokeVoidAsync("ContextEditor.mount", element, markdown, self, images, name, outline);
+        await js.InvokeVoidAsync("ContextEditor.mount", element, markdown, self, images, name, outline, collapsed);
     }
 
     /// <summary>
@@ -363,6 +376,46 @@ internal sealed class EditorInterop
     /// <summary>Called by the editor on every change of its text.</summary>
     [JSInvokable]
     public Task OnChanged() => Changed?.Invoke() ?? Task.CompletedTask;
+
+    /// <summary>
+    /// Called by the editor when its collapsed bullets changed (job 587), with their index paths as a JSON array of
+    /// strings. Anything else (not such an array, over <see cref="CollapsedBullets.MaxPaths"/> entries, a path that
+    /// fails <see cref="CollapsedBullets.IsValidPath"/>) is ignored; otherwise only <see cref="CollapseChanged"/> is
+    /// raised.
+    /// </summary>
+    [JSInvokable]
+    public Task OnCollapsed(string json) =>
+        CollapsedPaths(json) is { } paths ? CollapseChanged?.Invoke(paths) ?? Task.CompletedTask : Task.CompletedTask;
+
+    /// <summary>The paths in <paramref name="json"/>, distinct and sorted, or null when it is not a valid list.</summary>
+    internal static IReadOnlyList<string>? CollapsedPaths(string? json)
+    {
+        if (json is null || json.Length > CollapsedBullets.MaxPaths * (CollapsedBullets.MaxPathLength + 3) + 2)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(json) is not System.Text.Json.Nodes.JsonArray array
+                || array.Count > CollapsedBullets.MaxPaths)
+            {
+                return null;
+            }
+
+            if (array.Any(item => item is not System.Text.Json.Nodes.JsonValue value
+                || value.GetValueKind() != System.Text.Json.JsonValueKind.String))
+            {
+                return null;
+            }
+
+            return CollapsedBullets.Normalize(array.Select(item => item!.GetValue<string>()));
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Called by the editor when a lone link was pasted.</summary>
     [JSInvokable]

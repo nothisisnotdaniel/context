@@ -301,3 +301,16 @@ Read this before you change how notes, subpages, templates, attachments or todos
     `DailyNote.Ensure` adds a daily note it creates (best effort: a failed write still returns `Created`); the desktop
     adds New note, New subpage and link-created notes, carries the flag on rename and move and drops it on delete,
     merge and seal (`DesktopActions`), never for a sensitive note.
+  - **Collapsed bullets** (job 587, `CollapsedBullets.cs`): `CollapsedBulletsStore` keeps
+    `<root>/collapsed-bullets.json`, `{"notes":{"<full name>":["0.1", …]}}` (names ordinal, each
+    `RecentNotes.IsValidName`; per note at most 1000 distinct paths, each 1-64 chars of ASCII digits and dots with no
+    empty part, `CollapsedBullets.IsValidPath`), the bullet items the desktop editor opens collapsed. It holds names
+    and index paths only, never note text, and never changes a note's file. Read through `BoundedFile` (1 MiB);
+    written through `PrivateFile` (0600, temp file + move). As `outline-notes.json`, a broken, foreign-shaped or
+    oversized file reads as empty (every note opens expanded) and is never overwritten: `Set` throws an `IOException`
+    and leaves its bytes. `Set(name, paths)` writes only when the note's sorted list changes (an empty list removes
+    its entry). The desktop loads it once into `DesktopState` (`CollapsedOf`) and stores the editor's `OnCollapsed`
+    reports through `DesktopActions.SetCollapsed` (outside the busy gate, like `RecordOpened`; refused for a sensitive
+    or missing note). Entries are not carried on rename or move and not dropped on delete; a stale path is ignored.
+    No count of notes is capped and stale entries stay, so a file that grows past 1 MiB reads as broken and later
+    writes refuse (collapse state is then no longer saved; deleting the file starts it again).

@@ -750,6 +750,28 @@ public sealed class DesktopSourceTests
         }
     }
 
+    // Job 587 AC-10, AC-11: the built editor.css draws an expanded parent's thread line as a 1px vertical line in
+    // var(--line), hides a collapsed item's sub-lists and keeps its toggle shown; no rule naming the toggle or the
+    // classes is scoped to a theme, so every theme gets it from its own --line.
+    [Fact]
+    public void EditorCss_CollapsedBullets_ThreadLineAndToggle()
+    {
+        List<(string Selector, string Body)> rules = CssRules(BuiltEditorCss()).ToList();
+        string Body(string selector) => Assert.Single(rules, r => r.Selector.Split(',').Select(s => s.Trim()).Contains(selector)).Body;
+
+        string line = Body(".note-editor-body li.has-children:not(.collapsed)::after");
+        Assert.Matches(@"border-left\s*:\s*1px solid var\(--line\)", line);
+        Assert.Matches(@"(^|[;\s])width\s*:\s*0", line);
+        Assert.Matches(@"display\s*:\s*none", Body(".note-editor-body li.collapsed > div > ul"));
+        Assert.Matches(@"display\s*:\s*none", Body(".note-editor-body li.collapsed > div > ol"));
+        Assert.Matches(@"visibility\s*:\s*visible", Body(".note-editor-body li.collapsed > .bullet-toggle"));
+        Assert.Matches(@"cursor\s*:\s*pointer", Body(".note-editor-body .bullet-toggle"));
+        Assert.DoesNotContain(rules, r => (r.Selector.Contains("bullet-toggle", StringComparison.Ordinal)
+                || r.Selector.Contains("has-children", StringComparison.Ordinal)
+                || r.Selector.Contains("li.collapsed", StringComparison.Ordinal))
+            && (r.Selector.Contains("data-theme", StringComparison.Ordinal) || r.Selector.Contains(":root", StringComparison.Ordinal)));
+    }
+
     // 215 AC-2 (user change): no editor rule (inside @media blocks too) whose selector names h4 to h6 sets a size, weight or case.
     [Fact]
     public void EditorCss_LeavesH4ToH6Sizes()
@@ -1484,7 +1506,12 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             ["OnTag", "OnLink", "OnPerson", "OnDirty", "OnDrop", "OnPasteImages", "OnAttachment", "OnWebLink", "OnChanged", "OnPasteLink"],
             invokable.Select(m => m.Groups[1].Value).ToArray());
-        Assert.Equal(13, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 587: OnCollapsed is the 14th; it only raises CollapseChanged, and only for a valid list of paths.
+        Assert.Equal(14, Regex.Matches(text, @"\[JSInvokable").Count);
+        Assert.Contains(
+            "public Task OnCollapsed(string json) =>\n        CollapsedPaths(json) is { } paths ? CollapseChanged?.Invoke(paths) ?? Task.CompletedTask : Task.CompletedTask;",
+            text.Replace("\r\n", "\n", StringComparison.Ordinal),
+            StringComparison.Ordinal);
         // 354: OnWebLink only raises WebLinkClicked.
         Assert.Contains("public Task OnWebLink(string href) => WebLinkClicked?.Invoke(href) ?? Task.CompletedTask;", text, StringComparison.Ordinal);
 
@@ -1548,7 +1575,7 @@ public sealed class DesktopSourceTests
 
     // 142 AC-5: Enter on a focused chip goes through a keydown handler in the source and in the committed bundle,
     // and the page still calls back only through OnTag, OnLink, (141) OnDirty, (156) OnPerson, (177) OnDrop and
-    // OnAttachment, (244) OnPasteLink and (354) OnWebLink.
+    // OnAttachment, (244) OnPasteLink, (354) OnWebLink and (587) OnCollapsed.
     [Theory]
     [InlineData("editor/src/view.js")]
     [InlineData("wwwroot/editor/editor.js")]
@@ -1559,7 +1586,7 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"handleDOMEvents:\s*\{\s*(?://[^\n]*\n\s*)*keydown\(", text);
         Assert.Contains("opensChip", text, StringComparison.Ordinal);
         Assert.Equal(
-            ["DecisionPicks", "OnAttachment", "OnChanged", "OnCopiedDecision", "OnDecision", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"],
+            ["DecisionPicks", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"],
             Regex.Matches(text, @"invokeMethodAsync\(""(\w+)""").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
     }
 
