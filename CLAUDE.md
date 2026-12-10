@@ -37,6 +37,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   through the project reference). The command-line tool has no package of its own. Tests: xUnit.
   Desktop: `Photino.Blazor` 4.0.13 (Apache-2.0; Blazor in the OS web view: WebView2 / WKWebView), `Context.Desktop`
   only; its tests use `bunit` 2.13.3 and `Jint` 4.17.0 (BSD-2, test project only; runs the editor bundle).
+  The desktop tests pin `Microsoft.Extensions.Validation` 10.0.16 directly (security fix GHSA-rqwp-67g9-2w53 of
+  bunit's 10.0.13); drop the pin once bunit asks for 10.0.16 or later (see docs/release.md).
   `Velopack` 1.2.161 (MIT; the Windows installer and updater), `Context.Desktop` only; its version must equal the
   `vpk` tool version in `release.yml` (`ReleaseWorkflowTests` compares them), so change both together.
   Editor bundle: `src/Context.Desktop/editor/` is an npm project (exact versions in `package.json`,

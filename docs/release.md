@@ -18,6 +18,10 @@ Read this before you change a workflow, a package or lock file, the strong-name 
   lock files hold those runtime sections too). On GitHub Actions (`CI=true`) every restore runs locked
   (`RestoreLockedMode`), so a lock file that doesn't match fails CI and the release; locally restores update them.
   A package change has to commit the updated lock files (run `dotnet restore`). `PackageLockTests.cs` checks them.
+- **Security pin (job 591):** NuGetAudit stays on at its default level and no advisory is suppressed
+  (`PackageLockTests` fails on any `NuGetAudit*` setting or `NU1903` in a warning list). `Context.Desktop.Tests`
+  pins `Microsoft.Extensions.Validation` 10.0.16 directly (GHSA-rqwp-67g9-2w53: bunit 2.13.3 brings 10.0.13);
+  drop the pin once bunit asks for 10.0.16 or later. `PackageLockTests` fails on any lock file below 10.0.16.
 
 ## Hang timeout
 

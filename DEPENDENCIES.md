@@ -55,7 +55,7 @@ Direct and transitive packages from every `packages.lock.json` (all targets and 
 | Microsoft.Extensions.DependencyInjection | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection/9.0.1/License) |
 | Microsoft.Extensions.DependencyInjection | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection/10.0.13/License) |
 | Microsoft.Extensions.DependencyInjection.Abstractions | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection.Abstractions/9.0.1/License) |
-| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection.Abstractions/10.0.13/License) |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.16 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection.Abstractions/10.0.16/License) |
 | Microsoft.Extensions.Diagnostics | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Diagnostics/10.0.13/License) |
 | Microsoft.Extensions.Diagnostics.Abstractions | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Diagnostics.Abstractions/10.0.13/License) |
 | Microsoft.Extensions.FileProviders.Abstractions | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.FileProviders.Abstractions/9.0.1/License) |
@@ -74,12 +74,12 @@ Direct and transitive packages from every `packages.lock.json` (all targets and 
 | Microsoft.Extensions.Logging.Configuration | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Logging.Configuration/9.0.1/License) |
 | Microsoft.Extensions.Logging.Console | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Logging.Console/9.0.1/License) |
 | Microsoft.Extensions.Options | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Options/9.0.1/License) |
-| Microsoft.Extensions.Options | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Options/10.0.13/License) |
+| Microsoft.Extensions.Options | 10.0.16 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Options/10.0.16/License) |
 | Microsoft.Extensions.Options.ConfigurationExtensions | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Options.ConfigurationExtensions/9.0.1/License) |
 | Microsoft.Extensions.Options.ConfigurationExtensions | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Options.ConfigurationExtensions/10.0.13/License) |
 | Microsoft.Extensions.Primitives | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Primitives/9.0.1/License) |
-| Microsoft.Extensions.Primitives | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Primitives/10.0.13/License) |
-| Microsoft.Extensions.Validation | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Validation/10.0.13/License) |
+| Microsoft.Extensions.Primitives | 10.0.16 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Primitives/10.0.16/License) |
+| Microsoft.Extensions.Validation | 10.0.16 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Validation/10.0.16/License) |
 | Microsoft.JSInterop | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.JSInterop/9.0.1/License) |
 | Microsoft.JSInterop | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.JSInterop/10.0.13/License) |
 | Microsoft.JSInterop.WebAssembly | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.JSInterop.WebAssembly/10.0.13/License) |

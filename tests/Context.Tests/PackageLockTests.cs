@@ -10,9 +10,24 @@ namespace Context.Tests;
 /// every project (read as JSON against the csproj read as XML), the runtime identifiers that <c>release.yml</c>
 /// publishes, and that neither workflow switches locked mode off.
 /// </summary>
-public sealed partial class PackageLockTests
+public sealed partial class PackageLockTests : IDisposable
 {
     private const string Tfm = "net10.0";
+
+    // GHSA-rqwp-67g9-2w53 (NU1903): Microsoft.Extensions.Validation below 10.0.16 is vulnerable (job 591).
+    private const string ValidationPackage = "Microsoft.Extensions.Validation";
+
+    private static readonly Version ValidationPatched = new(10, 0, 16);
+
+    private readonly string temp = Path.Combine(Path.GetTempPath(), "context-locks-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(temp))
+        {
+            Directory.Delete(temp, recursive: true);
+        }
+    }
 
     public static TheoryData<string> Projects() => [.. ProjectFiles()];
 
@@ -182,6 +197,149 @@ public sealed partial class PackageLockTests
         // Exit 1 means "not ignored"; 0 would mean ignored, 128 an error.
         Assert.True(process.ExitCode == 1, "git check-ignore " + relative + " exit " + process.ExitCode + ": " + error);
     }
+
+    // Job 591, AC-4
+    [Fact]
+    public void EveryLockFile_ResolvesThePatchedValidationPackage()
+    {
+        string[] problems = [.. ProjectFiles().SelectMany(project => ValidationBelowPatched(LockPath(project)))];
+
+        Assert.Empty(problems);
+    }
+
+    // Job 591, AC-4
+    [Fact]
+    public void ValidationCheck_FailsOnAnUnpatchedLockFile()
+    {
+        Directory.CreateDirectory(temp);
+        string lockPath = Path.Combine(temp, "packages.lock.json");
+        File.WriteAllText(
+            lockPath,
+            """
+            {
+              "version": 1,
+              "dependencies": {
+                "net10.0": {
+                  "Microsoft.Extensions.Validation": {
+                    "type": "Transitive",
+                    "resolved": "10.0.13",
+                    "contentHash": "AA=="
+                  }
+                }
+              }
+            }
+            """);
+
+        string problem = Assert.Single(ValidationBelowPatched(lockPath));
+        Assert.Contains(ValidationPackage, problem, StringComparison.Ordinal);
+        Assert.Contains("10.0.13", problem, StringComparison.Ordinal);
+    }
+
+    // Job 591, AC-5
+    [Fact]
+    public void NoProjectFile_TurnsTheAuditOffOrSuppressesNu1903()
+    {
+        string[] files = [Path.Combine(RepoRoot(), "Directory.Build.props"), .. ProjectFiles()];
+
+        string[] problems = [.. files.SelectMany(AuditBypasses)];
+
+        Assert.Empty(problems);
+    }
+
+    // Job 591, AC-5
+    [Theory]
+    [InlineData("<PropertyGroup><NuGetAudit>false</NuGetAudit></PropertyGroup>", "NuGetAudit false")]
+    [InlineData("<PropertyGroup><NuGetAudit> FALSE </NuGetAudit></PropertyGroup>", "NuGetAudit false")]
+    [InlineData("<PropertyGroup><NuGetAuditLevel>critical</NuGetAuditLevel></PropertyGroup>", "NuGetAuditLevel")]
+    [InlineData("<PropertyGroup><NuGetAuditMode>direct</NuGetAuditMode></PropertyGroup>", "NuGetAuditMode")]
+    [InlineData("<ItemGroup><NuGetAuditSuppress Include=\"https://github.com/advisories/GHSA-rqwp-67g9-2w53\" /></ItemGroup>", "NuGetAuditSuppress")]
+    [InlineData("<PropertyGroup><NoWarn>$(NoWarn);NU1903</NoWarn></PropertyGroup>", "NU1903 in NoWarn")]
+    [InlineData("<PropertyGroup><WarningsNotAsErrors>nu1903</WarningsNotAsErrors></PropertyGroup>", "NU1903 in WarningsNotAsErrors")]
+    [InlineData("<ItemGroup><PackageReference Include=\"bunit\" Version=\"2.13.3\" NoWarn=\"NU1903\" /></ItemGroup>", "NU1903 in NoWarn")]
+    [InlineData("<ItemGroup><PackageReference Include=\"bunit\" Version=\"2.13.3\"><NoWarn>NU1903</NoWarn></PackageReference></ItemGroup>", "NU1903 in NoWarn")]
+    public void AuditCheck_FailsOnEveryBypass(string inserted, string form)
+    {
+        Directory.CreateDirectory(temp);
+        string original = File.ReadAllText(Path.Combine(RepoRoot(), "Directory.Build.props"));
+        int end = original.LastIndexOf("</Project>", StringComparison.Ordinal);
+        Assert.True(end >= 0, "Directory.Build.props has no </Project>");
+        string path = Path.Combine(temp, "Directory.Build.props");
+        File.WriteAllText(path, original[..end] + inserted + "\n" + original[end..]);
+
+        string problem = Assert.Single(AuditBypasses(path));
+        Assert.Contains(path, problem, StringComparison.Ordinal);
+        Assert.Contains(form, problem, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// One message per <c>Microsoft.Extensions.Validation</c> entry (any target) in the lock file that resolves below
+    /// the patched 10.0.16, naming the file, the target and the version.
+    /// </summary>
+    private static IEnumerable<string> ValidationBelowPatched(string lockPath)
+    {
+        using JsonDocument lockFile = JsonDocument.Parse(File.ReadAllText(lockPath));
+        List<string> problems = [];
+        foreach (JsonProperty target in lockFile.RootElement.GetProperty("dependencies").EnumerateObject())
+        {
+            foreach (JsonProperty entry in target.Value.EnumerateObject())
+            {
+                if (!string.Equals(entry.Name, ValidationPackage, StringComparison.OrdinalIgnoreCase)
+                    || !entry.Value.TryGetProperty("resolved", out JsonElement resolvedElement))
+                {
+                    continue;
+                }
+
+                string resolved = resolvedElement.GetString() ?? "";
+                string release = resolved.Split('-', '+')[0];
+                if (!Version.TryParse(release, out Version? version) || version < ValidationPatched)
+                {
+                    problems.Add(lockPath + ": " + target.Name + "/" + entry.Name + " resolves " + resolved
+                        + ", below the patched " + ValidationPatched);
+                }
+            }
+        }
+
+        return problems;
+    }
+
+    /// <summary>
+    /// One message per way the MSBuild file turns NuGetAudit off or down or hides NU1903: <c>NuGetAudit</c> false,
+    /// any <c>NuGetAuditLevel</c> or <c>NuGetAuditMode</c>, a <c>NuGetAuditSuppress</c> item, or NU1903 in a
+    /// <c>NoWarn</c> (property, element or attribute) or <c>WarningsNotAsErrors</c>.
+    /// </summary>
+    private static IEnumerable<string> AuditBypasses(string path)
+    {
+        XDocument document = XDocument.Load(path);
+        List<string> problems = [];
+        foreach (XElement element in document.Descendants())
+        {
+            string name = element.Name.LocalName;
+            if (name == "NuGetAudit" && string.Equals(element.Value.Trim(), "false", StringComparison.OrdinalIgnoreCase))
+            {
+                problems.Add(path + ": NuGetAudit false");
+            }
+            else if (name is "NuGetAuditLevel" or "NuGetAuditMode" or "NuGetAuditSuppress")
+            {
+                problems.Add(path + ": " + name);
+            }
+            else if (name is "NoWarn" or "WarningsNotAsErrors" && NamesNu1903(element.Value))
+            {
+                problems.Add(path + ": NU1903 in " + name);
+            }
+
+            XAttribute? noWarn = element.Attributes().FirstOrDefault(attribute => attribute.Name.LocalName == "NoWarn");
+            if (noWarn is not null && NamesNu1903(noWarn.Value))
+            {
+                problems.Add(path + ": NU1903 in NoWarn");
+            }
+        }
+
+        return problems;
+    }
+
+    private static bool NamesNu1903(string list) =>
+        list.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(code => string.Equals(code, "NU1903", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The RIDs of every <c>dotnet publish -r</c> in <c>release.yml</c>, sorted; <c>-r "$RID"</c> takes the list of the
