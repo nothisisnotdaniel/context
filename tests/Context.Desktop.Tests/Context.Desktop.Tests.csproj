@@ -15,6 +15,10 @@
   <ItemGroup>
     <PackageReference Include="bunit" Version="2.13.3" />
     <PackageReference Include="Jint" Version="4.17.0" />
+    <!-- GHSA-rqwp-67g9-2w53 (NU1903): bunit 2.13.3 brings Microsoft.Extensions.Validation 10.0.13 through
+         Microsoft.AspNetCore.Components.Forms; this pins the patched 10.0.16 (test project only). Drop it once
+         bunit asks for 10.0.16 or later. -->
+    <PackageReference Include="Microsoft.Extensions.Validation" Version="10.0.16" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
