@@ -377,6 +377,120 @@ public sealed class AllTodosPanelTests : IDisposable
     private static IElement Box(IRenderedComponent<AllTodosPanel> cut, int index) =>
         cut.FindAll("li.todo input[type=checkbox]")[index];
 
+    // 590: a row as "<date> [<time>] <text>"; the row draws the text first, so the parts are picked in this order.
     private static string Line(IElement item) =>
-        string.Join(" ", item.QuerySelectorAll(".date, .time, .text").Select(e => e.TextContent));
+        string.Join(" ", new[] { ".date", ".time", ".text" }.Select(item.QuerySelector).OfType<IElement>().Select(e => e.TextContent));
+
+    // 590 ----------------------------------------------------------------------------------------
+
+    // An overdue timed todo, a today todo, a later recurring todo, a tied todo whose occurrence is gone, an overdue
+    // note todo and an undated note todo.
+    private void TwoLineRows()
+    {
+        data.WriteCalendar("meetings.ics", DesktopFixture.Calendar(MeetingCalendar.Sync("EXDATE:20261105T110000")));
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Late call", DesktopFixture.Today.AddDays(-2), null, new TimeOnly(9, 30));
+        store.Add("Today plain", DesktopFixture.Today);
+        store.Add("Stretch", DesktopFixture.Today.AddDays(3), TodoRepeat.Daily);
+        store.Add("Ask about Q4", DesktopFixture.Today.AddDays(7), null, null, MeetingCalendar.SyncLink(1));
+        WriteNoteInPast("Meeting", "- { } late note due:2026-10-01\n- { } undated @[Anna]\n");
+    }
+
+    // The tag and first class of each child, for example "span.date".
+    private static string[] Parts(IElement parent) =>
+        parent.Children.Select(c => c.LocalName + "." + c.ClassList.First()).ToArray();
+
+    private static IElement RowOf(IRenderedComponent<AllTodosPanel> cut, string text) =>
+        Assert.Single(cut.FindAll("li.todo"), r => r.QuerySelector(".text")!.TextContent == text);
+
+    // 590 AC-1, AC-2: every row is the checkbox, the hidden tick and a two-line body: the text, then the grey line with
+    // Overdue (overdue rows only), the date, time, repeat, meeting button and hint, or the note.
+    [Fact]
+    public async Task Render_TwoLineRows_ChildOrderAndOverdue()
+    {
+        TwoLineRows();
+
+        IRenderedComponent<AllTodosPanel> cut = await Render();
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("li.todo .meeting-hint")), Wait);
+
+        IReadOnlyList<IElement> rows = cut.FindAll("li.todo");
+        Assert.Equal(6, rows.Count);
+        foreach (IElement row in rows)
+        {
+            IElement label = Assert.Single(row.Children);
+            Assert.Equal("label.todo-line", label.LocalName + "." + label.ClassName);
+            Assert.Equal(["input.done", "span.tick", "span.todo-body"], Parts(label));
+            Assert.Equal("checkbox", label.Children[0].GetAttribute("type"));
+            Assert.Equal("true", label.Children[1].GetAttribute("aria-hidden"));
+            Assert.Equal(string.Empty, label.Children[1].InnerHtml);
+            Assert.Equal(["span.text", "span.todo-meta"], Parts(label.Children[2]));
+            Assert.Contains("cut", label.Children[2].Children[0].ClassList);
+        }
+
+        Dictionary<string, string[]> meta = new()
+        {
+            ["Late call"] = ["span.overdue-label", "span.date", "span.time"],
+            ["Today plain"] = ["span.date"],
+            ["Stretch"] = ["span.date", "span.repeat"],
+            ["Ask about Q4"] = ["span.date", "button.todo-meeting", "span.meeting-hint"],
+            ["late note"] = ["span.overdue-label", "span.date", "button.todo-note"],
+            ["undated @[Anna]"] = ["button.todo-note"],
+        };
+        foreach ((string text, string[] parts) in meta)
+        {
+            Assert.Equal(parts, Parts(RowOf(cut, text).QuerySelector(".todo-meta")!));
+        }
+
+        Assert.Equal(["Overdue", "Overdue"], cut.FindAll(".todo-meta > .overdue-label").Select(l => l.TextContent).ToArray());
+        Assert.Equal(2, cut.Find(".all-todos-group").QuerySelectorAll(".overdue-label").Length);
+        Assert.Contains("overdue", RowOf(cut, "Late call").QuerySelector(".date")!.ClassList);
+        Assert.Contains("later", RowOf(cut, "Stretch").QuerySelector(".date")!.ClassList);
+        Assert.Equal("09:30", RowOf(cut, "Late call").QuerySelector(".todo-meta .time")!.TextContent);
+        Assert.Equal("every day", RowOf(cut, "Stretch").QuerySelector(".todo-meta .repeat")!.TextContent);
+        Assert.Equal("Sync", RowOf(cut, "Ask about Q4").QuerySelector(".todo-meta button.todo-meeting")!.GetAttribute("title"));
+        Assert.Equal(
+            "Late call Overdue 2026-10-27 09:30",
+            System.Text.RegularExpressions.Regex.Replace(RowOf(cut, "Late call").TextContent, "\\s+", " ").Trim());
+    }
+
+    // 590 AC-6: the text and the checkbox share the row's label (a click on the text ticks the box in the web view),
+    // the box still opens the dialog, Cancel unticks it and Confirm removes the todo from todos.json; the meeting,
+    // note and mention buttons on the row open their targets and never tick it.
+    [Fact]
+    public async Task TwoLineRow_CheckboxStillWorks_ButtonsNeverTick()
+    {
+        TwoLineRows();
+        IRenderedComponent<AllTodosPanel> cut = await Render();
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("li.todo .meeting-hint")), Wait);
+
+        IElement label = RowOf(cut, "Today plain").QuerySelector("label.todo-line")!;
+        Assert.Same(label, label.QuerySelector(".text")!.Closest("label"));
+        Assert.Same(label, label.QuerySelector("input.done")!.Closest("label"));
+
+        await StaleClick.FireAsync(cut, () => RowOf(cut, "undated @[Anna]").QuerySelector(".todo-meta button.todo-note")!, e => e.ClickAsync(new MouseEventArgs()));
+        await StaleClick.FireAsync(cut, () => RowOf(cut, "undated @[Anna]").QuerySelector(".text button.mention")!, e => e.ClickAsync(new MouseEventArgs()));
+        await StaleClick.FireAsync(cut, () => RowOf(cut, "Ask about Q4").QuerySelector(".todo-meta button.todo-meeting")!, e => e.ClickAsync(new MouseEventArgs()));
+        Assert.Equal(["Meeting"], opened);
+        Assert.Equal(["Anna"], people);
+        Assert.Equal([("Sync", new DateOnly(2026, 11, 5))], meetings);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Empty(cut.FindAll("li.todo input.done[checked]"));
+
+        IElement TodayBox() => RowOf(cut, "Today plain").QuerySelector("input.done")!;
+        await StaleClick.FireAsync(cut, TodayBox, e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        Assert.Equal("Mark this todo done? Today plain", cut.Find("[role=dialog] .question").TextContent);
+        Assert.True(TodayBox().HasAttribute("checked"));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.False(TodayBox().HasAttribute("checked"));
+
+        await StaleClick.FireAsync(cut, TodayBox, e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Empty(cut.FindAll("[role=dialog]"));
+            Assert.Equal(5, cut.FindAll("li.todo").Count);
+        }, Wait);
+        Assert.DoesNotContain("Today plain", data.Todos!.List().Select(t => t.Text));
+    }
 }

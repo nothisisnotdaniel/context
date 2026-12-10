@@ -85,4 +85,8 @@ numbers (not in `TodoPanel`, not in the `Due` table): `TodoPanel` shows each tod
 checkbox, date and text (a person mention in the text is a `mention` button, job 159); ticking it opens the dialog (the box stays ticked while it is open), and a
 `role="status"` result line shows `Done: <text>` (accent), `Done: <text>. Next due yyyy-MM-dd.` for a recurring
 todo, or the fixed red text. A recurring todo has a grey `span.repeat` after its text (`TodoRepeat.Label`, same
-`title`). `TodoPanel.AskDone(todo)` opens the same dialog for the palette's `/done`.
+`title`). `TodoPanel.AskDone(todo)` opens the same dialog for the palette's `/done`. Job 590: a row is two lines,
+`label.todo-line` > `input.done`, an empty `span.tick` (`aria-hidden`; a tick over the checked box, `--on-accent`) and
+`span.todo-body` with `span.text.cut` on top and a grey `span.todo-meta` below (one line, overflow cut): `Overdue`
+(`span.overdue-label`, accent, only before today), `span.date` (grey whatever its class), `span.time` (accent when
+overdue), `span.repeat`, the meeting (`.todo-meeting`, `.meeting-hint`) or `button.todo-note`.

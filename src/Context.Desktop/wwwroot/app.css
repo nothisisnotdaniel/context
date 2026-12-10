@@ -3,7 +3,8 @@
 :root {
     color-scheme: light dark;
     --accent: #63b8ff;
-    --accent-strong: #1e78c8;
+    /* 590: dark enough for 4.5:1 on --panel too (the Overdue label and time on the sidebar's grey). */
+    --accent-strong: #1a70bc;
     --text: #1d1d1f;
     /* 583: the right sidebar's and the todos' text; they follow this block's --text unless a theme sets them. */
     --sidebar-text: var(--text);
@@ -476,13 +477,20 @@ ol {
     padding-top: 12px;
 }
 
+/* 590: every todo group heading (the Todos page's date groups, a meeting's Todos, the sidebar's Waiting for) is a
+   small grey label; no other rule sets their colour or size. */
+.all-todos-panel .all-todos-group h3,
+.meeting-todos h3,
 .todos .waiting-for h3 {
     color: var(--grey);
     font-size: 13px;
     font-weight: 600;
     letter-spacing: 0.04em;
-    margin: 0 0 8px;
     text-transform: uppercase;
+}
+
+.todos .waiting-for h3 {
+    margin: 0 0 8px;
 }
 
 /* The To review panel (job 256): its own block below the todo panel, headed like Waiting for. */
@@ -601,13 +609,15 @@ ol {
     font-variant-numeric: tabular-nums;
 }
 
+/* 590: the checkbox lines up with the first line of a two-line row; the tick is placed over it. */
 .todo-line {
-    align-items: center;
+    align-items: flex-start;
     cursor: pointer;
     display: flex;
     flex: 1 1 auto;
     gap: 8px;
     min-width: 0;
+    position: relative;
 }
 
 .todo-line input {
@@ -2162,10 +2172,7 @@ input[type="color"]:disabled {
 }
 
 .all-todos-panel .all-todos-group h3 {
-    color: var(--grey);
-    font-size: 13px;
     margin: 14px 0 4px;
-    text-transform: uppercase;
 }
 
 .all-todos-list {
@@ -3704,26 +3711,80 @@ button,
 }
 
 /* A todo's checkbox is a round, real checkbox: a grey ring, filled with the accent while checked; the focus ring of
-   every checkbox stays. */
+   every checkbox stays. 590: 2px down, so it sits on the middle of the row's first line. */
 .todo input.done {
     -webkit-appearance: none;
     appearance: none;
     background: transparent;
     border: 1.5px solid var(--grey);
     border-radius: 50%;
+    box-sizing: border-box;
     cursor: pointer;
     height: 16px;
+    margin-top: 2px;
     width: 16px;
 }
 
-/* Checked is a filled dot inside the ring (a gap in the card's background between them), so it differs from the
-   empty ring by shape, not only by colour. */
 .todo input.done:checked {
     background: var(--accent-strong);
     border-color: var(--accent-strong);
-    box-shadow: inset 0 0 0 2px var(--background);
 }
 
 .todo input.done:disabled {
     opacity: 0.5;
+}
+
+/* 590: a checked box also shows a tick (a rotated L of two borders) over its fill, so it differs from the empty ring
+   by shape, not only by colour. The span is aria-hidden and lets every click through to the checkbox. */
+.todo .tick {
+    display: none;
+    pointer-events: none;
+}
+
+.todo input.done:checked + .tick {
+    border-bottom: 2px solid var(--on-accent);
+    border-right: 2px solid var(--on-accent);
+    box-sizing: border-box;
+    display: block;
+    height: 10px;
+    left: 5px;
+    position: absolute;
+    top: 4px;
+    transform: rotate(45deg);
+    width: 6px;
+}
+
+/* 590: a todo row's two lines: the text on top, and one grey line below with Overdue, the date, time, repeat and
+   the meeting or note; that line cuts what does not fit, so every row is exactly two lines. */
+.todo-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.todo-meta {
+    align-items: baseline;
+    color: var(--grey);
+    display: flex;
+    font-size: 12px;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+/* The date is grey whatever its overdue/today/later class; an overdue row says so in words, in the accent. */
+.todo-meta .date {
+    color: var(--grey);
+}
+
+.todo-meta .overdue-label {
+    color: var(--accent-strong);
+    flex: none;
+    font-weight: 600;
+}
+
+.overdue-label ~ .time {
+    color: var(--accent-strong);
 }

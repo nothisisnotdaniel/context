@@ -821,7 +821,7 @@ public sealed class DesktopSourceTests
     // 215 AC-3: the resolver's inputs: body is 14px, nothing around the editor sets a font-size, and the only app.css
     // heading selectors are the global h1/h2 and the panel ones (219: plus the appointment page's h3 Notes; 243: the
     // sidebar's Waiting for h3; 256: the To review h3; 577: the bold h1 is the global one again; 579: the theme editor's
-    // h4).
+    // h4; 590: a meeting's Todos h3, in the todo group heading rule).
     [Fact]
     public void EditorHeadings_ResolverInputsHold()
     {
@@ -850,6 +850,7 @@ public sealed class DesktopSourceTests
             ".links-panel h2", ".review-panel h3", ".review-panel h4.review-day", ".history-bar h2", ".appointment-page h3",
             ".subpages h2", ".board-column h3", ".todos .waiting-for h3", ".todos-region .to-review h3", ".item-panel h2",
             ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3", ".settings-panel .theme-editor h4",
+            ".meeting-todos h3",
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), headings);
     }
@@ -4109,8 +4110,10 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"border: [0-9.]+px solid var\(--grey\);", box);
         string checkedBox = UnscopedRule(app, ".todo input.done:checked");
         Assert.Contains("background: var(--accent-strong);", checkedBox, StringComparison.Ordinal);
-        // PR review: a shape cue as well (a dot inside the ring), not only the accent colour.
-        Assert.Matches(@"box-shadow: inset 0 0 0 \d+px var\(--background\);", checkedBox);
+        // PR review: a shape cue as well, not only the accent colour; 590: a tick over the fill (was a dot in the ring).
+        string tick = UnscopedRule(app, ".todo input.done:checked + .tick");
+        Assert.Contains("border-right: 2px solid var(--on-accent);", tick, StringComparison.Ordinal);
+        Assert.Contains("border-bottom: 2px solid var(--on-accent);", tick, StringComparison.Ordinal);
         Assert.Contains("outline: 2px solid var(--accent-strong);", UnscopedRule(app, "input[type=\"checkbox\"]:focus-visible, select.code-language:focus-visible"), StringComparison.Ordinal);
         foreach ((string Selector, string Body) rule in CssRules(app).Where(r => r.Selector.Contains("input", StringComparison.Ordinal)))
         {
@@ -4121,6 +4124,121 @@ public sealed class DesktopSourceTests
         foreach (string panel in new[] { "TodoPanel.razor", "AllTodosPanel.razor", "MeetingTodosPanel.razor" })
         {
             Assert.Contains("<input type=\"checkbox\" class=\"done\"", File.ReadAllText(Path.Combine(desktop, panel)), StringComparison.Ordinal);
+        }
+    }
+
+    // ---- 590: two-line todo rows with a tick ----
+
+    // 590 AC-2: the meta line is grey and small, its date grey whatever its class; Overdue and an overdue row's time
+    // are in the accent.
+    [Fact]
+    public void Css_TodoRows_MetaLineGreyOverdueAccent()
+    {
+        string app = AppCss();
+        string meta = UnscopedRule(app, ".todo-meta");
+        Assert.Contains("color: var(--grey);", meta, StringComparison.Ordinal);
+        Match size = Regex.Match(meta, @"font-size: (\d+)px;");
+        Assert.True(size.Success);
+        Assert.InRange(int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 11, 12);
+        Assert.Contains("color: var(--grey);", UnscopedRule(app, ".todo-meta .date"), StringComparison.Ordinal);
+        Assert.Contains("color: var(--accent-strong);", UnscopedRule(app, ".todo-meta .overdue-label"), StringComparison.Ordinal);
+        Assert.Contains("color: var(--accent-strong);", UnscopedRule(app, ".overdue-label ~ .time"), StringComparison.Ordinal);
+        // The overdue time rule comes after the grey .todo .time rule of the same weight, so it wins.
+        List<(string Selector, string Body)> rules = UnscopedRules(app);
+        Assert.True(
+            rules.FindIndex(r => r.Selector == ".overdue-label ~ .time") > rules.FindIndex(r => r.Selector == ".todo .time"));
+    }
+
+    // 590 AC-3: the body is a column, the meta line one row that cuts its overflow, the checkbox on the first line.
+    [Fact]
+    public void Css_TodoRows_TwoLineLayout()
+    {
+        string app = AppCss();
+        string body = UnscopedRule(app, ".todo-body");
+        Assert.Contains("display: flex;", body, StringComparison.Ordinal);
+        Assert.Contains("flex-direction: column;", body, StringComparison.Ordinal);
+        Assert.Contains("min-width: 0;", body, StringComparison.Ordinal);
+        Assert.Contains("flex: 1 1 auto;", body, StringComparison.Ordinal);
+        string meta = UnscopedRule(app, ".todo-meta");
+        Assert.Contains("white-space: nowrap;", meta, StringComparison.Ordinal);
+        Assert.Contains("overflow: hidden;", meta, StringComparison.Ordinal);
+        Assert.Matches(@"align-items: (flex-start|baseline);", UnscopedRule(app, ".todo-line"));
+    }
+
+    // 590 AC-4, AC-5: --accent-strong and --grey are readable on the background and the panel, and --on-accent (the
+    // tick) on --accent-strong, in every theme.
+    [Fact]
+    public void Css_TodoRows_ThemeContrast()
+    {
+        foreach ((string name, string block) in ColourBlocks(AppCss()))
+        {
+            void AtLeast(double minimum, string text, string background)
+            {
+                double ratio = Contrast(Colour(block, text), Colour(block, background));
+                Assert.True(ratio >= minimum, $"{name}: {text} on {background}: {ratio:F2}");
+            }
+
+            foreach (string text in new[] { "--accent-strong", "--grey" })
+            {
+                AtLeast(4.5, text, "--background");
+                AtLeast(4.5, text, "--panel");
+            }
+
+            AtLeast(3, "--on-accent", "--accent-strong");
+        }
+    }
+
+    // 590 AC-5: every todo checkbox is followed by its aria-hidden tick; the tick is a shape in --on-accent over the
+    // box, lets clicks through and shows only while checked; still no url( in app.css.
+    [Fact]
+    public void Css_TodoRows_TickAfterEveryCheckbox()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        foreach (string panel in new[] { "TodoPanel.razor", "AllTodosPanel.razor", "MeetingTodosPanel.razor" })
+        {
+            string source = File.ReadAllText(Path.Combine(desktop, panel));
+            MatchCollection boxes = Regex.Matches(source, @"<input type=""checkbox"" class=""done""[\s\S]*?/>\s*(?<next><[^>]*>(</span>)?)");
+            Assert.NotEmpty(boxes);
+            Assert.Equal(Regex.Matches(source, @"<input type=""checkbox"" class=""done""").Count, boxes.Count);
+            Assert.All(boxes, m => Assert.Equal("<span class=\"tick\" aria-hidden=\"true\"></span>", m.Groups["next"].Value));
+        }
+
+        string app = AppCss();
+        string tick = UnscopedRule(app, ".todo .tick");
+        Assert.Contains("pointer-events: none;", tick, StringComparison.Ordinal);
+        Assert.Contains("display: none;", tick, StringComparison.Ordinal);
+        string shown = UnscopedRule(app, ".todo input.done:checked + .tick");
+        Assert.Contains("display: block;", shown, StringComparison.Ordinal);
+        Assert.Contains("position: absolute;", shown, StringComparison.Ordinal);
+        Assert.Matches(@"transform: rotate\(", shown);
+        Assert.Contains("position: relative;", UnscopedRule(app, ".todo-line"), StringComparison.Ordinal);
+        Assert.DoesNotContain("url(", app, StringComparison.Ordinal);
+    }
+
+    // 590 AC-7: one rule makes every todo group heading a small grey label; no other rule sets their colour or size.
+    [Fact]
+    public void Css_TodoRows_GroupHeadings()
+    {
+        string app = AppCss();
+        string[] headings = [".all-todos-panel .all-todos-group h3", ".meeting-todos h3", ".todos .waiting-for h3"];
+        string rule = UnscopedRule(app, string.Join(", ", headings));
+        Assert.Contains("color: var(--grey);", rule, StringComparison.Ordinal);
+        Match size = Regex.Match(rule, @"font-size: (\d+)px;");
+        Assert.True(size.Success);
+        Assert.True(int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) <= 13);
+        Assert.Contains("font-weight: 600;", rule, StringComparison.Ordinal);
+        foreach ((string selector, string body) in CssRules(app))
+        {
+            string[] selectors = selector.Split(',').Select(sel => sel.Trim()).ToArray();
+            if (selectors.Length == headings.Length && headings.All(selectors.Contains))
+            {
+                continue;
+            }
+
+            if (selectors.Any(sel => headings.Contains(sel) || sel == "h3"))
+            {
+                Assert.DoesNotMatch(@"(^|[;\s])(color|font-size|font)\s*:", body);
+            }
         }
     }
 

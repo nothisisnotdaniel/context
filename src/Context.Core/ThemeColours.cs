@@ -30,7 +30,7 @@ internal static class ThemeColours
 
     // The values of each block, in the order of Keys without the derived keys (Table gives those the set's text).
     private static readonly IReadOnlyDictionary<string, string> Light = Table(
-        "#ffffff", "#f5f5f7", "#f2f2f4", "#1d1d1f", "#6e6e73", "#d2d2d7", "#63b8ff", "#1e78c8", "#ffffff", "#e4e4e8",
+        "#ffffff", "#f5f5f7", "#f2f2f4", "#1d1d1f", "#6e6e73", "#d2d2d7", "#63b8ff", "#1a70bc", "#ffffff", "#e4e4e8",
         "#e3ecfa", "#1f4f99", "#d70015", "#8a6100");
 
     // The dark block sets no --accent, so it keeps the light one.
