@@ -3730,7 +3730,8 @@ button,
     border-color: var(--accent-strong);
 }
 
-.todo input.done:disabled {
+.todo input.done:disabled,
+.todo input.done:disabled + .tick {
     opacity: 0.5;
 }
 
