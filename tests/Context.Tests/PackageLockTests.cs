@@ -239,7 +239,13 @@ public sealed partial class PackageLockTests : IDisposable
     [Fact]
     public void NoProjectFile_TurnsTheAuditOffOrSuppressesNu1903()
     {
-        string[] files = [Path.Combine(RepoRoot(), "Directory.Build.props"), .. ProjectFiles()];
+        // Directory.Build.targets and Directory.Packages.props don't exist today; they are checked once they do.
+        string[] files = [
+            .. ((string[])["Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props"])
+                .Select(name => Path.Combine(RepoRoot(), name))
+                .Where(File.Exists),
+            .. ProjectFiles(),
+        ];
 
         string[] problems = [.. files.SelectMany(AuditBypasses)];
 
@@ -255,6 +261,7 @@ public sealed partial class PackageLockTests : IDisposable
     [InlineData("<ItemGroup><NuGetAuditSuppress Include=\"https://github.com/advisories/GHSA-rqwp-67g9-2w53\" /></ItemGroup>", "NuGetAuditSuppress")]
     [InlineData("<PropertyGroup><NoWarn>$(NoWarn);NU1903</NoWarn></PropertyGroup>", "NU1903 in NoWarn")]
     [InlineData("<PropertyGroup><WarningsNotAsErrors>nu1903</WarningsNotAsErrors></PropertyGroup>", "NU1903 in WarningsNotAsErrors")]
+    [InlineData("<PropertyGroup><MSBuildWarningsAsMessages>NU1903</MSBuildWarningsAsMessages></PropertyGroup>", "NU1903 in MSBuildWarningsAsMessages")]
     [InlineData("<ItemGroup><PackageReference Include=\"bunit\" Version=\"2.13.3\" NoWarn=\"NU1903\" /></ItemGroup>", "NU1903 in NoWarn")]
     [InlineData("<ItemGroup><PackageReference Include=\"bunit\" Version=\"2.13.3\"><NoWarn>NU1903</NoWarn></PackageReference></ItemGroup>", "NU1903 in NoWarn")]
     public void AuditCheck_FailsOnEveryBypass(string inserted, string form)
@@ -305,7 +312,7 @@ public sealed partial class PackageLockTests : IDisposable
     /// <summary>
     /// One message per way the MSBuild file turns NuGetAudit off or down or hides NU1903: <c>NuGetAudit</c> false,
     /// any <c>NuGetAuditLevel</c> or <c>NuGetAuditMode</c>, a <c>NuGetAuditSuppress</c> item, or NU1903 in a
-    /// <c>NoWarn</c> (property, element or attribute) or <c>WarningsNotAsErrors</c>.
+    /// <c>NoWarn</c> (property, element or attribute), <c>WarningsNotAsErrors</c> or <c>MSBuildWarningsAsMessages</c>.
     /// </summary>
     private static IEnumerable<string> AuditBypasses(string path)
     {
@@ -322,7 +329,7 @@ public sealed partial class PackageLockTests : IDisposable
             {
                 problems.Add(path + ": " + name);
             }
-            else if (name is "NoWarn" or "WarningsNotAsErrors" && NamesNu1903(element.Value))
+            else if (name is "NoWarn" or "WarningsNotAsErrors" or "MSBuildWarningsAsMessages" && NamesNu1903(element.Value))
             {
                 problems.Add(path + ": NU1903 in " + name);
             }
