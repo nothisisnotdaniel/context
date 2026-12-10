@@ -45,6 +45,7 @@
                             <label class="todo-line">
                                 <input type="checkbox" class="done" checked="@(asking?.Id == todo.Id)" disabled="@running"
                                        @onchange="() => Ask(todo)" />
+                                <span class="tick" aria-hidden="true"></span>
                                 <span class="text cut" title="@text">@text</span>
                             </label>
                             <button type="button" class="push-todo" disabled="@running" aria-label="@($"Push to next meeting: {text}")"

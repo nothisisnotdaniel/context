@@ -164,7 +164,8 @@
         }
     }
 
-    // One row: the checkbox, the date (and time and repeat for a stored todo), the text, then where it comes from.
+    // One row: the checkbox, then two lines (job 590): the text, and a grey line with Overdue, the date, time, repeat,
+    // the tied meeting or the note it comes from.
     private RenderFragment Row(TodoEntry entry, DesktopSnapshot snapshot, bool busy) => __builder =>
     {
         @if (entry.Stored is { } todo)
@@ -174,29 +175,41 @@
                 <label class="todo-line">
                     <input type="checkbox" class="done" checked="@(asking?.Id == todo.Id)"
                            disabled="@busy" @onchange="() => Ask(todo)" />
-                    <span class="date @DateClass(todo.Due, snapshot.Today)">@todo.Due.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture)</span>
-                    @if (todo.Time is { } time)
-                    {
-                        @(" ")<span class="time">@time.ToString(TodoStore.StoredTimeFormat, CultureInfo.InvariantCulture)</span>
-                    }
-                    @(" ")
-                    @TodoText(text)
-                    @if (todo.Repeat is { } repeat)
-                    {
-                        <span class="repeat" title="@repeat.Label">@repeat.Label</span>
-                    }
-                    @if (todo.Meeting is { } meeting)
-                    {
-                        string meetingTitle = DesktopText.OneLine(meeting.Title);
-                        @* The meeting's title opens its appointment page; its click never ticks the checkbox. *@
-                        <button type="button" class="todo-meeting" title="@meetingTitle"
-                                @onclick="() => OnMeeting.InvokeAsync((meeting.Title, meeting.Day))"
-                                @onclick:preventDefault="true" @onclick:stopPropagation="true">@meetingTitle</button>
-                        @if (snapshot.MeetingHints.Contains(todo.Id))
-                        {
-                            <span class="meeting-hint grey">Meeting cancelled or moved</span>
-                        }
-                    }
+                    <span class="tick" aria-hidden="true"></span>
+                    <span class="todo-body">
+                        @TodoText(text)
+                        @* A code block drops the whitespace around it, so the spaces between the parts are written out. *@
+                        @(" ")
+                        <span class="todo-meta">
+                            @if (todo.Due < snapshot.Today)
+                            {
+                                <span class="overdue-label">Overdue</span>
+                                @(" ")
+                            }
+                            <span class="date @DateClass(todo.Due, snapshot.Today)">@todo.Due.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture)</span>
+                            @if (todo.Time is { } time)
+                            {
+                                @(" ")<span class="time">@time.ToString(TodoStore.StoredTimeFormat, CultureInfo.InvariantCulture)</span>
+                            }
+                            @if (todo.Repeat is { } repeat)
+                            {
+                                @(" ")<span class="repeat" title="@repeat.Label">@repeat.Label</span>
+                            }
+                            @if (todo.Meeting is { } meeting)
+                            {
+                                string meetingTitle = DesktopText.OneLine(meeting.Title);
+                                @(" ")
+                                @* The meeting's title opens its appointment page; its click never ticks the checkbox. *@
+                                <button type="button" class="todo-meeting" title="@meetingTitle"
+                                        @onclick="() => OnMeeting.InvokeAsync((meeting.Title, meeting.Day))"
+                                        @onclick:preventDefault="true" @onclick:stopPropagation="true">@meetingTitle</button>
+                                @if (snapshot.MeetingHints.Contains(todo.Id))
+                                {
+                                    @(" ")<span class="meeting-hint grey">Meeting cancelled or moved</span>
+                                }
+                            }
+                        </span>
+                    </span>
                 </label>
             </li>
         }
@@ -208,17 +221,27 @@
                 <label class="todo-line">
                     <input type="checkbox" class="done" checked="@(askingNote == noteTodo)"
                            disabled="@busy" @onchange="() => AskNote(noteTodo)" />
-                    @if (noteTodo.Due is { } noteDue)
-                    {
-                        <span class="date @DateClass(noteDue, snapshot.Today)">@noteDue.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture)</span>
+                    <span class="tick" aria-hidden="true"></span>
+                    <span class="todo-body">
+                        @TodoText(text)
                         @(" ")
-                    }
-                    @TodoText(text)
-                    @(" ")
-                    @* The note's name opens it (with the editor's discard check); its click never ticks the checkbox. *@
-                    <button type="button" class="todo-note" title="@noteName"
-                            @onclick="() => OnOpen.InvokeAsync(noteTodo.Note)"
-                            @onclick:preventDefault="true" @onclick:stopPropagation="true">@noteName</button>
+                        <span class="todo-meta">
+                            @if (noteTodo.Due is { } noteDue)
+                            {
+                                @if (noteDue < snapshot.Today)
+                                {
+                                    <span class="overdue-label">Overdue</span>
+                                    @(" ")
+                                }
+                                <span class="date @DateClass(noteDue, snapshot.Today)">@noteDue.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture)</span>
+                                @(" ")
+                            }
+                            @* The note's name opens it (with the editor's discard check); its click never ticks the checkbox. *@
+                            <button type="button" class="todo-note" title="@noteName"
+                                    @onclick="() => OnOpen.InvokeAsync(noteTodo.Note)"
+                                    @onclick:preventDefault="true" @onclick:stopPropagation="true">@noteName</button>
+                        </span>
+                    </span>
                 </label>
             </li>
         }

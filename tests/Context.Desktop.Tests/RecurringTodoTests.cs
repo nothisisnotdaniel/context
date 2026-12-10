@@ -191,7 +191,8 @@ public sealed class RecurringTodoTests : IDisposable
         Bar.WaitForAssertion(() => Assert.Equal("Done: Buy milk", data.StatusBar.Text), Wait);
     }
 
-    // AC-8: a recurring todo has a span.repeat after its text with the same title; a plain one has none.
+    // AC-8: a recurring todo has a span.repeat after its text with the same title; a plain one has none. 590: the text
+    // is the first line and the repeat follows the date on the second.
     [Fact]
     public async Task Render_RepeatMarker()
     {
@@ -210,7 +211,7 @@ public sealed class RecurringTodoTests : IDisposable
         {
             IElement repeat = i.QuerySelector("span.repeat")!;
             Assert.Equal(repeat.TextContent, repeat.GetAttribute("title"));
-            Assert.Same(i.QuerySelector("span.text"), repeat.PreviousElementSibling);
+            Assert.Same(i.QuerySelector(".todo-meta > span.date"), repeat.PreviousElementSibling);
         });
         Assert.Null(items[3].QuerySelector("span.repeat"));
     }
@@ -224,8 +225,9 @@ public sealed class RecurringTodoTests : IDisposable
 
     private static IElement Box(IRenderedComponent<TodoPanel> cut, int index) => cut.FindAll("li.todo input.done")[index];
 
+    // 590: a row as "<date> <text> <repeat>"; the row draws the text first, so the parts are picked in this order.
     private static string Line(IElement item) =>
-        string.Join(" ", item.QuerySelectorAll(".date, .text, .repeat").Select(c => c.TextContent));
+        string.Join(" ", new[] { ".date", ".text", ".repeat" }.Select(item.QuerySelector).OfType<IElement>().Select(c => c.TextContent));
 
     private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 

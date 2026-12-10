@@ -166,6 +166,9 @@ buttons to `OnPerson`); a note todo has `button.todo-note` (`OnOpen`, Main's `Re
 an id in `MeetingHints`. Ticking asks the same `Mark this todo done?` dialog and shows the same status-bar texts as
 `TodoPanel`; grey `No open todos. Add one in the todo list or type - { } in a note.` only when both lists are empty and
 readable, red `Can't read todos.json` / `Can't read the note todos.` otherwise. The sidebar `TodoPanel` stays as it is.
+Job 590: the rows are two lines as in `TodoPanel` (docs/desktop.md): the text, then the grey `span.todo-meta` with
+`Overdue`, date, time, repeat, `button.todo-meeting` and hint or `button.todo-note`. The group `h3`s, a meeting's
+`Todos` and the sidebar's `Waiting for` share one small grey label rule.
 
 ## Tags and links
 
