@@ -2139,3 +2139,96 @@ public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposabl
 
     private static string Js(string text) => JsonSerializer.Serialize(text);
 }
+
+/// <summary>Job 596: Del on an empty line above a list removes only that line and keeps the list.</summary>
+public sealed class ForwardDeleteBundleTests : IClassFixture<EditorBundle>
+{
+    private readonly EditorBundle bundle;
+
+    public ForwardDeleteBundleTests(EditorBundle bundle)
+    {
+        this.bundle = bundle;
+    }
+
+    // AC-1: the empty line goes, the bullet list stays as it was.
+    [Fact]
+    public void Delete_EmptyLineAboveBullets_KeepsList()
+    {
+        Assert.Equal("- a\n- b", Delete("⟦\n\n- a\n- b"));
+    }
+
+    // AC-2: the caret ends at the start of the first item's text.
+    [Fact]
+    public void Delete_EmptyLineAboveBullets_CaretAtFirstItem()
+    {
+        Assert.Equal("- xa\n- b", Delete("⟦\n\n- a\n- b", "x"));
+    }
+
+    // AC-3: with text above, only the empty line goes; ordered and task lists keep their markers and boxes.
+    [Theory]
+    [InlineData("p\n\n⟦\n\n- a\n- b", "p\n\n- a\n- b")]
+    [InlineData("p\n\n⟦\n\n1. a\n2. b", "p\n\n1. a\n2. b")]
+    [InlineData("p\n\n⟦\n\n- [ ] a\n- [ ] b", "p\n\n- [ ] a\n- [ ] b")]
+    public void Delete_EmptyLineBetweenTextAndList_RemovesOnlyTheLine(string markdown, string expected)
+    {
+        Assert.Equal(expected, Delete(markdown));
+    }
+
+    // AC-4: Del is handled and one undo brings the empty line back.
+    [Fact]
+    public void Delete_EmptyLine_UndoRestoresIt()
+    {
+        using JsonDocument pressed = Sequence("keySequenceMarkdown", "⟦\n\n- a\n- b", "Delete");
+        using JsonDocument untouched = Sequence("keySequenceMarkdown", "⟦\n\n- a\n- b");
+
+        Assert.Equal([true], pressed.RootElement.GetProperty("handled").EnumerateArray().Select(e => e.GetBoolean()));
+        Assert.Equal("- a\n- b", pressed.RootElement.GetProperty("markdown").GetString());
+        Assert.Equal(
+            untouched.RootElement.GetProperty("markdown").GetString(),
+            pressed.RootElement.GetProperty("undone").GetString());
+    }
+
+    // AC-5: every other Del case keeps baseKeymap's result, as recorded from the bundle before job 596.
+    [Theory]
+    [InlineData("a⟦\n\nb", "ab")]
+    [InlineData("a⟦b", "ab")]
+    [InlineData("⟦ab⟧\n\n- c", "\n- c")]
+    [InlineData("p\n\n⟦", "p")]
+    [InlineData("```\n⟦\n```\n\n- a", "```\n\n```\n\na")]
+    public void Delete_OtherCases_Unchanged(string markdown, string expected)
+    {
+        Assert.Equal(expected, Delete(markdown));
+    }
+
+    // AC-6: outline notes keep their Del result, as recorded from the bundle before job 596.
+    [Fact]
+    public void Delete_Outline_Unchanged()
+    {
+        using JsonDocument result = Sequence("outlineKeySequenceMarkdown", "- a\n- ⟦\n- b", "Delete");
+
+        Assert.Equal("- a\n- \n\n  b", result.RootElement.GetProperty("markdown").GetString());
+    }
+
+    // AC-7: an empty paragraph in a list item is never removed by the new rule, in prose and in outline mode.
+    [Fact]
+    public void Delete_EmptyParagraphInListItem_Unchanged()
+    {
+        Assert.Equal("- \n\n  c", Delete("- ⟦\n  - c"));
+
+        using JsonDocument result = Sequence("outlineKeySequenceMarkdown", "- ⟦\n  - c", "Delete");
+        Assert.Equal("- \n\n  c", result.RootElement.GetProperty("markdown").GetString());
+    }
+
+    private string Delete(string markdown, string? typed = null)
+    {
+        string call = typed == null
+            ? $"ContextEditor.commandMarkdown({Js(markdown)}, \"Delete\")"
+            : $"ContextEditor.commandMarkdown({Js(markdown)}, \"Delete\", {Js(typed)})";
+        return JsonSerializer.Deserialize<string>(bundle.Json(call))!;
+    }
+
+    private JsonDocument Sequence(string hook, string markdown, params string[] keys) =>
+        JsonDocument.Parse(bundle.Json($"ContextEditor.{hook}({Js(markdown)}, {JsonSerializer.Serialize(keys)})"));
+
+    private static string Js(string text) => JsonSerializer.Serialize(text);
+}
