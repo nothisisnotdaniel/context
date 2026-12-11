@@ -152,6 +152,12 @@ internal sealed class EditorInterop
     public Func<string, Task<IReadOnlyList<(string Label, string Reference, string Headline)>>>? DecisionPicksSource { get; set; }
 
     /// <summary>
+    /// Answers the move picker's query (job 599): the target names (<c>@next</c>, <c>&lt;part&gt;@next</c>, note
+    /// names), in order. Set by the component; without it the picker shows no rows.
+    /// </summary>
+    public Func<string, Task<IReadOnlyList<string>>>? MoveTargetsSource { get; set; }
+
+    /// <summary>
     /// Opens <paramref name="markdown"/> in a new editor inside <paramref name="element"/>, showing the
     /// <paramref name="images"/> (already checked by <see cref="NoteAttachments.TryResolve"/>) inline. A first line
     /// <c># &lt;title&gt;</c> matching <paramref name="name"/> is not shown and is saved back unchanged. With
@@ -494,6 +500,63 @@ internal sealed class EditorInterop
 
         return System.Text.Encoding.UTF8.GetString(stream.ToArray());
     }
+
+    /// <summary>
+    /// Called by the move picker (job 599) with the text typed after <c>[=&gt;</c> (at most 200 chars, else no rows):
+    /// the target names as a JSON array of strings, each one line, at most <see cref="DesktopState.MaxMoveTargets"/>.
+    /// <c>[]</c> without a source or on any failure.
+    /// </summary>
+    [JSInvokable]
+    public async Task<string> MoveTargets(string query)
+    {
+        if (MoveTargetsSource is not { } source || query is null || query.Length > TodoMoveMarker.MaxNameLength)
+        {
+            return "[]";
+        }
+
+        IReadOnlyList<string> targets;
+        try
+        {
+            targets = await source(query);
+        }
+        catch (Exception)
+        {
+            return "[]";
+        }
+
+        return MoveTargetsJson(targets);
+    }
+
+    /// <summary>The move picker's rows as JSON (see <see cref="MoveTargets"/>); a name that isn't one line is left out.</summary>
+    internal static string MoveTargetsJson(IReadOnlyList<string> targets)
+    {
+        using MemoryStream stream = new MemoryStream();
+        using (System.Text.Json.Utf8JsonWriter writer = new System.Text.Json.Utf8JsonWriter(stream))
+        {
+            writer.WriteStartArray();
+            foreach (string target in targets.Take(DesktopState.MaxMoveTargets))
+            {
+                if (target.Length > TodoMoveMarker.MaxNameLength || DesktopText.OneLine(target) != target)
+                {
+                    continue;
+                }
+
+                writer.WriteStringValue(target);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    /// <summary>
+    /// Removes the lines a save moved (job 599; <paramref name="movesJson"/>, <c>{"lines":[[index, line]…]}</c>, built
+    /// by .NET) from the live document, out of the undo history, then marks the editor clean when its text equals
+    /// <paramref name="saved"/>. <c>true</c> when it is clean; <c>false</c> when it was edited during the save.
+    /// </summary>
+    public ValueTask<bool> ApplyTodoMovesAsync(ElementReference element, string movesJson, string saved) =>
+        js.InvokeAsync<bool>("ContextEditor.applyTodoMoves", element, movesJson, saved);
 
     /// <summary>Removes the editor from the page and drops the reference the page holds.</summary>
     public async Task DestroyAsync()

@@ -111,6 +111,13 @@ internal sealed record ActionResult
     /// </summary>
     public DecisionEdits? Decisions { get; }
 
+    /// <summary>
+    /// For a <see cref="DesktopActions.SaveNote"/> of a plain note whose open todos had move markers (job 599): the
+    /// lines that left the note, the targets and the refusals, whose <see cref="TodoMoveEdits.Text"/> is what was
+    /// finally saved; else <c>null</c>.
+    /// </summary>
+    public TodoMoveEdits? TodoMoves { get; init; }
+
     /// <summary>For <see cref="DesktopActions.AttachFiles"/>: one line per dropped file, in drop order; else <c>null</c>.</summary>
     public IReadOnlyList<AttachmentLine>? Attached { get; }
 
@@ -3180,10 +3187,18 @@ internal sealed class DesktopActions
                 decisions = null;
                 saved = notes.SaveIfUnchanged(opened, text, out savedNote, history, restore);
             }
+            TodoMoveEdits? moves = null;
+            if (saved == NoteSaveResult.Saved && restore is null && savedNote is not null)
+            {
+                // Job 599: the marked todos move only after the text as typed was saved.
+                moves = MoveTodos(savedNote, out EditableNote final);
+                savedNote = final;
+            }
+
             return saved switch
             {
                 NoteSaveResult.Saved => new ActionResult(
-                    ActionKind.Done, ActionReason.None, opened.Name, savedNote, decisions: decisions),
+                    ActionKind.Done, ActionReason.None, opened.Name, savedNote, decisions: decisions) { TodoMoves = moves },
                 NoteSaveResult.Unchanged => new ActionResult(ActionKind.Done, ActionReason.Unchanged, opened.Name, opened),
                 NoteSaveResult.ChangedOnDisk => Refused(ActionReason.ChangedOnDisk, ChangedOnDiskText(opened.Name)),
                 NoteSaveResult.TooLarge => Refused(ActionReason.Invalid, TooLargeText(opened.Name)),
@@ -3202,6 +3217,173 @@ internal sealed class DesktopActions
         {
             return Failed(ActionReason.WriteFailed, NoteWriteFailedText(opened.Name));
         }
+    }
+
+    // Job 599: moves the marked open checkboxes of the plain note just saved (as typed) to their targets, at most
+    // TodoMove.MaxMoves. Each target is written (or its meeting note created) first; then the note is saved once more
+    // without the lines that went, without a new version. A line leaves only after its target was written, so a todo
+    // is never lost. Null when the note has no marked todo. Never throws.
+    private TodoMoveEdits? MoveTodos(EditableNote source, out EditableNote final)
+    {
+        final = source;
+        IReadOnlyList<TodoMoveLine> marked = TodoMove.Find(source.Text);
+        if (marked.Count == 0)
+        {
+            return null;
+        }
+
+        List<TodoMoveLine> moved = [];
+        List<string> targets = [];
+        List<string> refusals = [];
+        Lazy<CalendarFeedResult> feed = new Lazy<CalendarFeedResult>(() => CurrentView.Fetch(calendarFeed));
+        foreach (TodoMoveLine line in marked)
+        {
+            string? target = null;
+            string? refusal;
+            try
+            {
+                refusal = MoveTodo(source.Name, line, marked, feed, out target);
+            }
+            catch (Exception)
+            {
+                refusal = TodoMove.WriteFailedText(target ?? line.Target.Name);
+            }
+
+            if (refusal is null && target is not null)
+            {
+                moved.Add(line);
+                targets.Add(target);
+            }
+            else if (refusal is not null)
+            {
+                refusals.Add(refusal);
+            }
+        }
+
+        if (moved.Count == 0)
+        {
+            return new TodoMoveEdits(source.Text, [], [], refusals);
+        }
+
+        string text = TodoMove.Without(source.Text, moved.Select(m => m.Index));
+        try
+        {
+            if (notes.SaveIfUnchanged(source, text, out EditableNote? saved) == NoteSaveResult.Saved && saved is not null)
+            {
+                final = saved;
+                return new TodoMoveEdits(text, moved, targets, refusals);
+            }
+        }
+        catch (Exception)
+        {
+            // The targets hold the todos and the note still does: nothing is lost.
+        }
+
+        return new TodoMoveEdits(source.Text, [], [], [.. refusals.Prepend(TodoMove.WriteFailedText(source.Name))]);
+    }
+
+    // One move: writes the line to its target and gives null with the target's name, or the refusal text.
+    private string? MoveTodo(
+        string source, TodoMoveLine line, IReadOnlyList<TodoMoveLine> marked, Lazy<CalendarFeedResult> feed, out string? target)
+    {
+        target = null;
+        IReadOnlyList<NoteInfo> list = notes.List();
+        NoteInfo? note;
+        TodoMoveTarget marker = line.Target;
+        if (marker.Kind == TodoMoveKind.Page)
+        {
+            note = TodoMove.FindPage(list, marker.Name);
+            if (note is null)
+            {
+                return notes.TryFindSensitive(marker.Name, out NoteInfo? sensitive) && sensitive is not null
+                    ? TodoMove.SensitiveText(sensitive.Name)
+                    : TodoMove.NoPageText(marker.Name);
+            }
+        }
+        else
+        {
+            bool occurrence = TodoMove.TryOccurrence(source, out string sourcePart, out DateOnly sourceDate);
+            string part;
+            DateOnly from;
+            if (marker.Kind == TodoMoveKind.CurrentMeeting)
+            {
+                if (!occurrence)
+                {
+                    return TodoMove.NotMeetingNoteText;
+                }
+
+                part = sourcePart;
+                from = sourceDate.AddDays(1);
+            }
+            else
+            {
+                part = TodoMove.MeetingPart(marker.Name);
+                if (part.Length == 0)
+                {
+                    return TodoMove.NoMeetingText(marker.Name);
+                }
+
+                if (TodoMove.FindMeetingPage(list, part) is { } page)
+                {
+                    part = page.Name[(MeetingNote.FolderName.Length + 1)..];
+                }
+
+                from = occurrence && string.Equals(sourcePart, part, StringComparison.OrdinalIgnoreCase)
+                    ? sourceDate.AddDays(1)
+                    : DateOnly.FromDateTime(localNow());
+            }
+
+            MeetingInstance? next = TodoMove.Next(
+                list, calendar, day => CurrentView.FeedEvents(feed.Value, calendar.Zone, day), part, from);
+            if (next is null)
+            {
+                return marker.Kind == TodoMoveKind.NamedMeeting && TodoMove.FindMeetingPage(list, part) is null
+                    ? TodoMove.NoMeetingText(marker.Name)
+                    : TodoMove.NoNextText(part);
+            }
+
+            note = next.Note;
+            if (note is null && next.Appointment is { } appointment)
+            {
+                // Created early, exactly as OpenMeetingNote creates it; the todos this save moves are not carried.
+                string name = MeetingNote.NameFor(appointment);
+                target = name;
+                IReadOnlyList<NoteTopic> topics = notes.TryFind(name, out _) ? [] : state.TopicsFor(appointment.Attendees);
+                MeetingNoteResult created = MeetingNote.Ensure(
+                    notes, appointment, topics: topics, keepCarried: TodoMove.CarryFilter(marked));
+                if (created.Kind == MeetingNoteKind.Sensitive)
+                {
+                    return TodoMove.SensitiveText(created.Name);
+                }
+
+                if (!notes.TryFind(created.Name, out note) || note is null)
+                {
+                    return TodoMove.WriteFailedText(created.Name);
+                }
+            }
+
+            if (note is null)
+            {
+                return TodoMove.WriteFailedText(target ?? part);
+            }
+        }
+
+        target = note.Name;
+        if (string.Equals(note.Name, source, StringComparison.OrdinalIgnoreCase))
+        {
+            return TodoMove.SameNoteText(note.Name);
+        }
+
+        EditableNote opened = notes.ReadForEdit(note);
+        string text = TodoMove.Appended(opened.Text, line.Moved);
+        if (System.Text.Encoding.UTF8.GetByteCount(text) > MaxNoteBytes
+            || notes.SaveIfUnchanged(opened, text, out _, state.HistoryStore) != NoteSaveResult.Saved)
+        {
+            return TodoMove.WriteFailedText(note.Name);
+        }
+
+        NumberWritten(note.Name);
+        return null;
     }
 
     private ActionResult RestoreVersionNow(string name, string id, EditableNote opened, Confirmation? confirmed)
