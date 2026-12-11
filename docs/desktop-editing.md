@@ -113,7 +113,8 @@ before a decision notice) in place of `Saved.`; when lines moved it calls `Conte
 movesJson, saved)` (`{"lines":[[index, line]...]}`, `TodoMovesJson`) instead of `markCleanIf`: one transaction out of
 the undo history removes each line equal to a moved one nearest its index (`todomove.js` `applyTodoMovesText`), then
 the page is clean only if its text equals the saved text; text typed during the save keeps it dirty and restarts the
-pause.
+pause. A moved line that was edited during the save is not found, so it stays on the page and a later save may move it
+again: a duplicate in the target, never a lost todo.
 
 **Move picker** (job 599, `todomove.js`, `view.js` `todoMovePicker`): typing `[=>` in the first paragraph of an open
 local task item (`list_item` `checked === false`, `kind === "local"`; never in a code span or code block, `moveRange`)
