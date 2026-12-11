@@ -1321,7 +1321,19 @@ internal sealed class NoteStore
     /// a directory, <see cref="InvalidDataException"/> when it is too large, and <see cref="IOException"/> (also when
     /// it can't seek) or <see cref="UnauthorizedAccessException"/> when it can't be read.
     /// </summary>
-    public static byte[] ReadImport(string path)
+    public static byte[] ReadImport(string path) => ReadImportBounded(path, MaxImportBytes);
+
+    /// <summary>
+    /// Reads one image an imported file references (job 597), at most <see cref="NoteAttachments.MaxBytes"/>, without
+    /// changing it, by the <see cref="ReadImport"/> rules: a missing file or a directory throws
+    /// <see cref="FileNotFoundException"/>; a file that reports length 0 (empty, a FIFO, a device) is never opened and
+    /// throws <see cref="SpecialImportFileException"/>; a larger one throws <see cref="InvalidDataException"/>; one
+    /// that can't be read throws <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>.
+    /// </summary>
+    public static byte[] ReadImportImage(string path) => ReadImportBounded(path, NoteAttachments.MaxBytes);
+
+    // The shared read of ReadImport and ReadImportImage, with their cap.
+    private static byte[] ReadImportBounded(string path, long maxBytes)
     {
         FileInfo info = new FileInfo(path);
         if (!info.Exists)
@@ -1334,12 +1346,12 @@ internal sealed class NoteStore
             throw new SpecialImportFileException();
         }
 
-        if (info.Length > MaxImportBytes)
+        if (info.Length > maxBytes)
         {
             throw new InvalidDataException("Too large.");
         }
 
-        byte[] content = BoundedFile.Read(path, MaxImportBytes);
+        byte[] content = BoundedFile.Read(path, maxBytes);
         if (content.Length == 0)
         {
             throw new SpecialImportFileException();

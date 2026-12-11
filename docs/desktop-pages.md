@@ -300,6 +300,28 @@ replaced: <name>`. The More actions menu of a plain note has `Export` (or `/expo
 a dirty editor is refused with `Save <name> first.`, else `SaveExportFile("<name>.md")` and `ExportNote`'s text
 in the main status line.
 
+**Import images (job 597):** after the save, `ImportImages.Find(content)` (Core, pure) finds each inline image
+`![alt](dest)`, `![alt](dest "title")` and `![alt](<dest>)` outside fenced code (```` ``` ````, `~~~`) and code
+spans whose destination has no URL scheme (two or more characters and `:`, so `C:\`/`C:/` is a path); the
+destination is unescaped and percent-decoded as UTF-8 (kept as written when that fails). Reference-style images,
+HTML `<img>` and Obsidian `![[x]]` are left alone. Alt and title are at most 1000 bytes, a destination 4096, and the
+bytes looked at stay within 16 x the file's length + 1 MB (past it the rest is left as written), so a crafted file
+is scanned in linear time. `ImportImages.ResolvePath` resolves each destination against the source's folder (a fully
+qualified path as is; `..` resolved) with string work only, then keeps it only by an allow-list (`IsAllowedPath`):
+a local path (Windows `C:\…`/`C:/…`; elsewhere one leading `/`, not under `/net` or `/Network` in any case, also below
+`/System/Volumes/Data/`, where macOS autofs mounts the named host), or a file on the same share or autofs host as the
+source itself. UNC, `//host`, `\\?\`, `\\.\`, `\??\` and every other form (beyond that same share) are never
+touched. Distinct full paths are tried in order, at most `MaxLinkedNames` (100). A file is
+read only when its name has an image extension (`png`, `jpg`, `jpeg`, `gif`, `webp`), through
+`NoteStore.ReadImportImage` (the `ReadImport` rules with the 10 MB `NoteAttachments.MaxBytes`: missing, a directory,
+length 0 (empty, FIFO, device) never opened, larger refused) and only when `Sniff` gives an image; then
+`NoteAttachments.Add` stores it (`CleanName`, clash `-2`..). `ImportImages.Rewrite` replaces only those
+destinations with `.attachments/<stored name>` (brackets dropped, title and every other byte kept) and
+`NoteStore.Save` writes the note again (no `.history` version). The line then ends in ` Copied <n> of <m> images.`
+(`m` = distinct local destinations; nothing is added when there are none). When an `Add` or the second save throws,
+the images stored by this import are deleted, the note keeps the source's bytes and the line ends in ` Couldn't copy
+its images.` (still Done). `ImageSources` also lists a source followed by a space (a title), so titled images show.
+
 ## Share
 
 **Share (job 250):** `NoteHtml.Render(title, text, resolveImage, leaveOutPrivate)` (Core, pure, reads no file)
@@ -323,7 +345,7 @@ first.`; else `ShareDialog` (wraps `ConfirmDialog` through its `ChildContent`; t
 passed on, `OnChoose` carries only whether to leave out `#private` lines): the checkbox `Leave out lines tagged
 #private` (checked), `Choose file…` / `Cancel`, Esc cancels. Choose file calls `SaveShareFile("<leaf>.html")`; a cancelled
 save dialog shows nothing, else `ShareNote`'s text in the main status line (accent Done, red otherwise).
-Rules (`DesktopSourceTests`): `WritePlainCopy` and `ReadImport` are named in
+Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImage` are named in
 `Context.Desktop` only in `DesktopActions.cs`, and no `.razor` file matches `\b(File|Directory|Path)\.`.
 
 ## Sidebar bar

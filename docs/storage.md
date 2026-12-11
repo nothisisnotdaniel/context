@@ -88,6 +88,8 @@ Read this before you change how notes, subpages, templates, attachments or todos
     `-2`..`-99` within 100. `Sniff` takes the type from magic bytes and requires the matching extension (no SVG/HTML); a `.excalidraw` name is `Excalidraw` only when its bytes are one JSON object (optional BOM, depth at most 64, nothing after it) whose top-level `type` is the string `excalidraw` (`MimeOf` `application/json`, not `IsImage`, linked as `![..](..)`).
     `Add(note, fileName, bytes)` (at most `MaxBytes` 10 MB; a note in `List()`; `.attachments` no link) writes a
     `0600` temp file in the folder, then a no-overwrite move, never touching the note or `context.db`.
+    An import (job 597, `DesktopActions.ImportNote`) stores each local image its file references through `Add` (see
+    [desktop-pages.md](desktop-pages.md#import-and-export)).
     `TryResolve(note, src)` accepts only `.attachments/<stored name>`, a regular file inside the root, no link, at
     most `MaxBytes`, passing `Sniff`. `ImageSources(text)` (at most 20) and `LinkedNames(text)` (ordinal, followed
     by `)` or a space, code included) never read files; both look only `MaxScannedName` (111, `MaxExtensionLength` 10 for `excalidraw`) characters past each

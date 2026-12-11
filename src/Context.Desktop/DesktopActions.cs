@@ -644,9 +644,20 @@ internal sealed class DesktopActions
     /// <summary>The line after the calendar link was saved; <paramref name="masked"/> is the link without its secret part.</summary>
     public static string CalendarLinkSavedText(string masked) => $"Calendar link saved ({masked}).";
 
-    /// <summary>The line after an import; <paramref name="replaced"/> when it took an existing note's place.</summary>
-    public static string ImportedText(string name, string path, bool replaced) =>
-        $"{(replaced ? "Replaced" : "Imported")} {name}. The source is unchanged; delete it if you don't need the plain copy: {path}";
+    /// <summary>
+    /// The line after an import; <paramref name="replaced"/> when it took an existing note's place. With
+    /// <paramref name="images"/> local image references (job 597) it adds how many of them were copied, or
+    /// <see cref="ImportImagesFailedText"/> when <paramref name="imagesFailed"/>.
+    /// </summary>
+    public static string ImportedText(string name, string path, bool replaced, int copied = 0, int images = 0, bool imagesFailed = false) =>
+        $"{(replaced ? "Replaced" : "Imported")} {name}. The source is unchanged; delete it if you don't need the plain copy: {path}"
+        + (imagesFailed ? ImportImagesFailedText : images > 0 ? ImportImagesCopiedText(copied, images) : string.Empty);
+
+    /// <summary>The end of the import line when its images were copied: <paramref name="copied"/> of <paramref name="images"/>.</summary>
+    public static string ImportImagesCopiedText(int copied, int images) => $" Copied {copied} of {images} images.";
+
+    /// <summary>The end of the import line when storing its images failed (the note keeps the source's bytes).</summary>
+    public const string ImportImagesFailedText = " Couldn't copy its images.";
 
     /// <summary>The red line when the file's name is no valid title; <paramref name="reason"/> is the <see cref="NoteStore.ValidateTitle"/> text.</summary>
     public static string ImportTitleText(string reason) => $"{reason} Rename the file and import it again.";
@@ -5268,7 +5279,9 @@ internal sealed class DesktopActions
             // create-only, so a note that appears after any check is never replaced either.
             (NoteInfo note, bool replaced) = notes.Save(title, content, createOnly: confirmed is null);
             NumberWritten(note.Name);
-            return new ActionResult(ActionKind.Done, ActionReason.None, ImportedText(note.Name, shown, replaced));
+            (int copied, int images, bool imagesFailed) = CopyImportImages(note, source, content);
+            return new ActionResult(
+                ActionKind.Done, ActionReason.None, ImportedText(note.Name, shown, replaced, copied, images, imagesFailed));
         }
         catch (NoteTakenException e)
         {
@@ -5284,6 +5297,110 @@ internal sealed class DesktopActions
         {
             return Failed(ActionReason.WriteFailed, ImportSaveFailedText(title));
         }
+    }
+
+    // Job 597: copies each local image the imported text references (ImportImages.Find; at most MaxLinkedNames
+    // distinct files tried, only PNG/JPEG/GIF/WebP that Sniff accepts) into the note's .attachments through Add, then
+    // saves the text with only those destinations rewritten (Save writes no history version). Returns how many
+    // distinct files were copied of how many local destinations; when an Add or the rewrite throws, the images stored
+    // here are deleted again, the note keeps the source bytes and imagesFailed is true. Never throws.
+    private (int Copied, int Images, bool Failed) CopyImportImages(NoteInfo note, string source, byte[] content)
+    {
+        IReadOnlyList<ImportImageReference> references = ImportImages.Find(content);
+        if (references.Count == 0)
+        {
+            return (0, 0, false);
+        }
+
+        string folder = Path.GetDirectoryName(source) ?? string.Empty;
+        List<string> order = [];
+        Dictionary<string, List<ImportImageReference>> byFile = new Dictionary<string, List<ImportImageReference>>(StringComparer.Ordinal);
+        foreach (ImportImageReference reference in references)
+        {
+            // A destination that is no usable local path (a network or device path too) still counts as a local
+            // image; it is never touched.
+            string key = ImportImages.ResolvePath(folder, reference.Destination) ?? "\0" + reference.Destination;
+            if (!byFile.TryGetValue(key, out List<ImportImageReference>? list))
+            {
+                list = [];
+                byFile[key] = list;
+                order.Add(key);
+            }
+
+            list.Add(reference);
+        }
+
+        Dictionary<ImportImageReference, string> map = [];
+        List<string> stored = [];
+        try
+        {
+            foreach (string file in order.Take(NoteAttachments.MaxLinkedNames))
+            {
+                if (file.StartsWith('\0') || !IsImportImageName(file))
+                {
+                    continue;
+                }
+
+                byte[] bytes;
+                try
+                {
+                    bytes = NoteStore.ReadImportImage(file);
+                }
+                catch (Exception)
+                {
+                    continue;
+                }
+
+                if (!NoteAttachments.IsImage(NoteAttachments.Sniff(NoteAttachments.CleanName(file), bytes)))
+                {
+                    continue;
+                }
+
+                AttachmentAdd added = attachments.Add(note.Reference, file, bytes);
+                if (added.Kind != AttachmentAddKind.Added || added.Name is null || added.Src is null)
+                {
+                    continue;
+                }
+
+                stored.Add(added.Name);
+                foreach (ImportImageReference reference in byFile[file])
+                {
+                    map[reference] = added.Src;
+                }
+            }
+
+            if (stored.Count > 0)
+            {
+                notes.Save(note.Name, ImportImages.Rewrite(content, map));
+            }
+
+            return (stored.Count, order.Count, false);
+        }
+        catch (Exception)
+        {
+            foreach (string name in stored)
+            {
+                try
+                {
+                    File.Delete(Path.Combine(NoteAttachments.Folder(note), name));
+                }
+                catch (Exception)
+                {
+                    // Best effort: the note itself still holds the source's bytes.
+                }
+            }
+
+            return (0, order.Count, true);
+        }
+    }
+
+    // Only a file named like an image is read at all.
+    private static bool IsImportImageName(string path)
+    {
+        string clean = NoteAttachments.CleanName(path);
+        int dot = clean.LastIndexOf('.');
+        string extension = dot < 0 ? string.Empty : clean[(dot + 1)..];
+        return extension is "png" or "jpg" or "jpeg" or "gif" or "webp";
     }
 
     // The console's /export with the path from the OS save dialog, checked again here.
