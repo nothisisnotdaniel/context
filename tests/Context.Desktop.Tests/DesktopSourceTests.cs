@@ -766,6 +766,22 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"display\s*:\s*none", Body(".note-editor-body li.collapsed > div > ol"));
         Assert.Matches(@"visibility\s*:\s*visible", Body(".note-editor-body li.collapsed > .bullet-toggle"));
         Assert.Matches(@"cursor\s*:\s*pointer", Body(".note-editor-body .bullet-toggle"));
+        foreach (string css in new[] { EditorFile("editor/src/editor.css"), BuiltEditorCss() })
+        {
+            List<(string Selector, string Body)> all = CssRules(css).ToList();
+            string Rule(string selector) => Assert.Single(all, r => r.Selector.Split(',').Select(s => s.Trim()).Contains(selector)).Body;
+            string toggle = Rule(".note-editor-body .bullet-toggle");
+            Assert.Matches(@"(^|[;\s])height\s*:\s*1\.5em", toggle);
+            Assert.Matches(@"(^|[;\s])line-height\s*:\s*1\.5em", toggle);
+            System.Text.RegularExpressions.Match width = System.Text.RegularExpressions.Regex.Match(toggle, @"(^|[;\s])width\s*:\s*(\d+)px");
+            Assert.True(width.Success && int.Parse(width.Groups[2].Value) >= 20);
+            System.Text.RegularExpressions.Match size = System.Text.RegularExpressions.Regex.Match(toggle, @"(^|[;\s])font-size\s*:\s*([\d.]+)em");
+            Assert.True(size.Success && double.Parse(size.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture) > 1);
+            Assert.Matches(@"position\s*:\s*absolute", toggle);
+            Assert.Matches(@"left\s*:\s*-\d+px", toggle);
+            Assert.Matches(@"left\s*:\s*-\d+px", Rule(".note-editor-body li.task > .bullet-toggle"));
+            Assert.Matches(@"visibility\s*:\s*visible", Rule(".note-editor-body li.has-children:hover > .bullet-toggle"));
+        }
         Assert.DoesNotContain(rules, r => (r.Selector.Contains("bullet-toggle", StringComparison.Ordinal)
                 || r.Selector.Contains("has-children", StringComparison.Ordinal)
                 || r.Selector.Contains("li.collapsed", StringComparison.Ordinal))

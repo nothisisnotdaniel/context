@@ -62,8 +62,11 @@
 .note-editor-body .bullet-toggle {
   position: absolute;
   top: 0;
-  left: -34px;
-  width: 14px;
+  left: -42px;
+  width: 22px;
+  height: 1.5em;
+  line-height: 1.5em;
+  font-size: 1.2em;
   color: var(--grey);
   cursor: pointer;
   text-align: center;
@@ -72,7 +75,7 @@
 }
 
 .note-editor-body li.task > .bullet-toggle {
-  left: -14px;
+  left: -22px;
 }
 
 .note-editor-body .bullet-toggle::before {
