@@ -300,6 +300,28 @@ Read this before you change how notes, subpages, templates, attachments or todos
     (`Done: <text>`, else the `NoteTodos` texts on stderr, exit 1).
     `today` is injected as `Func<DateOnly>` (and `TodoStore` takes an optional UTC clock), so tests never
     use the real clock.
+  - **Move markers** (job 599, `TodoMoveMarker.cs`, `TodoMove.cs`): an open local checkbox (`- LATER text` or `- NOW text`
+    since job 602, any list marker, outside fences, never a topic: `NoteTodoParser.ParseCheckboxes`) whose raw text
+    after the keyword ends with
+    `[=>T]` moves when its plain note saves (desktop only, see [desktop-editing.md](desktop-editing.md)).
+    `TodoMoveMarker.TryParse(text)` reads the raw text after the box (before `due:` is taken or spaces collapsed, so
+    the Logseq boxes of #588 can reuse it): the last `[=>` ... `]` span, preceded by whitespace and followed only by
+    spaces (a trailing `\r` ignored); `T` trimmed is 1 to `MaxNameLength` (200) chars without `[`, `]` or a control
+    char, may hold spaces and is not inside a code span. `@next` (any case) is `CurrentMeeting`, `<name>@next`
+    `NamedMeeting` (name without the suffix), anything else `Page`; any text after the marker (`[=>A] due:...`)
+    means no marker. `Unmarked(line)` gives a list line without its marker (any one-char box or Logseq keyword). `TodoMove.Find(text)` gives at
+    most `MaxMoves` (20) `TodoMoveLine(Index, Raw, Moved, Target)` in line order, each with text before the marker;
+    `Moved` is `- LATER <text>` or `- NOW <text>` (the keyword kept, marker removed, text trimmed). `Without(text, indexes)` drops lines with their own line
+    end; `Appended(text, line)` adds a missing final newline first. Names resolve only against `NoteStore.List()`
+    (`FindPage`: exact, then ignoring case) and calendar titles, never as paths. Meetings: `TryOccurrence(name)`
+    reads `Meetings/<part>/yyyy-MM-dd` (folder any case, a real date), `MeetingPart(name)` strips a leading
+    `Meetings/` (empty for another `/`), and `Next(list, calendar, feedFor, part, from)` is the earliest instance
+    from `from` for `WindowDays` (35): occurrence notes of the part (ignoring case) and the appointments whose
+    `MeetingNote.TitlePartFor` equals the part ignoring case and that start on the day (`CalendarStore.Day` with the
+    feed's events of that day, day by day up to the first note's date); a note on its date wins. `CarryFilter(moved)`
+    is `MeetingNote.Ensure`'s `keepCarried` (passed on to its `CarryOver(..., keep)`): a carried line is
+    left out when, unmarked and as `- LATER|NOW <text>`, it is a moved line, so a todo moved into an early note is there
+    once. Fixed texts and `StatusText(edits, out red)` live in `TodoMove`.
   - **Custom themes** (job 579, `ThemeStore.cs`, colours in `ThemeColours.cs`, desktop only): each theme is
     `<root>/themes/<slug>.json` (a slug is runs of `a-z0-9` joined by single `-`, at most 40 characters, made from the
     name by `SlugOf`; a taken slug gets `-2`, `-3`, … with the stem cut so the whole stays within 40), holding

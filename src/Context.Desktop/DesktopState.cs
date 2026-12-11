@@ -1982,6 +1982,49 @@ internal sealed class DesktopState
         }
     });
 
+    /// <summary>The most rows the move picker gets (job 599).</summary>
+    public const int MaxMoveTargets = 20;
+
+    /// <summary>
+    /// Job 599: the move picker's rows for the note <paramref name="source"/> and <paramref name="query"/> (trimmed,
+    /// matched ignoring case; blank: all): <c>@next</c> first when the source is a meeting occurrence
+    /// (<c>Meetings/&lt;part&gt;/yyyy-MM-dd</c>), then <c>&lt;part&gt;@next</c> for each meeting page
+    /// <c>Meetings/&lt;part&gt;</c>, then every other note name, each containing the query, at most
+    /// <see cref="MaxMoveTargets"/>. The source, occurrence notes and names a marker can't hold (over 200 chars, a
+    /// bracket or a control char) are left out; sensitive notes are never listed. Reads <see cref="NoteStore.List"/>
+    /// only, off the calling thread; empty on any failure. Raw names.
+    /// </summary>
+    public Task<IReadOnlyList<string>> MoveTargets(string source, string query) => Task.Run(() =>
+    {
+        try
+        {
+            string wanted = (query ?? string.Empty).Trim();
+            IReadOnlyList<NoteInfo> list = notes.List();
+            bool Matches(string row) => wanted.Length == 0 || row.Contains(wanted, StringComparison.OrdinalIgnoreCase);
+            IEnumerable<string> current = TodoMove.TryOccurrence(source, out _, out _) ? [TodoMoveMarker.Next] : [];
+            IEnumerable<string> meetings = list
+                .Select(n => n.Name.Split('/'))
+                .Where(s => s.Length == 2 && string.Equals(s[0], MeetingNote.FolderName, StringComparison.OrdinalIgnoreCase))
+                .Select(s => s[1] + TodoMoveMarker.Next)
+                .Where(Markable);
+            IEnumerable<string> pages = list
+                .Select(n => n.Name)
+                .Where(n => !string.Equals(n, source, StringComparison.OrdinalIgnoreCase)
+                    && !TodoMove.TryOccurrence(n, out _, out _) && Markable(n));
+            return (IReadOnlyList<string>)[.. current.Concat(meetings).Concat(pages).Where(Matches).Take(MaxMoveTargets)];
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    });
+
+    // Whether a marker can hold name as its target: 1 to 200 chars, no bracket, no control char, no outer space.
+    private static bool Markable(string name) =>
+        name.Length is > 0 and <= TodoMoveMarker.MaxNameLength
+        && name.Trim().Length == name.Length
+        && !name.Any(c => c is '[' or ']' || char.IsControl(c));
+
     /// <summary>
     /// Job 349: whether <see cref="TakeDecisionClashes"/> may have a clash to show, as the index saw at its last sync or
     /// clash read (<see cref="CheckDecisionClashes"/> at start). Reads no file and takes no lock, so <c>Main</c> asks it
