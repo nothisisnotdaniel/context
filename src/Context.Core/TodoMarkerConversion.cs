@@ -41,6 +41,9 @@ internal sealed record TodoMarkerConversionResult
 /// </summary>
 internal static class TodoMarkerConversion
 {
+    /// <summary>A note's text rewritten by a one-off migration, and how many lines changed.</summary>
+    internal delegate string Converter(string text, out int changed);
+
     /// <summary>The folder of the one-off migration records, in the data folder.</summary>
     public const string FolderName = ".migrations";
 
@@ -98,9 +101,24 @@ internal static class TodoMarkerConversion
 
     /// <summary>Like <see cref="Run(NoteStore, NoteHistory, Func{DateTime})"/>; <paramref name="beforeSave"/> runs with the note's name after its read, before its save.</summary>
     internal static TodoMarkerConversionResult Run(
-        NoteStore store, NoteHistory history, Func<DateTime> utcNow, Action<string>? beforeSave)
+        NoteStore store, NoteHistory history, Func<DateTime> utcNow, Action<string>? beforeSave) =>
+        Run(store, history, utcNow, beforeSave, RecordName, Convert);
+
+    /// <summary>
+    /// The one-off rewrite of every plain note under the record <paramref name="recordName"/> in
+    /// <see cref="FolderName"/>, by the rules of <see cref="Run(NoteStore, NoteHistory, Func{DateTime})"/>, with
+    /// <paramref name="convert"/> in place of <see cref="Convert"/> (it returns the text, <c>\n</c> line ends, and how
+    /// many lines changed). <see cref="TodoNotationMigration"/> (job 602) runs through it too.
+    /// </summary>
+    internal static TodoMarkerConversionResult Run(
+        NoteStore store,
+        NoteHistory history,
+        Func<DateTime> utcNow,
+        Action<string>? beforeSave,
+        string recordName,
+        Converter convert)
     {
-        string record = RecordPath(store.Root);
+        string record = Path.Combine(store.Root, FolderName, recordName);
         if (!Directory.Exists(store.Root) || File.Exists(record) || Directory.Exists(record) || IsLink(record))
         {
             return new TodoMarkerConversionResult(false, 0, 0, []);
@@ -122,7 +140,7 @@ internal static class TodoMarkerConversion
         List<string> skipped = [];
         foreach (NoteInfo note in notes)
         {
-            int changed = ConvertNote(store, history, note, beforeSave);
+            int changed = ConvertNote(store, history, note, beforeSave, convert);
             if (changed > 0)
             {
                 lines += changed;
@@ -134,7 +152,7 @@ internal static class TodoMarkerConversion
             }
         }
 
-        WriteRecord(store.Root, record, utcNow(), lines, changedNotes, skipped.Count);
+        WriteRecord(store.Root, record, recordName, utcNow(), lines, changedNotes, skipped.Count);
         return new TodoMarkerConversionResult(true, lines, changedNotes, skipped);
     }
 
@@ -154,7 +172,8 @@ internal static class TodoMarkerConversion
     /// <summary>
     /// True when <paramref name="line"/> (one line, no line end) is an old note todo: optional spaces or tabs,
     /// <c>-</c>, <c>*</c> or <c>+</c>, one space, <c>[ ]</c>, <c>[x]</c> or <c>[X]</c>, one space, then text, and its
-    /// open form (<c>[ ]</c>) is a line <see cref="NoteTodoParser.ParseCheckboxes"/> takes (non-empty text, no topic).
+    /// open form (the box written <c>LATER</c>, job 602) is a line <see cref="NoteTodoParser.ParseCheckboxes"/> takes
+    /// (non-empty text, no topic).
     /// <paramref name="box"/> is the index of the <c>[</c>.
     /// </summary>
     internal static bool IsOldTodo(int number, string line, out int box)
@@ -177,9 +196,8 @@ internal static class TodoMarkerConversion
             return false;
         }
 
-        string open = line[i + 3] == ' '
-            ? line
-            : string.Concat(line.AsSpan(0, i + 3), " ", line.AsSpan(i + 4));
+        // Job 602: the open checkbox is now written "LATER"; the old box's line is read in that form.
+        string open = string.Concat(line.AsSpan(0, i + 2), NoteTodoParser.Later, line.AsSpan(i + 5));
         if (NoteTodoParser.ParseCheckboxLine(number, open) is null)
         {
             return false;
@@ -217,12 +235,13 @@ internal static class TodoMarkerConversion
     }
 
     // The number of lines changed in the note; 0 when it has none (or is gone); -1 when it had some but was skipped.
-    private static int ConvertNote(NoteStore store, NoteHistory history, NoteInfo note, Action<string>? beforeSave)
+    private static int ConvertNote(
+        NoteStore store, NoteHistory history, NoteInfo note, Action<string>? beforeSave, Converter convert)
     {
         try
         {
             EditableNote opened = store.ReadForEdit(note);
-            string converted = Convert(opened.Text, out int changed);
+            string converted = convert(opened.Text, out int changed);
             if (changed == 0)
             {
                 return 0;
@@ -282,11 +301,12 @@ internal static class TodoMarkerConversion
     }
 
     // The record of the run; a failed write leaves no record, so the next start runs again (and finds nothing left).
-    private static void WriteRecord(string root, string record, DateTime utc, int lines, int notes, int skipped)
+    private static void WriteRecord(
+        string root, string record, string recordName, DateTime utc, int lines, int notes, int skipped)
     {
         string body = string.Create(
             CultureInfo.InvariantCulture,
-            $"todo-braces\nconverted: {utc.ToUniversalTime():yyyy-MM-ddTHH:mm:ssZ}\nlines: {lines}\nnotes: {notes}\nskipped: {skipped}\n");
+            $"{recordName}\nconverted: {utc.ToUniversalTime():yyyy-MM-ddTHH:mm:ssZ}\nlines: {lines}\nnotes: {notes}\nskipped: {skipped}\n");
         try
         {
             PrivateFile.CreateFolder(Path.Combine(root, FolderName));

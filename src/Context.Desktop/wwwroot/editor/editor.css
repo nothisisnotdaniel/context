@@ -190,13 +190,19 @@ img.ProseMirror-separator {
   content: "\21E5";
 }
 
+/* 602: a task in progress (- NOW / - GNOW) shows a half-filled box in the accent colour. */
+.note-editor-body li.task.now > .task-box::before {
+  color: var(--accent-strong);
+  content: "\25D1";
+}
+
 .note-editor-body li.task.done > .task-body {
   color: var(--grey);
   text-decoration: line-through;
 }
 
-/* 329: the whole line of a task item is tinted by its kind: a global todo (- { }) that the todo views list, or a
-   checkbox that stays in its note (- [ ]). Colour is not the only cue: a todo also shows its marker and the box names
+/* 329: the whole line of a task item is tinted by its kind: a global todo (- GLATER) that the todo views list, or a
+   checkbox that stays in its note (- LATER). Colour is not the only cue: a todo also shows its marker and the box names
    its kind (aria-label). */
 .note-editor-body li.task.local {
   background: var(--task-local-bg);

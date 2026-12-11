@@ -43,8 +43,8 @@ public sealed class MainTests : IDisposable
             cut.Find(".layout").Children.Select(c => c.ClassName ?? string.Empty).ToArray());
     }
 
-    // 329 AC-10: the start-up conversion's report is shown in the status line: accent when lines changed, and the
-    // converted note's todo is listed.
+    // 329 AC-10, 602 AC-7: the start-up conversions' reports are shown in the status line: accent when lines changed,
+    // and the converted note's todo is listed.
     [Fact]
     public async Task Render_ConversionReport_AccentStatus()
     {
@@ -55,7 +55,9 @@ public sealed class MainTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
         cut.WaitForAssertion(
-            () => Assert.Equal("Changed 1 todo line(s) in 1 note(s) to - { }.", cut.Find(".main-status").TextContent),
+            () => Assert.Equal(
+                "Changed 1 todo line(s) in 1 note(s) to - { }. Changed 1 todo line(s) in 1 note(s) to Logseq notation.",
+                cut.Find(".main-status").TextContent),
             Wait);
         Assert.True(cut.Find(".main-status").ClassList.Contains("accent"));
         Assert.Null(data.State!.TakeConversion());
@@ -245,7 +247,7 @@ public sealed class MainTests : IDisposable
     public async Task TodoNoteButton_DirtyEditor_AsksThenOpensTheNote()
     {
         data.WriteNote("Plan", "# Plan\n");
-        data.WriteNote("Meeting", "# Meeting\n- { } call Anna\n");
+        data.WriteNote("Meeting", "# Meeting\n- GLATER call Anna\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
@@ -257,7 +259,7 @@ public sealed class MainTests : IDisposable
         await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
         cut.WaitForAssertion(() => Assert.Equal("Meeting", cut.Find(".note-title").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".links-panel").TextContent, StringComparison.Ordinal), Wait);
-        Assert.Equal("# Meeting\n- { } call Anna\n", File.ReadAllText(Path.Combine(data.Root, "Meeting.md")));
+        Assert.Equal("# Meeting\n- GLATER call Anna\n", File.ReadAllText(Path.Combine(data.Root, "Meeting.md")));
     }
 
     // 134 AC-7: creating from the entry row while the open note has unsaved changes asks to discard first.
@@ -940,7 +942,7 @@ public sealed class MainTests : IDisposable
     [Fact]
     public async Task TodosPage_NoteButton_OpensNoteClosesPage()
     {
-        data.WriteNote("Plan", "# Plan\n- { } call Anna\n");
+        data.WriteNote("Plan", "# Plan\n- GLATER call Anna\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await StaleClick.ClickAsync(cut, "button.todos-open");
@@ -3423,7 +3425,7 @@ public sealed class MainTests : IDisposable
     public async Task NoteTodoMention_OnPersonPage_OpensOtherPerson()
     {
         data.WriteNote("people", "# people\n");
-        data.WriteFile(Path.Combine("people", "Anna.md"), "# Anna\n- { } ask @[Bob] about @[Anna]\n");
+        data.WriteFile(Path.Combine("people", "Anna.md"), "# Anna\n- GLATER ask @[Bob] about @[Anna]\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "people/Anna");

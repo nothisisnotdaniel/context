@@ -66,8 +66,9 @@ public sealed class CliTests : IDisposable
 
     private string Read(string name) => File.ReadAllText(Path.Combine(root, name));
 
-    // Every file under the root with its bytes, to prove nothing was written. The record of the one-off todo marker
-    // conversion (job 329; its own tests check it) is left out: the first todo command of a data folder writes it.
+    // Every file under the root with its bytes, to prove nothing was written. The records of the one-off todo marker
+    // conversions (jobs 329 and 602; their own tests check them) are left out: the first todo command of a data folder
+    // writes them.
     private Dictionary<string, string> Snapshot()
     {
         if (!Directory.Exists(root))
@@ -76,8 +77,10 @@ public sealed class CliTests : IDisposable
         }
 
         string record = TodoMarkerConversion.RecordPath(root);
+        string logseq = TodoNotationMigration.RecordPath(root);
         return Directory.GetFiles(root, "*", SearchOption.AllDirectories)
-            .Where(f => !string.Equals(f, record, StringComparison.Ordinal))
+            .Where(f => !string.Equals(f, record, StringComparison.Ordinal)
+                && !string.Equals(f, logseq, StringComparison.Ordinal))
             .ToDictionary(f => Path.GetRelativePath(root, f), f => Convert.ToBase64String(File.ReadAllBytes(f)));
     }
 
@@ -675,7 +678,7 @@ public sealed class CliTests : IDisposable
     [Fact]
     public void TodoDone_NoteTodo_AppendsDoneLogLineWithoutDue()
     {
-        WriteNote("Meeting", "# Meeting\n- { } call Anna\n");
+        WriteNote("Meeting", "# Meeting\n- GLATER call Anna\n");
         WriteNote("done", "# done\n- 2026-10-01 earlier");
 
         Result result = Run("todo", "done", "call anna");
@@ -1202,6 +1205,44 @@ public sealed class CliTests : IDisposable
         Assert.StartsWith("The source is unchanged; delete it", lines[1], StringComparison.Ordinal);
         Assert.Equal("# Idea\n", Read("Idea.md"));
         Assert.True(File.Exists(source));
+    }
+
+    // 602 AC-8: every todo line outside fences is saved as a global todo, a topic line as LATER/DONE; line ends, the
+    // BOM and the source file stay.
+    [Fact]
+    public void Import_TodoLines_SavedAsGlobal_SourceUnchanged()
+    {
+        string source = Path.Combine(outside, "Tasks.md");
+        string before = "# T\r\n- [ ] a\r\n- { } b\r\n- [>] c\r\n- TODO d\r\n- LATER e\r\n- GLATER f\r\n- DOING g\r\n"
+            + "- NOW h\r\n- GNOW i\r\n- [x] j\r\n- [X] k\r\n- {x} l\r\n- {X} m\r\n- DONE n\r\n- GDONE o\r\n"
+            + "- TODO next: @[Ann] p\r\n- [x] next: @[Ann] q\r\n```\r\n- TODO fenced\r\n```\r\ntext TODO\r\n";
+        string after = "# T\r\n- GLATER a\r\n- GLATER b\r\n- GLATER c\r\n- GLATER d\r\n- GLATER e\r\n- GLATER f\r\n"
+            + "- GNOW g\r\n- GNOW h\r\n- GNOW i\r\n- GDONE j\r\n- GDONE k\r\n- GDONE l\r\n- GDONE m\r\n- GDONE n\r\n"
+            + "- GDONE o\r\n- LATER next: @[Ann] p\r\n- DONE next: @[Ann] q\r\n```\r\n- TODO fenced\r\n```\r\ntext TODO\r\n";
+        byte[] sourceBytes = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(before)];
+        File.WriteAllBytes(source, sourceBytes);
+
+        Result result = Run("import", source);
+
+        Assert.Equal((0, string.Empty), (result.Code, result.Err));
+        Assert.Equal(
+            [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(after)],
+            File.ReadAllBytes(Path.Combine(root, "Tasks.md")));
+        Assert.Equal(sourceBytes, File.ReadAllBytes(source));
+    }
+
+    // 602 AC-8: a file that is not strict UTF-8 is imported byte for byte.
+    [Fact]
+    public void Import_NotStrictUtf8_ImportedByteForByte()
+    {
+        string source = Path.Combine(outside, "Odd.md");
+        byte[] bytes = [.. Encoding.UTF8.GetBytes("- TODO caf"), 0xE9, (byte)'\n'];
+        File.WriteAllBytes(source, bytes);
+
+        Result result = Run("import", source);
+
+        Assert.Equal(0, result.Code);
+        Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(root, "Odd.md")));
     }
 
     [Fact]
@@ -2377,13 +2418,13 @@ public sealed class CliTests : IDisposable
         WriteIcs("weekly.ics", "BEGIN:VCALENDAR\r\n" + Event("Weekly", "20261029T090000", "20261029T093000") + "END:VCALENDAR\r\n");
         WriteNested("Meetings", "# Meetings\n");
         WriteNested("Meetings/Weekly", "# Weekly\n");
-        WriteNested("Meetings/Weekly/2026-10-28", "# 2026-10-28\n\n- [ ] Send budget\n- [x] Done thing\n");
+        WriteNested("Meetings/Weekly/2026-10-28", "# 2026-10-28\n\n- LATER Send budget\n- DONE Done thing\n");
 
         Result result = Run("meeting", "1");
 
         Assert.Equal((0, string.Empty), (result.Code, result.Err));
         Assert.EndsWith(
-            "\n## From last time\n\nFrom [[Meetings/Weekly/2026-10-28]]:\n\n- [ ] Send budget\n", result.Out, StringComparison.Ordinal);
+            "\n## From last time\n\nFrom [[Meetings/Weekly/2026-10-28]]:\n\n- LATER Send budget\n", result.Out, StringComparison.Ordinal);
         Assert.StartsWith("# 2026-10-29\n\n#meeting\n\n- Title: Weekly\n", result.Out, StringComparison.Ordinal);
         Assert.Equal(result.Out, Read(Path.Combine("Meetings", "Weekly", "2026-10-29.md")));
     }
@@ -2612,7 +2653,7 @@ public sealed class CliTests : IDisposable
         MarkConverted();
         Assert.Equal(0, Run("meeting", "Review").Code);
         string file = Path.Combine(root, "Meetings", "Review", "2026-10-29.md");
-        File.AppendAllText(file, "- { } Send minutes\n");
+        File.AppendAllText(file, "- GLATER Send minutes\n");
 
         Result result = Run("todos");
 
@@ -2903,8 +2944,10 @@ public sealed class CliTests : IDisposable
         Result result = Run("review");
 
         Assert.Equal(1, result.Code);
-        // 329 AC-10: the over-cap done log is also a note the todo marker conversion could not read.
-        Assert.Equal(["Can't convert the todos in done.", "Can't read the done log."], result.ErrLines);
+        // 329 AC-10, 602 AC-7: the over-cap done log is also a note both todo marker conversions could not read.
+        Assert.Equal(
+            ["Can't convert the todos in done.", "Can't convert the todos in done.", "Can't read the done log."],
+            result.ErrLines);
         Assert.Equal(
             "Review, 2026-10-23 to 2026-10-29\nChanged notes\n2026-10-28 14:05\tPlan\n"
             + "Overdue\n2026-10-25\tCall Bob\nNext week\n",
@@ -3059,8 +3102,8 @@ public sealed class CliTests : IDisposable
     {
         Run("todo", "add", "2026-11-01", "stored one");
         Run("todo", "add", "2026-11-20", "14:00", "stored two");
-        WriteNote("Meeting", "# Meeting\n- { } call Anna due:2026-11-20\n- { } no date\n- {x} ticked due:2026-11-01\n");
-        WriteNote("alpha", "```\n- { } fenced\n```\n- { } first due:2026-11-01\n");
+        WriteNote("Meeting", "# Meeting\n- GLATER call Anna due:2026-11-20\n- GLATER no date\n- GDONE ticked due:2026-11-01\n");
+        WriteNote("alpha", "```\n- GLATER fenced\n```\n- GLATER first due:2026-11-01\n");
     }
 
     // AC-10, AC-4: the merged list; note todos carry their note, "-" when undated.
@@ -3078,19 +3121,26 @@ public sealed class CliTests : IDisposable
             result.Out);
     }
 
-    // 329: marks the data folder as converted, so a "- [ ]" line a test writes stays a checkbox.
+    // 329, 602: marks the data folder as converted, so an old box line a test writes stays as written.
     private void MarkConverted()
+    {
+        MarkBracesConverted();
+        File.WriteAllText(TodoNotationMigration.RecordPath(root), "todo-logseq\n");
+    }
+
+    // 329: only the braces record, so the Logseq migration (job 602) still runs.
+    private void MarkBracesConverted()
     {
         string record = TodoMarkerConversion.RecordPath(root);
         Directory.CreateDirectory(Path.GetDirectoryName(record)!);
         File.WriteAllText(record, "todo-braces\n");
     }
 
-    // 329 AC-2: todos, --json and todo done see only the "{ }" todo of a note that also has a "[ ]" checkbox.
+    // 329 AC-2: todos, --json and todo done see only the "GLATER" todo of a note that also has a "LATER" checkbox.
     [Fact]
     public void Todos_CheckboxAndTodo_OnlyTheBraceTodo()
     {
-        WriteNote("Meeting", "- [ ] a\n- { } b\n");
+        WriteNote("Meeting", "- LATER a\n- GLATER b\n");
         MarkConverted();
 
         Result list = Run("todos");
@@ -3104,11 +3154,12 @@ public sealed class CliTests : IDisposable
         Result done = Run("todo", "done", "b");
 
         Assert.Equal(0, done.Code);
-        Assert.Equal("- [ ] a\n- {x} b\n", Read("Meeting.md"));
+        Assert.Equal("- LATER a\n- GDONE b\n", Read("Meeting.md"));
     }
 
-    // 329 AC-9, AC-10: the first todo command converts the old todo lines and reports it on stderr only (stdout and
-    // exit code as usual); the record stops every later run, so a later "- [ ]" stays a checkbox.
+    // 329 AC-9, AC-10, 602 AC-6, AC-7: the first todo command converts the old todo lines (braces first, then Logseq)
+    // and reports both on stderr only (stdout and exit code as usual); the records stop every later run, so a later
+    // "- [ ]" stays as written.
     [Fact]
     public void Todos_OldTodoLines_ConvertedOnce_ReportedOnStderr()
     {
@@ -3118,15 +3169,40 @@ public sealed class CliTests : IDisposable
         Result first = Run("todos");
 
         Assert.Equal((0, "-\tcall Anna\tMeeting\n-\ttwo\tPlan\n"), (first.Code, first.Out));
-        Assert.Equal(["Changed 3 todo line(s) in 2 note(s) to - { }."], first.ErrLines);
-        Assert.Equal("- { } call Anna\n- {x} old\n", Read("Meeting.md"));
+        Assert.Equal(
+            ["Changed 3 todo line(s) in 2 note(s) to - { }.", "Changed 3 todo line(s) in 2 note(s) to Logseq notation."],
+            first.ErrLines);
+        Assert.Equal("- GLATER call Anna\n- GDONE old\n", Read("Meeting.md"));
         Assert.True(File.Exists(TodoMarkerConversion.RecordPath(root)));
+        Assert.True(File.Exists(TodoNotationMigration.RecordPath(root)));
 
         WriteNote("Plan", "- [ ] later\n");
         Result second = Run("todos");
 
         Assert.Equal((0, "-\tcall Anna\tMeeting\n", string.Empty), (second.Code, second.Out, second.Err));
         Assert.Equal("- [ ] later\n", Read("Plan.md"));
+    }
+
+    // 602 AC-6, AC-7: with the braces record already there, the Logseq migration still runs once; a skipped note is
+    // reported on stderr with the exit code unchanged.
+    [Fact]
+    public void Todos_BracesDone_LogseqRunsOnce_SkippedNoteReported()
+    {
+        MarkBracesConverted();
+        WriteNote("Meeting", "- { } call Anna\n- [ ] check\n");
+        File.WriteAllBytes(Path.Combine(root, "Odd.md"), [.. Encoding.UTF8.GetBytes("- { } a "), 0xFF, (byte)'\n']);
+
+        Result first = Run("todos");
+
+        Assert.Equal((0, "-\tcall Anna\tMeeting\n"), (first.Code, first.Out));
+        Assert.Equal(
+            ["Changed 2 todo line(s) in 1 note(s) to Logseq notation.", "Can't convert the todos in Odd."],
+            first.ErrLines);
+        Assert.Equal("- GLATER call Anna\n- LATER check\n", Read("Meeting.md"));
+
+        Result second = Run("todos");
+
+        Assert.Equal((0, "-\tcall Anna\tMeeting\n", string.Empty), (second.Code, second.Out, second.Err));
     }
 
     // AC-10: --json adds note to every todo; a note todo has time null and due null when undated.
@@ -3152,7 +3228,7 @@ public sealed class CliTests : IDisposable
     public void Todos_NoteTodoText_IsOneSafeLine()
     {
         Directory.CreateDirectory(root);
-        WriteNote("Plan", "- { } ring\u0007bell\n");
+        WriteNote("Plan", "- GLATER ring\u0007bell\n");
 
         Assert.Equal("-\tring\uFFFDbell\tPlan\n", Run("todos").Out);
     }
@@ -3195,14 +3271,14 @@ public sealed class CliTests : IDisposable
         Directory.CreateDirectory(root);
         string path = Path.Combine(root, "Meeting.md");
         byte[] bom = [0xEF, 0xBB, 0xBF];
-        File.WriteAllBytes(path, [.. bom, .. Encoding.UTF8.GetBytes("# Meeting\r\n- { } call Anna due:2026-11-20\r\n- { } other\r\n")]);
+        File.WriteAllBytes(path, [.. bom, .. Encoding.UTF8.GetBytes("# Meeting\r\n- GLATER call Anna due:2026-11-20\r\n- GLATER other\r\n")]);
         Run("todo", "add", "2026-11-01", "Buy milk");
 
         Result result = Run("todo", "done", "CALL anna");
 
         Assert.Equal((0, "Done: call Anna\n", string.Empty), (result.Code, result.Out, result.Err));
         Assert.Equal(
-            [.. bom, .. Encoding.UTF8.GetBytes("# Meeting\r\n- {x} call Anna due:2026-11-20\r\n- { } other\r\n")],
+            [.. bom, .. Encoding.UTF8.GetBytes("# Meeting\r\n- GDONE call Anna due:2026-11-20\r\n- GLATER other\r\n")],
             File.ReadAllBytes(path));
         Assert.Equal("2026-11-01\tBuy milk\n-\tother\tMeeting\n", Run("todos").Out);
     }
@@ -3211,12 +3287,12 @@ public sealed class CliTests : IDisposable
     [Fact]
     public void TodoDone_NoteTodo_ChangedLine_WritesNothing()
     {
-        WriteNote("Meeting", "- { } call Anna\n");
+        WriteNote("Meeting", "- GLATER call Anna\n");
         string path = Path.Combine(root, "Meeting.md");
         Assert.Equal("-\tcall Anna\tMeeting\n", Run("todos").Out);
         // Same length and the same last-write time, so the index keeps the old line.
         DateTime modified = File.GetLastWriteTimeUtc(path);
-        File.WriteAllText(path, "- { } call Bnna\n");
+        File.WriteAllText(path, "- GLATER call Bnna\n");
         File.SetLastWriteTimeUtc(path, modified);
         Dictionary<string, string> before = Snapshot();
 
@@ -3229,10 +3305,10 @@ public sealed class CliTests : IDisposable
     [Fact]
     public void TodoDone_NoOpenTodoAnywhere_IsNoTodos()
     {
-        WriteNote("Meeting", "- {x} call Anna\n");
+        WriteNote("Meeting", "- GDONE call Anna\n");
 
         AssertError(Run("todo", "done", "call"), 1, "There are no todos to mark done.");
-        Assert.Equal("- {x} call Anna\n", Read("Meeting.md"));
+        Assert.Equal("- GDONE call Anna\n", Read("Meeting.md"));
     }
 
     // AC-11: a bad context.db is the error and nothing is written.
@@ -3253,7 +3329,7 @@ public sealed class CliTests : IDisposable
     public void TodoDone_MatchesInBothLists_IsSeveral()
     {
         Run("todo", "add", "2026-11-01", "call Ben");
-        WriteNote("Meeting", "- { } call Anna\n");
+        WriteNote("Meeting", "- GLATER call Anna\n");
         Dictionary<string, string> before = SnapshotWithoutDb();
 
         AssertError(Run("todo", "done", "call"), 1, "2 todos match \"call\". Type more of the todo's text.");

@@ -289,14 +289,14 @@ public sealed class PersonViewTests : IDisposable
         Assert.Equal(expected, unreadable.AliasClashes.Select(c => c.Text));
     }
 
-    // 329 AC-2: a person page's topics stay "[ ]" lines; a "- { } next:" line is a note todo, never a topic, and a
-    // "- [ ]" checkbox naming the person is neither.
+    // 329 AC-2: a person page's topics stay "LATER" lines; a "- GLATER next:" line is a note todo, never a topic, and a
+    // "- LATER" checkbox naming the person is neither.
     [Fact]
     public void Build_Topics_OnlyBracketTopicLines()
     {
         File.WriteAllText(
             Path.Combine(root, "Plan.md"),
-            "- [ ] next: @[Anna] budget\n- { } next: @[Anna] hiring\n- [ ] call @[Anna]\n");
+            "- LATER next: @[Anna] budget\n- GLATER next: @[Anna] hiring\n- LATER call @[Anna]\n");
 
         PersonView view = BuildWithTodos("Anna");
 
@@ -541,7 +541,7 @@ public sealed class PersonViewTests : IDisposable
     [Fact]
     public void Build_NoteTodos_OpenMentioningOnly()
     {
-        WriteNote("Plan", "# Plan\n- { } call @[Anna] due:2026-11-03\n- { } ask @[Bob]\n- {x} sent @[Anna]\n- [ ] book @[Anna]");
+        WriteNote("Plan", "# Plan\n- GLATER call @[Anna] due:2026-11-03\n- GLATER ask @[Bob]\n- GDONE sent @[Anna]\n- LATER book @[Anna]");
 
         PersonView view = Build("Anna");
 
@@ -560,12 +560,12 @@ public sealed class PersonViewTests : IDisposable
     {
         WriteNote("people", "# people");
         WriteNote("people/Anna Schmidt", "# Anna Schmidt\naliases:: Anna");
-        WriteNote("Plan", "- { } call @[ anna ]\n- { } mail @[ANNA   schmidt]");
+        WriteNote("Plan", "- GLATER call @[ anna ]\n- GLATER mail @[ANNA   schmidt]");
 
         Assert.Equal(["call @[ anna ]", "mail @[ANNA schmidt]"], Build("Anna Schmidt").NoteTodos.Select(t => t.Text));
 
         WriteNote("people/Anna Berg", "# Anna Berg\naliases:: anna");
-        WriteNote("Plan", "- { } call @[anna]");
+        WriteNote("Plan", "- GLATER call @[anna]");
         File.SetLastWriteTimeUtc(Path.Combine(root, "Plan.md"), Now.AddHours(1));
         File.SetLastWriteTimeUtc(Path.Combine(root, "people", "Anna Berg.md"), Now.AddHours(1));
 
@@ -578,9 +578,9 @@ public sealed class PersonViewTests : IDisposable
     [Fact]
     public void Build_NoteTodos_Order()
     {
-        WriteNote("b", "- { } b1 @[Anna]\n- { } b2 @[Anna] due:2026-11-02");
-        WriteNote("A", "- { } A1 @[Anna]\n- { } A2 @[Anna]");
-        WriteNote("C", "- { } C1 @[Anna] due:2026-11-01\n- { } C2 @[Anna] due:2026-11-02\n- { } C3 @[Anna]");
+        WriteNote("b", "- GLATER b1 @[Anna]\n- GLATER b2 @[Anna] due:2026-11-02");
+        WriteNote("A", "- GLATER A1 @[Anna]\n- GLATER A2 @[Anna]");
+        WriteNote("C", "- GLATER C1 @[Anna] due:2026-11-01\n- GLATER C2 @[Anna] due:2026-11-02\n- GLATER C3 @[Anna]");
 
         PersonView view = Build("Anna");
 
@@ -592,10 +592,10 @@ public sealed class PersonViewTests : IDisposable
     [Fact]
     public void Build_NoteTodos_TickedGone_OnlyContextDbWritten()
     {
-        WriteNote("Plan", "- { } call @[Anna]");
+        WriteNote("Plan", "- GLATER call @[Anna]");
         Assert.Single(Build("Anna").NoteTodos);
 
-        WriteNote("Plan", "- {x} call @[Anna]");
+        WriteNote("Plan", "- GDONE call @[Anna]");
         File.SetLastWriteTimeUtc(Path.Combine(root, "Plan.md"), Now.AddHours(1));
         SortedDictionary<string, string> before = FileSnapshot.Take(root, TagIndex.FileName);
 
@@ -610,7 +610,7 @@ public sealed class PersonViewTests : IDisposable
     public void Build_NoteTodos_OwnPage_Listed_KindMentions()
     {
         WriteNote("people", "# people");
-        WriteNote("people/Anna", "# Anna\n- { } call @[Anna]");
+        WriteNote("people/Anna", "# Anna\n- GLATER call @[Anna]");
 
         PersonView view = Build("Anna");
 
@@ -623,7 +623,7 @@ public sealed class PersonViewTests : IDisposable
     [Fact]
     public void Build_NoteTodos_BadDb_Empty()
     {
-        WriteNote("Plan", "- { } call @[Anna]");
+        WriteNote("Plan", "- GLATER call @[Anna]");
         File.WriteAllText(DbPath, "this is not a database, just some text that fills the header....");
 
         PersonView view = Build("Anna");

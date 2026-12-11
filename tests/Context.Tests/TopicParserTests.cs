@@ -6,9 +6,9 @@ public sealed class TopicParserTests
     [Theory]
     [InlineData("next: @[Ann Lee] budget")]
     [InlineData("  - next:@[Ann Lee] budget")]
-    [InlineData("- [ ] NEXT: @[Ann Lee] budget")]
+    [InlineData("- LATER NEXT: @[Ann Lee] budget")]
     [InlineData("* next: @[Ann Lee]   budget  ")]
-    [InlineData("\t+ [ ] Next:\t@[ Ann  Lee ] budget")]
+    [InlineData("\t+ LATER Next:\t@[ Ann  Lee ] budget")]
     public void Parse_TopicLine_GivesPersonAndText(string line)
     {
         ParsedTopic topic = Assert.Single(TopicParser.Parse("# Plan\n\n" + line + "\nmore"));
@@ -20,8 +20,8 @@ public sealed class TopicParserTests
     }
 
     [Theory]
-    [InlineData("- [x] next: @[Ann Lee] budget")]
-    [InlineData("- [X] next: @[Ann Lee] budget")]
+    [InlineData("- DONE next: @[Ann Lee] budget")]
+    [InlineData("- GDONE next: @[Ann Lee] budget")]
     [InlineData("next: @[Ann Lee]")]
     [InlineData("next: @[Ann Lee]    ")]
     [InlineData("next: budget @[Ann Lee]")]
@@ -33,7 +33,7 @@ public sealed class TopicParserTests
     [InlineData("next @[Ann Lee] x")]
     [InlineData("-  next: @[Ann Lee] x")]
     [InlineData("1. next: @[Ann Lee] x")]
-    [InlineData("- [ ]next: @[Ann Lee] x")]
+    [InlineData("- LATERnext: @[Ann Lee] x")]
     [InlineData("ｎext: @[Ann Lee] x")]
     public void Parse_NotATopic_GivesNothing(string line)
     {
@@ -65,12 +65,12 @@ public sealed class TopicParserTests
     }
 
     [Theory]
-    [InlineData("- [ ] next: @[Ann] x", "- [x] next: @[Ann] x")]
-    [InlineData("  * [ ] NEXT: @[Ann] x", "  * [x] NEXT: @[Ann] x")]
-    [InlineData("- next: @[Ann] x", "- [x] next: @[Ann] x")]
-    [InlineData("\t+ next:@[Ann] x", "\t+ [x] next:@[Ann] x")]
-    [InlineData("next: @[Ann] x", "- [x] next: @[Ann] x")]
-    [InlineData("   next: @[Ann] x", "   - [x] next: @[Ann] x")]
+    [InlineData("- LATER next: @[Ann] x", "- DONE next: @[Ann] x")]
+    [InlineData("  * LATER NEXT: @[Ann] x", "  * DONE NEXT: @[Ann] x")]
+    [InlineData("- next: @[Ann] x", "- DONE next: @[Ann] x")]
+    [InlineData("\t+ next:@[Ann] x", "\t+ DONE next:@[Ann] x")]
+    [InlineData("next: @[Ann] x", "- DONE next: @[Ann] x")]
+    [InlineData("   next: @[Ann] x", "   - DONE next: @[Ann] x")]
     public void DoneForm_EachOpenForm(string line, string done)
     {
         Assert.Equal(done, TopicParser.DoneForm(line));
@@ -85,12 +85,12 @@ public sealed class TopicParserTests
         Assert.Equal("NoteTopic", new NoteTopic("n", 1, "Ann Lee", "secret", "raw").ToString());
     }
 
-    // 329 AC-1: a topic keeps the "[ ]" box (DoneForm still writes "[x]"); a "{ }" line is a todo, never a topic.
+    // 329 AC-1, 602 AC-11: a topic is a "LATER" line (DoneForm writes "DONE"); a "GLATER" line is a todo, never a topic.
     [Fact]
     public void ParseLine_BracketIsTopic_BraceIsNot()
     {
-        Assert.NotNull(TopicParser.ParseLine(1, "- [ ] next: @[X] t"));
-        Assert.Equal("- [x] next: @[X] t", TopicParser.DoneForm("- [ ] next: @[X] t"));
-        Assert.Null(TopicParser.ParseLine(1, "- { } next: @[X] t"));
+        Assert.NotNull(TopicParser.ParseLine(1, "- LATER next: @[X] t"));
+        Assert.Equal("- DONE next: @[X] t", TopicParser.DoneForm("- LATER next: @[X] t"));
+        Assert.Null(TopicParser.ParseLine(1, "- GLATER next: @[X] t"));
     }
 }

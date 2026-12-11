@@ -86,12 +86,14 @@ Read this before you change a `context` command, its output, its exit codes or i
   refusal one stderr line, exit 1; a failed write `Can't write <name>.`; no title, `--template` without a name or
   `--json` is a usage error before the folder is read),
   `item <n> [--json] [--open]` (job 280, see Work items),
-  `import <path>`, `export <note> <path>` (paths relative to the current directory, no `~`). When `Migrate(out n)`
+  `import <path>` (job 602: every todo line outside fences saved as a global `GLATER`/`GNOW`/`GDONE` todo, see
+  Logseq notation in [storage.md](storage.md)), `export <note> <path>` (paths relative to the current directory, no
+  `~`). When `Migrate(out n)`
   replaced bad todo ids, `todos`, `todo add`, `todo done`, `current` and `review` first write one extra stderr line,
   `Fixed a bad todo id in todos.json.` or `Fixed <n> bad todo ids in todos.json.` (fixed text, the bad value is never
   echoed), and otherwise behave, print and exit as on a valid file; the next run writes no such line. Before that, the
-  same commands (and `standup` and `item`) run the one-off todo marker conversion (job 329) and write its report lines
-  to stderr. Exit codes: 0 success,
+  same commands (and `standup` and `item`) run the one-off todo marker conversion (job 329), then the one-off move to
+  Logseq notation (job 602), and write their report lines to stderr. Exit codes: 0 success,
   1 error (one stderr line, nothing on stdout; `current` may write both), 2 usage error (one stderr line ending in
   `Run 'context help'.`; unknown commands never touch the folder). All text from disk goes through `SafeText.Clean`
   (one-line fields also `\n` to space). Tests (`CliTests`) use the

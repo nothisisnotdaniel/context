@@ -98,14 +98,14 @@ public sealed class BoardViewTests : IDisposable
     public void TagParser_IsUnchanged()
     {
         Assert.Equal(["status"], TagParser.Parse("#status/doing"));
-        Assert.Equal(21, TagIndex.ParserVersion);
+        Assert.Equal(22, TagIndex.ParserVersion);
     }
 
     // AC-3: a note card's column is its first token outside fences, code spans and open todo lines.
     [Fact]
     public void Build_NoteCard_TakesTheFirstTokenOutsideFencesSpansAndTodoLines()
     {
-        Write("Plan", "# Plan #launch\n```\n#status/done\n```\n`#status/done`\n- { } item #status/todo\n- {x} closed #status/doing\nend #status/done\n");
+        Write("Plan", "# Plan #launch\n```\n#status/done\n```\n`#status/done`\n- GLATER item #status/todo\n- GDONE closed #status/doing\nend #status/done\n");
 
         BoardCard card = Card("Plan");
 
@@ -120,7 +120,7 @@ public sealed class BoardViewTests : IDisposable
     [Fact]
     public void Build_TodoCards_HaveTheTagInTheirOwnText()
     {
-        Write("Work", "intro\n- { } ship it #launch #status/doing\n- { } other #status/done\n  * { } later #Launch\n");
+        Write("Work", "intro\n- GLATER ship it #launch #status/doing\n- GLATER other #status/done\n  * GLATER later #Launch\n");
 
         BoardView view = Build();
 
@@ -136,12 +136,12 @@ public sealed class BoardViewTests : IDisposable
         Assert.Equal("later #Launch", later.Todo!.Text);
     }
 
-    // 329 AC-2, AC-3: a "- [ ]" checkbox line is no todo card; a "{ }" todo's token right after its box is found and
+    // 329 AC-2, AC-3: a "- LATER" checkbox line is no todo card; a "GLATER" todo's token right after its box is found and
     // moved in place.
     [Fact]
     public void Build_CheckboxLine_NoTodoCard_BraceTokenAfterBoxMoves()
     {
-        Write("Work", "#launch\n- [ ] box #launch #status/doing\n  - { } #status/todo ship #launch\n");
+        Write("Work", "#launch\n- LATER box #launch #status/doing\n  - GLATER #status/todo ship #launch\n");
 
         BoardView view = Build();
 
@@ -152,7 +152,7 @@ public sealed class BoardViewTests : IDisposable
 
         Assert.Equal(BoardMoveResult.Done, BoardView.Move(store, todo, "done"));
         Assert.Equal(
-            Utf8("#launch\n- [ ] box #launch #status/doing\n  - { } #status/done ship #launch\n"),
+            Utf8("#launch\n- LATER box #launch #status/doing\n  - GLATER #status/done ship #launch\n"),
             File.ReadAllBytes(PathOf("Work")));
     }
 
@@ -160,7 +160,7 @@ public sealed class BoardViewTests : IDisposable
     [Fact]
     public void Build_TagOnlyOnATodoLine_StillGivesANoteCard()
     {
-        Write("Only", "- { } do #launch\n");
+        Write("Only", "- GLATER do #launch\n");
         Write("Untagged", "#other #status/doing\n");
 
         BoardView view = Build();
@@ -173,7 +173,7 @@ public sealed class BoardViewTests : IDisposable
     public void Build_SensitiveNotes_NeverAppear()
     {
         Write("Plain", "#launch\n");
-        File.WriteAllText(Path.Combine(root, "Secret.ctxs"), "#launch\n- { } hidden #launch\n");
+        File.WriteAllText(Path.Combine(root, "Secret.ctxs"), "#launch\n- GLATER hidden #launch\n");
 
         BoardView view = Build();
 
@@ -185,7 +185,7 @@ public sealed class BoardViewTests : IDisposable
     [Fact]
     public void Build_OrdersColumnsAndCards()
     {
-        Write("beta", "#launch #status/todo\n- { } b2 #launch #status/todo\n- { } b1 #launch #status/todo\n");
+        Write("beta", "#launch #status/todo\n- GLATER b2 #launch #status/todo\n- GLATER b1 #launch #status/todo\n");
         Write("Alpha", "#launch #status/todo\n");
         Write("gamma", "#launch\n");
         Write("delta", "#launch #status/done\n");
@@ -282,24 +282,24 @@ public sealed class BoardViewTests : IDisposable
     [Fact]
     public void Move_TodoCard_ReplacesItsOwnToken()
     {
-        Write("Work", "#status/todo\r\n- { } ship #launch #status/todo\r\n", bom: true);
+        Write("Work", "#status/todo\r\n- GLATER ship #launch #status/todo\r\n", bom: true);
         BoardCard card = Card("Work", todo: true);
 
         Assert.Equal(BoardMoveResult.Done, BoardView.Move(store, card, "doing"));
 
-        Assert.Equal(Utf8("#status/todo\r\n- { } ship #launch #status/doing\r\n", bom: true), File.ReadAllBytes(PathOf("Work")));
+        Assert.Equal(Utf8("#status/todo\r\n- GLATER ship #launch #status/doing\r\n", bom: true), File.ReadAllBytes(PathOf("Work")));
     }
 
     // AC-5: a todo without a token gets " #status/<col>" at its line's end.
     [Fact]
     public void Move_TodoWithoutToken_AppendsToItsLine()
     {
-        Write("Work", "a\r\n- { } ship #launch\r\nb");
+        Write("Work", "a\r\n- GLATER ship #launch\r\nb");
         BoardCard card = Card("Work", todo: true);
 
         Assert.Equal(BoardMoveResult.Done, BoardView.Move(store, card, "done"));
 
-        Assert.Equal(Utf8("a\r\n- { } ship #launch #status/done\r\nb"), File.ReadAllBytes(PathOf("Work")));
+        Assert.Equal(Utf8("a\r\n- GLATER ship #launch #status/done\r\nb"), File.ReadAllBytes(PathOf("Work")));
     }
 
     // AC-5: an edit between Build and Move that changes the card's token or todo line is Changed and writes nothing.
@@ -308,12 +308,12 @@ public sealed class BoardViewTests : IDisposable
     [InlineData(false, "#launch\n")]
     [InlineData(false, "intro\n#launch #status/todo\n")]
     [InlineData(false, "#launch #status/todo2\n")]
-    [InlineData(true, "#launch\n- { } ship #launch #status/todo later\n")]
-    [InlineData(true, "#launch\n- {x} ship #launch #status/todo\n")]
-    [InlineData(true, "- { } ship #launch #status/todo\n")]
+    [InlineData(true, "#launch\n- GLATER ship #launch #status/todo later\n")]
+    [InlineData(true, "#launch\n- GDONE ship #launch #status/todo\n")]
+    [InlineData(true, "- GLATER ship #launch #status/todo\n")]
     public void Move_EditedAfterBuild_IsChanged(bool todo, string now)
     {
-        Write("Plan", "#launch #status/todo\n- { } ship #launch #status/todo\n");
+        Write("Plan", "#launch #status/todo\n- GLATER ship #launch #status/todo\n");
         BoardCard card = Card("Plan", todo);
         Write("Plan", now);
 

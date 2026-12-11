@@ -32,7 +32,8 @@ internal sealed record ParsedTopic
 
 /// <summary>
 /// Finds topics for the next 1:1 (job 253): lines <c>next: @[Full Name] topic</c>, also as a list item
-/// (<c>- next: ...</c>) or an open task (<c>- [ ] next: ...</c>). The note stays the only source.
+/// (<c>- next: ...</c>) or an open task (<c>- LATER next: ...</c> or <c>- NOW next: ...</c>, job 602). The note stays
+/// the only source.
 /// </summary>
 internal static class TopicParser
 {
@@ -45,11 +46,11 @@ internal static class TopicParser
     /// <summary>
     /// The open topics in <paramref name="markdown"/>, in line order. A line outside fenced code blocks
     /// (<see cref="TagParser.NumberedLinesOutsideFences"/>) is one when it is optional spaces or tabs; optionally
-    /// <c>-</c>, <c>*</c> or <c>+</c> and one space, optionally followed by <c>[ ]</c> and one space; then
+    /// <c>-</c>, <c>*</c> or <c>+</c> and one space, optionally followed by <c>LATER</c> or <c>NOW</c> and one space; then
     /// <c>next:</c> (ASCII, ignoring case), optional spaces or tabs, and an <c>@[Name]</c> mention right there by the
     /// <see cref="WaitingFor.TryParse"/> rules. The rest of the line, collapsed (<see cref="TagParser.Collapse"/>),
     /// trimmed and cut to <see cref="MaxTextLength"/>, is the text; an empty text is no topic. A done
-    /// (<c>[x]</c>) line is no topic.
+    /// (<c>DONE</c>) line is no topic.
     /// </summary>
     public static IReadOnlyList<ParsedTopic> Parse(string markdown)
     {
@@ -112,38 +113,39 @@ internal static class TopicParser
     }
 
     /// <summary>
-    /// The done form of a topic line: <c>- [ ] next:</c> becomes <c>- [x] next:</c>, <c>- next:</c> becomes
-    /// <c>- [x] next:</c> and a bare <c>next:</c> becomes <c>- [x] next:</c>; the indentation and every other character
-    /// stay. <c>null</c> when <paramref name="line"/> has no topic keyword where a topic's is.
+    /// The done form of a topic line: <c>- LATER next:</c> and <c>- NOW next:</c> become <c>- DONE next:</c>,
+    /// <c>- next:</c> becomes <c>- DONE next:</c> and a bare <c>next:</c> becomes <c>- DONE next:</c>; the indentation and
+    /// every other character stay. <c>null</c> when <paramref name="line"/> has no topic keyword where a topic's is.
     /// </summary>
     internal static string? DoneForm(string line)
     {
-        int keyword = KeywordStart(line, out int marker, out bool box);
+        int keyword = KeywordStart(line, out int marker, out int box);
         if (keyword < 0)
         {
             return null;
         }
 
-        if (box)
+        string done = NoteTodoParser.Done;
+        if (box > 0)
         {
-            // "- [ ] next:": the box sits right after the marker and its space.
-            return string.Concat(line.AsSpan(0, marker + 2), "[x]", line.AsSpan(marker + 5));
+            // "- LATER next:": the keyword sits right after the marker and its space.
+            return string.Concat(line.AsSpan(0, marker + 2), done, line.AsSpan(marker + 2 + box));
         }
 
         if (marker >= 0)
         {
-            return string.Concat(line.AsSpan(0, marker + 2), "[x] ", line.AsSpan(marker + 2));
+            return string.Concat(line.AsSpan(0, marker + 2), done + " ", line.AsSpan(marker + 2));
         }
 
-        return string.Concat(line.AsSpan(0, keyword), "- [x] ", line.AsSpan(keyword));
+        return string.Concat(line.AsSpan(0, keyword), "- " + done + " ", line.AsSpan(keyword));
     }
 
     // The index of "next:" when the line starts like a topic line, else -1; marker is the list marker's index (or -1)
-    // and box tells whether an open "[ ] " follows it.
-    private static int KeywordStart(string line, out int marker, out bool box)
+    // and box is the length of the open keyword ("LATER" or "NOW") that follows it and its space, or 0.
+    private static int KeywordStart(string line, out int marker, out int box)
     {
         marker = -1;
-        box = false;
+        box = 0;
         int i = 0;
         while (i < line.Length && (line[i] == ' ' || line[i] == '\t'))
         {
@@ -154,12 +156,16 @@ internal static class TopicParser
         {
             marker = i;
             i += 2;
-            if (string.CompareOrdinal(line, i, NoteTodoParser.OpenBox, 0, NoteTodoParser.OpenBox.Length) == 0
-                && i + 3 < line.Length
-                && line[i + 3] == ' ')
+            foreach (string open in (string[])[NoteTodoParser.Later, NoteTodoParser.Now])
             {
-                box = true;
-                i += 4;
+                if (string.CompareOrdinal(line, i, open, 0, open.Length) == 0
+                    && i + open.Length < line.Length
+                    && line[i + open.Length] == ' ')
+                {
+                    box = open.Length;
+                    i += open.Length + 1;
+                    break;
+                }
             }
         }
 

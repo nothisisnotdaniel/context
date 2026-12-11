@@ -69,7 +69,7 @@ Alt-ArrowDown swap the bullet with its children with its sibling (one undo step;
 text with two or more non-empty lines (`outlinePaste`, after smart paste's table and link handling) inserts one
 sibling bullet per line at the caret's level (a leading `- `, `* ` or `+ ` is dropped, blank lines too). The block
 input rules don't wrap a bullet's first paragraph in another list (`notFirstInItem`), so typed `- ` and `1. ` stay
-text (`# `, fences and `[ ] ` act inside the bullet; `> ` quotes it, see Styling in lists); `list_item` content is `block+` (`schema.js`), so `- ## Heading` and a fenced block under a bullet
+text (`# `, fences, `[ ] ` and `LATER ` act inside the bullet; `> ` quotes it, see Styling in lists); `list_item` content is `block+` (`schema.js`), so `- ## Heading` and a fenced block under a bullet
 parse and save indented two spaces. Prose notes keep every key as before (Alt-ArrowUp is not bound there). The More
 actions item `outline-note` (`Outline note`, `menuitemcheckbox`) shows checked on an outline note and, on a prose
 note, unchecked only while its body is empty; choosing it saves unsaved text first, calls

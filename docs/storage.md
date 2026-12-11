@@ -179,27 +179,35 @@ Read this before you change how notes, subpages, templates, attachments or todos
     appointment with the Uid starting after both `link.Start` and `localNow` on the first day that has one, else `null`;
     `Missing(link, appointmentsOfDay)`. The Uid is never shown; an older build drops `meeting` on its next write.
     **Todos inside notes** (job 201, `NoteTodoParser.cs`, `NoteTodo.cs`): `NoteTodoParser.Parse(markdown)` gives a
-    `ParsedNoteTodo(Line, Text, Due?, Raw)` for each line outside fences (`TagParser.NumberedLinesOutsideFences`) that is
-    optional spaces/tabs, `-`/`*`/`+`, one space, `{ }` (`NoteTodoParser.TodoBox`; job 329, before it `[ ]`), one
-    space, then text; the first whitespace-delimited token
+    `ParsedNoteTodo(Line, Text, Due?, Raw, Now)` for each line outside fences (`TagParser.NumberedLinesOutsideFences`)
+    that is optional spaces/tabs, `-`/`*`/`+`, one space, `GLATER` or `GNOW` (`NoteTodoParser.GlobalLater`/`GlobalNow`,
+    Logseq's keywords with a `G` for global, job 602; `Now` true for `GNOW`; before 602 `{ }`, before 329 `[ ]`;
+    upper case only), one space, then text; the first whitespace-delimited token
     `due:yyyy-MM-dd` (ASCII digits, a real date, not in a code span) sets `Due` and leaves the text, which is collapsed
     (`TagParser.Collapse`) and cut to `MaxTextLength` (1000, never inside a surrogate pair); an empty text is no todo;
-    a topic line (`TopicParser.ParseLine` gives one, job 253) is no todo either. Job 329: `- [ ] text`
-    (`NoteTodoParser.OpenBox`, which `TopicParser` keeps using) is a checkbox that stays in its note: no todo view
-    lists it; `ParseCheckboxes(markdown)` reads those lines by the same rules (used by the carry-over). Job 330:
-    `- [>] text` (`NoteTodoParser.CarryBox`) is a checkbox carried to the next meeting, read only by
-    `ParseCarried(markdown)` (same rules), never by `Parse`/`ParseCheckboxes`, so no todo view lists it. The editor
-    (`schema.js` `list_item` attr `kind`: `"global"` for `{ }`/`{x}`, `"local"` for `[ ]`/`[x]`, `"carry"` for `[>]`
+    a topic line (`TopicParser.ParseLine` gives one, job 253) is no todo either. Job 329/602: `- LATER text` and
+    `- NOW text` (`NoteTodoParser.Later`/`Now`, which `TopicParser` uses too) are local checkboxes that stay in their
+    note: no todo view lists them; `ParseCheckboxes(markdown)` reads those lines by the same rules (used by the
+    carry-over). Done forms: `GDONE` (`ParseDone`) and `DONE`. `NoteTodoParser.MarkerStart(line, out length, markers)`
+    finds a keyword after the bullet. Job 330: `- [>] text` (`NoteTodoParser.CarryBox`, no Logseq keyword) is a
+    checkbox carried to the next meeting, read only by `ParseCarried(markdown)` (same rules), never by
+    `Parse`/`ParseCheckboxes`, so no todo view lists it. The editor (`schema.js` `list_item` attrs `kind`: `"global"`
+    for `GLATER`/`GNOW`/`GDONE`, `"local"` for `LATER`/`NOW`/`DONE`, `"carry"` for `[>]`; `now` true for an open
+    `NOW`/`GNOW` item, li class `now`, `editor.css` a half-filled box `li.task.now > .task-box::before`, box
+    `aria-checked` `mixed`; an old box `[ ]`/`[x]`/`{ }`/`{x}` still parses and is saved as its keyword
     (always unchecked; li classes `task local carry`, box `aria-label` `Next meeting`, `editor.css` arrow
     `li.task.carry > .task-box::before`), null for a plain item;
-    `markdown.js` `TaskRe`/`taskPrefix`; `view.js` `taskRules`, `toggleTask`, `splitItem` keep the kind) gives the li the
+    `markdown.js` `TaskRe`/`taskPrefix`; `view.js` `taskRules` (typed keywords or old boxes), `toggleTask` (ticks to
+    `DONE`/`GDONE`, unticks to `LATER`/`GLATER`), `splitItem` (a `LATER`/`GLATER` item) keep the kind; `cycleTask` on
+    `Mod-Enter` cycles LATER -> NOW -> DONE -> LATER, G-forms likewise, test hooks `cycledMarkdown(markdown, index,
+    times)` and `taskClassesJson(markdown)`) gives the li the
     classes `task global`/`task local` (plus `done`), the box `aria-label` `Todo`/`Checkbox` and a global item a
     `span.task-marker` (`aria-hidden`); `editor.css` tints the line with `--task-global-bg`/`--task-local-bg` (`app.css`,
     both themes, text and grey at least 4.5:1). Test hook `toggledMarkdown(markdown, index)`. Job 330: `toggleCarry`
-    (`view.js`) turns an open local item `[ ]` into `[>]` and back (null for any other item); a right click on the box
+    (`view.js`) turns an open local item `LATER` into `[>]` and back (null for any other item); a right click on the box
     (`contextmenu`, `preventDefault` only for such an item) or `Mod-Alt-n` (innermost task item; not handled elsewhere,
     so AltGr+N still types) runs it; every open local box has `aria-keyshortcuts` and a `title` naming both; ticking a
-    `[>]` gives `[x]`, Enter in it a `[ ]` item; typing `- [>] ` works as the other boxes. Test hook
+    `[>]` gives `DONE`, Enter in it a `LATER` item; typing `- [>] ` works as the other boxes. Test hook
     `carriedMarkdown(markdown, index)`.
     **Todo marker conversion** (job 329, `TodoMarkerConversion.cs`): `Run(store, history, utcNow)` once per data
     folder rewrites, in every `NoteStore.List()` note (`.md` only; `.ctxs` is never opened), each line outside fences
@@ -214,22 +222,33 @@ Read this before you change how notes, subpages, templates, attachments or todos
     exit code unchanged). Desktop: `Program.cs` calls `DesktopActions.ConvertTodoMarkers()` once before
     `todos.Migrate()`; a non-empty report is offered through `DesktopState.OfferConversion`/`TakeConversion` and `Main`
     shows it in the status bar (accent when lines changed, red otherwise).
+    **Logseq notation** (job 602, `TodoNotation.cs`, `TodoNotationMigration.cs`): `TodoNotationMigration.Run` runs
+    right after the braces conversion with the same rules (`TodoMarkerConversion.Run(..., recordName, converter)`) and
+    rewrites each bullet line's old box (`TodoNotation.ConvertLine`: `[ ]` -> `LATER`, `[x]`/`[X]` -> `DONE`, `{ }` ->
+    `GLATER`, `{x}`/`{X}` -> `GDONE`, followed by a space or the line end; topic lines included; `[>]` and numbered
+    lines stay); record `<root>/.migrations/todo-logseq` (first line `todo-logseq`); report `Changed <n> todo line(s)
+    in <m> note(s) to Logseq notation.` plus the `SkippedText` lines. CLI writes it to stderr after the braces report;
+    desktop `ConvertTodoMarkers` joins both reports with a space (Done when either changed a line). So a pre-329
+    `- [ ]` todo ends up `- GLATER`. Import (`context import`, desktop `ImportNote`): `TodoNotation.ToGlobal(bytes)`
+    makes every todo line outside fences global (`[ ]`, `{ }`, `[>]`, `TODO`, `LATER`, `GLATER` -> `GLATER`;
+    `DOING`, `NOW`, `GNOW` -> `GNOW`; `[x]`, `[X]`, `{x}`, `{X}`, `DONE`, `GDONE` -> `GDONE`; a topic line becomes
+    `LATER`/`DONE`); only strict UTF-8 (BOM kept) is changed, any other file is stored byte for byte.
     `TagIndex` stores them per plain note (`note_todos`); the note stays the only source. `NoteTodos.Load(store, index)`
-    syncs and returns them. **Carried copies** (job 578): `TagIndex` also stores the done lines (`- {x}`/`- {X}`,
+    syncs and returns them. **Carried copies** (job 578): `TagIndex` also stores the done lines (`- GDONE`,
     `NoteTodoParser.ParseDone`, same rules as `Parse`) in `note_done_todos(note, line, text)`, and `NoteTodos()`
     passes its rows through `NoteTodos.DropCarriedCopies(open, done)`: a note is an occurrence when its name is
     `<page>/yyyy-MM-dd` (non-empty page, a real date, as in `MeetingCarryOver.Previous`); an open todo in occurrence
     `P/D` is left out when a later occurrence of the same page (ignoring case) has an open or done todo with the same
     `Text` (ordinal, so a differing `due:` alone is the same todo). The latest occurrence holding the text decides:
     open there, the todo shows once (with that line's due date); done there, nowhere. Nothing is written to the older
-    notes, which keep their `{ }`; deleting the latest copy brings the previous one back. Daily notes and other notes
+    notes, which keep their `GLATER`; deleting the latest copy brings the previous one back. Daily notes and other notes
     are never filtered and never hide anything; same-text lines in one note all stay. Every view that reads
     `NoteTodos()` (todo panel, Todos page, person page, board, briefing, `context todos`) shows the result;
     `NoteTodos.Merge(stored, notes)` gives the `TodoEntry` list both front ends show: by due date,
     on one date the `todos.json` todos first (`List()` order), then note todos by note name ignoring case, then ordinal,
     then line; undated note todos last. `TodoPicker.PickEntry(entries, query)` applies the `Pick` rules to that list.
     `NoteTodos.Complete(store, todo, history?)` (a Core write) re-reads the note (`ReadForEdit`), and only when line
-    `Line` still parses to the same todo with `Raw` equal (ordinal) turns its first `{ }` into `{x}` and saves through
+    `Line` still parses to the same todo with `Raw` equal (ordinal) turns its `GLATER`/`GNOW` into `GDONE` and saves through
     `SaveIfUnchanged` (CRLF, BOM and every other byte kept; a change in between is `Changed`); results `Done`, `Changed`,
     `Missing`, `Failed`, texts `NoteTodos.ChangedText`/`MissingText`/`FailedText(note)`. Desktop:
     `DesktopSnapshot.NoteTodos`/`NoteTodosUnreadable` (filled by `DesktopState.Build` under the index lock after the

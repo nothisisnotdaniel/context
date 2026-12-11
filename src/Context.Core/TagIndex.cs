@@ -325,8 +325,10 @@ internal sealed class TagIndex
     /// 19: <c>Term:: meaning</c> glossary lines (job 380, <c>note_glossary</c>).
     /// 20: work item references also as <c>AB#&lt;n&gt;</c> (job 381, <c>note_items</c>).
     /// 21: done <c>- {x}</c> note todos (job 578, <c>note_done_todos</c>), which hide older meeting copies.
+    /// 22: todos in Logseq notation (job 602): note todos are <c>- GLATER</c> / <c>- GNOW</c> lines, done ones
+    /// <c>- GDONE</c>; the old boxes are no longer read.
     /// </summary>
-    public const int ParserVersion = 21;
+    public const int ParserVersion = 22;
 
     /// <summary>
     /// How long opening <c>context.db</c> and starting <see cref="Sync"/>'s write transaction wait while another

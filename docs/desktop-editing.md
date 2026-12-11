@@ -110,7 +110,7 @@ never moved. **Carry-over** (job 245, `MeetingCarryOver.cs`): only when `Ensure`
 `MeetingCarryOver.Section` for the previous occurrence: `Previous(notes, meetingPage, date)` is the latest direct
 subpage of the same `Meetings/<part>` page (any case) titled exactly `yyyy-MM-dd` (a real date) before the day;
 `Extract(markdown)` gives, in line order, every open `NoteTodoParser` todo and checkbox (`Parse` plus
-`ParseCheckboxes`, job 329; `Raw`, leading spaces/tabs removed), every `ParseCarried` line (job 330) as `- [ ] `
+`ParseCheckboxes`, job 329; `Raw`, leading spaces/tabs removed), every `ParseCarried` line (job 330) as `- LATER ` (job 602)
 and the text after its marker as written (also inside an Open points section, once)
 and the lines of every ATX `Open points` section (ignoring case, outside fences, up to the next heading of the same
 or higher level outside fences; copied as written without its heading, outer blank lines dropped; a todo in it once),
@@ -118,7 +118,7 @@ or higher level outside fences; copied as written without its heading, outer bla
 for a name with `[`, `]`, `#` or a backtick) and at most `MaxLines` (200) lines, then `- … and <k> more in the
 previous note.`. The previous note is read through `BoundedFile` at `MaxPreviousBytes` (1 MiB), never written; too
 large, unreadable (`IOException`, `UnauthorizedAccessException`) or nothing open: no section. The copied
-`- { }` lines stay open in the older occurrences, but the todo views show each such todo once: the latest
+`- GLATER` lines stay open in the older occurrences, but the todo views show each such todo once: the latest
 occurrence holding the text decides (job 578, carried copies in [storage.md](storage.md)). `Ensure`'s
 `beforeReadPrevious` is the test hook. **Topics** (job 253): `Ensure(..., topics)` writes, only when it creates the
 note and the list is non-empty, `TopicsSection(topics)` before the carry-over: `\n## Topics\n\n`, then

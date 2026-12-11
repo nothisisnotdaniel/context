@@ -761,7 +761,7 @@ public sealed class AppointmentPanelTests : IDisposable
         // "section.topics has no row with budget".
         cut.WaitForAssertion(() => Assert.Equal(["anna: hiring", "Bob: travel"], TopicRows(cut)), Wait);
         Assert.Equal(
-            "- [x] next: @[Anna] budget\n- next: @[anna] hiring\nnext: @[Bob] travel\n",
+            "- DONE next: @[Anna] budget\n- next: @[anna] hiring\nnext: @[Bob] travel\n",
             File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
         Assert.Empty(cut.FindAll(".appointment-page p.topic-result"));
         Assert.NotEqual("red", data.StatusBar.Css);

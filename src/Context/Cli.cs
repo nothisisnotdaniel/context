@@ -581,7 +581,8 @@ internal sealed class Cli
 
     /// <summary>
     /// Before the first read: converts the old <c>- [ ]</c> note todos to <c>- { }</c> once per data folder (job 329,
-    /// <see cref="TodoMarkerConversion"/>; its report lines on stderr, the exit code unchanged), then stores missing
+    /// <see cref="TodoMarkerConversion"/>), then every box to its Logseq keyword (job 602,
+    /// <see cref="TodoNotationMigration"/>; the report lines of both on stderr, the exit code unchanged), then stores missing
     /// todo ids; when bad ids were replaced, says so in one stderr line (a fixed text with the count, never the bad value).
     /// </summary>
     private void MigrateTodos(Session session)
@@ -590,6 +591,14 @@ internal sealed class Cli
         TodoMarkerConversionResult converted =
             TodoMarkerConversion.Run(session.Notes, history, () => now().ToUniversalTime());
         foreach (string line in TodoMarkerConversion.Report(converted, OneLine))
+        {
+            Err(line);
+        }
+
+        // Job 602: then the boxes become Logseq keywords, once per data folder.
+        TodoMarkerConversionResult logseq =
+            TodoNotationMigration.Run(session.Notes, history, () => now().ToUniversalTime());
+        foreach (string line in TodoNotationMigration.Report(logseq, OneLine))
         {
             Err(line);
         }
@@ -2222,7 +2231,8 @@ internal sealed class Cli
         byte[] content;
         try
         {
-            content = NoteStore.ReadImport(source);
+            // Job 602: every todo of an imported file becomes a global todo.
+            content = TodoNotation.ToGlobal(NoteStore.ReadImport(source));
         }
         catch (FileNotFoundException)
         {

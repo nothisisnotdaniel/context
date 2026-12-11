@@ -158,13 +158,13 @@ affiliations, through `OneLine`). A bad index: everyone, no filters, red `Can't 
 icon (a rounded `rect` and a tick `polyline`, job 488) `button.todos-open` in `NotesPanel`'s bar between Tags and
 Decisions, `OnTodos`; `Main`'s `Page.Todos` through
 `OpenPage`) lists every open global todo from the snapshot only (`NoteTodos.Merge(Todos, NoteTodos)`: `todos.json`
-todos, tied ones included, and `- { }` note lines; never `- [ ]`/`- [>]`), in that order split into `section`s with an
+todos, tied ones included, and `- GLATER`/`- GNOW` note lines; never `- LATER`/`- NOW`/`- [>]`, job 602), in that order split into `section`s with an
 `h3` and `ul.all-todos-list`: `Overdue`, `Today`, `Upcoming`, `No due date` (only groups with rows; waiting-for todos
 in their date group). Rows are built like `TodoPanel`'s (checkbox, `span.date` class, time, repeat, text with mention
 buttons to `OnPerson`); a note todo has `button.todo-note` (`OnOpen`, Main's `RequestOpen`), a tied todo
 `button.todo-meeting` (`OnMeeting((Title, Day))`, Main's `OpenAppointment`) plus grey `Meeting cancelled or moved` for
 an id in `MeetingHints`. Ticking asks the same `Mark this todo done?` dialog and shows the same status-bar texts as
-`TodoPanel`; grey `No open todos. Add one in the todo list or type - { } in a note.` only when both lists are empty and
+`TodoPanel`; grey `No open todos. Add one in the todo list or type - GLATER in a note.` only when both lists are empty and
 readable, red `Can't read todos.json` / `Can't read the note todos.` otherwise. The sidebar `TodoPanel` stays as it is.
 Job 590: the rows are two lines as in `TodoPanel` (docs/desktop.md): the text, then the grey `span.todo-meta` with
 `Overdue`, date, time, repeat, `button.todo-meeting` and hint or `button.todo-note`. The group `h3`s, a meeting's
@@ -503,14 +503,15 @@ of `ul.todo-list` and shows them, same rows and order, in `section.waiting-for` 
 ## Topics for the next 1:1
 
 **Topics for the next 1:1 (job 253, Core `TopicParser.cs`, `MeetingTopics.cs`):** a line outside fences that is
-optional spaces/tabs, optionally `-`/`*`/`+` and one space, optionally `[ ]` and one space, then `next:` (ASCII,
+optional spaces/tabs, optionally `-`/`*`/`+` and one space, optionally `LATER` or `NOW` and one space (job 602, before
+it `[ ]`), then `next:` (ASCII,
 ignoring case), optional spaces/tabs and an `@[Name]` mention right there (the `WaitingFor` rules) is a topic
-(`ParsedTopic(Line, Person, Text, Raw)`; text after the mention collapsed, trimmed, cut to 1000; empty or `[x]`:
+(`ParsedTopic(Line, Person, Text, Raw)`; text after the mention collapsed, trimmed, cut to 1000; empty or `DONE`:
 none). `TagIndex.Topics()` gives `NoteTopic(Note, Line, Person, Text, Raw)` rows; `MeetingTopics.For(topics,
 aliases, names)` keeps those whose person resolves (`PersonKey`) to one of `names`, ordered by that name's first
 position, then note ignoring case, then ordinal, then line. `MeetingTopics.Complete(store, topic, history?)`
 works like `NoteTodos.Complete` (same `NoteTodoResult` and texts) and rewrites the line to `TopicParser.DoneForm`:
-`[ ]` → `[x]`, `- next:` → `- [x] next:`, bare `next:` → `- [x] next:` (indent kept). `PersonView.Topics` (never
+`LATER`/`NOW` → `DONE`, `- next:` → `- DONE next:`, bare `next:` → `- DONE next:` (indent kept). `PersonView.Topics` (never
 counted for `Kind`) shows in `PersonPanel` as `Topics` (`ul.person-todos.topics-list`, `li.topic`) before `Waiting
 for` (alone when there are no mentions); `AppointmentPageView.Topics` (`DesktopState.AppointmentPage`, the
 attendees, under the index lock) shows in `AppointmentPanel` as `section.topics` (`h3 Topics`, rows `Person: text`)

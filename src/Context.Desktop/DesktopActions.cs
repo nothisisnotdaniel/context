@@ -1437,10 +1437,12 @@ internal sealed class DesktopActions
     /// <summary>
     /// The one-off todo marker conversion (job 329), called only by <c>Program.cs</c>, once at start before the todo
     /// migrate, the watcher and the first refresh: <see cref="TodoMarkerConversion.Run(NoteStore, NoteHistory, Func{DateTime})"/>
-    /// with <see cref="DesktopState.HistoryStore"/>, so every converted note keeps its old bytes as a version. Nothing
+    /// and then <see cref="TodoNotationMigration.Run(NoteStore, NoteHistory, Func{DateTime})"/> (job 602) with
+    /// <see cref="DesktopState.HistoryStore"/>, so every converted note keeps its old bytes as a version. Nothing
     /// changed and nothing skipped (or the record already there): Done/<see cref="ActionReason.Unchanged"/> with no
-    /// text and nothing offered. Otherwise the text is the report (<see cref="TodoMarkerConversion.Report"/>, note names
-    /// through <see cref="DesktopText.OneLine"/>, lines joined by a space): Done when a line changed, else
+    /// text and nothing offered. Otherwise the text is the report (<see cref="TodoMarkerConversion.Report"/>, then
+    /// <see cref="TodoNotationMigration.Report"/>, note names through <see cref="DesktopText.OneLine"/>, lines joined by
+    /// a space): Done when a line changed in either, else
     /// Failed/<see cref="ActionReason.WriteFailed"/> (only skipped notes), and the result is offered to <c>Main</c>
     /// (<see cref="DesktopState.OfferConversion"/>), which shows it in its status line. Never refreshes or throws.
     /// </summary>
@@ -3746,14 +3748,17 @@ internal sealed class DesktopActions
     {
         TodoMarkerConversionResult converted =
             TodoMarkerConversion.Run(notes, state.HistoryStore, () => localNow().ToUniversalTime());
-        IReadOnlyList<string> report = TodoMarkerConversion.Report(converted, DesktopText.OneLine);
+        TodoMarkerConversionResult logseq =
+            TodoNotationMigration.Run(notes, state.HistoryStore, () => localNow().ToUniversalTime());
+        List<string> report = [.. TodoMarkerConversion.Report(converted, DesktopText.OneLine)];
+        report.AddRange(TodoNotationMigration.Report(logseq, DesktopText.OneLine));
         if (report.Count == 0)
         {
             return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
         }
 
         string text = string.Join(' ', report);
-        ActionResult result = converted.Lines > 0
+        ActionResult result = converted.Lines + logseq.Lines > 0
             ? new ActionResult(ActionKind.Done, ActionReason.None, text)
             : new ActionResult(ActionKind.Failed, ActionReason.WriteFailed, text);
         state.OfferConversion(result);
@@ -5254,7 +5259,8 @@ internal sealed class DesktopActions
                 return Refused(ActionReason.Exists, ImportSensitiveText(locked.Name));
             }
 
-            content = NoteStore.ReadImport(source);
+            // Job 602: every todo of an imported file becomes a global todo.
+            content = TodoNotation.ToGlobal(NoteStore.ReadImport(source));
         }
         catch (FileNotFoundException)
         {

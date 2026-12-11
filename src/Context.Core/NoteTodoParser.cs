@@ -2,15 +2,16 @@ using System.Globalization;
 
 namespace Context;
 
-/// <summary>An open <c>- { } ...</c> line found by <see cref="NoteTodoParser.Parse"/>.</summary>
+/// <summary>An open <c>- GLATER ...</c> or <c>- GNOW ...</c> line found by <see cref="NoteTodoParser.Parse"/>.</summary>
 internal sealed record ParsedNoteTodo
 {
-    public ParsedNoteTodo(int line, string text, DateOnly? due, string raw)
+    public ParsedNoteTodo(int line, string text, DateOnly? due, string raw, bool now = false)
     {
         Line = line;
         Text = text;
         Due = due;
         Raw = raw;
+        Now = now;
     }
 
     /// <summary>
@@ -29,123 +30,153 @@ internal sealed record ParsedNoteTodo
 
     /// <summary>The whole line as written (without its line end).</summary>
     public string Raw { get; }
+
+    /// <summary>True for a todo in progress (<c>GNOW</c> / <c>NOW</c>), false for a later one.</summary>
+    public bool Now { get; }
 }
 
 /// <summary>
-/// Finds open note todos (<c>- { } text</c>) in a note's text. A <c>- [ ] text</c> line is a checkbox that stays in its
-/// note (job 329): it is no note todo.
+/// Finds todos in a note's text, written in Logseq's keywords (job 602): <c>- GLATER text</c> / <c>- GNOW text</c> is
+/// an open global note todo that the todo views list, <c>- GDONE text</c> a done one; <c>- LATER text</c> /
+/// <c>- NOW text</c> is a checkbox that stays in its note, <c>- DONE text</c> a ticked one. The keywords are upper case
+/// and matched ordinally. <c>- [&gt;] text</c> (job 330) has no Logseq keyword and stays a box.
 /// </summary>
 internal static class NoteTodoParser
 {
     /// <summary>The most characters a note todo's text keeps; a longer one is cut (never inside a surrogate pair).</summary>
     public const int MaxTextLength = 1000;
 
-    /// <summary>
-    /// The open box of a note-local checkbox (and of a <see cref="TopicParser"/> topic line, which uses it); never a
-    /// note todo.
-    /// </summary>
-    public const string OpenBox = "[ ]";
+    /// <summary>An open note-local checkbox (also the open form of a <see cref="TopicParser"/> topic line).</summary>
+    public const string Later = "LATER";
+
+    /// <summary>A note-local checkbox in progress (also an open topic form).</summary>
+    public const string Now = "NOW";
+
+    /// <summary>A ticked note-local checkbox (also the done form of a topic line).</summary>
+    public const string Done = "DONE";
+
+    /// <summary>An open global note todo; <see cref="NoteTodos.Complete"/> turns it into <see cref="GlobalDone"/>.</summary>
+    public const string GlobalLater = "GLATER";
+
+    /// <summary>A global note todo in progress; <see cref="NoteTodos.Complete"/> turns it into <see cref="GlobalDone"/>.</summary>
+    public const string GlobalNow = "GNOW";
+
+    /// <summary>A done global note todo.</summary>
+    public const string GlobalDone = "GDONE";
 
     /// <summary>
     /// The box of a note-local checkbox carried to the next meeting (job 330): <see cref="MeetingCarryOver"/> copies it
-    /// as an open checkbox; never a note todo.
+    /// as an open checkbox (<see cref="Later"/>); never a note todo.
     /// </summary>
     public const string CarryBox = "[>]";
-
-    /// <summary>The open box of a note todo; <see cref="NoteTodos.Complete"/> turns its first one into <see cref="DoneTodoBox"/>.</summary>
-    public const string TodoBox = "{ }";
-
-    /// <summary>The done box of a note todo.</summary>
-    public const string DoneTodoBox = "{x}";
-
-    /// <summary>The done box of a note todo written with a capital X; <see cref="ParseDone"/> reads it too.</summary>
-    public const string DoneTodoBoxUpper = "{X}";
 
     private const string DuePrefix = "due:";
     private const string DayFormat = "yyyy-MM-dd";
 
     /// <summary>
-    /// The open todos in <paramref name="markdown"/>, in line order. A line outside fenced code blocks
+    /// The open global todos in <paramref name="markdown"/>, in line order. A line outside fenced code blocks
     /// (<see cref="TagParser.NumberedLinesOutsideFences"/>) is one when it is optional spaces or tabs, <c>-</c>,
-    /// <c>*</c> or <c>+</c>, one space, <c>{ }</c> (<see cref="TodoBox"/>), one space, then text. The first whitespace-delimited token
+    /// <c>*</c> or <c>+</c>, one space, <see cref="GlobalLater"/> or <see cref="GlobalNow"/>
+    /// (<see cref="ParsedNoteTodo.Now"/>), one space, then text. The first whitespace-delimited token
     /// <c>due:yyyy-MM-dd</c> (ASCII digits, a real date, not inside a code span) sets <see cref="ParsedNoteTodo.Due"/>
     /// and is removed from the text; the text is then trimmed and collapsed (<see cref="TagParser.Collapse"/>) and cut
     /// to <see cref="MaxTextLength"/>. An empty text is no todo, and a line <see cref="TopicParser"/> reads as a
     /// topic is no todo.
     /// </summary>
-    public static IReadOnlyList<ParsedNoteTodo> Parse(string markdown) => Parse(markdown, TodoBox);
+    public static IReadOnlyList<ParsedNoteTodo> Parse(string markdown) => Parse(markdown, GlobalLater, GlobalNow);
 
     /// <summary>
-    /// The open note-local checkboxes (<c>- [ ] text</c>) in <paramref name="markdown"/>, in line order, by the same
-    /// rules as <see cref="Parse(string)"/> with <see cref="OpenBox"/> in place of <see cref="TodoBox"/> (a topic line
-    /// is none). Only the meeting carry-over reads them; they are never note todos.
+    /// The open note-local checkboxes (<c>- LATER text</c> and <c>- NOW text</c>) in <paramref name="markdown"/>, in
+    /// line order, by the same rules as <see cref="Parse(string)"/> with <see cref="Later"/> and <see cref="Now"/> in
+    /// place of the global keywords (a topic line is none). Only the meeting carry-over reads them; they are never note
+    /// todos.
     /// </summary>
-    public static IReadOnlyList<ParsedNoteTodo> ParseCheckboxes(string markdown) => Parse(markdown, OpenBox);
+    public static IReadOnlyList<ParsedNoteTodo> ParseCheckboxes(string markdown) => Parse(markdown, Later, Now);
 
     /// <summary>
     /// The checkboxes marked for the next meeting (<c>- [&gt;] text</c>, job 330) in <paramref name="markdown"/>, in
     /// line order, by the same rules as <see cref="ParseCheckboxes(string)"/> with <see cref="CarryBox"/> in place of
-    /// <see cref="OpenBox"/>. Only the meeting carry-over reads them; they are never note todos.
+    /// the keywords. Only the meeting carry-over reads them; they are never note todos.
     /// </summary>
-    public static IReadOnlyList<ParsedNoteTodo> ParseCarried(string markdown) => Parse(markdown, CarryBox);
+    public static IReadOnlyList<ParsedNoteTodo> ParseCarried(string markdown) => Parse(markdown, CarryBox, null);
 
     /// <summary>
-    /// The done note todos (<c>- {x} text</c> or <c>- {X} text</c>, job 578) in <paramref name="markdown"/>, in line
-    /// order, by the same rules as <see cref="Parse(string)"/> with <see cref="DoneTodoBox"/> or
-    /// <see cref="DoneTodoBoxUpper"/> in place of <see cref="TodoBox"/> (due token removed, a topic line is none). Only
-    /// the index reads them, to hide the older copies a meeting carry-over left (<see cref="NoteTodos.DropCarriedCopies"/>).
+    /// The done global note todos (<c>- GDONE text</c>, job 578) in <paramref name="markdown"/>, in line order, by the
+    /// same rules as <see cref="Parse(string)"/> with <see cref="GlobalDone"/> in place of the open keywords (due token
+    /// removed, a topic line is none). Only the index reads them, to hide the older copies a meeting carry-over left
+    /// (<see cref="NoteTodos.DropCarriedCopies"/>).
     /// </summary>
-    public static IReadOnlyList<ParsedNoteTodo> ParseDone(string markdown)
+    public static IReadOnlyList<ParsedNoteTodo> ParseDone(string markdown) => Parse(markdown, GlobalDone, null);
+
+    /// <summary>The open global todo on the one <paramref name="line"/> (numbered <paramref name="number"/>), or <c>null</c>.</summary>
+    internal static ParsedNoteTodo? ParseLine(int number, string line) =>
+        ParseLine(number, line, GlobalLater, false) ?? ParseLine(number, line, GlobalNow, true);
+
+    /// <summary>The open checkbox (<c>- LATER text</c> or <c>- NOW text</c>) on the one <paramref name="line"/>, or <c>null</c>.</summary>
+    internal static ParsedNoteTodo? ParseCheckboxLine(int number, string line) =>
+        ParseLine(number, line, Later, false) ?? ParseLine(number, line, Now, true);
+
+    /// <summary>
+    /// The index of the first character of the marker on <paramref name="line"/> (after the indent, the list marker
+    /// and its space), with the marker's length, when the line starts with one of <paramref name="markers"/> followed
+    /// by a space; else -1.
+    /// </summary>
+    internal static int MarkerStart(string line, out int length, params string[] markers)
     {
-        List<ParsedNoteTodo> found = [];
-        foreach ((int number, string line) in TagParser.NumberedLinesOutsideFences(markdown))
-        {
-            ParsedNoteTodo? todo = ParseLine(number, line, DoneTodoBox) ?? ParseLine(number, line, DoneTodoBoxUpper);
-            if (todo is not null)
-            {
-                found.Add(todo);
-            }
-        }
-
-        return found;
-    }
-
-    /// <summary>The todo on the one <paramref name="line"/> (numbered <paramref name="number"/>), or <c>null</c>.</summary>
-    internal static ParsedNoteTodo? ParseLine(int number, string line) => ParseLine(number, line, TodoBox);
-
-    /// <summary>The open checkbox (<c>- [ ] text</c>) on the one <paramref name="line"/>, or <c>null</c>.</summary>
-    internal static ParsedNoteTodo? ParseCheckboxLine(int number, string line) => ParseLine(number, line, OpenBox);
-
-    private static List<ParsedNoteTodo> Parse(string markdown, string box)
-    {
-        List<ParsedNoteTodo> found = [];
-        foreach ((int number, string line) in TagParser.NumberedLinesOutsideFences(markdown))
-        {
-            ParsedNoteTodo? todo = ParseLine(number, line, box);
-            if (todo is not null)
-            {
-                found.Add(todo);
-            }
-        }
-
-        return found;
-    }
-
-    // The open line with "box" after the list marker on the one line, or null.
-    private static ParsedNoteTodo? ParseLine(int number, string line, string box)
-    {
+        length = 0;
         int i = 0;
         while (i < line.Length && (line[i] == ' ' || line[i] == '\t'))
         {
             i++;
         }
 
-        // "- { } " and at least one more character.
-        if (line.Length - i < 7
-            || line[i] is not ('-' or '*' or '+')
-            || line[i + 1] != ' '
-            || string.CompareOrdinal(line, i + 2, box, 0, box.Length) != 0
-            || line[i + 5] != ' ')
+        if (line.Length - i < 2 || line[i] is not ('-' or '*' or '+') || line[i + 1] != ' ')
+        {
+            return -1;
+        }
+
+        foreach (string marker in markers)
+        {
+            int at = i + 2;
+            if (line.Length > at + marker.Length
+                && string.CompareOrdinal(line, at, marker, 0, marker.Length) == 0
+                && line[at + marker.Length] == ' ')
+            {
+                length = marker.Length;
+                return at;
+            }
+        }
+
+        return -1;
+    }
+
+    private static List<ParsedNoteTodo> Parse(string markdown, string marker, string? nowMarker)
+    {
+        List<ParsedNoteTodo> found = [];
+        foreach ((int number, string line) in TagParser.NumberedLinesOutsideFences(markdown))
+        {
+            ParsedNoteTodo? todo = ParseLine(number, line, marker, false);
+            if (todo is null && nowMarker is not null)
+            {
+                todo = ParseLine(number, line, nowMarker, true);
+            }
+
+            if (todo is not null)
+            {
+                found.Add(todo);
+            }
+        }
+
+        return found;
+    }
+
+    // The line with "marker" after the list marker on the one line, or null.
+    private static ParsedNoteTodo? ParseLine(int number, string line, string marker, bool now)
+    {
+        int at = MarkerStart(line, out _, marker);
+
+        // "- MARKER " and at least one more character.
+        if (at < 0 || line.Length < at + marker.Length + 2)
         {
             return null;
         }
@@ -156,7 +187,7 @@ internal static class NoteTodoParser
             return null;
         }
 
-        int start = i + 6;
+        int start = at + marker.Length + 1;
         DateOnly? due = null;
         int dueStart = -1;
         int dueEnd = -1;
@@ -206,7 +237,7 @@ internal static class NoteTodoParser
         }
 
         string text = builder.ToString().TrimEnd();
-        return text.Length == 0 ? null : new ParsedNoteTodo(number, text, due, line);
+        return text.Length == 0 ? null : new ParsedNoteTodo(number, text, due, line, now);
     }
 
     // True at every index inside a code span (backticks included); null for a line without a backtick.
