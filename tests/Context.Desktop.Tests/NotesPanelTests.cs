@@ -64,9 +64,10 @@ public sealed class NotesPanelTests : IDisposable
         Assert.Empty(cut.FindAll("li.note .time"));
     }
 
-    // 197 AC-1, AC-3: the bar holds only the icon buttons; the list keeps its label.
+    // 608 AC-2 (was 197 AC-1, AC-3): the panel has no bar and none of the page buttons (they are in the icon strip);
+    // no logo, no visible "Notes" heading, and the list keeps its label.
     [Fact]
-    public async Task Bar_OnlyIconButtons_NoLogo_ListLabelled()
+    public async Task Panel_NoBar_NoPageButtons_ListLabelled()
     {
         data.WriteNote("Plan", "p");
         data.WriteFile(Path.Combine("Plan", "Sub.md"), "s");
@@ -74,101 +75,17 @@ public sealed class NotesPanelTests : IDisposable
 
         IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
 
-        IElement bar = cut.Find(".notes-bar");
-        Assert.Single(bar.Children);
-        Assert.True(bar.Children[0].ClassList.Contains("notes-bar-buttons"));
-        Assert.Empty(bar.QuerySelectorAll("svg.logo"));
-        Assert.All(bar.QuerySelectorAll("svg"), s => Assert.NotNull(s.Closest(".notes-bar-buttons")));
+        Assert.Empty(cut.FindAll(".notes-bar"));
+        Assert.Empty(cut.FindAll(".notes-bar-buttons"));
+        foreach (string cls in new[] { "triage-open", "people-open", "tags-open", "todos-open", "decisions-open", "settings-open" })
+        {
+            Assert.Empty(cut.FindAll("button." + cls));
+        }
+
+        Assert.Empty(cut.FindAll("svg.logo"));
         Assert.DoesNotContain(cut.FindAll("h2"), h => h.TextContent.Contains("Notes"));
-        Assert.DoesNotContain("Notes", bar.TextContent);
         Assert.Equal("Recent notes", Assert.Single(cut.FindAll("ul.note-list")).GetAttribute("aria-label"));
         Assert.Empty(cut.FindAll("ul.note-children"));
-        AssertBarButtons(bar);
-    }
-
-    // 197 AC-1: the same without notes.
-    [Fact]
-    public async Task Bar_NoNotes_OnlyIconButtons()
-    {
-        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
-
-        Assert.Equal("No notes yet", cut.Find(".notes p").TextContent);
-        IElement bar = cut.Find(".notes-bar");
-        Assert.Single(bar.Children);
-        Assert.Empty(bar.QuerySelectorAll("svg.logo"));
-        AssertBarButtons(bar);
-    }
-
-    private static void AssertBarButtons(IElement bar)
-    {
-        IElement[] buttons = bar.QuerySelectorAll(".notes-bar-buttons button").ToArray();
-        Assert.Equal(
-            ["triage-open", "people-open", "tags-open", "todos-open", "decisions-open", "settings-open"], buttons.Select(b => b.ClassList.First()).ToArray());
-        Assert.Equal(["Triage", "People", "Tags", "Todos", "Decisions", "Settings"], buttons.Select(b => b.GetAttribute("aria-label")!).ToArray());
-    }
-
-    // 192 AC-1, AC-2: icon buttons with names, typed, svg child, no visible text, safe decorative svg.
-    [Theory]
-    [InlineData("triage-open", "Triage")]
-    [InlineData("people-open", "People")]
-    [InlineData("tags-open", "Tags")]
-    [InlineData("todos-open", "Todos")]
-    [InlineData("decisions-open", "Decisions")]
-    [InlineData("settings-open", "Settings")]
-    public async Task BarButtons_AreIconOnly_WithSafeSvg(string cls, string label)
-    {
-        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
-
-        IElement button = cut.Find($".notes-bar-buttons button.{cls}");
-        Assert.Equal(label, button.GetAttribute("aria-label"));
-        Assert.Equal(label, button.GetAttribute("title"));
-        Assert.Equal("button", button.GetAttribute("type"));
-        Assert.Equal(string.Empty, button.TextContent.Trim());
-        IElement svg = Assert.Single(button.QuerySelectorAll("svg"));
-        Assert.Equal("true", svg.GetAttribute("aria-hidden"));
-        string markup = svg.OuterHtml;
-        foreach (string banned in new[] { "<script", "href", "src=", "url(", "style" })
-        {
-            Assert.DoesNotContain(banned, markup, StringComparison.OrdinalIgnoreCase);
-        }
-        Assert.Contains("currentColor", markup, StringComparison.Ordinal);
-        Assert.DoesNotContain("#", markup, StringComparison.Ordinal);
-    }
-
-    // 488 AC-3: the Todos button's icon is a checkbox (a rounded square and a tick), decorative and unfocusable.
-    [Fact]
-    public async Task TodosButton_CheckboxIcon()
-    {
-        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
-
-        IElement button = cut.Find(".notes-bar-buttons button.todos-open");
-        Assert.Equal("Todos", button.GetAttribute("aria-label"));
-        Assert.Equal("Todos", button.GetAttribute("title"));
-        IElement svg = Assert.Single(button.QuerySelectorAll("svg"));
-        Assert.Equal("false", svg.GetAttribute("focusable"));
-        Assert.Equal("currentColor", svg.GetAttribute("stroke"));
-        Assert.Equal("2", svg.GetAttribute("stroke-width"));
-        Assert.Equal("0 0 24 24", svg.GetAttribute("viewBox"));
-        Assert.Equal("18", svg.GetAttribute("width"));
-        Assert.Equal("18", svg.GetAttribute("height"));
-        Assert.Single(svg.QuerySelectorAll("rect"));
-        Assert.Equal(1, svg.QuerySelectorAll("polyline").Length + svg.QuerySelectorAll("path").Length);
-        Assert.Empty(svg.QuerySelectorAll("line"));
-        Assert.Empty(svg.QuerySelectorAll("circle"));
-    }
-
-    // 488 AC-4: the Decisions button's icon is the exclamation mark (a line and a dot), decorative and unfocusable.
-    [Fact]
-    public async Task DecisionsButton_ExclamationMarkIcon()
-    {
-        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
-
-        IElement svg = cut.Find(".notes-bar-buttons button.decisions-open svg");
-        Assert.Equal("false", svg.GetAttribute("focusable"));
-        Assert.Equal("currentColor", svg.GetAttribute("stroke"));
-        Assert.Equal("0 0 24 24", svg.GetAttribute("viewBox"));
-        Assert.Single(svg.QuerySelectorAll("line"));
-        Assert.Single(svg.QuerySelectorAll("circle"));
     }
 
     // 218 AC-2: Search moved to the top bar; the sidebar has no Search button.
@@ -180,8 +97,8 @@ public sealed class NotesPanelTests : IDisposable
         Assert.Empty(cut.FindAll("button.search-open"));
     }
 
-    // 207 AC-8: the saved searches sit between the bar and the note list: a cut name with the query as title, and an
-    // icon remove button; clicking an entry asks for its query.
+    // 207 AC-8: the saved searches sit first, above the note list (608: the bar moved to the icon strip): a cut name
+    // with the query as title, and an icon remove button; clicking an entry asks for its query.
     [Fact]
     public async Task SavedSearches_BetweenBarAndList_ClickAsksForQuery()
     {
@@ -199,9 +116,8 @@ public sealed class NotesPanelTests : IDisposable
         Assert.Equal("Saved searches", nav.GetAttribute("aria-label"));
         IElement[] order = cut.Find("section.notes").Children.ToArray();
         int navAt = Array.FindIndex(order, e => e.ClassList.Contains("saved-searches"));
-        Assert.Equal(1, navAt);
-        Assert.True(order[0].ClassList.Contains("notes-bar"));
-        Assert.True(order[2].ClassList.Contains("note-list"));
+        Assert.Equal(0, navAt);
+        Assert.True(order[1].ClassList.Contains("note-list"));
         IElement[] entries = nav.QuerySelectorAll("button.saved-search").ToArray();
         Assert.Equal(["Open job1234", "<b>Budget</b>"], entries.Select(b => b.TextContent).ToArray());
         Assert.Empty(nav.QuerySelectorAll("b"));
@@ -433,63 +349,6 @@ public sealed class NotesPanelTests : IDisposable
         Assert.Empty(cut.FindAll(".note-entry-result"));
         Assert.Equal(string.Empty, data.StatusBar.Text);
         Assert.Equal("a", File.ReadAllText(Path.Combine(data.Root, "Alpha.md")));
-    }
-
-    // 239 AC-3: the People button calls OnPeople once; it changes nothing.
-    [Fact]
-    public async Task PeopleButton_CallsOnPeople()
-    {
-        data.WriteNote("people", "# people\n");
-        data.WriteFile(Path.Combine("people", "Anna.md"), "# Anna\n");
-        int asked = 0;
-        await data.RefreshAsync();
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
-        IRenderedComponent<NotesPanel> cut = data.Bunit.Render<NotesPanel>(p => p.Add(n => n.OnPeople, () => asked++));
-
-        IElement button = cut.Find(".notes button.people-open");
-        Assert.Equal("button", button.GetAttribute("type"));
-        await StaleClick.FireAsync(cut, () => cut.Find(".notes button.people-open"), e => e.ClickAsync(new MouseEventArgs()));
-
-        Assert.Equal(1, asked);
-        Assert.Equal(before, FileSnapshot.Take(data.Root));
-    }
-
-    // 137 AC-1: the Tags button is a typed button that calls OnTags; it changes nothing.
-    [Fact]
-    public async Task TagsButton_CallsOnTags()
-    {
-        data.WriteNote("Plan", "#work\n");
-        int asked = 0;
-        await data.RefreshAsync();
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
-        IRenderedComponent<NotesPanel> cut = data.Bunit.Render<NotesPanel>(p => p.Add(n => n.OnTags, () => asked++));
-
-        IElement button = cut.Find(".notes button.tags-open");
-        Assert.Equal("Tags", button.GetAttribute("aria-label"));
-        Assert.Equal("button", button.GetAttribute("type"));
-        await StaleClick.FireAsync(cut, () => cut.Find(".notes button.tags-open"), e => e.ClickAsync(new MouseEventArgs()));
-
-        Assert.Equal(1, asked);
-        Assert.Equal(before, FileSnapshot.Take(data.Root));
-    }
-
-    // 138 AC-1: the Settings button is a typed button that calls OnSettings; it changes nothing.
-    [Fact]
-    public async Task SettingsButton_CallsOnSettings()
-    {
-        data.WriteNote("Plan", "#work\n");
-        int asked = 0;
-        await data.RefreshAsync();
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
-        IRenderedComponent<NotesPanel> cut = data.Bunit.Render<NotesPanel>(p => p.Add(n => n.OnSettings, () => asked++));
-
-        IElement button = cut.Find(".notes button.settings-open");
-        Assert.Equal("Settings", button.GetAttribute("aria-label"));
-        Assert.Equal("button", button.GetAttribute("type"));
-        await StaleClick.FireAsync(cut, () => cut.Find(".notes button.settings-open"), e => e.ClickAsync(new MouseEventArgs()));
-
-        Assert.Equal(1, asked);
-        Assert.Equal(before, FileSnapshot.Take(data.Root));
     }
 
     // 139 AC-6: the Import button is a typed button; a cancelled dialog calls no action and shows no text.
