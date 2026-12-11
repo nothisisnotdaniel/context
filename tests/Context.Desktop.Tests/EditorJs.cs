@@ -44,6 +44,8 @@ internal sealed class EditorJs
         js.Setup<bool>("ContextEditor.setLinkTitle", _ => true).SetResult(true);
         js.Setup<bool>("ContextEditor.applyDecisionEdits", i => ApplyDecisionEdits(i)).SetResult(true);
         js.Setup<bool>("ContextEditor.applyDecisionEdits", _ => TypedDuringSave).SetResult(false);
+        js.Setup<bool>("ContextEditor.applyTodoMoves", i => ApplyDecisionEdits(i)).SetResult(true);
+        js.Setup<bool>("ContextEditor.applyTodoMoves", _ => TypedDuringSave).SetResult(false);
         js.Setup<string>("ContextEditor.decisionReferencesIn", _ => true).SetResult("[]");
         js.Setup<bool>("ContextEditor.setDecisionTitles", _ => true).SetResult(true);
         js.Setup<bool>("ContextEditor.scrollToDecision", _ => true).SetResult(false);
@@ -53,8 +55,9 @@ internal sealed class EditorJs
     }
 
     /// <summary>
-    /// Job 343: when true, <c>ContextEditor.applyDecisionEdits</c> answers false (text was typed during the save, so
-    /// the page stays dirty); else it takes the saved text as the editor's, makes the editor clean and answers true.
+    /// Job 343: when true, <c>ContextEditor.applyDecisionEdits</c> (and, job 599, <c>applyTodoMoves</c>) answers
+    /// false (text was typed during the save, so the page stays dirty); else it takes the saved text as the editor's,
+    /// makes the editor clean and answers true.
     /// </summary>
     public bool TypedDuringSave { get; set; }
 
@@ -86,6 +89,10 @@ internal sealed class EditorJs
     /// <summary>The (edits JSON, saved text) pairs passed to <c>ContextEditor.applyDecisionEdits</c> so far.</summary>
     public IReadOnlyList<(string Edits, string Saved)> DecisionEdits() =>
         Calls("ContextEditor.applyDecisionEdits").Select(c => ((string)c.Arguments[1]!, (string)c.Arguments[2]!)).ToList();
+
+    /// <summary>The (moves JSON, saved text) pairs passed to <c>ContextEditor.applyTodoMoves</c> so far (job 599).</summary>
+    public IReadOnlyList<(string Moves, string Saved)> TodoMoves() =>
+        Calls("ContextEditor.applyTodoMoves").Select(c => ((string)c.Arguments[1]!, (string)c.Arguments[2]!)).ToList();
 
     /// <summary>The titles JSON passed to <c>ContextEditor.setDecisionTitles</c> so far.</summary>
     public IReadOnlyList<string> DecisionTitles() =>

@@ -1507,8 +1507,11 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             ["OnTag", "OnLink", "OnPerson", "OnDirty", "OnDrop", "OnPasteImages", "OnAttachment", "OnWebLink", "OnChanged", "OnPasteLink"],
             invokable.Select(m => m.Groups[1].Value).ToArray());
-        // 587: OnCollapsed is the 14th; it only raises CollapseChanged, and only for a valid list of paths.
-        Assert.Equal(14, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 587: OnCollapsed is the 14th; it only raises CollapseChanged, and only for a valid list of paths. 599:
+        // MoveTargets is the 15th; it only reads through MoveTargetsSource (DesktopState.MoveTargets, List() only).
+        Assert.Equal(15, Regex.Matches(text, @"\[JSInvokable").Count);
+        Assert.Contains("public async Task<string> MoveTargets(string query)", text, StringComparison.Ordinal);
+        Assert.Contains("targets = await source(query);", text, StringComparison.Ordinal);
         Assert.Contains(
             "public Task OnCollapsed(string json) =>\n        CollapsedPaths(json) is { } paths ? CollapseChanged?.Invoke(paths) ?? Task.CompletedTask : Task.CompletedTask;",
             text.Replace("\r\n", "\n", StringComparison.Ordinal),
@@ -1587,7 +1590,7 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"handleDOMEvents:\s*\{\s*(?://[^\n]*\n\s*)*keydown\(", text);
         Assert.Contains("opensChip", text, StringComparison.Ordinal);
         Assert.Equal(
-            ["DecisionPicks", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"],
+            ["DecisionPicks", "MoveTargets", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"],
             Regex.Matches(text, @"invokeMethodAsync\(""(\w+)""").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
     }
 

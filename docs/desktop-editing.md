@@ -88,6 +88,49 @@ link offers no booking.
 create, red `briefings is sensitive, so no briefing can be written.` (`BriefingSensitiveText`) or
 `Can't write <name>.` (`BriefingFailedText`).
 
+## Moving todos
+
+**Moving todos** (job 599; marker rules in [storage.md](storage.md)): in `DesktopActions.SaveNoteNow`, after the
+decision numbering, a plain note's `Saved` result (never a restore, a sensitive note, an `Unchanged` or refused save)
+runs `MoveTodos`: for each `TodoMove.Find` line (at most 20; the rest wait for the next save that changes the text)
+the target is written first through `ReadForEdit` + `SaveIfUnchanged` with the history (line endings and BOM kept,
+one version), then `NumberWritten`; then the note is saved once more without the moved lines (no new version). A
+line leaves only after its target was written, so a todo is never lost; if that last save fails the targets hold the
+todo and the note still does (`Can't write <name>. The todo stays.` first). Targets: a page (`FindPage`; a sensitive
+one is refused), or for `@next`/`<name>@next` the next instance (`TodoMove.Next`; `@next` from the day after the
+occurrence note's date, `<name>@next` from today, the actions' clock, or from the day after the source's date when
+the source is an occurrence of that meeting); the calendar feed is fetched at most once per save, only for a meeting
+move (`Lazy` over `CurrentView.Fetch`). An instance without a note gets it **early** through `MeetingNote.Ensure`
+with the appointment, its attendees' topics (`TopicsFor`, as `OpenMeetingNoteNow`) and `keepCarried:
+TodoMove.CarryFilter(...)`, so a later `/meeting` finds it (`Unchanged`); a sensitive legacy note is refused. Texts
+(`TodoMove`): accent `Moved to <name>.` or `Moved <n> todos.`; red `No page <T>. The todo stays.`,
+`This todo is already in <name>. The todo stays.`, `Can't move todos into <name>.`,
+`Can't write <name>. The todo stays.`, `No next <part> meeting. The todo stays.`,
+`[=>@next] works only in a meeting note. The todo stays.`, `No meeting <name>. The todo stays.` (no `Meetings/<name>`
+page and no instance); moves and a refusal show `<moved text> <first refusal>` in red. `ActionResult.TodoMoves`
+carries the `TodoMoveEdits(Text, Moved, Targets, Refusals)`. `NoteEditor` shows `TodoMove.StatusText` (OneLine,
+before a decision notice) in place of `Saved.`; when lines moved it calls `ContextEditor.applyTodoMoves(element,
+movesJson, saved)` (`{"lines":[[index, line]...]}`, `TodoMovesJson`) instead of `markCleanIf`: one transaction out of
+the undo history removes each line equal to a moved one nearest its index (`todomove.js` `applyTodoMovesText`), then
+the page is clean only if its text equals the saved text; text typed during the save keeps it dirty and restarts the
+pause. A moved line that was edited during the save is not found, so it stays on the page and a later save may move it
+again: a duplicate in the target, never a lost todo.
+
+**Move picker** (job 599, `todomove.js`, `view.js` `todoMovePicker`): typing `[=>` in the first paragraph of an open
+local task item (`list_item` `checked === false`, `kind === "local"`; never in a code span or code block, `moveRange`)
+opens `ul.todo-move-picker` (`role="listbox"`, `aria-label` `Move to`, `li` `role="option"`, `aria-selected`, rows by
+`textContent`). The query is the text after `[=>` up to the cursor (spaces allowed, no `[`/`]`, at most 200 chars;
+`moveQuery`); the picker asks `EditorInterop.MoveTargets(query)` (`[JSInvokable]`, `"[]"` without a source or for a
+query over 200 chars; `MoveTargetsJson` keeps one-line names of at most 200 chars) which `NoteEditor` serves from
+`DesktopState.MoveTargets(source, query)` (none for a sensitive note): `@next` first in an occurrence note, then
+`<part>@next` per meeting page `Meetings/<part>`, then the other note names (not the source, not occurrence notes;
+sensitive notes are never listed), each containing the trimmed query ignoring case, at most `MaxMoveTargets` (20),
+`List()` only. `moveRows` keeps that order (no match: unselectable `No matching pages.`); `moveKey`: arrows move,
+Enter/Tab put `<name>] ` over the query in one undo step (`closeHistory`), Esc closes until the cursor leaves the
+marker, any other key (space too) types; blur or leaving the marker closes it. Styles: `.todo-move-picker` shares
+`.decision-picker`'s rules in `app.css` (theme variables, `:focus-visible` ring). Test hooks: `moveQueryJson`,
+`moveRowsJson`, `moveKeyJson`, `moveAttrsJson`, `applyTodoMovesText`, `todoMoveJson(markdown, at, targets, key)`.
+
 ## Meeting note
 
 **Meeting note:** `MeetingNote` (Core) names the note `Meetings/<title part>/yyyy-MM-dd` (job 220; local start

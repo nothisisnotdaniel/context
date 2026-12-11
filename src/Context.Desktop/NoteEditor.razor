@@ -311,20 +311,32 @@
                     opened = saved;
                 }
 
+                TodoMoveEdits? moves = result.TodoMoves is { Moved.Count: > 0 } moved ? moved : null;
                 if (result.Decisions is { Changed: true } decisions)
                 {
                     // The save numbered or stripped markers (job 343): the page replays the same edits, out of the undo
                     // history, and is clean only when its text is what was written (nothing typed during the save).
                     dirty = !await ApplyDecisionEditsAsync(decisions);
+                    if (dirty && moves is null)
+                    {
+                        RestartPause();
+                    }
+                }
+                else if (edited && moves is null)
+                {
+                    // Compared and marked in one turn of the page: what was typed during the save stays unsaved.
+                    dirty = !await Interop.MarkCleanIfAsync(host, text);
                     if (dirty)
                     {
                         RestartPause();
                     }
                 }
-                else if (edited)
+
+                if (moves is not null)
                 {
-                    // Compared and marked in one turn of the page: what was typed during the save stays unsaved.
-                    dirty = !await Interop.MarkCleanIfAsync(host, text);
+                    // Job 599: the moved lines leave the page too, out of the undo history; the page is clean only
+                    // when its text is what was finally written (nothing typed during the save).
+                    dirty = !await ApplyTodoMovesAsync(moves);
                     if (dirty)
                     {
                         RestartPause();
@@ -335,7 +347,14 @@
                 // this save ran stays unsaved and its own pause saves it.
 
                 string savedText = auto ? "Saved." : $"Saved {DesktopText.OneLine(result.Text)}.";
-                if (DesktopActions.DecisionNoticeText(result.Decisions) is { } notice)
+                if (TodoMove.StatusText(result.TodoMoves, out bool red) is { } moveText)
+                {
+                    // Job 599: what the moves did replaces the saved line; a refusal is never silent.
+                    string notice = DesktopActions.DecisionNoticeText(result.Decisions) is { } decisionNotice
+                        ? " " + decisionNotice : string.Empty;
+                    ShowStatus(DesktopText.OneLine(moveText) + notice, red || notice.Length > 0 ? "red" : "accent");
+                }
+                else if (DesktopActions.DecisionNoticeText(result.Decisions) is { } notice)
                 {
                     // Job 343: numbers that ran out, a clash kept or a marker removed is never silent.
                     ShowStatus($"{savedText} {notice}", "red");
@@ -519,6 +538,7 @@
         Interop.DecisionClicked -= DecisionClicked;
         Interop.DecisionCopied -= DecisionCopied;
         Interop.DecisionPicksSource = null;
+        Interop.MoveTargetsSource = null;
         Interop.Changed -= EditorChanged;
         Interop.CollapseChanged -= CollapseChanged;
         await Interop.DestroyAsync();
@@ -559,6 +579,9 @@
             Interop.DecisionClicked += DecisionClicked;
             Interop.DecisionCopied += DecisionCopied;
             Interop.DecisionPicksSource = State.DecisionPicks;
+
+            // Job 599: a sensitive note never moves todos, so its picker gets no targets.
+            Interop.MoveTargetsSource = Sensitive ? null : MoveTargetsFor;
             Interop.Changed += EditorChanged;
             Interop.CollapseChanged += CollapseChanged;
 
@@ -833,6 +856,47 @@
             // The page is gone; the editor stays where it is.
         }
     }
+
+    // Job 599: removes a save's moved lines from the page; true when the page is then clean. A page that is gone stays
+    // dirty.
+    private async Task<bool> ApplyTodoMovesAsync(TodoMoveEdits moves)
+    {
+        try
+        {
+            return await Interop.ApplyTodoMovesAsync(host, TodoMovesJson(moves), moves.Text);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return false;
+        }
+    }
+
+    // {"lines":[[index, line]…]} (job 599): each moved line's 0-based index in the saved text and the line as written.
+    internal static string TodoMovesJson(TodoMoveEdits moves)
+    {
+        using MemoryStream stream = new MemoryStream();
+        using (Utf8JsonWriter writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteStartArray("lines");
+            foreach (TodoMoveLine line in moves.Moved)
+            {
+                writer.WriteStartArray();
+                writer.WriteNumberValue(line.Index);
+                writer.WriteStringValue(line.Raw);
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    // Job 599: the move picker's targets for the open note (read only).
+    private Task<IReadOnlyList<string>> MoveTargetsFor(string query) =>
+        opened is { } note ? State.MoveTargets(note.Name, query) : Task.FromResult<IReadOnlyList<string>>([]);
 
     // Replays a save's decision edits on the page; true when the page is then clean. A page that is gone stays dirty.
     private async Task<bool> ApplyDecisionEditsAsync(DecisionEdits decisions)

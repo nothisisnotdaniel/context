@@ -949,7 +949,8 @@ input[type="password"]:disabled {
 
 /* Job 349: the #!d picker under the cursor (role listbox; the selected row in accent, the no-match row grey), the log's
    Copy reference button and the grey clash line with its Dismiss button. Theme colours only. */
-.decision-picker {
+.decision-picker,
+.todo-move-picker {
     background: var(--background);
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -966,7 +967,8 @@ input[type="password"]:disabled {
     z-index: 20;
 }
 
-.decision-picker li {
+.decision-picker li,
+.todo-move-picker li {
     cursor: pointer;
     overflow: hidden;
     padding: 2px 10px;
@@ -974,18 +976,22 @@ input[type="password"]:disabled {
     white-space: pre;
 }
 
-.decision-picker li[aria-selected="true"]:not([aria-disabled="true"]) {
+.decision-picker li[aria-selected="true"]:not([aria-disabled="true"]),
+.todo-move-picker li[aria-selected="true"]:not([aria-disabled="true"]) {
     background: var(--accent-strong);
     color: var(--on-accent);
 }
 
-.decision-picker li.decision-picker-none {
+.decision-picker li.decision-picker-none,
+.todo-move-picker li.todo-move-picker-none {
     color: var(--grey);
     cursor: default;
 }
 
 .decision-picker:focus-visible,
-.decision-picker li:focus-visible {
+.decision-picker li:focus-visible,
+.todo-move-picker:focus-visible,
+.todo-move-picker li:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: -2px;
 }

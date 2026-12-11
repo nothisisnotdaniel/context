@@ -17,6 +17,7 @@ import { tokens, firstWord, languageOptions, withLanguage } from "./highlight.js
 import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite } from "./markdown.js";
 import { Token, readEdits, applySet, hasFolderLine, withFolderLine, decisionReferences as decisionReferencesText, leadingMarker, label, parseReference, referenceAt, referenceMayStart, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs, isPrefix } from "./decisions.js";
 import { readGlossary, bucketTerms, matchTerms } from "./glossary.js";
+import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText, readMoves } from "./todomove.js";
 
 const editors = new WeakMap();
 
@@ -2105,6 +2106,240 @@ function decisionPicker(editor) {
   });
 }
 
+// Job 599: the move marker the cursor is typing, as { from, to, query } in document positions (from..to: the query
+// after "[=>"), or null: only in the first paragraph of an open local task item (- [ ]), never in code.
+function moveRange(state) {
+  const { selection } = state;
+  if (!selection.empty) {
+    return null;
+  }
+  const $pos = selection.$from;
+  const parent = $pos.parent;
+  if (!parent.isTextblock || parent.type.spec.code || $pos.depth < 2) {
+    return null;
+  }
+  const item = $pos.node($pos.depth - 1);
+  if (item.type !== schema.nodes.list_item || item.attrs.checked !== false || item.attrs.kind !== "local"
+    || $pos.index($pos.depth - 1) !== 0) {
+    return null;
+  }
+  const { text, code } = positionText(parent);
+  const offset = $pos.parentOffset;
+  const found = moveQuery(text.slice(0, offset), offset);
+  if (found === null || code.some(([start, end]) => found.start < end && offset > start)) {
+    return null;
+  }
+  const blockStart = $pos.start();
+  return { from: blockStart + offset - found.query.length, to: blockStart + offset, query: found.query };
+}
+
+// Job 599: the move picker popup: opens while the cursor types a [=> marker in an open local task item, asks .NET for
+// the targets (MoveTargets), draws moveRows and handles keys through moveKey; Esc closes it until the cursor leaves
+// that marker, a blur closes it.
+function todoMovePicker(editor) {
+  let popup = null;
+  let open = null;
+  let closedAt = null;
+  let asked = 0;
+  const close = () => {
+    open = null;
+    if (popup !== null) {
+      popup.remove();
+      popup = null;
+    }
+  };
+  const draw = view => {
+    if (open === null) {
+      return;
+    }
+    if (popup === null) {
+      const attrs = moveAttrs();
+      popup = document.createElement("ul");
+      popup.className = attrs.class;
+      popup.setAttribute("role", attrs.role);
+      popup.setAttribute("aria-label", attrs.label);
+      popup.addEventListener("mousedown", event => event.preventDefault());
+      (view.dom.parentNode || document.body).appendChild(popup);
+    }
+    popup.textContent = "";
+    open.rows.forEach((row, i) => {
+      const item = document.createElement("li");
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", i === open.selected ? "true" : "false");
+      item.className = row.selectable ? (i === open.selected ? "selected" : "") : "todo-move-picker-none";
+      if (!row.selectable) {
+        item.setAttribute("aria-disabled", "true");
+      }
+      item.textContent = row.text;
+      item.title = row.text;
+      item.addEventListener("click", () => {
+        if (open !== null) {
+          open.selected = i;
+          act(view, "Enter");
+        }
+      });
+      popup.appendChild(item);
+    });
+    const at = view.coordsAtPos(open.from);
+    const box = popup.offsetParent ? popup.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
+    popup.style.left = (at.left - box.left) + "px";
+    popup.style.top = (at.bottom - box.top + 4) + "px";
+  };
+  const act = (view, key) => {
+    const result = moveKey(open, key);
+    switch (result.action) {
+      case "move":
+        open.selected = result.selected;
+        draw(view);
+        return true;
+      case "insert":
+        close();
+        // Its own undo step, also for names with spaces.
+        view.dispatch(closeHistory(view.state.tr.insertText(result.insert, result.from, result.to)).scrollIntoView());
+        view.dispatch(closeHistory(view.state.tr));
+        return true;
+      case "none":
+        return true;
+      case "close":
+        closedAt = open.from;
+        close();
+        return true;
+      default:
+        return false;
+    }
+  };
+  const refresh = view => {
+    const range = view.hasFocus() ? moveRange(view.state) : null;
+    if (range === null || range.from === closedAt) {
+      if (range === null) {
+        closedAt = null;
+      }
+      close();
+      return;
+    }
+    const ask = ++asked;
+    const keep = open !== null && open.from === range.from ? open : null;
+    open = { rows: keep ? keep.rows : [], selected: keep ? keep.selected : 0, from: range.from, to: range.to };
+    editor.dotnet.invokeMethodAsync("MoveTargets", range.query).then(json => {
+      if (ask !== asked || open === null) {
+        return;
+      }
+      let targets = [];
+      try {
+        targets = JSON.parse(String(json));
+      } catch {
+        targets = [];
+      }
+      open.rows = moveRows(targets, range.query);
+      open.selected = Math.max(0, Math.min(open.selected, open.rows.length - 1));
+      draw(view);
+    }).catch(() => {});
+  };
+  return new Plugin({
+    view() {
+      return {
+        update(view, prev) {
+          if (!prev || !view.state.doc.eq(prev.doc) || !view.state.selection.eq(prev.selection)) {
+            refresh(view);
+          }
+        },
+        destroy() {
+          close();
+        },
+      };
+    },
+    props: {
+      handleKeyDown(view, event) {
+        if (open === null || open.rows.length === 0) {
+          return false;
+        }
+        const key = event.key === "Esc" ? "Escape" : event.key;
+        if (event.ctrlKey || event.metaKey || event.altKey) {
+          return false;
+        }
+        const handled = act(view, key);
+        if (handled) {
+          event.preventDefault();
+        }
+        return handled;
+      },
+      handleDOMEvents: {
+        blur() {
+          close();
+          return false;
+        },
+      },
+    },
+  });
+}
+
+/**
+ * Test hook (job 599), DOM-free: markdown opened as a body, the cursor put at the end of the text "at" (its first
+ * occurrence), as JSON: the move range there ({ from, to, query } or null), and after key (Enter or Tab) with the
+ * targets (an array of names) picked by moveKey: the markdown and the markdown after one undo.
+ */
+export function todoMoveJson(markdown, at, targetsJson, key) {
+  let state = EditorState.create({ doc: parse(String(markdown)), plugins: [history()] });
+  let cursor = -1;
+  state.doc.descendants((node, pos) => {
+    if (cursor < 0 && node.isText) {
+      const i = node.text.indexOf(String(at));
+      if (i >= 0) {
+        cursor = pos + i + String(at).length;
+      }
+    }
+    return cursor < 0;
+  });
+  if (cursor < 0) {
+    return JSON.stringify(null);
+  }
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, cursor)));
+  const range = moveRange(state);
+  if (range === null || key === undefined || key === null) {
+    return JSON.stringify({ range, markdown: serialize(state.doc), undo: null });
+  }
+  const rows = moveRows(JSON.parse(String(targetsJson)), range.query);
+  const result = moveKey({ rows, selected: 0, from: range.from, to: range.to }, String(key));
+  if (result.action !== "insert") {
+    return JSON.stringify({ range, markdown: serialize(state.doc), undo: null });
+  }
+  state = state.apply(closeHistory(state.tr.insertText(result.insert, result.from, result.to)));
+  const edited = serialize(state.doc);
+  let undone = edited;
+  undo(state, t => { undone = serialize(state.apply(t).doc); });
+  return JSON.stringify({ range, markdown: edited, undo: undone });
+}
+
+/**
+ * Job 599: removes the lines a save moved (movesJson { lines: [[index, line]...] }, see todomove.js applyTodoMovesText)
+ * from the live editor in one transaction, out of the undo history and without OnChanged; then marks the editor clean
+ * when its text equals saved and returns whether it did; an edit typed during the save keeps it dirty. False, changing
+ * nothing, without an editor or for malformed moves.
+ */
+export function applyTodoMoves(element, movesJson, saved) {
+  const editor = editors.get(element);
+  if (!editor || readMoves(movesJson) === null) {
+    return false;
+  }
+  const view = editor.view;
+  const body = bodyMarkdown(editor, view.state.doc);
+  const full = joinTitle(editor.head, editor.attrs + body);
+  const moved = applyTodoMovesText(full, movesJson);
+  const prefix = full.length - body.length;
+  if (moved === null || moved.slice(0, prefix) !== full.slice(0, prefix)) {
+    return false;
+  }
+  const tr = decisionEditTransaction(view.state, moved.slice(prefix), doc => bodyMarkdown(editor, doc));
+  if (tr.docChanged) {
+    view.dispatch(tr);
+  }
+  if (typeof saved === "string" && markCleanIf(element, saved)) {
+    return true;
+  }
+  reportDirty(editor);
+  return false;
+}
+
 // True when the document or the attribute block changed since the editor was opened or last marked clean.
 function editorDirty(editor) {
   return editor.attrs !== editor.cleanAttrs || !editor.view.state.doc.eq(editor.clean);
@@ -2542,6 +2777,8 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
   const state = EditorState.create({
     doc,
     plugins: [
+      // Job 599: first, so its keys go before the list keys while it is open.
+      todoMovePicker(editor),
       rules(outlined),
       mermaidEditing(),
       history(),
