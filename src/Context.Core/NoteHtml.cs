@@ -24,6 +24,7 @@ internal static class NoteHtml
     private const string Style =
         "body { font-family: -apple-system, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; line-height: 1.5; "
         + "color: #1f2328; background: #ffffff; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }\n"
+        + "li > blockquote, li > blockquote > p { margin-bottom: 0; }\n"
         + "h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5rem 0 0.5rem; }\n"
         + "p, ul, ol, blockquote, pre { margin: 0 0 1rem; }\n"
         + "blockquote { border-left: 0.25rem solid #d0d7de; color: #57606a; margin-left: 0; padding: 0 1rem; }\n"

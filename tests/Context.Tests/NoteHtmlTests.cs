@@ -106,6 +106,7 @@ public sealed class NoteHtmlTests
 
         Assert.Contains("<ul>\n<li><blockquote><p>quote <strong>b</strong></p></blockquote></li>\n<li>plain</li>\n</ul>", body);
         Assert.Contains("<li><blockquote><p>&lt;x&gt;</p></blockquote></li>", Body("- > <x>\n"));
+        Assert.Contains("li > blockquote, li > blockquote > p { margin-bottom: 0; }", NoteHtml.Render("Note", "- > q\n", NoImages, true));
     }
 
     // AC-2: a table, or anything else not listed, is a paragraph of its text.
