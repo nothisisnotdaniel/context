@@ -549,6 +549,14 @@ public sealed class DesktopSourceTests
 
         int z = int.Parse(System.Text.RegularExpressions.Regex.Match(topBar, @"z-index:\s*(\d+);").Groups[1].Value);
         Assert.InRange(z, 2, 9);
+        foreach (string above in new[] { ".crash-hint", ".day-appointments .day-pick-backdrop" })
+        {
+            string body = Assert.Single(CssRules(css), r => r.Selector == above).Body;
+            Assert.True(
+                int.Parse(System.Text.RegularExpressions.Regex.Match(body, @"z-index:\s*(\d+);").Groups[1].Value) > z,
+                above);
+        }
+
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(css, @"--top-bar-height:\s*\d+px;"));
     }
 

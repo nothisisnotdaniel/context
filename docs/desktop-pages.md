@@ -359,7 +359,7 @@ Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImag
 ## Top bar
 
 **Fixed top bar (job 607):** `.top-bar` is `position: sticky; top: 0` with the opaque `--panel` background and
-`z-index: 6` (above the sticky editor bar's 1, below the dialog backdrop's 10), so it stays at the top while the
+`z-index: 2` (above the sticky editor bar's 1, below the sidebar calendar's backdrop 4, the crash hint 5 and the dialog backdrop 10), so it stays at the top while the
 page scrolls. Its height is `--top-bar-height` (36px, set once on `.current-region`, `box-sizing: border-box`); the
 editor bar sticks at `top: var(--top-bar-height)` and `scroll-padding-top` is that plus `--editor-bar-height`, so
 jump targets land below both bars. The markup is unchanged.
