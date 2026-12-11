@@ -291,7 +291,8 @@ function rules(outline = false) {
   // The block rules never fire in a code block (inputrules skips rules without inCode there) nor in inline code: the
   // builders take no options, so inCodeMark is set on each returned rule.
   const blockRules = [
-    notFirstInItem(wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote)),
+    // Job 594: "> " at a bullet's start quotes that paragraph inside the item, as "> " does at a paragraph's start.
+    wrappingInputRule(/^\s*>\s$/, schema.nodes.blockquote),
     notFirstInItem(wrappingInputRule(/^\s*-\s$/, schema.nodes.bullet_list)),
     notFirstInItem(wrappingInputRule(/^(\d+)\.\s$/, schema.nodes.ordered_list, m => ({ order: +m[1] }))),
     // "# " gives level 2 too: the page title is the only level-1 heading.
@@ -307,6 +308,7 @@ function rules(outline = false) {
     rules: [
       ...blockRules,
       inlineCodeRule(),
+      ...markRules(),
       tagRule,
       linkRule,
       webLinkRule,
@@ -448,6 +450,46 @@ function inlineCodeRule() {
   });
   rule.inCodeMark = false;
   return rule;
+}
+
+// Job 594: **text** / __text__ becomes strong and *text* / _text_ becomes em on the closing delimiter, in a paragraph,
+// a heading or a list item alike. The text holds no delimiter character of its kind, no chip or line break (\ufffc),
+// neither starts nor ends with whitespace and doesn't end with a backslash; the opening delimiter follows neither a
+// backslash nor another delimiter character of its kind, and an underscore one no letter or digit (snake_case stays
+// text). Strong comes first, so the second * of a closing ** never makes em. Never in a code block or over inline
+// code (inCodeMark false), nor when the word before the opening delimiter holds "](" or "://" (a URL being typed).
+// Other marks on the text stay; the next typed character gets no such mark.
+function markRules() {
+  const rule = (pattern, size, type) => {
+    const result = new InputRule(pattern, (state, match, start, end) => {
+      const from = start + match[1].length;
+      const $from = state.doc.resolve(from);
+      // Inside a URL being typed ("](https://x?q=*y*" or "https://x/_a_") the delimiters stay text.
+      const word = match.input.slice(0, match.index + match[1].length).split(/\s/).pop();
+      if (/\]\(|:\/\//.test(word)) {
+        return null;
+      }
+      if (!$from.parent.type.allowsMarkType(type) || !noCodeBetween(state, from, end)) {
+        return null;
+      }
+      // The typed character is the last delimiter character; the rest of the closing delimiter is in the doc.
+      const close = end - (size - 1);
+      const mark = type.create();
+      const tr = state.tr.delete(close, end).delete(from, from + size);
+      tr.addMark(from, close - size, mark);
+      return tr.setStoredMarks(mark.removeFromSet(state.doc.resolve(end).marks()));
+    });
+    result.inCodeMark = false;
+    return result;
+  };
+  const strong = schema.marks.strong;
+  const em = schema.marks.em;
+  return [
+    rule(/(^|[^\\*])\*\*([^\s*\ufffc](?:[^*\ufffc]*[^\s*\\\ufffc])?)\*\*$/, 2, strong),
+    rule(/(^|[^\\_\p{L}\p{N}])__([^\s_\ufffc](?:[^_\ufffc]*[^\s_\\\ufffc])?)__$/u, 2, strong),
+    rule(/(^|[^\\*])\*([^\s*\ufffc](?:[^*\ufffc]*[^\s*\\\ufffc])?)\*$/, 1, em),
+    rule(/(^|[^\\_\p{L}\p{N}])_([^\s_\ufffc](?:[^_\ufffc]*[^\s_\\\ufffc])?)_$/u, 1, em),
+  ];
 }
 
 // The text from..to becomes as code (job 354): its characters, a whole link with a source as that source ([x](url)),
@@ -2389,6 +2431,16 @@ export function linkDomJson(markdown) {
 export function typedAtMarkdown(markdown, text) {
   const marked = markedState(markdown);
   return serialize(typeText(marked.state, marked.plugin, text).doc);
+}
+
+/**
+ * Test hook (job 594): the doc, as docJson gives it, after typing text at the ⟦ caret (or over the ⟦ ⟧ selection) of
+ * markdown through the input rules; with outline true in outline mode (outline rules and plugin). DOM-free.
+ */
+export function typedAtJson(markdown, text, outline) {
+  const outlined = outline === true;
+  const marked = markedState(markdown, outlined);
+  return JSON.stringify(typeText(marked.state, marked.plugin, text, outlined).doc.toJSON());
 }
 
 /** Test hook: the markdown after ticking or unticking the index-th task item (0-based, document order) of markdown. DOM-free. */

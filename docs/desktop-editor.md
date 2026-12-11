@@ -68,8 +68,8 @@ bullet's start joins its text to the bullet above (children stay; at the first b
 Alt-ArrowDown swap the bullet with its children with its sibling (one undo step; none at the edges). Pasting plain
 text with two or more non-empty lines (`outlinePaste`, after smart paste's table and link handling) inserts one
 sibling bullet per line at the caret's level (a leading `- `, `* ` or `+ ` is dropped, blank lines too). The block
-input rules don't wrap a bullet's first paragraph (`notFirstInItem`), so typed `# `, fences, `> ` and `[ ] ` stay
-inside the bullet; `list_item` content is `block+` (`schema.js`), so `- ## Heading` and a fenced block under a bullet
+input rules don't wrap a bullet's first paragraph in another list (`notFirstInItem`), so typed `- ` and `1. ` stay
+text (`# `, fences and `[ ] ` act inside the bullet; `> ` quotes it, see Styling in lists); `list_item` content is `block+` (`schema.js`), so `- ## Heading` and a fenced block under a bullet
 parse and save indented two spaces. Prose notes keep every key as before (Alt-ArrowUp is not bound there). The More
 actions item `outline-note` (`Outline note`, `menuitemcheckbox`) shows checked on an outline note and, on a prose
 note, unchecked only while its body is empty; choosing it saves unsaved text first, calls
@@ -77,6 +77,21 @@ note, unchecked only while its body is empty; choosing it saves unsaved text fir
 keys)` (as `keySequenceMarkdown`, outline keymap first; a `type:<text>` key types through the input rules),
 `outlinePastedMarkdown(markdown, text)` (null when the usual paste runs) and `openedJson(markdown, name, outline)`
 (`{outline, markdown, bullets, caretInBullet, dirty}`).
+
+## Styling in lists
+
+Styling in lists (job 594, `view.js` `markRules`): bold and italic are typed the same way in a paragraph, a heading
+and a bullet item (top level or nested, prose and outline mode). On the closing delimiter `**text**` / `__text__`
+becomes `strong` and `*text*` / `_text_` becomes `em`: the delimiters go, other marks on the text stay and the next
+typed character carries no such mark; the note saves as `**text**` / `*text*`. The text holds no delimiter character
+of its kind, no chip or line break, neither starts nor ends with whitespace and doesn't end with a backslash; the
+opening delimiter follows no backslash and no delimiter character of its kind, and `_`/`__` follow no letter or digit,
+so `snake_case_name`, `2 * 3 * 4` and `\*a*` stay text. The strong rules run before the em rules, so the second `*` of
+a closing `**` never makes em. Never in a code block or over inline code (`inCodeMark = false`). `undoInputRule` is
+not bound: Mod-z undoes the conversion with the typing history groups with it. `> ` at the start of a bullet item's first paragraph wraps that
+paragraph in a blockquote inside the item (saved `- > text`, still an outline body); `- ` and `1. ` there stay text.
+Jint test hook: `typedAtJson(markdown, text[, outline])` (as `typedAtMarkdown`, returns the doc JSON as `docJson`
+gives it; `outline` true runs the outline rules and plugin).
 
 ## Collapsed bullets
 

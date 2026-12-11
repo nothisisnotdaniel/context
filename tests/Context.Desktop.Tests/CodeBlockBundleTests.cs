@@ -362,11 +362,12 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
     // The text of the first block that opens with start, up to its matching brace.
     // ---- 290: typing backticks, and text saved as typed (no escapes added) ----
 
-    // 290 AC-1: text typed through the input rules is saved character for character, with no backslash added.
+    // 290 AC-1: text typed through the input rules is saved character for character, with no backslash added. Since
+    // job 594 (AC-2) a typed _c_ is em and saves in the house style, *c*.
     [Theory]
     [InlineData("*a*")]
     [InlineData("**b**")]
-    [InlineData("_c_")]
+    [InlineData("_c_", "*c*")]
     [InlineData("a_b")]
     [InlineData("[x](y)")]
     [InlineData("[x]")]
@@ -379,10 +380,12 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
     [InlineData("a # b")]
     [InlineData("1)")]
     [InlineData("a ` b")]
-    [InlineData("x *a* **b** _c_ a_b [x](y) <http://a> &amp; \\ \\* | ~~~ # 1) ` end")]
-    public void Typed_SavedAsTyped(string typed)
+    [InlineData(
+        "x *a* **b** _c_ a_b [x](y) <http://a> &amp; \\ \\* | ~~~ # 1) ` end",
+        "x *a* **b** *c* a_b [x](y) <http://a> &amp; \\ \\* | ~~~ # 1) ` end")]
+    public void Typed_SavedAsTyped(string typed, string? saved = null)
     {
-        Assert.Equal(typed + "\n", TypedMd(typed));
+        Assert.Equal((saved ?? typed) + "\n", TypedMd(typed));
     }
 
     // 290 AC-2: text typed at a line start is not escaped, nor are the characters around typed text.
