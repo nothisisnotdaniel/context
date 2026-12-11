@@ -2,8 +2,8 @@
 @* The shown day's appointments at the top of the right sidebar (DesktopState.DayAppointments: the calendar files,
    the feed's cached copy and Outlook when it is on, never a download). On today it lists the last past appointment
    and every one not yet past (AppointmentList.Shown), on any other day all of them. The arrows step the day, the
-   heading opens a month calendar (DayPicker) to jump to any day, and Today comes back to today; a click
-   on an appointment asks Main to show its appointment page. Below the list, on every day, how reading Outlook went
+   heading opens a month calendar (DayPicker) to jump to any day, and Today, below everything else and only off
+   today so the arrows never move, comes back to today; a click on an appointment asks Main to show its appointment page. Below the list, on every day, how reading Outlook went
    and the Exchange feed's status from the snapshot's current view (offline or failed; the link is never shown). It
    reads only, and reloads whenever the state changes, keeping the shown rows. *@
 
@@ -12,10 +12,6 @@
         <button type="button" class="day-prev" aria-label="Previous day" title="Previous day" disabled="@(Shown <= First)" @onclick="Previous"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg></button>
         <h2 class="day-appointments-day cut" title="@FullDay"><button type="button" class="day-appointments-open" aria-haspopup="dialog" aria-expanded="@(pickOpen ? "true" : "false")" @ref="openButton" @onclick="TogglePick">@Heading</button></h2>
         <button type="button" class="day-next" aria-label="Next day" title="Next day" disabled="@(Shown >= Last)" @onclick="Next"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg></button>
-        @if (Shown != Today)
-        {
-            <button type="button" class="day-today" title="Back to today" @onclick="BackToToday">Today</button>
-        }
     </div>
     @if (pickOpen)
     {
@@ -74,6 +70,10 @@
                 <p class="red feed">Can't download the Exchange calendar (@DesktopText.OneLine(current.Reason ?? string.Empty)).</p>
             }
         }
+    }
+    @if (Shown != Today)
+    {
+        <button type="button" class="day-today" title="Back to today" @onclick="BackToToday">Today</button>
     }
 </section>
 

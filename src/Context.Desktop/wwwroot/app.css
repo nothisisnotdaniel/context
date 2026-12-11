@@ -3268,9 +3268,11 @@ ul.search-pop-hits mark {
     outline-offset: 1px;
 }
 
-/* Back to today, shown only off today: a small text button after the arrows. */
+/* Back to today, shown only off today: a small text button on its own line below the appointments. */
 .day-appointments .day-today {
     background: none;
+    display: block;
+    margin: 6px auto 0;
     border: 1px solid var(--line);
     border-radius: 4px;
     color: var(--text);
