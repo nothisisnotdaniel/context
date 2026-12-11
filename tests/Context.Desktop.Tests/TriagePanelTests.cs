@@ -513,7 +513,7 @@ public sealed class TriagePanelTests : IDisposable
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
-        Assert.Equal("Triage", cut.Find(".notes-bar-buttons button.triage-open").GetAttribute("aria-label"));
+        Assert.Equal("Triage", cut.Find(".activity-strip button.triage-open").GetAttribute("aria-label"));
         await StaleClick.ClickAsync(cut, "button.triage-open");
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".triage-panel .triage-item")), Wait);
 

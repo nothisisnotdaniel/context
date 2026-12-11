@@ -32,7 +32,7 @@ public sealed class EditingFlowTests : IDisposable
         Assert.Empty(cut.FindAll(".current-region p.no-note"));
         Assert.Equal("# Plan\n", js.MountedText());
         Assert.Equal(
-            ["notes-region", "sidebar-resizer left-resizer", "current-region", "sidebar-resizer right-resizer", "todos-region"],
+            ["activity-strip", "notes-region", "sidebar-resizer left-resizer", "current-region", "sidebar-resizer right-resizer", "todos-region"],
             cut.Find(".layout").Children.Select(c => c.ClassName ?? string.Empty).ToArray());
     }
 
@@ -312,7 +312,7 @@ public sealed class EditingFlowTests : IDisposable
 
         if (button)
         {
-            await StaleClick.ClickAsync(cut, ".notes-region button.tags-open");
+            await StaleClick.ClickAsync(cut, ".activity-strip button.tags-open");
         }
         else
         {
@@ -360,7 +360,7 @@ public sealed class EditingFlowTests : IDisposable
     {
         data.WriteNote("Plan", "# Plan\n\n#work\n");
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await StaleClick.ClickAsync(cut, ".notes-region button.tags-open");
+        await StaleClick.ClickAsync(cut, ".activity-strip button.tags-open");
         cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".tags-panel").TextContent, StringComparison.Ordinal), Wait);
         await StaleClick.FireAsync(cut, () => TagButton(cut, "#work"), e => e.ClickAsync(new MouseEventArgs()));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".tag-panel")), Wait);
@@ -402,7 +402,7 @@ public sealed class EditingFlowTests : IDisposable
             await Open(cut, js, "Plan");
         }
 
-        await StaleClick.ClickAsync(cut, ".notes-region button.tags-open");
+        await StaleClick.ClickAsync(cut, ".activity-strip button.tags-open");
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".tag-list button")), Wait);
         await StaleClick.FireAsync(cut, () => TagButton(cut, "#work"), e => e.ClickAsync(new MouseEventArgs()));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".tag-panel .note-button")), Wait);
