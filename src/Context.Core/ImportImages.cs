@@ -295,7 +295,7 @@ internal static class ImportImages
     {
         if (windows)
         {
-            return full.Length >= 3 && char.IsAsciiLetter(full[0]) && full[1] == ':' && full[2] is '\\' or '/';
+            return full.Length >= 3 && char.IsAsciiLetter(full[0]) && full[1] == ':' && full[2] is ('\\' or '/');
         }
 
         return full.StartsWith('/') && !full.StartsWith("//", StringComparison.Ordinal) && AutofsHost(full) is null;
@@ -330,11 +330,12 @@ internal static class ImportImages
         return AutofsHost(full);
     }
 
-    // "/net/<host>" or "/network/<host>" (lower-cased prefix) for a path under /net or /Network in any case; "/net"
-    // itself counts too (host empty). Null for any other path.
+    // "<prefix>/<host>" (lower-cased prefix) for a path under /net or /Network in any case, also under the data
+    // volume's /System/Volumes/Data/net and /System/Volumes/Data/Network (macOS 10.15+ keeps the autofs triggers
+    // there); the prefix itself counts too (host empty). Null for any other path.
     private static string? AutofsHost(string full)
     {
-        foreach (string prefix in new[] { "/net", "/network" })
+        foreach (string prefix in new[] { "/net", "/network", "/system/volumes/data/net", "/system/volumes/data/network" })
         {
             if (full.Equals(prefix, StringComparison.OrdinalIgnoreCase))
             {

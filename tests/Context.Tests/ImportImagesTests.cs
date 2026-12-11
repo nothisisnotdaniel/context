@@ -179,6 +179,9 @@ public sealed class ImportImagesTests
     [InlineData("/NET/attacker.example/a.png", false, false)]
     [InlineData("/Net", false, false)]
     [InlineData("/network/x/a.png", false, false)]
+    [InlineData("/System/Volumes/Data/net/attacker.example/a.png", false, false)]
+    [InlineData("/system/volumes/data/NETWORK/x/a.png", false, false)]
+    [InlineData("/System/Volumes/Data/Users/me/a.png", false, true)]
     [InlineData("pics/a.png", false, false)]
     public void IsAllowedPath_FromALocalFolder(string full, bool windows, bool allowed)
     {
