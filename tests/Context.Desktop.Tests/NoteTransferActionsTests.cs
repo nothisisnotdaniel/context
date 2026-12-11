@@ -9,6 +9,9 @@ public sealed class NoteTransferActionsTests : IDisposable
 
     private static readonly byte[] Bom = [0xEF, 0xBB, 0xBF];
 
+    // 597: the bound for an import that must not block on a FIFO image.
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+
     private readonly DesktopFixture data = new();
 
     public NoteTransferActionsTests()
@@ -456,6 +459,288 @@ public sealed class NoteTransferActionsTests : IDisposable
         Assert.False(Directory.Exists(data.Outside("missing")));
         Assert.False(File.Exists("Copy.md"));
     }
+
+    // 597 AC-1, AC-8: the three image forms are copied (byte-equal, clash -2) and only their destinations rewritten;
+    // the source and its images keep their bytes and times, and no history version is written.
+    [Fact]
+    public async Task ImportNote_Images_CopiedAndRewritten()
+    {
+        data.WriteNote("Other", "x\n");
+        await data.RefreshAsync();
+        Assert.Equal("pic.png", data.Actions!.Attachments.Add("Other", "pic.png", Png(9)).Name);
+        Directory.CreateDirectory(data.Outside("img"));
+        string pic = Image("img/pic.png", Png(1));
+        string my = Image("img/My Pic.jpg", Jpeg(2));
+        string other = Image("img/other pic.webp", WebP(3));
+        DateTime stamp = new(2026, 10, 1, 8, 0, 0, DateTimeKind.Utc);
+        foreach (string file in new[] { pic, my, other })
+        {
+            File.SetLastWriteTimeUtc(file, stamp);
+        }
+
+        byte[] bytes = [.. Bom, .. Encoding.UTF8.GetBytes(
+            "# Plan\r\n![a](img/pic.png)\r\n![b](./img/My%20Pic.jpg \"t\")\r\n![c](<img/other pic.webp>)\r\n"), 0xFF];
+        string source = Source("Plan.md", bytes);
+        File.SetLastWriteTimeUtc(source, stamp);
+
+        ActionResult result = await data.Actions.ImportNote(source, null);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal("Imported Plan." + Hint + source + " Copied 3 of 3 images.", result.Text);
+        byte[] expected = [.. Bom, .. Encoding.UTF8.GetBytes(
+            "# Plan\r\n![a](.attachments/pic-2.png)\r\n![b](.attachments/My-Pic.jpg \"t\")\r\n![c](.attachments/other-pic.webp)\r\n"), 0xFF];
+        string plan = Path.Combine(data.Root, "Plan.md");
+        Assert.Equal(expected, File.ReadAllBytes(plan));
+        string folder = Path.Combine(data.Root, NoteAttachments.FolderName);
+        Assert.Equal(Png(1), File.ReadAllBytes(Path.Combine(folder, "pic-2.png")));
+        Assert.Equal(Jpeg(2), File.ReadAllBytes(Path.Combine(folder, "My-Pic.jpg")));
+        Assert.Equal(WebP(3), File.ReadAllBytes(Path.Combine(folder, "other-pic.webp")));
+        Assert.Equal(Png(9), File.ReadAllBytes(Path.Combine(folder, "pic.png")));
+
+        IReadOnlyList<string> sources = NoteAttachments.ImageSources(Encoding.UTF8.GetString(File.ReadAllBytes(plan)));
+        Assert.Equal([".attachments/pic-2.png", ".attachments/My-Pic.jpg", ".attachments/other-pic.webp"], sources);
+        foreach (string src in sources)
+        {
+            Assert.NotNull(data.Actions.Attachments.TryResolve("Plan", src));
+        }
+
+        Assert.Equal(bytes, File.ReadAllBytes(source));
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(source));
+        Assert.Equal(Png(1), File.ReadAllBytes(pic));
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(pic));
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(my));
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(other));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteHistory.FolderName)));
+        Assert.Empty(Directory.GetFiles(folder, "*.tmp"));
+    }
+
+    // 597 AC-2: a fully qualified path and a ".." path are copied the same way.
+    [Fact]
+    public async Task ImportNote_AbsoluteAndParentPaths_Copied()
+    {
+        Directory.CreateDirectory(data.Outside("notes"));
+        Directory.CreateDirectory(data.Outside("pics"));
+        string gif = Image("pics/b.gif", Gif(2));
+        Image("pics/a.png", Png(1));
+        string source = Source("notes/Plan.md", Encoding.UTF8.GetBytes($"![a](../pics/a.png)\n![b](<{gif}>)\n"));
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal("Imported Plan." + Hint + source + " Copied 2 of 2 images.", result.Text);
+        Assert.Equal("![a](.attachments/a.png)\n![b](.attachments/b.gif)\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.Equal(Gif(2), File.ReadAllBytes(Path.Combine(data.Root, NoteAttachments.FolderName, "b.gif")));
+    }
+
+    // 597 AC-3: one file named twice, spelled differently, is stored once and both references point to it.
+    [Fact]
+    public async Task ImportNote_SameFileTwice_StoredOnce()
+    {
+        Directory.CreateDirectory(data.Outside("img"));
+        Image("img/pic.png", Png(1));
+        string source = Source("Plan.md", Encoding.UTF8.GetBytes("![a](img/pic.png) ![b](./img/../img/pic.png)\n"));
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal("Imported Plan." + Hint + source + " Copied 1 of 1 images.", result.Text);
+        Assert.Equal("![a](.attachments/pic.png) ![b](.attachments/pic.png)\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.Equal(["pic.png"], Directory.GetFiles(Path.Combine(data.Root, NoteAttachments.FolderName)).Select(f => Path.GetFileName(f)));
+    }
+
+    // 597 AC-4, AC-6: URLs, code, other syntaxes are no local images: the note is stored byte-exact with today's line.
+    [Fact]
+    public async Task ImportNote_NoLocalImages_TodaysLineAndBytes()
+    {
+        Directory.CreateDirectory(data.Outside("img"));
+        Image("img/x.png", Png(1));
+        byte[] bytes = Encoding.UTF8.GetBytes(
+            "![u](https://example.com/img/x.png) ![d](data:image/png;base64,AA) ![f](file:///img/x.png)\r\n"
+            + "`![s](img/x.png)`\r\n```\r\n![c](img/x.png)\r\n```\r\n![r][id] <img src=\"img/x.png\"> ![[img/x.png]]\r\n\r\n[id]: img/x.png\r\n");
+        string source = Source("Plan.md", bytes);
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal("Imported Plan." + Hint + source, result.Text);
+        Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(data.Root, "Plan.md")));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteAttachments.FolderName)));
+    }
+
+    // 597 AC-4: missing, a directory, empty, over 10 MB, SVG, PDF and a renamed file are left as written.
+    [Fact]
+    public async Task ImportNote_UnusableImages_LeftAsWritten()
+    {
+        Directory.CreateDirectory(data.Outside("img"));
+        Directory.CreateDirectory(data.Outside("img/dir.png"));
+        Image("img/empty.png", []);
+        byte[] big = new byte[NoteAttachments.MaxBytes + 1];
+        Png(1).CopyTo(big, 0);
+        Image("img/big.png", big);
+        Image("img/v.svg", Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"));
+        Image("img/d.pdf", Encoding.UTF8.GetBytes("%PDF-1.4\n"));
+        Image("img/renamed.jpg", Png(2));
+        Image("img/text.png", Encoding.UTF8.GetBytes("not an image"));
+        byte[] bytes = Encoding.UTF8.GetBytes(
+            "![](img/none.png) ![](img/dir.png) ![](img/empty.png) ![](img/big.png) ![](img/v.svg) ![](img/d.pdf) "
+            + "![](img/renamed.jpg) ![](img/text.png)\n");
+        string source = Source("Plan.md", bytes);
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal("Imported Plan." + Hint + source + " Copied 0 of 8 images.", result.Text);
+        Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(data.Root, "Plan.md")));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteAttachments.FolderName)));
+    }
+
+    // 597 AC-4: a FIFO named as an image reports length 0, so it is never opened and the import does not block.
+    [Fact]
+    public async Task ImportNote_FifoImage_LeftWithoutBlocking()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string fifo = data.Outside("pipe.png");
+        using (System.Diagnostics.Process mkfifo = System.Diagnostics.Process.Start("mkfifo", fifo))
+        {
+            mkfifo.WaitForExit();
+        }
+
+        byte[] bytes = Encoding.UTF8.GetBytes("![p](pipe.png)\n");
+        string source = Source("Plan.md", bytes);
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null).WaitAsync(Wait);
+
+        Assert.Equal("Imported Plan." + Hint + source + " Copied 0 of 1 images.", result.Text);
+        Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(data.Root, "Plan.md")));
+    }
+
+    // 597 AC-5: at most 100 distinct files are copied; the rest stay as written.
+    [Fact]
+    public async Task ImportNote_OverTheCap_RestLeftAsWritten()
+    {
+        Directory.CreateDirectory(data.Outside("img"));
+        StringBuilder text = new StringBuilder();
+        for (int k = 1; k <= NoteAttachments.MaxLinkedNames + 1; k++)
+        {
+            Image($"img/p{k}.png", Png((byte)k));
+            text.Append($"![](img/p{k}.png)\n");
+        }
+
+        string source = Source("Plan.md", Encoding.UTF8.GetBytes(text.ToString()));
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal("Imported Plan." + Hint + source + " Copied 100 of 101 images.", result.Text);
+        Assert.Equal(100, Directory.GetFiles(Path.Combine(data.Root, NoteAttachments.FolderName)).Length);
+        string stored = File.ReadAllText(Path.Combine(data.Root, "Plan.md"));
+        Assert.Contains("![](.attachments/p100.png)\n", stored, StringComparison.Ordinal);
+        Assert.EndsWith("![](img/p101.png)\n", stored, StringComparison.Ordinal);
+    }
+
+    // 597 AC-6: Replace copies the same way; the replaced note's old attachments stay.
+    [Fact]
+    public async Task ImportNote_Replace_CopiesAndKeepsOldAttachments()
+    {
+        data.WriteNote("Plan", "![o](.attachments/old.png)\n");
+        await data.RefreshAsync();
+        Assert.Equal("old.png", data.Actions!.Attachments.Add("Plan", "old.png", Png(7)).Name);
+        Image("new.png", Png(1));
+        string source = Source("Plan.md", Encoding.UTF8.GetBytes("![n](new.png)\n"));
+
+        ActionResult result = await data.Actions.ImportNote(source, new Confirmation());
+
+        Assert.Equal("Replaced Plan." + Hint + source + " Copied 1 of 1 images.", result.Text);
+        Assert.Equal("![n](.attachments/new.png)\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.Equal(Png(7), File.ReadAllBytes(Path.Combine(data.Root, NoteAttachments.FolderName, "old.png")));
+    }
+
+    // 597 AC-7: when writing the rewritten note fails, the note keeps the source bytes and the stored images go.
+    [Fact]
+    public async Task ImportNote_RewriteFails_KeepsSourceBytesRemovesImages()
+    {
+        Image("a.png", Png(1));
+        Image("b.png", Png(2));
+        byte[] bytes = Encoding.UTF8.GetBytes("![a](a.png) ![b](b.png)\n");
+        string source = Source("Plan.md", bytes);
+        await data.RefreshAsync();
+        int saves = 0;
+        data.Notes!.BeforeSaveMove = () =>
+        {
+            if (++saves == 2)
+            {
+                throw new IOException("disk full /secret/path");
+            }
+        };
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal("Imported Plan." + Hint + source + " Couldn't copy its images.", result.Text);
+        Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(data.Root, "Plan.md")));
+        Assert.Empty(Directory.GetFiles(Path.Combine(data.Root, NoteAttachments.FolderName)));
+        Assert.Empty(Directory.GetFiles(data.Root, "*.tmp"));
+    }
+
+    // 597 AC-7: an .attachments folder that can't be written (Unix): the note keeps the source bytes, nothing is left.
+    [Fact]
+    public async Task ImportNote_AttachmentsReadOnly_KeepsSourceBytes()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = Path.Combine(data.Root, NoteAttachments.FolderName);
+        Directory.CreateDirectory(folder);
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            Image("a.png", Png(1));
+            byte[] bytes = Encoding.UTF8.GetBytes("![a](a.png)\n");
+            string source = Source("Plan.md", bytes);
+            await data.RefreshAsync();
+
+            ActionResult result = await data.Actions!.ImportNote(source, null);
+
+            Assert.Equal("Imported Plan." + Hint + source + " Couldn't copy its images.", result.Text);
+            Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(data.Root, "Plan.md")));
+            Assert.Empty(Directory.GetFileSystemEntries(folder));
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    // 597 AC-8: a sensitive name is refused before any image is read or stored.
+    [Fact]
+    public async Task ImportNote_SensitiveName_NoImageStored()
+    {
+        data.WriteSensitive("Secret", "sealed\n");
+        Image("a.png", Png(1));
+        string source = Source("Secret.md", Encoding.UTF8.GetBytes("![a](a.png)\n"));
+
+        await ImportRefused(source, "Secret is sensitive. Nothing was imported.", confirmed: new Confirmation());
+
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteAttachments.FolderName)));
+    }
+
+    private string Image(string name, byte[] bytes) => Source(name, bytes);
+
+    private static byte[] Png(byte tail) => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, tail];
+
+    private static byte[] Jpeg(byte tail) => [0xFF, 0xD8, 0xFF, 0xE0, tail];
+
+    private static byte[] Gif(byte tail) => [.. "GIF89a"u8.ToArray(), tail];
+
+    private static byte[] WebP(byte tail) => [.. "RIFF"u8.ToArray(), 4, 0, 0, 0, .. "WEBP"u8.ToArray(), tail];
 
     // No answer carries an exception's message (AC-3): the texts are the fixed ones asserted above, and every
     // refusal leaves the data folder as it was.

@@ -421,6 +421,15 @@ public sealed class NoteAttachmentsTests : IDisposable
         Assert.Equal([".attachments/a.png", ".attachments/b.gif", ".attachments/i1.jpg"], sources.Take(3));
     }
 
+    // 597 AC-1: an image with a title (kept by an import) is still an image source.
+    [Fact]
+    public void ImageSources_ImageWithTitle_Listed()
+    {
+        string text = "![b](.attachments/my-pic.jpg \"t\") ![c](.attachments/c.png)";
+
+        Assert.Equal([".attachments/my-pic.jpg", ".attachments/c.png"], NoteAttachments.ImageSources(text));
+    }
+
     // AC-11
     [Fact]
     public void LinkedNames_DistinctOrdinal_ImageAndPlainLinks()

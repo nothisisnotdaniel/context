@@ -1348,6 +1348,40 @@ internal sealed class NoteStore
         return content;
     }
 
+    /// <summary>
+    /// Reads one image an imported file references (job 597), at most <see cref="NoteAttachments.MaxBytes"/>, without
+    /// changing it, by the <see cref="ReadImport"/> rules: a missing file or a directory throws
+    /// <see cref="FileNotFoundException"/>; a file that reports length 0 (empty, a FIFO, a device) is never opened and
+    /// throws <see cref="SpecialImportFileException"/>; a larger one throws <see cref="InvalidDataException"/>; one
+    /// that can't be read throws <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>.
+    /// </summary>
+    public static byte[] ReadImportImage(string path)
+    {
+        FileInfo info = new FileInfo(path);
+        if (!info.Exists)
+        {
+            throw new FileNotFoundException("No such file.");
+        }
+
+        if (info.Length == 0)
+        {
+            throw new SpecialImportFileException();
+        }
+
+        if (info.Length > NoteAttachments.MaxBytes)
+        {
+            throw new InvalidDataException("Too large.");
+        }
+
+        byte[] content = BoundedFile.Read(path, NoteAttachments.MaxBytes);
+        if (content.Length == 0)
+        {
+            throw new SpecialImportFileException();
+        }
+
+        return content;
+    }
+
     // Resolves symbolic links in the part of the path that exists, from the top down; the rest is kept as is.
     private static string RealPath(string fullPath, int depth = 0)
     {

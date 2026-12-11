@@ -2841,10 +2841,12 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(File.ReadAllText(Path.Combine(root, ProgramFile)), @"\bnew " + name + @"\b"));
     }
 
-    // 139 AC-10: the Core calls that read an import source and write an export copy are named only in DesktopActions.cs.
+    // 139 AC-10, 597 AC-9: the Core calls that read an import source (and its images) and write an export copy are named
+    // only in DesktopActions.cs.
     [Theory]
     [InlineData("WritePlainCopy")]
     [InlineData("ReadImport")]
+    [InlineData("ReadImportImage")]
     public void Sources_NameTheTransferCallsOnlyInDesktopActions(string call)
     {
         string root = RepoFiles.Root();
