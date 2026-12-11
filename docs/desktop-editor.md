@@ -100,3 +100,10 @@ names no collapsible item is ignored) and, after every transaction that changes 
 once with the sorted JSON array. Jint test hooks: `collapseJson(markdown, collapsed, keys, outline)` (keys as
 `outlineKeySequenceMarkdown`, plus `toggle:<path>`; `{handled, markdown, collapsed, parents, caret, dirty, changes,
 reported}`) and `listItemViewTest`.
+
+## Forward delete
+
+Job 596: Del on an empty paragraph that is not inside a list item and has a block after it (`deleteEmptyLine` in
+`editorKeys`, ahead of `baseKeymap`) removes only that paragraph in one undo step and puts the caret at the start of
+the next block's first textblock, so a list below keeps its first bullet. Every other Del (text, a selection, the
+last block, a code block, an empty paragraph in a list item, outline notes) is still `baseKeymap`'s.
