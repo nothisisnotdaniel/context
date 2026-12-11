@@ -151,10 +151,53 @@ public sealed class ImportImagesTests
     [InlineData("\\\\?\\C:\\a.png")]
     [InlineData("\\\\.\\pipe\\x.png")]
     [InlineData("/net/attacker.example/s/a.png")]
+    [InlineData("/NET/attacker.example/s/a.png")]
+    [InlineData("/Network/Servers/attacker.example/a.png")]
+    [InlineData("\\??\\UNC\\attacker.example\\s\\a.png")]
+    [InlineData("\\??\\C:\\a.png")]
+    [InlineData("\\??\\GLOBALROOT\\Device\\x.png")]
+    [InlineData("/??/UNC/attacker.example/s/a.png")]
     public void ResolvePath_NetworkPath_Null(string destination)
     {
-        Assert.True(ImportImages.IsNetworkPath(destination));
         Assert.Null(ImportImages.ResolvePath(Path.GetTempPath(), destination));
+    }
+
+    // Review round 2 (security 1, 2): the allow-list, with both OS rules checked on every OS.
+    [Theory]
+    [InlineData("C:\\pics\\a.png", true, true)]
+    [InlineData("c:/pics/a.png", true, true)]
+    [InlineData("\\??\\UNC\\attacker.example\\s\\a.png", true, false)]
+    [InlineData("\\??\\C:\\a.png", true, false)]
+    [InlineData("\\\\?\\C:\\a.png", true, false)]
+    [InlineData("\\\\.\\pipe\\a.png", true, false)]
+    [InlineData("\\\\attacker.example\\s\\a.png", true, false)]
+    [InlineData("\\pics\\a.png", true, false)]
+    [InlineData("/Users/me/a.png", false, true)]
+    [InlineData("/netx/a.png", false, true)]
+    [InlineData("//attacker.example/s/a.png", false, false)]
+    [InlineData("/net/attacker.example/a.png", false, false)]
+    [InlineData("/NET/attacker.example/a.png", false, false)]
+    [InlineData("/Net", false, false)]
+    [InlineData("/network/x/a.png", false, false)]
+    [InlineData("pics/a.png", false, false)]
+    public void IsAllowedPath_FromALocalFolder(string full, bool windows, bool allowed)
+    {
+        string folder = windows ? "C:\\notes" : "/Users/me/notes";
+
+        Assert.Equal(allowed, ImportImages.IsAllowedPath(full, folder, windows));
+    }
+
+    // Review round 2 (security 1): a source on a share may name images on that same share only, on both OS rules.
+    [Theory]
+    [InlineData("\\\\host\\s\\img\\a.png", "\\\\HOST\\s\\notes", true, true)]
+    [InlineData("\\\\other\\s\\a.png", "\\\\host\\s\\notes", true, false)]
+    [InlineData("\\\\host\\t\\a.png", "\\\\host\\s\\notes", true, false)]
+    [InlineData("\\??\\UNC\\host\\s\\a.png", "\\\\host\\s\\notes", true, false)]
+    [InlineData("/net/host/s/a.png", "/NET/host/notes", false, true)]
+    [InlineData("/net/other/s/a.png", "/net/host/notes", false, false)]
+    public void IsAllowedPath_FromAShare(string full, string folder, bool windows, bool allowed)
+    {
+        Assert.Equal(allowed, ImportImages.IsAllowedPath(full, folder, windows));
     }
 
     // Review round 1 (security 1): ".." from a local folder never ends on /net; local paths resolve.
@@ -167,10 +210,11 @@ public sealed class ImportImagesTests
         Assert.Equal(Path.Combine(folder, "p.png"), ImportImages.ResolvePath(folder, "./p.png"));
         string absolute = Path.Combine(Path.GetTempPath(), "p.png");
         Assert.Equal(absolute, ImportImages.ResolvePath(folder, absolute));
-        Assert.False(ImportImages.IsNetworkPath(absolute));
+        Assert.True(ImportImages.IsLocalPath(absolute, OperatingSystem.IsWindows()));
         if (!OperatingSystem.IsWindows())
         {
             Assert.Null(ImportImages.ResolvePath("/x", "../net/host/s/a.png"));
+            Assert.Null(ImportImages.ResolvePath("/x", "../NET/host/s/a.png"));
         }
     }
 

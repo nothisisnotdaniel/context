@@ -307,9 +307,10 @@ destination is unescaped and percent-decoded as UTF-8 (kept as written when that
 HTML `<img>` and Obsidian `![[x]]` are left alone. Alt and title are at most 1000 bytes, a destination 4096, and the
 bytes looked at stay within 16 x the file's length + 1 MB (past it the rest is left as written), so a crafted file
 is scanned in linear time. `ImportImages.ResolvePath` resolves each destination against the source's folder (a fully
-qualified path as is; `..` resolved) and never touches a network or device path (`IsNetworkPath`: two leading
-slashes in any mix of `/` and `\`, so UNC, `\\?\`, `\\.\`, and macOS autofs `/net/`; a relative path may end on
-the network only on the share or host the source itself is on); distinct full paths are tried in order, at most
+qualified path as is; `..` resolved) with string work only, then keeps it only by an allow-list (`IsAllowedPath`):
+a local path (Windows `C:\…`/`C:/…`; elsewhere one leading `/`, not under `/net` or `/Network` in any case, where
+macOS autofs mounts the named host), or a file on the same share or autofs host as the source itself. UNC, `//host`,
+`\\?\`, `\\.\`, `\??\` and every other form (beyond that same share) are never touched. Distinct full paths are tried in order, at most
 `MaxLinkedNames` (100). A file is
 read only when its name has an image extension (`png`, `jpg`, `jpeg`, `gif`, `webp`), through
 `NoteStore.ReadImportImage` (the `ReadImport` rules with the 10 MB `NoteAttachments.MaxBytes`: missing, a directory,

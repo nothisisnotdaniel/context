@@ -227,16 +227,21 @@ internal static class ImportImages
 
     /// <summary>
     /// The full path of <paramref name="destination"/>: a fully qualified path as is, else relative to
-    /// <paramref name="folder"/> (<c>..</c> and <c>./</c> resolved). <c>null</c>, without any file-system call, for a
-    /// network or device path (<see cref="IsNetworkPath"/>), a rooted path that is not fully qualified (Windows
-    /// <c>\x</c>, <c>C:x</c>), a relative one that ends on the network outside the share or host
-    /// <paramref name="folder"/> is on (any network path when the folder is local), and a path that is not valid.
+    /// <paramref name="folder"/> (<c>..</c> and <c>./</c> resolved). Only string work happens here, never a file-system
+    /// call. The result is an allow-list (<see cref="IsAllowedPath"/>): a local path (Windows <c>C:\…</c>; elsewhere a
+    /// single leading <c>/</c>, not under <c>/net</c> or <c>/Network</c>, any case), or a file on the very share or
+    /// autofs host <paramref name="folder"/> itself is on. Everything else is <c>null</c>: UNC, <c>//host</c>,
+    /// <c>\\?\</c>, <c>\\.\</c>, <c>\??\</c>, a rooted path that is not fully qualified (<c>\x</c>, <c>C:x</c>), and a
+    /// path that is not valid.
     /// </summary>
     public static string? ResolvePath(string folder, string destination)
     {
         try
         {
-            if (IsNetworkPath(destination))
+            // As written, two leading slashes in any mix (UNC, //host, \\?\, \\.\) or \??\ are refused on every OS,
+            // before GetFullPath could fold them into something that looks local.
+            string slashed = destination.Replace('\\', '/');
+            if (slashed.StartsWith("//", StringComparison.Ordinal) || IsDevicePrefix(destination))
             {
                 return null;
             }
@@ -255,14 +260,7 @@ internal static class ImportImages
                 full = Path.GetFullPath(Path.Combine(folder, destination));
             }
 
-            // A file imported from a share may name images next to it on that same share, never on another host.
-            if (IsNetworkPath(full)
-                && !string.Equals(NetworkRoot(full), NetworkRoot(folder), StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
-
-            return full;
+            return IsAllowedPath(full, folder, OperatingSystem.IsWindows()) ? full : null;
         }
         catch (Exception)
         {
@@ -271,33 +269,87 @@ internal static class ImportImages
     }
 
     /// <summary>
-    /// True for a path that can reach another machine or a device: it starts with two slashes in any mix of
-    /// <c>/</c> and <c>\</c> (UNC <c>\\host\share</c>, <c>//host/share</c>, <c>\\?\</c>, <c>\\.\</c>), or it is
-    /// under macOS autofs <c>/net/</c> (mounted from the named host on first access). Looking at such a path at all
-    /// (even its length) may open a network connection, so it is never touched.
+    /// True when the full path <paramref name="full"/> may be looked at for an import from <paramref name="folder"/>:
+    /// <see cref="IsLocalPath"/>, or a share file (<see cref="ShareRoot"/>) on the same share or autofs host as
+    /// <paramref name="folder"/> (ignoring case). <paramref name="windows"/> picks the rules, so both are tested on
+    /// every OS.
     /// </summary>
-    public static bool IsNetworkPath(string path)
+    public static bool IsAllowedPath(string full, string folder, bool windows)
     {
-        string slashed = path.Replace('\\', '/');
-        return slashed.StartsWith("//", StringComparison.Ordinal)
-            || slashed.StartsWith("/net/", StringComparison.Ordinal)
-            || string.Equals(slashed, "/net", StringComparison.Ordinal);
-    }
-
-    // "//host/share" of a UNC path, "/net/host" of an autofs path (slashes normalized); null for a local path.
-    private static string? NetworkRoot(string path)
-    {
-        if (!IsNetworkPath(path))
+        if (IsLocalPath(full, windows))
         {
-            return null;
+            return true;
         }
 
+        string? root = ShareRoot(full, windows);
+        return root is not null
+            && string.Equals(root, ShareRoot(folder, windows), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// True for a local full path: on Windows a drive letter, <c>:</c> and a separator (<c>C:\</c>, <c>C:/</c>) and no
+    /// <c>\??\</c>-style prefix; elsewhere one leading <c>/</c> (not <c>//</c>) and not <c>/net</c> or
+    /// <c>/Network</c> or below them, in any case (macOS autofs mounts the named host there on first access).
+    /// </summary>
+    public static bool IsLocalPath(string full, bool windows)
+    {
+        if (windows)
+        {
+            return full.Length >= 3 && char.IsAsciiLetter(full[0]) && full[1] == ':' && full[2] is '\\' or '/';
+        }
+
+        return full.StartsWith('/') && !full.StartsWith("//", StringComparison.Ordinal) && AutofsHost(full) is null;
+    }
+
+    // Any device or NT prefix (\\?\, \\.\, \??\) in any mix of slashes: never resolved at all.
+    private static bool IsDevicePrefix(string path)
+    {
         string slashed = path.Replace('\\', '/');
-        int skip = slashed.StartsWith("//", StringComparison.Ordinal) ? 2 : "/net/".Length;
-        string[] parts = slashed[Math.Min(skip, slashed.Length)..].Split('/');
-        return skip == 2
-            ? "//" + parts[0] + "/" + (parts.Length > 1 ? parts[1] : string.Empty)
-            : "/net/" + parts[0];
+        return slashed.StartsWith("//?/", StringComparison.Ordinal)
+            || slashed.StartsWith("//./", StringComparison.Ordinal)
+            || slashed.StartsWith("/??/", StringComparison.Ordinal);
+    }
+
+    // The share a full path is on, as "//host/share" (Windows UNC, not \\?\ or \\.\) or "/net/host" (autofs, any
+    // case, also /Network/...); null for anything else.
+    private static string? ShareRoot(string full, bool windows)
+    {
+        if (windows)
+        {
+            if (!full.StartsWith(@"\\", StringComparison.Ordinal) || IsDevicePrefix(full))
+            {
+                return null;
+            }
+
+            string[] parts = full[2..].Split('\\', '/');
+            return parts.Length >= 2 && parts[0].Length > 0 && parts[1].Length > 0
+                ? "//" + parts[0] + "/" + parts[1]
+                : null;
+        }
+
+        return AutofsHost(full);
+    }
+
+    // "/net/<host>" or "/network/<host>" (lower-cased prefix) for a path under /net or /Network in any case; "/net"
+    // itself counts too (host empty). Null for any other path.
+    private static string? AutofsHost(string full)
+    {
+        foreach (string prefix in new[] { "/net", "/network" })
+        {
+            if (full.Equals(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return prefix + "/";
+            }
+
+            if (full.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                string rest = full[(prefix.Length + 1)..];
+                int slash = rest.IndexOf('/');
+                return prefix + "/" + (slash < 0 ? rest : rest[..slash]);
+            }
+        }
+
+        return null;
     }
 
     // Parses an image at start ("!["). True when it is one; image is null when its destination has a scheme or is
