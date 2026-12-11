@@ -304,8 +304,13 @@ in the main status line.
 `![alt](dest)`, `![alt](dest "title")` and `![alt](<dest>)` outside fenced code (```` ``` ````, `~~~`) and code
 spans whose destination has no URL scheme (two or more characters and `:`, so `C:\`/`C:/` is a path); the
 destination is unescaped and percent-decoded as UTF-8 (kept as written when that fails). Reference-style images,
-HTML `<img>` and Obsidian `![[x]]` are left alone. Each destination resolves against the source's folder (a fully
-qualified path as is; `..` resolved); distinct full paths are tried in order, at most `MaxLinkedNames` (100). A file is
+HTML `<img>` and Obsidian `![[x]]` are left alone. Alt and title are at most 1000 bytes, a destination 4096, and the
+bytes looked at stay within 16 x the file's length + 1 MB (past it the rest is left as written), so a crafted file
+is scanned in linear time. `ImportImages.ResolvePath` resolves each destination against the source's folder (a fully
+qualified path as is; `..` resolved) and never touches a network or device path (`IsNetworkPath`: two leading
+slashes in any mix of `/` and `\`, so UNC, `\\?\`, `\\.\`, and macOS autofs `/net/`; a relative path may end on
+the network only on the share or host the source itself is on); distinct full paths are tried in order, at most
+`MaxLinkedNames` (100). A file is
 read only when its name has an image extension (`png`, `jpg`, `jpeg`, `gif`, `webp`), through
 `NoteStore.ReadImportImage` (the `ReadImport` rules with the 10 MB `NoteAttachments.MaxBytes`: missing, a directory,
 length 0 (empty, FIFO, device) never opened, larger refused) and only when `Sniff` gives an image; then

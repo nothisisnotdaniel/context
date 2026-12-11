@@ -451,8 +451,9 @@ internal sealed class NoteAttachments
 
     /// <summary>
     /// The distinct image sources in <paramref name="text"/> that follow <c>](</c> and are <c>.attachments/&lt;name&gt;)</c>
-    /// (or, job 597, <c>.attachments/&lt;name&gt;</c> and a space, as before a title) with a name of the stored shape (<see cref="IsStoredName"/>) and an image extension, in text order, at most
-    /// <see cref="MaxInlineImages"/>. Nothing is read; <see cref="TryResolve"/> still checks each.
+    /// (or, job 597, <c>.attachments/&lt;name&gt;</c> and a space, as before a title) with a name of the stored shape
+    /// (<see cref="IsStoredName"/>) and an image extension, in text order, at most <see cref="MaxInlineImages"/>.
+    /// Nothing is read; <see cref="TryResolve"/> still checks each.
     /// </summary>
     public static IReadOnlyList<string> ImageSources(string text)
     {

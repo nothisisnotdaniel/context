@@ -595,6 +595,21 @@ public sealed class NoteTransferActionsTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(data.Root, NoteAttachments.FolderName)));
     }
 
+    // Review round 1 (security 1): UNC and //host/share destinations are left as written; nothing is stored.
+    [Fact]
+    public async Task ImportNote_NetworkPaths_LeftAsWritten()
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes("![a](\\\\attacker.example\\s\\a.png) ![b](//attacker.example/s/b.png)\n");
+        string source = Source("Plan.md", bytes);
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal("Imported Plan." + Hint + source + " Copied 0 of 2 images.", result.Text);
+        Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(data.Root, "Plan.md")));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteAttachments.FolderName)));
+    }
+
     // 597 AC-4: a FIFO named as an image reports length 0, so it is never opened and the import does not block.
     [Fact]
     public async Task ImportNote_FifoImage_LeftWithoutBlocking()

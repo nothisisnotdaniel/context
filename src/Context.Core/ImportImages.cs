@@ -38,6 +38,27 @@ internal sealed record ImportImageReference
 /// </summary>
 internal static class ImportImages
 {
+    /// <summary>
+    /// The longest alt text, destination and title one reference may have, in bytes; a longer one is no image. They
+    /// bound the work of each <c>![</c>, so a crafted file is scanned in linear time.
+    /// </summary>
+    public const int MaxAltBytes = 1000;
+
+    /// <summary>The longest destination, in bytes (see <see cref="MaxAltBytes"/>).</summary>
+    public const int MaxDestinationBytes = 4096;
+
+    /// <summary>The longest title, in bytes (see <see cref="MaxAltBytes"/>).</summary>
+    public const int MaxTitleBytes = 1000;
+
+    /// <summary>
+    /// The scan budget of <see cref="Find"/>: this many bytes looked at per byte of content, plus
+    /// <see cref="ScanBudgetBase"/>.
+    /// </summary>
+    public const long ScanBudgetFactor = 16;
+
+    /// <summary>The fixed part of the scan budget (1 MB).</summary>
+    public const long ScanBudgetBase = 1024 * 1024;
+
     private const string AsciiPunctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 
     private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
@@ -55,6 +76,10 @@ internal static class ImportImages
         // Backtick runs of a given length that have no closer up to the given position (the paragraph's end): an
         // opener of that length before that position is plain text, so no run is searched twice (linear time).
         Dictionary<int, int> noCloserBefore = [];
+
+        // Each "![" that is no image may look ahead up to the caps; the bytes looked at add up to at most this budget,
+        // so a crafted file costs linear time. Real files stay far below it; past it the rest is left as written.
+        long budget = ScanBudgetFactor * (long)n + ScanBudgetBase;
         while (i < n)
         {
             if (lineStart)
@@ -122,7 +147,14 @@ internal static class ImportImages
 
             if (b == (byte)'!' && i + 1 < n && content[i + 1] == (byte)'[')
             {
-                if (TryImage(content, i, out ImportImageReference? image, out int end))
+                bool isImage = TryImage(content, i, out ImportImageReference? image, out int end);
+                budget -= end - i;
+                if (budget < 0)
+                {
+                    break;
+                }
+
+                if (isImage)
                 {
                     if (image is not null)
                     {
@@ -193,8 +225,83 @@ internal static class ImportImages
         return true;
     }
 
+    /// <summary>
+    /// The full path of <paramref name="destination"/>: a fully qualified path as is, else relative to
+    /// <paramref name="folder"/> (<c>..</c> and <c>./</c> resolved). <c>null</c>, without any file-system call, for a
+    /// network or device path (<see cref="IsNetworkPath"/>), a rooted path that is not fully qualified (Windows
+    /// <c>\x</c>, <c>C:x</c>), a relative one that ends on the network outside the share or host
+    /// <paramref name="folder"/> is on (any network path when the folder is local), and a path that is not valid.
+    /// </summary>
+    public static string? ResolvePath(string folder, string destination)
+    {
+        try
+        {
+            if (IsNetworkPath(destination))
+            {
+                return null;
+            }
+
+            string full;
+            if (Path.IsPathFullyQualified(destination))
+            {
+                full = Path.GetFullPath(destination);
+            }
+            else if (Path.IsPathRooted(destination))
+            {
+                return null;
+            }
+            else
+            {
+                full = Path.GetFullPath(Path.Combine(folder, destination));
+            }
+
+            // A file imported from a share may name images next to it on that same share, never on another host.
+            if (IsNetworkPath(full)
+                && !string.Equals(NetworkRoot(full), NetworkRoot(folder), StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            return full;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// True for a path that can reach another machine or a device: it starts with two slashes in any mix of
+    /// <c>/</c> and <c>\</c> (UNC <c>\\host\share</c>, <c>//host/share</c>, <c>\\?\</c>, <c>\\.\</c>), or it is
+    /// under macOS autofs <c>/net/</c> (mounted from the named host on first access). Looking at such a path at all
+    /// (even its length) may open a network connection, so it is never touched.
+    /// </summary>
+    public static bool IsNetworkPath(string path)
+    {
+        string slashed = path.Replace('\\', '/');
+        return slashed.StartsWith("//", StringComparison.Ordinal)
+            || slashed.StartsWith("/net/", StringComparison.Ordinal)
+            || string.Equals(slashed, "/net", StringComparison.Ordinal);
+    }
+
+    // "//host/share" of a UNC path, "/net/host" of an autofs path (slashes normalized); null for a local path.
+    private static string? NetworkRoot(string path)
+    {
+        if (!IsNetworkPath(path))
+        {
+            return null;
+        }
+
+        string slashed = path.Replace('\\', '/');
+        int skip = slashed.StartsWith("//", StringComparison.Ordinal) ? 2 : "/net/".Length;
+        string[] parts = slashed[Math.Min(skip, slashed.Length)..].Split('/');
+        return skip == 2
+            ? "//" + parts[0] + "/" + (parts.Length > 1 ? parts[1] : string.Empty)
+            : "/net/" + parts[0];
+    }
+
     // Parses an image at start ("!["). True when it is one; image is null when its destination has a scheme or is
-    // empty. end is the byte after the closing ")".
+    // empty. end is the byte after the closing ")", or, when it is none, the byte after the farthest one looked at.
     private static bool TryImage(byte[] content, int start, out ImportImageReference? image, out int end)
     {
         image = null;
@@ -204,8 +311,9 @@ internal static class ImportImages
         int depth = 0;
         while (true)
         {
-            if (i >= n || content[i] == (byte)'\n' || content[i] == (byte)'\r')
+            if (i >= n || content[i] == (byte)'\n' || content[i] == (byte)'\r' || i - start > MaxAltBytes)
             {
+                end = Math.Min(i + 1, n);
                 return false;
             }
 
@@ -236,6 +344,7 @@ internal static class ImportImages
         i++;
         if (i >= n || content[i] != (byte)'(')
         {
+            end = Math.Min(i + 1, n);
             return false;
         }
 
@@ -243,6 +352,7 @@ internal static class ImportImages
         i = SkipSpaces(content, i, allowNewline: true);
         if (i >= n)
         {
+            end = Math.Min(i + 1, n);
             return false;
         }
 
@@ -254,8 +364,10 @@ internal static class ImportImages
             int inner = i;
             while (i < n && content[i] != (byte)'>')
             {
-                if (content[i] == (byte)'\n' || content[i] == (byte)'\r' || content[i] == (byte)'<')
+                if (content[i] == (byte)'\n' || content[i] == (byte)'\r' || content[i] == (byte)'<'
+                    || i - inner > MaxDestinationBytes)
                 {
+                    end = Math.Min(i + 1, n);
                     return false;
                 }
 
@@ -264,6 +376,7 @@ internal static class ImportImages
 
             if (i >= n)
             {
+                end = Math.Min(i + 1, n);
                 return false;
             }
 
@@ -279,6 +392,12 @@ internal static class ImportImages
                 if (b <= 0x20 || b == 0x7F)
                 {
                     break;
+                }
+
+                if (i - destStart > MaxDestinationBytes)
+                {
+                    end = Math.Min(i + 1, n);
+                    return false;
                 }
 
                 if (b == (byte)'\\' && i + 1 < n && content[i + 1] > 0x20)
@@ -306,6 +425,7 @@ internal static class ImportImages
 
             if (parens != 0)
             {
+                end = Math.Min(i + 1, n);
                 return false;
             }
 
@@ -320,11 +440,18 @@ internal static class ImportImages
             int t = afterDest + 1;
             while (t < n && content[t] != closer)
             {
+                if (t - afterDest > MaxTitleBytes)
+                {
+                    end = Math.Min(t + 1, n);
+                    return false;
+                }
+
                 t += content[t] == (byte)'\\' && t + 1 < n ? 2 : 1;
             }
 
             if (t >= n)
             {
+                end = Math.Min(t + 1, n);
                 return false;
             }
 
@@ -333,6 +460,7 @@ internal static class ImportImages
 
         if (afterDest >= n || content[afterDest] != (byte)')')
         {
+            end = Math.Min(afterDest + 1, n);
             return false;
         }
 

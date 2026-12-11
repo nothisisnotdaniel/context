@@ -7,6 +7,9 @@ public sealed class ImportImagesTests
 {
     private static readonly byte[] Bom = [0xEF, 0xBB, 0xBF];
 
+    // Review round 1 (security 2): the bound for scanning a crafted 5 MB file.
+    private static readonly TimeSpan ScanBound = TimeSpan.FromSeconds(60);
+
     // AC-1: plain, titled and angle-bracket destinations, percent-decoded, with their exact byte ranges.
     [Fact]
     public void Find_ThreeForms_DestinationsAndRanges()
@@ -138,6 +141,88 @@ public sealed class ImportImagesTests
     public void HasScheme(string destination, bool expected)
     {
         Assert.Equal(expected, ImportImages.HasScheme(destination));
+    }
+
+    // Review round 1 (security 1): UNC, device and autofs paths are refused before any file-system call.
+    [Theory]
+    [InlineData("\\\\attacker.example\\s\\a.png")]
+    [InlineData("//attacker.example/s/a.png")]
+    [InlineData("\\/attacker.example/s/a.png")]
+    [InlineData("\\\\?\\C:\\a.png")]
+    [InlineData("\\\\.\\pipe\\x.png")]
+    [InlineData("/net/attacker.example/s/a.png")]
+    public void ResolvePath_NetworkPath_Null(string destination)
+    {
+        Assert.True(ImportImages.IsNetworkPath(destination));
+        Assert.Null(ImportImages.ResolvePath(Path.GetTempPath(), destination));
+    }
+
+    // Review round 1 (security 1): ".." from a local folder never ends on /net; local paths resolve.
+    [Fact]
+    public void ResolvePath_LocalPaths()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "a", "b");
+
+        Assert.Equal(Path.Combine(Path.GetTempPath(), "a", "img", "p.png"), ImportImages.ResolvePath(folder, "../img/p.png"));
+        Assert.Equal(Path.Combine(folder, "p.png"), ImportImages.ResolvePath(folder, "./p.png"));
+        string absolute = Path.Combine(Path.GetTempPath(), "p.png");
+        Assert.Equal(absolute, ImportImages.ResolvePath(folder, absolute));
+        Assert.False(ImportImages.IsNetworkPath(absolute));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Null(ImportImages.ResolvePath("/x", "../net/host/s/a.png"));
+        }
+    }
+
+    // Review round 1 (security 1): from a file on a share, images next to it on that share resolve, another host not.
+    [Fact]
+    public void ResolvePath_FromAShare_SameShareOnly()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(@"\\host\s\img\a.png", ImportImages.ResolvePath(@"\\host\s\notes", @"..\img\a.png"));
+            // ".." never climbs above \\host\s on Windows, so it stays on that share.
+            Assert.Equal(@"\\host\s\other\s\a.png", ImportImages.ResolvePath(@"\\host\s\notes", @"..\..\other\s\a.png"));
+            return;
+        }
+
+        Assert.Equal("/net/host/s/img/a.png", ImportImages.ResolvePath("/net/host/s/notes", "../img/a.png"));
+        Assert.Null(ImportImages.ResolvePath("/net/host/s/notes", "../../../other/s/a.png"));
+    }
+
+    // Review round 1 (security 2): crafted 5 MB files are scanned in linear time (each "![" costs a bounded amount).
+    [Theory]
+    [InlineData("![a](b (")]
+    [InlineData("![")]
+    [InlineData("![a](b")]
+    [InlineData("![a](<b")]
+    [InlineData("![a](b \"")]
+    public async Task Find_CraftedFile_FinishesBounded(string unit)
+    {
+        StringBuilder text = new StringBuilder();
+        while (text.Length < NoteStore.MaxImportBytes - unit.Length)
+        {
+            text.Append(unit);
+        }
+
+        byte[] content = Encoding.UTF8.GetBytes(text.ToString());
+
+        IReadOnlyList<ImportImageReference> found = await Task.Run(() => ImportImages.Find(content)).WaitAsync(ScanBound);
+
+        Assert.NotNull(found);
+    }
+
+    // Review round 1 (security 2): a destination or title over its cap is no image.
+    [Fact]
+    public void Find_OverTheCaps_NoImage()
+    {
+        string longPath = new string('a', ImportImages.MaxDestinationBytes + 1) + ".png";
+        string longTitle = new string('t', ImportImages.MaxTitleBytes + 1);
+
+        Assert.Empty(ImportImages.Find(Encoding.UTF8.GetBytes($"![a]({longPath})")));
+        Assert.Empty(ImportImages.Find(Encoding.UTF8.GetBytes($"![a](<{longPath}>)")));
+        Assert.Empty(ImportImages.Find(Encoding.UTF8.GetBytes($"![a](x.png \"{longTitle}\")")));
+        Assert.Empty(ImportImages.Find(Encoding.UTF8.GetBytes($"![{longTitle}](x.png)")));
     }
 
     private static string Slice(byte[] content, ImportImageReference reference) =>

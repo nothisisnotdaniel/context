@@ -5317,8 +5317,9 @@ internal sealed class DesktopActions
         Dictionary<string, List<ImportImageReference>> byFile = new Dictionary<string, List<ImportImageReference>>(StringComparer.Ordinal);
         foreach (ImportImageReference reference in references)
         {
-            // A destination that is no usable path still counts as a local image; it is never read.
-            string key = ImportImagePath(folder, reference.Destination) ?? "\0" + reference.Destination;
+            // A destination that is no usable local path (a network or device path too) still counts as a local
+            // image; it is never touched.
+            string key = ImportImages.ResolvePath(folder, reference.Destination) ?? "\0" + reference.Destination;
             if (!byFile.TryGetValue(key, out List<ImportImageReference>? list))
             {
                 list = [];
@@ -5390,30 +5391,6 @@ internal sealed class DesktopActions
             }
 
             return (0, order.Count, true);
-        }
-    }
-
-    // The full path of an image destination: a fully qualified path as is, else relative to the source's folder
-    // ("..", "./" resolved); null for a rooted but not fully qualified path (Windows "\x", "C:x") or a bad one.
-    private static string? ImportImagePath(string folder, string destination)
-    {
-        try
-        {
-            if (Path.IsPathFullyQualified(destination))
-            {
-                return Path.GetFullPath(destination);
-            }
-
-            if (Path.IsPathRooted(destination))
-            {
-                return null;
-            }
-
-            return Path.GetFullPath(Path.Combine(folder, destination));
-        }
-        catch (Exception)
-        {
-            return null;
         }
     }
 
