@@ -1266,6 +1266,30 @@ public sealed class CliTests : IDisposable
         Assert.False(File.Exists(Path.Combine(root, "Big.md")));
     }
 
+    // Round 2 (feedback 1): a file just under 5 MB whose todos grow past 5 MB as global todos is refused like a file
+    // over 5 MB, and no note is written.
+    [Fact]
+    public void Import_GrowsOverFiveMegabytes_IsRefused()
+    {
+        string source = Path.Combine(outside, "Many.md");
+        byte[] line = Encoding.UTF8.GetBytes("- [ ] x\n");
+        byte[] bytes = new byte[(NoteStore.MaxImportBytes / line.Length - 1) * line.Length];
+        for (int at = 0; at < bytes.Length; at += line.Length)
+        {
+            line.CopyTo(bytes, at);
+        }
+
+        File.WriteAllBytes(source, bytes);
+
+        Result result = Run("import", source);
+
+        Assert.True(bytes.Length < NoteStore.MaxImportBytes);
+        Assert.Equal(1, result.Code);
+        Assert.Equal(["Can't import a file over 5 MB with its todos as global todos: " + source], result.ErrLines);
+        Assert.False(File.Exists(Path.Combine(root, "Many.md")));
+        Assert.Equal(bytes, File.ReadAllBytes(source));
+    }
+
     [Fact]
     public void Import_RelativePath_IsResolvedAgainstCurrentDirectory()
     {
@@ -3170,7 +3194,10 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal((0, "-\tcall Anna\tMeeting\n-\ttwo\tPlan\n"), (first.Code, first.Out));
         Assert.Equal(
-            ["Changed 3 todo line(s) in 2 note(s) to - { }.", "Changed 3 todo line(s) in 2 note(s) to Logseq notation."],
+            [
+                "Changed 3 todo line(s) in 2 note(s) to - { }.",
+                "Changed 3 todo line(s) in 2 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/",
+            ],
             first.ErrLines);
         Assert.Equal("- GLATER call Anna\n- GDONE old\n", Read("Meeting.md"));
         Assert.True(File.Exists(TodoMarkerConversion.RecordPath(root)));
@@ -3196,7 +3223,10 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal((0, "-\tcall Anna\tMeeting\n"), (first.Code, first.Out));
         Assert.Equal(
-            ["Changed 2 todo line(s) in 1 note(s) to Logseq notation.", "Can't convert the todos in Odd."],
+            [
+                "Changed 2 todo line(s) in 1 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/",
+                "Can't convert the todos in Odd.",
+            ],
             first.ErrLines);
         Assert.Equal("- GLATER call Anna\n- LATER check\n", Read("Meeting.md"));
 

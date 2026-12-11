@@ -281,7 +281,8 @@ qualified: `Can't read <path>.`; `NoteStore.Contains`: `That file is already in 
 changed.`; `<ValidateTitle text> Rename the file and import it again.`; `<name> is sensitive. Nothing was
 imported.`; a name without `.md`: `Can't import a file that isn't .md: <path>` (Invalid, before any read);
 `NoteStore.ReadImport`: `No such file: <path>`, `Can't import a file over 5 MB: <path>`, `Can't import an empty
-or special file: <path>` (Invalid), `Can't read <path>.`; without a confirmation the save is create-only, so an
+or special file: <path>` (Invalid), `Can't read <path>.`; job 602: `Can't import a file over 5 MB with its todos as
+global todos: <path>` (Invalid) when the global-todo rewrite grows the file past 5 MB; without a confirmation the save is create-only, so an
 existing plain note, also one that appears after the checks (`NoteTakenException`), is Refused `NotConfirmed`
 with the note's name as text; with one, `NoteStore.Save` replaces; then `Imported|Replaced <name>. The source is unchanged; delete it if you don't need the
 plain copy: <path>`) and `ExportNote(name, path)` (`Export to a path outside the Context folder. Nothing was

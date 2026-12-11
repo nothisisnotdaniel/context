@@ -153,6 +153,28 @@ public sealed class NoteTransferActionsTests : IDisposable
         await ImportRefused(source, "Can't import a file over 5 MB: " + source);
     }
 
+    // Round 2 (feedback 1): a file just under 5 MB whose todos grow past 5 MB as global todos is refused, nothing written.
+    [Fact]
+    public async Task ImportNote_GrowsOver5Mb_Refused()
+    {
+        data.WriteNote("Plan", "text\n");
+        byte[] line = Encoding.UTF8.GetBytes("- TODO x\n");
+        byte[] bytes = new byte[(NoteStore.MaxImportBytes / line.Length - 1) * line.Length];
+        for (int at = 0; at < bytes.Length; at += line.Length)
+        {
+            line.CopyTo(bytes, at);
+        }
+
+        string source = Source("Many.md", bytes);
+
+        ActionResult result = await ImportRefused(source, DesktopActions.ImportGrowsTooLargeText(source));
+
+        Assert.Equal(ActionReason.Invalid, result.Reason);
+        Assert.Equal(
+            "Can't import a file over 5 MB with its todos as global todos: " + source,
+            DesktopActions.ImportGrowsTooLargeText(source));
+    }
+
     // AC-3: a file that exists but can't be read.
     [Fact]
     public async Task ImportNote_Unreadable_Failed()

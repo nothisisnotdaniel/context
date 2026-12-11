@@ -9,7 +9,9 @@ namespace Context;
 /// <see cref="TodoMarkerConversion"/> (same note selection, strict UTF-8,
 /// <see cref="NoteStore.SaveIfUnchanged(EditableNote, string, out EditableNote?, NoteHistory?)"/> with history, skip
 /// rules) and always right after it; the record <c>&lt;root&gt;/.migrations/todo-logseq</c> stops
-/// every later run.
+/// every later run. Before any note changes, the bytes of every note about to change are copied to
+/// <c>&lt;root&gt;/.migrations/todo-logseq-backup/</c> under the same relative path; when a copy fails nothing changes
+/// and no record is written, so the next start tries again.
 /// </summary>
 internal static class TodoNotationMigration
 {
@@ -19,19 +21,37 @@ internal static class TodoNotationMigration
     /// <summary>The record's path in the data folder <paramref name="root"/>.</summary>
     public static string RecordPath(string root) => Path.Combine(root, TodoMarkerConversion.FolderName, RecordName);
 
-    /// <summary>The report when lines were changed.</summary>
+    /// <summary>The backup folder's name inside <see cref="TodoMarkerConversion.FolderName"/>.</summary>
+    public const string BackupName = "todo-logseq-backup";
+
+    /// <summary>The backup folder's path in the data folder <paramref name="root"/>.</summary>
+    public static string BackupPath(string root) => Path.Combine(root, TodoMarkerConversion.FolderName, BackupName);
+
+    /// <summary>The report when lines were changed; it names the backup folder.</summary>
     public static string ChangedText(int lines, int notes) =>
         $"Changed {lines.ToString(CultureInfo.InvariantCulture)} todo line(s) in "
-        + $"{notes.ToString(CultureInfo.InvariantCulture)} note(s) to Logseq notation.";
+        + $"{notes.ToString(CultureInfo.InvariantCulture)} note(s) to Logseq notation. "
+        + $"Originals in {TodoMarkerConversion.FolderName}/{BackupName}/";
+
+    /// <summary>The report when the notes could not be copied to the backup folder, so no note was changed.</summary>
+    public static string BackupFailedText =>
+        $"Can't copy the notes to {TodoMarkerConversion.FolderName}/{BackupName}/, so no todo was changed to Logseq "
+        + "notation. Context tries again on the next start.";
 
     /// <summary>
-    /// The report lines of <paramref name="result"/>: <see cref="ChangedText"/> when a line changed, then one
+    /// The report lines of <paramref name="result"/>: <see cref="BackupFailedText"/> when the backup failed;
+    /// <see cref="ChangedText"/> when a line changed, then one
     /// <see cref="TodoMarkerConversion.SkippedText"/> per skipped note (its name through <paramref name="clean"/>).
     /// Empty when nothing changed and nothing was skipped.
     /// </summary>
     public static IReadOnlyList<string> Report(TodoMarkerConversionResult result, Func<string, string> clean)
     {
         List<string> lines = [];
+        if (result.BackupFailed)
+        {
+            lines.Add(BackupFailedText);
+        }
+
         if (result.Lines > 0)
         {
             lines.Add(ChangedText(result.Lines, result.Notes));
@@ -48,7 +68,8 @@ internal static class TodoNotationMigration
     /// <see cref="TodoNotation.Convert"/>: a note too large, unreadable, failing to write, not strict UTF-8 or changed
     /// in between keeps its bytes and is listed as skipped; the previous text becomes a version in
     /// <paramref name="history"/>; the record is written also when notes were skipped. Never throws for a read or write
-    /// failure.
+    /// failure. The notes about to change are first copied to <see cref="BackupPath"/>; when a copy fails no note
+    /// changes, no record is written and <see cref="TodoMarkerConversionResult.BackupFailed"/> is true.
     /// </summary>
     public static TodoMarkerConversionResult Run(NoteStore store, NoteHistory history, Func<DateTime> utcNow) =>
         Run(store, history, utcNow, null);
@@ -59,5 +80,5 @@ internal static class TodoNotationMigration
     /// </summary>
     internal static TodoMarkerConversionResult Run(
         NoteStore store, NoteHistory history, Func<DateTime> utcNow, Action<string>? beforeSave) =>
-        TodoMarkerConversion.Run(store, history, utcNow, beforeSave, RecordName, TodoNotation.Convert);
+        TodoMarkerConversion.Run(store, history, utcNow, beforeSave, RecordName, TodoNotation.Convert, BackupName);
 }

@@ -2242,6 +2242,10 @@ internal sealed class Cli
         {
             return Error($"Can't import a file over 5 MB: {shownSource}");
         }
+        catch (ImportGrowsTooLargeException)
+        {
+            return Error($"Can't import a file over 5 MB with its todos as global todos: {shownSource}");
+        }
         catch (SpecialImportFileException)
         {
             return Error($"Can't import an empty or special file: {shownSource}");

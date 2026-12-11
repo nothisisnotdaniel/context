@@ -70,7 +70,8 @@ public sealed class NoteTodoActionsTests : IDisposable
 
         Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
         Assert.Equal(
-            "Changed 2 todo line(s) in 1 note(s) to - { }. Changed 2 todo line(s) in 1 note(s) to Logseq notation.",
+            "Changed 2 todo line(s) in 1 note(s) to - { }. Changed 2 todo line(s) in 1 note(s) to Logseq notation. "
+            + "Originals in .migrations/todo-logseq-backup/",
             result.Text);
         Assert.Same(result, state.TakeConversion());
         Assert.Null(state.TakeConversion());
@@ -86,6 +87,29 @@ public sealed class NoteTodoActionsTests : IDisposable
         Assert.Equal((ActionKind.Done, ActionReason.Unchanged, string.Empty), (second.Kind, second.Reason, second.Text));
         Assert.Null(state.TakeConversion());
         Assert.Equal(Utf8("- [ ] later\n"), File.ReadAllBytes(PathOf("Meeting")));
+    }
+
+    // Round 2 (feedback 2): when the Logseq backup can't be copied, the braces step still runs, the Logseq step
+    // changes nothing and writes no record, and the result is a failure that says so.
+    [Fact]
+    public async Task ConvertTodoMarkers_BackupFails_FailedNothingConverted()
+    {
+        Write("Meeting", Utf8("- [ ] call Anna\n"));
+        string backup = TodoNotationMigration.BackupPath(data.Root);
+        Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+        File.WriteAllText(backup, "in the way");
+        DesktopState state = data.CreateState();
+
+        ActionResult result = await data.Actions!.ConvertTodoMarkers();
+
+        AssertRefused(
+            result,
+            ActionKind.Failed,
+            ActionReason.WriteFailed,
+            "Changed 1 todo line(s) in 1 note(s) to - { }. " + TodoNotationMigration.BackupFailedText);
+        Assert.Same(result, state.TakeConversion());
+        Assert.Equal(Utf8("- { } call Anna\n"), File.ReadAllBytes(PathOf("Meeting")));
+        Assert.False(File.Exists(TodoNotationMigration.RecordPath(data.Root)));
     }
 
     // 329 AC-10: a note that can't be converted is named in a failed result, and keeps its bytes.

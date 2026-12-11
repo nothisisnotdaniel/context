@@ -288,7 +288,11 @@ characters change, and the old note stays in its history) and reports `Changed <
 `.migrations/todo-braces` in the Context folder records the run, so a `- [ ]` written later stays a checkbox.
 Right after it, the same start or command moves every box to Logseq's keywords once (`[ ]` to `LATER`, `[x]` to
 `DONE`, `{ }` to `GLATER`, `{x}` to `GDONE`; `[>]` stays) and reports `Changed <n> todo line(s) in <m> note(s) to
-Logseq notation.`; `.migrations/todo-logseq` records that run.
+Logseq notation. Originals in .migrations/todo-logseq-backup/`; `.migrations/todo-logseq` records that run. Before
+it changes a note, it copies the note as it was into `.migrations/todo-logseq-backup/` in the Context folder, under
+the same path (only the notes it changes). If a copy fails, it changes nothing, says so, and tries again on the next
+start. To undo the move, quit Context and copy the files in that folder back over your notes (for example
+`cp -R .migrations/todo-logseq-backup/. .` inside the Context folder); delete the folder once you no longer need it.
 
 ### Timed reminders
 

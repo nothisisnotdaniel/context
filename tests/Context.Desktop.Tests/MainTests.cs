@@ -56,7 +56,8 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(
             () => Assert.Equal(
-                "Changed 1 todo line(s) in 1 note(s) to - { }. Changed 1 todo line(s) in 1 note(s) to Logseq notation.",
+                "Changed 1 todo line(s) in 1 note(s) to - { }. Changed 1 todo line(s) in 1 note(s) to Logseq notation. "
+                + "Originals in .migrations/todo-logseq-backup/",
                 cut.Find(".main-status").TextContent),
             Wait);
         Assert.True(cut.Find(".main-status").ClassList.Contains("accent"));

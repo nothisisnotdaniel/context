@@ -59,4 +59,19 @@ public sealed class TodoNotationTests
         Assert.Same(invalid, TodoNotation.ToGlobal(invalid));
         Assert.Same(utf16, TodoNotation.ToGlobal(utf16));
     }
+
+    // Round 2 (feedback 1): the rewritten bytes may be exactly MaxEditBytes; one byte more throws.
+    [Fact]
+    public void ToGlobal_Bytes_OverMaxEditBytes_Throws()
+    {
+        byte[] fits = Line((int)NoteStore.MaxEditBytes - "- GLATER ".Length);
+        byte[] over = Line((int)NoteStore.MaxEditBytes - "- GLATER ".Length + 1);
+
+        Assert.Equal(NoteStore.MaxEditBytes, TodoNotation.ToGlobal(fits).Length);
+        Assert.Throws<ImportGrowsTooLargeException>(() => TodoNotation.ToGlobal(over));
+        Assert.True(over.Length < NoteStore.MaxEditBytes);
+    }
+
+    // "- TODO " and then length letters.
+    private static byte[] Line(int length) => [.. Encoding.UTF8.GetBytes("- TODO "), .. Enumerable.Repeat((byte)'a', length)];
 }

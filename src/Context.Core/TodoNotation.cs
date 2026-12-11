@@ -90,7 +90,9 @@ internal static class TodoNotation
 
     /// <summary>
     /// <see cref="ToGlobal(string)"/> on the bytes of an imported file: only when they are strict UTF-8 (an optional
-    /// UTF-8 BOM, which is kept, then no invalid byte); any other file comes back as it is, byte for byte.
+    /// UTF-8 BOM, which is kept, then no invalid byte); any other file comes back as it is, byte for byte. Throws
+    /// <see cref="ImportGrowsTooLargeException"/> when the rewritten bytes are over
+    /// <see cref="NoteStore.MaxEditBytes"/> (a keyword is longer than the box it replaces).
     /// </summary>
     public static byte[] ToGlobal(byte[] content)
     {
@@ -118,6 +120,11 @@ internal static class TodoNotation
         }
 
         byte[] encoded = StrictUtf8.GetBytes(global);
+        if ((bom ? Utf8Bom.Length : 0) + (long)encoded.Length > NoteStore.MaxEditBytes)
+        {
+            throw new ImportGrowsTooLargeException();
+        }
+
         return bom ? [.. Utf8Bom, .. encoded] : encoded;
     }
 
@@ -196,5 +203,17 @@ internal static class TodoNotation
 
         result.Append(text, copied, text.Length - copied);
         return result.ToString();
+    }
+}
+
+/// <summary>
+/// Thrown by <see cref="TodoNotation.ToGlobal(byte[])"/> when an imported file under the import cap grows past
+/// <see cref="NoteStore.MaxEditBytes"/> once its todos are rewritten (job 602). The message is fixed.
+/// </summary>
+internal sealed class ImportGrowsTooLargeException : Exception
+{
+    public ImportGrowsTooLargeException()
+        : base("Too large after the todo rewrite.")
+    {
     }
 }

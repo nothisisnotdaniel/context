@@ -72,7 +72,7 @@ public sealed class TodoNotationMigrationTests : IDisposable
         Assert.Equal(Utf8(before, bom: true), kept);
         Assert.Empty(history.Versions(Note("C")));
         Assert.Equal(
-            ["Changed 10 todo line(s) in 2 note(s) to Logseq notation."],
+            ["Changed 10 todo line(s) in 2 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/"],
             TodoNotationMigration.Report(result, name => name));
     }
 
@@ -169,7 +169,10 @@ public sealed class TodoNotationMigrationTests : IDisposable
         Assert.Equal(big, File.ReadAllBytes(PathOf("Big")));
         Assert.Equal(Utf8("- LATER two\n"), File.ReadAllBytes(PathOf("Small")));
         Assert.Equal(
-            ["Changed 1 todo line(s) in 1 note(s) to Logseq notation.", "Can't convert the todos in Big."],
+            [
+                "Changed 1 todo line(s) in 1 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/",
+                "Can't convert the todos in Big.",
+            ],
             TodoNotationMigration.Report(result, name => name));
         Assert.Contains("skipped: 1\n", File.ReadAllText(TodoNotationMigration.RecordPath(root)), StringComparison.Ordinal);
     }
@@ -266,6 +269,125 @@ public sealed class TodoNotationMigrationTests : IDisposable
         Assert.Equal(Utf8("- GLATER a\n- GDONE b\n- LATER next: @[Ann] t\n"), File.ReadAllBytes(PathOf("A")));
         Assert.Equal(2, history.Versions(Note("A")).Count);
         Assert.Equal(["a"], NoteTodoParser.Parse(File.ReadAllText(PathOf("A"))).Select(t => t.Text));
+    }
+
+    // Round 2 (feedback 2): before any note changes, every note about to change is copied byte for byte to
+    // .migrations/todo-logseq-backup/ under its relative path (a sub page included); a note without a box line, a
+    // skipped note and a .ctxs note are not copied. The copies are private and no note list shows them.
+    [Fact]
+    public void Run_CopiesNotesAboutToChange_ByteForByte()
+    {
+        byte[] a = Utf8("# A\r\n- [ ] one\r\n- {x} two\r\n", bom: true);
+        byte[] sub = Utf8("- { } sub\n");
+        byte[] quiet = Utf8("no todos\n");
+        byte[] invalid = [.. Utf8("- { } caf"), 0xE9, .. Utf8("\n")];
+        byte[] secret = Utf8("- { } sealed");
+        Write("A", a);
+        Write(Path.Combine("A", "Sub"), sub);
+        Write("Quiet", quiet);
+        Write("Invalid", invalid);
+        Write("Secret", secret, ".ctxs");
+
+        TodoMarkerConversionResult result = Run();
+
+        string backup = TodoNotationMigration.BackupPath(root);
+        Assert.Equal(Path.Combine(root, ".migrations", "todo-logseq-backup"), backup);
+        Assert.Equal((true, false, 3, 2), (result.Ran, result.BackupFailed, result.Lines, result.Notes));
+        Assert.Equal(
+            ["A.md", "A/Sub.md"],
+            Directory.GetFiles(backup, "*", SearchOption.AllDirectories)
+                .Select(path => Path.GetRelativePath(backup, path).Replace('\\', '/'))
+                .Order(StringComparer.Ordinal));
+        Assert.Equal(a, File.ReadAllBytes(Path.Combine(backup, "A.md")));
+        Assert.Equal(sub, File.ReadAllBytes(Path.Combine(backup, "A", "Sub.md")));
+        Assert.Equal(Utf8("# A\r\n- LATER one\r\n- GDONE two\r\n", bom: true), File.ReadAllBytes(PathOf("A")));
+        Assert.Equal(["A", "A/Sub", "Invalid", "Quiet"], store.List().Select(n => n.Name).Order(StringComparer.Ordinal));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(backup, "A.md")));
+            Assert.Equal(
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                File.GetUnixFileMode(Path.Combine(backup, "A")));
+        }
+    }
+
+    // Round 2 (feedback 2): when the backup folder can't be made (a file is in its place), no note changes, no
+    // version and no record is written and the report says so; once the folder can be made the next start converts.
+    [Fact]
+    public void Run_BackupFails_NothingChanged_RetriedNextStart()
+    {
+        byte[] a = Utf8("- [ ] one\n");
+        Write("A", a);
+        string backup = TodoNotationMigration.BackupPath(root);
+        Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+        File.WriteAllText(backup, "in the way");
+
+        TodoMarkerConversionResult failed = Run();
+
+        Assert.Equal((false, true, 0, 0), (failed.Ran, failed.BackupFailed, failed.Lines, failed.Notes));
+        Assert.Equal(a, File.ReadAllBytes(PathOf("A")));
+        Assert.Empty(history.Versions(Note("A")));
+        Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
+        Assert.Equal([TodoNotationMigration.BackupFailedText], TodoNotationMigration.Report(failed, name => name));
+        Assert.Equal(
+            "Can't copy the notes to .migrations/todo-logseq-backup/, so no todo was changed to Logseq notation. "
+            + "Context tries again on the next start.",
+            TodoNotationMigration.BackupFailedText);
+
+        File.Delete(backup);
+        TodoMarkerConversionResult retried = Run();
+
+        Assert.Equal((true, false, 1), (retried.Ran, retried.BackupFailed, retried.Lines));
+        Assert.Equal(Utf8("- LATER one\n"), File.ReadAllBytes(PathOf("A")));
+        Assert.Equal(a, File.ReadAllBytes(Path.Combine(backup, "A.md")));
+        Assert.True(File.Exists(TodoNotationMigration.RecordPath(root)));
+    }
+
+    // Round 2 (feedback 2): a copy that fails after others succeeded (the second note's folder is a file) still
+    // changes no note at all, also not the one whose copy was written.
+    [Fact]
+    public void Run_SecondCopyFails_NoNoteChanged()
+    {
+        byte[] a = Utf8("- [ ] one\n");
+        byte[] sub = Utf8("- { } two\n");
+        Write("A", a);
+        Write("B", Utf8("parent\n"));
+        Write(Path.Combine("B", "Sub"), sub);
+        string backup = TodoNotationMigration.BackupPath(root);
+        Directory.CreateDirectory(backup);
+        File.WriteAllText(Path.Combine(backup, "B"), "in the way");
+
+        TodoMarkerConversionResult result = Run();
+
+        Assert.True(result.BackupFailed);
+        Assert.Equal(a, File.ReadAllBytes(PathOf("A")));
+        Assert.Equal(sub, File.ReadAllBytes(PathOf(Path.Combine("B", "Sub"))));
+        Assert.Empty(history.Versions(Note("A")));
+        Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
+    }
+
+    // Round 2 (feedback 2): a backup folder that is a link counts as a failed copy, so nothing is written through it.
+    [Fact]
+    public void Run_BackupFolderIsLink_NothingWritten()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string outside = Path.Combine(root, "outside-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outside);
+        string backup = TodoNotationMigration.BackupPath(root);
+        Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+        Directory.CreateSymbolicLink(backup, outside);
+        Write("A", Utf8("- [ ] one\n"));
+
+        TodoMarkerConversionResult result = Run();
+
+        Assert.True(result.BackupFailed);
+        Assert.Empty(Directory.GetFileSystemEntries(outside));
+        Assert.Equal(Utf8("- [ ] one\n"), File.ReadAllBytes(PathOf("A")));
+        Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
     }
 
     // AC-4: a carried "[>]" line stays byte for byte, also next to a converted line.

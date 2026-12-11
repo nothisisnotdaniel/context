@@ -6,12 +6,14 @@ namespace Context;
 /// <summary>What one <see cref="TodoMarkerConversion.Run(NoteStore, NoteHistory, Func{DateTime})"/> did.</summary>
 internal sealed record TodoMarkerConversionResult
 {
-    public TodoMarkerConversionResult(bool ran, int lines, int notes, IReadOnlyList<string> skipped)
+    public TodoMarkerConversionResult(
+        bool ran, int lines, int notes, IReadOnlyList<string> skipped, bool backupFailed = false)
     {
         Ran = ran;
         Lines = lines;
         Notes = notes;
         Skipped = skipped;
+        BackupFailed = backupFailed;
     }
 
     /// <summary>False when the record already existed or there is no data folder: nothing was read or written.</summary>
@@ -28,6 +30,12 @@ internal sealed record TodoMarkerConversionResult
     /// not strict UTF-8 or changed in between. Each one keeps its bytes.
     /// </summary>
     public IReadOnlyList<string> Skipped { get; }
+
+    /// <summary>
+    /// True when a migration with a backup folder (job 602) could not copy a note it was about to change: then no note
+    /// was changed and no record was written (<see cref="Ran"/> false), so the next start tries again.
+    /// </summary>
+    public bool BackupFailed { get; }
 
     /// <summary>Only the type name, so note names never leak through formatting.</summary>
     public override string ToString() => nameof(TodoMarkerConversionResult);
@@ -102,13 +110,17 @@ internal static class TodoMarkerConversion
     /// <summary>Like <see cref="Run(NoteStore, NoteHistory, Func{DateTime})"/>; <paramref name="beforeSave"/> runs with the note's name after its read, before its save.</summary>
     internal static TodoMarkerConversionResult Run(
         NoteStore store, NoteHistory history, Func<DateTime> utcNow, Action<string>? beforeSave) =>
-        Run(store, history, utcNow, beforeSave, RecordName, Convert);
+        Run(store, history, utcNow, beforeSave, RecordName, Convert, null);
 
     /// <summary>
     /// The one-off rewrite of every plain note under the record <paramref name="recordName"/> in
     /// <see cref="FolderName"/>, by the rules of <see cref="Run(NoteStore, NoteHistory, Func{DateTime})"/>, with
     /// <paramref name="convert"/> in place of <see cref="Convert"/> (it returns the text, <c>\n</c> line ends, and how
-    /// many lines changed). <see cref="TodoNotationMigration"/> (job 602) runs through it too.
+    /// many lines changed). <see cref="TodoNotationMigration"/> (job 602) runs through it too. Every note is read and
+    /// converted first; with a <paramref name="backupName"/> (a folder in <see cref="FolderName"/>) the bytes of each
+    /// note about to change are then copied there under the note's path relative to the root, and when any copy fails
+    /// no note is changed and no record is written (<see cref="TodoMarkerConversionResult.BackupFailed"/>). Then the
+    /// notes are saved.
     /// </summary>
     internal static TodoMarkerConversionResult Run(
         NoteStore store,
@@ -116,7 +128,8 @@ internal static class TodoMarkerConversion
         Func<DateTime> utcNow,
         Action<string>? beforeSave,
         string recordName,
-        Converter convert)
+        Converter convert,
+        string? backupName)
     {
         string record = Path.Combine(store.Root, FolderName, recordName);
         if (!Directory.Exists(store.Root) || File.Exists(record) || Directory.Exists(record) || IsLink(record))
@@ -135,12 +148,31 @@ internal static class TodoMarkerConversion
             return new TodoMarkerConversionResult(false, 0, 0, []);
         }
 
-        int lines = 0;
-        int changedNotes = 0;
+        List<Pending> pending = [];
         List<string> skipped = [];
         foreach (NoteInfo note in notes)
         {
-            int changed = ConvertNote(store, history, note, beforeSave, convert);
+            Pending? read = ReadNote(store, note, convert, out bool skip);
+            if (read is not null)
+            {
+                pending.Add(read);
+            }
+            else if (skip)
+            {
+                skipped.Add(note.Name);
+            }
+        }
+
+        if (backupName is not null && pending.Count > 0 && !Backup(store.Root, backupName, pending))
+        {
+            return new TodoMarkerConversionResult(false, 0, 0, [], backupFailed: true);
+        }
+
+        int lines = 0;
+        int changedNotes = 0;
+        foreach (Pending item in pending)
+        {
+            int changed = SaveNote(store, history, item, beforeSave);
             if (changed > 0)
             {
                 lines += changed;
@@ -148,7 +180,7 @@ internal static class TodoMarkerConversion
             }
             else if (changed < 0)
             {
-                skipped.Add(note.Name);
+                skipped.Add(item.Note.Name);
             }
         }
 
@@ -234,30 +266,55 @@ internal static class TodoMarkerConversion
         return converted?.ToString() ?? text;
     }
 
-    // The number of lines changed in the note; 0 when it has none (or is gone); -1 when it had some but was skipped.
-    private static int ConvertNote(
-        NoteStore store, NoteHistory history, NoteInfo note, Action<string>? beforeSave, Converter convert)
+    // A note read and converted, with the bytes it was read from, waiting for its save.
+    private sealed record Pending(NoteInfo Note, EditableNote Opened, string Converted, int Changed, byte[] Original);
+
+    // The note read and converted; null when it has no line to change (or is gone; skip false) or can't be converted
+    // (skip true: too large, unreadable, not strict UTF-8 or changed since the read).
+    private static Pending? ReadNote(NoteStore store, NoteInfo note, Converter convert, out bool skip)
     {
+        skip = false;
         try
         {
             EditableNote opened = store.ReadForEdit(note);
             string converted = convert(opened.Text, out int changed);
             if (changed == 0)
             {
-                return 0;
+                return null;
             }
 
-            if (!SameStrictUtf8(note, opened))
+            byte[]? original = StrictUtf8Original(note, opened);
+            if (original is null)
             {
                 // Not strict UTF-8 (an invalid byte, a UTF-16/32 note) or changed since the read: a save would change
                 // more than the box characters.
-                return -1;
+                skip = true;
+                return null;
             }
 
-            beforeSave?.Invoke(note.Name);
-            return store.SaveIfUnchanged(opened, converted, out _, history) switch
+            return new Pending(note, opened, converted, changed, original);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Too large (FileTooLargeException) or unreadable.
+            skip = true;
+            return null;
+        }
+    }
+
+    // The number of lines changed in the note; 0 when it is gone; -1 when it was skipped.
+    private static int SaveNote(NoteStore store, NoteHistory history, Pending item, Action<string>? beforeSave)
+    {
+        try
+        {
+            beforeSave?.Invoke(item.Note.Name);
+            return store.SaveIfUnchanged(item.Opened, item.Converted, out _, history) switch
             {
-                NoteSaveResult.Saved => changed,
+                NoteSaveResult.Saved => item.Changed,
                 NoteSaveResult.Missing => 0,
                 _ => -1,
             };
@@ -268,16 +325,76 @@ internal static class TodoMarkerConversion
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Too large (FileTooLargeException), unreadable, or the write or the history failed.
+            // The write or the history failed.
             return -1;
         }
     }
 
-    // True when the note's bytes are still the ones opened was read from and are strict UTF-8 (an optional UTF-8 BOM,
-    // then no invalid byte), so decoding and the save's UTF-8 encoding give back every byte but the changed ones.
-    private static bool SameStrictUtf8(NoteInfo note, EditableNote opened)
+    // Copies the original bytes of every pending note to <root>/.migrations/<backupName>/<note path relative to root>
+    // (folders and files private; an existing copy, left by an earlier run that failed, is rewritten). False when any
+    // copy fails or a folder or file on the way is a link (a copy must never be written outside the data folder).
+    private static bool Backup(string root, string backupName, IReadOnlyList<Pending> pending)
+    {
+        string folder = Path.Combine(root, FolderName, backupName);
+        try
+        {
+            foreach (Pending item in pending)
+            {
+                string relative = Path.GetRelativePath(root, item.Note.Path);
+                if (Path.IsPathRooted(relative) || relative.StartsWith("..", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                string target = Path.Combine(folder, relative);
+                if (HasLink(root, target))
+                {
+                    return false;
+                }
+
+                PrivateFile.CreateFolder(Path.GetDirectoryName(target)!);
+                PrivateFile.Rewrite(target, item.Original);
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    // True when path or a folder between root and it is a link (also a dangling one).
+    private static bool HasLink(string root, string path)
+    {
+        string current = path;
+        while (current.Length > root.Length)
+        {
+            if (new FileInfo(current).LinkTarget is not null)
+            {
+                return true;
+            }
+
+            current = Path.GetDirectoryName(current)!;
+        }
+
+        return false;
+    }
+
+    // The note's bytes when they are still the ones opened was read from and are strict UTF-8 (an optional UTF-8 BOM,
+    // then no invalid byte), so decoding and the save's UTF-8 encoding give back every byte but the changed ones;
+    // otherwise null.
+    private static byte[]? StrictUtf8Original(NoteInfo note, EditableNote opened)
     {
         byte[] raw = BoundedFile.Read(note.Path, NoteStore.MaxEditBytes);
+        return SameStrictUtf8(raw, opened) ? raw : null;
+    }
+
+    // True when the note's bytes are still the ones opened was read from and are strict UTF-8 (an optional UTF-8 BOM,
+    // then no invalid byte), so decoding and the save's UTF-8 encoding give back every byte but the changed ones.
+    private static bool SameStrictUtf8(byte[] raw, EditableNote opened)
+    {
         if (EditableNote.Hash(raw) != opened.Version)
         {
             return false;

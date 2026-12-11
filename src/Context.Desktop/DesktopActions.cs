@@ -674,6 +674,13 @@ internal sealed class DesktopActions
     /// <summary>The red line when the file to import is over <see cref="NoteStore.MaxImportBytes"/>.</summary>
     public static string ImportTooLargeText(string path) => $"Can't import a file over 5 MB: {path}";
 
+    /// <summary>
+    /// The red line when the file to import would be over <see cref="NoteStore.MaxEditBytes"/> once its todos are
+    /// global (job 602, <see cref="TodoNotation.ToGlobal(byte[])"/>).
+    /// </summary>
+    public static string ImportGrowsTooLargeText(string path) =>
+        $"Can't import a file over 5 MB with its todos as global todos: {path}";
+
     /// <summary>The red line when a file or a note can't be read.</summary>
     public static string CantReadText(string pathOrName) => $"Can't read {pathOrName}.";
 
@@ -1442,8 +1449,8 @@ internal sealed class DesktopActions
     /// changed and nothing skipped (or the record already there): Done/<see cref="ActionReason.Unchanged"/> with no
     /// text and nothing offered. Otherwise the text is the report (<see cref="TodoMarkerConversion.Report"/>, then
     /// <see cref="TodoNotationMigration.Report"/>, note names through <see cref="DesktopText.OneLine"/>, lines joined by
-    /// a space): Done when a line changed in either, else
-    /// Failed/<see cref="ActionReason.WriteFailed"/> (only skipped notes), and the result is offered to <c>Main</c>
+    /// a space): Done when a line changed in either and the Logseq backup did not fail, else
+    /// Failed/<see cref="ActionReason.WriteFailed"/> (only skipped notes, or the backup failed), and the result is offered to <c>Main</c>
     /// (<see cref="DesktopState.OfferConversion"/>), which shows it in its status line. Never refreshes or throws.
     /// </summary>
     public Task<ActionResult> ConvertTodoMarkers() => Run(ConvertTodoMarkersNow, refresh: false);
@@ -3758,7 +3765,7 @@ internal sealed class DesktopActions
         }
 
         string text = string.Join(' ', report);
-        ActionResult result = converted.Lines + logseq.Lines > 0
+        ActionResult result = converted.Lines + logseq.Lines > 0 && !logseq.BackupFailed
             ? new ActionResult(ActionKind.Done, ActionReason.None, text)
             : new ActionResult(ActionKind.Failed, ActionReason.WriteFailed, text);
         state.OfferConversion(result);
@@ -5269,6 +5276,10 @@ internal sealed class DesktopActions
         catch (InvalidDataException)
         {
             return Refused(ActionReason.Invalid, ImportTooLargeText(shown));
+        }
+        catch (ImportGrowsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, ImportGrowsTooLargeText(shown));
         }
         catch (SpecialImportFileException)
         {
