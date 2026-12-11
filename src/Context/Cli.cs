@@ -582,8 +582,8 @@ internal sealed class Cli
     /// <summary>
     /// Before the first read: converts the old <c>- [ ]</c> note todos to <c>- { }</c> once per data folder (job 329,
     /// <see cref="TodoMarkerConversion"/>), then every box to its Logseq keyword (job 602,
-    /// <see cref="TodoNotationMigration"/>; the report lines of both on stderr, the exit code unchanged), then stores missing
-    /// todo ids; when bad ids were replaced, says so in one stderr line (a fixed text with the count, never the bad value).
+    /// <see cref="TodoNotationMigration"/>; the report lines of both on stderr, the exit code unchanged), then stores
+    /// missing todo ids; when bad ids were replaced, says so in one stderr line (a fixed text with the count, never the bad value).
     /// </summary>
     private void MigrateTodos(Session session)
     {

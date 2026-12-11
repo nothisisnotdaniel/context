@@ -6,8 +6,9 @@ namespace Context;
 /// The one-off move of job 602 to Logseq's todo keywords: in every plain note, every bullet line outside fences with an
 /// old box gets its keyword (<see cref="TodoNotation.ConvertLine"/>: <c>[ ]</c> to <c>LATER</c>, <c>[x]</c> to
 /// <c>DONE</c>, <c>{ }</c> to <c>GLATER</c>, <c>{x}</c> to <c>GDONE</c>); only the box changes. Runs like
-/// <see cref="TodoMarkerConversion"/> (same note selection, strict UTF-8, <see cref="NoteStore.SaveIfUnchanged(EditableNote, string, out EditableNote?, NoteHistory?)"/>
-/// with history, skip rules) and always right after it; the record <c>&lt;root&gt;/.migrations/todo-logseq</c> stops
+/// <see cref="TodoMarkerConversion"/> (same note selection, strict UTF-8,
+/// <see cref="NoteStore.SaveIfUnchanged(EditableNote, string, out EditableNote?, NoteHistory?)"/> with history, skip
+/// rules) and always right after it; the record <c>&lt;root&gt;/.migrations/todo-logseq</c> stops
 /// every later run.
 /// </summary>
 internal static class TodoNotationMigration
@@ -52,7 +53,10 @@ internal static class TodoNotationMigration
     public static TodoMarkerConversionResult Run(NoteStore store, NoteHistory history, Func<DateTime> utcNow) =>
         Run(store, history, utcNow, null);
 
-    /// <summary>Like <see cref="Run(NoteStore, NoteHistory, Func{DateTime})"/>; <paramref name="beforeSave"/> runs with the note's name after its read, before its save.</summary>
+    /// <summary>
+    /// Like <see cref="Run(NoteStore, NoteHistory, Func{DateTime})"/>; <paramref name="beforeSave"/> runs with the
+    /// note's name after its read, before its save.
+    /// </summary>
     internal static TodoMarkerConversionResult Run(
         NoteStore store, NoteHistory history, Func<DateTime> utcNow, Action<string>? beforeSave) =>
         TodoMarkerConversion.Run(store, history, utcNow, beforeSave, RecordName, TodoNotation.Convert);

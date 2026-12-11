@@ -37,6 +37,9 @@ internal sealed record ParsedTopic
 /// </summary>
 internal static class TopicParser
 {
+    // The open keywords a topic line may carry after its bullet (job 602).
+    private static readonly string[] OpenKeywords = [NoteTodoParser.Later, NoteTodoParser.Now];
+
     /// <summary>The line's keyword, matched ignoring ASCII case.</summary>
     public const string Prefix = "next:";
 
@@ -156,7 +159,7 @@ internal static class TopicParser
         {
             marker = i;
             i += 2;
-            foreach (string open in (string[])[NoteTodoParser.Later, NoteTodoParser.Now])
+            foreach (string open in OpenKeywords)
             {
                 if (string.CompareOrdinal(line, i, open, 0, open.Length) == 0
                     && i + open.Length < line.Length
