@@ -1017,6 +1017,27 @@ function tabCommand(codeCommand, listCommand) {
   };
 }
 
+// Job 596: Del on an empty paragraph outside a list item, with a block after it, removes only that paragraph (one
+// undo step) and puts the caret at the start of the next block's first textblock. baseKeymap's joinForward would lift
+// the first item of a list below into the empty line instead. Every other case returns false, so baseKeymap runs.
+function deleteEmptyLine(state, dispatch) {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parent.type !== schema.nodes.paragraph || $from.parent.content.size > 0 || $from.depth < 1) {
+    return false;
+  }
+  const container = $from.node($from.depth - 1);
+  if (container.type === schema.nodes.list_item || $from.index($from.depth - 1) + 1 >= container.childCount) {
+    return false;
+  }
+  if (dispatch) {
+    const start = $from.before();
+    const tr = state.tr.delete(start, $from.after());
+    const next = Selection.findFrom(tr.doc.resolve(start), 1, true) || Selection.near(tr.doc.resolve(start), 1);
+    dispatch(tr.setSelection(next).scrollIntoView());
+  }
+  return true;
+}
+
 // The editor's own key bindings, in front of baseKeymap. Enter in a code block is a newline first, so a code block in
 // a list item never splits the item; Mod-Enter (baseKeymap's exitCode) still leaves the block.
 function editorKeys() {
@@ -1040,6 +1061,8 @@ function editorKeys() {
     "Mod-p": swallow,
     "Ctrl-p": swallow,
     "Shift-Enter": lineBreak,
+    // Job 596: Del on an empty line above a list keeps the list.
+    "Delete": deleteEmptyLine,
     // Job 587: collapse and expand the bullet holding the caret.
     "Mod-ArrowUp": collapseKeyCommand(true),
     "Mod-ArrowDown": collapseKeyCommand(false),
