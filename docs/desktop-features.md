@@ -344,8 +344,9 @@ available on Windows.` / `Classic Outlook isn't installed. The new Outlook can't
 instead.`, else the checkbox `input.outlook-enabled` `Read calendar from Outlook` and grey `Outlook may ask
 whether Context may access it.`); `DesktopActions.SetOutlookEnabled(on)` (`SaveOutlook`, then `ForgetOutlook`; Done
 `Outlook on.`/`Outlook off.`, Refused when turning on without `Available`, Failed `Can't read settings.json. Nothing
-was saved.` for a broken file). Nothing from Outlook is stored on disk; the CLI, `review` and the briefing don't
-read it.
+was saved.` for a broken file). Nothing from Outlook is stored on disk except in the morning briefing (job 605:
+when the page is created with Outlook on, its appointments of the day, titles, locations and times, go into
+`briefings/<day>.md`, see docs/desktop-editing.md); the CLI, `review`, the daily note and the standup don't read it.
 
 ## Mail digest
 

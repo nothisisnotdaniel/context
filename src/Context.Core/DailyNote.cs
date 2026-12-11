@@ -102,13 +102,23 @@ internal static class DailyNote
     /// Appends the daily note's <c>## Appointments</c> and <c>## Todos</c> sections for <paramref name="today"/> in
     /// <paramref name="form"/> (prose: each after a blank line), read like <see cref="Compose"/>: the feed is fetched
     /// once and <c>context.db</c> is never opened. Shared with the morning briefing, which passes the prose form, so
-    /// both hold the same lines for the same data, each in its own form.
+    /// both hold the same lines for the same data, each in its own form. The briefing (job 605) also passes Outlook's
+    /// appointments as <paramref name="extra"/>, which join the feed's in <see cref="CalendarStore.Day"/> order, and
+    /// Outlook's status line as <paramref name="problem"/>, one more <c>- </c> line (cleaned to one line) after the
+    /// feed's; the daily note passes neither.
     /// </summary>
     internal static void AppendSections(
-        StringBuilder text, TodoStore todos, CalendarStore calendar, CalendarFeed? feed, DateOnly today, DailyNoteForm form)
+        StringBuilder text,
+        TodoStore todos,
+        CalendarStore calendar,
+        CalendarFeed? feed,
+        DateOnly today,
+        DailyNoteForm form,
+        IReadOnlyList<Appointment>? extra = null,
+        string? problem = null)
     {
         CalendarFeedResult result = CurrentView.Fetch(feed);
-        CalendarDay day = calendar.Day(today, CurrentView.FeedEvents(result, calendar.Zone, today));
+        CalendarDay day = calendar.Day(today, [.. CurrentView.FeedEvents(result, calendar.Zone, today), .. extra ?? []]);
 
         IReadOnlyList<DueTodo> due = [];
         bool todosUnreadable = false;
@@ -123,6 +133,11 @@ internal static class DailyNote
 
         StringBuilder sections = new StringBuilder();
         AppendAppointments(sections, today, day.Appointments, day.Unreadable, result.Status, result.Reason);
+        if (problem is not null)
+        {
+            sections.Append("- ").Append(OneLine(problem)).Append('\n');
+        }
+
         AppendTodos(sections, todosUnreadable, due);
         text.Append(form == DailyNoteForm.Bullet ? Bulleted(sections.ToString()) : sections.ToString());
     }
