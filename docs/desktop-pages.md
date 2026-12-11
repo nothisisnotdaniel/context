@@ -306,7 +306,8 @@ in the main status line.
 makes one self-contained page: `<!DOCTYPE html>`, `<meta charset="utf-8">`, the CSP meta `default-src 'none';
 img-src data:; style-src 'unsafe-inline'`, the encoded `<title>`, one inline `<style>`, no script. It renders
 headings h1-h6, paragraphs, `-`/`*`/`1.` lists nested by indentation (tasks as ☐/☑), `>` quotes, fenced code as
-`<pre><code>`, code spans, `**strong**`, `*em*`/`_em_`; everything else (tables too) is a paragraph, and all text is
+`<pre><code>`, code spans, `**strong**`, `*em*`/`_em_` (in list items too); a list item whose text starts with `> `
+(`- > quote`, job 594) holds `<blockquote><p>…</p></blockquote>` with the inline pass applied; everything else (tables too) is a paragraph, and all text is
 encoded. Tags show as `TagParser.Format`, `[[Note]]`/`[[Note#Heading]]` as the target and `@[Name]` as the name,
 never as links (inside code as written); `[text](url)` is an `<a href>` only for http/https/mailto (any case),
 else just the text; `![alt](src)` is a `data:` image only among `NoteAttachments.ImageSources` (the 20-image cap)

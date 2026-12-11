@@ -345,7 +345,18 @@ internal static class NoteHtml
                 }
 
                 StringBuilder content = new StringBuilder();
-                Inline.Render(item.Text, images, content);
+                if (item.Text.StartsWith("> ", StringComparison.Ordinal))
+                {
+                    // Job 594: "- > quote" is a quote inside the item, as the editor saves a typed "> " in a bullet.
+                    content.Append("<blockquote><p>");
+                    Inline.Render(item.Text[2..].Trim(), images, content);
+                    content.Append("</p></blockquote>");
+                }
+                else
+                {
+                    Inline.Render(item.Text, images, content);
+                }
+
                 stack[^1].Items.Add(new ListItem(item.Task + content.ToString()));
                 i++;
             }
