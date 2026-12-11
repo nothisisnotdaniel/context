@@ -219,8 +219,8 @@ that toggles a `DayPicker` (see Top bar) inside the section, on the shown day, w
 (`Today`); a pick or Today shows that day as the arrows do and closes it; Esc, the backdrop, a pick and Today give
 the focus back to the heading button (`DayAppointmentsPanel.OpenButtonReference` for tests). The bar always holds only
 the arrows and the heading; off today the last child of the section, after the list and status lines, is
-`button.day-today` (`Today`, `title` `Back to today`), which shows today (job 603, so the arrows never move). CSS: the section is `position: relative`,
-its `.day-pick` centred under the bar (`max-width: 100%`, z-index above the top bar's icons). It lists `DesktopState.DayAppointments(day)` (calendar files plus the feed's cached copy through
+`button.day-today` (`Today`, `title` `Back to today`), which shows today (job 603, so the
+arrows never move). CSS: the section is `position: relative`, its `.day-pick` centred under the bar (`max-width: 100%`, z-index above the top bar's icons). It lists `DesktopState.DayAppointments(day)` (calendar files plus the feed's cached copy through
 `ReadCache` + `CurrentView.FeedEvents`, never a download; `Task.Run`, never throws, with the state's UTC clock in
 `Zone` as `LocalNow`) through `AppointmentList.Shown` (Core, pure: on today the last past appointment, `End <= now`,
 last in `CalendarStore.Day` order, plus every one not yet past; other days all) as `button.appointment-item`
