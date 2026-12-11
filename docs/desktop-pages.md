@@ -358,6 +358,12 @@ Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImag
 
 ## Top bar
 
+**Fixed top bar (job 607):** `.top-bar` is `position: sticky; top: 0` with the opaque `--panel` background and
+`z-index: 2` (above the sticky editor bar's 1, below the sidebar calendar's backdrop 4, the crash hint 5 and the dialog backdrop 10), so it stays at the top while the
+page scrolls. Its height is `--top-bar-height` (36px, set once on `.current-region`, `box-sizing: border-box`); the
+editor bar sticks at `top: var(--top-bar-height)` and `scroll-padding-top` is that plus `--editor-bar-height`, so
+jump targets land below both bars. The markup is unchanged.
+
 **Top bar (job 198):** `TopBar` replaces the capture box as the first child of `Main`'s `main.current-region` (not with
 `Can't read the data folder.`): `.top-bar-start` (Back and Forward since job 582, below) and right-aligned `.top-bar-buttons` with icon buttons in the order Today, Search, Capture, Pick a day, More actions (job 241)
 `button.today-open` (`Today`), `button.search-open` (`Search`, job 218: the magnifying glass; a `.search-pop` popover

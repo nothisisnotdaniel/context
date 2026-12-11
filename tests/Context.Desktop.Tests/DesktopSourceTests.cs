@@ -497,7 +497,7 @@ public sealed class DesktopSourceTests
         string own = Assert.Single(CssRules(css), r => r.Selector == ".editor-bar").Body;
         foreach (string declaration in new[]
         {
-            "position: sticky;", "top: 0;", "z-index: 1;", "background: var(--background);",
+            "position: sticky;", "top: var(--top-bar-height);", "z-index: 1;", "background: var(--background);",
             "height: var(--editor-bar-height);", "justify-content: flex-start;",
         })
         {
@@ -522,14 +522,42 @@ public sealed class DesktopSourceTests
         string region = Assert.Single(CssRules(css), r => r.Selector == ".current-region").Body;
         Assert.Contains("overflow-y: auto;", region, StringComparison.Ordinal);
         Assert.Contains("--editor-bar-height: 44px;", region, StringComparison.Ordinal);
-        Assert.Contains("scroll-padding-top: var(--editor-bar-height);", region, StringComparison.Ordinal);
+        Assert.Contains(
+            "scroll-padding-top: calc(var(--top-bar-height) + var(--editor-bar-height));", region, StringComparison.Ordinal);
 
         (string Selector, string Body)[] sticky = CssRules(css)
             .Where(r => System.Text.RegularExpressions.Regex.IsMatch(r.Body, @"position:\s*sticky"))
             .ToArray();
-        Assert.Equal([".editor-bar"], sticky.Select(r => r.Selector).ToArray());
+        Assert.Equal([".editor-bar", ".top-bar"], sticky.Select(r => r.Selector).OrderBy(x => x, StringComparer.Ordinal).ToArray());
+    }
+
+    // 607 AC-1..3: the top bar sticks at the top with an opaque background, above the editor bar and below 10; its
+    // height is the one custom property the editor bar and the scroll padding use.
+    [Fact]
+    public void AppCss_TopBar_IsFixedAtTheTop()
+    {
+        string css = AppCss();
         string topBar = Assert.Single(CssRules(css), r => r.Selector == ".top-bar").Body;
-        Assert.Contains("position: relative;", topBar, StringComparison.Ordinal);
+        foreach (string declaration in new[]
+        {
+            "position: sticky;", "top: 0;", "background: var(--panel);", "height: var(--top-bar-height);",
+            "box-sizing: border-box;",
+        })
+        {
+            Assert.Contains(declaration, topBar, StringComparison.Ordinal);
+        }
+
+        int z = int.Parse(System.Text.RegularExpressions.Regex.Match(topBar, @"z-index:\s*(\d+);").Groups[1].Value);
+        Assert.InRange(z, 2, 9);
+        foreach (string above in new[] { ".crash-hint", ".day-appointments .day-pick-backdrop" })
+        {
+            string body = Assert.Single(CssRules(css), r => r.Selector == above).Body;
+            Assert.True(
+                int.Parse(System.Text.RegularExpressions.Regex.Match(body, @"z-index:\s*(\d+);").Groups[1].Value) > z,
+                above);
+        }
+
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(css, @"--top-bar-height:\s*\d+px;"));
     }
 
     // 489 AC-3: the outline and both sidebars still scroll on their own; the layout keeps its height (job 490: the
