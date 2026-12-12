@@ -496,7 +496,8 @@ else
         Guard.Attach(
             () => editor?.HasUnsaved ?? false,
             SaveFirstForCloseAsync,
-            () => InvokeAsync(AskDiscardForClose));
+            () => InvokeAsync(AskDiscardForClose),
+            () => InvokeAsync(ShowCloseSaveFailed));
         liveSearch = new LiveSearch(text => State.Search(text));
         barRunner = RunFromBar;
         CommandBar.Register(barRunner);
@@ -1594,6 +1595,17 @@ else
         pendingClose = true;
         discarding = true;
         StateHasChanged();
+    }
+
+    // Job 616: the window close's save threw; the editor shows a fixed red line and the window stays open.
+    private void ShowCloseSaveFailed()
+    {
+        if (disposed || editor is null)
+        {
+            return;
+        }
+
+        editor.ShowCloseSaveFailed();
     }
 
     private async Task Discard(Confirmation confirmed)

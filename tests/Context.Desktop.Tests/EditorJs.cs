@@ -210,14 +210,15 @@ internal sealed class EditorJs
     }
 
     /// <summary>Makes every later <paramref name="identifier"/> call (<c>ContextEditor.mount</c>, <c>focus</c>,
-    /// <c>headings</c> or <c>scrollToHeading</c>) fail with <paramref name="exception"/>.</summary>
+    /// <c>headings</c>, <c>scrollToHeading</c> or, job 616, <c>getMarkdown</c>) fail with <paramref name="exception"/>;
+    /// a later <see cref="Edit"/> or <see cref="Change{T}"/> plans getMarkdown again with a result.</summary>
     public void Fail(string identifier, Exception exception)
     {
         if (identifier == "ContextEditor.scrollToHeading")
         {
             js.Setup<bool>(identifier, _ => true).SetException(exception);
         }
-        else if (identifier == "ContextEditor.headings")
+        else if (identifier == "ContextEditor.headings" || identifier == "ContextEditor.getMarkdown")
         {
             js.Setup<string>(identifier, _ => true).SetException(exception);
         }

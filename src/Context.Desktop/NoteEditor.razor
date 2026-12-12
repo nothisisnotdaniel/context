@@ -259,6 +259,22 @@
     }
 
     /// <summary>
+    /// Job 616: the save before the window close threw. Shows the fixed red
+    /// <see cref="DesktopActions.CloseSaveFailedText"/> in place of whatever the editor showed (a stuck
+    /// <c>Saving…</c> too); the exception's message is never shown.
+    /// </summary>
+    internal void ShowCloseSaveFailed()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        ShowStatus(DesktopActions.CloseSaveFailedText(DisplayName), "red");
+        StateHasChanged();
+    }
+
+    /// <summary>
     /// The one save path, never overlapping: cancels the pending pause, waits for a running save, then saves the
     /// editor's Markdown (or the text as opened when nothing was edited) and shows grey <c>Saving…</c> meanwhile. An
     /// <paramref name="auto"/> save does nothing when nothing is unsaved, ends with grey <c>Saved.</c>, and when it
