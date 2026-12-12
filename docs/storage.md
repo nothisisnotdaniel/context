@@ -229,8 +229,14 @@ Read this before you change how notes, subpages, templates, attachments or todos
     (`PrivateFile`, also when notes were skipped); while that record (file, folder or link) exists or the root is missing,
     `Run` reads and writes nothing (`Ran` false). `Report(result, clean)` gives `ChangedText` (`Changed <n> todo
     line(s) in <m> note(s) to - { }.`, only when a line changed) and one `SkippedText` (`Can't convert the todos in
-    <note>.`) per skipped note. CLI: `Cli.MigrateTodos` runs it first and writes those lines to stderr (stdout and the
-    exit code unchanged). Desktop: `Program.cs` calls `DesktopActions.ConvertTodoMarkers()` once before
+    <note>.`) per skipped note. CLI (PR #33 round 8): `Cli.MigrateTodos` runs neither this conversion nor the Logseq
+    migration below on any OS; they are left to the desktop app, which has the native real-path and handle checks the
+    backup needs. Old box lines stay byte for byte and the todo commands don't see them, so while a note has a line
+    either run would still change (`TodoNotationMigration.Pending`, read only: record missing and
+    `TodoMarkerConversion.WouldChange`; unreadable notes count as unchanged) every todo command writes
+    `TodoNotationMigration.OpenDesktopText` (`Some notes still have old todo boxes, which todo commands don't see.
+    Open the Context app once to change them to Logseq notation.`) to stderr (stdout and the exit code unchanged).
+    Desktop: `Program.cs` calls `DesktopActions.ConvertTodoMarkers()` once before
     `todos.Migrate()`; a non-empty report is offered through `DesktopState.OfferConversion`/`TakeConversion` and `Main`
     shows it in the status bar (accent when lines changed, red otherwise).
     **Logseq notation** (job 602, `TodoNotation.cs`, `TodoNotationMigration.cs`): `TodoNotationMigration.Run` runs
@@ -245,9 +251,10 @@ Read this before you change how notes, subpages, templates, attachments or todos
     in their folders; folders 0700, files 0600 via `PrivateFile`; an existing copy from a failed run is deleted and
     created new with `CreateNew`, which follows no link; then, before any byte is written, the open copy's real path,
     read from its handle through a `RealPathReader`, must be `<real data folder>/.migrations/todo-logseq-backup/<path>`,
-    else the backup fails and the empty file it made there is deleted; the desktop passes `JournalDirectory.RealPaths`
-    (native, every OS), the CLI Core's managed reader (Linux, `/proc/self/fd`); the CLI on macOS and Windows has none
-    and checks the links on the way again by name after the open);
+    else the backup fails and the empty file it made there is removed through its folder's handle while still open,
+    only when that entry is still this file (`RealPathReader.RemoveCreated`); the desktop passes
+    `JournalDirectory.RealPaths` (native, every OS), the only reader: Core has none, and a run without one fails the
+    backup);
     unchanged, skipped and `.ctxs` notes are not copied. Only then are the notes saved. When any copy fails (a link on
     the way, a file in place of a folder, no space, no permission) no note changes and no record is written
     (`TodoMarkerConversionResult.BackupFailed`), the report is `TodoNotationMigration.BackupFailedText` (`Can't copy
@@ -255,15 +262,14 @@ Read this before you change how notes, subpages, templates, attachments or todos
     the next start.`) and the next start retries. The note list skips dot folders, so the copies never show as notes.
     **Restore**: quit Context, then copy the files in `.migrations/todo-logseq-backup/` back over the notes with the
     same relative path (e.g. `cp -R .migrations/todo-logseq-backup/. .` in the data folder); each note's history also
-    keeps its old text. Delete the folder when it is no longer needed. CLI writes the report to stderr after the
-    braces report; desktop `ConvertTodoMarkers` joins both reports with a space (Done when either changed a line and
-    the backup did not fail, else Failed/red). So a pre-329 `- [ ]` todo ends up `- GLATER`. Import (`context
-    import`, desktop `ImportNote`): `TodoNotation.ToGlobal(bytes)` makes every todo line outside fences global (`[ ]`,
-    `{ }`, `[>]`, `TODO`, `LATER`, `GLATER` -> `GLATER`; `DOING`, `NOW`, `GNOW` -> `GNOW`; `[x]`, `[X]`, `{x}`,
-    `{X}`, `DONE`, `GDONE` -> `GDONE`; a topic line becomes `LATER`/`DONE`); only strict UTF-8 (BOM kept) is changed,
-    any other file is stored byte for byte. A file whose rewritten bytes exceed `NoteStore.MaxEditBytes` (5 MB; each
-    keyword can add bytes) throws `ImportGrowsTooLargeException` and is refused: CLI exit 1 `Can't import a file over
-    5 MB with its todos as global todos: <path>`, desktop Refused/Invalid with
+    keeps its old text. Delete the folder when it is no longer needed. Desktop `ConvertTodoMarkers` joins both reports
+    with a space (Done when either changed a line and the backup did not fail, else Failed/red). So a pre-329 `- [ ]`
+    todo ends up `- GLATER`. Import (`context import`, desktop `ImportNote`): `TodoNotation.ToGlobal(bytes)` makes every
+    todo line outside fences global (`[ ]`, `{ }`, `[>]`, `TODO`, `LATER`, `GLATER` -> `GLATER`; `DOING`, `NOW`, `GNOW`
+    -> `GNOW`; `[x]`, `[X]`, `{x}`, `{X}`, `DONE`, `GDONE` -> `GDONE`; a topic line becomes `LATER`/`DONE`); only strict
+    UTF-8 (BOM kept) is changed, any other file is stored byte for byte. A file whose rewritten bytes exceed
+    `NoteStore.MaxEditBytes` (5 MB; each keyword can add bytes) throws `ImportGrowsTooLargeException` and is refused:
+    CLI exit 1 `Can't import a file over 5 MB with its todos as global todos: <path>`, desktop Refused/Invalid with
     `DesktopActions.ImportGrowsTooLargeText(path)` (same text); nothing is written.
     `TagIndex` stores them per plain note (`note_todos`); the note stays the only source. `NoteTodos.Load(store, index)`
     syncs and returns them. **Carried copies** (job 578): `TagIndex` also stores the done lines (`- GDONE`,

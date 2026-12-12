@@ -63,6 +63,22 @@ internal static class TodoNotationMigration
     }
 
     /// <summary>
+    /// The one stderr line of the command line (which never runs the one-off todo migrations) when
+    /// <see cref="Pending"/> is true.
+    /// </summary>
+    public const string OpenDesktopText =
+        "Some notes still have old todo boxes, which todo commands don't see. Open the Context app once to change "
+        + "them to Logseq notation.";
+
+    /// <summary>
+    /// True when the braces conversion (<see cref="TodoMarkerConversion"/>, job 329) or this migration would still
+    /// change a line in <paramref name="store"/> (<see cref="TodoMarkerConversion.WouldChange"/>). Reads only.
+    /// </summary>
+    public static bool Pending(NoteStore store) =>
+        TodoMarkerConversion.WouldChange(store, TodoMarkerConversion.RecordName, TodoMarkerConversion.Convert)
+        || TodoMarkerConversion.WouldChange(store, RecordName, TodoNotation.Convert);
+
+    /// <summary>
     /// Converts every plain note of <paramref name="store"/> once, unless the record exists or the data folder doesn't
     /// (then nothing is read or written and <see cref="TodoMarkerConversionResult.Ran"/> is false). The rules are those
     /// of <see cref="TodoMarkerConversion.Run(NoteStore, NoteHistory, Func{DateTime})"/> with
@@ -71,26 +87,16 @@ internal static class TodoNotationMigration
     /// <paramref name="history"/>; the record is written also when notes were skipped. Never throws for a read or write
     /// failure. The notes about to change are first copied to <see cref="BackupPath"/>; when a copy fails no note
     /// changes, no record is written and <see cref="TodoMarkerConversionResult.BackupFailed"/> is true. Each copy's
-    /// real path is checked with <see cref="RealPathReader.Managed"/> (Linux only; elsewhere by name).
-    /// </summary>
-    public static TodoMarkerConversionResult Run(NoteStore store, NoteHistory history, Func<DateTime> utcNow) =>
-        Run(store, history, utcNow, RealPathReader.Managed);
-
-    /// <summary>
-    /// Like <see cref="Run(NoteStore, NoteHistory, Func{DateTime})"/>, checking each copy's real path with
-    /// <paramref name="realPaths"/> (the desktop's native reader); <c>null</c> checks the links by name only.
+    /// real path is checked with <paramref name="realPaths"/> (the desktop's native reader; only the desktop runs
+    /// this migration). <paramref name="beforeSave"/> (tests only) runs with the note's name after its read, before
+    /// its save.
     /// </summary>
     internal static TodoMarkerConversionResult Run(
-        NoteStore store, NoteHistory history, Func<DateTime> utcNow, RealPathReader? realPaths) =>
+        NoteStore store,
+        NoteHistory history,
+        Func<DateTime> utcNow,
+        RealPathReader realPaths,
+        Action<string>? beforeSave = null) =>
         TodoMarkerConversion.Run(
-            store, history, utcNow, null, RecordName, TodoNotation.Convert, BackupName, realPaths);
-
-    /// <summary>
-    /// Like <see cref="Run(NoteStore, NoteHistory, Func{DateTime})"/>; <paramref name="beforeSave"/> runs with the
-    /// note's name after its read, before its save.
-    /// </summary>
-    internal static TodoMarkerConversionResult Run(
-        NoteStore store, NoteHistory history, Func<DateTime> utcNow, Action<string>? beforeSave) =>
-        TodoMarkerConversion.Run(
-            store, history, utcNow, beforeSave, RecordName, TodoNotation.Convert, BackupName, RealPathReader.Managed);
+            store, history, utcNow, beforeSave, RecordName, TodoNotation.Convert, BackupName, realPaths);
 }

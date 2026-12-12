@@ -588,27 +588,18 @@ internal sealed class Cli
     }
 
     /// <summary>
-    /// Before the first read: converts the old <c>- [ ]</c> note todos to <c>- { }</c> once per data folder (job 329,
-    /// <see cref="TodoMarkerConversion"/>), then every box to its Logseq keyword (job 602,
-    /// <see cref="TodoNotationMigration"/>; the report lines of both on stderr, the exit code unchanged), then stores
-    /// missing todo ids; when bad ids were replaced, says so in one stderr line (a fixed text with the count, never the bad value).
+    /// Before the first read: never runs the one-off todo migrations (jobs 329 and 602,
+    /// <see cref="TodoMarkerConversion"/> and <see cref="TodoNotationMigration"/>); they are left to the desktop app,
+    /// whose native checks guard the backup. When a note still has a line they would change, which the todo commands
+    /// don't see, says so in one stderr line (<see cref="TodoNotationMigration.OpenDesktopText"/>, the exit code
+    /// unchanged); such lines are never written. Then stores missing todo ids; when bad ids were replaced, says so in
+    /// one stderr line (a fixed text with the count, never the bad value).
     /// </summary>
     private void MigrateTodos(Session session)
     {
-        NoteHistory history = new NoteHistory(session.Notes, () => now().ToUniversalTime());
-        TodoMarkerConversionResult converted =
-            TodoMarkerConversion.Run(session.Notes, history, () => now().ToUniversalTime());
-        foreach (string line in TodoMarkerConversion.Report(converted, OneLine))
+        if (TodoNotationMigration.Pending(session.Notes))
         {
-            Err(line);
-        }
-
-        // Job 602: then the boxes become Logseq keywords, once per data folder.
-        TodoMarkerConversionResult logseq =
-            TodoNotationMigration.Run(session.Notes, history, () => now().ToUniversalTime());
-        foreach (string line in TodoNotationMigration.Report(logseq, OneLine))
-        {
-            Err(line);
+            Err(TodoNotationMigration.OpenDesktopText);
         }
 
         session.Todos.Migrate(out int badIds);

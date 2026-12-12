@@ -281,19 +281,22 @@ line of the note, and only when the line is still exactly as it was listed; othe
 `The todo's line in <note> changed. Open the note and tick it there.` Ticking it in the note itself removes it
 from the list. Lines in code blocks, sensitive notes and numbered lists (`1. GLATER`) are not listed.
 
-Before this version note todos were written `- [ ] text`. The first start of the app or the first todo command of
-the command-line tool rewrites every such line once (`- [ ]` to `- { }`, `- [x]` to `- {x}`; only those three
-characters change, and the old note stays in its history) and reports `Changed <n> todo line(s) in <m> note(s) to
+Before this version note todos were written `- [ ] text`. The first start of the app rewrites every such line once
+(`- [ ]` to `- { }`, `- [x]` to `- {x}`; only those three characters change, and the old note stays in its history)
+and reports `Changed <n> todo line(s) in <m> note(s) to
 - { }.`. A note it can't convert keeps its text and is named: `Can't convert the todos in <note>.` The file
 `.migrations/todo-braces` in the Context folder records the run, so a `- [ ]` written later stays a checkbox.
-Right after it, the same start or command moves every box to Logseq's keywords once (`[ ]` to `LATER`, `[x]` to
-`DONE`, `{ }` to `GLATER`, `{x}` to `GDONE`; `[>]` stays) and reports `Changed <n> todo line(s) in <m> note(s) to
+Right after it, the same start moves every box to Logseq's keywords once (`[ ]` to `LATER`, `[x]` to `DONE`,
+`{ }` to `GLATER`, `{x}` to `GDONE`; `[>]` stays) and reports `Changed <n> todo line(s) in <m> note(s) to
 Logseq notation. Originals in .migrations/todo-logseq-backup/; delete that folder once you're happy with the
 result.`; `.migrations/todo-logseq` records that run. Before it changes a note, it copies the note as it was into
 `.migrations/todo-logseq-backup/` in the Context folder, under the same path (only the notes it changes). If a copy
 fails, it changes nothing, says so, and tries again on the next start. To undo the move, quit Context and copy the
 files in that folder back over your notes (for example
 `cp -R .migrations/todo-logseq-backup/. .` inside the Context folder); delete the folder once you no longer need it.
+The command-line tool never makes these changes: until the app has run once, its todo commands don't see the old
+lines and say on stderr `Some notes still have old todo boxes, which todo commands don't see. Open the Context app
+once to change them to Logseq notation.`
 
 ### Timed reminders
 

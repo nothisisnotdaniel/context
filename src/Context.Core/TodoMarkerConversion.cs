@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using Microsoft.Win32.SafeHandles;
 
 namespace Context;
 
@@ -122,6 +121,7 @@ internal static class TodoMarkerConversion
     /// note about to change are then copied there under the note's path relative to the root, and when any copy fails
     /// no note is changed and no record is written (<see cref="TodoMarkerConversionResult.BackupFailed"/>). Then the
     /// notes are saved. <paramref name="realPaths"/> checks where each open copy really is (see the backup below);
+    /// without it a backup fails, so a run with <paramref name="backupName"/> changes no note;
     /// <paramref name="beforeBackupOpen"/> and <paramref name="afterBackupOpen"/> (tests only) run with each copy's
     /// path after its link check, just before and just after the copy is opened.
     /// </summary>
@@ -138,7 +138,7 @@ internal static class TodoMarkerConversion
         Action<string>? afterBackupOpen = null)
     {
         string record = Path.Combine(store.Root, FolderName, recordName);
-        if (!Directory.Exists(store.Root) || File.Exists(record) || Directory.Exists(record) || IsLink(record))
+        if (Stopped(store.Root, record))
         {
             return new TodoMarkerConversionResult(false, 0, 0, []);
         }
@@ -169,8 +169,10 @@ internal static class TodoMarkerConversion
             }
         }
 
+        // A backup needs a real-path reader (only the desktop has one); without one it fails and nothing changes.
         if (backupName is not null && pending.Count > 0
-            && !Backup(store.Root, backupName, pending, realPaths, beforeBackupOpen, afterBackupOpen))
+            && (realPaths is null
+                || !Backup(store.Root, backupName, pending, realPaths, beforeBackupOpen, afterBackupOpen)))
         {
             return new TodoMarkerConversionResult(false, 0, 0, [], backupFailed: true);
         }
@@ -194,6 +196,52 @@ internal static class TodoMarkerConversion
         WriteRecord(store.Root, record, recordName, utcNow(), lines, changedNotes, skipped.Count);
         return new TodoMarkerConversionResult(true, lines, changedNotes, skipped);
     }
+
+    /// <summary>
+    /// True when a run under the record <paramref name="recordName"/> with <paramref name="convert"/> would change a
+    /// line: the data folder exists, has no such record, and some plain note it can read has a line
+    /// <paramref name="convert"/> changes. Reads only, writes nothing; a note it can't read counts as unchanged, and
+    /// so does every note when none can be listed.
+    /// </summary>
+    internal static bool WouldChange(NoteStore store, string recordName, Converter convert)
+    {
+        if (Stopped(store.Root, Path.Combine(store.Root, FolderName, recordName)))
+        {
+            return false;
+        }
+
+        IReadOnlyList<NoteInfo> notes;
+        try
+        {
+            notes = store.List();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        foreach (NoteInfo note in notes)
+        {
+            try
+            {
+                convert(store.ReadForEdit(note).Text, out int changed);
+                if (changed > 0)
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Unreadable or too large: a run would skip it too.
+            }
+        }
+
+        return false;
+    }
+
+    // True when no run happens: the data folder is missing or the record is there.
+    private static bool Stopped(string root, string record) =>
+        !Directory.Exists(root) || File.Exists(record) || Directory.Exists(record) || IsLink(record);
 
     // A link at the record path (also a dangling one) counts as the record: PrivateFile would refuse to write through it.
     private static bool IsLink(string record)
@@ -341,18 +389,18 @@ internal static class TodoMarkerConversion
     // (folders and files private; an existing copy, left by an earlier run that failed, is deleted and written anew).
     // False when any copy fails or a folder or file on the way is a link (a copy must never be written outside the data
     // folder). The copy is created new (CreateNew never follows a link put in its place). Then, before any note byte
-    // is written: with realPaths, the open copy's real path, read from its handle, must be the expected one below the
-    // data folder's real path, so a folder on the way swapped for a link (and maybe back) around the open fails the
-    // backup, and the empty file it made there is removed again. Without realPaths (the CLI on macOS and Windows) the
-    // links on the way are checked again by name instead, which a swap back before that check can still pass.
+    // is written, the open copy's real path, read from its handle by realPaths (the desktop's native reader; only the
+    // desktop runs a backup), must be the expected one below the data folder's real path, so a folder on the way
+    // swapped for a link (and maybe back) around the open fails the backup, and the empty file it made there is
+    // removed again by handle.
     private static bool Backup(
-        string root, string backupName, IReadOnlyList<Pending> pending, RealPathReader? realPaths,
+        string root, string backupName, IReadOnlyList<Pending> pending, RealPathReader realPaths,
         Action<string>? beforeOpen, Action<string>? afterOpen)
     {
         string folder = Path.Combine(root, FolderName, backupName);
         try
         {
-            string? realRoot = realPaths?.Folder(root);
+            string realRoot = realPaths.Folder(root);
             foreach (Pending item in pending)
             {
                 string relative = Path.GetRelativePath(root, item.Note.Path);
@@ -374,21 +422,11 @@ internal static class TodoMarkerConversion
                 // Windows.
                 using FileStream copy = PrivateFile.OpenNew(target, FileShare.Delete);
                 afterOpen?.Invoke(target);
-                if (realPaths is null || realRoot is null)
+                string actual = realPaths.File(copy.SafeFileHandle);
+                if (!RealPathReader.Same(actual, realRoot, Path.Combine(FolderName, backupName, relative)))
                 {
-                    if (HasLink(root, target))
-                    {
-                        return false;
-                    }
-                }
-                else
-                {
-                    string actual = realPaths.File(copy.SafeFileHandle);
-                    if (!RealPathReader.Same(actual, realRoot, Path.Combine(FolderName, backupName, relative)))
-                    {
-                        RemoveStray(realPaths, copy, actual);
-                        return false;
-                    }
+                    RemoveStray(realPaths, copy, actual);
+                    return false;
                 }
 
                 copy.Write(item.Original);
@@ -404,34 +442,13 @@ internal static class TodoMarkerConversion
     }
 
     // Deletes the empty file the backup created at a place it must not write to (at its real path, read from its
-    // handle). With a reader that removes by handle (the desktop) it is unlinked through its folder's handle while
-    // still open, and only when that entry is still this file. Without one (Core's managed reader, the CLI on Linux:
-    // Core has no native calls) the copy's identity (mount id and inode, RealPathReader.Identity) is kept before the
-    // close; the name is then opened again and deleted only when it is no link, is empty and is still that file. Where
-    // no identity can be read the empty file stays. Best effort: the backup has failed either way.
+    // handle): it is unlinked through its folder's handle while still open, and only when that entry is still this
+    // file. Best effort: the backup has failed either way.
     private static void RemoveStray(RealPathReader realPaths, FileStream copy, string path)
     {
         try
         {
-            if (realPaths.CanRemoveCreated)
-            {
-                realPaths.RemoveCreated(copy.SafeFileHandle, path);
-                return;
-            }
-
-            string? identity = RealPathReader.Identity(copy.SafeFileHandle);
-            // Closed before the delete by name: Windows can't delete a file while any handle lacks FileShare.Delete.
-            copy.Dispose();
-            if (identity is null || new FileInfo(path).LinkTarget is not null)
-            {
-                return;
-            }
-
-            using SafeFileHandle again = File.OpenHandle(path);
-            if (RandomAccess.GetLength(again) == 0 && RealPathReader.Identity(again) == identity)
-            {
-                File.Delete(path);
-            }
+            realPaths.RemoveCreated(copy.SafeFileHandle, path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

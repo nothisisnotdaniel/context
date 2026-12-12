@@ -70,9 +70,9 @@ public sealed class CliTests : IDisposable
 
     private string Read(string name) => File.ReadAllText(Path.Combine(root, name));
 
-    // Every file under the root with its bytes, to prove nothing was written. The records of the one-off todo marker
-    // conversions (jobs 329 and 602; their own tests check them) are left out: the first todo command of a data folder
-    // writes them. So is todos.json's lock file (job 614): a todo write opens it and leaves it empty in place.
+    // Every file under the root with its bytes, to prove nothing was written. todos.json's lock file (job 614) is left
+    // out: a todo write opens it and leaves it empty in place. (The command line never writes the todo migration
+    // records, PR #33 round 8, so they count like any file.)
     private Dictionary<string, string> Snapshot()
     {
         if (!Directory.Exists(root))
@@ -80,12 +80,8 @@ public sealed class CliTests : IDisposable
             return [];
         }
 
-        string record = TodoMarkerConversion.RecordPath(root);
-        string logseq = TodoNotationMigration.RecordPath(root);
         string todoLock = Path.Combine(root, TodoStore.LockFileName);
         return Directory.GetFiles(root, "*", SearchOption.AllDirectories)
-            .Where(f => !string.Equals(f, record, StringComparison.Ordinal)
-                && !string.Equals(f, logseq, StringComparison.Ordinal))
             .Where(f => !string.Equals(f, todoLock, StringComparison.Ordinal))
             .ToDictionary(f => Path.GetRelativePath(root, f), f => Convert.ToBase64String(File.ReadAllBytes(f)));
     }
@@ -2997,10 +2993,8 @@ public sealed class CliTests : IDisposable
         Result result = Run("review");
 
         Assert.Equal(1, result.Code);
-        // 329 AC-10, 602 AC-7: the over-cap done log is also a note both todo marker conversions could not read.
-        Assert.Equal(
-            ["Can't convert the todos in done.", "Can't convert the todos in done.", "Can't read the done log."],
-            result.ErrLines);
+        // PR #33 round 8: the command line runs no todo marker conversion, so the over-cap done log is reported once.
+        Assert.Equal(["Can't read the done log."], result.ErrLines);
         Assert.Equal(
             "Review, 2026-10-23 to 2026-10-29\nChanged notes\n2026-10-28 14:05\tPlan\n"
             + "Overdue\n2026-10-25\tCall Bob\nNext week\n",
@@ -3210,60 +3204,64 @@ public sealed class CliTests : IDisposable
         Assert.Equal("- LATER a\n- GDONE b\n", Read("Meeting.md"));
     }
 
-    // 329 AC-9, AC-10, 602 AC-6, AC-7: the first todo command converts the old todo lines (braces first, then Logseq)
-    // and reports both on stderr only (stdout and exit code as usual); the records stop every later run, so a later
-    // "- [ ]" stays as written.
+    // PR #33 round 8: the command line never runs the one-off todo migrations (the desktop app does). Old box lines
+    // stay byte for byte, nothing is written under .migrations, the todo commands don't see them, and every todo
+    // command says so in one stderr line with stdout and the exit code as usual.
     [Fact]
-    public void Todos_OldTodoLines_ConvertedOnce_ReportedOnStderr()
+    public void Todos_OldTodoLines_NotConverted_OpenDesktopHint()
     {
-        WriteNote("Meeting", "- [ ] call Anna\n- [x] old\n");
-        WriteNote("Plan", "- [ ] two\n");
+        WriteNote("Meeting", "- [ ] call Anna\n- [x] old\n- GLATER new\n");
+        WriteNote("Plan", "- { } two\n");
 
         Result first = Run("todos");
 
-        Assert.Equal((0, "-\tcall Anna\tMeeting\n-\ttwo\tPlan\n"), (first.Code, first.Out));
-        Assert.Equal(
-            [
-                "Changed 3 todo line(s) in 2 note(s) to - { }.",
-                "Changed 3 todo line(s) in 2 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/; "
-                    + "delete that folder once you're happy with the result.",
-            ],
-            first.ErrLines);
-        Assert.Equal("- GLATER call Anna\n- GDONE old\n", Read("Meeting.md"));
-        Assert.True(File.Exists(TodoMarkerConversion.RecordPath(root)));
-        Assert.True(File.Exists(TodoNotationMigration.RecordPath(root)));
+        Assert.Equal((0, "-\tnew\tMeeting\n"), (first.Code, first.Out));
+        Assert.Equal([TodoNotationMigration.OpenDesktopText], first.ErrLines);
+        Assert.Equal("- [ ] call Anna\n- [x] old\n- GLATER new\n", Read("Meeting.md"));
+        Assert.Equal("- { } two\n", Read("Plan.md"));
+        Assert.False(Directory.Exists(Path.Combine(root, TodoMarkerConversion.FolderName)));
 
-        WriteNote("Plan", "- [ ] later\n");
         Result second = Run("todos");
 
-        Assert.Equal((0, "-\tcall Anna\tMeeting\n", string.Empty), (second.Code, second.Out, second.Err));
-        Assert.Equal("- [ ] later\n", Read("Plan.md"));
+        Assert.Equal((0, "-\tnew\tMeeting\n"), (second.Code, second.Out));
+        Assert.Equal([TodoNotationMigration.OpenDesktopText], second.ErrLines);
     }
 
-    // 602 AC-6, AC-7: with the braces record already there, the Logseq migration still runs once; a skipped note is
-    // reported on stderr with the exit code unchanged.
+    // PR #33 round 8: "todo done" on a note with an old box line changes only the keyword todo it names; the old line
+    // stays as written.
     [Fact]
-    public void Todos_BracesDone_LogseqRunsOnce_SkippedNoteReported()
+    public void TodoDone_NoteWithOldBox_OldLineKept()
     {
         MarkBracesConverted();
-        WriteNote("Meeting", "- { } call Anna\n- [ ] check\n");
-        File.WriteAllBytes(Path.Combine(root, "Odd.md"), [.. Encoding.UTF8.GetBytes("- { } a "), 0xFF, (byte)'\n']);
+        WriteNote("Meeting", "- { } call Anna\n- [ ] check\n- GLATER b\n");
 
-        Result first = Run("todos");
+        Result done = Run("todo", "done", "b");
 
-        Assert.Equal((0, "-\tcall Anna\tMeeting\n"), (first.Code, first.Out));
-        Assert.Equal(
-            [
-                "Changed 2 todo line(s) in 1 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/; "
-                    + "delete that folder once you're happy with the result.",
-                "Can't convert the todos in Odd.",
-            ],
-            first.ErrLines);
-        Assert.Equal("- GLATER call Anna\n- LATER check\n", Read("Meeting.md"));
+        Assert.Equal(0, done.Code);
+        Assert.Equal([TodoNotationMigration.OpenDesktopText], done.ErrLines);
+        Assert.Equal("- { } call Anna\n- [ ] check\n- GDONE b\n", Read("Meeting.md"));
+        Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
+    }
 
-        Result second = Run("todos");
+    // PR #33 round 8: no hint when no note has an old box line (no record needed), nor once the desktop has migrated
+    // (the records stop the check, so a later old box line is the user's own text).
+    [Fact]
+    public void Todos_NoOldLinesOrMigrated_NoHint()
+    {
+        WriteNote("Meeting", "- GLATER a\n- LATER b\n");
 
-        Assert.Equal((0, "-\tcall Anna\tMeeting\n", string.Empty), (second.Code, second.Out, second.Err));
+        Result plain = Run("todos");
+
+        Assert.Equal((0, "-\ta\tMeeting\n", string.Empty), (plain.Code, plain.Out, plain.Err));
+        Assert.False(Directory.Exists(Path.Combine(root, TodoMarkerConversion.FolderName)));
+
+        MarkConverted();
+        WriteNote("Plan", "- [ ] later\n");
+
+        Result migrated = Run("todos");
+
+        Assert.Equal((0, "-\ta\tMeeting\n", string.Empty), (migrated.Code, migrated.Out, migrated.Err));
+        Assert.Equal("- [ ] later\n", Read("Plan.md"));
     }
 
     // AC-10: --json adds note to every todo; a note todo has time null and due null when undated.
