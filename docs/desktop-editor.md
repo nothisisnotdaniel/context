@@ -123,3 +123,6 @@ Job 596: Del on an empty paragraph that is not inside a list item and has a bloc
 `editorKeys`, ahead of `baseKeymap`) removes only that paragraph in one undo step and puts the caret at the start of
 the next block's first textblock, so a list below keeps its first bullet. Every other Del (text, a selection, the
 last block, a code block, an empty paragraph in a list item, outline notes) is still `baseKeymap`'s.
+
+A web or attachment link in a note shows the pointer cursor, and on hover turns to the text colour with a thicker
+underline (`.note-editor-body .link` and `:hover` in `editor.css`, job 610).
