@@ -64,6 +64,11 @@ internal enum ActionReason
 
     /// <summary>A todo was done, but its line could not be added to the done log (<c>done.md</c>).</summary>
     DoneLogLeft,
+
+    /// <summary>
+    /// A merge saved the target, but the source's last version could not be kept, so the source was not removed.
+    /// </summary>
+    SourceKept,
 }
 
 /// <summary>
@@ -835,6 +840,13 @@ internal sealed class DesktopActions
     /// <summary>The Refused/<see cref="ActionReason.Invalid"/> text of a merge whose text would be over the edit limit.</summary>
     public const string MergeTooBigText = "The merged note would be too big. Nothing was merged.";
 
+    /// <summary>
+    /// The Failed/<see cref="ActionReason.SourceKept"/> text of a merge that saved the target, but couldn't keep the
+    /// source's last version, so the source was not removed.
+    /// </summary>
+    public static string MergeSourceKeptText(string source, string target) =>
+        $"Merged {source} into {target}, but can't keep the history of {source}, so {source} was not removed.";
+
     /// <summary>The Failed text of a merge whose source version couldn't be kept.</summary>
     public static string MergeKeepFailedText(string source) =>
         $"Can't keep the history of {source}. Nothing was merged.";
@@ -895,6 +907,13 @@ internal sealed class DesktopActions
     internal Action? AfterHistorySealed { get; set; }
 
     internal Action? AfterNoteSealed { get; set; }
+
+    /// <summary>
+    /// Test hook: runs in <see cref="MergeNotes"/> right after the target was saved, before the source is read again
+    /// and kept as a version.
+    /// </summary>
+    internal Action? AfterMergeTargetSaved { get; set; }
+
     internal Action? BeforePlainHistoryCleanup { get; set; }
 
     /// <summary>
@@ -1135,8 +1154,10 @@ internal sealed class DesktopActions
     /// sensitive (<see cref="MergeSensitiveText"/>, no key-store call), a source with subpages, a source that links an
     /// attachment while the notes are in different folders, a failed link round trip, a merged text over
     /// <see cref="NoteStore.MaxEditBytes"/>. Done texts: <see cref="MergedText"/>, <see cref="MergedLinksText"/>, or
-    /// <see cref="ActionReason.LinksLeft"/> with <see cref="MergeLinksLeftText"/>. The result's
-    /// <see cref="ActionResult.Name"/> is the target's full name when done.
+    /// <see cref="ActionReason.LinksLeft"/> with <see cref="MergeLinksLeftText"/>. When the source can't be read again
+    /// or kept as a version once more after the target was saved, the source stays on disk and the result is Failed
+    /// with <see cref="ActionReason.SourceKept"/> and <see cref="MergeSourceKeptText"/> (no delete, no link rewrite).
+    /// The result's <see cref="ActionResult.Name"/> is the target's full name when done or source kept.
     /// </summary>
     public Task<ActionResult> MergeNotes(string target, string source, Confirmation? confirmed) =>
         Run(() => MergeNotesNow(target, source, confirmed));
@@ -4477,7 +4498,10 @@ internal sealed class DesktopActions
                     return Failed(ActionReason.WriteFailed, MergeFailedText(kept.Name));
             }
 
-            // A source edited after it was read keeps that text as a newer version before it goes.
+            AfterMergeTargetSaved?.Invoke();
+
+            // A source edited after it was read keeps that text as a newer version before it goes. When that fails,
+            // the source stays on disk, so an edit made during the merge is never lost (job 615).
             try
             {
                 byte[] now = BoundedFile.Read(merged.Path, NoteStore.MaxEditBytes);
@@ -4485,7 +4509,8 @@ internal sealed class DesktopActions
             }
             catch (Exception)
             {
-                // The merged text is saved and the version read first is kept; the source is removed anyway below.
+                return new ActionResult(
+                    ActionKind.Failed, ActionReason.SourceKept, MergeSourceKeptText(merged.Name, kept.Name), name: kept.Name);
             }
 
             notes.Delete(merged.Name, removeHistory: false, removeAttachments: false);
