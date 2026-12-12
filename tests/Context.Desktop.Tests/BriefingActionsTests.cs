@@ -259,4 +259,199 @@ public sealed class BriefingActionsTests : IDisposable
         Assert.Equal(before, FileSnapshot.Take(data.Root));
         Assert.Null(data.State.TakeBriefing());
     }
+
+    // 605: Outlook on (settings.json, source Available).
+    private void OutlookOn() => data.WriteFile(SettingsStore.FileName, "{\"outlook\":{\"enabled\":true}}");
+
+    private static Appointment OutlookAppointment(string title, string? location, int hour, int minute = 0) =>
+        new(
+            title,
+            location,
+            new DateTime(2026, 10, 29, hour, minute, 0),
+            new DateTime(2026, 10, 29, hour, minute, 0).AddMinutes(30),
+            false);
+
+    private static string Line(Appointment appointment)
+    {
+        DateTime from = DesktopFixture.Today.ToDateTime(TimeOnly.MinValue);
+        string location = appointment.Location is null ? string.Empty : " (" + appointment.Location + ")";
+        return "- " + CurrentView.Time(appointment, from, from.AddDays(1)) + " " + appointment.Title + location + "\n";
+    }
+
+    // The ## Appointments section of today's page, heading to the blank line before ## Todos.
+    private string AppointmentsSection()
+    {
+        string text = File.ReadAllText(PagePath("2026-10-29"));
+        int start = text.IndexOf("\n## Appointments\n", StringComparison.Ordinal);
+        int end = text.IndexOf("\n\n## Todos\n", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        return text[(start + 1)..(end + 1)];
+    }
+
+    // 605 AC-1: AutoBriefing and OpenBriefing list today's Outlook appointment.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Briefing_OutlookOn_ListsTheOutlookAppointment(bool auto)
+    {
+        OutlookOn();
+        Appointment standup = OutlookAppointment("Standup", "Room 1", 9);
+        data.Outlook.Days[DesktopFixture.Today] = [standup];
+        await data.RefreshAsync();
+
+        ActionResult result = auto ? await data.Actions!.AutoBriefing() : await data.Actions!.OpenBriefing();
+
+        Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
+        Assert.Equal("## Appointments\n" + Line(standup), AppointmentsSection());
+        Assert.Equal("## Appointments\n- 09:00-09:30 Standup (Room 1)\n", AppointmentsSection());
+        Assert.DoesNotContain("No appointments.", File.ReadAllText(PagePath("2026-10-29")), StringComparison.Ordinal);
+    }
+
+    // 605 AC-2: Outlook's and the .ics file's appointments in CalendarStore.Day order, as DayAppointments shows them.
+    [Fact]
+    public async Task Briefing_OutlookAndFiles_InDayOrder()
+    {
+        OutlookOn();
+        data.WriteCalendar("a.ics", DesktopFixture.Calendar(
+            DesktopFixture.Event("Daily", "20261029T090000", "20261029T093000"),
+            DesktopFixture.Event("Lunch", "20261029T120000", "20261029T130000")));
+        data.Outlook.Days[DesktopFixture.Today] = [OutlookAppointment("Review", "Room 2", 14), OutlookAppointment("Planning", null, 10, 30)];
+        await data.RefreshAsync();
+        DayAppointmentsView day = await data.State!.DayAppointments(DesktopFixture.Today);
+
+        ActionResult result = await data.Actions!.AutoBriefing();
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal(["Daily", "Planning", "Lunch", "Review"], day.Appointments.Select(a => a.Title).ToArray());
+        Assert.Equal("## Appointments\n" + string.Concat(day.Appointments.Select(Line)), AppointmentsSection());
+    }
+
+    // 605 AC-3: with Outlook off the source is never asked and the page is the one written before job 605.
+    [Theory]
+    [InlineData(null, "Available")]
+    [InlineData("{\"outlook\":{\"enabled\":true}}", "NotInstalled")]
+    [InlineData("{\"outlook\":{\"enabled\":true}}", "Unsupported")]
+    public async Task Briefing_OutlookOff_AsksNothingAndKeepsTheText(string? settings, string availability)
+    {
+        if (settings is not null)
+        {
+            data.WriteFile(SettingsStore.FileName, settings);
+        }
+
+        data.Outlook.Available = Enum.Parse<OutlookAvailability>(availability);
+        data.Outlook.Days[DesktopFixture.Today] = [OutlookAppointment("Standup", "Room 1", 9)];
+        data.WriteCalendar("a.ics", DesktopFixture.Calendar(
+            DesktopFixture.Event("Daily", "20261029T090000", "20261029T093000")));
+        data.AddTodo("call Anna", DesktopFixture.Today);
+        await data.RefreshAsync();
+        string before = Briefing.Compose(
+            data.Todos!,
+            new CalendarStore(data.Root, DesktopFixture.Zone),
+            null,
+            data.TimesFolder,
+            DesktopFixture.Today,
+            [],
+            [],
+            null);
+
+        ActionResult result = await data.Actions!.AutoBriefing();
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal(0, data.Outlook.AppointmentCalls);
+        Assert.Equal(before, File.ReadAllText(PagePath("2026-10-29")));
+        Assert.Equal(
+            "# 2026-10-29\n\n## Appointments\n- 09:00-09:30 Daily\n\n## Todos\n- call Anna\n\n## Follow-ups\n- No follow-ups due.\n\n## To review\n- Nothing to review.\n\n## Open checkpoint\n"
+            + "- No Times bookings in the last 7 days.\n\n## Flexitime balance\n- No Times bookings.\n",
+            File.ReadAllText(PagePath("2026-10-29")));
+    }
+
+    // 605 AC-4: a failed Outlook read still creates the page, with the file appointments and one status line.
+    [Theory]
+    [InlineData("NotRunning", false, "Outlook isn't running. Start it to see its appointments.")]
+    [InlineData("Denied", false, "Can't read Outlook (access denied).")]
+    [InlineData("Failed", false, "Can't read Outlook (error).")]
+    [InlineData("Ok", true, "Can't read Outlook (error).")]
+    public async Task Briefing_OutlookFails_StatusLineAndFileAppointments(string kind, bool throws, string line)
+    {
+        OutlookOn();
+        data.WriteCalendar("a.ics", DesktopFixture.Calendar(
+            DesktopFixture.Event("Daily", "20261029T090000", "20261029T093000")));
+        data.Outlook.AppointmentKind = Enum.Parse<OutlookReadKind>(kind);
+        data.Outlook.Throws = throws ? new InvalidOperationException("com") : null;
+        data.Outlook.Days[DesktopFixture.Today] = [OutlookAppointment("Standup", "Room 1", 11)];
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.AutoBriefing();
+
+        Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
+        Assert.Equal("## Appointments\n- 09:00-09:30 Daily\n- " + line + "\n", AppointmentsSection());
+        Assert.Equal(line, OutlookStatusLine.Text(Enum.Parse<OutlookStatus>(throws ? "Failed" : kind)));
+    }
+
+    // 605 AC-4: a read that doesn't return within OutlookTimeout still creates the page, with the timed-out line.
+    [Fact]
+    public async Task Briefing_OutlookTimesOut_StatusLine()
+    {
+        OutlookOn();
+        data.OutlookTimeout = TimeSpan.FromMilliseconds(100);
+        data.WriteCalendar("a.ics", DesktopFixture.Calendar(
+            DesktopFixture.Event("Daily", "20261029T090000", "20261029T093000")));
+        data.Outlook.Days[DesktopFixture.Today] = [OutlookAppointment("Standup", "Room 1", 11)];
+        data.Outlook.Block();
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.OpenBriefing();
+
+        Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
+        Assert.Equal("## Appointments\n- 09:00-09:30 Daily\n- Can't read Outlook (timed out).\n", AppointmentsSection());
+    }
+
+    // 605 AC-5: an Outlook title and location with control characters and line breaks are written as one clean line.
+    [Fact]
+    public async Task Briefing_OutlookText_CleanedToOneLine()
+    {
+        OutlookOn();
+        data.Outlook.Days[DesktopFixture.Today] = [OutlookAppointment("Stand\nup\u0007", "Room\n1\u009b", 9)];
+        await data.RefreshAsync();
+
+        await data.Actions!.AutoBriefing();
+
+        Assert.Equal("## Appointments\n- 09:00-09:30 Stand up\uFFFD (Room 1\uFFFD)\n", AppointmentsSection());
+    }
+
+    // 605 AC-6: an existing page is neither changed nor makes Outlook be asked.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Briefing_PageExists_AsksOutlookNothing(bool auto)
+    {
+        OutlookOn();
+        data.Outlook.Days[DesktopFixture.Today] = [OutlookAppointment("Standup", "Room 1", 9)];
+        data.WriteNote("briefings", "# briefings\n");
+        data.WriteFile(Path.Combine("briefings", "2026-10-29.md"), "# 2026-10-29\nmine\n");
+        await data.RefreshAsync();
+        int calls = data.Outlook.AppointmentCalls;
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+
+        ActionResult result = auto ? await data.Actions!.AutoBriefing() : await data.Actions!.OpenBriefing();
+
+        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (result.Kind, result.Reason));
+        Assert.Equal(calls, data.Outlook.AppointmentCalls);
+        Assert.Equal(before, FileSnapshot.Take(data.Root));
+    }
+
+    // 605 AC-7: the daily note made at start (AutoOpenToday) has no Outlook line, even with Outlook on and failing.
+    [Fact]
+    public async Task AutoOpenToday_OutlookOn_NoOutlookLine()
+    {
+        OutlookOn();
+        data.Outlook.AppointmentKind = OutlookReadKind.NotRunning;
+        await data.RefreshAsync();
+
+        await data.Actions!.AutoOpenToday();
+
+        Assert.Equal(
+            "# 2026-10-29\n- ## Appointments\n  - No appointments.\n- ## Todos\n  - Nothing due.\n",
+            File.ReadAllText(Path.Combine(data.Root, "2026-10-29.md")));
+    }
 }

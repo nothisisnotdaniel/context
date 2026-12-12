@@ -105,11 +105,8 @@ public sealed class NoteLinkParserTests
     public void Parse_LongHostileLine_IsFast(string unit)
     {
         string line = string.Concat(Enumerable.Repeat(unit, 200_000)) + "]]";
-        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-
-        NoteLinkParser.Parse(line);
-
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+        ScaledTiming.AssertWithin(
+            ScaledTiming.HostileBound, ScaledTiming.HostileLimit, line, () => NoteLinkParser.Parse(line));
     }
 
     // 156 AC-2: a mention is no link, "@[[x]]" is neither, and a link is no mention.
@@ -166,11 +163,10 @@ public sealed class NoteLinkParserTests
     public void Parse_ManyUnmatchedRuns_IsFast()
     {
         string line = string.Concat(Enumerable.Range(1, 3000).Select(k => new string('`', k) + "a #t [[x]] @[P] "));
-        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-
         IReadOnlyList<string> targets = NoteLinkParser.Parse(line);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed}");
+        ScaledTiming.AssertWithin(
+            ScaledTiming.HostileBound, ScaledTiming.HostileLimit, line, () => NoteLinkParser.Parse(line));
         Assert.Equal(["x"], targets);
     }
 

@@ -588,7 +588,7 @@ public sealed class MeetingNoteTests : IDisposable
     [Fact]
     public void Ensure_PreviousNote_CarriesOverOpenPoints()
     {
-        WriteWeekly("2026-11-12", "# 2026-11-12\n\n- [ ] Send budget\n- [x] Done thing\n");
+        WriteWeekly("2026-11-12", "# 2026-11-12\n\n- LATER Send budget\n- DONE Done thing\n");
         string previous = NotePath("Meetings/Weekly/2026-11-12");
         DateTime written = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         File.SetLastWriteTimeUtc(previous, written);
@@ -598,18 +598,18 @@ public sealed class MeetingNoteTests : IDisposable
 
         Assert.Equal(new MeetingNoteResult(MeetingNoteKind.Created, "Meetings/Weekly/2026-11-19"), result);
         Assert.Equal(
-            MeetingNote.Format(Weekly()) + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- [ ] Send budget\n",
+            MeetingNote.Format(Weekly()) + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- LATER Send budget\n",
             Created());
         Assert.Equal(bytes, File.ReadAllBytes(previous));
         Assert.Equal(written, File.GetLastWriteTimeUtc(previous));
     }
 
-    // 330 AC-3: a "[>]" line of the previous note, also one inside Open points, comes over once as "- [ ]"; the
+    // 330 AC-3: a "[>]" line of the previous note, also one inside Open points, comes over once as "- LATER"; the
     // previous note's bytes stay as they were.
     [Fact]
     public void Ensure_CarriedLines_CopiedAsOpenCheckboxes_PreviousUnchanged()
     {
-        WriteWeekly("2026-11-12", "# 2026-11-12\n\n- [>] Ask about budget\n- [x] Done\n## Open points\n- [>] Hiring plan\n");
+        WriteWeekly("2026-11-12", "# 2026-11-12\n\n- [>] Ask about budget\n- DONE Done\n## Open points\n- [>] Hiring plan\n");
         string previous = NotePath("Meetings/Weekly/2026-11-12");
         byte[] bytes = File.ReadAllBytes(previous);
 
@@ -618,7 +618,7 @@ public sealed class MeetingNoteTests : IDisposable
         Assert.Equal(MeetingNoteKind.Created, result.Kind);
         Assert.Equal(
             MeetingNote.Format(Weekly())
-                + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- [ ] Ask about budget\n- [ ] Hiring plan\n",
+                + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- LATER Ask about budget\n- LATER Hiring plan\n",
             Created());
         Assert.Equal(bytes, File.ReadAllBytes(previous));
     }
@@ -627,20 +627,20 @@ public sealed class MeetingNoteTests : IDisposable
     [Fact]
     public void Ensure_SeveralOccurrences_LatestEarlierCopied()
     {
-        WriteWeekly("2026-11-05", "- [ ] old\n");
-        WriteWeekly("2026-11-12", "- [ ] recent\n");
-        WriteWeekly("2026-11-26", "- [ ] later\n");
-        WriteFile(Path.Combine("Meetings", "Weekly", "Agenda.md"), "- [ ] agenda\n");
+        WriteWeekly("2026-11-05", "- LATER old\n");
+        WriteWeekly("2026-11-12", "- LATER recent\n");
+        WriteWeekly("2026-11-26", "- LATER later\n");
+        WriteFile(Path.Combine("Meetings", "Weekly", "Agenda.md"), "- LATER agenda\n");
 
         MeetingNote.Ensure(new NoteStore(root), Weekly());
 
-        Assert.EndsWith("From [[Meetings/Weekly/2026-11-12]]:\n\n- [ ] recent\n", Created(), StringComparison.Ordinal);
+        Assert.EndsWith("From [[Meetings/Weekly/2026-11-12]]:\n\n- LATER recent\n", Created(), StringComparison.Ordinal);
     }
 
     // 245 AC-5: no previous note, or one with nothing open: exactly Format's text.
     [Theory]
     [InlineData(null)]
-    [InlineData("# 2026-11-12\n\n- [x] Done thing\nnotes\n")]
+    [InlineData("# 2026-11-12\n\n- DONE Done thing\nnotes\n")]
     public void Ensure_NothingToCarry_FormatOnly(string? previous)
     {
         if (previous is not null)
@@ -662,7 +662,7 @@ public sealed class MeetingNoteTests : IDisposable
     public void Ensure_ExistingNote_PreviousNotRead(string file)
     {
         MeetingNoteKind kind = file.EndsWith(".ctxs", StringComparison.Ordinal) ? MeetingNoteKind.Sensitive : MeetingNoteKind.Existing;
-        WriteWeekly("2026-11-12", "- [ ] Send budget\n");
+        WriteWeekly("2026-11-12", "- LATER Send budget\n");
         WriteFile(file, "kept");
         SortedDictionary<string, string> before = FileSnapshot.Take(root);
         int reads = 0;
@@ -678,7 +678,7 @@ public sealed class MeetingNoteTests : IDisposable
     [Fact]
     public void Ensure_PreviousTooLarge_NoSection()
     {
-        WriteWeekly("2026-11-12", "- [ ] Send budget\n" + new string('x', (int)MeetingCarryOver.MaxPreviousBytes));
+        WriteWeekly("2026-11-12", "- LATER Send budget\n" + new string('x', (int)MeetingCarryOver.MaxPreviousBytes));
 
         MeetingNoteResult result = MeetingNote.Ensure(new NoteStore(root), Weekly());
 
@@ -692,7 +692,7 @@ public sealed class MeetingNoteTests : IDisposable
     [InlineData(false)]
     public void Ensure_PreviousUnreadable_NoSection(bool removed)
     {
-        WriteWeekly("2026-11-12", "- [ ] Send budget\n");
+        WriteWeekly("2026-11-12", "- LATER Send budget\n");
 
         MeetingNoteResult result = MeetingNote.Ensure(
             new NoteStore(root),
@@ -745,7 +745,7 @@ public sealed class MeetingNoteTests : IDisposable
     [Fact]
     public void Ensure_Topics_SectionBeforeCarryOver()
     {
-        WriteWeekly("2026-11-12", "- [ ] Send budget\n");
+        WriteWeekly("2026-11-12", "- LATER Send budget\n");
         NoteTopic[] topics =
         [
             Topic("Plan", 3, "Ann Lee", "budget  \u0007 review"),
@@ -764,7 +764,7 @@ public sealed class MeetingNoteTests : IDisposable
                 + "- @[Bob]: travel (from [[people/Bob]])\n"
                 + "- @[Bob]: odd (from A [x] #b)\n"
                 + "- @[Bob]: tick (from Tick`s)\n"
-                + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- [ ] Send budget\n",
+                + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- LATER Send budget\n",
             Created());
     }
 
@@ -801,7 +801,7 @@ public sealed class MeetingNoteTests : IDisposable
     [InlineData(true)]
     public void Ensure_NoTopics_SameBytes(bool empty)
     {
-        WriteWeekly("2026-11-12", "- [ ] Send budget\n");
+        WriteWeekly("2026-11-12", "- LATER Send budget\n");
         string other = Path.Combine(parent, "Other");
         Directory.CreateDirectory(other);
         foreach (string file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
@@ -978,7 +978,7 @@ public sealed class MeetingNoteTests : IDisposable
     [Fact]
     public void Ensure_WithTopicsAndCarryOver_ExactBytes()
     {
-        WriteWeekly("2026-11-12", "# 2026-11-12\n\n## Actions\n\n- { } Send budget\n- [ ] Book room\n");
+        WriteWeekly("2026-11-12", "# 2026-11-12\n\n## Actions\n\n- GLATER Send budget\n- LATER Book room\n");
         NoteTopic topic = new NoteTopic("people/Anna", 3, "Anna", "Ask about Q4", "next: @[Anna] Ask about Q4");
 
         MeetingNote.Ensure(new NoteStore(root), Weekly(), topics: [topic]);
@@ -987,7 +987,7 @@ public sealed class MeetingNoteTests : IDisposable
             "# 2026-11-19\n\n#meeting\n\n- Title: Weekly\n- Time: 2026-11-19 09:00-09:30\n- Attendees: none\n"
             + "\n## Notes\n\n## Decisions\n\n## Actions\n"
             + "\n## Topics\n\n- @[Anna]: Ask about Q4 (from [[people/Anna]])\n"
-            + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- { } Send budget\n- [ ] Book room\n",
+            + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- GLATER Send budget\n- LATER Book room\n",
             Created());
     }
 

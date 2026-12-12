@@ -1,0 +1,29 @@
+@if (Paths is { Count: > 0 })
+{
+    <details class="recovery-paths">
+        <summary id="@SummaryId">Recovery paths</summary>
+        @for (int i = 0; i < Paths.Count; i++)
+        {
+            string path = Paths[i];
+            int number = i + 1;
+            @if (DesktopText.OneLine(path) == path)
+            {
+                <input type="text" readonly aria-label="@($"Recovery path {number} of {Paths.Count}")" value="@path" />
+            }
+            else
+            {
+                <label>Recovery path @number of @Paths.Count, with special characters (JSON string)
+                    <input type="text" readonly value="@System.Text.Json.JsonSerializer.Serialize(path)" />
+                </label>
+            }
+        }
+    </details>
+}
+
+@code {
+    /// <summary>The id of the list's summary, which the recovery warning names in its <c>aria-describedby</c>.</summary>
+    internal const string SummaryId = "recovery-paths-summary";
+
+    [Parameter]
+    public IReadOnlyList<string>? Paths { get; set; }
+}

@@ -68,6 +68,13 @@ internal sealed class DesktopState
     private readonly object pinnedGate = new();
     private IReadOnlyList<string> pinned;
 
+    // The outline notes (job 584): read from outline-notes.json at start and on every refresh, and set by the actions
+    // after each write, so a daily note that Core flagged when it created it shows up with the next refresh.
+    private readonly object outlineGate = new();
+    private HashSet<string> outline;
+    private readonly object collapsedGate = new();
+    private readonly Dictionary<string, IReadOnlyList<string>> collapsed;
+
     // Counts the Changed handlers' reloads that are still running (StateComponent), for tests to wait on.
     private readonly object reloadGate = new();
     private int reloads;
@@ -125,7 +132,63 @@ internal sealed class DesktopState
         // 338: stored person pages are dropped in memory only; the file changes only with the next normal write.
         recent = RecentNotes.WithoutPeople(new RecentNotesStore(notes.Root).Read());
         pinned = new PinnedNotesStore(notes.Root).Read();
+        outline = new HashSet<string>(new OutlineNotesStore(notes.Root).Read(), StringComparer.Ordinal);
+        collapsed = new Dictionary<string, IReadOnlyList<string>>(new CollapsedBulletsStore(notes.Root).Read(), StringComparer.Ordinal);
     }
+
+    /// <summary>
+    /// The index paths of the bullets of <paramref name="name"/> (a full name) that open collapsed (job 587), as read
+    /// from <c>collapsed-bullets.json</c> at start and set through the app's SetCollapsed action since; empty
+    /// when it has none. Never touches the disk.
+    /// </summary>
+    public IReadOnlyList<string> CollapsedOf(string name)
+    {
+        lock (collapsedGate)
+        {
+            return collapsed.TryGetValue(name, out IReadOnlyList<string>? paths) ? paths : [];
+        }
+    }
+
+    /// <summary>Sets the collapsed paths of <paramref name="name"/> in memory (an empty list removes it; nothing is written).</summary>
+    internal void SetCollapsed(string name, IReadOnlyList<string> paths)
+    {
+        lock (collapsedGate)
+        {
+            if (paths.Count == 0)
+            {
+                collapsed.Remove(name);
+            }
+            else
+            {
+                collapsed[name] = paths;
+            }
+        }
+    }
+
+    /// <summary>
+    /// True when <paramref name="name"/> (a full name) is an outline note (job 584): listed in
+    /// <c>outline-notes.json</c> as last read or written. Never touches the disk.
+    /// </summary>
+    public bool IsOutline(string name)
+    {
+        lock (outlineGate)
+        {
+            return outline.Contains(name);
+        }
+    }
+
+    /// <summary>Replaces the outline notes in memory with <paramref name="names"/> (nothing is written).</summary>
+    internal void SetOutline(IReadOnlyList<string> names)
+    {
+        HashSet<string> next = new HashSet<string>(names, StringComparer.Ordinal);
+        lock (outlineGate)
+        {
+            outline = next;
+        }
+    }
+
+    /// <summary>Reads <c>outline-notes.json</c> again (a broken or missing file is empty). Never throws.</summary>
+    internal void ReloadOutline() => SetOutline(new OutlineNotesStore(notes.Root).Read());
 
     /// <summary>
     /// The full names of the pinned notes in pinned order (<see cref="PinnedNotes"/>), as read once from
@@ -426,18 +489,15 @@ internal sealed class DesktopState
 
     /// <summary>
     /// Reads the note called <paramref name="name"/> for editing (<see cref="NoteStore.ReadForEdit"/>) off the
-    /// calling thread. <c>null</c> when there is no such note, or it can't be read.
+    /// calling thread. A stored name must still match the plain-note listing exactly.
+    /// <c>null</c> when there is no such note, or it can't be read.
     /// </summary>
-    public Task<EditableNote?> ReadForEdit(string name) => Task.Run(() =>
+    public Task<EditableNote?> ReadForEdit(string name, bool storedName = false) => Task.Run(() =>
     {
         try
         {
-            if (!notes.TryFind(name, out NoteInfo? found) || found is null)
-            {
-                return null;
-            }
-
-            return notes.ReadForEdit(found);
+            NoteReference target = storedName ? NoteReference.Stored(name) : (NoteReference)name;
+            return notes.TryFind(target, out NoteInfo? found) && found is not null ? notes.ReadForEdit(found) : null;
         }
         catch (Exception)
         {
@@ -451,7 +511,7 @@ internal sealed class DesktopState
     /// the calling thread. Reads only, writes nothing; 0 for the same name, a case-only rename, a title the rename
     /// refuses, and on any error.
     /// </summary>
-    public Task<int> LinkUpdateCount(string name, string newTitle) => Task.Run(() =>
+    public Task<int> LinkUpdateCount(NoteReference name, string newTitle) => Task.Run(() =>
     {
         try
         {
@@ -486,7 +546,7 @@ internal sealed class DesktopState
     /// <see cref="NoteAttachments.DrawingSources"/> that resolves to an Excalidraw drawing and renders through
     /// <see cref="ExcalidrawSvg.Render"/>, as <c>image/svg+xml</c> with the base64 of the SVG. Empty on any error. Reads only.
     /// </summary>
-    public Task<IReadOnlyList<InlineImage>> InlineImages(string name, string text) => Task.Run(() =>
+    public Task<IReadOnlyList<InlineImage>> InlineImages(NoteReference name, string text) => Task.Run(() =>
     {
         List<InlineImage> images = [];
         try
@@ -527,7 +587,7 @@ internal sealed class DesktopState
     /// without asking again. <c>null</c> when there is no such note or it can't be unlocked, whatever the reason.
     /// Nothing is written.
     /// </summary>
-    public Task<EditableNote?> ReadSensitive(string name) => Task.Run(() =>
+    public Task<EditableNote?> ReadSensitive(NoteReference name) => Task.Run(() =>
     {
         try
         {
@@ -567,14 +627,17 @@ internal sealed class DesktopState
     /// <see cref="Session"/> holds open), newest first, and its saved text, off the calling thread. Never asks the key
     /// store. <see cref="HistoryKind.Unreadable"/> when the note is gone, locked, or it or its history can't be read.
     /// </summary>
-    public Task<HistoryView> History(string name) => Task.Run(() =>
+    public Task<HistoryView> History(NoteReference name) => Task.Run(() =>
     {
         try
         {
             if (notes.TryFind(name, out NoteInfo? plain) && plain is not null)
             {
-                string text = notes.ReadForEdit(plain).Text;
-                return new HistoryView(HistoryKind.Shown, HistoryStore.Versions(plain), text);
+                string text = NoteStore.ReadSelectedForEdit(plain, name.Resolved(plain)).Text;
+                using NoteFileEdit? files = name.BeginEdit();
+                IReadOnlyList<NoteVersion> versions = HistoryStore.Versions(plain, files);
+                files?.Verify();
+                return new HistoryView(HistoryKind.Shown, versions, text);
             }
 
             if (notes.TryFindSensitive(name, out NoteInfo? found) && found is not null
@@ -591,11 +654,35 @@ internal sealed class DesktopState
         }
     });
 
+    // Test seam: runs inside the capture, so a test can fail it with an exception that is not an I/O one.
+    internal Action? BeforeCaptureDelete { get; set; }
+
+    internal Task<JournalDirectory.Edit.DeleteSelection?> CaptureDelete(NoteReference target, IReadOnlyList<NoteInfo> below) =>
+        Task.Run(() =>
+        {
+            try
+            {
+                BeforeCaptureDelete?.Invoke();
+                if (!notes.TryFind(target, out NoteInfo? page) || page is null)
+                {
+                    return null;
+                }
+                using JournalDirectory? owned = target.Source is null ? JournalDirectory.Bind(notes.Root) : null;
+                using JournalDirectory.Edit edit = new(target.Source as JournalDirectory ?? owned ?? throw new IOException(), page);
+                return new JournalDirectory.Edit.DeleteSelection(edit, below.Prepend(page));
+            }
+            catch (Exception)
+            {
+                // Any failure captures nothing, so the confirmed delete fails closed with its red line.
+                return null;
+            }
+        });
+
     /// <summary>
     /// The text of version <paramref name="id"/> of the note <paramref name="name"/>, as the editor would hold it, off
     /// the calling thread (see <see cref="ReadVersionText"/>).
     /// </summary>
-    public Task<string?> ReadVersion(string name, string id) => Task.Run(() => ReadVersionText(name, id));
+    public Task<string?> ReadVersion(NoteReference name, string id) => Task.Run(() => ReadVersionText(name, id));
 
     /// <summary>
     /// The text of version <paramref name="id"/> of the note <paramref name="name"/> as the editor would hold it
@@ -603,13 +690,14 @@ internal sealed class DesktopState
     /// with <see cref="SealedNote.Open"/> under the title in its file name and one <see cref="IKeyStore.Agree"/>, only
     /// while the session holds the note open. <c>null</c> when there is no such version or it can't be read.
     /// </summary>
-    public string? ReadVersionText(string name, string id)
+    public string? ReadVersionText(NoteReference name, string id)
     {
         try
         {
             if (notes.TryFind(name, out NoteInfo? plain) && plain is not null)
             {
-                return HistoryStore.TryRead(plain, id, out byte[]? bytes) && bytes is not null
+                using NoteFileEdit? files = name.BeginEdit();
+                return HistoryStore.TryRead(plain, id, out byte[]? bytes, files) && bytes is not null
                     ? NoteStore.DecodeText(bytes).Replace("\r\n", "\n", StringComparison.Ordinal)
                     : null;
             }
@@ -714,7 +802,7 @@ internal sealed class DesktopState
     /// (<see cref="LinksView.Build"/>) after syncing the index, off the calling thread. Never throws: any failure
     /// gives the <see cref="LinksViewKind.IndexUnreadable"/> view.
     /// </summary>
-    public Task<LinksView> Links(string name) => Task.Run(() =>
+    public Task<LinksView> Links(NoteReference name) => Task.Run(() =>
     {
         try
         {
@@ -1119,6 +1207,53 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// The chosen theme as the window shows it (job 579), off the calling thread: the stored choice and, for a custom
+    /// one, its theme file. Never throws: an unreadable <c>settings.json</c> gives System, and a custom theme whose file
+    /// is gone or can't be read shows System with no overrides.
+    /// </summary>
+    public Task<ResolvedTheme> ChosenTheme() => Task.Run(ChosenThemeNow);
+
+    private ResolvedTheme ChosenThemeNow()
+    {
+        ThemeChoice stored;
+        try
+        {
+            stored = new SettingsStore(notes.Root).ReadThemeChoice();
+        }
+        catch (Exception)
+        {
+            stored = ThemeChoice.Of(AppTheme.System);
+        }
+
+        try
+        {
+            return new ThemeStore(notes.Root).Resolve(stored);
+        }
+        catch (Exception)
+        {
+            return new ResolvedTheme(stored, null);
+        }
+    }
+
+    /// <summary>
+    /// The custom themes in <c>themes/</c> (job 579), sorted by name, at most <see cref="ThemeStore.MaxThemes"/>, off
+    /// the calling thread. Never throws: a folder that can't be read lists nothing.
+    /// </summary>
+    public Task<IReadOnlyList<CustomTheme>> ThemeList() => Task.Run(ThemeListNow);
+
+    private IReadOnlyList<CustomTheme> ThemeListNow()
+    {
+        try
+        {
+            return new ThemeStore(notes.Root).List();
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
     /// The saved sidebar layout (job 490, <c>"sidebars"</c> in <c>settings.json</c>), off the calling thread. Never
     /// throws: a missing, broken or unreadable <c>settings.json</c> gives <see cref="SidebarLayout.Default"/>.
     /// </summary>
@@ -1267,6 +1402,13 @@ internal sealed class DesktopState
             return false;
         }
     }
+
+    /// <summary>
+    /// Outlook's appointments of <paramref name="day"/> for the morning briefing (job 605): <see cref="OutlookDay"/>
+    /// itself (the setting, the cache and <see cref="OutlookTimeout"/>), on the calling thread; Off and nothing asked
+    /// when Outlook is off. Never throws.
+    /// </summary>
+    internal (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookForBriefing(DateOnly day) => OutlookDay(day);
 
     // Outlook's appointments of the day, through the cache; Off and nothing asked when Outlook is off. Never throws.
     private (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookDay(DateOnly day)
@@ -1847,6 +1989,49 @@ internal sealed class DesktopState
         }
     });
 
+    /// <summary>The most rows the move picker gets (job 599).</summary>
+    public const int MaxMoveTargets = 20;
+
+    /// <summary>
+    /// Job 599: the move picker's rows for the note <paramref name="source"/> and <paramref name="query"/> (trimmed,
+    /// matched ignoring case; blank: all): <c>@next</c> first when the source is a meeting occurrence
+    /// (<c>Meetings/&lt;part&gt;/yyyy-MM-dd</c>), then <c>&lt;part&gt;@next</c> for each meeting page
+    /// <c>Meetings/&lt;part&gt;</c>, then every other note name, each containing the query, at most
+    /// <see cref="MaxMoveTargets"/>. The source, occurrence notes and names a marker can't hold (over 200 chars, a
+    /// bracket or a control char) are left out; sensitive notes are never listed. Reads <see cref="NoteStore.List"/>
+    /// only, off the calling thread; empty on any failure. Raw names.
+    /// </summary>
+    public Task<IReadOnlyList<string>> MoveTargets(string source, string query) => Task.Run(() =>
+    {
+        try
+        {
+            string wanted = (query ?? string.Empty).Trim();
+            IReadOnlyList<NoteInfo> list = notes.List();
+            bool Matches(string row) => wanted.Length == 0 || row.Contains(wanted, StringComparison.OrdinalIgnoreCase);
+            IEnumerable<string> current = TodoMove.TryOccurrence(source, out _, out _) ? [TodoMoveMarker.Next] : [];
+            IEnumerable<string> meetings = list
+                .Select(n => n.Name.Split('/'))
+                .Where(s => s.Length == 2 && string.Equals(s[0], MeetingNote.FolderName, StringComparison.OrdinalIgnoreCase))
+                .Select(s => s[1] + TodoMoveMarker.Next)
+                .Where(Markable);
+            IEnumerable<string> pages = list
+                .Select(n => n.Name)
+                .Where(n => !string.Equals(n, source, StringComparison.OrdinalIgnoreCase)
+                    && !TodoMove.TryOccurrence(n, out _, out _) && Markable(n));
+            return (IReadOnlyList<string>)[.. current.Concat(meetings).Concat(pages).Where(Matches).Take(MaxMoveTargets)];
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    });
+
+    // Whether a marker can hold name as its target: 1 to 200 chars, no bracket, no control char, no outer space.
+    private static bool Markable(string name) =>
+        name.Length is > 0 and <= TodoMoveMarker.MaxNameLength
+        && name.Trim().Length == name.Length
+        && !name.Any(c => c is '[' or ']' || char.IsControl(c));
+
     /// <summary>
     /// Job 349: whether <see cref="TakeDecisionClashes"/> may have a clash to show, as the index saw at its last sync or
     /// clash read (<see cref="CheckDecisionClashes"/> at start). Reads no file and takes no lock, so <c>Main</c> asks it
@@ -2316,6 +2501,7 @@ internal sealed class DesktopState
     private DesktopSnapshot Build()
     {
         string folder = notes.Root;
+        ReloadOutline();
         DateOnly day = default;
         try
         {

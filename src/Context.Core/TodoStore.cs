@@ -73,6 +73,19 @@ internal sealed class TodoStoreException : IOException
 }
 
 /// <summary>
+/// Thrown by a writing <see cref="TodoStore"/> method when another writer (this or another process) held
+/// <see cref="TodoStore.LockPath"/> for every try (job 614). Nothing was written. Not a
+/// <see cref="TodoStoreException"/>: callers report it as a failed write, never as an unreadable file.
+/// </summary>
+internal sealed class TodoStoreBusyException : IOException
+{
+    public TodoStoreBusyException()
+        : base("todos.json is busy.")
+    {
+    }
+}
+
+/// <summary>
 /// The todo list, kept as JSON in <c>&lt;root&gt;/todos.json</c> (UTF-8, no BOM). Every write goes to a
 /// temp file in the root first and then replaces <c>todos.json</c>, so the file is never half-written.
 /// Each todo has an <c>id</c>. A todo stored without one (files from before ids), with an empty or repeated one, or
@@ -82,7 +95,9 @@ internal sealed class TodoStoreException : IOException
 /// fallback for a file changed while the app runs. A done todo stays in the file with a <c>done</c> field (a todo
 /// without one is open); <see cref="List"/> gives the open todos and <see cref="ListDone"/> the done ones. Job 361:
 /// every write moves the todos done more than <see cref="ArchiveAfter"/> ago into <c>todos-archive.json</c> (same
-/// format), written first; <see cref="ListAllDone"/> reads the done todos of both files.
+/// format), written first; <see cref="ListAllDone"/> reads the done todos of both files. Job 614: every writing
+/// method holds the lock file <see cref="LockPath"/> from its read through its last write, so writers in any process
+/// or store instance take turns, each on the latest list; reads take no lock.
 /// </summary>
 internal sealed class TodoStore
 {
@@ -103,6 +118,15 @@ internal sealed class TodoStore
 
     /// <summary>The largest <c>todos-archive.json</c> that is read or written (20 MB); a bigger one can't be read.</summary>
     public const long MaxArchiveBytes = 20L * 1024 * 1024;
+
+    /// <summary>The file name of the lock every writer holds inside the root (job 614); never deleted, never written.</summary>
+    public const string LockFileName = ".todos.lock";
+
+    /// <summary>How many times a writer tries to take <see cref="LockPath"/> before it throws busy.</summary>
+    public const int LockAttempts = 100;
+
+    /// <summary>The wait between two tries to take <see cref="LockPath"/> (about 5 s over all tries).</summary>
+    public static readonly TimeSpan LockRetry = TimeSpan.FromMilliseconds(50);
 
     /// <summary>A todo done longer ago than this (strictly) moves to the archive on the next write.</summary>
     public static readonly TimeSpan ArchiveAfter = TimeSpan.FromDays(30);
@@ -134,6 +158,15 @@ internal sealed class TodoStore
 
     /// <summary>The full path of <c>todos-archive.json</c>.</summary>
     public string ArchivePath => Path.Combine(root, ArchiveFileName);
+
+    /// <summary>The full path of the writers' lock file <c>.todos.lock</c> (job 614).</summary>
+    public string LockPath => Path.Combine(root, LockFileName);
+
+    /// <summary>
+    /// Test hook: called with <see cref="LockRetry"/> between two tries to take <see cref="LockPath"/>;
+    /// <see cref="Thread.Sleep(TimeSpan)"/> if null. Tests pass a fake that records the wait instead.
+    /// </summary>
+    internal Action<TimeSpan>? WaitForLock { get; init; }
 
     /// <summary>
     /// Test hook: called with the target path (<see cref="ArchivePath"/> or <see cref="FilePath"/>) just before that
@@ -168,6 +201,7 @@ internal sealed class TodoStore
     public IReadOnlyList<TodoItem> MarkNotified(IReadOnlyList<Guid> ids)
     {
         HashSet<Guid> wanted = ids.ToHashSet();
+        using FileStream? held = LockIfRootExists();
         List<TodoItem> todos = Read();
         DateTime now = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
         List<TodoItem> marked = [];
@@ -236,10 +270,11 @@ internal sealed class TodoStore
     /// </summary>
     public TodoItem Add(string text, DateOnly due, TodoRepeat? repeat, TimeOnly? time, MeetingLink? meeting)
     {
+        PrivateFile.CreateFolder(root);
+        using FileStream held = TakeLock();
         List<TodoItem> todos = Read();
         TodoItem todo = NewTodo(todos, text, due, repeat, time, meeting);
         todos.Add(todo);
-        PrivateFile.CreateFolder(root);
         Write(todos);
         return todo;
     }
@@ -262,6 +297,7 @@ internal sealed class TodoStore
     public TodoItem? Complete(Guid id, DateOnly today, out TodoItem? next)
     {
         next = null;
+        using FileStream? held = LockIfRootExists();
         List<TodoItem> todos = Read();
         int index = todos.FindIndex(t => t.Id == id && t.Done is null);
         if (index < 0)
@@ -303,6 +339,7 @@ internal sealed class TodoStore
     /// </summary>
     public IReadOnlyList<TodoItem> MoveDue(DateOnly through, DateOnly to)
     {
+        using FileStream? held = LockIfRootExists();
         List<TodoItem> todos = Read();
         List<TodoItem> due = InListOrder(todos.Where(t => t.Done is null && t.Due <= through));
         if (due.Count == 0)
@@ -333,6 +370,7 @@ internal sealed class TodoStore
     /// </summary>
     public TodoItem? Tie(Guid id, MeetingLink link)
     {
+        using FileStream? held = LockIfRootExists();
         List<TodoItem> todos = Read();
         int index = todos.FindIndex(t => t.Id == id && t.Done is null);
         if (index < 0)
@@ -368,6 +406,18 @@ internal sealed class TodoStore
             return false;
         }
 
+        FileStream? held;
+        try
+        {
+            held = LockIfRootExists();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Busy (another writer kept the lock) or the lock file can't be opened: try again on the next start.
+            return false;
+        }
+
+        using FileStream? lockStream = held;
         List<TodoItem> todos;
         bool stored;
         int bad;
@@ -449,6 +499,44 @@ internal sealed class TodoStore
     }
 
     private List<TodoItem> Read() => Read(out _, out _);
+
+    /// <summary>
+    /// <see cref="TakeLock"/> when the root folder exists; <c>null</c> (nothing created) when it doesn't, so a writer
+    /// on a missing root still reads an empty list and writes nothing.
+    /// </summary>
+    private FileStream? LockIfRootExists() => Directory.Exists(root) ? TakeLock() : null;
+
+    /// <summary>
+    /// Opens <see cref="LockPath"/> unshared (<see cref="PrivateFile.OpenLock"/>), trying up to
+    /// <see cref="LockAttempts"/> times with <see cref="WaitForLock"/> (<see cref="LockRetry"/>) between tries while
+    /// another writer holds it, then throws <see cref="TodoStoreBusyException"/>. The caller disposes the stream to
+    /// release the lock.
+    /// </summary>
+    private FileStream TakeLock()
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return PrivateFile.OpenLock(LockPath);
+            }
+            catch (IOException) when (attempt < LockAttempts)
+            {
+                if (WaitForLock is { } wait)
+                {
+                    wait(LockRetry);
+                }
+                else
+                {
+                    Thread.Sleep(LockRetry);
+                }
+            }
+            catch (IOException)
+            {
+                throw new TodoStoreBusyException();
+            }
+        }
+    }
 
     private List<TodoItem> Read(out bool allStored, out int badIds) =>
         Read(FilePath, FileName, MaxFileBytes, out allStored, out badIds);

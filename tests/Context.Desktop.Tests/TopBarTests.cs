@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
@@ -857,6 +858,62 @@ public sealed class TopBarTests : IDisposable
         Assert.Contains("width: 560px;", block, StringComparison.Ordinal);
         Assert.Contains("max-width: calc(100vw - 48px);", block, StringComparison.Ordinal);
         Assert.Contains("\nul.search-pop-hits {", css, StringComparison.Ordinal);
+    }
+
+    // 585 AC-1..AC-3: the calendar grid has its own width rules, so the global table rule (width: 100%, fixed layout)
+    // no longer stretches the max-content popover; no other rule brings them back, in the top bar or the sidebar.
+    [Fact]
+    public void AppCss_DayPickGrid_IsAutoWidth()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        string css = File.ReadAllText(Path.Combine(desktop, "wwwroot", "app.css"));
+        List<(string Selector, string Body)> rules = [];
+        int at = 0;
+        while (at < css.Length)
+        {
+            int open = css.IndexOf('{', at);
+            if (open < 0)
+            {
+                break;
+            }
+
+            string selector = css[at..open];
+            int comment = selector.LastIndexOf("*/", StringComparison.Ordinal);
+            selector = (comment >= 0 ? selector[(comment + 2)..] : selector).Trim();
+            // An at-rule block (@media) holds rules of its own: step inside it, and skip its closing brace later.
+            int ends = selector.LastIndexOf('}');
+            selector = (ends >= 0 ? selector[(ends + 1)..] : selector).Trim();
+            if (selector.StartsWith('@'))
+            {
+                at = open + 1;
+                continue;
+            }
+
+            int close = css.IndexOf('}', open);
+            rules.Add((selector, css[(open + 1)..close]));
+            at = close + 1;
+        }
+
+        Assert.Contains(rules, r => r.Selector.StartsWith(":root:not(", StringComparison.Ordinal));
+        string grid = Assert.Single(rules, r => r.Selector == ".day-pick .day-pick-grid").Body;
+        Assert.Contains("width: auto;", grid, StringComparison.Ordinal);
+        Assert.Contains("table-layout: auto;", grid, StringComparison.Ordinal);
+        Assert.Contains(rules, r => r.Selector == "table" && r.Body.Contains("table-layout: fixed;", StringComparison.Ordinal));
+        const string WidthRule = @"(^|[;\s])(width|table-layout)\s*:";
+        IEnumerable<(string Selector, string Body)> others = rules.Where(r =>
+            (r.Selector.Contains(".day-pick-grid", StringComparison.Ordinal) && r.Selector != ".day-pick .day-pick-grid")
+            || r.Selector.Contains(":root", StringComparison.Ordinal));
+        foreach ((string Selector, string Body) rule in others)
+        {
+            Assert.False(Regex.IsMatch(rule.Body, WidthRule), rule.Selector);
+        }
+
+        string picker = File.ReadAllText(Path.Combine(desktop, "DayPicker.razor"));
+        int popover = picker.IndexOf("<div class=\"day-pick\"", StringComparison.Ordinal);
+        Assert.True(popover >= 0);
+        Assert.True(picker.IndexOf("<table class=\"day-pick-grid\"", StringComparison.Ordinal) > popover);
+        Assert.Contains("<DayPicker ", File.ReadAllText(Path.Combine(desktop, "TopBar.razor")), StringComparison.Ordinal);
+        Assert.Contains("<DayPicker ", File.ReadAllText(Path.Combine(desktop, "DayAppointmentsPanel.razor")), StringComparison.Ordinal);
     }
 
     // 492 AC-2: every input event cancels the pending pause and starts one; only the elapsed pause searches, once, with

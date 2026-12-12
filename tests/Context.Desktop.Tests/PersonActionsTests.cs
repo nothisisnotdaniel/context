@@ -40,6 +40,19 @@ public sealed class PersonActionsTests : IDisposable
         Assert.Equal("# Bob Jones\n\naliases::\naffiliation::\nrole::\n", Read(Path.Combine("People", "Bob Jones.md")));
     }
 
+    // 609 AC-6: a typed @[Surname, Firstname] opens the page of Firstname Surname.
+    [Fact]
+    public async Task OpenPerson_SurnameComma_OpensSwappedPage()
+    {
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.OpenPerson("@[Schmidt, Anna]");
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal("people/Anna Schmidt", result.Text);
+        Assert.Equal("# Anna Schmidt\n\naliases::\naffiliation::\nrole::\n", Read(Path.Combine("people", "Anna Schmidt.md")));
+    }
+
     // AC-10: opening a person page a second time (in another case too) writes nothing.
     [Fact]
     public async Task OpenPerson_SecondTime_WritesNothing()

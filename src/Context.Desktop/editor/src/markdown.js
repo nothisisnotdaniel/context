@@ -34,8 +34,21 @@ const ReservedNames = new Set([
   "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT\u00b9", "LPT\u00b2", "LPT\u00b3",
 ]);
 
-// PersonParser.Normalize: trimmed, whitespace runs become one space; null when it is empty, holds a refused or
-// control character, is over 100 chars, starts with a dot, ends with a dot or is a name Windows reserves.
+// PersonParser.SwapSurname: exactly one ',' with two non-empty trimmed parts gives "<second> <first>"; any other
+// collapsed text is returned unchanged.
+function swapSurname(collapsed) {
+  const comma = collapsed.indexOf(",");
+  if (comma < 0 || collapsed.indexOf(",", comma + 1) >= 0) {
+    return collapsed;
+  }
+  const surname = collapsed.slice(0, comma).replace(/^ +| +$/g, "");
+  const firstname = collapsed.slice(comma + 1).replace(/^ +| +$/g, "");
+  return surname.length === 0 || firstname.length === 0 ? collapsed : firstname + " " + surname;
+}
+
+// PersonParser.Normalize: trimmed, whitespace runs become one space, "Surname, Firstname" becomes "Firstname Surname";
+// null when it is empty, holds a refused or control character, is over 100 chars, starts with a dot, ends with a dot
+// or is a name Windows reserves.
 export function normalizePerson(text) {
   let out = "";
   let pendingSpace = false;
@@ -52,11 +65,13 @@ export function normalizePerson(text) {
       pendingSpace = false;
     }
     out += c;
-    if (out.length > MaxTitleLength) {
+    // Two over the limit, as in PersonParser: the swap can drop two characters; the swapped length is checked below.
+    if (out.length > MaxTitleLength + 2) {
       return null;
     }
   }
-  if (out.length === 0 || out.startsWith(".") || out.endsWith(".")) {
+  out = swapSurname(out);
+  if (out.length === 0 || out.length > MaxTitleLength || out.startsWith(".") || out.endsWith(".")) {
     return null;
   }
   const dot = out.indexOf(".");
@@ -285,12 +300,25 @@ md.inline.ruler.before("link", "attachment_link", attachmentLinkRule);
 md.inline.ruler.before("link", "tag", tagRule);
 md.inline.ruler.before("link", "mention", mentionRule);
 
-// "[ ]" / "[x]" / "[X]": a local checkbox; "[>]": a local checkbox carried to the next meeting (job 330); "{ }" /
-// "{x}": a global note todo.
-const TaskRe = /^(?:\[([ xX>])\]|\{([ x])\})(?: |$)/;
+// Job 602: task items in Logseq's keywords. "LATER" / "NOW" / "DONE": a local checkbox (NOW: in progress); "GLATER" /
+// "GNOW" / "GDONE": a global note todo. The old boxes are still read: "[ ]" / "[x]" / "[X]" a local checkbox, "{ }" /
+// "{x}" / "{X}" a global todo; "[>]" (job 330, no Logseq keyword) a local checkbox carried to the next meeting.
+const TaskRe = /^(?:(G?)(LATER|NOW|DONE)|\[([ xX>])\]|\{([ xX])\})(?: |$)/;
 
-// Soft line breaks stay line breaks (the text keeps its wrapping), and "[ ] " / "[x] " / "{ } " / "{x} " at the
-// start of a list item's first paragraph becomes the item's checked and kind attributes.
+// The task attrs a TaskRe match stands for.
+function taskMeta(match) {
+  if (match[2] !== undefined) {
+    return { checked: match[2] === "DONE", kind: match[1] === "G" ? "global" : "local", now: match[2] === "NOW" };
+  }
+  if (match[3] === ">") {
+    return { checked: false, kind: "carry", now: false };
+  }
+  const local = match[3] !== undefined;
+  return { checked: (local ? match[3] : match[4]) !== " ", kind: local ? "local" : "global", now: false };
+}
+
+// Soft line breaks stay line breaks (the text keeps its wrapping), and a task keyword or box and its space at the
+// start of a list item's first paragraph becomes the item's checked, kind and now attributes.
 function tidy(tokens) {
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
@@ -309,11 +337,7 @@ function tidy(tokens) {
       const first = children[0];
       const match = first && first.type === "text" ? TaskRe.exec(first.content) : null;
       if (match) {
-        const local = match[1] !== undefined;
-        const carry = match[1] === ">";
-        token.meta = carry
-          ? { checked: false, kind: "carry" }
-          : { checked: (local ? match[1] : match[2]) !== " ", kind: local ? "local" : "global" };
+        token.meta = taskMeta(match);
         first.content = first.content.slice(match[0].length);
       }
     }
@@ -339,9 +363,74 @@ function keepEscapes(state) {
 
 md.core.ruler.before("text_join", "keep_escapes", keepEscapes);
 
-const tokenizer = { parse: (text, env) => tidy(md.parse(text, env)) };
+const tokenizer = { parse: (text, env) => listTightness(tidy(md.parse(text, env)), text) };
+
+// The index of the token that closes the block opened at tokens[i] (same level, nesting -1), or tokens.length.
+function closeIndex(tokens, i) {
+  const level = tokens[i].level;
+  for (let j = i + 1; j < tokens.length; j++) {
+    if (tokens[j].level === level && tokens[j].nesting === -1) {
+      return j;
+    }
+  }
+  return tokens.length;
+}
+
+// Job 584: every list gets its tight flag as meta.tight on its open token. markdown-it hides the paragraphs of a tight
+// list, so the first paragraph straight inside one of its items tells. A list whose items hold no paragraph of their
+// own (only "- ## Heading" items, fenced blocks, nested lists or empty items) gets it from the source, as markdown-it
+// decides it: loose when a blank line ends an item that is not the last, or stands between two blocks of an item.
+function listTightness(tokens, text) {
+  const lines = text.split("\n");
+  const blank = n => n >= 0 && n < lines.length && /^[ \t]*$/.test(lines[n]);
+  for (let i = 0; i < tokens.length; i++) {
+    const open = tokens[i];
+    if (open.type !== "bullet_list_open" && open.type !== "ordered_list_open") {
+      continue;
+    }
+    const end = closeIndex(tokens, i);
+    let paragraph = null;
+    const items = [];
+    for (let j = i + 1; j < end; j++) {
+      if (paragraph === null && tokens[j].level === open.level + 2 && tokens[j].type === "paragraph_open") {
+        paragraph = tokens[j].hidden;
+      }
+      if (tokens[j].level === open.level + 1 && tokens[j].type === "list_item_open") {
+        items.push(j);
+      }
+    }
+    if (paragraph !== null) {
+      open.meta = Object.assign({}, open.meta, { tight: paragraph });
+      continue;
+    }
+    let tight = true;
+    items.forEach((at, k) => {
+      const map = tokens[at].map;
+      if (k < items.length - 1 && map && map[1] - map[0] > 1 && blank(map[1] - 1)) {
+        tight = false;
+      }
+      const children = [];
+      const close = closeIndex(tokens, at);
+      for (let j = at + 1; j < close; j++) {
+        if (tokens[j].level === tokens[at].level + 1 && tokens[j].nesting !== -1 && tokens[j].map) {
+          children.push(tokens[j].map);
+        }
+      }
+      for (let c = 1; c < children.length; c++) {
+        for (let n = children[c - 1][1] - 1; n < children[c][0]; n++) {
+          tight = tight && !blank(n);
+        }
+      }
+    });
+    open.meta = Object.assign({}, open.meta, { tight });
+  }
+  return tokens;
+}
 
 function listIsTight(tokens, i) {
+  if (tokens[i].meta && typeof tokens[i].meta.tight === "boolean") {
+    return tokens[i].meta.tight;
+  }
   while (++i < tokens.length) {
     if (tokens[i].type !== "list_item_open") {
       return tokens[i].hidden;
@@ -530,8 +619,8 @@ const parser = new MarkdownParser(schema, tokenizer, {
   blockquote: { block: "blockquote" },
   paragraph: { block: "paragraph" },
   list_item: { block: "list_item", getAttrs: tok => tok.meta && typeof tok.meta.checked === "boolean"
-    ? { checked: tok.meta.checked, kind: tok.meta.kind }
-    : { checked: null, kind: null } },
+    ? { checked: tok.meta.checked, kind: tok.meta.kind, now: tok.meta.now === true }
+    : { checked: null, kind: null, now: false } },
   bullet_list: { block: "bullet_list", getAttrs: (_, tokens, i) => ({ tight: listIsTight(tokens, i) }) },
   ordered_list: { block: "ordered_list", getAttrs: (tok, tokens, i) => ({ order: +tok.attrGet("start") || 1, tight: listIsTight(tokens, i) }) },
   heading: { block: "heading", getAttrs: tok => ({ level: +tok.tag.slice(1) }) },
@@ -557,17 +646,17 @@ const parser = new MarkdownParser(schema, tokenizer, {
   mention: { node: "mention", getAttrs: tok => ({ raw: tok.content, name: tok.meta.name }) },
 });
 
+// Job 602: a task item is written with its Logseq keyword (a global one with "G" in front); only a carried item keeps
+// its box "[>]", which has no keyword.
 function taskPrefix(item) {
   if (item.attrs.checked === null) {
     return "";
   }
-  if (item.attrs.kind === "global") {
-    return item.attrs.checked ? "{x} " : "{ } ";
-  }
   if (item.attrs.kind === "carry" && !item.attrs.checked) {
     return "[>] ";
   }
-  return item.attrs.checked ? "[x] " : "[ ] ";
+  const keyword = item.attrs.checked ? "DONE" : item.attrs.now ? "NOW" : "LATER";
+  return (item.attrs.kind === "global" ? "G" : "") + keyword + " ";
 }
 
 const base = defaultMarkdownSerializer.nodes;
@@ -952,4 +1041,45 @@ export function headingList(doc) {
 export function outline(markdown, name) {
   const { body } = titleSplit(markdown, name);
   return JSON.stringify(headingList(parse(attributeSplit(typeof body === "string" ? body : "").body)));
+}
+
+// ---- Job 584: outline notes ----
+
+/** The document an outline note with an empty body opens as: one bullet list holding one empty bullet. */
+export function emptyOutline() {
+  return schema.topNodeType.create(null, schema.nodes.bullet_list.create(null,
+    schema.nodes.list_item.create(null, schema.nodes.paragraph.create())));
+}
+
+// True when doc is exactly emptyOutline(): one plain bullet whose only content is an empty paragraph.
+function isEmptyOutline(doc) {
+  if (doc.childCount !== 1 || doc.firstChild.type !== schema.nodes.bullet_list || doc.firstChild.childCount !== 1) {
+    return false;
+  }
+  const item = doc.firstChild.firstChild;
+  return item.attrs.checked === null && item.childCount === 1
+    && item.firstChild.type === schema.nodes.paragraph && item.firstChild.content.size === 0;
+}
+
+/** An outline note's document as Markdown: serialize, except that the one empty bullet of an empty note is "". */
+export function serializeOutline(doc) {
+  return isEmptyOutline(doc) ? "" : serialize(doc);
+}
+
+/**
+ * True when the body of markdown (after the hidden title of name and the attribute block) is empty, or is exactly one
+ * bullet list at top level that comes back byte for byte when opened and saved. False for anything else at top level
+ * (a heading, a paragraph, a second list, an ordered list). An outline note opens in outline mode only when it is true.
+ */
+export function isOutlineBody(markdown, name) {
+  if (typeof markdown !== "string") {
+    return false;
+  }
+  const { body } = titleSplit(markdown, name);
+  const rest = attributeSplit(body).body;
+  if (rest.length === 0) {
+    return true;
+  }
+  const doc = parse(rest);
+  return doc.childCount === 1 && doc.firstChild.type === schema.nodes.bullet_list && serialize(doc) === rest;
 }

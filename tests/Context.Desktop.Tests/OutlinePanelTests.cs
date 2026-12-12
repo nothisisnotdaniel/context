@@ -246,7 +246,7 @@ public sealed class OutlinePanelTests : IDisposable
         Assert.Empty(cut.FindAll("nav.outline-panel"));
 
         // A reload of A asks for its headings again; that answer is held until B is open.
-        (JSRuntimeInvocationHandler<string> held, Task asked) = js.HoldHeadings();
+        (EditorJs.HeldHeadings held, Task asked) = js.HoldHeadings();
         int reads = js.Calls("ContextEditor.headings").Count;
         NoteEditor alpha = cut.FindComponent<NoteEditor>().Instance;
         Task reload = cut.InvokeAsync(() => alpha.ReloadAsync());

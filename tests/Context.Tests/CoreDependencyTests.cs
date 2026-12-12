@@ -5,7 +5,7 @@ using System.Xml.Linq;
 namespace Context.Tests;
 
 // Architecture test: nothing in the repo depends on Spectre.Console, the removed console's terminal library
-// (see CLAUDE.md).
+// (see the Core layout in docs/layout.md).
 // This is the one allowed exception to "one test class per production class".
 public sealed class CoreDependencyTests
 {

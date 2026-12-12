@@ -3,8 +3,12 @@
 :root {
     color-scheme: light dark;
     --accent: #63b8ff;
-    --accent-strong: #1e78c8;
+    /* 590: dark enough for 4.5:1 on --panel too (the Overdue label and time on the sidebar's grey). */
+    --accent-strong: #1a70bc;
     --text: #1d1d1f;
+    /* 583: the right sidebar's and the todos' text; they follow this block's --text unless a theme sets them. */
+    --sidebar-text: var(--text);
+    --todo-text: var(--text);
     --grey: #6e6e73;
     --red: #d70015;
     /* 367: a warning that is not an error (a Suite Pro licence that does not cover this build); 4.5:1 or more. */
@@ -27,12 +31,19 @@
     /* 329: the line backgrounds of a note checkbox (- [ ]) and a global todo (- { }) in the editor (editor.css). */
     --task-local-bg: #f2f2f4;
     --task-global-bg: #e8f3ff;
+    /* 577: the frame the cards float on (body, layout, left sidebar), the selected note row and the tag chips. */
+    --frame: #f2f2f4;
+    --selected-row: #e4e4e8;
+    --tag-bg: #e3ecfa;
+    --tag-text: #1f4f99;
 }
 
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
         --accent-strong: #63b8ff;
         --text: #f5f5f7;
+        --sidebar-text: var(--text);
+        --todo-text: var(--text);
         --grey: #98989d;
         --red: #ff453a;
         --yellow: #ffd60a;
@@ -52,6 +63,10 @@
         --code-attr: #7ee787;
         --task-local-bg: #262628;
         --task-global-bg: #1a2a3c;
+        --frame: #111113;
+        --selected-row: #2c2c2e;
+        --tag-bg: #1a2a3c;
+        --tag-text: #a5d6ff;
     }
 }
 
@@ -64,6 +79,8 @@
     color-scheme: dark;
     --accent-strong: #63b8ff;
     --text: #f5f5f7;
+    --sidebar-text: var(--text);
+    --todo-text: var(--text);
     --grey: #98989d;
     --red: #ff453a;
     --yellow: #ffd60a;
@@ -83,6 +100,92 @@
     --code-attr: #7ee787;
     --task-local-bg: #262628;
     --task-global-bg: #1a2a3c;
+    --frame: #111113;
+    --selected-row: #2c2c2e;
+    --tag-bg: #1a2a3c;
+    --tag-text: #a5d6ff;
+}
+
+/* 575: Cream, a fourth Settings theme. A near-black frame (left sidebar, top bar, status bar) with warm off-white
+   cards (the main and right regions, dialogs) that float on it with rounded corners. The frame block sets every
+   variable of :root, so no OS-dark value from the media block leaks in; the card block sets them all again for the
+   cards. The top bar (inside the main region) and a collapsed right rail take the frame values back, at the end of
+   this file; the shapes (577) are the same in every theme and follow there too. */
+:root[data-theme="cream"] {
+    color-scheme: dark;
+    --accent: #ff6a5c;
+    --accent-strong: #ff6a5c;
+    --text: #e5e5e7;
+    --sidebar-text: var(--text);
+    --todo-text: var(--text);
+    --grey: #9a9a9e;
+    --red: #ff453a;
+    --yellow: #ffd60a;
+    --background: #0d0d0f;
+    --panel: #1e1e20;
+    --line: #2a2a2c;
+    --on-accent: #0d0d0f;
+    --code-bg: #2c2c2e;
+    --code-text: #f5f5f7;
+    --code-keyword: #ff7b72;
+    --code-string: #a5d6ff;
+    --code-comment: #8b949e;
+    --code-number: #79c0ff;
+    --code-title: #d2a8ff;
+    --code-built-in: #ffa657;
+    --code-literal: #79c0ff;
+    --code-attr: #7ee787;
+    --task-local-bg: #262628;
+    --task-global-bg: #1a2a3c;
+    --frame: #0d0d0f;
+    --selected-row: #2a2a2c;
+    --tag-bg: #1a2a3c;
+    --tag-text: #a5d6ff;
+}
+
+:root[data-theme="cream"] .current-region,
+:root[data-theme="cream"] .todos-region,
+:root[data-theme="cream"] .dialog {
+    color-scheme: light;
+    /* 581: body's color resolves the frame's light --text; each card sets its own, so inherited text is dark. */
+    color: var(--text);
+    --accent: #c4392b;
+    --accent-strong: #c4392b;
+    --text: #111111;
+    --sidebar-text: var(--text);
+    --todo-text: var(--text);
+    --grey: #6b6b70;
+    --red: #b8321f;
+    --yellow: #8a6100;
+    --background: #fefdfb;
+    --panel: #f0efec;
+    --line: #e2e0dc;
+    --on-accent: #ffffff;
+    --code-bg: #f3f1ed;
+    --code-text: #111111;
+    --code-keyword: #b42318;
+    --code-string: #0a3069;
+    --code-comment: #57606a;
+    --code-number: #0550ae;
+    --code-title: #6e40c9;
+    --code-built-in: #8a3600;
+    --code-literal: #0550ae;
+    --code-attr: #116329;
+    --task-local-bg: #f0eee9;
+    --task-global-bg: #e6eefa;
+    /* Nothing inside a card is drawn on the frame (the collapsed rail takes the frame block back, below); this light
+       value only keeps the card text readable should a rule use it. */
+    --frame: #f0efec;
+    --selected-row: #e6e4df;
+    /* The editor's tag chips (.chip.tag): one soft blue tint pill. */
+    --tag-bg: #e3ecfa;
+    --tag-text: #1f4f99;
+}
+
+/* 583: the expanded right sidebar draws in --sidebar-text in every theme. Its weight equals the Cream card block's, so
+   it follows that block; the main region, dialogs and a collapsed rail keep --text. */
+.layout:not(.right-collapsed) > .todos-region {
+    color: var(--sidebar-text);
 }
 
 * {
@@ -98,7 +201,7 @@ body {
 body {
     /* 455: the height of the status bar along the bottom; .layout leaves exactly this much room for it. */
     --status-bar-height: 28px;
-    background: var(--background);
+    background: var(--frame);
     color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
     font-size: 14px;
@@ -120,6 +223,9 @@ h2 {
 h1 {
     color: var(--accent-strong);
     font-size: 20px;
+    /* 577: a bold, slightly tight title in every theme. */
+    font-weight: 700;
+    letter-spacing: -0.02em;
 }
 
 h2 {
@@ -141,49 +247,120 @@ ol {
     padding: 0;
 }
 
+/* 577: the frame. The cards sit 8px from its top and right edges (the separators give the gap between them; the
+   bottom gap is the cards' margin, so a recovery warning's padding stays); the left sidebar is the frame itself. */
 .layout {
+    background: var(--frame);
     display: grid;
-    grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);
+    grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);
     height: calc(100% - var(--status-bar-height));
+    padding-right: 8px;
+    padding-top: 8px;
 }
 
-/* 490: a collapsed sidebar is a 32px rail with its toggle; its separator is not rendered, so its column is 0. */
+/* 490: a collapsed sidebar's separator is not rendered, so its column is 0. 608: the collapsed left sidebar is only
+   the icon strip; its panel's column is 0 too. A collapsed right sidebar is a 32px rail with its toggle. */
 .layout.left-collapsed {
-    grid-template-columns: 32px 0 minmax(0, 1fr) 6px var(--right-width, 280px);
+    grid-template-columns: 48px 0 0 minmax(0, 1fr) 6px var(--right-width, 280px);
 }
 
 .layout.right-collapsed {
-    grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;
+    grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;
 }
 
 .layout.left-collapsed.right-collapsed {
-    grid-template-columns: 32px 0 minmax(0, 1fr) 0 32px;
+    grid-template-columns: 48px 0 0 minmax(0, 1fr) 0 32px;
 }
 
-/* Fixed columns, so a missing separator never moves a region into another column. */
-.layout > aside:first-child {
+/* Fixed columns, each region placed by its class, so a missing separator never moves a region into another column. */
+.layout > .activity-strip {
     grid-column: 1;
     grid-row: 1;
 }
 
-.layout > .left-resizer {
+.layout > .notes-region {
     grid-column: 2;
     grid-row: 1;
 }
 
-.layout > main {
+.layout > .left-resizer {
     grid-column: 3;
     grid-row: 1;
 }
 
-.layout > .right-resizer {
+.layout > .current-region {
     grid-column: 4;
     grid-row: 1;
 }
 
-.layout > aside:last-child {
+.layout > .right-resizer {
     grid-column: 5;
     grid-row: 1;
+}
+
+.layout > .todos-region {
+    grid-column: 6;
+    grid-row: 1;
+}
+
+/* 608: the sidebar's icon strip on the frame, like VS Code's activity bar: the left toggle, the page buttons and,
+   while the left sidebar is collapsed, one icon per pinned note, stacked from the top in the same places. */
+.activity-strip {
+    align-items: center;
+    background: var(--frame);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 0 0 8px;
+}
+
+.activity-strip button {
+    align-items: center;
+    border-radius: 50%;
+    color: var(--text);
+    display: inline-flex;
+    flex: none;
+    height: 36px;
+    justify-content: center;
+    padding: 0;
+    width: 36px;
+}
+
+.activity-strip button:hover {
+    color: var(--accent-strong);
+}
+
+.activity-strip button:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 1px;
+}
+
+.activity-strip button svg {
+    height: 22px;
+    width: 22px;
+}
+
+.activity-strip .strip-pinned {
+    align-items: center;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+}
+
+.activity-strip .strip-pin {
+    font-weight: 600;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.activity-strip .strip-pin[aria-current="page"] {
+    background: var(--selected-row);
 }
 
 /* While a separator is dragged, no text is selected and the pointer stays the resize cursor. */
@@ -222,6 +399,7 @@ ol {
 
 .sidebar-toggle {
     align-items: center;
+    border-radius: 50%;
     color: var(--text);
     display: inline-flex;
     flex: none;
@@ -249,13 +427,19 @@ ol {
     display: none;
 }
 
-.layout.left-collapsed > .notes-region,
+.layout.left-collapsed > .notes-region {
+    overflow: hidden;
+    padding: 0;
+}
+
+/* 577: a collapsed right sidebar is a rail on the frame, not a card. */
 .layout.right-collapsed > .todos-region {
+    background: var(--frame);
+    border-radius: 0;
     overflow: hidden;
     padding: 8px 3px;
 }
 
-.layout.left-collapsed > .notes-region .sidebar-head,
 .layout.right-collapsed > .todos-region .sidebar-head {
     justify-content: center;
     margin: 0;
@@ -283,6 +467,47 @@ ol {
     min-width: 0;
 }
 
+/* A recovery warning grows the bar upwards instead of cutting the text, so the full folder and files stay readable. */
+.status-bar.recovery {
+    align-items: stretch;
+    flex-direction: column;
+    height: auto;
+    max-height: 50vh;
+    min-height: var(--status-bar-height);
+    overflow-y: auto;
+    padding: 4px 16px;
+}
+
+/* While it shows, the layout keeps clear of the bar's largest height, so no panel content stays covered. */
+.layout:has(~ .status-bar.recovery) {
+    box-sizing: border-box;
+    height: 100%;
+    padding-bottom: 50vh;
+}
+
+.status-bar .recovery-status {
+    flex: 0 0 auto;
+    overflow-wrap: anywhere;
+    user-select: text;
+    white-space: pre-wrap;
+}
+
+.recovery-paths summary {
+    cursor: pointer;
+}
+
+.recovery-paths label {
+    display: block;
+    margin-top: 4px;
+}
+
+.recovery-paths input {
+    box-sizing: border-box;
+    display: block;
+    margin-top: 4px;
+    width: 100%;
+}
+
 /* A multi-line message (the editor's one line per dropped file) shares the bar's one row. */
 .status-bar .main-status .line {
     display: inline-block;
@@ -302,11 +527,8 @@ ol {
 }
 
 .notes-region {
-    border-right: 1px solid var(--line);
-}
-
-.todos-region {
-    border-left: 1px solid var(--line);
+    background: var(--frame);
+    border-right: none;
 }
 
 .notes-region h2,
@@ -321,13 +543,20 @@ ol {
     padding-top: 12px;
 }
 
+/* 590: every todo group heading (the Todos page's date groups, a meeting's Todos, the sidebar's Waiting for) is a
+   small grey label; no other rule sets their colour or size. */
+.all-todos-panel .all-todos-group h3,
+.meeting-todos h3,
 .todos .waiting-for h3 {
     color: var(--grey);
     font-size: 13px;
     font-weight: 600;
     letter-spacing: 0.04em;
-    margin: 0 0 8px;
     text-transform: uppercase;
+}
+
+.todos .waiting-for h3 {
+    margin: 0 0 8px;
 }
 
 /* The To review panel (job 256): its own block below the todo panel, headed like Waiting for. */
@@ -385,10 +614,13 @@ ol {
 .current-region {
     /* 489: the sticky editor bar's height; scroll-padding keeps jump targets below it. */
     --editor-bar-height: 44px;
+    /* 607: the top bar's fixed height (30px buttons, 2px padding each side, 1px border); the top bar sticks above
+       the content, so the editor bar sticks under it and jump targets stay below both. */
+    --top-bar-height: 36px;
     overflow-y: auto;
     padding: 20px 24px;
     padding-top: 0;
-    scroll-padding-top: var(--editor-bar-height);
+    scroll-padding-top: calc(var(--top-bar-height) + var(--editor-bar-height));
 }
 
 .grey,
@@ -429,6 +661,11 @@ ol {
     min-width: 0;
 }
 
+/* 583: a todo's text has a colour key of its own (--todo-text, which follows --text unless a theme sets it). */
+.todo .text {
+    color: var(--todo-text);
+}
+
 /* A sensitive note's marker in the notes list: the word, not a colour. */
 .note .locked {
     flex: none;
@@ -441,13 +678,15 @@ ol {
     font-variant-numeric: tabular-nums;
 }
 
+/* 590: the checkbox lines up with the first line of a two-line row; the tick is placed over it. */
 .todo-line {
-    align-items: center;
+    align-items: flex-start;
     cursor: pointer;
     display: flex;
     flex: 1 1 auto;
     gap: 8px;
     min-width: 0;
+    position: relative;
 }
 
 .todo-line input {
@@ -550,7 +789,6 @@ th {
 button {
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 6px;
     color: var(--text);
     cursor: pointer;
     font: inherit;
@@ -780,7 +1018,8 @@ input[type="password"]:disabled {
 
 /* Job 349: the #!d picker under the cursor (role listbox; the selected row in accent, the no-match row grey), the log's
    Copy reference button and the grey clash line with its Dismiss button. Theme colours only. */
-.decision-picker {
+.decision-picker,
+.todo-move-picker {
     background: var(--background);
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -797,7 +1036,8 @@ input[type="password"]:disabled {
     z-index: 20;
 }
 
-.decision-picker li {
+.decision-picker li,
+.todo-move-picker li {
     cursor: pointer;
     overflow: hidden;
     padding: 2px 10px;
@@ -805,18 +1045,22 @@ input[type="password"]:disabled {
     white-space: pre;
 }
 
-.decision-picker li[aria-selected="true"]:not([aria-disabled="true"]) {
+.decision-picker li[aria-selected="true"]:not([aria-disabled="true"]),
+.todo-move-picker li[aria-selected="true"]:not([aria-disabled="true"]) {
     background: var(--accent-strong);
     color: var(--on-accent);
 }
 
-.decision-picker li.decision-picker-none {
+.decision-picker li.decision-picker-none,
+.todo-move-picker li.todo-move-picker-none {
     color: var(--grey);
     cursor: default;
 }
 
 .decision-picker:focus-visible,
-.decision-picker li:focus-visible {
+.decision-picker li:focus-visible,
+.todo-move-picker:focus-visible,
+.todo-move-picker li:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: -2px;
 }
@@ -917,7 +1161,7 @@ p.decision-clash button {
     height: var(--editor-bar-height);
     justify-content: flex-start;
     position: sticky;
-    top: 0;
+    top: var(--top-bar-height);
     z-index: 1;
 }
 
@@ -1076,20 +1320,51 @@ p.decision-clash button {
     flex: none;
 }
 
-/* The top bar: a slim bar flush to the top and the sides of the main region, icons on the right. */
+/* The top bar: a slim bar flush to the top and the sides of the main region, Back and Forward on the left (job 582),
+   the other icons on the right. */
 .top-bar {
     align-items: center;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
+    box-sizing: border-box;
     display: flex;
     gap: 8px;
+    height: var(--top-bar-height);
     margin: 0 -24px 12px;
     padding: 0;
-    position: relative;
+    /* 607: stays at the top while the page scrolls; z-index 2 is above the sticky editor bar (1) and below the sidebar
+       calendar's backdrop (4), the crash hint (5) and the dialog backdrop (10). */
+    position: sticky;
+    top: 0;
+    z-index: 2;
 }
 
 .top-bar-start {
+    display: flex;
     flex: 1 1 auto;
+    gap: 2px;
+    padding: 2px 8px;
+}
+
+/* Job 582: Back and Forward, drawn like the icons on the right; disabled ones keep the global 0.5 opacity. */
+.top-bar-start button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    padding: 0;
+    color: var(--text);
+}
+
+.top-bar-start button:hover:not(:disabled) {
+    color: var(--accent-strong);
+}
+
+.top-bar-start button svg {
+    width: 18px;
+    height: 18px;
 }
 
 .top-bar-buttons {
@@ -1108,6 +1383,7 @@ p.decision-clash button {
     justify-content: center;
     width: 30px;
     height: 30px;
+    border-radius: 50%;
     padding: 0;
     color: var(--text);
 }
@@ -1116,6 +1392,7 @@ p.decision-clash button {
     color: var(--accent-strong);
 }
 
+.top-bar-start button:focus-visible,
 .top-bar-buttons button:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 1px;
@@ -1272,8 +1549,12 @@ ul.search-pop-hits .line {
     color: var(--grey);
 }
 
+/* Own width rules: the global table rule (width: 100%, fixed layout) inside the max-content popover made the grid
+   about 1,000,000px wide and pushed the month off-screen (job 585). */
 .day-pick .day-pick-grid {
     border-collapse: collapse;
+    table-layout: auto;
+    width: auto;
 }
 
 .day-pick .day-pick-grid th {
@@ -1586,47 +1867,6 @@ ul.search-pop-hits .line {
     display: none;
 }
 
-/* The sidebar bar: only the icon buttons, right-aligned. */
-.notes-bar {
-    align-items: center;
-    display: flex;
-    gap: 8px;
-    justify-content: flex-end;
-    margin-bottom: 8px;
-}
-
-.notes-bar-buttons {
-    display: flex;
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    gap: 6px;
-    justify-content: flex-end;
-}
-
-.notes-bar-buttons button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    padding: 0;
-    color: var(--text);
-}
-
-.notes-bar-buttons button:hover {
-    color: var(--accent-strong);
-}
-
-.notes-bar-buttons button:focus-visible {
-    outline: 2px solid var(--accent-strong);
-    outline-offset: 1px;
-}
-
-.notes-bar-buttons button svg {
-    width: 18px;
-    height: 18px;
-}
-
 /* The settings: the calendar link's entry row and the key table. */
 .settings-panel {
     border-bottom: 1px solid var(--line);
@@ -1745,6 +1985,139 @@ ul.search-pop-hits .line {
     color: var(--on-accent);
 }
 
+/* 579: the chosen base of New theme… looks like the chosen theme. */
+.settings-panel .theme-base-choice button[aria-pressed="true"] {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+}
+
+/* 579: custom themes. A custom theme's button and row cut a long name (580: a preset's button too); the list, the
+   New theme… form and the editor sit below the theme buttons. */
+.settings-panel .theme-custom,
+.settings-panel .base-theme-custom,
+.settings-panel .theme-preset,
+.settings-panel .base-theme-preset {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.settings-panel .theme-list {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+}
+
+.settings-panel .theme-row {
+    align-items: center;
+    display: flex;
+    gap: 6px;
+    padding: 2px 0;
+}
+
+.settings-panel .theme-row .theme-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.settings-panel .theme-row .theme-rename-field {
+    flex: 1 1 200px;
+}
+
+.settings-panel .theme-tools {
+    margin-bottom: 8px;
+}
+
+.settings-panel .theme-new-form,
+.settings-panel .theme-editor {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    margin-bottom: 8px;
+    padding: 10px;
+}
+
+.settings-panel .theme-new-label {
+    margin: 0 0 6px;
+}
+
+.settings-panel .theme-base-choice {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.settings-panel .theme-name-field {
+    margin-right: 6px;
+    width: 240px;
+}
+
+.settings-panel .theme-editor h4 {
+    margin: 0 0 4px;
+    overflow-wrap: anywhere;
+}
+
+.settings-panel .theme-colours,
+.settings-panel .theme-card-colours {
+    display: grid;
+    gap: 6px 16px;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    margin: 8px 0;
+}
+
+.settings-panel .theme-colour {
+    align-items: center;
+    display: flex;
+    gap: 8px;
+}
+
+.settings-panel .theme-contrast {
+    /* 564: a warning line is marked by a bar in the warning colour, not only by its text colour. */
+    color: var(--text);
+    border-left: 3px solid var(--yellow);
+    margin: 4px 0;
+    padding-left: 8px;
+}
+
+.settings-panel .theme-contrast::before {
+    content: "\26A0\FE0E ";
+    content: "\26A0\FE0E " / "";
+    color: var(--yellow);
+}
+
+.settings-panel .theme-editor-buttons {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+/* 579: the colour pickers of the theme editor, ringed like the other fields. */
+.settings-panel input[type="color"] {
+    background: var(--background);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    cursor: pointer;
+    height: 28px;
+    padding: 2px;
+    width: 44px;
+}
+
+.settings-panel input[type="color"]:focus-visible {
+    border-color: var(--accent-strong);
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 0;
+}
+
+.settings-panel input[type="color"]:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
 .key-details th {
     width: 110px;
 }
@@ -1845,10 +2218,7 @@ ul.search-pop-hits .line {
 }
 
 .all-todos-panel .all-todos-group h3 {
-    color: var(--grey);
-    font-size: 13px;
     margin: 14px 0 4px;
-    text-transform: uppercase;
 }
 
 .all-todos-list {
@@ -2167,8 +2537,10 @@ ul.search-pop-hits .line {
 }
 
 .note-list .note .name[aria-current="page"] {
-    background: var(--panel);
-    box-shadow: inset 2px 0 0 var(--accent-strong);
+    /* 577: marked by its fill and its weight, with no accent bar. */
+    background: var(--selected-row);
+    border-radius: 8px;
+    box-shadow: none;
     color: var(--text);
     font-weight: 600;
 }
@@ -2936,9 +3308,11 @@ ul.search-pop-hits mark {
     outline-offset: 1px;
 }
 
-/* Back to today, shown only off today: a small text button after the arrows. */
+/* Back to today, shown only off today: a small text button on its own line below the appointments. */
 .day-appointments .day-today {
     background: none;
+    display: block;
+    margin: 6px auto 0;
     border: 1px solid var(--line);
     border-radius: 4px;
     color: var(--text);
@@ -2974,7 +3348,7 @@ ul.search-pop-hits mark {
     z-index: 5;
 }
 
-/* Above the top bar's icons (z-index 3), so a click there first closes this calendar and never opens a second one. */
+/* Above the top bar's icons (the bar is z-index 2), so a click there first closes this calendar and never opens a second one. */
 .day-appointments .day-pick-backdrop {
     z-index: 4;
 }
@@ -3321,4 +3695,145 @@ ul.search-pop-hits mark {
     gap: 8px;
     align-items: center;
     flex-wrap: wrap;
+}
+
+/* 575: Cream's top bar is part of the frame, though it sits inside the main region's card; 577: so is a collapsed
+   right rail, which would else take the card's dark text. */
+:root[data-theme="cream"] .layout.right-collapsed > .todos-region,
+:root[data-theme="cream"] .top-bar {
+    color-scheme: dark;
+    /* 581: the frame's light --text again for text drawn in these frame parts. */
+    color: var(--text);
+    --accent: #ff6a5c;
+    --accent-strong: #ff6a5c;
+    --text: #e5e5e7;
+    --sidebar-text: var(--text);
+    --todo-text: var(--text);
+    --grey: #9a9a9e;
+    --red: #ff453a;
+    --yellow: #ffd60a;
+    --background: #0d0d0f;
+    --panel: #1e1e20;
+    --line: #2a2a2c;
+    --on-accent: #0d0d0f;
+    --code-bg: #2c2c2e;
+    --code-text: #f5f5f7;
+    --code-keyword: #ff7b72;
+    --code-string: #a5d6ff;
+    --code-comment: #8b949e;
+    --code-number: #79c0ff;
+    --code-title: #d2a8ff;
+    --code-built-in: #ffa657;
+    --code-literal: #79c0ff;
+    --code-attr: #7ee787;
+    --task-local-bg: #262628;
+    --task-global-bg: #1a2a3c;
+    --frame: #0d0d0f;
+    --selected-row: #2a2a2c;
+    --tag-bg: #1a2a3c;
+    --tag-text: #a5d6ff;
+}
+
+/* 577: the cards and shapes, the same in every theme (only the colours above differ). The main and right regions
+   are cards on the frame; buttons and tag chips are pills. */
+.current-region,
+.todos-region {
+    background: var(--background);
+    border-left: none;
+    border-radius: 15px;
+    border-right: none;
+    margin-bottom: 8px;
+}
+
+button,
+.tag-button {
+    border-radius: 999px;
+}
+
+/* The editor's tag chip; :root raises it above editor.css's own chip rule (two classes), which loads later. */
+:root .chip.tag {
+    background: var(--tag-bg);
+    border-color: transparent;
+    border-radius: 999px;
+    color: var(--tag-text);
+}
+
+/* A todo's checkbox is a round, real checkbox: a grey ring, filled with the accent while checked; the focus ring of
+   every checkbox stays. 590: 2px down, so it sits on the middle of the row's first line. */
+.todo input.done {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+    border: 1.5px solid var(--grey);
+    border-radius: 50%;
+    box-sizing: border-box;
+    cursor: pointer;
+    height: 16px;
+    margin-top: 2px;
+    width: 16px;
+}
+
+.todo input.done:checked {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+}
+
+.todo input.done:disabled,
+.todo input.done:disabled + .tick {
+    opacity: 0.5;
+}
+
+/* 590: a checked box also shows a tick (a rotated L of two borders) over its fill, so it differs from the empty ring
+   by shape, not only by colour. The span is aria-hidden and lets every click through to the checkbox. */
+.todo .tick {
+    display: none;
+    pointer-events: none;
+}
+
+.todo input.done:checked + .tick {
+    border-bottom: 2px solid var(--on-accent);
+    border-right: 2px solid var(--on-accent);
+    box-sizing: border-box;
+    display: block;
+    height: 10px;
+    left: 5px;
+    position: absolute;
+    top: 4px;
+    transform: rotate(45deg);
+    width: 6px;
+}
+
+/* 590: a todo row's two lines: the text on top, and one grey line below with Overdue, the date, time, repeat and
+   the meeting or note; that line cuts what does not fit, so every row is exactly two lines. */
+.todo-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.todo-meta {
+    align-items: baseline;
+    color: var(--grey);
+    display: flex;
+    font-size: 12px;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+/* The date is grey whatever its overdue/today/later class; an overdue row says so in words, in the accent. */
+.todo-meta .date {
+    color: var(--grey);
+}
+
+.todo-meta .overdue-label {
+    color: var(--accent-strong);
+    flex: none;
+    font-weight: 600;
+}
+
+.overdue-label ~ .time {
+    color: var(--accent-strong);
 }

@@ -7,31 +7,6 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 `- [?]` items are follow-ups the factory proposed: change `[?]` to `[ ]` to approve one, or delete the line and its file.
 `- [h]` items are tasks for you. `(after: #3)` waits until item 3 is done; `(after: Times#5)` names another project's item.
 
-- [x] App shell: Spectre.Console layout with an input box at the bottom for navigation → 007-app-shell
-- [x] Command popup: typing `/` in an empty input box opens a popup just above the input box that lists all registered commands with their short descriptions. Each further key filters the list to the commands that match what was typed, ranked so that typos still find the right command (Levenshtein distance, e.g. `/hepl` still shows `/help`). The popup closes on Enter, Esc, or when the line no longer starts with `/`. Same behaviour as the Times command popup (job 006-command-popup); describe how the popup is drawn in CLAUDE.md. → 010-command-popup
-- [x] Notes: create, list and open Markdown files in the Context app data folder → 012-notes
-- [x] Note titles ending in .md: `/new x.md` currently saves `x.md.md`, which `/open` can't find. Strip a trailing `.md` from the title (or reject it) so every created note can be opened. → 013-md-note-titles
-- [x] Safe note text: replace terminal control characters in note text and in note names read from disk with a visible placeholder before rendering, so escape sequences never reach the terminal. Needed before email and calendar import. → 015-safe-note-text
-- [x] Windows-safe note titles: reject Windows reserved names (CON, PRN, AUX, NUL, COM1-9, LPT1-9) and titles ending in `.` or a space. → 018-windows-safe-titles
-- [x] Todos: add todos with due dates, shown in a sidebar sorted by due date → 020-todos
-- [x] Tags: parse tags in Markdown files and store the links between files in the database → 022-tags
-- [x] Tags with spaces: support tags that contain spaces. Suggested notation: `[[tag with spaces]]`, but the spec writer may propose other options (and should weigh them against `[[...]]` being read as a wiki link elsewhere). Single-word `#tags` keep working, and both forms of the same tag should count as one tag. → 024-tags-with-spaces
-- [x] /current view: show today's due todos and linked notes → 026-current-view
-- [x] Calendar: pull in today's appointments and show them in /current → 028-calendar
-- [x] Exchange calendar via published link: let the user configure the ICS link that Outlook/Exchange gives when a calendar is published (Settings → Calendar → Shared calendars → Publish). `/current` downloads it (HTTPS only, with a timeout and the same 5 MB cap) and shows its appointments through the existing `IcsParser`, next to the files in `calendar/`. Keep a cached copy so `/current` still works offline, and treat the link as a secret (never show it in full or log it). Microsoft Graph sign-in is out of scope. → 031-exchange-ics-link
-- [x] Core library: move `NoteStore`, `TodoStore`, `TagParser`, `TagIndex`, `IcsParser`, `CalendarStore`, `CalendarLink`, `CalendarFeed` and `SafeText` into a new `src/Context.Core` class library (no Spectre reference, `InternalsVisibleTo` for tests and front ends); the console app references it and behaves exactly as before. No new packages. → 032-core-library
-- [x] Views without Spectre: split each `*Commands` class into a data step in Core (e.g. `CurrentView.Build(...)` returns appointments, due todos, linked notes and warnings) and a Spectre renderer in the console app, so `/current`, `/notes`, `/tags`, `/links` and `/calendar-link` can be shown by any front end; console output stays byte-for-byte the same. → 034-views-without-spectre
-- [x] Optional encryption for everything in Context: let the user turn on encryption at rest for all data Context stores — notes (`*.md`), `todos.json`, `context.db`, the calendar cache and `calendar-link.txt`. Off by default. Key from a passphrase (strong KDF) or the OS key store (Windows DPAPI / macOS Keychain); spec to decide and keep notes editable (e.g. an export/decrypt command). Never write decrypted data to disk; existing plain data is migrated only on the user's command, with no data loss on a wrong passphrase. → 035-optional-encryption
-- [x] Core has no Spectre test: add a test that fails if `Context.Core` references Spectre.Console (assembly references or package references). → 039-core-no-spectre-test
-- [x] No raw ToString on views: `CurrentView`, `TagsView` and `LinksView` are records whose built-in `ToString()` prints raw, uncleaned text; override it (e.g. to the type name) or otherwise make sure no front end logs or shows it. → 042-views-tostring
-- [x] Document view fields: doc comments on `CurrentView.Status` (the Stale line needs a non-null `CachedAtUtc`) and on the `TagsView`/`LinksView` fields that only some kinds use, so other front ends render them right. → 044-document-view-fields
-- [x] Settle `CurrentView.Zone`: the property was added beyond the 034 spec so the renderer can show the stale cache time; keep and document it, or let the renderer get the time zone another way. → 046-settle-view-zone
-- [x] Note links: `[[Note name]]` in a note links to the note with that name (matched like `/open`: ignoring case, optional `.md`). Store these links in the database next to the tag links, and show them in `/links <note>` (both notes it links to and notes that link to it). A link to a note that doesn't exist yet is kept and shown as missing. Keep `#[tag]` for tags with spaces (job 024). → 048-note-links
-- [x] Desktop app (read-only): add `src/Context.Desktop` for macOS and Windows using Blazor in a native web view (Photino.Blazor: WebView2 on Windows, WKWebView on macOS), with a window showing `/current`, the todo sidebar and the notes list from the same data folder, refreshed when files change. All page text uses Blazor's default encoding (no `MarkupString` for outside text), a strict content security policy, and the calendar link never reaches the page. Component tests with bunit. New packages (Photino.Blazor, bunit) need a reason in the spec. → 053-desktop-app-readonly
-- [x] Desktop writes: lift the desktop app's read-only rule. All writes go through the same `Context.Core` stores and checks as the console (names, sizes, encryption), from Blazor event handlers only; destructive actions (delete, overwrite, turning encryption off) ask for confirmation in the window; the CSP and the no-`MarkupString` rule stay. Update the desktop rules in CLAUDE.md and `DesktopSourceTests` to match. Full path, high risk. First step of the desktop move: the desktop app becomes the only UI and the console becomes a scriptable CLI. → 080-desktop-writes
-- [x] Desktop editing: WYSIWYG Markdown editing of notes in the desktop app with a bundled JavaScript editor (no CDN; e.g. Milkdown or TipTap, spec to choose). `#tag`, `#[tag with spaces]` and `[[Note links]]` are editor nodes so they are never escaped or reformatted; raw HTML in notes is off. Load and save go through `NoteStore` (save checks the file wasn't changed since it was opened), and a round-trip test opens and saves notes and checks the `.md` files are unchanged. Also: add and complete todos with a date picker, clickable tags and links, and a Ctrl+K command palette that uses `CommandRegistry.Match`. → 094-desktop-editing
-- [x] Scriptable CLI: turn the console app into a non-interactive tool for automation from PowerShell or any shell. `context <command> [args]` runs one command and exits (0 on success; non-zero with a message on stderr on an error), with no layout, popup, line editor or prompts. Start with `capture`, `todo add`, `todo done`, `todos`, `notes`, `note show`, `tags`, `links`, `current`, `import`, `export` and `help`. Plain text output by default. With encryption on, the passphrase comes from the `CONTEXT_PASSPHRASE` environment variable or from stdin with `--passphrase-stdin`, never from an argument. Safe to run while the desktop app is open (SQLite busy timeout, atomic file writes). Full path, high risk. → 123-scriptable-cli
-- [x] Desktop todos: add a todo with a due date (date picker plus today and tomorrow shortcuts) and mark todos done in the desktop app. Builds on desktop writes. → done in 094-desktop-editing (entry row with date picker, Today/Tomorrow, checkbox done)
 - [x] [#1](backlog/001-github-actions-ci.md) GitHub Actions CI → 129-github-actions-ci
 - [x] [#16](backlog/016-release-workflow.md) Release workflow → 131-release-workflow
 - [x] [#2](backlog/002-flaky-feed-tests.md) Flaky feed tests → 130-flaky-feed-tests
@@ -170,16 +145,34 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#503](backlog/503-middle-bar-stays-in-place-while.md) Middle bar stays in place while the note scrolls → 489-middle-bar-sticky.001d9c2090bd4cb388735a46c69f941d
 - [x] [#507](backlog/507-resizable-and-collapsible-sidebars.md) Resizable and collapsible sidebars → 490-resizable-sidebars.8c566ce65db54dc2bc0011fe4e3162c6
 - [x] [#508](backlog/508-wider-search-box-with-matches-while.md) Wider search box with matches while typing → 492-wider-live-search.e2b34718d0884679b7c0cd70d48a6314
-- [ ] [#313](backlog/313-slim-claude-md-into-docs.md) Slim CLAUDE.md into docs
-- [ ] [#526](backlog/526-skip-the-ci-tests-for-backlog.md) Skip the CI tests for backlog and lessons changes (after: factory#85)
-- [ ] [#238](backlog/238-stable-tests-and-locked-restore-on.md) Stable tests and locked restore on CI
-- [ ] [#334](backlog/334-fix-flaky-sensitiveflowtests-markandmakeplain-dirt.md) Fix flaky SensitiveFlowTests.MarkAndMakePlain_Dirty_AskToSaveFirst test
-- [ ] [#335](backlog/335-fix-flaky-open-anyroute-putsitfirst-once.md) Fix flaky Open_AnyRoute_PutsItFirst_Once test
-- [ ] [#353](backlog/353-fix-flaky-record-whileanotheractionisbusy-stilllis.md) Fix flaky Record_WhileAnotherActionIsBusy_StillListed test
+- [x] [#313](backlog/313-slim-claude-md-into-docs.md) Slim CLAUDE.md into docs → 568-slim-claude-md.9b4d436211a3479d8745cbf625e9c55e
+- [x] [#526](backlog/526-skip-the-ci-tests-for-backlog.md) Skip the CI tests for backlog and lessons changes (after: factory#85) → 529-skip-the-ci.da57887c35b241bca376c06e082613bf
+- [x] [#238](backlog/238-stable-tests-and-locked-restore-on.md) Stable tests and locked restore on CI → 535-flaky-test-238.3ba3256f84264f7a8a7bb25cdcac76a7
+- [x] [#334](backlog/334-fix-flaky-sensitiveflowtests-markandmakeplain-dirt.md) Fix flaky SensitiveFlowTests.MarkAndMakePlain_Dirty_AskToSaveFirst test → 531-flaky-test-334.4747ae7b8b9b4d718a51be7c68a03175
+- [x] [#335](backlog/335-fix-flaky-open-anyroute-putsitfirst-once.md) Fix flaky Open_AnyRoute_PutsItFirst_Once test → 533-flaky-test-335.61c99a1effbf41dd979e6da4d08b1f56
+- [x] [#353](backlog/353-fix-flaky-record-whileanotheractionisbusy-stilllis.md) Fix flaky Record_WhileAnotherActionIsBusy_StillListed test → 534-flaky-test-353.feb66299f8b74386a2baa8c401e6d4fe
+- [x] [#566](backlog/566-readable-text-in-cream-cards-todos.md) Readable text in Cream cards (todos, right sidebar) → 581-cream-card-text.610b7cab13d245debd22b31045b738e1
+- [x] [#538](backlog/538-back-and-forward-between-notes.md) Back and forward between notes → 582-back-forward-notes.ab86e514f63e49f189da69360855ffe5
+- [x] [#569](backlog/569-outline-notes-every-line-is-a.md) Outline notes: every line is a bullet → 584-outline-notes-bullets.10ccd40c35cd4547b8c95f24a4101a48
+- [x] [#576](backlog/576-pick-a-day-calendar-shows-an.md) Pick a day calendar shows an empty panel → 585-day-pick-grid-width.7bb711a740944f2eb0fa68aa91666901
+- [ ] [#541](backlog/541-collapse-bullet-lists-in-the-editor.md) Collapse bullet lists in the editor
+- [ ] [#556](backlog/556-card-layout-top-bar-as-a.md) Card layout: top bar as a frame row with a pill search field (after: #554; #538; #539)
+- [ ] [#557](backlog/557-card-layout-sidebar-icon-rows-with.md) Card layout: sidebar icon rows with foldable sections (after: #554; #538; #539)
+- [ ] [#558](backlog/558-card-layout-page-header-with-large.md) Card layout: page header with large title and pill actions (after: #554; #538; #539)
+- [ ] [#559](backlog/559-card-layout-two-line-todo-rows.md) Card layout: two-line todo rows with round checkboxes (after: #554)
+- [ ] [#561](backlog/561-tick-mark-in-checked-round-todo.md) Tick mark in checked round todo checkboxes
+- [ ] [#564](backlog/564-readable-contrast-warning-text-in-the.md) Readable contrast-warning text in the theme editor (after: #562)
+- [ ] [#565](backlog/565-scope-the-colour-input-css-rule.md) Scope the colour input CSS rule to Settings (after: #562)
+- [x] [#567](backlog/567-finer-theme-colour-keys-sidebar-text.md) Finer theme colour keys (sidebar text, todo text, warning colours) (after: #566) → 583-finer-theme-colour-keys.b661e81a49dd47df9d4a26f275112e07
 - [ ] [#22](backlog/022-concurrent-todo-writes.md) Concurrent todo writes
 - [ ] [#354](backlog/354-merge-notes-refuse-the-delete-when.md) Merge notes: refuse the delete when the second history save fails
 - [ ] [#263](backlog/263-show-the-error-when-saving-on.md) Show the error when saving on window close fails
 - [ ] [#229](backlog/229-note-tree-operation-fixes.md) Note tree operation fixes
+- [ ] [#530](backlog/530-preserve-consecutive-spaces-in-recovery-warnings.md) Preserve consecutive spaces in recovery warnings
+- [ ] [#531](backlog/531-rename-through-the-open-handle-on-windows.md) Rename through the open handle on Windows
+- [ ] [#532](backlog/532-probe-case-rules-inside-the-notes-folder.md) Probe case rules inside the notes folder
+- [ ] [#533](backlog/533-recovery-bar-follow-ups-from-the-pr-7-review.md) Recovery bar follow-ups from the PR #7 review
+- [ ] [#534](backlog/534-bound-the-rollback-length-of-a-removed-attachment.md) Bound the rollback length of a removed attachment
 - [stop] Auto stops here
 - [ ] [#476](backlog/476-journal-view-of-the-days-with.md) Journal view of the days with content
 - [ ] [#511](backlog/511-keep-capture-visible-in-narrow-desktop.md) Keep Capture visible in narrow desktop windows
@@ -193,7 +186,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#89](backlog/089-call-to-meeting-note.md) Call to meeting note
 - [h] [#462](backlog/462-check-suite-pro-licence-storage-by.md) Check Suite Pro licence storage by hand on macOS
 - [h] [#463](backlog/463-check-suite-pro-licence-storage-by.md) Check Suite Pro licence storage by hand on Windows
-- [?] [#59](backlog/059-ask-context.md) Ask Context
+- [?] [#59](backlog/059-ask-context.md) Ask Context (after: #485)
 - [x] [#64](backlog/064-search-across-context-and-times.md) Search across Context and Times → 379-search-context-times
 - [x] [#83](backlog/083-glossary.md) Glossary → 380-glossary-terms
 - [x] [#103](backlog/103-meeting-flow.md) Meeting flow (after: Times#4) → 381-meeting-flow
@@ -210,14 +203,14 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [x] [#76](backlog/076-done-log.md) Done log → 293-done-log
 - [x] [#92](backlog/092-times-inside-the-context-desktop-app.md) Times inside the Context desktop app → 383-times-desktop-panel
 - [ ] [#23](backlog/023-voice-capture-spike.md) Voice capture spike
-- [x] [#27](backlog/027-todo-dates-with-years.md) Todo dates with years → already done (job 294 closed it, no build)
+- [x] [#27](backlog/027-todo-dates-with-years.md) Todo dates with years → 294-todo-dates-years
 - [ ] [#24](backlog/024-voice-notes.md) Voice notes (after: #23)
 - [x] [#232](backlog/232-search-index-limits-and-accessibility.md) Search index limits and accessibility → 295-search-index-limits
 - [x] [#37](backlog/037-note-store-cleanup.md) Note store cleanup → 298-note-store-cleanup
 - [ ] [#98](backlog/098-sharing-notes-with-key-exchange.md) Sharing notes with key exchange spike
 - [h] [#93](backlog/093-phone-companion-app.md) Phone companion app
 - [h] [#94](backlog/094-browser-extension.md) Browser extension
-- [?] [#95](backlog/095-local-ai-for-ask-context.md) Local AI for Ask Context
+- [?] [#95](backlog/095-local-ai-for-ask-context.md) Local AI for Ask Context (after: #485)
 - [x] [#96](backlog/096-excalidraw-drawings.md) Excalidraw drawings → 384-excalidraw-drawings
 - [?] [#97](backlog/097-azure-devops-status.md) Azure DevOps status
 - [x] [#236](backlog/236-import-refusals-and-safe-save.md) Import refusals and safe save → 385-import-refusals-safe-save
@@ -227,11 +220,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [h] [#464](backlog/464-run-the-sensitive-notes-manual-checks.md) Run the sensitive-notes manual checks on macOS
 - [h] [#465](backlog/465-run-the-sensitive-notes-manual-checks.md) Run the sensitive-notes manual checks on Windows
 - [ ] [#228](backlog/228-tags-and-links-panel-fixes.md) Tags and links panel fixes
-- [h] [#138](backlog/138-look-at-the-tags-and-links.md) Look at the tags and links panels in a running window
 - [ ] [#225](backlog/225-settings-calendar-link-field.md) Settings calendar link field
-- [h] [#145](backlog/145-look-at-the-notes-bar-buttons.md) Look at the notes bar buttons in a narrow sidebar
-- [h] [#466](backlog/466-check-desktop-settings-key-details-on.md) Check desktop settings key details on macOS
-- [h] [#467](backlog/467-check-desktop-settings-key-details-on.md) Check desktop settings key details on Windows
 - [ ] [#151](backlog/151-clear-the-capture-status-line-on.md) Clear the capture status line on new input
 - [x] [#153](backlog/153-check-the-unsaved-changes-dot-in.md) Check the unsaved-changes dot in both themes
 - [ ] [#154](backlog/154-ignore-held-enter-repeats-on-a.md) Ignore held Enter repeats on a focused chip
@@ -240,8 +229,7 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#156](backlog/156-hide-the-empty-editor-box-when.md) Hide the empty editor box when the editor fails to start
 - [ ] [#226](backlog/226-cli-and-console-todo-hints.md) CLI and console todo hints
 - [ ] [#235](backlog/235-signing-hardening-and-windows-signing.md) Signing hardening and Windows signing
-- [h] [#164](backlog/164-set-up-apple-signing-and-check.md) Set up Apple signing and check the first signed build
-- [h] [#167](backlog/167-check-the-first-todos-json-id.md) Check the first todos.json id migration
+- [h] [#164](backlog/164-set-up-apple-signing-and-check.md) Set up Apple signing and check the first signed build (after: #235)
 - [ ] [#121](backlog/121-open-empty-notes-in-the-default.md) Open empty notes in the default editor on macOS and Linux
 - [x] [#101](backlog/101-work-item-references.md) Work item references
 - [ ] [#91](backlog/091-windows-device-check-at-open.md) Windows device check at open
@@ -249,9 +237,9 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#67](backlog/067-email-to-note.md) Email to note
 - [ ] [#58](backlog/058-flagged-mail-to-the-inbox.md) Flagged mail to the inbox
 - [ ] [#56](backlog/056-one-project-list.md) One project list
-- [ ] [#34](backlog/034-clearer-calendar-display.md) Clearer calendar display
+- [ ] [#34](backlog/034-clearer-calendar-display.md) Calendar: a later STATUS line no longer wins over an earlier one
 - [ ] [#20](backlog/020-complete-checks-the-whole-todo.md) Complete checks the whole todo
-- [ ] [#30](backlog/030-tag-help-and-input.md) Tag help and input
+- [ ] [#30](backlog/030-tag-help-and-input.md) Say when a tag has no notes in the CLI
 - [ ] [#33](backlog/033-sturdier-calendar-parsing.md) Sturdier calendar parsing
 - [ ] [#61](backlog/061-resurfacing.md) Resurfacing
 - [ ] [#106](backlog/106-claude-code-mcp-server.md) Claude Code MCP server (after: #101; #17; Times#37)
@@ -264,11 +252,9 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#194](backlog/194-show-confirmed-overrides-of-a-cancelled.md) Show confirmed overrides of a cancelled recurring series
 - [ ] [#227](backlog/227-template-and-daily-note-messages.md) Template and daily note messages
 - [?] [#212](backlog/212-add-a-line-to-a-daily.md) Add a line to a daily note from the CLI
-- [ ] [#214](backlog/214-say-which-versions-the-history-diff.md) Say which versions the history diff compares
 - [ ] [#221](backlog/221-stop-a-hung-reminder-notification-process.md) Stop a hung reminder notification process
 - [ ] [#223](backlog/223-open-the-palette-with-ctrl-k.md) Open the palette with Ctrl+K from a triage text field
 - [ ] [#239](backlog/239-wider-text-column-in-the-decisions.md) Wider text column in the Decisions panel
-- [ ] [#240](backlog/240-cap-the-rows-read-for-the.md) Cap the rows read for the decision log
 - [ ] [#241](backlog/241-see-decisions-past-the-first-100.md) See decisions past the first 100
 - [x] [#242](backlog/242-tidy-the-desktop-layout-icon-buttons.md) Tidy the desktop layout: icon buttons, no dates, set-apart capture bar → 192-tidy-desktop-layout
 - [x] [#243](backlog/243-open-triage-tags-and-settings-as.md) Open Triage, Tags and Settings as their own pages with an × close → 193-page-views-close-x
@@ -313,20 +299,18 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#370](backlog/370-command-bar-show-a-running-line.md) Command bar: show a running line while a command runs
 - [ ] [#376](backlog/376-code-blocks-track-changed-blocks-by.md) Code blocks: track changed blocks by identity, not index
 - [ ] [#378](backlog/378-app-icon-full-bleed-variant-for.md) App icon: full-bleed variant for Windows and Linux
-- [ ] [#379](backlog/379-search-page-arrow-keys-move-between.md) Search page: arrow keys move between results without scrolling the page
 - [ ] [#381](backlog/381-mail-digest-keep-mail-text-inert.md) Mail digest: keep mail text inert in meeting notes
 - [ ] [#383](backlog/383-mail-digest-keep-read-mail-disabled.md) Mail digest: keep Read mail disabled while a timed-out read still runs
 - [ ] [#391](backlog/391-editor-type-an-inline-code-span.md) Editor: type an inline code span that holds a backtick
 - [ ] [#392](backlog/392-notes-clean-up-escapes-saved-by.md) Notes: clean up escapes saved by the old editor
-- [ ] [#393](backlog/393-tests-find-the-rare-unnamed-debug.md) Tests: find the rare unnamed Debug failure in Context.Desktop.Tests
-- [ ] [#396](backlog/396-reproduce-the-recent-json-test-race.md) Reproduce the recent.json test race on a slow runner
+- [x] [#393](backlog/393-tests-find-the-rare-unnamed-debug.md) Tests: find the rare unnamed Debug failure in Context.Desktop.Tests → 537-flaky-test-393.78b11beaf0b3450590e83a3dfb428869
+- [x] [#396](backlog/396-reproduce-the-recent-json-test-race.md) Reproduce the recent.json test race on a slow runner → 538-flaky-test-396.f8183000038a4762b93b6a645342b750
 - [ ] [#397](backlog/397-notestore-contains-match-unicode-normalised-paths.md) NoteStore.Contains: match Unicode-normalised paths
 - [?] [#399](backlog/399-payment-provider-spike.md) Payment provider spike
 - [ ] [#402](backlog/402-throttle-repeated-show-requests.md) Throttle repeated show requests
 - [ ] [#408](backlog/408-tooltip-on-the-global-todo-marker.md) Tooltip on the global todo marker
 - [x] [#410](backlog/410-check-the-carry-over-arrow-box.md) Check the carry-over arrow box width in both themes
 - [ ] [#423](backlog/423-tell-the-user-when-a-rename.md) Tell the user when a rename cannot update the title line
-- [ ] [#424](backlog/424-refuse-web-links-with-invisible-unicode.md) Refuse web links with invisible Unicode format characters
 - [ ] [#425](backlog/425-drop-attach-and-other-risky-query.md) Drop attach and other risky query parts from mailto links
 - [ ] [#426](backlog/426-show-the-punycode-host-in-a.md) Show the punycode host in a web link title
 - [ ] [#429](backlog/429-keep-reference-style-links-byte-for.md) Keep reference-style links byte for byte on save
@@ -356,29 +340,35 @@ The order of the lines is the priority. Add items with `python3 factory/tools/jo
 - [ ] [#502](backlog/502-hide-the-home-folder-in-the.md) Hide the home folder in the update log only at a path boundary
 - [ ] [#521](backlog/521-caret-move-entry-in-the-editor.md) Caret-move entry in the editor test hook
 - [ ] [#522](backlog/522-drag-cursor-and-drop-indicator-for.md) Drag cursor and drop indicator for pinned notes
-- [ ] [#525](backlog/525-make-timing-and-jint-bundle-tests.md) Make timing and Jint bundle tests reliable under load
+- [x] [#525](backlog/525-make-timing-and-jint-bundle-tests.md) Make timing and Jint bundle tests reliable under load → 539-flaky-test-525.1d1e2b4a5a404c6193c65e33f2b8d027
 - [ ] [#527](backlog/527-changelog-note-per-version-shown-on.md) Changelog note per version, shown on first start
-- [ ] [#529](backlog/529-find-the-one-off-desktop-test.md) Find the one-off Desktop test failure under parallel runs
-
-## Dropped with the terminal UI
-
-These were about the interactive console, which the desktop move removes. Kept for reference; not picked up by the factory.
-
-- Helpful empty todo sidebar: "No todos yet" doesn't say how to add one. Mention `/todo` in the empty sidebar, e.g. "No todos yet — add one with /todo".
-- Spacing in /current: add a blank line between the "Today, <date>" title, the Due table, and the Linked notes table (or its "No linked notes" / "Can't read context.db" line).
-- Better calendar-link failure line: add "see /calendar-link" to the red "Can't download the Exchange calendar" line, and show a "Downloading Exchange calendar…" hint while `/current` waits (up to 10 s).
-- Shorter /calendar-link popup text: shorten the command description so it fits in a narrow terminal's popup.
-- Masked link input: hide the link while it is typed after `/calendar-link` (e.g. show `•` per character), so it never lands on screen or in scrollback. Until then, mention the echo in `CLAUDE.md`.
-- Encryption UX polish: `/encrypt` re-asks after a passphrase shorter than 12 characters, the `/decrypt` success message mentions that the tag index is rebuilt, and the encryption warnings and hints fit narrow terminals.
-
-## Dropped with folder encryption
-
-Whole-folder encryption is removed (see "Remove folder encryption"); only sensitive notes are encrypted. Kept for reference; not picked up by the factory.
-
-- OS key store unlock: unlock encryption via macOS Keychain or Windows DPAPI as a second way besides the passphrase (the passphrase stays as recovery); spec to justify any new package.
-- Block writes without key file: when encrypted files exist but `encryption.json` is missing, refuse commands that write (not just warn) until the key file is restored, and keep the warning visible instead of only on the first frame.
-- Bind names, flag plain files: bind each encrypted note's and calendar file's name into its authentication data so encrypted contents can't be swapped between files, and warn about plain files found while encryption is on instead of reading them silently.
-- Measure encrypted start-up: time the in-memory tag index rebuild with encryption on for 100, 1,000 and 5,000 notes; only if it is slow, keep an encrypted copy of the index between sessions without ever writing plain data to disk.
-- Encrypt while another process writes: if the desktop app (or a second console) writes `context.db` while `/encrypt` runs, a plain `context.db` can be left behind. Make `Migrate` safe against another process writing at the same time (for example, delete `context.db*` again at the end and re-check `IsConfigured`). From the 053 security review.
-- Unlock with a password manager: read the encryption passphrase from 1Password (its `op` CLI) or KeePassXC (`keepassxc-cli`) instead of typing it, chosen in the settings (the item's name is stored, never the passphrase); the CLI already takes `--passphrase-stdin`, so document piping `op read` into it. The setup and docs recommend keeping the passphrase in the password manager as recovery, since a lost passphrase loses the data. Decide next to OS key store unlock.
-- no echo for --passphrase-stdin on a terminal (from 123-scriptable-cli)
+- [x] [#529](backlog/529-find-the-one-off-desktop-test.md) Find the one-off Desktop test failure under parallel runs → 540-flaky-test-529.c0840b70e24a422f92d9a1cb73a4d135
+- [x] [#535](backlog/535-release-only-from-main-not-from.md) Release only from main, not from a pushed tag → 524-release-main-only.d634210ed0504e98aea52e1351c62f2c
+- [x] [#536](backlog/536-find-out-why-a-release-run.md) Find out why a Release run on develop failed on 29 November → 521-release-run-not-found.85ba288fff60410d9d112885d5541a13
+- [ ] [#537](backlog/537-switch-between-several-folders.md) Switch between several folders (graphs)
+- [ ] [#539](backlog/539-keyboard-shortcut-for-full-text.md) Keyboard shortcut for full-text search
+- [ ] [#540](backlog/540-jump-to-last-closed-task.md) Jump to the last closed task
+- [ ] [#542](backlog/542-delete-images-from-a-note.md) Delete images from a note
+- [ ] [#543](backlog/543-copy-button-for-inline-code.md) Copy button for inline code
+- [ ] [#544](backlog/544-table-preview-in-the-editor.md) Table preview in the editor
+- [ ] [#545](backlog/545-pointer-cursor-on-web-links.md) Pointer cursor on web links
+- [ ] [#546](backlog/546-link-placeholder-when-no-title.md) Link placeholder when no title is found
+- [ ] [#547](backlog/547-fix-flaky-pending-disablesbuttons-secondclickrunsn.md) Fix flaky Pending_DisablesButtons_SecondClickRunsNothing test
+- [x] [#548](backlog/548-make-the-filesystemwatcher-tests-reliable-under.md) Make the FileSystemWatcher tests reliable under full-suite load → 570-watcher-tests-reliable.bc719f5bd1924753beaa97a1af3a6635
+- [x] [#549](backlog/549-drive-the-watcher-tests-from-a.md) Drive the watcher tests from a fake event source
+- [ ] [#550](backlog/550-openrequestwatcher-pick-up-a-request-written.md) OpenRequestWatcher: pick up a request written between Drain() and the live event stream
+- [ ] [#551](backlog/551-datawatcher-fire-do-not-keep-an.md) DataWatcher.Fire: do not keep an old refresh task when Refresh throws
+- [ ] [#552](backlog/552-folderwatch-dispose-the-watcher-when-start.md) FolderWatch: dispose the watcher when Start() throws
+- [x] [#553](backlog/553-cream-theme-in-the-style-of.md) Cream theme in the style of the Woday app → 575-cream-theme.47bb9ed94ce34792ae0885f1602a2bda
+- [x] [#554](backlog/554-card-layout-in-the-style-of.md) Card layout in the style of the Woday app (after: #553) → 577-card-layout.b1a985f4342b44b99228fc087161d027
+- [h] [#555](backlog/555-look-at-the-cream-theme-on.md) Look at every theme on screen (after: #554)
+- [x] [#560](backlog/560-global-todos-show-twice-after-a.md) Global todos show twice after a meeting note is copied → 578-global-todo-duplicates.8bdf5f6f7bff4812b0a8822ef7633bf2
+- [x] [#562](backlog/562-build-your-own-theme-from-an.md) Build your own theme from an existing one → 579-own-theme-builder.f700de74256847da80f18f1b4269bf8a
+- [x] [#563](backlog/563-dim-cream-theme-a-less-bright.md) Dim Cream theme, a less bright Cream (after: #562) → 580-dim-cream-theme.5ae6274987374c5db3cf4353544ea611
+- [ ] [#568](backlog/568-start-context-with-a-throwaway-settings.md) Start Context with a throwaway settings folder for visual checks
+- [?] [#570](backlog/570-nit-from-pr-19-src-context.md) Nit from PR #19: src/Context.Desktop/wwwroot/app.css:588 — `--todo-text` colours
+- [?] [#571](backlog/571-nit-from-pr-19-src-context.md) Nit from PR #19: src/Context.Desktop/SettingsPanel.razor:927 — for the Cream bas
+- [?] [#572](backlog/572-nit-from-pr-19-src-context.md) Nit from PR #19: src/Context.Desktop/wwwroot/app.css:588 — "Todo text" applies o
+- [?] [#573](backlog/573-nit-from-pr-19-src-context.md) Nit from PR #19: src/Context.Desktop/wwwroot/app.css:2027 — the new colours and
+- [?] [#574](backlog/574-nit-from-pr-19-src-context.md) Nit from PR #19: src/Context.Desktop/SettingsPanel.razor:927 — For a Cream base,
+- [?] [#575](backlog/575-nit-from-pr-19-src-context.md) Nit from PR #19: src/Context.Desktop/SettingsPanel.razor:1043 — Once `Sidebar te

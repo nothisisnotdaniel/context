@@ -1,13 +1,14 @@
 // The bundle's entry: everything the page and the tests use hangs off globalThis.ContextEditor.
-import { roundTrip, isLossless, inlineNodes, docJson, webHref, splitTitle, outline, attributeRows, editAttributes, attributeSplit } from "./markdown.js";
+import { roundTrip, isLossless, inlineNodes, docJson, webHref, splitTitle, outline, attributeRows, editAttributes, attributeSplit, isOutlineBody } from "./markdown.js";
 import { chipDom, headingDom } from "./schema.js";
-import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, changedCodeBlocksJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, isDrawingSrc, imageViewTest, EditorBarMargin } from "./view.js";
+import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, isDrawingSrc, imageViewTest, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves } from "./view.js";
+import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText } from "./todomove.js";
 import { glossaryMatches } from "./glossary.js";
 import { decisionsJson, decisionReferences, applyDecisionEditsText, withFolderLine, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs } from "./decisions.js";
 import { pastedMarkdown, pastedDocJson, titledMarkdown, pastedImagesJson } from "./paste.js";
 import { isMermaidFence, mermaidResultJson, shouldRender } from "./mermaid.js";
 import { tokensJson, languageOptionsJson, withLanguage } from "./highlight.js";
-import { setTheme, mermaidTheme } from "./theme.js";
+import { setTheme, themeCss, mermaidTheme } from "./theme.js";
 import { setSidebars } from "./sidebars.js";
 
 // A file dropped anywhere in the window must never navigate the web view: the editor handles its own drops.
@@ -47,6 +48,16 @@ globalThis.ContextEditor = Object.freeze({
   outline,
   attributeRows,
   editAttributes,
+  // Job 584 (outline notes): whether a note's text opens in outline mode, and test hooks for the outline keys, the
+  // multi-line paste and what mount opens.
+  isOutlineBody,
+  outlineKeySequenceMarkdown,
+  outlinePastedMarkdown,
+  openedJson,
+  // Job 587 (collapsed bullets): the collapse keys, toggle and reports over a document, and the list item view (its
+  // toggle) over a fake document.
+  collapseJson,
+  listItemViewTest,
   // Test hook: { attrs, body } of a body (the text after splitTitle's head), as JSON.
   attributeSplitJson: body => JSON.stringify(attributeSplit(body)),
   typedBlock,
@@ -67,8 +78,9 @@ globalThis.ContextEditor = Object.freeze({
   isMermaidFence,
   mermaidResultJson,
   shouldRender,
-  // Theme (job 341): the root's data-theme, and the pure Mermaid theme rule.
+  // Theme (job 341): the root's data-theme, and the pure Mermaid theme rule; job 579: a custom theme's sheet.
   setTheme,
+  themeCss,
   mermaidTheme,
   // Sidebars (job 490): the two width variables on the root element, integers in bounds only.
   setSidebars,
@@ -77,10 +89,14 @@ globalThis.ContextEditor = Object.freeze({
   commandMarkdown,
   keySequenceMarkdown,
   typedAtMarkdown,
+  typedAtJson,
   // Job 329: ticking a task item keeps its kind.
   toggledMarkdown,
   // Job 330: marking an open checkbox for the next meeting (- [>]) and back.
   carriedMarkdown,
+  // Job 602: Mod-Enter cycles a task item LATER -> NOW -> DONE -> LATER.
+  cycledMarkdown,
+  taskClassesJson,
   changedCodeBlocksJson,
   tokensJson,
   languageOptionsJson,
@@ -110,6 +126,14 @@ globalThis.ContextEditor = Object.freeze({
   pickerKey,
   pickerAttrs,
   copyButtonAttrs,
+  // Moving todos (job 599): the picker's pure rules (as JSON for the tests), the line removal and the picker over a
+  // document.
+  moveQueryJson: (text, pos) => JSON.stringify(moveQuery(text, pos)),
+  moveRowsJson: (targetsText, query) => JSON.stringify(moveRows(JSON.parse(String(targetsText)), query)),
+  moveKeyJson: (stateText, key) => JSON.stringify(moveKey(JSON.parse(String(stateText)), key)),
+  moveAttrsJson: () => JSON.stringify(moveAttrs()),
+  applyTodoMovesText,
+  todoMoveJson,
   // Need a page.
   mount,
   getMarkdown,
@@ -125,6 +149,7 @@ globalThis.ContextEditor = Object.freeze({
   setAttributes,
   setLinkTitle,
   applyDecisionEdits,
+  applyTodoMoves,
   decisionReferencesIn,
   setDecisionTitles,
   setGlossary,

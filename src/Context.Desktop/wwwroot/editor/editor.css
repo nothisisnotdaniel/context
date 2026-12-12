@@ -106,6 +106,62 @@ img.ProseMirror-separator {
   margin: 0;
 }
 
+/* 587: a bullet item with sub-items has a toggle left of its bullet (shown on hover, always when collapsed) and a thin
+   thread line from under its bullet down past its sub-items. A collapsed item hides its sub-lists, draws no line and
+   keeps its toggle (pointing right) as the marker that something is hidden. Colours come from the theme variables, so
+   there is no theme-scoped rule here. */
+.note-editor-body li.has-children {
+  position: relative;
+}
+
+.note-editor-body .bullet-toggle {
+  position: absolute;
+  top: 0;
+  left: -42px;
+  width: 22px;
+  height: 1.5em;
+  line-height: 1.5em;
+  font-size: 1.2em;
+  color: var(--grey);
+  cursor: pointer;
+  text-align: center;
+  user-select: none;
+  visibility: hidden;
+}
+
+.note-editor-body li.task > .bullet-toggle {
+  left: -22px;
+}
+
+.note-editor-body .bullet-toggle::before {
+  content: "\25BE";
+}
+
+.note-editor-body li.has-children:hover > .bullet-toggle,
+.note-editor-body li.collapsed > .bullet-toggle {
+  visibility: visible;
+}
+
+.note-editor-body li.collapsed > .bullet-toggle::before {
+  content: "\25B8";
+}
+
+.note-editor-body li.has-children:not(.collapsed)::after {
+  content: "";
+  position: absolute;
+  top: 1.3em;
+  bottom: 0;
+  left: -17px;
+  width: 0;
+  border-left: 1px solid var(--line);
+  pointer-events: none;
+}
+
+.note-editor-body li.collapsed > div > ul,
+.note-editor-body li.collapsed > div > ol {
+  display: none;
+}
+
 .note-editor-body li.task {
   list-style: none;
   display: flex;
@@ -137,13 +193,19 @@ img.ProseMirror-separator {
   content: "\21E5";
 }
 
+/* 602: a task in progress (- NOW / - GNOW) shows a half-filled box in the accent colour. */
+.note-editor-body li.task.now > .task-box::before {
+  color: var(--accent-strong);
+  content: "\25D1";
+}
+
 .note-editor-body li.task.done > .task-body {
   color: var(--grey);
   text-decoration: line-through;
 }
 
-/* 329: the whole line of a task item is tinted by its kind: a global todo (- { }) that the todo views list, or a
-   checkbox that stays in its note (- [ ]). Colour is not the only cue: a todo also shows its marker and the box names
+/* 329: the whole line of a task item is tinted by its kind: a global todo (- GLATER) that the todo views list, or a
+   checkbox that stays in its note (- LATER). Colour is not the only cue: a todo also shows its marker and the box names
    its kind (aria-label). */
 .note-editor-body li.task.local {
   background: var(--task-local-bg);
@@ -315,6 +377,13 @@ img.ProseMirror-separator {
 .note-editor-body .link {
   color: var(--accent-strong);
   text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Job 610: the hover shows the text colour (readable in every theme) and a thicker underline. */
+.note-editor-body .link:hover {
+  color: var(--text);
+  text-decoration-thickness: 2px;
 }
 
 .note-editor-body img {

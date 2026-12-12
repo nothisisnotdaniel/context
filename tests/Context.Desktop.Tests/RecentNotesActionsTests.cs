@@ -31,17 +31,25 @@ public sealed class RecentNotesActionsTests : IDisposable
         await Open(cut, js, "Plan");
         WaitListed(cut, "Plan");
 
+        // 335: each click waits until the note opened before it has settled (editor mounted and ready, links panel
+        // loaded), so no load that note started lands between finding the next button and clicking it.
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".links-panel button.name")), Wait);
+        int mounts = js.Calls("ContextEditor.mount").Count;
         await StaleClick.ClickAsync(cut, ".links-panel button.name");
         cut.WaitForAssertion(() => Assert.Equal("Other", cut.Find(".note-title").TextContent), Wait);
+        WaitSettled(cut, js, mounts, "Other");
         WaitListed(cut, "Other", "Plan");
 
+        mounts = js.Calls("ContextEditor.mount").Count;
         await StaleClick.ClickAsync(cut, "button.today-open");
         cut.WaitForAssertion(() => Assert.Equal("2026-10-29", cut.Find(".note-title").TextContent), Wait);
+        WaitSettled(cut, js, mounts, "2026-10-29");
         WaitListed(cut, "2026-10-29", "Other", "Plan");
 
+        mounts = js.Calls("ContextEditor.mount").Count;
         await StaleClick.ClickAsync(cut, "ul.recent-notes button.name[title='Plan']");
         cut.WaitForAssertion(() => Assert.Equal("Plan", cut.Find(".note-title").TextContent), Wait);
+        WaitSettled(cut, js, mounts, "Plan");
         WaitListed(cut, "Plan", "2026-10-29", "Other");
         Assert.Equal("page", cut.Find("ul.recent-notes button.name[title='Plan']").GetAttribute("aria-current"));
     }
@@ -251,8 +259,14 @@ public sealed class RecentNotesActionsTests : IDisposable
         Assert.True(entered.Wait(Wait));
         try
         {
-            await NoteOpener.OpenAsync(cut, "Plan");
+            // 353: the open settles (editor mounted and ready, titled, links panel loaded) while the action is still
+            // held, so no load the open started is still running when the test checks the list and file or ends.
+            await Open(cut, js, "Plan");
             WaitListed(cut, "Plan");
+            // 396: reproduced the race job 297 removed here. With the write held (HoldRecentWrites) until the first
+            // check of the old line (bUnit's WaitForAssertion on the store's Read() equal to ["Plan"]) had run, the
+            // assertion was checked once and timed out (11 of 11 runs), although recent.json held ["Plan"] right
+            // after: the write renders nothing, so bUnit never re-checked. Polling the pending count passed 11 of 11.
             data.WaitForRecentWrites();
             Assert.Equal(["Plan"], new RecentNotesStore(data.Root).Read());
             Assert.False(busy.IsCompleted);
@@ -475,6 +489,13 @@ public sealed class RecentNotesActionsTests : IDisposable
     {
         int mounts = js.Calls("ContextEditor.mount").Count;
         await NoteOpener.OpenAsync(cut, name);
+        WaitSettled(cut, js, mounts, name);
+    }
+
+    // Waits until the note opened after `mounts` editor mounts has settled: mounted once more, ready, titled and with
+    // its links panel loaded.
+    private static void WaitSettled(IRenderedComponent<Main> cut, EditorJs js, int mounts, string name)
+    {
         cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
         cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
         cut.WaitForAssertion(() => Assert.Equal(name, cut.Find(".note-title").GetAttribute("title")), Wait);

@@ -113,19 +113,21 @@ public sealed class RemovedFeatureSourceTests
     public void ClaudeMd_DoesNotMentionTheRemovedFeature_AndSaysWhatIsSealed()
     {
         string root = RepoRoot();
-        string path = Path.Combine(root, "CLAUDE.md");
-        string text = File.ReadAllText(path);
+        string text = RemovedFeature.ConventionText(root);
+        string claudeMd = File.ReadAllText(Path.Combine(root, "CLAUDE.md"));
+        string sensitiveNotes = File.ReadAllText(Path.Combine(root, "docs", "sensitive-notes.md"));
 
-        Assert.Empty(Hits(root, [path]));
+        Assert.Empty(Hits(root, RemovedFeature.ConventionFiles(root)));
         Assert.DoesNotContain("at rest", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("encrypt", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("decrypt", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("ciphertext", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("**Data is plain:**", text, StringComparison.Ordinal);
         Assert.Single(
-            text.Split('\n'),
+            claudeMd.Split('\n'),
             line => line.Contains("**Data is plain, except sensitive notes:**", StringComparison.Ordinal));
-        Assert.Single(text.Split('\n'), line => line.StartsWith("- **Sensitive notes:**", StringComparison.Ordinal));
+        Assert.Single(
+            sensitiveNotes.Split('\n'), line => line.StartsWith("- **Sensitive notes:**", StringComparison.Ordinal));
     }
 
     // 145 AC-1: the interactive console's ten source files and thirteen test files are gone.
@@ -192,7 +194,7 @@ public sealed class RemovedFeatureSourceTests
     [Fact]
     public void ClaudeMd_DoesNotMentionTheInteractiveConsole()
     {
-        string text = File.ReadAllText(Path.Combine(RepoRoot(), "CLAUDE.md"));
+        string text = RemovedFeature.ConventionText(RepoRoot());
 
         foreach (string word in RemovedConsole.ConventionWords)
         {

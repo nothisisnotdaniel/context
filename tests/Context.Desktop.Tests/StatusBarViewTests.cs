@@ -117,6 +117,95 @@ public sealed class StatusBarViewTests : IDisposable
         Assert.Equal("Can't attach b.exe", lines[1].GetAttribute("title"));
     }
 
+    // A recovery warning wraps in full, can be focused, and lists its paths; a later message replaces it.
+    [Fact]
+    public void View_Recovery_WrapsAndListsThePaths()
+    {
+        data.CreateState();
+        IRenderedComponent<StatusBarView> bar = data.Bunit.Render<StatusBarView>();
+        string odd = "C:\\notes\\a\nb.md";
+
+        long id = data.StatusBar.ShowRecovery("Marked Plan sensitive, but readable history may remain.", "red", ["C:\\notes\\Plan.md", odd]);
+
+        bar.WaitForAssertion(() => Assert.Single(bar.FindAll("footer.status-bar.recovery")), Wait);
+        IElement status = bar.Find("p.main-status");
+        Assert.Equal(["main-status", "recovery-status", "red"], status.ClassList.ToArray());
+        Assert.Equal("0", status.GetAttribute("tabindex"));
+        Assert.Null(status.GetAttribute("title"));
+        Assert.Equal("recovery-paths-summary", status.GetAttribute("aria-describedby"));
+        Assert.Equal("Recovery paths", bar.Find("#recovery-paths-summary").TextContent);
+        Assert.Equal("Marked Plan sensitive, but readable history may remain.", status.TextContent);
+        IReadOnlyList<IElement> inputs = bar.FindAll("details.recovery-paths input[readonly]");
+        Assert.Equal(["C:\\notes\\Plan.md", System.Text.Json.JsonSerializer.Serialize(odd)], inputs.Select(i => i.GetAttribute("value") ?? string.Empty).ToArray());
+        Assert.Equal("Recovery path 1 of 2", inputs[0].GetAttribute("aria-label"));
+        Assert.Equal("Recovery path 2 of 2, with special characters (JSON string)",
+            bar.Find("details.recovery-paths label").TextContent.Trim());
+
+        data.StatusBar.Update(id, "Saved.", "accent");
+
+        bar.WaitForAssertion(() => Assert.Empty(bar.FindAll("footer.status-bar.recovery")), Wait);
+        Assert.Empty(bar.FindAll("details.recovery-paths"));
+        Assert.Equal("Saved.", bar.Find("p.main-status.cut").TextContent);
+    }
+
+    // 618 AC-3: the recovery warning's text keeps two adjacent spaces, with nothing before or after it.
+    [Fact]
+    public void View_Recovery_KeepsConsecutiveSpaces()
+    {
+        data.CreateState();
+        IRenderedComponent<StatusBarView> bar = data.Bunit.Render<StatusBarView>();
+        string text = "Readable history may remain: /tmp/Notes  store/.history/Plan/x.md";
+
+        data.StatusBar.ShowRecovery(text, "red", []);
+
+        bar.WaitForAssertion(() => Assert.Single(bar.FindAll("footer.status-bar.recovery")), Wait);
+        string shown = bar.Find("p.main-status.recovery-status").TextContent;
+        Assert.Equal(text, shown);
+        Assert.Contains("/tmp/Notes  store/.history/Plan/x.md", shown, StringComparison.Ordinal);
+    }
+
+    // 618 AC-1, AC-2: the recovery warning keeps every space (pre-wrap) and still wraps long paths; no rule whose
+    // selector names recovery-status sets white-space to anything else (rules inside @media included).
+    [Fact]
+    public void AppCss_RecoveryStatus_KeepsSpacesAndWraps()
+    {
+        string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+
+        string block = Block(css, "\n.status-bar .recovery-status {");
+        Assert.Contains("white-space: pre-wrap;", block, StringComparison.Ordinal);
+        Assert.Contains("overflow-wrap: anywhere;", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("white-space: normal;", block, StringComparison.Ordinal);
+
+        int rules = 0;
+        int start = 0;
+        for (int open = css.IndexOf('{'); open >= 0; open = css.IndexOf('{', open + 1))
+        {
+            // The selector runs from the previous brace (or comment end) to this one; the body to the next brace.
+            string selector = css[start..open];
+            int comment = selector.LastIndexOf("*/", StringComparison.Ordinal);
+            selector = comment >= 0 ? selector[(comment + 2)..] : selector;
+            int next = css.IndexOfAny(['{', '}'], open + 1);
+            string body = css[(open + 1)..(next < 0 ? css.Length : next)];
+            if (selector.Contains("recovery-status", StringComparison.Ordinal))
+            {
+                rules++;
+                foreach (string declaration in body.Split(';'))
+                {
+                    string[] parts = declaration.Split(':', 2);
+                    if (parts.Length == 2 && parts[0].Trim() == "white-space")
+                    {
+                        Assert.Equal("pre-wrap", parts[1].Trim());
+                    }
+                }
+            }
+
+            // After a nested '{' (an @media block) the next selector starts right after this brace.
+            start = next < 0 || css[next] == '{' ? open + 1 : next + 1;
+        }
+
+        Assert.True(rules >= 1);
+    }
+
     // AC-7: the bar is fixed at the bottom, and .layout leaves its height free through the same variable.
     [Fact]
     public void AppCss_BarFixedAtTheBottom_LayoutReservesItsHeight()

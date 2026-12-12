@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 namespace Context.Tests;
 
 // Architecture test: the desktop app and its tests are public-signed with the committed public key in Context.snk,
-// and the app names its one friend by name and key (see "Strong name" in CLAUDE.md).
+// and the app names its one friend by name and key (see "Strong name" in docs/release.md).
 public sealed class DesktopStrongNameTests
 {
     // AC-2

@@ -87,6 +87,28 @@ public sealed class NoteHtmlTests
             body);
     }
 
+    // 594 AC-6: bold and italic in list items, nested too, render inside the <li> elements.
+    [Fact]
+    public void Render_ListItems_StrongAndEmphasis()
+    {
+        string body = Body("- a **b** *c*\n  - *d*\n");
+
+        Assert.Equal(
+            "<ul>\n<li>a <strong>b</strong> <em>c</em>\n<ul>\n<li><em>d</em></li>\n</ul>\n</li>\n</ul>\n",
+            body);
+    }
+
+    // 594 AC-6: "- > quote" is a quote inside the list item, with the inline pass applied and the text still encoded.
+    [Fact]
+    public void Render_ListItemQuote_IsBlockquoteInItem()
+    {
+        string body = Body("- > quote **b**\n- plain\n");
+
+        Assert.Contains("<ul>\n<li><blockquote><p>quote <strong>b</strong></p></blockquote></li>\n<li>plain</li>\n</ul>", body);
+        Assert.Contains("<li><blockquote><p>&lt;x&gt;</p></blockquote></li>", Body("- > <x>\n"));
+        Assert.Contains("li > blockquote, li > blockquote > p { margin-bottom: 0; }", NoteHtml.Render("Note", "- > q\n", NoImages, true));
+    }
+
     // AC-2: a table, or anything else not listed, is a paragraph of its text.
     [Fact]
     public void Render_Table_IsAParagraph()

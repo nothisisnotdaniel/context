@@ -276,8 +276,9 @@ internal static class Program
         });
         using Timer idle = new Timer(_ => session.Tick(), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
 
-        // Old "- [ ]" note todos become "- { }" once per data folder (job 329), before the todo migrate, the watcher and
-        // the first refresh, so the first index sync already sees them as todos; Main shows the result.
+        // Old "- [ ]" note todos become "- { }" once per data folder (job 329), then every box its Logseq keyword (job
+        // 602), before the todo migrate, the watcher and the first refresh, so the first index sync already sees them as
+        // todos; Main shows the result.
         actions.ConvertTodoMarkers().GetAwaiter().GetResult();
 
         // Job 343's "#!d" decision markers become "!d <prefix>-<n>" once per data folder (job 349), before the first

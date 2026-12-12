@@ -198,7 +198,7 @@ public sealed class DesktopActionsTests : IDisposable
     }
 
     // context.db* is the tag index the state's refresh keeps; it is not user data.
-    private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+    private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName, TodoStore.LockFileName);
 
     // 287 AC-6: AddMeetingTodo stores the trimmed text due on the appointment's date, tied to it; the result's NextDue
     // is that date.
@@ -359,4 +359,206 @@ public sealed class DesktopActionsTests : IDisposable
         Assert.Equal(ActionKind.Failed, thrown.Kind);
         Assert.Equal(MeetingNote.TimesNotFoundText, thrown.Text);
     }
+
+    // Job 584 AC-2: New note, New subpage and a link to a missing note flag the note; the file holds only its title.
+    [Fact]
+    public async Task Create_FlagsTheNewNote()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+
+        Assert.Equal(ActionKind.Done, (await data.Actions!.CreateNote("Ideas").WaitAsync(Wait)).Kind);
+        Assert.Equal(ActionKind.Done, (await data.Actions.CreateSubpage("Plan", "Sub").WaitAsync(Wait)).Kind);
+        Assert.Equal(ActionKind.Done, (await data.Actions.CreateLinkedNote("Topic").WaitAsync(Wait)).Kind);
+
+        Assert.Equal(["Ideas", "Plan/Sub", "Topic"], Outline());
+        Assert.Equal("# Ideas\n", File.ReadAllText(Path.Combine(data.Root, "Ideas.md")));
+        Assert.Equal("# Sub\n", File.ReadAllText(Path.Combine(data.Root, "Plan", "Sub.md")));
+        Assert.Equal("# Topic\n", File.ReadAllText(Path.Combine(data.Root, "Topic.md")));
+        Assert.True(data.State!.IsOutline("Ideas"));
+        Assert.False(data.State.IsOutline("Plan"));
+    }
+
+    // Job 584 AC-2: a note from a template or an appointment is not flagged; a refused create flags nothing.
+    [Fact]
+    public async Task Create_TemplateAppointmentOrRefused_NotFlagged()
+    {
+        string template = Path.Combine(data.Root, NoteTemplates.FolderName, "Meeting.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(template)!);
+        File.WriteAllText(template, "Agenda\n");
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+
+        Assert.Equal(ActionKind.Done, (await data.Actions!.CreateNoteFromTemplate("Sync", "Meeting.md").WaitAsync(Wait)).Kind);
+        Appointment budget = new Appointment(
+            "Budget", null, new DateTime(2026, 10, 29, 11, 0, 0), new DateTime(2026, 10, 29, 12, 0, 0), false);
+        Assert.Equal(ActionKind.Done, (await data.Actions.CreateAppointmentNote(budget, "Follow-up").WaitAsync(Wait)).Kind);
+        Assert.Equal(ActionKind.Refused, (await data.Actions.CreateNote("plan").WaitAsync(Wait)).Kind);
+
+        Assert.False(File.Exists(OutlinePath));
+    }
+
+    // Job 584 AC-2: rename and move carry the flag (subpages too); delete, merge and seal drop it.
+    [Fact]
+    public async Task RenameMoveDeleteMergeSeal_CarryOrDropTheFlag()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        foreach (string name in new[] { "A", "C", "Gone", "Target", "Source", "Secret" })
+        {
+            data.WriteNote(name, "# " + name + "\n");
+        }
+
+        data.WriteFile(Path.Combine("A", "Sub.md"), "# Sub\n");
+        new OutlineNotesStore(data.Root).Write(["A", "A/Sub", "Gone", "Source", "Secret", "Target"]);
+        await data.RefreshAsync();
+
+        Assert.Equal(ActionKind.Done, (await data.Actions!.RenameNote("A", "D", null).WaitAsync(Wait)).Kind);
+        Assert.Equal(["D", "D/Sub", "Gone", "Source", "Secret", "Target"], Outline());
+        Assert.Equal(ActionKind.Done, (await data.Actions.MoveNote("D", "C").WaitAsync(Wait)).Kind);
+        Assert.Equal(["C/D", "C/D/Sub", "Gone", "Source", "Secret", "Target"], Outline());
+        Assert.True(data.State!.IsOutline("C/D/Sub"));
+
+        Assert.Equal(ActionKind.Done, (await data.Actions.DeleteNote("Gone", new Confirmation()).WaitAsync(Wait)).Kind);
+        Assert.Equal(
+            ActionKind.Done,
+            (await data.Actions.MergeNotes("Target", "Source", new Confirmation()).WaitAsync(Wait)).Kind);
+        Assert.Equal(ActionKind.Done, (await data.Actions.MarkSensitive("Secret", new Confirmation()).WaitAsync(Wait)).Kind);
+
+        Assert.Equal(["C/D", "C/D/Sub", "Target"], Outline());
+        Assert.False(data.State.IsOutline("Secret"));
+    }
+
+    // Job 584 AC-13: SetOutline makes an empty note an outline note and back; the file is never touched.
+    [Fact]
+    public async Task SetOutline_EmptyNote_OnAndOff()
+    {
+        data.WriteNote("Plan", "# Plan\n\n");
+        await data.RefreshAsync();
+
+        ActionResult on = await data.Actions!.SetOutline("Plan", true).WaitAsync(Wait);
+        ActionResult again = await data.Actions.SetOutline("Plan", true).WaitAsync(Wait);
+
+        Assert.Equal((ActionKind.Done, ActionReason.None), (on.Kind, on.Reason));
+        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (again.Kind, again.Reason));
+        Assert.Equal(["Plan"], Outline());
+        Assert.True(data.State!.IsOutline("Plan"));
+
+        data.WriteNote("Plan", "# Plan\n- a\n");
+        ActionResult off = await data.Actions.SetOutline("Plan", false).WaitAsync(Wait);
+
+        Assert.Equal((ActionKind.Done, ActionReason.None), (off.Kind, off.Reason));
+        Assert.Empty(Outline());
+        Assert.False(data.State.IsOutline("Plan"));
+        Assert.Equal("# Plan\n- a\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+    }
+
+    // Job 584 AC-13: a note with text, a missing or invalid name is refused; a broken file fails and stays as it is.
+    [Fact]
+    public async Task SetOutline_Refusals_AndBrokenFile()
+    {
+        data.WriteNote("Plan", "# Plan\ntext\n");
+        data.WriteNote("Empty", "# Empty\n");
+        await data.RefreshAsync();
+
+        AssertRefused(
+            await data.Actions!.SetOutline("Plan", true).WaitAsync(Wait),
+            ActionReason.Invalid,
+            DesktopActions.OutlineNotEmptyText("Plan"));
+        AssertRefused(
+            await data.Actions.SetOutline("Missing", true).WaitAsync(Wait),
+            ActionReason.Missing,
+            DesktopActions.OutlineMissingText("Missing"));
+        AssertRefused(
+            await data.Actions.SetOutline("../x", true).WaitAsync(Wait),
+            ActionReason.Invalid,
+            DesktopActions.OutlineMissingText("../x"));
+        Assert.False(File.Exists(OutlinePath));
+
+        File.WriteAllText(OutlinePath, "{ broken");
+        ActionResult failed = await data.Actions.SetOutline("Empty", true).WaitAsync(Wait);
+
+        Assert.Equal((ActionKind.Failed, DesktopActions.OutlineWriteFailedText), (failed.Kind, failed.Text));
+        Assert.Equal("{ broken", File.ReadAllText(OutlinePath));
+        Assert.False(data.State!.IsOutline("Empty"));
+    }
+
+    // Job 587 AC-8: SetCollapsed stores a plain note's paths (sorted, distinct), writes only when they differ, an empty
+    // list removes the entry, CollapsedOf follows and no Changed is raised; the note's file is never written.
+    [Fact]
+    public async Task SetCollapsed_PlainNote_StoresOnlyWhenChanged()
+    {
+        data.WriteNote("Plan", "# Plan\n- a\n  - b\n");
+        await data.RefreshAsync();
+        int changed = 0;
+        data.State!.Changed += () => Interlocked.Increment(ref changed);
+
+        ActionResult set = await data.Actions!.SetCollapsed("Plan", ["0.1", "0.0", "0.1"]).WaitAsync(Wait);
+        DateTime written = File.GetLastWriteTimeUtc(CollapsedPath);
+        File.SetLastWriteTimeUtc(CollapsedPath, written.AddDays(-1));
+        ActionResult again = await data.Actions.SetCollapsed("Plan", ["0.0", "0.1"]).WaitAsync(Wait);
+
+        Assert.Equal((ActionKind.Done, ActionReason.None, "Plan"), (set.Kind, set.Reason, set.Text));
+        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (again.Kind, again.Reason));
+        Assert.Equal(written.AddDays(-1), File.GetLastWriteTimeUtc(CollapsedPath));
+        Assert.Equal("{\"notes\":{\"Plan\":[\"0.0\",\"0.1\"]}}\n", File.ReadAllText(CollapsedPath));
+        Assert.Equal(["0.0", "0.1"], data.State.CollapsedOf("Plan"));
+
+        ActionResult cleared = await data.Actions.SetCollapsed("Plan", []).WaitAsync(Wait);
+
+        Assert.Equal((ActionKind.Done, ActionReason.None), (cleared.Kind, cleared.Reason));
+        Assert.Equal("{\"notes\":{}}\n", File.ReadAllText(CollapsedPath));
+        Assert.Empty(data.State.CollapsedOf("Plan"));
+        Assert.Equal(0, Volatile.Read(ref changed));
+        Assert.Equal("# Plan\n- a\n  - b\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(CollapsedPath));
+        }
+    }
+
+    // Job 587 AC-8: a sensitive, missing or invalid note and invalid paths are refused and nothing is written; a broken
+    // file gives Failed with the fixed text and keeps its bytes.
+    [Fact]
+    public async Task SetCollapsed_Refusals_AndBrokenFile()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteNote("Plan", "# Plan\n- a\n  - b\n");
+        data.WriteSensitive("Secret", "# Secret\n- a\n  - b\n");
+        await data.RefreshAsync();
+
+        AssertRefused(
+            await data.Actions!.SetCollapsed("Secret", ["0.0"]).WaitAsync(Wait),
+            ActionReason.Missing,
+            DesktopActions.CollapsedMissingText("Secret"));
+        AssertRefused(
+            await data.Actions.SetCollapsed("Missing", ["0.0"]).WaitAsync(Wait),
+            ActionReason.Missing,
+            DesktopActions.CollapsedMissingText("Missing"));
+        AssertRefused(
+            await data.Actions.SetCollapsed("../x", ["0.0"]).WaitAsync(Wait),
+            ActionReason.Invalid,
+            DesktopActions.CollapsedMissingText("../x"));
+        AssertRefused(
+            await data.Actions.SetCollapsed("Plan", ["0..1"]).WaitAsync(Wait),
+            ActionReason.Invalid,
+            DesktopActions.CollapsedInvalidText);
+        Assert.False(File.Exists(CollapsedPath));
+        Assert.Empty(data.State!.CollapsedOf("Secret"));
+
+        File.WriteAllText(CollapsedPath, "{ broken");
+        ActionResult failed = await data.Actions.SetCollapsed("Plan", ["0.0"]).WaitAsync(Wait);
+
+        Assert.Equal((ActionKind.Failed, DesktopActions.CollapsedWriteFailedText), (failed.Kind, failed.Text));
+        Assert.Equal("{ broken", File.ReadAllText(CollapsedPath));
+        Assert.Empty(data.State.CollapsedOf("Plan"));
+        Assert.Empty(Directory.GetFiles(data.Root, ".collapsed-bullets.json.*"));
+    }
+
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+
+    private string CollapsedPath => Path.Combine(data.Root, CollapsedBulletsStore.FileName);
+
+    private string OutlinePath => Path.Combine(data.Root, OutlineNotesStore.FileName);
+
+    private IReadOnlyList<string> Outline() => new OutlineNotesStore(data.Root).Read();
 }

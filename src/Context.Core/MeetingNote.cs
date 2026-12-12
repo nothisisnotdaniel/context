@@ -435,14 +435,16 @@ internal static class MeetingNote
     /// section with the open points of the previous occurrence's note (see <see cref="CarryOver"/>);
     /// <paramref name="beforeReadPrevious"/> (tests only) runs just before that note is read. With
     /// <paramref name="topics"/> (job 253) a created note also gets a <c>## Topics</c> section (<see cref="TopicsSection"/>)
-    /// before that one; an existing note is never written.
+    /// before that one; an existing note is never written. With <paramref name="keepCarried"/> (job 599) only the
+    /// carried lines it keeps are copied (a todo a save moves into the new note is not carried as well).
     /// </summary>
     public static MeetingNoteResult Ensure(
         NoteStore notes,
         Appointment appointment,
         Action? beforeCreate = null,
         Action<NoteInfo>? beforeReadPrevious = null,
-        IReadOnlyList<NoteTopic>? topics = null)
+        IReadOnlyList<NoteTopic>? topics = null,
+        Func<string, bool>? keepCarried = null)
     {
         string part = TitlePartFor(appointment);
         string date = Date(appointment.Start);
@@ -471,7 +473,7 @@ internal static class MeetingNote
             try
             {
                 body += TopicsSection(topics);
-                body += CarryOver(notes, meeting.Name, DateOnly.FromDateTime(appointment.Start), beforeReadPrevious);
+                body += CarryOver(notes, meeting.Name, DateOnly.FromDateTime(appointment.Start), beforeReadPrevious, keepCarried);
                 NoteInfo created = notes.CreateChild(meeting.Name, date, body);
                 return new MeetingNoteResult(MeetingNoteKind.Created, created.Name);
             }
@@ -551,9 +553,10 @@ internal static class MeetingNote
     /// <summary>
     /// The carry-over section for a new note of <paramref name="date"/> under <paramref name="meetingPage"/>, or the
     /// empty text when there is no previous note, it is over <see cref="MeetingCarryOver.MaxPreviousBytes"/>, it can't
-    /// be read or it has no open points. The previous note is only read.
+    /// be read or it has no open points (after <paramref name="keep"/>, job 599). The previous note is only read.
     /// </summary>
-    internal static string CarryOver(NoteStore notes, string meetingPage, DateOnly date, Action<NoteInfo>? beforeRead = null)
+    internal static string CarryOver(
+        NoteStore notes, string meetingPage, DateOnly date, Action<NoteInfo>? beforeRead = null, Func<string, bool>? keep = null)
     {
         NoteInfo? previous = MeetingCarryOver.Previous(notes, meetingPage, date);
         if (previous is null)
@@ -573,6 +576,11 @@ internal static class MeetingNote
         }
 
         IReadOnlyList<string> lines = MeetingCarryOver.Extract(text);
+        if (keep is not null)
+        {
+            lines = [.. lines.Where(keep)];
+        }
+
         return lines.Count == 0 ? string.Empty : MeetingCarryOver.Section(previous.Name, lines);
     }
 

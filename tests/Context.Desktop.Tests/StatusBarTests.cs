@@ -44,6 +44,26 @@ public sealed class StatusBarTests
         Assert.DoesNotContain('\n', bar.Text);
     }
 
+    // A recovery warning keeps its paths, is one line of text, and a plain Show ends it.
+    [Fact]
+    public void ShowRecovery_KeepsThePathsUntilTheNextMessage()
+    {
+        StatusBar bar = new();
+
+        long id = bar.ShowRecovery("History left:\nat two places", "red", ["a.md", "b.md"]);
+
+        Assert.Equal(id, bar.Current.Id);
+        Assert.True(bar.Current.Recovery);
+        Assert.Equal(["a.md", "b.md"], bar.Current.RecoveryPaths);
+        Assert.Equal(DesktopText.OneLine("History left:\nat two places"), bar.Text);
+        Assert.Equal("red", bar.Css);
+
+        bar.Show("Saved.", "accent");
+
+        Assert.False(bar.Current.Recovery);
+        Assert.Empty(bar.Current.RecoveryPaths);
+    }
+
     // AC-2: Clear with the current id empties the bar.
     [Fact]
     public void Clear_WithCurrentId_EmptiesTheBar()

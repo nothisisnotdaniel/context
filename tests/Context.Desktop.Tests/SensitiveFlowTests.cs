@@ -322,42 +322,61 @@ public sealed class SensitiveFlowTests : IDisposable
     [Fact]
     public async Task MarkSensitive_PlainVersionsLeft_RedStatus()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         data.WriteNote("Plan", "# Plan\n");
         string folder = Path.Combine(data.Root, NoteHistory.FolderName, "Plan");
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "20261029T080000000Z.md"), "old\n");
-        UnixFileMode mode = File.GetUnixFileMode(folder);
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        data.Actions!.AfterHistorySealed = () =>
-        {
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-            }
-        };
+        string? later = null;
+        data.Actions!.BeforePlainHistoryCleanup = () =>
+            later = data.State!.HistoryStore.Keep(Path.Combine(data.Root, "Plan.md"), "Later readable version"u8.ToArray());
         await Open(cut, js, "Plan");
-        try
-        {
-            await MainTests.ChooseAsync(cut, "mark-sensitive");
-            await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await MainTests.ChooseAsync(cut, "mark-sensitive");
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
-            cut.WaitForAssertion(() => Assert.Equal(
-                "Marked Plan sensitive, but its old readable versions couldn't be removed. Delete .history/Plan in the data folder.",
-                cut.Find(".main-status").TextContent), Wait);
-        }
-        finally
-        {
-            File.SetUnixFileMode(folder, mode);
-        }
-
+        cut.WaitForAssertion(() => Assert.Contains("Marked Plan sensitive, but readable history may remain.", cut.Find(".main-status").TextContent), Wait);
+        Assert.Contains(Path.Combine(folder, Assert.IsType<string>(later) + ".md"), cut.Find(".main-status").TextContent);
+        Assert.Contains("Keep the .ctxs files.", cut.Find(".main-status").TextContent);
         Assert.Contains("red", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
         Assert.Contains("Plan.ctxs", RootFiles());
+        Assert.Equal("Later readable version", File.ReadAllText(Path.Combine(folder, Assert.IsType<string>(later) + ".md")));
+        byte[] sealedVersion = File.ReadAllBytes(Path.Combine(folder, "20261029T080000000Z~Plan.ctxs"));
+        Assert.Equal("old\n", SealedNote.Open("Plan", sealedVersion, data.Keys.MachinePublicKey()!, data.Keys.Agree));
+    }
+
+    // 618 AC-4, AC-5: with a data folder named "Notes  store" (two spaces) the red recovery warning and the
+    // Recovery paths inputs show the kept file's path with both spaces.
+    [Fact]
+    public async Task MarkSensitive_PlainVersionsLeft_PathWithTwoSpaces()
+    {
+        using DesktopFixture spaced = new DesktopFixture("Notes  store");
+        spaced.Keys = FakeKeyStore.Ready();
+        spaced.WriteNote("Plan", "# Plan\n");
+        string folder = Path.Combine(spaced.Root, NoteHistory.FolderName, "Plan");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "20261029T080000000Z.md"), "old\n");
+        EditorJs js = new EditorJs(spaced.Bunit);
+        IRenderedComponent<Main> cut = await spaced.RenderAsync<Main>();
+        string? later = null;
+        spaced.Actions!.BeforePlainHistoryCleanup = () =>
+            later = spaced.State!.HistoryStore.Keep(Path.Combine(spaced.Root, "Plan.md"), "Later readable version"u8.ToArray());
+        await Open(cut, js, "Plan");
+        await MainTests.ChooseAsync(cut, "mark-sensitive");
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Contains("Marked Plan sensitive, but readable history may remain.", cut.Find(".main-status").TextContent), Wait);
+        string kept = Path.Combine(folder, Assert.IsType<string>(later) + ".md");
+        Assert.Contains("Notes  store", kept, StringComparison.Ordinal);
+        string shown = cut.Find("p.main-status.recovery-status").TextContent;
+        Assert.Contains(kept, shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Notes store", shown, StringComparison.Ordinal);
+        Assert.Contains("red", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
+        string[] paths = cut.FindAll("details.recovery-paths input[readonly]").Select(i => i.GetAttribute("value") ?? string.Empty).ToArray();
+        // The list holds the real path (on macOS the temp folder resolves to /private/var/...), so match its tail.
+        string tail = Path.Combine("Notes  store", NoteHistory.FolderName, "Plan", Path.GetFileName(kept));
+        Assert.Contains(paths, p => p.EndsWith(Path.DirectorySeparatorChar + tail, StringComparison.Ordinal));
+        Assert.All(paths, p => Assert.DoesNotContain("Notes store", p, StringComparison.Ordinal));
     }
 
     // AC-3: Mark sensitive asks first; Cancel changes nothing, the confirm button seals the note and closes it.
@@ -429,6 +448,8 @@ public sealed class SensitiveFlowTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
         js.EditUnsavable("unsaved\n");
+        // The open started a recent.json write on a pool thread; let it finish so neither snapshot catches it.
+        data.WaitForRecentWrites();
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 
         await MainTests.ChooseAsync(cut, button);
@@ -461,7 +482,13 @@ public sealed class SensitiveFlowTests : IDisposable
         Assert.Equal("# Plan\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
         Assert.Empty(cut.FindAll("li.note .locked"));
         cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
-        Assert.Equal(["Rename", "Delete", "History", "Pinned", "New subpage", "Move", "Open in default editor", "Export", "Share", "Mark sensitive"], await MenuLabelsAsync(cut));
+        // Job 584: the plain note has only its title, so Outline note is offered.
+        Assert.Equal(
+            [
+                "Rename", "Delete", "History", "Pinned", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
+                "Share", "Mark sensitive",
+            ],
+            await MenuLabelsAsync(cut));
         Assert.Equal(1, data.Keys.Agrees);
     }
 
@@ -518,7 +545,13 @@ public sealed class SensitiveFlowTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
 
-        Assert.Equal(["Rename", "Delete", "History", "Pinned", "New subpage", "Move", "Open in default editor", "Export", "Share"], await MenuLabelsAsync(cut));
+        // Job 584: the note has only its title, so Outline note is offered.
+        Assert.Equal(
+            [
+                "Rename", "Delete", "History", "Pinned", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
+                "Share",
+            ],
+            await MenuLabelsAsync(cut));
         Assert.Empty(cut.FindAll(".sensitive-entry"));
         Assert.Empty(cut.FindAll("button.sensitive-setup-open"));
         Assert.Empty(cut.FindAll("button.sensitive-restore-open"));
@@ -577,6 +610,59 @@ public sealed class SensitiveFlowTests : IDisposable
         Assert.Equal(1, data.Keys.Agrees);
         Assert.Equal([".history/Plan/20261029T090400000Z~Plan.ctxs", "Plan.ctxs"], RootFiles());
         Assert.Equal("auto two\n", Unsealed("Plan"));
+    }
+
+    // PR #7 review: Delete removes the plain versions a sensitive note kept before it was sealed.
+    [Fact]
+    public async Task Delete_RemovesFormerPlainVersions()
+    {
+        data.WriteSensitive("Plan", "Secret\n");
+        string folder = Path.Combine(data.Root, NoteHistory.FolderName, "Plan");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "20261029T080000000Z.md"), "old\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await MainTests.ChooseAsync(cut, "delete");
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("Deleted Plan", cut.Find(".main-status").TextContent), Wait);
+        Assert.Empty(RootFiles());
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteHistory.FolderName)));
+    }
+
+    // PR #7 review: when a plain version can't be removed, Delete shows the red recovery warning, not a plain Done.
+    [Fact]
+    public async Task Delete_PlainVersionLeft_ShowsRecoveryWarning()
+    {
+        if (!FileHold.Blocks)
+        {
+            // Running as root: a read-only folder doesn't stop the delete, so this can't be set up here.
+            return;
+        }
+
+        data.WriteSensitive("Plan", "Secret\n");
+        string folder = Path.Combine(data.Root, NoteHistory.FolderName, "Plan");
+        Directory.CreateDirectory(folder);
+        string version = Path.Combine(folder, "20261029T080000000Z.md");
+        File.WriteAllText(version, "old\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await MainTests.ChooseAsync(cut, "delete");
+        using (FileHold.HoldOpen(version))
+        {
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+            cut.WaitForAssertion(() => Assert.Contains("Deleted Plan, but readable history may remain.", cut.Find(".main-status").TextContent), Wait);
+        }
+
+        Assert.Contains(version, cut.Find(".main-status").TextContent);
+        Assert.EndsWith("Copy anything you need, then delete these files.", cut.Find(".main-status").TextContent, StringComparison.Ordinal);
+        Assert.Contains("red", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(data.Root, "Plan.ctxs")));
+        Assert.Equal("old\n", File.ReadAllText(version));
     }
 
     private static async Task<string[]> MenuLabelsAsync(IRenderedComponent<Main> cut)

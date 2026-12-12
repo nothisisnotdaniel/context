@@ -85,9 +85,9 @@ public sealed class MeetingTopicsTests : IDisposable
 
     // AC-5: each open form becomes its done form; CRLF, BOM and every other byte stay; the topic is gone after Sync.
     [Theory]
-    [InlineData("- [ ] next: @[Ann Lee] budget", "- [x] next: @[Ann Lee] budget")]
-    [InlineData("  - next: @[Ann Lee] budget", "  - [x] next: @[Ann Lee] budget")]
-    [InlineData("next: @[Ann Lee] budget", "- [x] next: @[Ann Lee] budget")]
+    [InlineData("- LATER next: @[Ann Lee] budget", "- DONE next: @[Ann Lee] budget")]
+    [InlineData("  - next: @[Ann Lee] budget", "  - DONE next: @[Ann Lee] budget")]
+    [InlineData("next: @[Ann Lee] budget", "- DONE next: @[Ann Lee] budget")]
     public void Complete_OpenForms_BecomeDone(string line, string done)
     {
         Write("Plan", Utf8("# Plan\r\n" + line + "\r\nafter\r\n", bom: true));

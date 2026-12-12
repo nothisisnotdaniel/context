@@ -25,6 +25,7 @@ internal sealed class Cli
 
     private const string StandupForm = "Type: context standup.";
     private const string TodosUnreadable = "Can't read todos.json.";
+    private const string TodosUnwritable = "Can't write todos.json.";
     private const string ArchiveUnreadable = "Can't read todos-archive.json.";
     private const string DoneLogFailed = "Couldn't add it to the done log.";
     private const string DoneLogUnreadable = "Can't read the done log.";
@@ -147,6 +148,13 @@ internal sealed class Cli
 
     /// <summary>The GUID source of a new <c>decision-folder.json</c> (job 349); tests set a fake.</summary>
     internal Func<Guid> DecisionGuid { get; init; } = Guid.NewGuid;
+
+    /// <summary>
+    /// The wait between two tries to take <c>todos.json</c>'s lock (job 614), passed to the run's
+    /// <see cref="TodoStore"/> as <see cref="TodoStore.WaitForLock"/>; <c>null</c> keeps the store's own sleep. Tests
+    /// set a fake.
+    /// </summary>
+    internal Action<TimeSpan>? TodoLockWait { get; init; }
 
     /// <summary>Runs one command and returns its exit code. Never throws.</summary>
     public int Run(string[] args)
@@ -580,18 +588,18 @@ internal sealed class Cli
     }
 
     /// <summary>
-    /// Before the first read: converts the old <c>- [ ]</c> note todos to <c>- { }</c> once per data folder (job 329,
-    /// <see cref="TodoMarkerConversion"/>; its report lines on stderr, the exit code unchanged), then stores missing
-    /// todo ids; when bad ids were replaced, says so in one stderr line (a fixed text with the count, never the bad value).
+    /// Before the first read: never runs the one-off todo migrations (jobs 329 and 602,
+    /// <see cref="TodoMarkerConversion"/> and <see cref="TodoNotationMigration"/>); they are left to the desktop app,
+    /// whose native checks guard the backup. When a note still has a line they would change, which the todo commands
+    /// don't see, says so in one stderr line (<see cref="TodoNotationMigration.OpenDesktopText"/>, the exit code
+    /// unchanged); such lines are never written. Then stores missing todo ids; when bad ids were replaced, says so in
+    /// one stderr line (a fixed text with the count, never the bad value).
     /// </summary>
     private void MigrateTodos(Session session)
     {
-        NoteHistory history = new NoteHistory(session.Notes, () => now().ToUniversalTime());
-        TodoMarkerConversionResult converted =
-            TodoMarkerConversion.Run(session.Notes, history, () => now().ToUniversalTime());
-        foreach (string line in TodoMarkerConversion.Report(converted, OneLine))
+        if (TodoNotationMigration.Pending(session.Notes))
         {
-            Err(line);
+            Err(TodoNotationMigration.OpenDesktopText);
         }
 
         session.Todos.Migrate(out int badIds);
@@ -698,6 +706,10 @@ internal sealed class Cli
         {
             return Error(TodosUnreadable);
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Error(TodosUnwritable);
+        }
 
         return Done($"Added: {When(todo)} {OneLine(todo.Text)}");
     }
@@ -744,6 +756,10 @@ internal sealed class Cli
         catch (TodoStoreException)
         {
             return Error(TodosUnreadable);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Error(TodosUnwritable);
         }
 
         if (done is null)
@@ -2222,7 +2238,8 @@ internal sealed class Cli
         byte[] content;
         try
         {
-            content = NoteStore.ReadImport(source);
+            // Job 602: every todo of an imported file becomes a global todo.
+            content = TodoNotation.ToGlobal(NoteStore.ReadImport(source));
         }
         catch (FileNotFoundException)
         {
@@ -2231,6 +2248,10 @@ internal sealed class Cli
         catch (InvalidDataException)
         {
             return Error($"Can't import a file over 5 MB: {shownSource}");
+        }
+        catch (ImportGrowsTooLargeException)
+        {
+            return Error($"Can't import a file over 5 MB with its todos as global todos: {shownSource}");
         }
         catch (SpecialImportFileException)
         {
@@ -2361,7 +2382,7 @@ internal sealed class Cli
         {
             Json = json;
             Notes = new NoteStore(cli.folder);
-            Todos = new TodoStore(cli.folder, () => cli.now().ToUniversalTime());
+            Todos = new TodoStore(cli.folder, () => cli.now().ToUniversalTime()) { WaitForLock = cli.TodoLockWait };
             Index = new TagIndex(cli.folder);
             Calendar = new CalendarStore(cli.folder, cli.zone);
             CalendarLink link = new CalendarLink(cli.folder);

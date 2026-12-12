@@ -11,27 +11,28 @@
     }
     else
     {
-        <div class="@LayoutClass" tabindex="-1" @ref="layout" @onkeydown="LayoutKey"
+        <div class="@LayoutClass" tabindex="-1" @ref="layout" @onkeydown="LayoutKey" @onmouseup="LayoutMouseUp" @onmouseup:preventDefault="true"
              @onpointermove="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, ResizeMove))"
              @onpointerup="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, EndResize))"
              @onpointercancel="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, EndResize))">
+            <nav class="activity-strip" aria-label="Sidebar">
+                <button type="button" class="sidebar-toggle left-toggle" @ref="leftToggle" aria-label="@ToggleText(SidebarSide.Left)" title="@ToggleText(SidebarSide.Left)"
+                        aria-expanded="@(sidebars.LeftCollapsed ? "false" : "true")" aria-controls="@LeftRegionId"
+                        @onclick="() => SaveSidebarsAsync(sidebars.Toggled(SidebarSide.Left))">
+                    @if (sidebars.LeftCollapsed)
+                    {
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="9 6 15 12 9 18"/></svg>
+                    }
+                    else
+                    {
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="15 6 9 12 15 18"/></svg>
+                    }
+                </button>
+                <ActivityStrip Collapsed="@sidebars.LeftCollapsed" OpenName="@openName" OnOpen="RequestOpen" OnTriage="ShowTriage" OnPeople="ShowPeople" OnTags="ShowTags" OnTodos="ShowTodos" OnDecisions="ShowDecisions" OnSettings="ShowSettings" />
+            </nav>
             <aside class="notes-region" id="@LeftRegionId">
-                <div class="sidebar-head">
-                    <button type="button" class="sidebar-toggle left-toggle" @ref="leftToggle" aria-label="@ToggleText(SidebarSide.Left)" title="@ToggleText(SidebarSide.Left)"
-                            aria-expanded="@(sidebars.LeftCollapsed ? "false" : "true")" aria-controls="@LeftRegionId"
-                            @onclick="() => SaveSidebarsAsync(sidebars.Toggled(SidebarSide.Left))">
-                        @if (sidebars.LeftCollapsed)
-                        {
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="9 6 15 12 9 18"/></svg>
-                        }
-                        else
-                        {
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="15 6 9 12 15 18"/></svg>
-                        }
-                    </button>
-                </div>
                 <div class="sidebar-panels" hidden="@sidebars.LeftCollapsed">
-                    <NotesPanel @ref="notesPanel" OpenName="@openName" OnOpen="RequestOpen" OnTags="ShowTags" OnSettings="ShowSettings" OnTriage="ShowTriage" OnPeople="ShowPeople" OnTodos="ShowTodos" OnDecisions="ShowDecisions" OnSearch="ShowSearch" />
+                    <NotesPanel @ref="notesPanel" OpenName="@openName" OnOpen="RequestOpen" OnSearch="ShowSearch" />
                 </div>
             </aside>
             @if (!sidebars.LeftCollapsed)
@@ -41,8 +42,10 @@
                      @onpointerdown="e => StartResize(SidebarSide.Left, e)" @onkeydown="e => ResizerKey(SidebarSide.Left, e)"></div>
             }
             <main class="current-region">
-                <TopBar Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
-                        PageActionsDisabled="@(running || renaming || subpaging || moving)" OnPageAction="RunPageAction" />
+                <TopBar @ref="topBar" Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
+                        PageActionsDisabled="@(running || renaming || subpaging || moving)" OnPageAction="RunPageAction"
+                        CanGoBack="@(trail.BackTarget(NoteExists) is not null)" CanGoForward="@(trail.ForwardTarget(NoteExists) is not null)"
+                        OnBack="GoBack" OnForward="GoForward" />
                 @if (State.DecisionNumbersRanOut)
                 {
                     <p class="red decision-notice" role="alert">@DesktopActions.DecisionNumbersRanOutText</p>
@@ -73,7 +76,7 @@
                 }
                 @if (page == Page.Settings)
                 {
-                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" ProFocusRequest="proFocusRequest" />
+                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" />
                 }
                 @if (page == Page.Appointment && appointmentShown is { } shownAppointment)
                 {
@@ -179,7 +182,7 @@
                         <NoteEditor @key="(name, openSensitive)" @ref="editor" Name="@name" Sensitive="openSensitive"
                                     OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                     OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnOpenWebLink="OpenWebLink"
-                                    OnOutline="OutlineReport(shownEditor)" />
+                                    OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" />
                         @* 338: a person page is a flat page, so it shows no Subpages section. *@
                         @if (People.PersonOf(name) is null && Children(Snapshot, name) is { Count: > 0 } children)
                         {
@@ -258,9 +261,9 @@
             <ConfirmDialog Question="@($"Discard changes to {DesktopText.OneLine(openName ?? string.Empty)}?")" ConfirmLabel="Discard"
                            OnConfirm="Discard" OnCancel="KeepEditing" />
         }
-        @if (deleting && openName is { } doomed)
+        @if (deleteTarget is { } doomed)
         {
-            <ConfirmDialog Question="@DeleteQuestion(doomed)" ConfirmLabel="Delete"
+            <ConfirmDialog Question="@DeleteQuestion(doomed.Target.Name, doomed.Below)" ConfirmLabel="Delete"
                            Busy="running" OnConfirm="DeleteConfirmed" OnCancel="CancelDelete" />
         }
         @if (renameAsk is { } ask && openName is { } renamingName)
@@ -323,6 +326,10 @@ else
     // The receiver of the editors' outline reports: not a component, so a report renders this page only when it
     // changes what the sidebar shows (ShowOutline), not after every save.
     private readonly object outlineReceiver = new();
+
+    // Job 584: whether the shown plain note had no text after its title line when its editor last reported (an empty
+    // prose note offers Outline note in More actions).
+    private bool openBodyEmpty;
     private string? tagShown;
     private Page page;
     private bool reviewShown;
@@ -342,6 +349,16 @@ else
 
     // A search result whose opening waits for the unsaved-changes dialog.
     private (string Note, string Text)? pendingSearchBack;
+
+    // Job 582: the notes opened in this session, for Back and Forward (in memory only).
+    private readonly NoteTrail trail = new NoteTrail();
+    // A Back/Forward step waiting for the unsaved-changes dialog.
+    private NoteTrail.Target? pendingStep;
+    // The step ShowNote is showing right now: it moves the trail's position instead of adding an entry.
+    private NoteTrail.Target? showingStep;
+    // The note names of the snapshot NoteExists last looked at.
+    private DesktopSnapshot? existingFor;
+    private HashSet<string> existing = new HashSet<string>(StringComparer.Ordinal);
     private string? decisionsShown;
 
     // Job 380: the filter typed after /glossary, and a new number per /glossary so the panel resets its field.
@@ -394,7 +411,12 @@ else
     private bool focusRename;
     // While set, the rename question is open: the new full name and how many notes' links change.
     private (string NewName, int Count)? renameAsk;
-    private bool deleting;
+    private (NoteReference Target, int Below, JournalDirectory.Edit.DeleteSelection? Selection)? deleteTarget;
+    private bool deleting => deleteTarget.HasValue;
+
+    private NoteReference StoredTarget(string name) =>
+        editor?.OpenedTarget is { } target && target.Name == name && target.Sensitive == openSensitive ? target
+        : NoteReference.Stored(name, openSensitive);
     private bool openSensitive;
     private bool marking;
     private bool unsealing;
@@ -406,6 +428,7 @@ else
     private bool subpaging;
     private string subpageText = string.Empty;
     private ElementReference subpageField;
+    private TopBar? topBar;
     private bool moving;
     private string moveText = string.Empty;
     private ElementReference moveField;
@@ -415,6 +438,13 @@ else
     private const string LeftRegionId = "left-sidebar";
     private const string RightRegionId = "right-sidebar";
     private SidebarLayout sidebars = SidebarLayout.Default;
+
+    // Job 579: what the page's theme is now (base and checked colours), whether the theme editor's preview is shown,
+    // whether the first theme was applied, and the latest theme request (an older read is dropped).
+    private string? appliedTheme;
+    private bool previewing;
+    private bool themeStarted;
+    private int themeRequest;
     private SidebarDrag? resize;
     private SidebarSide? focusToggle;
     private ElementReference leftToggle;
@@ -446,9 +476,11 @@ else
 
     // The runner registered with CommandBar, kept so DisposeAsync clears exactly this one.
     private Func<string, Task<CommandBarResult>>? barRunner;
+    private bool disposed;
 
     public ValueTask DisposeAsync()
     {
+        disposed = true;
         Guard.Detach();
         if (barRunner is not null)
         {
@@ -465,7 +497,8 @@ else
         Guard.Attach(
             () => editor?.HasUnsaved ?? false,
             SaveFirstForCloseAsync,
-            () => InvokeAsync(AskDiscardForClose));
+            () => InvokeAsync(AskDiscardForClose),
+            () => InvokeAsync(ShowCloseSaveFailed));
         liveSearch = new LiveSearch(text => State.Search(text));
         barRunner = RunFromBar;
         CommandBar.Register(barRunner);
@@ -573,6 +606,8 @@ else
     // line points to /briefing.
     protected override async Task OnStateChangedAsync()
     {
+        FollowTheme();
+
         // Job 349: a clash line is taken apart from the rest, only when the index saw one not yet shown, so a state
         // change never waits on the index for it.
         if (State.DecisionClashesDue)
@@ -613,6 +648,12 @@ else
         {
             await ApplySavedTheme();
             await ApplySavedSidebars();
+        }
+
+        // Job 579: a theme preview ends when Settings closes, so the page shows the saved theme again.
+        if (previewing && page != Page.Settings)
+        {
+            await ApplySavedTheme();
         }
 
         if (focusToggle is { } toggle)
@@ -778,7 +819,7 @@ else
 
     private void CloseDecisions() => decisionsShown = null;
 
-    // The decisions overview: every note's decisions, or those of a tag's notes. The notes bar's Decisions button
+    // The decisions overview: every note's decisions, or those of a tag's notes. The icon strip's Decisions button
     // (job 488) and /decisions both come here so the two cannot drift.
     private void ShowDecisions() => ShowDecisions(string.Empty);
 
@@ -883,8 +924,70 @@ else
     private void CloseSettings() => page = Page.None;
 
     // Job 341: the saved theme, at first render and after each theme saved in Settings; the page only ever gets a fixed
-    // name, and an unreadable settings.json gives System.
-    private async Task ApplySavedTheme() => await ThemeInterop.SetThemeAsync(await State.ThemeSetting());
+    // name, and an unreadable settings.json gives System. Job 579: a custom theme also sends its checked colours; the
+    // theme editor's preview ends here (Save and Cancel), and a state change (a theme file or settings.json changed on
+    // disk) applies the chosen theme again unless a preview is shown.
+    private async Task ApplySavedTheme()
+    {
+        previewing = false;
+        themeStarted = true;
+        int mine = ++themeRequest;
+        ResolvedTheme chosen = await State.ChosenTheme();
+        if (disposed || previewing || mine != themeRequest)
+        {
+            return;
+        }
+
+        await ApplyTheme(chosen.Base, chosen.Colours, chosen.CardColours);
+    }
+
+    // Job 579: the theme editor's unsaved colours, until Save or Cancel (OnThemeChanged) or the page closes.
+    private async Task PreviewTheme(ThemePreview preview)
+    {
+        previewing = true;
+        themeRequest++;
+        await ApplyTheme(preview.Base, preview.Colours, preview.CardColours);
+    }
+
+    // Sends the theme unless the page shows exactly it already.
+    private async Task ApplyTheme(
+        AppTheme baseTheme, IReadOnlyDictionary<string, string> colours, IReadOnlyDictionary<string, string> cardColours)
+    {
+        string signature = SettingsStore.ThemeName(baseTheme) + "|"
+            + string.Join(",", ThemeColours.Checked(colours).Select(p => p.Key + "=" + p.Value)) + "|"
+            + (baseTheme == AppTheme.Cream ? string.Join(",", ThemeColours.Checked(cardColours).Select(p => p.Key + "=" + p.Value)) : string.Empty);
+        if (string.Equals(signature, appliedTheme, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        appliedTheme = signature;
+        await ThemeInterop.SetThemeAsync(baseTheme, colours, cardColours);
+    }
+
+    // Job 579: after a state change the chosen theme is applied again (a theme file may have changed); fire and forget,
+    // so the reload never waits for it, and a failure (a closed window) is observed here.
+    private void FollowTheme()
+    {
+        if (!themeStarted || previewing || disposed)
+        {
+            return;
+        }
+
+        _ = FollowThemeAsync();
+    }
+
+    private async Task FollowThemeAsync()
+    {
+        try
+        {
+            await ApplySavedTheme();
+        }
+        catch (Exception)
+        {
+            // The window is closing or the page is gone; the next change applies the theme again.
+        }
+    }
 
     // Job 490: the saved sidebar layout at first render; an unreadable settings.json gives the default, with no error.
     private async Task ApplySavedSidebars()
@@ -1330,6 +1433,88 @@ else
     // save failed; the editor then shows why in red, and the caller asks to discard or refuses as before.
     private async Task<bool> KeptUnsaved() => editor is not null && openName is not null && !await editor.SaveFirstAsync();
 
+    // Job 582: Back and Forward (the top bar's buttons, the mouse's side buttons) step through the notes opened in this
+    // session, skipping notes that no longer exist; unsaved changes are saved first, or the discard dialog asks.
+    private Task GoBack() => Step(trail.BackTarget(NoteExists));
+
+    private Task GoForward() => Step(trail.ForwardTarget(NoteExists));
+
+    private async Task Step(NoteTrail.Target? target)
+    {
+        if (target is null || running || discarding || deleting || marking || unsealing || sharing || paletteOpen || switcherOpen)
+        {
+            return;
+        }
+
+        if (await KeptUnsaved())
+        {
+            pendingName = null;
+            pendingHeading = null;
+            pendingDecision = null;
+            pendingPerson = null;
+            pendingLink = null;
+            pendingToday = false;
+            pendingPickedDay = null;
+            pendingBriefing = false;
+            pendingMeeting = null;
+            pendingAppointment = null;
+            pendingSearchBack = null;
+            pendingStep = target;
+            discarding = true;
+            return;
+        }
+
+        ShowStep(target);
+    }
+
+    // Shows a step's note; ShowNote moves the trail's position to it instead of adding an entry.
+    private void ShowStep(NoteTrail.Target target)
+    {
+        showingStep = target;
+        try
+        {
+            ShowNote(target.Name);
+        }
+        finally
+        {
+            showingStep = null;
+        }
+    }
+
+    // A mouse button released anywhere in the layout: button 3 (the side "back" button) is Back, 4 is Forward. Their
+    // browser default (the web view's own history) is prevented on the element; every other button renders nothing.
+    private Task LayoutMouseUp(MouseEventArgs e)
+    {
+        switch (e.Button)
+        {
+            case 3:
+                return GoBack();
+            case 4:
+                return GoForward();
+            default:
+                quietEvent = true;
+                return Task.CompletedTask;
+        }
+    }
+
+    // A trail entry exists while the snapshot lists it as a note or a sensitive note; the set is made once per snapshot.
+    private bool NoteExists(string name)
+    {
+        if (Snapshot is not { } snapshot)
+        {
+            return false;
+        }
+
+        if (!ReferenceEquals(existingFor, snapshot))
+        {
+            existing = snapshot.Notes.Select(n => n.Name).Concat(snapshot.Sensitive.Select(n => n.Name))
+                .ToHashSet(StringComparer.Ordinal);
+            existingFor = snapshot;
+        }
+
+        return existing.Contains(name);
+    }
+
     // A mention was clicked in the editor or in the todo list: opens the person's page, making it (and people) on this click only.
     // Asks first when the open note has unsaved changes, like RequestOpen.
     private async Task OpenMention(string person)
@@ -1411,6 +1596,17 @@ else
         pendingClose = true;
         discarding = true;
         StateHasChanged();
+    }
+
+    // Job 616: the window close's save threw; the editor shows a fixed red line and the window stays open.
+    private void ShowCloseSaveFailed()
+    {
+        if (disposed || editor is null)
+        {
+            return;
+        }
+
+        editor.ShowCloseSaveFailed();
     }
 
     private async Task Discard(Confirmation confirmed)
@@ -1554,6 +1750,13 @@ else
             return;
         }
 
+        if (pendingStep is { } step)
+        {
+            pendingStep = null;
+            ShowStep(step);
+            return;
+        }
+
         if (pendingPerson is not { } person)
         {
             ShowNote(pendingName, pendingHeading, decision: pendingDecision);
@@ -1596,6 +1799,7 @@ else
         pendingMeeting = null;
         pendingAppointment = null;
         pendingSearchBack = null;
+        pendingStep = null;
     }
 
     // Opens the person page Actions gave, or shows why there is none.
@@ -1640,6 +1844,8 @@ else
     }
 
     // record false: the open note was just renamed or moved, and the action already changed its recent entry in place.
+    // A Back/Forward step (ShowStep) moves the trail's position; a rename or move renames the open note's entries;
+    // every other shown note is a new entry (job 582).
     private void ShowNote(string? name, string? heading = null, bool record = true, string? decision = null)
     {
         (string? Name, bool Sensitive) before = (openName, openSensitive);
@@ -1648,6 +1854,20 @@ else
             // Never throws, never Busy; the sidebar lists the note first (job 240).
             _ = Actions.RecordOpened(name);
         }
+
+        if (name is not null)
+        {
+            if (!record && before.Name is { } oldName)
+            {
+                trail.Renamed(oldName, name);
+            }
+            else if (showingStep is not { } step || !string.Equals(step.Name, name, StringComparison.Ordinal) || !trail.MoveTo(step))
+            {
+                trail.Visit(name);
+            }
+        }
+
+        pendingStep = null;
 
         openName = name;
         openHeading = name is null ? null : heading;
@@ -1662,6 +1882,7 @@ else
             // A new editor (or none): the old one's outline goes, and its later reports are ignored.
             editorGeneration++;
             outline = [];
+            openBodyEmpty = false;
         }
         pendingName = null;
         pendingPerson = null;
@@ -1687,7 +1908,7 @@ else
         renaming = false;
         subpaging = false;
         moving = false;
-        deleting = false;
+        deleteTarget = null;
         renameAsk = null;
         marking = false;
         unsealing = false;
@@ -2426,7 +2647,8 @@ else
             return;
         }
 
-        int count = await State.LinkUpdateCount(name, renameText);
+        NoteReference selected = StoredTarget(name);
+        int count = await State.LinkUpdateCount(selected, renameText);
         if (count > 0)
         {
             string title = NoteStore.NormalizeTitle(renameText);
@@ -2439,7 +2661,7 @@ else
         ActionResult renamed;
         try
         {
-            renamed = await Actions.RenameNote(name, renameText, null);
+            renamed = await Actions.RenameNote(selected, renameText, null);
         }
         finally
         {
@@ -2461,7 +2683,7 @@ else
         ActionResult renamed;
         try
         {
-            renamed = await Actions.RenameNote(name, renameText, confirmed);
+            renamed = await Actions.RenameNote(StoredTarget(name), renameText, confirmed);
         }
         finally
         {
@@ -2486,7 +2708,7 @@ else
     {
         if (renamed.Kind != ActionKind.Done)
         {
-            ShowStatus(DesktopText.OneLine(renamed.Text), "red");
+            ShowStatus(DesktopText.OneLine(renamed.Text), "red", renamed);
             return;
         }
 
@@ -2498,17 +2720,38 @@ else
         }
 
         ShowNote(renamed.Name ?? renamed.Text, record: false);
-        ShowStatus(DesktopText.OneLine(renamed.Text), renamed.Reason == ActionReason.LinksLeft ? "red" : "accent");
+        ShowStatus(DesktopText.OneLine(renamed.Text), renamed.Reason == ActionReason.LinksLeft ? "red" : "accent", renamed);
     }
 
-    private void AskDelete()
+    private async Task AskDelete()
     {
-        if (openName is not null && !running)
+        if (openName is not { } name || running)
         {
-            renaming = false;
-            subpaging = false;
-            moving = false;
-            deleting = true;
+            return;
+        }
+        renaming = false;
+        subpaging = false;
+        moving = false;
+        NoteReference target = StoredTarget(name);
+        if (openSensitive)
+        {
+            deleteTarget = (target, 0, null);
+            return;
+        }
+        NoteInfo[] below = Snapshot?.Notes.Where(n => n.Name.StartsWith(name + "/", StringComparison.Ordinal)).ToArray() ?? [];
+        int generation = editorGeneration;
+        running = true;
+        try
+        {
+            JournalDirectory.Edit.DeleteSelection? selection = await State.CaptureDelete(target, below);
+            if (!disposed && generation == editorGeneration && openName == name)
+            {
+                deleteTarget = (target, below.Length, selection);
+            }
+        }
+        finally
+        {
+            running = false;
         }
     }
 
@@ -2541,10 +2784,8 @@ else
     }
 
     // The delete question: a note with subpages names how many go with it.
-    private string DeleteQuestion(string name)
+    private static string DeleteQuestion(string name, int below)
     {
-        string prefix = name + "/";
-        int below = Snapshot?.Notes.Count(n => n.Name.StartsWith(prefix, StringComparison.Ordinal)) ?? 0;
         string shown = DesktopText.OneLine(name);
         return below switch
         {
@@ -2606,6 +2847,7 @@ else
         if (!running)
         {
             subpaging = false;
+            FocusMenuButton();
         }
     }
 
@@ -2614,8 +2856,13 @@ else
         if (!running)
         {
             moving = false;
+            FocusMenuButton();
         }
     }
+
+    // Job 617: once the New subpage or Move field closes, the focus goes back to the More actions button that opened
+    // it (TopBar focuses it after the render that enables it again).
+    private void FocusMenuButton() => topBar?.FocusMenuButton();
 
     // Enter in the title field or Create subpage; Esc cancels. The new page opens through RequestOpen, so a dirty
     // editor asks first.
@@ -2636,7 +2883,7 @@ else
         ActionResult made;
         try
         {
-            made = await Actions.CreateSubpage(name, subpageText);
+            made = await Actions.CreateSubpage(StoredTarget(name), subpageText);
         }
         finally
         {
@@ -2650,6 +2897,7 @@ else
         }
 
         subpaging = false;
+        FocusMenuButton();
         await RequestOpen(made.Text);
         ShowStatus($"Created {DesktopText.OneLine(made.Text)}", "accent");
     }
@@ -2679,7 +2927,7 @@ else
         ActionResult moved;
         try
         {
-            moved = await Actions.MoveNote(name, moveText);
+            moved = await Actions.MoveNote(StoredTarget(name), moveText);
         }
         finally
         {
@@ -2688,11 +2936,12 @@ else
 
         if (moved.Kind != ActionKind.Done)
         {
-            ShowStatus(DesktopText.OneLine(moved.Text), "red");
+            ShowStatus(DesktopText.OneLine(moved.Text), "red", moved);
             return;
         }
 
         moving = false;
+        FocusMenuButton();
         if (moved.Reason == ActionReason.Unchanged)
         {
             ShowStatus(string.Empty, string.Empty);
@@ -2707,15 +2956,21 @@ else
     {
         if (!running)
         {
-            deleting = false;
+            deleteTarget = null;
         }
     }
 
     // Confirmed in the dialog: deletes the open note; no note is open afterwards.
     private async Task DeleteConfirmed(Confirmation confirmed)
     {
-        if (openName is not { } name || running)
+        if (deleteTarget is not { } name || running)
         {
+            return;
+        }
+        if (!name.Target.Sensitive.GetValueOrDefault() && name.Selection is null)
+        {
+            deleteTarget = null;
+            ShowStatus(DesktopText.OneLine(DesktopActions.DeleteFailedText(name.Target.Name)), "red");
             return;
         }
 
@@ -2723,22 +2978,27 @@ else
         ActionResult deleted;
         try
         {
-            deleted = await Actions.DeleteNote(name, confirmed);
+            deleted = await Actions.DeleteNote(name.Target, confirmed, name.Selection);
         }
         finally
         {
             running = false;
-            deleting = false;
+            deleteTarget = null;
         }
 
-        if (deleted.Kind == ActionKind.Done)
+        if (deleted.Kind == ActionKind.Done && deleted.Reason == ActionReason.PlainHistoryLeft)
+        {
+            ShowNote(null);
+            ShowStatus(DesktopText.OneLine(DesktopActions.DeletedPlainHistoryLeftText(deleted)), "red", deleted);
+        }
+        else if (deleted.Kind == ActionKind.Done)
         {
             ShowNote(null);
             ShowStatus($"Deleted {DesktopText.OneLine(deleted.Text)}", "accent");
         }
         else
         {
-            ShowStatus(DesktopText.OneLine(deleted.Text), "red");
+            ShowStatus(DesktopText.OneLine(deleted.Text), "red", deleted);
         }
     }
 
@@ -2805,7 +3065,7 @@ else
         }
         else
         {
-            ShowStatus(DesktopText.OneLine(restored.Text), "red");
+            ShowStatus(DesktopText.OneLine(restored.Text), "red", restored);
         }
     }
 
@@ -2856,11 +3116,12 @@ else
     // Confirmed in the dialog: seals the open note and closes it; the note is then locked.
     private async Task MarkConfirmed(Confirmation confirmed)
     {
-        if (openName is not { } name || running)
+        if (openName is not { } shown || running)
         {
             return;
         }
 
+        NoteReference name = StoredTarget(shown);
         running = true;
         ActionResult marked;
         try
@@ -2876,7 +3137,7 @@ else
         if (marked.Kind == ActionKind.Done && marked.Reason == ActionReason.PlainHistoryLeft)
         {
             ShowNote(null);
-            ShowStatus(DesktopText.OneLine(DesktopActions.PlainHistoryLeftText(marked.Text)), "red");
+            ShowStatus(DesktopText.OneLine(DesktopActions.PlainHistoryLeftText(marked)), "red", marked);
         }
         else if (marked.Kind == ActionKind.Done)
         {
@@ -2885,18 +3146,19 @@ else
         }
         else
         {
-            ShowStatus(DesktopText.OneLine(marked.Text), "red");
+            ShowStatus(DesktopText.OneLine(marked.Text), "red", marked);
         }
     }
 
     // Confirmed in the dialog: writes the open sensitive note as a plain note and opens that.
     private async Task MakePlainConfirmed(Confirmation confirmed)
     {
-        if (openName is not { } name || running)
+        if (openName is not { } shown || running)
         {
             return;
         }
 
+        NoteReference name = StoredTarget(shown);
         running = true;
         ActionResult made;
         try
@@ -2960,12 +3222,19 @@ else
     // ignored, and an unchanged list renders nothing.
     private void ShowOutline(int generation, IReadOnlyList<OutlineHeading> headings)
     {
-        if (generation != editorGeneration || openName is null || outline.SequenceEqual(headings))
+        if (generation != editorGeneration || openName is null)
+        {
+            return;
+        }
+
+        bool empty = editor?.OpenedBodyEmpty == true;
+        if (outline.SequenceEqual(headings) && empty == openBodyEmpty)
         {
             return;
         }
 
         outline = headings;
+        openBodyEmpty = empty;
         StateHasChanged();
     }
 
@@ -2993,7 +3262,7 @@ else
             return;
         }
 
-        ActionResult attached = await Actions.AttachFiles(name, dropped.Count, dropped.Files);
+        ActionResult attached = await Actions.AttachFiles(StoredTarget(name), dropped.Count, dropped.Files);
         if (editor is not null && string.Equals(openName, name, StringComparison.Ordinal))
         {
             await editor.ShowAttachedAsync(attached);
@@ -3008,7 +3277,7 @@ else
             return;
         }
 
-        ActionResult attached = await Actions.PasteImages(name, pasted.Count, pasted.Files);
+        ActionResult attached = await Actions.PasteImages(StoredTarget(name), pasted.Count, pasted.Files);
         if (editor is not null && string.Equals(openName, name, StringComparison.Ordinal))
         {
             await editor.ShowAttachedAsync(attached);
@@ -3023,7 +3292,7 @@ else
             return;
         }
 
-        ActionResult opened = await Actions.OpenAttachment(name, href);
+        ActionResult opened = await Actions.OpenAttachment(StoredTarget(name), href);
         if (!string.Equals(openName, name, StringComparison.Ordinal))
         {
             return;
@@ -3051,6 +3320,17 @@ else
         else
         {
             ShowStatus(DesktopText.OneLine(opened.Text), "red");
+        }
+    }
+
+    // Job 587: the open editor's collapsed bullets changed: they are stored for the note. Only a failure shows (a red
+    // line); a refusal (the note is gone or sensitive) is silent.
+    private async Task SaveCollapsed((string Name, IReadOnlyList<string> Paths) change)
+    {
+        ActionResult saved = await Actions.SetCollapsed(change.Name, change.Paths);
+        if (saved.Kind == ActionKind.Failed)
+        {
+            ShowStatus(DesktopText.OneLine(saved.Text), "red");
         }
     }
 
@@ -3086,10 +3366,13 @@ else
 
         // 338: a person page is a flat page, so it has no New subpage and no Move.
         bool person = openName is { } shown && People.PersonOf(shown) is not null;
+        // Job 584: checked on an outline note; on a prose note offered only while its body is empty.
+        bool outlined = openName is { } current && State.IsOutline(current);
         PageAction[] plain =
         [
             .. common,
             .. person ? Array.Empty<PageAction>() : [new PageAction("new-subpage", "New subpage"), new PageAction("move", "Move")],
+            .. outlined || openBodyEmpty ? [new PageAction("outline-note", "Outline note", outlined)] : Array.Empty<PageAction>(),
             new PageAction("open-external", "Open in default editor"),
             new PageAction("export", "Export"),
             new PageAction("share", "Share"),
@@ -3107,7 +3390,7 @@ else
                 await StartRename();
                 break;
             case "delete":
-                AskDelete();
+                await AskDelete();
                 break;
             case "history":
                 ToggleHistory();
@@ -3160,6 +3443,54 @@ else
 
                 break;
             }
+            case "outline-note":
+            {
+                // Job 584: unsaved text is saved first; the flag changes in outline-notes.json only (the file is never
+                // written) and the editor remounts in the other mode.
+                if (running || page != Page.None || openName is not { } name || openSensitive)
+                {
+                    return;
+                }
+
+                if (await KeptUnsaved())
+                {
+                    ShowStatus($"Save {DesktopText.OneLine(name)} first.", "red");
+                    return;
+                }
+
+                if (running || !string.Equals(openName, name, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                bool makeOutline = !State.IsOutline(name);
+                running = true;
+                ActionResult changed;
+                try
+                {
+                    changed = await Actions.SetOutline(name, makeOutline);
+                }
+                finally
+                {
+                    running = false;
+                }
+
+                if (changed.Kind == ActionKind.Done)
+                {
+                    ShowStatus(string.Empty, string.Empty);
+                }
+                else
+                {
+                    ShowStatus(DesktopText.OneLine(changed.Text), "red");
+                }
+
+                if (editor is not null && string.Equals(openName, name, StringComparison.Ordinal))
+                {
+                    await editor.ReloadAsync();
+                }
+
+                break;
+            }
             case "open-external":
             {
                 if (openName is not { } name || running)
@@ -3171,7 +3502,7 @@ else
                 ActionResult opened;
                 try
                 {
-                    opened = await Actions.OpenExternally(name);
+                    opened = await Actions.OpenExternally(StoredTarget(name));
                 }
                 finally
                 {
@@ -3301,7 +3632,7 @@ else
 
     // The open note and where to write it, or null (with the reason in the status line) when there is nothing to
     // write: no note open, a sensitive note, unsaved changes, or the dialog was cancelled.
-    private async Task<(string Name, string Target)?> ExportTarget()
+    private async Task<(NoteReference Name, string Target)?> ExportTarget()
     {
         if (openName is not { } name)
         {
@@ -3327,7 +3658,7 @@ else
         }
 
         string? target = Dialog.SaveExportFile(name[(name.LastIndexOf('/') + 1)..] + ".md");
-        return target is null ? null : (name, target);
+        return target is null ? null : (StoredTarget(name), target);
     }
 
     // Share: refused with no note open, for a sensitive note (as Export) or with unsaved changes, otherwise asked in
@@ -3389,7 +3720,7 @@ else
         running = true;
         try
         {
-            ShowExported(await Actions.ShareNote(name, target, leaveOutPrivate));
+            ShowExported(await Actions.ShareNote(StoredTarget(name), target, leaveOutPrivate));
         }
         finally
         {
@@ -3469,5 +3800,9 @@ else
     private void CancelBooking() => bookingOffer = null;
 
     // Job 455: Main's messages go to the status bar; an empty text clears only Main's own latest message.
-    private void ShowStatus(string text, string cssClass) => statusId = Bar.Update(statusId, text, cssClass);
+    // A result with recovery details (or plain history left behind) shows the wrapping recovery warning with its paths.
+    private void ShowStatus(string text, string cssClass, ActionResult? result = null) =>
+        statusId = result is { HasRecoveryDetails: true } or { Reason: ActionReason.PlainHistoryLeft }
+            ? Bar.ShowRecovery(text, cssClass, result.RecoveryPaths)
+            : Bar.Update(statusId, text, cssClass);
 }

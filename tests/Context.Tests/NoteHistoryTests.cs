@@ -307,4 +307,145 @@ public sealed class NoteHistoryTests : IDisposable
     }
 
     private NoteHistory History() => new NoteHistory(store, () => now);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SameStem_PrunesAndDeletesOnlyTheSelectedKind(bool deleteSealed)
+    {
+        NoteInfo plain = store.Create("Plan");
+        string sealedPath = Path.ChangeExtension(plain.Path, NoteStore.SensitiveExtension);
+        File.WriteAllBytes(sealedPath, [7]);
+        NoteInfo sensitive = Assert.Single(store.ListSensitive());
+        NoteHistory history = History();
+        string sealedId = Assert.IsType<string>(history.Keep(sealedPath, [8], plain.Name));
+        for (int i = 0; i <= NoteHistory.MaxVersionsPerNote; i++)
+        {
+            now = now.AddSeconds(1);
+            history.Keep(plain.Path, [(byte)i]);
+        }
+        Assert.Equal(NoteHistory.MaxVersionsPerNote, history.Versions(plain).Count);
+        Assert.True(history.TryRead(sensitive, sealedId, out byte[]? version));
+        Assert.Equal(new byte[] { 8 }, version);
+        Assert.Throws<IOException>(() => store.Rename(plain.Reference, "Other"));
+        if (deleteSealed)
+        {
+            Assert.True(store.DeleteSensitive(sensitive.Reference, removeHistory: true));
+            Assert.Equal(NoteHistory.MaxVersionsPerNote, history.Versions(plain).Count);
+            Assert.Empty(history.Versions(sensitive));
+        }
+        else
+        {
+            Assert.True(store.Delete(plain.Reference, removeHistory: true));
+            Assert.Empty(history.Versions(plain));
+            Assert.True(history.TryRead(sensitive, sealedId, out version));
+            Assert.Equal(new byte[] { 8 }, version);
+        }
+    }
+
+    // PR #7 review: where the file system ignores case, plan.md and Plan.ctxs share .history/Plan, so a stem that
+    // differs only in case still owns its kind of versions and deleting the other note keeps them. Where case
+    // matters, each spelling has its own folder and the same outcome holds.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CaseVariantStem_OwnsItsVersions(bool deleteSealed)
+    {
+        NoteInfo plain = store.Create("plan");
+        string sealedPath = Path.Combine(root, "Plan" + NoteStore.SensitiveExtension);
+        File.WriteAllBytes(sealedPath, [7]);
+        NoteInfo sensitive = Assert.Single(store.ListSensitive());
+        NoteHistory history = History();
+        string sealedId = Assert.IsType<string>(history.Keep(sealedPath, [8], "Plan"));
+        now = now.AddSeconds(1);
+        Assert.IsType<string>(history.Keep(plain.Path, [9]));
+        // Where case is ignored both spellings share one history folder; elsewhere each has its own. Either way
+        // each note owns only its kind of versions.
+        Assert.Equal(NoteStore.FolderIgnoresCase(root) ? 1 : 2,
+            Directory.GetDirectories(Path.Combine(root, NoteHistory.FolderName)).Length);
+
+        if (deleteSealed)
+        {
+            Assert.True(store.DeleteSensitive(sensitive.Reference, removeHistory: true, out IReadOnlyList<string> left));
+            Assert.Empty(left);
+            Assert.Single(history.Versions(plain));
+        }
+        else
+        {
+            Assert.True(store.Delete(plain.Reference, removeHistory: true));
+            Assert.True(history.TryRead(sensitive, sealedId, out byte[]? version));
+            Assert.Equal(new byte[] { 8 }, version);
+        }
+    }
+
+    // PR #7 review: a sensitive note deleted with its history also loses the plain versions it kept before it was
+    // sealed, when no plain note with that stem owns them.
+    [Fact]
+    public void DeleteSensitive_RemoveHistory_RemovesFormerPlainVersions()
+    {
+        string sealedPath = Path.Combine(root, "Plan" + NoteStore.SensitiveExtension);
+        File.WriteAllBytes(sealedPath, [7]);
+        NoteInfo sensitive = Assert.Single(store.ListSensitive());
+        Assert.IsType<string>(History().Keep(sealedPath, [8], "Plan"));
+        string plainVersion = WritePlainVersion("Plan", "20261028T090000000Z");
+
+        Assert.True(store.DeleteSensitive(sensitive.Reference, removeHistory: true, out IReadOnlyList<string> left));
+
+        Assert.Empty(left);
+        Assert.False(File.Exists(plainVersion));
+        Assert.False(File.Exists(sealedPath));
+        Assert.False(Directory.Exists(Path.Combine(root, NoteHistory.FolderName)));
+    }
+
+    // PR #7 review: a former plain version that can't be removed is reported, so the delete is not a plain Done.
+    [Fact]
+    public void DeleteSensitive_PlainVersionCantGo_ReportsIt()
+    {
+        if (!FileHold.Blocks)
+        {
+            // Running as root: a read-only folder doesn't stop the delete, so this can't be set up here.
+            return;
+        }
+
+        string sealedPath = Path.Combine(root, "Plan" + NoteStore.SensitiveExtension);
+        File.WriteAllBytes(sealedPath, [7]);
+        NoteInfo sensitive = Assert.Single(store.ListSensitive());
+        string plainVersion = WritePlainVersion("Plan", "20261028T090000000Z");
+
+        IReadOnlyList<string> left;
+        using (FileHold.HoldOpen(plainVersion))
+        {
+            Assert.True(store.DeleteSensitive(sensitive.Reference, removeHistory: true, out left));
+        }
+
+        Assert.Equal([plainVersion], left);
+        Assert.True(File.Exists(plainVersion));
+        Assert.False(File.Exists(sealedPath));
+    }
+
+    // PR #7 review: a plain note deleted with its history also loses the sealed versions it kept as a former sensitive
+    // note, when no sensitive note with that stem owns them.
+    [Fact]
+    public void Delete_RemoveHistory_RemovesFormerSealedVersions()
+    {
+        NoteInfo plain = store.Create("Plan");
+        string sealedVersion = Path.Combine(NoteHistory.FolderFor(plain.Path), NoteHistory.FileName("20261028T090000000Z", "Plan"));
+        Directory.CreateDirectory(Path.GetDirectoryName(sealedVersion)!);
+        File.WriteAllBytes(sealedVersion, [8]);
+        string plainVersion = WritePlainVersion("Plan", "20261028T100000000Z");
+
+        Assert.True(store.Delete(plain.Reference, removeHistory: true));
+
+        Assert.False(File.Exists(sealedVersion));
+        Assert.False(File.Exists(plainVersion));
+        Assert.False(Directory.Exists(Path.Combine(root, NoteHistory.FolderName)));
+    }
+
+    private string WritePlainVersion(string stem, string id)
+    {
+        string path = Path.Combine(root, NoteHistory.FolderName, stem, NoteHistory.FileName(id, null));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, [9]);
+        return path;
+    }
 }

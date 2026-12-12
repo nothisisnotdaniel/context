@@ -59,7 +59,9 @@ internal sealed record DayEndResult
 /// Closes a day in its daily note: <see cref="RefreshWorked"/> writes a <c>## Worked</c> section from Times' day file,
 /// <see cref="MoveTodos"/> moves the open todos due on or before the day to the next day and lists them in both
 /// daily notes, <see cref="CloseDay"/> does both, and <see cref="AutoClose"/> is the automatic trigger, recorded in
-/// <c>settings.json</c>. Times' folder is only ever read. A sensitive daily note is never read or written.
+/// <c>settings.json</c>. Times' folder is only ever read. A sensitive daily note is never read or written. Each note
+/// gets its sections in its own form (job 584, <see cref="DailyForm"/>): a prose note as <c>## Heading</c> sections, a
+/// bullet-form note as <c>- ## Heading</c> bullets with <c>  - </c> children, so it stays one bullet list.
 /// </summary>
 internal sealed class DayEnd
 {
@@ -106,6 +108,35 @@ internal sealed class DayEnd
 
     /// <summary>The heading of the moved list in the next day's note: <c>## Moved from yyyy-MM-dd</c>.</summary>
     public static string MovedFromHeading(DateOnly day) => "## Moved from " + DailyNote.NameFor(day);
+
+    /// <summary>
+    /// The form of a daily note's <paramref name="text"/> (job 584): <see cref="DailyNoteForm.Bullet"/> when the body
+    /// after its first line (when that is a <c># </c> title line) is not blank and every non-blank line of it starts
+    /// with <c>- </c> or two spaces, else <see cref="DailyNoteForm.Prose"/>.
+    /// </summary>
+    public static DailyNoteForm DailyForm(string text)
+    {
+        string[] lines = text.Split('\n');
+        int first = lines[0].StartsWith("# ", StringComparison.Ordinal) ? 1 : 0;
+        bool any = false;
+        for (int i = first; i < lines.Length; i++)
+        {
+            string line = lines[i].TrimEnd('\r');
+            if (line.Trim().Length == 0)
+            {
+                continue;
+            }
+
+            if (!line.StartsWith("- ", StringComparison.Ordinal) && !line.StartsWith("  ", StringComparison.Ordinal))
+            {
+                return DailyNoteForm.Prose;
+            }
+
+            any = true;
+        }
+
+        return any ? DailyNoteForm.Bullet : DailyNoteForm.Prose;
+    }
 
     /// <summary>A duration as <c>H:mm</c> (hours not capped at 24).</summary>
     public static string FormatDuration(TimeSpan duration)
@@ -186,7 +217,9 @@ internal sealed class DayEnd
     /// missing; an existing section (the line that is exactly <c>## Standup</c>, up to the next <c>## </c> line) is
     /// replaced, else one is appended after a blank line; the rest of the note is unchanged. A sensitive note gives
     /// <see cref="DayEndKind.Sensitive"/> with nothing read. An unreadable <c>todos.json</c> is a line of the text,
-    /// not an error. Never reads or writes <c>settings.json</c>, Times' folder or <c>todos.json</c>. Never throws.
+    /// not an error. Never reads or writes <c>settings.json</c>, Times' folder or <c>todos.json</c>. Never throws. On a
+    /// bullet-form note (<see cref="DailyForm"/>) the section is the bullet <c>- ## Standup</c> with each block's label
+    /// as <c>  - &lt;label&gt;</c> and its <c>- </c> lines as <c>    - &lt;text&gt;</c>, blank lines dropped.
     /// </summary>
     public DayEndResult RefreshStandup(DateOnly day, TimeZoneInfo zone)
     {
@@ -197,8 +230,12 @@ internal sealed class DayEnd
             return new DayEndResult(DayEndKind.Sensitive, name, [], to, false);
         }
 
-        string section = StandupHeading + "\n\n" + Standup.Compose(todos, calendar, feed, timesFolder, day, zone);
-        NoteEdit edit = Edit(day, text => ReplaceSection(text, StandupHeading, section));
+        string standup = Standup.Compose(todos, calendar, feed, timesFolder, day, zone);
+        string section = StandupHeading + "\n\n" + standup;
+        string bullet = "- " + StandupHeading + "\n" + NestedStandup(standup);
+        NoteEdit edit = Edit(day, text => DailyForm(text) == DailyNoteForm.Bullet
+            ? ReplaceBullet(text, "- " + StandupHeading, bullet)
+            : ReplaceSection(text, StandupHeading, section));
         return new DayEndResult(edit.Kind, name, [], to, edit.Changed);
     }
 
@@ -207,7 +244,8 @@ internal sealed class DayEnd
     /// note first (<see cref="DailyNote.Ensure"/> with the usual text) when it is missing. An existing section (a line
     /// that is exactly <c>## Worked</c>, up to the next <c>## </c> line) is replaced, else one is appended after a
     /// blank line; the rest of the note is unchanged. A sensitive note gives <see cref="DayEndKind.Sensitive"/> with
-    /// nothing read (not even Times' file). Never throws.
+    /// nothing read (not even Times' file). Never throws. On a bullet-form note the bullet <c>- ## Worked</c> with its
+    /// lines as <c>  - </c> children is replaced or appended instead (<see cref="ReplaceBullet"/>).
     /// </summary>
     public DayEndResult RefreshWorked(DateOnly day)
     {
@@ -219,7 +257,9 @@ internal sealed class DayEnd
         }
 
         string section = FormatWorked(TimesDay.Read(timesFolder, day));
-        NoteEdit edit = Edit(day, text => ReplaceSection(text, WorkedHeading, section));
+        NoteEdit edit = Edit(day, text => DailyForm(text) == DailyNoteForm.Bullet
+            ? ReplaceBullet(text, "- " + WorkedHeading, DailyNote.Bulleted(section))
+            : ReplaceSection(text, WorkedHeading, section));
         return new DayEndResult(edit.Kind, name, [], to, edit.Changed);
     }
 
@@ -228,7 +268,8 @@ internal sealed class DayEnd
     /// and lists each as <c>- &lt;text&gt;</c> under <c>## Moved to tomorrow</c> in the day's note (at the section's
     /// end; a new section goes after <c>## Worked</c>, or at the end) and under <c>## Moved from yyyy-MM-dd</c> in the
     /// next day's note (created first when missing, after the move). When either note is sensitive nothing moves and
-    /// nothing is written; when nothing is due, nothing is written. Never throws.
+    /// nothing is written; when nothing is due, nothing is written. Never throws. A bullet-form note gets the lines as
+    /// <c>  - &lt;text&gt;</c> children of the bullets <c>- ## Moved to tomorrow</c> and <c>- ## Moved from …</c>.
     /// </summary>
     public DayEndResult MoveTodos(DateOnly day)
     {
@@ -264,8 +305,13 @@ internal sealed class DayEnd
         }
 
         string lines = string.Concat(moved.Select(t => "- " + OneLine(t.Text) + "\n"));
-        NoteEdit here = Edit(day, text => AddToday(text, lines));
-        NoteEdit there = Edit(to, text => AppendToSection(text, MovedFromHeading(day), lines));
+        string children = string.Concat(moved.Select(t => "  - " + OneLine(t.Text) + "\n"));
+        NoteEdit here = Edit(day, text => DailyForm(text) == DailyNoteForm.Bullet
+            ? AddTodayBullet(text, children)
+            : AddToday(text, lines));
+        NoteEdit there = Edit(to, text => DailyForm(text) == DailyNoteForm.Bullet
+            ? AppendToBullet(text, "- " + MovedFromHeading(day), children)
+            : AppendToSection(text, MovedFromHeading(day), lines));
         if (here.Kind != DayEndKind.Done)
         {
             return new DayEndResult(here.Kind, name, moved, to, true);
@@ -521,6 +567,123 @@ internal sealed class DayEnd
         string prefix = at > 0 && text[at - 1] != '\n' ? "\n\n" : "\n";
         string suffix = at < text.Length && text[at] != '\n' ? "\n" : string.Empty;
         return string.Concat(text.AsSpan(0, at), prefix + MovedToHeading + "\n" + lines + suffix, text.AsSpan(at));
+    }
+
+    /// <summary>
+    /// The bullet-form <paramref name="text"/> with the bullet <paramref name="heading"/> (the line that is exactly it)
+    /// and its children up to its last non-blank one replaced by <paramref name="section"/> (ending in <c>\n</c>);
+    /// with no such line, the section appended after the last non-blank line (<see cref="AppendBullet"/>).
+    /// </summary>
+    internal static string ReplaceBullet(string text, string heading, string section)
+    {
+        int start = FindHeading(text, heading);
+        if (start < 0)
+        {
+            return AppendBullet(text, section);
+        }
+
+        int end = BulletContentEnd(text, start);
+        string replacement = end < text.Length || text.EndsWith('\n') ? section : section.TrimEnd('\n');
+        return string.Concat(text.AsSpan(0, start), replacement, text.AsSpan(end));
+    }
+
+    /// <summary>
+    /// The bullet-form <paramref name="text"/> with the child lines <paramref name="lines"/> added after the last
+    /// non-blank child of the bullet <paramref name="heading"/>; with no such bullet, <c>heading</c> and the lines
+    /// appended (<see cref="AppendBullet"/>).
+    /// </summary>
+    internal static string AppendToBullet(string text, string heading, string lines)
+    {
+        int start = FindHeading(text, heading);
+        if (start < 0)
+        {
+            return AppendBullet(text, heading + "\n" + lines);
+        }
+
+        return InsertAt(text, BulletContentEnd(text, start), lines);
+    }
+
+    // The closed day's moved bullet: at the end of an existing one, else a new bullet after Worked, else at the end.
+    private static string AddTodayBullet(string text, string lines)
+    {
+        string movedTo = "- " + MovedToHeading;
+        int at = FindHeading(text, "- " + WorkedHeading);
+        if (FindHeading(text, movedTo) >= 0 || at < 0)
+        {
+            return AppendToBullet(text, movedTo, lines);
+        }
+
+        return InsertAt(text, BulletContentEnd(text, at), movedTo + "\n" + lines);
+    }
+
+    // text with block (whole lines) inserted at index, which is just after a line; a missing final newline is added.
+    private static string InsertAt(string text, int index, string block)
+    {
+        string prefix = index > 0 && text[index - 1] != '\n' ? "\n" : string.Empty;
+        return string.Concat(text.AsSpan(0, index), prefix + block, text.AsSpan(index));
+    }
+
+    // The bullet-form text up to its last non-blank line, with a final newline, then block: one bullet list, no blank
+    // line in between.
+    private static string AppendBullet(string text, string block)
+    {
+        int end = text.Length;
+        while (end > 0)
+        {
+            int lineStart = text.LastIndexOf('\n', end - 1) + 1;
+            if (!text.AsSpan(lineStart, end - lineStart).IsWhiteSpace())
+            {
+                break;
+            }
+
+            end = lineStart > 0 ? lineStart - 1 : 0;
+        }
+
+        return end == 0 ? block : string.Concat(text.AsSpan(0, end), "\n", block);
+    }
+
+    // Just after the last non-blank child line (one that starts with a space) of the bullet line at start, before the
+    // next line that is neither blank nor indented; the bullet line itself when it has no children.
+    private static int BulletContentEnd(string text, int start)
+    {
+        int at = NextLine(text, start);
+        int line = at;
+        while (line < text.Length)
+        {
+            int next = NextLine(text, line);
+            ReadOnlySpan<char> content = text.AsSpan(line, next - line);
+            if (!content.IsWhiteSpace())
+            {
+                if (content[0] != ' ')
+                {
+                    break;
+                }
+
+                at = next;
+            }
+
+            line = next;
+        }
+
+        return Math.Min(at, text.Length);
+    }
+
+    // Standup.Compose's text as children of the standup bullet: a label line becomes "  - <label>", a "- " line
+    // "    - <text>"; blank lines are dropped.
+    private static string NestedStandup(string standup)
+    {
+        StringBuilder text = new StringBuilder();
+        foreach (string line in standup.Split('\n'))
+        {
+            if (line.Trim().Length == 0)
+            {
+                continue;
+            }
+
+            text.Append(line.StartsWith("- ", StringComparison.Ordinal) ? "    " : "  - ").Append(line).Append('\n');
+        }
+
+        return text.ToString();
     }
 
     // text, a final newline when missing, a blank line unless it already ends with one, then block.

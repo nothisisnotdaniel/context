@@ -16,7 +16,9 @@ public sealed class DayEndActionsTests : IDisposable
         ]}
         """;
 
-    private const string Worked = "## Worked\n- Arrived 08:00, left 17:00, worked 8:30\n- #12 A: 4:00\n- B: 4:30\n";
+    // Job 584: the daily note these tests create is a new (bullet-form) daily note.
+    private const string Worked =
+        "- ## Worked\n  - Arrived 08:00, left 17:00, worked 8:30\n  - #12 A: 4:00\n  - B: 4:30\n";
 
     private readonly DesktopFixture data = new();
 
@@ -53,8 +55,8 @@ public sealed class DayEndActionsTests : IDisposable
             (ActionKind.Done, ActionReason.None, "Day closed. Moved 1 todo(s) to 2026-10-30."),
             (result.Kind, result.Reason, result.Text));
         Assert.Equal(DesktopActions.DayClosedText(1, new DateOnly(2026, 10, 30)), result.Text);
-        Assert.Contains(Worked + "\n## Moved to tomorrow\n- call Anna\n", ReadNote("2026-10-29"), StringComparison.Ordinal);
-        Assert.EndsWith("## Moved from 2026-10-29\n- call Anna\n", ReadNote("2026-10-30"), StringComparison.Ordinal);
+        Assert.Contains(Worked + "- ## Moved to tomorrow\n  - call Anna\n", ReadNote("2026-10-29"), StringComparison.Ordinal);
+        Assert.EndsWith("- ## Moved from 2026-10-29\n  - call Anna\n", ReadNote("2026-10-30"), StringComparison.Ordinal);
         Assert.True(data.State.Builds > builds);
         Assert.False(File.Exists(SettingsPath));
         Assert.Equal(times, FileSnapshot.Take(data.TimesFolder));
@@ -110,7 +112,7 @@ public sealed class DayEndActionsTests : IDisposable
 
         Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
         Assert.Contains(Worked, ReadNote("2026-10-29"), StringComparison.Ordinal);
-        Assert.EndsWith("## Moved from 2026-10-29\n- call Anna\n", ReadNote("2026-10-30"), StringComparison.Ordinal);
+        Assert.EndsWith("- ## Moved from 2026-10-29\n  - call Anna\n", ReadNote("2026-10-30"), StringComparison.Ordinal);
         Assert.Equal(
             new DayEndSettings("2026-10-29T17:00", DesktopFixture.Today),
             new SettingsStore(data.Root).ReadDayEnd());

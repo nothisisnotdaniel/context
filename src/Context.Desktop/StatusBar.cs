@@ -67,7 +67,16 @@ internal sealed class StatusBar
 
     /// <summary>Shows <paramref name="text"/> (through <see cref="DesktopText.OneLine"/>) in <paramref name="css"/>.</summary>
     /// <returns>The message's id, for <see cref="Clear"/>.</returns>
-    public long Show(string text, string css) => Set(DesktopText.OneLine(text), css, []);
+    public long Show(string text, string css) => Set(new Message(0, DesktopText.OneLine(text), css, []));
+
+    /// <summary>
+    /// Shows the recovery warning <paramref name="text"/> (through <see cref="DesktopText.OneLine"/>) in
+    /// <paramref name="css"/>: unlike a one-line message it wraps, can be focused and selected, and carries the
+    /// <paramref name="paths"/> that <see cref="StatusBarView"/> lists under <c>Recovery paths</c> (none: no list).
+    /// </summary>
+    /// <returns>The message's id, for <see cref="Clear"/>.</returns>
+    public long ShowRecovery(string text, string css, IReadOnlyList<string> paths) =>
+        Set(new Message(0, DesktopText.OneLine(text), css, []) { Recovery = true, RecoveryPaths = [.. paths] });
 
     /// <summary>Shows one line per item (each through <see cref="DesktopText.OneLine"/>) with its colour class.</summary>
     /// <returns>The message's id, for <see cref="Clear"/>.</returns>
@@ -79,7 +88,7 @@ internal sealed class StatusBar
             shown.Insert(shown.Count, (DesktopText.OneLine(text), css));
         }
 
-        return Set(string.Empty, string.Empty, shown);
+        return Set(new Message(0, string.Empty, string.Empty, shown));
     }
 
     /// <summary>
@@ -132,14 +141,14 @@ internal sealed class StatusBar
         Raise();
     }
 
-    private long Set(string text, string css, IReadOnlyList<(string Text, string Css)> lines)
+    private long Set(Message message)
     {
         long id;
         lock (gate)
         {
             next++;
             id = next;
-            current = new Message(id, text, css, lines);
+            current = message with { Id = id };
         }
 
         Raise();
@@ -172,12 +181,18 @@ internal sealed class StatusBar
         /// <summary>The empty bar.</summary>
         public static Message Empty { get; } = new(0, string.Empty, string.Empty, []);
 
-        public long Id { get; }
+        public long Id { get; init; }
 
         public string Text { get; }
 
         public string Css { get; }
 
         public IReadOnlyList<(string Text, string Css)> Lines { get; }
+
+        /// <summary>A recovery warning (<see cref="ShowRecovery"/>): wraps and can be focused and selected.</summary>
+        public bool Recovery { get; init; }
+
+        /// <summary>The recovery paths of a <see cref="Recovery"/> message; empty otherwise.</summary>
+        public IReadOnlyList<string> RecoveryPaths { get; init; } = [];
     }
 }

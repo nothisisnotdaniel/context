@@ -1,0 +1,549 @@
+# Desktop: pages, sidebar, top bar and triage
+
+Read this before you change a desktop page (settings, review, board, people, todos, tags and links), import, export or share, the sidebar or top bar, quick capture, inbox triage, waiting-for todos or 1:1 topics.
+
+## Pages
+
+**Pages (job 193):** `Main` holds one `page` (none, triage, people, tags, settings, appointment, board, search, todos); opening one replaces another. The note area
+(`div.note-area`: breadcrumb to `LinksPanel`, or with no note open only the grey `p.no-note` `No note open. Click
+Today to open today's note.`, job 216) gets `hidden` while a page shows, but stays mounted so
+unsaved editor text survives. Each page's root has class `page` and an icon-only `button.close` (aria-label and title
+`Close`) last in `.panel-bar`; `TagPanel` keeps its text `Close`.
+
+## Settings
+
+**Settings:** `SettingsPanel` (the `Settings` button in `NotesPanel`, or `/settings`; `Main`'s `page`;
+a page in place of the note area; the × (job 193), opening a note or `Today` hides it) has these sections (the *Repository folders* one is job 280's, see Work items), all
+reloaded after every `State.Changed`. **Appearance** (job 341, the first section): `h3#appearance-heading` `Appearance`, then
+`div.theme-choice` (`role="group"`, `aria-labelledby` the heading) with `button.theme-system`/`-light`/`-dark`/`-cream`
+(`System`, `Light`, `Dark`, `Cream` (job 575), in a flex row; exactly the saved one `aria-pressed="true"`, filled with `--accent-strong` and `--on-accent`; all disabled while busy; grey `Loading…` in
+`p.theme-state` until `DesktopState.ThemeSetting()` (never throws, `System` on error) has loaded) and
+the status bar. Clicking a button that isn't pressed runs `DesktopActions.SetTheme(AppTheme)`
+(Core `SettingsStore.ReadTheme`/`SaveTheme`, exactly `"appearance":{"theme":"system"|"light"|"dark"|"cream"}`, anything else
+reads as `System`, a broken file throws only when it can't be read or isn't an object; the save replaces
+`appearance`, keeps the rest, re-checks `dayEnd` and `savedSearches`, 64 KiB limit; `SettingsStore.ThemeName` gives
+the fixed lower-case names): Done gives accent `Theme: System.`/`Theme: Light.`/`Theme: Dark.`/`Theme: Cream.`
+(`DesktopActions.ThemeText`) and raises `OnThemeChanged`, Refused or Failed red `SettingsNotSavedText` with the
+pressed state kept. `Main` (which injects its own `EditorInterop` as `ThemeInterop`) calls
+`EditorInterop.SetThemeAsync(ThemeSetting())` (`ContextEditor.setTheme` with the fixed name) on its first render and
+on each `OnThemeChanged`. `DesktopFixture` plans `ContextEditor.setTheme` for every test, records the calls
+(`Themes()`) and releases `ThemeSet` once per call; `ThemeActionsTests` covers the action, the state read and
+`Main`'s first call. **Custom themes** (job 579, files in `docs/storage.md`): after the four buttons, one
+`button.theme-custom` (`data-slug`, name cleaned to one line, cut with an ellipsis, `title` the full name) per theme
+of `DesktopState.ThemeList()`; the pressed one follows `DesktopState.ChosenTheme()` (`ResolvedTheme`: the stored
+`ThemeChoice`, the `Shown` one, which is System while the chosen custom file is missing, and the base and colours).
+Clicking runs `DesktopActions.SetTheme(ThemeChoice)` (custom: `"custom:<slug>"`, Done `Theme: <name>.`, a theme whose
+file is gone Refused `That theme no longer exists.`). **Presets** (job 580, `ThemePresets.All`, Dim Cream): one
+`button.theme-preset` (`data-slug`) each right after Cream and before the custom themes; clicking stores
+`"preset:<slug>"` (Done `Theme: Dim Cream.`, an unknown preset Refused as a missing theme) and `Main` applies its base
+and colours like a custom theme's; presets have no `li.theme-row`. `ul.theme-list` has one `li.theme-row` per theme
+with `span.theme-name`, `Edit`, `Rename` (an `input.theme-rename-field` with `Save name`/Enter and `Cancel`;
+`RenameTheme`, the slug stays, Done `Renamed theme to <name>.`) and `Delete` (a `ConfirmDialog` `Delete the theme
+<name>? Its file is removed.`; `DeleteTheme(slug, Confirmation)` removes only the file, Done `Deleted theme <name>.`;
+a deleted chosen theme leaves the window on System and `settings.json` unchanged). `New theme…` opens
+`div.theme-new-form`: `Start from` buttons (`base-theme-system`/`-light`/`-dark`/`-cream` and `base-theme-custom` per
+theme, System pressed first; job 580: `base-theme-preset` per preset after Cream, copying its base and colours),
+`input.theme-name-field` and `Edit colours` (a name not 1 to 60 characters gives
+red `A theme name must be 1 to 60 characters.`) and `Cancel`; nothing is written yet. The editor `div.theme-editor`
+(`h4` `Theme: <name>`, `Based on <base>.`) has one labelled `input type="color"` (`.theme-colour-field`,
+`data-key`) per `ThemeColours.Keys` and, for a Cream base, the card set (`.theme-card-colour-field`, labels
+`Cards: …`; job 583 adds `Sidebar text`, `Todo text`, `Red (errors)` and `Yellow (warnings)`; changing Text also
+moves the Sidebar text and Todo text pickers of the same set until the user changes one, which then keeps its own
+value). The colour input CSS rules are scoped under `.settings-panel` (job 613). Each change shows at once
+through `OnThemePreview` (`ThemePreview`) and `Main` calls
+`EditorInterop.SetThemeAsync(base, colours, cardColours)`, which sends `ContextEditor.setTheme(name, {colours,
+cardColours})` with only the checked overrides (the plain one-argument call when there are none); `theme.js`
+builds a constructed stylesheet from the sixteen known keys and `#rrggbb` values only (`themeCss`), adopted after
+`app.css` with the theme's own selectors (Cream: also the card and the top-bar/collapsed-rail blocks), and drops it
+for a built-in theme. `p.theme-contrast` lines warn of pairs below 4.5:1 (`ThemeColours.ContrastWarnings`;
+job 583 adds sidebar text, todo text, red and yellow pairs; job 564: each line has a left border in `--yellow`;
+job 612: the text is in `--text`, so a weak yellow never hides it, and a `--yellow` warning sign comes before it;
+Save still works). `Save` runs `CreateTheme` (new, then chosen) or `SaveTheme` (existing; only the keys that differ
+from the base are written); `Cancel` writes nothing and `OnThemeChanged` puts the saved theme back. While previewing
+`Main` ignores state changes; leaving Settings re-applies the saved theme. **Sidebars** (job 490, no Settings section): `SidebarLayout(LeftWidth, LeftCollapsed,
+RightWidth, RightCollapsed)` (Core `SidebarLayout.cs`, with `SidebarSide`; `Default` 240/open, 280/open; bounds
+left 160-480, right 200-520, `Step` 16; `WithWidth` clamps, `EdgeMoved(side, delta)` widens the left and narrows the
+right as the edge moves right) is stored as `"sidebars":{"left":{"width":N,"collapsed":B},"right":{…}}`
+(`SettingsStore.ReadSidebars`: missing file or property gives `Default`, a side whose width isn't an integer in bounds
+or whose `collapsed` isn't a boolean is that side's default, throws only for an unreadable or non-object file;
+`SaveSidebars` throws `ArgumentOutOfRangeException` for a width out of bounds before reading, else like
+`SaveTheme`). `DesktopState.SidebarSetting()` never throws (`Default`); `DesktopActions.SetSidebars(layout)` (no
+refresh) is Done with an empty text, else Refused/Failed with `SidebarsNotSavedText` `Can't save the sidebar layout.`,
+which `Main` shows red in the status bar (the layout stays for the session; the next Done clears only that message).
+`Main` reads it on its first render (after the theme) and calls `EditorInterop.SetSidebarsAsync(left, right)`
+(`ContextEditor.setSidebars`, `editor/src/sidebars.js`: sets `--left-width`/`--right-width` in px on the root
+element only for integers in bounds). `.layout` has six fixed columns (job 608: `48px var(--left-width,240px) 6px
+minmax(0,1fr) 6px var(--right-width,280px)`, each region placed by its class: `.activity-strip`, `.notes-region`,
+`.left-resizer`, `.current-region`, `.right-resizer`, `.todos-region`) and the classes `left-collapsed` (the
+panel's column and its separator's are 0, only the strip stays), `right-collapsed` (a 32px rail, that separator not
+rendered, its column 0) and `resizing` (no text selection). Job 577: the layout is the frame
+(`--frame`, 8px padding on its top and right), the left sidebar lies flat on it, and the main and right regions are
+rounded cards with the frame between them (a collapsed right rail stays flat; see the theme paragraph in
+[desktop-editor.md](desktop-editor.md)). The icon-only `button.sidebar-toggle.left-toggle` is the first button of
+the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
+right aside's `div.sidebar-head` (both `Collapse/Expand left/right sidebar` as `aria-label` and `title`,
+`aria-expanded`, `aria-controls`). Each aside (`#left-sidebar`, `#right-sidebar`) holds `div.sidebar-panels`,
+`hidden` while collapsed (the panels stay mounted). Between the regions,
+`div.sidebar-resizer.left-resizer`/`.right-resizer` (`role="separator"`, `aria-orientation="vertical"`, `Resize
+left/right sidebar`, `tabindex="0"`, `aria-valuenow/min/max`): a primary pointerdown starts a drag, `.layout`'s
+pointermove/up/cancel are bound only while dragging; a move sets the width from the drag's start and calls
+`setSidebars` without a render (`Main` implements `IHandleEvent`: an event that sets `quietEvent` is not rendered),
+a move with no button pressed ends the drag (a release outside the window), the release saves once when the layout
+changed. Keys on a separator: ArrowRight/ArrowLeft move the edge by `Step`, Home/End the bounds, Enter collapses and
+focuses the toggle; each change saves once (a change made while a save runs is saved right after it). `DesktopFixture`
+plans `ContextEditor.setSidebars`, records the calls (`Sidebars()`) and releases `SidebarsSet` once per call;
+`SidebarActionsTests` (action, state read) and `SidebarLayoutUiTests` (through `Main`) cover the desktop,
+`SidebarLayoutTests` and `SettingsStoreTests` the Core. *Exchange calendar* shows `DesktopState.CalendarLinkSetting()`
+(`CalendarLinkView.Show`: grey `No calendar link set.`, the masked link with the last download in the calendar's
+zone, or red `Can't read calendar-link.txt. …`), one `<input type="password">` (no `value`, no `@bind`,
+`maxlength` `DesktopActions.MaxCalendarLinkLength` = 2048; rebuilt with a new `@key` after a save so the typed
+link leaves the DOM, and the component's `typed` copy is cleared on save and on `Close`), `Save link` / Enter
+(`DesktopActions.SetCalendarLink(value, Confirmation?)`: length and `CalendarLink.Validate` first, so `off` is
+Refused and never removes the link; with a link stored or unreadable and no confirmation it is Refused
+`NotConfirmed` and the panel asks in a `ConfirmDialog`) and `Remove link`
+(`DesktopActions.RemoveCalendarLink(Confirmation)`); both go through `CalendarLinkView.Run`, delete the cached
+calendar copy and answer with fixed texts and the mask only. *Sensitive notes* shows `DesktopState.SensitiveKey()`
+(`SensitiveKeyView`: `Unsupported`, `NotSetUp`, `Unreadable` or `Shown` with `KeyDetails`): rows `Name`,
+`Thumbprint` (whole, selectable) and `Expires` (`yyyy-MM-dd` in UTC or `Does not expire`); it never calls
+`Agree` and creates no key. Both reads run off the UI thread and never throw.
+
+## Review
+
+**Review:** `ReviewPanel` (`/review`, argument ignored; `Main`'s `reviewShown`, at the top of the main region
+under the top bar) draws `DesktopState.Review()` (off the UI thread, never throws: on an error an empty view
+with `TodosUnreadable` and `DoneLogUnreadable`): heading `Week review`, `Close`, the grey range, then `Changed notes` (date and a
+`note-button` through `RequestOpen`), `Done todos` (job 293: the done-log entries, date and text), `Overdue` (`overdue` dates), `Next week` (an `h4` per day with
+appointments: time, title, location), the grey empty texts (`No notes changed.`, `No todos done.`,
+`Nothing overdue.`, `No appointments next week.`), red `Can't read the done log.` in Done todos, red `Can't read todos.json.` in Overdue and the
+calendar texts (as `DayAppointmentsPanel`'s feed line). It reloads on `State.Changed` keeping the shown rows;
+`Close`, opening a note or `Today` hides it.
+
+## Board
+
+**Board (job 242):** `BoardPanel` (`section.page.board-panel`, `/board <tag>` or `TagPanel`'s `button.board-open`;
+`Main`'s `page`, `Page.Board`, `boardShown`; a bad argument is red `Type /board <tag>.` in the status line) has the
+heading `Board #tag` and the icon-only ×, and shows `DesktopState.Board(tag)` (`BoardPage`: settings read, then
+`BoardView.Build` under the index lock): one `section.board-column` per column (`aria-label` and `h3` its name, `No
+status` for cards without a token) with a `ul` of `li.board-card[draggable=true]`: the note's name as a
+`button.note-button` (`RequestOpen`), a todo card's text in `span.board-todo`, and `button.board-move` ← / →
+(`Move to <col>`, the columns on either side; a No status card only to the first). A drop on another column or a
+move button calls `DesktopActions.MoveBoardCard` (`BoardView.Move`): Done reloads; Changed, Missing, Failed and
+Busy show their red line in the status bar. Grey `No board for #tag. Add it under "boards" in settings.json.`,
+red `Can't read settings.json.`, red `Can't read the board.`, grey `No notes or todos have #tag.`. It reloads on
+`State.Changed`, keeping the shown cards.
+
+## People
+
+**People (job 239):** `PeoplePanel` (`section.page.people-panel`, the person icon `button.people-open` in `NotesPanel`'s
+bar between Triage and Tags, `OnPeople`; `Main`'s `page`, `Page.People`) lists the person pages (`People.PersonOf`)
+of `Snapshot.Notes` only (no index, no file read), sorted by `Title` ignoring case, then ordinal, in
+`ul.people-list` (`aria-label="People"`): one `button.person-open.cut` per page, text `DesktopText.NoteName(Title)`,
+`title` through `OneLine`, opening it through `RequestOpen` (job 338: person pages are flat: never in the recent list,
+no grey parent in the pinned list, no Subpages section, no `New subpage`/`Move`); none: grey `p[role=status]` `No people yet. Mention
+someone as @[Name] and open the mention to add their page.`. Sensitive notes are not listed. Its × closes it.
+
+## Filters
+
+**Filters** (job 291, Core `PeopleAttributes.cs`): `PeopleAttributes.Build(index, store)` (`Found`,
+`IndexUnreadable`) syncs and reads `AttributeValues("affiliation"/"role")` of the direct person pages only: `People`
+(note name -> `PersonAttributes`: shown `Affiliations`/`Roles` distinct by `ValueKey`, stored order, `HasAffiliation`/
+`HasRole(key)`) and the options `Affiliations`/`Roles` (`AttributeOption(Key, Label)`, distinct by `ValueKey`, label
+from the first page in ordinal name order, sorted by label ignoring case, then ordinal); `Shown(value)` turns exactly
+one `[[X]]` into the trimmed `X`. `DesktopState.PeopleAttributes()` runs it under `indexGate`, never throws. The panel
+renders by name from the snapshot until it loads; then `select.people-affiliation`/`select.people-role`
+(`aria-label`, first option `All` = `""`, values = keys, text through `OneLine`; a filter with no values is not
+rendered) above the list, `button.people-clear` `Clear filters` while one is set, grey `No people match these
+filters.` in place of the list, and per row a grey `span.person-details` in the button (roles `, ` joined, ` · `,
+affiliations, through `OneLine`). A bad index: everyone, no filters, red `Can't read the attributes.`. Reloads on
+`State.Changed` keeping the rows; a selection that is gone resets to `All`; older results are dropped.
+
+## Todos page
+
+**Todos page (job 331):** `AllTodosPanel` (`section.page.all-todos-panel`, `aria-label` `Todos`; the checkbox
+icon (a rounded `rect` and a tick `polyline`, job 488) `button.todos-open` in `NotesPanel`'s bar between Tags and
+Decisions, `OnTodos`; `Main`'s `Page.Todos` through
+`OpenPage`) lists every open global todo from the snapshot only (`NoteTodos.Merge(Todos, NoteTodos)`: `todos.json`
+todos, tied ones included, and `- GLATER`/`- GNOW` note lines; never `- LATER`/`- NOW`/`- [>]`, job 602), in that order split into `section`s with an
+`h3` and `ul.all-todos-list`: `Overdue`, `Today`, `Upcoming`, `No due date` (only groups with rows; waiting-for todos
+in their date group). Rows are built like `TodoPanel`'s (checkbox, `span.date` class, time, repeat, text with mention
+buttons to `OnPerson`); a note todo has `button.todo-note` (`OnOpen`, Main's `RequestOpen`), a tied todo
+`button.todo-meeting` (`OnMeeting((Title, Day))`, Main's `OpenAppointment`) plus grey `Meeting cancelled or moved` for
+an id in `MeetingHints`. Ticking asks the same `Mark this todo done?` dialog and shows the same status-bar texts as
+`TodoPanel`; grey `No open todos. Add one in the todo list or type - GLATER in a note.` only when both lists are empty and
+readable, red `Can't read todos.json` / `Can't read the note todos.` otherwise. The sidebar `TodoPanel` stays as it is.
+Job 590: the rows are two lines as in `TodoPanel` (docs/desktop.md): the text, then the grey `span.todo-meta` with
+`Overdue`, date, time, repeat, `button.todo-meeting` and hint or `button.todo-note`. The group `h3`s, a meeting's
+`Todos` and the sidebar's `Waiting for` share one small grey label rule.
+
+## Tags and links
+
+**Tags and links:** `TagsPanel` (the `Tags` button in `NotesPanel`, or `/tags` without an argument; `Main`'s
+`page`) lists `DesktopState.Tags()` (`TagsView.Build`): one button per tag with its grey note count; job 295: when `TagsView.Skipped` (filled for `AllTags` only) is not empty, a grey `p.tags-skipped` `Not indexed (over 5 MB): <a>, <b>.` follows (names through `DesktopText.OneLine`, at most `MaxSkippedNames` (10), then `, … <k> more`), in the empty-tags state too; the command line `tags` output is unchanged; a click
+shows `TagPanel` for it below the list (`aria-pressed` on that button); its × hides both, `TagPanel`'s only
+itself, and opening a note or `Today` hides both. `/tags <tag>` opens `TagPanel` directly. `LinksPanel`
+sits under `NoteEditor` and lists `DesktopState.Links(name)` (`LinksView.Build`): per `NoteLink` the name (a button
+through `RequestOpen`; a missing target is grey text), the link text (see Note links) and the shared tags as buttons
+(`TagPanel`); grey `<name> has no linked notes.`, red `Can't read the links.`, and for a sensitive note only grey
+`Sensitive notes have no links.` with no lookup. Both read only (no `Actions.`), run under `indexGate`, never
+throw, and reload in `StateComponent.OnStateChangedAsync` (called after every `State.Changed`) keeping the shown
+rows meanwhile; a result for another note or an older request is dropped.
+`PersonPanel` (job 156) sits above `LinksPanel` on a person page (`People.PersonOf(name)`) and lists
+`DesktopState.Person(name)` (`PersonView.Build`): `Mentioned in` note buttons (through `RequestOpen`) and
+`Appointments` (date, time text, one-line title and location), then (job 159) `Open todos` and `Done todos`, between them (job 487)
+`Todos in notes` (`ul.person-todos.note-todos`, `li.person-todo.note-todo`: date only when dated, text with
+`button.mention` calling `OnPerson` → `Main.OpenMention`, `button.todo-note` opening the note, no checkbox); grey
+`No notes, appointments or todos mention <name>.`, red `Can't read the mentions.`, red `Can't read the todos.`; above all rows (once loaded, in every state) one red `p.alias-clash` (`role="status"`) line per
+`PersonView.AliasClashes` entry; it follows the same read-only, `indexGate`, reload and stale-result rules. A
+mention chip calls `OnPerson`; `Main` (asking first when dirty) calls `DesktopActions.OpenPerson` and opens the
+result, or shows its red refusal.
+`FindPanel` (job 157, `/find <attribute> <value>`: split at the first space, `NormalizeKey`, value collapsed;
+a bad one shows red `Type /find <attribute> <value>.`) sits after `TagPanel` with the heading `<key>:: <value>`
+and a Close button, and lists `DesktopState.Find(key, value)` as note buttons (through `OnOpen`); grey
+`Loading…`, grey `No notes have <key>:: <value>.`, red `Can't read the attributes.` (red usage line for an `InvalidQuery`); same read-only,
+`indexGate`, reload and stale-result rules. Opening a note closes it.
+`SearchPanel` (job 170, `/search <text>`, the top bar's Search popover (job 218) and saved searches through
+`Main.ShowSearch(text)`, which bumps `searchRequest` so the same text starts over; job 285: `Main`'s `Page.Search` with `searchShown`, a page in place of the note area, so the
+outline is not rendered; another page, Esc or the icon × closes it) has the heading `Search: <text>` (`Search` when blank) and the icon-only × (`Close`), then `input[type=text].search-input`
+(job 207; `aria-label="Search"`, placeholder `Search notes`, maxlength 200, focused on every request; Return searches
+the typed text, Esc closes). A tag filter (`TagFilter.IsTagFilter`) lists `DesktopState.TagFilter(text)` (under
+`indexGate`, never throws) as `note-button`s with no line: grey `No notes match <filter>.`, red `Type a tag filter
+like #project and not #done.` for `Invalid`, red `Search text can be at most 200 characters.` for `TooLong`. Other
+text lists `DesktopState.Search(text)` (`SearchView.Build` under `indexGate`, never
+throws): per hit (job 285) an `li` with `div.hit-head` (the `note-button`, text `DesktopText.NoteName`, full name in `title`;
+grey `span.type`, `Types` joined by `, ` through `OneLine`, only with types; grey `span.date`, `Modified` as
+`yyyy-MM-dd` in `State.Zone`) and the grey `span.line` (cut by CSS, full text in `title`): `SearchPanel.SnippetOf`
+splits the raw line at `MatchStart` into before, `<mark>` (the matched characters) and after, each through
+`OneLine`; more than `MaxBefore` (40) characters before it become `…` and the last 40, the cut moved past a
+surrogate pair; tag-filter rows stay name-only; at most `MaxRows` (100), then grey `… <n> more` (both kinds). Job 295: with hits (both kinds) a grey `p.search-count` with `role="status"` comes before `ul.search-hits` (`aria-label="Search results"`): `1 note found` / `<n> notes found`, `n` the full count; none for blank, errors or no matches. Grey `Loading…`, grey `No notes contain
+<text>.`, red `Can't read the search index.`, grey `Type text or a tag filter like #project and not #done.` for blank (nothing read), red `Type at least
+3 characters to search.` and `Search text can be at most 200 characters.`. When results show (`Found`/`NoMatches`
+of either kind) `button.search-save` `Save search` opens `input.search-save-name` (`aria-label`/placeholder `Search
+name`, maxlength 50, focused): Return calls `Actions.SaveSearch(name, trimmed query)` (its only action), Esc hides
+it; the result goes to the status bar (accent on Done, else red). Reload and stale-result rules as
+the other panels. Opening a note or `Today` closes it.
+Job 379: a text whose trim is `#<n>` (`SearchPanel.IsWorkItemQuery`) goes to `State.Search(text, from, to)` before
+the `TagFilter.IsTagFilter` check (`#project` stays a tag filter). After the input, `div.search-dates` holds
+`input[type=date].search-from`/`.search-to` (`aria-label` `From`/`To`); a change searches the shown text again (not
+the typed one), a cleared box removes that bound, a new request clears both; saved searches keep only the query, and `Save search` is not offered for `#<n>`. Red
+`The start date is after the end date.` for `InvalidRange`. Below the note hits (also with none, or under the red
+index error) `section.search-times` (`aria-label="Times bookings"`) lists at most `MaxRows` bookings (then `… <n>
+more`): grey `span.date` `yyyy-MM-dd`, `span.item` `#<n>` when there is one, `span.names` joined `, `, `span.total`
+`DayEnd.FormatDuration`, grey `span.open` ` (open)`, all through `OneLine`. The count line is `<n> notes found, <m>
+bookings found` (singular for 1) when Times' folder was read, else as before; `No notes contain …` only with neither
+kind of hit. Red `Can't read Times' folder.` (`Unlistable`) and `Skipped <k> unreadable Times day file(s).`; nothing
+for `NotSetUp`. The roving tab stop covers only the note results.
+Keyboard (job 285): the result buttons are a roving tab stop (`tabindex` 0 on one, `-1` on the rest; ArrowDown in
+the input focuses the first, ArrowDown/ArrowUp move and stop at the last, ArrowUp on the first goes back to the
+input; Enter opens, and the click the browser sends after it is ignored until keyup). `OnOpen` carries `(Note,
+Text)`, the shown query; `Main.OpenFromSearch` opens the note through `RequestOpen` (save or discard flow) and
+then shows `button.search-back` (`Back to search`) above the breadcrumb; it shows the page again for that text
+with `Focus` = the note (that row, else the first, is the tab stop and gets the focus). It goes when another note,
+Today, a day or any page opens, the Search page included.
+`DecisionsPanel` (job 180, job 343, `/decisions [tag]`, or with no tag the exclamation-mark icon `button.decisions-open`
+in `NotesPanel`'s bar between Todos and Settings, `OnDecisions`, job 488; both go through `Main.ShowDecisions`;
+`Main`'s `decisionsShown`, after `SearchPanel`) has the
+heading `Decisions` (with a tag `Decisions: #tag`) and `Close`, and lists `DesktopState.Decisions(tag)`
+(`DecisionsView.Build` under `indexGate`, never throws): per decision a grey `span.date`, `span.decision-number`
+(a button `Decision 1234`, or `Decision ab12-1234` for another prefix or a clash alias, that opens the note at the
+decision through `OnOpenDecision`, or grey `unnumbered`), a
+`note-button` with the note's title (last segment, through `NoteName`; full name in `title`; opens at the top
+through `OnOpen`), grey `span.people` (only with people), `span.text` with the headline in a button (jumps like the
+number; an unnumbered row opens the note at the top) and `button.decision-expand` (`aria-expanded`, `Show full
+text` / `Hide full text`) that shows `p.decision-full` (each line through `OneLine`, `white-space: pre-wrap`); job
+349: `button.decision-copy` (`Copy`, `aria-label` `Copy reference to Decision <label>`) copies `#!d<label>` through
+`copyToClipboard` and shows grey `Copied #!d<label>.` (red `Can't copy …` when refused), and a decision with copies
+has grey `span.decision-places` `Also in: <notes>`; at
+most `MaxRows` (100), then grey `… <n> more`. Grey `Loading…`, grey `No decisions yet.` / `No decisions in notes
+tagged #<tag>.`, red `Can't read the decisions.`, red `Type /decisions [tag].` for an invalid tag (nothing read);
+same read-only (no `Actions.`), reload and stale-result rules. Opening a note or `Today` closes it. `Main`'s
+`RequestOpen(name, heading, decision)` keeps `pendingDecision` through the unsaved-changes dialog and gives the
+new editor `Decision` (the open note itself jumps through `JumpToDecisionAsync`).
+`SimilarPanel` (job 268, `/similar`; `Main`'s `similarShown`, after `DecisionsPanel`) has the heading `Similar notes`
+and `Close`, and lists `DesktopState.Similar()` (under `indexGate`, never throws): per pair two `note-button`s
+(`OnOpen`), the grey `span.reason` (`same title`, `similar title`, `<n>% same text` rounded down, joined by `, `) and
+`button.keep-first`/`keep-second` `Keep <name>`; at most `MaxRows` (100), then grey `… <n> more`; grey `Loading…`,
+grey `No similar notes.`, red `Can't read the notes index.`. A Keep button asks `Main.MergeHeld` (either note open
+and dirty: red `Save <name> first.`), then `DesktopState.MergeLinkCount` (`LinkRenamePlan.ForMerge`, read-only) and
+the `ConfirmDialog` `Merge <source> into <target>? Its text is added to <target>, links in <n> notes are updated and
+<source> stays in its history.` (`Merge`); confirm calls `DesktopActions.MergeNotes(target, source, confirmation)`:
+refusals (no confirmation, `Missing`, same note, sensitive `Locked` with no key call, subpages, attachments in another
+folder, over `MaxEditBytes`, a failed link round trip) write nothing; else the source's bytes are kept through
+`HistoryStore.Keep`, the target is saved as its text without trailing line breaks + `\n\n` + the source's text (BOM
+dropped, its own links rewritten) through `SaveIfUnchanged(..., HistoryStore)`, the source removed with `Delete(...,
+removeHistory: false, removeAttachments: false)` and other notes' links rewritten as on rename (`LinksLeft` text
+`Merged <s> into <t>, but links in <k> notes couldn't be updated: ...`). After the save the source is read and kept
+again (an edit made during the merge gets a version); when that fails (job 615) the source stays on disk and nothing
+after it runs (no delete, no link rewrite): Failed `SourceKept` with `Merged <s> into <t>, but can't keep the history
+of <s>, so <s> was not removed.` and `Name` the target. The result goes to the status bar (accent on
+Done); `Main.Merged` opens the target when the source was open and reloads an open clean target. A merged note is
+recovered by creating a note with its name and opening History.
+
+## Import and export
+
+**Import and export:** the only paths the desktop reads or writes outside the data folder come from the OS
+dialog (`IFileDialog.OpenMarkdownFiles()`: several `*.md`, empty when cancelled or failed;
+`SaveExportFile(suggestedName)`: `null` when cancelled, adds `.md` to a name without extension; Photino's save
+dialog takes no file name, so `PhotinoFileDialog` shows the suggestion in the dialog title), never from typed
+text, and both actions still re-check everything. `DesktopActions.ImportNote(path, Confirmation?)` (not fully
+qualified: `Can't read <path>.`; `NoteStore.Contains`: `That file is already in the Context folder. Nothing
+changed.`; `<ValidateTitle text> Rename the file and import it again.`; `<name> is sensitive. Nothing was
+imported.`; a name without `.md`: `Can't import a file that isn't .md: <path>` (Invalid, before any read);
+`NoteStore.ReadImport`: `No such file: <path>`, `Can't import a file over 5 MB: <path>`, `Can't import an empty
+or special file: <path>` (Invalid), `Can't read <path>.`; job 602: `Can't import a file over 5 MB with its todos as
+global todos: <path>` (Invalid) when the global-todo rewrite grows the file past 5 MB; without a confirmation the save is create-only, so an
+existing plain note, also one that appears after the checks (`NoteTakenException`), is Refused `NotConfirmed`
+with the note's name as text; with one, `NoteStore.Save` replaces; then `Imported|Replaced <name>. The source is unchanged; delete it if you don't need the
+plain copy: <path>`) and `ExportNote(name, path)` (`Export to a path outside the Context folder. Nothing was
+written.`; `<name> no longer exists. Nothing was done.`; `<name> is sensitive. Make it plain to export it.`
+without any `Agree`; an existing file or directory: `That file already exists; choose a new name: <path>`;
+`Can't read <name>.`; `NoteStore.WritePlainCopy` with `FileMode.CreateNew`: `Exported <name> to <path>` or `Can't
+write <path>.`; no refresh). Only the replace question carries `NotConfirmed`, no answer holds an exception message, and
+every path and name shown goes through `DesktopText.OneLine`. `NotesPanel` has `Import` (or `/import`, which
+`Main` passes to `NotesPanel.Import()`; a typed argument is ignored): at most 100 files (`Choose at most 100
+files.`), one line per file in the chosen order in a `role="status"` region that is always in the page (a cancelled picker
+clears the previous lines, job 385) (accent Done, red otherwise, cut by
+CSS with the full text in `title`); files that would replace a note are written only after one `ConfirmDialog`
+(`Replace <name>?` or `Replace <n> notes? <names>`, confirm label `Replace`), and Cancel or Esc leaves grey `Not
+replaced: <name>`. The More actions menu of a plain note has `Export` (or `/export`; argument ignored; no note open: red
+`Open a note first.`; a sensitive note has no item and `/export` shows the sensitive text without a dialog):
+a dirty editor is refused with `Save <name> first.`, else `SaveExportFile("<name>.md")` and `ExportNote`'s text
+in the main status line.
+
+**Import images (job 597):** after the save, `ImportImages.Find(content)` (Core, pure) finds each inline image
+`![alt](dest)`, `![alt](dest "title")` and `![alt](<dest>)` outside fenced code (```` ``` ````, `~~~`) and code
+spans whose destination has no URL scheme (two or more characters and `:`, so `C:\`/`C:/` is a path); the
+destination is unescaped and percent-decoded as UTF-8 (kept as written when that fails). Reference-style images,
+HTML `<img>` and Obsidian `![[x]]` are left alone. Alt and title are at most 1000 bytes, a destination 4096, and the
+bytes looked at stay within 16 x the file's length + 1 MB (past it the rest is left as written), so a crafted file
+is scanned in linear time. `ImportImages.ResolvePath` resolves each destination against the source's folder (a fully
+qualified path as is; `..` resolved) with string work only, then keeps it only by an allow-list (`IsAllowedPath`):
+a local path (Windows `C:\…`/`C:/…`; elsewhere one leading `/`, not under `/net` or `/Network` in any case, also below
+`/System/Volumes/Data/`, where macOS autofs mounts the named host), or a file on the same share or autofs host as the
+source itself. UNC, `//host`, `\\?\`, `\\.\`, `\??\` and every other form (beyond that same share) are never
+touched. Distinct full paths are tried in order, at most `MaxLinkedNames` (100). A file is
+read only when its name has an image extension (`png`, `jpg`, `jpeg`, `gif`, `webp`), through
+`NoteStore.ReadImportImage` (the `ReadImport` rules with the 10 MB `NoteAttachments.MaxBytes`: missing, a directory,
+length 0 (empty, FIFO, device) never opened, larger refused) and only when `Sniff` gives an image; then
+`NoteAttachments.Add` stores it (`CleanName`, clash `-2`..). `ImportImages.Rewrite` replaces only those
+destinations with `.attachments/<stored name>` (brackets dropped, title and every other byte kept) and
+`NoteStore.Save` writes the note again (no `.history` version). The line then ends in ` Copied <n> of <m> images.`
+(`m` = distinct local destinations; nothing is added when there are none). When an `Add` or the second save throws,
+the images stored by this import are deleted, the note keeps the source's bytes and the line ends in ` Couldn't copy
+its images.` (still Done). `ImageSources` also lists a source followed by a space (a title), so titled images show.
+
+## Share
+
+**Share (job 250):** `NoteHtml.Render(title, text, resolveImage, leaveOutPrivate)` (Core, pure, reads no file)
+makes one self-contained page: `<!DOCTYPE html>`, `<meta charset="utf-8">`, the CSP meta `default-src 'none';
+img-src data:; style-src 'unsafe-inline'`, the encoded `<title>`, one inline `<style>`, no script. It renders
+headings h1-h6, paragraphs, `-`/`*`/`1.` lists nested by indentation (tasks as ☐/☑), `>` quotes, fenced code as
+`<pre><code>`, code spans, `**strong**`, `*em*`/`_em_` (in list items too); a list item whose text starts with `> `
+(`- > quote`, job 594) holds `<blockquote><p>…</p></blockquote>` with the inline pass applied; everything else (tables too) is a paragraph, and all text is
+encoded. Tags show as `TagParser.Format`, `[[Note]]`/`[[Note#Heading]]` as the target and `@[Name]` as the name,
+never as links (inside code as written); `[text](url)` is an `<a href>` only for http/https/mailto (any case),
+else just the text; `![alt](src)` is a `data:` image only among `NoteAttachments.ImageSources` (the 20-image cap)
+and when `resolveImage` gives an image, else `[image: alt]`. With `leaveOutPrivate` every line on which
+`TagParser.LineHasTag(line, "private")` (outside fences) is left out. `DesktopActions.ShareNote(name, path,
+leaveOutPrivate)` refuses like `ExportNote` (path, inside, missing, exists, `Can't read <name>.`, `Can't write
+<path>.`; same texts), writes with `WritePlainCopy` and says `Shared <name> as HTML: <path>`. A sensitive note is
+never shared: locked or open it is Refused/`Locked` with `<name> is sensitive. Make it plain to export it.`
+(`ExportSensitiveText`) without any `Agree`, and nothing is written. `IFileDialog.SaveShareFile(suggestedName)`
+adds `.html`. The More actions menu of a plain note has `Share` (a sensitive note has no item; `/share` shows the
+sensitive text in red without a dialog): no note open: red `Open a note first.`; a dirty editor: `Save <name>
+first.`; else `ShareDialog` (wraps `ConfirmDialog` through its `ChildContent`; the `Confirmation` it makes is not
+passed on, `OnChoose` carries only whether to leave out `#private` lines): the checkbox `Leave out lines tagged
+#private` (checked), `Choose file…` / `Cancel`, Esc cancels. Choose file calls `SaveShareFile("<leaf>.html")`; a cancelled
+save dialog shows nothing, else `ShareNote`'s text in the main status line (accent Done, red otherwise).
+Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImage` are named in
+`Context.Desktop` only in `DesktopActions.cs`, and no `.razor` file matches `\b(File|Directory|Path)\.`.
+
+## Sidebar icon strip
+
+**Sidebar icon strip (job 608, was the sidebar bar of job 197):** `Main`'s first child of `.layout` is
+`nav.activity-strip` (`aria-label="Sidebar"`, on `--frame`, like VS Code's activity bar), the same whether the left
+sidebar is expanded or collapsed: the left toggle, then `ActivityStrip.razor` with the icon buttons `triage-open`,
+`people-open`, `tags-open`, `todos-open` (job 331), `decisions-open` (job 488), `settings-open` (`aria-label` and
+`title` the page, one `aria-hidden` svg in `currentColor`; callbacks `OnTriage` … `OnSettings` to `Main`'s `Show*`),
+stacked vertically as 36px round buttons with 22px icons and a `2px solid var(--accent-strong)` focus ring. Only while
+the left sidebar is collapsed (`Collapsed`), `ul.strip-pinned` (`aria-label="Pinned notes"`) follows with one
+`button.strip-pin` per pinned row (`PinnedRows.Select`, the same rows as `NotesPanel`'s pinned list): `title` and
+`aria-label` the shown title (`DesktopText.NoteName`, ` (locked)` for a sensitive note), the visible text its first
+text element upper-cased, `aria-current="page"` for the open note; a click opens the note through `OnOpen`
+(`Main.RequestOpen`) and the sidebar stays collapsed. While expanded the pinned notes show only in the panel. Search
+moved to the top bar in job 218 (`NotesPanel.OnSearch` stays for saved searches). `NotesPanel` has no bar, no logo
+and no visible "Notes" heading; the list `ul.note-list.recent-notes` carries `aria-label="Recent notes"` (job 240).
+Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, only with entries; `DesktopSnapshot.SavedSearches`) has per entry `button.saved-search` (name through `OneLine`, cut, `title` the query; `OnSearch(query)`) and `button.saved-search-remove` (`×`, `aria-label`/`title` `Remove <name>`; `Actions.RemoveSavedSearch`, result in grey/red `p.saved-search-result`); `SavedSearchesUnreadable` shows red `Can't read saved searches.` instead. **Placeholders:** a box's placeholder says only what it is for (`New todo`, `Capture to inbox`), never a `Return to …` hint; Return still submits and there are no submit buttons.
+
+## Tidy layout
+
+**Tidy layout (job 192):** the Triage, People (job 239), Tags, Todos (job 331) and Settings buttons in `NotesPanel`'s bar are icon-only (inline `svg`, `aria-hidden`, `currentColor`; `aria-label` and `title` carry the name), note rows show no modified date, and `.top-bar` is a band (`--panel` background, `--line` bottom border).
+
+## Top bar
+
+**Fixed top bar (job 607):** `.top-bar` is `position: sticky; top: 0` with the opaque `--panel` background and
+`z-index: 2` (above the sticky editor bar's 1, below the sidebar calendar's backdrop 4, the crash hint 5 and the dialog backdrop 10), so it stays at the top while the
+page scrolls. Its height is `--top-bar-height` (36px, set once on `.current-region`, `box-sizing: border-box`); the
+editor bar sticks at `top: var(--top-bar-height)` and `scroll-padding-top` is that plus `--editor-bar-height`, so
+jump targets land below both bars. The markup is unchanged.
+
+**Top bar (job 198):** `TopBar` replaces the capture box as the first child of `Main`'s `main.current-region` (not with
+`Can't read the data folder.`): `.top-bar-start` (Back and Forward since job 582, below) and right-aligned `.top-bar-buttons` with icon buttons in the order Today, Search, Capture, Pick a day, More actions (job 241)
+`button.today-open` (`Today`), `button.search-open` (`Search`, job 218: the magnifying glass; a `.search-pop` popover
+with a `.search-pop-backdrop`, styled like `.capture-pop`, with one `input[type=text]` `aria-label="Search"`,
+placeholder `Search notes`, maxlength 200, empty and focused on each opening; Return calls `OnSearch(text)` once
+(`Main.ShowSearch`, empty text too) and closes, so the panel's input takes the focus; Esc closes and focuses
+`button.search-open`; job 492: the input is 560px wide (`max-width: calc(100vw - 48px)`), and each `input` event
+restarts an injected `ISearchPause` (`SearchPause.cs`, 250 ms `Task.Delay`; tests use `FakeSearchPause`, registered
+in `DesktopFixture` and the `TopBarTests` constructor); when it elapses with a trimmed text of 3..200 characters that
+is no tag filter or work item query, `OnLiveSearch` (a public `LiveSearch` wrapper, since `SearchView` is internal;
+`Main` passes `State.Search`) runs once and the result shows under the input: grey `p.search-pop-count`
+(`role=status`, full count), `ul.search-pop-hits` (`aria-label="Search results"`, at most `TopBar.MaxLiveHits` 8
+rows, each a `button` with `span.name` (`NoteName`, also `title`) and grey `span.line` from `SearchPanel.SnippetOf`
+with `<mark>`), then grey `Press Return to see all <n>.` over 8; grey `No notes contain <text>.` or red `Can't read
+the search index.` instead; no Times hits. Other text removes the list; a result overtaken by a newer pause or a
+close is dropped, and the previous list stays while the next call runs. A row (click, or ArrowDown from the input,
+arrows stopping at the last row, ArrowUp from the first back to the input, Enter) calls `OnOpenHit((note, query))`
+(`Main.OpenFromSearch`, so `Back to search` shows) and closes; Esc on a row closes and focuses
+`button.search-open`; closing or Return cancels the pending pause; with no `OnLiveSearch` no pause starts),
+`button.capture-open` (`Capture`, job 199: a hand-drawn "T" with an I-beam caret; a `.capture-pop` popover with one
+`input[type=text]` `aria-label="Capture"`, placeholder `Capture to inbox`, maxlength 1000, focused on open, and a
+`.capture-pop-backdrop`), and `button.day-pick-open` (`Pick a day`; job 213: a `.day-pick` month calendar with a
+`.day-pick-backdrop` and no input: header `button.day-pick-prev`/`day-pick-next` (icon-only, `Previous month`/`Next
+month`, disabled on January 1900/December 2100) around `.day-pick-month` (`MMMM yyyy`, invariant, also the
+`table[role=grid]`'s `aria-label`); columns an empty week header then `Mo`..`Su`; always 6 rows from the Monday on or
+before the 1st, each a `th.week[role=rowheader]` (`ISOWeek` of its Monday, `aria-label` `Week <n>`) and 7
+`td[role=gridcell]` > `button.day` (`aria-label` `dddd, d MMMM yyyy`; `outside` for other months, still clickable;
+disabled outside 1900-01-01..2100-12-31); `TopBar` parameters `Today` (`today`, `aria-current="date"`) and
+`Selected` (`selected`, gridcell `aria-selected="true"`; `Main.SelectedDay`: the open note's day when its name is
+exactly `yyyy-MM-dd`, else null, job 216). Each opening
+starts on `Selected ?? Today` with that day as the one `tabindex="0"` day (roving tabindex) and focuses it; arrows
+move ±1/±7 days, PageUp/PageDown ±1 month (day clamped), never outside the range, the shown month follows; a click or
+Enter calls `OnPick` once and closes (a later event finds it closed). Date maths in `MonthGrid.cs`; styles only
+theme variables, `.day.today.selected` keeps an inner ring). Job 289 moved the popover into `DayPicker.razor`
+(parameters `Today`, `Selected`, `OnPick`, `OnClose`, optional `OnToday`; rendered only while open, so each opening
+is a new instance; Esc inside `.day-pick` or the backdrop calls `OnClose`), shared with `DayAppointmentsPanel`; the
+top bar passes no `OnToday`, so it has no `button.day-pick-today`. Esc, the backdrop or the button
+closes a popover; opening one closes the others, so at most one is open. `Main.ShowToday` (the `Today` button and `/today`, job 216) opens today's daily note in the page editor as
+`/today` describes (created when missing; another dirty note saved first, else the discard dialog; today's note
+itself stays as it is and a shown page closes). At start `Program.cs` calls `DesktopActions.AutoOpenToday()`, which
+ensures today's note like `OpenDailyNote()` and offers it through `DesktopState.OfferStartNote(name)` (a failure
+offers nothing); `Main` takes it (`TakeStartNote`) in `OnInitialized` and after every `State.Changed` once a snapshot
+exists, and opens it only while no note is open and no page, dialog or edit field is shown, else drops it.
+`PickDay(DateOnly)` (job 212) works like `/today` for that day: it opens the day's daily note (`yyyy-MM-dd`) in the
+page editor through `Actions.OpenDailyNote(day)` (`DailyNote.Ensure` with `DailyNote.Compose` for that day; the
+no-argument `OpenDailyNote()`/`DailyNoteName()` use the local clock's day), the `running` gate and `ShowDaily`
+(accent `Created <name>`, red failure text, the unlock flow for a sensitive note). The open note of that day stays
+as it is; another dirty note is saved first (`KeptUnsaved`), and when that fails the day waits in
+`pendingPickedDay` behind the `Discard changes to <name>?` dialog. There is no read-only day view and no dashboard: `CurrentPanel` was
+removed in job 216.
+
+**Back and Forward (job 582):** `.top-bar-start` holds `button.note-back` and `button.note-forward` (icon-only arrows,
+`aria-label`/`title` `Back` and `Forward`, fixed texts only), `disabled` while `TopBar`'s `CanGoBack`/`CanGoForward`
+is false; a click calls `OnBack`/`OnForward` (`Main.GoBack`/`GoForward`). `Main` keeps one `NoteTrail`
+(`NoteTrail.cs`, in memory only, never written): the note names opened in this session plus a position, at most
+`NoteTrail.MaxEntries` (100, the oldest goes first). `ShowNote` calls `Visit(name)` for every note it shows (sidebar,
+link, search hit, Today, a day, today's note at start; the current entry again adds nothing, a new one drops every
+later entry), `MoveTo(target)` when the note is shown by a step, and `Renamed(old, new)` after a rename or move of the
+open note (`record: false`; its subpages' entries take the new prefix). `BackTarget(exists)`/`ForwardTarget(exists)`
+give the nearest earlier/later entry that exists (in `Snapshot.Notes` or `Snapshot.Sensitive`) and is not the current
+one, else null (the button is disabled). A step runs like `RequestOpen`: `KeptUnsaved()` first, else the
+`Discard changes to <name>?` dialog with the step in `pendingStep` (Discard steps and moves the position, Keep editing
+clears it and the position stays). A step clears `Back to search` like any opening and opens the note at the top. The
+layout div's `@onmouseup` maps `MouseEventArgs.Button` 3 to Back and 4 to Forward (other buttons render nothing);
+none of them acts while an action runs or the discard, delete or another dialog, the palette or the quick switcher is
+shown. Its `@onmouseup:preventDefault` is set for every button, since Blazor can't prevent per button; a mouse up
+has no other default action in the web view, and preventing it keeps WebView2's own history navigation on the side
+buttons from reloading the page.
+
+## More actions menu
+
+**More actions menu (job 200):** the last top-bar button `button.page-menu-open` (three dots, `aria-label`/`title`
+`More actions`, `aria-haspopup="menu"`, `aria-expanded`) opens `div.page-menu[role=menu]` with a
+`.page-menu-backdrop`; it is one of the three mutually exclusive popovers. `TopBar` gets `[Parameter]
+IReadOnlyList<PageAction> PageActions` (empty: no button), `PageActionsDisabled` (`running` or an open
+Rename/New subpage/Move form) and `EventCallback<string> OnPageAction`. `PageAction(id, label, checked)` is a
+public record (a parameter type must be public); its id is the item's class, `checked` non-null makes a
+`menuitemcheckbox` with `aria-checked`. `Main.PageActionsFor(snapshot)` builds the list: none while a page
+(Triage, People, Tags, Settings, Appointment) is shown and with no note open; `end-day` then `standup` first on today's daily note (`DailyNote.NameFor(Snapshot.Today)`); for a plain note `rename`,
+`delete`, `history`, `new-subpage`, `move`, `open-external`, `export`, `share`, `mark-sensitive` (when supported); for a
+sensitive note `rename`, `delete`, `history`, `make-plain`, `lock`. `Main.RunPageAction(id)` (the bound handler)
+runs the chosen one. Keys in the menu (default prevented): opening focuses the first item, ArrowDown/ArrowUp
+move and wrap, Return or Space runs the focused item, Esc or Tab closes the menu and focuses the … button.
+
+## Quick capture
+
+**Quick capture:** the capture box is gone (job 198); capture is the palette's `/capture <text>` or the top bar's
+Capture popover (job 199). Both run `Main.CaptureAsync(string text)` (`Task<bool>`, true when Done; the only
+`Actions.CaptureText(` call in `Main.razor`): `CaptureHeld`, the `running` gate, `CaptureText`, the main status line
+and `Captured()`. `TopBar` gets it as `[Parameter] Func<string, Task<bool>> OnCapture` (a plain `Func`, so
+`CaptureAsync` calls `StateHasChanged` itself); Return in the popover awaits it and closes the popover and clears the
+field only on true, otherwise text and popover stay. The source rule "Actions only from event handlers" lets a method
+that calls `Actions` be called by another method only when that caller is itself a bound handler. It calls
+`DesktopActions.CaptureText(text)` once and answers in the main status line:
+`CaptureText` cleans the text with `Inbox.Clean` (empty: Refused `Type something to capture.`; over 1000: `A
+capture can be at most 1000 characters.`), refuses a sensitive inbox without any key-store call (`inbox is
+sensitive. Nothing was captured.`) and then calls `Inbox.Capture` with the injected local clock (`Func<DateTime>`
+constructor argument; `Program.cs` passes `() => DateTime.Now`, `DesktopFixture` `LocalNow`): Done `Captured.`
+and a refresh, `inbox is too large. Nothing was captured.`, `inbox kept changing on disk. Nothing was captured.`,
+or Failed `Can't write inbox. Nothing was captured.` (test hook `BeforeCaptureSave`, run before every save
+attempt). The palette's `/capture <text>` runs the same action and answers in the main status line (`/capture`
+alone: red `Type /capture <text>.`). It asks `Main.CaptureHeld` first:
+with the plain inbox note open and unsaved changes nothing is written and the line is red `Save <name> first.`
+After a capture `Main.Captured` calls `NoteEditor.ReloadAsync` when the inbox is open
+without unsaved changes: the note is read again and the page editor mounted with it, without taking the focus,
+so the new line shows and a later save is not refused as changed on disk; another open note is left alone.
+
+## Inbox triage
+
+**Inbox triage (job 179):** `TriagePanel` (`/triage`, argument ignored, or the `Triage` icon button in `NotesPanel`'s
+bar; `Main`'s `page`, a page under the top bar, hidden by the ×, Esc or opening a note or the current
+view) shows the first line of `DesktopState.Triage()` (`InboxTriage.Items`: every `- ` line; text without the
+`- `, a leading `yyyy-MM-dd HH:mm ` stamp, shown grey, and a final ` snooze:yyyy-MM-dd`; lines snoozed past today
+are left out and counted, due snoozed lines come first by day, then file order), `<n> left` and the buttons
+`Note (N)`, `Todo (T)`, `Delegate (W)` (job 243), `Add to note (A)`, `Drop (D)`, `Later (L)`; the keys n/t/w/a/d/l (any case, outside a text
+field, whose keys stop at the field) do the same, 1/2 pick Tomorrow/Next week in the Later form, Esc closes the
+form or the panel, Enter in a field submits, and after every Done the next line shows with the focus on the panel.
+Empty: grey `The inbox is empty.` plus ` <n> lines are snoozed.` (` 1 line is snoozed.`); a sensitive inbox: red
+`inbox is sensitive. Nothing to triage.` with no key-store call. The actions are `DesktopActions.TriageToNote`
+(title pre-filled, cut to 100; `# <Title>\n\n<text>\n` via `CreateWithText`), `TriageToTodo` (empty date: today),
+`TriageAppend` (name matched like `/open`; `- <text>\n` after a missing final newline, via `ReadForEdit` +
+`SaveIfUnchanged`; the inbox is refused with `Pick a note other than inbox.`; a sensitive target is read by the
+panel through `DesktopState.ReadSensitive`, re-sealed through the `SaveNote` path and closed in the session
+again afterwards unless it was held before), `TriageDrop(item, Confirmation?)` (ConfirmDialog `Drop this line?
+<text>`) and `TriageSnooze` (a day after today; the line is rewritten in place). Every target write first checks
+that the inbox still holds the exact line (else Refused `That line is no longer in the inbox. Nothing was
+done.`); the line is removed (`InboxTriage.Remove`, first equal line, other bytes, CRLF and BOM kept) only after
+the target was written, and when that fails the result is Failed/`LineKept` `Saved to <target>, but the line is
+still in the inbox.` (test hook `BeforeTriageRemove`). `Main.TriageHeld` (the panel's `Guard`) refuses with `Save
+<name> first.` while the open inbox or the open target has unsaved changes; `Main.Triaged` reloads an open clean
+inbox or target (a sensitive one through `ShowSavedAsync`).
+
+## Waiting for
+
+**Waiting for (job 243, Core `WaitingFor.cs`):** a todo whose text starts with `waiting: @[Full Name] <text>`
+(`WaitingFor.TryParse`: optional leading whitespace, `waiting:` ignoring ASCII case, optional spaces/tabs, then a
+valid `@[Name]` mention right there; `Person` normalized, `Rest` trimmed) is a waiting-for todo; its due date is the
+follow-up date and nothing else is stored (`todos.json`, `context.db` unchanged). `TodoPanel` leaves open ones out
+of `ul.todo-list` and shows them, same rows and order, in `section.waiting-for` (`h3` `Waiting for`,
+`ul.waiting-list`) below it, only with rows. `PersonView.Waiting` holds the open stored ones waiting on the person
+(`aliases.PersonKey`), left out of `OpenTodos`; `PersonPanel` shows them as `Waiting for` before `Open todos`.
+
+## Topics for the next 1:1
+
+**Topics for the next 1:1 (job 253, Core `TopicParser.cs`, `MeetingTopics.cs`):** a line outside fences that is
+optional spaces/tabs, optionally `-`/`*`/`+` and one space, optionally `LATER` or `NOW` and one space (job 602, before
+it `[ ]`), then `next:` (ASCII,
+ignoring case), optional spaces/tabs and an `@[Name]` mention right there (the `WaitingFor` rules) is a topic
+(`ParsedTopic(Line, Person, Text, Raw)`; text after the mention collapsed, trimmed, cut to 1000; empty or `DONE`:
+none). `TagIndex.Topics()` gives `NoteTopic(Note, Line, Person, Text, Raw)` rows; `MeetingTopics.For(topics,
+aliases, names)` keeps those whose person resolves (`PersonKey`) to one of `names`, ordered by that name's first
+position, then note ignoring case, then ordinal, then line. `MeetingTopics.Complete(store, topic, history?)`
+works like `NoteTodos.Complete` (same `NoteTodoResult` and texts) and rewrites the line to `TopicParser.DoneForm`:
+`LATER`/`NOW` → `DONE`, `- next:` → `- DONE next:`, bare `next:` → `- DONE next:` (indent kept). `PersonView.Topics` (never
+counted for `Kind`) shows in `PersonPanel` as `Topics` (`ul.person-todos.topics-list`, `li.topic`) before `Waiting
+for` (alone when there are no mentions); `AppointmentPageView.Topics` (`DesktopState.AppointmentPage`, the
+attendees, under the index lock) shows in `AppointmentPanel` as `section.topics` (`h3 Topics`, rows `Person: text`)
+above `h3 Notes`, only with rows and a readable index. Each row: `input.done` asks through `ConfirmDialog`
+(`Mark this topic done?`), then `DesktopActions.CompleteTopic(topic, confirmation)`; a non-Done result is the red
+the status bar; `button.topic-note` opens the note. `OpenMeetingNote` passes `DesktopState.TopicsFor(attendees)`
+to `MeetingNote.Ensure` when the note doesn't exist yet. The CLI is unchanged.

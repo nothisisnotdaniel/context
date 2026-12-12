@@ -28,7 +28,7 @@ public sealed class DailyNoteActionsTests : IDisposable
         Assert.Equal((ActionKind.Done, ActionReason.None, Name), (result.Kind, result.Reason, result.Text));
         Assert.Equal(
             Encoding.UTF8.GetBytes(
-                "# 2026-10-29\n\n## Appointments\n- 10:00-10:30 Standup (Room 1)\n\n## Todos\n- call Anna\n"),
+                "# 2026-10-29\n- ## Appointments\n  - 10:00-10:30 Standup (Room 1)\n- ## Todos\n  - call Anna\n"),
             File.ReadAllBytes(NotePath));
         Assert.Contains(data.State!.Snapshot!.Notes, n => n.Name == Name);
     }
@@ -64,7 +64,7 @@ public sealed class DailyNoteActionsTests : IDisposable
         Assert.Equal((ActionKind.Done, ActionReason.None, "2026-11-20"), (result.Kind, result.Reason, result.Text));
         Assert.Equal("2026-11-20", data.Actions.DailyNoteName(new DateOnly(2026, 11, 20)));
         Assert.Equal(
-            "# 2026-11-20\n\n## Appointments\n- 10:00-10:30 Planning\n\n## Todos\n- ship it\n",
+            "# 2026-11-20\n- ## Appointments\n  - 10:00-10:30 Planning\n- ## Todos\n  - ship it\n",
             File.ReadAllText(Path.Combine(data.Root, "2026-11-20.md")));
         Assert.False(File.Exists(NotePath));
         Assert.Contains(data.State!.Snapshot!.Notes, n => n.Name == "2026-11-20");

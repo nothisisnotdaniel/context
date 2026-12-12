@@ -23,7 +23,7 @@ internal enum PersonViewKind
 /// <summary>
 /// The data of a person page (<c>context person &lt;name&gt;</c> and the desktop person panel), with no rendering:
 /// the notes that mention the person with <c>@[...]</c>, the appointments that mention them or list them as an
-/// attendee, the open and done todos whose text mentions them, and the open note todos (<c>- { }</c> lines) whose
+/// attendee, the open and done todos whose text mentions them, and the open note todos (<c>- GLATER</c> / <c>- GNOW</c> lines) whose
 /// text mentions them. Everything is read from disk: the calendar files
 /// and the cached copy of the published calendar, never the network. All text in it (the name, note names,
 /// appointment titles and locations, file names, todo text) is raw outside text: every front end must clean it
@@ -141,7 +141,7 @@ internal sealed record PersonView
     public IReadOnlyList<NoteTopic> Topics { get; }
 
     /// <summary>
-    /// The open note todos (<c>- { }</c> lines, <see cref="TagIndex.NoteTodos"/>, job 487) whose text mentions the person
+    /// The open note todos (<c>- GLATER</c> / <c>- GNOW</c> lines, <see cref="TagIndex.NoteTodos"/>, job 487) whose text mentions the person
     /// with <c>@[...]</c> (resolved through the aliases), the person's own page included, sorted by due date (undated
     /// last), then note name ignoring case, then ordinal, then line. Empty when the index can't be read. They count for
     /// <see cref="Kind"/>.

@@ -12,6 +12,11 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
   </ItemGroup>
 
+  <!-- Job 580: the preset themes, read by ThemePresets as Context.Themes.<slug>.json. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Themes/*.json" LogicalName="Context.Themes.%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Context" Key="$(ContextPublicKey)" />
     <InternalsVisibleTo Include="Context.Tests" Key="$(ContextPublicKey)" />
