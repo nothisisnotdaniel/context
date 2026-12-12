@@ -695,6 +695,9 @@ internal sealed class DesktopActions
     /// <summary>The red line when the imported note can't be stored.</summary>
     public static string ImportSaveFailedText(string name) => $"Can't save {name}. Nothing changed.";
 
+    /// <summary>Job 616: the red line when the save before the window close threw; the window stays open.</summary>
+    public static string CloseSaveFailedText(string name) => $"Can't save {name}. The window stays open.";
+
     /// <summary>The line after an export.</summary>
     public static string ExportedText(string name, string path) => $"Exported {name} to {path}";
 

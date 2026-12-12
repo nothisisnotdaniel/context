@@ -3,6 +3,7 @@ using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.JSInterop;
 
 namespace Context.Tests;
 
@@ -2464,6 +2465,55 @@ public sealed class MainTests : IDisposable
         Assert.Equal(1, data.CloseCalls);
         Assert.Equal("# Plan\n\nElsewhere\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
         Assert.False(data.Guard.Closing());
+    }
+
+    // 616 AC-5: when the save before closing throws (the page's getMarkdown fails), the status line shows the fixed
+    // red text, nothing asks, the window stays open, nothing is written and the exception's message is never shown.
+    [Fact]
+    public async Task WindowClose_SaveThrows_ShowsRedLine_StaysOpen()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await js.Change(cut, "# Plan\n\nMine\n");
+        js.Fail("ContextEditor.getMarkdown", new JSException("secret-detail"));
+
+        Assert.True(data.Guard.Closing());
+
+        string text = DesktopActions.CloseSaveFailedText("Plan");
+        Assert.Equal("Can't save Plan. The window stays open.", text);
+        cut.WaitForAssertion(() => Assert.Equal(text, cut.Find(".main-status").TextContent), Wait);
+        Assert.Contains("red", cut.Find(".main-status").ClassList);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(0, data.CloseCalls);
+        Assert.Equal("# Plan\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.DoesNotContain("secret-detail", cut.Markup, StringComparison.Ordinal);
+    }
+
+    // 616 AC-6: once the editor's Markdown can be read again, the next close saves the new text and closes once.
+    [Fact]
+    public async Task WindowClose_SaveThrows_NextCloseSavesAndCloses()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await js.Change(cut, "# Plan\n\nMine\n");
+        js.Fail("ContextEditor.getMarkdown", new JSException("secret-detail"));
+        Assert.True(data.Guard.Closing());
+        string text = DesktopActions.CloseSaveFailedText("Plan");
+        cut.WaitForAssertion(() => Assert.Equal(text, cut.Find(".main-status").TextContent), Wait);
+
+        await js.Change(cut, "# Plan\n\nNew text\n");
+        Assert.True(data.Guard.Closing());
+
+        await data.Closed.WaitAsync(Wait);
+        Assert.Equal(1, data.CloseCalls);
+        Assert.Equal("# Plan\n\nNew text\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.False(data.Guard.Closing());
+        Assert.Equal(1, data.CloseCalls);
     }
 
     private static async Task ChooseFirstVersion(IRenderedComponent<Main> cut)

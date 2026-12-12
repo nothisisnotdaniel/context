@@ -15,7 +15,7 @@ public sealed class CloseGuardTests
         Assert.False(guard.Closing());
 
         int saves = 0;
-        guard.Attach(() => false, () => { saves++; return Task.FromResult(true); }, () => Task.CompletedTask);
+        guard.Attach(() => false, () => { saves++; return Task.FromResult(true); }, () => Task.CompletedTask, NoFail);
 
         Assert.False(guard.Closing());
         Assert.Equal((0, 0), (saves, closes));
@@ -34,7 +34,7 @@ public sealed class CloseGuardTests
             Interlocked.Increment(ref closes);
             closed.TrySetResult();
         });
-        guard.Attach(() => true, () => { saves++; return save.Task; }, () => { asks++; return Task.CompletedTask; });
+        guard.Attach(() => true, () => { saves++; return save.Task; }, () => { asks++; return Task.CompletedTask; }, NoFail);
 
         Assert.True(guard.Closing());
         Assert.True(guard.Closing());
@@ -58,7 +58,7 @@ public sealed class CloseGuardTests
         {
             asked.TrySetResult();
             return Task.CompletedTask;
-        });
+        }, NoFail);
 
         Assert.True(guard.Closing());
         await asked.Task.WaitAsync(Wait);
@@ -81,6 +81,7 @@ public sealed class CloseGuardTests
         guard.Attach(
             () => true,
             () => ++saves == 1 ? Task.FromException<bool>(new InvalidOperationException("page gone")) : second.Task,
+            () => Task.CompletedTask,
             () => Task.CompletedTask);
 
         Assert.True(guard.Closing());
@@ -96,11 +97,147 @@ public sealed class CloseGuardTests
     public void Detach_ThenClosing_Proceeds()
     {
         CloseGuard guard = new CloseGuard(() => closes++);
-        guard.Attach(() => true, () => Task.FromResult(true), () => Task.CompletedTask);
+        guard.Attach(() => true, () => Task.FromResult(true), () => Task.CompletedTask, NoFail);
 
         guard.Detach();
 
         Assert.False(guard.Closing());
         Assert.Equal(0, closes);
     }
+
+    // 616 AC-1: a save that throws calls the failed callback once; nothing asks and nothing closes.
+    [Fact]
+    public async Task Closing_SaveThrows_CallsFailedOnce_NoAskNoClose()
+    {
+        TaskCompletionSource failedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int asks = 0;
+        int fails = 0;
+        CloseGuard guard = new CloseGuard(() => Interlocked.Increment(ref closes));
+        guard.Attach(
+            () => true,
+            () => Task.FromException<bool>(new InvalidOperationException("page gone")),
+            () => { Interlocked.Increment(ref asks); return Task.CompletedTask; },
+            () =>
+            {
+                Interlocked.Increment(ref fails);
+                failedSignal.TrySetResult();
+                return Task.CompletedTask;
+            });
+
+        Assert.True(guard.Closing());
+        await failedSignal.Task.WaitAsync(Wait);
+
+        Assert.Equal((1, 0, 0), (fails, asks, closes));
+    }
+
+    // 616 AC-2: a false save asks and never calls failed.
+    [Fact]
+    public async Task Closing_SaveFalse_AsksNotFailed()
+    {
+        TaskCompletionSource asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int fails = 0;
+        CloseGuard guard = new CloseGuard(() => Interlocked.Increment(ref closes));
+        guard.Attach(
+            () => true,
+            () => Task.FromResult(false),
+            () => { asked.TrySetResult(); return Task.CompletedTask; },
+            () => { Interlocked.Increment(ref fails); return Task.CompletedTask; });
+
+        Assert.True(guard.Closing());
+        await asked.Task.WaitAsync(Wait);
+
+        Assert.Equal((0, 0), (fails, closes));
+    }
+
+    // 616 AC-2: a true save closes once and calls neither ask nor failed.
+    [Fact]
+    public async Task Closing_SaveTrue_ClosesOnce_NoAskNoFailed()
+    {
+        TaskCompletionSource closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int asks = 0;
+        int fails = 0;
+        CloseGuard guard = new CloseGuard(() =>
+        {
+            Interlocked.Increment(ref closes);
+            closed.TrySetResult();
+        });
+        guard.Attach(
+            () => true,
+            () => Task.FromResult(true),
+            () => { Interlocked.Increment(ref asks); return Task.CompletedTask; },
+            () => { Interlocked.Increment(ref fails); return Task.CompletedTask; });
+
+        Assert.True(guard.Closing());
+        await closed.Task.WaitAsync(Wait);
+
+        Assert.Equal((1, 0, 0), (closes, asks, fails));
+    }
+
+    // 616 AC-3: a failed callback that throws (or returns a faulted task) escapes nowhere, nothing closes, and the
+    // next close starts a new save.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Closing_FailedCallbackThrows_NothingEscapes_NextCloseSavesAgain(bool throwsAtOnce)
+    {
+        TaskCompletionSource failedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource secondSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> second = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int saves = 0;
+        CloseGuard guard = new CloseGuard(() => Interlocked.Increment(ref closes));
+        guard.Attach(
+            () => true,
+            () =>
+            {
+                if (Interlocked.Increment(ref saves) == 1)
+                {
+                    return Task.FromException<bool>(new InvalidOperationException("page gone"));
+                }
+
+                secondSave.TrySetResult();
+                return second.Task;
+            },
+            () => Task.CompletedTask,
+            () =>
+            {
+                failedSignal.TrySetResult();
+                if (throwsAtOnce)
+                {
+                    throw new InvalidOperationException("callback gone");
+                }
+
+                return Task.FromException(new ObjectDisposedException("page"));
+            });
+
+        Assert.True(guard.Closing());
+        await failedSignal.Task.WaitAsync(Wait);
+
+        // The save and the callback fault without waiting, so the first try has ended once Closing returned.
+        Assert.True(guard.Closing());
+        await secondSave.Task.WaitAsync(Wait);
+        Assert.Equal(2, saves);
+        Assert.Equal(0, closes);
+        second.SetResult(false);
+    }
+
+    // 616 AC-4: after Detach a close goes on and failed is never called.
+    [Fact]
+    public void Detach_ThenClosing_NeverCallsFailed()
+    {
+        int saves = 0;
+        int fails = 0;
+        CloseGuard guard = new CloseGuard(() => closes++);
+        guard.Attach(
+            () => true,
+            () => { saves++; return Task.FromException<bool>(new InvalidOperationException("page gone")); },
+            () => Task.CompletedTask,
+            () => { fails++; return Task.CompletedTask; });
+
+        guard.Detach();
+
+        Assert.False(guard.Closing());
+        Assert.Equal((0, 0, 0), (saves, fails, closes));
+    }
+
+    private static Task NoFail() => Task.CompletedTask;
 }

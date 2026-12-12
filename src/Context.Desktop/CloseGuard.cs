@@ -4,7 +4,8 @@ namespace Context;
 /// Asked by the window's closing handler (<see cref="Closing"/>): with unsaved changes in the open note it cancels the
 /// close and runs the save asynchronously (never blocking the window thread on the Blazor dispatcher). When the save
 /// leaves nothing unsaved it calls the close action once; otherwise <c>Main</c> asks <c>Discard changes to
-/// &lt;name&gt;?</c> and calls <see cref="Discard"/> on Discard. One per app (a singleton).
+/// &lt;name&gt;?</c> and calls <see cref="Discard"/> on Discard; when the save throws, <c>Main</c> shows a red line and the
+/// window stays open (job 616). One per app (a singleton).
 /// </summary>
 internal sealed class CloseGuard
 {
@@ -13,6 +14,7 @@ internal sealed class CloseGuard
     private Func<bool>? hasUnsaved;
     private Func<Task<bool>>? saveFirst;
     private Func<Task>? askDiscard;
+    private Func<Task>? saveFailed;
     private bool allowed;
     private bool saving;
 
@@ -25,15 +27,16 @@ internal sealed class CloseGuard
     /// <summary>
     /// Wires the guard to the page: <paramref name="unsaved"/> tells (without waiting) whether the open note has
     /// unsaved changes or a save pending, <paramref name="save"/> saves first (true when nothing unsaved is left) and
-    /// <paramref name="ask"/> shows the discard question.
+    /// <paramref name="ask"/> shows the discard question and <paramref name="failed"/> shows that a save threw.
     /// </summary>
-    public void Attach(Func<bool> unsaved, Func<Task<bool>> save, Func<Task> ask)
+    public void Attach(Func<bool> unsaved, Func<Task<bool>> save, Func<Task> ask, Func<Task> failed)
     {
         lock (gate)
         {
             hasUnsaved = unsaved;
             saveFirst = save;
             askDiscard = ask;
+            saveFailed = failed;
         }
     }
 
@@ -45,6 +48,7 @@ internal sealed class CloseGuard
             hasUnsaved = null;
             saveFirst = null;
             askDiscard = null;
+            saveFailed = null;
         }
     }
 
@@ -56,9 +60,11 @@ internal sealed class CloseGuard
     {
         Func<Task<bool>> save;
         Func<Task> ask;
+        Func<Task> failed;
         lock (gate)
         {
-            if (allowed || hasUnsaved is not { } unsaved || saveFirst is null || askDiscard is null || !unsaved())
+            if (allowed || hasUnsaved is not { } unsaved || saveFirst is null || askDiscard is null || saveFailed is null
+                || !unsaved())
             {
                 return false;
             }
@@ -71,29 +77,44 @@ internal sealed class CloseGuard
             saving = true;
             save = saveFirst;
             ask = askDiscard;
+            failed = saveFailed;
         }
 
-        _ = SaveThenCloseAsync(save, ask);
+        _ = SaveThenCloseAsync(save, ask, failed);
         return true;
     }
 
     /// <summary>The user chose Discard in the close question: the window closes without saving.</summary>
     public void Discard() => CloseNow();
 
-    private async Task SaveThenCloseAsync(Func<Task<bool>> save, Func<Task> ask)
+    private async Task SaveThenCloseAsync(Func<Task<bool>> save, Func<Task> ask, Func<Task> failed)
     {
         bool saved = false;
+        bool threw = false;
         try
         {
             saved = await save();
-            if (!saved)
+        }
+        catch (Exception)
+        {
+            // The save threw (job 616): the window stays open and the page says so below.
+            threw = true;
+        }
+
+        try
+        {
+            if (threw)
+            {
+                await failed();
+            }
+            else if (!saved)
             {
                 await ask();
             }
         }
         catch (Exception)
         {
-            // The page is gone or the save threw; the window stays open and nothing is lost by closing it later.
+            // The page is gone or its callback threw; the window stays open and nothing is lost by closing it later.
         }
         finally
         {
