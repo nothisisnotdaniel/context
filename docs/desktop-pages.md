@@ -54,7 +54,7 @@ value); each change shows at once through `OnThemePreview` (`ThemePreview`) and 
 cardColours})` with only the checked overrides (the plain one-argument call when there are none); `theme.js`
 builds a constructed stylesheet from the sixteen known keys and `#rrggbb` values only (`themeCss`), adopted after
 `app.css` with the theme's own selectors (Cream: also the card and the top-bar/collapsed-rail blocks), and drops it
-for a built-in theme. Yellow `p.theme-contrast` lines warn of pairs below 4.5:1 (`ThemeColours.ContrastWarnings`;
+for a built-in theme. `p.theme-contrast` lines (text in `--text`, so a weak yellow never hides them; a `--yellow` left bar and a `--yellow` warning sign before the text, job 612) warn of pairs below 4.5:1 (`ThemeColours.ContrastWarnings`;
 job 583 adds sidebar text, todo text, red and yellow pairs; job 564: each line has a left border in `--yellow`;
 Save still works). `Save` runs `CreateTheme` (new, then chosen) or `SaveTheme` (existing; only the keys that differ
 from the base are written); `Cancel` writes nothing and `OnThemeChanged` puts the saved theme back. While previewing
