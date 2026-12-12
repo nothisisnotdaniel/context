@@ -31,6 +31,20 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
         resolvedRoot = CheckedPath(original, directory: true);
     }
 
+    /// <summary>
+    /// The real-path reader of the Logseq-notation backup (job 602): a folder's path read from its verified handle
+    /// (a data folder that is itself a link is followed first), an open file's from its handle
+    /// (<see cref="CheckedPath"/>).
+    /// </summary>
+    internal static RealPathReader RealPaths { get; } = new RealPathReader(
+        folder =>
+        {
+            string real = Directory.ResolveLinkTarget(folder, returnFinalTarget: true)?.FullName ?? folder;
+            using JournalDirectory bound = Bind(real) ?? throw Ineligible();
+            return bound.resolvedRoot;
+        },
+        file => CheckedPath(file, directory: false));
+
     public static JournalDirectory? Bind(string root) => Bind(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), null);
 
     private static JournalDirectory? Bind(string root, JournalDirectory? parent)

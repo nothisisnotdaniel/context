@@ -120,8 +120,9 @@ internal static class TodoMarkerConversion
     /// converted first; with a <paramref name="backupName"/> (a folder in <see cref="FolderName"/>) the bytes of each
     /// note about to change are then copied there under the note's path relative to the root, and when any copy fails
     /// no note is changed and no record is written (<see cref="TodoMarkerConversionResult.BackupFailed"/>). Then the
-    /// notes are saved. <paramref name="beforeBackupOpen"/> (tests only) runs with each copy's path after its link
-    /// check, before the copy is opened.
+    /// notes are saved. <paramref name="realPaths"/> checks where each open copy really is (see the backup below);
+    /// <paramref name="beforeBackupOpen"/> and <paramref name="afterBackupOpen"/> (tests only) run with each copy's
+    /// path after its link check, just before and just after the copy is opened.
     /// </summary>
     internal static TodoMarkerConversionResult Run(
         NoteStore store,
@@ -131,7 +132,9 @@ internal static class TodoMarkerConversion
         string recordName,
         Converter convert,
         string? backupName,
-        Action<string>? beforeBackupOpen = null)
+        RealPathReader? realPaths = null,
+        Action<string>? beforeBackupOpen = null,
+        Action<string>? afterBackupOpen = null)
     {
         string record = Path.Combine(store.Root, FolderName, recordName);
         if (!Directory.Exists(store.Root) || File.Exists(record) || Directory.Exists(record) || IsLink(record))
@@ -165,7 +168,8 @@ internal static class TodoMarkerConversion
             }
         }
 
-        if (backupName is not null && pending.Count > 0 && !Backup(store.Root, backupName, pending, beforeBackupOpen))
+        if (backupName is not null && pending.Count > 0
+            && !Backup(store.Root, backupName, pending, realPaths, beforeBackupOpen, afterBackupOpen))
         {
             return new TodoMarkerConversionResult(false, 0, 0, [], backupFailed: true);
         }
@@ -335,15 +339,21 @@ internal static class TodoMarkerConversion
     // Copies the original bytes of every pending note to <root>/.migrations/<backupName>/<note path relative to root>
     // (folders and files private; an existing copy, left by an earlier run that failed, is deleted and written anew).
     // False when any copy fails or a folder or file on the way is a link (a copy must never be written outside the data
-    // folder). The links are checked before the open and again after it, before any byte is written: the copy is
-    // created new (CreateNew never follows a link put in its place), and a folder on the way that became a link in
-    // between fails the backup with nothing written.
+    // folder). The copy is created new (CreateNew never follows a link put in its place). Then, before any note byte
+    // is written: with realPaths, the open copy's real path, read from its handle, must be the expected one below the
+    // data folder's real path, so a folder on the way swapped for a link (and maybe back) around the open fails the
+    // backup, and the empty file it made there is removed again. Without realPaths (the CLI on macOS and Windows) the
+    // links on the way are checked again by name instead, which a swap back before that check can still pass.
     private static bool Backup(
-        string root, string backupName, IReadOnlyList<Pending> pending, Action<string>? beforeOpen)
+        string root, string backupName, IReadOnlyList<Pending> pending, RealPathReader? realPaths,
+        Action<string>? beforeOpen, Action<string>? afterOpen)
     {
         string folder = Path.Combine(root, FolderName, backupName);
         try
         {
+            string? realFolder = realPaths is null
+                ? null
+                : Path.Combine(realPaths.Folder(root), FolderName, backupName);
             foreach (Pending item in pending)
             {
                 string relative = Path.GetRelativePath(root, item.Note.Path);
@@ -362,9 +372,23 @@ internal static class TodoMarkerConversion
                 File.Delete(target);
                 beforeOpen?.Invoke(target);
                 using FileStream copy = PrivateFile.OpenNew(target);
-                if (HasLink(root, target))
+                afterOpen?.Invoke(target);
+                if (realPaths is null || realFolder is null)
                 {
-                    return false;
+                    if (HasLink(root, target))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    string actual = realPaths.File(copy.SafeFileHandle);
+                    if (!RealPathReader.Same(actual, Path.Combine(realFolder, relative)))
+                    {
+                        copy.Dispose();
+                        RemoveStray(actual);
+                        return false;
+                    }
                 }
 
                 copy.Write(item.Original);
@@ -376,6 +400,23 @@ internal static class TodoMarkerConversion
             or NotSupportedException)
         {
             return false;
+        }
+    }
+
+    // Deletes the empty file the backup created at a place it must not write to; anything else there stays.
+    private static void RemoveStray(string path)
+    {
+        try
+        {
+            FileInfo stray = new FileInfo(path);
+            if (stray.Exists && stray.LinkTarget is null && stray.Length == 0)
+            {
+                stray.Delete();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best effort: the backup has failed either way.
         }
     }
 

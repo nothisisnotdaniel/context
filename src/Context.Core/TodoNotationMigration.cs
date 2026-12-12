@@ -69,10 +69,20 @@ internal static class TodoNotationMigration
     /// in between keeps its bytes and is listed as skipped; the previous text becomes a version in
     /// <paramref name="history"/>; the record is written also when notes were skipped. Never throws for a read or write
     /// failure. The notes about to change are first copied to <see cref="BackupPath"/>; when a copy fails no note
-    /// changes, no record is written and <see cref="TodoMarkerConversionResult.BackupFailed"/> is true.
+    /// changes, no record is written and <see cref="TodoMarkerConversionResult.BackupFailed"/> is true. Each copy's
+    /// real path is checked with <see cref="RealPathReader.Managed"/> (Linux only; elsewhere by name).
     /// </summary>
     public static TodoMarkerConversionResult Run(NoteStore store, NoteHistory history, Func<DateTime> utcNow) =>
-        Run(store, history, utcNow, null);
+        Run(store, history, utcNow, RealPathReader.Managed);
+
+    /// <summary>
+    /// Like <see cref="Run(NoteStore, NoteHistory, Func{DateTime})"/>, checking each copy's real path with
+    /// <paramref name="realPaths"/> (the desktop's native reader); <c>null</c> checks the links by name only.
+    /// </summary>
+    internal static TodoMarkerConversionResult Run(
+        NoteStore store, NoteHistory history, Func<DateTime> utcNow, RealPathReader? realPaths) =>
+        TodoMarkerConversion.Run(
+            store, history, utcNow, null, RecordName, TodoNotation.Convert, BackupName, realPaths);
 
     /// <summary>
     /// Like <see cref="Run(NoteStore, NoteHistory, Func{DateTime})"/>; <paramref name="beforeSave"/> runs with the
@@ -80,5 +90,6 @@ internal static class TodoNotationMigration
     /// </summary>
     internal static TodoMarkerConversionResult Run(
         NoteStore store, NoteHistory history, Func<DateTime> utcNow, Action<string>? beforeSave) =>
-        TodoMarkerConversion.Run(store, history, utcNow, beforeSave, RecordName, TodoNotation.Convert, BackupName);
+        TodoMarkerConversion.Run(
+            store, history, utcNow, beforeSave, RecordName, TodoNotation.Convert, BackupName, RealPathReader.Managed);
 }

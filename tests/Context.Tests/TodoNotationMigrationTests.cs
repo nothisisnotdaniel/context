@@ -406,7 +406,7 @@ public sealed class TodoNotationMigrationTests : IDisposable
         File.WriteAllText(victim, "keep");
         Write("A", Utf8("- [ ] one\n"));
 
-        TodoMarkerConversionResult result = RunWithBackupHook(target => File.CreateSymbolicLink(target, victim));
+        TodoMarkerConversionResult result = RunWithBackupHooks(target => File.CreateSymbolicLink(target, victim));
 
         Assert.True(result.BackupFailed);
         Assert.Equal("keep", File.ReadAllText(victim));
@@ -415,7 +415,8 @@ public sealed class TodoNotationMigrationTests : IDisposable
     }
 
     // PR #33 nit (review-security 2): a backup folder swapped for a link after the link check, before the open, fails
-    // the backup once the copy is open, before any byte of the note is written outside the data folder.
+    // the backup before any byte of the note is written outside the data folder (with a real-path reader, the empty
+    // file is removed too).
     [Fact]
     public void Run_BackupFolderBecomesLinkBeforeOpen_NoteBytesNotWritten()
     {
@@ -429,7 +430,7 @@ public sealed class TodoNotationMigrationTests : IDisposable
         string backup = TodoNotationMigration.BackupPath(root);
         Write("A", Utf8("- [ ] one\n"));
 
-        TodoMarkerConversionResult result = RunWithBackupHook(_ =>
+        TodoMarkerConversionResult result = RunWithBackupHooks(_ =>
         {
             Directory.Delete(backup, recursive: true);
             Directory.CreateSymbolicLink(backup, outside);
@@ -439,6 +440,46 @@ public sealed class TodoNotationMigrationTests : IDisposable
         Assert.All(Directory.GetFiles(outside), f => Assert.Empty(File.ReadAllBytes(f)));
         Assert.Equal(Utf8("- [ ] one\n"), File.ReadAllBytes(PathOf("A")));
         Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
+    }
+
+    // PR #33 nit (pr-nits review-security 1): when the open copy's real path, read from its handle, is not the
+    // expected one, the backup fails before any note byte is written and the empty file it made there is removed.
+    [Fact]
+    public void Run_CopyRealPathElsewhere_FailsAndRemovesTheEmptyFile()
+    {
+        string outside = Path.Combine(root, "outside-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outside);
+        string stray = Path.Combine(outside, "A.md");
+        Write("A", Utf8("- [ ] one\n"));
+        RealPathReader elsewhere = new RealPathReader(folder => folder, _ =>
+        {
+            File.WriteAllBytes(stray, []);
+            return stray;
+        });
+
+        TodoMarkerConversionResult result = TodoMarkerConversion.Run(store, history, () => Now, null,
+            TodoNotationMigration.RecordName, TodoNotation.Convert, TodoNotationMigration.BackupName, elsewhere);
+
+        Assert.True(result.BackupFailed);
+        Assert.False(File.Exists(stray));
+        Assert.Equal(Utf8("- [ ] one\n"), File.ReadAllBytes(PathOf("A")));
+        Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
+    }
+
+    // The real path check passes for a copy where it belongs, so the note converts.
+    [Fact]
+    public void Run_CopyRealPathAsExpected_Converts()
+    {
+        Write("A", Utf8("- [ ] one\n"));
+        string copy = Path.Combine(TodoNotationMigration.BackupPath(root), "A.md");
+        RealPathReader same = new RealPathReader(folder => folder, _ => copy);
+
+        TodoMarkerConversionResult result = TodoMarkerConversion.Run(store, history, () => Now, null,
+            TodoNotationMigration.RecordName, TodoNotation.Convert, TodoNotationMigration.BackupName, same);
+
+        Assert.False(result.BackupFailed);
+        Assert.Equal(Utf8("- [ ] one\n"), File.ReadAllBytes(copy));
+        Assert.Equal(Utf8("- LATER one\n"), File.ReadAllBytes(PathOf("A")));
     }
 
     // An earlier copy left by a failed run is replaced by the note's current bytes.
@@ -457,9 +498,9 @@ public sealed class TodoNotationMigrationTests : IDisposable
         Assert.Equal(a, File.ReadAllBytes(copy));
     }
 
-    private TodoMarkerConversionResult RunWithBackupHook(Action<string> beforeBackupOpen) =>
+    private TodoMarkerConversionResult RunWithBackupHooks(Action<string> beforeBackupOpen) =>
         TodoMarkerConversion.Run(store, history, () => Now, null, TodoNotationMigration.RecordName,
-            TodoNotation.Convert, TodoNotationMigration.BackupName, beforeBackupOpen);
+            TodoNotation.Convert, TodoNotationMigration.BackupName, RealPathReader.Managed, beforeBackupOpen);
 
     // AC-4: a carried "[>]" line stays byte for byte, also next to a converted line.
     [Theory]

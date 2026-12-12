@@ -1451,7 +1451,8 @@ internal sealed class DesktopActions
     /// <summary>
     /// The one-off todo marker conversion (job 329), called only by <c>Program.cs</c>, once at start before the todo
     /// migrate, the watcher and the first refresh: <see cref="TodoMarkerConversion.Run(NoteStore, NoteHistory, Func{DateTime})"/>
-    /// and then <see cref="TodoNotationMigration.Run(NoteStore, NoteHistory, Func{DateTime})"/> (job 602) with
+    /// and then <see cref="TodoNotationMigration.Run(NoteStore, NoteHistory, Func{DateTime})"/> (job 602; each backup
+    /// copy's real path checked with <see cref="JournalDirectory.RealPaths"/>) with
     /// <see cref="DesktopState.HistoryStore"/>, so every converted note keeps its old bytes as a version. Nothing
     /// changed and nothing skipped (or the record already there): Done/<see cref="ActionReason.Unchanged"/> with no
     /// text and nothing offered. Otherwise the text is the report (<see cref="TodoMarkerConversion.Report"/>, then
@@ -3939,7 +3940,8 @@ internal sealed class DesktopActions
         TodoMarkerConversionResult converted =
             TodoMarkerConversion.Run(notes, state.HistoryStore, () => localNow().ToUniversalTime());
         TodoMarkerConversionResult logseq =
-            TodoNotationMigration.Run(notes, state.HistoryStore, () => localNow().ToUniversalTime());
+            TodoNotationMigration.Run(
+                notes, state.HistoryStore, () => localNow().ToUniversalTime(), JournalDirectory.RealPaths);
         List<string> report = [.. TodoMarkerConversion.Report(converted, DesktopText.OneLine)];
         report.AddRange(TodoNotationMigration.Report(logseq, DesktopText.OneLine));
         if (report.Count == 0)

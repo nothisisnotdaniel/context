@@ -242,8 +242,11 @@ Read this before you change how notes, subpages, templates, attachments or todos
     **Backup** (round 2): every note is read and converted first; then the bytes of every note about to change are
     copied, byte for byte, to `<root>/.migrations/todo-logseq-backup/<note path relative to root>` (`.md`, sub pages
     in their folders; folders 0700, files 0600 via `PrivateFile`; an existing copy from a failed run is deleted and
-    created new with `CreateNew`, which follows no link; the links on the way are checked before the open and again
-    after it, before any byte is written);
+    created new with `CreateNew`, which follows no link; then, before any byte is written, the open copy's real path,
+    read from its handle through a `RealPathReader`, must be `<real data folder>/.migrations/todo-logseq-backup/<path>`,
+    else the backup fails and the empty file it made there is deleted; the desktop passes `JournalDirectory.RealPaths`
+    (native, every OS), the CLI Core's managed reader (Linux, `/proc/self/fd`); the CLI on macOS and Windows has none
+    and checks the links on the way again by name after the open);
     unchanged, skipped and `.ctxs` notes are not copied. Only then are the notes saved. When any copy fails (a link on
     the way, a file in place of a folder, no space, no permission) no note changes and no record is written
     (`TodoMarkerConversionResult.BackupFailed`), the report is `TodoNotationMigration.BackupFailedText` (`Can't copy
