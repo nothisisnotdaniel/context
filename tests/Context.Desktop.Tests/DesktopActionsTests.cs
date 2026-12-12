@@ -198,7 +198,7 @@ public sealed class DesktopActionsTests : IDisposable
     }
 
     // context.db* is the tag index the state's refresh keeps; it is not user data.
-    private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+    private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName, TodoStore.LockFileName);
 
     // 287 AC-6: AddMeetingTodo stores the trimmed text due on the appointment's date, tied to it; the result's NextDue
     // is that date.
