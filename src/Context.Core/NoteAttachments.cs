@@ -760,6 +760,7 @@ internal sealed class NoteAttachments
             }
 
             NoteStore.RemoveIfEmpty(oldFolder);
+            notes.RemoveOldLevel(source.Path, null);
         }
         catch (Exception)
         {
@@ -891,6 +892,7 @@ internal sealed class NoteAttachments
         edit.RemoveEmpty(Folder(source));
         edit.RemoveEmpty(NoteHistory.FolderFor(source.Path));
         edit.RemoveEmpty(Path.GetDirectoryName(NoteHistory.FolderFor(source.Path))!);
+        notes.RemoveOldLevel(source.Path, edit);
         return moved;
 
         void BeginStep(string step)

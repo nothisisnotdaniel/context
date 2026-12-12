@@ -1536,6 +1536,54 @@ public sealed class MainTests : IDisposable
             Wait);
     }
 
+    // How often the element held in TComponent's ElementReference field was given the focus so far.
+    private int FocusCount<TComponent>(IRenderedComponent<Main> cut, string field)
+        where TComponent : IComponent
+    {
+        string id = ElementRefs.Id<TComponent, Main>(cut, field);
+        return data.JsCalls().Count(i => i.Identifier == "Blazor._internal.domWrapper.focus"
+            && i.Arguments[0] is ElementReference r && r.Id == id);
+    }
+
+    // 617 AC-9: Move to the parent the note already has is Done (Unchanged): the field closes and the focus goes back to
+    // the More actions button.
+    [Fact]
+    public async Task Move_Unchanged_FocusesMenuButton()
+    {
+        WriteMeetings();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Meetings/Meeting 1");
+        await ChooseAsync(cut, "move");
+        AssertFocused<Main>(cut, "moveField");
+
+        await StaleClick.KeyDownAsync(cut, ".note-toolbar .move-parent", new KeyboardEventArgs { Key = "Enter" });
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".move-parent")), Wait);
+        Assert.True(File.Exists(Path.Combine(data.Root, "Meetings", "Meeting 1.md")));
+        AssertFocused<TopBar>(cut, "menuButton");
+    }
+
+    // 617 AC-8: a NoteChangedException from the store's re-check shows NoteChangedText as a red line; the field stays.
+    [Fact]
+    public async Task NewSubpage_NoteChanged_RedLineKeepsField()
+    {
+        WriteMeetings();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Meetings");
+        data.Notes!.BeforeChildWrite = () => throw new NoteChangedException("Meetings");
+        await ChooseAsync(cut, "new-subpage");
+        await StaleClick.InputAsync(cut, ".subpage-title", new ChangeEventArgs { Value = "Meeting 2" });
+
+        await StaleClick.KeyDownAsync(cut, ".note-toolbar .subpage-title", new KeyboardEventArgs { Key = "Enter" });
+
+        cut.WaitForAssertion(() => Assert.Equal(DesktopActions.NoteChangedText("Meetings"), cut.Find(".main-status").TextContent), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        Assert.Equal("Meeting 2", cut.Find(".subpage-title").GetAttribute("value"));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Meetings", "Meeting 2.md")));
+    }
+
     // 152 AC-14: a subpage shows the breadcrumb above the toolbar; a top-level note shows none.
     [Fact]
     public async Task Breadcrumb_ChildOnly_AncestorsAsButtons_CurrentAsText()
@@ -1914,6 +1962,8 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Created Meetings/Meeting 2", cut.Find(".main-status").TextContent);
         Assert.True(cut.Find(".main-status").ClassList.Contains("accent"));
         Assert.Empty(cut.FindAll(".subpage-title"));
+        // 617 AC-9: the focus goes back to the More actions button.
+        AssertFocused<TopBar>(cut, "menuButton");
         cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".notes-region button.name"), b => b.GetAttribute("title") == "Meetings/Meeting 2"), Wait);
     }
 
@@ -1929,13 +1979,18 @@ public sealed class MainTests : IDisposable
         await Open(cut, js, "Meetings");
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
         await ChooseAsync(cut, "new-subpage");
+        AssertFocused<Main>(cut, "subpageField");
         await StaleClick.InputAsync(cut, ".subpage-title", new ChangeEventArgs { Value = "meeting 1" });
+        int menuFocus = FocusCount<TopBar>(cut, "menuButton");
 
         await StaleClick.KeyDownAsync(cut, ".note-toolbar .subpage-title", new KeyboardEventArgs { Key = "Enter" });
 
         Assert.Equal("Note Meetings/meeting 1 already exists.", cut.Find(".main-status").TextContent);
         Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
         Assert.Equal("meeting 1", cut.Find(".subpage-title").GetAttribute("value"));
+        // 617 AC-9: a refusal keeps the field and does not move the focus to the menu button.
+        await cut.InvokeAsync(() => { });
+        Assert.Equal(menuFocus, FocusCount<TopBar>(cut, "menuButton"));
 
         if (esc)
         {
@@ -1949,6 +2004,8 @@ public sealed class MainTests : IDisposable
         Assert.Empty(cut.FindAll(".subpage-title"));
         Assert.Empty(cut.FindAll(".note-toolbar"));
         Assert.False(cut.Find("button.page-menu-open").HasAttribute("disabled"));
+        // 617 AC-9: Esc or Cancel gives the focus back to the More actions button.
+        AssertFocused<TopBar>(cut, "menuButton");
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
     }
 
@@ -2004,6 +2061,8 @@ public sealed class MainTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal("Meeting 1", cut.Find(".note-title").TextContent), Wait);
         Assert.Equal("Moved to Archive/Meeting 1", cut.Find(".main-status").TextContent);
         Assert.Empty(cut.FindAll(".move-parent"));
+        // 617 AC-9: the focus goes back to the More actions button.
+        AssertFocused<TopBar>(cut, "menuButton");
     }
 
     // 152 AC-16: an empty field moves to the top level; a top-level note's field starts empty.
@@ -2056,6 +2115,8 @@ public sealed class MainTests : IDisposable
         Assert.Empty(cut.FindAll(".move-parent"));
         Assert.Equal("Archive", cut.Find(".note-title").TextContent);
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+        // 617 AC-9: Esc or Cancel gives the focus back to the More actions button.
+        AssertFocused<TopBar>(cut, "menuButton");
     }
 
     // 152 AC-16: Rename of a subpage prefills its title and reopens it under the new full name.

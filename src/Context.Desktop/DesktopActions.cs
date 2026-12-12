@@ -496,6 +496,12 @@ internal sealed class DesktopActions
     /// <summary>The red line when the note to rename, delete or open is gone.</summary>
     public static string NoteMissingText(string name) => $"{name} no longer exists. Nothing was done.";
 
+    /// <summary>
+    /// The red line when the store's re-check right before a write, move or delete found the note or a folder on the way
+    /// changed (<see cref="NoteChangedException"/>, job 617).
+    /// </summary>
+    public static string NoteChangedText(string name) => $"{name} changed on disk while Context was changing it. Check it and try again.";
+
     /// <summary>The red line when a rename fails.</summary>
     public static string RenameFailedText(string name) => $"Can't rename {name}. Nothing was done.";
 
@@ -4309,6 +4315,10 @@ internal sealed class DesktopActions
         {
             return RecoveryFailed($"rename {reference.Name}", recovery);
         }
+        catch (NoteChangedException)
+        {
+            return Failed(ActionReason.WriteFailed, NoteChangedText(reference.Name));
+        }
         catch (Exception)
         {
             return Failed(ActionReason.WriteFailed, RenameFailedText(reference.Name));
@@ -4648,6 +4658,10 @@ internal sealed class DesktopActions
         catch (NoteExistsException e)
         {
             return Refused(ActionReason.Exists, ExistsText(e.Name));
+        }
+        catch (NoteChangedException)
+        {
+            return Failed(ActionReason.WriteFailed, NoteChangedText(parent.Name));
         }
         catch (ArgumentException)
         {
@@ -5125,6 +5139,11 @@ internal sealed class DesktopActions
         {
             return RecoveryFailed($"move {reference.Name}", recovery);
         }
+        catch (Exception e) when (e is NoteChangedException || e.InnerException is NoteChangedException)
+        {
+            // Also when the attachments' move gave up because the note's own move found it changed.
+            return Failed(ActionReason.WriteFailed, NoteChangedText(reference.Name));
+        }
         catch (AttachmentMoveException)
         {
             return Failed(ActionReason.WriteFailed, AttachmentsMoveFailedText(reference.Name));
@@ -5198,6 +5217,10 @@ internal sealed class DesktopActions
         catch (JournalDirectory.Edit.RecoveryFailure recovery)
         {
             return RecoveryFailed($"delete {reference.Name}", recovery);
+        }
+        catch (NoteChangedException)
+        {
+            return Failed(ActionReason.WriteFailed, NoteChangedText(reference.Name));
         }
         catch (Exception)
         {

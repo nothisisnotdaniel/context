@@ -42,7 +42,7 @@
                      @onpointerdown="e => StartResize(SidebarSide.Left, e)" @onkeydown="e => ResizerKey(SidebarSide.Left, e)"></div>
             }
             <main class="current-region">
-                <TopBar Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
+                <TopBar @ref="topBar" Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
                         PageActionsDisabled="@(running || renaming || subpaging || moving)" OnPageAction="RunPageAction"
                         CanGoBack="@(trail.BackTarget(NoteExists) is not null)" CanGoForward="@(trail.ForwardTarget(NoteExists) is not null)"
                         OnBack="GoBack" OnForward="GoForward" />
@@ -428,6 +428,7 @@ else
     private bool subpaging;
     private string subpageText = string.Empty;
     private ElementReference subpageField;
+    private TopBar? topBar;
     private bool moving;
     private string moveText = string.Empty;
     private ElementReference moveField;
@@ -2846,6 +2847,7 @@ else
         if (!running)
         {
             subpaging = false;
+            FocusMenuButton();
         }
     }
 
@@ -2854,8 +2856,13 @@ else
         if (!running)
         {
             moving = false;
+            FocusMenuButton();
         }
     }
+
+    // Job 617: once the New subpage or Move field closes, the focus goes back to the More actions button that opened
+    // it (TopBar focuses it after the render that enables it again).
+    private void FocusMenuButton() => topBar?.FocusMenuButton();
 
     // Enter in the title field or Create subpage; Esc cancels. The new page opens through RequestOpen, so a dirty
     // editor asks first.
@@ -2890,6 +2897,7 @@ else
         }
 
         subpaging = false;
+        FocusMenuButton();
         await RequestOpen(made.Text);
         ShowStatus($"Created {DesktopText.OneLine(made.Text)}", "accent");
     }
@@ -2933,6 +2941,7 @@ else
         }
 
         moving = false;
+        FocusMenuButton();
         if (moved.Reason == ActionReason.Unchanged)
         {
             ShowStatus(string.Empty, string.Empty);

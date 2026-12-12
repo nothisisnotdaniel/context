@@ -63,6 +63,19 @@ Read this before you change how notes, subpages, templates, attachments or todos
     also sensitive names). `Descendants(name)` counts the notes below; `Delete` removes the note and every listed
     descendant, then only the child folders that are now empty. `SaveIfUnchanged` writes its temp file in the
     note's own folder, named after `Title`. `Save` (import) and `Create` stay top-level only.
+    Re-checks at the act (job 617): on the paths without a journal edit, `CreateChild`, `Rename`, `Move` and `Delete`
+    check again right before each write, move or delete that the note's file is still a plain file (no link) and
+    that every folder from below the root down to the folder written, moved or deleted in is a real folder (no link,
+    `IsLink`; the root itself is the user's choice); a moved child folder must still be a real folder. A failed
+    re-check throws `NoteChangedException : IOException` (`Name`: the note, for `CreateChild` the parent) after the
+    usual roll-back (the file moved back, a folder the call created removed); a roll-back or a cleanup never goes
+    through a changed folder. Test hooks: `BeforeChildWrite` (after the child folder exists, before `OpenNew`),
+    `BeforeFileMove` (before `File.Move`), `BeforeFolderMove`, `BeforeDeleteFiles`, `BeforeDeleteFolders` (after the
+    file deletes, before the child folder cleanup, which re-checks each folder itself and skips a changed one). The
+    journal path keeps its own checks. After a subpage moved away, `Move` (both paths, also
+    `NoteAttachments.MoveWithNote`) removes its old level folder when it is now empty (`RemoveOldLevel`: never the
+    root, never a folder that still holds a `.history`, an `.attachments` or any file). `FindEntry`, `TryFindSensitive` and `Find` share one name rule,
+    `NoteStore.Match`: the exact name first, then the first one ignoring case.
   - **Templates** (job 165, `NoteTemplates.cs`): `NoteTemplates(NoteStore)`. `List()` gives the titles of the regular
     `*.md` files directly in `<root>/templates/` (job 166: the `.md` extension matched ignoring case on every OS, through
     `EnumerationOptions` with `MatchCasing.CaseInsensitive`, `AttributesToSkip = 0`, `IgnoreInaccessible = false`)

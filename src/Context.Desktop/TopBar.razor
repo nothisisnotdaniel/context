@@ -170,12 +170,23 @@
             await items[index].FocusAsync();
         }
 
-        // Esc closed the menu: the focus goes back to its button.
-        if (focusMenuButton && PageActions.Count > 0)
+        // Esc closed the menu, or the field one of its actions opened closed (job 617): the focus goes back to its
+        // button once it is enabled again.
+        if (focusMenuButton && PageActions.Count > 0 && !PageActionsDisabled)
         {
             focusMenuButton = false;
             await menuButton.FocusAsync();
         }
+    }
+
+    /// <summary>
+    /// Job 617: gives the More actions button the focus after the next render in which it is enabled (Main calls it when
+    /// the New subpage or Move field closes).
+    /// </summary>
+    public void FocusMenuButton()
+    {
+        focusMenuButton = true;
+        StateHasChanged();
     }
 
     protected override void OnParametersSet()

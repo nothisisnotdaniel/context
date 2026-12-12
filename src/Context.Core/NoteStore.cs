@@ -78,6 +78,24 @@ internal sealed class NoteTakenException : IOException
 }
 
 /// <summary>
+/// Thrown by <see cref="NoteStore.CreateChild(string, string)"/>, <see cref="NoteStore.Rename"/>,
+/// <see cref="NoteStore.Move(NoteReference, NoteReference?)"/> and <see cref="NoteStore.Delete(NoteReference, bool, bool)"/>
+/// (without a journal edit) when the re-check right before a write, move or delete finds that a folder on the way or
+/// the note's file changed since the check: a link, a file or nothing where a real folder or a plain file was. Whatever
+/// was moved or created before is put back first. <see cref="Name"/> is the note's name.
+/// </summary>
+internal sealed class NoteChangedException : IOException
+{
+    public NoteChangedException(string name)
+        : base($"{name} changed on disk.")
+    {
+        Name = name;
+    }
+
+    public string Name { get; }
+}
+
+/// <summary>
 /// Thrown by <see cref="NoteStore.ReadImport"/> when the source is empty or not a regular file (a FIFO, a device).
 /// Not an <see cref="IOException"/>, so it is never taken for an ordinary read error. The message is fixed.
 /// </summary>
@@ -287,18 +305,32 @@ internal sealed class NoteStore
         }
 
         string folder = ChildFolderFor(owner);
+        RequirePlainNote(owner.Note.Path, owner.Note.Name);
+        bool created = !Directory.Exists(folder);
         PrivateFile.CreateFolder(folder);
         string path = Path.Combine(folder, title + Extension);
         byte[] content = Utf8NoBom.GetBytes($"# {title}\n" + body);
         try
         {
-            using FileStream stream = PrivateFile.OpenNew(path);
-            stream.Write(content);
+            try
+            {
+                BeforeChildWrite?.Invoke();
+                // Re-checked right before the write: nothing is ever written through a swapped-in link.
+                RequirePlainNote(owner.Note.Path, owner.Note.Name);
+                RequireRealFolder(folder, owner.Note.Name);
+                using FileStream stream = PrivateFile.OpenNew(path);
+                stream.Write(content);
+            }
+            catch (IOException e) when (e is not NoteChangedException && File.Exists(path))
+            {
+                // Created by someone else between the check and CreateNew.
+                throw new NoteExistsException(name);
+            }
         }
-        catch (IOException) when (File.Exists(path))
+        catch (Exception) when (created)
         {
-            // Created by someone else between the check and CreateNew.
-            throw new NoteExistsException(name);
+            RemoveIfEmptyInside(folder);
+            throw;
         }
 
         return new NoteInfo(name, File.GetLastWriteTime(path), path);
@@ -376,6 +408,8 @@ internal sealed class NoteStore
             if (name.SelectedPath is { } original && original != result.Path)
             {
                 edit!.RemoveEmpty(NoteHistory.FolderFor(original));
+                edit.RemoveEmpty(Path.GetDirectoryName(NoteHistory.FolderFor(original))!);
+                RemoveOldLevel(original, edit);
             }
         }
         return result;
@@ -443,10 +477,11 @@ internal sealed class NoteStore
         }
         catch (Exception) when (created)
         {
-            RemoveIfEmpty(folder);
+            RemoveIfEmptyInside(folder);
             throw;
         }
 
+        RemoveOldLevel(source.Note.Path, null);
         return new NoteInfo(newName, File.GetLastWriteTime(target), target);
     }
 
@@ -505,8 +540,19 @@ internal sealed class NoteStore
             }
         }
         BeforeDeleteFiles?.Invoke();
+        // Re-checked right before the deletes: nothing is ever deleted through a swapped-in link.
+        foreach (Entry entry in subtree)
+        {
+            RequirePlainNote(entry.Note.Path, match.Note.Name);
+            if (entry.ChildFolder is not null)
+            {
+                RequireRealFolder(entry.ChildFolder, match.Note.Name);
+            }
+        }
+
         foreach (Entry entry in subtree.OrderByDescending(e => e.Note.Name.Length))
         {
+            RequirePlainNote(entry.Note.Path, match.Note.Name);
             if (removeHistory)
             {
                 // A former sensitive note's sealed versions go too, unless a sensitive note with that stem owns them.
@@ -516,8 +562,16 @@ internal sealed class NoteStore
             File.Delete(entry.Note.Path);
         }
 
+        BeforeDeleteFolders?.Invoke();
         foreach (string folder in subtree.Select(e => e.ChildFolder).OfType<string>().OrderByDescending(f => f.Length))
         {
+            // Re-checked right before each cleanup, the folder itself included: never through a swapped-in link.
+            if (!IsRealFolderChain(folder))
+            {
+                // The folder or one on the way changed: what is inside stays.
+                continue;
+            }
+
             if (removeAttachments)
             {
                 RemoveAttachmentsFolder(Path.Combine(folder, NoteAttachments.FolderName));
@@ -1422,6 +1476,16 @@ internal sealed class NoteStore
     internal Action? BeforeDeleteFiles { get; set; }
     internal Action? BeforeEditPublish { get; set; }
 
+    /// <summary>Test hook: runs in <see cref="CreateChild(string, string)"/> after the child folder exists, before the file is created.</summary>
+    internal Action? BeforeChildWrite { get; set; }
+
+    /// <summary>Test hook: runs on the paths without a journal edit just before a note's file is moved.</summary>
+    internal Action? BeforeFileMove { get; set; }
+
+    /// <summary>Test hook: runs in <see cref="Delete(NoteReference, bool, bool)"/> without a journal edit after the
+    /// files are deleted, before the child folders are cleaned up.</summary>
+    internal Action? BeforeDeleteFolders { get; set; }
+
     // Every listed note with the folder holding its subpages (null when there is none).
     private List<Entry> ListEntries()
     {
@@ -1582,22 +1646,41 @@ internal sealed class NoteStore
             return null;
         }
 
-        Entry? match = FindExact(entries, wanted);
+        Entry? match = Match(entries, wanted, e => e.Note.Name);
         if (match is null && wanted.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
         {
             string stripped = wanted[..^Extension.Length];
             if (stripped.Length > 0)
             {
-                match = FindExact(entries, stripped);
+                match = Match(entries, stripped, e => e.Note.Name);
             }
         }
 
         return match;
     }
 
-    private static Entry? FindExact(List<Entry> entries, string name) =>
-        entries.FirstOrDefault(e => string.Equals(e.Note.Name, name, StringComparison.Ordinal))
-            ?? entries.FirstOrDefault(e => string.Equals(e.Note.Name, name, StringComparison.OrdinalIgnoreCase));
+    // The one name rule for plain and sensitive notes: the item whose name equals name exactly, else the first one
+    // whose name equals it ignoring case, else null.
+    internal static T? Match<T>(IEnumerable<T> items, string name, Func<T, string> nameOf)
+        where T : class
+    {
+        T? ignoringCase = null;
+        foreach (T item in items)
+        {
+            string itemName = nameOf(item);
+            if (string.Equals(itemName, name, StringComparison.Ordinal))
+            {
+                return item;
+            }
+
+            if (ignoringCase is null && string.Equals(itemName, name, StringComparison.OrdinalIgnoreCase))
+            {
+                ignoringCase = item;
+            }
+        }
+
+        return ignoringCase;
+    }
 
     // True when name is a subpage of ancestor at any depth.
     private static bool IsBelow(string name, string ancestor) =>
@@ -1904,6 +1987,15 @@ internal sealed class NoteStore
     // Moves a note's file, then its child folder, never over anything. When the folder move fails the file goes back.
     private void MoveFileAndFolder(Entry source, string target, string folderTarget, string newName, bool caseOnly)
     {
+        BeforeFileMove?.Invoke();
+        // Re-checked right before the move: nothing is ever moved from or into a swapped-in link.
+        RequirePlainNote(source.Note.Path, source.Note.Name);
+        RequireRealFolder(Path.GetDirectoryName(target)!, source.Note.Name);
+        if (source.ChildFolder is not null)
+        {
+            RequireRealFolder(source.ChildFolder, source.Note.Name);
+        }
+
         try
         {
             File.Move(source.Note.Path, target, overwrite: false);
@@ -1922,6 +2014,8 @@ internal sealed class NoteStore
         try
         {
             BeforeFolderMove?.Invoke();
+            RequireRealFolder(source.ChildFolder, source.Note.Name);
+            RequireRealFolder(Path.GetDirectoryName(folderTarget)!, source.Note.Name);
             if (!caseOnly && (Directory.Exists(folderTarget) || File.Exists(folderTarget)))
             {
                 throw new IOException($"{newName} already has a folder.");
@@ -1933,7 +2027,11 @@ internal sealed class NoteStore
         {
             try
             {
-                File.Move(target, source.Note.Path, overwrite: false);
+                // Only back along real folders: never moved through a swapped-in link.
+                if (IsRealFolderChain(Path.GetDirectoryName(target)!) && IsRealFolderChain(Path.GetDirectoryName(source.Note.Path)!))
+                {
+                    File.Move(target, source.Note.Path, overwrite: false);
+                }
             }
             catch (Exception back) when (back is IOException or UnauthorizedAccessException)
             {
@@ -1979,6 +2077,88 @@ internal sealed class NoteStore
         }
     }
 
+    // After a subpage moved away (job 617): its old level folder goes when it is now empty and every folder on the way
+    // is still real; never the root, never a folder that still holds anything (a .history, an .attachments, any file).
+    internal void RemoveOldLevel(string oldPath, NoteFileEdit? edit)
+    {
+        string? level = Path.GetDirectoryName(oldPath);
+        if (level is null || Path.GetRelativePath(root, level) == ".")
+        {
+            return;
+        }
+
+        if (edit is not null)
+        {
+            edit.RemoveEmpty(level);
+            return;
+        }
+
+        RemoveIfEmptyInside(level);
+    }
+
+    // RemoveIfEmpty, only when every folder from the root down to the one holding folder is real (no link).
+    private void RemoveIfEmptyInside(string folder)
+    {
+        if (Path.GetDirectoryName(folder) is { } parent && IsRealFolderChain(parent))
+        {
+            RemoveIfEmpty(folder);
+        }
+    }
+
+    // The re-check right before a write, move or delete on the paths without a journal edit (job 617): the note's
+    // file is a plain file (no link) and every folder from the root down to the one holding it is real.
+    private void RequirePlainNote(string path, string name)
+    {
+        RequireRealFolder(Path.GetDirectoryName(path) ?? root, name);
+        if (!IsPlainFile(new FileInfo(path)))
+        {
+            throw new NoteChangedException(name);
+        }
+    }
+
+    private void RequireRealFolder(string folder, string name)
+    {
+        if (!IsRealFolderChain(folder))
+        {
+            throw new NoteChangedException(name);
+        }
+    }
+
+    // True when the root is a folder and every folder below it down to folder (inside the root) exists and is a real
+    // folder, no link or reparse point. The root itself is the user's choice and may be a link.
+    private bool IsRealFolderChain(string folder)
+    {
+        if (!Directory.Exists(root))
+        {
+            return false;
+        }
+
+        string relative = Path.GetRelativePath(root, Path.GetFullPath(folder));
+        if (relative == ".")
+        {
+            return true;
+        }
+
+        string[] parts = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        if (Path.IsPathRooted(relative) || parts.Length == 0 || parts[0] == "..")
+        {
+            return false;
+        }
+
+        string current = root;
+        foreach (string part in parts)
+        {
+            current = Path.Combine(current, part);
+            DirectoryInfo info = new DirectoryInfo(current);
+            if (!info.Exists || IsLink(info))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // A listed note and the folder holding its subpages.
     private sealed class Entry
     {
@@ -1993,7 +2173,5 @@ internal sealed class NoteStore
         public string? ChildFolder { get; }
     }
 
-    private static NoteInfo? Find(IReadOnlyList<NoteInfo> notes, string name) =>
-        notes.FirstOrDefault(n => string.Equals(n.Name, name, StringComparison.Ordinal))
-            ?? notes.FirstOrDefault(n => string.Equals(n.Name, name, StringComparison.OrdinalIgnoreCase));
+    private static NoteInfo? Find(IReadOnlyList<NoteInfo> notes, string name) => Match(notes, name, n => n.Name);
 }
