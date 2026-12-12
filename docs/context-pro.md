@@ -40,7 +40,8 @@ Read this before you change the Context Pro licence.
   `DesktopActions.cs`.
 - `LicenceMove.Run(target, old)` (Core) never throws and holds the key only in a local: either store unsupported →
   `Unsupported` (no call but `IsSupported`); the target holds a key → `AlreadyMoved` (nothing written or deleted); the
-  target's `WriteRefusal` (the shared `dotnet` host) → `Refused` before the old item is read; the old item empty →
+  target's `WriteRefusal` (the shared `dotnet` host) → `Refused` before the old item is read; the old item empty, or
+  not shaped like a key (no `CTX1-` prefix or longer than `LicenceKey.MaxLength`, so a planted item is never copied) →
   `NothingToMove`; else the key is written to the target and read back: equal → the old item is deleted (`Moved`, or
   `MovedOldKept` when that delete throws); a read-back that differs or throws → the target item is removed again (best
   effort) and `Failed`; any read or the write throwing → `Failed`. The old item is deleted only after an equal
@@ -51,6 +52,7 @@ Read this before you change the Context Pro licence.
 - `RemovePro` deletes the current item and then the old one (when the state has one and it is supported), so a removed
   licence does not come back at the next start; a failure on the old item is ignored and never changes the result.
 - On macOS, reading an old item that Times wrote may show one Keychain prompt at that start; the new item gets the usual
-  access list (only the resolved apphost).
+  access list (only the resolved apphost). The attempt is not remembered: while the old item exists and the new one is
+  empty, a denied prompt (outcome `Failed`) comes back at every start until the user allows it or removes the old item.
 - Unchanged: the key's edition stays `suite-pro` (`LicenceKey.Edition`, issued keys carry it) and the activation file
   stays in `<ApplicationData>/SuitePro/`.

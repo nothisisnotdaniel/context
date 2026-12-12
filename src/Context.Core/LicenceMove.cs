@@ -6,7 +6,7 @@ internal enum LicenceMoveOutcome
     /// <summary>One of the two stores is not supported here; nothing else was called.</summary>
     Unsupported,
 
-    /// <summary>The old item holds no key; nothing was written.</summary>
+    /// <summary>The old item holds no key (or text that is not shaped like one); nothing was written.</summary>
     NothingToMove,
 
     /// <summary>The new item already holds a key; nothing was written or deleted.</summary>
@@ -58,7 +58,7 @@ internal static class LicenceMove
             }
 
             string? key = old.Read();
-            if (string.IsNullOrEmpty(key))
+            if (key is null || !LooksLikeAKey(key))
             {
                 return LicenceMoveOutcome.NothingToMove;
             }
@@ -86,6 +86,12 @@ internal static class LicenceMove
             return LicenceMoveOutcome.Failed;
         }
     }
+
+    // Only text shaped like a key is moved (prefix, length), so a planted item is never copied into the new one; Pro
+    // still verifies whatever is stored on every read.
+    private static bool LooksLikeAKey(string key) =>
+        key.Length <= LicenceKey.MaxLength
+        && key.StartsWith(LicenceKey.Prefix, StringComparison.Ordinal);
 
     // True when the target now holds exactly the key; a read that throws counts as false.
     private static bool ReadsBack(ILicenceStore target, string key)

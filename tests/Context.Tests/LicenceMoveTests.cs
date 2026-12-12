@@ -90,6 +90,33 @@ public sealed class LicenceMoveTests
         Assert.Equal(Key, old.Stored);
     }
 
+    // Nit (security 1): text in the old item that is not shaped like a key is left there and never copied.
+    [Theory]
+    [InlineData("not a key")]
+    [InlineData("ctx1-lowercaseprefix")]
+    public void OldItemNotShapedLikeAKey_NothingToMove(string planted)
+    {
+        FakeLicenceStore target = new FakeLicenceStore();
+        FakeLicenceStore old = new FakeLicenceStore(stored: planted);
+
+        Assert.Equal(LicenceMoveOutcome.NothingToMove, LicenceMove.Run(target, old));
+
+        Assert.Empty(target.Writes);
+        Assert.Equal(0, old.Deletes);
+        Assert.Equal(planted, old.Stored);
+    }
+
+    [Fact]
+    public void OldItemLongerThanAKey_NothingToMove()
+    {
+        FakeLicenceStore target = new FakeLicenceStore();
+        FakeLicenceStore old = new FakeLicenceStore(stored: LicenceKey.Prefix + new string('a', LicenceKey.MaxLength));
+
+        Assert.Equal(LicenceMoveOutcome.NothingToMove, LicenceMove.Run(target, old));
+
+        Assert.Empty(target.Writes);
+    }
+
     // AC-6
     [Fact]
     public void TargetRefusesWrites_NoWrite_OldKept()
