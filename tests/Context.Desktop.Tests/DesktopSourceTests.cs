@@ -3315,7 +3315,7 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(css, Regex.Escape(bare) + @"(?=[,\s]*[,{])"));
         if (type == "color")
         {
-            Assert.DoesNotMatch(@"(?m)^input\[type=""color""\]", css);
+            Assert.DoesNotMatch(@"(?<!\.settings-panel )input\[type=""color""\]", css);
         }
 
         Assert.Single(Regex.Matches(css, Regex.Escape(bare + ":focus-visible")));
