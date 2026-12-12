@@ -198,14 +198,20 @@ internal static class TodoMarkerConversion
     }
 
     /// <summary>
-    /// True when a run under the record <paramref name="recordName"/> with <paramref name="convert"/> would change a
-    /// line: the data folder exists, has no such record, and some plain note it can read has a line
-    /// <paramref name="convert"/> changes. Reads only, writes nothing; a note it can't read counts as unchanged, and
-    /// so does every note when none can be listed.
+    /// True when one of <paramref name="runs"/> (a record name and its converter) would change a line: the data folder
+    /// exists and, for some run without its record, a plain note it can read has a line that run's converter changes.
+    /// Runs whose record exists are left out; when every one is, no note is listed or read. Otherwise each note is read
+    /// once (<paramref name="onRead"/>, tests only, gets its name), every remaining converter checks that text, and the
+    /// scan stops at the first change. Reads only, writes nothing; a note it can't read counts as unchanged, and so
+    /// does every note when none can be listed.
     /// </summary>
-    internal static bool WouldChange(NoteStore store, string recordName, Converter convert)
+    internal static bool WouldChange(
+        NoteStore store, IReadOnlyList<(string RecordName, Converter Convert)> runs, Action<string>? onRead = null)
     {
-        if (Stopped(store.Root, Path.Combine(store.Root, FolderName, recordName)))
+        List<Converter> open = [.. runs
+            .Where(run => !Stopped(store.Root, Path.Combine(store.Root, FolderName, run.RecordName)))
+            .Select(run => run.Convert)];
+        if (open.Count == 0)
         {
             return false;
         }
@@ -222,17 +228,25 @@ internal static class TodoMarkerConversion
 
         foreach (NoteInfo note in notes)
         {
+            string text;
             try
             {
-                convert(store.ReadForEdit(note).Text, out int changed);
-                if (changed > 0)
-                {
-                    return true;
-                }
+                onRead?.Invoke(note.Name);
+                text = store.ReadForEdit(note).Text;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // Unreadable or too large: a run would skip it too.
+                continue;
+            }
+
+            foreach (Converter convert in open)
+            {
+                convert(text, out int changed);
+                if (changed > 0)
+                {
+                    return true;
+                }
             }
         }
 

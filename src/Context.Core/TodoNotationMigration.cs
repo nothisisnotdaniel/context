@@ -72,11 +72,18 @@ internal static class TodoNotationMigration
 
     /// <summary>
     /// True when the braces conversion (<see cref="TodoMarkerConversion"/>, job 329) or this migration would still
-    /// change a line in <paramref name="store"/> (<see cref="TodoMarkerConversion.WouldChange"/>). Reads only.
+    /// change a line in <paramref name="store"/> (<see cref="TodoMarkerConversion.WouldChange"/>: one pass, each note
+    /// read once, stopping at the first change; no note read once both records exist). Reads only.
+    /// <paramref name="onRead"/> (tests only) gets the name of each note read.
     /// </summary>
-    public static bool Pending(NoteStore store) =>
-        TodoMarkerConversion.WouldChange(store, TodoMarkerConversion.RecordName, TodoMarkerConversion.Convert)
-        || TodoMarkerConversion.WouldChange(store, RecordName, TodoNotation.Convert);
+    public static bool Pending(NoteStore store, Action<string>? onRead = null) =>
+        TodoMarkerConversion.WouldChange(
+            store,
+            [
+                (TodoMarkerConversion.RecordName, TodoMarkerConversion.Convert),
+                (RecordName, TodoNotation.Convert),
+            ],
+            onRead);
 
     /// <summary>
     /// Converts every plain note of <paramref name="store"/> once, unless the record exists or the data folder doesn't

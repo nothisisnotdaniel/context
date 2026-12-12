@@ -232,8 +232,9 @@ Read this before you change how notes, subpages, templates, attachments or todos
     <note>.`) per skipped note. CLI (PR #33 round 8): `Cli.MigrateTodos` runs neither this conversion nor the Logseq
     migration below on any OS; they are left to the desktop app, which has the native real-path and handle checks the
     backup needs. Old box lines stay byte for byte and the todo commands don't see them, so while a note has a line
-    either run would still change (`TodoNotationMigration.Pending`, read only: record missing and
-    `TodoMarkerConversion.WouldChange`; unreadable notes count as unchanged) every todo command writes
+    either run would still change (`TodoNotationMigration.Pending`, read only: `TodoMarkerConversion.WouldChange`
+    checks every converter whose record is missing in one pass, each note read once, and stops at the first change; no
+    note is read once both records exist; unreadable notes count as unchanged) every todo command writes
     `TodoNotationMigration.OpenDesktopText` (`Some notes still have old todo boxes, which todo commands don't see.
     Open the Context app once to change them to Logseq notation.`) to stderr (stdout and the exit code unchanged).
     Desktop: `Program.cs` calls `DesktopActions.ConvertTodoMarkers()` once before

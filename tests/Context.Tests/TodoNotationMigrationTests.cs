@@ -481,6 +481,55 @@ public sealed class TodoNotationMigrationTests : IDisposable
         Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
     }
 
+    // PR #33 round 9: Pending reads each note once, checking both converters on that one text.
+    [Fact]
+    public void Pending_NoOldLines_EachNoteReadOnce()
+    {
+        Write("A", Utf8("- GLATER a\n"));
+        Write("B", Utf8("- LATER b\n"));
+        Write("C", Utf8("plain\n"));
+        List<string> reads = [];
+
+        bool pending = TodoNotationMigration.Pending(store, reads.Add);
+
+        Assert.False(pending);
+        Assert.Equal(["A", "B", "C"], reads.Order(StringComparer.Ordinal));
+    }
+
+    // PR #33 round 9: the scan stops at the first note with a line either migration would change.
+    [Fact]
+    public void Pending_OldLines_StopsAtFirstHit()
+    {
+        Write("A", Utf8("- [ ] a\n"));
+        Write("B", Utf8("- { } b\n"));
+        Write("C", Utf8("- [x] c\n"));
+        List<string> reads = [];
+
+        bool pending = TodoNotationMigration.Pending(store, reads.Add);
+
+        Assert.True(pending);
+        Assert.Single(reads);
+    }
+
+    // PR #33 round 9: with only the braces record, a "{ }" line still counts (the Logseq check alone finds it); with
+    // both records no note is listed or read.
+    [Fact]
+    public void Pending_Records_SkipTheirCheck_BothSkipTheScan()
+    {
+        Write("A", Utf8("- { } a\n"));
+        string braces = TodoMarkerConversion.RecordPath(root);
+        Directory.CreateDirectory(Path.GetDirectoryName(braces)!);
+        File.WriteAllText(braces, "todo-braces\n");
+
+        Assert.True(TodoNotationMigration.Pending(store));
+
+        File.WriteAllText(TodoNotationMigration.RecordPath(root), "todo-logseq\n");
+        List<string> reads = [];
+
+        Assert.False(TodoNotationMigration.Pending(store, reads.Add));
+        Assert.Empty(reads);
+    }
+
     // PR #33 round 8: only the desktop has a real-path reader; without one the backup fails and nothing changes.
     [Fact]
     public void Run_NoRealPathReader_BackupFailsNothingChanged()
