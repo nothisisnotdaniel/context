@@ -34,8 +34,21 @@ const ReservedNames = new Set([
   "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT\u00b9", "LPT\u00b2", "LPT\u00b3",
 ]);
 
-// PersonParser.Normalize: trimmed, whitespace runs become one space; null when it is empty, holds a refused or
-// control character, is over 100 chars, starts with a dot, ends with a dot or is a name Windows reserves.
+// PersonParser.SwapSurname: exactly one ',' with two non-empty trimmed parts gives "<second> <first>"; any other
+// collapsed text is returned unchanged.
+function swapSurname(collapsed) {
+  const comma = collapsed.indexOf(",");
+  if (comma < 0 || collapsed.indexOf(",", comma + 1) >= 0) {
+    return collapsed;
+  }
+  const surname = collapsed.slice(0, comma).replace(/^ +| +$/g, "");
+  const firstname = collapsed.slice(comma + 1).replace(/^ +| +$/g, "");
+  return surname.length === 0 || firstname.length === 0 ? collapsed : firstname + " " + surname;
+}
+
+// PersonParser.Normalize: trimmed, whitespace runs become one space, "Surname, Firstname" becomes "Firstname Surname";
+// null when it is empty, holds a refused or control character, is over 100 chars, starts with a dot, ends with a dot
+// or is a name Windows reserves.
 export function normalizePerson(text) {
   let out = "";
   let pendingSpace = false;
@@ -52,11 +65,13 @@ export function normalizePerson(text) {
       pendingSpace = false;
     }
     out += c;
-    if (out.length > MaxTitleLength) {
+    // Two over the limit, as in PersonParser: the swap can drop two characters; the swapped length is checked below.
+    if (out.length > MaxTitleLength + 2) {
       return null;
     }
   }
-  if (out.length === 0 || out.startsWith(".") || out.endsWith(".")) {
+  out = swapSurname(out);
+  if (out.length === 0 || out.length > MaxTitleLength || out.startsWith(".") || out.endsWith(".")) {
     return null;
   }
   const dot = out.indexOf(".");

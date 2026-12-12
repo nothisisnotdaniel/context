@@ -392,7 +392,7 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"margin-bottom: \d+px;", panel);
         Assert.DoesNotContain(".lossy", css, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"(?m)^\.outline-panel\s*\{", css);
-        Assert.Contains("grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", css, StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", css, StringComparison.Ordinal);
 
         string[] outlineRules = System.Text.RegularExpressions.Regex.Matches(css.ReplaceLineEndings("\n"), @"(?m)^([^\n{}]*outline-(?:panel|item)[^\n{]*)\{([^}]*)\}")
             .Select(m => m.Groups[2].Value)
@@ -497,7 +497,7 @@ public sealed class DesktopSourceTests
         string own = Assert.Single(CssRules(css), r => r.Selector == ".editor-bar").Body;
         foreach (string declaration in new[]
         {
-            "position: sticky;", "top: 0;", "z-index: 1;", "background: var(--background);",
+            "position: sticky;", "top: var(--top-bar-height);", "z-index: 1;", "background: var(--background);",
             "height: var(--editor-bar-height);", "justify-content: flex-start;",
         })
         {
@@ -522,14 +522,42 @@ public sealed class DesktopSourceTests
         string region = Assert.Single(CssRules(css), r => r.Selector == ".current-region").Body;
         Assert.Contains("overflow-y: auto;", region, StringComparison.Ordinal);
         Assert.Contains("--editor-bar-height: 44px;", region, StringComparison.Ordinal);
-        Assert.Contains("scroll-padding-top: var(--editor-bar-height);", region, StringComparison.Ordinal);
+        Assert.Contains(
+            "scroll-padding-top: calc(var(--top-bar-height) + var(--editor-bar-height));", region, StringComparison.Ordinal);
 
         (string Selector, string Body)[] sticky = CssRules(css)
             .Where(r => System.Text.RegularExpressions.Regex.IsMatch(r.Body, @"position:\s*sticky"))
             .ToArray();
-        Assert.Equal([".editor-bar"], sticky.Select(r => r.Selector).ToArray());
+        Assert.Equal([".editor-bar", ".top-bar"], sticky.Select(r => r.Selector).OrderBy(x => x, StringComparer.Ordinal).ToArray());
+    }
+
+    // 607 AC-1..3: the top bar sticks at the top with an opaque background, above the editor bar and below 10; its
+    // height is the one custom property the editor bar and the scroll padding use.
+    [Fact]
+    public void AppCss_TopBar_IsFixedAtTheTop()
+    {
+        string css = AppCss();
         string topBar = Assert.Single(CssRules(css), r => r.Selector == ".top-bar").Body;
-        Assert.Contains("position: relative;", topBar, StringComparison.Ordinal);
+        foreach (string declaration in new[]
+        {
+            "position: sticky;", "top: 0;", "background: var(--panel);", "height: var(--top-bar-height);",
+            "box-sizing: border-box;",
+        })
+        {
+            Assert.Contains(declaration, topBar, StringComparison.Ordinal);
+        }
+
+        int z = int.Parse(System.Text.RegularExpressions.Regex.Match(topBar, @"z-index:\s*(\d+);").Groups[1].Value);
+        Assert.InRange(z, 2, 9);
+        foreach (string above in new[] { ".crash-hint", ".day-appointments .day-pick-backdrop" })
+        {
+            string body = Assert.Single(CssRules(css), r => r.Selector == above).Body;
+            Assert.True(
+                int.Parse(System.Text.RegularExpressions.Regex.Match(body, @"z-index:\s*(\d+);").Groups[1].Value) > z,
+                above);
+        }
+
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(css, @"--top-bar-height:\s*\d+px;"));
     }
 
     // 489 AC-3: the outline and both sidebars still scroll on their own; the layout keeps its height (job 490: the
@@ -544,7 +572,7 @@ public sealed class DesktopSourceTests
         string sidebars = Assert.Single(CssRules(css), r => r.Selector == ".notes-region,\n.todos-region").Body;
         Assert.Contains("overflow-y: auto;", sidebars, StringComparison.Ordinal);
         string layout = Assert.Single(CssRules(css), r => r.Selector == ".layout").Body;
-        Assert.Contains("grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
         Assert.Contains("height: calc(100% - var(--status-bar-height));", layout, StringComparison.Ordinal);
     }
 
@@ -766,6 +794,22 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"display\s*:\s*none", Body(".note-editor-body li.collapsed > div > ol"));
         Assert.Matches(@"visibility\s*:\s*visible", Body(".note-editor-body li.collapsed > .bullet-toggle"));
         Assert.Matches(@"cursor\s*:\s*pointer", Body(".note-editor-body .bullet-toggle"));
+        foreach (string css in new[] { EditorFile("editor/src/editor.css"), BuiltEditorCss() })
+        {
+            List<(string Selector, string Body)> all = CssRules(css).ToList();
+            string Rule(string selector) => Assert.Single(all, r => r.Selector.Split(',').Select(s => s.Trim()).Contains(selector)).Body;
+            string toggle = Rule(".note-editor-body .bullet-toggle");
+            Assert.Matches(@"(^|[;\s])height\s*:\s*1\.5em", toggle);
+            Assert.Matches(@"(^|[;\s])line-height\s*:\s*1\.5em", toggle);
+            System.Text.RegularExpressions.Match width = System.Text.RegularExpressions.Regex.Match(toggle, @"(^|[;\s])width\s*:\s*(\d+)px");
+            Assert.True(width.Success && int.Parse(width.Groups[2].Value) >= 20);
+            System.Text.RegularExpressions.Match size = System.Text.RegularExpressions.Regex.Match(toggle, @"(^|[;\s])font-size\s*:\s*([\d.]+)em");
+            Assert.True(size.Success && double.Parse(size.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture) > 1);
+            Assert.Matches(@"position\s*:\s*absolute", toggle);
+            Assert.Matches(@"left\s*:\s*-\d+px", toggle);
+            Assert.Matches(@"left\s*:\s*-\d+px", Rule(".note-editor-body li.task > .bullet-toggle"));
+            Assert.Matches(@"visibility\s*:\s*visible", Rule(".note-editor-body li.has-children:hover > .bullet-toggle"));
+        }
         Assert.DoesNotContain(rules, r => (r.Selector.Contains("bullet-toggle", StringComparison.Ordinal)
                 || r.Selector.Contains("has-children", StringComparison.Ordinal)
                 || r.Selector.Contains("li.collapsed", StringComparison.Ordinal))
@@ -1464,7 +1508,7 @@ public sealed class DesktopSourceTests
     [InlineData(".settings-panel {")]
     [InlineData(".calendar-link-entry {")]
     [InlineData(".key-details td {")]
-    [InlineData(".notes-bar-buttons {")]
+    [InlineData(".activity-strip {")]
     public void AppCss_StylesTheSettings(string selector)
     {
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
@@ -3294,7 +3338,8 @@ public sealed class DesktopSourceTests
     public void Css_CaptureBarIsFlushAtTheTop()
     {
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
-        string region = css[css.IndexOf(".current-region {", StringComparison.Ordinal)..];
+        // 608: the first rule that starts a line, not ".layout > .current-region".
+        string region = css[Regex.Match(css, @"(?m)^\.current-region \{").Index..];
         region = region[..region.IndexOf('}')];
         Assert.Contains("padding-top: 0;", region);
         string bar = css[css.IndexOf(".top-bar {", StringComparison.Ordinal)..];
@@ -3330,9 +3375,9 @@ public sealed class DesktopSourceTests
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         Assert.DoesNotContain(".logo", css);
-        string bar = css[css.IndexOf(".notes-bar {", StringComparison.Ordinal)..];
-        bar = bar[..bar.IndexOf('}')];
-        Assert.Contains("justify-content: flex-end;", bar);
+        // 608: the bar's buttons moved into the icon strip, stacked from the top.
+        Assert.Contains("flex-direction: column;", UnscopedRule(css, ".activity-strip"));
+        Assert.DoesNotContain(".notes-bar", css, StringComparison.Ordinal);
         foreach (string f in Directory.EnumerateFiles(Path.Combine(root, RepoFiles.DesktopFolder), "*.razor", SearchOption.AllDirectories)
                      .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)))
         {
@@ -4042,9 +4087,9 @@ public sealed class DesktopSourceTests
         Assert.Contains("background: var(--frame);", layout, StringComparison.Ordinal);
         Assert.Contains("padding-right: 8px;", layout, StringComparison.Ordinal);
         Assert.Contains("padding-top: 8px;", layout, StringComparison.Ordinal);
-        Assert.Contains("grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
-        Assert.Contains("grid-column: 2;", UnscopedRule(app, ".layout > .left-resizer"), StringComparison.Ordinal);
-        Assert.Contains("grid-column: 4;", UnscopedRule(app, ".layout > .right-resizer"), StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
+        Assert.Contains("grid-column: 3;", UnscopedRule(app, ".layout > .left-resizer"), StringComparison.Ordinal);
+        Assert.Contains("grid-column: 5;", UnscopedRule(app, ".layout > .right-resizer"), StringComparison.Ordinal);
 
         string notes = UnscopedRule(app, ".notes-region");
         Assert.Contains("background: var(--frame);", notes, StringComparison.Ordinal);
@@ -4091,7 +4136,7 @@ public sealed class DesktopSourceTests
     [Theory]
     [InlineData(".top-bar-buttons button")]
     [InlineData(".top-bar-start button")]
-    [InlineData(".notes-bar-buttons button")]
+    [InlineData(".activity-strip button")]
     [InlineData(".sidebar-toggle")]
     public void Css_CardLayout_RoundIconButtons(string selector)
     {
@@ -4101,6 +4146,56 @@ public sealed class DesktopSourceTests
         Assert.True(width.Success && height.Success, selector);
         Assert.Equal(width.Groups[1].Value, height.Groups[1].Value);
         Assert.Contains("border-radius: 50%;", body, StringComparison.Ordinal);
+    }
+
+    // 608 AC-10: six fixed columns, each region placed by its class (never :first-child/:last-child); the strip's
+    // buttons are 36px circles with 22px icons and the accent focus ring; no rule of the old notes bar is left.
+    [Fact]
+    public void Css_ActivityStrip_ColumnsAndButtons()
+    {
+        string app = AppCss();
+        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", UnscopedRule(app, ".layout"), StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 48px 0 0 minmax(0, 1fr) 6px var(--right-width, 280px);", UnscopedRule(app, ".layout.left-collapsed"), StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;", UnscopedRule(app, ".layout.right-collapsed"), StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 48px 0 0 minmax(0, 1fr) 0 32px;", UnscopedRule(app, ".layout.left-collapsed.right-collapsed"), StringComparison.Ordinal);
+        string[] regions = [".activity-strip", ".notes-region", ".left-resizer", ".current-region", ".right-resizer", ".todos-region"];
+        for (int i = 0; i < regions.Length; i++)
+        {
+            string body = UnscopedRule(app, ".layout > " + regions[i]);
+            Assert.Contains($"grid-column: {i + 1};", body, StringComparison.Ordinal);
+            Assert.Contains("grid-row: 1;", body, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain(UnscopedRules(app), r => r.Selector.StartsWith(".layout > ", StringComparison.Ordinal) && r.Selector.Contains("-child", StringComparison.Ordinal));
+
+        string strip = UnscopedRule(app, ".activity-strip");
+        Assert.Contains("background: var(--frame);", strip, StringComparison.Ordinal);
+        Assert.Contains("color: var(--text);", strip, StringComparison.Ordinal);
+        Assert.Contains("flex-direction: column;", strip, StringComparison.Ordinal);
+        string button = UnscopedRule(app, ".activity-strip button");
+        Assert.Matches(@"(?m)^\s*width: 36px;", button);
+        Assert.Matches(@"(?m)^\s*height: 36px;", button);
+        Assert.Contains("border-radius: 50%;", button, StringComparison.Ordinal);
+        string svg = UnscopedRule(app, ".activity-strip button svg");
+        Assert.Contains("width: 22px;", svg, StringComparison.Ordinal);
+        Assert.Contains("height: 22px;", svg, StringComparison.Ordinal);
+        Assert.Contains("outline: 2px solid var(--accent-strong);", UnscopedRule(app, ".activity-strip button:focus-visible"), StringComparison.Ordinal);
+        Assert.Contains("color: var(--accent-strong);", UnscopedRule(app, ".activity-strip button:hover"), StringComparison.Ordinal);
+        Assert.DoesNotContain(".notes-bar", app, StringComparison.Ordinal);
+    }
+
+    // 608 AC-11: in every colour block the strip's text keeps 4.5:1 on the frame, and the accent (hover, focus ring)
+    // 3:1.
+    [Fact]
+    public void Css_ActivityStrip_ThemeContrast()
+    {
+        foreach ((string name, string block) in ColourBlocks(AppCss()))
+        {
+            double text = Contrast(Colour(block, "--text"), Colour(block, "--frame"));
+            Assert.True(text >= 4.5, $"{name}: --text on --frame: {text:F2}");
+            double accent = Contrast(Colour(block, "--accent-strong"), Colour(block, "--frame"));
+            Assert.True(accent >= 3, $"{name}: --accent-strong on --frame: {accent:F2}");
+        }
     }
 
     // 577 AC-6: a todo's checkbox is drawn round with a grey ring, filled with the accent while checked, keeps the

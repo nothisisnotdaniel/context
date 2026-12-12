@@ -39,7 +39,7 @@ public sealed class MainTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
         Assert.Equal(
-            ["notes-region", "sidebar-resizer left-resizer", "current-region", "sidebar-resizer right-resizer", "todos-region"],
+            ["activity-strip", "notes-region", "sidebar-resizer left-resizer", "current-region", "sidebar-resizer right-resizer", "todos-region"],
             cut.Find(".layout").Children.Select(c => c.ClassName ?? string.Empty).ToArray());
     }
 
@@ -108,7 +108,7 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Contains("Buy milk", cut.Find(".todos-region").TextContent), Wait);
         Assert.Equal(
-            ["notes-region", "sidebar-resizer left-resizer", "current-region", "sidebar-resizer right-resizer", "todos-region"],
+            ["activity-strip", "notes-region", "sidebar-resizer left-resizer", "current-region", "sidebar-resizer right-resizer", "todos-region"],
             cut.Find(".layout").Children.Select(c => c.ClassName ?? string.Empty).ToArray());
         // 240: the sidebar lists recently opened notes; Alpha was never opened.
         Assert.Contains("No recently opened notes.", cut.Find(".notes-region").TextContent);
@@ -877,7 +877,7 @@ public sealed class MainTests : IDisposable
         data.WriteNote("Plan", "# Plan\n");
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         Assert.Empty(cut.FindAll(".settings-panel"));
-        Assert.Equal("Settings", cut.Find(".notes-region button.settings-open").GetAttribute("aria-label"));
+        Assert.Equal("Settings", cut.Find(".activity-strip button.settings-open").GetAttribute("aria-label"));
 
         if (palette)
         {
@@ -916,7 +916,7 @@ public sealed class MainTests : IDisposable
         await Open(cut, js, "Plan");
 
         Assert.Single(cut.FindAll("button.page-menu-open"));
-        await StaleClick.ClickAsync(cut, "button." + button);
+        await StaleClick.ClickAsync(cut, ".activity-strip button." + button);
         cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(page).TextContent, StringComparison.Ordinal), Wait);
 
         Assert.Empty(cut.FindAll("button.page-menu-open"));

@@ -49,9 +49,45 @@ public sealed class BriefingTests : IDisposable
 
     private CalendarStore Calendar() => new(root, IcsParserTests.Zone);
 
-    private string Compose(string? timesFolder = "", IReadOnlyList<NoteReview>? reviews = null, bool unreadable = false) =>
+    private string Compose(
+        string? timesFolder = "",
+        IReadOnlyList<NoteReview>? reviews = null,
+        bool unreadable = false,
+        IReadOnlyList<Appointment>? outlook = null,
+        string? outlookProblem = null) =>
         Briefing.Compose(
-            Todos(), Calendar(), null, timesFolder == string.Empty ? times : timesFolder, Today, unreadable ? null : reviews ?? []);
+            Todos(),
+            Calendar(),
+            null,
+            timesFolder == string.Empty ? times : timesFolder,
+            Today,
+            unreadable ? null : reviews ?? [],
+            outlook ?? [],
+            outlookProblem);
+
+    // An Outlook appointment of Today in local time, as the Outlook source gives it (job 605).
+    private static Appointment Outlook(string title, string? location, int hour, int minute = 0) =>
+        new(title, location, Today.ToDateTime(new TimeOnly(hour, minute)), Today.ToDateTime(new TimeOnly(hour + 1, minute)), false);
+
+    // A calendar file in <root>/calendar with the given VEVENTs (job 605).
+    private void WriteIcs(string name, params string[] events)
+    {
+        string folder = Path.Combine(root, CalendarStore.FolderName);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(
+            Path.Combine(folder, name), "BEGIN:VCALENDAR\r\n" + string.Concat(events) + "END:VCALENDAR\r\n");
+    }
+
+    private static string IcsEvent(string title, string startUtc, string endUtc) =>
+        $"BEGIN:VEVENT\r\nSUMMARY:{title}\r\nDTSTART:{startUtc}\r\nDTEND:{endUtc}\r\nEND:VEVENT\r\n";
+
+    // The Appointments line DailyNote writes for an appointment of Today.
+    private static string Line(Appointment appointment)
+    {
+        DateTime from = Today.ToDateTime(TimeOnly.MinValue);
+        string location = appointment.Location is null ? string.Empty : " (" + appointment.Location + ")";
+        return "- " + CurrentView.Time(appointment, from, from.AddDays(1)) + " " + appointment.Title + location + "\n";
+    }
 
     private void WriteTimes(DateOnly day, string json) => WriteTimesFile(DailyNote.NameFor(day) + ".json", json);
 
@@ -362,5 +398,76 @@ public sealed class BriefingTests : IDisposable
             Compose(reviews: [new("later", 1, Today.AddDays(1), "review:2026-11-14")]),
             StringComparison.Ordinal);
         Assert.Contains("\n## To review\n- Can't read the review dates.\n\n", Compose(unreadable: true), StringComparison.Ordinal);
+    }
+
+    // 605 AC-2: Outlook's appointments join the calendar files' in CalendarStore.Day order.
+    [Fact]
+    public void Compose_Outlook_JoinsTheFileAppointmentsInDayOrder()
+    {
+        WriteIcs(
+            "a.ics",
+            IcsEvent("Standup", "20261113T080000Z", "20261113T083000Z"),
+            IcsEvent("Lunch", "20261113T110000Z", "20261113T120000Z"));
+        Appointment[] outlook = [Outlook("Review", "Room 1", 14), Outlook("Planning", null, 10, 30)];
+        IReadOnlyList<Appointment> expected = Calendar().Day(Today, outlook).Appointments;
+
+        string text = Compose(outlook: outlook);
+
+        Assert.Equal(["Standup", "Planning", "Lunch", "Review"], expected.Select(a => a.Title).ToArray());
+        Assert.Contains(
+            "\n## Appointments\n" + string.Concat(expected.Select(Line)) + "\n## Todos\n",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "\n## Appointments\n- 09:00-09:30 Standup\n- 10:30-11:30 Planning\n- 12:00-13:00 Lunch\n- 14:00-15:00 Review (Room 1)\n\n",
+            text,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("No appointments.", text, StringComparison.Ordinal);
+    }
+
+    // 605 AC-4: Outlook's status line is one more line after the appointments (and after "No appointments.").
+    [Fact]
+    public void Compose_OutlookProblem_OneLineInAppointments()
+    {
+        WriteIcs("a.ics", IcsEvent("Standup", "20261113T080000Z", "20261113T083000Z"));
+
+        Assert.Contains(
+            "\n## Appointments\n- 09:00-09:30 Standup\n- Outlook isn't running. Start it to see its appointments.\n\n## Todos\n",
+            Compose(outlookProblem: "Outlook isn't running. Start it to see its appointments."),
+            StringComparison.Ordinal);
+        File.Delete(Path.Combine(root, CalendarStore.FolderName, "a.ics"));
+        Assert.Contains(
+            "\n## Appointments\n- No appointments.\n- Can't read Outlook (timed out).\n\n## Todos\n",
+            Compose(outlookProblem: "Can't read Outlook (timed out)."),
+            StringComparison.Ordinal);
+    }
+
+    // 605 AC-5: an Outlook title, location or problem text with a control character or a line break is one cleaned line.
+    [Fact]
+    public void Compose_OutlookText_CleanedToOneLine()
+    {
+        string text = Compose(outlook: [Outlook("Stand\nup\u0007", "Room\r\n1\u001b", 9)], outlookProblem: "bad\nline\u0007");
+
+        Assert.Contains(
+            "\n## Appointments\n- 09:00-10:00 Stand up\uFFFD (Room 1\uFFFD)\n- bad line\uFFFD\n\n## Todos\n",
+            text,
+            StringComparison.Ordinal);
+    }
+
+    // 605 AC-3/AC-7: without Outlook items or a problem the briefing's sections are the prose daily sections, and
+    // the daily note (bullet form) has no Outlook line.
+    [Fact]
+    public void Compose_NoOutlook_SameTextAsBefore()
+    {
+        WriteIcs("a.ics", IcsEvent("Standup", "20261113T080000Z", "20261113T083000Z"));
+
+        Assert.StartsWith(ProseDaily(), Compose(), StringComparison.Ordinal);
+        Assert.StartsWith(
+            "# 2026-11-13\n\n## Appointments\n- 09:00-09:30 Standup\n\n## Todos\n- Nothing due.\n\n## Follow-ups\n",
+            Compose(),
+            StringComparison.Ordinal);
+        Assert.Equal(
+            "# 2026-11-13\n- ## Appointments\n  - 09:00-09:30 Standup\n- ## Todos\n  - Nothing due.\n",
+            DailyNote.Compose(Todos(), Calendar(), null, Today));
     }
 }

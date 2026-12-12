@@ -56,6 +56,9 @@ internal static class Briefing
     /// (job 256: the notes of <paramref name="reviews"/> due by <see cref="NoteReviews.Due"/>; <c>null</c> when the
     /// index can't be read), <c>## Open checkpoint</c> and <c>## Flexitime balance</c>, each after a blank line. Every
     /// Times name and note name is cleaned to one line. <c>\n</c> line ends, ending in <c>\n</c>. Never writes.
+    /// Job 605: <paramref name="outlook"/> (Outlook's appointments of the day, none when it is off) join the files' and
+    /// the feed's in <c>## Appointments</c>, and <paramref name="outlookProblem"/> (Outlook's status line, <c>null</c>
+    /// when there is none) is one more line there, both cleaned to one line.
     /// </summary>
     public static string Compose(
         TodoStore todos,
@@ -63,11 +66,13 @@ internal static class Briefing
         CalendarFeed? feed,
         string? timesFolder,
         DateOnly today,
-        IReadOnlyList<NoteReview>? reviews)
+        IReadOnlyList<NoteReview>? reviews,
+        IReadOnlyList<Appointment> outlook,
+        string? outlookProblem)
     {
         StringBuilder text = new StringBuilder();
         text.Append("# ").Append(DailyNote.NameFor(today)).Append('\n');
-        DailyNote.AppendSections(text, todos, calendar, feed, today, DailyNoteForm.Prose);
+        DailyNote.AppendSections(text, todos, calendar, feed, today, DailyNoteForm.Prose, outlook, outlookProblem);
         AppendFollowUps(text, todos, today);
         AppendReviews(text, reviews, today);
         AppendOpenCheckpoint(text, timesFolder, today);

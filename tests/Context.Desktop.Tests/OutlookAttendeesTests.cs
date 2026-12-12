@@ -9,6 +9,14 @@ public sealed class OutlookAttendeesTests
         Assert.Equal(["Ann Lee", "Bob Ray"], OutlookAttendees.Names("Ann Lee; Bob  Ray ;;bob@x.org"));
     }
 
+    // Job 609 AC-5: Surname, Firstname entries are swapped; the list is still split only at ';'.
+    [Fact]
+    public void Names_SurnameComma_Swapped()
+    {
+        Assert.Equal(["Anna Schmidt", "Bob Jones"], OutlookAttendees.Names("Schmidt, Anna; Jones, Bob"));
+        Assert.Equal("Anna Schmidt", OutlookAttendees.Name("Schmidt, Anna"));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
@@ -25,7 +33,7 @@ public sealed class OutlookAttendeesTests
     public void Names_KeepsOrder_DropsOnlyBadEntries()
     {
         Assert.Equal(
-            ["Lee, Ann", "Cy", "Dee"],
+            ["Ann Lee", "Cy", "Dee"],
             OutlookAttendees.Names("  Lee, Ann ;x@x.org; Cy\t;\"quoted\";Dee"));
     }
 

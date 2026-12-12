@@ -1,0 +1,76 @@
+@* The sidebar's icon strip on the left edge of the window (job 608, like VS Code's activity bar): Main puts the left
+   sidebar's toggle first, then this component draws the page buttons (Triage, People, Tags, Todos, Decisions,
+   Settings), the same whether the left sidebar is expanded or collapsed. While it is collapsed, one icon per pinned
+   note follows (the same rows as NotesPanel's pinned list), so pinned notes stay reachable; while it is expanded they
+   are only in the panel. *@
+@using System.Globalization
+@inherits StateComponent
+
+<button type="button" class="triage-open" aria-label="Triage" title="Triage" @onclick="() => OnTriage.InvokeAsync()"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/></svg></button>
+<button type="button" class="people-open" aria-label="People" title="People" @onclick="() => OnPeople.InvokeAsync()"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></button>
+<button type="button" class="tags-open" aria-label="Tags" title="Tags" @onclick="() => OnTags.InvokeAsync()"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1.5"/></svg></button>
+<button type="button" class="todos-open" aria-label="Todos" title="Todos" @onclick="() => OnTodos.InvokeAsync()"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3"/><polyline points="8 12 11 15 16 9"/></svg></button>
+<button type="button" class="decisions-open" aria-label="Decisions" title="Decisions" @onclick="() => OnDecisions.InvokeAsync()"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="12" y1="4" x2="12" y2="14"/><circle cx="12" cy="19" r="1"/></svg></button>
+<button type="button" class="settings-open" aria-label="Settings" title="Settings" @onclick="() => OnSettings.InvokeAsync()"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></button>
+@if (Collapsed && Snapshot is { } snapshot)
+{
+    List<(NoteInfo Note, bool Locked)> pinnedRows = PinnedRows.Select(snapshot, State.Pinned);
+    @if (pinnedRows.Count > 0)
+    {
+        <ul class="strip-pinned" aria-label="Pinned notes">
+            @foreach ((NoteInfo note, bool locked) in pinnedRows)
+            {
+                NoteInfo row = note;
+                string label = Label(row.Title, locked);
+                <li @key="row.Name">
+                    <button type="button" class="strip-pin" title="@label" aria-label="@label"
+                            aria-current="@(IsOpen(row) ? "page" : null)" @onclick="() => OnOpen.InvokeAsync(row.Name)">@Initial(Shown(row.Title))</button>
+                </li>
+            }
+        </ul>
+    }
+}
+
+@code {
+    /// <summary>Whether the left sidebar is collapsed: only then are the pinned notes shown here.</summary>
+    [Parameter]
+    public bool Collapsed { get; set; }
+
+    /// <summary>The open note's full name, or null; its pinned icon gets <c>aria-current="page"</c>.</summary>
+    [Parameter]
+    public string? OpenName { get; set; }
+
+    /// <summary>Called with a pinned note's full name when its icon is clicked.</summary>
+    [Parameter]
+    public EventCallback<string> OnOpen { get; set; }
+
+    [Parameter]
+    public EventCallback OnTriage { get; set; }
+
+    [Parameter]
+    public EventCallback OnPeople { get; set; }
+
+    [Parameter]
+    public EventCallback OnTags { get; set; }
+
+    [Parameter]
+    public EventCallback OnTodos { get; set; }
+
+    [Parameter]
+    public EventCallback OnDecisions { get; set; }
+
+    [Parameter]
+    public EventCallback OnSettings { get; set; }
+
+    private bool IsOpen(NoteInfo note) => string.Equals(note.Name, OpenName, StringComparison.Ordinal);
+
+    // The title as the panel's row shows it, cleaned for one line (bidi and control characters become the placeholder).
+    internal static string Shown(string title) => DesktopText.OneLine(DesktopText.NoteName(title));
+
+    // The icon's title and accessible name: the shown title, with " (locked)" for a sensitive note.
+    internal static string Label(string title, bool locked) => locked ? Shown(title) + " (locked)" : Shown(title);
+
+    // The icon's visible text: the first text element (a whole emoji or accented letter) of the shown title, upper-cased.
+    internal static string Initial(string title) =>
+        title.Length == 0 ? string.Empty : StringInfo.GetNextTextElement(title, 0).ToUpperInvariant();
+}

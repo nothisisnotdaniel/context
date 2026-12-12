@@ -70,15 +70,18 @@ refresh) is Done with an empty text, else Refused/Failed with `SidebarsNotSavedT
 which `Main` shows red in the status bar (the layout stays for the session; the next Done clears only that message).
 `Main` reads it on its first render (after the theme) and calls `EditorInterop.SetSidebarsAsync(left, right)`
 (`ContextEditor.setSidebars`, `editor/src/sidebars.js`: sets `--left-width`/`--right-width` in px on the root
-element only for integers in bounds). `.layout` has five fixed columns (`var(--left-width,240px) 6px
-minmax(0,1fr) 6px var(--right-width,280px)`) and the classes `left-collapsed`/`right-collapsed` (a 32px rail, that
-separator not rendered, its column 0) and `resizing` (no text selection). Job 577: the layout is the frame
+element only for integers in bounds). `.layout` has six fixed columns (job 608: `48px var(--left-width,240px) 6px
+minmax(0,1fr) 6px var(--right-width,280px)`, each region placed by its class: `.activity-strip`, `.notes-region`,
+`.left-resizer`, `.current-region`, `.right-resizer`, `.todos-region`) and the classes `left-collapsed` (the
+panel's column and its separator's are 0, only the strip stays), `right-collapsed` (a 32px rail, that separator not
+rendered, its column 0) and `resizing` (no text selection). Job 577: the layout is the frame
 (`--frame`, 8px padding on its top and right), the left sidebar lies flat on it, and the main and right regions are
 rounded cards with the frame between them (a collapsed right rail stays flat; see the theme paragraph in
-[desktop-editor.md](desktop-editor.md)). Each aside (`#left-sidebar`,
-`#right-sidebar`) holds `div.sidebar-head` with the icon-only `button.sidebar-toggle.left-toggle`/`.right-toggle`
-(`Collapse/Expand left/right sidebar` as `aria-label` and `title`, `aria-expanded`, `aria-controls`) and
-`div.sidebar-panels`, `hidden` while collapsed (the panels stay mounted). Between the regions,
+[desktop-editor.md](desktop-editor.md)). The icon-only `button.sidebar-toggle.left-toggle` is the first button of
+the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
+right aside's `div.sidebar-head` (both `Collapse/Expand left/right sidebar` as `aria-label` and `title`,
+`aria-expanded`, `aria-controls`). Each aside (`#left-sidebar`, `#right-sidebar`) holds `div.sidebar-panels`,
+`hidden` while collapsed (the panels stay mounted). Between the regions,
 `div.sidebar-resizer.left-resizer`/`.right-resizer` (`role="separator"`, `aria-orientation="vertical"`, `Resize
 left/right sidebar`, `tabindex="0"`, `aria-valuenow/min/max`): a primary pointerdown starts a drag, `.layout`'s
 pointermove/up/cancel are bound only while dragging; a move sets the width from the drag's start and calls
@@ -349,15 +352,34 @@ save dialog shows nothing, else `ShareNote`'s text in the main status line (acce
 Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImage` are named in
 `Context.Desktop` only in `DesktopActions.cs`, and no `.razor` file matches `\b(File|Directory|Path)\.`.
 
-## Sidebar bar
+## Sidebar icon strip
 
-**Sidebar bar (job 197):** `NotesPanel`'s bar holds only the icon buttons (`.notes-bar-buttons`: triage, people, tags, todos (job 331), settings; Search moved to the top bar in job 218, `NotesPanel.OnSearch` stays for saved searches), right-aligned (`justify-content: flex-end`); no logo and no visible "Notes" heading, the list `ul.note-list.recent-notes` carries `aria-label="Recent notes"` (job 240). Between the bar and the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, only with entries; `DesktopSnapshot.SavedSearches`) has per entry `button.saved-search` (name through `OneLine`, cut, `title` the query; `OnSearch(query)`) and `button.saved-search-remove` (`×`, `aria-label`/`title` `Remove <name>`; `Actions.RemoveSavedSearch`, result in grey/red `p.saved-search-result`); `SavedSearchesUnreadable` shows red `Can't read saved searches.` instead. **Placeholders:** a box's placeholder says only what it is for (`New todo`, `Capture to inbox`), never a `Return to …` hint; Return still submits and there are no submit buttons.
+**Sidebar icon strip (job 608, was the sidebar bar of job 197):** `Main`'s first child of `.layout` is
+`nav.activity-strip` (`aria-label="Sidebar"`, on `--frame`, like VS Code's activity bar), the same whether the left
+sidebar is expanded or collapsed: the left toggle, then `ActivityStrip.razor` with the icon buttons `triage-open`,
+`people-open`, `tags-open`, `todos-open` (job 331), `decisions-open` (job 488), `settings-open` (`aria-label` and
+`title` the page, one `aria-hidden` svg in `currentColor`; callbacks `OnTriage` … `OnSettings` to `Main`'s `Show*`),
+stacked vertically as 36px round buttons with 22px icons and a `2px solid var(--accent-strong)` focus ring. Only while
+the left sidebar is collapsed (`Collapsed`), `ul.strip-pinned` (`aria-label="Pinned notes"`) follows with one
+`button.strip-pin` per pinned row (`PinnedRows.Select`, the same rows as `NotesPanel`'s pinned list): `title` and
+`aria-label` the shown title (`DesktopText.NoteName`, ` (locked)` for a sensitive note), the visible text its first
+text element upper-cased, `aria-current="page"` for the open note; a click opens the note through `OnOpen`
+(`Main.RequestOpen`) and the sidebar stays collapsed. While expanded the pinned notes show only in the panel. Search
+moved to the top bar in job 218 (`NotesPanel.OnSearch` stays for saved searches). `NotesPanel` has no bar, no logo
+and no visible "Notes" heading; the list `ul.note-list.recent-notes` carries `aria-label="Recent notes"` (job 240).
+Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, only with entries; `DesktopSnapshot.SavedSearches`) has per entry `button.saved-search` (name through `OneLine`, cut, `title` the query; `OnSearch(query)`) and `button.saved-search-remove` (`×`, `aria-label`/`title` `Remove <name>`; `Actions.RemoveSavedSearch`, result in grey/red `p.saved-search-result`); `SavedSearchesUnreadable` shows red `Can't read saved searches.` instead. **Placeholders:** a box's placeholder says only what it is for (`New todo`, `Capture to inbox`), never a `Return to …` hint; Return still submits and there are no submit buttons.
 
 ## Tidy layout
 
 **Tidy layout (job 192):** the Triage, People (job 239), Tags, Todos (job 331) and Settings buttons in `NotesPanel`'s bar are icon-only (inline `svg`, `aria-hidden`, `currentColor`; `aria-label` and `title` carry the name), note rows show no modified date, and `.top-bar` is a band (`--panel` background, `--line` bottom border).
 
 ## Top bar
+
+**Fixed top bar (job 607):** `.top-bar` is `position: sticky; top: 0` with the opaque `--panel` background and
+`z-index: 2` (above the sticky editor bar's 1, below the sidebar calendar's backdrop 4, the crash hint 5 and the dialog backdrop 10), so it stays at the top while the
+page scrolls. Its height is `--top-bar-height` (36px, set once on `.current-region`, `box-sizing: border-box`); the
+editor bar sticks at `top: var(--top-bar-height)` and `scroll-padding-top` is that plus `--editor-bar-height`, so
+jump targets land below both bars. The markup is unchanged.
 
 **Top bar (job 198):** `TopBar` replaces the capture box as the first child of `Main`'s `main.current-region` (not with
 `Can't read the data folder.`): `.top-bar-start` (Back and Forward since job 582, below) and right-aligned `.top-bar-buttons` with icon buttons in the order Today, Search, Capture, Pick a day, More actions (job 241)

@@ -4009,8 +4009,13 @@ internal sealed class DesktopActions
         }
     }
 
-    private string ComposeBriefing(DateOnly day) =>
-        Briefing.Compose(todos, calendar, calendarFeed, timesFolder, day, state.ReviewsForBriefing());
+    // The briefing's text; Outlook is read only here, so only when the page is created (job 605).
+    private string ComposeBriefing(DateOnly day)
+    {
+        (OutlookStatus status, IReadOnlyList<Appointment> outlook) = state.OutlookForBriefing(day);
+        return Briefing.Compose(
+            todos, calendar, calendarFeed, timesFolder, day, state.ReviewsForBriefing(), outlook, OutlookStatusLine.Text(status));
+    }
 
     private ActionResult EndDayNow(DateOnly day)
     {

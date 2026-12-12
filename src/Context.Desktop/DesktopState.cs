@@ -1403,6 +1403,13 @@ internal sealed class DesktopState
         }
     }
 
+    /// <summary>
+    /// Outlook's appointments of <paramref name="day"/> for the morning briefing (job 605): <see cref="OutlookDay"/>
+    /// itself (the setting, the cache and <see cref="OutlookTimeout"/>), on the calling thread; Off and nothing asked
+    /// when Outlook is off. Never throws.
+    /// </summary>
+    internal (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookForBriefing(DateOnly day) => OutlookDay(day);
+
     // Outlook's appointments of the day, through the cache; Off and nothing asked when Outlook is off. Never throws.
     private (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookDay(DateOnly day)
     {

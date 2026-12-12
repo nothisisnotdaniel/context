@@ -226,11 +226,12 @@ internal sealed class PersonAliases
 
     /// <summary>
     /// What the mention name <paramref name="name"/> links to, matched by <see cref="PersonParser.Key"/> of the name
-    /// trimmed with whitespace runs collapsed.
+    /// trimmed with whitespace runs collapsed and <c>Surname, Firstname</c> turned into <c>Firstname Surname</c>
+    /// (<see cref="PersonParser.SwapSurname"/>, as in <see cref="PersonParser.Normalize"/>).
     /// </summary>
     public AliasResolution Resolve(string name)
     {
-        string key = PersonParser.Key(TagParser.CollapseWhitespace(name));
+        string key = PersonParser.Key(QueryName(name));
         if (titles.TryGetValue(key, out string? title))
         {
             return new AliasResolution(AliasResolutionKind.Person, title, []);
@@ -248,13 +249,16 @@ internal sealed class PersonAliases
 
     /// <summary>
     /// The key mentions are grouped by for <paramref name="name"/>: the resolved person's key, else the name's own
-    /// key.
+    /// key (whitespace collapsed, <c>Surname, Firstname</c> swapped as in <see cref="Resolve"/>).
     /// </summary>
     public string PersonKey(string name)
     {
         AliasResolution resolved = Resolve(name);
-        return resolved.Person is { } title ? PersonParser.Key(title) : PersonParser.Key(TagParser.CollapseWhitespace(name));
+        return resolved.Person is { } title ? PersonParser.Key(title) : PersonParser.Key(QueryName(name));
     }
+
+    // A queried name as Normalize spells it, without its validation: collapsed, then the Surname, Firstname swap.
+    private static string QueryName(string name) => PersonParser.SwapSurname(TagParser.CollapseWhitespace(name));
 
     /// <summary>
     /// The aliases of the person page <paramref name="title"/> that don't link to that person, in the page's order:

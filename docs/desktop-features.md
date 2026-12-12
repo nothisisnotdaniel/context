@@ -74,7 +74,9 @@ Refused with red `You can pin at most 20 notes.`, a failed write Failed with red
 is written first, `DesktopState.ChangePinned` only after, so the in-memory list stays). `NotesPanel` draws
 `ul.note-list.pinned-notes` (`aria-label="Pinned notes"`, pinned order, existing notes only) above the recent list
 with the same rows plus an inline svg `span.pin-icon` (`role="img"`, `aria-label`/`<title>` `Pinned`,
-`currentColor`) after the name; the recent list leaves pinned notes out (all pinned: grey `No recently opened
+`currentColor`) after the name (the pinned rows come from `PinnedRows.Select`, shared with the icon strip; while the
+left sidebar is collapsed the strip shows one `button.strip-pin` per row instead, job 608, see
+[desktop-pages.md](desktop-pages.md)); the recent list leaves pinned notes out (all pinned: grey `No recently opened
 notes.`). Core `PinnedNotes.cs` holds the pure steps (`Pin`, `Unpin`, `Renamed`, `Removed`, at most 20) and
 `PinnedNotesStore` (`<root>/pinned.json`, `{"pinned":[…]}`), sharing `NameListFile` (in `RecentNotes.cs`) with
 `RecentNotesStore`, so it has the same read and write rules. Rename/move apply `Renamed`, delete/merge `Removed`,
@@ -344,8 +346,9 @@ available on Windows.` / `Classic Outlook isn't installed. The new Outlook can't
 instead.`, else the checkbox `input.outlook-enabled` `Read calendar from Outlook` and grey `Outlook may ask
 whether Context may access it.`); `DesktopActions.SetOutlookEnabled(on)` (`SaveOutlook`, then `ForgetOutlook`; Done
 `Outlook on.`/`Outlook off.`, Refused when turning on without `Available`, Failed `Can't read settings.json. Nothing
-was saved.` for a broken file). Nothing from Outlook is stored on disk; the CLI, `review` and the briefing don't
-read it.
+was saved.` for a broken file). Nothing from Outlook is stored on disk except in the morning briefing (job 605:
+when the page is created with Outlook on, its appointments of the day, titles, locations and times, go into
+`briefings/<day>.md`, see docs/desktop-editing.md); the CLI, `review`, the daily note and the standup don't read it.
 
 ## Mail digest
 

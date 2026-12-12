@@ -107,6 +107,65 @@ public sealed class PersonParserTests
         Assert.Equal(name, PersonParser.NormalizeTyped(typed));
     }
 
+    // 609 AC-1, AC-2: one comma with two non-empty parts swaps to "Firstname Surname"; anything else is as before.
+    [Theory]
+    [InlineData("Schmidt, Anna", "Anna Schmidt")]
+    [InlineData("Schmidt,Anna", "Anna Schmidt")]
+    [InlineData("  Schmidt ,  Anna ", "Anna Schmidt")]
+    [InlineData("von Berg, Anna Maria", "Anna Maria von Berg")]
+    [InlineData("Schmidt,\tAnna", "Anna Schmidt")]
+    [InlineData("Anna Schmidt", "Anna Schmidt")]
+    [InlineData("A, B, C", "A, B, C")]
+    [InlineData("Schmidt,", "Schmidt,")]
+    [InlineData(", Anna", ", Anna")]
+    [InlineData(",", ",")]
+    [InlineData("Anna., Schmidt", null)]
+    [InlineData("Schmidt, .Anna", null)]
+    [InlineData("Schmidt, a/b", null)]
+    public void Normalize_SurnameComma_SwapsOrKeeps(string text, string? name)
+    {
+        Assert.Equal(name, PersonParser.Normalize(text));
+    }
+
+    // 609 AC-2: the length limit applies to the swapped name: a comma name up to two longer than the limit fits once
+    // swapped, one whose swapped name is too long is no name, and a name without a comma keeps today's limit.
+    [Fact]
+    public void Normalize_SurnameComma_LengthLimitOnSwappedName()
+    {
+        string surname = new('S', NoteStore.MaxTitleLength - 3);
+        Assert.Equal("Ab " + surname, PersonParser.Normalize(surname + " , Ab"));
+        Assert.Equal("Ab " + surname, PersonParser.Normalize(surname + ", Ab"));
+        Assert.Null(PersonParser.Normalize(surname + ",Abcd"));
+        Assert.Null(PersonParser.Normalize(surname + " , Abc"));
+        Assert.Equal(NoteStore.MaxTitleLength, PersonParser.Normalize(new string('S', NoteStore.MaxTitleLength))!.Length);
+        Assert.Null(PersonParser.Normalize(new string('S', NoteStore.MaxTitleLength + 1)));
+    }
+
+    // 609 AC-3: both spellings are one mention, and a segment keeps the raw text with the swapped name.
+    [Fact]
+    public void Parse_And_Segments_SurnameComma()
+    {
+        Assert.Equal(["Anna Schmidt"], PersonParser.Parse("@[Schmidt, Anna] and @[Anna Schmidt]"));
+        IReadOnlyList<PersonSegment> segments = PersonParser.Segments("see @[Schmidt, Anna]");
+        Assert.Equal(["see =>", "@[Schmidt, Anna]=>Anna Schmidt"], segments.Select(s => s.Text + "=>" + s.Name));
+    }
+
+    // 609 AC-6: a typed Surname, Firstname is the swapped person, bare or wrapped.
+    [Theory]
+    [InlineData("@[Schmidt, Anna]", "Anna Schmidt")]
+    [InlineData(" Schmidt,Anna ", "Anna Schmidt")]
+    public void NormalizeTyped_SurnameComma(string typed, string name)
+    {
+        Assert.Equal(name, PersonParser.NormalizeTyped(typed));
+    }
+
+    // 609 AC-6: an aliases:: part is split at ',' first, so aliases never swap.
+    [Fact]
+    public void AliasesParse_SplitAtCommaFirst_NoSwap()
+    {
+        Assert.Equal(["Schmidt", "Anna"], PersonAliases.Parse(AttributeParser.Parse("aliases:: Schmidt, Anna")));
+    }
+
     // 159 AC-4: each expected segment is "plain text" or "raw text=>Name" for a mention.
     public static TheoryData<string, string[]> SegmentCases() => new()
     {

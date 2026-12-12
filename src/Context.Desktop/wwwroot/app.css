@@ -252,49 +252,115 @@ ol {
 .layout {
     background: var(--frame);
     display: grid;
-    grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);
+    grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);
     height: calc(100% - var(--status-bar-height));
     padding-right: 8px;
     padding-top: 8px;
 }
 
-/* 490: a collapsed sidebar is a 32px rail with its toggle; its separator is not rendered, so its column is 0. */
+/* 490: a collapsed sidebar's separator is not rendered, so its column is 0. 608: the collapsed left sidebar is only
+   the icon strip; its panel's column is 0 too. A collapsed right sidebar is a 32px rail with its toggle. */
 .layout.left-collapsed {
-    grid-template-columns: 32px 0 minmax(0, 1fr) 6px var(--right-width, 280px);
+    grid-template-columns: 48px 0 0 minmax(0, 1fr) 6px var(--right-width, 280px);
 }
 
 .layout.right-collapsed {
-    grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;
+    grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;
 }
 
 .layout.left-collapsed.right-collapsed {
-    grid-template-columns: 32px 0 minmax(0, 1fr) 0 32px;
+    grid-template-columns: 48px 0 0 minmax(0, 1fr) 0 32px;
 }
 
-/* Fixed columns, so a missing separator never moves a region into another column. */
-.layout > aside:first-child {
+/* Fixed columns, each region placed by its class, so a missing separator never moves a region into another column. */
+.layout > .activity-strip {
     grid-column: 1;
     grid-row: 1;
 }
 
-.layout > .left-resizer {
+.layout > .notes-region {
     grid-column: 2;
     grid-row: 1;
 }
 
-.layout > main {
+.layout > .left-resizer {
     grid-column: 3;
     grid-row: 1;
 }
 
-.layout > .right-resizer {
+.layout > .current-region {
     grid-column: 4;
     grid-row: 1;
 }
 
-.layout > aside:last-child {
+.layout > .right-resizer {
     grid-column: 5;
     grid-row: 1;
+}
+
+.layout > .todos-region {
+    grid-column: 6;
+    grid-row: 1;
+}
+
+/* 608: the sidebar's icon strip on the frame, like VS Code's activity bar: the left toggle, the page buttons and,
+   while the left sidebar is collapsed, one icon per pinned note, stacked from the top in the same places. */
+.activity-strip {
+    align-items: center;
+    background: var(--frame);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 0 0 8px;
+}
+
+.activity-strip button {
+    align-items: center;
+    border-radius: 50%;
+    color: var(--text);
+    display: inline-flex;
+    flex: none;
+    height: 36px;
+    justify-content: center;
+    padding: 0;
+    width: 36px;
+}
+
+.activity-strip button:hover {
+    color: var(--accent-strong);
+}
+
+.activity-strip button:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 1px;
+}
+
+.activity-strip button svg {
+    height: 22px;
+    width: 22px;
+}
+
+.activity-strip .strip-pinned {
+    align-items: center;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+}
+
+.activity-strip .strip-pin {
+    font-weight: 600;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.activity-strip .strip-pin[aria-current="page"] {
+    background: var(--selected-row);
 }
 
 /* While a separator is dragged, no text is selected and the pointer stays the resize cursor. */
@@ -361,19 +427,19 @@ ol {
     display: none;
 }
 
-.layout.left-collapsed > .notes-region,
-.layout.right-collapsed > .todos-region {
+.layout.left-collapsed > .notes-region {
     overflow: hidden;
-    padding: 8px 3px;
+    padding: 0;
 }
 
 /* 577: a collapsed right sidebar is a rail on the frame, not a card. */
 .layout.right-collapsed > .todos-region {
     background: var(--frame);
     border-radius: 0;
+    overflow: hidden;
+    padding: 8px 3px;
 }
 
-.layout.left-collapsed > .notes-region .sidebar-head,
 .layout.right-collapsed > .todos-region .sidebar-head {
     justify-content: center;
     margin: 0;
@@ -548,10 +614,13 @@ ol {
 .current-region {
     /* 489: the sticky editor bar's height; scroll-padding keeps jump targets below it. */
     --editor-bar-height: 44px;
+    /* 607: the top bar's fixed height (30px buttons, 2px padding each side, 1px border); the top bar sticks above
+       the content, so the editor bar sticks under it and jump targets stay below both. */
+    --top-bar-height: 36px;
     overflow-y: auto;
     padding: 20px 24px;
     padding-top: 0;
-    scroll-padding-top: var(--editor-bar-height);
+    scroll-padding-top: calc(var(--top-bar-height) + var(--editor-bar-height));
 }
 
 .grey,
@@ -1092,7 +1161,7 @@ p.decision-clash button {
     height: var(--editor-bar-height);
     justify-content: flex-start;
     position: sticky;
-    top: 0;
+    top: var(--top-bar-height);
     z-index: 1;
 }
 
@@ -1257,11 +1326,17 @@ p.decision-clash button {
     align-items: center;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
+    box-sizing: border-box;
     display: flex;
     gap: 8px;
+    height: var(--top-bar-height);
     margin: 0 -24px 12px;
     padding: 0;
-    position: relative;
+    /* 607: stays at the top while the page scrolls; z-index 2 is above the sticky editor bar (1) and below the sidebar
+       calendar's backdrop (4), the crash hint (5) and the dialog backdrop (10). */
+    position: sticky;
+    top: 0;
+    z-index: 2;
 }
 
 .top-bar-start {
@@ -1790,48 +1865,6 @@ ul.search-pop-hits .line {
 
 .sensitive-setup .setup-status:empty {
     display: none;
-}
-
-/* The sidebar bar: only the icon buttons, right-aligned. */
-.notes-bar {
-    align-items: center;
-    display: flex;
-    gap: 8px;
-    justify-content: flex-end;
-    margin-bottom: 8px;
-}
-
-.notes-bar-buttons {
-    display: flex;
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    gap: 6px;
-    justify-content: flex-end;
-}
-
-.notes-bar-buttons button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    padding: 0;
-    color: var(--text);
-}
-
-.notes-bar-buttons button:hover {
-    color: var(--accent-strong);
-}
-
-.notes-bar-buttons button:focus-visible {
-    outline: 2px solid var(--accent-strong);
-    outline-offset: 1px;
-}
-
-.notes-bar-buttons button svg {
-    width: 18px;
-    height: 18px;
 }
 
 /* The settings: the calendar link's entry row and the key table. */
@@ -3306,7 +3339,7 @@ ul.search-pop-hits mark {
     z-index: 5;
 }
 
-/* Above the top bar's icons (z-index 3), so a click there first closes this calendar and never opens a second one. */
+/* Above the top bar's icons (the bar is z-index 2), so a click there first closes this calendar and never opens a second one. */
 .day-appointments .day-pick-backdrop {
     z-index: 4;
 }

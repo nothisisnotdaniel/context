@@ -389,7 +389,7 @@ public sealed class TagIndexTests : IDisposable
         index.Sync(store);
 
         Assert.Equal(TagIndex.ParserVersion, UserVersion());
-        Assert.Equal(22, TagIndex.ParserVersion);
+        Assert.Equal(23, TagIndex.ParserVersion);
     }
 
     // 024 AC-6
@@ -438,13 +438,13 @@ public sealed class TagIndexTests : IDisposable
         using (SqliteConnection connection = Open())
         {
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "PRAGMA user_version = 23";
+            command.CommandText = "PRAGMA user_version = 24";
             command.ExecuteNonQuery();
         }
 
         index.Sync(store);
 
-        Assert.Equal(23, UserVersion());
+        Assert.Equal(24, UserVersion());
     }
 
     // 048 AC-4: the old constructor means a tag link only.
@@ -847,7 +847,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(22, TagIndex.ParserVersion);
+        Assert.Equal(23, TagIndex.ParserVersion);
         Assert.Equal(TagIndex.ParserVersion, UserVersion());
         Assert.Equal(["A", "Beta"], NoteRows());
         Assert.Equal([("A", "work"), ("Beta", "home")], Rows());
@@ -923,6 +923,59 @@ public sealed class TagIndexTests : IDisposable
         Assert.Equal("BOB", index.PersonName("bob"));
         Assert.Null(index.PersonName("nobody"));
         Assert.Equal(nameof(PersonCount), new PersonCount("x", 1).ToString());
+    }
+
+    // 609 AC-4, AC-8: @[Schmidt, Anna] and @[Anna Schmidt] are one person, found by either spelling.
+    [Fact]
+    public void People_SurnameComma_SamePerson()
+    {
+        WriteNote("A", "met @[Schmidt, Anna]");
+        WriteNote("B", "met @[Anna Schmidt]");
+        index.Sync(store);
+
+        Assert.Equal(["A", "B"], index.NotesMentioning("Anna Schmidt"));
+        Assert.Equal(["A", "B"], index.NotesMentioning("Schmidt, Anna"));
+        Assert.Equal(["Anna Schmidt|2"], index.People().Select(Describe));
+        Assert.Equal("Anna Schmidt", index.PersonName("Schmidt, Anna"));
+        Assert.Equal([("A", "anna schmidt", "Anna Schmidt"), ("B", "anna schmidt", "Anna Schmidt")], PeopleRows());
+    }
+
+    // 609 AC-8: with a person page, a typed Surname, Firstname gives the page's title.
+    [Fact]
+    public void PersonName_SurnameComma_PageTitle()
+    {
+        WriteNote("people", "# people");
+        WriteNested("people/Anna Schmidt", "# Anna Schmidt");
+        WriteNote("A", "met @[Schmidt, Anna]");
+        index.Sync(store);
+
+        Assert.Equal("Anna Schmidt", index.PersonName("Schmidt, Anna"));
+        Assert.Equal(["A"], index.NotesMentioning("schmidt,anna"));
+    }
+
+    // 609 AC-4: an index at version 21 holding the old "schmidt, anna" row re-parses the unchanged note on the next
+    // Sync, which stores the swapped name.
+    [Fact]
+    public void People_Version21Database_ReparsesSurnameComma()
+    {
+        WriteNoteAt("A", "met @[Schmidt, Anna]", Day1);
+        WriteNoteAt("B", "met @[Anna Schmidt]", Day1);
+        index.Sync(store);
+        using (SqliteConnection connection = Open())
+        {
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM note_people WHERE note = 'A'; "
+                + "INSERT INTO note_people(note, person, spelling) VALUES('A', 'schmidt, anna', 'Schmidt, Anna'); "
+                + "PRAGMA user_version = 21;";
+            command.ExecuteNonQuery();
+        }
+
+        index.Sync(store);
+
+        Assert.Equal(23, UserVersion());
+        Assert.Equal([("A", "anna schmidt", "Anna Schmidt"), ("B", "anna schmidt", "Anna Schmidt")], PeopleRows());
+        Assert.Equal(["A", "B"], index.NotesMentioning("Schmidt, Anna"));
+        Assert.Equal(["Anna Schmidt|2"], index.People().Select(Describe));
     }
 
     // 156 AC-4: a person mentioned only on their own page is not listed.
@@ -1056,7 +1109,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(22, UserVersion());
+        Assert.Equal(23, UserVersion());
         Assert.Equal([("Anna", "[[ACME]]"), ("Anna", "Beta GmbH")], index.AttributeValues("affiliation"));
     }
 
@@ -1273,7 +1326,7 @@ public sealed class TagIndexTests : IDisposable
         Assert.Equal(["Anna|1", "AS|1"], index.People().Select(Describe));
         Assert.Empty(index.NotesMentioning("Anna Schmidt"));
         Assert.Equal(TagIndex.ParserVersion, UserVersion());
-        Assert.Equal(22, TagIndex.ParserVersion);
+        Assert.Equal(23, TagIndex.ParserVersion);
     }
 
     // 170 ----------------------------------------------------------------------------------------
@@ -1542,7 +1595,7 @@ public sealed class TagIndexTests : IDisposable
     [Fact]
     public void Sync_Version17Database_AddsPrefix_Reparses()
     {
-        Assert.Equal(22, TagIndex.ParserVersion);
+        Assert.Equal(23, TagIndex.ParserVersion);
         WriteDecisionFolder();
         WriteNoteAt("Plan", "!d ab12-5 new", Day1);
         index.Sync(store);
@@ -2012,7 +2065,7 @@ public sealed class TagIndexTests : IDisposable
         index.Sync(store);
 
         Assert.Equal(["Plan|2|-|b|- GLATER b"], index.NoteTodos().Select(Describe));
-        Assert.Equal(22, UserVersion());
+        Assert.Equal(23, UserVersion());
     }
 
     // 253 AC-3: a sensitive .ctxs note never has topic rows.
@@ -2087,7 +2140,7 @@ public sealed class TagIndexTests : IDisposable
         index.Sync(store);
 
         Assert.Equal(["Plan|1|2026-12-01|review:2026-12-01"], ReviewRows(index));
-        Assert.Equal(22, UserVersion());
+        Assert.Equal(23, UserVersion());
     }
 
     // 256 AC-2, AC-9: a sensitive .ctxs note never has a review row.
@@ -2614,7 +2667,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(22, UserVersion());
+        Assert.Equal(23, UserVersion());
         (List<(long Row, string Note)> text, List<(long Row, string Note)> map) = TextRowIds();
         Assert.Equal(["A", "B"], text.Select(r => r.Note).Order(StringComparer.Ordinal));
         Assert.Equal(text, map);
@@ -2665,11 +2718,11 @@ public sealed class TagIndexTests : IDisposable
         Assert.Equal(0, Count("SELECT COUNT(*) FROM note_glossary WHERE note IN ('A', 'Secret')"));
     }
 
-    // 380 AC-2: an index at version 18 (no note_glossary rows yet) re-parses every unchanged note once and ends at the current version (22 since job 602).
+    // 380 AC-2: an index at version 18 (no note_glossary rows yet) re-parses every unchanged note once and ends at the current version (23 since job 602).
     [Fact]
     public void Glossary_Version18Database_ReparsesOnce_EndsAtCurrentVersion()
     {
-        Assert.Equal(22, TagIndex.ParserVersion);
+        Assert.Equal(23, TagIndex.ParserVersion);
         WriteNoteAt("A", "API:: first\n", Day1);
         index.Sync(store);
         using (SqliteConnection connection = Open())
@@ -2681,7 +2734,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(22, UserVersion());
+        Assert.Equal(23, UserVersion());
         Assert.Equal(["A|0|API|API|first"], GlossaryRows());
         using (SqliteConnection connection = Open())
         {
@@ -2710,12 +2763,12 @@ public sealed class TagIndexTests : IDisposable
         return rows;
     }
 
-    // 578 AC-9: a version-20 index (no note_done_todos rows yet) re-parses every unchanged note once and ends at 22;
+    // 578 AC-9: a version-20 index (no note_done_todos rows yet) re-parses every unchanged note once and ends at the current version;
     // a done line's row goes when the line is unticked or its note is deleted.
     [Fact]
     public void DoneTodos_Version20Database_ReparsesOnce_RowsFollowTheNote()
     {
-        Assert.Equal(22, TagIndex.ParserVersion);
+        Assert.Equal(23, TagIndex.ParserVersion);
         WriteNoteAt("A", "- GDONE sent due:2026-12-01\n- GLATER open\n", Day1);
         WriteNoteAt("B", "- GDONE other\n", Day1);
         index.Sync(store);
@@ -2728,7 +2781,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(22, UserVersion());
+        Assert.Equal(23, UserVersion());
         Assert.Equal(["A|1|sent", "B|1|other"], DoneTodoRows());
 
         WriteNoteAt("A", "- GLATER sent due:2026-12-01\n- GLATER open\n", Day2);

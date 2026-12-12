@@ -281,3 +281,13 @@ remembered, never offered. `Main` takes the offer (`State.TakeBriefing()`, in `O
 state change) and opens the page when no note has unsaved changes and no dialog or edit field is open; otherwise the
 editor is left alone and the accent status reads `Today's briefing is ready: briefings/<day>. Type /briefing to open
 it.`. The page is a snapshot, never refreshed.
+**Outlook in the briefing** (job 605): `Compose` also takes `outlook` (appointments) and `outlookProblem` (a line or
+`null`), passed to `DailyNote.AppendSections(..., extra, problem)`: the Outlook items join the feed's in
+`CalendarStore.Day(today, [.. feed, .. extra])` order (as `DesktopState.DayAppointments` shows them) and the problem is
+one more `- <text>` line after the feed's, both cleaned to one line. `DesktopActions.ComposeBriefing(day)` (run only
+inside `Briefing.Ensure`'s `compose`, so only when the page is created) reads
+`DesktopState.OutlookForBriefing(day)`, which is `OutlookDay(day)` (setting, cache, `OutlookTimeout`; can hold the
+action queue up to 10 s once per day), and passes `OutlookStatusLine.Text(status)`: e.g. `- Outlook isn't running.
+Start it to see its appointments.`, `- Can't read Outlook (timed out).`. Outlook off (no setting, `NotInstalled`,
+`Unsupported`) asks nothing and writes the same page as before. So with Outlook on, its appointment titles,
+locations and times are stored on disk in `briefings/<day>.md`. The daily note and the standup pass no Outlook data.

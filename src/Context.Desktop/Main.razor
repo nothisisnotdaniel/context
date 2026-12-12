@@ -15,23 +15,24 @@
              @onpointermove="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, ResizeMove))"
              @onpointerup="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, EndResize))"
              @onpointercancel="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, EndResize))">
+            <nav class="activity-strip" aria-label="Sidebar">
+                <button type="button" class="sidebar-toggle left-toggle" @ref="leftToggle" aria-label="@ToggleText(SidebarSide.Left)" title="@ToggleText(SidebarSide.Left)"
+                        aria-expanded="@(sidebars.LeftCollapsed ? "false" : "true")" aria-controls="@LeftRegionId"
+                        @onclick="() => SaveSidebarsAsync(sidebars.Toggled(SidebarSide.Left))">
+                    @if (sidebars.LeftCollapsed)
+                    {
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="9 6 15 12 9 18"/></svg>
+                    }
+                    else
+                    {
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="15 6 9 12 15 18"/></svg>
+                    }
+                </button>
+                <ActivityStrip Collapsed="@sidebars.LeftCollapsed" OpenName="@openName" OnOpen="RequestOpen" OnTriage="ShowTriage" OnPeople="ShowPeople" OnTags="ShowTags" OnTodos="ShowTodos" OnDecisions="ShowDecisions" OnSettings="ShowSettings" />
+            </nav>
             <aside class="notes-region" id="@LeftRegionId">
-                <div class="sidebar-head">
-                    <button type="button" class="sidebar-toggle left-toggle" @ref="leftToggle" aria-label="@ToggleText(SidebarSide.Left)" title="@ToggleText(SidebarSide.Left)"
-                            aria-expanded="@(sidebars.LeftCollapsed ? "false" : "true")" aria-controls="@LeftRegionId"
-                            @onclick="() => SaveSidebarsAsync(sidebars.Toggled(SidebarSide.Left))">
-                        @if (sidebars.LeftCollapsed)
-                        {
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="9 6 15 12 9 18"/></svg>
-                        }
-                        else
-                        {
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="15 6 9 12 15 18"/></svg>
-                        }
-                    </button>
-                </div>
                 <div class="sidebar-panels" hidden="@sidebars.LeftCollapsed">
-                    <NotesPanel @ref="notesPanel" OpenName="@openName" OnOpen="RequestOpen" OnTags="ShowTags" OnSettings="ShowSettings" OnTriage="ShowTriage" OnPeople="ShowPeople" OnTodos="ShowTodos" OnDecisions="ShowDecisions" OnSearch="ShowSearch" />
+                    <NotesPanel @ref="notesPanel" OpenName="@openName" OnOpen="RequestOpen" OnSearch="ShowSearch" />
                 </div>
             </aside>
             @if (!sidebars.LeftCollapsed)
@@ -816,7 +817,7 @@ else
 
     private void CloseDecisions() => decisionsShown = null;
 
-    // The decisions overview: every note's decisions, or those of a tag's notes. The notes bar's Decisions button
+    // The decisions overview: every note's decisions, or those of a tag's notes. The icon strip's Decisions button
     // (job 488) and /decisions both come here so the two cannot drift.
     private void ShowDecisions() => ShowDecisions(string.Empty);
 
