@@ -355,6 +355,10 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
     private static void RenameHandle(SafeFileHandle entry, SafeFileHandle targetFolder, string leaf)
     {
         const int FileRenameInformation = 10;
+        if (leaf.Length == 0 || leaf.IndexOfAny(['\\', '/', '\0']) >= 0)
+        {
+            throw Ineligible();
+        }
         int nameOffset = (2 * IntPtr.Size) + sizeof(uint);
         int nameBytes = checked(leaf.Length * sizeof(char));
         int structSize = (nameOffset + sizeof(char) + IntPtr.Size - 1) / IntPtr.Size * IntPtr.Size;
@@ -364,7 +368,8 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
         try
         {
             targetFolder.DangerousAddRef(ref added);
-            Marshal.Copy(new byte[size], 0, buffer, size);
+            // Flags (ReplaceIfExists) 0: never replace. Every other byte read is written below.
+            Marshal.WriteInt32(buffer, 0, 0);
             Marshal.WriteIntPtr(buffer, IntPtr.Size, targetFolder.DangerousGetHandle());
             Marshal.WriteInt32(buffer, 2 * IntPtr.Size, nameBytes);
             Marshal.Copy(leaf.ToCharArray(), 0, buffer + nameOffset, leaf.Length);

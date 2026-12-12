@@ -92,7 +92,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   `Directory.` or `Path.`, and (PR #7) the editor file layer, which writes only for `DesktopActions`:
   `JournalDirectory.Mutations.cs`, which on Windows renames only through the identity-checked handle
   (`NtSetInformationFile`, `FileRenameInformation`, no replace), and `JournalDirectory.Edit.cs` with its in-memory
-  observation, undo and recovery records; the reads still write only through `TagIndex.Sync` and `CalendarFeed.Fetch`, as on the command line).
+  observation, undo and recovery records; the reads still write only through `TagIndex.Sync` and
+  `CalendarFeed.Fetch`, as on the command line).
   `DesktopActions` is named only by `.razor` files, `Program.cs` and `StateComponent`, never by `DesktopState`,
   `DataWatcher` or `DesktopSnapshot`, so nothing writes on render, refresh, the watcher or the tick. The named
   exception: `Program.cs`'s `AutoWrites` (once at start and in the day-end timer) calls `DesktopActions.AutoDayEnd()`
