@@ -1,7 +1,8 @@
 @inherits StateComponent
 @* The work item page of the open note items/<n> (job 280, DesktopState.Item): the notes, todos, people and meetings
-   that mention #<n> and the commits in the repository folders set on the settings page whose message mentions it. Each section shows only with rows. It reads only (no
-   download, nothing written but context.db), and reloads whenever the state changes. *@
+   that mention #<n> and the commits in the repository folders set on the settings page whose message mentions it.
+   Each section shows only with rows. It reads only (no download, nothing written but context.db), and reloads
+   whenever the state changes. *@
 
 <section class="item-panel" aria-label="Work item">
     @if (shown is null)
