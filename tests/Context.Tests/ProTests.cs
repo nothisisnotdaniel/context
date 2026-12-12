@@ -131,7 +131,7 @@ public sealed class ProTests : IDisposable
     {
         string hint = Pro.LockedHint("Meeting flow");
 
-        Assert.Equal("Meeting flow needs Suite Pro, the licence for Times and Context.", hint);
+        Assert.Equal("Meeting flow needs Context Pro.", hint);
         Assert.DoesNotContain("pro activate", hint, StringComparison.Ordinal);
     }
 

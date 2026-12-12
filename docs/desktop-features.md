@@ -559,7 +559,7 @@ is true only for a SemVer version with a prerelease label (`StartupUpdate.Curren
 informational version). `VelopackUpdateSource` is the one real source: Velopack's `UpdateManager` over
 `GithubSource` with the fixed repository URL, no access token (so it can never list a draft release), no explicit channel and no downgrade; installed
 means Windows, installed by `Setup.exe` and not the portable copy. The only update UI is the read-only *Version*
-section last in `SettingsPanel` (after *Suite Pro*): `h3#version-heading`, `p.app-version` `Version <ShownVersion>`,
+section last in `SettingsPanel` (after *Context Pro*): `h3#version-heading`, `p.app-version` `Version <ShownVersion>`,
 `p.update-mode` (grey `Checking for updates…` before the first outcome, `Couldn't tell whether this copy updates
 itself.`, `This copy doesn't update itself (not installed by Setup.exe).`, else `Updates itself from the
 develop|stable channel.`; grey `Update status unknown.` without an `UpdateStatus` service) and `p.update-last`

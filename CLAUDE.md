@@ -187,7 +187,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/storage.md](docs/storage.md): notes, subpages, templates, attachments and todos on disk.
   - [docs/sensitive-notes.md](docs/sensitive-notes.md): sealed notes: format, keys, recovery, actions, UI, rules.
   - [docs/note-history.md](docs/note-history.md): note versions and the history panel.
-  - [docs/suite-pro.md](docs/suite-pro.md): the Suite Pro licence shared with Times.
+  - [docs/context-pro.md](docs/context-pro.md): the Context Pro licence.
   - [docs/cli.md](docs/cli.md): any `context` command, its output, options and exit codes.
   - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI and the release
     workflow.

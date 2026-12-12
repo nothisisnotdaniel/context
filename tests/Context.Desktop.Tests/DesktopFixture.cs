@@ -280,6 +280,9 @@ internal sealed class DesktopFixture : IDisposable
     /// <summary>The licence store the state's Pro reads (job 367); in memory, supported, empty. Set it up before <see cref="CreateState"/>.</summary>
     public FakeLicenceStore LicenceStore { get; } = new FakeLicenceStore();
 
+    /// <summary>The old licence item the actions move from (job 634); none unless a test sets it before <see cref="CreateState"/>.</summary>
+    public FakeLicenceStore? OldLicenceStore { get; set; }
+
     /// <summary>The test key pair the state's Pro trusts (job 367). Released in <see cref="Dispose"/>.</summary>
     public TestLicences Licences { get; } = new TestLicences();
 
@@ -327,7 +330,8 @@ internal sealed class DesktopFixture : IDisposable
             CommitLog,
             () => TimesCommand,
             pro: new Pro(LicenceStore, Licences.Keys, LicenceRevocations.None, ProBuildDate),
-            activationFile: new LicenceActivationFile(ActivationFolder));
+            activationFile: new LicenceActivationFile(ActivationFolder),
+            oldLicenceStore: OldLicenceStore);
         Actions = new DesktopActions(
             Notes, Todos, State, Launcher, link, feed, () => LocalNow, new CalendarStore(Root, Zone), NoTimesFolder ? null : TimesFolder, Notifier,
             ScreenCapture, UrlLauncher, TimesRunner);

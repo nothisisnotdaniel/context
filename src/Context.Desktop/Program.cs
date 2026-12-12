@@ -76,17 +76,18 @@ internal static class Program
             return new UnsupportedKeyStore();
         }
 
-        // The shared Suite Pro licence item (job 367): the Keychain or the Credential Manager; other systems have none.
-        static ILicenceStore LicenceStore()
+        // A Pro licence item (job 367): the Keychain or the Credential Manager; other systems have none. Job 634: the
+        // Context Pro item, and the old licence item the key is moved from once at start.
+        static ILicenceStore LicenceStore(string macService, string windowsTarget)
         {
             if (OperatingSystem.IsWindows())
             {
-                return new WindowsLicenceStore();
+                return new WindowsLicenceStore(windowsTarget);
             }
 
             if (OperatingSystem.IsMacOS())
             {
-                return new MacLicenceStore(Environment.ProcessPath);
+                return new MacLicenceStore(macService, Environment.ProcessPath);
             }
 
             return new UnsupportedLicenceStore();
@@ -191,9 +192,10 @@ internal static class Program
         DesktopState state = new DesktopState(
             notes, todos, index, calendar, feed, Today, () => DateTime.UtcNow, KeyStore(), session, calendarLink, Outlook(),
             pageTitles: pageTitles, timesFolder: timesFolder, timesCommand: TimesCommand,
-            pro: Pro.ForBuild(LicenceStore()),
+            pro: Pro.ForBuild(LicenceStore(LicenceStoreNames.MacService, LicenceStoreNames.WindowsTarget)),
             activationFile: new LicenceActivationFile(LicenceActivationFile.DefaultFolder(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData))));
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData))),
+            oldLicenceStore: LicenceStore(LicenceStoreNames.OldMacService, LicenceStoreNames.OldWindowsTarget));
         // The Times runner (job 282): the command bar's one-shots and /meeting's booking (job 381); no shell, 10 s timeout.
         TimesProcessRunner timesRunner = new TimesProcessRunner(TimesCommand, TimeSpan.FromSeconds(10));
         DesktopActions actions = new DesktopActions(
@@ -275,6 +277,10 @@ internal static class Program
             return false;
         });
         using Timer idle = new Timer(_ => session.Tick(), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
+
+        // Job 634: a licence in the old licence item moves to the Context Pro item once, before the window opens, so
+        // nobody activates again; a failure keeps the old item and the app starts as usual.
+        actions.MovePro().GetAwaiter().GetResult();
 
         // Old "- [ ]" note todos become "- { }" once per data folder (job 329), then every box its Logseq keyword (job
         // 602), before the todo migrate, the watcher and the first refresh, so the first index sync already sees them as

@@ -83,6 +83,7 @@ public sealed class DesktopSourceTests
 
     // The .cs files that may name DesktopActions (besides DesktopActions.cs itself).
     private const string ProgramFile = "src/Context.Desktop/Program.cs";
+    private const string StoreNamesFile = "src/Context.Core/ILicenceStore.cs";
 
     // 138: where the calendar link may be named, and the page that sets it.
     private const string StateFile = "src/Context.Desktop/DesktopState.cs";
@@ -1985,8 +1986,9 @@ public sealed class DesktopSourceTests
             .Select(m => m.Groups[1].Value)
             .ToArray();
         Assert.Equal(
-            // 329: ConvertTodoMarkers runs once at start, before todos.Migrate(); 349: MigrateDecisions right after.
-            ["ConvertTodoMarkers", "MigrateDecisions", "AutoDayEnd", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoReminders", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
+            // 634: MovePro runs once at start, before ConvertTodoMarkers. 329: ConvertTodoMarkers runs once at start,
+            // before todos.Migrate(); 349: MigrateDecisions right after.
+            ["MovePro", "ConvertTodoMarkers", "MigrateDecisions", "AutoDayEnd", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoReminders", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
             calls);
         Assert.Contains(
             "static Task AutoWrites(DesktopActions actions) =>\n            actions.AutoDayEnd().ContinueWith("
@@ -2856,7 +2858,7 @@ public sealed class DesktopSourceTests
             .Where(f => Path.GetFileName(f).StartsWith("Licence", StringComparison.Ordinal) || f == "src/Context.Core/Pro.cs")
             .Concat([RealMacProStoreFile, RealWindowsProStoreFile])
             .ToList();
-        Assert.Equal(7, files.Count);
+        Assert.Equal(8, files.Count);
         string[] banned =
         [
             "ImportECPrivateKey", "ImportPkcs8PrivateKey", "SignData", "HttpClient", "PRIVATE" + " KEY", "Console.",
@@ -2883,6 +2885,75 @@ public sealed class DesktopSourceTests
 
         Assert.Equal(new[] { file, ProgramFile }.Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
         Assert.Single(Regex.Matches(File.ReadAllText(Path.Combine(root, ProgramFile)), @"\bnew " + name + @"\b"));
+    }
+
+    // 634 AC-1: the paid tier is Context Pro everywhere under src/: the old names stay only as the old item's constants.
+    [Fact]
+    public void Sources_NameSuiteProOnlyAsTheOldLicenceItem()
+    {
+        string root = RepoFiles.Root();
+        List<string> files = RepoFiles.Sources(
+            root, "src", ".cs", ".razor", ".css", ".html", ".js", ".mjs", ".json", ".md", ".txt", ".sh", ".csproj", ".svg");
+        Assert.Contains(StoreNamesFile, files);
+        List<string> found = [];
+        foreach (string file in files)
+        {
+            string text = File.ReadAllText(Path.Combine(root, file));
+            foreach (string old in new[] { "Suite " + "Pro", "Times and " + "Context", "Times uses " + "it too", "Suite/" + "ProLicence" })
+            {
+                int expected = file == StoreNamesFile && old is "Suite " + "Pro" or "Suite/" + "ProLicence" ? 1 : 0;
+                int count = Regex.Matches(text, Regex.Escape(old)).Count;
+                if (count != expected)
+                {
+                    found.Add($"{file}: {old} x{count}");
+                }
+            }
+        }
+
+        Assert.True(found.Count == 0, "Old names: " + string.Join(", ", found));
+        string names = File.ReadAllText(Path.Combine(root, StoreNamesFile));
+        Assert.Contains("public const string OldMacService = \"Suite " + "Pro licence\";", names, StringComparison.Ordinal);
+        Assert.Contains("public const string OldWindowsTarget = \"Suite/" + "ProLicence\";", names, StringComparison.Ordinal);
+    }
+
+    // 634 AC-3: Program.cs builds the Context Pro store with the new names and the old store with the old names, each
+    // through the one LicenceStore(macService, windowsTarget) helper that passes them to the real stores.
+    [Fact]
+    public void Program_BuildsTheNewAndTheOldLicenceStore()
+    {
+        string program = File.ReadAllText(Path.Combine(RepoFiles.Root(), ProgramFile)).ReplaceLineEndings("\n");
+
+        Assert.Contains(
+            "pro: Pro.ForBuild(LicenceStore(LicenceStoreNames.MacService, LicenceStoreNames.WindowsTarget)),",
+            program,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "oldLicenceStore: LicenceStore(LicenceStoreNames.OldMacService, LicenceStoreNames.OldWindowsTarget));",
+            program,
+            StringComparison.Ordinal);
+        Assert.Contains("static ILicenceStore LicenceStore(string macService, string windowsTarget)", program, StringComparison.Ordinal);
+        Assert.Contains("return new " + RealWindowsProStore + "(windowsTarget);", program, StringComparison.Ordinal);
+        Assert.Contains("return new " + RealMacProStore + "(macService, Environment.ProcessPath);", program, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Matches(program, @"\bLicenceStore\(LicenceStoreNames\.").Count);
+    }
+
+    // 634 AC-9: the licence moves once at start, synchronously, before the todo marker conversion; only Program.cs and
+    // DesktopActions.cs name MovePro.
+    [Fact]
+    public void MovePro_RunsOnceAtStart_BeforeTheTodoConversion()
+    {
+        string root = RepoFiles.Root();
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile));
+
+        const string Call = "actions.MovePro().GetAwaiter()" + ".GetResult();";
+        int move = program.IndexOf(Call, StringComparison.Ordinal);
+        Assert.True(move >= 0);
+        Assert.Single(Regex.Matches(program, @"\bMovePro\b"));
+        Assert.True(move < program.IndexOf("actions.ConvertTodoMarkers()", StringComparison.Ordinal));
+        List<string> naming = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
+            .Where(f => Regex.IsMatch(File.ReadAllText(Path.Combine(root, f)), @"\bMovePro\b"))
+            .ToList();
+        Assert.Equal(new[] { ActionsFile, ProgramFile }.Order(StringComparer.Ordinal), naming.Order(StringComparer.Ordinal));
     }
 
     // 139 AC-10, 597 AC-9: the Core calls that read an import source (and its images) and write an export copy are named
