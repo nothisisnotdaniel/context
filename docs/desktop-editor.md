@@ -39,7 +39,7 @@ block (not `:root[data-theme="light"]`) also sets `--frame` (the frame the cards
 `.current-region, .todos-region` are cards (`--background`, 15px radius, 8px bottom gap), a collapsed right rail
 stays flat on the frame; pill `button, .tag-button` and `:root .chip.tag` (on
 `--tag-bg`/`--tag-text`); round icon buttons and sidebar toggles; a round `.todo input.done` (a grey ring, filled
-with `--accent-strong` while checked, the checkbox focus ring kept); a bold `h1` with tight letter spacing; the
+with `--accent-strong` and showing a tick in `--on-accent` while checked, the checkbox focus ring kept); a bold `h1` with tight letter spacing; the
 selected note row filled with `--selected-row`, rounded, without the accent bar. `DesktopSourceTests` checks every
 variable, the 4.5:1 contrasts (3:1 for the focus ring on `--frame` and `--background`) and that no theme-scoped rule
 sets a shape, size or weight; no other
