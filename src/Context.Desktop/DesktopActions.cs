@@ -913,6 +913,7 @@ internal sealed class DesktopActions
     /// and kept as a version.
     /// </summary>
     internal Action? AfterMergeTargetSaved { get; set; }
+
     internal Action? BeforePlainHistoryCleanup { get; set; }
 
     /// <summary>
