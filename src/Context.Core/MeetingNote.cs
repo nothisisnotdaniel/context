@@ -75,21 +75,6 @@ internal static class MeetingNote
     /// <summary>The error when nothing is running now and nothing timed starts later today (job 381).</summary>
     public const string NoCurrentText = "There is no current or next appointment today.";
 
-    /// <summary>The longest name a Times booking gets (job 381).</summary>
-    public const int MaxBookingName = TimesBooking.MaxName;
-
-    /// <summary>The longest Times output line shown after a refused booking (job 381).</summary>
-    public const int MaxRefusalText = TimesBooking.MaxRefusalText;
-
-    /// <summary>The <c>--book</c> error for an all-day appointment (job 381); no run is started.</summary>
-    public const string AllDayBookingText = "All-day appointments can't be booked in Times.";
-
-    /// <summary>The booking error when no <c>tm</c> was found or started (job 381).</summary>
-    public const string TimesNotFoundText = TimesBooking.NotFoundText;
-
-    /// <summary>The booking error when <c>tm</c> was stopped after its timeout (job 381).</summary>
-    public const string TimesTimedOutText = TimesBooking.TimedOutText;
-
     private const string DateFormat = "yyyy-MM-dd";
 
     private const string ClockFormat = "H:mm";
@@ -229,77 +214,6 @@ internal static class MeetingNote
 
         time = new TimeOnly(hour, minute);
         return true;
-    }
-
-    /// <summary>The start time as Times reads it: <c>H:mm</c> (invariant).</summary>
-    public static string BookingTime(Appointment appointment) =>
-        appointment.Start.ToString(ClockFormat, CultureInfo.InvariantCulture);
-
-    /// <summary>
-    /// The name a Times booking gets (job 381): the one-line title with every work item token
-    /// <see cref="WorkItemParser"/> finds (<c>#&lt;n&gt;</c>, <c>AB#&lt;n&gt;</c>) removed, whitespace runs collapsed to
-    /// one space, trimmed, every leading <c>#</c> and <c>-</c> dropped (Times joins its arguments again and would read
-    /// a first word like <c>#05</c> as its project or <c>--version</c> as an option), cut to
-    /// <see cref="MaxBookingName"/> characters (never inside a surrogate pair, trimmed again); <see cref="FallbackTitle"/>
-    /// when nothing is left.
-    /// </summary>
-    public static string BookingName(Appointment appointment)
-    {
-        string name = TimesBooking.CleanName(WorkItemParser.RemoveReferences(OneLine(appointment.Title)));
-        return name.Length == 0 ? FallbackTitle : name;
-    }
-
-    /// <summary>
-    /// The <c>tm</c> arguments that book <paramref name="appointment"/> as a checkpoint (job 381): <c>checkpoint</c>,
-    /// <see cref="BookingTime"/>, then <c>#&lt;position&gt;</c> when the first work item of
-    /// <paramref name="noteText"/> (<see cref="WorkItemParser.Parse"/>) is on the quicklist <paramref name="projects"/>
-    /// (<see cref="TimesProjects.Read"/>, 1-based, first row with that item), then <see cref="BookingName"/>. Each is
-    /// one argument, never a shell word.
-    /// </summary>
-    public static IReadOnlyList<string> BookingArguments(
-        Appointment appointment, string noteText, IReadOnlyList<(int WorkItem, string Title)> projects)
-    {
-        List<string> arguments = ["checkpoint", BookingTime(appointment)];
-        IReadOnlyList<int> items = WorkItemParser.Parse(noteText);
-        if (items.Count > 0)
-        {
-            for (int i = 0; i < projects.Count; i++)
-            {
-                if (projects[i].WorkItem == items[0])
-                {
-                    arguments.Add("#" + (i + 1).ToString(CultureInfo.InvariantCulture));
-                    break;
-                }
-            }
-        }
-
-        arguments.Add(BookingName(appointment));
-        return arguments;
-    }
-
-    /// <summary>The line after a booking Times accepted (job 381).</summary>
-    public static string BookedText(Appointment appointment) =>
-        $"Booked {BookingTime(appointment)} {BookingName(appointment)} in Times.";
-
-    /// <summary>The question the desktop asks before it books (job 381).</summary>
-    public static string BookingQuestion(Appointment appointment) =>
-        $"Book {BookingName(appointment)} at {BookingTime(appointment)} in Times?";
-
-    /// <summary>
-    /// What a booking run gave (job 381): <c>true</c> with <see cref="BookedText"/> for exit code 0, else <c>false</c>
-    /// with <see cref="TimesNotFoundText"/>, <see cref="TimesTimedOutText"/> or <c>Times refused the booking: &lt;line&gt;</c>,
-    /// the line being the first non-empty line of stderr, else of stdout (cleaned, trimmed, cut to
-    /// <see cref="MaxRefusalText"/>), or <c>exit code &lt;n&gt;</c> when both are empty.
-    /// </summary>
-    public static bool BookingOutcome(Appointment appointment, TimesRunResult result, out string text)
-    {
-        if (TimesBooking.Outcome(result, out text))
-        {
-            text = BookedText(appointment);
-            return true;
-        }
-
-        return false;
     }
 
     // The running timed appointment, else the next timed one today, else null with NoCurrentText.

@@ -325,7 +325,7 @@ public sealed class CliJsonTests : IDisposable
                 + "{\"start\":\"2026-10-29T11:00:00\\u002B01:00\",\"end\":\"2026-10-29T12:00:00\\u002B01:00\",\"allDay\":false,\"title\":\"Review\",\"location\":\"Room 1\",\"related\":[]}],"
                 + "\"calendar\":{\"status\":\"notConfigured\",\"cachedAt\":null,\"unreadableFiles\":[]},"
                 + "\"due\":[{\"due\":\"2026-10-28\",\"text\":\"late #work\",\"overdue\":true},{\"due\":\"2026-10-29\",\"text\":\"now\",\"overdue\":false}],"
-                + "\"linkedNotes\":[{\"name\":\"A\",\"tags\":[\"work\"]},{\"name\":\"B\",\"tags\":[\"work\"]}],\"times\":null}\n",
+                + "\"linkedNotes\":[{\"name\":\"A\",\"tags\":[\"work\"]},{\"name\":\"B\",\"tags\":[\"work\"]}]}\n",
             result.Out);
         AssertDocument(result);
     }
@@ -340,7 +340,7 @@ public sealed class CliJsonTests : IDisposable
         Assert.Equal((0, string.Empty), (result.Code, result.Err));
         Assert.Equal(
             "{\"today\":\"2026-10-29\",\"appointments\":[],"
-                + "\"calendar\":{\"status\":\"notConfigured\",\"cachedAt\":null,\"unreadableFiles\":[]},\"due\":[],\"linkedNotes\":[],\"times\":null}\n",
+                + "\"calendar\":{\"status\":\"notConfigured\",\"cachedAt\":null,\"unreadableFiles\":[]},\"due\":[],\"linkedNotes\":[]}\n",
             result.Out);
     }
 
@@ -436,7 +436,7 @@ public sealed class CliJsonTests : IDisposable
         Result result = Run("current", "--json");
 
         Assert.Equal((plain.Code, plain.Err), (result.Code, result.Err));
-        Assert.EndsWith("\"due\":[],\"linkedNotes\":[],\"times\":null}\n", result.Out, StringComparison.Ordinal);
+        Assert.EndsWith("\"due\":[],\"linkedNotes\":[]}\n", result.Out, StringComparison.Ordinal);
     }
 
     // 160 AC-7: each current appointment has related:[{name,tags,words}], tags raw without #.
@@ -715,38 +715,30 @@ public sealed class CliJsonTests : IDisposable
         AssertDocument(result);
         Assert.Equal(
             "{\"query\":\"budget\",\"results\":[{\"note\":\"A\",\"line\":1,\"text\":\"budget\"},"
-                + "{\"note\":\"b\",\"line\":2,\"text\":\"the Budget 2027 \\u0026 more\"}],\"times\":[]}\n",
+                + "{\"note\":\"b\",\"line\":2,\"text\":\"the Budget 2027 \\u0026 more\"}]}\n",
             result.Out);
-        Assert.Equal("{\"query\":\"zzz top\",\"results\":[],\"times\":[]}\n", Run("search", "zzz", "top", "--json").Out);
+        Assert.Equal("{\"query\":\"zzz top\",\"results\":[]}\n", Run("search", "zzz", "top", "--json").Out);
 
         BreakIndex();
         AssertError(Run("search", "budget", "--json"), 1, "Can't read context.db.");
     }
 
-    // 379 AC-10: --json always has times:[{date,workItem,names,minutes,open}], workItem null without one, from Times'
-    // folder passed into Cli; --times changes nothing there.
+    // 379 AC-10, 632 AC-3: --json has only query and results; --times is part of the searched text.
     [Fact]
-    public void Search_Times_FieldsInOrder()
+    public void Search_Json_NoTimesProperty()
     {
         WriteNote("A", "fix #1234 and review");
-        string times = Path.Combine(parent, "Times");
-        Directory.CreateDirectory(times);
-        File.WriteAllText(Path.Combine(times, "2026-10-05.json"), "{\"entries\":["
-            + "{\"kind\":\"checkpoint\",\"time\":\"08:00\",\"name\":\"Work\",\"workItem\":1234},"
-            + "{\"kind\":\"checkpoint\",\"time\":\"09:30\",\"name\":\"Review\"},"
-            + "{\"kind\":\"checkpoint\",\"time\":\"10:00\",\"name\":\"Late review\",\"workItem\":7}]}");
+        WriteNote("B", "run --times review");
 
         StringWriter stdout = new StringWriter();
         StringWriter stderr = new StringWriter();
-        int code = new Cli(stdout, stderr, root, () => Today, () => Now, http, Zone, times)
+        int code = new Cli(stdout, stderr, root, () => Today, () => Now, http, Zone)
             .Run(["search", "--json", "--times", "review"]);
 
         Assert.Equal(0, code);
         Assert.Equal(string.Empty, stderr.ToString());
         Assert.Equal(
-            "{\"query\":\"review\",\"results\":[{\"note\":\"A\",\"line\":1,\"text\":\"fix #1234 and review\"}],"
-                + "\"times\":[{\"date\":\"2026-10-05\",\"workItem\":null,\"names\":[\"Review\"],\"minutes\":30,\"open\":false},"
-                + "{\"date\":\"2026-10-05\",\"workItem\":7,\"names\":[\"Late review\"],\"minutes\":0,\"open\":true}]}\n",
+            "{\"query\":\"--times review\",\"results\":[{\"note\":\"B\",\"line\":1,\"text\":\"run --times review\"}]}\n",
             stdout.ToString());
     }
 

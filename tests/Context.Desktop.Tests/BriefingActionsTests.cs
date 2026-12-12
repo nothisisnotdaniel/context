@@ -1,80 +1,62 @@
 namespace Context.Tests;
 
 // 172: DesktopActions.AutoBriefing (start-up and day-end timer, AC-6) and OpenBriefing (/briefing, AC-8), against real
-// files and the fixture's fixed local clock (Thursday 2026-10-29). Times' folder is never changed (AC-9).
+// files and the fixture's fixed local clock (Thursday 2026-10-29). 632 AC-9: only the start-up call on Monday to
+// Friday creates the page, and it has no checkpoint or balance section.
 public sealed class BriefingActionsTests : IDisposable
 {
     private const string Sealed = "{\"v\":1,\"text\":\"c2VhbGVk\"}";
-    private const string Arrival = "{\"entries\":[{\"kind\":\"arrival\",\"time\":\"08:00\"}]}";
-
     private static readonly DateTime Saturday = new(2026, 10, 31, 9, 0, 0, DateTimeKind.Local);
 
     private readonly DesktopFixture data = new();
-    private SortedDictionary<string, string> timesBefore;
 
-    public BriefingActionsTests()
-    {
-        Directory.CreateDirectory(data.TimesFolder);
-        timesBefore = FileSnapshot.Take(data.TimesFolder);
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            Assert.Equal(timesBefore, FileSnapshot.Take(data.TimesFolder));
-        }
-        finally
-        {
-            data.Dispose();
-        }
-    }
+    public void Dispose() => data.Dispose();
 
     private string PagePath(string day) => Path.Combine(data.Root, "briefings", day + ".md");
 
-    private void WriteTimes(DateOnly day, string json)
-    {
-        File.WriteAllText(Path.Combine(data.TimesFolder, day.ToString("yyyy-MM-dd") + ".json"), json);
-        timesBefore = FileSnapshot.Take(data.TimesFolder);
-    }
-
-    // AC-6: a tick after the day's first arrival creates the page and offers it once; later ticks do nothing.
+    // 632 AC-9: on a weekend neither the start-up call nor a later tick writes or offers anything.
     [Fact]
-    public async Task AutoBriefing_TickAfterArrival_CreatesAndOffersOnce()
+    public async Task AutoBriefing_Weekend_WritesNothing()
     {
         data.LocalNow = Saturday;
         await data.RefreshAsync();
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
 
         ActionResult start = await data.Actions!.AutoBriefing();
-        ActionResult quiet = await data.Actions.AutoBriefing();
-
-        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (start.Kind, start.Reason));
-        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (quiet.Kind, quiet.Reason));
-        Assert.False(Directory.Exists(Path.Combine(data.Root, "briefings")));
-        Assert.Null(data.State!.TakeBriefing());
-
-        WriteTimes(new DateOnly(2026, 10, 31), Arrival);
-        int builds = data.State.Builds;
         ActionResult tick = await data.Actions.AutoBriefing();
 
-        Assert.Equal((ActionKind.Done, ActionReason.None, "briefings/2026-10-31"), (tick.Kind, tick.Reason, tick.Text));
-        Assert.True(File.Exists(PagePath("2026-10-31")));
-        Assert.True(data.State.Builds > builds);
-        Assert.Equal("briefings/2026-10-31", data.State.TakeBriefing());
-        Assert.Null(data.State.TakeBriefing());
-
-        File.WriteAllText(PagePath("2026-10-31"), "# 2026-10-31\nedited\n");
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
-        ActionResult later = await data.Actions.AutoBriefing();
-
-        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (later.Kind, later.Reason));
-        Assert.Null(data.State.TakeBriefing());
+        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (start.Kind, start.Reason));
+        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (tick.Kind, tick.Reason));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, "briefings")));
         Assert.Equal(before, FileSnapshot.Take(data.Root));
+        Assert.Null(data.State!.TakeBriefing());
     }
 
-    // AC-6: on a weekday the start-up call creates and offers the page even with no Times file.
+    // 632 AC-9: the start-up call creates the page on Monday to Friday only (fixed local clocks, 2026-10-26 is a
+    // Monday).
+    [Theory]
+    [InlineData(26, true)]
+    [InlineData(27, true)]
+    [InlineData(28, true)]
+    [InlineData(29, true)]
+    [InlineData(30, true)]
+    [InlineData(31, false)]
+    [InlineData(25, false)]
+    public async Task AutoBriefing_Start_OnlyOnWeekdays(int day, bool created)
+    {
+        data.LocalNow = new DateTime(2026, 10, day, 9, 0, 0, DateTimeKind.Local);
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.AutoBriefing();
+
+        Assert.Equal(created ? ActionReason.None : ActionReason.Unchanged, result.Reason);
+        Assert.Equal(created, File.Exists(PagePath($"2026-10-{day}")));
+    }
+
+    // AC-6: on a weekday the start-up call creates and offers the page once; later ticks write and offer nothing.
+    // 632 AC-9: the page has no Open checkpoint or Flexitime balance section.
     [Fact]
-    public async Task AutoBriefing_WeekdayStart_CreatesWithoutTimes()
+    public async Task AutoBriefing_WeekdayStart_CreatesAndOffersOnce()
     {
         data.AddTodo("call Anna", DesktopFixture.Today);
         await data.RefreshAsync();
@@ -84,30 +66,19 @@ public sealed class BriefingActionsTests : IDisposable
         Assert.Equal((ActionKind.Done, ActionReason.None, "briefings/2026-10-29"), (result.Kind, result.Reason, result.Text));
         Assert.Equal("# briefings\n", File.ReadAllText(Path.Combine(data.Root, "briefings.md")));
         Assert.Equal(
-            "# 2026-10-29\n\n## Appointments\n- No appointments.\n\n## Todos\n- call Anna\n\n## Follow-ups\n- No follow-ups due.\n\n## To review\n- Nothing to review.\n\n## Open checkpoint\n"
-            + "- No Times bookings in the last 7 days.\n\n## Flexitime balance\n- No Times bookings.\n",
+            "# 2026-10-29\n\n## Appointments\n- No appointments.\n\n## Todos\n- call Anna\n\n## Follow-ups\n- No follow-ups due.\n\n## To review\n- Nothing to review.\n",
             File.ReadAllText(PagePath("2026-10-29")));
         Assert.Equal("briefings/2026-10-29", data.State!.TakeBriefing());
+        Assert.Null(data.State.TakeBriefing());
         Assert.Contains(data.State.Snapshot!.Notes, n => n.Name == "briefings/2026-10-29");
-    }
 
-    // AC-5/AC-6: an absence day at start, and a later tick without an arrival, write nothing.
-    [Fact]
-    public async Task AutoBriefing_AbsenceStartAndTicksWithoutArrival_WriteNothing()
-    {
-        WriteTimes(DesktopFixture.Today, "{\"absence\":\"vacation\"}");
-        await data.RefreshAsync();
+        File.WriteAllText(PagePath("2026-10-29"), "# 2026-10-29\nedited\n");
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        ActionResult later = await data.Actions.AutoBriefing();
 
-        ActionResult start = await data.Actions!.AutoBriefing();
-        File.Delete(Path.Combine(data.TimesFolder, "2026-10-29.json"));
-        timesBefore = FileSnapshot.Take(data.TimesFolder);
-        ActionResult tick = await data.Actions.AutoBriefing();
-
-        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (start.Kind, start.Reason));
-        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (tick.Kind, tick.Reason));
+        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (later.Kind, later.Reason));
+        Assert.Null(data.State.TakeBriefing());
         Assert.Equal(before, FileSnapshot.Take(data.Root));
-        Assert.Null(data.State!.TakeBriefing());
     }
 
     // AC-6: a restart on a day whose page exists writes nothing and offers nothing.
@@ -116,7 +87,6 @@ public sealed class BriefingActionsTests : IDisposable
     {
         data.WriteNote("briefings", "# briefings\n");
         data.WriteFile(Path.Combine("briefings", "2026-10-29.md"), "# 2026-10-29\nmine\n");
-        WriteTimes(DesktopFixture.Today, Arrival);
         await data.RefreshAsync();
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
 
@@ -127,22 +97,20 @@ public sealed class BriefingActionsTests : IDisposable
         Assert.Null(data.State!.TakeBriefing());
     }
 
-    // AC-6: the next day's first arrival writes that day's page.
+    // 632 AC-9: a tick on the next weekday is no start-up call, so it writes nothing.
     [Fact]
-    public async Task AutoBriefing_NextDay_CreatesAgain()
+    public async Task AutoBriefing_NextDayTick_WritesNothing()
     {
         await data.RefreshAsync();
         await data.Actions!.AutoBriefing();
         Assert.Equal("briefings/2026-10-29", data.State!.TakeBriefing());
 
         data.LocalNow = new DateTime(2026, 10, 30, 8, 0, 0, DateTimeKind.Local);
-        Assert.Equal(ActionReason.Unchanged, (await data.Actions.AutoBriefing()).Reason);
-        WriteTimes(new DateOnly(2026, 10, 30), Arrival);
         ActionResult result = await data.Actions.AutoBriefing();
 
-        Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
-        Assert.True(File.Exists(PagePath("2026-10-30")));
-        Assert.Equal("briefings/2026-10-30", data.State.TakeBriefing());
+        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (result.Kind, result.Reason));
+        Assert.False(File.Exists(PagePath("2026-10-30")));
+        Assert.Null(data.State.TakeBriefing());
     }
 
     // AC-6: a sensitive briefings note: refused, nothing read or written or offered, no key-store call.
@@ -240,11 +208,10 @@ public sealed class BriefingActionsTests : IDisposable
         Assert.Equal(DesktopActions.BriefingFailedText("briefings/2026-10-29"), failed.Text);
     }
 
-    // 172 AC-10: a refresh or a tick with a Times arrival leaves the data folder unchanged (only the actions write).
+    // 172 AC-10: a refresh or a tick leaves the data folder unchanged (only the actions write).
     [Fact]
-    public async Task RefreshAndTick_WithArrival_WriteNothing()
+    public async Task RefreshAndTick_WriteNothing()
     {
-        WriteTimes(DesktopFixture.Today, Arrival);
         data.AddTodo("call Anna", DesktopFixture.Today);
         await data.RefreshAsync();
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
@@ -348,7 +315,6 @@ public sealed class BriefingActionsTests : IDisposable
             data.Todos!,
             new CalendarStore(data.Root, DesktopFixture.Zone),
             null,
-            data.TimesFolder,
             DesktopFixture.Today,
             [],
             [],
@@ -360,8 +326,7 @@ public sealed class BriefingActionsTests : IDisposable
         Assert.Equal(0, data.Outlook.AppointmentCalls);
         Assert.Equal(before, File.ReadAllText(PagePath("2026-10-29")));
         Assert.Equal(
-            "# 2026-10-29\n\n## Appointments\n- 09:00-09:30 Daily\n\n## Todos\n- call Anna\n\n## Follow-ups\n- No follow-ups due.\n\n## To review\n- Nothing to review.\n\n## Open checkpoint\n"
-            + "- No Times bookings in the last 7 days.\n\n## Flexitime balance\n- No Times bookings.\n",
+            "# 2026-10-29\n\n## Appointments\n- 09:00-09:30 Daily\n\n## Todos\n- call Anna\n\n## Follow-ups\n- No follow-ups due.\n\n## To review\n- Nothing to review.\n",
             File.ReadAllText(PagePath("2026-10-29")));
     }
 

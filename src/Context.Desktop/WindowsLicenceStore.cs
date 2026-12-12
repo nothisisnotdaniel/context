@@ -8,8 +8,7 @@ namespace Context;
 /// <summary>
 /// The Suite Pro licence on Windows: a generic credential in the Credential Manager (advapi32), target
 /// <see cref="LicenceStoreNames.WindowsTarget"/>, user name <see cref="LicenceStoreNames.WindowsUserName"/>, a UTF-8
-/// blob persisted for the local machine, the same credential Times writes (a port of Times'
-/// <c>WindowsCredentialLicenceStore</c> and <c>WindowsCredential</c>, without unsafe code). Buffers from
+/// blob persisted for the local machine (names that never change), without unsafe code. Buffers from
 /// <c>CredReadW</c> are freed with <c>CredFree</c>; unmanaged copies are zeroed before they are freed.
 /// </summary>
 [SupportedOSPlatform("windows")]

@@ -5,8 +5,7 @@ namespace Context;
 /// <summary>
 /// The public keys Suite Pro licence keys are verified with: key id (<c>kid</c>) to an SPKI PEM
 /// (<c>-----BEGIN PUBLIC KEY-----</c>, P-256). Only public keys ship. The compiled table starts empty
-/// until the maker pastes the PEM that Times' issuer (<c>Times.LicenceIssuer create-key</c>) prints; it must always
-/// equal Times' table (<c>src/Times/LicencePublicKeys.cs</c>). With no key nothing verifies and Pro stays locked. A provider's keys can be added later next to the manual ones under
+/// until the maker pastes the PEM that the licence issuer's <c>create-key</c> prints. With no key nothing verifies and Pro stays locked. A provider's keys can be added later next to the manual ones under
 /// their own key ids. Tests build their own table with <see cref="FromTable"/>.
 /// </summary>
 internal sealed class LicencePublicKeys

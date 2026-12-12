@@ -332,7 +332,6 @@ internal sealed class DesktopActions
     private readonly DesktopState state;
     private readonly INoteLauncher launcher;
     private readonly IUrlLauncher? urlLauncher;
-    private readonly ITimesRunner? timesRunner;
     private readonly CalendarLink? calendarLink;
     private readonly CalendarFeed? calendarFeed;
     private readonly Func<DateTime> localNow;
@@ -362,7 +361,6 @@ internal sealed class DesktopActions
 
     // One change and write of collapsed-bullets.json at a time (job 587).
     private readonly object collapsedWriteGate = new();
-    private readonly string? timesFolder;
     private readonly INotifier? notifier;
     private readonly IScreenCapture? screenCapture;
     private int running;
@@ -383,13 +381,10 @@ internal sealed class DesktopActions
         CalendarFeed? calendarFeed = null,
         Func<DateTime>? localNow = null,
         CalendarStore? calendar = null,
-        string? timesFolder = null,
         INotifier? notifier = null,
         IScreenCapture? screenCapture = null,
-        IUrlLauncher? urlLauncher = null,
-        ITimesRunner? timesRunner = null)
+        IUrlLauncher? urlLauncher = null)
     {
-        this.timesRunner = timesRunner;
         this.urlLauncher = urlLauncher;
         this.screenCapture = screenCapture;
         this.notifier = notifier;
@@ -401,8 +396,7 @@ internal sealed class DesktopActions
         pinnedStore = new PinnedNotesStore(notes.Root);
         outlineStore = new OutlineNotesStore(notes.Root);
         collapsedStore = new CollapsedBulletsStore(notes.Root);
-        dayEnd = new DayEnd(notes, todos, this.calendar, calendarFeed, timesFolder, settings);
-        this.timesFolder = timesFolder;
+        dayEnd = new DayEnd(notes, todos, this.calendar, calendarFeed);
         this.calendarLink = calendarLink;
         this.calendarFeed = calendarFeed;
         this.notes = notes;
@@ -415,7 +409,7 @@ internal sealed class DesktopActions
     /// <summary>The attachments store, for tests (its <see cref="NoteAttachments.BeforeMoveStep"/> hook).</summary>
     internal NoteAttachments Attachments => attachments;
 
-    /// <summary>How often <c>Program.cs</c>'s day-end timer calls <see cref="AutoDayEnd"/>.</summary>
+    /// <summary>How often <c>Program.cs</c>'s timer calls <see cref="AutoBriefing"/>.</summary>
     public static readonly TimeSpan DayEndInterval = TimeSpan.FromSeconds(30);
 
     /// <summary>How often <c>Program.cs</c>'s reminder timer calls <see cref="AutoReminders"/>.</summary>
@@ -443,7 +437,7 @@ internal sealed class DesktopActions
     public static string DayEndSensitiveText(string name) => $"{name} is sensitive. Nothing was written to it.";
 
     /// <summary>The red line when <c>todos.json</c> can't be read for the day's end.</summary>
-    public const string DayEndTodosUnreadableText = "Can't read todos.json. The worked hours were written; no todos moved.";
+    public const string DayEndTodosUnreadableText = "Can't read todos.json. No todos moved.";
 
     /// <summary>The red line when a file of the day's end can't be written.</summary>
     public static string DayEndWriteFailedText(string name) => $"Can't write {name}.";
@@ -453,9 +447,6 @@ internal sealed class DesktopActions
 
     /// <summary>The red line when the daily note for the standup is sensitive.</summary>
     public static string StandupSensitiveText(string name) => $"{name} is sensitive, so no standup can be written.";
-
-    /// <summary>The answer of <see cref="AutoDayEnd"/> when <c>settings.json</c> can't be read or written.</summary>
-    public const string SettingsUnreadableText = "Can't read settings.json. The day was not closed automatically.";
 
     /// <summary>Job 343: the red line while no decision numbers are left (<see cref="DesktopState.DecisionNumbersRanOut"/>).</summary>
     public const string DecisionNumbersRanOutText =
@@ -1338,39 +1329,6 @@ internal sealed class DesktopActions
         MeetingNote.Select(appointments, argument, localNow(), out error);
 
     /// <summary>
-    /// Books <paramref name="appointment"/> as a Times checkpoint (job 381) once the user said <c>Book</c> in the
-    /// <see cref="ConfirmDialog"/>: <see cref="MeetingNote.BookingArguments"/> (the first work item of the note
-    /// <paramref name="noteName"/>, read only, against Times' quicklist) through the <see cref="ITimesRunner"/>, never a
-    /// shell. Done with <see cref="MeetingNote.BookedText"/>, else Failed with the CLI's text; without a confirmation,
-    /// or for an all-day appointment, Refused and nothing runs. Nothing in the data folder is written.
-    /// </summary>
-    public Task<ActionResult> BookMeeting(Appointment appointment, string noteName, Confirmation? confirmed) =>
-        confirmed is null
-            ? Task.FromResult(Refused(ActionReason.NotConfirmed, NotConfirmedText))
-            : Run(() => BookMeetingNow(appointment, noteName), refresh: false);
-
-    /// <summary>
-    /// Books <paramref name="action"/> in Times from the sidebar's Times panel (job 383) at the injected local clock's
-    /// time (<c>H:mm</c>): <see cref="TimesBooking.Arguments"/> through the <see cref="ITimesRunner"/>, never a shell; a
-    /// missing runner or one that throws counts as <see cref="TimesBooking.NotFoundText"/>. A checkpoint takes the
-    /// quicklist <paramref name="workItemPosition"/> (1-based; the caller keeps it within the quicklist it showed,
-    /// Times checks the number itself) and <paramref name="name"/>; a name that is blank after
-    /// <see cref="TimesBooking.CleanName"/> is Refused/<see cref="ActionReason.Invalid"/> with
-    /// <see cref="TimesBooking.NameBlankText"/> and nothing runs. Done with <see cref="TimesBooking.BookedText"/>, else
-    /// Failed with <see cref="TimesBooking.Outcome"/>'s text. Nothing in the data folder or Times' folder is written
-    /// here; Times writes its own folder.
-    /// </summary>
-    public Task<ActionResult> BookTimes(TimesAction action, int? workItemPosition = null, string? name = null)
-    {
-        if (action == TimesAction.Checkpoint && TimesBooking.CleanName(name).Length == 0)
-        {
-            return Task.FromResult(Refused(ActionReason.Invalid, TimesBooking.NameBlankText));
-        }
-
-        return Run(() => BookTimesNow(action, workItemPosition, name), refresh: false);
-    }
-
-    /// <summary>
     /// Makes sure today's daily note (<see cref="DailyNoteName"/>, the day from the injected local clock) exists
     /// through <see cref="DailyNote.Ensure"/>: a missing one is created with the day's appointments (calendar files
     /// and the feed) and the due todos, then the state is refreshed. An existing plain or sensitive note is left as
@@ -1422,19 +1380,10 @@ internal sealed class DesktopActions
     }
 
     /// <summary>
-    /// Closes <paramref name="day"/> through <see cref="DayEnd.CloseDay"/>: Times' worked hours into its daily note,
-    /// then its due todos moved to the next day and listed in both notes. Never reads or writes
-    /// <c>settings.json</c>. The text is <see cref="DayClosedText"/> when done, else a fixed red text.
+    /// Closes <paramref name="day"/> through <see cref="DayEnd.CloseDay"/>: its due todos moved to the next day and
+    /// listed in both notes. Never reads or writes <c>settings.json</c>. The text is <see cref="DayClosedText"/> when done, else a fixed red text.
     /// </summary>
     public Task<ActionResult> EndDay(DateOnly day) => Run(() => EndDayNow(day));
-
-    /// <summary>
-    /// The automatic day's end, called only by <c>Program.cs</c>'s day-end timer (at start and every
-    /// <see cref="DayEndInterval"/>): <see cref="DayEnd.AutoClose"/> with the injected local clock. Done with
-    /// <see cref="ActionReason.Unchanged"/> (no refresh) when nothing was written; Refused while another action runs
-    /// or when <c>settings.json</c> is broken. Never throws and never asks anything.
-    /// </summary>
-    public Task<ActionResult> AutoDayEnd() => Run(AutoDayEndNow);
 
     /// <summary>
     /// Writes the <c>## Standup</c> section of <paramref name="day"/>'s daily note through
@@ -1450,7 +1399,7 @@ internal sealed class DesktopActions
 
     /// <summary>
     /// Makes sure today's briefing (<see cref="BriefingName"/>) exists through <see cref="Briefing.Ensure"/>,
-    /// whatever the weekday and whether or not Times has data; a missing one is created, then the state is refreshed.
+    /// whatever the weekday; a missing one is created, then the state is refreshed.
     /// An existing page is left as it is (<see cref="ActionReason.Unchanged"/>, done, no refresh). A sensitive
     /// <c>briefings</c> is Refused with <see cref="BriefingSensitiveText"/>, a failed write is Failed with
     /// <see cref="BriefingFailedText"/>. The result's text is the page's name when done.
@@ -1458,8 +1407,8 @@ internal sealed class DesktopActions
     public Task<ActionResult> OpenBriefing() => Run(OpenBriefingNow);
 
     /// <summary>
-    /// The automatic briefing, called only by <c>Program.cs</c> after <see cref="AutoDayEnd"/> (at start and on the
-    /// day-end timer): creates today's briefing when <see cref="Briefing.ShouldCreate"/> holds (the first call that
+    /// The automatic briefing, called only by <c>Program.cs</c> (at start and on its timer, every
+    /// <see cref="DayEndInterval"/>): creates today's briefing when <see cref="Briefing.ShouldCreate"/> holds (the first call that
     /// runs counts as the start) and then offers it through <see cref="DesktopState.OfferBriefing"/>. An existing
     /// page is never changed or offered; a sensitive <c>briefings</c> writes and shows nothing. Refused while another
     /// action runs (the next call tries again). Never throws and never asks anything.
@@ -3939,7 +3888,7 @@ internal sealed class DesktopActions
         bool atStart = !briefingStarted;
         briefingStarted = true;
         DateOnly day = DateOnly.FromDateTime(localNow());
-        if (briefedDay == day || !Briefing.ShouldCreate(day, TimesDay.Read(timesFolder, day), atStart))
+        if (briefedDay == day || !Briefing.ShouldCreate(day, atStart))
         {
             return new ActionResult(ActionKind.Done, ActionReason.Unchanged, Briefing.NameFor(day));
         }
@@ -4048,7 +3997,7 @@ internal sealed class DesktopActions
     {
         (OutlookStatus status, IReadOnlyList<Appointment> outlook) = state.OutlookForBriefing(day);
         return Briefing.Compose(
-            todos, calendar, calendarFeed, timesFolder, day, state.ReviewsForBriefing(), outlook, OutlookStatusLine.Text(status));
+            todos, calendar, calendarFeed, day, state.ReviewsForBriefing(), outlook, OutlookStatusLine.Text(status));
     }
 
     private ActionResult EndDayNow(DateOnly day)
@@ -4075,25 +4024,6 @@ internal sealed class DesktopActions
         };
     }
 
-    private ActionResult AutoDayEndNow()
-    {
-        DateTime now = localNow();
-        DayEndResult result = dayEnd.AutoClose(DateOnly.FromDateTime(now), now);
-        NumberDayEnd(result);
-        if (result.Kind == DayEndKind.SettingsUnreadable)
-        {
-            return new ActionResult(
-                result.Changed ? ActionKind.Done : ActionKind.Refused, ActionReason.Unreadable, SettingsUnreadableText);
-        }
-
-        if (result.Kind == DayEndKind.Done && !result.Changed)
-        {
-            return new ActionResult(ActionKind.Done, ActionReason.Unchanged, result.Name);
-        }
-
-        return DayEndAnswer(result, result.Name);
-    }
-
     // A day's end that wrote its daily note numbers it (job 343).
     private void NumberDayEnd(DayEndResult result)
     {
@@ -4117,57 +4047,6 @@ internal sealed class DesktopActions
             DayEndKind.TodosUnreadable => new ActionResult(failed, ActionReason.Unreadable, DayEndTodosUnreadableText),
             _ => new ActionResult(failed, ActionReason.WriteFailed, DayEndWriteFailedText(result.Name)),
         };
-    }
-
-    private ActionResult BookMeetingNow(Appointment appointment, string noteName)
-    {
-        if (appointment.AllDay)
-        {
-            return Refused(ActionReason.Invalid, MeetingNote.AllDayBookingText);
-        }
-
-        string text = string.Empty;
-        try
-        {
-            if (notes.TryOpen(noteName, out Note? note) && note is not null)
-            {
-                text = note.Text;
-            }
-        }
-        catch (Exception)
-        {
-            // No note text: no quicklist number, the booking goes on with the name only.
-        }
-
-        IReadOnlyList<string> arguments =
-            MeetingNote.BookingArguments(appointment, text, TimesProjects.Read(timesFolder));
-        TimesRunResult result = timesRunner is null
-            ? TimesRunResult.NotFound()
-            : timesRunner.Run(arguments).GetAwaiter().GetResult();
-        return MeetingNote.BookingOutcome(appointment, result, out string shown)
-            ? new ActionResult(ActionKind.Done, ActionReason.None, shown)
-            : Failed(ActionReason.None, shown);
-    }
-
-    private ActionResult BookTimesNow(TimesAction action, int? workItemPosition, string? name)
-    {
-        TimeOnly now = TimeOnly.FromDateTime(localNow());
-        IReadOnlyList<string> arguments = TimesBooking.Arguments(action, now, workItemPosition, name);
-        TimesRunResult result;
-        try
-        {
-            result = timesRunner is null
-                ? TimesRunResult.NotFound()
-                : timesRunner.Run(arguments).GetAwaiter().GetResult();
-        }
-        catch (Exception)
-        {
-            result = TimesRunResult.NotFound();
-        }
-
-        return TimesBooking.Outcome(result, out string shown)
-            ? new ActionResult(ActionKind.Done, ActionReason.None, TimesBooking.BookedText(action, now, name))
-            : Failed(ActionReason.None, shown);
     }
 
     private ActionResult OpenMeetingNoteNow(Appointment appointment)

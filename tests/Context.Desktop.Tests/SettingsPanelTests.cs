@@ -633,7 +633,7 @@ public sealed class SettingsPanelTests : IDisposable
     [Fact]
     public async Task Outlook_Toggle_BrokenSettings_RedFailedText()
     {
-        data.WriteFile(SettingsStore.FileName, "{\"dayEnd\":{\"moved\":5}}");
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5}");
         string path = Path.Combine(data.Root, SettingsStore.FileName);
         byte[] before = File.ReadAllBytes(path);
         IRenderedComponent<SettingsPanel> cut = await Show();
@@ -720,7 +720,7 @@ public sealed class SettingsPanelTests : IDisposable
     [Fact]
     public async Task Pasting_Toggle_BrokenSettings_RedText_BoxBack()
     {
-        data.WriteFile(SettingsStore.FileName, "{\"dayEnd\":{\"moved\":5}}");
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5}");
         string path = Path.Combine(data.Root, SettingsStore.FileName);
         byte[] before = File.ReadAllBytes(path);
         IRenderedComponent<SettingsPanel> cut = await Show();
@@ -922,7 +922,7 @@ public sealed class SettingsPanelTests : IDisposable
     [Fact]
     public async Task Appearance_BrokenSettings_RedLine_PressedStays_NoSetTheme()
     {
-        data.WriteFile(SettingsStore.FileName, "{\"dayEnd\":{\"moved\":5},\"appearance\":{\"theme\":\"light\"}}");
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5,\"appearance\":{\"theme\":\"light\"}}");
         IRenderedComponent<Main> cut = await OpenSettingsInMain();
         byte[] before = File.ReadAllBytes(SettingsPath);
 
@@ -1571,22 +1571,6 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal(text, line.TextContent);
         Assert.Contains("grey", line.ClassList);
         Assert.Empty(cut.FindAll(".command-bar-times"));
-    }
-
-    // 282 AC-10: with no tm found, a grey line says Times commands need it.
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    public async Task CommandBar_NoTimesCommand_GreyLine(string? found)
-    {
-        data.TimesCommand = found;
-
-        IRenderedComponent<SettingsPanel> cut = await Show();
-
-        cut.WaitForAssertion(() => Assert.Contains("Command bar", cut.FindAll("h3").Select(h => h.TextContent)), Wait);
-        IElement line = cut.Find(".command-bar-times");
-        Assert.Equal("Times commands need the tm command, which wasn't found.", line.TextContent);
-        Assert.Contains("grey", line.ClassList);
     }
 
     // 260 AC-8, AC-9: no folder: the grey line, the field, Save folder and no Remove folder.

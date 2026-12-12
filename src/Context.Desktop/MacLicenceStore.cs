@@ -7,8 +7,7 @@ namespace Context;
 
 /// <summary>
 /// The Suite Pro licence on macOS: the Keychain generic password service <see cref="LicenceStoreNames.MacService"/>,
-/// account <see cref="LicenceStoreNames.MacAccount"/>, the same item Times writes (a port of Times'
-/// <c>MacKeychainLicenceStore</c> and <c>MacKeychainItem</c>, without unsafe code). A new item gets its own access list
+/// account <see cref="LicenceStoreNames.MacAccount"/> (names that never change), without unsafe code. A new item gets its own access list
 /// trusting only the running apphost; through the shared <c>dotnet</c> host nothing is stored. Every message is fixed
 /// and never holds the key.
 /// </summary>

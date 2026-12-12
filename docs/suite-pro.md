@@ -1,21 +1,22 @@
 # Suite Pro
 
-Read this before you change the Suite Pro licence shared with Times.
+Read this before you change the Suite Pro licence.
 
 ## Suite Pro
 
-- **Suite Pro** (job 367, desktop only): one licence for Times and Context, read byte for byte as Times#39 writes it.
-  Core holds ports of Times' `src/Times/Licence*.cs` and `Pro.cs`: `LicenceKey.TryVerify` (`CTX1-<b64url payload>.<b64url
+- **Suite Pro** (job 367, desktop only): Context's licence (job 632: for Context alone; the key
+  format and the credential-store names are unchanged, so an existing activation still unlocks). Core holds the
+  licence files and `Pro.cs`: `LicenceKey.TryVerify` (`CTX1-<b64url payload>.<b64url
   sig>`, at most 1024 chars, ECDSA P-256 over the payload bytes in P1363 format, checked before the JSON is parsed;
-  Times' fixed refusal reasons, never the key), `LicencePublicKeys` (`FromTable` drops the whole table when a PEM holds a
+  fixed refusal reasons, never the key), `LicencePublicKeys` (`FromTable` drops the whole table when a PEM holds a
   private key, skips non-P-256 keys, bad ids and second PEM blocks), `LicenceRevocations`, `LicenceActivationFile`
   (`<ApplicationData>/SuitePro/activation.json`, `{"format":1,"licenceId","licensee","updatesUntil"}`, written through
   `PrivateFile` temp + move, `0700`/`0600`, read through `BoundedFile` at 4 KiB; shown only, never trusted), `ILicenceStore`
   (`UnsupportedLicenceStore`) and `Pro` (`IsUnlocked`: the stored key verifies, is not revoked and `until` >= the build
   date from `BuildInfo.BuildDate`, the `BuildDate` assembly metadata of `Directory.Build.props`, `-p:BuildDate=`
   overrides; the status is read once and cached until `Forget()`, which `ActivatePro`/`RemovePro` call; `LockedHint`
-  without Times' CLI line). **The key table (`LicencePublicKeys.Embedded`) and the revocations must match Times'
-  compiled lists, and the licensee name rule (`LicenceKey.IsValidName`, a copy of Times' title rules) must match Times'; change both apps together.** The files are verify-only: no private key import, no signing, no
+  `<f> needs Suite Pro.`). **The key table (`LicencePublicKeys.Embedded`), the revocations and the licensee name rule
+  (`LicenceKey.IsValidName`) must stay as they are, or keys issued before job 632 stop verifying.** The files are verify-only: no private key import, no signing, no
   `HttpClient` (`DesktopSourceTests`). Desktop: `MacLicenceStore` (Keychain generic password `Suite Pro licence`/`key`,
   access list only the resolved apphost, refuses the shared `dotnet` host) and `WindowsLicenceStore` (Credential Manager
   `Suite/ProLicence`, UTF-8 blob), picked by `Program.cs` only; `DesktopState.ProStatus()` (off the UI thread, behind

@@ -2432,7 +2432,7 @@ ul.search-pop-hits .line {
 }
 
 /* The work item page's panel above the linked notes (job 280): the notes, todos, people and meetings that mention the
-   item, its Times hours and its commits. Rows reuse the person page's list styles. */
+   item and its commits. Rows reuse the person page's list styles. */
 .item-panel {
     border-top: 1px solid var(--line);
     margin-top: 16px;
@@ -2450,8 +2450,7 @@ ul.search-pop-hits .line {
 }
 
 .item-commit .hash,
-.item-people .count,
-.item-hours .text {
+.item-people .count {
     flex: none;
     font-variant-numeric: tabular-nums;
 }
@@ -2674,46 +2673,13 @@ ul.search-pop-hits mark {
     width: 100%;
 }
 
-/* 379: the From and To date boxes after the input, and the Times bookings below the note hits. */
+/* 379: the From and To date boxes after the input. */
 .search-panel .search-dates {
     align-items: center;
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
     margin: 0 0 8px;
-}
-
-.search-panel .search-times {
-    margin-top: 12px;
-}
-
-.search-panel .search-times ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-
-.search-panel .search-times li {
-    align-items: baseline;
-    border-bottom: 1px solid var(--line);
-    display: flex;
-    gap: 10px;
-    min-width: 0;
-    padding: 6px 0;
-}
-
-.search-panel .search-times .date,
-.search-panel .search-times .item,
-.search-panel .search-times .total {
-    flex: none;
-    unicode-bidi: isolate;
-    white-space: nowrap;
-}
-
-.search-panel .search-times .names {
-    flex: 0 1 auto;
-    min-width: 0;
-    unicode-bidi: isolate;
 }
 
 .search-save-bar {
@@ -3211,40 +3177,6 @@ ul.search-pop-hits mark {
     border-bottom: 1px solid var(--line);
     margin-bottom: 16px;
     padding-bottom: 8px;
-}
-
-/* Today's Times bookings (TimesTodayPanel, job 277), right after the appointments: one plain grey line, cut, with
-   the whole line in its title. */
-.todos-region .times-today {
-    border-bottom: 1px solid var(--line);
-    margin-bottom: 16px;
-    padding-bottom: 8px;
-}
-
-.times-today .times-line {
-    margin: 0;
-}
-
-/* 383: the Times buttons, small secondary buttons in one row below the line; the checkpoint form only while open. */
-.times-today .times-actions,
-.times-today .times-form {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin: 6px 0 0;
-}
-
-.times-today .times-actions button,
-.times-today .times-form button {
-    font-size: 0.85em;
-    padding: 2px 8px;
-}
-
-.times-today .times-form .times-project,
-.times-today .times-form .times-name {
-    flex: 1 1 100%;
-    min-width: 0;
 }
 
 .day-appointments .day-appointments-bar {

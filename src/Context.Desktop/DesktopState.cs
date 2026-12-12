@@ -37,9 +37,7 @@ internal sealed class DesktopState
     private readonly Func<DateTime> utcNow;
     private readonly IOutlookSource outlook;
     private readonly IPageTitleSource? pageTitles;
-    private readonly string? timesFolder;
     private readonly ICommitLog commitLog;
-    private readonly Func<string?>? timesCommand;
     private string? offeredItemPage;
     private ActionResult? offeredConversion;
 
@@ -103,17 +101,13 @@ internal sealed class DesktopState
         TimeSpan? outlookTimeout = null,
         IPageTitleSource? pageTitles = null,
         bool? isMac = null,
-        string? timesFolder = null,
         ICommitLog? commitLog = null,
-        Func<string?>? timesCommand = null,
         Pro? pro = null,
         LicenceActivationFile? activationFile = null)
     {
         Pro = pro ?? new Pro(new UnsupportedLicenceStore(), LicencePublicKeys.Embedded(), LicenceRevocations.Embedded(), null);
         ActivationFile = activationFile;
         IsMac = isMac ?? OperatingSystem.IsMacOS();
-        this.timesCommand = timesCommand;
-        this.timesFolder = timesFolder;
         this.commitLog = commitLog ?? new GitCommitLog();
         this.pageTitles = pageTitles;
         this.outlook = outlook ?? new UnsupportedOutlookSource();
@@ -243,25 +237,6 @@ internal sealed class DesktopState
     /// <summary>Whether the app runs on macOS, where the screenshot hotkey works (job 260); tests inject it.</summary>
     public bool IsMac { get; }
 
-    /// <summary>
-    /// True when the Times command (<c>tm</c>, job 282) was found for the command bar; checked on each call, never
-    /// throws. Without a finder (tests that pass none) it is false.
-    /// </summary>
-    public bool TimesCommandFound
-    {
-        get
-        {
-            try
-            {
-                return !string.IsNullOrEmpty(timesCommand?.Invoke());
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
-    }
-
     /// <summary>How long one Outlook source call may take before it counts as timed out.</summary>
     public TimeSpan OutlookTimeout { get; }
 
@@ -270,12 +245,6 @@ internal sealed class DesktopState
 
     /// <summary>Raised (on a background thread) after every refresh, once <see cref="Snapshot"/> is set.</summary>
     public event Action? Changed;
-
-    /// <summary>
-    /// Raised (on the calling thread) by every <see cref="Tick"/>, whether or not it refreshes, so the sidebar's Times
-    /// line (<see cref="TimesNow()"/>) keeps its time left current between refreshes (job 277).
-    /// </summary>
-    public event Action? TimesChanged;
 
     /// <summary>The OS key store of sensitive notes (one that supports nothing unless one was given).</summary>
     public IKeyStore KeyStore { get; }
@@ -392,17 +361,7 @@ internal sealed class DesktopState
     /// Refreshes when the date changed or <see cref="MaxAge"/> passed since the last refresh started; otherwise
     /// does nothing. Returns true when it started (or joined) a refresh.
     /// </summary>
-    public bool Tick()
-    {
-        try
-        {
-            return TickOnce();
-        }
-        finally
-        {
-            TimesChanged?.Invoke();
-        }
-    }
+    public bool Tick() => TickOnce();
 
     /// <summary>
     /// Whether the meeting note of <paramref name="appointment"/> already exists (job 395, the appointment page's create
@@ -418,44 +377,6 @@ internal sealed class DesktopState
         catch (Exception)
         {
             return false;
-        }
-    });
-
-    /// <summary>
-    /// Whether Times is there (job 383): the resolved Times folder is set and is a directory. Checked off the calling
-    /// thread; never throws, never writes.
-    /// </summary>
-    public Task<bool> HasTimes() => Task.Run(() =>
-    {
-        try
-        {
-            return timesFolder is not null && Directory.Exists(timesFolder);
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    });
-
-    /// <summary>Times' project quicklist (<see cref="Context.TimesProjects.Read"/>, job 383) off the calling thread; read only.</summary>
-    public Task<IReadOnlyList<(int WorkItem, string Title)>> TimesProjects() =>
-        Task.Run(() => Context.TimesProjects.Read(timesFolder));
-
-    /// <summary>
-    /// Today's Times bookings (<see cref="Context.TimesNow.Read"/>) off the calling thread, for today and now on the
-    /// state's UTC clock in <see cref="Zone"/>. Only reads the Times folder; never throws (a failure is
-    /// <see cref="TimesNowKind.Unreadable"/>).
-    /// </summary>
-    public Task<TimesNow> TimesNow() => Task.Run(() =>
-    {
-        try
-        {
-            DateTime local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc), calendar.Zone);
-            return Context.TimesNow.Read(timesFolder, DateOnly.FromDateTime(local), TimeOnly.FromDateTime(local));
-        }
-        catch (Exception)
-        {
-            return new TimesNow(TimesNowKind.Unreadable, null, null, TimeSpan.Zero, null);
         }
     });
 
@@ -842,7 +763,7 @@ internal sealed class DesktopState
     /// <summary>
     /// The work item page's data (job 280, <see cref="WorkItemView.Build"/>) for <c>#<paramref name="item"/></c>, under
     /// the index lock, off the calling thread. The repository folders come from <c>settings.json</c>; an unreadable
-    /// file gives no commits and <see cref="WorkItemPageView.SettingsUnreadable"/>. Reads only (git and the Times folder too)
+    /// file gives no commits and <see cref="WorkItemPageView.SettingsUnreadable"/>. Reads only (git too)
     /// and never throws: any other failure gives an empty view with <see cref="WorkItemView.IndexUnreadable"/>.
     /// </summary>
     public Task<WorkItemPageView> Item(int item) => Task.Run(() =>
@@ -863,15 +784,14 @@ internal sealed class DesktopState
             lock (indexGate)
             {
                 return new WorkItemPageView(
-                    WorkItemView.Build(index, notes, todos, calendar, feed, timesFolder, repositories, commitLog, item),
+                    WorkItemView.Build(index, notes, todos, calendar, feed, repositories, commitLog, item),
                     settingsUnreadable);
             }
         }
         catch (Exception)
         {
             WorkItemView empty = new WorkItemView(
-                item, [], [], [], [], [], new WorkItemHours([], TimeSpan.Zero, 0), [], true, false,
-                WorkItemTimesKind.NotSetUp, WorkItemCommitsKind.NotSetUp, [], calendar.Zone);
+                item, [], [], [], [], [], [], true, false, WorkItemCommitsKind.NotSetUp, [], calendar.Zone);
             return new WorkItemPageView(empty, settingsUnreadable);
         }
     });
@@ -1631,10 +1551,10 @@ internal sealed class DesktopState
     });
 
     /// <summary>
-    /// The notes whose text contains <paramref name="text"/> and the matching Times bookings (job 379), both limited to
-    /// the inclusive range <paramref name="from"/>..<paramref name="to"/> (either may be <c>null</c>), through
-    /// <see cref="SearchView.Build(TagIndex, NoteStore, string?, string, DateOnly?, DateOnly?, TimeZoneInfo)"/> with
-    /// Times' folder and <see cref="Zone"/>, after syncing the index, off the calling thread. Reads only and never
+    /// The notes whose text contains <paramref name="text"/> (job 379), limited to the inclusive range
+    /// <paramref name="from"/>..<paramref name="to"/> (either may be <c>null</c>), through
+    /// <see cref="SearchView.Build(TagIndex, NoteStore, string, DateOnly?, DateOnly?, TimeZoneInfo)"/> with
+    /// <see cref="Zone"/>, after syncing the index, off the calling thread. Reads only and never
     /// throws: any failure gives the <see cref="SearchViewKind.IndexUnreadable"/> view.
     /// </summary>
     public Task<SearchView> Search(string text, DateOnly? from = null, DateOnly? to = null) => Task.Run(() =>
@@ -1643,7 +1563,7 @@ internal sealed class DesktopState
         {
             lock (indexGate)
             {
-                return SearchView.Build(index, notes, timesFolder, text, from, to, calendar.Zone);
+                return SearchView.Build(index, notes, text, from, to, calendar.Zone);
             }
         }
         catch (Exception)
@@ -2297,7 +2217,7 @@ internal sealed class DesktopState
     public LicenceActivationFile? ActivationFile { get; }
 
     /// <summary>
-    /// The Suite Pro state for Settings (job 367), off the calling thread, since reading a Keychain item Times wrote
+    /// The Suite Pro state for Settings (job 367), off the calling thread, since reading a Keychain item another app wrote
     /// may show the macOS prompt. The gate reads only the store; the activation file is read only for the
     /// <see cref="ProViewKind.FileOnly"/> hint. Never throws.
     /// </summary>

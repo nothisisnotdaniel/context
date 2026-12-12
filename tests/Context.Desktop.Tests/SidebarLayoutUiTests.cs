@@ -310,7 +310,7 @@ public sealed class SidebarLayoutUiTests : IDisposable
     {
         data.WriteFile(
             SettingsStore.FileName,
-            state == "broken" ? "{\"dayEnd\":{\"moved\":5}}" : "{\"padding\":\"" + new string('x', 65_516) + "\"}");
+            state == "broken" ? "{\"savedSearches\":5}" : "{\"padding\":\"" + new string('x', 65_516) + "\"}");
         byte[] before = File.ReadAllBytes(SettingsPath);
         IRenderedComponent<Main> cut = await RenderSettledAsync();
 

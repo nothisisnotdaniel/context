@@ -75,7 +75,7 @@ internal static class DesktopText
     public const string ProFileFailedKeyLeftText =
         "Can't write the activation file, and the stored key could not be removed. Click Remove licence.";
 
-    public const string ProRemoveQuestion = "Remove the Suite Pro licence from this computer? Times uses it too.";
+    public const string ProRemoveQuestion = "Remove the Suite Pro licence from this computer?";
 
     public const string ProRemovedText = "Suite Pro licence removed from this computer.";
 

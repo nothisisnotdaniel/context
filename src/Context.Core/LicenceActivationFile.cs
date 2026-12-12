@@ -21,8 +21,7 @@ internal sealed class LicenceActivation
 }
 
 /// <summary>
-/// <c>&lt;ApplicationData&gt;/SuitePro/activation.json</c>, shared with Times (a port of Times'
-/// <c>src/Times/LicenceActivationFile.cs</c>, byte for byte the same format):
+/// <c>&lt;ApplicationData&gt;/SuitePro/activation.json</c> (a fixed format that other apps may read too):
 /// <c>{"format":1,"licenceId":…,"licensee":…,"updatesUntil":"yyyy-MM-dd"}</c>. Off Windows the folder is
 /// <c>0700</c> and the file <c>0600</c>, both made through <see cref="PrivateFile"/>. It is written to a temp file and
 /// moved into place, and read through <see cref="BoundedFile"/> with a 4 KiB cap. The folder is a sibling of the
@@ -55,7 +54,7 @@ internal sealed class LicenceActivationFile
         PrivateFile.CreateFolder(Folder);
         if (!OperatingSystem.IsWindows())
         {
-            // An existing folder keeps its mode in CreateFolder; this one holds only the licence, so it is set as Times does.
+            // An existing folder keeps its mode in CreateFolder; this one holds only the licence, so it is set.
             File.SetUnixFileMode(Folder, PrivateFile.FolderBits);
         }
 

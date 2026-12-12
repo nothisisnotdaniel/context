@@ -112,22 +112,21 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     person page) and `AmbiguousWith`. `OpenPerson` opens the resolved person's page and refuses an
     ambiguous name (`ActionReason.Ambiguous`, the hint as text, nothing written).
   - **Work items** (job 280, `WorkItemParser.cs`, `WorkItemView.cs`, `GitCommitLog.cs`, `DesktopRequest.cs`):
-    `WorkItemParser.Parse` finds `#<n>` (Times' work item numbers) at line start or after whitespace: 1 to 9 ASCII
+    `WorkItemParser.Parse` finds `#<n>` (work item numbers) at line start or after whitespace: 1 to 9 ASCII
     digits, the first 1-9, not followed by a letter, digit, `-`, `_` or `#`; outside fences and code spans (shared
     helpers); distinct, first-seen order; never a tag. Since job 381 also `AB#<n>` (Azure Boards; `AB` in any case,
     at line start or after whitespace, same digit and end rules; the reported start stays the `#`).
-    `RemoveReferences(line)` drops every such token (the Times booking name). `TryParseNumber` reads a typed number
+    `RemoveReferences(line)` drops every such token. `TryParseNumber` reads a typed number
     (optional `#`).
     `note_items(note, item)` holds them per plain note (written and pruned like `note_decisions`);
     `TagIndex.NotesWithItem(n)` leaves out the item's own page. A work item's page is `items/<n>` (`WorkItems.PageNote`,
     `ItemOf`: a direct subpage of the top-level `items`, ignoring case); `WorkItems.EnsurePage` creates `items`
     (`# items\n`) and the page (`# <n>\n`) when missing, refusing a sensitive top-level `items` with nothing written.
-    `WorkItemView.Build(index, store, todos, calendar, feed, timesFolder, repositories, ICommitLog, n)` never throws:
+    `WorkItemView.Build(index, store, todos, calendar, feed, repositories, ICommitLog, n)` never throws:
     `Notes`, `OpenTodos`/`DoneTodos` (`todos.json` texts; job 361: `DoneTodos` through `ListAllDone`, plus `ArchiveUnreadable`), `People` (resolved through `Aliases()`, count desc, then
-    name), `Meetings` (files plus cached feed, no download, latest first), `Hours` (Times day files, `WorkItem == n`
-    groups per `ISOWeek` `yyyy-Www`, newest first, `Total`, `SkippedFiles`; the Times folder is never written),
+    name), `Meetings` (files plus cached feed, no download, latest first; job 632 removed `Hours`),
     `Commits` (repo folder name, hash, date, subject; newest first) and the flags `IndexUnreadable`,
-    `TodosUnreadable`, `TimesKind` (`NotSetUp`/`Unlistable`/`Read`), `CommitsKind` (`NotSetUp`/`GitMissing`/`Read`),
+    `TodosUnreadable`, `CommitsKind` (`NotSetUp`/`GitMissing`/`Read`),
     `FailedRepos`. `GitCommitLog` runs `git --no-pager -c core.fsmonitor=false -C <folder> log --all --no-color -F
     --grep=#<n> -n 500 --format=...` through `ArgumentList` (no shell), `GIT_TERMINAL_PROMPT=0`, a 10 s timeout (killed)
     and a 1 MB output cap, re-checks each message with the parser and keeps at most 100 per repo; tests use
@@ -135,17 +134,16 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     `"repositories":["<absolute folder>"]` in `settings.json` (`SettingsStore.ReadRepositories`/`SaveRepositories`,
     `Repositories.CheckAdd`: trimmed, absolute, at most 400 chars, existing, distinct ignoring case, at most 20; other
     properties kept, a broken file never overwritten). Desktop: `ItemPanel` sits above `LinksPanel` on `items/<n>` with
-    `Notes` (`RequestOpen`), `Open todos`, `Done todos`, `People` (`OpenMention`), `Meetings`, `Hours` (week rows and
-    `Total`) and `Commits` (date, repo, 7-char hash, subject), each only with rows; grey `Times isn't set up, so no
-    hours.`, `Set repository folders in Settings to see commits.`, `No notes, todos or meetings mention #<n>.`; red
-    `Can't read the mentions.`, `Can't read the todos.`, `Can't read the todo archive.`, `Skipped <k> unreadable Times day file(s).`, `Can't run git, so
-    no commits.`, `Can't read commits in <repo>.`, plus `Can't read Times' folder.` (`Unlistable`) and `Can't read settings.json.`; the `PersonPanel` read-only, `indexGate`, reload and stale-result
+    `Notes` (`RequestOpen`), `Open todos`, `Done todos`, `People` (`OpenMention`), `Meetings` and
+    `Commits` (date, repo, 7-char hash, subject), each only with rows; grey `Set repository folders in Settings to see commits.`, `No notes, todos or meetings mention #<n>.`; red
+    `Can't read the mentions.`, `Can't read the todos.`, `Can't read the todo archive.`, `Can't run git, so
+    no commits.`, `Can't read commits in <repo>.` and `Can't read settings.json.`; the `PersonPanel` read-only, `indexGate`, reload and stale-result
     rules (`DesktopState.Item(n)`). `DesktopActions.OpenItem(n)` and `AddRepository`/`RemoveRepository` (the
     Settings *Repository folders* section: text field + Add, Remove per row) are the writers. **Open from the command
-    line:** `context item <n>` prints `Item #<n>`, `Notes`, `Todos`, `People`, `Meetings`, `Hours`, `Commits` (every
-    heading always; not set up `- Times isn't set up.` / `- No repository folders set.`; read errors on stderr, exit
+    line:** `context item <n>` prints `Item #<n>`, `Notes`, `Todos`, `People`, `Meetings`, `Commits` (every
+    heading always; not set up `- No repository folders set.`; read errors on stderr, exit
     1, the rest printed, `Can't read todos-archive.json.` after `Can't read todos.json.`; archived done todos are `done` rows; a bad or second number is a usage error before the folder is read); `--json` writes
-    `{item,notes,todos,people,meetings,hours,commits}` (see `CliJsonTests`). `--open` (not with `--json`) ensures the
+    `{item,notes,todos,people,meetings,commits}` (see `CliJsonTests`). `--open` (not with `--json`) ensures the
     page (`Created items/<n>.`), writes `<root>/.desktop/open-request` (`item <n>\n`, `PrivateFile` temp + move,
     `0600`, folder `0700`; never a path) and, when `<root>/.desktop/running.lock` can be opened (no desktop holds it),
     calls `IDesktopLauncher` (`ProcessDesktopLauncher`: macOS `open -b com.nothisisnotdaniel.context`, Windows the
@@ -191,18 +189,13 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     `TagIndexException` gives `IndexUnreadable`; kinds `Found`, `NoMatches`. The command line has `context search
     <text...>`, the desktop `/search` (`SearchPanel`). Out of scope: sensitive notes, todos, calendar, ranking,
     highlighting, fuzzy/stemmed search, diacritic folding.
-    **Work items, Times and dates** (job 379): `SearchView.Build(index, store, timesFolder, text, from?, to?, zone)` (the
-    old overload passes no folder, no range, UTC). `from > to` is `InvalidRange` before anything is read. A trimmed text
+    **Work items and dates** (job 379): `SearchView.Build(index, store, text, from?, to?, zone)` (the
+    old overload passes no range, UTC). `from > to` is `InvalidRange` before anything is read. A trimmed text
     that is exactly `#<n>` (`SearchView.IsWorkItemQuery`: `#` then `WorkItemParser.TryParseNumber`) skips the length rules:
     the notes are `TagIndex.NotesWithItem(n)` (bodies through `TagIndex.TextsOf`, by rowid via `note_text_rows`, the
     name a bound parameter), each hit the first line outside fences where `WorkItemParser.FirstLineWith` finds `#n`,
     `MatchStart` at that `#`. With a range, notes whose `Modified` date in `zone` is outside it, or with no `Modified`,
-    are dropped. `Times` (`TimesSearchHit(Date, WorkItem, Names, Total, Open)`): the top-level files of the folder that
-    match `TimesBalance.TryParseDayFile`, filtered to the range before `TimesDay.Read`, one hit per `Groups` group with
-    `WorkItem == n` (work item query) or a name containing the text (`OrdinalIgnoreCase`), newest day first, then group
-    order; `TimesKind` (`WorkItemTimesKind`: `NotSetUp` for null/missing/a file, `Unlistable`, `Read`) and
-    `TimesSkipped` (unreadable day files). `Found` when there are note or Times hits; `IndexUnreadable` still carries the
-    Times hits. Never writes the Times folder. Tag filters get no Times hits. `SavedSearches.IsValidQuery` still refuses `#<n>`.
+    are dropped. Only notes are hits (job 632). `SavedSearches.IsValidQuery` still refuses `#<n>`.
     **Tag filters** (job 207, `TagFilter.cs`): `TagFilter.IsTagFilter(text)` is true when the trimmed text starts with
     `#` or with `not` + whitespace + `#` (ignoring case); `TagFilter.TryParse` reads `term (and term)*`, a term an
     optional `not` and one tag written as in notes (`#tag` or `#[tag with spaces]`, letter first, so `#1234` is not a

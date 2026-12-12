@@ -1,8 +1,8 @@
 namespace Context;
 
 /// <summary>
-/// Keeps the one Suite Pro licence key in the OS credential store, so Context and Times share it (the same item as
-/// Times' <c>ILicenceStore</c>). Failures throw <see cref="LicenceStoreException"/> with a fixed message that never
+/// Keeps the one Suite Pro licence key in the OS credential store, under fixed item names that never change, so an
+/// existing activation keeps unlocking. Failures throw <see cref="LicenceStoreException"/> with a fixed message that never
 /// holds the key. Tests inject a fake, so no test touches a real store; <c>Program.cs</c> picks the real one.
 /// </summary>
 internal interface ILicenceStore
@@ -23,7 +23,7 @@ internal interface ILicenceStore
     public bool Delete();
 }
 
-/// <summary>The names of the shared licence item, the same as Times' <c>LicenceStore</c> constants.</summary>
+/// <summary>The names of the licence item; they never change, so an existing activation keeps unlocking.</summary>
 internal static class LicenceStoreNames
 {
     /// <summary>The macOS Keychain service of the generic password that holds the key.</summary>

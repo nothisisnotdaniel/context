@@ -241,7 +241,7 @@ public sealed class ProSettingsTests : IDisposable
         Assert.Equal("Remove licence", remove.TextContent);
         await StaleClick.FireAsync(cut, () => cut.Find("button.pro-remove"), e => e.ClickAsync(new MouseEventArgs()));
 
-        Assert.Equal("Remove the Suite Pro licence from this computer? Times uses it too.", cut.Find("[role=dialog] .question").TextContent);
+        Assert.Equal("Remove the Suite Pro licence from this computer?", cut.Find("[role=dialog] .question").TextContent);
         Assert.Equal("Remove", cut.Find("[role=dialog] button.confirm").TextContent);
         await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
 
@@ -293,7 +293,7 @@ public sealed class ProSettingsTests : IDisposable
             .Add(h => h.OnOpenSettings, () => opened++));
 
         IElement line = cut.Find("p.pro-locked");
-        Assert.Equal("Meeting flow needs Suite Pro, the licence for Times and Context.", line.TextContent);
+        Assert.Equal("Meeting flow needs Suite Pro.", line.TextContent);
         Assert.Equal(Pro.LockedHint("Meeting flow"), line.TextContent);
         IElement button = cut.Find("button.pro-open-settings");
         Assert.Equal("Open Settings", button.TextContent);

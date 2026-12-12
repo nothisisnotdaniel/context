@@ -4590,15 +4590,6 @@ public sealed class MainTests : IDisposable
         Assert.Equal("end-day", (await MenuIdsAsync(cut))[0]);
     }
 
-    // 216: Times' worked hours for today, so End the day writes a ## Worked section.
-    private void WriteTodaysTimes()
-    {
-        Directory.CreateDirectory(data.TimesFolder);
-        File.WriteAllText(
-            Path.Combine(data.TimesFolder, "2026-10-29.json"),
-            "{\"entries\":[{\"kind\":\"arrival\",\"time\":\"08:00\"},{\"kind\":\"leaving\",\"time\":\"16:00\"}]}");
-    }
-
     // 216 AC-7: End the day is the first More actions item on today's daily note only: not with no note open, not on
     // another note, not while a page is shown.
     [Fact]
@@ -4628,11 +4619,11 @@ public sealed class MainTests : IDisposable
     }
 
     // 216 AC-8 (200 AC-6, 171 AC-13): End the day on today's clean note closes the day, shows the grey result in the
-    // main status line and reloads the editor, so the new sections show and a later save is not refused.
+    // main status line and reloads the editor, so the new sections show and a later save is not refused. 632 AC-6:
+    // no ## Worked section is written.
     [Fact]
     public async Task EndDay_FromTheMenu_ClosesTheDay_GreyStatus_Reloads()
     {
-        WriteTodaysTimes();
         data.AddTodo("call Anna", DesktopFixture.Today);
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
@@ -4648,7 +4639,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal(line.TextContent, line.GetAttribute("title"));
         Assert.True(line.ClassList.Contains("grey"));
         string closed = File.ReadAllText(Path.Combine(data.Root, "2026-10-29.md"));
-        Assert.Contains("- ## Worked\n  - Arrived 08:00, left 16:00, worked 8:00\n", closed, StringComparison.Ordinal);
+        Assert.DoesNotContain("Worked", closed, StringComparison.Ordinal);
         Assert.Contains("- ## Moved to tomorrow\n  - call Anna\n", closed, StringComparison.Ordinal);
         Assert.Equal(closed, js.MountedText());
         Assert.False(File.Exists(Path.Combine(data.Root, SettingsStore.FileName)));
@@ -4664,7 +4655,7 @@ public sealed class MainTests : IDisposable
     [Fact]
     public async Task EndDay_DirtyEditor_SavesFirst()
     {
-        WriteTodaysTimes();
+        data.AddTodo("call Anna", DesktopFixture.Today);
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await TodayAndOpen(cut, js);
@@ -4676,7 +4667,7 @@ public sealed class MainTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
         string closed = File.ReadAllText(Path.Combine(data.Root, "2026-10-29.md"));
         Assert.StartsWith("# 2026-10-29\n\nTyped first\n", closed, StringComparison.Ordinal);
-        Assert.Contains("## Worked\n", closed, StringComparison.Ordinal);
+        Assert.Contains("## Moved to tomorrow\n", closed, StringComparison.Ordinal);
         Assert.Equal(closed, js.MountedText());
         Assert.True(cut.Find("p.main-status").ClassList.Contains("grey"));
     }
@@ -4685,7 +4676,6 @@ public sealed class MainTests : IDisposable
     [Fact]
     public async Task EndDay_SaveFails_RedLine_NothingWritten()
     {
-        WriteTodaysTimes();
         data.AddTodo("call Anna", DesktopFixture.Today);
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
@@ -4748,13 +4738,11 @@ public sealed class MainTests : IDisposable
     }
 
     // 265 AC-8, AC-10: Standup on today's note writes the section, shows the grey status line and reloads the editor
-    // so it shows ## Standup; Times' folder is untouched (AC-11).
+    // so it shows ## Standup; settings.json is not written (AC-11).
     [Fact]
     public async Task Standup_FromTheMenu_GreyStatus_EditorShowsSection()
     {
-        WriteTodaysTimes();
         data.AddTodo("call Anna", DesktopFixture.Today);
-        SortedDictionary<string, string> times = FileSnapshot.Take(data.TimesFolder);
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await TodayAndOpen(cut, js);
@@ -4770,7 +4758,6 @@ public sealed class MainTests : IDisposable
         Assert.Contains("\n- ## Standup\n  - Yesterday (", text, StringComparison.Ordinal);
         Assert.Contains("\n  - Today\n    - call Anna\n", text, StringComparison.Ordinal);
         Assert.Equal(text, js.MountedText());
-        Assert.Equal(times, FileSnapshot.Take(data.TimesFolder));
         Assert.False(File.Exists(Path.Combine(data.Root, SettingsStore.FileName)));
         cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
     }
@@ -5478,5 +5465,25 @@ public sealed class MainTests : IDisposable
         Assert.Null(DesktopState.MeetingNoteDay("Plan"));
         Assert.Null(DesktopState.MeetingNoteDay("Meetings/Sync/notadate"));
         Assert.Null(DesktopState.MeetingNoteDay("Meetings/2026-10-29"));
+    }
+
+    // 632 AC-11: with a Times folder and a tm file next to the data folder, the sidebar shows no Times panel once
+    // every load the page starts has rendered.
+    [Fact]
+    public async Task Sidebar_NoTimesPanel_WhateverExists()
+    {
+        string times = Path.Combine(Path.GetDirectoryName(data.Root)!, "Times");
+        Directory.CreateDirectory(times);
+        File.WriteAllText(Path.Combine(times, "tm"), "#!/bin/sh\n");
+        File.WriteAllText(
+            Path.Combine(times, "2026-10-29.json"),
+            "{\"entries\":[{\"kind\":\"arrival\",\"time\":\"08:00\"}]}");
+
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
+        Assert.Empty(cut.FindAll(".times-today"));
+        Assert.Empty(cut.FindAll("[aria-label=Times]"));
+        Assert.DoesNotContain("Times", cut.Markup, StringComparison.Ordinal);
     }
 }

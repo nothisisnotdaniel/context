@@ -151,9 +151,6 @@ internal sealed class DesktopFixture : IDisposable
     /// <summary>A path next to the data folder (outside it) for import sources and export targets; nothing is there yet.</summary>
     public string Outside(string name) => Path.Combine(parent, name);
 
-    /// <summary>Times' data folder for the day's end and the sidebar's Times line, outside the data folder; nothing is there yet.</summary>
-    public string TimesFolder => Path.Combine(parent, "Times");
-
     public DesktopState? State { get; private set; }
 
     /// <summary>
@@ -268,15 +265,6 @@ internal sealed class DesktopFixture : IDisposable
     /// <summary>The commit log the state reads work item commits through (job 280); it never runs git.</summary>
     public FakeCommitLog CommitLog { get; } = new FakeCommitLog();
 
-    /// <summary>The located tm path the state reports (job 282); null means not found. Set it before <see cref="CreateState"/>.</summary>
-    public string? TimesCommand { get; set; } = "/fake/tm";
-
-    /// <summary>When true, the state and the actions get no Times folder at all (job 383); set it before <see cref="CreateState"/>.</summary>
-    public bool NoTimesFolder { get; set; }
-
-    /// <summary>The Times runner the actions book a meeting through (job 381); it never starts tm.</summary>
-    public FakeTimesRunner TimesRunner { get; } = new FakeTimesRunner();
-
     /// <summary>The licence store the state's Pro reads (job 367); in memory, supported, empty. Set it up before <see cref="CreateState"/>.</summary>
     public FakeLicenceStore LicenceStore { get; } = new FakeLicenceStore();
 
@@ -323,14 +311,12 @@ internal sealed class DesktopFixture : IDisposable
             OutlookTimeout,
             PageTitles,
             IsMac,
-            NoTimesFolder ? null : TimesFolder,
             CommitLog,
-            () => TimesCommand,
             pro: new Pro(LicenceStore, Licences.Keys, LicenceRevocations.None, ProBuildDate),
             activationFile: new LicenceActivationFile(ActivationFolder));
         Actions = new DesktopActions(
-            Notes, Todos, State, Launcher, link, feed, () => LocalNow, new CalendarStore(Root, Zone), NoTimesFolder ? null : TimesFolder, Notifier,
-            ScreenCapture, UrlLauncher, TimesRunner);
+            Notes, Todos, State, Launcher, link, feed, () => LocalNow, new CalendarStore(Root, Zone), Notifier,
+            ScreenCapture, UrlLauncher);
         Bunit.Services.AddSingleton(State);
         Bunit.Services.AddSingleton(Actions);
         Bunit.Services.AddTransient<EditorInterop>();
