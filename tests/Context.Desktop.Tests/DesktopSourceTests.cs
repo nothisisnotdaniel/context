@@ -3310,11 +3310,29 @@ public sealed class DesktopSourceTests
     public void AppCss_FocusAndDisabledRules_NameTheStateForEveryInputType(string type)
     {
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
-        string bare = $"input[type=\"{type}\"]";
+        string bare = type == "color" ? $".settings-panel input[type=\"{type}\"]" : $"input[type=\"{type}\"]";
 
         Assert.Single(Regex.Matches(css, Regex.Escape(bare) + @"(?=[,\s]*[,{])"));
+        if (type == "color")
+        {
+            Assert.DoesNotMatch(@"(?m)^input\[type=""color""\]", css);
+        }
+
         Assert.Single(Regex.Matches(css, Regex.Escape(bare + ":focus-visible")));
         Assert.Single(Regex.Matches(css, Regex.Escape(bare + ":disabled")));
+    }
+
+    // 613 AC-4: both colour inputs sit inside the settings-panel section.
+    [Fact]
+    public void SettingsPanel_ColourInputs_AreInsideTheSettingsPanelSection()
+    {
+        string razor = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "SettingsPanel.razor"));
+        int open = razor.IndexOf("<section class=\"page settings-panel\"", StringComparison.Ordinal);
+        int close = razor.LastIndexOf("</section>", StringComparison.Ordinal);
+
+        Assert.True(open >= 0 && close > open);
+        Assert.InRange(razor.IndexOf("theme-colour-field", StringComparison.Ordinal), open, close);
+        Assert.InRange(razor.IndexOf("theme-card-colour-field", StringComparison.Ordinal), open, close);
     }
 
     // 193 AC-9: the page, close and hidden note-area rules exist and use theme variables only.
