@@ -316,6 +316,13 @@
 .note-editor-body .link {
   color: var(--accent-strong);
   text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Job 610: the hover shows the text colour (readable in every theme) and a thicker underline. */
+.note-editor-body .link:hover {
+  color: var(--text);
+  text-decoration-thickness: 2px;
 }
 
 .note-editor-body img {
