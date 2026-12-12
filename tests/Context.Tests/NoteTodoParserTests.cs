@@ -229,4 +229,25 @@ public sealed class NoteTodoParserTests
     {
         Assert.Empty(NoteTodoParser.ParseDone(line));
     }
+
+    // PR #33 nit (round-1 review-code 2): the one-, two- and many-marker forms of MarkerStart find the same marker.
+    [Theory]
+    [InlineData("- LATER a", 2, 5)]
+    [InlineData("\t  * NOW a", 5, 3)]
+    [InlineData("+ NOW a", 2, 3)]
+    [InlineData("- LATERa", -1, 0)]
+    [InlineData("- DONE a", -1, 0)]
+    [InlineData("-LATER a", -1, 0)]
+    [InlineData("- LATER", -1, 0)]
+    public void MarkerStart_EveryForm_SameResult(string line, int at, int length)
+    {
+        Assert.Equal(at, NoteTodoParser.MarkerStart(line, out int two, NoteTodoParser.Later, NoteTodoParser.Now));
+        Assert.Equal(length, two);
+        Assert.Equal(at, NoteTodoParser.MarkerStart(line, out int many, [NoteTodoParser.Later, NoteTodoParser.Now]));
+        Assert.Equal(length, many);
+        string marker = line.Contains("NOW", StringComparison.Ordinal) ? NoteTodoParser.Now : NoteTodoParser.Later;
+        int one = NoteTodoParser.MarkerStart(line, out int oneLength, marker);
+        Assert.Equal(at, one);
+        Assert.Equal(length, oneLength);
+    }
 }

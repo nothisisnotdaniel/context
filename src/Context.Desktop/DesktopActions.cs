@@ -1457,8 +1457,9 @@ internal sealed class DesktopActions
     /// text and nothing offered. Otherwise the text is the report (<see cref="TodoMarkerConversion.Report"/>, then
     /// <see cref="TodoNotationMigration.Report"/>, note names through <see cref="DesktopText.OneLine"/>, lines joined by
     /// a space): Done when a line changed in either and the Logseq backup did not fail, else
-    /// Failed/<see cref="ActionReason.WriteFailed"/> (only skipped notes, or the backup failed), and the result is offered to <c>Main</c>
-    /// (<see cref="DesktopState.OfferConversion"/>), which shows it in its status line. Never refreshes or throws.
+    /// Failed/<see cref="ActionReason.WriteFailed"/> (only skipped notes, or the backup failed), and the result is
+    /// offered to <c>Main</c> (<see cref="DesktopState.OfferConversion"/>), which shows it in its status line. Never
+    /// refreshes or throws.
     /// </summary>
     public Task<ActionResult> ConvertTodoMarkers() => Run(ConvertTodoMarkersNow, refresh: false);
 

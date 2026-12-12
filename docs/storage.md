@@ -241,7 +241,9 @@ Read this before you change how notes, subpages, templates, attachments or todos
     in <m> note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/` plus the `SkippedText` lines.
     **Backup** (round 2): every note is read and converted first; then the bytes of every note about to change are
     copied, byte for byte, to `<root>/.migrations/todo-logseq-backup/<note path relative to root>` (`.md`, sub pages
-    in their folders; folders 0700, files 0600 via `PrivateFile`; an existing copy from a failed run is rewritten);
+    in their folders; folders 0700, files 0600 via `PrivateFile`; an existing copy from a failed run is deleted and
+    created new with `CreateNew`, which follows no link; the links on the way are checked before the open and again
+    after it, before any byte is written);
     unchanged, skipped and `.ctxs` notes are not copied. Only then are the notes saved. When any copy fails (a link on
     the way, a file in place of a folder, no space, no permission) no note changes and no record is written
     (`TodoMarkerConversionResult.BackupFailed`), the report is `TodoNotationMigration.BackupFailedText` (`Can't copy

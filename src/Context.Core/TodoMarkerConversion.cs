@@ -120,7 +120,8 @@ internal static class TodoMarkerConversion
     /// converted first; with a <paramref name="backupName"/> (a folder in <see cref="FolderName"/>) the bytes of each
     /// note about to change are then copied there under the note's path relative to the root, and when any copy fails
     /// no note is changed and no record is written (<see cref="TodoMarkerConversionResult.BackupFailed"/>). Then the
-    /// notes are saved.
+    /// notes are saved. <paramref name="beforeBackupOpen"/> (tests only) runs with each copy's path after its link
+    /// check, before the copy is opened.
     /// </summary>
     internal static TodoMarkerConversionResult Run(
         NoteStore store,
@@ -129,7 +130,8 @@ internal static class TodoMarkerConversion
         Action<string>? beforeSave,
         string recordName,
         Converter convert,
-        string? backupName)
+        string? backupName,
+        Action<string>? beforeBackupOpen = null)
     {
         string record = Path.Combine(store.Root, FolderName, recordName);
         if (!Directory.Exists(store.Root) || File.Exists(record) || Directory.Exists(record) || IsLink(record))
@@ -163,7 +165,7 @@ internal static class TodoMarkerConversion
             }
         }
 
-        if (backupName is not null && pending.Count > 0 && !Backup(store.Root, backupName, pending))
+        if (backupName is not null && pending.Count > 0 && !Backup(store.Root, backupName, pending, beforeBackupOpen))
         {
             return new TodoMarkerConversionResult(false, 0, 0, [], backupFailed: true);
         }
@@ -331,9 +333,13 @@ internal static class TodoMarkerConversion
     }
 
     // Copies the original bytes of every pending note to <root>/.migrations/<backupName>/<note path relative to root>
-    // (folders and files private; an existing copy, left by an earlier run that failed, is rewritten). False when any
-    // copy fails or a folder or file on the way is a link (a copy must never be written outside the data folder).
-    private static bool Backup(string root, string backupName, IReadOnlyList<Pending> pending)
+    // (folders and files private; an existing copy, left by an earlier run that failed, is deleted and written anew).
+    // False when any copy fails or a folder or file on the way is a link (a copy must never be written outside the data
+    // folder). The links are checked before the open and again after it, before any byte is written: the copy is
+    // created new (CreateNew never follows a link put in its place), and a folder on the way that became a link in
+    // between fails the backup with nothing written.
+    private static bool Backup(
+        string root, string backupName, IReadOnlyList<Pending> pending, Action<string>? beforeOpen)
     {
         string folder = Path.Combine(root, FolderName, backupName);
         try
@@ -353,7 +359,15 @@ internal static class TodoMarkerConversion
                 }
 
                 PrivateFile.CreateFolder(Path.GetDirectoryName(target)!);
-                PrivateFile.Rewrite(target, item.Original);
+                File.Delete(target);
+                beforeOpen?.Invoke(target);
+                using FileStream copy = PrivateFile.OpenNew(target);
+                if (HasLink(root, target))
+                {
+                    return false;
+                }
+
+                copy.Write(item.Original);
             }
 
             return true;

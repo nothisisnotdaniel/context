@@ -119,11 +119,66 @@ internal static class NoteTodoParser
     /// <summary>
     /// The index of the first character of the marker on <paramref name="line"/> (after the indent, the list marker
     /// and its space), with the marker's length, when the line starts with one of <paramref name="markers"/> followed
-    /// by a space; else -1.
+    /// by a space; else -1. The one- and two-marker forms below do the same without an array per call.
     /// </summary>
     internal static int MarkerStart(string line, out int length, params string[] markers)
     {
         length = 0;
+        int at = ContentStart(line);
+        if (at < 0)
+        {
+            return -1;
+        }
+
+        foreach (string marker in markers)
+        {
+            if (HasMarker(line, at, marker))
+            {
+                length = marker.Length;
+                return at;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// Like <see cref="MarkerStart(string, out int, string[])"/> with the one <paramref name="marker"/>.
+    /// </summary>
+    internal static int MarkerStart(string line, out int length, string marker) =>
+        MarkerStart(line, out length, marker, marker);
+
+    /// <summary>
+    /// Like <see cref="MarkerStart(string, out int, string[])"/> with <paramref name="first"/>, then
+    /// <paramref name="second"/>.
+    /// </summary>
+    internal static int MarkerStart(string line, out int length, string first, string second)
+    {
+        length = 0;
+        int at = ContentStart(line);
+        if (at < 0)
+        {
+            return -1;
+        }
+
+        if (HasMarker(line, at, first))
+        {
+            length = first.Length;
+            return at;
+        }
+
+        if (HasMarker(line, at, second))
+        {
+            length = second.Length;
+            return at;
+        }
+
+        return -1;
+    }
+
+    // The index after the indent, the list marker ("-", "*" or "+") and its space on the line, or -1.
+    private static int ContentStart(string line)
+    {
         int i = 0;
         while (i < line.Length && (line[i] == ' ' || line[i] == '\t'))
         {
@@ -135,20 +190,14 @@ internal static class NoteTodoParser
             return -1;
         }
 
-        foreach (string marker in markers)
-        {
-            int at = i + 2;
-            if (line.Length > at + marker.Length
-                && string.CompareOrdinal(line, at, marker, 0, marker.Length) == 0
-                && line[at + marker.Length] == ' ')
-            {
-                length = marker.Length;
-                return at;
-            }
-        }
-
-        return -1;
+        return i + 2;
     }
+
+    // True when marker and a space follow at "at" on the line.
+    private static bool HasMarker(string line, int at, string marker) =>
+        line.Length > at + marker.Length
+        && string.CompareOrdinal(line, at, marker, 0, marker.Length) == 0
+        && line[at + marker.Length] == ' ';
 
     private static List<ParsedNoteTodo> Parse(string markdown, string marker, string? nowMarker)
     {

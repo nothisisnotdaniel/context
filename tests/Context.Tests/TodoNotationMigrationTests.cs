@@ -390,6 +390,77 @@ public sealed class TodoNotationMigrationTests : IDisposable
         Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
     }
 
+    // PR #33 nit (review-security 2): a link put at the copy's path after the link check, before the open, is not
+    // followed; the backup fails and nothing is written through it.
+    [Fact]
+    public void Run_CopyBecomesLinkBeforeOpen_NothingWrittenThroughIt()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string outside = Path.Combine(root, "outside-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outside);
+        string victim = Path.Combine(outside, "victim");
+        File.WriteAllText(victim, "keep");
+        Write("A", Utf8("- [ ] one\n"));
+
+        TodoMarkerConversionResult result = RunWithBackupHook(target => File.CreateSymbolicLink(target, victim));
+
+        Assert.True(result.BackupFailed);
+        Assert.Equal("keep", File.ReadAllText(victim));
+        Assert.Equal(Utf8("- [ ] one\n"), File.ReadAllBytes(PathOf("A")));
+        Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
+    }
+
+    // PR #33 nit (review-security 2): a backup folder swapped for a link after the link check, before the open, fails
+    // the backup once the copy is open, before any byte of the note is written outside the data folder.
+    [Fact]
+    public void Run_BackupFolderBecomesLinkBeforeOpen_NoteBytesNotWritten()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string outside = Path.Combine(root, "outside-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outside);
+        string backup = TodoNotationMigration.BackupPath(root);
+        Write("A", Utf8("- [ ] one\n"));
+
+        TodoMarkerConversionResult result = RunWithBackupHook(_ =>
+        {
+            Directory.Delete(backup, recursive: true);
+            Directory.CreateSymbolicLink(backup, outside);
+        });
+
+        Assert.True(result.BackupFailed);
+        Assert.All(Directory.GetFiles(outside), f => Assert.Empty(File.ReadAllBytes(f)));
+        Assert.Equal(Utf8("- [ ] one\n"), File.ReadAllBytes(PathOf("A")));
+        Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
+    }
+
+    // An earlier copy left by a failed run is replaced by the note's current bytes.
+    [Fact]
+    public void Run_EarlierCopy_Replaced()
+    {
+        byte[] a = Utf8("- [ ] one\n");
+        Write("A", a);
+        string copy = Path.Combine(TodoNotationMigration.BackupPath(root), "A.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+        File.WriteAllText(copy, "an older, longer copy of the note");
+
+        TodoMarkerConversionResult result = Run();
+
+        Assert.False(result.BackupFailed);
+        Assert.Equal(a, File.ReadAllBytes(copy));
+    }
+
+    private TodoMarkerConversionResult RunWithBackupHook(Action<string> beforeBackupOpen) =>
+        TodoMarkerConversion.Run(store, history, () => Now, null, TodoNotationMigration.RecordName,
+            TodoNotation.Convert, TodoNotationMigration.BackupName, beforeBackupOpen);
+
     // AC-4: a carried "[>]" line stays byte for byte, also next to a converted line.
     [Theory]
     [InlineData("- [>] text", "- [>] text", 0)]
