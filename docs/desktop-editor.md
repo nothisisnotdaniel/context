@@ -39,17 +39,19 @@ block (not `:root[data-theme="light"]`) also sets `--frame` (the frame the cards
 `.current-region, .todos-region` are cards (`--background`, 15px radius, 8px bottom gap), a collapsed right rail
 stays flat on the frame; pill `button, .tag-button` and `:root .chip.tag` (on
 `--tag-bg`/`--tag-text`); round icon buttons and sidebar toggles; a round `.todo input.done` (a grey ring, filled
-with `--accent-strong` and showing a tick in `--on-accent` while checked, the checkbox focus ring kept); a bold `h1` with tight letter spacing; the
-selected note row filled with `--selected-row`, rounded, without the accent bar. `DesktopSourceTests` checks every
-variable, the 4.5:1 contrasts (3:1 for the focus ring on `--frame` and `--background`) and that no theme-scoped rule
-sets a shape, size or weight; no other
-`.css` under `wwwroot/` (but `commandbar/`, which follows the OS) or `editor/src/` queries `prefers-color-scheme`,
-and text fields use `color-scheme: inherit`. Each Mermaid render message carries `theme` (`currentMermaidTheme()`:
-`mermaidTheme(dataTheme, prefersDark)`, a pure test hook: `dark` for `data-theme="dark"`, or no `data-theme` and a dark
-system, else `default`, so `cream`, whose diagrams sit on its light cards, too); the frame re-initializes Mermaid per render with it, anything but `dark` counting as
-`default`. Drawn diagrams are not redrawn on a change. Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` is typed first; the key runs `editorKeys`, then `baseKeymap`)
-and `typedAtMarkdown` (`⟦ ⟧` mark the selection, a lone `⟦` the caret), `changedCodeBlocksJson`, `tokensJson`,
-`languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a promise.
+with `--accent-strong` and showing a tick in `--on-accent` while checked, the checkbox focus ring kept); a bold
+`h1` with tight letter spacing; the selected note row filled with `--selected-row`, rounded, without the accent
+bar. `DesktopSourceTests` checks every variable, the 4.5:1 contrasts (3:1 for the focus ring on `--frame` and
+`--background`) and that no theme-scoped rule sets a shape, size or weight; no other `.css` under `wwwroot/` (but
+`commandbar/`, which follows the OS) or `editor/src/` queries `prefers-color-scheme`, and text fields use
+`color-scheme: inherit`. Each Mermaid render message carries `theme` (`currentMermaidTheme()`:
+`mermaidTheme(dataTheme, prefersDark)`, a pure test hook: `dark` for `data-theme="dark"`, or no `data-theme` and a
+dark system, else `default`, so `cream`, whose diagrams sit on its light cards, too); the frame re-initializes
+Mermaid per render with it, anything but `dark` counting as `default`. Drawn diagrams are not redrawn on a change.
+Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` is typed first; the key runs
+`editorKeys`, then `baseKeymap`) and `typedAtMarkdown` (`⟦ ⟧` mark the selection, a lone `⟦` the caret),
+`changedCodeBlocksJson`, `tokensJson`, `languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a
+promise.
 
 ## Outline notes
 
