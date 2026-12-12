@@ -198,15 +198,28 @@ public sealed class DesktopDependencyTests
 
     private static bool IsSpectre(string name) => name.StartsWith("Spectre", StringComparison.OrdinalIgnoreCase);
 
-    // 136 AC-10: sensitive notes use only what .NET ships; the desktop project gets no new package.
+    // 136 AC-10: sensitive notes use only what .NET ships; the desktop project gets no new package. 583 adds the
+    // Windows App SDK's title bar package, for the Windows target only.
     [Fact]
     public void DesktopProject_HasExactlyItsTwoPackages()
     {
         XDocument desktop = XDocument.Load(Path.Combine(RepoFiles.Root(), DesktopProject));
+        List<XElement> references = [.. desktop.Descendants("PackageReference")];
 
         Assert.Equal(
             ["Photino.Blazor", "Velopack"],
-            desktop.Descendants("PackageReference").Select(e => e.Attribute("Include")?.Value ?? string.Empty).Order(StringComparer.Ordinal).ToArray());
+            references
+                .Where(e => e.Parent?.Attribute("Condition") is null && e.Attribute("Condition") is null)
+                .Select(e => e.Attribute("Include")?.Value ?? string.Empty)
+                .Order(StringComparer.Ordinal)
+                .ToArray());
+        XElement windowsOnly = Assert.Single(
+            references, e => e.Parent?.Attribute("Condition") is not null || e.Attribute("Condition") is not null);
+        Assert.Equal("Microsoft.WindowsAppSDK.InteractiveExperiences", windowsOnly.Attribute("Include")?.Value);
+        Assert.Contains(
+            "net10.0-windows10.0.19041.0",
+            (windowsOnly.Parent?.Attribute("Condition") ?? windowsOnly.Attribute("Condition"))!.Value,
+            StringComparison.Ordinal);
     }
 
     // 217 AC-8: Outlook is read late-bound through dynamic: no Office interop assembly and no Outlook package, in the

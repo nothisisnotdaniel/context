@@ -156,6 +156,18 @@ internal static class Program
             }
         }
 
+        // The window's own title bar (job 583): the Windows App SDK's on the Windows build, else the system's.
+        static ITitleBar TitleBar()
+        {
+#if WINDOWS
+            if (OperatingSystem.IsWindows())
+            {
+                return new WindowsTitleBar();
+            }
+#endif
+            return new NoTitleBar();
+        }
+
         // The installed Times command (job 282): the .NET tool's `tm` in ~/.dotnet/tools, else on PATH.
         static string? TimesCommand() => TimesExecutable.Find(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
@@ -228,6 +240,9 @@ internal static class Program
         // The command bar's way into Main (job 282): Main registers its runner for todo, note and capture lines.
         CommandBarContext commandBarContext = new CommandBarContext();
         builder.Services.AddSingleton(commandBarContext);
+        // Job 583: Main starts the page's title bar reports only when this one is active.
+        ITitleBar titleBar = TitleBar();
+        builder.Services.AddSingleton(titleBar);
         builder.RootComponents.Add<App>("app");
         PhotinoBlazorApp app = builder.Build();
 
@@ -260,6 +275,13 @@ internal static class Program
 
         dialog.Window = app.MainWindow;
         window = app.MainWindow;
+#if WINDOWS
+        // Set up once Photino has created the window; a failure there keeps the system title bar.
+        if (titleBar is WindowsTitleBar windowsTitleBar)
+        {
+            windowsTitleBar.Attach(app.MainWindow);
+        }
+#endif
 
         // Closing with unsaved changes cancels the close and saves first (CloseGuard; the save runs asynchronously, so
         // this handler never waits on the Blazor dispatcher); after the save, or Discard, the guard closes the window

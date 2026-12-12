@@ -438,6 +438,8 @@ ol {
     border-radius: 0;
     overflow: hidden;
     padding: 8px 3px;
+    /* 583: the rail's toggle sits below the Windows caption buttons (--caption-inset is unset elsewhere). */
+    padding-top: max(8px, calc(min(var(--caption-inset, 0px), 32px) - 6px));
 }
 
 .layout.right-collapsed > .todos-region .sidebar-head {
@@ -1332,6 +1334,8 @@ p.decision-clash button {
     height: var(--top-bar-height);
     margin: 0 -24px 12px;
     padding: 0;
+    /* 583: keeps the top bar's buttons out from under the Windows caption buttons (see below). */
+    padding-right: var(--caption-inset, 0px);
     /* 607: stays at the top while the page scrolls; z-index 2 is above the sticky editor bar (1) and below the sidebar
        calendar's backdrop (4), the crash hint (5) and the dialog backdrop (10). */
     position: sticky;
@@ -1402,6 +1406,20 @@ p.decision-clash button {
     width: 18px;
     height: 18px;
 }
+
+/* 583: on Windows the system's caption buttons (minimize, maximize, close) sit in the window's top right corner,
+   --caption-inset wide and 32px tall (titlebar.js sets the width; it is unset elsewhere). The top bar keeps its
+   buttons out from under them. The right column already keeps part of that room (the 8px frame and the 32px rail, or
+   the sidebar and its 6px separator), so the bar pads only by what is left; the collapsed rail's toggle moves below
+   the buttons (in its own rule above). */
+.layout.right-collapsed .top-bar {
+    padding-right: max(0px, calc(var(--caption-inset, 0px) - 40px));
+}
+
+.layout:not(.right-collapsed) .top-bar {
+    padding-right: max(0px, calc(var(--caption-inset, 0px) - var(--right-width, 280px) - 14px));
+}
+
 
 .day-pick-backdrop,
 .capture-pop-backdrop {

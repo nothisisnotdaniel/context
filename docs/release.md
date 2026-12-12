@@ -22,6 +22,18 @@ Read this before you change a workflow, a package or lock file, the strong-name 
   (`PackageLockTests` fails on any `NuGetAudit*` setting or `NU1903` in a warning list). `Context.Desktop.Tests`
   pins `Microsoft.Extensions.Validation` 10.0.16 directly (GHSA-rqwp-67g9-2w53: bunit 2.13.3 brings 10.0.13);
   drop the pin once bunit asks for 10.0.16 or later. `PackageLockTests` fails on any lock file below 10.0.16.
+- **Two target frameworks (job 583):** `Context.Desktop` targets `net10.0` (macOS, and every test) and
+  `net10.0-windows10.0.19041.0` (Windows, `EnableWindowsTargeting` so Linux CI restores it). Only the Windows target
+  references `Microsoft.WindowsAppSDK.InteractiveExperiences` (a `PackageReference` with a `$(TargetFramework)`
+  condition), so its lock file has a `net10.0-windows10.0.19041` section (the key drops the trailing `.0`) with its
+  own RID sections. `PackageLockTests` reads each reference's condition and checks the direct entries per framework,
+  and checks that the lock file holds both frameworks. `release.yml` publishes macOS with `-f net10.0` and Windows
+  with `-f net10.0-windows10.0.19041.0`; the Windows build is unpackaged (`WindowsPackageType` `None`) and carries
+  the App SDK runtime itself (`WindowsAppSDKSelfContained`, no bootstrapper, nothing to install). Measured on job
+  583 (self-contained `win-x64` publish folder): 97,869,085 bytes in 271 files for `net10.0` before, 139,638,051
+  bytes in 294 files for the Windows target after (+41.8 MB, of which `Microsoft.Windows.SDK.NET.dll` is 24.9 MB;
+  new: `Microsoft.UI*.dll`, `Microsoft.UI.Windowing*.dll`, `Microsoft.InteractiveExperiences.Projection.dll`,
+  `CoreMessagingXP.dll`, `dcompi.dll`, `WinRT.Runtime.dll` and others).
 
 ## Hang timeout
 

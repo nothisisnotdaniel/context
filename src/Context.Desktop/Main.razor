@@ -466,6 +466,14 @@ else
     [Inject]
     internal IFileDialog Dialog { get; set; } = null!;
 
+    /// <summary>The window's own title bar (job 583); only an active one gets the page's layout reports.</summary>
+    [Inject]
+    internal ITitleBar TitleBar { get; set; } = null!;
+
+    // Job 583: the caption plan applied last, so an equal one is not applied again (reports come off the renderer).
+    private readonly object captionGate = new object();
+    private CaptionPlan? lastCaption;
+
     /// <summary>Asked by the window's closing handler; this page saves first and asks to discard when that failed.</summary>
     [Inject]
     internal CloseGuard Guard { get; set; } = null!;
@@ -482,6 +490,7 @@ else
     {
         disposed = true;
         Guard.Detach();
+        ThemeInterop.TitleBarChanged -= TitleBarChanged;
         if (barRunner is not null)
         {
             CommandBar.Unregister(barRunner);
@@ -648,6 +657,7 @@ else
         {
             await ApplySavedTheme();
             await ApplySavedSidebars();
+            await StartTitleBar();
         }
 
         // Job 579: a theme preview ends when Settings closes, so the page shows the saved theme again.
@@ -987,6 +997,49 @@ else
         {
             // The window is closing or the page is gone; the next change applies the theme again.
         }
+    }
+
+    // Job 583: once, after the first render, and only for an active title bar: titlebar.js reserves the caption
+    // buttons' inset and from then on reports the bar's layout by itself. A page without the script keeps working.
+    private async Task StartTitleBar()
+    {
+        if (!TitleBar.Active)
+        {
+            return;
+        }
+
+        ThemeInterop.TitleBarChanged += TitleBarChanged;
+        try
+        {
+            await ThemeInterop.StartTitleBarAsync(TitleBar.RightInset);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The script is missing or the page is gone: no strips are set, and the page still works.
+        }
+    }
+
+    // Job 583: each reported layout becomes a caption plan; a plan equal to the last one is not applied again.
+    private Task TitleBarChanged(TitleBarLayout layout)
+    {
+        if (disposed)
+        {
+            return Task.CompletedTask;
+        }
+
+        CaptionPlan plan = CaptionLayout.Plan(layout, TitleBar.RightInset);
+        lock (captionGate)
+        {
+            if (plan.Equals(lastCaption))
+            {
+                return Task.CompletedTask;
+            }
+
+            lastCaption = plan;
+        }
+
+        TitleBar.Apply(plan);
+        return Task.CompletedTask;
     }
 
     // Job 490: the saved sidebar layout at first render; an unreadable settings.json gives the default, with no error.

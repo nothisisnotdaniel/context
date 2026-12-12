@@ -386,6 +386,19 @@ page scrolls. Its height is `--top-bar-height` (36px, set once on `.current-regi
 editor bar sticks at `top: var(--top-bar-height)` and `scroll-padding-top` is that plus `--editor-bar-height`, so
 jump targets land below both bars. The markup is unchanged.
 
+**Windows title bar (job 583):** on Windows the page reaches into the title bar and only the system's caption
+buttons (minimise, maximise, close) stay. `titlebar/titlebar.js` (`ContextTitleBar.start(inset)`, called once by
+`Main` when `ITitleBar.Active`) sets `--caption-inset` (the buttons' width in CSS px) on the root; `.top-bar`
+and the collapsed right rail pad by it, minus the right column's width when that column sits under the buttons,
+so no control lies under them. The script reports the top bar's rectangle, every control in it (`button`,
+`input`, `select`, `a`, `[role=button]`, `[tabindex]`, at most 200) and every open popover or dialog as holes,
+the viewport width, `devicePixelRatio` and the colours under the caption buttons (background and text of the first
+non-transparent element there). It reports again, coalesced per animation frame and only when the report changed,
+on resize, bar size changes, popovers opening or closing, theme changes (`data-theme`, `ContextEditor.setTheme`,
+`prefers-color-scheme`) and a new device pixel ratio. `CaptionLayout.Plan` turns a report into drag strips (bar
+minus holes, in physical pixels, rounded outward) and button colours; with no bar it drags one 32 px strip across
+the top. The page works unchanged when the script or the title bar is missing; macOS shows no change.
+
 **Top bar (job 198):** `TopBar` replaces the capture box as the first child of `Main`'s `main.current-region` (not with
 `Can't read the data folder.`): `.top-bar-start` (Back and Forward since job 582, below) and right-aligned `.top-bar-buttons` with icon buttons in the order Today, Search, Capture, Pick a day, More actions (job 241)
 `button.today-open` (`Today`), `button.search-open` (`Search`, job 218: the magnifying glass; a `.search-pop` popover
