@@ -152,6 +152,17 @@ Read this before you change how notes, subpages, templates, attachments or todos
     todo in both once as its `todos.json` copy; a bad archive gives only `todos.json`'s and sets the flag. `ListDone`
     stays `todos.json` only, so `context todos`, current, review, standup, the done log and search never read the
     archive. `BeforeWrite` (internal init, the target path) is the test hook. `DataWatcher.IsRelevant` includes it.
+    **Write lock** (job 614): every writer (`Add`, both `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `Migrate`)
+    holds `<root>/.todos.lock` (`LockFileName`, `LockPath`; `PrivateFile.OpenLock`, `FileShare.None`, `0600` off
+    Windows, never written or deleted) from its read through its last write, archive included, and releases it in a
+    `finally`, so writers in any process or store instance take turns, each on the latest list. `Add` creates the
+    root first; the other writers lock only when the root exists (a missing root still lists empty and creates
+    nothing). Reads (`List`, `ListDone`, `ListAllDone`, `DueReminders`) take no lock. A held lock is tried
+    `LockAttempts` (100) times, `LockRetry` (50 ms) apart (about 5 s; `WaitForLock`, internal init, is the test hook,
+    default `Thread.Sleep`), then the writer throws `TodoStoreBusyException` (`IOException`, not a
+    `TodoStoreException`, message `todos.json is busy.`) having written nothing; `Migrate` returns `false` instead.
+    Callers report it as a failed write (`DayEnd` `WriteFailed`, CLI `Can't write todos.json.`). The lock is advisory
+    and dies with its process; `DataWatcher.IsRelevant` ignores it.
     **Recurring todos** (job 168): `TodoItem.Repeat` (`TodoRepeat?`, `TodoRepeat.cs`: `Daily`, `Weekly(DayOfWeek)`,
     `Monthly(1..31)`) is stored as the optional `repeat` string `day`, `monday`..`sunday` or `month-1`..`month-31`
     (written only when set, like `done`, so a list without recurring todos has the same bytes as before; not part of

@@ -41,6 +41,7 @@ public sealed class DataWatcherTests : IDisposable
     [InlineData("context.db-wal")]
     [InlineData(".todos.json.0123456789abcdef.tmp")]
     [InlineData(".todos-archive.json.0123456789abcdef.tmp")] // 361 AC-9
+    [InlineData(TodoStore.LockFileName)] // 614 AC-10: taking todos.json's lock never refreshes the desktop.
     [InlineData("sub/todos-archive.json")]
     [InlineData(".settings.json.0123456789abcdef.tmp")]
     [InlineData("../settings.json")]
