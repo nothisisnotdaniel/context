@@ -350,6 +350,40 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
         }
     }
 
+    // FILE_RENAME_INFORMATION: ReplaceIfExists (false) at 0, RootDirectory at IntPtr.Size, FileNameLength (bytes,
+    // no terminator) at 2 * IntPtr.Size, FileName right after it; never smaller than the struct's own size.
+    private static void RenameHandle(SafeFileHandle entry, SafeFileHandle targetFolder, string leaf)
+    {
+        const int FileRenameInformation = 10;
+        int nameOffset = (2 * IntPtr.Size) + sizeof(uint);
+        int nameBytes = checked(leaf.Length * sizeof(char));
+        int structSize = (nameOffset + sizeof(char) + IntPtr.Size - 1) / IntPtr.Size * IntPtr.Size;
+        int size = Math.Max(structSize, checked(nameOffset + nameBytes));
+        IntPtr buffer = Marshal.AllocHGlobal(size);
+        bool added = false;
+        try
+        {
+            targetFolder.DangerousAddRef(ref added);
+            Marshal.Copy(new byte[size], 0, buffer, size);
+            Marshal.WriteIntPtr(buffer, IntPtr.Size, targetFolder.DangerousGetHandle());
+            Marshal.WriteInt32(buffer, 2 * IntPtr.Size, nameBytes);
+            Marshal.Copy(leaf.ToCharArray(), 0, buffer + nameOffset, leaf.Length);
+            int status = NtSetInformationFile(entry, out _, buffer, (uint)size, FileRenameInformation);
+            if (status != 0)
+            {
+                throw Ineligible();
+            }
+        }
+        finally
+        {
+            if (added)
+            {
+                targetFolder.DangerousRelease();
+            }
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
     private static void CheckWindowsType(SafeFileHandle handle, FileAttributes attributes, bool directory)
     {
         const uint Disk = 1;
@@ -550,6 +584,10 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
     [DllImport("ntdll.dll", ExactSpelling = true)]
     private static extern int NtOpenFile(out SafeFileHandle file, uint access, ref ObjectAttributes attributes,
         out IoStatusBlock result, FileShare share, uint options);
+
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int NtSetInformationFile(SafeFileHandle file, out IoStatusBlock result, IntPtr information,
+        uint length, int informationClass);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, IntPtr security,

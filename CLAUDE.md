@@ -90,9 +90,9 @@ Every factory agent reads this file before working on Context. Keep it short and
   `DotNetObjectReference.Create(` once in `EditorInterop.cs`, `ECDiffieHellman.Create(` in `SealedNote.cs`,
   `WindowsKeyStore.cs`, whose .NET calls change the certificate store and which names no Core store, `File.`,
   `Directory.` or `Path.`, and (PR #7) the editor file layer, which writes only for `DesktopActions`:
-  `JournalDirectory.Mutations.cs` with its two managed moves on held Windows directories (`Directory.Move`,
-  `File.Move` without overwrite) and `JournalDirectory.Edit.cs` with its in-memory observation, undo and recovery
-  records; the reads still write only through `TagIndex.Sync` and `CalendarFeed.Fetch`, as on the command line).
+  `JournalDirectory.Mutations.cs`, which on Windows renames only through the identity-checked handle
+  (`NtSetInformationFile`, `FileRenameInformation`, no replace), and `JournalDirectory.Edit.cs` with its in-memory
+  observation, undo and recovery records; the reads still write only through `TagIndex.Sync` and `CalendarFeed.Fetch`, as on the command line).
   `DesktopActions` is named only by `.razor` files, `Program.cs` and `StateComponent`, never by `DesktopState`,
   `DataWatcher` or `DesktopSnapshot`, so nothing writes on render, refresh, the watcher or the tick. The named
   exception: `Program.cs`'s `AutoWrites` (once at start and in the day-end timer) calls `DesktopActions.AutoDayEnd()`
