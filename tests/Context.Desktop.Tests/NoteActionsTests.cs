@@ -818,6 +818,71 @@ public sealed class NoteActionsTests : IDisposable
         Assert.Equal(Moved(before, "Plan.md", "plan.md"), Files());
     }
 
+    // 617 AC-8: a NoteChangedException from the store's re-check gives Failed with NoteChangedText for every tree action.
+    [Theory]
+    [InlineData("move")]
+    [InlineData("rename")]
+    [InlineData("delete")]
+    [InlineData("subpage")]
+    public async Task TreeActions_NoteChanged_FailedWithNoteChangedText(string action)
+    {
+        data.WriteNote("Meetings", "# Meetings\n");
+        data.WriteFile(Path.Combine("Meetings", "Meeting 1.md"), "# Meeting 1\n");
+        data.WriteNote("Archive", "# Archive\n");
+        await data.RefreshAsync();
+        NoteStore notes = data.Notes!;
+        void Changed() => throw new NoteChangedException("Meetings/Meeting 1");
+        notes.BeforeEditPublish = Changed;
+        notes.BeforeFileMove = Changed;
+        notes.BeforeDeleteFiles = Changed;
+        notes.BeforeChildWrite = Changed;
+
+        ActionResult result = action switch
+        {
+            "move" => await data.Actions!.MoveNote("Meetings/Meeting 1", "Archive"),
+            "rename" => await data.Actions!.RenameNote("Meetings/Meeting 1", "Meeting 2", null),
+            "delete" => await data.Actions!.DeleteNote("Meetings/Meeting 1", new Confirmation()),
+            _ => await data.Actions!.CreateSubpage("Meetings/Meeting 1", "Notes"),
+        };
+
+        Assert.Equal(ActionKind.Failed, result.Kind);
+        Assert.Equal(DesktopActions.NoteChangedText("Meetings/Meeting 1"), result.Text);
+        Assert.Equal("Meetings/Meeting 1 changed on disk while Context was changing it. Check it and try again.", result.Text);
+        Assert.Equal("# Meeting 1\n", File.ReadAllText(Path.Combine(data.Root, "Meetings", "Meeting 1.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Archive", "Meeting 1.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Meetings", "Meeting 2.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Meetings", "Meeting 1", "Notes.md")));
+    }
+
+    // 617 AC-6: through the journal path too, moving a parent's only subpage away removes its empty child folder; a
+    // stray file keeps it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MoveNote_LastSubpage_RemovesEmptyOldFolderOnly(bool stray)
+    {
+        data.WriteNote("Meetings", "# Meetings\n");
+        data.WriteFile(Path.Combine("Meetings", "Meeting 1.md"), "# Meeting 1\n");
+        if (stray)
+        {
+            data.WriteFile(Path.Combine("Meetings", "notes.txt"), "stray");
+        }
+
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.MoveNote("Meetings/Meeting 1", "");
+
+        Assert.Equal((ActionKind.Done, "Meeting 1"), (result.Kind, result.Text));
+        Assert.Equal("# Meeting 1\n", File.ReadAllText(Path.Combine(data.Root, "Meeting 1.md")));
+        Assert.Equal(stray, Directory.Exists(Path.Combine(data.Root, "Meetings")));
+        if (stray)
+        {
+            Assert.Equal("stray", File.ReadAllText(Path.Combine(data.Root, "Meetings", "notes.txt")));
+        }
+
+        Assert.True(File.Exists(Path.Combine(data.Root, "Meetings.md")));
+    }
+
     // A file snapshot with one entry under a new name (a moved file keeps its bytes and last-write time).
     private static SortedDictionary<string, string> Moved(SortedDictionary<string, string> files, string from, string to)
     {

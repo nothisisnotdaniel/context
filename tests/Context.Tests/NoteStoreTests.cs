@@ -1695,4 +1695,311 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Equal(["Parent", "Parent/Child", "Upper"], store.List().Select(n => n.Name).ToArray());
         Assert.Equal(["Secret"], store.ListSensitive().Select(n => n.Name).ToArray());
     }
+
+    // 617 AC-1: a child folder swapped for a link to an outside folder right before the write is refused; nothing is
+    // written outside the root, and a child folder the call created is not left behind.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CreateChild_FolderSwappedForLink_ThrowsNoteChanged_NothingOutside(bool folderExists)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        WriteAt("Meetings", "m");
+        if (folderExists)
+        {
+            WriteAt("Meetings/Meeting 1", "one");
+        }
+
+        string outside = Outside();
+        string away = Path.Combine(parent, "away");
+        string folder = Path.Combine(root, "Meetings");
+        NoteStore store = new NoteStore(root);
+        store.BeforeChildWrite = () =>
+        {
+            Directory.Move(folder, away);
+            Directory.CreateSymbolicLink(folder, outside);
+        };
+
+        NoteChangedException error = Assert.Throws<NoteChangedException>(() => store.CreateChild("Meetings", "Meeting 2"));
+
+        Assert.Equal("Meetings", error.Name);
+        Assert.Empty(Directory.GetFileSystemEntries(outside));
+        Assert.False(File.Exists(Path.Combine(away, "Meeting 2.md")));
+        Assert.Equal(folderExists, File.Exists(Path.Combine(away, "Meeting 1.md")));
+    }
+
+    // 617 AC-2: the target level folder swapped for a link right before the file move: nothing moves, nothing appears
+    // outside the root, and the note (bytes) and its subpages stay.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MoveOrRename_TargetLevelSwappedForLink_ThrowsNoteChanged_NothingMoved(bool move)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        WriteAt("Meetings", "m");
+        WriteAt("Meetings/Meeting 1", "one");
+        WriteAt("Meetings/Meeting 1/Notes", "notes");
+        WriteAt("Archive", "a");
+        string outside = Outside();
+        string away = Path.Combine(parent, "away");
+        // A move goes into Archive/ (created by the move), a rename stays in Meetings/.
+        string level = Path.Combine(root, move ? "Archive" : "Meetings");
+        NoteStore store = new NoteStore(root);
+        store.BeforeFileMove = () =>
+        {
+            Directory.Move(level, away);
+            Directory.CreateSymbolicLink(level, outside);
+        };
+
+        NoteChangedException error = Assert.Throws<NoteChangedException>(
+            () => move ? store.Move("Meetings/Meeting 1", "Archive") : store.Rename("Meetings/Meeting 1", "Meeting 2"));
+
+        Assert.Equal("Meetings/Meeting 1", error.Name);
+        Assert.Empty(Directory.GetFileSystemEntries(outside));
+        string meetings = move ? Path.Combine(root, "Meetings") : away;
+        Assert.Equal("one", File.ReadAllText(Path.Combine(meetings, "Meeting 1.md")));
+        Assert.Equal("notes", File.ReadAllText(Path.Combine(meetings, "Meeting 1", "Notes.md")));
+        Assert.False(File.Exists(Path.Combine(meetings, "Meeting 2.md")));
+        Assert.False(Directory.Exists(Path.Combine(meetings, "Meeting 2")));
+        if (move)
+        {
+            Assert.Empty(Directory.GetFileSystemEntries(away));
+        }
+    }
+
+    // 617 AC-2: the note's file swapped for a link right before the move: the link is never moved, nothing appears
+    // outside the root and the subpages stay.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MoveOrRename_FileSwappedForLink_ThrowsNoteChanged_NothingMoved(bool move)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        WriteAt("Meetings", "m");
+        string note = WriteAt("Meetings/Meeting 1", "one");
+        WriteAt("Meetings/Meeting 1/Notes", "notes");
+        WriteAt("Archive", "a");
+        string outside = Outside();
+        string target = Path.Combine(outside, "target.md");
+        File.WriteAllText(target, "outside");
+        string kept = Path.Combine(parent, "kept.md");
+        NoteStore store = new NoteStore(root);
+        store.BeforeFileMove = () =>
+        {
+            File.Move(note, kept);
+            File.CreateSymbolicLink(note, target);
+        };
+
+        NoteChangedException error = Assert.Throws<NoteChangedException>(
+            () => move ? store.Move("Meetings/Meeting 1", "Archive") : store.Rename("Meetings/Meeting 1", "Meeting 2"));
+
+        Assert.Equal("Meetings/Meeting 1", error.Name);
+        Assert.Equal(target, Assert.Single(Directory.GetFileSystemEntries(outside)));
+        Assert.Equal("outside", File.ReadAllText(target));
+        Assert.Equal("one", File.ReadAllText(kept));
+        Assert.Equal(target, new FileInfo(note).LinkTarget);
+        Assert.Equal("notes", File.ReadAllText(Path.Combine(root, "Meetings", "Meeting 1", "Notes.md")));
+        Assert.False(File.Exists(Path.Combine(root, "Meetings", "Meeting 2.md")));
+        Assert.False(Directory.Exists(Path.Combine(root, "Archive")));
+    }
+
+    // 617 AC-3: the note's child folder swapped for a link right before the folder move: the file goes back.
+    [Fact]
+    public void Move_ChildFolderSwappedForLink_ThrowsNoteChanged_FileBack()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string note = WriteAt("Meetings", "m");
+        WriteAt("Meetings/Meeting 1", "one");
+        WriteAt("Archive", "a");
+        string outside = Outside();
+        string away = Path.Combine(parent, "away");
+        string folder = Path.Combine(root, "Meetings");
+        NoteStore store = new NoteStore(root);
+        store.BeforeFolderMove = () =>
+        {
+            Directory.Move(folder, away);
+            Directory.CreateSymbolicLink(folder, outside);
+        };
+
+        NoteChangedException error = Assert.Throws<NoteChangedException>(() => store.Move("Meetings", "Archive"));
+
+        Assert.Equal("Meetings", error.Name);
+        Assert.Equal("m", File.ReadAllText(note));
+        Assert.False(File.Exists(Path.Combine(root, "Archive", "Meetings.md")));
+        Assert.False(Directory.Exists(Path.Combine(root, "Archive")));
+        Assert.Empty(Directory.GetFileSystemEntries(outside));
+        Assert.Equal("one", File.ReadAllText(Path.Combine(away, "Meeting 1.md")));
+    }
+
+    // 617 AC-4: a child folder swapped for a link to an outside folder holding <child>.md right before the deletes:
+    // nothing is deleted, also not the outside file.
+    [Fact]
+    public void Delete_ChildFolderSwappedForLink_ThrowsNoteChanged_OutsideFileStays()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string note = WriteAt("Meetings", "m");
+        WriteAt("Meetings/Meeting 1", "one");
+        string outside = Outside();
+        string outsideFile = Path.Combine(outside, "Meeting 1.md");
+        File.WriteAllText(outsideFile, "outside");
+        string away = Path.Combine(parent, "away");
+        string folder = Path.Combine(root, "Meetings");
+        NoteStore store = new NoteStore(root);
+        store.BeforeDeleteFiles = () =>
+        {
+            Directory.Move(folder, away);
+            Directory.CreateSymbolicLink(folder, outside);
+        };
+
+        NoteChangedException error = Assert.Throws<NoteChangedException>(() => store.Delete("Meetings"));
+
+        Assert.Equal("Meetings", error.Name);
+        Assert.Equal("outside", File.ReadAllText(outsideFile));
+        Assert.Equal("m", File.ReadAllText(note));
+        Assert.Equal("one", File.ReadAllText(Path.Combine(away, "Meeting 1.md")));
+    }
+
+    // 617 AC-6: moving a parent's only subpage away removes the parent's now empty child folder; anything else in it
+    // (a stray file, a .history) keeps it.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("notes.txt")]
+    [InlineData(".history/Other/1.md")]
+    public void Move_LastSubpage_RemovesEmptyOldFolderOnly(string? other)
+    {
+        WriteAt("Meetings", "m");
+        WriteAt("Meetings/Meeting 1", "one");
+        string folder = Path.Combine(root, "Meetings");
+        if (other is not null)
+        {
+            string path = Path.Combine([folder, .. other.Split('/')]);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "other");
+        }
+
+        NoteStore store = new NoteStore(root);
+
+        NoteInfo? moved = store.Move("Meetings/Meeting 1", null);
+
+        Assert.Equal("Meeting 1", moved!.Name);
+        Assert.Equal("one", File.ReadAllText(Path.Combine(root, "Meeting 1.md")));
+        Assert.Equal(other is not null, Directory.Exists(folder));
+        if (other is not null)
+        {
+            Assert.Equal("other", File.ReadAllText(Path.Combine([folder, .. other.Split('/')])));
+        }
+
+        Assert.True(Directory.Exists(root));
+        Assert.Equal(["Meeting 1", "Meetings"], store.List().Select(n => n.Name).ToArray());
+    }
+
+    // 617 AC-6: a move of a top-level note never removes the root, and a rename keeps its level.
+    [Fact]
+    public void Move_TopLevelAndRename_KeepRootAndLevel()
+    {
+        WriteAt("Plan", "p");
+        WriteAt("Archive", "a");
+        WriteAt("Meetings", "m");
+        WriteAt("Meetings/Meeting 1", "one");
+        NoteStore store = new NoteStore(root);
+
+        store.Move("Plan", "Archive");
+        store.Move("Archive/Plan", null);
+        store.Rename("Meetings/Meeting 1", "Meeting 2");
+
+        Assert.True(Directory.Exists(root));
+        Assert.Equal("one", File.ReadAllText(Path.Combine(root, "Meetings", "Meeting 2.md")));
+        Assert.False(Directory.Exists(Path.Combine(root, "Archive")));
+    }
+
+    // 617 AC-7: one name rule: the exact match first, then the first one ignoring case.
+    [Fact]
+    public void Match_PrefersExactCase_ThenIgnoringCase()
+    {
+        string[] names = ["plan", "Plan", "PLAN"];
+
+        Assert.Equal("Plan", NoteStore.Match(names, "Plan", n => n));
+        Assert.Equal("plan", NoteStore.Match(names, "plan", n => n));
+        Assert.Equal("plan", NoteStore.Match(names, "pLaN", n => n));
+        Assert.Null(NoteStore.Match(names, "Other", n => n));
+    }
+
+    // 617 AC-7: TryFind, the FindEntry lookups (Rename here) and TryFindSensitive prefer the exact case where the
+    // folder can hold both Plan and plan (a case-sensitive file system); the source keeps one rule only.
+    [Fact]
+    public void Lookups_TwoNotesDifferingInCase_PreferExactCase()
+    {
+        Assert.DoesNotContain("FindExact", File.ReadAllText(Path.Combine(RepoRoot(), "src", "Context.Core", "NoteStore.cs")));
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "probe"), "p");
+        bool caseSensitive = !File.Exists(Path.Combine(root, "PROBE"));
+        File.Delete(Path.Combine(root, "probe"));
+        if (!caseSensitive)
+        {
+            return;
+        }
+
+        WriteAt("Plan", "upper");
+        WriteAt("plan", "lower");
+        File.WriteAllText(Path.Combine(root, "Secret.ctxs"), "s1");
+        File.WriteAllText(Path.Combine(root, "secret.ctxs"), "s2");
+        NoteStore store = new NoteStore(root);
+
+        Assert.True(store.TryFind("plan", out NoteInfo? lower));
+        Assert.Equal("plan", lower!.Name);
+        Assert.True(store.TryFind("Plan", out NoteInfo? upper));
+        Assert.Equal("Plan", upper!.Name);
+        Assert.True(store.TryFindSensitive("secret", out NoteInfo? sealedLower));
+        Assert.Equal("secret", sealedLower!.Name);
+        Assert.True(store.TryFindSensitive("Secret", out NoteInfo? sealedUpper));
+        Assert.Equal("Secret", sealedUpper!.Name);
+        Assert.Equal("lower", store.Rename("plan", "lower")!.Name);
+        Assert.Equal("upper", File.ReadAllText(Path.Combine(root, "Plan.md")));
+        Assert.Equal("lower", File.ReadAllText(Path.Combine(root, "lower.md")));
+    }
+
+    // A folder next to the root, outside it.
+    private string Outside()
+    {
+        string outside = Path.Combine(parent, "outside");
+        Directory.CreateDirectory(outside);
+        return outside;
+    }
+
+    private static string RepoRoot()
+    {
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Context.slnx")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        Assert.Fail("No folder containing Context.slnx found above " + AppContext.BaseDirectory);
+        return "";
+    }
 }

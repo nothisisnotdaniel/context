@@ -107,7 +107,12 @@ go through `DesktopText.NoteName` (`OneLine`, then every bidi control U+202A-202
 The plain-note menu also has `New subpage` (field `Subpage title`, `Create subpage` /
 `Cancel`, Enter/Esc; Done opens the page and shows `Created <full name>`) and `Move` (field `New parent`, prefilled
 with the parent, empty = top level, `Move here` / `Cancel`; Done reopens the note and shows `Moved to <name>`);
-both, like Rename, refuse a dirty editor with `Save <name> first.`. Rename prefills `Title`, Export suggests
+both, like Rename, refuse a dirty editor with `Save <name> first.`. When either field closes (Cancel, Esc, a Done
+Create subpage, a Done Move, also Unchanged), the focus goes back to the More actions button
+(`button.page-menu-open`, `TopBar.FocusMenuButton()`, focused once it is enabled again; job 617); a refused or
+failed action keeps the field and its focus. When the store's re-check finds the note or a folder on the way changed
+(`NoteChangedException`), Move, Rename, Delete and Create subpage fail with the red line `NoteChangedText`:
+`<name> changed on disk while Context was changing it. Check it and try again.` Rename prefills `Title`, Export suggests
 `<Title>.md`, and Delete of a note with subpages asks `Delete <name> and its <n> subpages? This can't be undone.`
 (`1 subpage` for one). The palette's `/new <title>` does what the entry row
 does (`/new` alone: red `Type /new <title>.`). The page editor is `wwwroot/editor/editor.js`
