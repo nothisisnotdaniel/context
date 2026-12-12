@@ -489,7 +489,7 @@ ol {
     flex: 0 0 auto;
     overflow-wrap: anywhere;
     user-select: text;
-    white-space: normal;
+    white-space: pre-wrap;
 }
 
 .recovery-paths summary {
