@@ -2086,6 +2086,7 @@ ul.search-pop-hits .line {
 
 .settings-panel .theme-contrast::before {
     content: "\26A0\FE0E ";
+    content: "\26A0\FE0E " / "";
     color: var(--yellow);
 }
 
