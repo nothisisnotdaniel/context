@@ -174,6 +174,21 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
     }
 
+    // 609 AC-7: Surname, Firstname mentions are the swapped person in the bundle as in PersonParser, the mention node
+    // keeps the raw text, and the fixture round-trips byte for byte.
+    [Fact]
+    public void Mentions_SurnameFixture_SwapsLikeCore()
+    {
+        string markdown = Read("lossless/mentions-surname.md");
+        string[] expected = ["Anna Schmidt", "Anna Maria von Berg", "A, B, C", "Jones,", ", Carl"];
+
+        Assert.Equal(expected, PersonParser.Parse(markdown));
+        using JsonDocument nodes = JsonDocument.Parse(bundle.Call("inlineNodes", markdown));
+        Assert.Equal(expected, nodes.RootElement.GetProperty("mentions").EnumerateArray().Select(t => t.GetString()!).ToArray());
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+        Assert.Equal(["mention|@[Schmidt, Anna]|Anna Schmidt"], Children(TypedBlock("@[Schmidt, Anna]")));
+    }
+
     // AC-2: nothing inside a fenced block or a code span becomes a tag or link node.
     [Fact]
     public void InlineNodes_NothingInCode()

@@ -162,7 +162,7 @@ public sealed class IcsParserTests
     }
 
     // 156 AC-5: each ATTENDEE's CN, quotes removed, unescaped and normalized like a mention; no CN or a bad name is
-    // skipped, and the address is never read.
+    // skipped, and the address is never read. 609 AC-5: "Schmidt, Anna" is Anna Schmidt.
     [Fact]
     public void Parse_Attendees_CnOnly_Normalized()
     {
@@ -179,7 +179,7 @@ public sealed class IcsParserTests
             "ATTENDEE;CN=\"Long",
             "  name\":mailto:long@example.com"));
 
-        Assert.Equal(["Schmidt, Anna", "Bob", "Carl Lee", "Long name"], a.Attendees);
+        Assert.Equal(["Anna Schmidt", "Bob", "Carl Lee", "Long name"], a.Attendees);
         Assert.DoesNotContain(a.Attendees, n => n.Contains('@') || n.Contains("mailto", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -339,14 +339,14 @@ public sealed class IcsParserTests
         AssertNoAddress(a);
     }
 
-    // Job 483 AC-1: the CN is unescaped and normalized as for attendees.
+    // Job 483 AC-1: the CN is unescaped and normalized as for attendees (609 AC-5: Surname, Firstname swapped).
     [Fact]
     public void Parse_Organizer_EscapedCn_Normalized()
     {
         Appointment a = Single(Event(
             "DTSTART:20261029T080000Z", "ORGANIZER;CN=\"  Lee\\,   Ann \";SENT-BY=\"mailto:b@x.org\":mailto:ann@x.org"));
 
-        Assert.Equal("Lee, Ann", a.Organizer);
+        Assert.Equal("Ann Lee", a.Organizer);
         AssertNoAddress(a);
     }
 
