@@ -49,7 +49,8 @@ red `A theme name must be 1 to 60 characters.`) and `Cancel`; nothing is written
 `data-key`) per `ThemeColours.Keys` and, for a Cream base, the card set (`.theme-card-colour-field`, labels
 `Cards: …`; job 583 adds `Sidebar text`, `Todo text`, `Red (errors)` and `Yellow (warnings)`; changing Text also
 moves the Sidebar text and Todo text pickers of the same set until the user changes one, which then keeps its own
-value); each change shows at once through `OnThemePreview` (`ThemePreview`) and `Main` calls
+value). The colour input CSS rules are scoped under `.settings-panel` (job 613). Each change shows at once
+through `OnThemePreview` (`ThemePreview`) and `Main` calls
 `EditorInterop.SetThemeAsync(base, colours, cardColours)`, which sends `ContextEditor.setTheme(name, {colours,
 cardColours})` with only the checked overrides (the plain one-argument call when there are none); `theme.js`
 builds a constructed stylesheet from the sixteen known keys and `#rrggbb` values only (`themeCss`), adopted after
