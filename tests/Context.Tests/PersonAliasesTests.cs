@@ -138,4 +138,22 @@ public sealed class PersonAliasesTests : IDisposable
         Assert.False(Directory.Exists(root));
         Assert.Equal("None||", Describe(PersonAliases.Empty.Resolve("Anna")));
     }
+
+    // 609 AC-8: a queried Surname, Firstname resolves and keys like the swapped name, with or without a page; a name
+    // with two commas keeps its key.
+    [Fact]
+    public void Resolve_SurnameComma_SwappedLikeNormalize()
+    {
+        Write("people", "# people\n");
+        Write("people/Anna Schmidt", "# Anna Schmidt\n");
+        PersonAliases rule = PersonAliases.Load(store);
+
+        Assert.Equal("Person|Anna Schmidt|", Describe(rule.Resolve("Schmidt, Anna")));
+        Assert.Equal("Person|Anna Schmidt|", Describe(rule.Resolve(" Schmidt ,Anna ")));
+        Assert.Equal("anna schmidt", rule.PersonKey("Schmidt, Anna"));
+        Assert.Equal(rule.PersonKey("Anna Schmidt"), rule.PersonKey("Schmidt, Anna"));
+        Assert.Equal("anna schmidt", PersonAliases.Empty.PersonKey("Schmidt, Anna"));
+        Assert.Equal("a, b, c", rule.PersonKey("A, B, C"));
+        Assert.Equal("None||", Describe(rule.Resolve("A, B, C")));
+    }
 }
