@@ -1135,11 +1135,8 @@ public sealed class DesktopSourceTests
 
             // Job 582: the note trail appends to its own in-memory list of names; it touches no store or file.
             // The adapter records observations, undo steps and recovery locations in memory.
-            // Its two managed moves use held Windows directories and require a free destination.
             (string Call, int Count)[] fileOperations = file switch
             {
-                "src/Context.Desktop/JournalDirectory.Mutations.cs" =>
-                    [("Directory.Move(oldPath, newPath);", 1), ("File.Move(oldPath, newPath, overwrite: false);", 1)],
                 "src/Context.Desktop/JournalDirectory.Edit.cs" =>
                     [("changes.Add(new(() => RemoveAt", 1), ("changes.Add(new(() =>", 1), ("changes.Add(new(Undo,", 1), ("changes.Clear();", 2),
                         ("absent.Add(path);", 1), ("absent.Add(to + child[from.Length..]);", 1), ("absent.Add(from);", 1),
@@ -2440,7 +2437,7 @@ public sealed class DesktopSourceTests
         string journal = File.ReadAllText(Path.Combine(root, JournalFile));
         Assert.Equal(["CreateDirectoryW", "CreateFileW", "FGetAttrList", "GetAttrListBulk", "GetDirectoryInformation", "GetFileInformationByHandleEx",
             "GetFileType", "GetFinalPathNameByHandleW", "LinuxRenameAt", "MacArmCreateAt", "MacRenameAt", "NtOpenFile",
-            "SetFileInformationByHandle", "Statx", "UnixCreateAt", "UnixMakeDirectoryAt", "UnixOpen", "UnixOpenAt", "UnixUnlinkAt"],
+            "NtSetInformationFile", "SetFileInformationByHandle", "Statx", "UnixCreateAt", "UnixMakeDirectoryAt", "UnixOpen", "UnixOpenAt", "UnixUnlinkAt"],
             Regex.Matches(journal, @"\bextern\s+\w+\s+(\w+)\(").Select(match => match.Groups[1].Value).Order(StringComparer.Ordinal));
     }
 

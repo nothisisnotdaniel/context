@@ -56,7 +56,7 @@ internal sealed partial class JournalDirectory
         }
         // Claim the entry, check the claimed object, and unlink only that object.
         string claimed = TempName(plainHistory);
-        RenameNew(parentHandle, leaf, parentHandle, claimed, directory);
+        RenameNew(parentHandle, leaf, parentHandle, claimed, directory, null);
         int removeDirectory = OperatingSystem.IsMacOS() ? 0x80 : 0x200;
         try
         {
@@ -71,7 +71,7 @@ internal sealed partial class JournalDirectory
         {
             try
             {
-                RenameNew(parentHandle, claimed, parentHandle, leaf, directory);
+                RenameNew(parentHandle, claimed, parentHandle, leaf, directory, null);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -149,7 +149,7 @@ internal sealed partial class JournalDirectory
         // Every move, including recovery, requires a free destination name.
         FileId expected = Identity(original, directory);
         string claimed = TempName(plainHistory);
-        RenameNew(source, from, source, claimed, directory);
+        RenameNew(source, from, source, claimed, directory, expected);
         try
         {
             using SafeFileHandle item = OpenHandle(claimed, directory, source, shareDelete: true);
@@ -157,13 +157,13 @@ internal sealed partial class JournalDirectory
             {
                 throw Ineligible();
             }
-            RenameNew(source, claimed, destination, to, directory);
+            RenameNew(source, claimed, destination, to, directory, expected);
         }
         catch
         {
             try
             {
-                RenameNew(source, claimed, source, from, directory);
+                RenameNew(source, claimed, source, from, directory, expected);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -191,23 +191,28 @@ internal sealed partial class JournalDirectory
         }
     }
 
-    private static void RenameNew(SafeFileHandle source, string from, SafeFileHandle target, string to, bool directory)
+    // Test seam (Windows only): the leaf being renamed and the step, "open" before the entry is opened and
+    // "rename" after its identity check, right before the handle is renamed.
+    [ThreadStatic]
+    internal static Action<string, string>? BeforeRenameStep;
+
+    private static void RenameNew(SafeFileHandle source, string from, SafeFileHandle target, string to, bool directory, FileId? expected)
     {
         if (OperatingSystem.IsWindows())
         {
-            // Deny directory renames for the duration of the managed no-overwrite move.
-            using SafeFileHandle sourceFolder = ReopenFolder(source, shareDelete: false);
-            using SafeFileHandle targetFolder = ReopenFolder(target, shareDelete: false);
-            string oldPath = Path.Combine(CheckedPath(sourceFolder, true), from);
-            string newPath = Path.Combine(CheckedPath(targetFolder, true), to);
-            if (directory)
+            // Rename the identity-checked handle itself into the target folder handle; no path is resolved.
+            if (expected is not { } id)
             {
-                Directory.Move(oldPath, newPath);
+                throw Ineligible();
             }
-            else
+            BeforeRenameStep?.Invoke(from, "open");
+            using SafeFileHandle entry = WindowsOpenAt(source, from, directory, shareDelete: true, enumerate: false, deleteAccess: true);
+            if (Identity(entry, directory) != id)
             {
-                File.Move(oldPath, newPath, overwrite: false);
+                throw Ineligible();
             }
+            BeforeRenameStep?.Invoke(from, "rename");
+            RenameHandle(entry, target, to);
             return;
         }
         const uint MacRenameExclusive = 4, LinuxRenameNoReplace = 1;
