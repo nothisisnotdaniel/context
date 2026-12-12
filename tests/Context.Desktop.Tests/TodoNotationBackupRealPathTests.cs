@@ -113,4 +113,34 @@ public sealed class TodoNotationBackupRealPathTests : IDisposable
         Assert.Equal(Utf8("- [ ] one\n"), File.ReadAllBytes(note));
         Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
     }
+
+    // PR #33 nit (pr-nits review-security 1): the stray copy is unlinked through its folder's handle while open.
+    [Fact]
+    public void RemoveCreatedFile_OpenFile_Removed()
+    {
+        string path = Path.Combine(top, "stray.md");
+        using FileStream created = PrivateFile.OpenNew(path, FileShare.Delete);
+
+        JournalDirectory.RemoveCreatedFile(created.SafeFileHandle, path);
+
+        Assert.False(File.Exists(path));
+    }
+
+    // An entry that is no longer the open file (replaced in between) is never deleted.
+    [Fact]
+    public void RemoveCreatedFile_EntryReplaced_KeptAndThrows()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string path = Path.Combine(top, "stray.md");
+        using FileStream created = PrivateFile.OpenNew(path, FileShare.Delete);
+        File.Delete(path);
+        File.WriteAllBytes(path, []);
+
+        Assert.ThrowsAny<IOException>(() => JournalDirectory.RemoveCreatedFile(created.SafeFileHandle, path));
+        Assert.True(File.Exists(path));
+    }
 }

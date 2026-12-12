@@ -16,12 +16,26 @@ internal sealed class RealPathReader
 
     private readonly Func<string, string> folder;
     private readonly Func<SafeFileHandle, string> file;
+    private readonly Action<SafeFileHandle, string>? removeCreated;
 
-    internal RealPathReader(Func<string, string> folder, Func<SafeFileHandle, string> file)
+    /// <summary>
+    /// A reader from <paramref name="folder"/> and <paramref name="file"/>; <paramref name="removeCreated"/>, when
+    /// given, deletes a file this process created and still holds open, relative to its folder's handle and only when
+    /// the entry is still that file (the desktop's <c>JournalDirectory</c>); without it <see cref="CanRemoveCreated"/>
+    /// is false.
+    /// </summary>
+    internal RealPathReader(
+        Func<string, string> folder,
+        Func<SafeFileHandle, string> file,
+        Action<SafeFileHandle, string>? removeCreated = null)
     {
         this.folder = folder;
         this.file = file;
+        this.removeCreated = removeCreated;
     }
+
+    /// <summary>True when <see cref="RemoveCreated"/> deletes by handle, not by name.</summary>
+    internal bool CanRemoveCreated => removeCreated is not null;
 
     /// <summary>
     /// The managed reader on Linux; <c>null</c> on every other OS (no managed way to read a handle's path).
@@ -36,12 +50,30 @@ internal sealed class RealPathReader
     internal string File(SafeFileHandle handle) => file(handle);
 
     /// <summary>
-    /// True when <paramref name="actual"/> and <paramref name="expected"/> name the same place: ordinal on Linux,
-    /// ignoring case on Windows and macOS, whose volumes usually ignore it.
+    /// Deletes the open file <paramref name="handle"/>, found at its real path <paramref name="path"/>, through its
+    /// folder's handle and only when that entry is still this file. Throws <see cref="IOException"/> when it can't.
     /// </summary>
-    internal static bool Same(string actual, string expected) =>
-        string.Equals(actual, expected,
-            OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+    internal void RemoveCreated(SafeFileHandle handle, string path) =>
+        (removeCreated ?? throw new IOException("Can't remove by handle."))(handle, path);
+
+    /// <summary>
+    /// True when <paramref name="actual"/> (a real path read from a handle) is <paramref name="realFolder"/> (also read
+    /// from a handle by the same reader) followed by <paramref name="tail"/>. The folder part is compared ordinally:
+    /// both sides come from the same handle-based reader, which returns the stored case, so a sibling folder whose name
+    /// differs only in case (on a case-sensitive volume) never counts. Only <paramref name="tail"/>, made from names
+    /// (<c>.migrations</c>, the backup folder, the note's relative path), ignores case on Windows and macOS: their
+    /// volumes usually ignore case, so a folder left by an earlier run may be stored in another case. It is ordinal on
+    /// Linux.
+    /// </summary>
+    internal static bool Same(string actual, string realFolder, string tail)
+    {
+        string prefix = Path.EndsInDirectorySeparator(realFolder)
+            ? realFolder
+            : realFolder + Path.DirectorySeparatorChar;
+        return actual.StartsWith(prefix, StringComparison.Ordinal)
+            && string.Equals(actual[prefix.Length..], tail,
+                OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+    }
 
     private static string LinuxFile(SafeFileHandle handle)
     {

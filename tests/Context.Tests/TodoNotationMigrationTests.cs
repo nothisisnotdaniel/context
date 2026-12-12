@@ -466,6 +466,29 @@ public sealed class TodoNotationMigrationTests : IDisposable
         Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
     }
 
+    // PR #33 nit (pr-nits review-security 1): a reader that removes by handle gets the open copy and its real path,
+    // and nothing is deleted by name.
+    [Fact]
+    public void Run_CopyRealPathElsewhere_RemovedByHandleNotByName()
+    {
+        string outside = Path.Combine(root, "outside-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outside);
+        string stray = Path.Combine(outside, "A.md");
+        File.WriteAllBytes(stray, []);
+        Write("A", Utf8("- [ ] one\n"));
+        List<(bool Open, string Path)> removed = [];
+        RealPathReader elsewhere = new RealPathReader(
+            folder => folder, _ => stray, (handle, path) => removed.Add((!handle.IsClosed, path)));
+
+        TodoMarkerConversionResult result = TodoMarkerConversion.Run(store, history, () => Now, null,
+            TodoNotationMigration.RecordName, TodoNotation.Convert, TodoNotationMigration.BackupName, elsewhere);
+
+        Assert.True(result.BackupFailed);
+        Assert.Equal([(true, stray)], removed);
+        Assert.True(File.Exists(stray));
+        Assert.Equal(Utf8("- [ ] one\n"), File.ReadAllBytes(PathOf("A")));
+    }
+
     // The real path check passes for a copy where it belongs, so the note converts.
     [Fact]
     public void Run_CopyRealPathAsExpected_Converts()

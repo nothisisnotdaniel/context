@@ -43,11 +43,32 @@ public sealed class RealPathReaderTests : IDisposable
         Assert.Equal(reader.Folder(Path.Combine(root, "real")), reader.Folder(link));
     }
 
-    [Theory]
-    [InlineData("/a/b", "/a/b", true)]
-    [InlineData("/a/b", "/a/c", false)]
-    public void Same_ComparesPaths(string actual, string expected, bool same)
+    // PR #33 nit (pr-nits review-security 2): the folder part, read from handles, is compared ordinally; only the
+    // tail made from names ignores case, and only on Windows and macOS.
+    [Fact]
+    public void Same_FolderOrdinal_TailByOs()
     {
-        Assert.Equal(same, RealPathReader.Same(actual, expected));
+        string folder = Path.Combine(root, "data");
+        string tail = Path.Combine(".migrations", "x.md");
+
+        Assert.True(RealPathReader.Same(Path.Combine(folder, tail), folder, tail));
+        Assert.True(RealPathReader.Same(
+            Path.Combine(folder, tail), folder + Path.DirectorySeparatorChar, tail));
+        Assert.False(RealPathReader.Same(Path.Combine(root, "Data", tail), folder, tail));
+        Assert.False(RealPathReader.Same(Path.Combine(root, "data2", tail), folder, tail));
+        Assert.False(RealPathReader.Same(Path.Combine(folder, ".migrations", "y.md"), folder, tail));
+        Assert.Equal(!OperatingSystem.IsLinux(),
+            RealPathReader.Same(Path.Combine(folder, ".Migrations", "x.md"), folder, tail));
+    }
+
+    [Fact]
+    public void RemoveCreated_WithoutRemover_Throws()
+    {
+        RealPathReader reader = new RealPathReader(folder => folder, _ => "x");
+        File.WriteAllText(Path.Combine(root, "real", "a.md"), "");
+        using Microsoft.Win32.SafeHandles.SafeFileHandle handle = File.OpenHandle(Path.Combine(root, "real", "a.md"));
+
+        Assert.False(reader.CanRemoveCreated);
+        Assert.Throws<IOException>(() => reader.RemoveCreated(handle, "x"));
     }
 }
