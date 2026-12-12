@@ -12,9 +12,10 @@ public sealed class TitleBarMainTests : IDisposable
 
     private const string Start = "ContextTitleBar.start";
 
-    // A 36px bar from x 48 to 900 with one button hole, in a 1000 CSS px wide window at 100%, with readable colours.
+    // A 36px bar from x 48 to 700 (the right column fills the rest) with one button hole, in a 1000 CSS px wide window
+    // at 100%, with readable colours.
     private const string Report =
-        "{\"bar\":{\"x\":48,\"y\":8,\"width\":852,\"height\":36},"
+        "{\"bar\":{\"x\":48,\"y\":8,\"width\":652,\"height\":36},"
         + "\"holes\":[{\"x\":400,\"y\":12,\"width\":30,\"height\":28}],"
         + "\"viewportWidth\":1000,\"devicePixelRatio\":1,"
         + "\"background\":\"rgb(13, 13, 15)\",\"text\":\"rgb(229, 229, 231)\"}";
@@ -52,12 +53,14 @@ public sealed class TitleBarMainTests : IDisposable
     private static Task ReportAsync(IRenderedComponent<Main> cut, string json) =>
         cut.InvokeAsync(() => cut.Instance.ThemeInterop.OnTitleBar(json));
 
-    // 583 AC-5: an active title bar is started once, with its inset, and a report reaches Apply as the computed plan.
+    // 583 AC-5: an active title bar is started once, with its inset and caption height, and a report reaches Apply as
+    // the computed plan: the bar minus its button, and the frame strip right of the bar above the right column.
     [Fact]
     public async Task Active_StartsOnce_WithInset_AndAppliesThePlan()
     {
         data.TitleBar.Active = true;
         data.TitleBar.RightInset = 138;
+        data.TitleBar.CaptionHeight = 48;
 
         IRenderedComponent<Main> cut = await RenderSettledAsync();
         Assert.True(await started.WaitAsync(Wait));
@@ -65,15 +68,18 @@ public sealed class TitleBarMainTests : IDisposable
         List<JSRuntimeInvocation> starts = data.JsCalls(Start);
         Assert.Single(starts);
         Assert.Equal(138d, starts[0].Arguments[0]);
-        Assert.NotNull(starts[0].Arguments[1]);
+        Assert.Equal(48d, starts[0].Arguments[1]);
+        Assert.NotNull(starts[0].Arguments[2]);
 
         await ReportAsync(cut, Report);
         Assert.True(await data.TitleBar.Applied.WaitAsync(Wait));
 
-        CaptionPlan expected = CaptionLayout.Plan(TitleBarLayout.TryParse(Report)!, 138);
+        CaptionPlan expected = CaptionLayout.Plan(TitleBarLayout.TryParse(Report)!, 138, 48);
         CaptionPlan applied = Assert.Single(data.TitleBar.Plans);
         Assert.Equal(expected, applied);
-        Assert.Equal([new PixelRect(48, 8, 352, 36), new PixelRect(430, 8, 432, 36)], applied.Rects);
+        Assert.Equal(
+            [new PixelRect(48, 8, 352, 36), new PixelRect(430, 8, 270, 36), new PixelRect(700, 0, 162, 48)],
+            applied.Rects);
         Assert.NotNull(applied.Colours);
         Assert.Single(data.JsCalls(Start));
     }
@@ -90,7 +96,7 @@ public sealed class TitleBarMainTests : IDisposable
         await ReportAsync(cut, Report);
         Assert.True(await data.TitleBar.Applied.WaitAsync(Wait));
         await ReportAsync(cut, Report);
-        await ReportAsync(cut, Report.Replace("\"width\":852", "\"width\":700", StringComparison.Ordinal));
+        await ReportAsync(cut, Report.Replace("\"width\":652", "\"width\":600", StringComparison.Ordinal));
         Assert.True(await data.TitleBar.Applied.WaitAsync(Wait));
 
         Assert.Equal(2, data.TitleBar.Plans.Count);

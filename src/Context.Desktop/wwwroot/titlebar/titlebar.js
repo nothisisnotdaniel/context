@@ -1,10 +1,11 @@
-// The Windows title bar's page side (job 583), hand-written, no packages. .NET calls ContextTitleBar.start(inset, ref)
-// once, and only when the window draws Context's .top-bar in place of the system title bar. It sets --caption-inset
-// (the caption buttons' width in CSS pixels) on the root element, then reports the layout to ref.OnTitleBar as JSON:
-// the .top-bar rect (null without one), the rects of its buttons and inputs and of open popovers and dialogs, the
-// viewport width, devicePixelRatio and the computed background and text colours of what lies under the caption
-// buttons (the right column in most layouts, not always .top-bar), so the buttons read on it in every theme. .NET
-// turns that into the window's drag strips and caption button colours. It reports on start, on resize, when
+// The Windows title bar's page side (job 583), hand-written, no packages. .NET calls
+// ContextTitleBar.start(inset, height, ref) once, and only when the window draws Context's .top-bar in place of the
+// system title bar. It sets --caption-inset and --caption-height (the caption buttons' width and height in CSS pixels)
+// on the root element, so the right column starts below the buttons and they sit on the window frame, then reports
+// the layout to ref.OnTitleBar as JSON: the .top-bar rect (null without one), the rects of its buttons and inputs, of
+// the right column's resize separator and of open popovers and dialogs, the viewport width, devicePixelRatio and the
+// frame's computed background and text colours, so the buttons read on the frame in every theme. .NET turns that
+// into the window's drag strips and caption button colours. It reports on start, on resize, when
 // devicePixelRatio changes, when .top-bar or one of its children changes size, when a popover or dialog opens or
 // closes, after ContextEditor.setTheme and when the OS colour scheme changes; at most once per frame, and only when
 // the layout changed. It reads geometry and colours only and never writes markup.
@@ -14,13 +15,14 @@
     // What is clickable inside the bar: never part of a drag strip.
     var HOLES = '.top-bar button, .top-bar input, .top-bar select, .top-bar a, .top-bar [role="button"], '
         + '.top-bar [tabindex]';
+    // The right column's resize separator reaches into the frame strip beside the caption buttons: never a drag strip.
+    var SEPARATOR = '.layout > .right-resizer';
     // Open popovers, their click-away backdrops and dialogs: while one is open a click must reach the page.
     var POPOVERS = '[class*="-backdrop"], [class*="-pop"], .page-menu, [role="dialog"], [role="menu"]';
     // The most holes one report carries (TitleBarLayout.MaxHoles).
     var MAX_HOLES = 200;
 
     var ref = null;
-    var captionInset = 0;
     var pending = false;
     var lastSent = '';
     var resizeObserver = null;
@@ -47,8 +49,9 @@
         if (bar) {
             addHoles(holes, document.querySelectorAll(HOLES));
         }
+        addHoles(holes, document.querySelectorAll(SEPARATOR));
         addHoles(holes, document.querySelectorAll(POPOVERS));
-        var colours = coloursUnderCaption(bar);
+        var colours = frameColours();
         return {
             bar: bar ? rectOf(bar) : null,
             holes: holes,
@@ -59,27 +62,20 @@
         };
     }
 
-    // True for a computed colour that is fully transparent ("transparent" or alpha 0).
-    function transparent(colour) {
-        return colour === 'transparent' || /^rgba\(.*,\s*0(\.0+)?\s*\)$/.test(colour)
-            || /\/\s*0(\.0+)?%?\s*\)$/.test(colour);
+    // The window frame's colours, which the caption buttons sit on: the background of .layout (the frame) and the
+    // body's text colour (the frame's text in every theme, Cream's light one too); the body's background without
+    // .layout.
+    function frameColours() {
+        var frame = document.querySelector('.layout') || document.body;
+        return {
+            background: String(window.getComputedStyle(frame).backgroundColor),
+            text: String(window.getComputedStyle(document.body).color)
+        };
     }
 
-    // The background and text colours behind the middle of the caption buttons: the first element up from the one
-    // there that paints a background; .top-bar (or the body) when nothing does or nothing is there.
-    function coloursUnderCaption(bar) {
-        var element = captionInset > 0
-            ? document.elementFromPoint(window.innerWidth - captionInset / 2, 16)
-            : null;
-        var start = element || bar || document.body;
-        for (var node = start; node instanceof Element; node = node.parentElement) {
-            var style = window.getComputedStyle(node);
-            if (!transparent(String(style.backgroundColor))) {
-                return { background: String(style.backgroundColor), text: String(style.color) };
-            }
-        }
-        var fallback = window.getComputedStyle(bar || document.body);
-        return { background: String(fallback.backgroundColor), text: String(fallback.color) };
+    // A finite number in (0, max) as a CSS pixel length; 0 for anything else.
+    function pixels(value, max) {
+        return typeof value === 'number' && isFinite(value) && value > 0 && value < max ? value : 0;
     }
 
     // Watches the current .top-bar and its children for size changes; a new bar element replaces the old one.
@@ -184,14 +180,14 @@
         }));
     }
 
-    function start(inset, dotNetRef) {
+    function start(inset, height, dotNetRef) {
         if (ref || !dotNetRef || typeof dotNetRef.invokeMethodAsync !== 'function') {
             return;
         }
         ref = dotNetRef;
-        var width = typeof inset === 'number' && isFinite(inset) && inset > 0 && inset < 1000 ? inset : 0;
-        captionInset = width;
-        document.documentElement.style.setProperty('--caption-inset', width + 'px');
+        var root = document.documentElement.style;
+        root.setProperty('--caption-inset', pixels(inset, 1000) + 'px');
+        root.setProperty('--caption-height', pixels(height, 100) + 'px');
 
         window.addEventListener('resize', schedule);
         watchRatio();

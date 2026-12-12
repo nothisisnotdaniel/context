@@ -18,6 +18,9 @@ namespace Context;
 /// </summary>
 internal sealed class WindowsTitleBar : ITitleBar
 {
+    // Windows' tall title bar height in DIPs, used when the title bar reports none.
+    private const double TallHeight = 48;
+
     private readonly object gate = new object();
 
     // Kept alive for the window's lifetime: its queue runs on the window's message loop.
@@ -26,6 +29,7 @@ internal sealed class WindowsTitleBar : ITitleBar
     private InputNonClientPointerSource? pointerSource;
     private bool active;
     private double rightInset;
+    private double captionHeight;
 
     public bool Active
     {
@@ -45,6 +49,17 @@ internal sealed class WindowsTitleBar : ITitleBar
             lock (gate)
             {
                 return active ? rightInset : 0;
+            }
+        }
+    }
+
+    public double CaptionHeight
+    {
+        get
+        {
+            lock (gate)
+            {
+                return active ? captionHeight : 0;
             }
         }
     }
@@ -98,13 +113,19 @@ internal sealed class WindowsTitleBar : ITitleBar
             InputNonClientPointerSource source = InputNonClientPointerSource.GetForWindowId(id);
             bar = appWindow.TitleBar;
             bar.ExtendsContentIntoTitleBar = true;
-            double inset = bar.RightInset / Scale(window);
+            // Tall (48 DIPs): the caption buttons' middle lines up with the page's top bar buttons (8px frame plus
+            // half of the 36px bar), and the right column starts below them.
+            bar.PreferredHeightOption = TitleBarHeightOption.Tall;
+            double scale = Scale(window);
+            double inset = bar.RightInset / scale;
+            double height = bar.Height > 0 ? bar.Height / scale : TallHeight;
             lock (gate)
             {
                 controller = created;
                 titleBar = bar;
                 pointerSource = source;
                 rightInset = inset;
+                captionHeight = height;
                 active = true;
             }
         }

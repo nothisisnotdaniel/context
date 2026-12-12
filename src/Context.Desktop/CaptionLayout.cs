@@ -284,6 +284,9 @@ internal static partial class CaptionLayout
     /// <summary>The drag strip's height, in CSS pixels, on a page without <c>.top-bar</c>.</summary>
     internal const double NoBarHeight = 32;
 
+    /// <summary>The tallest caption height, in CSS pixels, a plan takes (Windows' tall title bar is 48).</summary>
+    internal const double MaxCaptionHeight = 100;
+
     /// <summary>How much of the text colour the hover background mixes into the bar background (about 10%).</summary>
     internal const double HoverMix = 0.1;
 
@@ -297,13 +300,15 @@ internal static partial class CaptionLayout
     internal static readonly CaptionColour Transparent = new CaptionColour(0, 0, 0, 0);
 
     /// <summary>
-    /// The plan for <paramref name="layout"/> with the caption buttons <paramref name="insetDip"/> CSS pixels wide.
-    /// With a bar: its horizontal strips (full bar height) minus the x-range of every hole that overlaps the bar
-    /// vertically; without one: one <see cref="NoBarHeight"/> strip from x 0. Nothing reaches past
+    /// The plan for <paramref name="layout"/> with the caption buttons <paramref name="insetDip"/> CSS pixels wide and
+    /// <paramref name="captionHeightDip"/> tall. With a bar: its horizontal strips (full bar height) minus the x-range
+    /// of every hole that overlaps the bar vertically, plus the frame strip right of the bar (from the top edge down
+    /// to the caption height, where the right column leaves the frame free for the caption buttons) minus the holes
+    /// that overlap that strip; without a bar: one <see cref="NoBarHeight"/> strip from x 0. Nothing reaches past
     /// <c>viewport width − inset</c>; strips are scaled by <c>devicePixelRatio</c> and rounded outward to whole
     /// pixels, and empty ones are dropped. Colours come from <see cref="Colours"/>.
     /// </summary>
-    internal static CaptionPlan Plan(TitleBarLayout layout, double insetDip)
+    internal static CaptionPlan Plan(TitleBarLayout layout, double insetDip, double captionHeightDip = 0)
     {
         double ratio = layout.DevicePixelRatio;
         double limit = Math.Max(0, layout.ViewportWidth - Math.Max(0, insetDip));
@@ -317,22 +322,10 @@ internal static partial class CaptionLayout
             return new CaptionPlan(rects, colours);
         }
 
-        List<(double Left, double Right)> strips = [(Math.Max(0, bar.X), Math.Min(bar.Right, limit))];
-        foreach (CssRect hole in layout.Holes)
-        {
-            if (hole.Width <= 0 || hole.Height <= 0 || hole.Bottom <= bar.Y || hole.Y >= bar.Bottom)
-            {
-                continue;
-            }
-
-            strips = Subtract(strips, hole.X, hole.Right);
-        }
-
-        foreach ((double left, double right) in strips)
-        {
-            AddStrip(rects, left, right, bar.Y, bar.Bottom, ratio, limitPx);
-        }
-
+        double barLeft = Math.Max(0, bar.X);
+        AddStrips(rects, layout.Holes, barLeft, Math.Min(bar.Right, limit), bar.Y, bar.Bottom, ratio, limitPx);
+        double frameHeight = Math.Min(Math.Max(0, captionHeightDip), MaxCaptionHeight);
+        AddStrips(rects, layout.Holes, Math.Max(0, bar.Right), limit, 0, frameHeight, ratio, limitPx);
         return new CaptionPlan(rects, colours);
     }
 
@@ -394,6 +387,40 @@ internal static partial class CaptionLayout
         }
 
         return new CaptionColour(a, r, g, b);
+    }
+
+    // Adds the strip from left to right (CSS px) between top and bottom minus the x-range of every hole that overlaps
+    // it vertically.
+    private static void AddStrips(
+        List<PixelRect> rects,
+        IReadOnlyList<CssRect> holes,
+        double left,
+        double right,
+        double top,
+        double bottom,
+        double ratio,
+        int limitPx)
+    {
+        if (right <= left || bottom <= top)
+        {
+            return;
+        }
+
+        List<(double Left, double Right)> strips = [(left, right)];
+        foreach (CssRect hole in holes)
+        {
+            if (hole.Width <= 0 || hole.Height <= 0 || hole.Bottom <= top || hole.Y >= bottom)
+            {
+                continue;
+            }
+
+            strips = Subtract(strips, hole.X, hole.Right);
+        }
+
+        foreach ((double start, double end) in strips)
+        {
+            AddStrip(rects, start, end, top, bottom, ratio, limitPx);
+        }
     }
 
     // Adds the strip from left to right (CSS px) between top and bottom, rounded outward and cut at limitPx.

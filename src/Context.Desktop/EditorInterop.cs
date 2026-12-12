@@ -353,12 +353,12 @@ internal sealed class EditorInterop
         js.InvokeVoidAsync("ContextEditor.setSidebars", left, right);
 
     /// <summary>
-    /// Starts the page's title bar reports (job 583): <c>ContextTitleBar.start</c> with the caption buttons' width in
-    /// CSS pixels and this object's reference, which the page calls <see cref="OnTitleBar"/> on. Needs no mounted
-    /// editor.
+    /// Starts the page's title bar reports (job 583): <c>ContextTitleBar.start</c> with the caption buttons' width and
+    /// height in CSS pixels and this object's reference, which the page calls <see cref="OnTitleBar"/> on. Needs no
+    /// mounted editor.
     /// </summary>
-    public ValueTask StartTitleBarAsync(double insetDip) =>
-        js.InvokeVoidAsync("ContextTitleBar.start", insetDip, Self());
+    public ValueTask StartTitleBarAsync(double insetDip, double heightDip) =>
+        js.InvokeVoidAsync("ContextTitleBar.start", insetDip, heightDip, Self());
 
     /// <summary>
     /// Called by <c>titlebar.js</c> with the bar's layout as JSON (job 583). Anything

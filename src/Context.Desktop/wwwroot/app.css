@@ -266,6 +266,8 @@ ol {
 
 .layout.right-collapsed {
     grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;
+    /* 583: on Windows the frame right of the rail widens to the caption buttons' width (see the top bar's rules). */
+    padding-right: max(8px, calc(var(--caption-inset, 0px) - 32px));
 }
 
 .layout.left-collapsed.right-collapsed {
@@ -301,6 +303,9 @@ ol {
 .layout > .todos-region {
     grid-column: 6;
     grid-row: 1;
+    /* 583: on Windows the right column (card or rail) starts below the caption buttons, so they sit on the frame
+       strip above it (--caption-height is set by titlebar.js and unset elsewhere, which keeps the 8px frame). */
+    margin-top: max(0px, calc(var(--caption-height, 0px) - 8px));
 }
 
 /* 608: the sidebar's icon strip on the frame, like VS Code's activity bar: the left toggle, the page buttons and,
@@ -438,8 +443,6 @@ ol {
     border-radius: 0;
     overflow: hidden;
     padding: 8px 3px;
-    /* 583: the rail's toggle sits below the Windows caption buttons (--caption-inset is unset elsewhere). */
-    padding-top: max(8px, calc(min(var(--caption-inset, 0px), 32px) - 6px));
 }
 
 .layout.right-collapsed > .todos-region .sidebar-head {
@@ -1408,18 +1411,18 @@ p.decision-clash button {
 }
 
 /* 583: on Windows the system's caption buttons (minimize, maximize, close) sit in the window's top right corner,
-   --caption-inset wide and 32px tall (titlebar.js sets the width; it is unset elsewhere). The top bar keeps its
-   buttons out from under them. The right column already keeps part of that room (the 8px frame and the 32px rail, or
-   the sidebar and its 6px separator), so the bar pads only by what is left; the collapsed rail's toggle moves below
-   the buttons (in its own rule above). */
+   --caption-inset wide and --caption-height tall (titlebar.js sets both; they are unset elsewhere), on the frame
+   right of the main card, above the right column. An open right column (at least 200px, plus its 6px separator and
+   the 8px frame) is always wider than the buttons; with the 32px rail the frame right of it widens so rail and frame
+   are the buttons' width (in .layout.right-collapsed), and the main card never reaches under them. The top bar still pads by whatever the buttons need beyond that
+   room (only an open column narrower than the buttons would leave some). */
 .layout.right-collapsed .top-bar {
-    padding-right: max(0px, calc(var(--caption-inset, 0px) - 40px));
+    padding-right: 0;
 }
 
 .layout:not(.right-collapsed) .top-bar {
-    padding-right: max(0px, calc(var(--caption-inset, 0px) - var(--right-width, 280px) - 14px));
+    padding-right: max(0px, calc(var(--caption-inset, 0px) - 8px - 6px - var(--right-width, 280px)));
 }
-
 
 .day-pick-backdrop,
 .capture-pop-backdrop {

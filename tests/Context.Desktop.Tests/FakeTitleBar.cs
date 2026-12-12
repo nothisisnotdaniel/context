@@ -14,6 +14,8 @@ internal sealed class FakeTitleBar : ITitleBar
 
     public double RightInset { get; set; }
 
+    public double CaptionHeight { get; set; }
+
     /// <summary>Released once per <see cref="Apply"/> call, so a test awaits it off the renderer.</summary>
     public SemaphoreSlim Applied { get; } = new SemaphoreSlim(0);
 

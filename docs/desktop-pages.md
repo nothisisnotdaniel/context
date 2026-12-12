@@ -387,17 +387,22 @@ editor bar sticks at `top: var(--top-bar-height)` and `scroll-padding-top` is th
 jump targets land below both bars. The markup is unchanged.
 
 **Windows title bar (job 583):** on Windows the page reaches into the title bar and only the system's caption
-buttons (minimise, maximise, close) stay. `titlebar/titlebar.js` (`ContextTitleBar.start(inset)`, called once by
-`Main` when `ITitleBar.Active`) sets `--caption-inset` (the buttons' width in CSS px) on the root; `.top-bar`
-and the collapsed right rail pad by it, minus the right column's width when that column sits under the buttons,
-so no control lies under them. The script reports the top bar's rectangle, every control in it (`button`,
-`input`, `select`, `a`, `[role=button]`, `[tabindex]`, at most 200) and every open popover or dialog as holes,
-the viewport width, `devicePixelRatio` and the colours under the caption buttons (background and text of the first
-non-transparent element there). It reports again, coalesced per animation frame and only when the report changed,
-on resize, bar size changes, popovers opening or closing, theme changes (`data-theme`, `ContextEditor.setTheme`,
-`prefers-color-scheme`) and a new device pixel ratio. `CaptionLayout.Plan` turns a report into drag strips (bar
-minus holes, in physical pixels, rounded outward) and button colours; with no bar it drags one 32 px strip across
-the top. The page works unchanged when the script or the title bar is missing; macOS shows no change.
+buttons (minimise, maximise, close) stay, in Windows' tall title bar (48 DIPs) so their middle lines up with the
+top bar's buttons. `titlebar/titlebar.js` (`ContextTitleBar.start(inset, height)`, called once by `Main` when
+`ITitleBar.Active`) sets `--caption-inset` and `--caption-height` (the buttons' width and height in CSS px) on the
+root. The buttons sit on the window frame, never on a card: the right column (card or collapsed rail) starts below
+`--caption-height` (`margin-top` on `.layout > .todos-region`), and with the rail collapsed `.layout`'s right
+padding widens so rail and frame are the buttons' width and the main card ends where they begin. `.top-bar` pads
+by whatever the buttons need beyond that room (nothing with an open column, which is at least 200 px). The script
+reports the top bar's rectangle, every control in it (`button`, `input`, `select`, `a`, `[role=button]`,
+`[tabindex]`, at most 200), the right column's separator and every open popover or dialog as holes, the viewport
+width, `devicePixelRatio` and the frame's colours (`.layout`'s background, the body's text), so the button glyphs
+are chosen for the frame in every theme. It reports again, coalesced per animation frame and only when the report
+changed, on resize, bar size changes, popovers opening or closing, theme changes (`data-theme`,
+`ContextEditor.setTheme`, `prefers-color-scheme`) and a new device pixel ratio. `CaptionLayout.Plan` turns a report
+into drag strips (the bar minus holes, and the frame strip right of the bar from the top edge down to the caption
+height minus holes; in physical pixels, rounded outward) and button colours; with no bar it drags one 32 px strip
+across the top. The page works unchanged when the script or the title bar is missing; macOS shows no change.
 
 **Top bar (job 198):** `TopBar` replaces the capture box as the first child of `Main`'s `main.current-region` (not with
 `Can't read the data folder.`): `.top-bar-start` (Back and Forward since job 582, below) and right-aligned `.top-bar-buttons` with icon buttons in the order Today, Search, Capture, Pick a day, More actions (job 241)

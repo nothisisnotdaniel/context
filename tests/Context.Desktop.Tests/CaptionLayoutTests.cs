@@ -71,6 +71,41 @@ public sealed class CaptionLayoutTests
         Assert.Empty(past.Rects);
     }
 
+    // 583 round 2: the frame strip right of the bar (above the right column, which starts below the caption buttons)
+    // drags too, from the top edge down to the caption height and up to the caption buttons, minus every hole that
+    // overlaps it (the right column's resize separator, an open popover); it is scaled like the bar's strips.
+    [Fact]
+    public void Plan_AddsTheFrameStripRightOfTheBar_MinusItsHoles()
+    {
+        TitleBarLayout layout = Layout(
+            new CssRect(48, 8, 652, 36),
+            holes: [new CssRect(700, 8, 6, 600), new CssRect(760, 40, 30, 200), new CssRect(500, 60, 400, 100)]);
+
+        CaptionPlan plan = CaptionLayout.Plan(layout, 138, 48);
+        CaptionPlan scaled = CaptionLayout.Plan(Layout(new CssRect(48, 8, 652, 36), ratio: 1.5), 138, 48);
+
+        Assert.Equal(
+            [new PixelRect(48, 8, 652, 36), new PixelRect(706, 0, 54, 48), new PixelRect(790, 0, 72, 48)],
+            plan.Rects);
+        Assert.Equal([new PixelRect(72, 12, 978, 54), new PixelRect(1050, 0, 243, 72)], scaled.Rects);
+    }
+
+    // 583 round 2: no frame strip without a caption height, when the bar reaches the caption buttons (collapsed right
+    // column) or past them; a caption height above MaxCaptionHeight is cut to it.
+    [Fact]
+    public void Plan_FrameStrip_OnlyWithRoomAndHeight()
+    {
+        CssRect bar = new CssRect(48, 8, 652, 36);
+
+        CaptionPlan noHeight = CaptionLayout.Plan(Layout(bar), 138);
+        CaptionPlan collapsed = CaptionLayout.Plan(Layout(new CssRect(48, 8, 912, 36)), 138, 48);
+        CaptionPlan tall = CaptionLayout.Plan(Layout(bar), 138, 5000);
+
+        Assert.Equal([new PixelRect(48, 8, 652, 36)], noHeight.Rects);
+        Assert.Equal([new PixelRect(48, 8, 814, 36)], collapsed.Rects);
+        Assert.Equal(new PixelRect(700, 0, 162, (int)CaptionLayout.MaxCaptionHeight), tall.Rects[^1]);
+    }
+
     // 583 AC-3: no .top-bar gives one strip, 32 CSS px tall, from x 0 to viewport width − inset (scaled).
     [Theory]
     [InlineData(1.0, 0, 0, 862, 32)]

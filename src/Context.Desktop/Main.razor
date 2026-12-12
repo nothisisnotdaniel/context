@@ -1000,7 +1000,8 @@ else
     }
 
     // Job 583: once, after the first render, and only for an active title bar: titlebar.js reserves the caption
-    // buttons' inset and from then on reports the bar's layout by itself. A page without the script keeps working.
+    // buttons' inset and the frame strip above the right column, and from then on reports the bar's layout by itself.
+    // A page without the script keeps working.
     private async Task StartTitleBar()
     {
         if (!TitleBar.Active)
@@ -1011,7 +1012,7 @@ else
         ThemeInterop.TitleBarChanged += TitleBarChanged;
         try
         {
-            await ThemeInterop.StartTitleBarAsync(TitleBar.RightInset);
+            await ThemeInterop.StartTitleBarAsync(TitleBar.RightInset, TitleBar.CaptionHeight);
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -1027,7 +1028,7 @@ else
             return Task.CompletedTask;
         }
 
-        CaptionPlan plan = CaptionLayout.Plan(layout, TitleBar.RightInset);
+        CaptionPlan plan = CaptionLayout.Plan(layout, TitleBar.RightInset, TitleBar.CaptionHeight);
         lock (captionGate)
         {
             if (plan.Equals(lastCaption))

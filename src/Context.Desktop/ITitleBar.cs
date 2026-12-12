@@ -15,6 +15,12 @@ internal interface ITitleBar
     /// </summary>
     public double RightInset { get; }
 
+    /// <summary>
+    /// The height of the system's caption buttons, in DIPs (CSS pixels): the frame strip the page keeps free above the
+    /// right column so the buttons sit on the window frame; 0 when inactive.
+    /// </summary>
+    public double CaptionHeight { get; }
+
     /// <summary>Sets the drag strips and caption button colours of <paramref name="plan"/>; never throws.</summary>
     public void Apply(CaptionPlan plan);
 }
@@ -27,6 +33,8 @@ internal sealed class NoTitleBar : ITitleBar
     public bool Active => false;
 
     public double RightInset => 0;
+
+    public double CaptionHeight => 0;
 
     public void Apply(CaptionPlan plan)
     {
