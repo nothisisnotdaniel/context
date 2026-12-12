@@ -2078,9 +2078,16 @@ ul.search-pop-hits .line {
 
 .settings-panel .theme-contrast {
     /* 564: a warning line is marked by a bar in the warning colour, not only by its text colour. */
+    color: var(--text);
     border-left: 3px solid var(--yellow);
     margin: 4px 0;
     padding-left: 8px;
+}
+
+.settings-panel .theme-contrast::before {
+    content: "\26A0\FE0E ";
+    content: "\26A0\FE0E " / "";
+    color: var(--yellow);
 }
 
 .settings-panel .theme-editor-buttons {
@@ -2090,7 +2097,7 @@ ul.search-pop-hits .line {
 }
 
 /* 579: the colour pickers of the theme editor, ringed like the other fields. */
-input[type="color"] {
+.settings-panel input[type="color"] {
     background: var(--background);
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -2100,13 +2107,13 @@ input[type="color"] {
     width: 44px;
 }
 
-input[type="color"]:focus-visible {
+.settings-panel input[type="color"]:focus-visible {
     border-color: var(--accent-strong);
     outline: 2px solid var(--accent-strong);
     outline-offset: 0;
 }
 
-input[type="color"]:disabled {
+.settings-panel input[type="color"]:disabled {
     cursor: default;
     opacity: 0.5;
 }

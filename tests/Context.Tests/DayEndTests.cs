@@ -404,6 +404,28 @@ public sealed class DayEndTests : IDisposable
         Assert.Equal("2026-11-14", result.Name);
     }
 
+    // 614 AC-11: a todos.json another writer keeps locked is a failed write, not an unreadable file.
+    [Fact]
+    public void MoveTodos_TodosLocked_WriteFailed()
+    {
+        Todos().Add("Due", Day);
+        byte[] before = File.ReadAllBytes(Path.Combine(root, TodoStore.FileName));
+        TodoStore todos = new TodoStore(root, () => clock) { WaitForLock = _ => { } };
+        DayEnd dayEnd = new DayEnd(Notes(), todos, new CalendarStore(root, IcsParserTests.Zone), null, times, null);
+
+        DayEndResult result;
+        using (FileStream held = PrivateFile.OpenLock(todos.LockPath))
+        {
+            result = dayEnd.MoveTodos(Day);
+        }
+
+        Assert.Equal(DayEndKind.WriteFailed, result.Kind);
+        Assert.Equal(TodoStore.FileName, result.Name);
+        Assert.Empty(result.Moved);
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(root, TodoStore.FileName)));
+        Assert.False(NoteExists(Next));
+    }
+
     // CloseDay does both steps and never touches settings.json.
     [Fact]
     public void CloseDay_WorkedThenMove()

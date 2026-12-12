@@ -27,6 +27,13 @@ public sealed class TodoStoreTests : IDisposable
 
     private string FilePath => Path.Combine(root, "todos.json");
 
+    // The files (and entries) in the root apart from the writers' lock file, which every write leaves in place (614).
+    private string[] DataFiles() =>
+        Directory.GetFiles(root).Where(f => Path.GetFileName(f) != TodoStore.LockFileName).ToArray();
+
+    private string[] DataEntries() =>
+        Directory.GetFileSystemEntries(root).Where(f => Path.GetFileName(f) != TodoStore.LockFileName).ToArray();
+
     // Each call moves the clock on by a minute, so Created is increasing but never the real time.
     private TodoStore Store() => new(root, () => now = now.AddMinutes(1));
 
@@ -48,7 +55,7 @@ public sealed class TodoStoreTests : IDisposable
         string json = Encoding.UTF8.GetString(bytes);
         Assert.Contains("\"text\": \"Buy milk\"", json);
         Assert.Contains("\"due\": \"2026-11-03\"", json);
-        Assert.Single(Directory.GetFiles(root));
+        Assert.Single(DataFiles());
     }
 
     // AC-1: the temp file is moved into place, none is left behind.
@@ -60,7 +67,7 @@ public sealed class TodoStoreTests : IDisposable
         store.Add("b", new DateOnly(2026, 11, 4));
         store.Complete(store.List()[0].Id);
 
-        Assert.Equal([FilePath], Directory.GetFiles(root));
+        Assert.Equal([FilePath], DataFiles());
     }
 
     [Fact]
@@ -393,7 +400,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.Throws<TodoStoreException>(() => store.Add("x", new DateOnly(2026, 11, 3)));
         Assert.Throws<TodoStoreException>(() => store.Complete(Guid.NewGuid()));
         Assert.Equal(original, File.ReadAllBytes(FilePath));
-        Assert.Single(Directory.GetFiles(root));
+        Assert.Single(DataFiles());
     }
 
     // 132 AC-7: a todos.json that starts with the old magic bytes is just a file that isn't JSON.
@@ -408,7 +415,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.Throws<TodoStoreException>(() => store.List());
         Assert.Throws<TodoStoreException>(() => store.Add("x", new DateOnly(2026, 11, 3)));
         Assert.Equal(original, File.ReadAllBytes(FilePath));
-        Assert.Single(Directory.GetFiles(root));
+        Assert.Single(DataFiles());
     }
 
     // 132 AC-9: todos.json is the plain JSON text, byte for byte.
@@ -574,7 +581,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.False(store.Migrate());
 
         Assert.Equal(original, File.ReadAllBytes(FilePath));
-        Assert.Single(Directory.GetFiles(root));
+        Assert.Single(DataFiles());
         Assert.Throws<TodoStoreException>(() => store.List());
     }
 
@@ -604,7 +611,7 @@ public sealed class TodoStoreTests : IDisposable
             Assert.Equal(0, badIds);
 
             Assert.Throws<TodoStoreException>(() => store.List());
-            Assert.Single(Directory.GetFiles(root));
+            Assert.Single(DataFiles());
         }
         finally
         {
@@ -700,7 +707,7 @@ public sealed class TodoStoreTests : IDisposable
         }
 
         Assert.Equal(TwoBadOneMissing, File.ReadAllText(FilePath));
-        Assert.Single(Directory.GetFiles(root));
+        Assert.Single(DataFiles());
     }
 
     // 151 AC-8: after the migration, the id List returned for a formerly bad todo completes exactly that todo.
@@ -966,7 +973,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.Throws<TodoStoreException>(() => store.Complete(IdA));
         Assert.False(store.Migrate());
         Assert.Equal(original, File.ReadAllBytes(FilePath));
-        Assert.Single(Directory.GetFiles(root));
+        Assert.Single(DataFiles());
     }
 
     // 159 nit: a hand-edited done with an offset or without a zone is read as UTC and written back with Z.
@@ -1155,7 +1162,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.Throws<TodoStoreException>(() => store.Complete(IdA, RepeatToday, out _));
         Assert.False(store.Migrate());
         Assert.Equal(original, File.ReadAllBytes(FilePath));
-        Assert.Single(Directory.GetFiles(root));
+        Assert.Single(DataFiles());
     }
 
     private bool CanCreateFileInRoot()
@@ -1517,7 +1524,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.True(Directory.Exists(FilePath));
         Assert.Empty(Directory.EnumerateFileSystemEntries(FilePath));
         Assert.Equal(time, Directory.GetLastWriteTimeUtc(FilePath));
-        Assert.Equal([FilePath], Directory.GetFileSystemEntries(root));
+        Assert.Equal([FilePath], DataEntries());
     }
 
     // 275 AC-2: a FIFO todos.json with no writer can't be read and doesn't block; reads and Add throw.
@@ -1547,7 +1554,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.Equal("Can't read todos.json.", add.Message);
         Assert.Equal(time, File.GetLastWriteTimeUtc(FilePath));
         Assert.Equal(0, new FileInfo(FilePath).Length);
-        Assert.Equal([FilePath], Directory.GetFileSystemEntries(root));
+        Assert.Equal([FilePath], DataEntries());
     }
 
     // 287: the meeting the tie tests use.
@@ -1679,7 +1686,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.Equal(IdA, tied.Id);
         Assert.Equal(tied, store.List().Single(t => t.Id == IdA));
         Assert.Null(store.List().Single(t => t.Id == IdB).Meeting);
-        Assert.Equal([FilePath], Directory.GetFiles(root));
+        Assert.Equal([FilePath], DataFiles());
     }
 
     // 287 AC-3: Tie on an unknown or a done id returns null and leaves the file's bytes unchanged.

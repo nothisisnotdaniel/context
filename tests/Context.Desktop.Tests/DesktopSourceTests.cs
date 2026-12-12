@@ -3310,11 +3310,29 @@ public sealed class DesktopSourceTests
     public void AppCss_FocusAndDisabledRules_NameTheStateForEveryInputType(string type)
     {
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
-        string bare = $"input[type=\"{type}\"]";
+        string bare = type == "color" ? $".settings-panel input[type=\"{type}\"]" : $"input[type=\"{type}\"]";
 
         Assert.Single(Regex.Matches(css, Regex.Escape(bare) + @"(?=[,\s]*[,{])"));
+        if (type == "color")
+        {
+            Assert.DoesNotMatch(@"(?<!\.settings-panel )input\[type=""color""\]", css);
+        }
+
         Assert.Single(Regex.Matches(css, Regex.Escape(bare + ":focus-visible")));
         Assert.Single(Regex.Matches(css, Regex.Escape(bare + ":disabled")));
+    }
+
+    // 613 AC-4: both colour inputs sit inside the settings-panel section.
+    [Fact]
+    public void SettingsPanel_ColourInputs_AreInsideTheSettingsPanelSection()
+    {
+        string razor = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "SettingsPanel.razor"));
+        int open = razor.IndexOf("<section class=\"page settings-panel\"", StringComparison.Ordinal);
+        int close = razor.LastIndexOf("</section>", StringComparison.Ordinal);
+
+        Assert.True(open >= 0 && close > open);
+        Assert.InRange(razor.IndexOf("theme-colour-field", StringComparison.Ordinal), open, close);
+        Assert.InRange(razor.IndexOf("theme-card-colour-field", StringComparison.Ordinal), open, close);
     }
 
     // 193 AC-9: the page, close and hidden note-area rules exist and use theme variables only.
@@ -4313,6 +4331,41 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"transform: rotate\(", shown);
         Assert.Contains("position: relative;", UnscopedRule(app, ".todo-line"), StringComparison.Ordinal);
         Assert.DoesNotContain("url(", app, StringComparison.Ordinal);
+    }
+
+    // 611 AC-1, AC-3 to AC-6: the tick is drawn in --on-accent, readable on the fill in the cream block too (the
+    // other three blocks are covered by Css_ThemeChoice_RowAndVisiblePressedState), fits the 16px box, and the box
+    // stays a real checkbox.
+    [Fact]
+    public void Css_TodoTick_ReadableFitsAndBoxStaysCheckbox()
+    {
+        string app = AppCss();
+        string shown = UnscopedRule(app, ".todo input.done:checked + .tick");
+        Assert.Equal(2, Regex.Matches(shown, @"border-(bottom|right): 2px solid var\(--on-accent\);").Count);
+
+        string cream = ThemeBlock(app, CreamFrameHead);
+        double ratio = Contrast(Colour(cream, "--on-accent"), Colour(cream, "--accent-strong"));
+        Assert.True(ratio >= 3, $"cream --on-accent on --accent-strong: {ratio:F2}");
+
+        // Measured from the top-left of the .todo-line (the tick's containing block); the box starts 2px down.
+        int Px(string name) => int.Parse(Regex.Match(shown, name + @": (\d+)px;").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(Px("left"), 0, 16 - Px("width"));
+        Assert.InRange(Px("top") - 2, 0, 16 - Px("height"));
+
+        string box = UnscopedRule(app, ".todo input.done");
+        Assert.Contains("appearance: none;", box, StringComparison.Ordinal);
+        Assert.Contains("height: 16px;", box, StringComparison.Ordinal);
+        Assert.Contains("width: 16px;", box, StringComparison.Ordinal);
+        foreach ((string selector, string body) in CssRules(app))
+        {
+            if (selector.Contains("input.done", StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain("pointer-events", body, StringComparison.Ordinal);
+            }
+        }
+
+        string docs = File.ReadAllText(Path.Combine(RepoFiles.Root(), "docs", "desktop-editor.md"));
+        Assert.Matches(@"input\.done`[^.]*tick", docs);
     }
 
     // 590 AC-7: one rule makes every todo group heading a small grey label; no other rule sets their colour or size.

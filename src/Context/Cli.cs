@@ -25,6 +25,7 @@ internal sealed class Cli
 
     private const string StandupForm = "Type: context standup.";
     private const string TodosUnreadable = "Can't read todos.json.";
+    private const string TodosUnwritable = "Can't write todos.json.";
     private const string ArchiveUnreadable = "Can't read todos-archive.json.";
     private const string DoneLogFailed = "Couldn't add it to the done log.";
     private const string DoneLogUnreadable = "Can't read the done log.";
@@ -147,6 +148,13 @@ internal sealed class Cli
 
     /// <summary>The GUID source of a new <c>decision-folder.json</c> (job 349); tests set a fake.</summary>
     internal Func<Guid> DecisionGuid { get; init; } = Guid.NewGuid;
+
+    /// <summary>
+    /// The wait between two tries to take <c>todos.json</c>'s lock (job 614), passed to the run's
+    /// <see cref="TodoStore"/> as <see cref="TodoStore.WaitForLock"/>; <c>null</c> keeps the store's own sleep. Tests
+    /// set a fake.
+    /// </summary>
+    internal Action<TimeSpan>? TodoLockWait { get; init; }
 
     /// <summary>Runs one command and returns its exit code. Never throws.</summary>
     public int Run(string[] args)
@@ -707,6 +715,10 @@ internal sealed class Cli
         {
             return Error(TodosUnreadable);
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Error(TodosUnwritable);
+        }
 
         return Done($"Added: {When(todo)} {OneLine(todo.Text)}");
     }
@@ -753,6 +765,10 @@ internal sealed class Cli
         catch (TodoStoreException)
         {
             return Error(TodosUnreadable);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Error(TodosUnwritable);
         }
 
         if (done is null)
@@ -2375,7 +2391,7 @@ internal sealed class Cli
         {
             Json = json;
             Notes = new NoteStore(cli.folder);
-            Todos = new TodoStore(cli.folder, () => cli.now().ToUniversalTime());
+            Todos = new TodoStore(cli.folder, () => cli.now().ToUniversalTime()) { WaitForLock = cli.TodoLockWait };
             Index = new TagIndex(cli.folder);
             Calendar = new CalendarStore(cli.folder, cli.zone);
             CalendarLink link = new CalendarLink(cli.folder);

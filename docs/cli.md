@@ -16,11 +16,13 @@ Read this before you change a `context` command, its output, its exit codes or i
   (`Inbox.Capture`: controls to spaces, trimmed, 1-1000 chars, appends `- yyyy-MM-dd HH:mm <text>` to `inbox.md` via
   `ReadForEdit` + `SaveIfUnchanged`, retries 3 times on a change on disk; a missing inbox is created as `# inbox\n` +
   the line through `NoteStore.CreateWithText`, temp file + no-overwrite move), `todos` (`<date>\t<text>` or `<date> <HH:mm>\t<text>`, no number; job 201: the merged list with note todos as `<date or ->\t<text>\t<note>`; a bad `context.db` still prints the `todos.json` todos, then `Can't read context.db.`, exit 1; `--json` adds `note` to every todo),
-  `todo add <date> [HH:mm] <text...>` (`TodoInput` rules; prints `Added: <date>[ <HH:mm>] <text>`), `todo add every <weekday|day|month> <text...>` (job 168,
+  `todo add <date> [HH:mm] <text...>` (`TodoInput` rules; prints `Added: <date>[ <HH:mm>] <text>`; job 614: a
+  `todos.json` another writer keeps locked, or any failed write, is `Can't write todos.json.` on stderr, exit 1), `todo add every <weekday|day|month> <text...>` (job 168,
   `TryParseRepeat`; prints `Added: <due> <text>`; a bad unit is the usage error `That repeat isn't valid. Type: context
   todo add every <weekday|day|month> <text>.`, no text `A repeating todo needs a repeat and text. ...`),
   `todo done <text...>` (arguments joined with one space, then
   `TodoPicker.Pick`, see Todos: `Done: <text>`, plus `Next: <yyyy-MM-dd>` for a recurring todo, or exit 1 with the no-todos, no-match or several-matches line;
+  like `todo add`, a locked or unwritable `todos.json` is `Can't write todos.json.`, exit 1;
   no text is a usage error), `notes`, `note show <name...>`,
   `tags [tag...]` (`<tag>\t<count>` or note names), `current` (the
   current view's sections as text: `Today, <date>`, `Times` (job 277, only when `Booked`: `arrival\tHH:mm`,

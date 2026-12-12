@@ -21,6 +21,9 @@ public sealed class CliTests : IDisposable
     private DateTime clock = Now;
     private FakeTimesRunner? runner = new FakeTimesRunner();
 
+    // 614: the wait between two tries to take todos.json's lock (null: the store's own sleep).
+    private Action<TimeSpan>? todoLockWait;
+
     public CliTests()
     {
         parent = Path.Combine(Path.GetTempPath(), "context-cli-" + Guid.NewGuid().ToString("N"));
@@ -53,6 +56,7 @@ public sealed class CliTests : IDisposable
         {
             DecisionRandom = _ => prefix.Count > 0 ? prefix.Dequeue() : 0,
             DecisionGuid = () => DecisionFolderGuid,
+            TodoLockWait = todoLockWait,
         };
         int code = cli.Run(args);
         return new Result(code, stdout.ToString(), stderr.ToString());
@@ -68,7 +72,7 @@ public sealed class CliTests : IDisposable
 
     // Every file under the root with its bytes, to prove nothing was written. The records of the one-off todo marker
     // conversions (jobs 329 and 602; their own tests check them) are left out: the first todo command of a data folder
-    // writes them.
+    // writes them. So is todos.json's lock file (job 614): a todo write opens it and leaves it empty in place.
     private Dictionary<string, string> Snapshot()
     {
         if (!Directory.Exists(root))
@@ -78,9 +82,11 @@ public sealed class CliTests : IDisposable
 
         string record = TodoMarkerConversion.RecordPath(root);
         string logseq = TodoNotationMigration.RecordPath(root);
+        string todoLock = Path.Combine(root, TodoStore.LockFileName);
         return Directory.GetFiles(root, "*", SearchOption.AllDirectories)
             .Where(f => !string.Equals(f, record, StringComparison.Ordinal)
                 && !string.Equals(f, logseq, StringComparison.Ordinal))
+            .Where(f => !string.Equals(f, todoLock, StringComparison.Ordinal))
             .ToDictionary(f => Path.GetRelativePath(root, f), f => Convert.ToBase64String(File.ReadAllBytes(f)));
     }
 
@@ -923,6 +929,29 @@ public sealed class CliTests : IDisposable
 
         AssertError(Run(args), 1, "Can't read todos.json.");
         Assert.Equal(before, Snapshot());
+    }
+
+    // 614 AC-11: while another writer keeps todos.json locked, todo add and todo done fail as a write.
+    [Theory]
+    [InlineData("todo", "add", "today", "x")]
+    [InlineData("todo", "done", "Buy milk")]
+    public void TodoCommands_TodosLocked_CantWrite(params string[] args)
+    {
+        Assert.Equal(0, Run("todo", "add", "today", "Buy milk").Code);
+        string path = Path.Combine(root, TodoStore.FileName);
+        byte[] before = File.ReadAllBytes(path);
+        int waits = 0;
+        todoLockWait = _ => waits++;
+
+        Result result;
+        using (FileStream held = PrivateFile.OpenLock(Path.Combine(root, TodoStore.LockFileName)))
+        {
+            result = Run(args);
+        }
+
+        AssertError(result, 1, "Can't write todos.json.");
+        Assert.True(waits > 0);
+        Assert.Equal(before, File.ReadAllBytes(path));
     }
 
     // AC-6 ---------------------------------------------------------------------------------------
