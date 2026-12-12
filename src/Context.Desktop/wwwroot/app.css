@@ -2078,9 +2078,16 @@ ul.search-pop-hits .line {
 
 .settings-panel .theme-contrast {
     /* 564: a warning line is marked by a bar in the warning colour, not only by its text colour. */
+    color: var(--text);
     border-left: 3px solid var(--yellow);
     margin: 4px 0;
     padding-left: 8px;
+}
+
+.settings-panel .theme-contrast::before {
+    content: "\26A0\FE0E ";
+    content: "\26A0\FE0E " / "";
+    color: var(--yellow);
 }
 
 .settings-panel .theme-editor-buttons {
