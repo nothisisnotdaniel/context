@@ -562,11 +562,13 @@ internal sealed class NoteStore
             File.Delete(entry.Note.Path);
         }
 
+        BeforeDeleteFolders?.Invoke();
         foreach (string folder in subtree.Select(e => e.ChildFolder).OfType<string>().OrderByDescending(f => f.Length))
         {
-            if (!IsRealFolderChain(Path.GetDirectoryName(folder)!))
+            // Re-checked right before each cleanup, the folder itself included: never through a swapped-in link.
+            if (!IsRealFolderChain(folder))
             {
-                // A folder on the way changed: what is inside stays.
+                // The folder or one on the way changed: what is inside stays.
                 continue;
             }
 
@@ -1480,6 +1482,10 @@ internal sealed class NoteStore
     /// <summary>Test hook: runs on the paths without a journal edit just before a note's file is moved.</summary>
     internal Action? BeforeFileMove { get; set; }
 
+    /// <summary>Test hook: runs in <see cref="Delete(NoteReference, bool, bool)"/> without a journal edit after the
+    /// files are deleted, before the child folders are cleaned up.</summary>
+    internal Action? BeforeDeleteFolders { get; set; }
+
     // Every listed note with the folder holding its subpages (null when there is none).
     private List<Entry> ListEntries()
     {
@@ -2144,7 +2150,7 @@ internal sealed class NoteStore
         {
             current = Path.Combine(current, part);
             DirectoryInfo info = new DirectoryInfo(current);
-            if (!info.Exists || IsLink(info) || part == "..")
+            if (!info.Exists || IsLink(info))
             {
                 return false;
             }

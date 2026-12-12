@@ -70,10 +70,11 @@ Read this before you change how notes, subpages, templates, attachments or todos
     re-check throws `NoteChangedException : IOException` (`Name`: the note, for `CreateChild` the parent) after the
     usual roll-back (the file moved back, a folder the call created removed); a roll-back or a cleanup never goes
     through a changed folder. Test hooks: `BeforeChildWrite` (after the child folder exists, before `OpenNew`),
-    `BeforeFileMove` (before `File.Move`), `BeforeFolderMove`, `BeforeDeleteFiles`. The journal path keeps its own
-    checks. After a subpage moved away, `Move` (both paths, also `NoteAttachments.MoveWithNote`) removes its old
-    level folder when it is now empty (`RemoveOldLevel`: never the root, never a folder that still holds a
-    `.history`, an `.attachments` or any file). `FindEntry`, `TryFindSensitive` and `Find` share one name rule,
+    `BeforeFileMove` (before `File.Move`), `BeforeFolderMove`, `BeforeDeleteFiles`, `BeforeDeleteFolders` (after the
+    file deletes, before the child folder cleanup, which re-checks each folder itself and skips a changed one). The
+    journal path keeps its own checks. After a subpage moved away, `Move` (both paths, also
+    `NoteAttachments.MoveWithNote`) removes its old level folder when it is now empty (`RemoveOldLevel`: never the
+    root, never a folder that still holds a `.history`, an `.attachments` or any file). `FindEntry`, `TryFindSensitive` and `Find` share one name rule,
     `NoteStore.Match`: the exact name first, then the first one ignoring case.
   - **Templates** (job 165, `NoteTemplates.cs`): `NoteTemplates(NoteStore)`. `List()` gives the titles of the regular
     `*.md` files directly in `<root>/templates/` (job 166: the `.md` extension matched ignoring case on every OS, through

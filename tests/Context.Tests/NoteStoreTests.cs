@@ -1879,6 +1879,40 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Equal("one", File.ReadAllText(Path.Combine(away, "Meeting 1.md")));
     }
 
+    // 617 AC-4 (review round 1): a child folder holding only .attachments swapped for a link after the file deletes:
+    // the cleanup never deletes the .attachments behind the link.
+    [Fact]
+    public void Delete_ChildFolderSwappedBeforeCleanup_OutsideAttachmentsStay()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        WriteAt("Plan", "p");
+        string folder = Path.Combine(root, "Plan");
+        Directory.CreateDirectory(Path.Combine(folder, ".attachments"));
+        File.WriteAllText(Path.Combine(folder, ".attachments", "own.pdf"), "own");
+        string outside = Outside();
+        string outsideFile = Path.Combine(outside, ".attachments", "x.pdf");
+        Directory.CreateDirectory(Path.GetDirectoryName(outsideFile)!);
+        File.WriteAllText(outsideFile, "outside");
+        string away = Path.Combine(parent, "away");
+        NoteStore store = new NoteStore(root);
+        store.BeforeDeleteFolders = () =>
+        {
+            Directory.Move(folder, away);
+            Directory.CreateSymbolicLink(folder, outside);
+        };
+
+        Assert.True(store.Delete("Plan", removeHistory: false, removeAttachments: true));
+
+        Assert.False(File.Exists(Path.Combine(root, "Plan.md")));
+        Assert.Equal("outside", File.ReadAllText(outsideFile));
+        Assert.Equal(outside, new DirectoryInfo(folder).LinkTarget);
+        Assert.Equal("own", File.ReadAllText(Path.Combine(away, ".attachments", "own.pdf")));
+    }
+
     // 617 AC-6: moving a parent's only subpage away removes the parent's now empty child folder; anything else in it
     // (a stray file, a .history) keeps it.
     [Theory]
