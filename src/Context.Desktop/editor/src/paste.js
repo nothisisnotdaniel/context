@@ -1,7 +1,7 @@
 // Smart paste (job 244): tab-separated cells become a Markdown table in its own paragraph, and a lone web link goes in
 // as plain text that .NET may later turn into [page title](url). Everything here is DOM-free, so the tests run it in
-// Jint; view.js wires it to the page's paste event. Job 329: lines that are all task items (- { } / - [ ]) go in as
-// task items of their kind.
+// Jint; view.js wires it to the page's paste event. Job 329: lines that are all task items (- GLATER / - LATER, also
+// the old boxes - { } / - [ ]) go in as task items of their kind.
 import { Fragment, Slice } from "prosemirror-model";
 import { EditorState, Selection, TextSelection } from "prosemirror-state";
 import { closeHistory } from "prosemirror-history";
@@ -101,9 +101,9 @@ function inCode(state, pos) {
   return $pos.parent.type.spec.code || $pos.marks().some(m => m.type.spec.code);
 }
 
-// A pasted task line (job 329): optional spaces or tabs, -, * or +, one space, a box ([ ], [x], [X], { } or {x}), one
-// space, then text.
-const taskLine = /^[ \t]*[-*+] (?:\[[ xX]\]|\{[ x]\}) \S/;
+// A pasted task line (job 329): optional spaces or tabs, -, * or +, one space, a box ([ ], [x], [X], { } or {x}) or
+// (job 602) a Logseq keyword (LATER, NOW, DONE, GLATER, GNOW or GDONE), one space, then text.
+const taskLine = /^[ \t]*[-*+] (?:\[[ xX]\]|\{[ xX]\}|G?(?:LATER|NOW|DONE)) \S/;
 const maxTaskLines = 500;
 
 /**

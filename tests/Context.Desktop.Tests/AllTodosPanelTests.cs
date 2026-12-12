@@ -53,7 +53,7 @@ public sealed class AllTodosPanelTests : IDisposable
         data.AddTodo("Soon", DesktopFixture.Today.AddDays(5));
         data.AddTodo("Stretch", DesktopFixture.Today, TodoRepeat.Daily, new TimeOnly(8, 30));
         data.AddTodo("waiting: @[Anna] slides", DesktopFixture.Today.AddDays(1));
-        WriteNoteInPast("Meeting", "- { } a due:2026-10-28\n- { } b\n- [ ] local\n- [>] carry\n- {x} done\n");
+        WriteNoteInPast("Meeting", "- GLATER a due:2026-10-28\n- GLATER b\n- LATER local\n- [>] carry\n- GDONE done\n");
 
         IRenderedComponent<AllTodosPanel> cut = await Render();
 
@@ -98,7 +98,7 @@ public sealed class AllTodosPanelTests : IDisposable
     [Fact]
     public async Task Mention_RaisesOnPerson_BoxStaysUnticked()
     {
-        WriteNoteInPast("Meeting", "- { } call @[Anna]  <img src=x> today\n");
+        WriteNoteInPast("Meeting", "- GLATER call @[Anna]  <img src=x> today\n");
         IRenderedComponent<AllTodosPanel> cut = await Render();
 
         IElement mention = cut.Find("li.todo button.mention");
@@ -115,7 +115,7 @@ public sealed class AllTodosPanelTests : IDisposable
     [Fact]
     public async Task NoteButton_RaisesOnOpen()
     {
-        WriteNoteInPast("Meeting", "- { } call Anna\n");
+        WriteNoteInPast("Meeting", "- GLATER call Anna\n");
         data.AddTodo("Stored", DesktopFixture.Today);
         IRenderedComponent<AllTodosPanel> cut = await Render();
 
@@ -165,7 +165,7 @@ public sealed class AllTodosPanelTests : IDisposable
     public async Task Tick_CancelOrEsc_WritesNothing()
     {
         data.AddTodo("Stored", DesktopFixture.Today);
-        WriteNoteInPast("Meeting", "- { } call Anna\n");
+        WriteNoteInPast("Meeting", "- GLATER call Anna\n");
         IRenderedComponent<AllTodosPanel> cut = await Render();
         SortedDictionary<string, string> files = Files();
 
@@ -212,11 +212,11 @@ public sealed class AllTodosPanelTests : IDisposable
         Assert.Equal(["Stored"], data.Todos.ListDone().Select(t => t.Text).ToArray());
     }
 
-    // AC-6: Confirm on a note todo turns its line into {x}.
+    // AC-6: Confirm on a note todo turns its line into GDONE.
     [Fact]
     public async Task Tick_ConfirmNoteTodo_WritesX()
     {
-        WriteNoteInPast("Meeting", "- { } call Anna\n");
+        WriteNoteInPast("Meeting", "- GLATER call Anna\n");
         IRenderedComponent<AllTodosPanel> cut = await Render();
 
         StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
@@ -230,7 +230,7 @@ public sealed class AllTodosPanelTests : IDisposable
         {
             Assert.Empty(cut.FindAll("li.todo"));
         }, Wait);
-        Assert.Equal("- {x} call Anna\n", File.ReadAllText(Path.Combine(data.Root, "Meeting.md")));
+        Assert.Equal("- GDONE call Anna\n", File.ReadAllText(Path.Combine(data.Root, "Meeting.md")));
     }
 
     // AC-6: a recurring todo names its next due date.
@@ -257,7 +257,7 @@ public sealed class AllTodosPanelTests : IDisposable
     [Fact]
     public async Task Tick_NoteGone_RedText()
     {
-        WriteNoteInPast("Meeting", "- { } call Anna\n");
+        WriteNoteInPast("Meeting", "- GLATER call Anna\n");
         IRenderedComponent<AllTodosPanel> cut = await Render();
         File.Delete(Path.Combine(data.Root, "Meeting.md"));
 
@@ -304,7 +304,7 @@ public sealed class AllTodosPanelTests : IDisposable
         IRenderedComponent<AllTodosPanel> cut = await Render();
 
         IElement line = cut.Find("p.grey");
-        Assert.Equal("No open todos. Add one in the todo list or type - { } in a note.", line.TextContent);
+        Assert.Equal("No open todos. Add one in the todo list or type - GLATER in a note.", line.TextContent);
         Assert.Equal("status", line.GetAttribute("role"));
         Assert.Empty(cut.FindAll("ul"));
         Assert.Empty(cut.FindAll("p.red"));
@@ -314,7 +314,7 @@ public sealed class AllTodosPanelTests : IDisposable
     [Fact]
     public async Task Render_BadTodosJson_RedLine_NoteRowsStay()
     {
-        WriteNoteInPast("Meeting", "- { } call Anna\n");
+        WriteNoteInPast("Meeting", "- GLATER call Anna\n");
         data.WriteFile(TodoStore.FileName, "[ {");
 
         IRenderedComponent<AllTodosPanel> cut = await Render();
@@ -328,7 +328,7 @@ public sealed class AllTodosPanelTests : IDisposable
     [Fact]
     public async Task Render_BadDb_RedLine_StoredRowsStay()
     {
-        WriteNoteInPast("Meeting", "- { } call Anna\n");
+        WriteNoteInPast("Meeting", "- GLATER call Anna\n");
         data.AddTodo("Stored", DesktopFixture.Today);
         data.WriteFile(TagIndex.FileName, "not a database at all, not at all, really not");
 
@@ -393,7 +393,7 @@ public sealed class AllTodosPanelTests : IDisposable
         store.Add("Today plain", DesktopFixture.Today);
         store.Add("Stretch", DesktopFixture.Today.AddDays(3), TodoRepeat.Daily);
         store.Add("Ask about Q4", DesktopFixture.Today.AddDays(7), null, null, MeetingCalendar.SyncLink(1));
-        WriteNoteInPast("Meeting", "- { } late note due:2026-10-01\n- { } undated @[Anna]\n");
+        WriteNoteInPast("Meeting", "- GLATER late note due:2026-10-01\n- GLATER undated @[Anna]\n");
     }
 
     // The tag and first class of each child, for example "span.date".

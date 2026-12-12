@@ -4,7 +4,8 @@ namespace Context;
 
 /// <summary>
 /// One todo a save moves (job 599): its 0-based line in the saved text, the line as written, the line the target
-/// gets (<c>- [ ] &lt;text&gt;</c>, the marker removed) and the parsed marker. Raw note text.
+/// gets (<c>- LATER &lt;text&gt;</c> or <c>- NOW &lt;text&gt;</c>, the keyword kept and the marker removed; job 602) and
+/// the parsed marker. Raw note text.
 /// </summary>
 internal sealed record TodoMoveLine
 {
@@ -146,8 +147,9 @@ internal static class TodoMove
 
     /// <summary>
     /// The marked todos of <paramref name="text"/> in line order, at most <see cref="MaxMoves"/>: every open local
-    /// checkbox (<see cref="NoteTodoParser.ParseCheckboxes"/>, so outside fences and never a topic) whose raw text after
-    /// the box has a marker (<see cref="TodoMoveMarker.TryParse"/>) and some text before it.
+    /// checkbox (<see cref="NoteTodoParser.ParseCheckboxes"/>: <c>LATER</c> or <c>NOW</c>, so outside fences and never
+    /// a topic) whose raw text after the keyword has a marker (<see cref="TodoMoveMarker.TryParse"/>) and some text
+    /// before it.
     /// </summary>
     public static IReadOnlyList<TodoMoveLine> Find(string text)
     {
@@ -155,7 +157,13 @@ internal static class TodoMove
         foreach (ParsedNoteTodo todo in NoteTodoParser.ParseCheckboxes(text))
         {
             string raw = todo.Raw;
-            int box = raw.Length - raw.TrimStart(' ', '\t').Length + 6;
+            int at = NoteTodoParser.MarkerStart(raw, out int length, NoteTodoParser.Later, NoteTodoParser.Now);
+            if (at < 0)
+            {
+                continue;
+            }
+
+            int box = at + length + 1;
             if (!TodoMoveMarker.TryParse(raw[box..], out TodoMoveTarget? target) || target is null)
             {
                 continue;
@@ -167,7 +175,7 @@ internal static class TodoMove
                 continue;
             }
 
-            found.Add(new TodoMoveLine(todo.Line - 1, raw.TrimEnd('\r'), "- " + NoteTodoParser.OpenBox + " " + body, target));
+            found.Add(new TodoMoveLine(todo.Line - 1, raw.TrimEnd('\r'), "- " + raw[at..(at + length)] + " " + body, target));
             if (found.Count == MaxMoves)
             {
                 break;
@@ -300,12 +308,15 @@ internal static class TodoMove
         return note is null ? null : new MeetingInstance(noteDate, note, null);
     }
 
-    // An open checkbox written with any list marker as "- [ ] <text>", its text trimmed; any other line as it is.
-    private static string Normalized(string line) =>
-        line.Length > 6 && line[0] is '-' or '*' or '+' && line[1] == ' '
-            && string.CompareOrdinal(line, 2, NoteTodoParser.OpenBox, 0, 3) == 0 && line[5] == ' '
-            ? "- " + NoteTodoParser.OpenBox + " " + line[6..].Trim()
+    // An open checkbox (LATER or NOW, job 602) written with any list marker as "- <keyword> <text>", its text trimmed;
+    // any other line as it is.
+    private static string Normalized(string line)
+    {
+        int at = NoteTodoParser.MarkerStart(line, out int length, NoteTodoParser.Later, NoteTodoParser.Now);
+        return at == 2
+            ? "- " + line[at..(at + length)] + " " + line[(at + length + 1)..].Trim()
             : line;
+    }
 
     /// <summary>
     /// A filter for <see cref="MeetingNote.Ensure"/>'s carry-over: keeps a line unless, without its marker

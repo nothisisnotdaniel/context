@@ -89,7 +89,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         string all = string.Concat(FixtureFiles("lossless").Select(Read));
         string[] needed =
         [
-            "\n# ", "\n## ", "soft\nwrapped", "\n- ", "\n  - ", "\n1. ", "- [ ] ", "- [x] ", "*em*", "**strong**", "`inline code`",
+            "\n# ", "\n## ", "soft\nwrapped", "\n- ", "\n  - ", "\n1. ", "- LATER ", "- DONE ", "*em*", "**strong**", "`inline code`",
             "```\n#not-a-tag [[Not a link]]", "\n> ", "[link](https://example.com/page)", "#tag", "#[tag with spaces]",
             "[[Note]]", "[[Note|alias]]", "C#", "#1", "a_b", "Literal [ bracket",
             // 290 AC-3: escapes.md and escaped-pipe.md keep their escapes and entities.
@@ -605,7 +605,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     }
 
     public static TheoryData<string> LosslessWithTitles() => new(FixtureFiles("lossless").Select(Read).Concat(
-        ["# T\n", "# T", "# T\n\n\nBody\n", "# T\n\n", "# T\n\n# T\n\nText\n", "# t\n- [ ] todo\n"]));
+        ["# T\n", "# T", "# T\n\n\nBody\n", "# T\n\n", "# T\n\n# T\n\nText\n", "# t\n- LATER todo\n"]));
 
     // 202 AC-2: with the name T, every lossless fixture and every titled note round-trips byte for byte.
     [Theory]
@@ -1351,43 +1351,80 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     private static bool HasMark(JsonElement node, string mark) =>
         node.TryGetProperty("marks", out JsonElement marks) && marks.EnumerateArray().Any(m => m.GetProperty("type").GetString() == mark);
 
-    // 329 AC-5: both task kinds round-trip byte for byte, also nested, numbered and next to plain items.
+    // 329 AC-5, 602 AC-9: both task kinds in Logseq's keywords round-trip byte for byte, also nested, numbered and next
+    // to plain items.
     [Theory]
-    [InlineData("- { } a\n")]
-    [InlineData("- {x} a\n")]
-    [InlineData("- [ ] a\n")]
-    [InlineData("- [x] a\n")]
-    [InlineData("- { } a\n- [ ] b\n- {x} c\n- [x] d\n- e\n")]
-    [InlineData("- { } a\n  - [ ] nested\n")]
-    [InlineData("1. { } a\n2. [ ] b\n")]
+    [InlineData("- GLATER a\n")]
+    [InlineData("- GNOW a\n")]
+    [InlineData("- GDONE a\n")]
+    [InlineData("- LATER a\n")]
+    [InlineData("- NOW a\n")]
+    [InlineData("- DONE a\n")]
+    [InlineData("- GLATER a\n- LATER b\n- GDONE c\n- DONE d\n- GNOW e\n- NOW f\n- g\n")]
+    [InlineData("- GLATER a\n  - LATER nested\n")]
+    [InlineData("1. GLATER a\n2. LATER b\n")]
     public void TaskKinds_RoundTripByteForByte(string markdown)
     {
         Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
         Assert.Equal("true", bundle.Call("isLossless", markdown));
     }
 
-    // 329 AC-5: docJson gives each list item's checked and kind: "global" for braces, "local" for brackets, null for
-    // a plain item.
+    // 602 AC-9: an old box opened in the editor is saved in keyword form; a keyword-like word that is no marker stays.
+    [Theory]
+    [InlineData("- { } a\n", "- GLATER a\n")]
+    [InlineData("- {x} a\n", "- GDONE a\n")]
+    [InlineData("- {X} a\n", "- GDONE a\n")]
+    [InlineData("- [ ] a\n", "- LATER a\n")]
+    [InlineData("- [x] a\n", "- DONE a\n")]
+    [InlineData("- [X] a\n", "- DONE a\n")]
+    [InlineData("* [ ] a\n", "- LATER a\n")]
+    [InlineData("- LATERx a\n", "- LATERx a\n")]
+    [InlineData("- later a\n", "- later a\n")]
+    public void OldBoxes_SavedAsKeywords(string markdown, string expected)
+    {
+        Assert.Equal(expected, bundle.Call("roundTrip", markdown));
+    }
+
+    // 329 AC-5, 602 AC-9: docJson gives each list item's checked, kind and now: "global" for the G-keywords, "local"
+    // for the others, null for a plain item; now is true for an open NOW item only.
     [Fact]
     public void DocJson_TaskItems_HaveCheckedAndKind()
     {
-        using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", "- { } a\n- {x} b\n- [ ] c\n- [X] d\n- e\n"));
+        using JsonDocument doc = JsonDocument.Parse(
+            bundle.Call("docJson", "- GLATER a\n- GDONE b\n- LATER c\n- DONE d\n- e\n- GNOW f\n- NOW g\n"));
 
         string[] items = Nodes(doc.RootElement)
             .Where(n => Type(n) == "list_item")
-            .Select(n => $"{Attr(n, "checked")}|{Attr(n, "kind")}")
+            .Select(n => $"{Attr(n, "checked")}|{Attr(n, "kind")}|{Attr(n, "now")}")
             .ToArray();
 
-        Assert.Equal(["False|global", "True|global", "False|local", "True|local", "null|null"], items);
+        Assert.Equal(
+            ["False|global|False", "True|global|False", "False|local|False", "True|local|False", "null|null|False",
+                "False|global|True", "False|local|True"],
+            items);
     }
 
-    // 329 AC-5: ticking a task item writes the box of its own kind, and unticking it back.
+    // 602 AC-9: a NOW item has the class "now" next to its kind's classes; a LATER or DONE item has not.
+    [Fact]
+    public void TaskClass_NowItem_HasNowClass()
+    {
+        string json = bundle.Call("taskClassesJson", "- GNOW a\n- NOW b\n- GLATER c\n- DONE d\n- [>] e\n");
+
+        Assert.Equal(
+            ["task global now", "task local now", "task global", "task local done", "task local carry"],
+            JsonSerializer.Deserialize<string[]>(json)!);
+    }
+
+    // 329 AC-5, 602 AC-10: ticking a task item writes DONE/GDONE of its own kind, and unticking LATER/GLATER; a NOW
+    // item ticks to DONE.
     [Theory]
-    [InlineData("- { } a\n", 0, "- {x} a\n")]
-    [InlineData("- {x} a\n", 0, "- { } a\n")]
-    [InlineData("- [ ] a\n", 0, "- [x] a\n")]
-    [InlineData("- [x] a\n", 0, "- [ ] a\n")]
-    [InlineData("- [ ] a\n- { } b\n", 1, "- [ ] a\n- {x} b\n")]
+    [InlineData("- GLATER a\n", 0, "- GDONE a\n")]
+    [InlineData("- GDONE a\n", 0, "- GLATER a\n")]
+    [InlineData("- LATER a\n", 0, "- DONE a\n")]
+    [InlineData("- DONE a\n", 0, "- LATER a\n")]
+    [InlineData("- GNOW a\n", 0, "- GDONE a\n")]
+    [InlineData("- NOW a\n", 0, "- DONE a\n")]
+    [InlineData("- LATER a\n- GLATER b\n", 1, "- LATER a\n- GDONE b\n")]
     public void Toggle_KeepsTheKind(string markdown, int index, string expected)
     {
         string json = bundle.Json($"ContextEditor.toggledMarkdown({Js(markdown)}, {index})");
@@ -1395,13 +1432,44 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
     }
 
-    // 329 AC-5: Enter in a task item makes an unchecked item of the same kind.
+    // 602 AC-10: Mod-Enter's cycle LATER -> NOW -> DONE -> LATER, the G-forms likewise; a carried item counts as LATER.
     [Theory]
-    [InlineData("- { } a\u27e6", "- { } a\n- { } b")]
-    [InlineData("- {x} a\u27e6", "- {x} a\n- { } b")]
-    [InlineData("- [ ] a\u27e6", "- [ ] a\n- [ ] b")]
-    [InlineData("- [x] a\u27e6", "- [x] a\n- [ ] b")]
-    [InlineData("- a\u27e6", "- a\n- b")]
+    [InlineData("- LATER a\n", 1, "- NOW a\n")]
+    [InlineData("- LATER a\n", 2, "- DONE a\n")]
+    [InlineData("- LATER a\n", 3, "- LATER a\n")]
+    [InlineData("- GLATER a\n", 1, "- GNOW a\n")]
+    [InlineData("- GNOW a\n", 1, "- GDONE a\n")]
+    [InlineData("- GDONE a\n", 1, "- GLATER a\n")]
+    [InlineData("- [>] a\n", 1, "- NOW a\n")]
+    public void Cycle_LaterNowDone(string markdown, int times, string expected)
+    {
+        string json = bundle.Json($"ContextEditor.cycledMarkdown({Js(markdown)}, 0, {times})");
+
+        Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
+    }
+
+    // 602 AC-10: Mod-Enter cycles the innermost task item around the caret; in a plain item it changes nothing.
+    [Theory]
+    [InlineData("- LATER a⟦b", "- NOW ab")]
+    [InlineData("- GNOW a⟦b", "- GDONE ab")]
+    [InlineData("- LATER outer\n  - GLATER in⟦ner", "- LATER outer\n  - GNOW inner")]
+    [InlineData("- a⟦b", "- ab")]
+    public void CycleKey_CyclesInnermostTaskItem(string markdown, string expected)
+    {
+        string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Mod-Enter\")");
+
+        Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
+    }
+
+    // 329 AC-5, 602 AC-10: Enter in a task item makes an unchecked LATER/GLATER item of the same kind.
+    [Theory]
+    [InlineData("- GLATER a⟦", "- GLATER a\n- GLATER b")]
+    [InlineData("- GDONE a⟦", "- GDONE a\n- GLATER b")]
+    [InlineData("- GNOW a⟦", "- GNOW a\n- GLATER b")]
+    [InlineData("- LATER a⟦", "- LATER a\n- LATER b")]
+    [InlineData("- DONE a⟦", "- DONE a\n- LATER b")]
+    [InlineData("- NOW a⟦", "- NOW a\n- LATER b")]
+    [InlineData("- a⟦", "- a\n- b")]
     public void Enter_InTaskItem_SameKindUnchecked(string markdown, string expected)
     {
         string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Enter\", \"b\")");
@@ -1409,20 +1477,26 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
     }
 
-    // 329 AC-6: typing a box after -, * or + at a paragraph start, or a box in an empty list item, makes that kind of
-    // task item at once, and the next typed text lands right after the box (the caret did not move).
+    // 329 AC-6, 602 AC-10: typing a keyword or an old box after -, * or + at a paragraph start, or in an empty list
+    // item, makes that kind of task item at once (saved as keyword), and the next typed text lands right after the
+    // marker (the caret did not move).
     [Theory]
-    [InlineData("\u27e6", "- [ ] abc", "- [ ] abc")]
-    [InlineData("\u27e6", "- [x] abc", "- [x] abc")]
-    [InlineData("\u27e6", "- { } abc", "- { } abc")]
-    [InlineData("\u27e6", "- {x} abc", "- {x} abc")]
-    [InlineData("\u27e6", "* { } abc", "- { } abc")]
-    [InlineData("\u27e6", "+ [ ] abc", "- [ ] abc")]
-    [InlineData("\u27e6rest", "* {x} ", "- {x} rest")]
-    [InlineData("\u27e6rest", "+ [ ] ", "- [ ] rest")]
-    [InlineData("- \u27e6", "{ } abc", "- { } abc")]
-    [InlineData("- \u27e6", "[x] abc", "- [x] abc")]
-    [InlineData("1. \u27e6", "{ } abc", "1. { } abc")]
+    [InlineData("⟦", "- LATER abc", "- LATER abc")]
+    [InlineData("⟦", "- GLATER abc", "- GLATER abc")]
+    [InlineData("⟦", "- NOW abc", "- NOW abc")]
+    [InlineData("⟦", "- GDONE abc", "- GDONE abc")]
+    [InlineData("⟦", "- [ ] abc", "- LATER abc")]
+    [InlineData("⟦", "- [x] abc", "- DONE abc")]
+    [InlineData("⟦", "- { } abc", "- GLATER abc")]
+    [InlineData("⟦", "- {x} abc", "- GDONE abc")]
+    [InlineData("⟦", "* { } abc", "- GLATER abc")]
+    [InlineData("⟦", "+ [ ] abc", "- LATER abc")]
+    [InlineData("⟦rest", "* GLATER ", "- GLATER rest")]
+    [InlineData("⟦rest", "+ [ ] ", "- LATER rest")]
+    [InlineData("- ⟦", "{ } abc", "- GLATER abc")]
+    [InlineData("- ⟦", "GLATER abc", "- GLATER abc")]
+    [InlineData("- ⟦", "[x] abc", "- DONE abc")]
+    [InlineData("1. ⟦", "LATER abc", "1. LATER abc")]
     public void Typing_Box_MakesTaskItem_CaretAfterBox(string markdown, string typed, string expected)
     {
         Assert.Equal(expected, TypedAt(markdown, typed));
@@ -1432,7 +1506,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     [Fact]
     public void Typing_Box_GivesTaskNodeNotText()
     {
-        using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", TypedAt("\u27e6", "* { } abc")));
+        using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", TypedAt("⟦", "* { } abc")));
 
         JsonElement item = Nodes(doc.RootElement).Single(n => Type(n) == "list_item");
         Assert.Equal(("False", "global"), (Attr(item, "checked"), Attr(item, "kind")));
@@ -1441,35 +1515,44 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
 
     // 329 AC-6: the input rules never fire in a code block, inline code, mid-line, in a task item or for {X}.
     [Theory]
-    [InlineData("```\n\u27e6\n```", "- { } x", "```\n- { } x\n```")]
-    [InlineData("`\u27e6x`", "- { } ", "`- { } x`")]
-    [InlineData("a \u27e6", "- { } x", "a - { } x")]
-    [InlineData("- [ ] \u27e6", "{ } x", "- [ ] { } x")]
-    [InlineData("\u27e6", "* {X} x", "* {X} x")]
+    [InlineData("```\n⟦\n```", "- { } x", "```\n- { } x\n```")]
+    [InlineData("```\n⟦\n```", "- GLATER x", "```\n- GLATER x\n```")]
+    [InlineData("`⟦x`", "- { } ", "`- { } x`")]
+    [InlineData("a ⟦", "- { } x", "a - { } x")]
+    [InlineData("a ⟦", "- LATER x", "a - LATER x")]
+    [InlineData("- LATER ⟦", "{ } x", "- LATER { } x")]
+    [InlineData("- LATER ⟦", "GLATER x", "- LATER GLATER x")]
+    [InlineData("⟦", "* {X} x", "* {X} x")]
     public void Typing_Box_NotInCodeOrMidLine(string markdown, string typed, string expected)
     {
         Assert.Equal(expected, TypedAt(markdown, typed));
     }
 
-    // 329 AC-6: pasted lines of both kinds become task items of their kind.
+    // 329 AC-6, 602 AC-10: pasted lines of both kinds, keywords or old boxes, become task items of their kind.
     [Fact]
     public void Paste_BothKinds_GivesTaskItems()
     {
-        string json = bundle.Json($"ContextEditor.pastedMarkdown({Js("- { } a\n- [ ] b\n- {x} c\n")}, false, \"\")");
+        string json = bundle.Json($"ContextEditor.pastedMarkdown({Js("- GLATER a\n- LATER b\n- GDONE c\n- NOW d\n")}, false, \"\")");
         using JsonDocument pasted = JsonDocument.Parse(JsonSerializer.Deserialize<string>(json)!);
         string markdown = pasted.RootElement.GetProperty("markdown").GetString()!;
 
         using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", markdown));
         Assert.Equal(
-            ["False|global", "False|local", "True|global"],
+            ["False|global", "False|local", "True|global", "False|local"],
             Nodes(doc.RootElement).Where(n => Type(n) == "list_item").Select(n => $"{Attr(n, "checked")}|{Attr(n, "kind")}"));
-        Assert.Equal("- { } a\n- [ ] b\n- {x} c", markdown.TrimEnd('\n'));
+        Assert.Equal("- GLATER a\n- LATER b\n- GDONE c\n- NOW d", markdown.TrimEnd('\n'));
+
+        string old = bundle.Json($"ContextEditor.pastedMarkdown({Js("- { } a\n- [x] b\n")}, false, \"\")");
+        using JsonDocument oldDoc = JsonDocument.Parse(JsonSerializer.Deserialize<string>(old)!);
+        Assert.Equal(
+            "- GLATER a\n- DONE b",
+            bundle.Call("roundTrip", oldDoc.RootElement.GetProperty("markdown").GetString()!).TrimEnd('\n'));
 
         // After text in a paragraph: the item follows that text's paragraph; other pasted text stays the default paste.
-        string after = bundle.Json($"ContextEditor.pastedMarkdown({Js("- { } x\r\n")}, false, {Js("intro")})");
+        string after = bundle.Json($"ContextEditor.pastedMarkdown({Js("- GLATER x\r\n")}, false, {Js("intro")})");
         using JsonDocument afterDoc = JsonDocument.Parse(JsonSerializer.Deserialize<string>(after)!);
-        Assert.Equal("intro\n\n- { } x", afterDoc.RootElement.GetProperty("markdown").GetString()!.TrimEnd('\n'));
-        string mixed = bundle.Json($"ContextEditor.pastedMarkdown({Js("- { } x\nplain")}, false, \"\")");
+        Assert.Equal("intro\n\n- GLATER x", afterDoc.RootElement.GetProperty("markdown").GetString()!.TrimEnd('\n'));
+        string mixed = bundle.Json($"ContextEditor.pastedMarkdown({Js("- GLATER x\nplain")}, false, \"\")");
         using JsonDocument mixedDoc = JsonDocument.Parse(JsonSerializer.Deserialize<string>(mixed)!);
         Assert.Equal(JsonValueKind.Null, mixedDoc.RootElement.GetProperty("markdown").ValueKind);
     }
@@ -1478,7 +1561,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     [Theory]
     [InlineData("- [>] a\n")]
     [InlineData("- a\n  - [>] nested\n")]
-    [InlineData("- [>] a\n- [ ] b\n- { } c\n")]
+    [InlineData("- [>] a\n- LATER b\n- GLATER c\n")]
     [InlineData("```\n- [>] a\n```\n")]
     public void CarryItem_RoundTripsByteForByte(string markdown)
     {
@@ -1486,12 +1569,14 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("true", bundle.Call("isLossless", markdown));
     }
 
-    // 330 AC-5: a "*" list keeps its "[>]" box; the editor writes every bullet as "-" (house style, as for "* [ ]").
+    // 330 AC-5: a "*" list keeps its "[>]" box; the editor writes every bullet as "-" (house style, as for "* LATER").
     [Fact]
     public void CarryItem_StarBullet_KeepsTheBox()
     {
         Assert.Equal("- [>] a\n", bundle.Call("roundTrip", "* [>] a\n"));
-        Assert.Equal(bundle.Call("roundTrip", "* [ ] a\n").Replace("[ ]", "[>]", StringComparison.Ordinal), bundle.Call("roundTrip", "* [>] a\n"));
+        Assert.Equal(
+            bundle.Call("roundTrip", "* LATER a\n").Replace("LATER", "[>]", StringComparison.Ordinal),
+            bundle.Call("roundTrip", "* [>] a\n"));
     }
 
     [Fact]
@@ -1507,15 +1592,15 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("- [>] a", Nodes(code.RootElement).Where(n => Type(n) == "text").Select(Text).Single());
     }
 
-    // 330 AC-6: carriedMarkdown turns "[ ]" into "[>]" and back; other boxes stay as they are.
+    // 330 AC-6: carriedMarkdown turns "LATER" into "[>]" and back; other markers stay as they are.
     [Theory]
-    [InlineData("- [ ] a\n", 0, "- [>] a\n")]
-    [InlineData("- [>] a\n", 0, "- [ ] a\n")]
-    [InlineData("- [x] a\n", 0, "- [x] a\n")]
-    [InlineData("- { } a\n", 0, "- { } a\n")]
-    [InlineData("- {x} a\n", 0, "- {x} a\n")]
-    [InlineData("- { } a\n- [ ] b\n", 1, "- { } a\n- [>] b\n")]
-    [InlineData("1. [ ] a\n", 0, "1. [>] a\n")]
+    [InlineData("- LATER a\n", 0, "- [>] a\n")]
+    [InlineData("- [>] a\n", 0, "- LATER a\n")]
+    [InlineData("- DONE a\n", 0, "- DONE a\n")]
+    [InlineData("- GLATER a\n", 0, "- GLATER a\n")]
+    [InlineData("- GDONE a\n", 0, "- GDONE a\n")]
+    [InlineData("- GLATER a\n- LATER b\n", 1, "- GLATER a\n- [>] b\n")]
+    [InlineData("1. LATER a\n", 0, "1. [>] a\n")]
     public void Carried_TogglesOnlyOpenCheckboxes(string markdown, int index, string expected)
     {
         string json = bundle.Json($"ContextEditor.carriedMarkdown({Js(markdown)}, {index})");
@@ -1523,24 +1608,25 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
     }
 
-    // 330 AC-7: ticking a "[>]" item gives "[x]" (and unticking that "[ ]"); Enter in it makes a "[ ]" item.
+    // 330 AC-7, 602 AC-10: ticking a "[>]" item gives "DONE" (and unticking that "LATER"); Enter in it makes a "LATER"
+    // item.
     [Fact]
     public void CarryItem_TickAndEnter()
     {
         string ticked = JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.toggledMarkdown({Js("- [>] a\n")}, 0)"))!;
-        Assert.Equal("- [x] a\n", ticked);
-        Assert.Equal("- [ ] a\n", JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.toggledMarkdown({Js(ticked)}, 0)")));
+        Assert.Equal("- DONE a\n", ticked);
+        Assert.Equal("- LATER a\n", JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.toggledMarkdown({Js(ticked)}, 0)")));
 
-        string json = bundle.Json($"ContextEditor.commandMarkdown({Js("- [>] a\u27e6")}, \"Enter\", \"b\")");
-        Assert.Equal("- [>] a\n- [ ] b", JsonSerializer.Deserialize<string>(json));
+        string json = bundle.Json($"ContextEditor.commandMarkdown({Js("- [>] a⟦")}, \"Enter\", \"b\")");
+        Assert.Equal("- [>] a\n- LATER b", JsonSerializer.Deserialize<string>(json));
     }
 
     // 330 AC-8: typing "- [>] " at a paragraph start, or "[>] " in an empty plain item, makes a carry item at once.
     [Theory]
-    [InlineData("\u27e6", "- [>] abc", "- [>] abc")]
-    [InlineData("\u27e6", "* [>] abc", "- [>] abc")]
-    [InlineData("\u27e6rest", "+ [>] ", "- [>] rest")]
-    [InlineData("- \u27e6", "[>] abc", "- [>] abc")]
+    [InlineData("⟦", "- [>] abc", "- [>] abc")]
+    [InlineData("⟦", "* [>] abc", "- [>] abc")]
+    [InlineData("⟦rest", "+ [>] ", "- [>] rest")]
+    [InlineData("- ⟦", "[>] abc", "- [>] abc")]
     public void Typing_CarryBox_MakesCarryItem(string markdown, string typed, string expected)
     {
         Assert.Equal(expected, TypedAt(markdown, typed));
@@ -1552,22 +1638,22 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     [Fact]
     public void Typing_CarryBox_CommandMarkdown_GivesCarryItem()
     {
-        string json = bundle.Json($"ContextEditor.commandMarkdown({Js("- \u27e6")}, \"Mod-Alt-n\", \"[>] abc\")");
+        string json = bundle.Json($"ContextEditor.commandMarkdown({Js("- ⟦")}, \"Mod-Alt-n\", \"[>] abc\")");
 
         Assert.Equal("- [>] abc", JsonSerializer.Deserialize<string>(json));
     }
 
     // 330 AC-9: Mod-Alt-n toggles the innermost task item around the caret; elsewhere the document stays the same.
     [Theory]
-    [InlineData("- [ ] a\u27e6b", "- [>] ab")]
-    [InlineData("- [>] \u27e6ab", "- [ ] ab")]
-    [InlineData("- [ ] outer\n  - [ ] in\u27e6ner", "- [ ] outer\n  - [>] inner")]
-    [InlineData("- [ ] outer\n  - { } in\u27e6ner", "- [ ] outer\n  - { } inner")]
-    [InlineData("- [x] a\u27e6b", "- [x] ab")]
-    [InlineData("- { } a\u27e6b", "- { } ab")]
-    [InlineData("- {x} a\u27e6b", "- {x} ab")]
-    [InlineData("- a\u27e6b", "- ab")]
-    [InlineData("a\u27e6b", "ab")]
+    [InlineData("- LATER a⟦b", "- [>] ab")]
+    [InlineData("- [>] ⟦ab", "- LATER ab")]
+    [InlineData("- LATER outer\n  - LATER in⟦ner", "- LATER outer\n  - [>] inner")]
+    [InlineData("- LATER outer\n  - GLATER in⟦ner", "- LATER outer\n  - GLATER inner")]
+    [InlineData("- DONE a⟦b", "- DONE ab")]
+    [InlineData("- GLATER a⟦b", "- GLATER ab")]
+    [InlineData("- GDONE a⟦b", "- GDONE ab")]
+    [InlineData("- a⟦b", "- ab")]
+    [InlineData("a⟦b", "ab")]
     public void CarryKey_TogglesInnermostOpenCheckbox(string markdown, string expected)
     {
         string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Mod-Alt-n\")");
@@ -2030,8 +2116,10 @@ public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposabl
     [InlineData("type:# x", "- a\n- ## x\n")]
     [InlineData("type:```js ", "- a\n- ```js\n  \n  ```\n")]
     [InlineData("type:| a | b |", "- a\n- | a | b |\n")]
-    [InlineData("type:[ ] x", "- a\n- [ ] x\n")]
-    [InlineData("type:- [ ] x", "- a\n- [ ] x\n")]
+    [InlineData("type:[ ] x", "- a\n- LATER x\n")]
+    [InlineData("type:- [ ] x", "- a\n- LATER x\n")]
+    [InlineData("type:LATER x", "- a\n- LATER x\n")]
+    [InlineData("type:- GLATER x", "- a\n- GLATER x\n")]
     [InlineData("type:> ", "- a\n- > \n")]
     public void Typed_BlockSyntax_StaysInTheBullet(string key, string expected)
     {
@@ -2183,7 +2271,7 @@ public sealed class ForwardDeleteBundleTests : IClassFixture<EditorBundle>
     [Theory]
     [InlineData("p\n\n⟦\n\n- a\n- b", "p\n\n- a\n- b")]
     [InlineData("p\n\n⟦\n\n1. a\n2. b", "p\n\n1. a\n2. b")]
-    [InlineData("p\n\n⟦\n\n- [ ] a\n- [ ] b", "p\n\n- [ ] a\n- [ ] b")]
+    [InlineData("p\n\n⟦\n\n- LATER a\n- LATER b", "p\n\n- LATER a\n- LATER b")]
     public void Delete_EmptyLineBetweenTextAndList_RemovesOnlyTheLine(string markdown, string expected)
     {
         Assert.Equal(expected, Delete(markdown));

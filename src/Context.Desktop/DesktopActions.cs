@@ -692,6 +692,13 @@ internal sealed class DesktopActions
     /// <summary>The red line when the file to import is over <see cref="NoteStore.MaxImportBytes"/>.</summary>
     public static string ImportTooLargeText(string path) => $"Can't import a file over 5 MB: {path}";
 
+    /// <summary>
+    /// The red line when the file to import would be over <see cref="NoteStore.MaxEditBytes"/> once its todos are
+    /// global (job 602, <see cref="TodoNotation.ToGlobal(byte[])"/>).
+    /// </summary>
+    public static string ImportGrowsTooLargeText(string path) =>
+        $"Can't import a file over 5 MB with its todos as global todos: {path}";
+
     /// <summary>The red line when a file or a note can't be read.</summary>
     public static string CantReadText(string pathOrName) => $"Can't read {pathOrName}.";
 
@@ -1473,13 +1480,18 @@ internal sealed class DesktopActions
 
     /// <summary>
     /// The one-off todo marker conversion (job 329), called only by <c>Program.cs</c>, once at start before the todo
-    /// migrate, the watcher and the first refresh: <see cref="TodoMarkerConversion.Run(NoteStore, NoteHistory, Func{DateTime})"/>
-    /// with <see cref="DesktopState.HistoryStore"/>, so every converted note keeps its old bytes as a version. Nothing
+    /// migrate, the watcher and the first refresh:
+    /// <see cref="TodoMarkerConversion.Run(NoteStore, NoteHistory, Func{DateTime})"/> and then
+    /// <see cref="TodoNotationMigration.Run(NoteStore, NoteHistory, Func{DateTime}, RealPathReader, Action{string})"/>
+    /// (job 602; each backup copy's real path checked with <see cref="JournalDirectory.RealPaths"/>) with
+    /// <see cref="DesktopState.HistoryStore"/>, so every converted note keeps its old bytes as a version. Nothing
     /// changed and nothing skipped (or the record already there): Done/<see cref="ActionReason.Unchanged"/> with no
-    /// text and nothing offered. Otherwise the text is the report (<see cref="TodoMarkerConversion.Report"/>, note names
-    /// through <see cref="DesktopText.OneLine"/>, lines joined by a space): Done when a line changed, else
-    /// Failed/<see cref="ActionReason.WriteFailed"/> (only skipped notes), and the result is offered to <c>Main</c>
-    /// (<see cref="DesktopState.OfferConversion"/>), which shows it in its status line. Never refreshes or throws.
+    /// text and nothing offered. Otherwise the text is the report (<see cref="TodoMarkerConversion.Report"/>, then
+    /// <see cref="TodoNotationMigration.Report"/>, note names through <see cref="DesktopText.OneLine"/>, lines joined by
+    /// a space): Done when a line changed in either and the Logseq backup did not fail, else
+    /// Failed/<see cref="ActionReason.WriteFailed"/> (only skipped notes, or the backup failed), and the result is
+    /// offered to <c>Main</c> (<see cref="DesktopState.OfferConversion"/>), which shows it in its status line. Never
+    /// refreshes or throws.
     /// </summary>
     public Task<ActionResult> ConvertTodoMarkers() => Run(ConvertTodoMarkersNow, refresh: false);
 
@@ -3958,14 +3970,18 @@ internal sealed class DesktopActions
     {
         TodoMarkerConversionResult converted =
             TodoMarkerConversion.Run(notes, state.HistoryStore, () => localNow().ToUniversalTime());
-        IReadOnlyList<string> report = TodoMarkerConversion.Report(converted, DesktopText.OneLine);
+        TodoMarkerConversionResult logseq =
+            TodoNotationMigration.Run(
+                notes, state.HistoryStore, () => localNow().ToUniversalTime(), JournalDirectory.RealPaths);
+        List<string> report = [.. TodoMarkerConversion.Report(converted, DesktopText.OneLine)];
+        report.AddRange(TodoNotationMigration.Report(logseq, DesktopText.OneLine));
         if (report.Count == 0)
         {
             return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
         }
 
         string text = string.Join(' ', report);
-        ActionResult result = converted.Lines > 0
+        ActionResult result = converted.Lines + logseq.Lines > 0 && !logseq.BackupFailed
             ? new ActionResult(ActionKind.Done, ActionReason.None, text)
             : new ActionResult(ActionKind.Failed, ActionReason.WriteFailed, text);
         state.OfferConversion(result);
@@ -5492,7 +5508,8 @@ internal sealed class DesktopActions
                 return Refused(ActionReason.Exists, ImportSensitiveText(locked.Name));
             }
 
-            content = NoteStore.ReadImport(source);
+            // Job 602: every todo of an imported file becomes a global todo.
+            content = TodoNotation.ToGlobal(NoteStore.ReadImport(source));
         }
         catch (FileNotFoundException)
         {
@@ -5501,6 +5518,10 @@ internal sealed class DesktopActions
         catch (InvalidDataException)
         {
             return Refused(ActionReason.Invalid, ImportTooLargeText(shown));
+        }
+        catch (ImportGrowsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, ImportGrowsTooLargeText(shown));
         }
         catch (SpecialImportFileException)
         {

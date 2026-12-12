@@ -88,12 +88,20 @@ Read this before you change a `context` command, its output, its exit codes or i
   refusal one stderr line, exit 1; a failed write `Can't write <name>.`; no title, `--template` without a name or
   `--json` is a usage error before the folder is read),
   `item <n> [--json] [--open]` (job 280, see Work items),
-  `import <path>`, `export <note> <path>` (paths relative to the current directory, no `~`). When `Migrate(out n)`
+  `import <path>` (job 602: every todo line outside fences saved as a global `GLATER`/`GNOW`/`GDONE` todo, see
+  Logseq notation in [storage.md](storage.md); a file that grows past 5 MB by that rewrite is refused, exit 1,
+  `Can't import a file over 5 MB with its todos as global todos: <path>`), `export <note> <path>` (paths relative to the current directory, no
+  `~`). When `Migrate(out n)`
   replaced bad todo ids, `todos`, `todo add`, `todo done`, `current` and `review` first write one extra stderr line,
   `Fixed a bad todo id in todos.json.` or `Fixed <n> bad todo ids in todos.json.` (fixed text, the bad value is never
   echoed), and otherwise behave, print and exit as on a valid file; the next run writes no such line. Before that, the
-  same commands (and `standup` and `item`) run the one-off todo marker conversion (job 329) and write its report lines
-  to stderr. Exit codes: 0 success,
+  same commands (and `standup` and `item`) check for old todo boxes (PR #33 round 8): the CLI never runs the one-off
+  todo marker conversion (job 329) or the move to Logseq notation (job 602); only the desktop app does. Old `- [ ]`,
+  `- [x]`, `- { }` and `- {x}` lines stay byte for byte, and the todo commands don't show them (only keyword lines
+  are todos). While a note has such a line and the desktop's record is missing (`TodoNotationMigration.Pending`: one
+  pass, each note read once, stops at the first hit, no scan once both records exist), the command first writes one
+  stderr line, `Some notes still have old todo boxes, which todo commands don't see. Open the Context app once to
+  change them to Logseq notation.`, then runs as usual (stdout and exit code unchanged). Exit codes: 0 success,
   1 error (one stderr line, nothing on stdout; `current` may write both), 2 usage error (one stderr line ending in
   `Run 'context help'.`; unknown commands never touch the folder). All text from disk goes through `SafeText.Clean`
   (one-line fields also `\n` to space). Tests (`CliTests`) use the

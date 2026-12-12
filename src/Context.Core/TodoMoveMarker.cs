@@ -134,9 +134,24 @@ internal static class TodoMoveMarker
         return trimmed;
     }
 
-    // The index after "- [ ] " (any list marker, any one-char box) on the line, or -1.
+    // The index after "- [ ] " (any list marker, any one-char box) or "- LATER " (any Logseq keyword, job 602) on the
+    // line, or -1.
     private static int BoxEnd(string line)
     {
+        int keyword = NoteTodoParser.MarkerStart(
+            line,
+            out int length,
+            NoteTodoParser.GlobalLater,
+            NoteTodoParser.GlobalNow,
+            NoteTodoParser.GlobalDone,
+            NoteTodoParser.Later,
+            NoteTodoParser.Now,
+            NoteTodoParser.Done);
+        if (keyword >= 0)
+        {
+            return keyword + length + 1;
+        }
+
         int i = 0;
         while (i < line.Length && (line[i] == ' ' || line[i] == '\t'))
         {

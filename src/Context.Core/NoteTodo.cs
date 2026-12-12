@@ -1,6 +1,6 @@
 namespace Context;
 
-/// <summary>An open <c>- [ ] ...</c> line of a plain note, as <see cref="TagIndex.NoteTodos"/> stores it.</summary>
+/// <summary>An open <c>- GLATER ...</c> or <c>- GNOW ...</c> line of a plain note, as <see cref="TagIndex.NoteTodos"/> stores it.</summary>
 internal sealed record NoteTodo
 {
     public NoteTodo(string note, int line, string text, DateOnly? due, string raw)
@@ -69,7 +69,7 @@ internal sealed record TodoEntry
 /// <summary>How <see cref="NoteTodos.Complete"/> ended.</summary>
 internal enum NoteTodoResult
 {
-    /// <summary>The line's <c>{ }</c> became <c>{x}</c>.</summary>
+    /// <summary>The line's <c>GLATER</c> or <c>GNOW</c> became <c>GDONE</c>.</summary>
     Done,
 
     /// <summary>The line is no longer the todo's line as indexed, or the file changed meanwhile; nothing was written.</summary>
@@ -229,7 +229,7 @@ internal static class NoteTodos
     /// <summary>
     /// Ticks <paramref name="todo"/> in its note: reads the note (<see cref="NoteStore.ReadForEdit"/>) and, only when
     /// line <see cref="NoteTodo.Line"/> is still exactly <see cref="NoteTodo.Raw"/> (ordinal) and still an open todo
-    /// outside a fence, turns the first <c>{ }</c> on it into <c>{x}</c> and saves through
+    /// outside a fence, turns its keyword (<c>GLATER</c> or <c>GNOW</c>) into <c>GDONE</c> and saves through
     /// <see cref="NoteStore.SaveIfUnchanged(EditableNote, string, out EditableNote?, NoteHistory?)"/> (every other byte,
     /// CRLF and BOM kept; the version is checked again before the move, a change in between is
     /// <see cref="NoteTodoResult.Changed"/>). With <paramref name="history"/> the previous bytes are kept as a version.
@@ -294,7 +294,8 @@ internal static class NoteTodos
             start = text.IndexOf('\n', start) + 1;
         }
 
-        int box = text.IndexOf(NoteTodoParser.TodoBox, start, StringComparison.Ordinal);
-        return string.Concat(text.AsSpan(0, box), NoteTodoParser.DoneTodoBox, text.AsSpan(box + NoteTodoParser.TodoBox.Length));
+        int keyword = start
+            + NoteTodoParser.MarkerStart(current.Raw, out int length, NoteTodoParser.GlobalLater, NoteTodoParser.GlobalNow);
+        return string.Concat(text.AsSpan(0, keyword), NoteTodoParser.GlobalDone, text.AsSpan(keyword + length));
     }
 }

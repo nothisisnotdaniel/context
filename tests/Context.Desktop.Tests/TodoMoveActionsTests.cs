@@ -64,30 +64,30 @@ public sealed class TodoMoveActionsTests : IDisposable
         WriteAt("Projects", "# Projects\n");
         Directory.CreateDirectory(Path.Combine(data.Root, "Projects"));
         File.WriteAllBytes(PathOf("Projects/Alpha"), [.. Bom, .. Encoding.UTF8.GetBytes("# Alpha\r\n\r\n- old")]);
-        string typed = "# A\n\n- [ ] Call Bob [=>projects/alpha]\n  - child\n- [ ] keep\n";
+        string typed = "# A\n\n- LATER Call Bob [=>projects/alpha]\n  - child\n- LATER keep\n";
 
         ActionResult result = await Save("A", "# A\n", typed);
 
         Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
         Assert.Equal(
-            [.. Bom, .. Encoding.UTF8.GetBytes("# Alpha\r\n\r\n- old\r\n- [ ] Call Bob\r\n")],
+            [.. Bom, .. Encoding.UTF8.GetBytes("# Alpha\r\n\r\n- old\r\n- LATER Call Bob\r\n")],
             File.ReadAllBytes(PathOf("Projects/Alpha")));
         Assert.Equal(
             [.. Bom, .. Encoding.UTF8.GetBytes("# Alpha\r\n\r\n- old")],
             File.ReadAllBytes(Path.Combine(data.Root, "Projects", ".history", "Alpha", Id + ".md")));
-        Assert.Equal("# A\n\n  - child\n- [ ] keep\n", Read("A"));
-        Assert.Equal("# A\n\n  - child\n- [ ] keep\n", result.Note!.Text);
-        Assert.Equal("# A\n\n  - child\n- [ ] keep\n", result.TodoMoves!.Text);
+        Assert.Equal("# A\n\n  - child\n- LATER keep\n", Read("A"));
+        Assert.Equal("# A\n\n  - child\n- LATER keep\n", result.Note!.Text);
+        Assert.Equal("# A\n\n  - child\n- LATER keep\n", result.TodoMoves!.Text);
         TodoMoveLine line = Assert.Single(result.TodoMoves.Moved);
-        Assert.Equal((2, "- [ ] Call Bob [=>projects/alpha]"), (line.Index, line.Raw));
+        Assert.Equal((2, "- LATER Call Bob [=>projects/alpha]"), (line.Index, line.Raw));
         Assert.Equal("Moved to Projects/Alpha.", Status(result, out bool red));
         Assert.False(red);
     }
 
     // AC-3: a missing page and the note itself: nothing is written elsewhere, the source keeps the text as typed.
     [Theory]
-    [InlineData("- [ ] x [=>Nowhere]", "No page Nowhere. The todo stays.")]
-    [InlineData("- [ ] x [=>a]", "This todo is already in A. The todo stays.")]
+    [InlineData("- LATER x [=>Nowhere]", "No page Nowhere. The todo stays.")]
+    [InlineData("- LATER x [=>a]", "This todo is already in A. The todo stays.")]
     public async Task SaveNote_Refused_KeepsTheMarker(string todo, string text)
     {
         WriteAt("Other", "other\n");
@@ -110,7 +110,7 @@ public sealed class TodoMoveActionsTests : IDisposable
         data.WriteSensitive("Private", "v\n");
         data.WriteSensitive("Secret", "s\n");
         WriteAt("Target", "t\n");
-        string typed = "# A\n\n- [ ] x [=>private]\n";
+        string typed = "# A\n\n- LATER x [=>private]\n";
 
         ActionResult result = await Save("A", "# A\n", typed);
 
@@ -121,7 +121,7 @@ public sealed class TodoMoveActionsTests : IDisposable
         await data.RefreshAsync();
         EditableNote? secret = await data.State!.ReadSensitive("Secret");
         Assert.NotNull(secret);
-        ActionResult sealedSave = await data.Actions!.SaveNote(secret, "s\n- [ ] y [=>Target]\n");
+        ActionResult sealedSave = await data.Actions!.SaveNote(secret, "s\n- LATER y [=>Target]\n");
         Assert.Equal(ActionKind.Done, sealedSave.Kind);
         Assert.Null(sealedSave.TodoMoves);
         Assert.Equal("t\n", Read("Target"));
@@ -133,11 +133,11 @@ public sealed class TodoMoveActionsTests : IDisposable
     {
         WriteAt("Meetings/Standup/2026-11-05", "# 2026-11-05\n");
         WriteAt("Meetings/Standup/2026-11-12", "# 2026-11-12\n");
-        string typed = "# 2026-10-29\n\n- [ ] Call Bob [=>@next]\n";
+        string typed = "# 2026-10-29\n\n- LATER Call Bob [=>@next]\n";
 
         ActionResult result = await Save("Meetings/Standup/2026-10-29", "# 2026-10-29\n", typed);
 
-        Assert.Equal("# 2026-11-05\n- [ ] Call Bob\n", Read("Meetings/Standup/2026-11-05"));
+        Assert.Equal("# 2026-11-05\n- LATER Call Bob\n", Read("Meetings/Standup/2026-11-05"));
         Assert.Equal("# 2026-11-12\n", Read("Meetings/Standup/2026-11-12"));
         Assert.Equal("# 2026-10-29\n\n", Read("Meetings/Standup/2026-10-29"));
         Assert.Equal("Moved to Meetings/Standup/2026-11-05.", Status(result, out _));
@@ -149,16 +149,16 @@ public sealed class TodoMoveActionsTests : IDisposable
     public async Task SaveNote_AtNext_CreatesTheNextNoteEarly()
     {
         MeetingCalendar.WriteAll(data);
-        string typed = "# 2026-10-29\n\n- [ ] Call Bob [=>@next]\n- [ ] Other\n";
+        string typed = "# 2026-10-29\n\n- LATER Call Bob [=>@next]\n- LATER Other\n";
 
         ActionResult result = await Save("Meetings/Sync/2026-10-29", "# 2026-10-29\n", typed);
 
         string created = Read("Meetings/Sync/2026-11-05");
-        Assert.EndsWith("\n- [ ] Call Bob\n", created, StringComparison.Ordinal);
+        Assert.EndsWith("\n- LATER Call Bob\n", created, StringComparison.Ordinal);
         Assert.Single(created.Split('\n'), l => l.Contains("Call Bob", StringComparison.Ordinal));
-        Assert.Contains("- [ ] Other", created, StringComparison.Ordinal);
+        Assert.Contains("- LATER Other", created, StringComparison.Ordinal);
         Assert.Contains("- Title: Sync", created, StringComparison.Ordinal);
-        Assert.Equal("# 2026-10-29\n\n- [ ] Other\n", Read("Meetings/Sync/2026-10-29"));
+        Assert.Equal("# 2026-10-29\n\n- LATER Other\n", Read("Meetings/Sync/2026-10-29"));
         Assert.Equal("Moved to Meetings/Sync/2026-11-05.", Status(result, out bool red));
         Assert.False(red);
 
@@ -194,7 +194,7 @@ public sealed class TodoMoveActionsTests : IDisposable
                     "RRULE:FREQ=WEEKLY;UNTIL=20261030T000000")));
         }
 
-        string typed = "# x\n\n- [ ] Call Bob [=>@next]\n";
+        string typed = "# x\n\n- LATER Call Bob [=>@next]\n";
 
         ActionResult result = await Save(source, "# x\n", typed);
 
@@ -218,11 +218,11 @@ public sealed class TodoMoveActionsTests : IDisposable
         MeetingCalendar.WriteAll(data);
         WriteAt("Meetings", "# Meetings\n");
         WriteAt("Meetings/Sync", "# Sync\n");
-        string typed = "# 2026-10-29\n\n- [ ] Call Bob [=>" + marker + "]\n";
+        string typed = "# 2026-10-29\n\n- LATER Call Bob [=>" + marker + "]\n";
 
         ActionResult result = await Save("2026-10-29", "# 2026-10-29\n", typed);
 
-        Assert.EndsWith("\n- [ ] Call Bob\n", Read("Meetings/Sync/2026-10-29"), StringComparison.Ordinal);
+        Assert.EndsWith("\n- LATER Call Bob\n", Read("Meetings/Sync/2026-10-29"), StringComparison.Ordinal);
         Assert.Equal("# 2026-10-29\n\n", Read("2026-10-29"));
         Assert.Equal("Moved to Meetings/Sync/2026-10-29.", Status(result, out _));
     }
@@ -232,15 +232,15 @@ public sealed class TodoMoveActionsTests : IDisposable
     public async Task SaveNote_NamedMeeting_NoPage()
     {
         MeetingCalendar.WriteAll(data);
-        string typed = "# d\n\n- [ ] Call Bob [=>Nothing@next]\n- [ ] Ask Ann [=>sync@next]\n";
+        string typed = "# d\n\n- LATER Call Bob [=>Nothing@next]\n- LATER Ask Ann [=>sync@next]\n";
 
         ActionResult result = await Save("2026-10-29", "# d\n", typed);
 
         Assert.Equal("Moved to Meetings/Sync/2026-10-29. No meeting Nothing. The todo stays.", Status(result, out bool red));
         Assert.True(red);
-        Assert.Equal("# d\n\n- [ ] Call Bob [=>Nothing@next]\n", Read("2026-10-29"));
+        Assert.Equal("# d\n\n- LATER Call Bob [=>Nothing@next]\n", Read("2026-10-29"));
         Assert.Equal("# Sync\n", Read("Meetings/Sync"));
-        Assert.EndsWith("\n- [ ] Ask Ann\n", Read("Meetings/Sync/2026-10-29"), StringComparison.Ordinal);
+        Assert.EndsWith("\n- LATER Ask Ann\n", Read("Meetings/Sync/2026-10-29"), StringComparison.Ordinal);
         Assert.False(File.Exists(PathOf("Meetings/Nothing")));
     }
 
@@ -249,13 +249,13 @@ public sealed class TodoMoveActionsTests : IDisposable
     public async Task SaveNote_MovesAtMostTwenty_AndNothingWhenUnchanged()
     {
         WriteAt("Target", "t\n");
-        string typed = "# A\n\n" + string.Concat(Enumerable.Range(1, 21).Select(i => $"- [ ] t{i} [=>Target]\n"));
+        string typed = "# A\n\n" + string.Concat(Enumerable.Range(1, 21).Select(i => $"- LATER t{i} [=>Target]\n"));
 
         ActionResult result = await Save("A", "# A\n", typed);
 
         Assert.Equal(20, result.TodoMoves!.Moved.Count);
-        Assert.Equal("# A\n\n- [ ] t21 [=>Target]\n", Read("A"));
-        Assert.Equal("t\n" + string.Concat(Enumerable.Range(1, 20).Select(i => $"- [ ] t{i}\n")), Read("Target"));
+        Assert.Equal("# A\n\n- LATER t21 [=>Target]\n", Read("A"));
+        Assert.Equal("t\n" + string.Concat(Enumerable.Range(1, 20).Select(i => $"- LATER t{i}\n")), Read("Target"));
         Assert.Equal("Moved 20 todos.", Status(result, out bool red));
         Assert.False(red);
 
@@ -271,8 +271,8 @@ public sealed class TodoMoveActionsTests : IDisposable
     public async Task SaveNote_OnlyOpenLocalTodosMove()
     {
         WriteAt("Target", "t\n");
-        string typed = "# A\n\n- [x] a [=>Target]\n- { } b [=>Target]\n- [>] c [=>Target]\n- d [=>Target]\n"
-            + "- [ ] e [=>Target] due:2026-12-20\n- [ ] f `[=>Target]`\n```\n- [ ] g [=>Target]\n```\n";
+        string typed = "# A\n\n- DONE a [=>Target]\n- GLATER b [=>Target]\n- [>] c [=>Target]\n- d [=>Target]\n"
+            + "- LATER e [=>Target] due:2026-12-20\n- LATER f `[=>Target]`\n```\n- LATER g [=>Target]\n```\n";
 
         ActionResult result = await Save("A", "# A\n", typed);
 

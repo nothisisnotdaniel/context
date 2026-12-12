@@ -164,9 +164,9 @@ function splitItem(state, dispatch) {
     const node = $from.node(depth);
     if (node.type === schema.nodes.list_item) {
       // A task item's new item is an unchecked task of the same kind (a todo stays a todo, a checkbox a checkbox); a
-      // carried item's new item is a plain checkbox (job 330).
+      // carried item's new item is a plain checkbox (job 330); never in progress (job 602).
       const kind = node.attrs.kind === "carry" ? "local" : node.attrs.kind;
-      const attrs = node.attrs.checked === null ? null : { checked: false, kind };
+      const attrs = node.attrs.checked === null ? null : { checked: false, kind, now: false };
       return splitListItem(schema.nodes.list_item, attrs)(state, dispatch);
     }
   }
@@ -319,21 +319,29 @@ function rules(outline = false) {
   });
 }
 
-// The kind and checked state a typed task box stands for: "[ ]" / "[x]" / "[X]" a local checkbox, "{ }" / "{x}" a
-// global todo (job 329), "[>]" an open checkbox carried to the next meeting (job 330).
+// The kind, checked and now state a typed task marker stands for: "LATER" / "NOW" / "DONE" a local checkbox and
+// "GLATER" / "GNOW" / "GDONE" a global todo (job 602); still the old boxes "[ ]" / "[x]" / "[X]" a local checkbox,
+// "{ }" / "{x}" / "{X}" a global todo (job 329), and "[>]" an open checkbox carried to the next meeting (job 330).
 function taskAttrs(box) {
   if (box === "[>]") {
-    return { checked: false, kind: "carry" };
+    return { checked: false, kind: "carry", now: false };
   }
-  return { checked: box[1] !== " ", kind: box[0] === "{" ? "global" : "local" };
+  const keyword = /^(G?)(LATER|NOW|DONE)$/.exec(box);
+  if (keyword) {
+    return { checked: keyword[2] === "DONE", kind: keyword[1] === "G" ? "global" : "local", now: keyword[2] === "NOW" };
+  }
+  return { checked: box[1] !== " ", kind: box[0] === "{" ? "global" : "local", now: false };
 }
 
-// Job 329: "- [ ] ", "- [x] ", "- { } " or "- {x} " (job 330: also "- [>] "), with -, * or +, at a paragraph start,
-// or the box and a space at the start of an empty plain list item (what "- " leaves), turns the block into a task item
-// of that kind at once. The typed text goes and the caret stays where it was put: right after the box, at the item's
-// text start.
+// A typed task marker: an old box or a Logseq keyword (job 602).
+const typedTask = "(\\[[ xX>]\\]|\\{[ x]\\}|G?(?:LATER|NOW|DONE))";
+
+// Job 329: "- [ ] ", "- [x] ", "- { } " or "- {x} " (job 330: also "- [>] "; job 602: also "- LATER ", "- GLATER "
+// and the other keywords), with -, * or +, at a paragraph start, or the marker and a space at the start of an empty
+// plain list item (what "- " leaves), turns the block into a task item of that kind at once. The typed text goes and
+// the caret stays where it was put: right after the marker, at the item's text start.
 function taskRules(outline) {
-  const paragraphRule = new InputRule(/^\s*[-*+]\s(\[[ xX>]\]|\{[ x]\})\s$/, (state, match, start, end) => {
+  const paragraphRule = new InputRule(new RegExp("^\\s*[-*+]\\s" + typedTask + "\\s$"), (state, match, start, end) => {
     const $start = state.doc.resolve(start);
     if ($start.parent.type !== schema.nodes.paragraph) {
       return null;
@@ -353,7 +361,7 @@ function taskRules(outline) {
     }
     return tr.wrap(range, wrapping);
   });
-  const itemRule = new InputRule(/^(\[[ xX>]\]|\{[ x]\})\s$/, (state, match, start, end) => {
+  const itemRule = new InputRule(new RegExp("^" + typedTask + "\\s$"), (state, match, start, end) => {
     const $start = state.doc.resolve(start);
     const depth = $start.depth - 1;
     if ($start.parent.type !== schema.nodes.paragraph || depth < 1) {
@@ -370,12 +378,53 @@ function taskRules(outline) {
 
 /**
  * The transaction that ticks or unticks the task item at pos in state; it keeps the item's kind, except that a ticked
- * carried item (- [>]) becomes a ticked checkbox (- [x], job 330).
+ * carried item (- [>]) becomes a ticked checkbox (- DONE, job 330). Ticking writes DONE / GDONE, unticking LATER /
+ * GLATER (job 602): an item in progress is no longer in progress either way.
  */
 export function toggleTask(state, pos) {
   const node = state.doc.nodeAt(pos);
   const kind = node.attrs.kind === "carry" ? "local" : node.attrs.kind;
-  return state.tr.setNodeMarkup(pos, null, { ...node.attrs, checked: !node.attrs.checked, kind });
+  return state.tr.setNodeMarkup(pos, null, { ...node.attrs, checked: !node.attrs.checked, kind, now: false });
+}
+
+/**
+ * Job 602: the transaction that moves the task item at pos one step on in Logseq's cycle LATER -> NOW -> DONE ->
+ * LATER (GLATER -> GNOW -> GDONE -> GLATER for a global todo; a carried item (- [>]) counts as LATER and becomes a
+ * local NOW); null for a plain item.
+ */
+export function cycleTask(state, pos) {
+  const node = state.doc.nodeAt(pos);
+  if (!node || node.type !== schema.nodes.list_item || node.attrs.checked === null) {
+    return null;
+  }
+  const kind = node.attrs.kind === "carry" ? "local" : node.attrs.kind;
+  const next = node.attrs.checked
+    ? { checked: false, now: false }
+    : node.attrs.now ? { checked: true, now: false } : { checked: false, now: true };
+  return state.tr.setNodeMarkup(pos, null, { ...node.attrs, ...next, kind });
+}
+
+// Mod-Enter (job 602): cycleTask on the innermost task item around the selection's start. In a code block, outside a
+// task item or in a plain item the key is not handled, so baseKeymap's exitCode still leaves a code block.
+function cycleCommand(state, dispatch) {
+  const { $from } = state.selection;
+  if ($from.parent.type.spec.code) {
+    return false;
+  }
+  for (let depth = $from.depth; depth > 0; depth--) {
+    const node = $from.node(depth);
+    if (node.type === schema.nodes.list_item) {
+      const tr = cycleTask(state, $from.before(depth));
+      if (!tr) {
+        return false;
+      }
+      if (dispatch) {
+        dispatch(tr);
+      }
+      return true;
+    }
+  }
+  return false;
 }
 
 // True for an open local task item: an unticked checkbox (- [ ]) or a carried one (- [>]).
@@ -1052,6 +1101,7 @@ function editorKeys() {
     "Mod-`": toggleInlineCode,
     "Mod-Alt-c": toggleCodeBlock,
     "Mod-Alt-n": carryCommand,
+    "Mod-Enter": cycleCommand,
     "Enter": chainCommands(newlineInCode, enterFence, collapsedEnter, splitItem),
     "Tab": tabCommand(indentCode, sinkListItem(schema.nodes.list_item)),
     "Shift-Tab": tabCommand(outdentCode, liftListItem(schema.nodes.list_item)),
@@ -1094,7 +1144,7 @@ function siblingAttrs(item) {
   if (item.attrs.checked === null) {
     return null;
   }
-  return { checked: false, kind: item.attrs.kind === "carry" ? "local" : item.attrs.kind };
+  return { checked: false, kind: item.attrs.kind === "carry" ? "local" : item.attrs.kind, now: false };
 }
 
 // Enter in outline mode. A fence line becomes a code block in its bullet (enterFence); in a code block the editor's
@@ -1656,7 +1706,8 @@ function listItemView(node, view, getPos, decorations) {
     dom.className = classes.join(" ");
     paintToggle();
     if (box) {
-      box.setAttribute("aria-checked", node.attrs.checked ? "true" : "false");
+      // Job 602: an item in progress (NOW / GNOW) is half ticked.
+      box.setAttribute("aria-checked", node.attrs.checked ? "true" : node.attrs.now ? "mixed" : "false");
       // Job 330: an open local box names how to carry it to the next meeting (or take that back).
       if (carriable(node)) {
         const action = node.attrs.kind === "carry" ? "keep it in this meeting" : "carry it to the next meeting";
@@ -2107,7 +2158,7 @@ function decisionPicker(editor) {
 }
 
 // Job 599: the move marker the cursor is typing, as { from, to, query } in document positions (from..to: the query
-// after "[=>"), or null: only in the first paragraph of an open local task item (- [ ]), never in code.
+// after "[=>"), or null: only in the first paragraph of an open local task item (- LATER / - NOW), never in code.
 function moveRange(state) {
   const { selection } = state;
   if (!selection.empty) {
@@ -2719,6 +2770,48 @@ export function toggledMarkdown(markdown, index) {
     throw new Error("No task item " + index + ".");
   }
   return serialize(state.apply(toggleTask(state, found)).doc);
+}
+
+/**
+ * Test hook (job 602): the markdown after cycleTask (Mod-Enter) on the index-th task item (0-based, document order) of
+ * markdown, applied times times (default 1). DOM-free.
+ */
+export function cycledMarkdown(markdown, index, times) {
+  let state = EditorState.create({ doc: parse(String(markdown)) });
+  let found = -1;
+  let seen = 0;
+  state.doc.descendants((node, pos) => {
+    if (found === -1 && node.type === schema.nodes.list_item && node.attrs.checked !== null) {
+      if (seen === index) {
+        found = pos;
+      }
+      seen++;
+    }
+    return found === -1;
+  });
+  if (found === -1) {
+    throw new Error("No task item " + index + ".");
+  }
+  const count = typeof times === "number" ? times : 1;
+  for (let i = 0; i < count; i++) {
+    state = state.apply(cycleTask(state, found));
+  }
+  return serialize(state.doc);
+}
+
+/**
+ * Test hook (job 602): the li class (taskClass) of every task item of markdown, in document order, as a JSON array.
+ * DOM-free.
+ */
+export function taskClassesJson(markdown) {
+  const classes = [];
+  parse(String(markdown)).descendants(node => {
+    if (node.type === schema.nodes.list_item && node.attrs.checked !== null) {
+      classes.push(taskClass(node));
+    }
+    return true;
+  });
+  return JSON.stringify(classes);
 }
 
 /**

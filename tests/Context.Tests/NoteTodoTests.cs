@@ -36,17 +36,17 @@ public sealed class NoteTodoTests : IDisposable
 
     private NoteTodo Only() => Assert.Single(NoteTodos.Load(store, index));
 
-    // AC-6: only the first "{ }" on the line becomes "{x}"; CRLF, BOM and every other byte stay.
+    // AC-6, 602 AC-3: only the line's "GLATER" becomes "GDONE"; CRLF, BOM and every other byte stay.
     [Fact]
     public void Complete_UnchangedLine_TicksOnlyItsBox_KeepingCrlfAndBom()
     {
-        Write("Meeting", Utf8("# Meeting\r\n\r\n  - { } call Anna { } due:2026-11-20\r\nend { }\r\n", bom: true));
+        Write("Meeting", Utf8("# Meeting\r\n\r\n  - GLATER call Anna { } due:2026-11-20\r\nend { }\r\n", bom: true));
         NoteTodo todo = Only();
 
         Assert.Equal(NoteTodoResult.Done, NoteTodos.Complete(store, todo));
 
         Assert.Equal(
-            Utf8("# Meeting\r\n\r\n  - {x} call Anna { } due:2026-11-20\r\nend { }\r\n", bom: true),
+            Utf8("# Meeting\r\n\r\n  - GDONE call Anna { } due:2026-11-20\r\nend { }\r\n", bom: true),
             File.ReadAllBytes(PathOf("Meeting")));
         Assert.Empty(NoteTodos.Load(store, index));
     }
@@ -55,24 +55,24 @@ public sealed class NoteTodoTests : IDisposable
     [Fact]
     public void Complete_PicksTheIndexedLine_AmongEqualOnes()
     {
-        Write("Meeting", Utf8("- { } same\n- { } same\n"));
+        Write("Meeting", Utf8("- GLATER same\n- GLATER same\n"));
         NoteTodo second = NoteTodos.Load(store, index)[1];
 
         Assert.Equal(NoteTodoResult.Done, NoteTodos.Complete(store, second));
 
-        Assert.Equal(Utf8("- { } same\n- {x} same\n"), File.ReadAllBytes(PathOf("Meeting")));
+        Assert.Equal(Utf8("- GLATER same\n- GDONE same\n"), File.ReadAllBytes(PathOf("Meeting")));
     }
 
     // AC-7: an edited, moved or already ticked line writes nothing.
     [Theory]
-    [InlineData("- { } call Anna today\n")]
-    [InlineData("intro\n- { } call Anna\n")]
-    [InlineData("- {x} call Anna\n")]
-    [InlineData("```\n- { } call Anna\n```\n")]
+    [InlineData("- GLATER call Anna today\n")]
+    [InlineData("intro\n- GLATER call Anna\n")]
+    [InlineData("- GDONE call Anna\n")]
+    [InlineData("```\n- GLATER call Anna\n```\n")]
     [InlineData("")]
     public void Complete_ChangedLine_WritesNothing(string now)
     {
-        Write("Meeting", Utf8("- { } call Anna\n"));
+        Write("Meeting", Utf8("- GLATER call Anna\n"));
         NoteTodo todo = Only();
         Write("Meeting", Utf8(now));
 
@@ -85,13 +85,13 @@ public sealed class NoteTodoTests : IDisposable
     [Fact]
     public void Complete_MissingNote_IsMissing()
     {
-        Write("Meeting", Utf8("- { } call Anna\n"));
+        Write("Meeting", Utf8("- GLATER call Anna\n"));
         NoteTodo todo = Only();
         File.Delete(PathOf("Meeting"));
 
         Assert.Equal(NoteTodoResult.Missing, NoteTodos.Complete(store, todo));
         Assert.Equal(
-            NoteTodoResult.Missing, NoteTodos.Complete(store, new NoteTodo("meeting", 1, "call Anna", null, "- { } call Anna")));
+            NoteTodoResult.Missing, NoteTodos.Complete(store, new NoteTodo("meeting", 1, "call Anna", null, "- GLATER call Anna")));
         Assert.False(File.Exists(PathOf("Meeting")));
     }
 
@@ -99,9 +99,9 @@ public sealed class NoteTodoTests : IDisposable
     [Fact]
     public void Complete_FileChangedBeforeSave_IsChanged()
     {
-        Write("Meeting", Utf8("- { } call Anna\n"));
+        Write("Meeting", Utf8("- GLATER call Anna\n"));
         NoteTodo todo = Only();
-        byte[] other = Utf8("- { } call Anna\nmore\n");
+        byte[] other = Utf8("- GLATER call Anna\nmore\n");
 
         NoteTodoResult result = NoteTodos.Complete(store, todo, null, () => Write("Meeting", other));
 
@@ -118,7 +118,7 @@ public sealed class NoteTodoTests : IDisposable
             return;
         }
 
-        Write("Meeting", Utf8("- { } call Anna\n"));
+        Write("Meeting", Utf8("- GLATER call Anna\n"));
         NoteTodo todo = Only();
         File.SetUnixFileMode(PathOf("Meeting"), UnixFileMode.None);
         try
@@ -131,29 +131,29 @@ public sealed class NoteTodoTests : IDisposable
         }
     }
 
-    // 329 AC-2: a note with a checkbox and a todo lists only the "{ }" todo.
+    // 329 AC-2: a note with a checkbox and a todo lists only the "GLATER" todo.
     [Fact]
     public void Load_CheckboxAndTodo_ListsOnlyTheTodo()
     {
-        Write("Meeting", Utf8("- [ ] a\n- { } b\n"));
+        Write("Meeting", Utf8("- LATER a\n- GLATER b\n"));
 
         NoteTodo todo = Only();
 
         Assert.Equal(("b", 2), (todo.Text, todo.Line));
     }
 
-    // 329 AC-3: ticking writes "{x}", keeps CRLF and BOM, and the old bytes become a history version.
+    // 329 AC-3: ticking writes "GDONE", keeps CRLF and BOM, and the old bytes become a history version.
     [Fact]
     public void Complete_WithHistory_WritesBraceX_KeepsOldBytesAsVersion()
     {
-        byte[] before = Utf8("# Meeting\r\n- [ ] keep\r\n- { } call Anna\r\n", bom: true);
+        byte[] before = Utf8("# Meeting\r\n- LATER keep\r\n- GLATER call Anna\r\n", bom: true);
         Write("Meeting", before);
         NoteTodo todo = Only();
         NoteHistory history = new NoteHistory(store, () => Created);
 
         Assert.Equal(NoteTodoResult.Done, NoteTodos.Complete(store, todo, history));
 
-        Assert.Equal(Utf8("# Meeting\r\n- [ ] keep\r\n- {x} call Anna\r\n", bom: true), File.ReadAllBytes(PathOf("Meeting")));
+        Assert.Equal(Utf8("# Meeting\r\n- LATER keep\r\n- GDONE call Anna\r\n", bom: true), File.ReadAllBytes(PathOf("Meeting")));
         NoteInfo note = store.List().Single(n => n.Name == "Meeting");
         NoteVersion version = Assert.Single(history.Versions(note));
         Assert.True(history.TryRead(note, version.Id, out byte[]? kept));
@@ -212,8 +212,8 @@ public sealed class NoteTodoTests : IDisposable
         TodoEntry[] entries =
         [
             new(new TodoItem(Guid.NewGuid(), "Buy milk", new DateOnly(2026, 11, 1), Created)),
-            new(new NoteTodo("Meeting", 2, "call Anna", null, "- { } call Anna")),
-            new(new NoteTodo("Meeting", 3, "call Anna back", null, "- { } call Anna back")),
+            new(new NoteTodo("Meeting", 2, "call Anna", null, "- GLATER call Anna")),
+            new(new NoteTodo("Meeting", 3, "call Anna back", null, "- GLATER call Anna back")),
         ];
 
         TodoPick equal = TodoPicker.PickEntry(entries, "CALL ANNA");
@@ -285,10 +285,10 @@ public sealed class NoteTodoTests : IDisposable
     {
         WriteNested("Meetings", "# Meetings\n");
         WriteNested("Meetings/Weekly", "# Weekly\n");
-        WriteNested("Meetings/Weekly/2026-12-01", "# 2026-12-01\n\n- { } Send report due:2026-12-20\n");
+        WriteNested("Meetings/Weekly/2026-12-01", "# 2026-12-01\n\n- GLATER Send report due:2026-12-20\n");
         Assert.Equal(MeetingNoteKind.Created, MeetingNote.Ensure(store, Weekly(8)).Kind);
         Assert.Equal(MeetingNoteKind.Created, MeetingNote.Ensure(store, Weekly(15)).Kind);
-        Assert.Contains("- { } Send report due:2026-12-20", File.ReadAllText(NestedPath("Meetings/Weekly/2026-12-15")));
+        Assert.Contains("- GLATER Send report due:2026-12-20", File.ReadAllText(NestedPath("Meetings/Weekly/2026-12-15")));
     }
 
     private List<NoteTodo> Named(string text) => NoteTodos.Load(store, index).Where(t => t.Text == text).ToList();
@@ -320,16 +320,15 @@ public sealed class NoteTodoTests : IDisposable
         Assert.Equal(second, File.ReadAllBytes(NestedPath("Meetings/Weekly/2026-12-08")));
     }
 
-    // 578 AC-3: ticking the line by hand in the latest occurrence ("{x}" or "{X}") hides every copy.
+    // 578 AC-3: ticking the line by hand in the latest occurrence ("GDONE") hides every copy.
     [Theory]
-    [InlineData("{x}")]
-    [InlineData("{X}")]
+    [InlineData("GDONE")]
     public void Load_TickedInLatestFile_ShowsNone(string box)
     {
         ThreeOccurrences();
         Assert.Single(Named(Report));
 
-        EditNested("Meetings/Weekly/2026-12-15", "- { } Send report", "- " + box + " Send report");
+        EditNested("Meetings/Weekly/2026-12-15", "- GLATER Send report", "- " + box + " Send report");
 
         Assert.Empty(Named(Report));
     }
@@ -339,7 +338,7 @@ public sealed class NoteTodoTests : IDisposable
     public void Load_TickedInOlderFile_LatestStillShownOnce()
     {
         ThreeOccurrences();
-        EditNested("Meetings/Weekly/2026-12-08", "- { } Send report", "- {x} Send report");
+        EditNested("Meetings/Weekly/2026-12-08", "- GLATER Send report", "- GDONE Send report");
 
         NoteTodo todo = Assert.Single(Named(Report));
 
@@ -351,7 +350,7 @@ public sealed class NoteTodoTests : IDisposable
     public void Load_CopyDeletedFromLatest_PreviousShowsAgain()
     {
         ThreeOccurrences();
-        EditNested("Meetings/Weekly/2026-12-15", "- { } Send report due:2026-12-20\n", string.Empty);
+        EditNested("Meetings/Weekly/2026-12-15", "- GLATER Send report due:2026-12-20\n", string.Empty);
 
         NoteTodo todo = Assert.Single(Named(Report));
 
@@ -363,14 +362,14 @@ public sealed class NoteTodoTests : IDisposable
     [Fact]
     public void Load_NotCarriedCopies_EveryLineKept()
     {
-        WriteNested("2026-12-01", "- { } Send report\n");
-        WriteNested("2026-12-08", "- { } Send report\n");
-        WriteNested("Meetings/A/2026-12-01", "- { } Send report\n");
-        WriteNested("Meetings/B/2026-12-08", "- { } Send report\n");
-        WriteNested("Meetings/A/Notes", "- { } Send report\n");
-        WriteNested("Meetings/C/2026-12-01", "- { } Send report\n");
-        WriteNested("Meetings/C/2026-12-08", "- { } Send reports\n");
-        WriteNested("Meetings/D/2026-12-08", "- { } Send report\n- { } Send report\n");
+        WriteNested("2026-12-01", "- GLATER Send report\n");
+        WriteNested("2026-12-08", "- GLATER Send report\n");
+        WriteNested("Meetings/A/2026-12-01", "- GLATER Send report\n");
+        WriteNested("Meetings/B/2026-12-08", "- GLATER Send report\n");
+        WriteNested("Meetings/A/Notes", "- GLATER Send report\n");
+        WriteNested("Meetings/C/2026-12-01", "- GLATER Send report\n");
+        WriteNested("Meetings/C/2026-12-08", "- GLATER Send reports\n");
+        WriteNested("Meetings/D/2026-12-08", "- GLATER Send report\n- GLATER Send report\n");
 
         List<string> found = NoteTodos.Load(store, index)
             .Select(t => t.Note + ":" + t.Line + ":" + t.Text)
@@ -396,8 +395,8 @@ public sealed class NoteTodoTests : IDisposable
     [Fact]
     public void Load_DifferentDueOnly_SameTodo_LatestDue()
     {
-        WriteNested("Meetings/Weekly/2026-12-01", "- { } Send report due:2026-12-20\n");
-        WriteNested("Meetings/Weekly/2026-12-08", "- { } Send   report due:2026-12-30\n");
+        WriteNested("Meetings/Weekly/2026-12-01", "- GLATER Send report due:2026-12-20\n");
+        WriteNested("Meetings/Weekly/2026-12-08", "- GLATER Send   report due:2026-12-30\n");
 
         NoteTodo todo = Assert.Single(NoteTodos.Load(store, index));
 
@@ -410,7 +409,7 @@ public sealed class NoteTodoTests : IDisposable
     {
         WriteNested("Meetings", "# Meetings\n");
         WriteNested("Meetings/Weekly", "# Weekly\n");
-        WriteNested("Meetings/Weekly/2026-12-01", "- { } Send report to @[Anna] #launch\n");
+        WriteNested("Meetings/Weekly/2026-12-01", "- GLATER Send report to @[Anna] #launch\n");
         MeetingNote.Ensure(store, Weekly(8));
         MeetingNote.Ensure(store, Weekly(15));
 
@@ -423,7 +422,7 @@ public sealed class NoteTodoTests : IDisposable
         Assert.Equal("Meetings/Weekly/2026-12-15", card.Note);
     }
 
-    private static NoteTodo Open(string note, string text, int line = 1) => new(note, line, text, null, "- { } " + text);
+    private static NoteTodo Open(string note, string text, int line = 1) => new(note, line, text, null, "- GLATER " + text);
 
     private static string[] Kept(IReadOnlyList<NoteTodo> open, params (string Note, string Text)[] done) =>
         NoteTodos.DropCarriedCopies(open, done).Select(t => t.Note + ":" + t.Line).ToArray();

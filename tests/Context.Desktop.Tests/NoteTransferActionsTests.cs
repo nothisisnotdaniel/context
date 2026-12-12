@@ -43,6 +43,28 @@ public sealed class NoteTransferActionsTests : IDisposable
         Assert.Contains(data.State.Snapshot!.Notes, n => n.Name == "Plan");
     }
 
+    // 602 AC-8: every todo line outside fences is saved as a global todo, a topic line as LATER/DONE; the BOM, CRLF,
+    // other lines and the source file stay, and the imported todo shows in the snapshot.
+    [Fact]
+    public async Task ImportNote_TodoLines_SavedAsGlobal_SourceUnchanged()
+    {
+        byte[] bytes = [.. Bom, .. Encoding.UTF8.GetBytes(
+            "# Tasks\r\n- TODO a\r\n* [ ] b\r\n- DOING c\r\n- NOW d\r\n- [x] e\r\n- DONE f\r\n- [>] g\r\n"
+            + "- TODO next: @[Ann] h\r\n```\r\n- TODO fenced\r\n```\r\n")];
+        byte[] expected = [.. Bom, .. Encoding.UTF8.GetBytes(
+            "# Tasks\r\n- GLATER a\r\n* GLATER b\r\n- GNOW c\r\n- GNOW d\r\n- GDONE e\r\n- GDONE f\r\n- GLATER g\r\n"
+            + "- LATER next: @[Ann] h\r\n```\r\n- TODO fenced\r\n```\r\n")];
+        string source = Source("Tasks.md", bytes);
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal(expected, File.ReadAllBytes(Path.Combine(data.Root, "Tasks.md")));
+        Assert.Equal(bytes, File.ReadAllBytes(source));
+        Assert.Equal(["a", "b", "c", "d", "g"], data.State!.Snapshot!.NoteTodos.Select(t => t.Text));
+    }
+
     // AC-2: an existing plain note (ignoring case) is replaced only with a confirmation.
     [Fact]
     public async Task ImportNote_ExistingNote_NotConfirmedThenReplaced()
@@ -129,6 +151,28 @@ public sealed class NoteTransferActionsTests : IDisposable
         string source = Source("Big.md", new byte[NoteStore.MaxImportBytes + 1]);
 
         await ImportRefused(source, "Can't import a file over 5 MB: " + source);
+    }
+
+    // Round 2 (feedback 1): a file just under 5 MB whose todos grow past 5 MB as global todos is refused, nothing written.
+    [Fact]
+    public async Task ImportNote_GrowsOver5Mb_Refused()
+    {
+        data.WriteNote("Plan", "text\n");
+        byte[] line = Encoding.UTF8.GetBytes("- TODO x\n");
+        byte[] bytes = new byte[(NoteStore.MaxImportBytes / line.Length - 1) * line.Length];
+        for (int at = 0; at < bytes.Length; at += line.Length)
+        {
+            line.CopyTo(bytes, at);
+        }
+
+        string source = Source("Many.md", bytes);
+
+        ActionResult result = await ImportRefused(source, DesktopActions.ImportGrowsTooLargeText(source));
+
+        Assert.Equal(ActionReason.Invalid, result.Reason);
+        Assert.Equal(
+            "Can't import a file over 5 MB with its todos as global todos: " + source,
+            DesktopActions.ImportGrowsTooLargeText(source));
     }
 
     // AC-3: a file that exists but can't be read.

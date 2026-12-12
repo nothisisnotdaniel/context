@@ -300,12 +300,25 @@ md.inline.ruler.before("link", "attachment_link", attachmentLinkRule);
 md.inline.ruler.before("link", "tag", tagRule);
 md.inline.ruler.before("link", "mention", mentionRule);
 
-// "[ ]" / "[x]" / "[X]": a local checkbox; "[>]": a local checkbox carried to the next meeting (job 330); "{ }" /
-// "{x}": a global note todo.
-const TaskRe = /^(?:\[([ xX>])\]|\{([ x])\})(?: |$)/;
+// Job 602: task items in Logseq's keywords. "LATER" / "NOW" / "DONE": a local checkbox (NOW: in progress); "GLATER" /
+// "GNOW" / "GDONE": a global note todo. The old boxes are still read: "[ ]" / "[x]" / "[X]" a local checkbox, "{ }" /
+// "{x}" / "{X}" a global todo; "[>]" (job 330, no Logseq keyword) a local checkbox carried to the next meeting.
+const TaskRe = /^(?:(G?)(LATER|NOW|DONE)|\[([ xX>])\]|\{([ xX])\})(?: |$)/;
 
-// Soft line breaks stay line breaks (the text keeps its wrapping), and "[ ] " / "[x] " / "{ } " / "{x} " at the
-// start of a list item's first paragraph becomes the item's checked and kind attributes.
+// The task attrs a TaskRe match stands for.
+function taskMeta(match) {
+  if (match[2] !== undefined) {
+    return { checked: match[2] === "DONE", kind: match[1] === "G" ? "global" : "local", now: match[2] === "NOW" };
+  }
+  if (match[3] === ">") {
+    return { checked: false, kind: "carry", now: false };
+  }
+  const local = match[3] !== undefined;
+  return { checked: (local ? match[3] : match[4]) !== " ", kind: local ? "local" : "global", now: false };
+}
+
+// Soft line breaks stay line breaks (the text keeps its wrapping), and a task keyword or box and its space at the
+// start of a list item's first paragraph becomes the item's checked, kind and now attributes.
 function tidy(tokens) {
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
@@ -324,11 +337,7 @@ function tidy(tokens) {
       const first = children[0];
       const match = first && first.type === "text" ? TaskRe.exec(first.content) : null;
       if (match) {
-        const local = match[1] !== undefined;
-        const carry = match[1] === ">";
-        token.meta = carry
-          ? { checked: false, kind: "carry" }
-          : { checked: (local ? match[1] : match[2]) !== " ", kind: local ? "local" : "global" };
+        token.meta = taskMeta(match);
         first.content = first.content.slice(match[0].length);
       }
     }
@@ -610,8 +619,8 @@ const parser = new MarkdownParser(schema, tokenizer, {
   blockquote: { block: "blockquote" },
   paragraph: { block: "paragraph" },
   list_item: { block: "list_item", getAttrs: tok => tok.meta && typeof tok.meta.checked === "boolean"
-    ? { checked: tok.meta.checked, kind: tok.meta.kind }
-    : { checked: null, kind: null } },
+    ? { checked: tok.meta.checked, kind: tok.meta.kind, now: tok.meta.now === true }
+    : { checked: null, kind: null, now: false } },
   bullet_list: { block: "bullet_list", getAttrs: (_, tokens, i) => ({ tight: listIsTight(tokens, i) }) },
   ordered_list: { block: "ordered_list", getAttrs: (tok, tokens, i) => ({ order: +tok.attrGet("start") || 1, tight: listIsTight(tokens, i) }) },
   heading: { block: "heading", getAttrs: tok => ({ level: +tok.tag.slice(1) }) },
@@ -637,17 +646,17 @@ const parser = new MarkdownParser(schema, tokenizer, {
   mention: { node: "mention", getAttrs: tok => ({ raw: tok.content, name: tok.meta.name }) },
 });
 
+// Job 602: a task item is written with its Logseq keyword (a global one with "G" in front); only a carried item keeps
+// its box "[>]", which has no keyword.
 function taskPrefix(item) {
   if (item.attrs.checked === null) {
     return "";
   }
-  if (item.attrs.kind === "global") {
-    return item.attrs.checked ? "{x} " : "{ } ";
-  }
   if (item.attrs.kind === "carry" && !item.attrs.checked) {
     return "[>] ";
   }
-  return item.attrs.checked ? "[x] " : "[ ] ";
+  const keyword = item.attrs.checked ? "DONE" : item.attrs.now ? "NOW" : "LATER";
+  return (item.attrs.kind === "global" ? "G" : "") + keyword + " ";
 }
 
 const base = defaultMarkdownSerializer.nodes;

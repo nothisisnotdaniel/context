@@ -127,20 +127,20 @@ public sealed class EditorTodoMoveBundleTests : IClassFixture<EditorBundle>
     [Fact]
     public void Picker_InsertsInOneUndoStep()
     {
-        JsonElement result = Call("todoMoveJson", "- [ ] Call Bob [=>my p\n", "[=>my p", Targets("Plan", "My Page"), "Enter");
+        JsonElement result = Call("todoMoveJson", "- LATER Call Bob [=>my p\n", "[=>my p", Targets("Plan", "My Page"), "Enter");
 
         Assert.Equal("my p", result.GetProperty("range").GetProperty("query").GetString());
-        Assert.Equal("- [ ] Call Bob [=>My Page] \n", result.GetProperty("markdown").GetString());
-        Assert.Equal("- [ ] Call Bob [=>my p\n", result.GetProperty("undo").GetString());
+        Assert.Equal("- LATER Call Bob [=>My Page] \n", result.GetProperty("markdown").GetString());
+        Assert.Equal("- LATER Call Bob [=>my p\n", result.GetProperty("undo").GetString());
     }
 
     [Theory]
-    [InlineData("- [x] Call Bob [=>P\n")]
-    [InlineData("- { } Call Bob [=>P\n")]
+    [InlineData("- DONE Call Bob [=>P\n")]
+    [InlineData("- GLATER Call Bob [=>P\n")]
     [InlineData("- Call Bob [=>P\n")]
     [InlineData("Call Bob [=>P\n")]
-    [InlineData("- [ ] Call Bob `[=>P`\n")]
-    [InlineData("```\n- [ ] Call Bob [=>P\n```\n")]
+    [InlineData("- LATER Call Bob `[=>P`\n")]
+    [InlineData("```\n- LATER Call Bob [=>P\n```\n")]
     public void Picker_ClosedOutsideOpenLocalTasks(string markdown)
     {
         JsonElement result = Call("todoMoveJson", markdown, "[=>P", Targets("Plan"), null);
@@ -152,11 +152,11 @@ public sealed class EditorTodoMoveBundleTests : IClassFixture<EditorBundle>
     [Fact]
     public void ApplyTodoMovesText_RemovesTheMovedLines()
     {
-        string moves = "{\"lines\":[[2,\"- [ ] a [=>P]\"],[4,\"- [ ] gone [=>P]\"]]}";
+        string moves = "{\"lines\":[[2,\"- LATER a [=>P]\"],[4,\"- LATER gone [=>P]\"]]}";
         Assert.Equal(
-            "# A\n\n  - child\n- [ ] a [=>P]\ntyped\n",
-            Call2("applyTodoMovesText", "# A\n\n- [ ] a [=>P]\n  - child\n- [ ] a [=>P]\ntyped\n", moves));
-        Assert.Equal("x\r\n", Call2("applyTodoMovesText", "x\r\n- [ ] a [=>P]\r\n", moves));
+            "# A\n\n  - child\n- LATER a [=>P]\ntyped\n",
+            Call2("applyTodoMovesText", "# A\n\n- LATER a [=>P]\n  - child\n- LATER a [=>P]\ntyped\n", moves));
+        Assert.Equal("x\r\n", Call2("applyTodoMovesText", "x\r\n- LATER a [=>P]\r\n", moves));
         Assert.Equal("null", bundle.Json("ContextEditor.applyTodoMovesText(\"x\", \"{bad\")"));
         Assert.Equal("null", bundle.Json("ContextEditor.applyTodoMovesText(\"x\", \"{\\\"lines\\\":[[-1,\\\"x\\\"]]}\")"));
     }

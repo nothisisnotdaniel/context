@@ -96,5 +96,10 @@ Read this before you touch sensitive (sealed) notes: the file format, the keys, 
     deleted `.md` (disk, backups), text in process and web-view memory while a note is open. Losing both the machine key and the recovery file (or its
     password) loses the notes. A second machine is enrolled with the recovery file; notes it creates are not readable
     on the first machine.
+  - **Logseq-notation backup** (job 602): the one-off todo migration (run by the desktop app only, never by the
+    command line) copies every note it changes, as plain text, to `.migrations/todo-logseq-backup/` in the data folder
+    (files `0600`, see [storage.md](storage.md)). Marking such a note sensitive later, or deleting it, does not touch
+    its old plain copy there: its earlier text stays readable on disk until that folder is deleted. Delete
+    `.migrations/todo-logseq-backup/` once you are happy with the migration.
   - **Manual checks (no test can cover them):** on macOS and on Windows run setup, mark, open (the OS prompt
     appears), lock, restart, restore from the `.pfx`.

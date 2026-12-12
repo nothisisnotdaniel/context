@@ -55,10 +55,12 @@ public sealed class TodoMoveMarkerTests
     }
 
     [Theory]
-    [InlineData("- [ ] Call Bob [=>A]", "- [ ] Call Bob")]
-    [InlineData("  * [ ] Call Bob  [=>A]  \r", "  * [ ] Call Bob")]
-    [InlineData("- [x] done [=>A]", "- [x] done")]
-    [InlineData("- [ ] no marker\r", "- [ ] no marker")]
+    [InlineData("- LATER Call Bob [=>A]", "- LATER Call Bob")]
+    [InlineData("  * LATER Call Bob  [=>A]  \r", "  * LATER Call Bob")]
+    [InlineData("- DONE done [=>A]", "- DONE done")]
+    [InlineData("- LATER no marker\r", "- LATER no marker")]
+    [InlineData("- GNOW global [=>A]", "- GNOW global")]
+    [InlineData("- [ ] old box [=>A]", "- [ ] old box")]
     [InlineData("plain [=>A]", "plain [=>A]")]
     public void Unmarked(string line, string expected) => Assert.Equal(expected, TodoMoveMarker.Unmarked(line));
 }

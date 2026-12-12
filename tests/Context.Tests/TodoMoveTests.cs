@@ -48,17 +48,23 @@ public sealed class TodoMoveTests : IDisposable
         return line;
     }
 
-    // AC-1: only open local checkbox lines outside fences with text before the marker; the moved line is "- [ ] text".
+    // AC-1: only open local checkbox lines (LATER or NOW, job 602) outside fences with text before the marker; the moved
+    // line is "- LATER text" or "- NOW text". An old "- [ ]" box is no checkbox any more.
     [Fact]
     public void Find_OnlyOpenLocalCheckboxes()
     {
-        string text = "# A\r\n- [ ] Call  Bob [=>P Q]\r\n- [x] a [=>P]\r\n- { } b [=>P]\r\n- [>] c [=>P]\r\n- d [=>P]\r\n"
-            + "```\r\n- [ ] e [=>P]\r\n```\r\n  * [ ] nested [=>@next]\r\n- [ ]  [=>P]\r\n- [ ] f [=>P] due:2026-12-20\r\n";
+        string text = "# A\r\n- LATER Call  Bob [=>P Q]\r\n- DONE a [=>P]\r\n- GLATER b [=>P]\r\n- [>] c [=>P]\r\n- d [=>P]\r\n"
+            + "```\r\n- LATER e [=>P]\r\n```\r\n  * LATER nested [=>@next]\r\n- LATER  [=>P]\r\n- LATER f [=>P] due:2026-12-20\r\n"
+            + "- NOW g [=>P]\r\n- [ ] old [=>P]\r\n";
 
         IReadOnlyList<TodoMoveLine> found = TodoMove.Find(text);
 
         Assert.Equal(
-            [(1, "- [ ] Call  Bob [=>P Q]", "- [ ] Call  Bob", "P Q"), (9, "  * [ ] nested [=>@next]", "- [ ] nested", "")],
+            [
+                (1, "- LATER Call  Bob [=>P Q]", "- LATER Call  Bob", "P Q"),
+                (9, "  * LATER nested [=>@next]", "- LATER nested", ""),
+                (12, "- NOW g [=>P]", "- NOW g", "P"),
+            ],
             found.Select(f => (f.Index, f.Raw, f.Moved, f.Target.Name)));
         Assert.Equal(nameof(TodoMoveLine), found[0].ToString());
     }
@@ -67,7 +73,7 @@ public sealed class TodoMoveTests : IDisposable
     [Fact]
     public void Find_AtMostTwenty()
     {
-        string text = string.Concat(Enumerable.Range(0, 25).Select(i => $"- [ ] t{i} [=>P]\n"));
+        string text = string.Concat(Enumerable.Range(0, 25).Select(i => $"- LATER t{i} [=>P]\n"));
         Assert.Equal(Enumerable.Range(0, 20), TodoMove.Find(text).Select(f => f.Index));
     }
 
@@ -80,11 +86,11 @@ public sealed class TodoMoveTests : IDisposable
         Assert.Equal(expected, TodoMove.Without(text, indexes));
 
     [Theory]
-    [InlineData("", "- [ ] x\n")]
-    [InlineData("a", "a\n- [ ] x\n")]
-    [InlineData("a\n", "a\n- [ ] x\n")]
+    [InlineData("", "- LATER x\n")]
+    [InlineData("a", "a\n- LATER x\n")]
+    [InlineData("a\n", "a\n- LATER x\n")]
     public void Appended_AddsTheLineLast(string text, string expected) =>
-        Assert.Equal(expected, TodoMove.Appended(text, "- [ ] x"));
+        Assert.Equal(expected, TodoMove.Appended(text, "- LATER x"));
 
     // AC-2: the exact name first, then one ignoring case.
     [Fact]
@@ -181,13 +187,14 @@ public sealed class TodoMoveTests : IDisposable
     [Fact]
     public void CarryFilter_LeavesOutTheMovedTodos()
     {
-        Func<string, bool> keep = TodoMove.CarryFilter([Line("- [ ] Call Bob [=>@next]")]);
+        Func<string, bool> keep = TodoMove.CarryFilter([Line("- LATER Call Bob [=>@next]")]);
 
-        Assert.False(keep("- [ ] Call Bob [=>@next]"));
-        Assert.False(keep("- [ ] Call Bob"));
-        Assert.False(keep("  * [ ] Call Bob  "));
-        Assert.True(keep("- [ ] Call Bobby"));
-        Assert.True(keep("- [ ] Other"));
+        Assert.False(keep("- LATER Call Bob [=>@next]"));
+        Assert.False(keep("- LATER Call Bob"));
+        Assert.False(keep("  * LATER Call Bob  "));
+        Assert.True(keep("- LATER Call Bobby"));
+        Assert.True(keep("- NOW Call Bob"));
+        Assert.True(keep("- LATER Other"));
     }
 
     // AC-5: Ensure leaves the moved todo out of the created note's From last time; the other open todo is carried.
@@ -196,16 +203,16 @@ public sealed class TodoMoveTests : IDisposable
     {
         WriteNote("Meetings", "# Meetings\n");
         WriteNote("Meetings/Standup", "# Standup\n");
-        WriteNote("Meetings/Standup/2026-10-29", "# 2026-10-29\n\n- [ ] Call Bob [=>@next]\n- [ ] Other\n");
+        WriteNote("Meetings/Standup/2026-10-29", "# 2026-10-29\n\n- LATER Call Bob [=>@next]\n- LATER Other\n");
         NoteStore notes = new NoteStore(root);
         Appointment next = new Appointment("Standup", null, new DateTime(2026, 11, 5, 9, 0, 0), new DateTime(2026, 11, 5, 9, 30, 0), false);
 
         MeetingNoteResult result = MeetingNote.Ensure(
-            notes, next, keepCarried: TodoMove.CarryFilter([Line("- [ ] Call Bob [=>@next]")]));
+            notes, next, keepCarried: TodoMove.CarryFilter([Line("- LATER Call Bob [=>@next]")]));
 
         string text = File.ReadAllText(Path.Combine(root, "Meetings", "Standup", "2026-11-05.md"));
         Assert.Equal("Meetings/Standup/2026-11-05", result.Name);
-        Assert.Contains("- [ ] Other", text, StringComparison.Ordinal);
+        Assert.Contains("- LATER Other", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Call Bob", text, StringComparison.Ordinal);
     }
 
@@ -213,7 +220,7 @@ public sealed class TodoMoveTests : IDisposable
     [Fact]
     public void StatusText()
     {
-        TodoMoveLine line = Line("- [ ] x [=>P]");
+        TodoMoveLine line = Line("- LATER x [=>P]");
         Assert.Null(TodoMove.StatusText(null, out _));
         Assert.Null(TodoMove.StatusText(new TodoMoveEdits("", [], [], []), out _));
 
