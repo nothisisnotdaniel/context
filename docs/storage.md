@@ -238,7 +238,8 @@ Read this before you change how notes, subpages, templates, attachments or todos
     rewrites each bullet line's old box (`TodoNotation.ConvertLine`: `[ ]` -> `LATER`, `[x]`/`[X]` -> `DONE`, `{ }` ->
     `GLATER`, `{x}`/`{X}` -> `GDONE`, followed by a space or the line end; topic lines included; `[>]` and numbered
     lines stay); record `<root>/.migrations/todo-logseq` (first line `todo-logseq`); report `Changed <n> todo line(s)
-    in <m> note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/` plus the `SkippedText` lines.
+    in <m> note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/; delete that folder once you're
+    happy with the result.` plus the `SkippedText` lines.
     **Backup** (round 2): every note is read and converted first; then the bytes of every note about to change are
     copied, byte for byte, to `<root>/.migrations/todo-logseq-backup/<note path relative to root>` (`.md`, sub pages
     in their folders; folders 0700, files 0600 via `PrivateFile`; an existing copy from a failed run is deleted and

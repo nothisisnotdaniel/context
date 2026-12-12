@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Context;
 
@@ -405,9 +406,9 @@ internal static class TodoMarkerConversion
     // Deletes the empty file the backup created at a place it must not write to (at its real path, read from its
     // handle). With a reader that removes by handle (the desktop) it is unlinked through its folder's handle while
     // still open, and only when that entry is still this file. Without one (Core's managed reader, the CLI on Linux:
-    // Core has no native calls) it is deleted by name after the close, only when it is no link and empty; a folder
-    // swapped in that short window can steer that delete to another empty file of the same user. Best effort: the
-    // backup has failed either way.
+    // Core has no native calls) the copy's identity (mount id and inode, RealPathReader.Identity) is kept before the
+    // close; the name is then opened again and deleted only when it is no link, is empty and is still that file. Where
+    // no identity can be read the empty file stays. Best effort: the backup has failed either way.
     private static void RemoveStray(RealPathReader realPaths, FileStream copy, string path)
     {
         try
@@ -418,11 +419,18 @@ internal static class TodoMarkerConversion
                 return;
             }
 
+            string? identity = RealPathReader.Identity(copy.SafeFileHandle);
+            // Closed before the delete by name: Windows can't delete a file while any handle lacks FileShare.Delete.
             copy.Dispose();
-            FileInfo stray = new FileInfo(path);
-            if (stray.Exists && stray.LinkTarget is null && stray.Length == 0)
+            if (identity is null || new FileInfo(path).LinkTarget is not null)
             {
-                stray.Delete();
+                return;
+            }
+
+            using SafeFileHandle again = File.OpenHandle(path);
+            if (RandomAccess.GetLength(again) == 0 && RealPathReader.Identity(again) == identity)
+            {
+                File.Delete(path);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

@@ -27,11 +27,12 @@ internal static class TodoNotationMigration
     /// <summary>The backup folder's path in the data folder <paramref name="root"/>.</summary>
     public static string BackupPath(string root) => Path.Combine(root, TodoMarkerConversion.FolderName, BackupName);
 
-    /// <summary>The report when lines were changed; it names the backup folder.</summary>
+    /// <summary>The report when lines were changed; it names the backup folder and says it can be deleted.</summary>
     public static string ChangedText(int lines, int notes) =>
         $"Changed {lines.ToString(CultureInfo.InvariantCulture)} todo line(s) in "
         + $"{notes.ToString(CultureInfo.InvariantCulture)} note(s) to Logseq notation. "
-        + $"Originals in {TodoMarkerConversion.FolderName}/{BackupName}/";
+        + $"Originals in {TodoMarkerConversion.FolderName}/{BackupName}/; delete that folder once you're happy with "
+        + "the result.";
 
     /// <summary>The report when the notes could not be copied to the backup folder, so no note was changed.</summary>
     public static string BackupFailedText =>

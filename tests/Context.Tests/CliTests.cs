@@ -3225,7 +3225,8 @@ public sealed class CliTests : IDisposable
         Assert.Equal(
             [
                 "Changed 3 todo line(s) in 2 note(s) to - { }.",
-                "Changed 3 todo line(s) in 2 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/",
+                "Changed 3 todo line(s) in 2 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/; "
+                    + "delete that folder once you're happy with the result.",
             ],
             first.ErrLines);
         Assert.Equal("- GLATER call Anna\n- GDONE old\n", Read("Meeting.md"));
@@ -3253,7 +3254,8 @@ public sealed class CliTests : IDisposable
         Assert.Equal((0, "-\tcall Anna\tMeeting\n"), (first.Code, first.Out));
         Assert.Equal(
             [
-                "Changed 2 todo line(s) in 1 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/",
+                "Changed 2 todo line(s) in 1 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/; "
+                    + "delete that folder once you're happy with the result.",
                 "Can't convert the todos in Odd.",
             ],
             first.ErrLines);

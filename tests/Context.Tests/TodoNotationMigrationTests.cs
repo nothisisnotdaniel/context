@@ -72,7 +72,8 @@ public sealed class TodoNotationMigrationTests : IDisposable
         Assert.Equal(Utf8(before, bom: true), kept);
         Assert.Empty(history.Versions(Note("C")));
         Assert.Equal(
-            ["Changed 10 todo line(s) in 2 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/"],
+            ["Changed 10 todo line(s) in 2 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/; "
+                + "delete that folder once you're happy with the result."],
             TodoNotationMigration.Report(result, name => name));
     }
 
@@ -170,7 +171,8 @@ public sealed class TodoNotationMigrationTests : IDisposable
         Assert.Equal(Utf8("- LATER two\n"), File.ReadAllBytes(PathOf("Small")));
         Assert.Equal(
             [
-                "Changed 1 todo line(s) in 1 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/",
+                "Changed 1 todo line(s) in 1 note(s) to Logseq notation. Originals in .migrations/todo-logseq-backup/; "
+                    + "delete that folder once you're happy with the result.",
                 "Can't convert the todos in Big.",
             ],
             TodoNotationMigration.Report(result, name => name));
@@ -442,10 +444,11 @@ public sealed class TodoNotationMigrationTests : IDisposable
         Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
     }
 
-    // PR #33 nit (pr-nits review-security 1): when the open copy's real path, read from its handle, is not the
-    // expected one, the backup fails before any note byte is written and the empty file it made there is removed.
+    // PR #33 nit (pr-nits review-security 1, round 7): when the open copy's real path is not the expected one the
+    // backup fails before any note byte is written; a file at the reported path that is not the copy itself (another
+    // identity) is never deleted by name.
     [Fact]
-    public void Run_CopyRealPathElsewhere_FailsAndRemovesTheEmptyFile()
+    public void Run_CopyRealPathElsewhere_FailsAndKeepsAFileThatIsNotTheCopy()
     {
         string outside = Path.Combine(root, "outside-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(outside);
@@ -461,9 +464,31 @@ public sealed class TodoNotationMigrationTests : IDisposable
             TodoNotationMigration.RecordName, TodoNotation.Convert, TodoNotationMigration.BackupName, elsewhere);
 
         Assert.True(result.BackupFailed);
-        Assert.False(File.Exists(stray));
+        Assert.True(File.Exists(stray));
         Assert.Equal(Utf8("- [ ] one\n"), File.ReadAllBytes(PathOf("A")));
         Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
+    }
+
+    // Round 7: the empty copy itself, reported at an unexpected real path, is deleted by name only when its identity
+    // can be read (Linux with an fdinfo "ino" line) and still matches; elsewhere it stays.
+    [Fact]
+    public void Run_CopyItselfAtUnexpectedRealPath_DeletedOnlyWithIdentity()
+    {
+        Write("A", Utf8("- [ ] one\n"));
+        string copy = Path.Combine(TodoNotationMigration.BackupPath(root), "A.md");
+        RealPathReader wrongRoot = new RealPathReader(folder => folder + "-elsewhere", _ => copy);
+        bool identity;
+        using (Microsoft.Win32.SafeHandles.SafeFileHandle probe = File.OpenHandle(PathOf("A")))
+        {
+            identity = RealPathReader.Identity(probe) is not null;
+        }
+
+        TodoMarkerConversionResult result = TodoMarkerConversion.Run(store, history, () => Now, null,
+            TodoNotationMigration.RecordName, TodoNotation.Convert, TodoNotationMigration.BackupName, wrongRoot);
+
+        Assert.True(result.BackupFailed);
+        Assert.Equal(!identity, File.Exists(copy));
+        Assert.Equal(Utf8("- [ ] one\n"), File.ReadAllBytes(PathOf("A")));
     }
 
     // PR #33 nit (pr-nits review-security 1): a reader that removes by handle gets the open copy and its real path,

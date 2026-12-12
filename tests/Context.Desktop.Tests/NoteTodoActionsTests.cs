@@ -71,7 +71,7 @@ public sealed class NoteTodoActionsTests : IDisposable
         Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
         Assert.Equal(
             "Changed 2 todo line(s) in 1 note(s) to - { }. Changed 2 todo line(s) in 1 note(s) to Logseq notation. "
-            + "Originals in .migrations/todo-logseq-backup/",
+            + "Originals in .migrations/todo-logseq-backup/; delete that folder once you're happy with the result.",
             result.Text);
         Assert.Same(result, state.TakeConversion());
         Assert.Null(state.TakeConversion());

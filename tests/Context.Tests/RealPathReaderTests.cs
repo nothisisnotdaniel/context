@@ -71,4 +71,34 @@ public sealed class RealPathReaderTests : IDisposable
         Assert.False(reader.CanRemoveCreated);
         Assert.Throws<IOException>(() => reader.RemoveCreated(handle, "x"));
     }
+
+    // Round 7: the managed identity is the same for two handles on one file, differs for another file, and is null
+    // off Linux.
+    [Fact]
+    public void Identity_SameFileOnly()
+    {
+        string a = Path.Combine(root, "real", "a.md");
+        string b = Path.Combine(root, "real", "b.md");
+        File.WriteAllText(a, "");
+        File.WriteAllText(b, "");
+        using Microsoft.Win32.SafeHandles.SafeFileHandle first = File.OpenHandle(a);
+        using Microsoft.Win32.SafeHandles.SafeFileHandle second = File.OpenHandle(a);
+        using Microsoft.Win32.SafeHandles.SafeFileHandle other = File.OpenHandle(b);
+
+        string? id = RealPathReader.Identity(first);
+
+        if (!OperatingSystem.IsLinux())
+        {
+            Assert.Null(id);
+            return;
+        }
+
+        if (id is null)
+        {
+            return;
+        }
+
+        Assert.Equal(id, RealPathReader.Identity(second));
+        Assert.NotEqual(id, RealPathReader.Identity(other));
+    }
 }

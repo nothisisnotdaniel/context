@@ -75,6 +75,37 @@ internal sealed class RealPathReader
                 OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The identity of the open file <paramref name="handle"/> (its mount id and inode, from
+    /// <c>/proc/self/fdinfo</c>, managed code), or <c>null</c> where that can't be read: off Linux, and on Linux
+    /// kernels before 5.14, whose fdinfo has no <c>ino</c> line.
+    /// </summary>
+    internal static string? Identity(SafeFileHandle handle)
+    {
+        if (!OperatingSystem.IsLinux() || handle.IsInvalid || handle.IsClosed)
+        {
+            return null;
+        }
+
+        string info = "/proc/self/fdinfo/"
+            + handle.DangerousGetHandle().ToInt64().ToString(CultureInfo.InvariantCulture);
+        string? mount = null;
+        string? inode = null;
+        foreach (string line in System.IO.File.ReadLines(info))
+        {
+            if (line.StartsWith("mnt_id:", StringComparison.Ordinal))
+            {
+                mount = line["mnt_id:".Length..].Trim();
+            }
+            else if (line.StartsWith("ino:", StringComparison.Ordinal))
+            {
+                inode = line["ino:".Length..].Trim();
+            }
+        }
+
+        return mount is null || inode is null ? null : mount + ":" + inode;
+    }
+
     private static string LinuxFile(SafeFileHandle handle)
     {
         string link = "/proc/self/fd/" + handle.DangerousGetHandle().ToInt64().ToString(CultureInfo.InvariantCulture);
