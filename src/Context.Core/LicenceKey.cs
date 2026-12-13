@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 namespace Context;
 
 /// <summary>
-/// The contents of a verified Suite Pro licence key. Only <see cref="LicenceKey.TryVerify"/> makes one,
+/// The contents of a verified Context Pro licence key. Only <see cref="LicenceKey.TryVerify"/> makes one,
 /// so every instance comes from a token whose signature matched a known key.
 /// </summary>
 internal sealed class Licence
@@ -63,7 +63,7 @@ internal sealed class LicenceCheck
 }
 
 /// <summary>
-/// The Suite Pro licence key format, verify only (signing lives in the issuer tool, never here):
+/// The Context Pro licence key format, verify only (signing lives in the issuer tool, never here):
 /// <c>CTX1-&lt;base64url(payload)&gt;.&lt;base64url(signature)&gt;</c>, no padding, at most
 /// <see cref="MaxLength"/> characters. The payload is UTF-8 JSON with exactly the properties
 /// <c>v</c>, <c>kid</c>, <c>lid</c>, <c>name</c>, <c>ed</c>, <c>until</c> and <c>issued</c>; the signature is

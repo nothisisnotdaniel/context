@@ -6,8 +6,9 @@ using System.Text;
 namespace Context;
 
 /// <summary>
-/// The Suite Pro licence on macOS: the Keychain generic password service <see cref="LicenceStoreNames.MacService"/>,
-/// account <see cref="LicenceStoreNames.MacAccount"/> (names that never change), without unsafe code. A new item gets its own access list
+/// A Pro licence item on macOS: the Keychain generic password of the given service
+/// (<see cref="LicenceStoreNames.MacService"/>, or <see cref="LicenceStoreNames.OldMacService"/> for the move), account
+/// <see cref="LicenceStoreNames.MacAccount"/>, without unsafe code. A new item gets its own access list
 /// trusting only the running apphost; through the shared <c>dotnet</c> host nothing is stored. Every message is fixed
 /// and never holds the key.
 /// </summary>
@@ -33,11 +34,14 @@ internal sealed class MacLicenceStore : ILicenceStore
     private const string ReadFailed = "The macOS Keychain could not be read.";
     private const string SaveFailed = "The item could not be saved in the macOS Keychain.";
 
+    private readonly string service;
     private readonly string? trustedPath;
 
+    /// <param name="service">The Keychain service of the item.</param>
     /// <param name="processPath">The running executable (<see cref="Environment.ProcessPath"/>).</param>
-    public MacLicenceStore(string? processPath)
+    public MacLicenceStore(string service, string? processPath)
     {
+        this.service = service;
         trustedPath = TrustedApplicationPath(processPath);
     }
 
@@ -47,7 +51,7 @@ internal sealed class MacLicenceStore : ILicenceStore
 
     public string? Read()
     {
-        byte[]? bytes = ReadItem(LicenceStoreNames.MacService, LicenceStoreNames.MacAccount, LicenceKey.MaxLength * 4);
+        byte[]? bytes = ReadItem(service, LicenceStoreNames.MacAccount, LicenceKey.MaxLength * 4);
         if (bytes is null)
         {
             return null;
@@ -71,10 +75,10 @@ internal sealed class MacLicenceStore : ILicenceStore
             throw new LicenceStoreException(SharedHostRefused);
         }
 
-        Replace(LicenceStoreNames.MacService, LicenceStoreNames.MacAccount, Encoding.UTF8.GetBytes(key), trustedPath);
+        Replace(service, LicenceStoreNames.MacAccount, Encoding.UTF8.GetBytes(key), trustedPath);
     }
 
-    public bool Delete() => DeleteItems(LicenceStoreNames.MacService, LicenceStoreNames.MacAccount);
+    public bool Delete() => DeleteItems(service, LicenceStoreNames.MacAccount);
 
     /// <summary>
     /// The path the item's access list may trust: the running executable with symlinks resolved, or <c>null</c> when it

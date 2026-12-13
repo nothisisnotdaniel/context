@@ -8,7 +8,7 @@
    is a bearer secret: it is typed into a password field that has no value, kept in one field of this component
    until it is saved or the panel closes, handed only to DesktopActions and never rendered back; what is shown is
    the masked link from DesktopState.CalendarLinkSetting. Every section reloads whenever the state changes.
-   Suite Pro (job 367) comes last: DesktopState.ProStatus is loaded on its own (a Keychain prompt may hold it), the key
+   Context Pro (job 367) comes last: DesktopState.ProStatus is loaded on its own (a Keychain prompt may hold it), the key
    is typed into a password field with no value that is built anew after an activation, and ProFocusRequest moves the
    focus to its heading (Main's OpenProSettings). Version (job 396) comes after it: the running version, whether this copy
    updates itself and from which channel, and this start's update outcome from the optional UpdateStatus service,
@@ -467,7 +467,7 @@
     // Job 455: the id of this section's latest result in the status bar.
     private long resultId;
 
-    // Suite Pro (job 367).
+    // Context Pro (job 367).
     private ProView? pro;
     private int proRequest;
     private string typedKey = string.Empty;
@@ -488,7 +488,9 @@
     [Parameter]
     public EventCallback OnClose { get; set; }
 
-    /// <summary>Raised (a higher number each time) when the Suite Pro heading should get the focus, so it scrolls into view.</summary>
+    /// <summary>
+    /// Raised (a higher number each time) when the Context Pro heading should get the focus, so it scrolls into view.
+    /// </summary>
     [Parameter]
     public int ProFocusRequest { get; set; }
 

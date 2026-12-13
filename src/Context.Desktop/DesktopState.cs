@@ -103,8 +103,10 @@ internal sealed class DesktopState
         bool? isMac = null,
         ICommitLog? commitLog = null,
         Pro? pro = null,
-        LicenceActivationFile? activationFile = null)
+        LicenceActivationFile? activationFile = null,
+        ILicenceStore? oldLicenceStore = null)
     {
+        OldLicenceStore = oldLicenceStore;
         Pro = pro ?? new Pro(new UnsupportedLicenceStore(), LicencePublicKeys.Embedded(), LicenceRevocations.Embedded(), null);
         ActivationFile = activationFile;
         IsMac = isMac ?? OperatingSystem.IsMacOS();
@@ -2210,14 +2212,20 @@ internal sealed class DesktopState
         }
     });
 
-    /// <summary>The one Suite Pro gate (job 367); the actions write its store and clears its cache.</summary>
+    /// <summary>The one Context Pro gate (job 367); the actions write its store and clears its cache.</summary>
     public Pro Pro { get; }
+
+    /// <summary>
+    /// The old licence item (job 634), which the actions move into <see cref="Pro"/>'s store once at start and also
+    /// clear on a remove; <c>null</c> when there is none to move from.
+    /// </summary>
+    public ILicenceStore? OldLicenceStore { get; }
 
     /// <summary><c>SuitePro/activation.json</c>, shown only (never trusted); <c>null</c> when there is none to read.</summary>
     public LicenceActivationFile? ActivationFile { get; }
 
     /// <summary>
-    /// The Suite Pro state for Settings (job 367), off the calling thread, since reading a Keychain item another app wrote
+    /// The Context Pro state for Settings (job 367), off the calling thread, since reading a Keychain item
     /// may show the macOS prompt. The gate reads only the store; the activation file is read only for the
     /// <see cref="ProViewKind.FileOnly"/> hint. Never throws.
     /// </summary>

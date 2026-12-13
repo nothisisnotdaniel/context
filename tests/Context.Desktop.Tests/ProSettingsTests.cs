@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Components.Web;
 
 namespace Context.Tests;
 
-/// <summary>Job 367 AC-5 to AC-8: the Suite Pro section of Settings, the locked hint and Main's Open Settings.</summary>
+/// <summary>Job 367 AC-5 to AC-8: the Context Pro section of Settings, the locked hint and Main's Open Settings.</summary>
 public sealed class ProSettingsTests : IDisposable
 {
     // The status loads through Task.Run (a Keychain prompt may hold it), so no wait relies on bUnit's 1 s default.
@@ -31,7 +31,7 @@ public sealed class ProSettingsTests : IDisposable
 
         Assert.Equal("Version", cut.FindAll("h3").Last().TextContent);
         IElement heading = cut.FindAll("h3")[^2];
-        Assert.Equal("Suite Pro", heading.TextContent);
+        Assert.Equal("Context Pro", heading.TextContent);
         Assert.Equal("pro-heading", heading.Id);
         Assert.Equal("-1", heading.GetAttribute("tabindex"));
         IElement state = cut.Find("p.pro-state");
@@ -72,7 +72,7 @@ public sealed class ProSettingsTests : IDisposable
 
         IRenderedComponent<SettingsPanel> cut = await Show();
 
-        Assert.Equal("Suite Pro: <b>Ada</b> · updates until 2027-12-31.", cut.Find("p.pro-state").TextContent);
+        Assert.Equal("Context Pro: <b>Ada</b> · updates until 2027-12-31.", cut.Find("p.pro-state").TextContent);
         Assert.Empty(cut.FindAll("p.pro-state b"));
         Assert.DoesNotContain(token[LicenceKey.Prefix.Length..][..12], cut.Markup, StringComparison.Ordinal);
     }
@@ -132,10 +132,10 @@ public sealed class ProSettingsTests : IDisposable
         await StaleClick.ClickAsync(cut, "button.pro-activate");
 
         Bar.WaitForAssertion(() => Assert.Equal(
-            "Suite Pro activated for Ada Lovelace · updates until 2027-12-31.", data.StatusBar.Text), Wait);
+            "Context Pro activated for Ada Lovelace · updates until 2027-12-31.", data.StatusBar.Text), Wait);
         Assert.Equal("accent", data.StatusBar.Css);
         cut.WaitForAssertion(() => Assert.Equal(
-            "Suite Pro: Ada Lovelace · updates until 2027-12-31.", cut.Find("p.pro-state").TextContent), Wait);
+            "Context Pro: Ada Lovelace · updates until 2027-12-31.", cut.Find("p.pro-state").TextContent), Wait);
         Assert.Contains("accent", cut.Find("p.pro-state").ClassList);
         Assert.Equal(token, data.LicenceStore.Stored);
         Assert.True(File.Exists(ActivationPath));
@@ -157,7 +157,7 @@ public sealed class ProSettingsTests : IDisposable
         await TypeKey(cut, data.Licences.Token());
         await StaleClick.KeyDownAsync(cut, "input.pro-key", new KeyboardEventArgs { Key = "Enter" });
 
-        Bar.WaitForAssertion(() => Assert.StartsWith("Suite Pro activated for", data.StatusBar.Text, StringComparison.Ordinal), Wait);
+        Bar.WaitForAssertion(() => Assert.StartsWith("Context Pro activated for", data.StatusBar.Text, StringComparison.Ordinal), Wait);
     }
 
     [Theory]
@@ -204,7 +204,7 @@ public sealed class ProSettingsTests : IDisposable
 
         release.Set();
         await click;
-        Bar.WaitForAssertion(() => Assert.StartsWith("Suite Pro activated for Grace Hopper", data.StatusBar.Text, StringComparison.Ordinal), Wait);
+        Bar.WaitForAssertion(() => Assert.StartsWith("Context Pro activated for Grace Hopper", data.StatusBar.Text, StringComparison.Ordinal), Wait);
         Assert.False(cut.Find("input.pro-key").HasAttribute("disabled"));
     }
 
@@ -241,7 +241,7 @@ public sealed class ProSettingsTests : IDisposable
         Assert.Equal("Remove licence", remove.TextContent);
         await StaleClick.FireAsync(cut, () => cut.Find("button.pro-remove"), e => e.ClickAsync(new MouseEventArgs()));
 
-        Assert.Equal("Remove the Suite Pro licence from this computer?", cut.Find("[role=dialog] .question").TextContent);
+        Assert.Equal("Remove the Context Pro licence from this computer?", cut.Find("[role=dialog] .question").TextContent);
         Assert.Equal("Remove", cut.Find("[role=dialog] button.confirm").TextContent);
         await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
 
@@ -262,7 +262,7 @@ public sealed class ProSettingsTests : IDisposable
         await StaleClick.ClickAsync(cut, "button.pro-remove");
         await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
-        Bar.WaitForAssertion(() => Assert.Equal("Suite Pro licence removed from this computer.", data.StatusBar.Text), Wait);
+        Bar.WaitForAssertion(() => Assert.Equal("Context Pro licence removed from this computer.", data.StatusBar.Text), Wait);
         Assert.Equal("accent", data.StatusBar.Css);
         cut.WaitForAssertion(() => Assert.Equal("No Pro licence activated.", cut.Find("p.pro-state").TextContent), Wait);
         Assert.Empty(cut.FindAll("button.pro-remove"));
@@ -293,7 +293,7 @@ public sealed class ProSettingsTests : IDisposable
             .Add(h => h.OnOpenSettings, () => opened++));
 
         IElement line = cut.Find("p.pro-locked");
-        Assert.Equal("Meeting flow needs Suite Pro.", line.TextContent);
+        Assert.Equal("Meeting flow needs Context Pro.", line.TextContent);
         Assert.Equal(Pro.LockedHint("Meeting flow"), line.TextContent);
         IElement button = cut.Find("button.pro-open-settings");
         Assert.Equal("Open Settings", button.TextContent);
@@ -375,7 +375,7 @@ public sealed class ProSettingsTests : IDisposable
         {
             case "active":
                 data.LicenceStore.Stored = data.Licences.Token();
-                return ("Suite Pro: Ada Lovelace · updates until 2027-12-31.", "accent", true);
+                return ("Context Pro: Ada Lovelace · updates until 2027-12-31.", "accent", true);
             case "file-only":
                 new LicenceActivationFile(data.ActivationFolder).Write(
                     new Licence(TestLicences.KeyId, TestLicences.LicenceId, "Grace Hopper", new DateOnly(2027, 12, 31), TestLicences.BuildDate));
@@ -392,7 +392,7 @@ public sealed class ProSettingsTests : IDisposable
                 return ("This build has no build date, so Pro stays locked in it.", "yellow", true);
             case "unsupported":
                 data.LicenceStore.IsSupported = false;
-                return ("Suite Pro needs macOS or Windows.", "grey", false);
+                return ("Context Pro needs macOS or Windows.", "grey", false);
             default:
                 data.LicenceStore.Throws = true;
                 return ("Can't read the licence store.", "red", false);
