@@ -2066,6 +2066,61 @@ ul.search-pop-hits .line {
     min-width: 0;
 }
 
+/* Job 666: Settings' Graphs section, laid out like the repository folders. */
+.graph-list {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+}
+
+.graph-row {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+    padding: 2px 0;
+}
+
+.graph-row .graph-name {
+    flex: none;
+    font-weight: 600;
+}
+
+.graph-row .graph-folder {
+    flex: 1 1 12em;
+    min-width: 0;
+}
+
+.graph-row .graph-open,
+.graph-row .graph-saved,
+.graph-row .graph-switch,
+.graph-row .graph-remove {
+    flex: none;
+}
+
+.graph-entry {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.graph-entry .graph-name-field {
+    flex: 1 1 160px;
+    min-width: 0;
+}
+
+.graph-entry .graph-choose {
+    flex: none;
+}
+
+.graph-entry .graph-add {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    flex: none;
+}
+
 .repository-entry .repository-add {
     background: var(--accent-strong);
     border-color: var(--accent-strong);

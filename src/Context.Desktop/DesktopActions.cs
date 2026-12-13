@@ -609,6 +609,18 @@ internal sealed class DesktopActions
     /// <summary>The answer of <see cref="RemoveRepository"/>.</summary>
     public static string RepositoryRemovedText(string folder) => $"Removed {folder}.";
 
+    /// <summary>The answer of <see cref="RegisterGraph"/> (job 666).</summary>
+    public static string GraphAddedText(string name) => $"Added graph {DesktopText.OneLine(name)}.";
+
+    /// <summary>The answer of <see cref="UnregisterGraph"/>; the folder stays as it is.</summary>
+    public static string GraphRemovedText(string name) => $"Removed graph {DesktopText.OneLine(name)}. Its folder was not touched.";
+
+    /// <summary>The answer of <see cref="SwitchGraph"/>.</summary>
+    public static string GraphSwitchText(string name) => $"Context opens graph {DesktopText.OneLine(name)} next time.";
+
+    /// <summary>The refusal of <see cref="UnregisterGraph"/> for the graph this window opened.</summary>
+    public const string GraphOpenText = "The open graph can't be removed.";
+
     /// <summary>The red line when a note can't go under that parent (or can't take a subpage).</summary>
     public static string NoSubpagesText(string parent) => $"{parent} can't have subpages. Nothing was done.";
 
@@ -1411,6 +1423,32 @@ internal sealed class DesktopActions
     /// listed is Refused/<see cref="ActionReason.Missing"/>. Done: <see cref="RepositoryRemovedText"/>.
     /// </summary>
     public Task<ActionResult> RemoveRepository(string folder) => Run(() => RemoveRepositoryNow(folder));
+
+    /// <summary>
+    /// Registers the graph <paramref name="name"/> at <paramref name="path"/> in <c>graphs.json</c> (job 666,
+    /// <see cref="GraphRegistry.Register"/>): every refusal is its fixed text. Done: <see cref="GraphAddedText"/>. No
+    /// refresh: Settings reloads its own section.
+    /// </summary>
+    public Task<ActionResult> RegisterGraph(string name, string path) =>
+        Run(() => GraphChangeNow(GraphsOrNull()?.Register(name, path), GraphAddedText(name)), refresh: false);
+
+    /// <summary>
+    /// Removes the registered graph <paramref name="name"/> from <c>graphs.json</c> (job 666); its folder is not touched.
+    /// Refused for the open graph (<see cref="GraphOpenText"/>), the saved one, <c>default</c> and an unknown name.
+    /// Done: <see cref="GraphRemovedText"/>. No refresh.
+    /// </summary>
+    public Task<ActionResult> UnregisterGraph(string name) => Run(
+        () => string.Equals(name, state.ActiveGraph, StringComparison.OrdinalIgnoreCase)
+            ? Refused(ActionReason.Invalid, GraphOpenText)
+            : GraphChangeNow(GraphsOrNull()?.Unregister(name), GraphRemovedText(name)),
+        refresh: false);
+
+    /// <summary>
+    /// Saves <paramref name="name"/> as the graph the next start opens (job 666); the page then closes the window. Done:
+    /// <see cref="GraphSwitchText"/>. No refresh.
+    /// </summary>
+    public Task<ActionResult> SwitchGraph(string name) =>
+        Run(() => GraphChangeNow(GraphsOrNull()?.SaveChoice(name), GraphSwitchText(name)), refresh: false);
 
     /// <summary>
     /// Activates Context Pro (job 367): the key is trimmed, verified against this build's table and revocations, written
@@ -4914,6 +4952,18 @@ internal sealed class DesktopActions
             return Failed(ActionReason.WriteFailed, CreateFailedText);
         }
     }
+
+    private GraphRegistry? GraphsOrNull() => state.Graphs;
+
+    // A graph registry change as an action result: Done with done's text, a refusal or failure with the registry's
+    // fixed text (never an exception's).
+    private static ActionResult GraphChangeNow(GraphChange? change, string done) => change?.Kind switch
+    {
+        GraphChangeKind.Done => new ActionResult(ActionKind.Done, ActionReason.None, done),
+        GraphChangeKind.Refused => Refused(ActionReason.Invalid, change.Text),
+        GraphChangeKind.Failed => Failed(ActionReason.WriteFailed, change.Text),
+        _ => Refused(ActionReason.Unreadable, GraphRegistry.UnreadableText),
+    };
 
     private ActionResult AddRepositoryNow(string typed)
     {

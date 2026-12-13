@@ -7,8 +7,9 @@ Read this before you change a `context` command, its output, its exit codes or i
 - **Command line (scriptable):** `context <command> [args]` runs one command through `Cli`
   (`src/Context/Cli.cs`) and exits; no arguments is the usage error `No command given. Run 'context help'.`
   (exit code 2, the data folder is not created). `Cli(stdout, stderr,
-  folder, today, now, HttpMessageHandler, launcher)` (it takes no stdin and no environment, so no command can read
-  either) writes plain text only (results on stdout with `\n` line ends, tab-separated
+  folder, today, now, HttpMessageHandler, launcher)` (it takes no stdin and reads no environment, so no command can
+  read either; job 666: `Program.cs` reads `CONTEXT_GRAPH` and passes it as the init property `GraphVariable`, and
+  `folder` stays the app folder, see **Graphs** below) writes plain text only (results on stdout with `\n` line ends, tab-separated
   columns; errors on stderr), no markup and no prompt; `int Run(args)` never throws.
   Commands (matched ignoring case): `help`/`--help`/`-h` (never reads the folder), `version`/`--version` (prints
   `Context <version>` from `AppVersion.Current`: the assembly's informational version without `+...`; never reads the
@@ -108,3 +109,18 @@ Read this before you change a `context` command, its output, its exit codes or i
   without a due date, `null` when `done.md` is unreadable; `overdue` `null` when `todos.json` is unreadable). Names and order are a public contract (`CliJsonTests`, README). Errors stay text; with `help` or a
   write command it is a usage error before anything is read. `README.md` has PowerShell examples.
   - **Removed secret option (job 273):** an argument that starts with the removed secret option is a usage error in any position (ignoring case), checked before anything else, `--json`, `help` and `version` included: `That option was removed. Run 'context help'.`, exit 2, never echoed, the folder untouched.
+  - **Graphs (job 666, see [graphs.md](graphs.md)):** a leading `--graph <name>` (exact token ignoring case, only
+    before the command, once; `--json` is removed first) picks the graph. A second `--graph`, a missing name or a name
+    starting with `-` is the usage error `Type: context --graph <name> <command> with --graph once, before the command.`
+    (exit 2, nothing read). After the command it is no option. Without the flag `CONTEXT_GRAPH` (empty = unset), then
+    the saved choice in `graphs.json`, then `default` (the app folder) picks it. The graph is resolved after the
+    arguments were checked and before the command runs; every command that reads the data folder uses its root
+    (`Session.Root`). A failure is one stderr line, exit 1, and no other graph is used: `Unknown graph. Run 'context
+    graphs'.` (name not echoed), `Can't read graphs.json.` or `Can't open graph <name>: <reason>.`. `help` and
+    `version` never resolve a graph. `context graphs` lists `default\t<path>`, then each registered graph
+    `<name>\t<path>` in registry order (paths through `OneLine`), with a third column `saved` on the saved one; `--json`
+    prints one array `[{"name","path","saved"}]` (`saved` a bool; `CliJson.Array`). Any argument or a leading
+    `--graph` is the usage error `Type: context graphs [--json] with nothing else.`; an unreadable `graphs.json` is
+    `Can't read graphs.json.`, exit 1. It never creates the data folder. `item <n> --open` on a graph other than the
+    saved one is `The desktop app opens graph <saved>. Switch graphs there first.` (exit 1, no request written); the
+    request and the running lock stay in the app folder.

@@ -88,7 +88,9 @@ Every factory agent reads this file before working on Context. Keep it short and
   (`CreateNoteFromTemplate`), `ImportGraph`
   (`LogseqImport`), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
   notes `Seal`, `AddRecipient`,
-  `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`) appear only in `DesktopActions.cs` (exemptions:
+  `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`, and for graphs (job 666) `GraphRegistry`'s `Register`,
+  `Unregister` and `SaveChoice`) appear only in `DesktopActions.cs` (exemptions: `GraphStart.cs`'s one
+  `SaveChoice(GraphRegistry.DefaultName)` for `Open default`,
   `DotNetObjectReference.Create(` once in `EditorInterop.cs`, `ECDiffieHellman.Create(` in `SealedNote.cs`,
   `WindowsKeyStore.cs`, whose .NET calls change the certificate store and which names no Core store, `File.`,
   `Directory.` or `Path.`, and (PR #7) the editor file layer, which writes only for `DesktopActions`:
@@ -187,6 +189,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/note-history.md](docs/note-history.md): note versions and the history panel.
   - [docs/context-pro.md](docs/context-pro.md): the Context Pro licence.
   - [docs/cli.md](docs/cli.md): any `context` command, its output, options and exit codes.
+  - [docs/graphs.md](docs/graphs.md): graphs (several data folders): `graphs.json`, precedence, checks, desktop start.
   - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI and the release
     workflow.
   - [docs/layout.md](docs/layout.md): files in the solution, `src/Context.Core/` and `src/Context/`,

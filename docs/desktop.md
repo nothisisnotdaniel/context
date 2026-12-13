@@ -15,6 +15,19 @@ locations), over Core's `NoteFileEdit.cs` and `NoteReference.cs`. The journal (j
 `JournalFiles.cs` (the journal's bound directories), `JournalNoteLink.cs` (a listed note bound for the editor),
 `JournalOutlook.cs` (the journal's Outlook status and days), `wwwroot/journal.js`, and Core's `Journal.cs`
 (see [journal.md](journal.md)).
+Graphs (job 666, see [graphs.md](graphs.md)): `Program.cs` builds `GraphRegistry` on the app folder
+(`NoteStore.DefaultFolder()`) and calls `GraphStart.TryOpen()` before any store is built. `StartData(GraphResolution)`
+builds the stores, `DesktopState` (with `Graphs` and `ActiveGraph`), `DesktopActions`, the migrations, timers,
+`DataWatcher`, the screenshot watcher and `OpenRequestWatcher(appFolder)` on the graph root, and its owned objects are
+disposed after `app.Run()` (`GraphData`); `StartHotkeys` registers the hotkeys. `DesktopState` and `DesktopActions` are
+registered through factories that read the started `GraphData`. On success `StartData` runs before the window; on a
+failure the window shows `GraphPromptView` (`App.razor` gate, `PhotinoGraphPrompt`; in the window because Photino
+has no window for a native message box before `app.Run()` and exits when its first window closes; both components
+skip `Changed` once disposed and catch a failed fire-and-forget render), a `Task.Run` waits for
+`GraphStart.Ask`, then `Quit` closes the window or `Open default` runs `StartData`, sets the title and starts the
+hotkeys on the window's thread and opens `Main`; an exception there goes to the crash log as `graph-start`. The crash
+log, the `DesktopStartup` lock, `OpenRequestWatcher` and `UpdateLog` stay on the app folder. The title is
+`GraphStart.Title(name)`. `CloseGuard.Close()` saves unsaved edits (like the window's close) and then closes.
 On Windows (job 619) `RenameNew` opens the entry under the source folder handle with DELETE access, checks its
 identity and renames that handle with `NtSetInformationFile` (`FileRenameInformation`, target folder handle as
 `RootDirectory`, no replace), never a path; tests hook `[ThreadStatic] BeforeRenameStep` (leaf, `"open"` or
