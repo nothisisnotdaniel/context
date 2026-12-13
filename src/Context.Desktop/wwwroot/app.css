@@ -2689,6 +2689,25 @@ ul.search-pop-hits .line {
     margin-bottom: 8px;
 }
 
+/* 664: a pinned row shows a grab cursor; while a pinned note is dragged its children take no pointer events (so the
+   row's enter and leave fire once), and an inset accent line marks where it lands, with no layout shift. */
+ul.pinned-notes li.note,
+ul.pinned-notes li.note .name {
+    cursor: grab;
+}
+
+ul.pinned-notes.dragging li.note > * {
+    pointer-events: none;
+}
+
+ul.pinned-notes li.note.drop-before {
+    box-shadow: inset 0 2px 0 var(--accent-strong);
+}
+
+ul.pinned-notes li.note.drop-after {
+    box-shadow: inset 0 -2px 0 var(--accent-strong);
+}
+
 .note-list .note .pin-icon {
     align-self: center;
     color: var(--grey);

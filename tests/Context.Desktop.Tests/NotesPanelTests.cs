@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
@@ -1190,6 +1191,216 @@ public sealed class NotesPanelTests : IDisposable
         Bar.WaitForAssertion(() => Assert.Equal(string.Empty, data.StatusBar.Text), Wait);
         Assert.Empty(cut.FindAll("p.pinned-result"));
     }
+
+    // 664 AC-2: dragging C over A marks A drop-before (C moves up); dragging A over C marks C drop-after.
+    [Fact]
+    public async Task PinnedCue_DragOver_MarksBeforeOrAfter()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+
+        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
+        Assert.Equal(["A drop-before"], DropMarks(cut));
+
+        await PinnedRow(cut, "C").TriggerEventAsync("ondragend", new DragEventArgs());
+        await PinnedRow(cut, "A").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await PinnedRow(cut, "C").TriggerEventAsync("ondragenter", new DragEventArgs());
+        Assert.Equal(["C drop-after"], DropMarks(cut));
+    }
+
+    // 664 AC-3: entering B then C while A is dragged leaves only C marked.
+    [Fact]
+    public async Task PinnedCue_EnterNextRow_MovesTheMark()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+
+        await PinnedRow(cut, "A").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await PinnedRow(cut, "B").TriggerEventAsync("ondragenter", new DragEventArgs());
+        Assert.Equal(["B drop-after"], DropMarks(cut));
+        await PinnedRow(cut, "C").TriggerEventAsync("ondragenter", new DragEventArgs());
+
+        Assert.Equal(["C drop-after"], DropMarks(cut));
+    }
+
+    // 664 AC-4: entering the dragged row itself, or any row with no pinned drag started, marks nothing.
+    [Fact]
+    public async Task PinnedCue_SelfOrOutsideDrag_NoMark()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+
+        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
+        Assert.Empty(DropMarks(cut));
+        Assert.False(PinnedList(cut).ClassList.Contains("dragging"));
+
+        await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await PinnedRow(cut, "B").TriggerEventAsync("ondragenter", new DragEventArgs());
+        Assert.Empty(DropMarks(cut));
+    }
+
+    // 664 AC-5, AC-6: a dragleave on the marked row or a dragend clears the mark (and dragend clears dragging); a
+    // dragleave on another row keeps it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PinnedCue_LeaveOrEnd_ClearsMark(bool end)
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+
+        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
+        Assert.True(PinnedList(cut).ClassList.Contains("dragging"));
+        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await PinnedRow(cut, "B").TriggerEventAsync("ondragleave", new DragEventArgs());
+        Assert.Equal(["A drop-before"], DropMarks(cut));
+
+        if (end)
+        {
+            await PinnedRow(cut, "C").TriggerEventAsync("ondragend", new DragEventArgs());
+            Assert.False(PinnedList(cut).ClassList.Contains("dragging"));
+        }
+        else
+        {
+            await PinnedRow(cut, "A").TriggerEventAsync("ondragleave", new DragEventArgs());
+            Assert.True(PinnedList(cut).ClassList.Contains("dragging"));
+        }
+
+        Assert.Empty(DropMarks(cut));
+    }
+
+    // 664 AC-5, AC-6: a drop clears the mark and dragging; the move to C, A, B still happens and is written.
+    [Fact]
+    public async Task PinnedCue_Drop_ClearsMarkAndMoves()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+
+        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+
+        WaitPinnedOrder(cut, "C", "A", "B");
+        Assert.Equal(["C", "A", "B"], new PinnedNotesStore(data.Root).Read());
+        Assert.Empty(DropMarks(cut));
+        Assert.False(PinnedList(cut).ClassList.Contains("dragging"));
+    }
+
+    // 664 AC-7: a drop whose write fails clears the mark and dragging too; the rows keep their order.
+    [Fact]
+    public async Task PinnedCue_DropFails_ClearsMark_OrderKept()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+        string file = Path.Combine(data.Root, PinnedNotesStore.FileName);
+        File.Delete(file);
+        Directory.CreateDirectory(file);
+
+        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+
+        Bar.WaitForAssertion(() => Assert.Equal("Can't write pinned.json.", data.StatusBar.Text), Wait);
+        Assert.True(Bar.Find(".main-status").ClassList.Contains("red"));
+        Assert.Equal(["A", "B", "C"], PinnedOrder(cut));
+        Assert.Empty(DropMarks(cut));
+        Assert.False(PinnedList(cut).ClassList.Contains("dragging"));
+    }
+
+    // 664 AC-8: recent rows never get a drop mark or draggable, even while a pinned note is dragged over them.
+    [Fact]
+    public async Task PinnedCue_RecentRows_NeverMarked()
+    {
+        data.WriteNote("R", "r");
+        data.WriteRecent("R");
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+
+        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
+
+        IElement recent = Assert.Single(cut.FindAll("ul.recent-notes > li"));
+        Assert.Equal(["note"], recent.ClassList.ToArray());
+        Assert.Null(recent.GetAttribute("draggable"));
+        Assert.Empty(cut.FindAll("ul.recent-notes .drop-before, ul.recent-notes .drop-after"));
+    }
+
+    // 664 AC-1: pinned rows and their name buttons show a grab cursor; no recent-list rule does.
+    [Fact]
+    public void PinnedCue_Css_GrabCursorOnPinnedRowsOnly()
+    {
+        IReadOnlyList<(string Selector, string Body)> rules = CssRules();
+
+        (string _, string body) = Assert.Single(rules, r => r.Selector.Split(',').Select(s => s.Trim())
+            .SequenceEqual(["ul.pinned-notes li.note", "ul.pinned-notes li.note .name"]));
+        Assert.Contains("cursor: grab;", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            rules,
+            r => r.Body.Contains("cursor: grab", StringComparison.Ordinal)
+                && (r.Selector.Contains("recent-notes", StringComparison.Ordinal)
+                    || (r.Selector.Contains("note-list", StringComparison.Ordinal)
+                        && !r.Selector.Contains("pinned-notes", StringComparison.Ordinal))));
+    }
+
+    // 664 AC-6, AC-8: children take no pointer events only while dragging; the marks use the theme's accent only.
+    [Fact]
+    public void PinnedCue_Css_DraggingAndMarks()
+    {
+        IReadOnlyList<(string Selector, string Body)> rules = CssRules();
+
+        Assert.Contains("pointer-events: none;", Rule(rules, "ul.pinned-notes.dragging li.note > *"), StringComparison.Ordinal);
+        string before = Rule(rules, "ul.pinned-notes li.note.drop-before");
+        string after = Rule(rules, "ul.pinned-notes li.note.drop-after");
+        Assert.Contains("box-shadow: inset 0 2px 0 var(--accent-strong);", before, StringComparison.Ordinal);
+        Assert.Contains("box-shadow: inset 0 -2px 0 var(--accent-strong);", after, StringComparison.Ordinal);
+        foreach (string body in new[] { before, after })
+        {
+            Assert.DoesNotContain("#", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("rgb", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("hsl", body, StringComparison.Ordinal);
+        }
+    }
+
+    private async Task<IRenderedComponent<NotesPanel>> RenderPinnedAbc()
+    {
+        data.WriteNote("A", "a");
+        data.WriteNote("B", "b");
+        data.WriteNote("C", "c");
+        data.WritePinned("A", "B", "C");
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        WaitPinnedOrder(cut, "A", "B", "C");
+        return cut;
+    }
+
+    // Each pinned row that has a drop mark, as "<name> <class>", in row order.
+    private static string[] DropMarks(IRenderedComponent<NotesPanel> cut) =>
+        cut.FindAll("ul.pinned-notes > li")
+            .SelectMany(li => li.ClassList
+                .Where(c => c is "drop-before" or "drop-after")
+                .Select(c => li.QuerySelector("button.name")!.GetAttribute("title") + " " + c))
+            .ToArray();
+
+    private static IElement PinnedList(IRenderedComponent<NotesPanel> cut) => cut.Find("ul.pinned-notes");
+
+    // app.css as (selector, body) pairs, comments removed; a rule inside @media keeps only its own selector.
+    private static IReadOnlyList<(string Selector, string Body)> CssRules()
+    {
+        string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"))
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+        css = Regex.Replace(css, @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+        List<(string, string)> rules = [];
+        foreach (string chunk in css.Split('}'))
+        {
+            int open = chunk.LastIndexOf('{');
+            if (open < 0)
+            {
+                continue;
+            }
+
+            string head = chunk[..open];
+            int outer = head.LastIndexOf('{');
+            rules.Add((head[(outer + 1)..].Trim(), chunk[(open + 1)..]));
+        }
+
+        return rules;
+    }
+
+    private static string Rule(IReadOnlyList<(string Selector, string Body)> rules, string selector) =>
+        Assert.Single(rules, r => r.Selector == selector).Body;
 
     private static string[] PinnedOrder(IRenderedComponent<NotesPanel> cut) =>
         cut.FindAll("ul.pinned-notes button.name").Select(b => b.GetAttribute("title")!).ToArray();
