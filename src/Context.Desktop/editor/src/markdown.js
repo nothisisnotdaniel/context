@@ -909,7 +909,8 @@ const MaxEdits = 1000;
  * The attribute block attrs after editsJson ([{ line, key, value }] in the new order; line is the original row index
  * or -1 for a new row). A row whose key and value are unchanged keeps its raw bytes; a changed or new one is written
  * "key:: value" ("key::" when the value is empty) with the block's line ending. New rows go after the last row, before
- * the trailing blank lines; an empty list removes the block. Returns null, changing nothing, for malformed edits
+ * the trailing blank lines; an empty list removes the block. A new block (attrs empty: the note had no rows) uses "\n"
+ * and ends with one blank line, so the body after it stays its own paragraph. Returns null, changing nothing, for malformed edits
  * (not an array, a line out of range, a key or value that isn't a string, a key that is no attribute key).
  */
 export function editAttributes(attrs, editsJson) {
@@ -959,6 +960,9 @@ export function editAttributes(attrs, editsJson) {
     out += line;
   }
   if (trailing.length > 0 && !out.endsWith("\n")) {
+    out += eol;
+  }
+  if (attrs.length === 0 && out.length > 0) {
     out += eol;
   }
   return out + trailing;

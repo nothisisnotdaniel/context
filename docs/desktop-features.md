@@ -155,6 +155,13 @@ block's line ending, control characters as spaces, malformed edits give `null`) 
 (never `open`) right after `div.editor-bar`, re-read after every mount, `ReloadAsync` and `ShowSavedAsync`; edits
 (value `@onchange`, Remove, Add with `AttributeParser.NormalizeKey`, values `CollapseWhitespace`d) re-read the rows,
 set the dot from `isDirty` and restart the pause.
+**Add attribute** (job 656): a mounted, unlocked note with no rows (once the mount's loads are in) shows
+`div.attribute-first` in the box's place: a text-link `button.attribute-first-button` (`aria-expanded`) that opens the
+box's add row (`input.attribute-new-key`/`-value`, `Add`, plus `button.attribute-first-cancel`) and focuses the name
+field. Cancel or `Escape` in a field closes the row, clears it and focuses the button; a mount, `ReloadAsync` or
+`ShowSavedAsync` closes it too. A successful add shows the box and focuses its `summary`; removing the last row
+focuses the button. A new block (`attrs` was empty) is `key:: value\n\n`: LF, plus one blank line so the body stays its
+own paragraph; existing blocks keep their bytes and line ending.
 A note that was read (or unlocked) but whose page editor didn't start (`mount` threw) shows red
 `The editor couldn't start. <name> was not changed.` (`p.editor-failed`, never together with `.unreadable`) and
 can't be saved, while a failed `focus` after a mount shows nothing.
