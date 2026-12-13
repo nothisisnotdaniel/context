@@ -4182,8 +4182,6 @@ public sealed class DesktopSourceTests
     [Theory]
     [InlineData(".top-bar-buttons button")]
     [InlineData(".top-bar-start button")]
-    [InlineData(".activity-strip button")]
-    [InlineData(".sidebar-toggle")]
     public void Css_CardLayout_RoundIconButtons(string selector)
     {
         string body = UnscopedRule(AppCss(), selector);
@@ -4192,6 +4190,29 @@ public sealed class DesktopSourceTests
         Assert.True(width.Success && height.Success, selector);
         Assert.Equal(width.Groups[1].Value, height.Groups[1].Value);
         Assert.Contains("border-radius: 50%;", body, StringComparison.Ordinal);
+    }
+
+    // 641 AC-1 to AC-3, AC-5: the strip's buttons and the sidebar toggles are rounded squares, the same in every theme.
+    [Theory]
+    [InlineData(".activity-strip button", 36)]
+    [InlineData(".sidebar-toggle", 24)]
+    public void Css_CardLayout_RoundedSquareIconButtons(string selector, int side)
+    {
+        string css = AppCss();
+        string body = UnscopedRule(css, selector);
+        Assert.Matches(@"(?m)^\s*width: " + side + "px;", body);
+        Assert.Matches(@"(?m)^\s*height: " + side + "px;", body);
+        Match radius = Regex.Match(body, @"(?m)^\s*border-radius: (\d+)px;");
+        Assert.True(radius.Success, selector);
+        Assert.True(int.Parse(radius.Groups[1].Value) < side / 2, selector);
+        Assert.DoesNotContain("50%", body, StringComparison.Ordinal);
+        foreach ((string Selector, string Body) r in CssRules(css))
+        {
+            if (r.Selector.Contains("data-theme", StringComparison.Ordinal) && r.Selector.Contains(selector, StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain("border-radius", r.Body, StringComparison.Ordinal);
+            }
+        }
     }
 
     // 608 AC-10: six fixed columns, each region placed by its class (never :first-child/:last-child); the strip's
@@ -4221,7 +4242,8 @@ public sealed class DesktopSourceTests
         string button = UnscopedRule(app, ".activity-strip button");
         Assert.Matches(@"(?m)^\s*width: 36px;", button);
         Assert.Matches(@"(?m)^\s*height: 36px;", button);
-        Assert.Contains("border-radius: 50%;", button, StringComparison.Ordinal);
+        Assert.Matches(@"(?m)^\s*border-radius: 8px;", button);
+        Assert.DoesNotContain("50%", button, StringComparison.Ordinal);
         string svg = UnscopedRule(app, ".activity-strip button svg");
         Assert.Contains("width: 22px;", svg, StringComparison.Ordinal);
         Assert.Contains("height: 22px;", svg, StringComparison.Ordinal);

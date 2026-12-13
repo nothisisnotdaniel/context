@@ -320,7 +320,7 @@ ol {
 
 .activity-strip button {
     align-items: center;
-    border-radius: 50%;
+    border-radius: 8px;
     color: var(--text);
     display: inline-flex;
     flex: none;
@@ -399,7 +399,7 @@ ol {
 
 .sidebar-toggle {
     align-items: center;
-    border-radius: 50%;
+    border-radius: 6px;
     color: var(--text);
     display: inline-flex;
     flex: none;
