@@ -75,7 +75,7 @@
 }
 
 .note-editor-body li.task > .bullet-toggle {
-  left: -22px;
+  left: -42px;
 }
 
 .note-editor-body .bullet-toggle::before {
@@ -112,6 +112,25 @@
   display: flex;
   gap: 6px;
   margin-left: -20px;
+}
+
+/* 643: a task item in a bullet list keeps the list's disc. This overrides the margin-left of the li.task rule above:
+   the item is not pulled left any more, so the disc stays where a plain item's is. It is drawn in the text colour in
+   front of the toggle and checkbox; an ordered task item is as before. */
+.note-editor-body ul > li.task {
+  margin-left: 0;
+  position: relative;
+}
+
+.note-editor-body ul > li.task::before {
+  background: currentColor;
+  border-radius: 50%;
+  content: "";
+  height: 6px;
+  left: -15px;
+  position: absolute;
+  top: calc(0.75em - 3px);
+  width: 6px;
 }
 
 .note-editor-body .task-body {

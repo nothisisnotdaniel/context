@@ -128,3 +128,7 @@ last block, a code block, an empty paragraph in a list item, outline notes) is s
 
 A web or attachment link in a note shows the pointer cursor, and on hover turns to the text colour with a thicker
 underline (`.note-editor-body .link` and `:hover` in `editor.css`, job 610).
+
+A task item in a bullet list keeps the list's disc (job 643): `ul > li.task::before` draws it in the text colour at the
+place a plain item's disc has, in front of the toggle and checkbox. An ordered task item is unchanged, and the Markdown
+a TODO saves as is the same.

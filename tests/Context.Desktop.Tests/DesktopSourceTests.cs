@@ -3760,6 +3760,24 @@ public sealed class DesktopSourceTests
         Assert.NotEqual(Colour(dark, "--task-local-bg"), Colour(dark, "--task-global-bg"));
     }
 
+    // 643 AC-1, 2, 4: a task item of a bullet list keeps a disc at its plain sibling's place (not pulled left), drawn in
+    // the text colour; an ordered task item keeps its old rule; the committed css has it too.
+    [Fact]
+    public void TaskItem_InBulletList_KeepsDisc()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        string editorCss = File.ReadAllText(Path.Combine(desktop, "editor", "src", "editor.css"));
+        string builtCss = File.ReadAllText(Path.Combine(desktop, "wwwroot", "editor", "editor.css"));
+        Assert.Matches(@"\.note-editor-body ul > li\.task \{[^}]*margin-left: 0;[^}]*position: relative;", editorCss);
+        Assert.Matches(
+            @"\.note-editor-body ul > li\.task::before \{[^}]*background: currentColor;[^}]*border-radius: 50%;[^}]*content: """";[^}]*position: absolute;",
+            editorCss);
+        Assert.Matches(@"\.note-editor-body li\.task \{[^}]*margin-left: -20px;", editorCss);
+        Assert.DoesNotMatch(@"\.note-editor-body ol > li\.task::before", editorCss);
+        Assert.Matches(@"li\.task > \.bullet-toggle \{[^}]*left: -42px;", editorCss);
+        Assert.Contains("ul > li.task::before", builtCss, StringComparison.Ordinal);
+    }
+
     // 329 AC-7: editor.css paints the whole li line by its kind and draws the todo marker; view.js names each box's
     // kind and adds the marker (aria-hidden) to a global item only; the committed bundle has both.
     [Fact]
