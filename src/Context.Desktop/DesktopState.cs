@@ -861,6 +861,51 @@ internal sealed class DesktopState
     });
 
     /// <summary>
+    /// The graph registry over the app folder (job 666): read here for Settings' Graphs section, written only by the
+    /// actions. Null leaves the section saying graphs can't be read.
+    /// </summary>
+    internal GraphRegistry? Graphs { get; init; }
+
+    /// <summary>The name of the graph this window opened (job 666); <c>default</c> unless Program says otherwise.</summary>
+    internal string ActiveGraph { get; init; } = GraphRegistry.DefaultName;
+
+    /// <summary>
+    /// Every graph for Settings' Graphs section (job 666): <c>default</c> (the app folder) first, then the registered ones
+    /// in registry order, each marked open and saved; off the calling thread, never throws. An unreadable
+    /// <c>graphs.json</c> gives no rows with the flag set.
+    /// </summary>
+    public Task<GraphsView> GraphList() => Task.Run(() =>
+    {
+        try
+        {
+            if (Graphs is null)
+            {
+                return new GraphsView([], true);
+            }
+
+            GraphFile file = Graphs.Read();
+            if (file.Kind == GraphFileKind.Unreadable)
+            {
+                return new GraphsView([], true);
+            }
+
+            List<GraphRow> rows =
+            [
+                new GraphRow(GraphRegistry.DefaultName, Graphs.AppFolder, IsActive(GraphRegistry.DefaultName), GraphRegistry.IsDefault(file.Saved), false),
+                .. file.Graphs.Select(g => new GraphRow(
+                    g.Name, g.Path, IsActive(g.Name), string.Equals(g.Name, file.Saved, StringComparison.OrdinalIgnoreCase), true)),
+            ];
+            return new GraphsView(rows, false);
+        }
+        catch (Exception)
+        {
+            return new GraphsView([], true);
+        }
+    });
+
+    private bool IsActive(string name) => string.Equals(name, ActiveGraph, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The repository folders saved in <c>settings.json</c> (job 280), in saved order, for the settings page, off the
     /// calling thread; never throws: a broken or unreadable file gives an empty list with the flag set.
     /// </summary>

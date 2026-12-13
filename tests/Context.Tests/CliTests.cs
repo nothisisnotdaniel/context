@@ -3385,4 +3385,197 @@ public sealed class CliTests : IDisposable
         Assert.False(File.Exists(target));
         Assert.Empty(Directory.GetFileSystemEntries(outside));
     }
+
+    // Job 666: graphs ----------------------------------------------------------------------------
+
+    private readonly FakeDesktopLauncher graphLauncher = new FakeDesktopLauncher();
+
+    // A run with CONTEXT_GRAPH's value passed in (never set on the process) and a launcher that starts nothing.
+    private Result RunGraph(string? variable, params string[] args)
+    {
+        StringWriter stdout = new StringWriter();
+        StringWriter stderr = new StringWriter();
+        Cli cli = new Cli(stdout, stderr, root, () => Today, () => clock, http, TimeZoneInfo.Utc, graphLauncher, new FakeCommitLog())
+        {
+            GraphVariable = variable,
+        };
+        int code = cli.Run(args);
+        return new Result(code, stdout.ToString(), stderr.ToString());
+    }
+
+    private string GraphFolder(string name)
+    {
+        string folder = Path.Combine(parent, "graphs", name);
+        Directory.CreateDirectory(folder);
+        return folder;
+    }
+
+    // Graphs a and b with one note each, a note in default, and b saved.
+    private (string A, string B) TwoGraphs()
+    {
+        string a = GraphFolder("a");
+        string b = GraphFolder("b");
+        File.WriteAllText(Path.Combine(a, "InA.md"), "# InA\n");
+        File.WriteAllText(Path.Combine(b, "InB.md"), "# InB\n");
+        WriteNote("InDefault", "# InDefault\n");
+        GraphRegistry registry = new GraphRegistry(root);
+        Assert.Equal(GraphChangeKind.Done, registry.Register("a", a).Kind);
+        Assert.Equal(GraphChangeKind.Done, registry.Register("b", b).Kind);
+        Assert.Equal(GraphChangeKind.Done, registry.SaveChoice("b").Kind);
+        return (a, b);
+    }
+
+    private Dictionary<string, string> TreeSnapshot() =>
+        Directory.GetFiles(parent, "*", SearchOption.AllDirectories)
+            .Where(f => !f.EndsWith(TodoStore.LockFileName, StringComparison.Ordinal))
+            .ToDictionary(f => Path.GetRelativePath(parent, f), f => Convert.ToBase64String(File.ReadAllBytes(f)));
+
+    // 666 AC-1: without graphs.json, flag or variable the app folder is used and graphs.json is never created.
+    [Fact]
+    public void Graph_NoFile_UsesTheAppFolder_CreatesNoGraphsFile()
+    {
+        WriteNote("Plan", "# Plan\n");
+
+        Result notes = RunGraph(null, "notes");
+        Result added = RunGraph(string.Empty, "todo", "add", "today", "x");
+
+        Assert.Equal((0, "Plan\n", string.Empty), (notes.Code, notes.Out, notes.Err));
+        Assert.Equal(0, added.Code);
+        Assert.True(File.Exists(Path.Combine(root, "todos.json")));
+        Assert.False(File.Exists(Path.Combine(root, GraphRegistry.FileName)));
+    }
+
+    // 666 AC-2: --graph beats CONTEXT_GRAPH, which beats the saved graph; an empty variable is unset; default works too.
+    [Fact]
+    public void Graph_Precedence()
+    {
+        TwoGraphs();
+
+        Assert.Equal("InA\n", RunGraph("b", "--graph", "a", "notes").Out);
+        Assert.Equal("InA\n", RunGraph("a", "notes").Out);
+        Assert.Equal("InA\n", RunGraph(null, "--GRAPH", "A", "notes").Out);
+        Assert.Equal("InB\n", RunGraph(string.Empty, "notes").Out);
+        Assert.Equal("InB\n", RunGraph(null, "notes").Out);
+        Assert.Equal("InDefault\n", RunGraph("b", "--graph", "default", "notes").Out);
+    }
+
+    // 666 AC-2: --graph only before the command and once; a missing name or a second --graph is a usage error before any
+    // folder is read.
+    [Theory]
+    [InlineData("--graph")]
+    [InlineData("--graph", "notes")]
+    [InlineData("--graph", "--json", "notes")]
+    [InlineData("--graph", "a", "--graph", "b", "notes")]
+    [InlineData("--graph", "-x", "notes")]
+    [InlineData("notes", "--graph", "a")]
+    public void Graph_FlagMisused_UsageError_FolderUntouched(params string[] args)
+    {
+        Result result = RunGraph(null, args);
+
+        AssertUsage(result);
+        Assert.False(Directory.Exists(root));
+    }
+
+    // 666 AC-3/AC-4: an unknown or bad name, a missing folder and an unreadable graphs.json are one fixed error each
+    // (exit 1, the name never echoed unchecked); nothing is created and no other graph is used.
+    [Fact]
+    public void Graph_Failures_FixedErrors_NothingWritten()
+    {
+        (string a, _) = TwoGraphs();
+        Directory.Delete(a, recursive: true);
+        Dictionary<string, string> before = TreeSnapshot();
+
+        AssertError(RunGraph(null, "--graph", "zz", "notes"), 1, "Unknown graph. Run 'context graphs'.");
+        AssertError(RunGraph("zz", "capture", "hello"), 1, "Unknown graph. Run 'context graphs'.");
+        AssertError(RunGraph(null, "--graph", "../secret55", "notes"), 1, "Unknown graph. Run 'context graphs'.");
+        AssertError(RunGraph(null, "--graph", "a", "todo", "add", "today", "x"), 1, "Can't open graph a: the folder is missing.");
+        Assert.Equal(before, TreeSnapshot());
+        Assert.False(Directory.Exists(a));
+
+        File.WriteAllText(Path.Combine(root, GraphRegistry.FileName), "{broken");
+        before = TreeSnapshot();
+        AssertError(RunGraph(null, "notes"), 1, "Can't read graphs.json.");
+        AssertError(RunGraph("b", "notes"), 1, "Can't read graphs.json.");
+        Assert.Equal(before, TreeSnapshot());
+
+        // default asked for by name still opens.
+        Result flag = RunGraph(null, "--graph", "default", "notes");
+        Result variable = RunGraph("default", "notes");
+        Assert.Equal((0, "InDefault\n"), (flag.Code, flag.Out));
+        Assert.Equal((0, "InDefault\n"), (variable.Code, variable.Out));
+    }
+
+    // 666 AC-7: graphs lists default and the registered graphs, marks the saved one, and never creates the folder.
+    [Fact]
+    public void Graphs_ListsTextAndJson()
+    {
+        Result empty = RunGraph(null, "graphs");
+        Assert.Equal((0, $"default\t{root}\tsaved\n", string.Empty), (empty.Code, empty.Out, empty.Err));
+        Assert.False(Directory.Exists(root));
+
+        (string a, string b) = TwoGraphs();
+
+        Result text = RunGraph("a", "graphs");
+        Assert.Equal((0, $"default\t{root}\na\t{a}\nb\t{b}\tsaved\n", string.Empty), (text.Code, text.Out, text.Err));
+
+        Result json = RunGraph(null, "graphs", "--json");
+        Assert.Equal(0, json.Code);
+        using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(json.Out);
+        Assert.Equal(
+            [("default", root, false), ("a", a, false), ("b", b, true)],
+            document.RootElement.EnumerateArray()
+                .Select(g => (g.GetProperty("name").GetString(), g.GetProperty("path").GetString(), g.GetProperty("saved").GetBoolean()))
+                .ToArray());
+        Assert.Equal(["name", "path", "saved"], document.RootElement[0].EnumerateObject().Select(p => p.Name).ToArray());
+
+        File.WriteAllText(Path.Combine(root, GraphRegistry.FileName), "{broken");
+        AssertError(RunGraph(null, "graphs"), 1, "Can't read graphs.json.");
+    }
+
+    // 666 AC-7: any argument, or a leading --graph, is a usage error.
+    [Theory]
+    [InlineData("graphs", "x")]
+    [InlineData("graphs", "--all")]
+    [InlineData("--graph", "a", "graphs")]
+    public void Graphs_Arguments_UsageError(params string[] args)
+    {
+        Result result = RunGraph(null, args);
+
+        AssertUsage(result);
+        Assert.Equal("Type: context graphs [--json] with nothing else. Run 'context help'.", result.ErrLines[0]);
+        Assert.False(Directory.Exists(root));
+    }
+
+    // 666 AC-8: item --open on a graph the desktop app doesn't open is refused; nothing is written or started. On the
+    // saved graph the page goes into that graph and the request into the app folder.
+    [Fact]
+    public void Graph_ItemOpen_OnlyForTheSavedGraph()
+    {
+        (string a, string b) = TwoGraphs();
+        Dictionary<string, string> before = TreeSnapshot();
+
+        AssertError(RunGraph(null, "--graph", "a", "item", "3", "--open"), 1, "The desktop app opens graph b. Switch graphs there first.");
+        AssertError(RunGraph(null, "--graph", "default", "item", "3", "--open"), 1, "The desktop app opens graph b. Switch graphs there first.");
+        Assert.Equal(before, TreeSnapshot());
+        Assert.Equal(0, graphLauncher.Calls);
+
+        Result opened = RunGraph("b", "item", "3", "--open");
+
+        Assert.Equal((0, string.Empty), (opened.Code, opened.Err));
+        Assert.True(File.Exists(Path.Combine(b, "items", "3.md")));
+        Assert.False(Directory.Exists(Path.Combine(a, "items")));
+        Assert.Equal("item 3\n", File.ReadAllText(DesktopRequest.RequestPath(root)));
+        Assert.False(Directory.Exists(DesktopRequest.Folder(b)));
+        Assert.Equal(1, graphLauncher.Calls);
+    }
+
+    // 666: the help names the graphs command and the --graph form.
+    [Fact]
+    public void Help_NamesGraphs()
+    {
+        string help = RunGraph(null, "help").Out;
+
+        Assert.Contains("context graphs", help, StringComparison.Ordinal);
+        Assert.Contains("context --graph <name> <command...>", help, StringComparison.Ordinal);
+    }
 }

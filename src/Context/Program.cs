@@ -12,4 +12,8 @@ return new Cli(
     Today,
     () => DateTime.Now,
     http,
-    new ProcessDesktopLauncher()).Run(args);
+    new ProcessDesktopLauncher())
+{
+    // Job 666: the graph variable is read here, so Cli itself reads no environment.
+    GraphVariable = Environment.GetEnvironmentVariable("CONTEXT_GRAPH"),
+}.Run(args);

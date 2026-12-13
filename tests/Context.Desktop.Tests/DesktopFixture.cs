@@ -32,6 +32,7 @@ internal sealed class DesktopFixture : IDisposable
         Directory.CreateDirectory(parent);
         Bunit = new BunitContext();
         Guard = new CloseGuard(Close);
+        Graphs = new GraphRegistry(Root);
     }
 
     /// <summary>
@@ -45,6 +46,7 @@ internal sealed class DesktopFixture : IDisposable
         ownsFolder = false;
         Bunit = new BunitContext();
         Guard = new CloseGuard(Close);
+        Graphs = new GraphRegistry(Root);
     }
 
     /// <summary>The data folder; it does not exist until something is written.</summary>
@@ -292,6 +294,15 @@ internal sealed class DesktopFixture : IDisposable
     /// </summary>
     public Action<TimeSpan>? TodoLockWait { get; set; }
 
+    /// <summary>
+    /// The graph registry the state reads and the actions write (job 666); over <see cref="Root"/> as the app folder
+    /// unless a test sets another (or null) before <see cref="CreateState"/>.
+    /// </summary>
+    public GraphRegistry? Graphs { get; set; }
+
+    /// <summary>The name of the graph the window opened (job 666); set it before <see cref="CreateState"/>.</summary>
+    public string ActiveGraph { get; set; } = GraphRegistry.DefaultName;
+
     /// <summary>Builds the state and the actions (once) and registers both with <see cref="Bunit"/>.</summary>
     public DesktopState CreateState()
     {
@@ -323,7 +334,11 @@ internal sealed class DesktopFixture : IDisposable
             CommitLog,
             pro: new Pro(LicenceStore, Licences.Keys, LicenceRevocations.None, ProBuildDate),
             activationFile: new LicenceActivationFile(ActivationFolder),
-            oldLicenceStore: OldLicenceStore);
+            oldLicenceStore: OldLicenceStore)
+        {
+            Graphs = Graphs,
+            ActiveGraph = ActiveGraph,
+        };
         Actions = new DesktopActions(
             Notes, Todos, State, Launcher, link, feed, () => LocalNow, new CalendarStore(Root, Zone), Notifier,
             ScreenCapture, UrlLauncher);

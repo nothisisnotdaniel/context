@@ -1,3 +1,42 @@
-<CrashBoundary>
-    <Main />
-</CrashBoundary>
+@* Job 666: while the saved graph can't be opened at start, the graph prompt shows instead of the app; once the graph's
+   stores are built the app shows. Without a prompt (tests) the app shows at once. *@
+@using Microsoft.Extensions.DependencyInjection
+@implements IDisposable
+
+@if (prompt is null || prompt.Started)
+{
+    <CrashBoundary>
+        <Main />
+    </CrashBoundary>
+}
+else
+{
+    <GraphPromptView />
+}
+
+@code {
+    private PhotinoGraphPrompt? prompt;
+
+    /// <summary>Gives the start-up graph prompt when Program registered one.</summary>
+    [Inject]
+    internal IServiceProvider Services { get; set; } = null!;
+
+    protected override void OnInitialized()
+    {
+        prompt = Services.GetService<PhotinoGraphPrompt>();
+        if (prompt is not null)
+        {
+            prompt.Changed += Refresh;
+        }
+    }
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        if (prompt is not null)
+        {
+            prompt.Changed -= Refresh;
+        }
+    }
+}

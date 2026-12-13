@@ -283,6 +283,59 @@
                @oninput="RepositoryTyped" @onkeydown="e => AddRepository(e)" />
         <button type="button" class="repository-add" disabled="@busy" @onclick="() => AddRepository(null)">Add</button>
     </div>
+    <h3>Graphs</h3>
+    @if (graphList is null)
+    {
+        <p class="graph-state grey">Loading…</p>
+    }
+    else if (graphList.Unreadable)
+    {
+        <p class="graph-state red">@GraphRegistry.UnreadableText</p>
+    }
+    else
+    {
+        <ul class="graph-list" aria-label="Graphs">
+            @foreach (GraphRow graph in graphList.Rows)
+            {
+                string shownName = DesktopText.OneLine(graph.Name);
+                string shownPath = DesktopText.OneLine(graph.Path);
+                <li class="graph-row">
+                    <span class="graph-name">@shownName</span>
+                    <span class="graph-folder cut" title="@shownPath">@shownPath</span>
+                    @if (graph.Open)
+                    {
+                        <span class="graph-open accent">open</span>
+                    }
+                    @if (graph.Saved)
+                    {
+                        <span class="graph-saved grey">saved</span>
+                    }
+                    @if (!graph.Open)
+                    {
+                        <button type="button" class="graph-switch" disabled="@busy" aria-label="@($"Switch to {shownName} and close")"
+                                @onclick="() => SwitchGraph(graph.Name)">Switch and close</button>
+                    }
+                    @if (graph.Registered && !graph.Open && !graph.Saved)
+                    {
+                        <button type="button" class="graph-remove" disabled="@busy" aria-label="@($"Remove graph {shownName}")"
+                                @onclick="() => RemoveGraph(graph.Name)">Remove</button>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    <div class="graph-entry">
+        <input type="text" class="graph-name-field" @key="graphFieldKey"
+               maxlength="@GraphRegistry.MaxNameLength" autocomplete="off" spellcheck="false"
+               disabled="@busy" aria-label="Graph name" placeholder="Name"
+               @oninput="GraphNameTyped" @onkeydown="e => AddGraph(e)" />
+        <button type="button" class="graph-choose" disabled="@busy" @onclick="ChooseGraphFolder">Choose folder…</button>
+        <button type="button" class="graph-add" disabled="@busy" @onclick="() => AddGraph(null)">Add graph</button>
+    </div>
+    @if (chosenGraphFolder is not null)
+    {
+        <p class="graph-chosen grey cut" title="@DesktopText.OneLine(chosenGraphFolder)">Folder: @DesktopText.OneLine(chosenGraphFolder)</p>
+    }
     <h3>Sensitive notes</h3>
     @if (key is null)
     {
@@ -398,6 +451,8 @@
     public const string ScreenshotUnreadableText = "Can't read the screenshot folder setting.";
     public const string ScreenshotMissingText = "Folder not found.";
     public const string ScreenshotNotSetText = "No screenshot folder set. Once one is set, images saved into it are added to the inbox.";
+    // Job 666: the Graphs section.
+    public const string GraphNoFolderText = "Choose the graph's folder first.";
     public const string RemoveQuestion = "Remove the calendar link? The downloaded calendar copy is deleted too.";
 
     // Job 396: the Version section.
@@ -447,6 +502,12 @@
     private int request;
     private ScreenshotFolderView? screenshots;
     private RepositoryFoldersView? repositories;
+    // Job 666: the Graphs section, the typed name, the chosen folder and this section's latest status bar line.
+    private GraphsView? graphList;
+    private string typedGraphName = string.Empty;
+    private string? chosenGraphFolder;
+    private int graphFieldKey;
+    private long graphResultId;
     private string typedRepository = string.Empty;
     private int repositoryFieldKey;
     // Job 455: the id of this section's latest result in the status bar.
@@ -725,11 +786,13 @@
         bool fetchTitlesNow = await State.FetchTitlesSetting();
         ScreenshotFolderView screenshotsNow = await State.ScreenshotFolderSetting();
         RepositoryFoldersView repositoriesNow = await State.RepositoryFolders();
+        GraphsView graphsNow = await State.GraphList();
         SensitiveKeyView keyNow = await State.SensitiveKey();
         if (mine == request)
         {
             screenshots = screenshotsNow;
             repositories = repositoriesNow;
+            graphList = graphsNow;
             link = linkNow;
             outlook = outlookNow;
             fetchTitles = fetchTitlesNow;
@@ -1387,6 +1450,116 @@
     private async Task RepositoryDone(ActionResult result)
     {
         repositoryResultId = Bar.Update(repositoryResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
+        await Load();
+    }
+
+    private void GraphNameTyped(ChangeEventArgs e)
+    {
+        typedGraphName = e.Value?.ToString() ?? string.Empty;
+        graphResultId = Bar.Update(graphResultId, string.Empty, string.Empty);
+    }
+
+    // Job 666: Choose folder… keeps the picked folder for Add graph; cancelling keeps the earlier one.
+    private void ChooseGraphFolder()
+    {
+        if (busy || Services.GetService(typeof(IFileDialog)) is not IFileDialog dialog)
+        {
+            return;
+        }
+
+        if (dialog.OpenFolder() is { } folder)
+        {
+            chosenGraphFolder = folder;
+            graphResultId = Bar.Update(graphResultId, string.Empty, string.Empty);
+        }
+    }
+
+    // Enter in the name field or Add graph; an added graph empties the field and the chosen folder.
+    private async Task AddGraph(KeyboardEventArgs? pressed)
+    {
+        if ((pressed is not null && pressed.Key != "Enter") || busy)
+        {
+            return;
+        }
+
+        if (chosenGraphFolder is null)
+        {
+            graphResultId = Bar.Update(graphResultId, GraphNoFolderText, "red");
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.RegisterGraph(typedGraphName, chosenGraphFolder);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            typedGraphName = string.Empty;
+            chosenGraphFolder = null;
+            graphFieldKey++;
+        }
+
+        await GraphDone(result);
+    }
+
+    private async Task RemoveGraph(string name)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.UnregisterGraph(name);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await GraphDone(result);
+    }
+
+    // Job 666: Switch and close saves the choice, then closes the window through the close guard, so unsaved edits are
+    // saved first; the next start opens the graph.
+    private async Task SwitchGraph(string name)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SwitchGraph(name);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await GraphDone(result);
+        if (result.Kind == ActionKind.Done && Services.GetService(typeof(CloseGuard)) is CloseGuard guard)
+        {
+            guard.Close();
+        }
+    }
+
+    private async Task GraphDone(ActionResult result)
+    {
+        graphResultId = Bar.Update(graphResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
         await Load();
     }
 

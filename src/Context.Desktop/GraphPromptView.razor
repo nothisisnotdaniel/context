@@ -1,0 +1,43 @@
+@* The start-up graph prompt (job 666): shown in the main window while the saved graph can't be opened, before any of
+   the graph's stores exist. Open default saves default and starts on it; Quit closes the window, nothing written. *@
+@using Microsoft.Extensions.DependencyInjection
+@implements IDisposable
+
+<div class="dialog-backdrop">
+    <div class="dialog graph-prompt" role="alertdialog" aria-modal="true" aria-labelledby="graph-prompt-text">
+        @if (Prompt.Text is { } text)
+        {
+            <p id="graph-prompt-text" class="question">@DesktopText.OneLine(text)</p>
+            <div class="dialog-buttons">
+                <button type="button" class="confirm" @onclick="OpenDefault">Open default</button>
+                <button type="button" class="cancel" @onclick="Quit">Quit</button>
+            </div>
+        }
+        else
+        {
+            <p id="graph-prompt-text" class="grey" role="status">Opening…</p>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>Gives the prompt the start-up thread waits on.</summary>
+    [Inject]
+    internal IServiceProvider Services { get; set; } = null!;
+
+    private PhotinoGraphPrompt Prompt { get; set; } = null!;
+
+    protected override void OnInitialized()
+    {
+        Prompt = Services.GetRequiredService<PhotinoGraphPrompt>();
+        Prompt.Changed += Refresh;
+    }
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    private void OpenDefault() => Prompt.Answer(GraphPromptChoice.OpenDefault);
+
+    private void Quit() => Prompt.Answer(GraphPromptChoice.Quit);
+
+    public void Dispose() => Prompt.Changed -= Refresh;
+}

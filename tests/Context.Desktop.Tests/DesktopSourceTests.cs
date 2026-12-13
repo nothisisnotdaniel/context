@@ -1157,6 +1157,49 @@ public sealed class DesktopSourceTests
         Assert.True(found.Count == 0, "Context.Desktop calls writing methods outside DesktopActions: " + string.Join(", ", found));
     }
 
+    // 666 AC-9: the graph registry's writing calls (Register, Unregister, SaveChoice) appear only in DesktopActions.cs and
+    // once in GraphStart.cs (SaveChoice of default); the command line has none. The hotkeys' and the command bar's own
+    // Register/Unregister are other methods.
+    [Fact]
+    public void Sources_CallGraphRegistryWritesOnlyInActionsAndGraphStart()
+    {
+        string root = RepoFiles.Root();
+        Regex calls = new Regex(@"(\w+)(?:\(\))?\??\.\s*(Register|Unregister|SaveChoice)\s*\(", RegexOptions.CultureInvariant);
+        string[] others = ["hotkey", "screenshotHotkey", "commandBarHotkey", "CommandBar"];
+        List<string> found = [];
+        foreach (string file in RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
+            .Concat(RepoFiles.Sources(root, "src/Context", ".cs")))
+        {
+            string text = File.ReadAllText(Path.Combine(root, file));
+            found.AddRange(calls.Matches(text)
+                .Where(m => !others.Contains(m.Groups[1].Value, StringComparer.Ordinal))
+                .Select(m => $"{file}: {m.Groups[2].Value}"));
+        }
+
+        Assert.Equal(
+            [
+                $"{ActionsFile}: Register", $"{ActionsFile}: SaveChoice", $"{ActionsFile}: Unregister",
+                "src/Context.Desktop/GraphStart.cs: SaveChoice",
+            ],
+            found.Order(StringComparer.Ordinal).ToArray());
+        Assert.Contains(
+            "_ = registry.SaveChoice(GraphRegistry.DefaultName);",
+            File.ReadAllText(Path.Combine(root, "src/Context.Desktop/GraphStart.cs")),
+            StringComparison.Ordinal);
+    }
+
+    // 666 AC-11: the window title comes from GraphStart.Title (Context, or Context · <name>), never a fixed text.
+    [Fact]
+    public void Program_TitlesTheWindowByTheGraph()
+    {
+        string program = File.ReadAllText(Path.Combine(RepoFiles.Root(), ProgramFile));
+
+        Assert.Equal(2, Regex.Matches(program, @"SetTitle\(GraphStart\.Title\(").Count);
+        Assert.Equal(2, Regex.Matches(program, @"SetTitle\(").Count);
+        Assert.Contains("new OpenRequestWatcher(appFolder)", program, StringComparison.Ordinal);
+        Assert.Contains("DesktopStartup.Begin(NoteStore.DefaultFolder(),", program, StringComparison.Ordinal);
+    }
+
     // AC-8: DesktopActions is named only by .razor files, Program.cs and StateComponent.cs, never by the state,
     // the watcher or the snapshot.
     [Fact]
@@ -2004,22 +2047,23 @@ public sealed class DesktopSourceTests
 
         // 178 AC-6, AC-7: the reminders run once at start before the automatic writes, then on their own timer.
         // 216 AC-4: today's note is made sure of and offered once at start, after the reminders and before the writes.
+        // 666: these run in Program's StartData, once the graph is known.
         Assert.Contains(
-            "        _ = actions.AutoReminders()\n"
-            + "            .ContinueWith(_ => actions.AutoOpenToday(), TaskScheduler.Default).Unwrap()\n"
-            + "            .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap();\n",
+            "            _ = actions.AutoReminders()\n"
+            + "                .ContinueWith(_ => actions.AutoOpenToday(), TaskScheduler.Default).Unwrap()\n"
+            + "                .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap();\n",
             program,
             StringComparison.Ordinal);
         Assert.Single(Regex.Matches(program, @"\bAutoOpenToday\b"));
         Assert.Contains(
-            "using Timer reminders = new Timer(\n            _ => _ = actions.AutoReminders(), null, "
-            + "DesktopActions.ReminderInterval / 2, DesktopActions.ReminderInterval);",
+            "_ = started.Own(new Timer(\n                _ => _ = actions.AutoReminders(), null, "
+            + "DesktopActions.ReminderInterval / 2, DesktopActions.ReminderInterval));",
             program,
             StringComparison.Ordinal);
         Assert.Equal(
             2, Regex.Matches(program, @"\bDesktopActions\s*\.\s*ReminderInterval\b").Count);
         Assert.Contains(
-            "using Timer briefing = new Timer(\n            _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval);",
+            "_ = started.Own(new Timer(\n                _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval));",
             program,
             StringComparison.Ordinal);
         Assert.Equal(3, Regex.Matches(program, @"\bAutoWrites\s*\(").Count);
@@ -2930,7 +2974,8 @@ public sealed class DesktopSourceTests
             program,
             StringComparison.Ordinal);
         Assert.Contains(
-            "oldLicenceStore: LicenceStore(LicenceStoreNames.OldMacService, LicenceStoreNames.OldWindowsTarget));",
+            // 666: the state also takes the graph registry and the open graph's name in an initializer.
+            "oldLicenceStore: LicenceStore(LicenceStoreNames.OldMacService, LicenceStoreNames.OldWindowsTarget))\n",
             program,
             StringComparison.Ordinal);
         Assert.Contains("static ILicenceStore LicenceStore(string macService, string windowsTarget)", program, StringComparison.Ordinal);
