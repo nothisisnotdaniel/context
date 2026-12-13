@@ -4,7 +4,7 @@ namespace Context;
 
 /// <summary>
 /// The real <see cref="IAppIcon"/> off macOS (job 663): writes the icon with the accent bookmark to
-/// <c>&lt;root&gt;/.desktop/app-icon.ico</c> on Windows (<see cref="AccentIcon.Ico"/>) or <c>app-icon.png</c> elsewhere
+/// <c>&lt;app folder&gt;/.desktop/app-icon.ico</c> on Windows (<see cref="AccentIcon.Ico"/>) or <c>app-icon.png</c> elsewhere
 /// (<see cref="AccentIcon.Png"/>), as a new temp file through <see cref="PrivateFile"/> moved over the old one, then
 /// sets it as the window's icon on the window's thread. It is Context's own derived image, never user data, in the
 /// owner-only <c>.desktop</c> folder. Before the window exists, without layers, for the accent shown last and on any

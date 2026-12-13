@@ -1139,7 +1139,7 @@ public sealed class DesktopSourceTests
                 text = text.Replace(CrashLogDelete, string.Empty, StringComparison.Ordinal);
             }
 
-            // 663: the window icon moves its own new temp file over <root>/.desktop/app-icon.* and deletes the temp
+            // 663: the window icon moves its own new temp file over <app>/.desktop/app-icon.* and deletes the temp
             // file when the move failed; nothing else (see Sources_WindowIconWritesOnlyUnderDesktop_AndNothingWritesToAssets).
             if (file == RealWindowIconFile)
             {
@@ -2522,6 +2522,8 @@ public sealed class DesktopSourceTests
         Assert.Equal(new[] { RealWindowIconFile, ProgramFile }.Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
         string program = File.ReadAllText(Path.Combine(root, ProgramFile));
         Assert.Single(Regex.Matches(program, @"\bnew " + RealWindowIcon + @"\b"));
+        // Job 666: the icon file goes to the app folder's .desktop, next to the open requests, whatever graph is open.
+        Assert.Contains("RunningIcon(appFolder, () => window, AppIcon.Layers(AppContext.BaseDirectory))", program, StringComparison.Ordinal);
         Assert.Matches(
             @"if \(OperatingSystem\.IsMacOS\(\)\)\s*\{\s*return new " + RealDockIcon + @"\(window, layers\);\s*\}\s*return new "
                 + RealWindowIcon + @"\(root, OperatingSystem\.IsWindows\(\), window, layers\);",
@@ -2550,7 +2552,7 @@ public sealed class DesktopSourceTests
     }
 
     // 663 AC-10: the window icon writes only a new temp file through PrivateFile and moves it over app-icon.* in
-    // <root>/.desktop; no source that names an Assets folder writes a file.
+    // <app folder>/.desktop; no source that names an Assets folder writes a file.
     [Fact]
     public void Sources_WindowIconWritesOnlyUnderDesktop_AndNothingWritesToAssets()
     {
