@@ -700,6 +700,8 @@ else
             return;
         }
 
+        // DesktopActions.Run already refuses a second action as Busy; running also blocks the other keys and buttons
+        // of this page while the open runs, as for every action Main starts itself.
         running = true;
         ActionResult opened;
         try

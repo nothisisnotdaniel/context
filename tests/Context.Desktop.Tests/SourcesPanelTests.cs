@@ -242,6 +242,25 @@ public sealed class SourcesPanelTests : IDisposable
         data.Outlook.Release();
     }
 
+    // AC-5 (review nit): Outlook turned off while the open call runs answers as Outlook off, not as a shown mail.
+    [Fact]
+    public async Task OpenSource_OutlookTurnedOffDuringCall_RefusedAsOff()
+    {
+        data.WriteNote("Plan", Mixed);
+        OutlookOn();
+        data.CreateState();
+        data.Outlook.Block();
+        NoteSource mail = NoteSources.Classify("mail: Doe, Jane, 2026-11-02 09:15");
+
+        Task<ActionResult> opening = data.Actions!.OpenSource(mail);
+        await data.Outlook.OpenEntered.Task.WaitAsync(Wait);
+        new SettingsStore(data.Root).SaveOutlook(false);
+        data.Outlook.Release();
+        ActionResult result = await opening.WaitAsync(Wait);
+
+        Assert.Equal((ActionKind.Refused, "Turn on Outlook in Settings to open mail."), (result.Kind, result.Text));
+    }
+
     // AC-5: with Outlook off, opening a mail source is refused and Outlook is never asked.
     [Fact]
     public async Task OpenSource_MailOutlookOff_RefusedNoCall()

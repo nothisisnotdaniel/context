@@ -775,8 +775,9 @@ internal sealed class DesktopState
     /// <summary>
     /// Asks Outlook to show the Inbox mail from <paramref name="sender"/> received in the minute of
     /// <paramref name="receivedUtc"/> (job 660, <see cref="IOutlookSource.OpenMail"/>), on the calling thread, bounded by
-    /// <see cref="OutlookTimeout"/>. Off and nothing asked when Outlook is off; Found is true only when a mail was shown.
-    /// Never cached and never throws.
+    /// <see cref="OutlookTimeout"/>. Off and nothing asked when Outlook is off, also when it was turned off while the call
+    /// waited; Found is true only when a mail was shown. A call that timed out keeps running, so a slow Outlook may still
+    /// show the mail later. Never cached and never throws.
     /// </summary>
     internal (OutlookStatus Status, bool Found) OpenMail(string sender, DateTime receivedUtc)
     {
@@ -787,8 +788,12 @@ internal sealed class DesktopState
                 return (OutlookStatus.Off, false);
             }
 
+            // The setting is asked again when the queued call starts and when it ends, so turning Outlook off while
+            // the call waits on the Outlook scheduler means nothing is shown (an off result, as for the Journal).
+            Func<bool> consent = () => new SettingsStore(notes.Root).ReadOutlook();
             DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
-            (OutlookStatus status, IReadOnlyList<bool> shown) = Finish(Start(nowUtc, () => outlook.OpenMail(sender, receivedUtc)));
+            (OutlookStatus status, IReadOnlyList<bool> shown) =
+                Finish(Start(nowUtc, () => outlook.OpenMail(sender, receivedUtc), consent), consent);
             return (status, status == OutlookStatus.Ok && shown.Contains(true));
         }
         catch (Exception)

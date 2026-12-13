@@ -424,7 +424,9 @@ more`; red `Can't read the sources.` for an unreadable note. A link, a work item
 `button.source-open` `Open`; `DesktopActions.OpenSource(source)` opens a link through `OpenWebLinkNow`, a work item
 through `OpenItemNow` (its page opens in `Main`), a mail through `DesktopState.OpenMail(sender, receivedUtc)`
 (bounded by `OutlookTimeout`): `OutlookComSource.OpenMail` restricts the Inbox to the received minute (machine local
-time), skips private items and `Display()`s the first whose sender name matches (ignoring case). Refusals and
+time), skips private items and `Display()`s the first whose sender name matches (ignoring case); the setting is
+asked again when the queued call starts and ends (off then reads as off), and a call that timed out keeps running, so
+a slow Outlook may still show the mail after the red line. Refusals and
 failures are the panel's red line (`Can't find this mail in Outlook.`, `Outlook isn't running. Start it to open this
 mail.`, `Turn on Outlook in Settings to open mail.`, `Can't open this mail in Outlook.`, `This source can't be
 opened.`). Ctrl/Cmd+Shift+O (no Alt) opens the first openable source when a note is open and no page, dialog,
