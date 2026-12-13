@@ -775,7 +775,8 @@ ol {
 .person-panel .note-todo .todo-note:focus-visible,
 .all-todos-panel .todo .todo-meeting:focus-visible,
 .topic .topic-note:focus-visible,
-.to-review .review-note:focus-visible {
+.to-review .review-note:focus-visible,
+.appointment-page .series-history .series-note:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;
 }

@@ -65,7 +65,7 @@
                     string shownName = DesktopText.OneLine(name);
                     string date = earlier.Day.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture);
                     <li>
-                        <button type="button" class="series-note cut" title="@shownName" @onclick="() => OnOpen.InvokeAsync(name)">@date</button>
+                        <button type="button" class="series-note cut" title="@shownName" aria-label="@($"Open meeting note {date}")" @onclick="() => OnOpen.InvokeAsync(name)">@date</button>
                     </li>
                 }
                 @if (view.Earlier.Count > MaxEarlierShown)

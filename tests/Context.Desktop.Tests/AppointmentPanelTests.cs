@@ -1383,6 +1383,7 @@ public sealed class AppointmentPanelTests : IDisposable
         {
             Assert.Equal("button", button.GetAttribute("type"));
             Assert.Equal("Meetings/Sync/" + button.TextContent, button.GetAttribute("title"));
+            Assert.Equal("Open meeting note " + button.TextContent, button.GetAttribute("aria-label"));
             Assert.Contains("cut", button.ClassList);
             Assert.DoesNotContain("note-button", button.ClassList);
         }

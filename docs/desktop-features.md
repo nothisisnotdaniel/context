@@ -267,7 +267,8 @@ nothing written and focuses the link again; a second click while open focuses th
 (never with `Loading…` or the red index line), `section.series-history` (its `h3` `Earlier meetings` inside it, so
 `.appointment-page > h3` stays `Notes` alone, labelling `ul.series-notes`) lists the series' earlier meeting notes,
 newest first: the first 20 (`MaxEarlierShown`, a front-end constant) as `li` > `button.series-note.cut` with the
-day as `yyyy-MM-dd` (invariant), the full name through `OneLine` in `title`, and a click calling `OnOpen(name)`
+day as `yyyy-MM-dd` (invariant), the full name through `OneLine` in `title`, `aria-label`
+`Open meeting note <date>`, an accent focus ring, and a click calling `OnOpen(name)`
 (no `note-button` class); past 20 a last grey `li.series-more` `… <n> more`. `DesktopState.AppointmentPage` reads
 them after the index block with Core's `MeetingSeries.Earlier(listed, same, day, readDay)`, `readDay` being the
 `NextMeeting` sources (files, the feed cache read once per load, Outlook when on; never downloads); a failure there
