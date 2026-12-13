@@ -463,6 +463,43 @@ public sealed class McpServerTests : IDisposable
         Assert.Equal("No such note.", await ErrorAsync(connection, "read_note", Args(("name", "Hidden"))));
     }
 
+    // AC-6: a mention of a private person page (by alias too) is shown as written, never as the page's title.
+    [Fact]
+    public async Task WorkItem_PrivatePersonPage_KeepsTheSpelling()
+    {
+        WriteNote("people", "# people");
+        WriteNote("people/Anna Schmidt", "# Anna Schmidt\naliases:: AS\n#private\n");
+        WriteNote("people/Bob Meier", "# Bob Meier\naliases:: BM\n");
+        WriteNote("Alpha", "#1234 with @[AS] and @[BM]");
+        await using Connection connection = await ConnectAsync();
+
+        JsonElement answer = await JsonAsync(connection, "work_item", Args(("number", 1234)));
+
+        Assert.Equal(["AS", "Bob Meier"], Field(answer.GetProperty("people"), "name"));
+        Assert.DoesNotContain("Schmidt", answer.GetRawText(), StringComparison.Ordinal);
+    }
+
+    // AC-6: an appointment with #private in its title or location is left out of the calendar and the meetings.
+    [Fact]
+    public async Task Calendar_PrivateAppointments_LeftOut()
+    {
+        WriteCalendar("a.ics", Calendar(
+            Event("Standup #1234", ":20261110T090000"),
+            Event("Doctorsecret #private #1234", ":20261110T110000"),
+            Event("Lunch #1234", ":20261110T120000", "Placesecret #private")));
+        await using Connection connection = await ConnectAsync();
+
+        JsonElement calendar = await JsonAsync(connection, "today_calendar");
+        JsonElement item = await JsonAsync(connection, "work_item", Args(("number", 1234)));
+
+        Assert.Equal(["Standup #1234"], Field(calendar.GetProperty("appointments"), "title"));
+        Assert.Equal(["Standup #1234"], Field(item.GetProperty("meetings"), "title"));
+        foreach (string output in new[] { calendar.GetRawText(), item.GetRawText() })
+        {
+            Assert.DoesNotContain("secret", output, StringComparison.Ordinal);
+        }
+    }
+
     // AC-7: every tool leaves every file but context.db byte for byte as it was; no new file.
     [Fact]
     public async Task AllTools_WriteNothingButTheIndex()

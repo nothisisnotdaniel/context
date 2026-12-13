@@ -334,7 +334,7 @@ internal sealed class ContextMcpServer
         {
             w.WriteString("today", Date(today));
             w.WriteStartArray("appointments");
-            foreach (Appointment appointment in day.Appointments)
+            foreach (Appointment appointment in day.Appointments.Where(IsPublic))
             {
                 WriteAppointment(w, appointment);
             }
@@ -449,7 +449,7 @@ internal sealed class ContextMcpServer
         }
 
         w.WriteStartArray("meetings");
-        foreach (Appointment meeting in view.Meetings)
+        foreach (Appointment meeting in view.Meetings.Where(IsPublic))
         {
             WriteAppointment(w, meeting);
         }
@@ -477,6 +477,11 @@ internal sealed class ContextMcpServer
 
         Errors(w, errors);
     }
+
+    // An appointment whose title or location holds #private is left out, like a #private line.
+    private static bool IsPublic(Appointment appointment) =>
+        !PrivateText.IsPrivateLine(appointment.Title)
+        && !(appointment.Location is { } location && PrivateText.IsPrivateLine(location));
 
     private void WriteAppointment(Utf8JsonWriter w, Appointment appointment)
     {

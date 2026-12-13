@@ -188,6 +188,7 @@ internal sealed record WorkItemView
         IReadOnlyList<string> notes = [];
         IReadOnlyList<(string Note, string Spelling)> noteMentions = [];
         PersonAliases? aliases = null;
+        HashSet<string>? privatePeople = null;
         bool indexUnreadable = false;
         try
         {
@@ -195,6 +196,7 @@ internal sealed record WorkItemView
             if (leaveOutPrivate)
             {
                 (notes, noteMentions) = PublicNotesWithItem(index, item);
+                privatePeople = PrivatePeople(index);
             }
             else
             {
@@ -211,7 +213,8 @@ internal sealed record WorkItemView
             noteMentions = [];
         }
 
-        aliases ??= PersonAliases.Load(store);
+        // Without the index it is unknown which person pages are private, so no mention resolves to a page title.
+        aliases ??= leaveOutPrivate ? PersonAliases.Empty : PersonAliases.Load(store);
 
         List<TodoItem> openTodos = [];
         List<TodoItem> doneTodos = [];
@@ -237,7 +240,8 @@ internal sealed record WorkItemView
             }
         }
 
-        IReadOnlyList<WorkItemPerson> people = PeopleOf(noteMentions, openTodos.Concat(doneTodos), aliases);
+        IReadOnlyList<WorkItemPerson> people = PeopleOf(
+            noteMentions, openTodos.Concat(doneTodos), aliases, privatePeople);
         IReadOnlyList<Appointment> meetings = MeetingsOf(calendar, feedCache, item);
         (WorkItemCommitsKind commitsKind, IReadOnlyList<WorkItemCommit> commits, IReadOnlyList<string> failed) =
             CommitsOf(repositories, commitLog, item);
@@ -267,8 +271,19 @@ internal sealed record WorkItemView
         return (notes, mentions);
     }
 
+    // The person keys of the private person pages: a mention never resolves to their title.
+    private static HashSet<string> PrivatePeople(TagIndex index) =>
+        index.NotesWithTag(PrivateText.Tag)
+            .Select(Context.People.PersonOf)
+            .OfType<string>()
+            .Select(PersonParser.Key)
+            .ToHashSet(StringComparer.Ordinal);
+
     private static List<WorkItemPerson> PeopleOf(
-        IReadOnlyList<(string Note, string Spelling)> noteMentions, IEnumerable<TodoItem> todos, PersonAliases aliases)
+        IReadOnlyList<(string Note, string Spelling)> noteMentions,
+        IEnumerable<TodoItem> todos,
+        PersonAliases aliases,
+        IReadOnlySet<string>? privatePeople)
     {
         // key -> (shown name, the sources that mention them)
         Dictionary<string, (string Name, HashSet<string> Sources)> found = new(StringComparer.Ordinal);
@@ -276,6 +291,14 @@ internal sealed record WorkItemView
         {
             AliasResolution resolved = aliases.Resolve(spelling);
             string key = aliases.PersonKey(spelling);
+            if (privatePeople is not null && resolved.Person is { } person
+                && privatePeople.Contains(PersonParser.Key(person)))
+            {
+                // A private person page: the mention stays its own spelling, never the page's title.
+                resolved = new AliasResolution(AliasResolutionKind.None, null, []);
+                key = PersonAliases.Empty.PersonKey(spelling);
+            }
+
             string name = resolved.Person ?? spelling;
             if (found.TryGetValue(key, out (string Name, HashSet<string> Sources) entry))
             {

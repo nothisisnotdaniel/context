@@ -69,7 +69,9 @@ downloads the feed. `today_calendar` uses the day the server started on.
 - A subpage of a private note is not private by itself: its name (`Hidden/Child`) holds the parent's name, and a
   `[[Hidden]]` link on a line of another note is returned as written. Tag the subpage too, and keep such links on
   `#private` lines.
-- Calendar events are not filtered: an appointment title with `#private` in it is still returned.
+- An appointment whose title or location holds `#private` is left out of `today_calendar` and `work_item` meetings.
+- A private person page (`people/<Name>` with `#private`) gives no name: a mention or alias of it is shown as written,
+  never as the page's title. When `context.db` can't be read, no mention resolves to a person page.
 - A note that can't be read is `No such note.` too, so a read failure doesn't tell that a private note exists.
 - Sensitive notes are never read: they are not listed, so no tool finds them.
 - Core's `PrivateText` holds these rules; `SearchView.Build(..., leaveOutPrivate)` and
