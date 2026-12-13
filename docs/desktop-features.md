@@ -1,6 +1,6 @@
 # Desktop: editor extras, sidebar panels, Outlook, mail and update
 
-Read this before you change review dates, the attribute box, decisions or heading links in the editor, the sidebar appointments panel, meeting todos, Outlook and the Mail digest, smart paste, web links, screenshots, the command bar, the crash log or the update.
+Read this before you change review dates, the attribute box, decisions or heading links in the editor, the sidebar appointments panel, meeting todos, Outlook and the Mail digest, smart paste, web links, note sources, screenshots, the command bar, the crash log or the update.
 
 ## Review dates
 
@@ -404,6 +404,32 @@ Settings `h3` `Pasting` (after Outlook): `input.fetch-titles` `Fetch page titles
 `DesktopActions.SetFetchTitles(on)`: accent `Page titles on.`/`Page titles off.`, else red `Can't save
 settings.json.` with the box back. Tests use `FakePageTitles` and `FakeHttpHandler` (`RedirectTo`). Manual check:
 Cmd+Shift+V in WKWebView (README).
+
+## Sources
+
+**Sources** (job 660, Core `NoteSources.cs`): `NoteSources.Parse(markdown)` takes the `source::` pairs of
+`AttributeParser.Parse` (fences skipped, repeats dropped) in note order and `Classify`s each value: the whole value
+`#<n>` or `AB#<n>` (any case, `WorkItemParser.TryParseNumber`) is a work item; `mail: <sender>, <yyyy-MM-dd HH:mm>`
+(prefix any case, split at the last `, `, sender trimmed 1 to 200 chars, invariant exact time, `Unspecified` wall
+clock in the note's zone) a mail; `https://` (any case, at most 2048 chars, no whitespace or control char, absolute,
+a host, no user info) a link; anything else text. `NoteSource(Kind, Text, Item, Url, Sender, ReceivedLocal)` keeps
+the raw value and prints only its type name. `NoteSources.MailValue(sender, local)` is the value a new mail note
+writes: `DesktopActions.CreateMailNoteNow` adds `source:: mail: <sender>, <time>` after the title (left out for a
+blank or over-long sender). `DesktopState.Sources(name)` gives `SourcesView(Kind, Sources, MailOpenable)` (Found or
+Unreadable; never for a sensitive note), `MailOpenable` = a mail source and Outlook on. `SourcesPanel.razor` sits
+right after the editor in `Main`: `section.sources-panel` `aria-label="Sources"` with `h2` `Sources`, hidden while
+loading, for a sensitive note and for a note without sources; up to 20 `li.source-row` (grey kind, `.source-text.cut`
+with the line in `title`, a mail as `Sender · yyyy-MM-dd HH:mm`, all through `DesktopText.OneLine`), then a grey `+N
+more`; red `Can't read the sources.` for an unreadable note. A link, a work item and (Outlook on) a mail get a
+`button.source-open` `Open`; `DesktopActions.OpenSource(source)` opens a link through `OpenWebLinkNow`, a work item
+through `OpenItemNow` (its page opens in `Main`), a mail through `DesktopState.OpenMail(sender, receivedUtc)`
+(bounded by `OutlookTimeout`): `OutlookComSource.OpenMail` restricts the Inbox to the received minute (machine local
+time), skips private items and `Display()`s the first whose sender name matches (ignoring case). Refusals and
+failures are the panel's red line (`Can't find this mail in Outlook.`, `Outlook isn't running. Start it to open this
+mail.`, `Turn on Outlook in Settings to open mail.`, `Can't open this mail in Outlook.`, `This source can't be
+opened.`). Ctrl/Cmd+Shift+O (no Alt) opens the first openable source when a note is open and no page, dialog,
+palette, switcher or action is in the way; without one the status bar says grey `This note has no source to open.`
+Tests: `NoteSourcesTests`, `SourcesPanelTests`, `MainTests.Source*`, the `.Display(` scan in `DesktopSourceTests`.
 
 ## Screenshots into the inbox
 
