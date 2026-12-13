@@ -14,7 +14,7 @@ public sealed class GraphStartTests : IDisposable
     {
         parent = Path.Combine(Path.GetTempPath(), "context-graphstart-" + Guid.NewGuid().ToString("N"));
         app = Path.Combine(parent, "Context");
-        Directory.CreateDirectory(parent);
+        PrivateFile.CreateFolder(parent);
     }
 
     public void Dispose()
@@ -30,7 +30,7 @@ public sealed class GraphStartTests : IDisposable
     private string Folder(string name)
     {
         string folder = Path.Combine(parent, "graphs", name);
-        Directory.CreateDirectory(folder);
+        PrivateFile.CreateFolder(folder);
         return folder;
     }
 
@@ -116,7 +116,7 @@ public sealed class GraphStartTests : IDisposable
     [Fact]
     public void UnreadableFile_Asks_OpenDefault_LeavesTheFile()
     {
-        Directory.CreateDirectory(app);
+        PrivateFile.CreateFolder(app);
         File.WriteAllText(FilePath, "{broken");
         FakeGraphPrompt prompt = new FakeGraphPrompt(GraphPromptChoice.OpenDefault);
 

@@ -26,6 +26,12 @@ Job 666: several data folders ("graphs"), one open at a time.
   - a missing path, or a path that is not a folder;
   - a path that is itself a link;
   - a real path equal to, inside or around the real path of `default` or of any registered graph.
+  - off Windows (last, so the other refusals keep their texts), a folder other users can open or that isn't the user's
+    (`Access` seam, by default `ProbeAccess`, read only: any group or other bit is `OpenToOthers`, `Other users can
+    open that folder. Run chmod 700 on it, or choose a folder only you can open.`; with those bits clear, a folder the
+    user can't list is `NotOwned`, `That folder isn't yours to open. Choose one of your own folders.`). This keeps a
+    graph as private as the app folder (`0700`). The open reasons are `other users can open the folder` and
+    `the folder isn't yours to open`; the app folder (`default`) is not checked.
 - `Unregister(name)` removes only the entry and never touches a file. It is refused for the saved graph.
 - `SaveChoice(name)` saves the graph the desktop app opens next.
 - `RealPath` resolves each path part through `ResolveLinkTarget(returnFinalTarget: true)`, with at most 40 hops

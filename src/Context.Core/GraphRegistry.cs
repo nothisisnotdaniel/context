@@ -32,6 +32,19 @@ internal enum GraphFileKind
     Unreadable,
 }
 
+/// <summary>Who can open a graph's folder (job 666, review-security 2).</summary>
+internal enum GraphFolderAccess
+{
+    /// <summary>Only the user: theirs, with no group or other bits (always on Windows).</summary>
+    Private,
+
+    /// <summary>A group or other permission bit is set.</summary>
+    OpenToOthers,
+
+    /// <summary>The user can't open it: another user's folder.</summary>
+    NotOwned,
+}
+
 /// <summary>What <c>graphs.json</c> holds: the registered graphs in registry order and the saved choice.</summary>
 internal sealed record GraphFile
 {
@@ -197,6 +210,8 @@ internal sealed class GraphRegistry
     public const string LinkText = "That folder is a link. Choose the folder itself.";
     public const string OverlapText = "That folder is the same as, inside or around another graph's folder.";
     public const string UnresolvableText = "That folder's path can't be resolved.";
+    public const string OpenToOthersText = "Other users can open that folder. Run chmod 700 on it, or choose a folder only you can open.";
+    public const string NotOwnedText = "That folder isn't yours to open. Choose one of your own folders.";
     public const string SavedGraphText = "The saved graph can't be removed. Switch to another graph first.";
 
     // The reasons of a failed open, after "Can't open graph <name>: ".
@@ -206,6 +221,8 @@ internal sealed class GraphRegistry
     public const string LinkReason = "the folder is a link";
     public const string OverlapReason = "the folder is the same as, inside or around another graph's folder";
     public const string UnresolvableReason = "its path can't be resolved";
+    public const string OpenToOthersReason = "other users can open the folder";
+    public const string NotOwnedReason = "the folder isn't yours to open";
 
     private readonly string appFolder;
 
@@ -214,6 +231,7 @@ internal sealed class GraphRegistry
     {
         this.appFolder = Path.GetFullPath(appFolder);
         IgnoresCase = NoteStore.FolderIgnoresCase;
+        Access = ProbeAccess;
     }
 
     /// <summary>The app folder: <c>default</c>'s folder and the folder of <c>graphs.json</c>.</summary>
@@ -227,6 +245,12 @@ internal sealed class GraphRegistry
     /// <see cref="NoteStore.FolderIgnoresCase"/>. Two paths are compared ignoring case when it says so for either.
     /// </summary>
     internal Func<string, bool> IgnoresCase { get; set; }
+
+    /// <summary>
+    /// Test seam: who can open the given (real) graph folder; by default <see cref="ProbeAccess"/>. Anything but
+    /// <see cref="GraphFolderAccess.Private"/> refuses the folder when registering and fails it on every open.
+    /// </summary>
+    internal Func<string, GraphFolderAccess> Access { get; set; }
 
     /// <summary>Test seam: runs after the registry was read and before it is written.</summary>
     internal Action? BeforeWrite { get; set; }
@@ -322,8 +346,8 @@ internal sealed class GraphRegistry
 
     /// <summary>
     /// The open check of the registered <paramref name="entry"/> (job 666, AC-6): null when it may open, else the fixed
-    /// reason. The same checks as <see cref="Register"/>: absolute, an existing folder, no link, and no overlap with
-    /// <c>default</c> or any other registered graph.
+    /// reason. The same checks as <see cref="Register"/>: absolute, an existing folder, no link, no overlap with
+    /// <c>default</c> or any other registered graph, and closed to other users.
     /// </summary>
     internal string? Check(GraphFile file, GraphEntry entry)
     {
@@ -336,6 +360,8 @@ internal sealed class GraphRegistry
             PathProblem.NotFolder => NotFolderReason,
             PathProblem.Link => LinkReason,
             PathProblem.Overlap => OverlapReason,
+            PathProblem.OpenToOthers => OpenToOthersReason,
+            PathProblem.NotOwned => NotOwnedReason,
             _ => UnresolvableReason,
         };
     }
@@ -343,7 +369,8 @@ internal sealed class GraphRegistry
     /// <summary>
     /// Registers <paramref name="name"/> for the folder <paramref name="path"/>. Refused (fixed text, registry unchanged):
     /// an invalid, reserved or duplicate name, a 21st graph, a relative, missing or non-folder path, a link, and a real
-    /// path the same as, inside or around the real path of <c>default</c> or any registered graph. Creates
+    /// path the same as, inside or around the real path of <c>default</c> or any registered graph, and (off Windows) a
+    /// folder that isn't the user's or that group or others can open (<see cref="Access"/>). Creates
     /// <c>graphs.json</c> when it is missing. Never throws.
     /// </summary>
     public GraphChange Register(string name, string path)
@@ -384,6 +411,8 @@ internal sealed class GraphRegistry
                 PathProblem.NotFolder => NotFolderText,
                 PathProblem.Link => LinkText,
                 PathProblem.Overlap => OverlapText,
+                PathProblem.OpenToOthers => OpenToOthersText,
+                PathProblem.NotOwned => NotOwnedText,
                 _ => UnresolvableText,
             });
         }
@@ -534,6 +563,8 @@ internal sealed class GraphRegistry
         NotFolder,
         Link,
         Overlap,
+        OpenToOthers,
+        NotOwned,
         Unresolvable,
     }
 
@@ -584,7 +615,45 @@ internal sealed class GraphRegistry
             }
         }
 
-        return PathProblem.None;
+        // Last, so every other refusal keeps its own text: off Windows the folder must be the user's and closed to
+        // group and others (review-security 2), as the app folder is.
+        return Access(real) switch
+        {
+            GraphFolderAccess.Private => PathProblem.None,
+            GraphFolderAccess.OpenToOthers => PathProblem.OpenToOthers,
+            _ => PathProblem.NotOwned,
+        };
+    }
+
+    /// <summary>
+    /// Who can open <paramref name="folder"/>, read only and never throwing: on Windows always
+    /// <see cref="GraphFolderAccess.Private"/>; elsewhere <see cref="GraphFolderAccess.OpenToOthers"/> when any group or
+    /// other bit is set, and <see cref="GraphFolderAccess.NotOwned"/> when, with those bits clear, the user still can't
+    /// list it (so it belongs to someone else); a folder that can't be looked at is <c>NotOwned</c> too.
+    /// </summary>
+    internal static GraphFolderAccess ProbeAccess(string folder)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return GraphFolderAccess.Private;
+        }
+
+        try
+        {
+            if ((File.GetUnixFileMode(folder) & PrivateFile.GroupOrOther) != 0)
+            {
+                return GraphFolderAccess.OpenToOthers;
+            }
+
+            using IEnumerator<string> entries = Directory.EnumerateFileSystemEntries(folder).GetEnumerator();
+            _ = entries.MoveNext();
+            return GraphFolderAccess.Private;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            return GraphFolderAccess.NotOwned;
+        }
     }
 
     private static string OtherRealPath(string path)

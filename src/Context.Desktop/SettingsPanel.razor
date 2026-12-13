@@ -332,6 +332,7 @@
         <button type="button" class="graph-choose" disabled="@busy" @onclick="ChooseGraphFolder">Choose folder…</button>
         <button type="button" class="graph-add" disabled="@busy" @onclick="() => AddGraph(null)">Add graph</button>
     </div>
+    <p class="graph-hint grey">@GraphHintText</p>
     @if (chosenGraphFolder is not null)
     {
         <p class="graph-chosen grey cut" title="@DesktopText.OneLine(chosenGraphFolder)">Folder: @DesktopText.OneLine(chosenGraphFolder)</p>
@@ -453,6 +454,7 @@
     public const string ScreenshotNotSetText = "No screenshot folder set. Once one is set, images saved into it are added to the inbox.";
     // Job 666: the Graphs section.
     public const string GraphNoFolderText = "Choose the graph's folder first.";
+    public const string GraphHintText = "A graph's folder must be your own, and no one else may open it (on macOS and Linux: chmod 700).";
     public const string RemoveQuestion = "Remove the calendar link? The downloaded calendar copy is deleted too.";
 
     // Job 396: the Version section.

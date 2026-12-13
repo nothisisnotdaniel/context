@@ -14,7 +14,7 @@ public sealed class GraphRegistryTests : IDisposable
         parent = Path.Combine(Path.GetTempPath(), "context-graphs-" + Guid.NewGuid().ToString("N"));
         app = Path.Combine(parent, "Context");
         graphs = Path.Combine(parent, "graphs");
-        Directory.CreateDirectory(graphs);
+        PrivateFile.CreateFolder(graphs);
     }
 
     public void Dispose()
@@ -32,13 +32,13 @@ public sealed class GraphRegistryTests : IDisposable
     private string Folder(string name)
     {
         string folder = Path.Combine(graphs, name);
-        Directory.CreateDirectory(folder);
+        PrivateFile.CreateFolder(folder);
         return folder;
     }
 
     private void WriteFile(string json)
     {
-        Directory.CreateDirectory(app);
+        PrivateFile.CreateFolder(app);
         File.WriteAllText(FilePath, json);
     }
 
@@ -217,7 +217,7 @@ public sealed class GraphRegistryTests : IDisposable
     public void Register_Refusals_WriteNothing()
     {
         string a = Folder("a");
-        Directory.CreateDirectory(app);
+        PrivateFile.CreateFolder(app);
         GraphRegistry registry = Registry();
         Assert.Equal(GraphChangeKind.Done, registry.Register("a", a).Kind);
         string file = Path.Combine(graphs, "file.txt");
@@ -227,7 +227,7 @@ public sealed class GraphRegistryTests : IDisposable
         // A folder reached through a linked parent that lands inside graph a.
         string linkedParent = Path.Combine(graphs, "to-a");
         Directory.CreateSymbolicLink(linkedParent, a);
-        Directory.CreateDirectory(Path.Combine(a, "sub"));
+        PrivateFile.CreateFolder(Path.Combine(a, "sub"));
         byte[] before = File.ReadAllBytes(FilePath);
 
         (string Name, string Path, string Text)[] cases =
@@ -281,7 +281,7 @@ public sealed class GraphRegistryTests : IDisposable
     {
         string lower = Folder("work");
         string upper = Path.Combine(graphs, "WORK");
-        Directory.CreateDirectory(upper);
+        PrivateFile.CreateFolder(upper);
         GraphRegistry registry = new GraphRegistry(app) { IgnoresCase = _ => ignoresCase };
         Assert.Equal(GraphChangeKind.Done, registry.Register("a", lower).Kind);
 
@@ -308,7 +308,7 @@ public sealed class GraphRegistryTests : IDisposable
 
         Directory.Delete(a);
         Directory.CreateSymbolicLink(a, Path.Combine(b, "inner"));
-        Directory.CreateDirectory(Path.Combine(b, "inner"));
+        PrivateFile.CreateFolder(Path.Combine(b, "inner"));
         Assert.Equal(GraphResolveKind.Failed, registry.Resolve("a", null).Kind);
 
         Directory.Delete(a);
@@ -323,7 +323,7 @@ public sealed class GraphRegistryTests : IDisposable
     public void Resolve_StoredDotDotPath_Fails()
     {
         string target = Folder("target");
-        Directory.CreateDirectory(Path.Combine(target, "x"));
+        PrivateFile.CreateFolder(Path.Combine(target, "x"));
         string link = Path.Combine(graphs, "link");
         Directory.CreateSymbolicLink(link, Path.Combine(target, "x"));
         WriteFile(Json("a", ("a", Path.Combine(link, ".."))));
@@ -344,7 +344,7 @@ public sealed class GraphRegistryTests : IDisposable
         GraphResolution resolved = registry.Resolve(null, null);
         Assert.Equal((GraphResolveKind.Opened, app), (resolved.Kind, resolved.Root));
         string inside = Path.Combine(real, "inside");
-        Directory.CreateDirectory(inside);
+        PrivateFile.CreateFolder(inside);
         Assert.Equal((GraphChangeKind.Refused, GraphRegistry.OverlapText), Change(registry.Register("x", inside)));
         Assert.Equal(GraphChangeKind.Done, registry.Register("y", Folder("apart")).Kind);
         Assert.Equal(GraphResolveKind.Opened, registry.Resolve("y", null).Kind);
@@ -375,5 +375,84 @@ public sealed class GraphRegistryTests : IDisposable
         Assert.Equal((GraphChangeKind.Refused, GraphRegistry.UnreadableText), Change(registry.Register("a", Folder("a"))));
         Assert.Equal((GraphChangeKind.Refused, GraphRegistry.UnreadableText), Change(registry.SaveChoice("default")));
         Assert.Equal("{broken", File.ReadAllText(FilePath));
+    }
+
+    // Feedback (review-security 2): a folder the seam calls open to others or not the user's is refused when
+    // registering, with its fixed text and graphs.json unchanged, and fails on every open with its reason.
+    [Theory]
+    [InlineData(false, GraphRegistry.OpenToOthersText, GraphRegistry.OpenToOthersReason)]
+    [InlineData(true, GraphRegistry.NotOwnedText, GraphRegistry.NotOwnedReason)]
+    public void Access_NotPrivate_RefusedAndFailsOnOpen(bool notOwned, string text, string reason)
+    {
+        GraphFolderAccess access = notOwned ? GraphFolderAccess.NotOwned : GraphFolderAccess.OpenToOthers;
+        string a = Folder("a");
+        string b = Folder("b");
+        GraphRegistry registry = Registry();
+        Assert.Equal(GraphChangeKind.Done, registry.Register("a", a).Kind);
+        Assert.Equal(GraphChangeKind.Done, registry.SaveChoice("a").Kind);
+        byte[] before = File.ReadAllBytes(FilePath);
+        string realB = GraphRegistry.RealPath(b);
+        GraphRegistry probed = new GraphRegistry(app) { Access = path => path == realB ? access : GraphFolderAccess.Private };
+
+        Assert.Equal((GraphChangeKind.Refused, text), Change(probed.Register("b", b)));
+        Assert.Equal(before, File.ReadAllBytes(FilePath));
+
+        GraphRegistry closed = new GraphRegistry(app) { Access = _ => access };
+        GraphResolution opened = closed.Resolve(null, null);
+        Assert.Equal((GraphResolveKind.Failed, reason, null), (opened.Kind, opened.Reason, opened.Root));
+        Assert.Equal($"Can't open graph a: {reason}.", opened.ErrorText);
+        // default is the app folder, which the access check never looks at.
+        Assert.Equal(GraphResolveKind.Opened, closed.Resolve("default", null).Kind);
+        Assert.Equal(before, File.ReadAllBytes(FilePath));
+    }
+
+    // Feedback (review-security 2): the real probe reads the folder's mode: group or other bits are open to others, a
+    // folder the user can't list is not theirs, and 0700 is private. Windows has no such bits: always private.
+    [Fact]
+    public void ProbeAccess_FollowsTheMode()
+    {
+        string folder = Folder("probe");
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(GraphFolderAccess.Private, GraphRegistry.ProbeAccess(folder));
+            return;
+        }
+
+        Assert.Equal(GraphFolderAccess.Private, GraphRegistry.ProbeAccess(folder));
+        File.SetUnixFileMode(folder, PrivateFile.FolderBits | UnixFileMode.GroupRead | UnixFileMode.GroupExecute);
+        Assert.Equal(GraphFolderAccess.OpenToOthers, GraphRegistry.ProbeAccess(folder));
+        File.SetUnixFileMode(folder, PrivateFile.FolderBits | UnixFileMode.OtherExecute);
+        Assert.Equal(GraphFolderAccess.OpenToOthers, GraphRegistry.ProbeAccess(folder));
+        try
+        {
+            // Without even the owner's read bit the folder can't be listed, as another user's 0700 folder can't.
+            File.SetUnixFileMode(folder, UnixFileMode.None);
+            Assert.Equal(GraphFolderAccess.NotOwned, GraphRegistry.ProbeAccess(folder));
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, PrivateFile.FolderBits);
+        }
+
+        Assert.Equal(GraphFolderAccess.NotOwned, GraphRegistry.ProbeAccess(Path.Combine(graphs, "missing")));
+    }
+
+    // Feedback (review-security 2): off Windows, registering a real folder made with the usual 0755 is refused.
+    [Fact]
+    public void Register_FolderWithGroupBits_Refused()
+    {
+        string folder = Folder("shared");
+        GraphRegistry registry = Registry();
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(GraphChangeKind.Done, registry.Register("shared", folder).Kind);
+            return;
+        }
+
+        File.SetUnixFileMode(folder, PrivateFile.FolderBits | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
+            | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+
+        Assert.Equal((GraphChangeKind.Refused, GraphRegistry.OpenToOthersText), Change(registry.Register("shared", folder)));
+        Assert.False(File.Exists(FilePath));
     }
 }

@@ -3406,7 +3406,8 @@ public sealed class CliTests : IDisposable
     private string GraphFolder(string name)
     {
         string folder = Path.Combine(parent, "graphs", name);
-        Directory.CreateDirectory(folder);
+        // Job 666: a graph's folder must be closed to other users, like the app folder.
+        PrivateFile.CreateFolder(folder);
         return folder;
     }
 
@@ -3583,6 +3584,25 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal(before, TreeSnapshot());
         Assert.Equal(0, graphLauncher.Calls);
+    }
+
+    // 666 feedback (review-security 2): off Windows a graph whose folder other users can open fails, and nothing is
+    // written; the other graphs still open.
+    [Fact]
+    public void Graph_FolderOpenToOthers_Fails()
+    {
+        (string a, _) = TwoGraphs();
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        File.SetUnixFileMode(a, PrivateFile.FolderBits | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        Dictionary<string, string> before = TreeSnapshot();
+
+        AssertError(RunGraph(null, "--graph", "a", "notes"), 1, "Can't open graph a: other users can open the folder.");
+        Assert.Equal(before, TreeSnapshot());
+        Assert.Equal((0, "InB\n"), (RunGraph(null, "notes").Code, RunGraph(null, "notes").Out));
     }
 
     // 666: the help names the graphs command and the --graph form.

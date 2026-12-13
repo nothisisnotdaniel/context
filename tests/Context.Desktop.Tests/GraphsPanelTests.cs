@@ -1,3 +1,4 @@
+using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -16,7 +17,7 @@ public sealed class GraphsPanelTests : IDisposable
     public GraphsPanelTests()
     {
         graphs = Path.GetFullPath(Path.Combine(data.Root, "..", "graphs"));
-        Directory.CreateDirectory(graphs);
+        PrivateFile.CreateFolder(graphs);
     }
 
     public void Dispose() => data.Dispose();
@@ -26,7 +27,7 @@ public sealed class GraphsPanelTests : IDisposable
     private string Folder(string name)
     {
         string folder = Path.Combine(graphs, name);
-        Directory.CreateDirectory(folder);
+        PrivateFile.CreateFolder(folder);
         return folder;
     }
 
@@ -112,7 +113,7 @@ public sealed class GraphsPanelTests : IDisposable
         byte[] before = File.ReadAllBytes(Registry.FilePath);
         string link = Path.Combine(graphs, "link");
         Directory.CreateSymbolicLink(link, Folder("target"));
-        Directory.CreateDirectory(Path.Combine(a, "inside"));
+        PrivateFile.CreateFolder(Path.Combine(a, "inside"));
 
         // No folder chosen yet.
         await cut.InvokeAsync(() => cut.Find("input.graph-name-field").InputAsync(new ChangeEventArgs { Value = "x" }));
@@ -140,6 +141,37 @@ public sealed class GraphsPanelTests : IDisposable
 
         Assert.Equal(before, File.ReadAllBytes(Registry.FilePath));
         Assert.Equal(["default", "a"], Names(cut));
+    }
+
+    // Feedback (review-security 2): a folder that is open to others or not the user's is a red line with its fixed
+    // text and nothing is written; the section names the rule in a grey hint.
+    [Fact]
+    public async Task AddGraph_FolderNotPrivate_RedLine_HintShown()
+    {
+        IRenderedComponent<SettingsPanel> cut = await RenderAsync();
+        IElement hint = cut.Find("p.graph-hint");
+        Assert.Equal(SettingsPanel.GraphHintText, hint.TextContent);
+        Assert.Contains("grey", hint.ClassList);
+        string folder = Folder("shared");
+
+        (GraphFolderAccess Access, string Text)[] cases =
+        [
+            (GraphFolderAccess.OpenToOthers, GraphRegistry.OpenToOthersText),
+            (GraphFolderAccess.NotOwned, GraphRegistry.NotOwnedText),
+        ];
+        foreach ((GraphFolderAccess access, string text) in cases)
+        {
+            Registry.Access = _ => access;
+            data.Dialog.Folder = folder;
+            await cut.InvokeAsync(() => cut.Find("input.graph-name-field").InputAsync(new ChangeEventArgs { Value = "shared" }));
+            await cut.InvokeAsync(() => cut.Find("button.graph-choose").ClickAsync(new MouseEventArgs()));
+            await cut.InvokeAsync(() => cut.Find("button.graph-add").ClickAsync(new MouseEventArgs()));
+
+            cut.WaitForAssertion(() => Assert.Equal((text, "red"), (data.StatusBar.Text, data.StatusBar.Css)), Wait);
+        }
+
+        Assert.False(File.Exists(Registry.FilePath));
+        Assert.Equal(["default"], Names(cut));
     }
 
     // AC-10: Remove drops the registry entry only; the graph's folder and files stay.

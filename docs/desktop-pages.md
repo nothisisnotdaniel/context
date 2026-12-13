@@ -112,7 +112,8 @@ open graph, `saved` (`span.graph-saved`) on the saved one, `Switch and close` (`
 the open one, and `Remove` (`button.graph-remove`) only on a registered graph that is neither open nor saved. Below it,
 `input.graph-name-field` (text, `maxlength` 32), `Choose folder…` (`button.graph-choose`, `IFileDialog.OpenFolder`; the
 chosen folder shows in grey `p.graph-chosen`) and `Add graph` / Enter (`DesktopActions.RegisterGraph`; without a chosen
-folder red `Choose the graph's folder first.`). Each result is a status line (accent when done, red with the fixed
+folder red `Choose the graph's folder first.`), then the grey hint `p.graph-hint` `A graph's folder must be your own,
+and no one else may open it (on macOS and Linux: chmod 700).`. Each result is a status line (accent when done, red with the fixed
 refusal text otherwise); a done add empties the field and the chosen folder. `Remove` calls `UnregisterGraph` (`Removed
 graph <name>. Its folder was not touched.`). `Switch and close` calls `SwitchGraph` (`Context opens graph <name> next
 time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. *Sensitive notes* shows `DesktopState.SensitiveKey()`
