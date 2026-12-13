@@ -96,4 +96,13 @@ todo, or the fixed red text. A recurring todo has a grey `span.repeat` after its
 `label.todo-line` > `input.done`, an empty `span.tick` (`aria-hidden`; a tick over the checked box, `--on-accent`) and
 `span.todo-body` with `span.text.cut` on top and a grey `span.todo-meta` below (one line, overflow cut): `Overdue`
 (`span.overdue-label`, accent, only before today), `span.date` (grey whatever its class), `span.time` (accent when
-overdue), `span.repeat`, the meeting (`.todo-meeting`, `.meeting-hint`) or `button.todo-note`.
+overdue), `span.repeat`, the meeting (`.todo-meeting`, `.meeting-hint`) or `button.todo-note`. Job 657: the
+plain and waiting lists are each sorted by `TodoFocus.Order` (active, high, normal and note todos, low; stable). A stored
+todo's row is `li.todo` (`li.todo.active` when active) with `label.todo-line` then `span.todo-actions`:
+`button.todo-start` (`type="button"`, `Start`, or `Stop` when active) and `select.todo-priority` (`aria-label="Priority"`,
+options `high`/`High`, empty/`Normal`, `low`/`Low`; ringed with the checkbox focus group). An active row's meta line
+starts with `span.active-label` (`Active`, accent). A note todo's row has no actions. Both go through
+`Actions.SetTodoActive`/`SetTodoPriority`, never tick the box or open the dialog, and are disabled while any action
+runs or the done dialog is open; a todo gone since render shows the red `TodoChangedText` (`The todo list changed.
+Nothing was changed.`), an unreadable file `TodosUnreadableText`, a failed or locked write `TodosWriteFailedText`, and
+the select falls back to the stored value.

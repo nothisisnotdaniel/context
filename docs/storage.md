@@ -153,7 +153,8 @@ Read this before you change how notes, subpages, templates, attachments or todos
     drops the ids gets the same ids written again on the next start. `Complete(Guid id)`
     sets `Done` from the clock on that open todo in one read and write and returns it, or returns `null` and writes
     nothing (unknown id or already done). Done todos are never shown, reopened or pruned anywhere but the person page.
-    **Archive** (job 361): every write (`Add`, `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `Migrate` when it writes)
+    **Archive** (job 361): every write (`Add`, `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `SetActive`, `SetPriority`, `Migrate` when it
+    writes)
     moves each todo with `Done < utcNow - ArchiveAfter` (30 days, strictly) into `<root>/todos-archive.json`
     (`ArchiveFileName`, `ArchivePath`; same JSON format; an id already there is replaced in place, else appended; a
     missing archive is created). The archive is written first (temp + move, `PrivateFile`), then `todos.json`; a failed
@@ -165,7 +166,8 @@ Read this before you change how notes, subpages, templates, attachments or todos
     todo in both once as its `todos.json` copy; a bad archive gives only `todos.json`'s and sets the flag. `ListDone`
     stays `todos.json` only, so `context todos`, current, review, standup, the done log and search never read the
     archive. `BeforeWrite` (internal init, the target path) is the test hook. `DataWatcher.IsRelevant` includes it.
-    **Write lock** (job 614): every writer (`Add`, both `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `Migrate`)
+    **Write lock** (job 614): every writer (`Add`, both `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `SetActive`, `SetPriority`,
+    `Migrate`)
     holds `<root>/.todos.lock` (`LockFileName`, `LockPath`; `PrivateFile.OpenLock`, `FileShare.None`, `0600` off
     Windows, never written or deleted) from its read through its last write, archive included, and releases it in a
     `finally`, so writers in any process or store instance take turns, each on the latest list. `Add` creates the
@@ -202,6 +204,17 @@ Read this before you change how notes, subpages, templates, attachments or todos
     days from `link.Day` (or today, when later) through `link.Day + MaxSearchDays` (100) and returns the earliest
     appointment with the Uid starting after both `link.Start` and `localNow` on the first day that has one, else `null`;
     `Missing(link, appointmentsOfDay)`. The Uid is never shown; an older build drops `meeting` on its next write.
+    **Status and priority** (job 657, `TodoPriority.cs`): `TodoItem.Active` (`bool`) is stored after `meeting` as the
+    optional `"status":"active"` (`ActiveStatus`) and `TodoItem.Priority` (`TodoPriority?`: `High`, `Low`; `null` is
+    normal) after it as `"priority":"high"` or `"low"` (`Stored()`; `Label()` gives `High`/`Low`), each only when set,
+    so a list without them has the same bytes as before; neither is part of `DerivedId`. A JSON `null` reads as absent;
+    any other `status` than `"active"` or `priority` than exactly `"high"`/`"low"` (`TryParseStored`; `"Active"`,
+    `"normal"`, `42`, `{}`) makes the file unreadable. `SetActive(id, active)` and `SetPriority(id, priority)` change
+    one open todo in one locked read and write and return it; an unknown or done id returns `null` and writes nothing,
+    and the same value returns the todo without a write. `MarkNotified`, `MoveDue`, `Tie`, `Migrate` and the archive
+    keep both; `Complete` keeps the priority and clears `Active` on the done todo, and the next of a recurring todo
+    keeps the priority and is not active. `TodoFocus.Order(entries)` sorts a list stably by rank: active, high, normal
+    (and note todos), low. An older build drops both on its next write.
     **Todos inside notes** (job 201, `NoteTodoParser.cs`, `NoteTodo.cs`): `NoteTodoParser.Parse(markdown)` gives a
     `ParsedNoteTodo(Line, Text, Due?, Raw, Now)` for each line outside fences (`TagParser.NumberedLinesOutsideFences`)
     that is optional spaces/tabs, `-`/`*`/`+`, one space, `GLATER` or `GNOW` (`NoteTodoParser.GlobalLater`/`GlobalNow`,

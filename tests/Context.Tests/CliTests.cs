@@ -612,8 +612,8 @@ public sealed class CliTests : IDisposable
             new TodoStore(root).List().Select(t => t.Repeat));
         Assert.Equal("2026-10-29\tstretch\n2026-10-29\tpay rent\n2026-11-02\twater plants\n", Run("todos").Out);
         Assert.Equal(
-            "{\"todos\":[{\"due\":\"2026-10-29\",\"time\":null,\"text\":\"stretch\",\"note\":null},{\"due\":\"2026-10-29\",\"time\":null,\"text\":\"pay rent\",\"note\":null},"
-            + "{\"due\":\"2026-11-02\",\"time\":null,\"text\":\"water plants\",\"note\":null}]}\n",
+            "{\"todos\":[{\"due\":\"2026-10-29\",\"time\":null,\"text\":\"stretch\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},{\"due\":\"2026-10-29\",\"time\":null,\"text\":\"pay rent\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},"
+            + "{\"due\":\"2026-11-02\",\"time\":null,\"text\":\"water plants\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"}]}\n",
             Run("todos", "--json").Out);
     }
 
@@ -730,9 +730,9 @@ public sealed class CliTests : IDisposable
             new TodoStore(root).List().Select(t => t.Time));
         Assert.Equal("2026-10-29\tCall Bob\n2026-11-16 09:30\tstandup\n2026-11-16 14:00\tCall Anna\n", Run("todos").Out);
         Assert.Equal(
-            "{\"todos\":[{\"due\":\"2026-10-29\",\"time\":null,\"text\":\"Call Bob\",\"note\":null},"
-            + "{\"due\":\"2026-11-16\",\"time\":\"09:30\",\"text\":\"standup\",\"note\":null},"
-            + "{\"due\":\"2026-11-16\",\"time\":\"14:00\",\"text\":\"Call Anna\",\"note\":null}]}\n",
+            "{\"todos\":[{\"due\":\"2026-10-29\",\"time\":null,\"text\":\"Call Bob\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},"
+            + "{\"due\":\"2026-11-16\",\"time\":\"09:30\",\"text\":\"standup\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},"
+            + "{\"due\":\"2026-11-16\",\"time\":\"14:00\",\"text\":\"Call Anna\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"}]}\n",
             Run("todos", "--json").Out);
     }
 
@@ -3039,7 +3039,7 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal((0, "-\tb\tMeeting\n", string.Empty), (list.Code, list.Out, list.Err));
         Assert.Equal(
-            "{\"todos\":[{\"due\":null,\"time\":null,\"text\":\"b\",\"note\":\"Meeting\"}]}\n",
+            "{\"todos\":[{\"due\":null,\"time\":null,\"text\":\"b\",\"note\":\"Meeting\",\"status\":null,\"priority\":null}]}\n",
             Run("todos", "--json").Out);
         AssertError(Run("todo", "done", "a"), 1, "No todo matches \"a\".");
 
@@ -3119,12 +3119,65 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal((0, string.Empty), (result.Code, result.Err));
         Assert.Equal(
-            "{\"todos\":[{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"stored one\",\"note\":null},"
-                + "{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"first\",\"note\":\"alpha\"},"
-                + "{\"due\":\"2026-11-20\",\"time\":\"14:00\",\"text\":\"stored two\",\"note\":null},"
-                + "{\"due\":\"2026-11-20\",\"time\":null,\"text\":\"call Anna\",\"note\":\"Meeting\"},"
-                + "{\"due\":null,\"time\":null,\"text\":\"no date\",\"note\":\"Meeting\"}]}\n",
+            "{\"todos\":[{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"stored one\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},"
+                + "{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"first\",\"note\":\"alpha\",\"status\":null,\"priority\":null},"
+                + "{\"due\":\"2026-11-20\",\"time\":\"14:00\",\"text\":\"stored two\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},"
+                + "{\"due\":\"2026-11-20\",\"time\":null,\"text\":\"call Anna\",\"note\":\"Meeting\",\"status\":null,\"priority\":null},"
+                + "{\"due\":null,\"time\":null,\"text\":\"no date\",\"note\":\"Meeting\",\"status\":null,\"priority\":null}]}\n",
             result.Out);
+    }
+
+    // 657: the stored todos of NoteTodoFixture made active and high, timed low and high (in that order).
+    private void FocusFixture()
+    {
+        NoteTodoFixture();
+        TodoStore store = new TodoStore(root);
+        Guid one = store.List().Single(t => t.Text == "stored one").Id;
+        Guid two = store.List().Single(t => t.Text == "stored two").Id;
+        store.SetActive(one, true);
+        store.SetPriority(one, TodoPriority.High);
+        store.SetPriority(two, TodoPriority.Low);
+    }
+
+    // 657 AC-11: the first column adds " active" and " high"/" low"; the order and the other lines stay.
+    [Fact]
+    public void Todos_ActiveAndPriority_InFirstColumn()
+    {
+        FocusFixture();
+
+        Result result = Run("todos");
+
+        Assert.Equal((0, string.Empty), (result.Code, result.Err));
+        Assert.Equal(
+            "2026-11-01 active high\tstored one\n2026-11-01\tfirst\talpha\n2026-11-20 14:00 low\tstored two\n"
+                + "2026-11-20\tcall Anna\tMeeting\n-\tno date\tMeeting\n",
+            result.Out);
+    }
+
+    // 657 AC-12: --json gives a stored todo status active/open and priority high/normal/low, a note todo null for both.
+    [Fact]
+    public void Todos_Json_StatusAndPriority()
+    {
+        FocusFixture();
+        TodoStore store = new TodoStore(root);
+        store.SetActive(store.List().Single(t => t.Text == "stored one").Id, false);
+
+        Result result = Run("todos", "--json");
+
+        Assert.Equal((0, string.Empty), (result.Code, result.Err));
+        Assert.Equal(
+            "{\"todos\":[{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"stored one\",\"note\":null,\"status\":\"open\",\"priority\":\"high\"},"
+                + "{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"first\",\"note\":\"alpha\",\"status\":null,\"priority\":null},"
+                + "{\"due\":\"2026-11-20\",\"time\":\"14:00\",\"text\":\"stored two\",\"note\":null,\"status\":\"open\",\"priority\":\"low\"},"
+                + "{\"due\":\"2026-11-20\",\"time\":null,\"text\":\"call Anna\",\"note\":\"Meeting\",\"status\":null,\"priority\":null},"
+                + "{\"due\":null,\"time\":null,\"text\":\"no date\",\"note\":\"Meeting\",\"status\":null,\"priority\":null}]}\n",
+            result.Out);
+
+        store.SetActive(store.List().Single(t => t.Text == "stored two").Id, true);
+        using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(Run("todos", "--json").Out);
+        System.Text.Json.JsonElement two = document.RootElement.GetProperty("todos")[2];
+        Assert.Equal("active", two.GetProperty("status").GetString());
+        Assert.Equal("low", two.GetProperty("priority").GetString());
     }
 
     // AC-10: note text and names go through OneLine.
@@ -3151,8 +3204,8 @@ public sealed class CliTests : IDisposable
         Assert.Equal(["Can't read context.db."], text.ErrLines);
         Assert.Equal(1, json.Code);
         Assert.Equal(
-            "{\"todos\":[{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"stored one\",\"note\":null},"
-                + "{\"due\":\"2026-11-20\",\"time\":\"14:00\",\"text\":\"stored two\",\"note\":null}]}\n",
+            "{\"todos\":[{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"stored one\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},"
+                + "{\"due\":\"2026-11-20\",\"time\":\"14:00\",\"text\":\"stored two\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"}]}\n",
             json.Out);
         Assert.Equal(["Can't read context.db."], json.ErrLines);
     }

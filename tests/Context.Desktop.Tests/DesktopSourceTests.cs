@@ -23,11 +23,11 @@ public sealed class DesktopSourceTests
     // 177: NoteAttachments.Add (caught by Add), MoveWithNote and RemoveUnlinked. 178: TodoStore.MarkNotified.
     // 179: InboxTriage.Snooze; InboxTriage.Remove is checked on its own (Sources_CallInboxTriageWritesOnlyInDesktopActions),
     // since components remove from their own lists. 201: NoteTodos.Complete (matched by Complete). 217: SettingsStore.SaveOutlook.
-    // 286: SettingsStore.SaveMailDigest. 287: TodoStore.Tie.
+    // 286: SettingsStore.SaveMailDigest. 287: TodoStore.Tie. 657: TodoStore.SetActive, TodoStore.SetPriority.
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*RestoreVersion\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|MarkNotified|Tie|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -1736,6 +1736,8 @@ public sealed class DesktopSourceTests
     [InlineData("settings.SaveOutlook(on)")]
     [InlineData("settings.SaveMailDigest(on)")]
     [InlineData("todos.Tie(id, link)")]
+    [InlineData("todos.SetActive(id, true)")]
+    [InlineData("todos.SetPriority(id, null)")]
     [InlineData("history.Keep(note.Path, bytes)")]
     [InlineData("state.HistoryStore.Keep(found.Path, current, found.Name)")]
     [InlineData("state.HistoryStore.RemoveHistory(path, \".md\")")]
@@ -4330,7 +4332,8 @@ public sealed class DesktopSourceTests
         string tick = UnscopedRule(app, ".todo input.done:checked + .tick");
         Assert.Contains("border-right: 2px solid var(--on-accent);", tick, StringComparison.Ordinal);
         Assert.Contains("border-bottom: 2px solid var(--on-accent);", tick, StringComparison.Ordinal);
-        Assert.Contains("outline: 2px solid var(--accent-strong);", UnscopedRule(app, "input[type=\"checkbox\"]:focus-visible, select.code-language:focus-visible"), StringComparison.Ordinal);
+        // 657: the group also rings a todo's priority picker.
+        Assert.Contains("outline: 2px solid var(--accent-strong);", UnscopedRule(app, "input[type=\"checkbox\"]:focus-visible, select.code-language:focus-visible, .todo select.todo-priority:focus-visible"), StringComparison.Ordinal);
         foreach ((string Selector, string Body) rule in CssRules(app).Where(r => r.Selector.Contains("input", StringComparison.Ordinal)))
         {
             Assert.DoesNotMatch(@"outline:\s*(none|0)\b", rule.Body);

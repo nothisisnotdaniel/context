@@ -286,6 +286,12 @@ internal sealed class DesktopFixture : IDisposable
     /// <summary>The window's status bar (job 455), registered with the state; every feedback message lands here.</summary>
     public StatusBar StatusBar { get; } = new StatusBar();
 
+    /// <summary>
+    /// The state's and actions' todo store's wait between two tries to take the writers' lock (job 657); the real
+    /// sleep if null. A test that holds the lock sets a fake that returns at once before <see cref="CreateState"/>.
+    /// </summary>
+    public Action<TimeSpan>? TodoLockWait { get; set; }
+
     /// <summary>Builds the state and the actions (once) and registers both with <see cref="Bunit"/>.</summary>
     public DesktopState CreateState()
     {
@@ -296,7 +302,7 @@ internal sealed class DesktopFixture : IDisposable
 
         CalendarLink link = new CalendarLink(Root);
         CalendarFeed feed = new CalendarFeed(Root, link, Http, FeedClock);
-        Todos = new TodoStore(Root);
+        Todos = new TodoStore(Root) { WaitForLock = TodoLockWait };
         Notes = new NoteStore(Root);
         Session = new SensitiveSession(() => UtcNow);
         State = new DesktopState(
