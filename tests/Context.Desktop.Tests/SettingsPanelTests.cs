@@ -1493,6 +1493,89 @@ public sealed class SettingsPanelTests : IDisposable
             () => Assert.Equal(["Bay", "Ocean"], cut.FindAll("button.theme-custom").Select(b => b.TextContent).ToArray()), Wait);
     }
 
+    // 663 AC-7: opening Main with a saved Cream theme gives the running icon Cream's accent, and only that one (Main
+    // may apply the saved theme more than once).
+    [Fact]
+    public async Task AppIcon_SavedCream_ShowsCreamsAccent()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"cream\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+
+        await WaitForAccent("#ff6a5c");
+        await Settled(cut);
+
+        Assert.All(data.AppIcon.Accents, a => Assert.Equal("#ff6a5c", a));
+    }
+
+    // 663 AC-8: choosing Dark after Cream gives the icon #63b8ff; saving an edited custom theme gives its new accent; a
+    // colour changed in the editor without saving (a preview) gives the icon nothing.
+    [Fact]
+    public async Task AppIcon_FollowsSavedThemes_NotPreviews()
+    {
+        WriteTheme("ocean", "{\"name\":\"Ocean\",\"base\":\"dark\",\"colours\":{\"accent\":\"#00aaff\"}}");
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"cream\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await WaitForAccent("#ff6a5c");
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "button.theme-dark");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Dark.", data.StatusBar.Text), Wait);
+        await WaitForAccent("#63b8ff");
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "button.theme-custom[data-slug=\"ocean\"]");
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Ocean.", data.StatusBar.Text), Wait);
+        await WaitForAccent("#00aaff");
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "li.theme-row[data-slug=\"ocean\"] button.theme-edit");
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"accent\"]", new ChangeEventArgs { Value = "#123456" });
+        await WaitForTheme(c => c.Contains("#123456", StringComparison.Ordinal));
+        await Settled(cut);
+        Assert.DoesNotContain("#123456", data.AppIcon.Accents);
+        Assert.Equal("#00aaff", data.AppIcon.Accents[^1]);
+
+        await StaleClick.ClickAsync(cut, "button.theme-save");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Ocean.", data.StatusBar.Text), Wait);
+        await WaitForAccent("#123456");
+        Assert.Equal("#123456", new ThemeStore(data.Root).Read("ocean")!.Colours["accent"]);
+    }
+
+    // 663 AC-9: an icon that throws changes nothing on the page: the theme still applies and only the theme's own line
+    // shows.
+    [Fact]
+    public async Task AppIcon_Throws_ThemeStillApplies_NoErrorLine()
+    {
+        data.AppIcon.Throws = new InvalidOperationException("no dock");
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"light\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        Assert.True(await data.AppIcon.Calls.WaitAsync(Wait));
+        await Settled(cut);
+        Assert.Equal(string.Empty, data.StatusBar.Text);
+
+        await StaleClick.ClickAsync(cut, "button.theme-dark");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Dark.", data.StatusBar.Text), Wait);
+        await WaitForAccent("#63b8ff");
+        await Settled(cut);
+        Assert.Equal(["light", "dark"], data.Themes());
+        Assert.Equal("Theme: Dark.", data.StatusBar.Text);
+        Assert.Equal("accent", data.StatusBar.Css);
+    }
+
+    // Waits (each icon call releases FakeAppIcon.Calls once, bounded by Wait) until the latest accent is the given one.
+    private async Task WaitForAccent(string accent)
+    {
+        while (data.AppIcon.Accents is not [.., string last] || last != accent)
+        {
+            Assert.True(
+                await data.AppIcon.Calls.WaitAsync(Wait),
+                "waited for the icon to show " + accent + "; it showed " + string.Join(", ", data.AppIcon.Accents));
+        }
+    }
+
     // 363: the theme buttons are enabled, nothing shows Loading…, every state reload has finished and the renderer has
     // nothing left queued.
     private async Task Settled(IRenderedComponent<Main> cut)

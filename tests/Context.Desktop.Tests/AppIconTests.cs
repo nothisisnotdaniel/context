@@ -98,7 +98,8 @@ public sealed class AppIconTests
         Assert.Equal("svg", root.Name.LocalName);
     }
 
-    // AC-5: the csproj names the exe icon, and the build output holds the three icon files but not the SVG.
+    // AC-5: the csproj names the exe icon, and the build output holds the three icon files and (job 663) the two layers
+    // of the running icon, but not the SVG.
     [Fact]
     public void Build_NamesTheExeIcon_AndCopiesTheIconFilesButNotTheSvg()
     {
@@ -114,7 +115,7 @@ public sealed class AppIconTests
 
         Assert.True(Directory.Exists(assets), "no Assets folder in " + assets);
         List<string> files = [.. Directory.GetFiles(assets).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal)];
-        Assert.Equal(["Context.icns", "Context.ico", "Context.png"], files);
+        Assert.Equal(["Context-base.png", "Context-bookmark.png", "Context.icns", "Context.ico", "Context.png"], files);
         foreach (string file in files)
         {
             Assert.Equal(ReadAsset(file), File.ReadAllBytes(Path.Combine(assets, file)));

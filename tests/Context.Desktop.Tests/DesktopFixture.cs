@@ -97,6 +97,9 @@ internal sealed class DesktopFixture : IDisposable
     /// <summary>The file dialog the setup dialog uses; it opens no window.</summary>
     public FakeFileDialog Dialog { get; } = new();
 
+    /// <summary>The running app's icon (job 663); it only records the accents Main gives it.</summary>
+    public FakeAppIcon AppIcon { get; } = new();
+
     /// <summary>The editor's pause after the last edit; it ends only on <see cref="FakeAutoSavePause.Elapse"/>.</summary>
     public FakeAutoSavePause AutoSave { get; } = new();
 
@@ -344,6 +347,7 @@ internal sealed class DesktopFixture : IDisposable
             return true;
         }).SetVoidResult();
         Bunit.Services.AddSingleton<IFileDialog>(Dialog);
+        Bunit.Services.AddSingleton<IAppIcon>(AppIcon);
         Bunit.Services.AddSingleton<IAutoSavePause>(AutoSave);
         Bunit.Services.AddSingleton<ISearchPause>(SearchPause);
         Bunit.Services.AddSingleton(Guard);
