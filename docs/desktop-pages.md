@@ -79,8 +79,8 @@ panel's column and its separator's are 0, only the strip stays), `right-collapse
 rendered, its column 0) and `resizing` (no text selection). Job 577: the layout is the frame
 (`--frame`, 8px padding on its top and right), the left sidebar lies flat on it, and the main and right regions are
 rounded cards with the frame between them (a collapsed right rail stays flat; see the theme paragraph in
-[desktop-editor.md](desktop-editor.md)). The icon-only `button.sidebar-toggle.left-toggle` is the first button of
-the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
+[desktop-editor.md](desktop-editor.md)). The icon-only `button.sidebar-toggle.left-toggle` (its icon is the Context logo as one inline SVG with fixed
+colours, open and collapsed alike; job 642) is the first button of the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
 right aside's `div.sidebar-head` (both `Collapse/Expand left/right sidebar` as `aria-label` and `title`,
 `aria-expanded`, `aria-controls`). Each aside (`#left-sidebar`, `#right-sidebar`) holds `div.sidebar-panels`,
 `hidden` while collapsed (the panels stay mounted). Between the regions,
@@ -359,7 +359,7 @@ Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImag
 sidebar is expanded or collapsed: the left toggle, then `ActivityStrip.razor` with the icon buttons `triage-open`,
 `people-open`, `tags-open`, `todos-open` (job 331), `decisions-open` (job 488), `settings-open` (`aria-label` and
 `title` the page, one `aria-hidden` svg in `currentColor`; callbacks `OnTriage` … `OnSettings` to `Main`'s `Show*`),
-stacked vertically as 36px round buttons with 22px icons and a `2px solid var(--accent-strong)` focus ring. Only while
+stacked vertically as 36px rounded-square buttons (`border-radius: 8px`; the 24px sidebar toggles use `6px`) with 22px icons and a `2px solid var(--accent-strong)` focus ring. Only while
 the left sidebar is collapsed (`Collapsed`), `ul.strip-pinned` (`aria-label="Pinned notes"`) follows with one
 `button.strip-pin` per pinned row (`PinnedRows.Select`, the same rows as `NotesPanel`'s pinned list): `title` and
 `aria-label` the shown title (`DesktopText.NoteName`, ` (locked)` for a sensitive note), the visible text its first

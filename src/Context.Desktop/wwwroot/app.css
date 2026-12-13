@@ -320,7 +320,7 @@ ol {
 
 .activity-strip button {
     align-items: center;
-    border-radius: 50%;
+    border-radius: 8px;
     color: var(--text);
     display: inline-flex;
     flex: none;
@@ -342,6 +342,25 @@ ol {
 .activity-strip button svg {
     height: 22px;
     width: 22px;
+}
+
+/* 642: the left toggle shows the Context logo (fixed colours); feedback is a ring and brightness, not text colour. */
+.activity-strip .left-toggle:hover {
+    filter: brightness(1.15);
+}
+
+.activity-strip .left-toggle:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+.activity-strip .left-toggle:active {
+    filter: brightness(0.85);
+}
+
+.activity-strip .left-toggle svg.toggle-mark {
+    height: 28px;
+    width: 28px;
 }
 
 .activity-strip .strip-pinned {
@@ -399,7 +418,7 @@ ol {
 
 .sidebar-toggle {
     align-items: center;
-    border-radius: 50%;
+    border-radius: 6px;
     color: var(--text);
     display: inline-flex;
     flex: none;
