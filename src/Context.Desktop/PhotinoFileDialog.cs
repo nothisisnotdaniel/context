@@ -126,4 +126,22 @@ internal sealed class PhotinoFileDialog : IFileDialog
             return null;
         }
     }
+
+    public string? OpenFolder()
+    {
+        if (Window is not { } window)
+        {
+            return null;
+        }
+
+        try
+        {
+            string[]? chosen = window.ShowOpenFolder("Choose the LogSeq graph folder", null, false);
+            return chosen is { Length: 1 } && !string.IsNullOrWhiteSpace(chosen[0]) ? chosen[0] : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 }

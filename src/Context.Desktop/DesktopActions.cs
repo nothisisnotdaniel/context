@@ -178,6 +178,52 @@ internal sealed record AttachmentLine
 }
 
 /// <summary>
+/// Job 662: the answer of <see cref="DesktopActions.PreviewLogseqImport"/>: the plan (null when refused) and its raw
+/// lines for the dialog (counts, notes to create, clashes, skipped files); the front end shows each on one line.
+/// </summary>
+internal sealed record LogseqPreview
+{
+    public LogseqPreview(ActionResult result, LogseqImportPlan? plan, IReadOnlyList<string> notes,
+        IReadOnlyList<string> clashes, IReadOnlyList<string> skipped)
+    {
+        Result = result;
+        Plan = plan;
+        Notes = notes;
+        Clashes = clashes;
+        Skipped = skipped;
+    }
+
+    /// <summary>Done with the counts line, or Refused with the refusal text.</summary>
+    public ActionResult Result { get; }
+
+    public LogseqImportPlan? Plan { get; }
+
+    public IReadOnlyList<string> Notes { get; }
+
+    public IReadOnlyList<string> Clashes { get; }
+
+    public IReadOnlyList<string> Skipped { get; }
+
+    public override string ToString() => nameof(LogseqPreview);
+}
+
+/// <summary>Job 662: the answer of <see cref="DesktopActions.ImportLogseqGraph"/>: the result line and one line per failed page.</summary>
+internal sealed record LogseqImportReport
+{
+    public LogseqImportReport(ActionResult result, IReadOnlyList<string> failures)
+    {
+        Result = result;
+        Failures = failures;
+    }
+
+    public ActionResult Result { get; }
+
+    public IReadOnlyList<string> Failures { get; }
+
+    public override string ToString() => nameof(LogseqImportReport);
+}
+
+/// <summary>
 /// The only place the desktop app changes data. Every action calls the same Core stores and checks as the console,
 /// never throws, runs one at a time (a call made while another runs is refused as <see cref="ActionReason.Busy"/>) and
 /// refreshes <see cref="DesktopState"/> after a change. Components call it only from event handlers.
@@ -243,6 +289,50 @@ internal sealed class DesktopActions
     public const string TooManyFilesText = "Drop at most 10 files.";
 
     public const string ImportInsideText = "That file is already in the Context folder. Nothing changed.";
+
+    /// <summary>Job 662: a folder with neither a real <c>pages/</c> nor a real <c>journals/</c> folder.</summary>
+    public const string LogseqNotGraphText = "That folder is no LogSeq graph (no pages or journals folder).";
+
+    /// <summary>Job 662: a graph inside the Context folder or holding it.</summary>
+    public const string LogseqInsideText = "Choose a graph outside the Context folder.";
+
+    /// <summary>Job 662: more than <see cref="LogseqImport.MaxFiles"/> page and journal files.</summary>
+    public const string LogseqTooManyText = "That graph has more than 5000 pages; Context imports at most 5000.";
+
+    /// <summary>Job 662: the import ran without a confirmation (never from the dialog).</summary>
+    public const string LogseqNotConfirmedText = "Confirm the import first. Nothing was imported.";
+
+    /// <summary>Job 662: the preview's counts line.</summary>
+    public static string LogseqCountsText(int notes, int journals, int assets) =>
+        $"{notes} notes, {journals} daily notes, {assets} assets";
+
+    /// <summary>Job 662: the accent line after the import.</summary>
+    public static string LogseqImportedText(int notes, int journals, int copied, int assets, string folder) =>
+        $"Imported {notes} notes and {journals} daily notes, copied {copied} of {assets} assets. The graph folder is unchanged: {folder}";
+
+    /// <summary>Job 662: the preview line of a clash or a skipped file.</summary>
+    public static string LogseqSkipText(LogseqSkip skip) => skip.Kind switch
+    {
+        LogseqSkipKind.AlreadyInContext => $"Already in Context: {skip.Name}",
+        LogseqSkipKind.SameName => $"Same name as {skip.Detail}: {skip.Name}",
+        LogseqSkipKind.NotJournalDate => $"Not a journal date: {skip.File}",
+        LogseqSkipKind.NotMarkdown => $"Not a Markdown page: {skip.File}",
+        LogseqSkipKind.NotRegular => $"Not a regular file: {skip.File}",
+        LogseqSkipKind.InvalidName => $"Not a valid note name: {skip.File} ({skip.Detail})",
+        LogseqSkipKind.NotUtf8 => $"Not UTF-8 text: {skip.File}",
+        LogseqSkipKind.TooLarge => $"Over 5 MB: {skip.File}",
+        LogseqSkipKind.ParentSensitive => $"Its parent is a sensitive note: {skip.File}",
+        _ => $"Can't read {skip.File}.",
+    };
+
+    /// <summary>Job 662: the red line of a planned note the import did not create (or created without its assets).</summary>
+    public static string LogseqFailureText(LogseqFailure failure) => failure.Kind switch
+    {
+        LogseqFailureKind.Exists => $"Not imported, already exists: {failure.Name}",
+        LogseqFailureKind.Unreadable => $"Not imported, can't read its file: {failure.Name}",
+        LogseqFailureKind.AssetsFailed => $"Imported without its assets: {failure.Name}",
+        _ => $"Not imported, can't save: {failure.Name}",
+    };
     public const string ExportInsideText = "Export to a path outside the Context folder. Nothing was written.";
 
     public const string CalendarLinkInvalidText = "The calendar link must be an https:// or webcal:// address.";
@@ -2055,6 +2145,32 @@ internal sealed class DesktopActions
     /// existing note's name, for the question. A title that names a sensitive note is always refused.
     /// </summary>
     public Task<ActionResult> ImportNote(string path, Confirmation? confirmed) => Run(() => ImportNoteNow(path, confirmed));
+
+    /// <summary>
+    /// Job 662: plans the import of the LogSeq graph folder <paramref name="path"/> (from the OS folder dialog, still
+    /// unchecked) through <see cref="LogseqImport.Scan"/>, which only reads. Refused with
+    /// <see cref="LogseqNotGraphText"/>, <see cref="LogseqInsideText"/> or <see cref="LogseqTooManyText"/>; else Done
+    /// with the counts line and the plan. Never refreshes.
+    /// </summary>
+    public async Task<LogseqPreview> PreviewLogseqImport(string path)
+    {
+        LogseqPreview? preview = null;
+        ActionResult result = await Run(() => PreviewLogseqNow(path, out preview), refresh: false);
+        return preview ?? new LogseqPreview(result, null, [], [], []);
+    }
+
+    /// <summary>
+    /// Job 662: creates the notes of <paramref name="plan"/> through <see cref="LogseqImport.ImportGraph"/> (create-only,
+    /// so nothing in Context is replaced; the graph folder is only read), only with the user's
+    /// <paramref name="confirmed"/>. Done with <see cref="LogseqImportedText"/> and one <see cref="LogseqFailureText"/>
+    /// per failed note; the state refreshes once.
+    /// </summary>
+    public async Task<LogseqImportReport> ImportLogseqGraph(LogseqImportPlan plan, Confirmation? confirmed)
+    {
+        List<string> failures = [];
+        ActionResult result = await Run(() => ImportLogseqNow(plan, confirmed, failures));
+        return new LogseqImportReport(result, failures);
+    }
 
     /// <summary>
     /// Writes the saved text of the plain note <paramref name="name"/> (UTF-8, no BOM) to the new file
@@ -5496,6 +5612,56 @@ internal sealed class DesktopActions
             OutlookStatus.NotRunning => Refused(ActionReason.Unreadable, MailNotRunningText),
             _ => Failed(ActionReason.Unreadable, MailFailedText),
         };
+    }
+
+    private ActionResult PreviewLogseqNow(string? path, out LogseqPreview? preview)
+    {
+        preview = null;
+        LogseqImportPlan plan;
+        try
+        {
+            plan = LogseqImport.Scan(path ?? string.Empty, notes);
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.Unreadable, CantReadText(path ?? string.Empty));
+        }
+
+        if (plan.Refusal != LogseqRefusal.None)
+        {
+            string text = plan.Refusal switch
+            {
+                LogseqRefusal.InsideContext => LogseqInsideText,
+                LogseqRefusal.TooManyFiles => LogseqTooManyText,
+                _ => LogseqNotGraphText,
+            };
+            return Refused(ActionReason.Invalid, text);
+        }
+
+        ActionResult result = new ActionResult(
+            ActionKind.Done, ActionReason.Unchanged, LogseqCountsText(plan.PageCount, plan.JournalCount, plan.AssetCount));
+        preview = new LogseqPreview(
+            result,
+            plan,
+            plan.Notes.Select(n => n.Name).ToList(),
+            plan.Clashes.Select(LogseqSkipText).ToList(),
+            plan.Skipped.Select(LogseqSkipText).ToList());
+        return result;
+    }
+
+    private ActionResult ImportLogseqNow(LogseqImportPlan plan, Confirmation? confirmed, List<string> failures)
+    {
+        if (confirmed is null)
+        {
+            return Refused(ActionReason.NotConfirmed, LogseqNotConfirmedText);
+        }
+
+        LogseqImportResult result = LogseqImport.ImportGraph(plan, notes, attachments);
+        failures.AddRange(result.Failures.Select(LogseqFailureText));
+        return new ActionResult(
+            ActionKind.Done,
+            ActionReason.None,
+            LogseqImportedText(result.Pages, result.Journals, result.Copied, result.Assets, plan.Graph));
     }
 
     // The console's /import with the path from the OS dialog, which is still untrusted: every check runs again here.

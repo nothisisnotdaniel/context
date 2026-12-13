@@ -1,0 +1,78 @@
+@* Job 662: the LogSeq import preview: the counts, each note to create, every clash and every skipped file, then
+   Import or Cancel. It writes nothing itself; ConfirmDialog hands the Confirmation to the parent. *@
+
+<ConfirmDialog Question="@($"Import the LogSeq graph {DesktopText.OneLine(Folder)}?")"
+               ConfirmLabel="Import" Busy="Busy" OnConfirm="Confirm" OnCancel="Cancel">
+    <div class="logseq-preview">
+        <p class="logseq-counts accent">@DesktopText.OneLine(Counts)</p>
+        @if (Notes.Count > 0)
+        {
+            <ul class="logseq-list logseq-notes" aria-label="Notes to create">
+                @foreach (string note in Notes)
+                {
+                    string shown = DesktopText.OneLine(note);
+                    <li class="cut" title="@shown">@shown</li>
+                }
+            </ul>
+        }
+        @if (Clashes.Count > 0)
+        {
+            <ul class="logseq-list logseq-clashes" aria-label="Name clashes">
+                @foreach (string clash in Clashes)
+                {
+                    string shown = DesktopText.OneLine(clash);
+                    <li class="cut red" title="@shown">@shown</li>
+                }
+            </ul>
+        }
+        @if (Skipped.Count > 0)
+        {
+            <ul class="logseq-list logseq-skipped" aria-label="Skipped files">
+                @foreach (string skip in Skipped)
+                {
+                    string shown = DesktopText.OneLine(skip);
+                    <li class="cut grey" title="@shown">@shown</li>
+                }
+            </ul>
+        }
+    </div>
+</ConfirmDialog>
+
+@code {
+    /// <summary>The graph folder (raw; shown on one line).</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Folder { get; set; } = string.Empty;
+
+    /// <summary>The counts line (raw).</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Counts { get; set; } = string.Empty;
+
+    /// <summary>The names of the notes to create (raw).</summary>
+    [Parameter]
+    public IReadOnlyList<string> Notes { get; set; } = [];
+
+    /// <summary>The clash lines (raw).</summary>
+    [Parameter]
+    public IReadOnlyList<string> Clashes { get; set; } = [];
+
+    /// <summary>The skipped-file lines (raw).</summary>
+    [Parameter]
+    public IReadOnlyList<string> Skipped { get; set; } = [];
+
+    /// <summary>While true the buttons are disabled and Esc does nothing.</summary>
+    [Parameter]
+    public bool Busy { get; set; }
+
+    /// <summary>Import was pressed, with the dialog's Confirmation.</summary>
+    [Parameter]
+    public EventCallback<Confirmation> OnConfirm { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private Task Confirm(Confirmation confirmed) => OnConfirm.InvokeAsync(confirmed);
+
+    private Task Cancel() => OnCancel.InvokeAsync();
+}

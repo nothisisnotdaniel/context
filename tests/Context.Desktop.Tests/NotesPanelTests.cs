@@ -575,6 +575,131 @@ public sealed class NotesPanelTests : IDisposable
         });
     }
 
+    // 662 AC-9 / AC-11: the Import LogSeq graph button is a typed button; a cancelled folder picker shows nothing and
+    // clears earlier lines; a folder that is no graph is one red line and no dialog.
+    [Fact]
+    public async Task LogseqImport_CancelledOrNoGraph()
+    {
+        data.WriteNote("Plan", "text\n");
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        SortedDictionary<string, string> before = Files();
+        int builds = data.State.Builds;
+        IElement button = cut.Find(".notes button.import-logseq");
+        Assert.Equal("Import LogSeq graph", button.TextContent);
+        Assert.Equal("button", button.GetAttribute("type"));
+        string empty = data.Outside("empty");
+        Directory.CreateDirectory(empty);
+        data.Dialog.Folder = empty;
+
+        await StaleClick.ClickAsync(cut, "button.import-logseq");
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".import-result p")), Wait);
+        IElement line = cut.Find(".import-result p");
+        Assert.Equal(DesktopActions.LogseqNotGraphText, line.TextContent);
+        Assert.True(line.ClassList.Contains("red"));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+
+        data.Dialog.Folder = null;
+        await StaleClick.ClickAsync(cut, "button.import-logseq");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".import-result p")), Wait);
+        Assert.Equal(2, data.Dialog.FolderOpens);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(before, Files());
+        Assert.Equal(builds, data.State.Builds);
+    }
+
+    // 662 AC-6: the preview lists the counts, each note, the clashes and the skipped files; Cancel and Esc write
+    // nothing.
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("escape")]
+    public async Task LogseqImport_Preview_CancelWritesNothing(string how)
+    {
+        data.WriteNote("Plan", "mine\n");
+        string graph = Graph(("pages/plan.md", "graph\n"), ("pages/a___b.md", "b\n"), ("journals/2024_01_02.md", "- d\n"),
+            ("journals/oops.md", "x\n"));
+        data.Dialog.Folder = graph;
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        SortedDictionary<string, string> before = Files();
+        int builds = data.State.Builds;
+
+        await StaleClick.ClickAsync(cut, "button.import-logseq");
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Equal("Import the LogSeq graph " + graph + "?", cut.Find("[role=dialog] .question").TextContent);
+        Assert.Equal("2 notes, 1 daily notes, 0 assets", cut.Find(".logseq-counts").TextContent);
+        Assert.Equal(["2024-01-02", "a", "a/b"], cut.FindAll(".logseq-notes li").Select(l => l.TextContent).ToArray());
+        Assert.Equal(["Already in Context: plan"], cut.FindAll(".logseq-clashes li").Select(l => l.TextContent).ToArray());
+        Assert.Equal(["Not a journal date: journals/oops.md"], cut.FindAll(".logseq-skipped li").Select(l => l.TextContent).ToArray());
+        Assert.Equal("Import", cut.Find("[role=dialog] button.confirm").TextContent);
+
+        if (how == "cancel")
+        {
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+        }
+        else
+        {
+            await StaleClick.KeyDownAsync(cut, "[role=dialog]", new KeyboardEventArgs { Key = "Escape" });
+        }
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Empty(cut.FindAll(".import-result p"));
+        Assert.Equal(before, Files());
+        Assert.Equal(builds, data.State.Builds);
+    }
+
+    // 662 AC-7 / AC-10: Import creates the planned notes, shows the accent line naming the unchanged folder and a red
+    // line for a note that appeared after the preview, which keeps its text; the state refreshes once.
+    [Fact]
+    public async Task LogseqImport_Confirmed_AccentLineAndFailures()
+    {
+        string graph = Graph(("pages/Fresh.md", "graph fresh\n"), ("pages/Other.md", "other\n"),
+            ("journals/2024_01_02.md", "- d\n"));
+        data.Dialog.Folder = graph;
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        await StaleClick.ClickAsync(cut, "button.import-logseq");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog]")), Wait);
+        data.WriteNote("Fresh", "mine\n");
+        int builds = data.State.Builds;
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".import-result p").Count), Wait);
+        IReadOnlyList<IElement> lines = cut.FindAll(".import-result p");
+        Assert.Equal(
+            [
+                "Imported 1 notes and 1 daily notes, copied 0 of 0 assets. The graph folder is unchanged: " + graph,
+                "Not imported, already exists: Fresh",
+            ],
+            lines.Select(l => l.TextContent).ToArray());
+        Assert.Equal(["accent", "red"], lines.Select(l => l.ClassList.Contains("accent") ? "accent" : "red").ToArray());
+        Assert.True(lines[1].ClassList.Contains("red"));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal("mine\n", File.ReadAllText(Path.Combine(data.Root, "Fresh.md")));
+        Assert.Equal("# Other\nother\n", File.ReadAllText(Path.Combine(data.Root, "Other.md")));
+        Assert.Equal("# 2024-01-02\n- d\n", File.ReadAllText(Path.Combine(data.Root, "2024-01-02.md")));
+        await data.State.ReloadsSettled().WaitAsync(Wait);
+        Assert.Equal(builds + 1, data.State.Builds);
+    }
+
+    // A LogSeq graph folder outside the data folder with the given files (relative paths, UTF-8 text).
+    private string Graph(params (string Path, string Text)[] files)
+    {
+        string graph = data.Outside("graph-" + Guid.NewGuid().ToString("N"));
+        foreach ((string relative, string text) in files)
+        {
+            string path = Path.Combine(graph, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+        }
+
+        return graph;
+    }
+
     private string Source(string name, string text)
     {
         string path = data.Outside(name);

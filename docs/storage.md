@@ -103,6 +103,8 @@ Read this before you change how notes, subpages, templates, attachments or todos
     `0600` temp file in the folder, then a no-overwrite move, never touching the note or `context.db`.
     An import (job 597, `DesktopActions.ImportNote`) stores each local image its file references through `Add` (see
     [desktop-pages.md](desktop-pages.md#import-and-export)).
+    A LogSeq graph import (job 662, `LogseqImport.ImportGraph`) stores the files its pages link inside the graph's
+    `assets/` folder the same way (see [desktop-pages.md](desktop-pages.md#logseq-import)).
     `TryResolve(note, src)` accepts only `.attachments/<stored name>`, a regular file inside the root, no link, at
     most `MaxBytes`, passing `Sniff`. `ImageSources(text)` (at most 20) and `LinkedNames(text)` (ordinal, followed
     by `)` or a space, code included) never read files; both look only `MaxScannedName` (111, `MaxExtensionLength` 10 for `excalidraw`) characters past each

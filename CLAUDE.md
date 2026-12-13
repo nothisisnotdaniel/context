@@ -85,7 +85,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure`
   (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note history (`Keep`, `RemoveHistory`,
   `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText`
-  (`CreateNoteFromTemplate`), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
+  (`CreateNoteFromTemplate`), `ImportGraph`
+  (`LogseqImport`), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
   notes `Seal`, `AddRecipient`,
   `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`) appear only in `DesktopActions.cs` (exemptions:
   `DotNetObjectReference.Create(` once in `EditorInterop.cs`, `ECDiffieHellman.Create(` in `SealedNote.cs`,
@@ -195,8 +196,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/desktop-editor.md](docs/desktop-editor.md): the editor bundle: code in notes, code blocks, theme, Jint test
     hooks.
   - [docs/desktop-editing.md](docs/desktop-editing.md): editor, auto save, meeting and daily notes, day end, briefing.
-  - [docs/desktop-pages.md](docs/desktop-pages.md): desktop pages, import/export/share, sidebar, top bar, capture,
-    triage.
+  - [docs/desktop-pages.md](docs/desktop-pages.md): desktop pages, import/export/share, LogSeq import, sidebar, top
+    bar, capture, triage.
   - [docs/desktop-features.md](docs/desktop-features.md): editor extras, sidebar panels, Outlook, Mail digest, paste,
     screenshots, crash log, update.
   - [docs/journal.md](docs/journal.md): the journal page (`/journal`), Core's `Journal`, its bound files and

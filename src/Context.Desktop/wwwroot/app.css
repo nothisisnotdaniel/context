@@ -1724,7 +1724,31 @@ ul.search-pop-hits .line {
 /* Import: the button under the new-note row and one result line per chosen file. */
 .note-import {
     display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
     margin-top: 8px;
+}
+
+/* Job 662: the LogSeq import preview: counts, then the notes, clashes and skipped files, scrolled when long. */
+.logseq-preview {
+    margin: 0 0 16px;
+    max-height: 50vh;
+    overflow-y: auto;
+}
+
+.logseq-preview .logseq-counts {
+    margin: 0 0 8px;
+}
+
+.logseq-list {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+}
+
+.logseq-list li {
+    display: block;
+    max-width: 100%;
 }
 
 /* Always in the page, so screen readers announce the lines when they arrive; empty it takes no room. */
