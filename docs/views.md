@@ -37,6 +37,8 @@ Read this before you change the review view, the done log, the current view, the
     yyyy-MM-dd` when set (`app.css` lays the rows out like the review's todo rows); grey `Nothing done yet.` without entries, red `Can't read the done log.` when unreadable;
     it reloads on `State.Changed` (also when `done.md` changes on disk) keeping the shown rows. `done.md` is an
     ordinary note: it is listed, searched and indexed like any other.
+  - **Journal (job 476):** palette `/journal` shows the days with content, newest first; see
+    [journal.md](journal.md).
   - **Current view:** all relevant information for now: today's appointments, due todos and linked notes.
     `CurrentView.Build` in Core reads the data (including the untruncated appointments, the time text and the
     calendar's `Zone`, in which a front end shows the cache time); `context current` prints it as text; the desktop

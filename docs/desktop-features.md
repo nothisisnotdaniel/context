@@ -297,7 +297,9 @@ note or failing `headings` shows none, and a locked sensitive note's outline goe
 
 **Outlook** (job 217, Windows with classic Outlook only): `IOutlookSource` (`Availability()` `Unsupported`/
 `NotInstalled`/`Available`; `Appointments(day, zone)` gives `OutlookRead<T>` with a
-kind `Ok`/`NotRunning`/`Denied`/`Failed` and the items, never an exception text; `RecentMail(sinceUtc, max)` for
+kind `Ok`/`NotRunning`/`Denied`/`Failed` (`Off`: consent withdrawn before the call, job 476) and the items, never
+an exception text; `Oldest(today, zone)` for the journal, the date of the oldest visible appointment up to today
+(only each item's `Sensitivity`, `Start` and `AllDayEvent` are read); `RecentMail(sinceUtc, max)` for
 the Mail digest, below. Job 223 removed the old mail panel. The Mail digest's read is the only Inbox read: opt-in,
 only on a click of Read mail, private items skipped, `Body` capped). `Program.cs` is the only file naming `OutlookComSource` (Windows; elsewhere `UnsupportedOutlookSource`),
 and no test does (tests use `FakeOutlookSource`: availability, kind and items per call, call counts, `Throws`, a
@@ -535,5 +537,5 @@ itself.`, `This copy doesn't update itself (not installed by Setup.exe).`, else 
 develop|stable channel.`; grey `Update status unknown.` without an `UpdateStatus` service) and `p.update-last`
 (`role="status"`, grey `No update check yet.` or `Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when
 failed); it re-renders on `UpdateStatus.Changed` and has no button and no dialog.
-`wwwroot/index.html` (CSP meta tag, `img-src 'self' blob:` for attachment images, `frame-src 'self'` for the Mermaid frame (job 263), only `_framework/blazor.webview.js` and `editor/editor.js`), `wwwroot/app.css`
+`wwwroot/index.html` (CSP meta tag, `img-src 'self' blob:` for attachment images, `frame-src 'self'` for the Mermaid frame (job 263), only `journal.js`, `editor/editor.js` and `_framework/blazor.webview.js`), `wwwroot/app.css`
 and `wwwroot/editor/editor.css`.

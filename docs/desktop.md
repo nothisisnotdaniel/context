@@ -11,7 +11,10 @@ only in Debug). App icon (job 284): `Assets/` holds `context-icon.svg` and the c
 The editor file layer (PR #7): `JournalDirectory.cs` (a verified note directory held by handle, with its native
 calls), `JournalDirectory.Listing.cs`, `JournalDirectory.Mutations.cs` (create, move and remove by handle) and
 `JournalDirectory.Edit.cs` (`NoteFileEdit` for the editor: observed entries, undo, retirement and recovery
-locations), over Core's `NoteFileEdit.cs` and `NoteReference.cs`.
+locations), over Core's `NoteFileEdit.cs` and `NoteReference.cs`. The journal (job 476): `JournalPanel.razor`,
+`JournalFiles.cs` (the journal's bound directories), `JournalNoteLink.cs` (a listed note bound for the editor),
+`JournalOutlook.cs` (the journal's Outlook status and days), `wwwroot/journal.js`, and Core's `Journal.cs`
+(see [journal.md](journal.md)).
 On Windows (job 619) `RenameNew` opens the entry under the source folder handle with DELETE access, checks its
 identity and renames that handle with `NtSetInformationFile` (`FileRenameInformation`, target folder handle as
 `RootDirectory`, no replace), never a path; tests hook `[ThreadStatic] BeforeRenameStep` (leaf, `"open"` or

@@ -88,7 +88,10 @@
     [Parameter]
     public bool Sensitive { get; set; }
 
-    private NoteReference Target => NoteReference.Stored(Name, Sensitive);
+    [Parameter]
+    public JournalNoteLink? JournalLink { get; set; }
+
+    private NoteReference Target => JournalLink?.Target ?? NoteReference.Stored(Name, Sensitive);
 
     /// <summary>Called with the shown version's id and time (UTC) when Restore this version is clicked.</summary>
     [Parameter]
