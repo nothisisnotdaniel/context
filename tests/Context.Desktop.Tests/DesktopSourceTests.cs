@@ -24,10 +24,11 @@ public sealed class DesktopSourceTests
     // 179: InboxTriage.Snooze; InboxTriage.Remove is checked on its own (Sources_CallInboxTriageWritesOnlyInDesktopActions),
     // since components remove from their own lists. 201: NoteTodos.Complete (matched by Complete). 217: SettingsStore.SaveOutlook.
     // 286: SettingsStore.SaveMailDigest. 287: TodoStore.Tie. 657: TodoStore.SetActive, TodoStore.SetPriority.
+    // 662: LogseqImport.ImportGraph.
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*RestoreVersion\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -668,14 +669,19 @@ public sealed class DesktopSourceTests
         const int SidebarResizeRings = 2; // Job 490: the separators and the sidebar toggles.
         const int ColourFieldRing = 1; // Job 579: the theme editor's colour pickers.
         const int LogoToggleRing = 1; // Job 642: the left toggle's logo.
+        const int LogseqPreviewRing = 1; // Job 662: the scrolled LogSeq import preview.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
 
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
-                + ColourFieldRing + LogoToggleRing,
+                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
+        Assert.Contains(
+            "outline: 2px solid var(--accent-strong);",
+            RuleBody(css, ".logseq-preview:focus-visible"),
+            StringComparison.Ordinal);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
             RuleBody(editorCss, ".note-editor-body .chip:focus-visible"),
@@ -1744,6 +1750,7 @@ public sealed class DesktopSourceTests
     [InlineData("desktopActions.RestoreVersion(name, id, opened, confirmed)")]
     [InlineData("Actions.Save(text)")]
     [InlineData("x.Actions.Delete(name)")]
+    [InlineData("LogseqImport.ImportGraph(plan, notes, attachments)")]
     public void Writes_Pattern_CatchesCalls(string call)
     {
         Assert.Matches(Writes, call);
@@ -1790,6 +1797,10 @@ public sealed class DesktopSourceTests
     [InlineData("State.Session.Touch()")]
     [InlineData("Dialog.SaveRecoveryFile()")]
     [InlineData("builder.Services.AddSingleton<IFileDialog>(dialog)")]
+    [InlineData("Actions.ImportLogseqGraph(plan, confirmed)")]
+    [InlineData("Actions.PreviewLogseqImport(folder)")]
+    [InlineData("Dialog.OpenFolder()")]
+    [InlineData("LogseqImport.Scan(path, notes)")]
     public void Writes_Pattern_AllowsReads(string call)
     {
         Assert.DoesNotMatch(Writes, call);

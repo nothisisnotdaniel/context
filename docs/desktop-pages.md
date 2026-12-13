@@ -328,6 +328,50 @@ destinations with `.attachments/<stored name>` (brackets dropped, title and ever
 the images stored by this import are deleted, the note keeps the source's bytes and the line ends in ` Couldn't copy
 its images.` (still Done). `ImageSources` also lists a source followed by a space (a title), so titled images show.
 
+## LogSeq import
+
+**LogSeq import (job 662):** `NotesPanel` has `Import LogSeq graph` (`type="button"`, next to `Import`): the folder
+comes only from `IFileDialog.OpenFolder()` (Photino `ShowOpenFolder`; `null` when cancelled or failed, which shows
+nothing and clears the previous lines). `DesktopActions.PreviewLogseqImport(path)` runs `LogseqImport.Scan` (Core,
+reads only, never refreshes); refusals are one red line in the import status region: `That folder is no LogSeq
+graph (no pages or journals folder).` (not fully qualified, or neither `pages/` nor `journals/` is a real folder;
+a link does not count), `Choose a graph outside the Context folder.` (the graph inside the root or the root inside
+the graph), `That graph has more than 5000 pages; Context imports at most 5000.` (more than 5000 top-level files of
+`pages/` and `journals/` together). Otherwise `LogseqImportDialog` wraps `ConfirmDialog` (`Import the notes, daily
+notes and assets of the LogSeq graph <folder>?`, confirm label `Import`) around a scrolled preview (a focusable
+region with a visible focus outline): `<n> notes, <d> daily notes, <a> assets` (accent),
+each note to create, the clashes in red (`Already in Context: <name>`, any case, sensitive notes too; `Same name as
+<file>: <name>` for a later page whose name an earlier one in ordinal file order already took), and the skipped
+files in grey (`Not a journal date`, `Not a Markdown page`, `Not a regular file`, `Not a valid note name: <file>
+(<ValidateTitle text>)`, `Not UTF-8 text`, `Over 5 MB`, `Its parent is a sensitive note`, `Can't read <file>.`).
+Cancel or Esc writes nothing. Every line goes through `DesktopText.OneLine`.
+
+Scan rules: only top-level files of `pages/` and `journals/` (no subfolders, dot files ignored, links and special
+files skipped). A page name is the first leading `title::` value, else the file stem (`.md` in any case) with `___`
+and `%2F` read as `/` and `%XX` decoded as UTF-8 (kept as written when that fails); each `/` segment is
+`NormalizeTitle`d and `ValidateTitle`d, and the full name is at most 400 characters. A journal named
+`yyyy_MM_dd.md` (ASCII digits, a real date) becomes the top-level daily note `yyyy-MM-dd`. A file is read through
+the `ReadImport` rules (5 MB; a BOM dropped; strict UTF-8; an empty file is an empty note); the note text is
+`# <leaf>\n` plus the file text with `TodoNotation.ToGlobal` applied, so LogSeq `TODO`/`LATER`/`DOING`/`NOW`/`DONE`
+blocks become global todos, `key:: value` lines stay at column 0 as attributes, and everything else (links, tags,
+block refs, queries, line endings) is kept byte for byte; a text over `MaxEditBytes` is `Over 5 MB`. Namespaces
+become subpages: a missing ancestor is planned as a heading-only note (counted in `<n>`), or from its own graph page,
+and an existing plain note is reused as the parent; a sensitive one skips its children. The plan keeps only names
+and paths, never page text.
+
+`DesktopActions.ImportLogseqGraph(plan, Confirmation)` (only from the dialog; without it Refused `NotConfirmed`)
+calls `LogseqImport.ImportGraph`, which re-reads each file and is create-only (`CreateWithText` at the top level,
+`CreateChild` below): a note that appeared after the preview is never touched and shows `Not imported, already
+exists: <name>`. Assets are `![..](dest)` and `[..](dest)` links (`ImportImages.Find(content, links: true)`, outside
+code) whose destination, resolved against the page's folder with string work, lies inside `<graph>/assets/`, with
+every folder segment a real folder (no link), a regular file of 1 byte to 10 MB whose extension `Sniff` knows;
+`NoteAttachments.Add` stores it after `ReadImportImage` and `Sniff`, and the destination becomes
+`.attachments/<stored name>` (`ReadForEdit` + `SaveIfUnchanged`). A failed asset step deletes that note's stored
+files and leaves its text as written (`Imported without its assets: <name>`). The answer is one accent line
+`Imported <n> notes and <d> daily notes, copied <a> of <m> assets. The graph folder is unchanged: <folder>` and a red
+line per failure (`Not imported, can't read its file: <name>`, `Not imported, can't save: <name>`); the state
+refreshes once. The graph folder is only read: names, bytes and times stay as they were.
+
 ## Share
 
 **Share (job 250):** `NoteHtml.Render(title, text, resolveImage, leaveOutPrivate)` (Core, pure, reads no file)

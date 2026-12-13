@@ -64,7 +64,13 @@ internal static class ImportImages
     private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
 
     /// <summary>The local image references of <paramref name="content"/>, in text order.</summary>
-    public static IReadOnlyList<ImportImageReference> Find(byte[] content)
+    public static IReadOnlyList<ImportImageReference> Find(byte[] content) => Find(content, links: false);
+
+    /// <summary>
+    /// Like <see cref="Find(byte[])"/>; with <paramref name="links"/> also every inline link <c>[text](dest)</c> by the
+    /// same rules (job 662, the LogSeq import's assets), in text order.
+    /// </summary>
+    public static IReadOnlyList<ImportImageReference> Find(byte[] content, bool links)
     {
         List<ImportImageReference> found = [];
         int n = content.Length;
@@ -147,7 +153,7 @@ internal static class ImportImages
 
             if (b == (byte)'!' && i + 1 < n && content[i + 1] == (byte)'[')
             {
-                bool isImage = TryImage(content, i, out ImportImageReference? image, out int end);
+                bool isImage = TryImage(content, i, 2, out ImportImageReference? image, out int end);
                 budget -= end - i;
                 if (budget < 0)
                 {
@@ -166,6 +172,30 @@ internal static class ImportImages
                 }
 
                 i += 2;
+                continue;
+            }
+
+            if (links && b == (byte)'[')
+            {
+                bool isLink = TryImage(content, i, 1, out ImportImageReference? link, out int end);
+                budget -= end - i;
+                if (budget < 0)
+                {
+                    break;
+                }
+
+                if (isLink)
+                {
+                    if (link is not null)
+                    {
+                        found.Add(link);
+                    }
+
+                    i = end;
+                    continue;
+                }
+
+                i++;
                 continue;
             }
 
@@ -353,14 +383,15 @@ internal static class ImportImages
         return null;
     }
 
-    // Parses an image at start ("!["). True when it is one; image is null when its destination has a scheme or is
-    // empty. end is the byte after the closing ")", or, when it is none, the byte after the farthest one looked at.
-    private static bool TryImage(byte[] content, int start, out ImportImageReference? image, out int end)
+    // Parses an image at start ("![", opener 2) or a link ("[", opener 1). True when it is one; image is null when its
+    // destination has a scheme or is empty. end is the byte after the closing ")", or, when it is none, the byte after
+    // the farthest one looked at.
+    private static bool TryImage(byte[] content, int start, int opener, out ImportImageReference? image, out int end)
     {
         image = null;
         end = start;
         int n = content.Length;
-        int i = start + 2;
+        int i = start + opener;
         int depth = 0;
         while (true)
         {

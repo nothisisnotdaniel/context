@@ -81,6 +81,7 @@
         </div>
         <div class="note-import">
             <button type="button" class="import" disabled="@importing" @onclick="Import">Import</button>
+            <button type="button" class="import-logseq" disabled="@importing" @onclick="ImportLogseq">Import LogSeq graph</button>
         </div>
         <div class="import-result" role="status">
             @foreach (ImportLine line in importLines)
@@ -95,6 +96,12 @@
         {
             <ConfirmDialog Question="@question" ConfirmLabel="Replace" Busy="importing"
                            OnConfirm="ReplaceConfirmed" OnCancel="ReplaceCancelled" />
+        }
+        @if (logseqPreview is { Plan: { } logseqPlan } preview)
+        {
+            <LogseqImportDialog Folder="@logseqPlan.Graph" Counts="@preview.Result.Text" Notes="preview.Notes"
+                                Clashes="preview.Clashes" Skipped="preview.Skipped" Busy="importing"
+                                OnConfirm="LogseqConfirmed" OnCancel="LogseqCancelled" />
         }
         @if (snapshot.SensitiveSupported)
         {
@@ -328,7 +335,7 @@
     // files and stores each as a note. A file that would replace a note is left for the question afterwards.
     internal async Task Import()
     {
-        if (importing || replaceQuestion is not null)
+        if (importing || replaceQuestion is not null || logseqPreview is not null)
         {
             return;
         }
@@ -393,6 +400,78 @@
         }
 
         StateHasChanged();
+    }
+
+    // Job 662: the LogSeq graph waiting for the preview dialog's answer.
+    private LogseqPreview? logseqPreview;
+
+    // The Import LogSeq graph button: asks the OS for the graph folder, then shows the preview (or the refusal as a red
+    // line). A cancelled picker shows nothing and clears the previous lines.
+    private async Task ImportLogseq()
+    {
+        if (importing || replaceQuestion is not null || logseqPreview is not null)
+        {
+            return;
+        }
+
+        string? folder = Dialog.OpenFolder();
+        importLines = [];
+        if (folder is null)
+        {
+            return;
+        }
+
+        importing = true;
+        LogseqPreview preview;
+        try
+        {
+            preview = await Actions.PreviewLogseqImport(folder);
+        }
+        finally
+        {
+            importing = false;
+        }
+
+        if (preview.Plan is null)
+        {
+            importLines = [new ImportLine { Text = DesktopText.OneLine(preview.Result.Text), Css = "red" }];
+            return;
+        }
+
+        logseqPreview = preview;
+    }
+
+    // Import in the preview dialog: creates the notes, then one accent line and a red line per page that failed.
+    private async Task LogseqConfirmed(Confirmation confirmed)
+    {
+        if (importing || logseqPreview?.Plan is not { } plan)
+        {
+            return;
+        }
+
+        importing = true;
+        try
+        {
+            LogseqImportReport report = await Actions.ImportLogseqGraph(plan, confirmed);
+            string css = report.Result.Kind == ActionKind.Done ? "accent" : "red";
+            List<ImportLine> lines = [new ImportLine { Text = DesktopText.OneLine(report.Result.Text), Css = css }];
+            lines.AddRange(report.Failures.Select(f => new ImportLine { Text = DesktopText.OneLine(f), Css = "red" }));
+            importLines = lines;
+        }
+        finally
+        {
+            importing = false;
+            logseqPreview = null;
+        }
+    }
+
+    // Cancel or Esc in the preview dialog: nothing is written.
+    private void LogseqCancelled()
+    {
+        if (!importing)
+        {
+            logseqPreview = null;
+        }
     }
 
     // Confirmed in the dialog: the waiting files replace their notes.
