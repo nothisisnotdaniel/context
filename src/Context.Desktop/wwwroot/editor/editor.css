@@ -169,8 +169,9 @@ img.ProseMirror-separator {
   margin-left: -20px;
 }
 
-/* 643: a task item in a bullet list keeps the list's disc. It stays where a plain item's is (the item is not pulled
-   left any more), drawn in the text colour in front of the toggle and checkbox; an ordered task item is as before. */
+/* 643: a task item in a bullet list keeps the list's disc. This overrides the margin-left of the li.task rule above:
+   the item is not pulled left any more, so the disc stays where a plain item's is. It is drawn in the text colour in
+   front of the toggle and checkbox; an ordered task item is as before. */
 .note-editor-body ul > li.task {
   margin-left: 0;
   position: relative;
