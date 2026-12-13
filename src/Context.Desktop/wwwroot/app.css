@@ -1760,6 +1760,11 @@ ul.search-pop-hits .line {
     overflow-y: auto;
 }
 
+.logseq-preview:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
 .logseq-preview .logseq-counts {
     margin: 0 0 8px;
 }

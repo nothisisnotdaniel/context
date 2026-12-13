@@ -629,7 +629,7 @@ public sealed class NotesPanelTests : IDisposable
         await StaleClick.ClickAsync(cut, "button.import-logseq");
 
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog]")), Wait);
-        Assert.Equal("Import the LogSeq graph " + graph + "?", cut.Find("[role=dialog] .question").TextContent);
+        Assert.Equal("Import the notes, daily notes and assets of the LogSeq graph " + graph + "?", cut.Find("[role=dialog] .question").TextContent);
         Assert.Equal("2 notes, 1 daily notes, 0 assets", cut.Find(".logseq-counts").TextContent);
         Assert.Equal(["2024-01-02", "a", "a/b"], cut.FindAll(".logseq-notes li").Select(l => l.TextContent).ToArray());
         Assert.Equal(["Already in Context: plan"], cut.FindAll(".logseq-clashes li").Select(l => l.TextContent).ToArray());

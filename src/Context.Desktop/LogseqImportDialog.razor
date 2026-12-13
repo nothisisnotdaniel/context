@@ -1,7 +1,7 @@
 @* Job 662: the LogSeq import preview: the counts, each note to create, every clash and every skipped file, then
    Import or Cancel. It writes nothing itself; ConfirmDialog hands the Confirmation to the parent. *@
 
-<ConfirmDialog Question="@($"Import the LogSeq graph {DesktopText.OneLine(Folder)}?")"
+<ConfirmDialog Question="@($"Import the notes, daily notes and assets of the LogSeq graph {DesktopText.OneLine(Folder)}?")"
                ConfirmLabel="Import" Busy="Busy" OnConfirm="Confirm" OnCancel="Cancel">
     <div class="logseq-preview" role="region" aria-label="Import preview" tabindex="0">
         <p class="logseq-counts accent">@DesktopText.OneLine(Counts)</p>

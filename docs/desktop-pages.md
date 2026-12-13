@@ -337,8 +337,9 @@ reads only, never refreshes); refusals are one red line in the import status reg
 graph (no pages or journals folder).` (not fully qualified, or neither `pages/` nor `journals/` is a real folder;
 a link does not count), `Choose a graph outside the Context folder.` (the graph inside the root or the root inside
 the graph), `That graph has more than 5000 pages; Context imports at most 5000.` (more than 5000 top-level files of
-`pages/` and `journals/` together). Otherwise `LogseqImportDialog` wraps `ConfirmDialog` (`Import the LogSeq graph
-<folder>?`, confirm label `Import`) around a scrolled preview: `<n> notes, <d> daily notes, <a> assets` (accent),
+`pages/` and `journals/` together). Otherwise `LogseqImportDialog` wraps `ConfirmDialog` (`Import the notes, daily
+notes and assets of the LogSeq graph <folder>?`, confirm label `Import`) around a scrolled preview (a focusable
+region with a visible focus outline): `<n> notes, <d> daily notes, <a> assets` (accent),
 each note to create, the clashes in red (`Already in Context: <name>`, any case, sensitive notes too; `Same name as
 <file>: <name>` for a later page whose name an earlier one in ordinal file order already took), and the skipped
 files in grey (`Not a journal date`, `Not a Markdown page`, `Not a regular file`, `Not a valid note name: <file>

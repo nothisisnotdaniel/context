@@ -669,14 +669,19 @@ public sealed class DesktopSourceTests
         const int SidebarResizeRings = 2; // Job 490: the separators and the sidebar toggles.
         const int ColourFieldRing = 1; // Job 579: the theme editor's colour pickers.
         const int LogoToggleRing = 1; // Job 642: the left toggle's logo.
+        const int LogseqPreviewRing = 1; // Job 662: the scrolled LogSeq import preview.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
 
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
-                + ColourFieldRing + LogoToggleRing,
+                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
+        Assert.Contains(
+            "outline: 2px solid var(--accent-strong);",
+            RuleBody(css, ".logseq-preview:focus-visible"),
+            StringComparison.Ordinal);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
             RuleBody(editorCss, ".note-editor-body .chip:focus-visible"),
