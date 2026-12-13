@@ -648,6 +648,18 @@ internal sealed class Cli
                         w.WriteNull("note");
                     }
 
+                    // Job 657: a stored todo's status and priority; a note todo has neither.
+                    if (entry.Stored is { } stored)
+                    {
+                        w.WriteString("status", stored.Active ? "active" : "open");
+                        w.WriteString("priority", stored.Priority?.Stored() ?? "normal");
+                    }
+                    else
+                    {
+                        w.WriteNull("status");
+                        w.WriteNull("priority");
+                    }
+
                     w.WriteEndObject();
                 }
 
@@ -660,7 +672,7 @@ internal sealed class Cli
             {
                 if (entry.Stored is { } todo)
                 {
-                    Out($"{When(todo)}\t{OneLine(todo.Text)}");
+                    Out($"{ListedWhen(todo)}\t{OneLine(todo.Text)}");
                 }
                 else
                 {
@@ -2092,6 +2104,10 @@ internal sealed class Cli
     private static string When(TodoItem todo) => todo.Time is { } time
         ? $"{Date(todo.Due)} {time.ToString(TodoStore.StoredTimeFormat, CultureInfo.InvariantCulture)}"
         : Date(todo.Due);
+
+    // The first column of a stored todo in `todos` (job 657): When, then ` active` and ` high`/` low` when set.
+    private static string ListedWhen(TodoItem todo) =>
+        When(todo) + (todo.Active ? " active" : string.Empty) + (todo.Priority is { } priority ? " " + priority.Stored() : string.Empty);
 
     private int Json(Action<Utf8JsonWriter> body)
     {

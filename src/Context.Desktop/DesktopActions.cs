@@ -188,6 +188,7 @@ internal sealed class DesktopActions
     public const string NotConfirmedText = "Not confirmed. Nothing was done.";
     public const string NotOnBoardText = "That column is not on the board. Nothing was moved.";
     public const string TodosChangedText = "The todo list changed. Nothing was done.";
+    public const string TodoChangedText = "The todo list changed. Nothing was changed.";
     public const string DoneLogLeftText = "Done, but it couldn't be added to the done log.";
     public const string TodosUnreadableText =
         "Can't read todos.json, so nothing was changed. Fix or move the file and try again.";
@@ -1110,6 +1111,21 @@ internal sealed class DesktopActions
     /// <see cref="NoMeetingTodosText"/>; neither writes anything.
     /// </summary>
     public Task<ActionResult> TieTodo(Guid id, Appointment appointment) => Run(() => TieTodoNow(id, appointment));
+
+    /// <summary>
+    /// Marks the open <paramref name="todo"/> active or not (<see cref="TodoStore.SetActive"/>, job 657). A todo that
+    /// went away or was done is <see cref="TodoChangedText"/> and writes nothing; an unreadable file is
+    /// <see cref="TodosUnreadableText"/>, a failed or locked write <see cref="TodosWriteFailedText"/>.
+    /// </summary>
+    public Task<ActionResult> SetTodoActive(TodoItem todo, bool active) =>
+        Run(() => ChangeTodoNow(() => todos.SetActive(todo.Id, active)));
+
+    /// <summary>
+    /// Sets the priority of the open <paramref name="todo"/> (<c>null</c>: normal; <see cref="TodoStore.SetPriority"/>,
+    /// job 657), with the results of <see cref="SetTodoActive"/>.
+    /// </summary>
+    public Task<ActionResult> SetTodoPriority(TodoItem todo, TodoPriority? priority) =>
+        Run(() => ChangeTodoNow(() => todos.SetPriority(todo.Id, priority)));
 
     /// <summary>
     /// Creates the note <paramref name="title"/> through <see cref="NoteStore.Create"/>. An invalid title is refused
@@ -3487,6 +3503,25 @@ internal sealed class DesktopActions
         }
         catch (Exception)
         {
+            return Failed(ActionReason.WriteFailed, TodosWriteFailedText);
+        }
+    }
+
+    private static ActionResult ChangeTodoNow(Func<TodoItem?> change)
+    {
+        try
+        {
+            return change() is { } changed
+                ? new ActionResult(ActionKind.Done, ActionReason.None, changed.Text)
+                : Refused(ActionReason.Changed, TodoChangedText);
+        }
+        catch (TodoStoreException)
+        {
+            return Failed(ActionReason.Unreadable, TodosUnreadableText);
+        }
+        catch (Exception)
+        {
+            // A locked file (TodoStoreBusyException) counts as a failed write too.
             return Failed(ActionReason.WriteFailed, TodosWriteFailedText);
         }
     }

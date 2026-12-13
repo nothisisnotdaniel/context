@@ -859,9 +859,10 @@ button:focus-visible,
 }
 
 /* 283: the code-block header's language picker (styled in editor.css) has the same ring; its Copy button has the one
-   of every button. */
+   of every button. 657: so has a todo's priority picker. */
 input[type="checkbox"]:focus-visible,
-select.code-language:focus-visible {
+select.code-language:focus-visible,
+.todo select.todo-priority:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;
 }
@@ -3868,4 +3869,42 @@ button,
 
 .overdue-label ~ .time {
     color: var(--accent-strong);
+}
+
+/* 657: an active todo says so first on its grey line, in words and in the accent. */
+.todo-meta .active-label {
+    color: var(--accent-strong);
+    flex: none;
+    font-weight: 600;
+}
+
+/* 657: a stored todo's Start/Stop button and priority picker, small and grey at the row's end, outside its label. */
+.todo .todo-actions {
+    align-items: center;
+    display: flex;
+    flex: none;
+    gap: 4px;
+}
+
+.todo .todo-start,
+.todo .todo-priority {
+    color: var(--grey);
+    font-size: 12px;
+}
+
+.todo .todo-start {
+    padding: 0 8px;
+}
+
+.todo .todo-priority {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    font-family: inherit;
+    padding: 0 4px;
+}
+
+.todo .todo-priority:disabled {
+    cursor: default;
+    opacity: 0.5;
 }

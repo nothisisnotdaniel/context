@@ -102,6 +102,12 @@ public sealed class TodoArchiveTests : IDisposable
             case "Migrate":
                 Assert.True(store.Migrate());
                 break;
+            case "SetActive":
+                Assert.NotNull(store.SetActive(OpenId, true));
+                break;
+            case "SetPriority":
+                Assert.NotNull(store.SetPriority(OpenId, TodoPriority.High));
+                break;
             default:
                 throw new ArgumentException(method);
         }
@@ -116,6 +122,8 @@ public sealed class TodoArchiveTests : IDisposable
     [InlineData("MoveDue")]
     [InlineData("Tie")]
     [InlineData("Migrate")]
+    [InlineData("SetActive")]
+    [InlineData("SetPriority")]
     public void Write_MovesOnlyTodosDoneOver30DaysAgo(string method)
     {
         Seed(openWithId: method != "Migrate");
@@ -164,6 +172,27 @@ public sealed class TodoArchiveTests : IDisposable
             new DateTime(2026, 10, 1, 9, 30, 0, DateTimeKind.Utc),
             new MeetingLink("uid-1", new DateTime(2026, 10, 5, 10, 0, 0), "Sync"));
         Assert.Equal(expected, archived);
+    }
+
+    // 657 AC-6: the archive move keeps the priority (and status) of the old done todo; the open one keeps both.
+    [Fact]
+    public void Archive_KeepsStatusAndPriority()
+    {
+        TodoArchiveFile.Write(
+            FilePath,
+            TodoArchiveFile.Entry(OldId, "old", new DateOnly(2026, 10, 1), Created, Now.AddDays(-31), "\"priority\":\"low\""),
+            TodoArchiveFile.Entry(
+                OpenId, "open", new DateOnly(2026, 11, 20), Created, null, "\"status\":\"active\",\"priority\":\"high\""));
+
+        Store().Add("new", new DateOnly(2026, 11, 25));
+
+        TodoItem archived = Assert.Single(ReadFile(parent, ArchivePath));
+        Assert.Equal(OldId, archived.Id);
+        Assert.Equal(TodoPriority.Low, archived.Priority);
+        Assert.False(archived.Active);
+        TodoItem open = Store().List().Single(t => t.Id == OpenId);
+        Assert.True(open.Active);
+        Assert.Equal(TodoPriority.High, open.Priority);
     }
 
     // AC-2: a write with nothing to move creates no archive, and leaves an existing one byte for byte (and mtime).

@@ -81,11 +81,12 @@ Every factory agent reads this file before working on Context. Keep it short and
 - **Desktop rules:** the Core writing calls (`Create`, `Save`, `SaveIfUnchanged`, `Add`, `Complete` (also
   `NoteTodos.Complete`), `Set`, `Clear`, `Delete`, `Rename`, `CreateChild`, `Move`, `MoveWithNote`, `RemoveUnlinked`
   (`NoteAttachments`), `ClearCache`, `Capture` (`Inbox.Capture`), `MarkNotified` (named only in `TodoStore.cs` and
-  `DesktopActions.cs`), `Snooze` (`InboxTriage.Snooze`; `InboxTriage.Remove` is checked on its own, since components
-  remove from their own lists), `Ensure` (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note
-  history (`Keep`, `RemoveHistory`, `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is
-  allowed), `CreateWithText` (`CreateNoteFromTemplate`), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`,
-  `MoveDue`), and for sensitive notes `Seal`, `AddRecipient`,
+  `DesktopActions.cs`), `SetActive`, `SetPriority` (the todo's status and priority), `Snooze` (`InboxTriage.Snooze`;
+  `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure`
+  (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note history (`Keep`, `RemoveHistory`,
+  `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText`
+  (`CreateNoteFromTemplate`), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
+  notes `Seal`, `AddRecipient`,
   `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`) appear only in `DesktopActions.cs` (exemptions:
   `DotNetObjectReference.Create(` once in `EditorInterop.cs`, `ECDiffieHellman.Create(` in `SealedNote.cs`,
   `WindowsKeyStore.cs`, whose .NET calls change the certificate store and which names no Core store, `File.`,
