@@ -4,10 +4,12 @@ using System.Text.Json;
 namespace Context;
 
 /// <summary>
-/// The scriptable command line: <c>Context &lt;command&gt; [args]</c> runs one command against the data folder and
-/// returns. Output is plain text: results on stdout, one error line on stderr. Exit codes: 0 success, 1 error,
-/// 2 usage error. It never reads stdin or the environment and never prompts. This class writes
-/// through the given <see cref="TextWriter"/>s only, so it needs no terminal library.
+/// The scriptable command line: <c>Context [--graph &lt;name&gt;] &lt;command&gt; [args]</c> runs one command against
+/// the chosen graph's data folder (job 666: <c>--graph</c>, else <see cref="GraphVariable"/>, else the saved choice,
+/// else <c>default</c>) and returns. Output is plain text: results on stdout, one error line on stderr. Exit codes:
+/// 0 success, 1 error, 2 usage error. It never reads stdin or the environment itself (<c>Program.cs</c> passes
+/// <c>CONTEXT_GRAPH</c> in) and never prompts. This class writes through the given <see cref="TextWriter"/>s only, so
+/// it needs no terminal library.
 /// </summary>
 internal sealed class Cli
 {
@@ -38,6 +40,9 @@ internal sealed class Cli
     private const string ItemForm = "Type: context item <n> [--json] [--open] with the work item's number.";
     private const string OpenFlag = "--open";
     private const string LaunchFailed = "Can't start the desktop app.";
+    private const string GraphFlag = "--graph";
+    private const string GraphForm = "Type: context --graph <name> <command> with --graph once, before the command.";
+    private const string GraphsForm = "Type: context graphs [--json] with nothing else.";
     private const string MeetingNumberForm = "Type: context meeting <n> with the appointment's number in context current.";
 
     // Job 273: refused anywhere on the line. Spelled in pieces: the whole word must not appear in the source.
@@ -73,6 +78,8 @@ internal sealed class Cli
         ("import <path>", "Store a Markdown file as a note."),
         ("export <note> <path>", "Write a note to a new plain file."),
         ("item <n> [--open]", "What mentions work item #n: notes, todos, people, meetings, commits; --open opens its page in the desktop app."),
+        ("graphs", "List the graphs: name, folder, and saved on the one the desktop app opens; as JSON, one array."),
+        ("--graph <name> <command...>", "Run the command on graph <name>; without it CONTEXT_GRAPH, then the saved graph, then default."),
         ("<command> --json", "Print one JSON object: version, todos, notes, note show, tags, find, search, current, review, item."),
     ];
 
@@ -88,7 +95,7 @@ internal sealed class Cli
 
     /// <param name="stdout">Where results go.</param>
     /// <param name="stderr">Where error and warning lines go.</param>
-    /// <param name="folder">The data folder.</param>
+    /// <param name="folder">The app folder: the folder of the graph <c>default</c> and of <c>graphs.json</c>.</param>
     /// <param name="today">The local date.</param>
     /// <param name="now">The local time, for capture lines and the calendar download.</param>
     /// <param name="http">The handler the Exchange calendar download goes through.</param>
@@ -144,6 +151,12 @@ internal sealed class Cli
     /// </summary>
     internal Action<TimeSpan>? TodoLockWait { get; init; }
 
+    /// <summary>
+    /// The value of <c>CONTEXT_GRAPH</c> (job 666), passed in by <c>Program.cs</c>; null or empty counts as unset. The
+    /// class itself reads no environment.
+    /// </summary>
+    internal string? GraphVariable { get; init; }
+
     /// <summary>Runs one command and returns its exit code. Never throws.</summary>
     public int Run(string[] args)
     {
@@ -178,6 +191,21 @@ internal sealed class Cli
         // --json may stand anywhere and repeat; it is removed before the command and its arguments are parsed.
         bool json = given.Any(CliJson.IsFlag);
         string[] args = json ? [.. given.Where(a => !CliJson.IsFlag(a))] : given;
+        // Job 666: a leading --graph <name>, once, picks the graph; a second one or a missing name is a usage error,
+        // before any folder is read. After the command it is no option.
+        string? graphFlag = null;
+        bool graphGiven = args.Length > 0 && IsGraphFlag(args[0]);
+        if (graphGiven)
+        {
+            if (args.Length < 2 || args[1].StartsWith('-') || (args.Length > 2 && IsGraphFlag(args[2])))
+            {
+                return Usage(GraphForm);
+            }
+
+            graphFlag = args[1];
+            args = args[2..];
+        }
+
         if (args.Length == 0)
         {
             return Usage("No command given.");
@@ -221,6 +249,17 @@ internal sealed class Cli
             return ExitOk;
         }
 
+        if (name == "graphs")
+        {
+            // Job 666: lists the registry only; any argument or a leading --graph is a usage error.
+            if (graphGiven || rest.Length > 0)
+            {
+                return Usage(GraphsForm);
+            }
+
+            return Graphs(json);
+        }
+
         Func<Session, int>? action = Parse(name, rest, out string? usage);
         if (action is null)
         {
@@ -229,7 +268,56 @@ internal sealed class Cli
             return Usage(usage ?? $"Unknown command: {shown}.");
         }
 
-        return action(new Session(this, json));
+        // Job 666: the graph is resolved after the arguments were checked; any failure is one fixed error line and no
+        // other graph is used. Nothing is created before the command itself runs.
+        GraphResolution graph = new GraphRegistry(folder).Resolve(graphFlag, GraphVariable);
+        if (graph.Kind != GraphResolveKind.Opened || graph.Root is null)
+        {
+            return Error(OneLine(graph.ErrorText ?? GraphRegistry.UnknownText));
+        }
+
+        return action(new Session(this, json, graph));
+    }
+
+    private static bool IsGraphFlag(string arg) => string.Equals(arg, GraphFlag, StringComparison.OrdinalIgnoreCase);
+
+    // graphs: default first, then the registered graphs in registry order; the saved one gets a third column.
+    private int Graphs(bool json)
+    {
+        GraphRegistry registry = new GraphRegistry(folder);
+        GraphFile file = registry.Read();
+        if (file.Kind == GraphFileKind.Unreadable)
+        {
+            return Error(GraphRegistry.UnreadableText);
+        }
+
+        List<(string Name, string Path, bool Saved)> rows =
+        [
+            (GraphRegistry.DefaultName, registry.AppFolder, GraphRegistry.IsDefault(file.Saved)),
+            .. file.Graphs.Select(g => (g.Name, g.Path, string.Equals(g.Name, file.Saved, StringComparison.OrdinalIgnoreCase))),
+        ];
+        if (json)
+        {
+            stdout.Write(CliJson.Array(w =>
+            {
+                foreach ((string graphName, string path, bool saved) in rows)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("name", OneLine(graphName));
+                    w.WriteString("path", OneLine(path));
+                    w.WriteBoolean("saved", saved);
+                    w.WriteEndObject();
+                }
+            }));
+            return ExitOk;
+        }
+
+        foreach ((string graphName, string path, bool saved) in rows)
+        {
+            Out($"{OneLine(graphName)}\t{OneLine(path)}{(saved ? "\tsaved" : string.Empty)}");
+        }
+
+        return ExitOk;
     }
 
     // Checks the arguments of a data command and returns what to run, or null with a usage message (null when the
@@ -1090,7 +1178,7 @@ internal sealed class Cli
 
     private int ShowDecision(Session session, DecisionRef reference)
     {
-        DecisionFolder.Load(folder, DecisionRandom, DecisionGuid);
+        DecisionFolder.Load(session.Root, DecisionRandom, DecisionGuid);
         DecisionsView view = DecisionsView.Find(session.Index, session.Notes, reference, zone);
         switch (view.Kind)
         {
@@ -1128,7 +1216,7 @@ internal sealed class Cli
     {
         try
         {
-            if (DecisionFolder.Load(folder, DecisionRandom, DecisionGuid) is { } decisionFolder)
+            if (DecisionFolder.Load(session.Root, DecisionRandom, DecisionGuid) is { } decisionFolder)
             {
                 NoteHistory history = new NoteHistory(session.Notes, () => now().ToUniversalTime());
                 DecisionNumbering.NumberWritten(session.Index, session.Notes, history, decisionFolder, name);
@@ -1142,7 +1230,7 @@ internal sealed class Cli
 
     private int Decisions(Session session, string tag, bool full)
     {
-        DecisionFolder.Load(folder, DecisionRandom, DecisionGuid);
+        DecisionFolder.Load(session.Root, DecisionRandom, DecisionGuid);
         DecisionsView view = DecisionsView.Build(session.Index, session.Notes, tag, zone);
         switch (view.Kind)
         {
@@ -1863,6 +1951,15 @@ internal sealed class Cli
     // doesn't hold its lock.
     private int OpenItem(Session session, int item)
     {
+        // Job 666: the desktop app opens only its saved graph, so a page of another graph is refused before anything
+        // is written. The request and the lock stay in the app folder.
+        if (!string.Equals(session.Graph, session.SavedGraph, StringComparison.OrdinalIgnoreCase))
+        {
+            return Error(session.SavedGraph is { } saved
+                ? $"The desktop app opens graph {OneLine(saved)}. Switch graphs there first."
+                : GraphRegistry.UnreadableText);
+        }
+
         WorkItemPage page;
         try
         {
@@ -2148,17 +2245,29 @@ internal sealed class Cli
     // The stores of one run, built as in Program.cs.
     private sealed class Session
     {
-        public Session(Cli cli, bool json)
+        public Session(Cli cli, bool json, GraphResolution graph)
         {
             Json = json;
-            Notes = new NoteStore(cli.folder);
-            Todos = new TodoStore(cli.folder, () => cli.now().ToUniversalTime()) { WaitForLock = cli.TodoLockWait };
-            Index = new TagIndex(cli.folder);
-            Calendar = new CalendarStore(cli.folder, cli.zone);
-            CalendarLink link = new CalendarLink(cli.folder);
-            Feed = new CalendarFeed(cli.folder, link, cli.http, () => cli.now().ToUniversalTime());
-            Settings = new SettingsStore(cli.folder);
+            Graph = graph.Name ?? GraphRegistry.DefaultName;
+            SavedGraph = graph.Saved;
+            Root = graph.Root ?? cli.folder;
+            Notes = new NoteStore(Root);
+            Todos = new TodoStore(Root, () => cli.now().ToUniversalTime()) { WaitForLock = cli.TodoLockWait };
+            Index = new TagIndex(Root);
+            Calendar = new CalendarStore(Root, cli.zone);
+            CalendarLink link = new CalendarLink(Root);
+            Feed = new CalendarFeed(Root, link, cli.http, () => cli.now().ToUniversalTime());
+            Settings = new SettingsStore(Root);
         }
+
+        /// <summary>The chosen graph's data folder (job 666).</summary>
+        public string Root { get; }
+
+        /// <summary>The chosen graph's name as registered.</summary>
+        public string Graph { get; }
+
+        /// <summary>The graph the desktop app opens (the saved choice); null when <c>graphs.json</c> can't be read.</summary>
+        public string? SavedGraph { get; }
 
         /// <summary>True when the command writes one JSON document instead of plain text.</summary>
         public bool Json { get; }

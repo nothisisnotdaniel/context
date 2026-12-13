@@ -85,9 +85,12 @@ Every factory agent reads this file before working on Context. Keep it short and
   `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure`
   (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note history (`Keep`, `RemoveHistory`,
   `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText`
-  (`CreateNoteFromTemplate`), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
+  (`CreateNoteFromTemplate`), `ImportGraph`
+  (`LogseqImport`), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
   notes `Seal`, `AddRecipient`,
-  `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`) appear only in `DesktopActions.cs` (exemptions:
+  `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`, and for graphs (job 666) `GraphRegistry`'s `Register`,
+  `Unregister` and `SaveChoice`) appear only in `DesktopActions.cs` (exemptions: `GraphStart.cs`'s one
+  `SaveChoice(GraphRegistry.DefaultName)` for `Open default`,
   `DotNetObjectReference.Create(` once in `EditorInterop.cs`, `ECDiffieHellman.Create(` in `SealedNote.cs`,
   `WindowsKeyStore.cs`, whose .NET calls change the certificate store and which names no Core store, `File.`,
   `Directory.` or `Path.`, and (PR #7) the editor file layer, which writes only for `DesktopActions`:
@@ -186,6 +189,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/note-history.md](docs/note-history.md): note versions and the history panel.
   - [docs/context-pro.md](docs/context-pro.md): the Context Pro licence.
   - [docs/cli.md](docs/cli.md): any `context` command, its output, options and exit codes.
+  - [docs/graphs.md](docs/graphs.md): graphs (several data folders): `graphs.json`, precedence, checks, desktop start.
   - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI and the release
     workflow.
   - [docs/layout.md](docs/layout.md): files in the solution, `src/Context.Core/` and `src/Context/`,
@@ -195,8 +199,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/desktop-editor.md](docs/desktop-editor.md): the editor bundle: code in notes, code blocks, theme, Jint test
     hooks.
   - [docs/desktop-editing.md](docs/desktop-editing.md): editor, auto save, meeting and daily notes, day end, briefing.
-  - [docs/desktop-pages.md](docs/desktop-pages.md): desktop pages, import/export/share, sidebar, top bar, capture,
-    triage.
+  - [docs/desktop-pages.md](docs/desktop-pages.md): desktop pages, import/export/share, LogSeq import, sidebar, top
+    bar, capture, triage.
   - [docs/desktop-features.md](docs/desktop-features.md): editor extras, sidebar panels, Outlook, Mail digest, paste,
     screenshots, crash log, update.
   - [docs/journal.md](docs/journal.md): the journal page (`/journal`), Core's `Journal`, its bound files and

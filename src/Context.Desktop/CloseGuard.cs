@@ -87,6 +87,18 @@ internal sealed class CloseGuard
     /// <summary>The user chose Discard in the close question: the window closes without saving.</summary>
     public void Discard() => CloseNow();
 
+    /// <summary>
+    /// Closes the window from the page (job 666, <c>Switch and close</c>): unsaved edits are saved first as on any close
+    /// (the save then closes); with nothing unsaved the window closes at once.
+    /// </summary>
+    public void Close()
+    {
+        if (!Closing())
+        {
+            CloseNow();
+        }
+    }
+
     private async Task SaveThenCloseAsync(Func<Task<bool>> save, Func<Task> ask, Func<Task> failed)
     {
         bool saved = false;

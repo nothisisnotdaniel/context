@@ -1,3 +1,69 @@
-<CrashBoundary>
-    <Main />
-</CrashBoundary>
+@* Job 666: while the saved graph can't be opened at start, the graph prompt shows instead of the app; once the graph's
+   stores are built the app shows. Without a prompt (tests) the app shows at once. *@
+@using Microsoft.Extensions.DependencyInjection
+@implements IDisposable
+
+@if (prompt is null || prompt.Started)
+{
+    <CrashBoundary>
+        <Main />
+    </CrashBoundary>
+}
+else
+{
+    <GraphPromptView />
+}
+
+@code {
+    private PhotinoGraphPrompt? prompt;
+    private volatile bool disposed;
+
+    /// <summary>Gives the start-up graph prompt when Program registered one.</summary>
+    [Inject]
+    internal IServiceProvider Services { get; set; } = null!;
+
+    protected override void OnInitialized()
+    {
+        prompt = Services.GetService<PhotinoGraphPrompt>();
+        if (prompt is not null)
+        {
+            prompt.Changed += Refresh;
+        }
+    }
+
+    // Raised from the start-up thread: skipped once disposed, and the fire-and-forget render observes its own failure.
+    private void Refresh()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        _ = RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (ObjectDisposedException)
+        {
+            // The window's renderer went away between the check and the render; nothing is left to show.
+        }
+        catch (InvalidOperationException)
+        {
+            // The component was taken off the page meanwhile.
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        if (prompt is not null)
+        {
+            prompt.Changed -= Refresh;
+        }
+    }
+}

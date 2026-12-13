@@ -25,11 +25,36 @@ internal static class FileSnapshot
                 continue;
             }
 
+            if (ReadShared(path) is not { } bytes)
+            {
+                // Gone between the listing and the read (a write in flight moved it away): not part of the snapshot.
+                continue;
+            }
+
             files[relative] = File.GetLastWriteTimeUtc(path).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                + " " + Convert.ToBase64String(File.ReadAllBytes(path));
+                + " " + Convert.ToBase64String(bytes);
         }
 
         return files;
+    }
+
+    /// <summary>
+    /// The bytes of <paramref name="path"/>, read while other handles (an open <c>context.db</c> connection, on Windows
+    /// too) may keep it open for reading, writing or deleting; null when it vanished before it could be opened.
+    /// </summary>
+    private static byte[]? ReadShared(string path)
+    {
+        try
+        {
+            using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using MemoryStream copy = new MemoryStream();
+            stream.CopyTo(copy);
+            return copy.ToArray();
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

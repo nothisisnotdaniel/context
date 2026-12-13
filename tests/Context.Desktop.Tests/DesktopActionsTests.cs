@@ -7,6 +7,36 @@ public sealed class DesktopActionsTests : IDisposable
     public void Dispose() => data.Dispose();
 
     // AC-1: a stored todo and a confirmation remove exactly that todo (by id), return Done with its text, refresh once.
+    // 662 AC-9 / AC-6: a folder that is no LogSeq graph is refused without a plan; without the dialog's Confirmation the
+    // import is refused and writes nothing.
+    [Fact]
+    public async Task LogseqImport_NoGraphOrNotConfirmed_Refused()
+    {
+        string empty = data.Outside("empty");
+        Directory.CreateDirectory(empty);
+        await data.RefreshAsync();
+
+        LogseqPreview refused = await data.Actions!.PreviewLogseqImport(empty);
+
+        Assert.Null(refused.Plan);
+        Assert.Equal((ActionKind.Refused, DesktopActions.LogseqNotGraphText), (refused.Result.Kind, refused.Result.Text));
+        LogseqPreview inside = await data.Actions.PreviewLogseqImport(data.Root);
+        Assert.Equal(DesktopActions.LogseqInsideText, inside.Result.Text);
+
+        string graph = data.Outside("graph");
+        Directory.CreateDirectory(Path.Combine(graph, "pages"));
+        File.WriteAllText(Path.Combine(graph, "pages", "New.md"), "n\n");
+        LogseqPreview preview = await data.Actions.PreviewLogseqImport(graph);
+        Assert.Equal("1 notes, 0 daily notes, 0 assets", preview.Result.Text);
+        Assert.Equal(["New"], preview.Notes);
+
+        LogseqImportReport report = await data.Actions.ImportLogseqGraph(preview.Plan!, null);
+
+        Assert.Equal((ActionKind.Refused, ActionReason.NotConfirmed), (report.Result.Kind, report.Result.Reason));
+        Assert.Equal(DesktopActions.LogseqNotConfirmedText, report.Result.Text);
+        Assert.False(File.Exists(Path.Combine(data.Root, "New.md")));
+    }
+
     [Fact]
     public async Task CompleteTodo_Matching_RemovesItAndRefreshesOnce()
     {

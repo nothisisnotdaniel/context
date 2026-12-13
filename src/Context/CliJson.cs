@@ -33,6 +33,20 @@ internal static class CliJson
         return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
     }
 
+    /// <summary>One compact JSON array written by <paramref name="body"/>, followed by one <c>\n</c> (job 666: <c>graphs</c>).</summary>
+    public static string Array(Action<Utf8JsonWriter> body)
+    {
+        using MemoryStream stream = new MemoryStream();
+        using (Utf8JsonWriter writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartArray();
+            body(writer);
+            writer.WriteEndArray();
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
+    }
+
     /// <summary>A local time in <paramref name="zone"/> as ISO 8601 with its offset.</summary>
     public static string Time(DateTime local, TimeZoneInfo zone)
     {
