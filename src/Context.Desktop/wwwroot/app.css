@@ -804,7 +804,8 @@ ol {
 .person-panel .note-todo .todo-note:focus-visible,
 .all-todos-panel .todo .todo-meeting:focus-visible,
 .topic .topic-note:focus-visible,
-.to-review .review-note:focus-visible {
+.to-review .review-note:focus-visible,
+.appointment-page .series-history .series-note:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;
 }
@@ -1255,7 +1256,8 @@ p.decision-clash button {
 }
 
 .note-attributes .attribute-row,
-.note-attributes .attribute-add {
+.note-attributes .attribute-add,
+.attribute-first .attribute-add {
     align-items: center;
     display: flex;
     gap: 8px;
@@ -1269,12 +1271,14 @@ p.decision-clash button {
 }
 
 .note-attributes .attribute-value,
-.note-attributes .attribute-new-value {
+.note-attributes .attribute-new-value,
+.attribute-first .attribute-new-value {
     flex: 1 1 auto;
     min-width: 0;
 }
 
-.note-attributes .attribute-new-key {
+.note-attributes .attribute-new-key,
+.attribute-first .attribute-new-key {
     flex: 0 0 140px;
     min-width: 0;
 }
@@ -1293,8 +1297,28 @@ p.decision-clash button {
     background: var(--panel);
 }
 
-.note-attributes .attribute-error {
+.note-attributes .attribute-error,
+.attribute-first .attribute-error {
     margin: 4px 0;
+}
+
+/* 656: a note without attribute lines gets a text-link button in the box's place; it opens the box's add row. Its
+   focus ring is the one of every button (button:focus-visible). */
+.attribute-first {
+    margin: 8px 0 0;
+}
+
+.attribute-first .attribute-first-button {
+    background: none;
+    border: none;
+    color: var(--accent-strong);
+    cursor: pointer;
+    font: inherit;
+    padding: 0;
+}
+
+.attribute-first .attribute-first-button:hover {
+    text-decoration: underline;
 }
 
 .tag-panel,
@@ -3517,6 +3541,33 @@ ul.search-pop-hits mark {
 
 .appointment-page .meeting-person .role {
     flex: none;
+}
+
+/* Job 661: the series' earlier meeting notes, newest first, each date a link-like button; a grey count past 20. */
+.appointment-page .series-history .series-notes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.appointment-page .series-history li {
+    padding: 3px 0;
+}
+
+.appointment-page .series-history .series-note {
+    background: none;
+    border: none;
+    border-radius: 3px;
+    color: var(--accent-strong);
+    cursor: pointer;
+    font: inherit;
+    max-width: 100%;
+    padding: 0;
+    text-align: left;
+}
+
+.appointment-page .series-history .series-note:hover:not(:disabled) {
+    text-decoration: underline;
 }
 
 .create-note-link {

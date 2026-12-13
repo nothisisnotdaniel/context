@@ -904,7 +904,9 @@ internal sealed class DesktopState
     /// attendees) and their people by role (<see cref="MeetingPeople.For"/>, read before the index), off the calling
     /// thread. Syncs the index under its lock, then reads
     /// <see cref="TagIndex.NoteTags"/> and <see cref="NoteStore.List"/>. Reads only and never throws: an unreadable
-    /// index (or note list) gives <see cref="AppointmentPageView.IndexUnreadable"/>.
+    /// index (or note list) gives <see cref="AppointmentPageView.IndexUnreadable"/>. After the index, the series'
+    /// earlier meeting notes (job 661, <see cref="MeetingSeries.Earlier"/> over the files, the feed's cached copy and
+    /// Outlook when on); a failure there gives none and changes nothing else.
     /// </summary>
     public Task<AppointmentPageView> AppointmentPage(string title, DateOnly day) => Task.Run(() =>
     {
@@ -933,8 +935,20 @@ internal sealed class DesktopState
                 topics = attendees.Count == 0 ? [] : MeetingTopics.For(index.Topics(), index.Aliases(), attendees);
             }
 
+            IReadOnlyList<SeriesNote> earlier;
+            try
+            {
+                // Job 661: the series' earlier meeting notes, from the same sources as NextMeeting (never downloads).
+                string? cached = feed?.ReadCache();
+                earlier = MeetingSeries.Earlier(listed, same, day, d => ReadDay(d, OutlookDay(d).Items, cached).Appointments);
+            }
+            catch (Exception)
+            {
+                earlier = [];
+            }
+
             return new AppointmentPageView(
-                title, day, MeetingPrep.Related(merged, listed, noteTags, null), first, false, topics, people);
+                title, day, MeetingPrep.Related(merged, listed, noteTags, null), first, false, topics, people, earlier);
         }
         catch (Exception)
         {

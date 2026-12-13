@@ -957,6 +957,41 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
             AttributeParser.Parse(head + edited + body).Select(a => (a.Key, a.Value)));
     }
 
+    // 656 AC-7: a first row on a note without a block ends with one blank line (LF), so the body stays its own paragraph.
+    [Fact]
+    public void EditAttributes_NewBlock_EndsWithBlankLine()
+    {
+        Assert.Equal("Status:: in review\n\n", Edit(string.Empty, "[{\"line\":-1,\"key\":\"Status\",\"value\":\"in review\"}]"));
+        Assert.Equal("a:: 1\nb::\n\n", Edit(string.Empty, Edits((-1, "a", "1"), (-1, "b", string.Empty))));
+        Assert.Equal(string.Empty, Edit(string.Empty, "[]"));
+    }
+
+    // 656 AC-7: the edited note (with a title, without one, with an empty body) parses the new row in JS and C#, keeps
+    // the body as its own paragraph and round-trips byte for byte. AC-7 as amended after round 2: a CRLF note reaches
+    // the editor as LF (the desktop mounts it with "\r\n" as "\n", Open_MountsTextAndFocuses), so the CRLF note is
+    // checked as the text the editor gets; an exact CRLF result is out of scope.
+    [Theory]
+    [InlineData("# Plan\n\nBody\n", "# Plan\n\nStatus:: in review\n\nBody\n")]
+    [InlineData("Body\n", "Status:: in review\n\nBody\n")]
+    [InlineData("# Plan\n\n", "# Plan\n\nStatus:: in review\n\n")]
+    [InlineData("# Plan\r\n\r\nBody\r\n", "# Plan\n\nStatus:: in review\n\nBody\n")]
+    public void EditAttributes_NewBlock_WholeNote(string note, string expected)
+    {
+        string markdown = note.Replace("\r\n", "\n", StringComparison.Ordinal);
+        (string head, string attrs, string body) = Split(markdown, "Plan");
+        Assert.Equal(string.Empty, attrs);
+
+        string edited = head + Edit(attrs, Edits((-1, "Status", "in review"))) + body;
+
+        Assert.Equal(expected, edited);
+        Assert.Equal([("Status", "in review")], Rows(bundle.Json($"ContextEditor.attributeRows({Js(edited)}, {Js("Plan")})")));
+        Assert.Equal([("status", "in review")], AttributeParser.Parse(edited).Select(a => (a.Key, a.Value)));
+        Assert.Equal(edited, RoundTrip(edited, "Plan"));
+        (string _, string newAttrs, string rest) = Split(edited, "Plan");
+        Assert.Equal("Status:: in review\n\n", newAttrs);
+        Assert.Equal(body, rest);
+    }
+
     private (string Head, string Attrs, string Body) Split(string markdown, string name)
     {
         using JsonDocument title = JsonDocument.Parse(SplitTitle(markdown, name));
