@@ -52,6 +52,13 @@ public sealed class DesktopSourceTests
     private const string RealScreenCaptureFile = "src/Context.Desktop/" + RealScreenCapture + ".cs";
     private const string RealHotkeyFile = "src/Context.Desktop/" + RealHotkey + ".cs";
 
+    // 663: the real running icons (the Dock through the Objective-C runtime, and the window icon file), spelled in
+    // pieces: no test file may hold their names.
+    private const string RealDockIcon = "Mac" + "DockIcon";
+    private const string RealWindowIcon = "Window" + "AppIcon";
+    private const string RealDockIconFile = "src/Context.Desktop/" + RealDockIcon + ".cs";
+    private const string RealWindowIconFile = "src/Context.Desktop/" + RealWindowIcon + ".cs";
+
     private const string CommandBarFolder = "src/Context.Desktop/wwwroot/commandbar/";
 
     // 136: SealedNote.cs makes P-256 keys in memory with .NET's ECDiffieHellman.Create; that writes no data.
@@ -1130,6 +1137,17 @@ public sealed class DesktopSourceTests
             {
                 Assert.Contains(CrashLogDelete, text, StringComparison.Ordinal);
                 text = text.Replace(CrashLogDelete, string.Empty, StringComparison.Ordinal);
+            }
+
+            // 663: the window icon moves its own new temp file over <app>/.desktop/app-icon.* and deletes the temp
+            // file when the move failed; nothing else (see Sources_WindowIconWritesOnlyUnderDesktop_AndNothingWritesToAssets).
+            if (file == RealWindowIconFile)
+            {
+                foreach (string call in new[] { "File.Move(temp, path, overwrite: true);", "File.Delete(temp);" })
+                {
+                    Assert.Single(Regex.Matches(text, Regex.Escape(call)));
+                    text = text.Replace(call, string.Empty, StringComparison.Ordinal);
+                }
             }
 
             // 455: Bar.Clear( empties the status bar (StatusBar, in memory), never a store or the data folder.
@@ -2452,9 +2470,19 @@ public sealed class DesktopSourceTests
             new[]
             {
                 RealHotkeyFile, RealMacStoreFile, RealOutlookFile, RealSessionWatcherFile, RealMacProStoreFile,
-                RealWindowsProStoreFile, JournalFile,
+                RealWindowsProStoreFile, JournalFile, RealDockIconFile,
             }.Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
+
+        // 663: the Dock icon calls only the Objective-C runtime's class and selector lookups and objc_msgSend.
+        string dock = File.ReadAllText(Path.Combine(root, RealDockIconFile));
+        Assert.Equal(
+            ["objc_getClass", "objc_msgSend", "sel_registerName"],
+            Regex.Matches(dock, @"EntryPoint = ""(\w+)""").Select(match => match.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Regex.Matches(dock, @"\bextern\b").Count,
+            Regex.Matches(dock, @"\[DllImport\(ObjC, EntryPoint = ""\w+""\)\]\s*private static extern").Count);
+        Assert.Contains("private const string ObjC = \"/usr/lib/libobjc.A.dylib\";", dock, StringComparison.Ordinal);
         string journal = File.ReadAllText(Path.Combine(root, JournalFile));
         Assert.Equal(["CreateDirectoryW", "CreateFileW", "FGetAttrList", "GetAttrListBulk", "GetDirectoryInformation", "GetFileInformationByHandleEx",
             "GetFileType", "GetFinalPathNameByHandleW", "LinuxRenameAt", "MacArmCreateAt", "MacRenameAt", "NtOpenFile",
@@ -2467,6 +2495,7 @@ public sealed class DesktopSourceTests
     [Theory]
     [InlineData(RealScreenCapture, RealScreenCaptureFile, "return new " + RealScreenCapture + "(root);")]
     [InlineData(RealHotkey, RealHotkeyFile, "return new " + RealHotkey + "(keyCode, modifiers, id);")]
+    [InlineData(RealDockIcon, RealDockIconFile, "return new " + RealDockIcon + "(window, layers);")]
     public void Sources_NameTheScreenshotPartsOnlyInThemselvesAndProgram(string name, string file, string made)
     {
         string root = RepoFiles.Root();
@@ -2478,6 +2507,77 @@ public sealed class DesktopSourceTests
         string program = File.ReadAllText(Path.Combine(root, ProgramFile));
         Assert.Single(Regex.Matches(program, @"\bnew " + name + @"\b"));
         Assert.Matches(@"if \(OperatingSystem\.IsMacOS\(\)\)\s*\{\s*" + Regex.Escape(made), program);
+    }
+
+    // 663 AC-10: the real window icon is named only by itself and Program.cs, which makes it once, as the branch after
+    // the Dock icon's macOS branch.
+    [Fact]
+    public void Sources_NameTheWindowIconOnlyInItselfAndProgram()
+    {
+        string root = RepoFiles.Root();
+        List<string> found = RepoFiles.Sources(root, "src", ".cs", ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(RealWindowIcon, StringComparison.Ordinal))
+            .ToList();
+
+        Assert.Equal(new[] { RealWindowIconFile, ProgramFile }.Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile));
+        Assert.Single(Regex.Matches(program, @"\bnew " + RealWindowIcon + @"\b"));
+        // Job 666: the icon file goes to the app folder's .desktop, next to the open requests, whatever graph is open.
+        Assert.Contains("RunningIcon(appFolder, () => window, AppIcon.Layers(AppContext.BaseDirectory))", program, StringComparison.Ordinal);
+        Assert.Matches(
+            @"if \(OperatingSystem\.IsMacOS\(\)\)\s*\{\s*return new " + RealDockIcon + @"\(window, layers\);\s*\}\s*return new "
+                + RealWindowIcon + @"\(root, OperatingSystem\.IsWindows\(\), window, layers\);",
+            program);
+    }
+
+    // 663 AC-10: no test names the real running icons (they would change the Dock or write the icon file); tests use
+    // FakeAppIcon.
+    [Fact]
+    public void Tests_NeverReferenceTheRealRunningIcons()
+    {
+        string root = RepoFiles.Root();
+        List<string> found = [];
+        foreach (string folder in new[] { "tests/Context.Tests", "tests/Context.Desktop.Tests" })
+        {
+            found.AddRange(RepoFiles.Sources(root, folder, ".cs", ".csproj")
+                .Where(f =>
+                {
+                    string text = File.ReadAllText(Path.Combine(root, f));
+                    return text.Contains(RealDockIcon, StringComparison.Ordinal)
+                        || text.Contains(RealWindowIcon, StringComparison.Ordinal);
+                }));
+        }
+
+        Assert.True(found.Count == 0, "Tests name the real running icons: " + string.Join(", ", found));
+    }
+
+    // 663 AC-10: the window icon writes only a new temp file through PrivateFile and moves it over app-icon.* in
+    // <app folder>/.desktop; no source that names an Assets folder writes a file.
+    [Fact]
+    public void Sources_WindowIconWritesOnlyUnderDesktop_AndNothingWritesToAssets()
+    {
+        string root = RepoFiles.Root();
+        string icon = File.ReadAllText(Path.Combine(root, RealWindowIconFile));
+
+        Assert.Equal(
+            ["File.Delete", "File.Exists", "File.Move", "PrivateFile.CreateFolder", "PrivateFile.Write"],
+            Regex.Matches(icon, @"\b(File|PrivateFile|Directory)\.(\w+)\(").Select(m => m.Groups[1].Value + "." + m.Groups[2].Value)
+                .Distinct().Order(StringComparer.Ordinal));
+        Assert.Contains("folder = Path.Combine(root, DesktopRequest.FolderName);", icon, StringComparison.Ordinal);
+        Assert.Contains("string path = Path.Combine(folder, windows ? \"app-icon.ico\" : \"app-icon.png\");", icon, StringComparison.Ordinal);
+        Assert.Contains("string temp = Path.Combine(folder, $\".app-icon.{Guid.NewGuid():N}.tmp\");", icon, StringComparison.Ordinal);
+        Assert.Contains("File.Move(temp, path, overwrite: true);", icon, StringComparison.Ordinal);
+        Assert.DoesNotContain("Assets", icon, StringComparison.Ordinal);
+
+        string[] writes = ["File.Write", "File.Move", "File.Copy", "File.Create", "PrivateFile.", "new FileStream(", "File.Open"];
+        List<string> assetWriters = RepoFiles.Sources(root, "src", ".cs", ".razor")
+            .Where(f =>
+            {
+                string text = File.ReadAllText(Path.Combine(root, f));
+                return text.Contains("\"Assets\"", StringComparison.Ordinal) && writes.Any(w => text.Contains(w, StringComparison.Ordinal));
+            })
+            .ToList();
+        Assert.True(assetWriters.Count == 0, "Sources name Assets and write files: " + string.Join(", ", assetWriters));
     }
 
     // 260 AC-11: no test names the real area picker or hotkey (they would open the screen picker or register a

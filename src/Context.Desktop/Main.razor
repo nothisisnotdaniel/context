@@ -472,6 +472,10 @@ else
     [Inject]
     internal IFileDialog Dialog { get; set; } = null!;
 
+    /// <summary>The running app's icon (job 663): its bookmark takes the saved theme's accent.</summary>
+    [Inject]
+    internal IAppIcon AppIcon { get; set; } = null!;
+
     /// <summary>Asked by the window's closing handler; this page saves first and asks to discard when that failed.</summary>
     [Inject]
     internal CloseGuard Guard { get; set; } = null!;
@@ -995,7 +999,8 @@ else
     // Job 341: the saved theme, at first render and after each theme saved in Settings; the page only ever gets a fixed
     // name, and an unreadable settings.json gives System. Job 579: a custom theme also sends its checked colours; the
     // theme editor's preview ends here (Save and Cancel), and a state change (a theme file or settings.json changed on
-    // disk) applies the chosen theme again unless a preview is shown.
+    // disk) applies the chosen theme again unless a preview is shown. Job 663: it also gives the running app's icon the
+    // saved theme's accent (a preview never does).
     private async Task ApplySavedTheme()
     {
         previewing = false;
@@ -1007,7 +1012,24 @@ else
             return;
         }
 
+        ShowAppIcon(AccentIcon.Accent(chosen.Base, chosen.Colours, chosen.CardColours));
         await ApplyTheme(chosen.Base, chosen.Colours, chosen.CardColours);
+    }
+
+    // Job 663: fire and forget, so the theme never waits for the icon; a failure is observed here and never reaches the
+    // page (the icon keeps its last accent).
+    private void ShowAppIcon(string accent) => _ = ShowAppIconAsync(accent);
+
+    private async Task ShowAppIconAsync(string accent)
+    {
+        try
+        {
+            await AppIcon.Show(accent);
+        }
+        catch (Exception)
+        {
+            // The icon stays as it was.
+        }
     }
 
     // Job 579: the theme editor's unsaved colours, until Save or Cancel (OnThemeChanged) or the page closes.
