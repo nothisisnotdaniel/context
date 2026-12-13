@@ -7,7 +7,7 @@ using System.Xml.Linq;
 namespace Context.Tests;
 
 // Job 284: the committed icon files, their place in the build output, the window icon lookup and its use in Program.cs;
-// job 653: the folded book artwork and its rendered colours.
+// job 653: the rendered book colours; job 655: the book artwork (light and dark SVG) and its rendered colours.
 public sealed class AppIconTests
 {
     private const string AssetsFolder = "src/Context.Desktop/Assets";
@@ -177,34 +177,24 @@ public sealed class AppIconTests
             program);
     }
 
-    // 653 AC-1: the folded book: one tile, page edge, cover and ribbon; plain shapes only.
+    // 655 AC-1: the light book icon: XML with an <svg> root, a 1024 viewBox, one white rounded tile; plain shapes only.
     [Fact]
-    public void Svg_IsTheFoldedBook_WithPlainShapesOnly()
+    public void Svg_IsTheBookOnAWhiteTile_WithPlainShapesOnly()
     {
-        XElement root = LoadSvg();
-
-        Assert.Equal("svg", root.Name.LocalName);
-        Assert.Single(root.Descendants(), e => e.Name.LocalName == "rect" && HasClass(e, "icon-tile"));
-        Assert.Single(root.Descendants(), e => HasClass(e, "book-page"));
-        Assert.Single(root.Descendants(), e => HasClass(e, "book-cover"));
-        Assert.Single(root.Descendants(), e => HasClass(e, "book-mark"));
-        Assert.DoesNotContain(root.Descendants(), e => e.Name.LocalName is "linearGradient" or "radialGradient" or "text");
+        AssertPlainBookSvg(LoadSvg("context-icon.svg"), "#ffffff");
     }
 
-    // 653 AC-2: black cover, white page edge with a black outline, pink ribbon; none of the old mark's colours.
+    // 655 AC-2: the magenta bookmark, a #111111 body and outline; none of the old marks' colours.
     [Fact]
-    public void Svg_UsesTheBookColours_AndNoneOfTheOldMark()
+    public void Svg_UsesTheBookColours_AndNoneOfTheOldMarks()
     {
-        XElement root = LoadSvg();
-        XElement page = root.Descendants().Single(e => HasClass(e, "book-page"));
-        XElement cover = root.Descendants().Single(e => HasClass(e, "book-cover"));
-        XElement mark = root.Descendants().Single(e => HasClass(e, "book-mark"));
+        XElement root = LoadSvg("context-icon.svg");
+        List<XElement> paths = Paths(root);
 
-        Assert.Equal("#000000", (string?)cover.Attribute("fill"), StringComparer.OrdinalIgnoreCase);
-        Assert.Equal("#FFFFFF", (string?)page.Attribute("fill"), StringComparer.OrdinalIgnoreCase);
-        Assert.Equal("#000000", (string?)page.Attribute("stroke"), StringComparer.OrdinalIgnoreCase);
-        Assert.Equal("#E6007E", (string?)mark.Attribute("fill"), StringComparer.OrdinalIgnoreCase);
-        string[] old = ["#3d74f2", "#1d3a9c", "#ffb627"];
+        Assert.Contains(paths, p => Is(p, "fill", "#e6007e"));
+        Assert.Contains(paths, p => Is(p, "fill", "#111111"));
+        Assert.Contains(paths, p => Is(p, "stroke", "#111111"));
+        string[] old = ["#3d74f2", "#1d3a9c", "#ffb627", "#F5F5F7"];
         foreach (XAttribute attribute in root.DescendantsAndSelf().SelectMany(e => e.Attributes()))
         {
             foreach (string colour in old)
@@ -214,7 +204,40 @@ public sealed class AppIconTests
         }
     }
 
-    // 653 AC-3: the 512 px PNG and the 16 px .ico entry were made from the book: pink and black, no old blue.
+    // 655 AC-3: the dark variant: the same plain structure on a #1c1c1e tile, the bookmark and a white outline.
+    [Fact]
+    public void DarkSvg_IsTheBookOnADarkTile_WithAWhiteOutline()
+    {
+        XElement root = LoadSvg("context-icon-dark.svg");
+        AssertPlainBookSvg(root, "#1c1c1e");
+
+        List<XElement> paths = Paths(root);
+        Assert.Contains(paths, p => Is(p, "fill", "#e6007e"));
+        Assert.Contains(paths, p => Is(p, "stroke", "#ffffff"));
+    }
+
+    // 655 AC-4: both variants share the last three paths (page top, body, bookmark) in every attribute.
+    [Fact]
+    public void Svgs_ShareTheBookPageSlotAndBookmark()
+    {
+        List<XElement> light = Paths(LoadSvg("context-icon.svg"));
+        List<XElement> dark = Paths(LoadSvg("context-icon-dark.svg"));
+        Assert.True(light.Count >= 3 && dark.Count >= 3, "fewer than three paths");
+
+        List<XElement> lightBook = light[^3..];
+        List<XElement> darkBook = dark[^3..];
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Equal(Attributes(lightBook[i]), Attributes(darkBook[i]));
+        }
+
+        Assert.True(Is(lightBook[0], "fill", "#ffffff") && Is(lightBook[0], "stroke", "#111111"), "the page top");
+        Assert.True(Is(lightBook[1], "fill", "#111111"), "the body");
+        Assert.True(Is(lightBook[2], "fill", "#e6007e"), "the bookmark");
+    }
+
+    // 653 AC-3, 655 AC-5: the 512 px PNG and the 16 px .ico entry were made from the book: pink bookmark and black
+    // body, no old blue.
     [Theory]
     [InlineData("Context.png")]
     [InlineData("Context.ico")]
@@ -265,9 +288,10 @@ public sealed class AppIconTests
         Assert.Equal(0, blue);
     }
 
-    // 653 AC-4: the 512 px PNG shows the white page edge inside the book's bounding box (of the near-black pixels).
+    // 653 AC-4, 655 AC-5: the 512 px PNG shows the white page slot and gap inside the book's bounding box (of the
+    // near-black pixels).
     [Fact]
-    public void Png_HasAWhitePageEdgeInsideTheBook()
+    public void Png_HasAWhitePageSlotInsideTheBook()
     {
         TestPng image = TestPng.Decode(ReadAsset("Context.png"));
         int left = int.MaxValue;
@@ -308,16 +332,36 @@ public sealed class AppIconTests
 
     private static byte[] ReadAsset(string name) => File.ReadAllBytes(Path.Combine(RepoFiles.Root(), AssetsFolder, name));
 
-    private static XElement LoadSvg()
+    private static XElement LoadSvg(string name)
     {
-        string path = Path.Combine(RepoFiles.Root(), AssetsFolder, "context-icon.svg");
+        string path = Path.Combine(RepoFiles.Root(), AssetsFolder, name);
         XmlReaderSettings settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
         using XmlReader reader = XmlReader.Create(path, settings);
         return XDocument.Load(reader).Root!;
     }
 
-    private static bool HasClass(XElement element, string name) =>
-        ((string?)element.Attribute("class") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(name);
+    // An <svg> root with the 1024 viewBox, exactly one rect (the tile, rx 200, the given fill), no gradient, text,
+    // defs, image or style element and no class attribute.
+    private static void AssertPlainBookSvg(XElement root, string tileFill)
+    {
+        Assert.Equal("svg", root.Name.LocalName);
+        Assert.Equal("0 0 1024 1024", (string?)root.Attribute("viewBox"));
+        XElement tile = Assert.Single(root.Descendants(), e => e.Name.LocalName == "rect");
+        Assert.True(Is(tile, "fill", tileFill), "the tile fill is " + (string?)tile.Attribute("fill"));
+        Assert.Equal("200", (string?)tile.Attribute("rx"));
+        Assert.DoesNotContain(
+            root.Descendants(),
+            e => e.Name.LocalName is "linearGradient" or "radialGradient" or "text" or "defs" or "image" or "style");
+        Assert.DoesNotContain(root.DescendantsAndSelf(), e => e.Attribute("class") is not null);
+    }
+
+    private static List<XElement> Paths(XElement root) => [.. root.Descendants().Where(e => e.Name.LocalName == "path")];
+
+    private static bool Is(XElement element, string attribute, string colour) =>
+        string.Equals((string?)element.Attribute(attribute), colour, StringComparison.OrdinalIgnoreCase);
+
+    private static List<string> Attributes(XElement element) =>
+        [.. element.Attributes().Select(a => a.Name.LocalName + "=" + a.Value)];
 
     // The PNG bytes of the .ico entry of the given size (make-icons.sh stores every entry as PNG).
     private static byte[] IcoEntry(byte[] ico, int size)

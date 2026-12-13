@@ -32,7 +32,7 @@
     </Content>
   </ItemGroup>
 
-  <!-- The icon files ship next to the app (AppIcon, macos-app.sh); the SVG source and the README do not. -->
+  <!-- The icon files ship next to the app (AppIcon, macos-app.sh); the SVG files and the README do not. -->
   <ItemGroup>
     <None Remove="Assets\**" />
     <Content Include="Assets\Context.icns;Assets\Context.ico;Assets\Context.png">
