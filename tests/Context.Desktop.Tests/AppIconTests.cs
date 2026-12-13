@@ -6,7 +6,8 @@ using System.Xml.Linq;
 
 namespace Context.Tests;
 
-// Job 284: the committed icon files, their place in the build output, the window icon lookup and its use in Program.cs.
+// Job 284: the committed icon files, their place in the build output, the window icon lookup and its use in Program.cs;
+// job 653: the folded book artwork and its rendered colours.
 public sealed class AppIconTests
 {
     private const string AssetsFolder = "src/Context.Desktop/Assets";
@@ -176,7 +177,166 @@ public sealed class AppIconTests
             program);
     }
 
+    // 653 AC-1: the folded book: one tile, page edge, cover and ribbon; plain shapes only.
+    [Fact]
+    public void Svg_IsTheFoldedBook_WithPlainShapesOnly()
+    {
+        XElement root = LoadSvg();
+
+        Assert.Equal("svg", root.Name.LocalName);
+        Assert.Single(root.Descendants(), e => e.Name.LocalName == "rect" && HasClass(e, "icon-tile"));
+        Assert.Single(root.Descendants(), e => HasClass(e, "book-page"));
+        Assert.Single(root.Descendants(), e => HasClass(e, "book-cover"));
+        Assert.Single(root.Descendants(), e => HasClass(e, "book-mark"));
+        Assert.DoesNotContain(root.Descendants(), e => e.Name.LocalName is "linearGradient" or "radialGradient" or "text");
+    }
+
+    // 653 AC-2: black cover, white page edge with a black outline, pink ribbon; none of the old mark's colours.
+    [Fact]
+    public void Svg_UsesTheBookColours_AndNoneOfTheOldMark()
+    {
+        XElement root = LoadSvg();
+        XElement page = root.Descendants().Single(e => HasClass(e, "book-page"));
+        XElement cover = root.Descendants().Single(e => HasClass(e, "book-cover"));
+        XElement mark = root.Descendants().Single(e => HasClass(e, "book-mark"));
+
+        Assert.Equal("#000000", (string?)cover.Attribute("fill"), StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("#FFFFFF", (string?)page.Attribute("fill"), StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("#000000", (string?)page.Attribute("stroke"), StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("#E6007E", (string?)mark.Attribute("fill"), StringComparer.OrdinalIgnoreCase);
+        string[] old = ["#3d74f2", "#1d3a9c", "#ffb627"];
+        foreach (XAttribute attribute in root.DescendantsAndSelf().SelectMany(e => e.Attributes()))
+        {
+            foreach (string colour in old)
+            {
+                Assert.DoesNotContain(colour, attribute.Value, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+    }
+
+    // 653 AC-3: the 512 px PNG and the 16 px .ico entry were made from the book: pink and black, no old blue.
+    [Theory]
+    [InlineData("Context.png")]
+    [InlineData("Context.ico")]
+    public void Rendered_HasPinkAndBlack_AndNoBlue(string asset)
+    {
+        TestPng image = TestPng.Decode(asset == "Context.ico" ? IcoEntry(ReadAsset(asset), 16) : ReadAsset(asset));
+        if (asset == "Context.png")
+        {
+            Assert.Equal(512, image.Width);
+        }
+        else
+        {
+            Assert.Equal(16, image.Width);
+        }
+
+        int pink = 0;
+        int black = 0;
+        int blue = 0;
+        for (int y = 0; y < image.Height; y++)
+        {
+            for (int x = 0; x < image.Width; x++)
+            {
+                (byte r, byte g, byte b, byte a) = image.Pixel(x, y);
+                if (a == 0)
+                {
+                    continue;
+                }
+
+                if (a >= 128 && r >= 180 && g <= 90 && b >= 70 && b <= 180)
+                {
+                    pink++;
+                }
+
+                if (a >= 128 && r <= 40 && g <= 40 && b <= 40)
+                {
+                    black++;
+                }
+
+                if (b >= 150 && b - r >= 80)
+                {
+                    blue++;
+                }
+            }
+        }
+
+        Assert.True(pink >= 1, asset + " has no pink pixel");
+        Assert.True(black >= 1, asset + " has no black pixel");
+        Assert.Equal(0, blue);
+    }
+
+    // 653 AC-4: the 512 px PNG shows the white page edge inside the book's bounding box (of the near-black pixels).
+    [Fact]
+    public void Png_HasAWhitePageEdgeInsideTheBook()
+    {
+        TestPng image = TestPng.Decode(ReadAsset("Context.png"));
+        int left = int.MaxValue;
+        int top = int.MaxValue;
+        int right = -1;
+        int bottom = -1;
+        for (int y = 0; y < image.Height; y++)
+        {
+            for (int x = 0; x < image.Width; x++)
+            {
+                (byte r, byte g, byte b, byte a) = image.Pixel(x, y);
+                if (a >= 128 && r <= 40 && g <= 40 && b <= 40)
+                {
+                    left = Math.Min(left, x);
+                    top = Math.Min(top, y);
+                    right = Math.Max(right, x);
+                    bottom = Math.Max(bottom, y);
+                }
+            }
+        }
+
+        Assert.True(right >= 0, "Context.png has no near-black pixel");
+        int white = 0;
+        for (int y = top; y <= bottom; y++)
+        {
+            for (int x = left; x <= right; x++)
+            {
+                (byte r, byte g, byte b, byte a) = image.Pixel(x, y);
+                if (a >= 128 && r >= 250 && g >= 250 && b >= 250)
+                {
+                    white++;
+                }
+            }
+        }
+
+        Assert.True(white >= 50, "only " + white + " white pixels inside the book");
+    }
+
     private static byte[] ReadAsset(string name) => File.ReadAllBytes(Path.Combine(RepoFiles.Root(), AssetsFolder, name));
+
+    private static XElement LoadSvg()
+    {
+        string path = Path.Combine(RepoFiles.Root(), AssetsFolder, "context-icon.svg");
+        XmlReaderSettings settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+        using XmlReader reader = XmlReader.Create(path, settings);
+        return XDocument.Load(reader).Root!;
+    }
+
+    private static bool HasClass(XElement element, string name) =>
+        ((string?)element.Attribute("class") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(name);
+
+    // The PNG bytes of the .ico entry of the given size (make-icons.sh stores every entry as PNG).
+    private static byte[] IcoEntry(byte[] ico, int size)
+    {
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(ico.AsSpan(4));
+        for (int i = 0; i < count; i++)
+        {
+            ReadOnlySpan<byte> entry = ico.AsSpan(6 + (16 * i), 16);
+            int width = entry[0] == 0 ? 256 : entry[0];
+            if (width == size)
+            {
+                int length = (int)BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]);
+                int offset = (int)BinaryPrimitives.ReadUInt32LittleEndian(entry[12..]);
+                return ico.AsSpan(offset, length).ToArray();
+            }
+        }
+
+        throw new InvalidDataException("no " + size + " px entry in the .ico");
+    }
 
     private static (int Width, int Height) PngSize(byte[] png)
     {

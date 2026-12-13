@@ -80,7 +80,9 @@ rendered, its column 0) and `resizing` (no text selection). Job 577: the layout 
 (`--frame`, 8px padding on its top and right), the left sidebar lies flat on it, and the main and right regions are
 rounded cards with the frame between them (a collapsed right rail stays flat; see the theme paragraph in
 [desktop-editor.md](desktop-editor.md)). The icon-only `button.sidebar-toggle.left-toggle` (its icon is the Context logo as one inline SVG with fixed
-colours, open and collapsed alike; job 642) is the first button of the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
+colours, open and collapsed alike; job 642; since job 653 the book alone without the tile: `.book-page`,
+`.book-cover` with a thin `#FFFFFF` outline so the black book shows on the dark frames, and the pink `.book-mark`;
+no `id`, `<defs>`, `var(` or `currentColor`) is the first button of the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
 right aside's `div.sidebar-head` (both `Collapse/Expand left/right sidebar` as `aria-label` and `title`,
 `aria-expanded`, `aria-controls`). Each aside (`#left-sidebar`, `#right-sidebar`) holds `div.sidebar-panels`,
 `hidden` while collapsed (the panels stay mounted). Between the regions,

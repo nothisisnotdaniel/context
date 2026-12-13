@@ -1,6 +1,9 @@
 # App icon
 
-`context-icon.svg` is the source artwork: a white "C" around an amber dot on a blue rounded square.
+`context-icon.svg` is the source artwork (job 653, design 09 "Folded Spine Stack"): an upright black book, slightly
+in perspective, with a white page edge above and to the left of the cover and a pink (`#E6007E`) ribbon with a V
+notch hanging from the cover's top edge, on a light rounded square (`#F5F5F7`, thin `#D2D2D7` outline). It uses
+only plain shapes (`rect.icon-tile`, `.book-page`, `.book-cover`, `.book-mark`): no gradient, no `<defs>`, no text.
 The three icon files are made from it and committed:
 
 - `Context.icns`: the macOS bundle icon (`.github/scripts/macos-app.sh` copies it to `Context.app/Contents/Resources/`).
