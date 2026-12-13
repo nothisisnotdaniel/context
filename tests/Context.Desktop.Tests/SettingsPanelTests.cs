@@ -53,7 +53,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal("Close", close.GetAttribute("aria-label"));
         Assert.Equal("Close", close.GetAttribute("title"));
         Assert.NotNull(close.QuerySelector("svg"));
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Pasting", "Screenshots", "Command bar", "Repository folders", "Sensitive notes", "Suite Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Pasting", "Screenshots", "Command bar", "Repository folders", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
         IElement line = cut.Find(".calendar-link-state");
         Assert.Equal("No calendar link set.", line.TextContent);
         Assert.True(line.ClassList.Contains("grey"));
@@ -633,7 +633,7 @@ public sealed class SettingsPanelTests : IDisposable
     [Fact]
     public async Task Outlook_Toggle_BrokenSettings_RedFailedText()
     {
-        data.WriteFile(SettingsStore.FileName, "{\"dayEnd\":{\"moved\":5}}");
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5}");
         string path = Path.Combine(data.Root, SettingsStore.FileName);
         byte[] before = File.ReadAllBytes(path);
         IRenderedComponent<SettingsPanel> cut = await Show();
@@ -720,7 +720,7 @@ public sealed class SettingsPanelTests : IDisposable
     [Fact]
     public async Task Pasting_Toggle_BrokenSettings_RedText_BoxBack()
     {
-        data.WriteFile(SettingsStore.FileName, "{\"dayEnd\":{\"moved\":5}}");
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5}");
         string path = Path.Combine(data.Root, SettingsStore.FileName);
         byte[] before = File.ReadAllBytes(path);
         IRenderedComponent<SettingsPanel> cut = await Show();
@@ -774,21 +774,25 @@ public sealed class SettingsPanelTests : IDisposable
 
     private string SettingsPath => Path.Combine(data.Root, SettingsStore.FileName);
 
-    private static readonly string[] ThemeButtons = ["button.theme-system", "button.theme-light", "button.theme-dark"];
+    private static readonly string[] ThemeButtons = ["button.theme-system", "button.theme-light", "button.theme-dark", "button.theme-cream"];
 
-    // The aria-pressed values of System, Light and Dark, in order.
+    // The aria-pressed values of System, Light, Dark and Cream (575), in order.
     private static string[] Pressed<T>(IRenderedComponent<T> cut)
         where T : IComponent =>
         ThemeButtons.Select(b => cut.Find(b).GetAttribute("aria-pressed") ?? "missing").ToArray();
 
-    // 341 AC-3: Appearance is the first section: its heading, then a labelled group of three plain buttons in order,
-    // exactly the saved one pressed, an empty status line and no new input.
+    // 341 AC-3: Appearance is the first section: its heading, then a labelled group of plain buttons in order (575: four,
+    // Cream last), exactly the saved one pressed, an empty status line and no new input.
     [Theory]
     [InlineData(null, 0)]
     [InlineData("{\"appearance\":{\"theme\":\"system\"}}", 0)]
     [InlineData("{\"appearance\":{\"theme\":\"light\"}}", 1)]
     [InlineData("{\"appearance\":{\"theme\":\"dark\"}}", 2)]
+    [InlineData("{\"appearance\":{\"theme\":\"cream\"}}", 3)]
     [InlineData("{\"appearance\":{\"theme\":\"Dark\"}}", 0)]
+    [InlineData("{\"appearance\":{\"theme\":\"Cream\"}}", 0)]
+    [InlineData("{\"appearance\":{\"theme\":\"preset:dim-cream\"}}", 4)]
+    [InlineData("{\"appearance\":{\"theme\":\"preset:nope\"}}", 0)]
     [InlineData("not json", 0)]
     public async Task Appearance_Section_GroupButtonsAndPressedState(string? settings, int pressed)
     {
@@ -809,14 +813,17 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal(heading.Id, group.GetAttribute("aria-labelledby"));
         Assert.Single(cut.FindAll("#" + heading.Id));
         IElement[] buttons = group.Children.ToArray();
-        Assert.Equal(["BUTTON", "BUTTON", "BUTTON"], buttons.Select(b => b.TagName).ToArray());
-        Assert.Equal(["theme-system", "theme-light", "theme-dark"], buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
-        Assert.Equal(["System", "Light", "Dark"], buttons.Select(b => b.TextContent).ToArray());
+        Assert.Equal(["BUTTON", "BUTTON", "BUTTON", "BUTTON", "BUTTON"], buttons.Select(b => b.TagName).ToArray());
+        Assert.Equal(
+            ["theme-system", "theme-light", "theme-dark", "theme-cream", "theme-preset"],
+            buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
+        Assert.Equal(["System", "Light", "Dark", "Cream", "Dim Cream"], buttons.Select(b => b.TextContent).ToArray());
+        Assert.Equal("dim-cream", buttons[4].GetAttribute("data-slug"));
         Assert.All(buttons, b => Assert.Equal("button", b.GetAttribute("type")));
         Assert.All(buttons, b => Assert.False(b.HasAttribute("disabled")));
-        string[] expected = ["false", "false", "false"];
+        string[] expected = ["false", "false", "false", "false", "false"];
         expected[pressed] = "true";
-        Assert.Equal(expected, Pressed(cut));
+        Assert.Equal(expected, buttons.Select(b => b.GetAttribute("aria-pressed") ?? "missing").ToArray());
         IElement result = Bar.Find(".main-status");
         Assert.Empty(cut.FindAll(".theme-result"));
         Assert.Equal("status", result.GetAttribute("role"));
@@ -856,8 +863,8 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Empty(cut.FindAll("p.theme-state"));
     }
 
-    // 341 AC-4: clicking Light then Dark then System saves each through SetTheme (other properties kept), moves the
-    // pressed state, shows the accent line and has Main call setTheme once per save with the fixed name.
+    // 341 AC-4: clicking Light then Dark then (575) Cream then System saves each through SetTheme (other properties
+    // kept), moves the pressed state, shows the accent line and has Main call setTheme once per save with the fixed name.
     [Fact]
     public async Task Appearance_Click_SavesMovesPressedAndAppliesTheme()
     {
@@ -867,9 +874,10 @@ public sealed class SettingsPanelTests : IDisposable
 
         (string Button, string Name, string Text, string[] Pressed)[] steps =
         [
-            ("button.theme-light", "light", "Theme: Light.", ["false", "true", "false"]),
-            ("button.theme-dark", "dark", "Theme: Dark.", ["false", "false", "true"]),
-            ("button.theme-system", "system", "Theme: System.", ["true", "false", "false"]),
+            ("button.theme-light", "light", "Theme: Light.", ["false", "true", "false", "false"]),
+            ("button.theme-dark", "dark", "Theme: Dark.", ["false", "false", "true", "false"]),
+            ("button.theme-cream", "cream", "Theme: Cream.", ["false", "false", "false", "true"]),
+            ("button.theme-system", "system", "Theme: System.", ["true", "false", "false", "false"]),
         ];
         List<string> applied = ["system"];
         await Settled(cut);
@@ -903,7 +911,7 @@ public sealed class SettingsPanelTests : IDisposable
         await StaleClick.ClickAsync(cut, "button.theme-dark");
 
         Assert.Equal(string.Empty, data.StatusBar.Text);
-        Assert.Equal(["false", "false", "true"], Pressed(cut));
+        Assert.Equal(["false", "false", "true", "false"], Pressed(cut));
         Assert.Equal(["dark"], data.Themes());
         Assert.Equal(before, File.ReadAllBytes(SettingsPath));
         Assert.Equal(builds, data.State.Builds);
@@ -914,7 +922,7 @@ public sealed class SettingsPanelTests : IDisposable
     [Fact]
     public async Task Appearance_BrokenSettings_RedLine_PressedStays_NoSetTheme()
     {
-        data.WriteFile(SettingsStore.FileName, "{\"dayEnd\":{\"moved\":5},\"appearance\":{\"theme\":\"light\"}}");
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5,\"appearance\":{\"theme\":\"light\"}}");
         IRenderedComponent<Main> cut = await OpenSettingsInMain();
         byte[] before = File.ReadAllBytes(SettingsPath);
 
@@ -923,7 +931,7 @@ public sealed class SettingsPanelTests : IDisposable
         cut.WaitForAssertion(
             () => Assert.Equal(DesktopActions.SettingsNotSavedText, data.StatusBar.Text), Wait);
         Assert.Equal("red", data.StatusBar.Css);
-        Assert.Equal(["false", "true", "false"], Pressed(cut));
+        Assert.Equal(["false", "true", "false", "false"], Pressed(cut));
         Assert.Equal(["light"], data.Themes());
         Assert.Equal(before, File.ReadAllBytes(SettingsPath));
     }
@@ -941,7 +949,7 @@ public sealed class SettingsPanelTests : IDisposable
         cut.WaitForAssertion(
             () => Assert.Equal(DesktopActions.SettingsNotSavedText, data.StatusBar.Text), Wait);
         Assert.Equal("red", data.StatusBar.Css);
-        Assert.Equal(["true", "false", "false"], Pressed(cut));
+        Assert.Equal(["true", "false", "false", "false"], Pressed(cut));
         Assert.Equal(["system"], data.Themes());
         Assert.Equal(before, File.ReadAllBytes(SettingsPath));
     }
@@ -972,7 +980,7 @@ public sealed class SettingsPanelTests : IDisposable
             cut.WaitForAssertion(
                 () => Assert.Equal(DesktopActions.SettingsNotSavedText, data.StatusBar.Text), Wait);
             Assert.Equal("red", data.StatusBar.Css);
-            Assert.Equal(["false", "false", "true"], Pressed(cut));
+            Assert.Equal(["false", "false", "true", "false"], Pressed(cut));
             Assert.Equal(before, File.ReadAllBytes(SettingsPath));
         }
         finally
@@ -981,7 +989,7 @@ public sealed class SettingsPanelTests : IDisposable
         }
     }
 
-    // 341 AC-4: while SetTheme runs all three buttons are disabled; afterwards they are enabled again.
+    // 341 AC-4: while SetTheme runs all the buttons are disabled; afterwards they are enabled again.
     [Fact]
     public async Task Appearance_WhileSaving_ButtonsDisabled()
     {
@@ -1009,7 +1017,480 @@ public sealed class SettingsPanelTests : IDisposable
         await click;
         Bar.WaitForAssertion(() => Assert.Equal("Theme: Dark.", data.StatusBar.Text), Wait);
         Assert.All(ThemeButtons, b => Assert.False(cut.Find(b).HasAttribute("disabled"), b));
-        Assert.Equal(["false", "false", "true"], Pressed(cut));
+        Assert.Equal(["false", "false", "true", "false"], Pressed(cut));
+    }
+
+    // ---- 579: custom themes ----
+
+    private void WriteTheme(string slug, string json) =>
+        data.WriteFile(Path.Combine(ThemeStore.FolderName, slug + ".json"), json);
+
+    private string ThemeFile(string slug) => Path.Combine(data.Root, ThemeStore.FolderName, slug + ".json");
+
+    // The arguments of the latest ContextEditor.setTheme call as JSON, for example ["dark",{"colours":{…}}].
+    private string LastThemeCall() =>
+        System.Text.Json.JsonSerializer.Serialize(data.JsCalls("ContextEditor.setTheme")[^1].Arguments);
+
+    // Waits (each setTheme call releases ThemeSet once, bounded by Wait) until the latest call matches.
+    private async Task<string> WaitForTheme(Func<string, bool> match)
+    {
+        while (true)
+        {
+            string last = LastThemeCall();
+            if (match(last))
+            {
+                return last;
+            }
+
+            Assert.True(await data.ThemeSet.WaitAsync(Wait), "waited for a setTheme call to match; the latest was " + last);
+        }
+    }
+
+    // 579 AC-5: the custom themes follow the four built-ins as buttons with their cleaned names, the chosen one is
+    // pressed and applied; clicking another saves it and the page applies its base and colours.
+    [Fact]
+    public async Task CustomThemes_ButtonsAfterBuiltIns_PressedAndClickApplies()
+    {
+        WriteTheme("ocean", "{\"name\":\"Ocean\",\"base\":\"dark\",\"colours\":{\"accent\":\"#00aaff\"}}");
+        WriteTheme("bay", "{\"name\":\"Bay\\nside\",\"base\":\"light\",\"colours\":{\"text\":\"#101010\"}}");
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"custom:ocean\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+
+        IElement[] buttons = cut.Find("div.theme-choice").Children.ToArray();
+        Assert.Equal(
+            ["theme-system", "theme-light", "theme-dark", "theme-cream", "theme-preset", "theme-custom", "theme-custom"],
+            buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
+        Assert.Equal(["Bay side", "Ocean"], buttons[5..].Select(b => b.TextContent).ToArray());
+        Assert.Equal(
+            ["false", "false", "false", "false", "false", "false", "true"],
+            buttons.Select(b => b.GetAttribute("aria-pressed") ?? "missing").ToArray());
+        Assert.Equal(["Bay side", "Ocean"], cut.FindAll("li.theme-row .theme-name").Select(n => n.TextContent).ToArray());
+        Assert.Equal("[\"dark\",{\"colours\":{\"accent\":\"#00aaff\"}}]", LastThemeCall());
+
+        await StaleClick.ClickAsync(cut, "button.theme-custom[data-slug=\"bay\"]");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Bay side.", data.StatusBar.Text), Wait);
+        Assert.Equal("accent", data.StatusBar.Css);
+        Assert.Equal("true", cut.Find("button.theme-custom[data-slug=\"bay\"]").GetAttribute("aria-pressed"));
+        await WaitForTheme(c => c == "[\"light\",{\"colours\":{\"text\":\"#101010\"}}]");
+        Assert.Equal(ThemeChoice.Custom("bay"), new SettingsStore(data.Root).ReadThemeChoice());
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "button.theme-light");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Light.", data.StatusBar.Text), Wait);
+        await WaitForTheme(c => c == "[\"light\"]");
+    }
+
+    // 580 AC-6: Dim Cream follows Cream; clicking it stores preset:dim-cream, presses it, shows its line and has the
+    // page apply Cream with its card colours; Cream then applies plain Cream. It has no row in the theme list.
+    [Fact]
+    public async Task Preset_DimCream_AfterCream_ClickStoresAndApplies()
+    {
+        WriteTheme("ocean", "{\"name\":\"Ocean\",\"base\":\"dark\"}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        Assert.Equal("false", cut.Find("button.theme-preset[data-slug=\"dim-cream\"]").GetAttribute("aria-pressed"));
+        Assert.Equal(["Ocean"], cut.FindAll("li.theme-row .theme-name").Select(n => n.TextContent).ToArray());
+
+        await StaleClick.ClickAsync(cut, "button.theme-preset[data-slug=\"dim-cream\"]");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Dim Cream.", data.StatusBar.Text), Wait);
+        Assert.Equal("accent", data.StatusBar.Css);
+        cut.WaitForAssertion(
+            () => Assert.Equal("true", cut.Find("button.theme-preset[data-slug=\"dim-cream\"]").GetAttribute("aria-pressed")), Wait);
+        Assert.Equal(["false", "false", "false", "false"], Pressed(cut));
+        Assert.Equal(ThemeChoice.Preset("dim-cream"), new SettingsStore(data.Root).ReadThemeChoice());
+        await WaitForTheme(c => c.StartsWith("[\"cream\",{\"cardColours\":{\"background\":\"#eee9df\"", StringComparison.Ordinal));
+        Assert.Empty(cut.FindAll("li.theme-row[data-slug=\"dim-cream\"]"));
+        Assert.False(File.Exists(ThemeFile("dim-cream")));
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "button.theme-cream");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Cream.", data.StatusBar.Text), Wait);
+        await WaitForTheme(c => c == "[\"cream\"]");
+    }
+
+    // 580 AC-7: New theme… can start from Dim Cream: the editor opens on Cream with its card colours, and Save writes
+    // a new custom theme holding them; the preset stays.
+    [Fact]
+    public async Task NewTheme_FromPreset_CopiesDimCream()
+    {
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+
+        await StaleClick.ClickAsync(cut, "button.base-theme-preset[data-slug=\"dim-cream\"]");
+        Assert.Equal("true", cut.Find("button.base-theme-preset").GetAttribute("aria-pressed"));
+        Assert.Equal("Dim Cream", cut.Find("button.base-theme-preset").TextContent);
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Evening" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+
+        Assert.Equal("Based on Cream.", cut.Find("p.theme-editor-base").TextContent);
+        Assert.Equal("#eee9df", cut.Find("input.theme-card-colour-field[data-key=\"background\"]").GetAttribute("value"));
+        Assert.Equal("#9f362d", cut.Find("input.theme-card-colour-field[data-key=\"accent\"]").GetAttribute("value"));
+        Assert.Equal("#1e1e20", cut.Find("input.theme-colour-field[data-key=\"panel\"]").GetAttribute("value"));
+        Assert.Empty(cut.FindAll("p.theme-contrast"));
+
+        await StaleClick.ClickAsync(cut, "button.theme-save");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Evening.", data.StatusBar.Text), Wait);
+        CustomTheme saved = new ThemeStore(data.Root).Read("evening")!;
+        Assert.Equal(AppTheme.Cream, saved.Base);
+        Assert.Empty(saved.Colours);
+        Assert.Equal(ThemePresets.Find("dim-cream")!.CardColours, saved.CardColours);
+        Assert.Equal(ThemeChoice.Custom("evening"), new SettingsStore(data.Root).ReadThemeChoice());
+        Assert.Equal("Dim Cream", ThemePresets.Find("dim-cream")!.Name);
+    }
+
+    // 579 AC-5/AC-4: a chosen theme whose file is gone shows System pressed and applied.
+    [Fact]
+    public async Task CustomThemes_ChosenFileMissing_ShowsSystem()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"custom:gone\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+
+        Assert.Equal(["true", "false", "false", "false"], Pressed(cut));
+        Assert.Empty(cut.FindAll("button.theme-custom"));
+        Assert.Equal(["system"], data.Themes());
+    }
+
+    // 579 AC-6/AC-7: New theme… starting from a custom theme copies its base and colours; the pickers start at its
+    // values (else the built-in ones), each change shows at once, nothing is written until Save, and Save writes the
+    // file and chooses the new theme.
+    [Fact]
+    public async Task NewTheme_FromCustom_CopiesColours_PreviewsAndSaves()
+    {
+        WriteTheme(
+            "ocean",
+            "{\"name\":\"Ocean\",\"base\":\"cream\",\"colours\":{\"accent\":\"#00aaff\"},\"cardColours\":{\"background\":\"#fffff0\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+
+        IElement[] bases = cut.Find("div.theme-base-choice").Children.ToArray();
+        Assert.Equal(
+            ["base-theme-system", "base-theme-light", "base-theme-dark", "base-theme-cream", "base-theme-preset", "base-theme-custom"],
+            bases.Select(b => b.ClassName ?? string.Empty).ToArray());
+        Assert.Equal(["true", "false", "false", "false", "false", "false"], bases.Select(b => b.GetAttribute("aria-pressed") ?? "missing").ToArray());
+        await StaleClick.ClickAsync(cut, "button.base-theme-custom[data-slug=\"ocean\"]");
+        Assert.Equal("true", cut.Find("button.base-theme-custom").GetAttribute("aria-pressed"));
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Copy" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+
+        Assert.Equal("Theme: Copy", cut.Find("div.theme-editor h4").TextContent);
+        Assert.Equal("Based on Cream.", cut.Find("p.theme-editor-base").TextContent);
+        IElement[] fields = cut.FindAll("input.theme-colour-field").ToArray();
+        Assert.Equal(ThemeColours.Keys, fields.Select(f => f.GetAttribute("data-key") ?? "missing").ToArray());
+        Assert.All(fields, f => Assert.Equal("color", f.GetAttribute("type")));
+        Assert.Equal("Links and focus", fields[9].ParentElement!.TextContent.Trim());
+        Assert.Equal("#00aaff", cut.Find("input.theme-colour-field[data-key=\"accent\"]").GetAttribute("value"));
+        Assert.Equal("#1e1e20", cut.Find("input.theme-colour-field[data-key=\"panel\"]").GetAttribute("value"));
+        IElement[] cards = cut.FindAll("input.theme-card-colour-field").ToArray();
+        Assert.Equal(ThemeColours.Keys, cards.Select(f => f.GetAttribute("data-key") ?? "missing").ToArray());
+        Assert.Equal("Cards: Background", cards[0].ParentElement!.TextContent.Trim());
+        Assert.Equal("#fffff0", cards[0].GetAttribute("value"));
+        Assert.Equal("#111111", cut.Find("input.theme-card-colour-field[data-key=\"text\"]").GetAttribute("value"));
+        await WaitForTheme(c => c.StartsWith("[\"cream\",{", StringComparison.Ordinal)
+            && c.Contains("\"accent\":\"#00aaff\"", StringComparison.Ordinal)
+            && c.Contains("\"background\":\"#fffff0\"", StringComparison.Ordinal));
+
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"text\"]", new ChangeEventArgs { Value = "#ABCDEF" });
+
+        await WaitForTheme(c => c.Contains("\"text\":\"#abcdef\"", StringComparison.Ordinal));
+        Assert.False(File.Exists(ThemeFile("copy")));
+
+        await StaleClick.ClickAsync(cut, "button.theme-save");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Copy.", data.StatusBar.Text), Wait);
+        Assert.Equal("accent", data.StatusBar.Css);
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("div.theme-editor")), Wait);
+        CustomTheme saved = new ThemeStore(data.Root).Read("copy")!;
+        Assert.Equal(AppTheme.Cream, saved.Base);
+        Assert.Equal(new Dictionary<string, string> { ["text"] = "#abcdef", ["accent"] = "#00aaff" }, saved.Colours);
+        Assert.Equal(new Dictionary<string, string> { ["background"] = "#fffff0" }, saved.CardColours);
+        Assert.Equal(ThemeChoice.Custom("copy"), new SettingsStore(data.Root).ReadThemeChoice());
+        cut.WaitForAssertion(
+            () => Assert.Equal("true", cut.Find("button.theme-custom[data-slug=\"copy\"]").GetAttribute("aria-pressed")), Wait);
+    }
+
+    // 579 AC-3/AC-6: Edit colours with a name that is not 1 to 60 characters shows the red line and opens no editor.
+    [Fact]
+    public async Task NewTheme_BadName_RedLine_NoEditor()
+    {
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "   " });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+
+        Assert.Equal(DesktopActions.ThemeNameInvalidText, data.StatusBar.Text);
+        Assert.Equal("red", data.StatusBar.Css);
+        Assert.Empty(cut.FindAll("div.theme-editor"));
+        Assert.NotEmpty(cut.FindAll("input.theme-name-field"));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, ThemeStore.FolderName)));
+    }
+
+    // 579 AC-7: a System base starts at the light values with no card set; Cancel writes nothing and puts the saved
+    // theme back.
+    [Fact]
+    public async Task Editor_SystemBase_LightValues_CancelRestores()
+    {
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Plain" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+
+        Assert.Equal("Based on System.", cut.Find("p.theme-editor-base").TextContent);
+        Assert.Equal("#ffffff", cut.Find("input.theme-colour-field[data-key=\"background\"]").GetAttribute("value"));
+        Assert.Equal("#1d1d1f", cut.Find("input.theme-colour-field[data-key=\"text\"]").GetAttribute("value"));
+        Assert.Empty(cut.FindAll("input.theme-card-colour-field"));
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"accent\"]", new ChangeEventArgs { Value = "#123456" });
+        await WaitForTheme(c => c.StartsWith("[\"system\",{", StringComparison.Ordinal) && c.Contains("#123456", StringComparison.Ordinal));
+
+        await StaleClick.ClickAsync(cut, "button.theme-cancel");
+
+        await WaitForTheme(c => c == "[\"system\"]");
+        Assert.Empty(cut.FindAll("div.theme-editor"));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, ThemeStore.FolderName)));
+        Assert.False(File.Exists(SettingsPath));
+    }
+
+    // 579 AC-7: leaving Settings while the editor previews colours puts the saved theme back.
+    [Fact]
+    public async Task Editor_LeavingSettings_RestoresSavedTheme()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"dark\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Plain" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"accent\"]", new ChangeEventArgs { Value = "#123456" });
+        await WaitForTheme(c => c.Contains("#123456", StringComparison.Ordinal));
+
+        await StaleClick.ClickAsync(cut, ".settings-panel button.close");
+
+        await WaitForTheme(c => c == "[\"dark\"]");
+        Assert.False(Directory.Exists(Path.Combine(data.Root, ThemeStore.FolderName)));
+    }
+
+    // 579 AC-8: a pair below 4.5:1 shows a yellow line naming it and its ratio; Save stays enabled.
+    [Fact]
+    public async Task Editor_LowContrast_WarnsAndSaveStaysEnabled()
+    {
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+        await StaleClick.ClickAsync(cut, "button.base-theme-light");
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Low" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+        Assert.Empty(cut.FindAll("p.theme-contrast"));
+
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"text\"]", new ChangeEventArgs { Value = "#888888" });
+
+        // 583: the sidebar and todo text follow Text, so their pairs warn too.
+        cut.WaitForAssertion(() => Assert.Equal(
+            [
+                "Low contrast: Text on Background 3.5:1 (needs 4.5:1).",
+                "Low contrast: Text on Panel 3.2:1 (needs 4.5:1).",
+                "Low contrast: Sidebar text on Background 3.5:1 (needs 4.5:1).",
+                "Low contrast: Todo text on Background 3.5:1 (needs 4.5:1).",
+            ],
+            cut.FindAll("p.theme-contrast").Select(p => p.TextContent).ToArray()), Wait);
+        Assert.All(cut.FindAll("p.theme-contrast"), p => Assert.Contains("yellow", p.ClassList));
+        Assert.All(cut.FindAll("p.theme-contrast"), p =>
+        {
+            Assert.Equal("status", p.ParentElement?.GetAttribute("role"));
+            Assert.Equal("polite", p.ParentElement?.GetAttribute("aria-live"));
+        });
+        Assert.False(cut.Find("button.theme-save").HasAttribute("disabled"));
+    }
+
+    // 583 AC-7: one picker per key in Keys order, frame and cards, with the new keys' labels; a yellow on the Light
+    // base below 4.5:1 warns with its pair, on a line that keeps the class yellow.
+    [Fact]
+    public async Task Editor_NewKeys_LabelsInOrder_YellowWarns()
+    {
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+        await StaleClick.ClickAsync(cut, "button.base-theme-cream");
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Keys" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+
+        IElement[] fields = cut.FindAll("input.theme-colour-field").ToArray();
+        IElement[] cards = cut.FindAll("input.theme-card-colour-field").ToArray();
+        Assert.Equal(ThemeColours.Keys, fields.Select(f => f.GetAttribute("data-key") ?? "missing").ToArray());
+        Assert.Equal(ThemeColours.Keys, cards.Select(f => f.GetAttribute("data-key") ?? "missing").ToArray());
+        string Label(IElement field) => field.ParentElement!.TextContent.Trim();
+        (string Key, string Label)[] added =
+        [
+            ("sidebar-text", "Sidebar text"), ("todo-text", "Todo text"), ("red", "Red (errors)"), ("yellow", "Yellow (warnings)"),
+        ];
+        foreach ((string key, string label) in added)
+        {
+            Assert.Equal(label, Label(cut.Find($"input.theme-colour-field[data-key=\"{key}\"]")));
+            Assert.Equal("Cards: " + label, Label(cut.Find($"input.theme-card-colour-field[data-key=\"{key}\"]")));
+        }
+
+        Assert.Equal("#8a6100", cut.Find("input.theme-card-colour-field[data-key=\"yellow\"]").GetAttribute("value"));
+        Assert.Equal("#ff453a", cut.Find("input.theme-colour-field[data-key=\"red\"]").GetAttribute("value"));
+        Assert.Empty(cut.FindAll("p.theme-contrast"));
+        await StaleClick.ClickAsync(cut, "button.theme-cancel");
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("div.theme-editor")), Wait);
+
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+        await StaleClick.ClickAsync(cut, "button.base-theme-light");
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Bright" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"yellow\"]", new ChangeEventArgs { Value = "#ffd60a" });
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            ["Low contrast: Yellow on Background 1.4:1 (needs 4.5:1).", "Low contrast: Yellow on Panel 1.2:1 (needs 4.5:1)."],
+            cut.FindAll("p.theme-contrast").Select(p => p.TextContent).ToArray()), Wait);
+        Assert.All(cut.FindAll("p.theme-contrast"), p => Assert.Contains("yellow", p.ClassList));
+    }
+
+    // 583 AC-3: changing Text moves the untouched Sidebar text picker; once Sidebar text was changed it keeps its own
+    // value. Saving writes text and the changed sidebar text, never the untouched todo text.
+    [Fact]
+    public async Task Editor_DerivedPickers_FollowTextUntilChanged_SaveWritesOnlyChanged()
+    {
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+        await StaleClick.ClickAsync(cut, "button.base-theme-dark");
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Follow" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("div.theme-editor input.theme-colour-field")), Wait);
+        string Value(string key) => cut.Find($"input.theme-colour-field[data-key=\"{key}\"]").GetAttribute("value") ?? "missing";
+        Assert.Equal("#f5f5f7", Value("sidebar-text"));
+
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"text\"]", new ChangeEventArgs { Value = "#EEEEEE" });
+
+        cut.WaitForAssertion(() => Assert.Equal(["#eeeeee", "#eeeeee"], new[] { Value("sidebar-text"), Value("todo-text") }), Wait);
+
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"sidebar-text\"]", new ChangeEventArgs { Value = "#cccccc" });
+        cut.WaitForAssertion(() => Assert.Equal("#cccccc", Value("sidebar-text")), Wait);
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"text\"]", new ChangeEventArgs { Value = "#dddddd" });
+
+        cut.WaitForAssertion(() => Assert.Equal("#dddddd", Value("todo-text")), Wait);
+        Assert.Equal("#cccccc", Value("sidebar-text"));
+
+        await StaleClick.ClickAsync(cut, "button.theme-save");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Follow.", data.StatusBar.Text), Wait);
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("div.theme-editor")), Wait);
+        System.Text.Json.Nodes.JsonObject written = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ThemeFile("follow")))!["colours"]!.AsObject();
+        Assert.Equal(["text", "sidebar-text"], written.Select(p => p.Key).ToArray());
+        Assert.Equal("#dddddd", (string?)written["text"]);
+        Assert.Equal("#cccccc", (string?)written["sidebar-text"]);
+    }
+
+    // 583 AC-3: a theme whose only change is Text saves no derived key.
+    [Fact]
+    public async Task Editor_OnlyTextChanged_SavesNoDerivedKeys()
+    {
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+        await StaleClick.ClickAsync(cut, "button.theme-new");
+        await StaleClick.ClickAsync(cut, "button.base-theme-light");
+        await StaleClick.InputAsync(cut, "input.theme-name-field", new ChangeEventArgs { Value = "Text only" });
+        await StaleClick.ClickAsync(cut, "button.theme-new-next");
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"text\"]", new ChangeEventArgs { Value = "#101010" });
+        await WaitForTheme(c => c.Contains("\"sidebar-text\":\"#101010\"", StringComparison.Ordinal));
+
+        await StaleClick.ClickAsync(cut, "button.theme-save");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Text only.", data.StatusBar.Text), Wait);
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("div.theme-editor")), Wait);
+        Assert.Equal(new Dictionary<string, string> { ["text"] = "#101010" }, new ThemeStore(data.Root).Read("text-only")!.Colours);
+        System.Text.Json.Nodes.JsonObject written = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ThemeFile("text-only")))!["colours"]!.AsObject();
+        Assert.Equal(["text"], written.Select(p => p.Key).ToArray());
+    }
+
+    // 579 nit: the rename field starts with the cleaned, one-line name, not the raw name from the file.
+    [Fact]
+    public async Task CustomTheme_Rename_StartsWithCleanedName()
+    {
+        WriteTheme("bay", "{\"name\":\"Bay\\nside\",\"base\":\"light\",\"colours\":{\"text\":\"#101010\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "li.theme-row[data-slug=\"bay\"] button.theme-rename");
+
+        Assert.Equal("Bay side", cut.Find("input.theme-rename-field").GetAttribute("value"));
+    }
+
+    // 579 AC-9: Edit opens the theme's colours; Rename changes the name and keeps slug and file; Delete asks, then
+    // removes the file, leaves settings.json and shows System.
+    [Fact]
+    public async Task CustomTheme_EditRenameDelete()
+    {
+        WriteTheme("ocean", "{\"name\":\"Ocean\",\"base\":\"dark\",\"colours\":{\"accent\":\"#00aaff\"}}");
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"custom:ocean\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "li.theme-row[data-slug=\"ocean\"] button.theme-rename");
+        Assert.Equal("Ocean", cut.Find("input.theme-rename-field").GetAttribute("value"));
+        await StaleClick.InputAsync(cut, "input.theme-rename-field", new ChangeEventArgs { Value = "Deep sea" });
+        await StaleClick.KeyDownAsync(cut, "input.theme-rename-field", new KeyboardEventArgs { Key = "Enter" });
+
+        Bar.WaitForAssertion(() => Assert.Equal("Renamed theme to Deep sea.", data.StatusBar.Text), Wait);
+        cut.WaitForAssertion(() => Assert.Equal("Deep sea", cut.Find("li.theme-row .theme-name").TextContent), Wait);
+        Assert.Equal("Deep sea", cut.Find("button.theme-custom[data-slug=\"ocean\"]").TextContent);
+        Assert.Equal("Deep sea", new ThemeStore(data.Root).Read("ocean")!.Name);
+        Assert.Equal(["ocean.json"], Directory.GetFiles(Path.Combine(data.Root, ThemeStore.FolderName)).Select(Path.GetFileName));
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "li.theme-row[data-slug=\"ocean\"] button.theme-edit");
+        Assert.Equal("Theme: Deep sea", cut.Find("div.theme-editor h4").TextContent);
+        Assert.Equal("#00aaff", cut.Find("input.theme-colour-field[data-key=\"accent\"]").GetAttribute("value"));
+        Assert.Equal("#242426", cut.Find("input.theme-colour-field[data-key=\"panel\"]").GetAttribute("value"));
+        await StaleClick.ClickAsync(cut, "button.theme-cancel");
+        await Settled(cut);
+
+        byte[] settingsBefore = File.ReadAllBytes(SettingsPath);
+        await StaleClick.ClickAsync(cut, "button.theme-delete");
+        Assert.Equal("Delete the theme Deep sea? Its file is removed.", cut.Find("[role=dialog] .question").TextContent);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+        Assert.True(File.Exists(ThemeFile("ocean")));
+        await StaleClick.ClickAsync(cut, "button.theme-delete");
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Deleted theme Deep sea.", data.StatusBar.Text), Wait);
+        Assert.False(File.Exists(ThemeFile("ocean")));
+        Assert.Equal(settingsBefore, File.ReadAllBytes(SettingsPath));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("button.theme-custom")), Wait);
+        Assert.Equal(["true", "false", "false", "false"], Pressed(cut));
+        await WaitForTheme(c => c == "[\"system\"]");
+    }
+
+    // 579 AC-11: a theme file changed or added outside the app: after the state's refresh the list and the applied
+    // colours follow it.
+    [Fact]
+    public async Task CustomTheme_FileChangedOutside_ListAndColoursFollow()
+    {
+        WriteTheme("ocean", "{\"name\":\"Ocean\",\"base\":\"dark\",\"colours\":{\"accent\":\"#00aaff\"}}");
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"custom:ocean\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await Settled(cut);
+
+        WriteTheme("ocean", "{\"name\":\"Ocean\",\"base\":\"dark\",\"colours\":{\"accent\":\"#ff0000\"}}");
+        WriteTheme("bay", "{\"name\":\"Bay\",\"base\":\"light\"}");
+        await data.State!.Refresh();
+
+        await WaitForTheme(c => c == "[\"dark\",{\"colours\":{\"accent\":\"#ff0000\"}}]");
+        cut.WaitForAssertion(
+            () => Assert.Equal(["Bay", "Ocean"], cut.FindAll("button.theme-custom").Select(b => b.TextContent).ToArray()), Wait);
     }
 
     // 363: the theme buttons are enabled, nothing shows Loading…, every state reload has finished and the renderer has
@@ -1090,22 +1571,6 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal(text, line.TextContent);
         Assert.Contains("grey", line.ClassList);
         Assert.Empty(cut.FindAll(".command-bar-times"));
-    }
-
-    // 282 AC-10: with no tm found, a grey line says Times commands need it.
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    public async Task CommandBar_NoTimesCommand_GreyLine(string? found)
-    {
-        data.TimesCommand = found;
-
-        IRenderedComponent<SettingsPanel> cut = await Show();
-
-        cut.WaitForAssertion(() => Assert.Contains("Command bar", cut.FindAll("h3").Select(h => h.TextContent)), Wait);
-        IElement line = cut.Find(".command-bar-times");
-        Assert.Equal("Times commands need the tm command, which wasn't found.", line.TextContent);
-        Assert.Contains("grey", line.ClassList);
     }
 
     // 260 AC-8, AC-9: no folder: the grey line, the field, Save folder and no Remove folder.

@@ -3,14 +3,16 @@ using System.Text;
 
 namespace Context.Tests;
 
-// 280 AC-10: the desktop's watcher of <root>/.desktop/open-request.
+// 280 AC-10: the desktop's watcher of <root>/.desktop/open-request. 570: its events come from a fake source; a test
+// writes the request and then raises the event the OS would give for it.
 public sealed class OpenRequestWatcherTests : IDisposable
 {
-    // The watcher handles requests on pool threads; every wait is bounded by this timeout.
+    // Every wait for the watcher's handling is bounded by this timeout.
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
     private readonly string root = Path.Combine(Path.GetTempPath(), "context-watch-" + Guid.NewGuid().ToString("N"));
     private readonly ConcurrentQueue<int> requested = new ConcurrentQueue<int>();
+    private readonly FakeFolderWatches watches = new FakeFolderWatches();
     private int shown;
 
     public OpenRequestWatcherTests()
@@ -28,12 +30,16 @@ public sealed class OpenRequestWatcherTests : IDisposable
 
     private OpenRequestWatcher Start()
     {
-        OpenRequestWatcher watcher = new OpenRequestWatcher(root);
+        OpenRequestWatcher watcher = new OpenRequestWatcher(root) { Watches = watches.Create };
         watcher.ItemRequested += requested.Enqueue;
         watcher.ShowRequested += () => Interlocked.Increment(ref shown);
         watcher.Start();
         return watcher;
     }
+
+    // The request files are written to a temp name and moved into place: the OS reports a rename.
+    private void Arrived() =>
+        watches.Last.RaiseRenamed(DesktopRequest.RequestFileName, "raw.tmp");
 
     private static void WaitProcessed(OpenRequestWatcher watcher, int count) =>
         Assert.True(SpinWait.SpinUntil(() => watcher.Processed >= count, Wait), $"Processed stayed at {watcher.Processed}.");
@@ -68,9 +74,11 @@ public sealed class OpenRequestWatcherTests : IDisposable
         Assert.Equal(0, watcher.Processed);
 
         DesktopRequest.WriteItem(root, 42);
+        Arrived();
         WaitProcessed(watcher, 1);
         Assert.True(SpinWait.SpinUntil(() => !File.Exists(DesktopRequest.RequestPath(root)), Wait), $"the request file was not deleted within {Wait}");
         DesktopRequest.WriteItem(root, 7);
+        Arrived();
         WaitProcessed(watcher, 2);
 
         Assert.Equal([42, 7], requested.ToArray());
@@ -90,9 +98,11 @@ public sealed class OpenRequestWatcherTests : IDisposable
         using OpenRequestWatcher watcher = Start();
 
         WriteRaw(Encoding.UTF8.GetBytes(content));
+        Arrived();
         WaitProcessed(watcher, 1);
         Assert.True(SpinWait.SpinUntil(() => !File.Exists(DesktopRequest.RequestPath(root)), Wait), $"the request file was not deleted within {Wait}");
         DesktopRequest.WriteItem(root, 5);
+        Arrived();
         WaitProcessed(watcher, 2);
 
         Assert.Equal([5], requested.ToArray());
@@ -111,18 +121,68 @@ public sealed class OpenRequestWatcherTests : IDisposable
         Assert.False(File.Exists(DesktopRequest.RequestPath(root)));
     }
 
-    // AC-10: after Dispose nothing is handled.
+    // AC-10: after Dispose nothing is handled, not even an event already on its way; Start makes no new watch.
     [Fact]
     public void Disposed_HandlesNothing()
     {
         OpenRequestWatcher watcher = Start();
         watcher.Dispose();
+        Assert.True(watches.Last.Disposed);
 
         DesktopRequest.WriteItem(root, 9);
+        Arrived();
         watcher.Start();
+
+        Assert.Single(watches.Made);
+        Assert.Equal(0, watcher.Processed);
+        Assert.True(File.Exists(DesktopRequest.RequestPath(root)));
+    }
+
+    // 570: an event of another file in .desktop (the lock, a temp file) reads nothing.
+    [Fact]
+    public void OtherFile_NotHandled()
+    {
+        using OpenRequestWatcher watcher = Start();
+        DesktopRequest.WriteItem(root, 8);
+
+        watches.Last.RaiseCreated("raw.tmp");
+        watches.Last.RaiseChanged(DesktopRequest.LockFileName);
 
         Assert.Equal(0, watcher.Processed);
         Assert.True(File.Exists(DesktopRequest.RequestPath(root)));
+    }
+
+    // 570: the Created and Changed events of the request are handled too, and an Error reads the folder again.
+    [Fact]
+    public void CreatedChangedAndError_Handled()
+    {
+        using OpenRequestWatcher watcher = Start();
+
+        DesktopRequest.WriteItem(root, 1);
+        watches.Last.RaiseCreated(DesktopRequest.RequestFileName);
+        WaitProcessed(watcher, 1);
+        DesktopRequest.WriteItem(root, 2);
+        watches.Last.RaiseChanged(DesktopRequest.RequestFileName);
+        WaitProcessed(watcher, 2);
+        DesktopRequest.WriteItem(root, 3);
+        watches.Last.RaiseError();
+        WaitProcessed(watcher, 3);
+
+        Assert.Equal([1, 2, 3], requested.ToArray());
+    }
+
+    // 570: the watcher asks for .desktop alone, with the same changes as before the fake source.
+    [Fact]
+    public void Start_WatchesTheRequestFolder()
+    {
+        using OpenRequestWatcher watcher = Start();
+
+        FakeFolderWatch watch = Assert.Single(watches.Made);
+        Assert.True(watch.Started);
+        Assert.Equal(DesktopRequest.Folder(root), watch.Spec.Path);
+        Assert.False(watch.Spec.IncludeSubdirectories);
+        Assert.Equal(NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size, watch.Spec.Filter);
+        Assert.Equal(FolderWatch.Real, new OpenRequestWatcher(root).Watches);
     }
 
     // 315 AC-7: a show request (with or without \r\n) raises ShowRequested once, no item, and is deleted and counted.
@@ -135,6 +195,7 @@ public sealed class OpenRequestWatcherTests : IDisposable
         using OpenRequestWatcher watcher = Start();
 
         WriteRaw(Encoding.ASCII.GetBytes(content));
+        Arrived();
         WaitProcessed(watcher, 1);
 
         Assert.Equal(1, Volatile.Read(ref shown));
@@ -167,9 +228,11 @@ public sealed class OpenRequestWatcherTests : IDisposable
         using OpenRequestWatcher watcher = Start();
 
         WriteRaw(Encoding.ASCII.GetBytes(content));
+        Arrived();
         WaitProcessed(watcher, 1);
         Assert.True(SpinWait.SpinUntil(() => !File.Exists(DesktopRequest.RequestPath(root)), Wait), $"the request file was not deleted within {Wait}");
         DesktopRequest.WriteItem(root, 5);
+        Arrived();
         WaitProcessed(watcher, 2);
 
         Assert.Equal(0, Volatile.Read(ref shown));
@@ -199,6 +262,7 @@ public sealed class OpenRequestWatcherTests : IDisposable
         using OpenRequestWatcher watcher = Start();
 
         DesktopRequest.WriteItem(root, 3);
+        Arrived();
         WaitProcessed(watcher, 1);
 
         Assert.Equal([3], requested.ToArray());

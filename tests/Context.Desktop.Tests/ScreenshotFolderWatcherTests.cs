@@ -5,10 +5,11 @@ namespace Context.Tests;
 
 // 260 AC-7, AC-9: ScreenshotFolderWatcher over a temp watched folder next to the fixture's data folder. Every test
 // waits for an observable state (the Processed count, the watched Folder) with the one bounded Wait; retries use the
-// RetryDelay hook, so no real backoff runs.
+// RetryDelay hook, so no real backoff runs. 570: the events come from a fake source; a test writes its files and then
+// raises the events the OS would give for them.
 public sealed class ScreenshotFolderWatcherTests : IDisposable
 {
-    // File-system events and the debounce run on the thread pool; the one bounded wait for them.
+    // The debounce and the imports run on the thread pool; the one bounded wait for them.
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
     private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
@@ -17,6 +18,7 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
 
     private readonly DesktopFixture data = new();
     private readonly ConcurrentQueue<(string Path, bool Last)> calls = new();
+    private readonly FakeFolderWatches watches = new();
     private ScreenshotFolderWatcher? watcher;
 
     public void Dispose()
@@ -41,6 +43,9 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
         return folder;
     }
 
+    // The Created event of a file the test wrote into the watched folder.
+    private void Created(string name) => watches.Last.RaiseCreated(name);
+
     private void Start(Func<string, bool, Task<ActionResult>>? import = null)
     {
         watcher = new ScreenshotFolderWatcher(
@@ -53,6 +58,7 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
             })
         {
             RetryDelay = _ => Task.CompletedTask,
+            Watches = watches.Create,
         };
         watcher.Start();
     }
@@ -61,7 +67,9 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
         Assert.True(SpinWait.SpinUntil(condition, Wait), $"waited {Wait} for {what}");
 
     private void WaitProcessed(int count) =>
-        WaitUntil(() => watcher!.Processed >= count, $"{count} processed file(s), got {watcher!.Processed}");
+        WaitUntil(
+            () => watcher!.Processed >= count,
+            $"{count} processed file(s), got {watcher!.Processed}");
 
     private int Added() => data.Notifier.Shown.Count(s => s.Body == DesktopActions.ScreenshotAddedText);
 
@@ -83,8 +91,11 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
         string folder = await Watch();
 
         File.WriteAllBytes(Path.Combine(folder, "one.png"), Png);
+        Created("one.png");
+        Created("one.png");
         WaitProcessed(1);
         File.WriteAllBytes(Path.Combine(folder, "two.gif"), Gif);
+        Created("two.gif");
         WaitProcessed(2);
 
         string text = InboxText;
@@ -105,6 +116,8 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
 
         File.Move(outside, Path.Combine(folder, "moved.png"));
         File.Move(Path.Combine(folder, ".partial"), Path.Combine(folder, "renamed.png"));
+        Created("moved.png");
+        watches.Last.RaiseRenamed("renamed.png", ".partial");
 
         // The notification comes after the import's write and refresh: nothing of it runs on after this.
         WaitUntil(() => Added() == 2, "two added notifications");
@@ -131,9 +144,14 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
             // No right to make links here (Windows without developer mode): the other kinds are still checked.
         }
 
+        foreach (string name in new[] { ".hidden.png", "notes.txt", "sub.png", "link.png" })
+        {
+            Created(name);
+        }
+
         // A last real file: once it is in the inbox, every earlier event was handled (one at a time, in order).
-        WaitProcessed(1);
         File.WriteAllBytes(Path.Combine(folder, "real.png"), Png);
+        Created("real.png");
         WaitUntil(() => Added() == 1, "the added notification of real.png");
 
         Assert.Equal(["real.png"], calls.Select(c => Path.GetFileName(c.Path)).Distinct().ToArray());
@@ -148,6 +166,7 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
             new ActionResult(ActionKind.Failed, ActionReason.Locked, "locked")));
 
         File.WriteAllBytes(Path.Combine(folder, "busy.png"), Png);
+        Created("busy.png");
         WaitProcessed(1);
 
         (string Path, bool Last)[] made = calls.ToArray();
@@ -164,6 +183,7 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
         int shownBefore = data.Notifier.Shown.Count;
 
         File.WriteAllBytes(Path.Combine(folder, "half.png"), Html);
+        Created("half.png");
         WaitProcessed(1);
 
         Assert.Equal(1 + ScreenshotFolderWatcher.MaxRetries, calls.Count);
@@ -186,6 +206,7 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
         };
 
         File.WriteAllBytes(path, Html);
+        Created("slow.png");
         WaitProcessed(1);
 
         Assert.Equal(2, calls.Count);
@@ -205,13 +226,20 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
         Assert.Equal(ActionKind.Done, (await data.Actions!.SetScreenshotFolder(folder)).Kind);
         WaitUntil(() => watcher.Folder is not null, "the watcher to start");
         Assert.Equal(Path.TrimEndingDirectorySeparator(folder), watcher.Folder);
+        FakeFolderWatch watch = Assert.Single(watches.Made);
+        Assert.Equal(Path.TrimEndingDirectorySeparator(folder), watch.Spec.Path);
+        Assert.False(watch.Spec.IncludeSubdirectories);
+        Assert.Equal(NotifyFilters.FileName | NotifyFilters.DirectoryName, watch.Spec.Filter);
 
         File.WriteAllBytes(Path.Combine(folder, "a.png"), Png);
+        Created("a.png");
         WaitProcessed(1);
         Assert.Contains("![a.png]", InboxText, StringComparison.Ordinal);
 
         Assert.Equal(ActionKind.Done, (await data.Actions.ClearScreenshotFolder()).Kind);
         WaitUntil(() => watcher.Folder is null, "the watcher to stop");
+        Assert.True(watch.Disposed);
+        Assert.Single(watches.Made);
     }
 
     // AC-9: a saved folder that is gone at start is not created and not watched.
@@ -228,6 +256,7 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
 
         Assert.Null(watcher.Folder);
         Assert.False(Directory.Exists(folder));
+        Assert.Empty(watches.Made);
     }
 
     // AC-8: a broken setting watches nothing and does not throw.
@@ -241,6 +270,40 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
         Start();
 
         Assert.Null(watcher!.Folder);
+    }
+
+    // 570: an event of a watch the watcher already dropped (after an Error) imports nothing; the next Sync watches
+    // again.
+    [Fact]
+    public async Task Error_DropsTheWatch_EventsOfItIgnored()
+    {
+        string folder = await Watch();
+        FakeFolderWatch broken = watches.Last;
+
+        broken.RaiseError();
+        Assert.True(broken.Disposed);
+        Assert.Null(watcher!.Folder);
+        File.WriteAllBytes(Path.Combine(folder, "late.png"), Png);
+        broken.RaiseCreated("late.png");
+        watcher.Sync();
+        Assert.Equal(2, watches.Made.Length);
+        File.WriteAllBytes(Path.Combine(folder, "next.png"), Png);
+        Created("next.png");
+        WaitUntil(() => Added() == 1, "the added notification of next.png");
+
+        Assert.Equal(["next.png"], calls.Select(c => Path.GetFileName(c.Path)).ToArray());
+    }
+
+    // 570: in the app the events come from the real FileSystemWatcher.
+    [Fact]
+    public void Watches_DefaultsToTheRealWatcher()
+    {
+        using ScreenshotFolderWatcher fresh = new ScreenshotFolderWatcher(
+            new SettingsStore(data.Root),
+            data.CreateState(),
+            (_, _) => Task.FromResult(new ActionResult(ActionKind.Done, ActionReason.None, string.Empty)));
+
+        Assert.Equal(FolderWatch.Real, fresh.Watches);
     }
 
     [Theory]

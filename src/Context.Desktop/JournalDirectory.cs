@@ -31,6 +31,35 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
         resolvedRoot = CheckedPath(original, directory: true);
     }
 
+    /// <summary>
+    /// The real-path reader of the Logseq-notation backup (job 602): a folder's path read from its verified handle
+    /// (a data folder that is itself a link is followed first), an open file's from its handle
+    /// (<see cref="CheckedPath"/>); a stray copy is removed through its folder's handle, and only when that entry is
+    /// still the open copy (<see cref="RemoveCreatedFile"/>).
+    /// </summary>
+    internal static RealPathReader RealPaths { get; } = new RealPathReader(
+        folder =>
+        {
+            string real = Directory.ResolveLinkTarget(folder, returnFinalTarget: true)?.FullName ?? folder;
+            using JournalDirectory bound = Bind(real) ?? throw Ineligible();
+            return bound.resolvedRoot;
+        },
+        file => CheckedPath(file, directory: false),
+        RemoveCreatedFile);
+
+    /// <summary>
+    /// Deletes the open file <paramref name="created"/> at its real path <paramref name="path"/>: its folder is opened
+    /// by handle and the entry is unlinked through it (<see cref="RemoveAt"/>), only when it is still that file.
+    /// Throws <see cref="IOException"/> otherwise.
+    /// </summary>
+    internal static void RemoveCreatedFile(SafeFileHandle created, string path)
+    {
+        string parent = Path.GetDirectoryName(path) ?? throw Ineligible();
+        using SafeFileHandle folder = OpenHandle(parent, directory: true, shareDelete: true);
+        _ = DirectoryId(folder);
+        RemoveAt(folder, Path.GetFileName(path), directory: false, created);
+    }
+
     public static JournalDirectory? Bind(string root) => Bind(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), null);
 
     public JournalDirectory? BindCalendar() => Bind(Path.Combine(root, CalendarStore.FolderName), this);
@@ -406,6 +435,45 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
         }
     }
 
+    // FILE_RENAME_INFORMATION: ReplaceIfExists (false) at 0, RootDirectory at IntPtr.Size, FileNameLength (bytes,
+    // no terminator) at 2 * IntPtr.Size, FileName right after it; never smaller than the struct's own size.
+    private static void RenameHandle(SafeFileHandle entry, SafeFileHandle targetFolder, string leaf)
+    {
+        const int FileRenameInformation = 10;
+        if (leaf.Length == 0 || leaf.IndexOfAny(['\\', '/', '\0']) >= 0)
+        {
+            throw Ineligible();
+        }
+        int nameOffset = (2 * IntPtr.Size) + sizeof(uint);
+        int nameBytes = checked(leaf.Length * sizeof(char));
+        int structSize = (nameOffset + sizeof(char) + IntPtr.Size - 1) / IntPtr.Size * IntPtr.Size;
+        int size = Math.Max(structSize, checked(nameOffset + nameBytes));
+        IntPtr buffer = Marshal.AllocHGlobal(size);
+        bool added = false;
+        try
+        {
+            targetFolder.DangerousAddRef(ref added);
+            // Flags (ReplaceIfExists) 0: never replace. Every other byte read is written below.
+            Marshal.WriteInt32(buffer, 0, 0);
+            Marshal.WriteIntPtr(buffer, IntPtr.Size, targetFolder.DangerousGetHandle());
+            Marshal.WriteInt32(buffer, 2 * IntPtr.Size, nameBytes);
+            Marshal.Copy(leaf.ToCharArray(), 0, buffer + nameOffset, leaf.Length);
+            int status = NtSetInformationFile(entry, out _, buffer, (uint)size, FileRenameInformation);
+            if (status != 0)
+            {
+                throw Ineligible();
+            }
+        }
+        finally
+        {
+            if (added)
+            {
+                targetFolder.DangerousRelease();
+            }
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
     private static void CheckWindowsType(SafeFileHandle handle, FileAttributes attributes, bool directory)
     {
         const uint Disk = 1;
@@ -606,6 +674,10 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
     [DllImport("ntdll.dll", ExactSpelling = true)]
     private static extern int NtOpenFile(out SafeFileHandle file, uint access, ref ObjectAttributes attributes,
         out IoStatusBlock result, FileShare share, uint options);
+
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int NtSetInformationFile(SafeFileHandle file, out IoStatusBlock result, IntPtr information,
+        uint length, int informationClass);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, IntPtr security,

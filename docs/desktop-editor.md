@@ -1,0 +1,141 @@
+# Desktop editor bundle
+
+Read this before you change the editor bundle in `src/Context.Desktop/editor/`: code in notes, code blocks, the theme and the Jint test hooks.
+
+## Code in notes, theme and test hooks
+
+Code in notes (job 283): `toggleInlineCode` (`Mod-e`, also `Mod-`` `) and
+`toggleCodeBlock` (`Mod-Alt-c`; touched paragraphs and headings become one block, a block becomes one paragraph per
+line) in `view.js`; typed (job 290): `` `text` `` becomes inline code on the closing backtick (`inlineCodeRule`: no
+empty span, none after a backtick or backslash, none over a chip or code text; the next character is plain), and
+```` ```lang ```` + Space at a line start or Enter on a paragraph that is only ```` ```lang ```` (`enterFence`) makes a
+code block with that `params`. No text is ever escaped on save (`markdown.js` writes `node.text` as is; the parser
+keeps `\*` and `&amp;` as their source characters through `keep_escapes`, so they show raw and round-trip). The two toggles are also run by the `div.format-bar` toolbar (`EditorInterop.ToggleInlineCodeAsync` /
+`ToggleCodeBlockAsync`, shown only while mounted and not locked). Enter in a code block is a newline (also in a list
+item); Tab in a code block (job 447, `indentCode`/`outdentCode` before the list bindings, also inside a list item) adds two spaces at the caret or at the start of each touched line and Shift-Tab removes up to two spaces or one tab; Esc there lets the next Tab or Shift-Tab move focus on (`escapePlugin`; test hook `keySequenceMarkdown`).; the block input rules carry `inCodeMark = false`. `src/highlight.js` (DOM-free; `lowlight` 3.3.0 MIT and
+`highlight.js` 11.11.2 BSD-3, only the 11 languages of its `Languages` table, no auto-detection) gives `tokens(text,
+lang)`, drawn as class decorations by the `codeHighlight` plugin for the blocks `changedCodeBlocks` names (over
+20,000 chars stay plain). Long code lines wrap at the block's edge (job 438: `pre-wrap` +
+`overflow-wrap: anywhere`, also in `NoteHtml`; display only, text, Markdown and Copy unchanged). The non-Mermaid code-block view has a header with `select.code-language` (replaces the first
+params word, one undo step) and `button.code-copy` (`copyText`: clipboard, else `execCommand("copy")`). Colours are
+the `--code-*` variables in the theme blocks of `app.css`. Theme (job 341, `src/theme.js`): `setTheme(name)` sets
+`data-theme` on `document.documentElement` for `light`/`dark`/`cream` and removes it otherwise; `app.css` has
+`:root[data-theme="light"]` (`color-scheme: light`, the first `:root {` block's light variables),
+`:root[data-theme="dark"]` (`color-scheme: dark` and the same dark variables as the media block, kept equal by
+`DesktopSourceTests`), `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {…} }` and, after it,
+Cream's two blocks (job 575): `:root[data-theme="cream"]` (the dark frame: `color-scheme: dark`, every variable of the
+first `:root {` block, so no OS-dark value leaks in) and
+`:root[data-theme="cream"] .current-region, … .todos-region, … .dialog` (the light cards: `color-scheme: light`, the
+same variables again); at the end of the file `:root[data-theme="cream"] .layout.right-collapsed > .todos-region,
+… .top-bar` takes the frame values back. Both the card block and this bar block also set `color: var(--text)`
+(job 581), so text without its own colour rule follows the region it is drawn in, not body's frame text. Job 583:
+every colour block (`:root`, the media block, dark, Cream's frame, card and bar blocks) sets `--sidebar-text` and
+`--todo-text` to `var(--text)`, resolved in that block; `.layout:not(.right-collapsed) > .todos-region` (after the
+card block, same weight) draws the expanded right sidebar in `--sidebar-text` and `.todo .text` uses
+`--todo-text`, so a theme that sets neither looks as before. Every colour
+block (not `:root[data-theme="light"]`) also sets `--frame` (the frame the cards float on), `--selected-row`,
+`--tag-bg` and `--tag-text` (job 577). The shapes are the same in every theme (job 577, unscoped rules): `body`,
+`.layout` and `.notes-region` on `--frame`, the layout 8px in from the top and right;
+`.current-region, .todos-region` are cards (`--background`, 15px radius, 8px bottom gap), a collapsed right rail
+stays flat on the frame; pill `button, .tag-button` and `:root .chip.tag` (on
+`--tag-bg`/`--tag-text`); round icon buttons and sidebar toggles; a round `.todo input.done` (a grey ring, filled
+with `--accent-strong` and showing a tick in `--on-accent` while checked, the checkbox focus ring kept); a bold
+`h1` with tight letter spacing; the selected note row filled with `--selected-row`, rounded, without the accent
+bar. `DesktopSourceTests` checks every variable, the 4.5:1 contrasts (3:1 for the focus ring on `--frame` and
+`--background`) and that no theme-scoped rule sets a shape, size or weight; no other `.css` under `wwwroot/` (but
+`commandbar/`, which follows the OS) or `editor/src/` queries `prefers-color-scheme`, and text fields use
+`color-scheme: inherit`. Each Mermaid render message carries `theme` (`currentMermaidTheme()`:
+`mermaidTheme(dataTheme, prefersDark)`, a pure test hook: `dark` for `data-theme="dark"`, or no `data-theme` and a
+dark system, else `default`, so `cream`, whose diagrams sit on its light cards, too); the frame re-initializes
+Mermaid per render with it, anything but `dark` counting as `default`. Drawn diagrams are not redrawn on a change.
+Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` is typed first; the key runs
+`editorKeys`, then `baseKeymap`) and `typedAtMarkdown` (`⟦ ⟧` mark the selection, a lone `⟦` the caret),
+`changedCodeBlocksJson`, `tokensJson`, `languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a
+promise.
+
+Tab and chips (job 644): outside a code block, and unless Esc was pressed there, Tab and Shift-Tab are always
+handled (`tabCommand`), so focus never leaves the editor or jumps to a chip. Tab sinks a list item; Shift-Tab lifts a
+nested one (`liftNestedItem`; on a top-level item it does nothing, where it used to turn the item into a paragraph);
+where nothing can move (the first item, a top-level item, a plain paragraph) the text stays. Chips are no tab stops
+(`chipDom`: `tabindex="-1"`); Enter with a chip node-selected opens it (`chipEnter`, the first of `pageKeymaps`, in
+front of the outline keys; test hooks `chipKeyJson`, `clickedChipJson`).
+
+## Outline notes
+
+Outline notes (job 584): `mount(element, markdown, dotnet, images, name, outline)` opens a note in outline mode when
+`outline` is true (`NoteEditor` passes `State.IsOutline(name)`, never for a sensitive note) and `isOutlineBody(markdown,
+name)` (`markdown.js`) holds: the body after the hidden title and the attribute block is empty or exactly one bullet
+list that round-trips losslessly. Any other body opens as prose; nothing is written and the flag stays. An empty
+body opens as one empty bullet with the caret in it (`emptyOutline`) and saves back as the empty body
+(`serializeOutline`), so opening and leaving it changes nothing; the body gets class `outline-note`. In outline mode
+`outlinePlugin` (an `appendTransaction` that wraps any top-level block into the list) and `keymap(outlineKeys())` run
+in front of `editorKeys`: Enter at a bullet's end makes an empty sibling, in the middle splits it; Enter on an empty
+indented bullet outdents it, on an empty top-level bullet it is handled and changes nothing (the list never ends);
+Shift-Enter is a hard break in the bullet; Tab / Shift-Tab sink / lift the bullet with its children (no previous
+sibling or top level: handled, no change; inside a code block the job 447 code indent runs first); Backspace at a
+bullet's start joins its text to the bullet above (children stay; at the first bullet no change); Alt-ArrowUp /
+Alt-ArrowDown swap the bullet with its children with its sibling (one undo step; none at the edges). Pasting plain
+text with two or more non-empty lines (`outlinePaste`, after smart paste's table and link handling) inserts one
+sibling bullet per line at the caret's level (a leading `- `, `* ` or `+ ` is dropped, blank lines too). The block
+input rules don't wrap a bullet's first paragraph in another list (`notFirstInItem`), so typed `- ` and `1. ` stay
+text (`# `, fences, `[ ] ` and `LATER ` act inside the bullet; `> ` quotes it, see Styling in lists); `list_item` content is `block+` (`schema.js`), so `- ## Heading` and a fenced block under a bullet
+parse and save indented two spaces. Prose notes keep every key as before (Alt-ArrowUp is not bound there). The More
+actions item `outline-note` (`Outline note`, `menuitemcheckbox`) shows checked on an outline note and, on a prose
+note, unchecked only while its body is empty; choosing it saves unsaved text first, calls
+`Actions.SetOutline(name, bool)` and remounts. Jint test hooks: `isOutlineBody`, `outlineKeySequenceMarkdown(markdown,
+keys)` (as `keySequenceMarkdown`, outline keymap first; a `type:<text>` key types through the input rules),
+`outlinePastedMarkdown(markdown, text)` (null when the usual paste runs) and `openedJson(markdown, name, outline)`
+(`{outline, markdown, bullets, caretInBullet, dirty}`).
+
+## Styling in lists
+
+Styling in lists (job 594, `view.js` `markRules`): bold and italic are typed the same way in a paragraph, a heading
+and a bullet item (top level or nested, prose and outline mode). On the closing delimiter `**text**` / `__text__`
+becomes `strong` and `*text*` / `_text_` becomes `em`: the delimiters go, other marks on the text stay and the next
+typed character carries no such mark; the note saves as `**text**` / `*text*`. The text holds no delimiter character
+of its kind, no chip or line break, neither starts nor ends with whitespace and doesn't end with a backslash; the
+opening delimiter follows no backslash and no delimiter character of its kind, and `_`/`__` follow no letter or digit,
+so `snake_case_name`, `2 * 3 * 4` and `\*a*` stay text. The strong rules run before the em rules, so the second `*` of
+a closing `**` never makes em. Never in a code block or over inline code (`inCodeMark = false`). `undoInputRule` is
+not bound: Mod-z undoes the conversion with the typing history groups with it. `> ` at the start of a bullet item's first paragraph wraps that
+paragraph in a blockquote inside the item (saved `- > text`, still an outline body); `- ` and `1. ` there stay text.
+Jint test hook: `typedAtJson(markdown, text[, outline])` (as `typedAtMarkdown`, returns the doc JSON as `docJson`
+gives it; `outline` true runs the outline rules and plugin).
+
+## Collapsed bullets
+
+Collapsed bullets (job 587, `view.js` `collapsePlugin`): a `list_item` of a bullet list whose content holds a nested
+list has sub-items and can be collapsed (ordered list items can't). The plugin state is a sorted set of collapsed item
+positions, mapped through every transaction (an item that is deleted, or loses its last sub-item, drops out) and drawn
+as node decorations (empty attrs; spec `{bulletParent, collapsed}`) that `listItemView(node, view, getPos,
+decorations)` reads: the `li` gets `has-children` and `collapsed`, and a parent draws `span.bullet-toggle` first
+(`contentEditable=false`, `role=button`, `aria-expanded`, `aria-label` `Collapse`/`Expand`, title `Collapse (Cmd+Up)`
+or `Expand (Cmd+Down)`, Ctrl off macOS); a mousedown on it toggles the item. `Mod-ArrowUp` / `Mod-ArrowDown`
+(`editorKeys`, so in prose and outline notes) collapse / expand the innermost item holding the caret; in an item
+without sub-items, or one already in that state, the key is handled and changes nothing (so inside a list they
+replace the macOS Cmd+Up/Down jump to the document's start/end); outside a list it is not handled. A toggle is a meta transaction with `addToHistory: false` and no doc change, so the note stays clean and it
+is no undo step; collapsing with the selection in the item's sub-items moves the caret to the end of its first
+paragraph. Enter at the end of a collapsed item's first paragraph (`collapsedEnter`, before `splitItem`) inserts the
+new empty sibling after the item, which stays collapsed. The toggle (job 606) is as tall as a text line
+(`height`/`line-height` 1.5em), 22px wide with a 1.2em arrow, left of the bullet. `editor.css`: a parent that isn't collapsed draws a 1px
+thread line in `var(--line)` from under its bullet (`li.has-children:not(.collapsed)::after`); a collapsed item hides
+its nested lists and always shows its toggle (pointing right); no theme-scoped rule. `mount(…, outline, collapsed)`
+takes the stored paths (child indices from the doc down to the item joined by `.`, for example `0.1.1.0`; a path that
+names no collapsible item is ignored) and, after every transaction that changes the list, calls `OnCollapsed(json)`
+once with the sorted JSON array. Jint test hooks: `collapseJson(markdown, collapsed, keys, outline)` (keys as
+`outlineKeySequenceMarkdown`, plus `toggle:<path>`; `{handled, markdown, collapsed, parents, caret, dirty, changes,
+reported}`) and `listItemViewTest`.
+
+## Forward delete
+
+Job 596: Del on an empty paragraph that is not inside a list item and has a block after it (`deleteEmptyLine` in
+`editorKeys`, ahead of `baseKeymap`) removes only that paragraph in one undo step and puts the caret at the start of
+the next block's first textblock, so a list below keeps its first bullet. Every other Del (text, a selection, the
+last block, a code block, an empty paragraph in a list item, outline notes) is still `baseKeymap`'s.
+
+A web or attachment link in a note shows the pointer cursor, and on hover turns to the text colour with a thicker
+underline (`.note-editor-body .link` and `:hover` in `editor.css`, job 610).
+
+A task item in a bullet list keeps the list's disc (job 643): `ul > li.task::before` draws it in the text colour at the
+place a plain item's disc has, in front of the toggle and checkbox. An ordered task item is unchanged, and the Markdown
+a TODO saves as is the same.

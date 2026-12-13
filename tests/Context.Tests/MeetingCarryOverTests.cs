@@ -66,7 +66,7 @@ public sealed class MeetingCarryOverTests : IDisposable
     [Fact]
     public void Extract_OpenTodosOnly()
     {
-        Assert.Equal(["- [ ] Send budget"], MeetingCarryOver.Extract("# 2026-11-12\n\n- [ ] Send budget\n- [x] Done thing\n"));
+        Assert.Equal(["- LATER Send budget"], MeetingCarryOver.Extract("# 2026-11-12\n\n- LATER Send budget\n- DONE Done thing\n"));
     }
 
     // AC-3: an Open points section (any level, any case) without its heading, up to the next same or higher heading;
@@ -77,12 +77,12 @@ public sealed class MeetingCarryOverTests : IDisposable
         string markdown = string.Join(
             "\n",
             "# Note",
-            "- [ ] before",
+            "- LATER before",
             "### open POINTS ##",
             "",
             "Budget question",
             "#### Detail",
-            "- [ ] inside todo",
+            "- LATER inside todo",
             "```",
             "## not a heading",
             "```",
@@ -90,19 +90,19 @@ public sealed class MeetingCarryOverTests : IDisposable
             "",
             "## Next",
             "plain text",
-            "- [ ] after");
+            "- LATER after");
 
         Assert.Equal(
             [
-                "- [ ] before",
+                "- LATER before",
                 "Budget question",
                 "#### Detail",
-                "- [ ] inside todo",
+                "- LATER inside todo",
                 "```",
                 "## not a heading",
                 "```",
                 "after fence",
-                "- [ ] after",
+                "- LATER after",
             ],
             MeetingCarryOver.Extract(markdown));
     }
@@ -120,11 +120,11 @@ public sealed class MeetingCarryOverTests : IDisposable
     [Fact]
     public void Extract_FencesIndentAndCrlf()
     {
-        string markdown = "# N\r\n```\r\n- [ ] fenced\r\n```\r\n  \t- [ ] indented\r\n## Open points\r\nkept\r\n";
+        string markdown = "# N\r\n```\r\n- LATER fenced\r\n```\r\n  \t- LATER indented\r\n## Open points\r\nkept\r\n";
 
         IReadOnlyList<string> lines = MeetingCarryOver.Extract(markdown);
 
-        Assert.Equal(["- [ ] indented", "kept"], lines);
+        Assert.Equal(["- LATER indented", "kept"], lines);
         Assert.DoesNotContain(lines, l => l.Contains('\r', StringComparison.Ordinal));
     }
 
@@ -132,21 +132,21 @@ public sealed class MeetingCarryOverTests : IDisposable
     [Fact]
     public void Extract_NothingOpen_Empty()
     {
-        Assert.Empty(MeetingCarryOver.Extract("# N\n- [x] done\ntext\n## Open points\n\n## Next\n"));
+        Assert.Empty(MeetingCarryOver.Extract("# N\n- DONE done\ntext\n## Open points\n\n## Next\n"));
     }
 
-    // 329 AC-4: open "[ ]" checkboxes and open "{ }" todos are both carried, in line order, each once; done ones of
+    // 329 AC-4: open "LATER" checkboxes and open "GLATER" todos are both carried, in line order, each once; done ones of
     // either kind are not; an open-points todo stays once.
     [Fact]
     public void Extract_CheckboxesAndTodos_InLineOrder()
     {
-        string markdown = "# N\n  - { } todo one\n- [ ] box one\n- {x} done todo\n- [x] done box\n"
-            + "* [ ] box two\n```\n- { } fenced\n```\n## Open points\n- { } inside\n- [ ] also\n";
+        string markdown = "# N\n  - GLATER todo one\n- LATER box one\n- GDONE done todo\n- DONE done box\n"
+            + "* LATER box two\n```\n- GLATER fenced\n```\n## Open points\n- GLATER inside\n- LATER also\n";
 
         Assert.Equal(
-            ["- { } todo one", "- [ ] box one", "* [ ] box two", "- { } inside", "- [ ] also"],
+            ["- GLATER todo one", "- LATER box one", "* LATER box two", "- GLATER inside", "- LATER also"],
             MeetingCarryOver.Extract(markdown));
-        Assert.Empty(MeetingCarryOver.Extract("- {x} a\n- [x] b\n- [ ] \n- { }x c\n"));
+        Assert.Empty(MeetingCarryOver.Extract("- GDONE a\n- DONE b\n- LATER \n- GLATERx c\n"));
     }
 
     // AC-1: the section text with a link to the previous note.
@@ -154,8 +154,8 @@ public sealed class MeetingCarryOverTests : IDisposable
     public void Section_LinksPreviousNote()
     {
         Assert.Equal(
-            "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- [ ] a\nb\n",
-            MeetingCarryOver.Section("Meetings/Weekly/2026-11-12", ["- [ ] a", "b"]));
+            "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- LATER a\nb\n",
+            MeetingCarryOver.Section("Meetings/Weekly/2026-11-12", ["- LATER a", "b"]));
     }
 
     // AC-9: a name a link can't carry is written as plain text.
@@ -176,12 +176,12 @@ public sealed class MeetingCarryOverTests : IDisposable
     [Fact]
     public void Section_OverMaxLines_Cut()
     {
-        string[] points = Enumerable.Range(1, 201).Select(i => $"- [ ] p{i}").ToArray();
+        string[] points = Enumerable.Range(1, 201).Select(i => $"- LATER p{i}").ToArray();
 
         string[] lines = MeetingCarryOver.Section("P", MeetingCarryOver.Extract(string.Join("\n", points))).Split('\n');
 
-        Assert.Equal(MeetingCarryOver.MaxLines, lines.Count(l => l.StartsWith("- [ ] p", StringComparison.Ordinal)));
-        Assert.Equal("- [ ] p200", lines[^3]);
+        Assert.Equal(MeetingCarryOver.MaxLines, lines.Count(l => l.StartsWith("- LATER p", StringComparison.Ordinal)));
+        Assert.Equal("- LATER p200", lines[^3]);
         Assert.Equal("- … and 1 more in the previous note.", lines[^2]);
         Assert.Equal(string.Empty, lines[^1]);
     }
@@ -195,16 +195,16 @@ public sealed class MeetingCarryOverTests : IDisposable
         Assert.DoesNotContain("more in the previous note", MeetingCarryOver.Section("P", points), StringComparison.Ordinal);
     }
 
-    // 330 AC-2: "[>]" lines come over as "- [ ] " plus the text after the marker as written, in line order with the
+    // 330 AC-2: "[>]" lines come over as "- LATER " plus the text after the marker as written, in line order with the
     // open todos, checkboxes and open points; done lines do not.
     [Fact]
     public void Extract_CarriedLines_AsOpenCheckboxes_InLineOrder()
     {
-        string markdown = "# N\n- { } todo\n  * [>] carried  `code`  due:2026-01-01\n- [x] done box\n- {x} done todo\n"
-            + "- [ ] box\n+ [>] second\n```\n- [>] fenced\n```\n## Open points\n- open point\n## Next\n- [>] last\n";
+        string markdown = "# N\n- GLATER todo\n  * [>] carried  `code`  due:2026-01-01\n- DONE done box\n- GDONE done todo\n"
+            + "- LATER box\n+ [>] second\n```\n- [>] fenced\n```\n## Open points\n- open point\n## Next\n- [>] last\n";
 
         Assert.Equal(
-            ["- { } todo", "- [ ] carried  `code`  due:2026-01-01", "- [ ] box", "- [ ] second", "- open point", "- [ ] last"],
+            ["- GLATER todo", "- LATER carried  `code`  due:2026-01-01", "- LATER box", "- LATER second", "- open point", "- LATER last"],
             MeetingCarryOver.Extract(markdown));
     }
 
@@ -212,8 +212,8 @@ public sealed class MeetingCarryOverTests : IDisposable
     [Fact]
     public void Extract_CarriedLineInOpenPoints_Once()
     {
-        string markdown = "## Open points\n- plain\n- [>] carried\r\n- [ ] box\n";
+        string markdown = "## Open points\n- plain\n- [>] carried\r\n- LATER box\n";
 
-        Assert.Equal(["- plain", "- [ ] carried", "- [ ] box"], MeetingCarryOver.Extract(markdown));
+        Assert.Equal(["- plain", "- LATER carried", "- LATER box"], MeetingCarryOver.Extract(markdown));
     }
 }

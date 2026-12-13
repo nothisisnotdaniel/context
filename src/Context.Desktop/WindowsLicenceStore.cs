@@ -6,10 +6,10 @@ using System.Text;
 namespace Context;
 
 /// <summary>
-/// The Suite Pro licence on Windows: a generic credential in the Credential Manager (advapi32), target
-/// <see cref="LicenceStoreNames.WindowsTarget"/>, user name <see cref="LicenceStoreNames.WindowsUserName"/>, a UTF-8
-/// blob persisted for the local machine, the same credential Times writes (a port of Times'
-/// <c>WindowsCredentialLicenceStore</c> and <c>WindowsCredential</c>, without unsafe code). Buffers from
+/// A Pro licence item on Windows: a generic credential in the Credential Manager (advapi32), the given target
+/// (<see cref="LicenceStoreNames.WindowsTarget"/>, or <see cref="LicenceStoreNames.OldWindowsTarget"/> for the move),
+/// user name <see cref="LicenceStoreNames.WindowsUserName"/>, a UTF-8 blob persisted for the local machine, without
+/// unsafe code. Buffers from
 /// <c>CredReadW</c> are freed with <c>CredFree</c>; unmanaged copies are zeroed before they are freed.
 /// </summary>
 [SupportedOSPlatform("windows")]
@@ -19,13 +19,21 @@ internal sealed class WindowsLicenceStore : ILicenceStore
     private const uint CredPersistLocalMachine = 2;
     private const int ErrorNotFound = 1168;
 
+    private readonly string target;
+
+    /// <param name="target">The Credential Manager target of the credential.</param>
+    public WindowsLicenceStore(string target)
+    {
+        this.target = target;
+    }
+
     public bool IsSupported => true;
 
     public string? WriteRefusal => null;
 
     public string? Read()
     {
-        byte[]? bytes = ReadBlob(LicenceStoreNames.WindowsTarget);
+        byte[]? bytes = ReadBlob(target);
         if (bytes is null)
         {
             return null;
@@ -42,11 +50,11 @@ internal sealed class WindowsLicenceStore : ILicenceStore
     }
 
     public void Write(string key) =>
-        WriteBlob(LicenceStoreNames.WindowsTarget, LicenceStoreNames.WindowsUserName, Encoding.UTF8.GetBytes(key));
+        WriteBlob(target, LicenceStoreNames.WindowsUserName, Encoding.UTF8.GetBytes(key));
 
     public bool Delete()
     {
-        if (CredDelete(LicenceStoreNames.WindowsTarget, CredTypeGeneric, 0))
+        if (CredDelete(target, CredTypeGeneric, 0))
         {
             return true;
         }

@@ -20,13 +20,16 @@ public sealed class RemovedCommandsDocsTests
         return Path.Combine(dir.FullName, name);
     }
 
-    // AC-7: neither file names a removed command as `context <name>`.
+    // AC-7: neither the README nor a conventions file names a removed command as `context <name>`.
     [Theory]
     [InlineData("README.md")]
     [InlineData("CLAUDE.md")]
     public void Docs_NameNoRemovedCommand(string file)
     {
-        string text = File.ReadAllText(RepoFile(file));
+        // CLAUDE.md stands for every conventions file: CLAUDE.md and docs/*.md.
+        string text = file == "CLAUDE.md"
+            ? RemovedFeature.ConventionText(Path.GetDirectoryName(RepoFile(file))!)
+            : File.ReadAllText(RepoFile(file));
 
         foreach (string command in Removed)
         {

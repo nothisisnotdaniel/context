@@ -6,12 +6,14 @@ namespace Context;
 /// <summary>What one <see cref="TodoMarkerConversion.Run(NoteStore, NoteHistory, Func{DateTime})"/> did.</summary>
 internal sealed record TodoMarkerConversionResult
 {
-    public TodoMarkerConversionResult(bool ran, int lines, int notes, IReadOnlyList<string> skipped)
+    public TodoMarkerConversionResult(
+        bool ran, int lines, int notes, IReadOnlyList<string> skipped, bool backupFailed = false)
     {
         Ran = ran;
         Lines = lines;
         Notes = notes;
         Skipped = skipped;
+        BackupFailed = backupFailed;
     }
 
     /// <summary>False when the record already existed or there is no data folder: nothing was read or written.</summary>
@@ -29,6 +31,12 @@ internal sealed record TodoMarkerConversionResult
     /// </summary>
     public IReadOnlyList<string> Skipped { get; }
 
+    /// <summary>
+    /// True when a migration with a backup folder (job 602) could not copy a note it was about to change: then no note
+    /// was changed and no record was written (<see cref="Ran"/> false), so the next start tries again.
+    /// </summary>
+    public bool BackupFailed { get; }
+
     /// <summary>Only the type name, so note names never leak through formatting.</summary>
     public override string ToString() => nameof(TodoMarkerConversionResult);
 }
@@ -41,6 +49,9 @@ internal sealed record TodoMarkerConversionResult
 /// </summary>
 internal static class TodoMarkerConversion
 {
+    /// <summary>A note's text rewritten by a one-off migration, and how many lines changed.</summary>
+    internal delegate string Converter(string text, out int changed);
+
     /// <summary>The folder of the one-off migration records, in the data folder.</summary>
     public const string FolderName = ".migrations";
 
@@ -98,10 +109,36 @@ internal static class TodoMarkerConversion
 
     /// <summary>Like <see cref="Run(NoteStore, NoteHistory, Func{DateTime})"/>; <paramref name="beforeSave"/> runs with the note's name after its read, before its save.</summary>
     internal static TodoMarkerConversionResult Run(
-        NoteStore store, NoteHistory history, Func<DateTime> utcNow, Action<string>? beforeSave)
+        NoteStore store, NoteHistory history, Func<DateTime> utcNow, Action<string>? beforeSave) =>
+        Run(store, history, utcNow, beforeSave, RecordName, Convert, null);
+
+    /// <summary>
+    /// The one-off rewrite of every plain note under the record <paramref name="recordName"/> in
+    /// <see cref="FolderName"/>, by the rules of <see cref="Run(NoteStore, NoteHistory, Func{DateTime})"/>, with
+    /// <paramref name="convert"/> in place of <see cref="Convert"/> (it returns the text, <c>\n</c> line ends, and how
+    /// many lines changed). <see cref="TodoNotationMigration"/> (job 602) runs through it too. Every note is read and
+    /// converted first; with a <paramref name="backupName"/> (a folder in <see cref="FolderName"/>) the bytes of each
+    /// note about to change are then copied there under the note's path relative to the root, and when any copy fails
+    /// no note is changed and no record is written (<see cref="TodoMarkerConversionResult.BackupFailed"/>). Then the
+    /// notes are saved. <paramref name="realPaths"/> checks where each open copy really is (see the backup below);
+    /// without it a backup fails, so a run with <paramref name="backupName"/> changes no note;
+    /// <paramref name="beforeBackupOpen"/> and <paramref name="afterBackupOpen"/> (tests only) run with each copy's
+    /// path after its link check, just before and just after the copy is opened.
+    /// </summary>
+    internal static TodoMarkerConversionResult Run(
+        NoteStore store,
+        NoteHistory history,
+        Func<DateTime> utcNow,
+        Action<string>? beforeSave,
+        string recordName,
+        Converter convert,
+        string? backupName,
+        RealPathReader? realPaths = null,
+        Action<string>? beforeBackupOpen = null,
+        Action<string>? afterBackupOpen = null)
     {
-        string record = RecordPath(store.Root);
-        if (!Directory.Exists(store.Root) || File.Exists(record) || Directory.Exists(record) || IsLink(record))
+        string record = Path.Combine(store.Root, FolderName, recordName);
+        if (Stopped(store.Root, record))
         {
             return new TodoMarkerConversionResult(false, 0, 0, []);
         }
@@ -117,12 +154,34 @@ internal static class TodoMarkerConversion
             return new TodoMarkerConversionResult(false, 0, 0, []);
         }
 
-        int lines = 0;
-        int changedNotes = 0;
+        List<Pending> pending = [];
         List<string> skipped = [];
         foreach (NoteInfo note in notes)
         {
-            int changed = ConvertNote(store, history, note, beforeSave);
+            Pending? read = ReadNote(store, note, convert, out bool skip);
+            if (read is not null)
+            {
+                pending.Add(read);
+            }
+            else if (skip)
+            {
+                skipped.Add(note.Name);
+            }
+        }
+
+        // A backup needs a real-path reader (only the desktop has one); without one it fails and nothing changes.
+        if (backupName is not null && pending.Count > 0
+            && (realPaths is null
+                || !Backup(store.Root, backupName, pending, realPaths, beforeBackupOpen, afterBackupOpen)))
+        {
+            return new TodoMarkerConversionResult(false, 0, 0, [], backupFailed: true);
+        }
+
+        int lines = 0;
+        int changedNotes = 0;
+        foreach (Pending item in pending)
+        {
+            int changed = SaveNote(store, history, item, beforeSave);
             if (changed > 0)
             {
                 lines += changed;
@@ -130,13 +189,73 @@ internal static class TodoMarkerConversion
             }
             else if (changed < 0)
             {
-                skipped.Add(note.Name);
+                skipped.Add(item.Note.Name);
             }
         }
 
-        WriteRecord(store.Root, record, utcNow(), lines, changedNotes, skipped.Count);
+        WriteRecord(store.Root, record, recordName, utcNow(), lines, changedNotes, skipped.Count);
         return new TodoMarkerConversionResult(true, lines, changedNotes, skipped);
     }
+
+    /// <summary>
+    /// True when one of <paramref name="runs"/> (a record name and its converter) would change a line: the data folder
+    /// exists and, for some run without its record, a plain note it can read has a line that run's converter changes.
+    /// Runs whose record exists are left out; when every one is, no note is listed or read. Otherwise each note is read
+    /// once (<paramref name="onRead"/>, tests only, gets its name), every remaining converter checks that text, and the
+    /// scan stops at the first change. Reads only, writes nothing; a note it can't read counts as unchanged, and so
+    /// does every note when none can be listed.
+    /// </summary>
+    internal static bool WouldChange(
+        NoteStore store, IReadOnlyList<(string RecordName, Converter Convert)> runs, Action<string>? onRead = null)
+    {
+        List<Converter> open = [.. runs
+            .Where(run => !Stopped(store.Root, Path.Combine(store.Root, FolderName, run.RecordName)))
+            .Select(run => run.Convert)];
+        if (open.Count == 0)
+        {
+            return false;
+        }
+
+        IReadOnlyList<NoteInfo> notes;
+        try
+        {
+            notes = store.List();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        foreach (NoteInfo note in notes)
+        {
+            string text;
+            try
+            {
+                onRead?.Invoke(note.Name);
+                text = store.ReadForEdit(note).Text;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Unreadable or too large: a run would skip it too.
+                continue;
+            }
+
+            foreach (Converter convert in open)
+            {
+                convert(text, out int changed);
+                if (changed > 0)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    // True when no run happens: the data folder is missing or the record is there.
+    private static bool Stopped(string root, string record) =>
+        !Directory.Exists(root) || File.Exists(record) || Directory.Exists(record) || IsLink(record);
 
     // A link at the record path (also a dangling one) counts as the record: PrivateFile would refuse to write through it.
     private static bool IsLink(string record)
@@ -154,7 +273,8 @@ internal static class TodoMarkerConversion
     /// <summary>
     /// True when <paramref name="line"/> (one line, no line end) is an old note todo: optional spaces or tabs,
     /// <c>-</c>, <c>*</c> or <c>+</c>, one space, <c>[ ]</c>, <c>[x]</c> or <c>[X]</c>, one space, then text, and its
-    /// open form (<c>[ ]</c>) is a line <see cref="NoteTodoParser.ParseCheckboxes"/> takes (non-empty text, no topic).
+    /// open form (the box written <c>LATER</c>, job 602) is a line <see cref="NoteTodoParser.ParseCheckboxes"/> takes
+    /// (non-empty text, no topic).
     /// <paramref name="box"/> is the index of the <c>[</c>.
     /// </summary>
     internal static bool IsOldTodo(int number, string line, out int box)
@@ -177,9 +297,8 @@ internal static class TodoMarkerConversion
             return false;
         }
 
-        string open = line[i + 3] == ' '
-            ? line
-            : string.Concat(line.AsSpan(0, i + 3), " ", line.AsSpan(i + 4));
+        // Job 602: the open checkbox is now written "LATER"; the old box's line is read in that form.
+        string open = string.Concat(line.AsSpan(0, i + 2), NoteTodoParser.Later, line.AsSpan(i + 5));
         if (NoteTodoParser.ParseCheckboxLine(number, open) is null)
         {
             return false;
@@ -216,29 +335,55 @@ internal static class TodoMarkerConversion
         return converted?.ToString() ?? text;
     }
 
-    // The number of lines changed in the note; 0 when it has none (or is gone); -1 when it had some but was skipped.
-    private static int ConvertNote(NoteStore store, NoteHistory history, NoteInfo note, Action<string>? beforeSave)
+    // A note read and converted, with the bytes it was read from, waiting for its save.
+    private sealed record Pending(NoteInfo Note, EditableNote Opened, string Converted, int Changed, byte[] Original);
+
+    // The note read and converted; null when it has no line to change (or is gone; skip false) or can't be converted
+    // (skip true: too large, unreadable, not strict UTF-8 or changed since the read).
+    private static Pending? ReadNote(NoteStore store, NoteInfo note, Converter convert, out bool skip)
     {
+        skip = false;
         try
         {
             EditableNote opened = store.ReadForEdit(note);
-            string converted = Convert(opened.Text, out int changed);
+            string converted = convert(opened.Text, out int changed);
             if (changed == 0)
             {
-                return 0;
+                return null;
             }
 
-            if (!SameStrictUtf8(note, opened))
+            byte[]? original = StrictUtf8Original(note, opened);
+            if (original is null)
             {
                 // Not strict UTF-8 (an invalid byte, a UTF-16/32 note) or changed since the read: a save would change
                 // more than the box characters.
-                return -1;
+                skip = true;
+                return null;
             }
 
-            beforeSave?.Invoke(note.Name);
-            return store.SaveIfUnchanged(opened, converted, out _, history) switch
+            return new Pending(note, opened, converted, changed, original);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Too large (FileTooLargeException) or unreadable.
+            skip = true;
+            return null;
+        }
+    }
+
+    // The number of lines changed in the note; 0 when it is gone; -1 when it was skipped.
+    private static int SaveNote(NoteStore store, NoteHistory history, Pending item, Action<string>? beforeSave)
+    {
+        try
+        {
+            beforeSave?.Invoke(item.Note.Name);
+            return store.SaveIfUnchanged(item.Opened, item.Converted, out _, history) switch
             {
-                NoteSaveResult.Saved => changed,
+                NoteSaveResult.Saved => item.Changed,
                 NoteSaveResult.Missing => 0,
                 _ => -1,
             };
@@ -249,16 +394,112 @@ internal static class TodoMarkerConversion
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Too large (FileTooLargeException), unreadable, or the write or the history failed.
+            // The write or the history failed.
             return -1;
         }
     }
 
-    // True when the note's bytes are still the ones opened was read from and are strict UTF-8 (an optional UTF-8 BOM,
-    // then no invalid byte), so decoding and the save's UTF-8 encoding give back every byte but the changed ones.
-    private static bool SameStrictUtf8(NoteInfo note, EditableNote opened)
+    // Copies the original bytes of every pending note to <root>/.migrations/<backupName>/<note path relative to root>
+    // (folders and files private; an existing copy, left by an earlier run that failed, is deleted and written anew).
+    // False when any copy fails or a folder or file on the way is a link (a copy must never be written outside the data
+    // folder). The copy is created new (CreateNew never follows a link put in its place). Then, before any note byte
+    // is written, the open copy's real path, read from its handle by realPaths (the desktop's native reader; only the
+    // desktop runs a backup), must be the expected one below the data folder's real path, so a folder on the way
+    // swapped for a link (and maybe back) around the open fails the backup, and the empty file it made there is
+    // removed again by handle.
+    private static bool Backup(
+        string root, string backupName, IReadOnlyList<Pending> pending, RealPathReader realPaths,
+        Action<string>? beforeOpen, Action<string>? afterOpen)
+    {
+        string folder = Path.Combine(root, FolderName, backupName);
+        try
+        {
+            string realRoot = realPaths.Folder(root);
+            foreach (Pending item in pending)
+            {
+                string relative = Path.GetRelativePath(root, item.Note.Path);
+                if (Path.IsPathRooted(relative) || relative.StartsWith("..", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                string target = Path.Combine(folder, relative);
+                if (HasLink(root, target))
+                {
+                    return false;
+                }
+
+                PrivateFile.CreateFolder(Path.GetDirectoryName(target)!);
+                File.Delete(target);
+                beforeOpen?.Invoke(target);
+                // Shared for delete only, so the desktop can remove a stray copy through its folder's handle on
+                // Windows.
+                using FileStream copy = PrivateFile.OpenNew(target, FileShare.Delete);
+                afterOpen?.Invoke(target);
+                string actual = realPaths.File(copy.SafeFileHandle);
+                if (!RealPathReader.Same(actual, realRoot, Path.Combine(FolderName, backupName, relative)))
+                {
+                    RemoveStray(realPaths, copy, actual);
+                    return false;
+                }
+
+                copy.Write(item.Original);
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    // Deletes the empty file the backup created at a place it must not write to (at its real path, read from its
+    // handle): it is unlinked through its folder's handle while still open, and only when that entry is still this
+    // file. Best effort: the backup has failed either way.
+    private static void RemoveStray(RealPathReader realPaths, FileStream copy, string path)
+    {
+        try
+        {
+            realPaths.RemoveCreated(copy.SafeFileHandle, path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best effort: the backup has failed either way.
+        }
+    }
+
+    // True when path or a folder between root and it is a link (also a dangling one).
+    private static bool HasLink(string root, string path)
+    {
+        string current = path;
+        while (current.Length > root.Length)
+        {
+            if (new FileInfo(current).LinkTarget is not null)
+            {
+                return true;
+            }
+
+            current = Path.GetDirectoryName(current)!;
+        }
+
+        return false;
+    }
+
+    // The note's bytes when they are still the ones opened was read from and are strict UTF-8 (an optional UTF-8 BOM,
+    // then no invalid byte), so decoding and the save's UTF-8 encoding give back every byte but the changed ones;
+    // otherwise null.
+    private static byte[]? StrictUtf8Original(NoteInfo note, EditableNote opened)
     {
         byte[] raw = BoundedFile.Read(note.Path, NoteStore.MaxEditBytes);
+        return SameStrictUtf8(raw, opened) ? raw : null;
+    }
+
+    // True when the note's bytes are still the ones opened was read from and are strict UTF-8 (an optional UTF-8 BOM,
+    // then no invalid byte), so decoding and the save's UTF-8 encoding give back every byte but the changed ones.
+    private static bool SameStrictUtf8(byte[] raw, EditableNote opened)
+    {
         if (EditableNote.Hash(raw) != opened.Version)
         {
             return false;
@@ -282,11 +523,12 @@ internal static class TodoMarkerConversion
     }
 
     // The record of the run; a failed write leaves no record, so the next start runs again (and finds nothing left).
-    private static void WriteRecord(string root, string record, DateTime utc, int lines, int notes, int skipped)
+    private static void WriteRecord(
+        string root, string record, string recordName, DateTime utc, int lines, int notes, int skipped)
     {
         string body = string.Create(
             CultureInfo.InvariantCulture,
-            $"todo-braces\nconverted: {utc.ToUniversalTime():yyyy-MM-ddTHH:mm:ssZ}\nlines: {lines}\nnotes: {notes}\nskipped: {skipped}\n");
+            $"{recordName}\nconverted: {utc.ToUniversalTime():yyyy-MM-ddTHH:mm:ssZ}\nlines: {lines}\nnotes: {notes}\nskipped: {skipped}\n");
         try
         {
             PrivateFile.CreateFolder(Path.Combine(root, FolderName));

@@ -654,7 +654,7 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         Assert.Equal("false", OpenButton(cut).GetAttribute("aria-expanded"));
     }
 
-    // AC-7: off today the bar ends in Today (Back to today); a click shows today and the button goes.
+    // AC-7 (job 603): off today Today (Back to today) sits last in the section, the bar is unchanged; a click shows today and the button goes.
     [Fact]
     public async Task BarToday_OffToday_BackToToday()
     {
@@ -666,7 +666,12 @@ public sealed class DayAppointmentsPanelTests : IDisposable
 
         await StaleClick.ClickAsync(cut, ".day-appointments button.day-prev");
         WaitForItems(cut, 2);
-        Assert.Equal(["day-prev", "day-appointments-day", "day-next", "day-today"], BarChildren(cut));
+        Assert.Equal(["day-prev", "day-appointments-day", "day-next"], BarChildren(cut));
+        Assert.Empty(cut.FindAll(".day-appointments-bar .day-today"));
+        IElement last = cut.Find("section.day-appointments").LastElementChild!;
+        Assert.Contains("day-today", last.ClassList);
+        Assert.Single(cut.FindAll("section.day-appointments .day-today"));
+        Assert.True(cut.Find(".appointment-items").CompareDocumentPosition(last).HasFlag(AngleSharp.Dom.DocumentPositions.Following));
         IElement back = cut.Find(".day-appointments button.day-today");
         Assert.Equal(("button", "Today", "Back to today"), (back.GetAttribute("type"), back.TextContent, back.GetAttribute("title")));
 

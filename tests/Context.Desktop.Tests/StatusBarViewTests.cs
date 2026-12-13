@@ -148,6 +148,64 @@ public sealed class StatusBarViewTests : IDisposable
         Assert.Equal("Saved.", bar.Find("p.main-status.cut").TextContent);
     }
 
+    // 618 AC-3: the recovery warning's text keeps two adjacent spaces, with nothing before or after it.
+    [Fact]
+    public void View_Recovery_KeepsConsecutiveSpaces()
+    {
+        data.CreateState();
+        IRenderedComponent<StatusBarView> bar = data.Bunit.Render<StatusBarView>();
+        string text = "Readable history may remain: /tmp/Notes  store/.history/Plan/x.md";
+
+        data.StatusBar.ShowRecovery(text, "red", []);
+
+        bar.WaitForAssertion(() => Assert.Single(bar.FindAll("footer.status-bar.recovery")), Wait);
+        string shown = bar.Find("p.main-status.recovery-status").TextContent;
+        Assert.Equal(text, shown);
+        Assert.Contains("/tmp/Notes  store/.history/Plan/x.md", shown, StringComparison.Ordinal);
+    }
+
+    // 618 AC-1, AC-2: the recovery warning keeps every space (pre-wrap) and still wraps long paths; no rule whose
+    // selector names recovery-status sets white-space to anything else (rules inside @media included).
+    [Fact]
+    public void AppCss_RecoveryStatus_KeepsSpacesAndWraps()
+    {
+        string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+
+        string block = Block(css, "\n.status-bar .recovery-status {");
+        Assert.Contains("white-space: pre-wrap;", block, StringComparison.Ordinal);
+        Assert.Contains("overflow-wrap: anywhere;", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("white-space: normal;", block, StringComparison.Ordinal);
+
+        int rules = 0;
+        int start = 0;
+        for (int open = css.IndexOf('{'); open >= 0; open = css.IndexOf('{', open + 1))
+        {
+            // The selector runs from the previous brace (or comment end) to this one; the body to the next brace.
+            string selector = css[start..open];
+            int comment = selector.LastIndexOf("*/", StringComparison.Ordinal);
+            selector = comment >= 0 ? selector[(comment + 2)..] : selector;
+            int next = css.IndexOfAny(['{', '}'], open + 1);
+            string body = css[(open + 1)..(next < 0 ? css.Length : next)];
+            if (selector.Contains("recovery-status", StringComparison.Ordinal))
+            {
+                rules++;
+                foreach (string declaration in body.Split(';'))
+                {
+                    string[] parts = declaration.Split(':', 2);
+                    if (parts.Length == 2 && parts[0].Trim() == "white-space")
+                    {
+                        Assert.Equal("pre-wrap", parts[1].Trim());
+                    }
+                }
+            }
+
+            // After a nested '{' (an @media block) the next selector starts right after this brace.
+            start = next < 0 || css[next] == '{' ? open + 1 : next + 1;
+        }
+
+        Assert.True(rules >= 1);
+    }
+
     // AC-7: the bar is fixed at the bottom, and .layout leaves its height free through the same variable.
     [Fact]
     public void AppCss_BarFixedAtTheBottom_LayoutReservesItsHeight()

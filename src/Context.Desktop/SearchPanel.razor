@@ -5,7 +5,7 @@
    match a tag filter (DesktopState.TagFilter); clicking a note, or Return on it, opens it. Arrow keys move between the
    input and the result buttons (one roving tab stop). The input runs another search on Return; the shown search can
    be saved under a name (DesktopActions.SaveSearch). Job 379: #<n> searches work item n; the From and To date boxes
-   limit the notes and the Times bookings (section.search-times, below the note hits) to a range. It reloads whenever
+   limit the notes to a range. It reloads whenever
    the state changes. *@
 
 <section class="page search-panel" aria-label="Notes containing this text">
@@ -88,7 +88,7 @@
             {
                 <p class="red" role="status">Can't read the search index.</p>
             }
-            else if (textView.Hits.Count == 0 && textView.Times.Count == 0)
+            else if (textView.Hits.Count == 0)
             {
                 <p class="grey" role="status">No notes contain @DesktopText.OneLine(current.Trim()).</p>
             }
@@ -129,42 +129,6 @@
                         <p class="grey more">@More(textView.Hits.Count)</p>
                     }
                 }
-            }
-            @if (textView.TimesKind == WorkItemTimesKind.Unlistable)
-            {
-                <p class="red" role="status">Can't read Times' folder.</p>
-            }
-            @if (textView.TimesSkipped > 0)
-            {
-                <p class="red" role="status">Skipped @(textView.TimesSkipped.ToString(CultureInfo.InvariantCulture)) unreadable Times day file(s).</p>
-            }
-            @if (textView.Times.Count > 0)
-            {
-                <section class="search-times" aria-label="Times bookings">
-                    <ul>
-                        @foreach (TimesSearchHit booking in textView.Times.Take(MaxRows))
-                        {
-                            string names = DesktopText.OneLine(string.Join(", ", booking.Names));
-                            <li>
-                                <span class="date grey">@DesktopText.OneLine(booking.Date.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture))</span>
-                                @if (booking.WorkItem is { } item)
-                                {
-                                    <span class="item">@DesktopText.OneLine("#" + item.ToString(CultureInfo.InvariantCulture))</span>
-                                }
-                                <span class="names cut" title="@names">@names</span>
-                                <span class="total">@DesktopText.OneLine(DayEnd.FormatDuration(booking.Total))</span>
-                                @if (booking.Open)
-                                {
-                                    <span class="open grey"> (open)</span>
-                                }
-                            </li>
-                        }
-                    </ul>
-                    @if (textView.Times.Count > MaxRows)
-                    {
-                        <p class="grey more">@More(textView.Times.Count)</p>
-                    }
-                </section>
             }
         }
     }
@@ -258,24 +222,12 @@
     internal static string CountText(int count) =>
         count == 1 ? "1 note found" : $"{count.ToString(CultureInfo.InvariantCulture)} notes found";
 
-    // 379: the count line of a text search; the bookings part only when Times' folder was read.
-    internal static string CountText(SearchView view)
-    {
-        string notes = CountText(view.Hits.Count);
-        if (view.TimesKind != WorkItemTimesKind.Read)
-        {
-            return notes;
-        }
-
-        int count = view.Times.Count;
-        return count == 1
-            ? $"{notes}, 1 booking found"
-            : $"{notes}, {count.ToString(CultureInfo.InvariantCulture)} bookings found";
-    }
+    // 379: the count line of a text search.
+    internal static string CountText(SearchView view) => CountText(view.Hits.Count);
 
     /// <summary>
     /// True when the trimmed text is a work item query, <c>#&lt;n&gt;</c> (<see cref="WorkItemParser.TryParseNumber"/>
-    /// after the <c>#</c>): it is searched as text (notes and Times bookings), never as a tag filter.
+    /// after the <c>#</c>): it is searched as text, never as a tag filter.
     /// </summary>
     internal static bool IsWorkItemQuery(string text) => SearchView.IsWorkItemQuery(text, out _);
 

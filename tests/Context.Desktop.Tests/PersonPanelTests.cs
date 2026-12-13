@@ -363,7 +363,7 @@ public sealed class PersonPanelTests : IDisposable
     {
         data.WriteNote("people", "# people\n");
         data.WriteFile(Path.Combine("people", "Ann Lee.md"), "# Ann Lee\naliases:: Ann\n");
-        data.WriteNote("Plan", "# Plan\r\n- [ ] next: @[Ann Lee] budget\r\nnext: @[Ann] hiring\r\n");
+        data.WriteNote("Plan", "# Plan\r\n- LATER next: @[Ann Lee] budget\r\nnext: @[Ann] hiring\r\n");
         data.WriteNote("Other", "next: @[Bob] travel\n");
         data.AddTodo("waiting: @[Ann Lee] contract", DesktopFixture.Today);
         await data.RefreshAsync();
@@ -390,7 +390,7 @@ public sealed class PersonPanelTests : IDisposable
         Assert.Empty(cut.FindAll("p.topic-result"));
         Assert.Equal(string.Empty, data.StatusBar.Text);
         Assert.Equal(
-            "# Plan\r\n- [x] next: @[Ann Lee] budget\r\nnext: @[Ann] hiring\r\n",
+            "# Plan\r\n- DONE next: @[Ann Lee] budget\r\nnext: @[Ann] hiring\r\n",
             File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
     }
 
@@ -398,7 +398,7 @@ public sealed class PersonPanelTests : IDisposable
     [Fact]
     public async Task Render_NoTopics_NoSection()
     {
-        data.WriteNote("Plan", "@[Ann Lee] and next: @[Bob] travel\n- [x] next: @[Ann Lee] done\n");
+        data.WriteNote("Plan", "@[Ann Lee] and next: @[Bob] travel\n- DONE next: @[Ann Lee] done\n");
         await data.RefreshAsync();
 
         IRenderedComponent<PersonPanel> cut = Render("Ann Lee");
@@ -493,7 +493,7 @@ public sealed class PersonPanelTests : IDisposable
     public async Task Render_NoteTodos_BetweenOpenAndDone()
     {
         WriteAnna();
-        data.WriteNote("Meet", "# Meet\n- { } plan @[Anna] with @[Bob]\n- { } call @[Anna] due:2026-11-02\n- { } only @[Bob]\n");
+        data.WriteNote("Meet", "# Meet\n- GLATER plan @[Anna] with @[Bob]\n- GLATER call @[Anna] due:2026-11-02\n- GLATER only @[Bob]\n");
         data.AddTodo("Ask @[Anna]", DesktopFixture.Today);
         data.AddTodo("Thank @[Anna]", DesktopFixture.Today.AddDays(-4));
         await data.RefreshAsync();
@@ -525,7 +525,7 @@ public sealed class PersonPanelTests : IDisposable
     public async Task Render_NoNoteTodos_NoSection()
     {
         WriteAnna();
-        data.WriteNote("Meet", "- { } only @[Bob]\n- {x} done @[Anna]\n");
+        data.WriteNote("Meet", "- GLATER only @[Bob]\n- GDONE done @[Anna]\n");
         await data.RefreshAsync();
 
         IRenderedComponent<PersonPanel> cut = Render("Anna");
@@ -545,7 +545,7 @@ public sealed class PersonPanelTests : IDisposable
     public async Task Click_NoteTodo_NoteOpens_MentionOpensPerson()
     {
         data.WriteNote("Plans", "# Plans\n");
-        data.WriteFile(Path.Combine("Plans", "Q4 meeting.md"), "- { } ask @[ Bob  Berg ] about @[Anna]\n");
+        data.WriteFile(Path.Combine("Plans", "Q4 meeting.md"), "- GLATER ask @[ Bob  Berg ] about @[Anna]\n");
         await data.RefreshAsync();
         List<string> opened = [];
         List<string> people = [];
@@ -583,7 +583,7 @@ public sealed class PersonPanelTests : IDisposable
     public async Task Render_OwnPageNoteTodo_RowNotGreyLine_OneLine()
     {
         data.WriteNote("people", "# people\n");
-        data.WriteFile(Path.Combine("people", "Carl.md"), "# Carl\n- { } call @[Carl] <b>soon</b>\u0007\tnow\n");
+        data.WriteFile(Path.Combine("people", "Carl.md"), "# Carl\n- GLATER call @[Carl] <b>soon</b>\u0007\tnow\n");
         await data.RefreshAsync();
 
         IRenderedComponent<PersonPanel> cut = Render("Carl");

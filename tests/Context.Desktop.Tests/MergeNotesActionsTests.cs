@@ -247,7 +247,75 @@ public sealed class MergeNotesActionsTests : IDisposable
         Assert.Equal(before, Files());
     }
 
-    // AC-5, AC-6, AC-7: the texts.
+    // 615 AC-1: when the second Keep of the source fails after the target was saved, the source stays with the edit
+    // made during the merge, the target holds the merged text and no other note's links change.
+    [Fact]
+    public async Task MergeNotes_SecondKeepFails_SourceKept()
+    {
+        data.WriteNote("New", "n\n");
+        data.WriteNote("Old", "o\n");
+        data.WriteNote("Top", "[[Old]]\n");
+        await data.RefreshAsync();
+        string history = Path.Combine(data.Root, ".history", "Old");
+        string aside = Path.Combine(data.Root, ".history-aside", "Old");
+        data.Actions!.AfterMergeTargetSaved = () =>
+        {
+            File.WriteAllText(Path.Combine(data.Root, "Old.md"), "edited\n");
+            Directory.CreateDirectory(Path.GetDirectoryName(aside)!);
+            Directory.Move(history, aside);
+            File.WriteAllText(history, "in the way");
+        };
+
+        ActionResult result = await data.Actions.MergeNotes("New", "Old", new Confirmation());
+
+        Assert.Equal((ActionKind.Failed, ActionReason.SourceKept), (result.Kind, result.Reason));
+        Assert.Equal("Merged Old into New, but can't keep the history of Old, so Old was not removed.", result.Text);
+        Assert.Equal("New", result.Name);
+        Assert.Equal("edited\n", Read("Old.md"));
+        Assert.Equal("n\n\no\n", Read("New.md"));
+        Assert.Equal("[[Old]]\n", Read("Top.md"));
+        string[] versions = Directory.GetFiles(aside);
+        Assert.Single(versions);
+        Assert.Equal("o\n", File.ReadAllText(versions[0]));
+    }
+
+    // 615 AC-2: a source that is gone after the target was saved is the same SourceKept result; nothing is deleted.
+    [Fact]
+    public async Task MergeNotes_SourceGoneAfterSave_SourceKept()
+    {
+        data.WriteNote("New", "n\n");
+        data.WriteNote("Old", "o\n");
+        await data.RefreshAsync();
+        data.Actions!.AfterMergeTargetSaved = () => File.Delete(Path.Combine(data.Root, "Old.md"));
+
+        ActionResult result = await data.Actions.MergeNotes("New", "Old", new Confirmation());
+
+        Assert.Equal((ActionKind.Failed, ActionReason.SourceKept), (result.Kind, result.Reason));
+        Assert.Equal("Merged Old into New, but can't keep the history of Old, so Old was not removed.", result.Text);
+        Assert.Equal("New", result.Name);
+        Assert.Equal("n\n\no\n", Read("New.md"));
+    }
+
+    // 615 AC-3: a source edited during the merge whose second Keep works is merged as before, with both versions kept.
+    [Fact]
+    public async Task MergeNotes_SourceEditedDuringMerge_KeepsBothVersions()
+    {
+        data.WriteNote("New", "n\n");
+        data.WriteNote("Old", "o\n");
+        await data.RefreshAsync();
+        data.Actions!.AfterMergeTargetSaved = () => File.WriteAllText(Path.Combine(data.Root, "Old.md"), "edited\n");
+
+        ActionResult result = await data.Actions.MergeNotes("New", "Old", new Confirmation());
+
+        Assert.Equal((ActionKind.Done, ActionReason.None, "Merged Old into New."), (result.Kind, result.Reason, result.Text));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Old.md")));
+        Assert.Equal("n\n\no\n", Read("New.md"));
+        Assert.Equal("o\n", Read(".history/Old/" + Id + ".md"));
+        Assert.Equal("edited\n", Read(".history/Old/" + Id + "-1.md"));
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(data.Root, ".history", "Old")).Length);
+    }
+
+    // AC-5, AC-6, AC-7: the texts (615 AC-5: the SourceKept text).
     [Fact]
     public void Texts()
     {
@@ -262,6 +330,9 @@ public sealed class MergeNotesActionsTests : IDisposable
         Assert.Equal(
             "Merged S into T, but links in 3 notes couldn't be updated: a, b, c.",
             DesktopActions.MergeLinksLeftText("S", "T", ["a", "b", "c"]));
+        Assert.Equal(
+            "Merged S into T, but can't keep the history of S, so S was not removed.",
+            DesktopActions.MergeSourceKeptText("S", "T"));
     }
 
     // Plan (BOM, CRLF, trailing blank lines, a link to Plan old) and Plan old (BOM, self-link); A links to Plan old

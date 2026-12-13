@@ -30,7 +30,7 @@ public sealed class SavedSearchActionsTests : IDisposable
             [("Work", "#work"), ("Open job1234", "#job1234 and not #done")],
             Stored().Select(s => (s.Name, s.Query)).ToArray());
         Assert.Contains("\"theme\": \"dark\"", File.ReadAllText(SettingsPath), StringComparison.Ordinal);
-        Assert.Equal(new DateOnly(2026, 10, 28), new SettingsStore(data.Root).ReadDayEnd().Moved);
+        Assert.Contains("\"moved\": \"2026-10-28\"", File.ReadAllText(SettingsPath), StringComparison.Ordinal);
         Assert.True(data.State.Builds > builds);
         Assert.Equal(["Work", "Open job1234"], data.State.Snapshot!.SavedSearches.Select(s => s.Name).ToArray());
     }
@@ -104,7 +104,6 @@ public sealed class SavedSearchActionsTests : IDisposable
     [InlineData("[]")]
     [InlineData("{\"savedSearches\":{}}")]
     [InlineData("{\"savedSearches\":[{\"name\":\"a\"}]}")]
-    [InlineData("{\"dayEnd\":{\"moved\":5}}")]
     public async Task Save_BrokenFile_Failed_Unchanged(string json)
     {
         WriteSettings(json);

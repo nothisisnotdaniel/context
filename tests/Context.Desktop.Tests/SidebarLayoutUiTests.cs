@@ -108,8 +108,14 @@ public sealed class SidebarLayoutUiTests : IDisposable
             Assert.Equal(region, toggle.GetAttribute("aria-controls"));
             Assert.Equal(string.Empty, toggle.TextContent.Trim());
             Assert.NotNull(toggle.QuerySelector("svg[aria-hidden='true']"));
+            Assert.Equal(side == "right", toggle.QuerySelector("polyline") is not null);
             Assert.Equal(regionClass, cut.Find("#" + region).ClassName);
         }
+
+        // 608 AC-4: the left toggle is the icon strip's first button; the left aside has no head of its own.
+        Assert.True(cut.Find("nav.activity-strip").Children[0].ClassList.Contains("left-toggle"));
+        Assert.Empty(cut.FindAll(".notes-region .sidebar-head"));
+        Assert.Empty(cut.FindAll(".notes-region .left-toggle"));
     }
 
     // 490 AC-4: a click collapses the side: only the toggle shows, the panels stay mounted under hidden, the separator
@@ -264,7 +270,8 @@ public sealed class SidebarLayoutUiTests : IDisposable
         }
     }
 
-    // 490 AC-6: Enter collapses the side and focuses its toggle; other keys do nothing.
+    // 490 AC-6: Enter collapses the side and focuses its toggle; other keys do nothing. 608 AC-4: the left toggle is
+    // the one in the icon strip, and the collapsed panel stays mounted under hidden.
     [Theory]
     [InlineData("left")]
     [InlineData("right")]
@@ -286,6 +293,13 @@ public sealed class SidebarLayoutUiTests : IDisposable
             .GetValue(cut.Instance)!;
         JSRuntimeInvocation focus = data.JsCalls().Last(i => i.Identifier.EndsWith(".focus", StringComparison.Ordinal));
         Assert.Equal(toggle.Id, ((ElementReference)focus.Arguments[0]!).Id);
+        if (side == "left")
+        {
+            Assert.Single(cut.FindAll("nav.activity-strip > button.sidebar-toggle.left-toggle"));
+            Assert.Single(cut.FindAll(".left-toggle"));
+            Assert.True(cut.Find("#left-sidebar .sidebar-panels").HasAttribute("hidden"));
+            Assert.Single(cut.FindComponents<NotesPanel>());
+        }
     }
 
     // 490 AC-7: a failed or refused save shows the red status line and keeps the layout for the session; the next
@@ -297,7 +311,7 @@ public sealed class SidebarLayoutUiTests : IDisposable
     {
         data.WriteFile(
             SettingsStore.FileName,
-            state == "broken" ? "{\"dayEnd\":{\"moved\":5}}" : "{\"padding\":\"" + new string('x', 65_516) + "\"}");
+            state == "broken" ? "{\"savedSearches\":5}" : "{\"padding\":\"" + new string('x', 65_516) + "\"}");
         byte[] before = File.ReadAllBytes(SettingsPath);
         IRenderedComponent<Main> cut = await RenderSettledAsync();
 

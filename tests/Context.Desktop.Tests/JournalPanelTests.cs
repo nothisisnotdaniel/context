@@ -783,8 +783,9 @@ public sealed class JournalPanelTests : IDisposable
         output.WriteLine("Recovery markup " + status.OuterHtml + paths.OuterHtml);
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         ICssStyleSheet sheet = new CssParser().ParseStyleSheet(css);
+        // 618: the warning wraps and keeps every space in a path (pre-wrap), never cut.
         Assert.Contains(sheet.Rules.OfType<ICssStyleRule>(), rule => rule.Selector.Match(status)
-            && rule.Style.GetPropertyValue("white-space") == "normal");
+            && rule.Style.GetPropertyValue("white-space") == "pre-wrap");
     }
 
     [Fact]

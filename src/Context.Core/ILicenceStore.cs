@@ -1,9 +1,11 @@
 namespace Context;
 
 /// <summary>
-/// Keeps the one Suite Pro licence key in the OS credential store, so Context and Times share it (the same item as
-/// Times' <c>ILicenceStore</c>). Failures throw <see cref="LicenceStoreException"/> with a fixed message that never
-/// holds the key. Tests inject a fake, so no test touches a real store; <c>Program.cs</c> picks the real one.
+/// Keeps the one Context Pro licence key in an OS credential store item (job 634; before it, the old licence item
+/// <see cref="LicenceStoreNames.OldMacService"/> / <see cref="LicenceStoreNames.OldWindowsTarget"/>, which
+/// <see cref="LicenceMove"/> moves once at start). Failures throw <see cref="LicenceStoreException"/> with a fixed
+/// message that never holds the key. Tests inject a fake, so no test touches a real store; <c>Program.cs</c> picks the
+/// real one.
 /// </summary>
 internal interface ILicenceStore
 {
@@ -23,17 +25,23 @@ internal interface ILicenceStore
     public bool Delete();
 }
 
-/// <summary>The names of the shared licence item, the same as Times' <c>LicenceStore</c> constants.</summary>
+/// <summary>The names of the Context Pro licence item, and of the old licence item a licence is moved from.</summary>
 internal static class LicenceStoreNames
 {
     /// <summary>The macOS Keychain service of the generic password that holds the key.</summary>
-    public const string MacService = "Suite Pro licence";
+    public const string MacService = "Context Pro licence";
+
+    /// <summary>The macOS Keychain service of the old item (read and deleted only by the move).</summary>
+    public const string OldMacService = "Suite Pro licence";
 
     /// <summary>The macOS Keychain account of that item.</summary>
     public const string MacAccount = "key";
 
     /// <summary>The Windows Credential Manager target that holds the key.</summary>
-    public const string WindowsTarget = "Suite/ProLicence";
+    public const string WindowsTarget = "Context/ProLicence";
+
+    /// <summary>The Windows Credential Manager target of the old item (read and deleted only by the move).</summary>
+    public const string OldWindowsTarget = "Suite/ProLicence";
 
     /// <summary>The Windows Credential Manager user name of that credential.</summary>
     public const string WindowsUserName = "key";

@@ -78,9 +78,7 @@ text needs at least 3 and at most 200 characters. Sensitive notes are never sear
 
 `context search '#1234'` lists the notes that mention work item 1234 (not `#12345`), with the first line that does;
 `#7` works too. `--from 2026-10-01` and `--to 2026-10-31` (both inclusive, each at most once) keep only the notes
-last changed in that range, and `--times` adds the matching Times bookings as `times<TAB>2026-10-05<TAB>#1234<TAB>Work<TAB>1:30`
-rows (for text, every booking whose checkpoint name contains it). The desktop Search page shows the bookings below the
-notes and has From and To date boxes. Times' day files are only read.
+last changed in that range. The desktop Search page has the same From and To date boxes.
 
 ### Decision log
 
@@ -137,9 +135,9 @@ is and never changed. In the desktop app, `/today` in the command palette opens 
 named after its date and title (for example `2026-10-29 Review Q4 plan`). When it doesn't exist yet it is created first,
 tagged `#meeting`, with the appointment's title, time, location and attendees; an existing note is printed as it is and
 never changed. A new note also gets the still-open points of the same meeting's previous note (its open
-`- { }` todos and `- [ ]` checkboxes, and the lines under an `Open points` heading) under `## From last time`, with a link to that note; the
+`- GLATER` todos and `- LATER` checkboxes, and the lines under an `Open points` heading) under `## From last time`, with a link to that note; the
 previous note is only read, never changed. A new note has empty `## Notes`, `## Decisions` and `## Actions` sections;
-a todo you write under Actions (`- { } Send minutes`) shows up in `context todos` like any other note todo. In the
+a todo you write under Actions (`- GLATER Send minutes`) shows up in `context todos` like any other note todo. In the
 desktop app, `/meeting 2` in the command palette opens the same note (numbered as `context current` numbers them).
 
 You don't need the number: `context meeting` alone picks the appointment that is running now, or else the next one
@@ -147,30 +145,22 @@ today; `context meeting 14:00` picks the one running at 14:00, and `context meet
 `review` (ignoring case) or else contains it. `/meeting`, `/meeting 14:00` and `/meeting review` do the same in the
 desktop app.
 
-To book the meeting in Times as well, add `--book`: `context meeting --book` prints the note and then runs
-`tm checkpoint <start time> <title>`, with `#<position>` when the note's first work item (`#1234` or `AB#1234`) is on
-Times' quicklist, and prints `Booked 10:00 Sprint review in Times.`. In the desktop app, a newly created meeting note
-asks `Book Sprint review at 10:00 in Times?` instead; nothing is booked unless you choose `Book`. All-day appointments
-are never booked.
-
 To carry one point over without moving it under `Open points`, mark its checkbox `- [>]`: right-click the box in the
 editor, or press Ctrl+Alt+N (Cmd+Option+N on a Mac) with the caret in the line, and do the same again to take the mark
-off. The box shows an arrow, and the next note lists the point as an open `- [ ]` checkbox. A `- [>]` line stays in its
+off. The box shows an arrow, and the next note lists the point as an open `- LATER` checkbox. A `- [>]` line stays in its
 note like any checkbox: no todo view lists it.
 
 ### Day's end
 
-`context dayend` writes the day's worked hours from the Times app into today's daily note (a `## Worked` section) and
-moves the todos due today or earlier to tomorrow, listing them in both daily notes. `context dayend 2026-11-14` closes
-that day instead. Times' data folder is `TIMES_DATA_DIR` when set (an absolute path), else `Times` in the app data
-folder; it is only read. In the desktop app, `End the day` is the first item of the More actions menu (the three dots)
-while today's note is open, and the app closes the day by
-itself after you book your leaving in Times (the todos move once, at a leaving at 17:00 or later).
+`context dayend` moves the todos due today or earlier to tomorrow, listing them in both daily notes (`## Moved to
+tomorrow` and `## Moved from <date>`). `context dayend 2026-11-14` closes that day instead. A `## Worked` section an
+older version wrote stays as it is. In the desktop app, `End the day` is the first item of the More actions menu (the
+three dots) while today's note is open; nothing closes the day by itself.
 
 ### Standup
 
-`context standup` prints a standup to paste into a chat, in three blocks: `Yesterday (<date>)` with the last workday's
-Times bookings (the latest of the last 7 days with bookings) and the todos done since then, `Today` with today's
+`context standup` prints a standup to paste into a chat, in three blocks: `Yesterday (<date>)` with the todos done on
+the last workday (the latest Monday to Friday before today) as `- Done:` lines, or `- Nothing logged.`, `Today` with today's
 appointments and due todos, and `Blocked` with every open waiting-for todo and its follow-up date. It only reads.
 In the desktop app, `Standup` (right after `End the day` in the More actions menu of today's note) and `/standup`
 write the same text into today's daily note as a `## Standup` section, replacing an earlier one.
@@ -262,26 +252,41 @@ sensitive note can't be shared, just as it can't be exported: it is never writte
 
 ### Todos inside notes
 
-Write an action item as a todo line anywhere in a note: `- { } call Anna due:2026-11-20` (`*` or `+`
-instead of `-` and indenting work too; the `due:yyyy-MM-dd` word is optional and can stand anywhere in the line).
-A `- [ ] text` line is a plain checkbox that stays in its note: no todo view lists it. In the editor a todo's line
-has a blue tint and a small dot after its box, a checkbox's line a grey one; typing `- { } ` or `- [ ] ` (or
-`{x}` / `[x]`) at the start of a line makes that kind of item at once. A `- [>]` checkbox is carried to the next
-meeting (see Meeting notes): right-click an open checkbox's box or press Ctrl+Alt+N (Cmd+Option+N on a Mac) to mark it,
-or type `- [>] `; ticking it makes it `- [x]`.
+Todos use Logseq's keywords. Write an action item as a todo line anywhere in a note:
+`- GLATER call Anna due:2026-11-20` (the `G` makes it global; `*` or `+` instead of `-` and indenting work too; the
+`due:yyyy-MM-dd` word is optional and can stand anywhere in the line). `- GNOW text` is a todo you are working on, and
+`- GDONE text` a done one. A `- LATER text` line (`- NOW`, `- DONE`) is a plain checkbox that stays in its note: no
+todo view lists it. In the editor a todo's line has a blue tint and a small dot after its box, a checkbox's line a grey
+one, and a NOW item a half-filled box; typing `- GLATER ` or `- LATER ` (or another keyword, or the old `- { } ` /
+`- [ ] `) at the start of a line makes that kind of item at once. Ticking writes `DONE`/`GDONE`, unticking
+`LATER`/`GLATER`, and Ctrl+Enter (Cmd+Enter on a Mac) cycles LATER, NOW, DONE. A `- [>]` checkbox is carried to the
+next meeting (see Meeting notes): right-click an open checkbox's box or press Ctrl+Alt+N (Cmd+Option+N on a Mac) to
+mark it, or type `- [>] `; ticking it makes it `- DONE`. An imported file's todo lines (`TODO`, `[ ]`, `DOING` and
+the others) all become global todos.
 The todo sidebar and `context todos` list it with the todos from `todos.json`, sorted by its due date (on the same
 date the `todos.json` todos first; todos without a date last), with the note's name; in the app the name opens the
 note. `context todos` prints such a todo as `2026-11-20\tcall Anna\tMeeting` (`-` as the date when it has none).
-Ticking it in the sidebar (after `Mark this todo done?`) or `context todo done call Anna` writes `- {x}` into that
+Ticking it in the sidebar (after `Mark this todo done?`) or `context todo done call Anna` writes `- GDONE` into that
 line of the note, and only when the line is still exactly as it was listed; otherwise nothing is written and you see
-`The todo's line in <note> changed. Open the note and tick it there.` Ticking `{x}` in the note itself removes it
-from the list. Lines in code blocks, sensitive notes and numbered lists (`1. { }`) are not listed.
+`The todo's line in <note> changed. Open the note and tick it there.` Ticking it in the note itself removes it
+from the list. Lines in code blocks, sensitive notes and numbered lists (`1. GLATER`) are not listed.
 
-Before this version note todos were written `- [ ] text`. The first start of the app or the first todo command of
-the command-line tool rewrites every such line once (`- [ ]` to `- { }`, `- [x]` to `- {x}`; only those three
-characters change, and the old note stays in its history) and reports `Changed <n> todo line(s) in <m> note(s) to
+Before this version note todos were written `- [ ] text`. The first start of the app rewrites every such line once
+(`- [ ]` to `- { }`, `- [x]` to `- {x}`; only those three characters change, and the old note stays in its history)
+and reports `Changed <n> todo line(s) in <m> note(s) to
 - { }.`. A note it can't convert keeps its text and is named: `Can't convert the todos in <note>.` The file
 `.migrations/todo-braces` in the Context folder records the run, so a `- [ ]` written later stays a checkbox.
+Right after it, the same start moves every box to Logseq's keywords once (`[ ]` to `LATER`, `[x]` to `DONE`,
+`{ }` to `GLATER`, `{x}` to `GDONE`; `[>]` stays) and reports `Changed <n> todo line(s) in <m> note(s) to
+Logseq notation. Originals in .migrations/todo-logseq-backup/; delete that folder once you're happy with the
+result.`; `.migrations/todo-logseq` records that run. Before it changes a note, it copies the note as it was into
+`.migrations/todo-logseq-backup/` in the Context folder, under the same path (only the notes it changes). If a copy
+fails, it changes nothing, says so, and tries again on the next start. To undo the move, quit Context and copy the
+files in that folder back over your notes (for example
+`cp -R .migrations/todo-logseq-backup/. .` inside the Context folder); delete the folder once you no longer need it.
+The command-line tool never makes these changes: until the app has run once, its todo commands don't see the old
+lines and say on stderr `Some notes still have old todo boxes, which todo commands don't see. Open the Context app
+once to change them to Logseq notation.`
 
 ### Timed reminders
 
@@ -311,19 +316,19 @@ desktop app, `/donelog` shows it grouped by week, newest week first.
 
 ### Work items
 
-A work item from Times is referenced as `#1234` (digits only, so it is never a tag), or as `AB#1234` as Azure Boards
+A work item is referenced as `#1234` (digits only, so it is never a tag), or as `AB#1234` as Azure Boards
 writes it. Its page is the note `items/1234`:
-above its links it shows the notes, todos, people and meetings that mention `#1234`, the hours booked on it in Times
-(per ISO week and in total, read from Times' day files, never changed) and the commits whose message mentions it in
+above its links it shows the notes, todos, people and meetings that mention `#1234` and the commits whose message
+mentions it in
 the git repositories you list in Settings, under *Repository folders* (absolute paths, at most 20; stored as
 `"repositories"` in `settings.json`). `git` must be on the app's PATH.
 
-`context item 1234` prints the same sections as text (`Item #1234`, `Notes`, `Todos`, `People`, `Meetings`, `Hours`,
+`context item 1234` prints the same sections as text (`Item #1234`, `Notes`, `Todos`, `People`, `Meetings`,
 `Commits`), `context item 1234 --json` as one JSON object, and `context item 1234 --open` creates the page when it is
 missing and opens it in the desktop app (starting it when it isn't running; macOS and the installed Windows build).
 
 ```powershell
-(context item 1234 --json | ConvertFrom-Json).hours.totalMinutes
+(context item 1234 --json | ConvertFrom-Json).commits.Count
 ```
 
 ### Outlook
@@ -418,18 +423,15 @@ background. Type a line and press Enter:
 - `todo <yyyy-MM-dd|today|tomorrow> [HH:mm] <text>` or `todo every <weekday|day|month> <text>` adds a todo.
 - `note <text>` adds `- HH:mm <text>` to the end of today's note (created first when needed).
 - `capture <text>` adds the text to the inbox.
-- Any other line runs the Times tool `tm` with its words as arguments, for example `a`, `l`, `b`, `be`, `status`,
-  or `cp 1234 review`. A leading `times` or `tm` is left out. In a checkpoint, a work item from Times' project
-  quicklist is passed as its number in the list (`#2`).
+- Any other line runs nothing and shows `Type todo, note or capture.`.
 
 Tab completes the picked suggestion (↑/↓ pick), Esc or clicking elsewhere closes the bar. A result stays in red until
-you type again; a success closes the bar after a moment. The bar finds `tm` in `~/.dotnet/tools` first, then on
-`PATH`; Settings says when it isn't found. On Windows and Linux there is no command bar.
+you type again; a success closes the bar after a moment. On Windows and Linux there is no command bar.
 
 Manual check (the real hotkey and window can't run in tests): with the app running, press Control+Option+Space in
 another app; the bar opens centred and focused. Press it again: the same bar keeps focus. Control+Option+Shift+S
-still opens only the screen-area picker, and Control+Option+Space only the bar. With Times installed, `a`, `status`,
-`cp <work item> test` and `l` each show Times' answer; `todo today x`, `note x` and `capture x` show up in Context.
+still opens only the screen-area picker, and Control+Option+Space only the bar. `todo today x`, `note x` and
+`capture x` show up in Context; `status` shows `Type todo, note or capture.`.
 
 ### JSON output
 
@@ -450,8 +452,8 @@ plain ASCII; any JSON parser, `ConvertFrom-Json` included, reads them back.
 | `tags` | `{"tags":[{"tag":"work","count":2}]}` |
 | `tags <tag>` | `{"tag":"work","notes":["A"]}` |
 | `find <key> <value>` | `{"key":"role","value":"Bereichsleiter","notes":["people/Anna Schmidt"]}` |
-| `search <text>` | `{"query":"budget","results":[{"note":"A","line":3,"text":"Budget 2027"}],"times":[{"date":"2026-10-05","workItem":null,"names":["Budget"],"minutes":30,"open":false}]}` |
-| `current` | `{"today":"...","appointments":[{"start":"...","end":"...","allDay":false,"title":"ACME kickoff","location":null,"related":[{"name":"projects/ACME Rollout","tags":["acme"],"words":["acme"]}]}],"calendar":{...},"due":[...],"linkedNotes":[...],"times":{"arrival":"08:00","leaving":null,"leftMinutes":330,"checkpoint":{"workItem":1234,"name":"Review"}}}` (`times` is `null` without Times bookings today) |
+| `search <text>` | `{"query":"budget","results":[{"note":"A","line":3,"text":"Budget 2027"}]}` |
+| `current` | `{"today":"...","appointments":[{"start":"...","end":"...","allDay":false,"title":"ACME kickoff","location":null,"related":[{"name":"projects/ACME Rollout","tags":["acme"],"words":["acme"]}]}],"calendar":{...},"due":[...],"linkedNotes":[...]}` |
 | `review` | `{"from":"...","to":"...","changedNotes":[{"name":"A","modified":"..."}],"doneTodos":[{"due":"...","done":"...","text":"..."}],"overdue":[{"due":"...","text":"..."}],"appointments":[...],"calendar":{...}}` |
 
 PowerShell examples:
@@ -468,7 +470,6 @@ $todos | Where-Object { [datetime]$_.due -le (Get-Date).AddDays(7) } | ForEach-O
 $current = context current --json | ConvertFrom-Json
 $current.appointments | ForEach-Object { "$($_.start) $($_.title)" }
 if ($null -eq $current.due) { Write-Warning 'todos.json could not be read' }
-if ($current.times) { "Time left: $($current.times.leftMinutes) min" }
 
 # Meeting prep: the notes related to each of today's appointments
 $current.appointments | ForEach-Object { "$($_.title): $(($_.related | ForEach-Object { $_.name }) -join ', ')" }

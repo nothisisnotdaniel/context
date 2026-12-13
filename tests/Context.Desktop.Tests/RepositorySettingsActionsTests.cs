@@ -43,7 +43,7 @@ public sealed class RepositorySettingsActionsTests : IDisposable
     private void AssertOthersKept()
     {
         SettingsStore store = new SettingsStore(data.Root);
-        Assert.Equal(new DateOnly(2026, 10, 28), store.ReadDayEnd().Moved);
+        Assert.Contains("\"moved\": \"2026-10-28\"", File.ReadAllText(Path.Combine(data.Root, SettingsStore.FileName)), StringComparison.Ordinal);
         Assert.Equal([("Work", "#work")], store.ReadSavedSearches().Select(s => (s.Name, s.Query)).ToArray());
     }
 

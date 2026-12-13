@@ -326,6 +326,7 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
 
     // AC-10: inline code and code blocks use the monospace stack on --code-bg, the hljs classes are coloured through
     // --code-* variables, and every --code-* variable editor.css uses is defined in app.css's light and dark blocks.
+    // 575: and in both Cream blocks.
     [Fact]
     public void CodeColours_AreThemeVariables()
     {
@@ -344,6 +345,8 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
         string light = Block(app, ":root {");
         string dark = Block(app, "@media (prefers-color-scheme: dark) {");
         string chosenDark = Block(app, ":root[data-theme=\"dark\"] {");
+        string creamFrame = Block(app, ":root[data-theme=\"cream\"] {");
+        string creamCard = Block(app, ":root[data-theme=\"cream\"] .current-region,");
         List<string> used = Regex.Matches(editor, @"var\((--code-[a-z-]+)\)").Select(m => m.Groups[1].Value).Distinct().ToList();
         Assert.True(used.Count >= 9, string.Join(", ", used));
         foreach (string name in used)
@@ -351,17 +354,20 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
             Assert.Contains(name + ":", light, StringComparison.Ordinal);
             Assert.Contains(name + ":", dark, StringComparison.Ordinal);
             Assert.Contains(name + ":", chosenDark, StringComparison.Ordinal);
+            Assert.Contains(name + ":", creamFrame, StringComparison.Ordinal);
+            Assert.Contains(name + ":", creamCard, StringComparison.Ordinal);
         }
     }
 
     // The text of the first block that opens with start, up to its matching brace.
     // ---- 290: typing backticks, and text saved as typed (no escapes added) ----
 
-    // 290 AC-1: text typed through the input rules is saved character for character, with no backslash added.
+    // 290 AC-1: text typed through the input rules is saved character for character, with no backslash added. Since
+    // job 594 (AC-2) a typed _c_ is em and saves in the house style, *c*.
     [Theory]
     [InlineData("*a*")]
     [InlineData("**b**")]
-    [InlineData("_c_")]
+    [InlineData("_c_", "*c*")]
     [InlineData("a_b")]
     [InlineData("[x](y)")]
     [InlineData("[x]")]
@@ -374,10 +380,12 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
     [InlineData("a # b")]
     [InlineData("1)")]
     [InlineData("a ` b")]
-    [InlineData("x *a* **b** _c_ a_b [x](y) <http://a> &amp; \\ \\* | ~~~ # 1) ` end")]
-    public void Typed_SavedAsTyped(string typed)
+    [InlineData(
+        "x *a* **b** _c_ a_b [x](y) <http://a> &amp; \\ \\* | ~~~ # 1) ` end",
+        "x *a* **b** *c* a_b [x](y) <http://a> &amp; \\ \\* | ~~~ # 1) ` end")]
+    public void Typed_SavedAsTyped(string typed, string? saved = null)
     {
-        Assert.Equal(typed + "\n", TypedMd(typed));
+        Assert.Equal((saved ?? typed) + "\n", TypedMd(typed));
     }
 
     // 290 AC-2: text typed at a line start is not escaped, nor are the characters around typed text.
@@ -592,13 +600,14 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
         Assert.Equal([true], Keys(Item, "Tab").Handled);
     }
 
-    // 447 AC-5: outside code blocks the list keys and the paragraph behaviour are unchanged.
+    // 447 AC-5: outside code blocks the list keys are unchanged. 644 AC-2: in a plain paragraph Tab and Shift-Tab
+    // change nothing but are handled, so focus never moves on to a chip.
     [Fact]
-    public void Tab_OutsideCode_ListSinksAndLifts_ParagraphUnhandled()
+    public void Tab_OutsideCode_ListSinksAndLifts_ParagraphHandled()
     {
         Assert.Equal("- a\n  - b", Command("- a\n- ⟦b", "Tab"));
         Assert.Equal("- a\n- b", Command("- a\n  - ⟦b", "Shift-Tab"));
-        Assert.Equal([false, false], Keys("⟦x", "Tab", "Shift-Tab").Handled);
+        Assert.Equal([true, true], Keys("⟦x", "Tab", "Shift-Tab").Handled);
         Assert.Equal("x", Keys("⟦x", "Tab").Markdown);
     }
 
@@ -618,14 +627,15 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("```\n  a\n```", back.Markdown);
     }
 
-    // 447 AC-6: any other key in between restores indenting; Esc outside a code block sets nothing.
+    // 447 AC-6: any other key in between restores indenting; Esc outside a code block sets nothing (644 AC-2: Tab in
+    // a paragraph is handled). 644 AC-5: after Esc in a code block in a list, Tab is still left to the browser.
     [Fact]
     public void Escape_ThenOtherKey_RestoresIndent()
     {
         KeyResult other = Keys("```\n⟦a\n```", "Escape", "Left", "Tab");
         Assert.True(other.Handled[2]);
         Assert.Equal("```\n  a\n```", other.Markdown);
-        Assert.False(Keys("p⟦", "Escape", "Tab").Handled[1]);
+        Assert.True(Keys("p⟦", "Escape", "Tab").Handled[1]);
         KeyResult list = Keys("- a\n- ⟦b", "Escape", "Tab");
         Assert.True(list.Handled[1]);
         KeyResult inList = Keys("- ```\n  ⟦a\n  ```", "Escape", "Tab");

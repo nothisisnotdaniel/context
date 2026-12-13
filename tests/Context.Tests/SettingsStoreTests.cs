@@ -1,8 +1,9 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
 
 namespace Context.Tests;
 
-// 171: settings.json for the automatic day's end.
+// 171: settings.json, the settings that live in the data folder.
 public sealed class SettingsStoreTests : IDisposable
 {
     private readonly string parent;
@@ -25,64 +26,57 @@ public sealed class SettingsStoreTests : IDisposable
 
     private string FilePath => Path.Combine(root, SettingsStore.FileName);
 
-    [Fact]
-    public void ReadDayEnd_MissingFile_GivesNulls_AndCreatesNothing()
-    {
-        DayEndSettings settings = new SettingsStore(root).ReadDayEnd();
-
-        Assert.Null(settings.Worked);
-        Assert.Null(settings.Moved);
-        Assert.False(Directory.Exists(root));
-    }
-
-    [Fact]
-    public void SaveDayEnd_WritesUtf8WithoutBom_AndKeepsOtherProperties()
+    // 632 AC-7: a saved-search write keeps an older dayEnd property as it is, whatever its shape; written as UTF-8
+    // without BOM, no temp file left.
+    [Theory]
+    [InlineData("{\"worked\":\"2026-11-14T17:30\",\"moved\":\"2026-11-14\",\"other\":1}")]
+    [InlineData("{\"moved\":5}")]
+    [InlineData("{\"worked\":\"2026-11-14T8:00\"}")]
+    [InlineData("[]")]
+    [InlineData("\"text\"")]
+    public void SaveSavedSearches_KeepsDayEndUnchanged(string dayEnd)
     {
         Directory.CreateDirectory(root);
-        File.WriteAllText(FilePath, "{\"theme\":\"dark\",\"dayEnd\":{\"other\":1,\"moved\":\"2026-11-01\"}}");
+        File.WriteAllText(FilePath, "{\"theme\":\"dark\",\"dayEnd\":" + dayEnd + "}");
         SettingsStore store = new SettingsStore(root);
 
-        store.SaveDayEnd(new DayEndSettings("2026-11-14T17:30", new DateOnly(2026, 11, 14)));
+        store.SaveSavedSearches([new SavedSearch("Work", "#work")]);
 
         byte[] bytes = File.ReadAllBytes(FilePath);
         Assert.NotEqual(0xEF, bytes[0]);
-        string text = File.ReadAllText(FilePath);
-        Assert.Contains("\"theme\": \"dark\"", text, StringComparison.Ordinal);
-        Assert.Contains("\"other\": 1", text, StringComparison.Ordinal);
-        DayEndSettings read = store.ReadDayEnd();
-        Assert.Equal("2026-11-14T17:30", read.Worked);
-        Assert.Equal(new DateOnly(2026, 11, 14), read.Moved);
+        JsonNode after = JsonNode.Parse(File.ReadAllText(FilePath))!;
+        Assert.Equal(
+            JsonNode.Parse("{\"dayEnd\":" + dayEnd + "}")!["dayEnd"]!.ToJsonString(),
+            after["dayEnd"]!.ToJsonString());
+        Assert.Equal("dark", (string?)after["theme"]);
+        SavedSearch saved = Assert.Single(store.ReadSavedSearches());
+        Assert.Equal(("Work", "#work"), (saved.Name, saved.Query));
         Assert.Equal([SettingsStore.FileName], Directory.GetFiles(root).Select(Path.GetFileName));
     }
 
     [Fact]
-    public void SaveDayEnd_CreatesTheFolder_AndReadsABom()
+    public void SaveSavedSearches_CreatesTheFolder_AndReadsABom()
     {
         SettingsStore store = new SettingsStore(root);
-        store.SaveDayEnd(new DayEndSettings(null, new DateOnly(2026, 11, 14)));
-        Assert.Equal(new DayEndSettings(null, new DateOnly(2026, 11, 14)), store.ReadDayEnd());
+        store.SaveSavedSearches([new SavedSearch("Work", "#work")]);
+        Assert.Equal("Work", Assert.Single(store.ReadSavedSearches()).Name);
 
-        File.WriteAllBytes(FilePath, [0xEF, 0xBB, 0xBF, .. "{\"dayEnd\":{\"worked\":\"2026-11-14T08:00\"}}"u8]);
-        Assert.Equal("2026-11-14T08:00", store.ReadDayEnd().Worked);
+        File.WriteAllBytes(FilePath, [0xEF, 0xBB, 0xBF, .. "{\"savedSearches\":[{\"name\":\"B\",\"query\":\"#b\"}]}"u8]);
+        Assert.Equal("B", Assert.Single(store.ReadSavedSearches()).Name);
     }
 
     [Theory]
     [InlineData("")]
     [InlineData("nope")]
     [InlineData("[]")]
-    [InlineData("{\"dayEnd\":[]}")]
-    [InlineData("{\"dayEnd\":{\"worked\":\"2026-11-14T8:00\"}}")]
-    [InlineData("{\"dayEnd\":{\"worked\":null}}")]
-    [InlineData("{\"dayEnd\":{\"moved\":20261114}}")]
-    [InlineData("{\"dayEnd\":{\"moved\":\"2026-11-14\",\"moved\":\"2026-11-13\"}}")]
     public void Broken_Throws_AndIsNeverOverwritten(string text)
     {
         Directory.CreateDirectory(root);
         File.WriteAllText(FilePath, text);
         SettingsStore store = new SettingsStore(root);
 
-        Assert.Throws<SettingsStoreException>(() => store.ReadDayEnd());
-        Assert.Throws<SettingsStoreException>(() => store.SaveDayEnd(new DayEndSettings(null, null)));
+        Assert.Throws<SettingsStoreException>(() => store.ReadSavedSearches());
+        Assert.Throws<SettingsStoreException>(() => store.SaveSavedSearches([new SavedSearch("Work", "#work")]));
         Assert.Equal(text, File.ReadAllText(FilePath));
     }
 
@@ -92,8 +86,9 @@ public sealed class SettingsStoreTests : IDisposable
         Directory.CreateDirectory(root);
         File.WriteAllText(FilePath, "{" + new string(' ', (int)SettingsStore.MaxBytes) + "}");
 
-        Assert.Throws<SettingsStoreException>(() => new SettingsStore(root).ReadDayEnd());
+        Assert.Throws<SettingsStoreException>(() => new SettingsStore(root).ReadSavedSearches());
     }
+
     // 207 AC-7: a missing file or property is an empty list, and nothing is created.
     [Theory]
     [InlineData(null)]
@@ -128,7 +123,6 @@ public sealed class SettingsStoreTests : IDisposable
 
         IReadOnlyList<SavedSearch> read = store.ReadSavedSearches();
         Assert.Equal(searches.Select(s => (s.Name, s.Query)), read.Select(s => (s.Name, s.Query)));
-        Assert.Equal(new DateOnly(2026, 11, 1), store.ReadDayEnd().Moved);
         string json = File.ReadAllText(FilePath);
         Assert.Contains("\"theme\": \"dark\"", json, StringComparison.Ordinal);
         Assert.Contains("\"x\": 1", json, StringComparison.Ordinal);
@@ -139,20 +133,6 @@ public sealed class SettingsStoreTests : IDisposable
 
         store.SaveSavedSearches([searches[1]]);
         Assert.Equal(["Budget"], store.ReadSavedSearches().Select(s => s.Name).ToArray());
-    }
-
-    // 207 AC-7: SaveDayEnd keeps savedSearches; ReadDayEnd ignores them.
-    [Fact]
-    public void SaveDayEnd_KeepsSavedSearches()
-    {
-        SettingsStore store = new SettingsStore(root);
-        store.SaveSavedSearches([new SavedSearch("Work", "#work")]);
-
-        store.SaveDayEnd(new DayEndSettings("2026-11-14T17:00", new DateOnly(2026, 11, 14)));
-
-        Assert.Equal("2026-11-14T17:00", store.ReadDayEnd().Worked);
-        SavedSearch saved = Assert.Single(store.ReadSavedSearches());
-        Assert.Equal(("Work", "#work"), (saved.Name, saved.Query));
     }
 
     // 207 AC-7: names are read back normalized (trimmed, whitespace runs collapsed).
@@ -211,18 +191,6 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(FilePath));
     }
 
-    // 207 AC-7: a broken dayEnd is never overwritten by a saved-search write either.
-    [Fact]
-    public void SaveSavedSearches_BrokenDayEnd_Throws_Unchanged()
-    {
-        Directory.CreateDirectory(root);
-        File.WriteAllText(FilePath, "{\"dayEnd\":{\"moved\":5}}");
-        byte[] before = File.ReadAllBytes(FilePath);
-
-        Assert.Throws<SettingsStoreException>(() => new SettingsStore(root).SaveSavedSearches([new SavedSearch("Work", "#work")]));
-        Assert.Equal(before, File.ReadAllBytes(FilePath));
-    }
-
     // 207 AC-7: the store writes only lists that keep the rules; 50 entries and 50-character names are fine.
     [Fact]
     public void SaveSavedSearches_BadList_ThrowsArgument_WritesNothing()
@@ -271,7 +239,7 @@ public sealed class SettingsStoreTests : IDisposable
 
         Assert.Throws<SettingsTooLargeException>(
             () => store.SaveSavedSearches([new SavedSearch("Mine", "#work and not #done")]));
-        Assert.Throws<SettingsTooLargeException>(() => store.SaveDayEnd(new DayEndSettings("2026-10-28T17:00", null)));
+        Assert.Throws<SettingsTooLargeException>(() => store.SaveFetchTitles(true));
 
         Assert.Equal(before, File.ReadAllBytes(FilePath));
         Assert.Equal([SettingsStore.FileName], Directory.GetFiles(root).Select(f => Path.GetFileName(f)!).ToArray());
@@ -406,11 +374,10 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.DoesNotContain("\"x\"", File.ReadAllText(FilePath), StringComparison.Ordinal);
     }
 
-    // 217 AC-1: a broken settings.json (its dayEnd and savedSearches included) is never overwritten by SaveOutlook.
+    // 217 AC-1: a broken settings.json (its savedSearches included) is never overwritten by SaveOutlook.
     [Theory]
     [InlineData("not json")]
     [InlineData("[1]")]
-    [InlineData("{\"dayEnd\":{\"moved\":5}}")]
     [InlineData("{\"savedSearches\":5}")]
     public void SaveOutlook_Broken_Throws_AndIsNeverOverwritten(string text)
     {
@@ -520,7 +487,6 @@ public sealed class SettingsStoreTests : IDisposable
     // 244 AC-9: a broken settings.json is never overwritten by SaveFetchTitles.
     [Theory]
     [InlineData("not json")]
-    [InlineData("{\"dayEnd\":{\"moved\":5}}")]
     [InlineData("{\"savedSearches\":5}")]
     public void SaveFetchTitles_Broken_Throws_AndIsNeverOverwritten(string text)
     {
@@ -698,7 +664,7 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expected,
             System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(FilePath))!["boards"]));
 
-        store.SaveDayEnd(new DayEndSettings("2026-11-14T17:30", new DateOnly(2026, 11, 14)));
+        store.SaveFetchTitles(true);
         Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expected,
             System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(FilePath))!["boards"]));
 
@@ -747,7 +713,9 @@ public sealed class SettingsStoreTests : IDisposable
     private void AssertOthersKept(SettingsStore store)
     {
         Assert.Contains("\"theme\": \"dark\"", File.ReadAllText(FilePath), StringComparison.Ordinal);
-        Assert.Equal("2026-11-14T17:30", store.ReadDayEnd().Worked);
+        Assert.Equal(
+            "2026-11-14T17:30",
+            (string?)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(FilePath))!["dayEnd"]!["worked"]);
         Assert.Equal("Open", Assert.Single(store.ReadSavedSearches()).Name);
         Assert.Equal("work", Assert.Single(store.ReadBoards()).Tag);
         Assert.True(store.ReadFetchTitles());
@@ -801,7 +769,7 @@ public sealed class SettingsStoreTests : IDisposable
 
     // ---- 341: the theme ----
 
-    // 341 AC-1: a missing file or section, or anything but exactly {"theme":"system"|"light"|"dark"}, is System; a
+    // 341 AC-1: a missing file or section, or anything but exactly {"theme":"system"|"light"|"dark"|"cream"}, is System; a
     // missing file creates nothing.
     [Theory]
     [InlineData(null)]
@@ -811,6 +779,8 @@ public sealed class SettingsStoreTests : IDisposable
     [InlineData("{\"appearance\":{\"theme\":\"LIGHT\"}}")]
     [InlineData("{\"appearance\":{\"theme\":\" dark\"}}")]
     [InlineData("{\"appearance\":{\"theme\":\"blue\"}}")]
+    [InlineData("{\"appearance\":{\"theme\":\"Cream\"}}")]
+    [InlineData("{\"appearance\":{\"theme\":\"CREAM\"}}")]
     [InlineData("{\"appearance\":{\"theme\":1}}")]
     [InlineData("{\"appearance\":{\"theme\":null}}")]
     [InlineData("{\"appearance\":{\"theme\":[\"dark\"]}}")]
@@ -831,16 +801,17 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal(text is not null, Directory.Exists(root));
     }
 
-    // 341 AC-1: each valid value is read as its theme, a broken dayEnd elsewhere included.
+    // 341 AC-1: each valid value is read as its theme, broken savedSearches elsewhere included.
     [Theory]
     [InlineData("light", nameof(AppTheme.Light))]
     [InlineData("dark", nameof(AppTheme.Dark))]
     [InlineData("system", nameof(AppTheme.System))]
+    [InlineData("cream", nameof(AppTheme.Cream))]
     public void ReadTheme_ValidValue_GivesTheme(string name, string expectedName)
     {
         AppTheme expected = Enum.Parse<AppTheme>(expectedName);
         Directory.CreateDirectory(root);
-        File.WriteAllText(FilePath, "{\"dayEnd\":{\"moved\":5},\"appearance\":{\"theme\":\"" + name + "\"}}");
+        File.WriteAllText(FilePath, "{\"savedSearches\":5,\"appearance\":{\"theme\":\"" + name + "\"}}");
 
         Assert.Equal(expected, new SettingsStore(root).ReadTheme());
     }
@@ -873,6 +844,7 @@ public sealed class SettingsStoreTests : IDisposable
     [InlineData(nameof(AppTheme.System), "system")]
     [InlineData(nameof(AppTheme.Light), "light")]
     [InlineData(nameof(AppTheme.Dark), "dark")]
+    [InlineData(nameof(AppTheme.Cream), "cream")]
     public void SaveTheme_WritesName_ReplacesAppearance_KeepsOthers(string themeName, string name)
     {
         AppTheme theme = Enum.Parse<AppTheme>(themeName);
@@ -913,11 +885,10 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal("{\n  \"appearance\": {\n    \"theme\": \"dark\"\n  }\n}\n", File.ReadAllText(FilePath));
     }
 
-    // 341 AC-2: a broken file (not an object, not JSON, a broken dayEnd or savedSearches) is never overwritten.
+    // 341 AC-2: a broken file (not an object, not JSON, broken savedSearches) is never overwritten.
     [Theory]
     [InlineData("not json")]
     [InlineData("[1]")]
-    [InlineData("{\"dayEnd\":{\"moved\":5}}")]
     [InlineData("{\"savedSearches\":[{\"name\":\"\",\"query\":\"#work\"}]}")]
     [InlineData("{\"savedSearches\":5}")]
     public void SaveTheme_Broken_Throws_AndIsNeverOverwritten(string text)
@@ -951,6 +922,7 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal("system", SettingsStore.ThemeName(AppTheme.System));
         Assert.Equal("light", SettingsStore.ThemeName(AppTheme.Light));
         Assert.Equal("dark", SettingsStore.ThemeName(AppTheme.Dark));
+        Assert.Equal("cream", SettingsStore.ThemeName(AppTheme.Cream));
         Assert.Throws<ArgumentOutOfRangeException>(() => SettingsStore.ThemeName((AppTheme)7));
     }
 
@@ -1093,7 +1065,6 @@ public sealed class SettingsStoreTests : IDisposable
     [Theory]
     [InlineData("not json")]
     [InlineData("[1]")]
-    [InlineData("{\"dayEnd\":{\"moved\":5}}")]
     public void SaveSidebars_Broken_Throws_AndIsNeverOverwritten(string text)
     {
         Directory.CreateDirectory(root);
@@ -1115,5 +1086,40 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Throws<SettingsTooLargeException>(() => new SettingsStore(root).SaveSidebars(SidebarLayout.Default));
         Assert.Equal(before, File.ReadAllBytes(FilePath));
         Assert.Equal([SettingsStore.FileName], Directory.GetFiles(root).Select(f => Path.GetFileName(f)!).ToArray());
+    }
+
+    // 579 AC-4: a custom theme choice.
+    [Fact]
+    public void SaveThemeChoice_Custom_StoresPrefixedSlug_AndKeepsOtherProperties()
+    {
+        Directory.CreateDirectory(root);
+        string settingsPath = Path.Combine(root, SettingsStore.FileName);
+        File.WriteAllText(settingsPath, "{\"other\":{\"x\":1},\"appearance\":{\"theme\":\"dark\"}}");
+        SettingsStore settings = new SettingsStore(root);
+
+        settings.SaveThemeChoice(ThemeChoice.Custom("ocean"));
+
+        JsonObject saved = JsonNode.Parse(File.ReadAllText(settingsPath))!.AsObject();
+        Assert.Equal(1, (int?)saved["other"]!["x"]);
+        Assert.Equal("custom:ocean", (string?)saved["appearance"]!["theme"]);
+        Assert.Equal(ThemeChoice.Custom("ocean"), settings.ReadThemeChoice());
+        Assert.Equal(AppTheme.System, settings.ReadTheme());
+    }
+
+    [Theory]
+    [InlineData("custom:")]
+    [InlineData("custom:../x")]
+    [InlineData("custom:A")]
+    [InlineData("Custom:ocean")]
+    [InlineData("custom:a/b")]
+    public void ReadThemeChoice_Malformed_IsSystem(string value)
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, SettingsStore.FileName), new JsonObject
+        {
+            ["appearance"] = new JsonObject { ["theme"] = value },
+        }.ToJsonString());
+
+        Assert.Equal(ThemeChoice.Of(AppTheme.System), new SettingsStore(root).ReadThemeChoice());
     }
 }

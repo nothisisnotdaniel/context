@@ -138,4 +138,100 @@ public sealed class JournalDirectoryTests : IDisposable
             Assert.Equal(2, directories);
         }
     }
+
+    // 619 AC-1: on Windows the rename follows the checked handle, so an entry swapped in after the identity
+    // check is never moved; the checked file still arrives at its name.
+    [Fact]
+    public void WindowsRename_SwapAfterCheck_MovesOnlyTheCheckedFile()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        string path = Path.Combine(root, "Copy.ctxs");
+        string aside = Path.Combine(root, "Aside.bin");
+        string? swapped = null;
+        JournalDirectory.BeforeRenameStep = (leaf, step) =>
+        {
+            if (swapped is null && step == "rename")
+            {
+                swapped = leaf;
+                File.Move(Path.Combine(root, leaf), aside);
+                File.WriteAllBytes(Path.Combine(root, leaf), "Swapped in"u8.ToArray());
+            }
+        };
+        try
+        {
+            using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(root));
+            using (JournalDirectory.CreatedFile copy = directory.WriteSealedCopy(path, "Checked"u8.ToArray()))
+            {
+                Assert.NotNull(copy);
+            }
+        }
+        finally
+        {
+            JournalDirectory.BeforeRenameStep = null;
+        }
+
+        Assert.NotNull(swapped);
+        Assert.Equal("Checked"u8.ToArray(), File.ReadAllBytes(path));
+        Assert.Equal("Swapped in"u8.ToArray(), File.ReadAllBytes(Path.Combine(root, swapped)));
+        Assert.False(File.Exists(aside));
+    }
+
+    // 619 AC-2: on Windows an entry replaced before it is opened fails the identity check; nothing is renamed.
+    [Fact]
+    public void WindowsRename_ReplacedBeforeOpen_RefusesAndLeavesTheReplacement()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        string path = Path.Combine(root, "Copy.ctxs");
+        string aside = Path.Combine(root, "Aside.bin");
+        string? replaced = null;
+        JournalDirectory.BeforeRenameStep = (leaf, step) =>
+        {
+            if (replaced is null && step == "open")
+            {
+                replaced = leaf;
+                File.Move(Path.Combine(root, leaf), aside);
+                File.WriteAllBytes(Path.Combine(root, leaf), "Replacement"u8.ToArray());
+            }
+        };
+        try
+        {
+            using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(root));
+            Assert.Throws<IOException>(() => directory.WriteSealedCopy(path, "Checked"u8.ToArray()));
+        }
+        finally
+        {
+            JournalDirectory.BeforeRenameStep = null;
+        }
+
+        Assert.NotNull(replaced);
+        Assert.Equal("Replacement"u8.ToArray(), File.ReadAllBytes(Path.Combine(root, replaced)));
+        Assert.False(File.Exists(path));
+        Assert.Equal(new[] { "Aside.bin", replaced }.Order(StringComparer.Ordinal),
+            Directory.GetFileSystemEntries(root).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    // 619 AC-3: on Windows the handle rename never replaces an existing name, and the temp file is removed.
+    [Fact]
+    public void WindowsRename_ExistingName_ThrowsAndKeepsTheFile()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        string path = Path.Combine(root, "Copy.ctxs");
+        File.WriteAllBytes(path, "Existing"u8.ToArray());
+        using (JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(root)))
+        {
+            Assert.Throws<IOException>(() => directory.WriteSealedCopy(path, "Checked"u8.ToArray()));
+        }
+
+        Assert.Equal("Existing"u8.ToArray(), File.ReadAllBytes(path));
+        Assert.Equal(["Copy.ctxs"], Directory.GetFileSystemEntries(root).Select(Path.GetFileName));
+    }
 }

@@ -11,7 +11,7 @@ public sealed class EditorBundle
     public EditorBundle()
     {
         string path = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.js");
-        engine = new Engine(options => options.TimeoutInterval(TimeSpan.FromSeconds(30)));
+        engine = BundleEngine.Create();
         engine.Execute(File.ReadAllText(path));
     }
 
@@ -89,7 +89,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         string all = string.Concat(FixtureFiles("lossless").Select(Read));
         string[] needed =
         [
-            "\n# ", "\n## ", "soft\nwrapped", "\n- ", "\n  - ", "\n1. ", "- [ ] ", "- [x] ", "*em*", "**strong**", "`inline code`",
+            "\n# ", "\n## ", "soft\nwrapped", "\n- ", "\n  - ", "\n1. ", "- LATER ", "- DONE ", "*em*", "**strong**", "`inline code`",
             "```\n#not-a-tag [[Not a link]]", "\n> ", "[link](https://example.com/page)", "#tag", "#[tag with spaces]",
             "[[Note]]", "[[Note|alias]]", "C#", "#1", "a_b", "Literal [ bracket",
             // 290 AC-3: escapes.md and escaped-pipe.md keep their escapes and entities.
@@ -172,6 +172,21 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
             ["Anna Schmidt", "Bob Jones", "Frida", "Greta"],
             nodes.RootElement.GetProperty("mentions").EnumerateArray().Select(t => t.GetString()!).ToArray());
         Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+    }
+
+    // 609 AC-7: Surname, Firstname mentions are the swapped person in the bundle as in PersonParser, the mention node
+    // keeps the raw text, and the fixture round-trips byte for byte.
+    [Fact]
+    public void Mentions_SurnameFixture_SwapsLikeCore()
+    {
+        string markdown = Read("lossless/mentions-surname.md");
+        string[] expected = ["Anna Schmidt", "Anna Maria von Berg", "A, B, C", "Jones,", ", Carl"];
+
+        Assert.Equal(expected, PersonParser.Parse(markdown));
+        using JsonDocument nodes = JsonDocument.Parse(bundle.Call("inlineNodes", markdown));
+        Assert.Equal(expected, nodes.RootElement.GetProperty("mentions").EnumerateArray().Select(t => t.GetString()!).ToArray());
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+        Assert.Equal(["mention|@[Schmidt, Anna]|Anna Schmidt"], Children(TypedBlock("@[Schmidt, Anna]")));
     }
 
     // AC-2: nothing inside a fenced block or a code span becomes a tag or link node.
@@ -502,7 +517,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     private static Engine LoadWithRecordedListeners()
     {
         string path = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.js");
-        Engine engine = new Engine(options => options.TimeoutInterval(TimeSpan.FromSeconds(30)));
+        Engine engine = BundleEngine.Create();
         engine.Execute("var seen = null; var added = []; globalThis.addEventListener = function (type, handler) { added.push([type, handler]); };");
         engine.Execute(File.ReadAllText(path));
         return engine;
@@ -522,7 +537,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
             .ToList();
     }
 
-    // 142 AC-1, AC-2: a chip is a span the keyboard can reach, with a role that says what Enter does.
+    // 142 AC-1, AC-2: a chip is a span with a role that says what Enter does. 644 AC-3: it is no Tab stop.
     [Theory]
     [InlineData("tag", "#work", "chip tag accent", "button")]
     [InlineData("noteLink", "[[A|b]]", "chip note-link accent", "link")]
@@ -539,7 +554,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(4, attributes.Count);
         Assert.Equal(cssClass, attributes["class"]);
         Assert.Equal(raw, attributes["title"]);
-        Assert.Equal("0", attributes["tabindex"]);
+        Assert.Equal("-1", attributes["tabindex"]);
         Assert.Equal(role, attributes["role"]);
         Assert.Equal(raw, parts[2].GetString());
     }
@@ -590,7 +605,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     }
 
     public static TheoryData<string> LosslessWithTitles() => new(FixtureFiles("lossless").Select(Read).Concat(
-        ["# T\n", "# T", "# T\n\n\nBody\n", "# T\n\n", "# T\n\n# T\n\nText\n", "# t\n- [ ] todo\n"]));
+        ["# T\n", "# T", "# T\n\n\nBody\n", "# T\n\n", "# T\n\n# T\n\nText\n", "# t\n- LATER todo\n"]));
 
     // 202 AC-2: with the name T, every lossless fixture and every titled note round-trips byte for byte.
     [Theory]
@@ -742,7 +757,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     public void Sources_NeverSetLevelOne()
     {
         string folder = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor", "src");
-        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "schema.js", "sidebars.js", "theme.js", "view.js"];
+        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "schema.js", "sidebars.js", "theme.js", "todomove.js", "view.js"];
         Assert.Equal(files, Directory.EnumerateFiles(folder, "*.js").Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal).ToArray());
 
         foreach (string file in files)
@@ -1336,43 +1351,80 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     private static bool HasMark(JsonElement node, string mark) =>
         node.TryGetProperty("marks", out JsonElement marks) && marks.EnumerateArray().Any(m => m.GetProperty("type").GetString() == mark);
 
-    // 329 AC-5: both task kinds round-trip byte for byte, also nested, numbered and next to plain items.
+    // 329 AC-5, 602 AC-9: both task kinds in Logseq's keywords round-trip byte for byte, also nested, numbered and next
+    // to plain items.
     [Theory]
-    [InlineData("- { } a\n")]
-    [InlineData("- {x} a\n")]
-    [InlineData("- [ ] a\n")]
-    [InlineData("- [x] a\n")]
-    [InlineData("- { } a\n- [ ] b\n- {x} c\n- [x] d\n- e\n")]
-    [InlineData("- { } a\n  - [ ] nested\n")]
-    [InlineData("1. { } a\n2. [ ] b\n")]
+    [InlineData("- GLATER a\n")]
+    [InlineData("- GNOW a\n")]
+    [InlineData("- GDONE a\n")]
+    [InlineData("- LATER a\n")]
+    [InlineData("- NOW a\n")]
+    [InlineData("- DONE a\n")]
+    [InlineData("- GLATER a\n- LATER b\n- GDONE c\n- DONE d\n- GNOW e\n- NOW f\n- g\n")]
+    [InlineData("- GLATER a\n  - LATER nested\n")]
+    [InlineData("1. GLATER a\n2. LATER b\n")]
     public void TaskKinds_RoundTripByteForByte(string markdown)
     {
         Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
         Assert.Equal("true", bundle.Call("isLossless", markdown));
     }
 
-    // 329 AC-5: docJson gives each list item's checked and kind: "global" for braces, "local" for brackets, null for
-    // a plain item.
+    // 602 AC-9: an old box opened in the editor is saved in keyword form; a keyword-like word that is no marker stays.
+    [Theory]
+    [InlineData("- { } a\n", "- GLATER a\n")]
+    [InlineData("- {x} a\n", "- GDONE a\n")]
+    [InlineData("- {X} a\n", "- GDONE a\n")]
+    [InlineData("- [ ] a\n", "- LATER a\n")]
+    [InlineData("- [x] a\n", "- DONE a\n")]
+    [InlineData("- [X] a\n", "- DONE a\n")]
+    [InlineData("* [ ] a\n", "- LATER a\n")]
+    [InlineData("- LATERx a\n", "- LATERx a\n")]
+    [InlineData("- later a\n", "- later a\n")]
+    public void OldBoxes_SavedAsKeywords(string markdown, string expected)
+    {
+        Assert.Equal(expected, bundle.Call("roundTrip", markdown));
+    }
+
+    // 329 AC-5, 602 AC-9: docJson gives each list item's checked, kind and now: "global" for the G-keywords, "local"
+    // for the others, null for a plain item; now is true for an open NOW item only.
     [Fact]
     public void DocJson_TaskItems_HaveCheckedAndKind()
     {
-        using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", "- { } a\n- {x} b\n- [ ] c\n- [X] d\n- e\n"));
+        using JsonDocument doc = JsonDocument.Parse(
+            bundle.Call("docJson", "- GLATER a\n- GDONE b\n- LATER c\n- DONE d\n- e\n- GNOW f\n- NOW g\n"));
 
         string[] items = Nodes(doc.RootElement)
             .Where(n => Type(n) == "list_item")
-            .Select(n => $"{Attr(n, "checked")}|{Attr(n, "kind")}")
+            .Select(n => $"{Attr(n, "checked")}|{Attr(n, "kind")}|{Attr(n, "now")}")
             .ToArray();
 
-        Assert.Equal(["False|global", "True|global", "False|local", "True|local", "null|null"], items);
+        Assert.Equal(
+            ["False|global|False", "True|global|False", "False|local|False", "True|local|False", "null|null|False",
+                "False|global|True", "False|local|True"],
+            items);
     }
 
-    // 329 AC-5: ticking a task item writes the box of its own kind, and unticking it back.
+    // 602 AC-9: a NOW item has the class "now" next to its kind's classes; a LATER or DONE item has not.
+    [Fact]
+    public void TaskClass_NowItem_HasNowClass()
+    {
+        string json = bundle.Call("taskClassesJson", "- GNOW a\n- NOW b\n- GLATER c\n- DONE d\n- [>] e\n");
+
+        Assert.Equal(
+            ["task global now", "task local now", "task global", "task local done", "task local carry"],
+            JsonSerializer.Deserialize<string[]>(json)!);
+    }
+
+    // 329 AC-5, 602 AC-10: ticking a task item writes DONE/GDONE of its own kind, and unticking LATER/GLATER; a NOW
+    // item ticks to DONE.
     [Theory]
-    [InlineData("- { } a\n", 0, "- {x} a\n")]
-    [InlineData("- {x} a\n", 0, "- { } a\n")]
-    [InlineData("- [ ] a\n", 0, "- [x] a\n")]
-    [InlineData("- [x] a\n", 0, "- [ ] a\n")]
-    [InlineData("- [ ] a\n- { } b\n", 1, "- [ ] a\n- {x} b\n")]
+    [InlineData("- GLATER a\n", 0, "- GDONE a\n")]
+    [InlineData("- GDONE a\n", 0, "- GLATER a\n")]
+    [InlineData("- LATER a\n", 0, "- DONE a\n")]
+    [InlineData("- DONE a\n", 0, "- LATER a\n")]
+    [InlineData("- GNOW a\n", 0, "- GDONE a\n")]
+    [InlineData("- NOW a\n", 0, "- DONE a\n")]
+    [InlineData("- LATER a\n- GLATER b\n", 1, "- LATER a\n- GDONE b\n")]
     public void Toggle_KeepsTheKind(string markdown, int index, string expected)
     {
         string json = bundle.Json($"ContextEditor.toggledMarkdown({Js(markdown)}, {index})");
@@ -1380,13 +1432,44 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
     }
 
-    // 329 AC-5: Enter in a task item makes an unchecked item of the same kind.
+    // 602 AC-10: Mod-Enter's cycle LATER -> NOW -> DONE -> LATER, the G-forms likewise; a carried item counts as LATER.
     [Theory]
-    [InlineData("- { } a\u27e6", "- { } a\n- { } b")]
-    [InlineData("- {x} a\u27e6", "- {x} a\n- { } b")]
-    [InlineData("- [ ] a\u27e6", "- [ ] a\n- [ ] b")]
-    [InlineData("- [x] a\u27e6", "- [x] a\n- [ ] b")]
-    [InlineData("- a\u27e6", "- a\n- b")]
+    [InlineData("- LATER a\n", 1, "- NOW a\n")]
+    [InlineData("- LATER a\n", 2, "- DONE a\n")]
+    [InlineData("- LATER a\n", 3, "- LATER a\n")]
+    [InlineData("- GLATER a\n", 1, "- GNOW a\n")]
+    [InlineData("- GNOW a\n", 1, "- GDONE a\n")]
+    [InlineData("- GDONE a\n", 1, "- GLATER a\n")]
+    [InlineData("- [>] a\n", 1, "- NOW a\n")]
+    public void Cycle_LaterNowDone(string markdown, int times, string expected)
+    {
+        string json = bundle.Json($"ContextEditor.cycledMarkdown({Js(markdown)}, 0, {times})");
+
+        Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
+    }
+
+    // 602 AC-10: Mod-Enter cycles the innermost task item around the caret; in a plain item it changes nothing.
+    [Theory]
+    [InlineData("- LATER a⟦b", "- NOW ab")]
+    [InlineData("- GNOW a⟦b", "- GDONE ab")]
+    [InlineData("- LATER outer\n  - GLATER in⟦ner", "- LATER outer\n  - GNOW inner")]
+    [InlineData("- a⟦b", "- ab")]
+    public void CycleKey_CyclesInnermostTaskItem(string markdown, string expected)
+    {
+        string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Mod-Enter\")");
+
+        Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
+    }
+
+    // 329 AC-5, 602 AC-10: Enter in a task item makes an unchecked LATER/GLATER item of the same kind.
+    [Theory]
+    [InlineData("- GLATER a⟦", "- GLATER a\n- GLATER b")]
+    [InlineData("- GDONE a⟦", "- GDONE a\n- GLATER b")]
+    [InlineData("- GNOW a⟦", "- GNOW a\n- GLATER b")]
+    [InlineData("- LATER a⟦", "- LATER a\n- LATER b")]
+    [InlineData("- DONE a⟦", "- DONE a\n- LATER b")]
+    [InlineData("- NOW a⟦", "- NOW a\n- LATER b")]
+    [InlineData("- a⟦", "- a\n- b")]
     public void Enter_InTaskItem_SameKindUnchecked(string markdown, string expected)
     {
         string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Enter\", \"b\")");
@@ -1394,20 +1477,26 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
     }
 
-    // 329 AC-6: typing a box after -, * or + at a paragraph start, or a box in an empty list item, makes that kind of
-    // task item at once, and the next typed text lands right after the box (the caret did not move).
+    // 329 AC-6, 602 AC-10: typing a keyword or an old box after -, * or + at a paragraph start, or in an empty list
+    // item, makes that kind of task item at once (saved as keyword), and the next typed text lands right after the
+    // marker (the caret did not move).
     [Theory]
-    [InlineData("\u27e6", "- [ ] abc", "- [ ] abc")]
-    [InlineData("\u27e6", "- [x] abc", "- [x] abc")]
-    [InlineData("\u27e6", "- { } abc", "- { } abc")]
-    [InlineData("\u27e6", "- {x} abc", "- {x} abc")]
-    [InlineData("\u27e6", "* { } abc", "- { } abc")]
-    [InlineData("\u27e6", "+ [ ] abc", "- [ ] abc")]
-    [InlineData("\u27e6rest", "* {x} ", "- {x} rest")]
-    [InlineData("\u27e6rest", "+ [ ] ", "- [ ] rest")]
-    [InlineData("- \u27e6", "{ } abc", "- { } abc")]
-    [InlineData("- \u27e6", "[x] abc", "- [x] abc")]
-    [InlineData("1. \u27e6", "{ } abc", "1. { } abc")]
+    [InlineData("⟦", "- LATER abc", "- LATER abc")]
+    [InlineData("⟦", "- GLATER abc", "- GLATER abc")]
+    [InlineData("⟦", "- NOW abc", "- NOW abc")]
+    [InlineData("⟦", "- GDONE abc", "- GDONE abc")]
+    [InlineData("⟦", "- [ ] abc", "- LATER abc")]
+    [InlineData("⟦", "- [x] abc", "- DONE abc")]
+    [InlineData("⟦", "- { } abc", "- GLATER abc")]
+    [InlineData("⟦", "- {x} abc", "- GDONE abc")]
+    [InlineData("⟦", "* { } abc", "- GLATER abc")]
+    [InlineData("⟦", "+ [ ] abc", "- LATER abc")]
+    [InlineData("⟦rest", "* GLATER ", "- GLATER rest")]
+    [InlineData("⟦rest", "+ [ ] ", "- LATER rest")]
+    [InlineData("- ⟦", "{ } abc", "- GLATER abc")]
+    [InlineData("- ⟦", "GLATER abc", "- GLATER abc")]
+    [InlineData("- ⟦", "[x] abc", "- DONE abc")]
+    [InlineData("1. ⟦", "LATER abc", "1. LATER abc")]
     public void Typing_Box_MakesTaskItem_CaretAfterBox(string markdown, string typed, string expected)
     {
         Assert.Equal(expected, TypedAt(markdown, typed));
@@ -1417,7 +1506,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     [Fact]
     public void Typing_Box_GivesTaskNodeNotText()
     {
-        using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", TypedAt("\u27e6", "* { } abc")));
+        using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", TypedAt("⟦", "* { } abc")));
 
         JsonElement item = Nodes(doc.RootElement).Single(n => Type(n) == "list_item");
         Assert.Equal(("False", "global"), (Attr(item, "checked"), Attr(item, "kind")));
@@ -1426,35 +1515,44 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
 
     // 329 AC-6: the input rules never fire in a code block, inline code, mid-line, in a task item or for {X}.
     [Theory]
-    [InlineData("```\n\u27e6\n```", "- { } x", "```\n- { } x\n```")]
-    [InlineData("`\u27e6x`", "- { } ", "`- { } x`")]
-    [InlineData("a \u27e6", "- { } x", "a - { } x")]
-    [InlineData("- [ ] \u27e6", "{ } x", "- [ ] { } x")]
-    [InlineData("\u27e6", "* {X} x", "* {X} x")]
+    [InlineData("```\n⟦\n```", "- { } x", "```\n- { } x\n```")]
+    [InlineData("```\n⟦\n```", "- GLATER x", "```\n- GLATER x\n```")]
+    [InlineData("`⟦x`", "- { } ", "`- { } x`")]
+    [InlineData("a ⟦", "- { } x", "a - { } x")]
+    [InlineData("a ⟦", "- LATER x", "a - LATER x")]
+    [InlineData("- LATER ⟦", "{ } x", "- LATER { } x")]
+    [InlineData("- LATER ⟦", "GLATER x", "- LATER GLATER x")]
+    [InlineData("⟦", "* {X} x", "* {X} x")]
     public void Typing_Box_NotInCodeOrMidLine(string markdown, string typed, string expected)
     {
         Assert.Equal(expected, TypedAt(markdown, typed));
     }
 
-    // 329 AC-6: pasted lines of both kinds become task items of their kind.
+    // 329 AC-6, 602 AC-10: pasted lines of both kinds, keywords or old boxes, become task items of their kind.
     [Fact]
     public void Paste_BothKinds_GivesTaskItems()
     {
-        string json = bundle.Json($"ContextEditor.pastedMarkdown({Js("- { } a\n- [ ] b\n- {x} c\n")}, false, \"\")");
+        string json = bundle.Json($"ContextEditor.pastedMarkdown({Js("- GLATER a\n- LATER b\n- GDONE c\n- NOW d\n")}, false, \"\")");
         using JsonDocument pasted = JsonDocument.Parse(JsonSerializer.Deserialize<string>(json)!);
         string markdown = pasted.RootElement.GetProperty("markdown").GetString()!;
 
         using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", markdown));
         Assert.Equal(
-            ["False|global", "False|local", "True|global"],
+            ["False|global", "False|local", "True|global", "False|local"],
             Nodes(doc.RootElement).Where(n => Type(n) == "list_item").Select(n => $"{Attr(n, "checked")}|{Attr(n, "kind")}"));
-        Assert.Equal("- { } a\n- [ ] b\n- {x} c", markdown.TrimEnd('\n'));
+        Assert.Equal("- GLATER a\n- LATER b\n- GDONE c\n- NOW d", markdown.TrimEnd('\n'));
+
+        string old = bundle.Json($"ContextEditor.pastedMarkdown({Js("- { } a\n- [x] b\n")}, false, \"\")");
+        using JsonDocument oldDoc = JsonDocument.Parse(JsonSerializer.Deserialize<string>(old)!);
+        Assert.Equal(
+            "- GLATER a\n- DONE b",
+            bundle.Call("roundTrip", oldDoc.RootElement.GetProperty("markdown").GetString()!).TrimEnd('\n'));
 
         // After text in a paragraph: the item follows that text's paragraph; other pasted text stays the default paste.
-        string after = bundle.Json($"ContextEditor.pastedMarkdown({Js("- { } x\r\n")}, false, {Js("intro")})");
+        string after = bundle.Json($"ContextEditor.pastedMarkdown({Js("- GLATER x\r\n")}, false, {Js("intro")})");
         using JsonDocument afterDoc = JsonDocument.Parse(JsonSerializer.Deserialize<string>(after)!);
-        Assert.Equal("intro\n\n- { } x", afterDoc.RootElement.GetProperty("markdown").GetString()!.TrimEnd('\n'));
-        string mixed = bundle.Json($"ContextEditor.pastedMarkdown({Js("- { } x\nplain")}, false, \"\")");
+        Assert.Equal("intro\n\n- GLATER x", afterDoc.RootElement.GetProperty("markdown").GetString()!.TrimEnd('\n'));
+        string mixed = bundle.Json($"ContextEditor.pastedMarkdown({Js("- GLATER x\nplain")}, false, \"\")");
         using JsonDocument mixedDoc = JsonDocument.Parse(JsonSerializer.Deserialize<string>(mixed)!);
         Assert.Equal(JsonValueKind.Null, mixedDoc.RootElement.GetProperty("markdown").ValueKind);
     }
@@ -1463,7 +1561,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     [Theory]
     [InlineData("- [>] a\n")]
     [InlineData("- a\n  - [>] nested\n")]
-    [InlineData("- [>] a\n- [ ] b\n- { } c\n")]
+    [InlineData("- [>] a\n- LATER b\n- GLATER c\n")]
     [InlineData("```\n- [>] a\n```\n")]
     public void CarryItem_RoundTripsByteForByte(string markdown)
     {
@@ -1471,12 +1569,14 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("true", bundle.Call("isLossless", markdown));
     }
 
-    // 330 AC-5: a "*" list keeps its "[>]" box; the editor writes every bullet as "-" (house style, as for "* [ ]").
+    // 330 AC-5: a "*" list keeps its "[>]" box; the editor writes every bullet as "-" (house style, as for "* LATER").
     [Fact]
     public void CarryItem_StarBullet_KeepsTheBox()
     {
         Assert.Equal("- [>] a\n", bundle.Call("roundTrip", "* [>] a\n"));
-        Assert.Equal(bundle.Call("roundTrip", "* [ ] a\n").Replace("[ ]", "[>]", StringComparison.Ordinal), bundle.Call("roundTrip", "* [>] a\n"));
+        Assert.Equal(
+            bundle.Call("roundTrip", "* LATER a\n").Replace("LATER", "[>]", StringComparison.Ordinal),
+            bundle.Call("roundTrip", "* [>] a\n"));
     }
 
     [Fact]
@@ -1492,15 +1592,15 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("- [>] a", Nodes(code.RootElement).Where(n => Type(n) == "text").Select(Text).Single());
     }
 
-    // 330 AC-6: carriedMarkdown turns "[ ]" into "[>]" and back; other boxes stay as they are.
+    // 330 AC-6: carriedMarkdown turns "LATER" into "[>]" and back; other markers stay as they are.
     [Theory]
-    [InlineData("- [ ] a\n", 0, "- [>] a\n")]
-    [InlineData("- [>] a\n", 0, "- [ ] a\n")]
-    [InlineData("- [x] a\n", 0, "- [x] a\n")]
-    [InlineData("- { } a\n", 0, "- { } a\n")]
-    [InlineData("- {x} a\n", 0, "- {x} a\n")]
-    [InlineData("- { } a\n- [ ] b\n", 1, "- { } a\n- [>] b\n")]
-    [InlineData("1. [ ] a\n", 0, "1. [>] a\n")]
+    [InlineData("- LATER a\n", 0, "- [>] a\n")]
+    [InlineData("- [>] a\n", 0, "- LATER a\n")]
+    [InlineData("- DONE a\n", 0, "- DONE a\n")]
+    [InlineData("- GLATER a\n", 0, "- GLATER a\n")]
+    [InlineData("- GDONE a\n", 0, "- GDONE a\n")]
+    [InlineData("- GLATER a\n- LATER b\n", 1, "- GLATER a\n- [>] b\n")]
+    [InlineData("1. LATER a\n", 0, "1. [>] a\n")]
     public void Carried_TogglesOnlyOpenCheckboxes(string markdown, int index, string expected)
     {
         string json = bundle.Json($"ContextEditor.carriedMarkdown({Js(markdown)}, {index})");
@@ -1508,24 +1608,25 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
     }
 
-    // 330 AC-7: ticking a "[>]" item gives "[x]" (and unticking that "[ ]"); Enter in it makes a "[ ]" item.
+    // 330 AC-7, 602 AC-10: ticking a "[>]" item gives "DONE" (and unticking that "LATER"); Enter in it makes a "LATER"
+    // item.
     [Fact]
     public void CarryItem_TickAndEnter()
     {
         string ticked = JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.toggledMarkdown({Js("- [>] a\n")}, 0)"))!;
-        Assert.Equal("- [x] a\n", ticked);
-        Assert.Equal("- [ ] a\n", JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.toggledMarkdown({Js(ticked)}, 0)")));
+        Assert.Equal("- DONE a\n", ticked);
+        Assert.Equal("- LATER a\n", JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.toggledMarkdown({Js(ticked)}, 0)")));
 
-        string json = bundle.Json($"ContextEditor.commandMarkdown({Js("- [>] a\u27e6")}, \"Enter\", \"b\")");
-        Assert.Equal("- [>] a\n- [ ] b", JsonSerializer.Deserialize<string>(json));
+        string json = bundle.Json($"ContextEditor.commandMarkdown({Js("- [>] a⟦")}, \"Enter\", \"b\")");
+        Assert.Equal("- [>] a\n- LATER b", JsonSerializer.Deserialize<string>(json));
     }
 
     // 330 AC-8: typing "- [>] " at a paragraph start, or "[>] " in an empty plain item, makes a carry item at once.
     [Theory]
-    [InlineData("\u27e6", "- [>] abc", "- [>] abc")]
-    [InlineData("\u27e6", "* [>] abc", "- [>] abc")]
-    [InlineData("\u27e6rest", "+ [>] ", "- [>] rest")]
-    [InlineData("- \u27e6", "[>] abc", "- [>] abc")]
+    [InlineData("⟦", "- [>] abc", "- [>] abc")]
+    [InlineData("⟦", "* [>] abc", "- [>] abc")]
+    [InlineData("⟦rest", "+ [>] ", "- [>] rest")]
+    [InlineData("- ⟦", "[>] abc", "- [>] abc")]
     public void Typing_CarryBox_MakesCarryItem(string markdown, string typed, string expected)
     {
         Assert.Equal(expected, TypedAt(markdown, typed));
@@ -1537,22 +1638,22 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     [Fact]
     public void Typing_CarryBox_CommandMarkdown_GivesCarryItem()
     {
-        string json = bundle.Json($"ContextEditor.commandMarkdown({Js("- \u27e6")}, \"Mod-Alt-n\", \"[>] abc\")");
+        string json = bundle.Json($"ContextEditor.commandMarkdown({Js("- ⟦")}, \"Mod-Alt-n\", \"[>] abc\")");
 
         Assert.Equal("- [>] abc", JsonSerializer.Deserialize<string>(json));
     }
 
     // 330 AC-9: Mod-Alt-n toggles the innermost task item around the caret; elsewhere the document stays the same.
     [Theory]
-    [InlineData("- [ ] a\u27e6b", "- [>] ab")]
-    [InlineData("- [>] \u27e6ab", "- [ ] ab")]
-    [InlineData("- [ ] outer\n  - [ ] in\u27e6ner", "- [ ] outer\n  - [>] inner")]
-    [InlineData("- [ ] outer\n  - { } in\u27e6ner", "- [ ] outer\n  - { } inner")]
-    [InlineData("- [x] a\u27e6b", "- [x] ab")]
-    [InlineData("- { } a\u27e6b", "- { } ab")]
-    [InlineData("- {x} a\u27e6b", "- {x} ab")]
-    [InlineData("- a\u27e6b", "- ab")]
-    [InlineData("a\u27e6b", "ab")]
+    [InlineData("- LATER a⟦b", "- [>] ab")]
+    [InlineData("- [>] ⟦ab", "- LATER ab")]
+    [InlineData("- LATER outer\n  - LATER in⟦ner", "- LATER outer\n  - [>] inner")]
+    [InlineData("- LATER outer\n  - GLATER in⟦ner", "- LATER outer\n  - GLATER inner")]
+    [InlineData("- DONE a⟦b", "- DONE ab")]
+    [InlineData("- GLATER a⟦b", "- GLATER ab")]
+    [InlineData("- GDONE a⟦b", "- GDONE ab")]
+    [InlineData("- a⟦b", "- ab")]
+    [InlineData("a⟦b", "ab")]
     public void CarryKey_TogglesInnermostOpenCheckbox(string markdown, string expected)
     {
         string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Mod-Alt-n\")");
@@ -1562,12 +1663,14 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
 
     // ---- 341: the theme ----
 
-    // 341 AC-6: setTheme sets data-theme on the root element for "light" and "dark", and removes it for "system" and
-    // any other value; it starts from a set attribute so a removal shows.
+    // 341 AC-6: setTheme sets data-theme on the root element for "light", "dark" and (575) "cream", and removes it for
+    // "system" and any other value; it starts from a set attribute so a removal shows.
     [Theory]
     [InlineData("\"light\"", "light")]
     [InlineData("\"dark\"", "dark")]
+    [InlineData("\"cream\"", "cream")]
     [InlineData("\"system\"", null)]
+    [InlineData("\"Cream\"", null)]
     [InlineData("\"Dark\"", null)]
     [InlineData("\"blue\"", null)]
     [InlineData("\"\"", null)]
@@ -1602,6 +1705,117 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     public void SetTheme_NoDocument_DoesNothing()
     {
         Assert.Equal("true", bundle.Json("ContextEditor.setTheme(\"dark\") === undefined"));
+    }
+
+    // 579 AC-10: a custom theme's overrides become one adopted sheet after the others, holding only the fixed keys
+    // with a lower-case #rrggbb value (in key order, on the base's selectors; Cream adds its card and bar blocks); a
+    // built-in theme then removes that sheet and keeps the others.
+    [Fact]
+    public void SetTheme_Overrides_AdoptOneCheckedSheet_BuiltInRemovesIt()
+    {
+        string json = bundle.Json("""
+            (() => {
+              const attrs = {};
+              const root = {
+                setAttribute(name, value) { attrs[name] = String(value); },
+                removeAttribute(name) { delete attrs[name]; },
+              };
+              class FakeSheet {
+                constructor() { this.text = null; }
+                replaceSync(text) { this.text = text; }
+              }
+              const app = { text: "app" };
+              const doc = { documentElement: root, adoptedStyleSheets: [app] };
+              globalThis.document = doc;
+              globalThis.CSSStyleSheet = FakeSheet;
+              const texts = () => doc.adoptedStyleSheets.map((sheet) => sheet.text);
+              try {
+                const colours = Object.create({ inherited: "#000000" });
+                Object.assign(colours, {
+                  text: "#AABBCC", accent: "#abcdef", bogus: "#000000", panel: "red", background: "#fff;}",
+                  line: "url(x)", frame: "#123456; color: red", grey: 5, "tag-bg": "#0a0b0c",
+                });
+                ContextEditor.setTheme("cream", {
+                  colours,
+                  cardColours: { background: "#fffff0", "tag-text": null, "x}y": "#111111" },
+                });
+                const cream = texts();
+                ContextEditor.setTheme("dark", { colours: { accent: "#010203" } });
+                const dark = texts();
+                ContextEditor.setTheme("system", { colours: { evil: "#010203", text: "} body { x" } });
+                const empty = texts();
+                ContextEditor.setTheme("dark", { colours: { accent: "#010203" } });
+                ContextEditor.setTheme("light");
+                return { cream, dark, empty, light: texts(), theme: attrs["data-theme"] };
+              } finally {
+                delete globalThis.document;
+                delete globalThis.CSSStyleSheet;
+              }
+            })()
+            """);
+
+        using JsonDocument result = JsonDocument.Parse(json);
+        string[] Texts(string name) => result.RootElement.GetProperty(name).EnumerateArray().Select(e => e.GetString()!).ToArray();
+        Assert.Equal(
+            [
+                "app",
+                ":root[data-theme=\"cream\"] { --accent: #abcdef; --tag-bg: #0a0b0c; }\n"
+                    + ":root[data-theme=\"cream\"] .current-region, :root[data-theme=\"cream\"] .todos-region, "
+                    + ":root[data-theme=\"cream\"] .dialog { --background: #fffff0; }\n"
+                    + ":root[data-theme=\"cream\"] .layout.right-collapsed > .todos-region, :root[data-theme=\"cream\"] .top-bar "
+                    + "{ --accent: #abcdef; --tag-bg: #0a0b0c; }\n",
+            ],
+            Texts("cream"));
+        Assert.Equal(["app", ":root[data-theme=\"dark\"] { --accent: #010203; }\n"], Texts("dark"));
+        Assert.Equal(["app"], Texts("empty"));
+        Assert.Equal(["app"], Texts("light"));
+        Assert.Equal("light", result.RootElement.GetProperty("theme").GetString());
+        Assert.Equal("\"undefined\"", bundle.Json("typeof CSSStyleSheet"));
+    }
+
+    // 579 AC-10: themeCss gives System's overrides on :root:not([data-theme]) and nothing for a missing set.
+    [Theory]
+    [InlineData("\"system\", { colours: { panel: \"#0f0f0f\" } }", ":root:not([data-theme]) { --panel: #0f0f0f; }\n")]
+    [InlineData("\"blue\", { colours: { panel: \"#0f0f0f\" } }", ":root:not([data-theme]) { --panel: #0f0f0f; }\n")]
+    [InlineData("\"light\", { cardColours: { panel: \"#0f0f0f\" } }", "")]
+    [InlineData("\"light\", null", "")]
+    [InlineData("\"light\", \"--text: red\"", "")]
+    [InlineData("\"light\"", "")]
+    public void ThemeCss_ChecksTheOverrides(string arguments, string expected)
+    {
+        Assert.Equal(Js(expected), bundle.Json($"ContextEditor.themeCss({arguments})"));
+    }
+
+    // 583 AC-1: THEME_KEYS is ThemeColours.Keys in the same order: every key given (in reverse order) comes out once, in
+    // Keys order, and nothing else does.
+    [Fact]
+    public void ThemeCss_KeysAreThemeColoursKeys_InOrder()
+    {
+        string colours = "{ " + string.Join(", ", ThemeColours.Keys.Reverse().Append("code-bg").Select(k => $"\"{k}\": \"#010203\"")) + " }";
+
+        string css = JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.themeCss(\"light\", {{ colours: {colours} }})"))!;
+
+        string expected = ":root[data-theme=\"light\"] {" + string.Concat(ThemeColours.Keys.Select(k => $" --{k}: #010203;")) + " }\n";
+        Assert.Equal(expected, css);
+    }
+
+    // 583 AC-4: the new keys are emitted on the same selectors as the other keys (Cream's frame, card and bar blocks);
+    // an invalid value is dropped.
+    [Fact]
+    public void ThemeCss_NewKeys_SameSelectors_InvalidDropped()
+    {
+        string arguments = "\"cream\", { colours: { \"sidebar-text\": \"#111111\", red: \"#222222\", yellow: \"#ffd60a; x\" }, "
+            + "cardColours: { \"todo-text\": \"#333333\", yellow: \"#7a5600\", red: \"red\" } }";
+
+        string css = JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.themeCss({arguments})"))!;
+
+        Assert.Equal(
+            ":root[data-theme=\"cream\"] { --sidebar-text: #111111; --red: #222222; }\n"
+                + ":root[data-theme=\"cream\"] .current-region, :root[data-theme=\"cream\"] .todos-region, "
+                + ":root[data-theme=\"cream\"] .dialog { --todo-text: #333333; --yellow: #7a5600; }\n"
+                + ":root[data-theme=\"cream\"] .layout.right-collapsed > .todos-region, :root[data-theme=\"cream\"] .top-bar "
+                + "{ --sidebar-text: #111111; --red: #222222; }\n",
+            css);
     }
 
     // ---- 490: the sidebar widths ----
@@ -1664,6 +1878,8 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     [InlineData("\"\"", "false", "default")]
     [InlineData("\"blue\"", "true", "default")]
     [InlineData("\"Dark\"", "false", "default")]
+    [InlineData("\"cream\"", "true", "default")]
+    [InlineData("\"cream\"", "false", "default")]
     public void MermaidTheme_EveryCombination(string dataTheme, string prefersDark, string expected)
     {
         Assert.Equal(Js(expected), bundle.Json($"ContextEditor.mermaidTheme({dataTheme}, {prefersDark})"));
@@ -1711,4 +1927,538 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
             _ => value.GetString()!,
         };
     }
+}
+
+// Job 584: outline notes in the bundled editor (AC-3 to AC-12, AC-14, AC-17), run in Jint over the DOM-free hooks. ⟦
+// marks the caret; "type:<text>" in a key list types the text through the input rules.
+public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposable
+{
+    private readonly EditorBundle bundle;
+    private readonly string parent;
+    private readonly string root;
+
+    public OutlineBundleTests(EditorBundle bundle)
+    {
+        this.bundle = bundle;
+        parent = Path.Combine(Path.GetTempPath(), "context-outline-bundle-" + Guid.NewGuid().ToString("N"));
+        root = Path.Combine(parent, "Context");
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(parent))
+        {
+            Directory.Delete(parent, recursive: true);
+        }
+    }
+
+    // AC-3: an empty body or exactly one lossless bullet list after the title and the attribute block.
+    [Theory]
+    [InlineData("# N\n", true)]
+    [InlineData("# N", true)]
+    [InlineData("", true)]
+    [InlineData("# N\n- a\n", true)]
+    [InlineData("- a\n  - b\n", true)]
+    [InlineData("# N\nstatus:: open\n\n- a\n", true)]
+    [InlineData("# N\n- a\n\n  more\n", true)]
+    [InlineData("# N\n- ## H\n  - child\n", true)]
+    [InlineData("# N\n- a\n- ```js\n  x\n  ```\n", true)]
+    [InlineData("# N\npara\n", false)]
+    [InlineData("# N\n## H\n- a\n", false)]
+    [InlineData("# N\n- a\n\n# h\n", false)]
+    [InlineData("# N\n- a\n\npara\n", false)]
+    [InlineData("# N\n1. a\n", false)]
+    [InlineData("# N\n- a\n\n\n- b\n", false)]
+    [InlineData("# N\n* a\n", false)]
+    public void IsOutlineBody(string markdown, bool outline)
+    {
+        Assert.Equal(outline ? "true" : "false", bundle.Json($"ContextEditor.isOutlineBody({Js(markdown)}, \"N\")"));
+    }
+
+    // AC-3: a flagged note whose body is not one bullet list opens as prose, unchanged and clean.
+    [Fact]
+    public void Opened_FlaggedProse_OpensAsProse()
+    {
+        Opened opened = Open("# N\nprose\n", true);
+
+        Assert.False(opened.Outline);
+        Assert.Equal("# N\nprose\n", opened.Markdown);
+        Assert.False(opened.Dirty);
+    }
+
+    // AC-3: a flagged bullet list opens in outline mode, an unflagged one as prose.
+    [Fact]
+    public void Opened_FlaggedList_OpensAsOutline_UnflaggedAsProse()
+    {
+        Assert.True(Open("# N\n- a\n  - b\n", true).Outline);
+        Assert.False(Open("# N\n- a\n  - b\n", false).Outline);
+        Assert.Equal("# N\n- a\n  - b\n", Open("# N\n- a\n  - b\n", true).Markdown);
+    }
+
+    // AC-4: an empty outline note shows one empty bullet with the caret in it; unchanged it saves the same bytes.
+    [Theory]
+    [InlineData("# N\n")]
+    [InlineData("# N")]
+    public void Opened_EmptyOutline_OneBullet_CaretInIt_Clean(string markdown)
+    {
+        Opened opened = Open(markdown, true);
+
+        Assert.True(opened.Outline);
+        Assert.Equal(1, opened.Bullets);
+        Assert.True(opened.CaretInBullet);
+        Assert.False(opened.Dirty);
+        Assert.Equal(markdown, opened.Markdown);
+    }
+
+    // AC-5: Enter at the end makes an empty sibling, in the middle it splits; Shift-Enter breaks the line in the
+    // bullet.
+    [Theory]
+    [InlineData("- a⟦\n", "Enter", "- a\n- \n")]
+    [InlineData("- a⟦b\n", "Enter", "- a\n- b\n")]
+    [InlineData("- x\n  - a⟦\n", "Enter", "- x\n  - a\n  - \n")]
+    [InlineData("- a⟦b\n", "Shift-Enter", "- a\\\n  b\n")]
+    public void Enter_MakesASibling(string markdown, string key, string expected)
+    {
+        KeyResult result = Keys(markdown, key);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+    }
+
+    // AC-6: Tab and Shift-Tab move the bullet with its children; at the edges nothing changes but the key is handled.
+    [Theory]
+    [InlineData("- a\n- b⟦\n  - c\n", "Tab", "- a\n  - b\n    - c\n")]
+    [InlineData("- a\n  - b⟦\n    - c\n", "Shift-Tab", "- a\n- b\n  - c\n")]
+    [InlineData("- a⟦\n", "Tab", "- a\n")]
+    [InlineData("- a\n  - b\n  - c⟦\n", "Tab", "- a\n  - b\n    - c\n")]
+    [InlineData("- a⟦\n- b\n", "Shift-Tab", "- a\n- b\n")]
+    // 644 AC-1, AC-2: the same on notes with chips (mention, tag, note link).
+    [InlineData("- @[Ann]\n- a @[Ann]\n- b⟦\n", "Tab", "- @[Ann]\n- a @[Ann]\n  - b\n")]
+    [InlineData("- a @[Ann] #work\n  - b [[N]]⟦\n", "Shift-Tab", "- a @[Ann] #work\n- b [[N]]\n")]
+    [InlineData("- a⟦ @[Ann]\n- b\n", "Tab", "- a @[Ann]\n- b\n")]
+    [InlineData("- a @[Ann]⟦\n- b\n", "Shift-Tab", "- a @[Ann]\n- b\n")]
+    public void Tab_MovesTheSubtree(string markdown, string key, string expected)
+    {
+        KeyResult result = Keys(markdown, key);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+        Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), result.Undone);
+    }
+
+    // AC-6: inside a code block in a bullet, Tab and Shift-Tab still indent and outdent code (job 447).
+    [Fact]
+    public void Tab_InCodeInABullet_IndentsCode()
+    {
+        Assert.Equal("- a\n- ```js\n  x  \n  ```\n", Keys("- a\n- ```js\n  x⟦\n  ```\n", "Tab").Markdown);
+        Assert.Equal("- a\n- ```js\n  x\n  ```\n", Keys("- a\n- ```js\n  \tx⟦\n  ```\n", "Shift-Tab").Markdown);
+    }
+
+    // AC-7: Enter on an empty indented bullet outdents it; on an empty top-level bullet it is handled and changes
+    // nothing, so the list never ends.
+    [Fact]
+    public void Enter_OnEmptyBullet_OutdentsButNeverEndsTheList()
+    {
+        Assert.Equal("- a\n- \n", Keys("- a\n  - ⟦\n", "Enter").Markdown);
+
+        KeyResult top = Keys("- a\n- ⟦\n", "Enter");
+        Assert.Equal([true], top.Handled);
+        Assert.Equal("- a\n- \n", top.Markdown);
+
+        KeyResult typed = Keys("- ⟦\n", "type:x", "Enter", "type:y", "Tab", "Enter", "Enter", "Enter");
+        Assert.Equal("- x\n  - y\n- \n", typed.Markdown);
+    }
+
+    // AC-8: Backspace at a bullet's start joins its text to the bullet above, its children stay; at the first bullet
+    // nothing changes.
+    [Fact]
+    public void Backspace_JoinsWithTheBulletAbove()
+    {
+        Assert.Equal("- ab\n  - c\n", Keys("- a\n- ⟦b\n  - c\n", "Backspace").Markdown);
+
+        KeyResult first = Keys("- ⟦a\n- b\n", "Backspace");
+        Assert.Equal([true], first.Handled);
+        Assert.Equal("- a\n- b\n", first.Markdown);
+    }
+
+    // AC-9: Alt-Up / Alt-Down swap the bullet with its children; at the first / last sibling nothing changes; each move
+    // is one undo step.
+    [Fact]
+    public void AltArrows_SwapSiblings_OneUndoStepEach()
+    {
+        KeyResult up = Keys("- a\n- b\n- c⟦\n", "Alt-ArrowUp", "Alt-ArrowUp");
+        Assert.Equal([true, true], up.Handled);
+        Assert.Equal("- c\n- a\n- b\n", up.Markdown);
+        Assert.Equal("- a\n- c\n- b\n", up.Undone);
+
+        KeyResult down = Keys("- a⟦\n  - c\n- b\n", "Alt-ArrowDown");
+        Assert.Equal("- b\n- a\n  - c\n", down.Markdown);
+        Assert.Equal("- a\n  - c\n- b\n", down.Undone);
+
+        Assert.Equal("- a\n- b\n", Keys("- ⟦a\n- b\n", "Alt-ArrowUp").Markdown);
+        Assert.Equal("- a\n- b\n", Keys("- a\n- ⟦b\n", "Alt-ArrowDown").Markdown);
+    }
+
+    // AC-10: n non-empty pasted lines are n sibling bullets at the caret's level; markers are not doubled.
+    [Theory]
+    [InlineData("- a\n  - ⟦\n", "x\n\n- y\n", "- a\n  - x\n  - y\n")]
+    [InlineData("- a⟦\n", "x\ny\n", "- a\n- x\n- y\n")]
+    [InlineData("- a⟦\n", "- x\r\n* y\r\n+ z\r\n", "- a\n- x\n- y\n- z\n")]
+    public void Paste_LinesBecomeSiblings(string markdown, string text, string expected)
+    {
+        Assert.Equal(Js(expected), bundle.Json($"ContextEditor.outlinePastedMarkdown({Js(markdown)}, {Js(text)})"));
+    }
+
+    // AC-10: a single line is left to the usual paste.
+    [Fact]
+    public void Paste_OneLine_IsTheUsualPaste()
+    {
+        Assert.Equal("null", bundle.Json($"ContextEditor.outlinePastedMarkdown({Js("- a⟦\n")}, \"x\")"));
+    }
+
+    // AC-11: typed block syntax stays inside the bullet; the note stays one bullet list.
+    [Theory]
+    [InlineData("type:# x", "- a\n- ## x\n")]
+    [InlineData("type:```js ", "- a\n- ```js\n  \n  ```\n")]
+    [InlineData("type:| a | b |", "- a\n- | a | b |\n")]
+    [InlineData("type:[ ] x", "- a\n- LATER x\n")]
+    [InlineData("type:- [ ] x", "- a\n- LATER x\n")]
+    [InlineData("type:LATER x", "- a\n- LATER x\n")]
+    [InlineData("type:- GLATER x", "- a\n- GLATER x\n")]
+    [InlineData("type:> ", "- a\n- > \n")]
+    public void Typed_BlockSyntax_StaysInTheBullet(string key, string expected)
+    {
+        Assert.Equal(expected, Keys("- a\n- ⟦\n", key).Markdown);
+        Assert.Equal("true", bundle.Json($"ContextEditor.isOutlineBody({Js("# N\n" + expected)}, \"N\")"));
+    }
+
+    // AC-11: a fence typed in a bullet, Mermaid too, keeps its content under the bullet.
+    [Theory]
+    [InlineData("```js")]
+    [InlineData("```mermaid")]
+    public void Typed_Fence_StaysInTheBullet(string fence)
+    {
+        KeyResult result = Keys("- a\n- ⟦\n", "type:" + fence, "Enter", "type:x");
+
+        Assert.Equal("- a\n- " + fence + "\n  x\n  ```\n", result.Markdown);
+    }
+
+    // AC-11: a heading bullet with a child round-trips byte for byte.
+    [Fact]
+    public void HeadingBullet_RoundTrips()
+    {
+        Assert.Equal("- ## H\n  - child\n", bundle.Call("roundTrip", "- ## H\n  - child\n"));
+    }
+
+    // AC-12: prose notes keep today's keys: Enter on an empty bullet ends the list, Alt-Up is not handled.
+    [Fact]
+    public void Prose_KeysUnchanged()
+    {
+        Assert.Equal("- a\n", ProseKeys("- a\n- ⟦\n", "Enter").Markdown);
+
+        KeyResult alt = ProseKeys("- a\n- b⟦\n", "Alt-ArrowUp");
+        Assert.Equal([false], alt.Handled);
+        Assert.Equal("- a\n- b\n", alt.Markdown);
+    }
+
+    // AC-14: a new daily note's bullet form is one bullet list that round-trips in the editor.
+    [Fact]
+    public void DailyNote_Format_IsAnOutlineBody()
+    {
+        Directory.CreateDirectory(root);
+        string text = DailyNote.Compose(
+            new TodoStore(root), new CalendarStore(root, TimeZoneInfo.Utc), null, new DateOnly(2026, 11, 14));
+
+        AssertOutline(text, "2026-11-14");
+    }
+
+    // AC-17: after the day's end and the standup the new daily note is still one bullet list that round-trips.
+    [Fact]
+    public void DailyNote_AfterCloseDayAndStandup_IsAnOutlineBody()
+    {
+        DateOnly day = new DateOnly(2026, 11, 14);
+        DateTime clock = new DateTime(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc);
+        TodoStore todos = new TodoStore(root, () => clock = clock.AddMinutes(1));
+        CalendarStore calendar = new CalendarStore(root, TimeZoneInfo.Utc);
+        DayEnd dayEnd = new DayEnd(new NoteStore(root), todos, calendar, null);
+        DailyNote.Ensure(new NoteStore(root), day, () => DailyNote.Compose(todos, calendar, null, day));
+        todos.Add("Task", day);
+
+        Assert.Equal(DayEndKind.Done, dayEnd.CloseDay(day).Kind);
+        Assert.Equal(DayEndKind.Done, dayEnd.RefreshStandup(day, TimeZoneInfo.Utc).Kind);
+
+        string text = File.ReadAllText(Path.Combine(root, "2026-11-14.md"));
+        Assert.DoesNotContain("Worked", text, StringComparison.Ordinal);
+        Assert.Contains("- ## Moved to tomorrow\n  - Task\n", text, StringComparison.Ordinal);
+        Assert.Contains("- ## Standup\n", text, StringComparison.Ordinal);
+        AssertOutline(text, "2026-11-14");
+        AssertOutline(File.ReadAllText(Path.Combine(root, "2026-11-15.md")), "2026-11-15");
+    }
+
+    private void AssertOutline(string text, string name)
+    {
+        Assert.Equal("true", bundle.Json($"ContextEditor.isOutlineBody({Js(text)}, {Js(name)})"));
+        Assert.Equal(text, JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.roundTrip({Js(text)}, {Js(name)})")));
+        Opened opened = Open(text, true, name);
+        Assert.True(opened.Outline);
+        Assert.Equal(text, opened.Markdown);
+        Assert.False(opened.Dirty);
+    }
+
+    private sealed record KeyResult(List<bool> Handled, string Markdown, string Undone);
+
+    private sealed record Opened(bool Outline, string Markdown, int Bullets, bool CaretInBullet, bool Dirty);
+
+    private KeyResult Keys(string markdown, params string[] keys) => Sequence("outlineKeySequenceMarkdown", markdown, keys);
+
+    private KeyResult ProseKeys(string markdown, params string[] keys) => Sequence("keySequenceMarkdown", markdown, keys);
+
+    private KeyResult Sequence(string hook, string markdown, string[] keys)
+    {
+        using JsonDocument doc = JsonDocument.Parse(bundle.Json(
+            $"ContextEditor.{hook}({Js(markdown)}, {JsonSerializer.Serialize(keys)})"));
+        JsonElement result = doc.RootElement;
+        return new KeyResult(
+            result.GetProperty("handled").EnumerateArray().Select(e => e.GetBoolean()).ToList(),
+            result.GetProperty("markdown").GetString()!,
+            result.GetProperty("undone").GetString()!);
+    }
+
+    private Opened Open(string markdown, bool outline, string name = "N")
+    {
+        string json = JsonSerializer.Deserialize<string>(bundle.Json(
+            $"ContextEditor.openedJson({Js(markdown)}, {Js(name)}, {(outline ? "true" : "false")})"))!;
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement result = doc.RootElement;
+        return new Opened(
+            result.GetProperty("outline").GetBoolean(),
+            result.GetProperty("markdown").GetString()!,
+            result.GetProperty("bullets").GetInt32(),
+            result.GetProperty("caretInBullet").GetBoolean(),
+            result.GetProperty("dirty").GetBoolean());
+    }
+
+    private static string Js(string text) => JsonSerializer.Serialize(text);
+}
+
+/// <summary>Job 596: Del on an empty line above a list removes only that line and keeps the list.</summary>
+public sealed class ForwardDeleteBundleTests : IClassFixture<EditorBundle>
+{
+    private readonly EditorBundle bundle;
+
+    public ForwardDeleteBundleTests(EditorBundle bundle)
+    {
+        this.bundle = bundle;
+    }
+
+    // AC-1: the empty line goes, the bullet list stays as it was.
+    [Fact]
+    public void Delete_EmptyLineAboveBullets_KeepsList()
+    {
+        Assert.Equal("- a\n- b", Delete("⟦\n\n- a\n- b"));
+    }
+
+    // AC-2: the caret ends at the start of the first item's text.
+    [Fact]
+    public void Delete_EmptyLineAboveBullets_CaretAtFirstItem()
+    {
+        Assert.Equal("- xa\n- b", Delete("⟦\n\n- a\n- b", "x"));
+    }
+
+    // AC-3: with text above, only the empty line goes; ordered and task lists keep their markers and boxes.
+    [Theory]
+    [InlineData("p\n\n⟦\n\n- a\n- b", "p\n\n- a\n- b")]
+    [InlineData("p\n\n⟦\n\n1. a\n2. b", "p\n\n1. a\n2. b")]
+    [InlineData("p\n\n⟦\n\n- LATER a\n- LATER b", "p\n\n- LATER a\n- LATER b")]
+    public void Delete_EmptyLineBetweenTextAndList_RemovesOnlyTheLine(string markdown, string expected)
+    {
+        Assert.Equal(expected, Delete(markdown));
+    }
+
+    // AC-4: Del is handled and one undo brings the empty line back.
+    [Fact]
+    public void Delete_EmptyLine_UndoRestoresIt()
+    {
+        using JsonDocument pressed = Sequence("keySequenceMarkdown", "⟦\n\n- a\n- b", "Delete");
+        using JsonDocument untouched = Sequence("keySequenceMarkdown", "⟦\n\n- a\n- b");
+
+        Assert.Equal([true], pressed.RootElement.GetProperty("handled").EnumerateArray().Select(e => e.GetBoolean()));
+        Assert.Equal("- a\n- b", pressed.RootElement.GetProperty("markdown").GetString());
+        Assert.Equal(
+            untouched.RootElement.GetProperty("markdown").GetString(),
+            pressed.RootElement.GetProperty("undone").GetString());
+    }
+
+    // AC-5: every other Del case keeps baseKeymap's result, as recorded from the bundle before job 596.
+    [Theory]
+    [InlineData("a⟦\n\nb", "ab")]
+    [InlineData("a⟦b", "ab")]
+    [InlineData("⟦ab⟧\n\n- c", "\n- c")]
+    [InlineData("p\n\n⟦", "p")]
+    [InlineData("```\n⟦\n```\n\n- a", "```\n\n```\n\na")]
+    public void Delete_OtherCases_Unchanged(string markdown, string expected)
+    {
+        Assert.Equal(expected, Delete(markdown));
+    }
+
+    // AC-6: outline notes keep their Del result, as recorded from the bundle before job 596.
+    [Fact]
+    public void Delete_Outline_Unchanged()
+    {
+        using JsonDocument result = Sequence("outlineKeySequenceMarkdown", "- a\n- ⟦\n- b", "Delete");
+
+        Assert.Equal("- a\n- \n\n  b", result.RootElement.GetProperty("markdown").GetString());
+    }
+
+    // AC-7: an empty paragraph in a list item is never removed by the new rule, in prose and in outline mode.
+    [Fact]
+    public void Delete_EmptyParagraphInListItem_Unchanged()
+    {
+        Assert.Equal("- \n\n  c", Delete("- ⟦\n  - c"));
+
+        using JsonDocument result = Sequence("outlineKeySequenceMarkdown", "- ⟦\n  - c", "Delete");
+        Assert.Equal("- \n\n  c", result.RootElement.GetProperty("markdown").GetString());
+    }
+
+    private string Delete(string markdown, string? typed = null)
+    {
+        string call = typed == null
+            ? $"ContextEditor.commandMarkdown({Js(markdown)}, \"Delete\")"
+            : $"ContextEditor.commandMarkdown({Js(markdown)}, \"Delete\", {Js(typed)})";
+        return JsonSerializer.Deserialize<string>(bundle.Json(call))!;
+    }
+
+    private JsonDocument Sequence(string hook, string markdown, params string[] keys) =>
+        JsonDocument.Parse(bundle.Json($"ContextEditor.{hook}({Js(markdown)}, {JsonSerializer.Serialize(keys)})"));
+
+    private static string Js(string text) => JsonSerializer.Serialize(text);
+}
+
+/// <summary>
+/// Job 644: on notes with chips, Tab and Shift-Tab only indent and outdent (never left to the browser outside a code
+/// block after Esc), and Enter on a node-selected chip opens it.
+/// </summary>
+public sealed class ChipTabBundleTests : IClassFixture<EditorBundle>
+{
+    private readonly EditorBundle bundle;
+
+    public ChipTabBundleTests(EditorBundle bundle)
+    {
+        this.bundle = bundle;
+    }
+
+    // AC-1: Tab sinks "- b" under "- a @[Ann]"; Shift-Tab lifts it back.
+    [Fact]
+    public void Tab_OnNoteWithMentions_SinksAndLifts()
+    {
+        const string Note = "@[Ann]\n\n- a @[Ann]\n- ⟦b";
+
+        Assert.Equal("@[Ann]\n\n- a @[Ann]\n  - b", Keys(Note, "Tab").Markdown);
+        KeyResult back = Keys(Note, "Tab", "Shift-Tab");
+        Assert.Equal([true, true], back.Handled);
+        Assert.Equal("@[Ann]\n\n- a @[Ann]\n- b", back.Markdown);
+    }
+
+    // AC-2: where nothing can move, the key changes no text and is handled, so focus never moves on to a chip.
+    [Theory]
+    [InlineData("- ⟦a @[Ann]\n- b", "Tab")]
+    [InlineData("⟦x @[Ann] #work [[N]]", "Tab")]
+    [InlineData("⟦x @[Ann] #work [[N]]", "Shift-Tab")]
+    [InlineData("- a @[Ann]⟦\n- b", "Shift-Tab")]
+    public void Tab_WhereNothingMoves_IsHandledAndChangesNothing(string markdown, string key)
+    {
+        KeyResult result = Keys(markdown, key);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), result.Markdown);
+    }
+
+    // AC-4: Enter with a chip node-selected opens it (the .NET call with its raw text) and changes no text, in a page
+    // and in an outline note.
+    [Theory]
+    [InlineData("x⟦ @[Ann] y", "OnPerson", "@[Ann]", false)]
+    [InlineData("x⟦ #work y", "OnTag", "#work", false)]
+    [InlineData("x⟦ [[N]] y", "OnLink", "[[N]]", false)]
+    [InlineData("- x⟦ @[Ann] y\n", "OnPerson", "@[Ann]", true)]
+    [InlineData("- x⟦ #work y\n", "OnTag", "#work", true)]
+    public void Enter_OnSelectedChip_OpensIt(string markdown, string method, string raw, bool outline)
+    {
+        ChipKey result = ChipKeys(markdown, "Enter", true, outline);
+
+        Assert.True(result.Handled);
+        Assert.Equal([(method, raw)], result.Calls);
+        Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), result.Markdown);
+    }
+
+    // AC-4: with a text selection (a caret in front of the chip), Enter does what it did before and opens nothing.
+    [Fact]
+    public void Enter_WithTextSelection_SplitsAsBefore()
+    {
+        const string Note = "x⟦ @[Ann] y";
+        ChipKey result = ChipKeys(Note, "Enter", false, false);
+        string before = JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.commandMarkdown({Js(Note)}, \"Enter\")"))!;
+
+        Assert.True(result.Handled);
+        Assert.Empty(result.Calls);
+        Assert.Equal(before, result.Markdown);
+        Assert.NotEqual("x @[Ann] y", result.Markdown);
+    }
+
+    // AC-4: a node-selected chip turns only Enter into an open; Tab there is still the indent key.
+    [Fact]
+    public void Tab_OnSelectedChip_OpensNothing()
+    {
+        ChipKey result = ChipKeys("- a\n- b⟦ @[Ann]", "Tab", true, false);
+
+        Assert.True(result.Handled);
+        Assert.Empty(result.Calls);
+        Assert.Equal("- a\n  - b @[Ann]", result.Markdown);
+    }
+
+    // AC-6: a click on a chip still opens it; a click on text opens nothing.
+    [Theory]
+    [InlineData("x⟦ @[Ann]", "OnPerson", "@[Ann]")]
+    [InlineData("x⟦ #work", "OnTag", "#work")]
+    [InlineData("x⟦ [[N]]", "OnLink", "[[N]]")]
+    public void Click_OnChip_OpensIt(string markdown, string method, string raw)
+    {
+        using JsonDocument doc = JsonDocument.Parse(
+            JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.clickedChipJson({Js(markdown)})"))!);
+
+        Assert.True(doc.RootElement.GetProperty("opened").GetBoolean());
+        Assert.Equal([(method, raw)], Calls(doc.RootElement));
+        using JsonDocument text = JsonDocument.Parse(
+            JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.clickedChipJson({Js("x @[Ann] ⟦y")})"))!);
+        Assert.False(text.RootElement.GetProperty("opened").GetBoolean());
+        Assert.Empty(Calls(text.RootElement));
+    }
+
+    private sealed record KeyResult(List<bool> Handled, string Markdown);
+
+    private sealed record ChipKey(bool Handled, List<(string, string)> Calls, string Markdown);
+
+    private KeyResult Keys(string markdown, params string[] keys)
+    {
+        using JsonDocument doc = JsonDocument.Parse(bundle.Json(
+            $"ContextEditor.keySequenceMarkdown({Js(markdown)}, {JsonSerializer.Serialize(keys)})"));
+        JsonElement result = doc.RootElement;
+        return new KeyResult(
+            result.GetProperty("handled").EnumerateArray().Select(e => e.GetBoolean()).ToList(),
+            result.GetProperty("markdown").GetString()!);
+    }
+
+    private ChipKey ChipKeys(string markdown, string key, bool nodeSelected, bool outline)
+    {
+        string call = $"ContextEditor.chipKeyJson({Js(markdown)}, {Js(key)}, {Bool(nodeSelected)}, {Bool(outline)})";
+        using JsonDocument doc = JsonDocument.Parse(JsonSerializer.Deserialize<string>(bundle.Json(call))!);
+        JsonElement result = doc.RootElement;
+        return new ChipKey(result.GetProperty("handled").GetBoolean(), Calls(result), result.GetProperty("markdown").GetString()!);
+    }
+
+    private static List<(string, string)> Calls(JsonElement result) =>
+        result.GetProperty("calls").EnumerateArray().Select(c => (c[0].GetString()!, c[1].GetString()!)).ToList();
+
+    private static string Bool(bool value) => value ? "true" : "false";
+
+    private static string Js(string text) => JsonSerializer.Serialize(text);
 }

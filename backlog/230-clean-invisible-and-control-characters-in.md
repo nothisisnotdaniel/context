@@ -14,7 +14,7 @@ Category: security
 
 ## Why
 
-- #182: Today @[Anna​Schmidt] creates a second person page that looks the same as Anna Schmidt, and U+202E can reorder a title on screen. That is confusing and can be used to disguise a page.
+- #182: Today @[Anna<U+200B>Schmidt] creates a second person page that looks the same as Anna Schmidt, and U+202E can reorder a title on screen. That is confusing and can be used to disguise a page.
 - #203: An unpaired surrogate from .ics data passes ValidateTitle, and APFS may reject it, so /meeting shows "Can't write <name>." for an appointment whose title only has one broken character.
 - #210: Day end copies Times checkpoint names and todo texts into notes through SafeText, which lets these characters through, so a crafted name could display reversed or split.
 - #213: Names are cleaned to one line but otherwise written verbatim, so Times data can create real tags and links in Context's index.
@@ -37,3 +37,23 @@ Attribute values show bidi controls as placeholders: The value field in the Attr
 ## Folded in from #382 (backlog audit, 2026-11-26)
 
 Mail digest: strip Unicode format characters from suggestions: MailDigest.CleanText and TitleFor (src/Context.Core/MailDigest.cs) drop only char.IsControl characters. Also remove Unicode format characters (category Cf, such as U+202A-202E, U+2066-2069, U+200B-200F), and add tests with a bidi-override subject.
+
+Backlog grooming 2026-12-06: #424 was merged into this item. Its story follows; do both.
+
+### 424 Refuse web links with invisible Unicode format characters
+
+As a Context user, I want links that hide invisible direction or zero-width characters to be refused, so that a link cannot look like one address and open another.
+
+Category: security
+
+## What
+
+In editor/src/markdown.js webHref and src/Context.Desktop/WebLink.cs, also refuse URLs that contain Unicode format characters (category Cf, such as U+202E, U+200B, U+2066 to U+2069), not only whitespace and control characters.
+
+## Why
+
+Raised by review-security in job 354: Cf characters pass both checks today, so a link can show a misleading address.
+
+## Notes
+
+Proposed by job 354-web-links-editor (`factory/jobs/354-web-links-editor/`).

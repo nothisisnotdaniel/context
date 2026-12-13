@@ -17,7 +17,7 @@ public sealed class TriageActionsTests : IDisposable
 
     private string InboxPath => Path.Combine(data.Root, "inbox.md");
 
-    private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root);
+    private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TodoStore.LockFileName);
 
     // AC-5: the note is created with the title heading and the text, then the line leaves the inbox.
     [Fact]

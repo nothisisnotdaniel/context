@@ -82,7 +82,7 @@ public sealed class SearchPageTests : IDisposable
         await TopBarSearch(cut, "budget");
         WaitForHits(cut, 2);
 
-        await Click(cut, () => cut.Find("button." + button));
+        await Click(cut, () => cut.Find(".activity-strip button." + button));
 
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(panel)), Wait);
         Assert.Empty(cut.FindAll(".search-panel"));

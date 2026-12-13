@@ -27,7 +27,7 @@ public sealed class DesktopSourceTests
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*RestoreVersion\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshWorked|RefreshStandup|MoveTodos|AutoClose|MoveDue|SaveDayEnd|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|MarkNotified|Tie|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|MarkNotified|Tie|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -51,12 +51,6 @@ public sealed class DesktopSourceTests
     private const string RealScreenCaptureFile = "src/Context.Desktop/" + RealScreenCapture + ".cs";
     private const string RealHotkeyFile = "src/Context.Desktop/" + RealHotkey + ".cs";
 
-    // 282: the real Times runner (starts tm), named only by itself, Program.cs and its own test.
-    private const string RealTimesRunner = "Times" + "ProcessRunner";
-    // Job 381: the runner and its test moved to Core and Context.Tests, so the command line can book too.
-    private const string RealTimesRunnerFile = "src/Context.Core/" + RealTimesRunner + ".cs";
-    private const string RealTimesRunnerTestFile = "tests/Context.Tests/" + RealTimesRunner + "Tests.cs";
-    private const string CliProgramFile = "src/Context/Program.cs";
     private const string CommandBarFolder = "src/Context.Desktop/wwwroot/commandbar/";
 
     // 136: SealedNote.cs makes P-256 keys in memory with .NET's ECDiffieHellman.Create; that writes no data.
@@ -83,6 +77,7 @@ public sealed class DesktopSourceTests
 
     // The .cs files that may name DesktopActions (besides DesktopActions.cs itself).
     private const string ProgramFile = "src/Context.Desktop/Program.cs";
+    private const string StoreNamesFile = "src/Context.Core/ILicenceStore.cs";
 
     // 138: where the calendar link may be named, and the page that sets it.
     private const string StateFile = "src/Context.Desktop/DesktopState.cs";
@@ -392,7 +387,7 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"margin-bottom: \d+px;", panel);
         Assert.DoesNotContain(".lossy", css, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"(?m)^\.outline-panel\s*\{", css);
-        Assert.Contains("grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", css, StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", css, StringComparison.Ordinal);
 
         string[] outlineRules = System.Text.RegularExpressions.Regex.Matches(css.ReplaceLineEndings("\n"), @"(?m)^([^\n{}]*outline-(?:panel|item)[^\n{]*)\{([^}]*)\}")
             .Select(m => m.Groups[2].Value)
@@ -497,7 +492,7 @@ public sealed class DesktopSourceTests
         string own = Assert.Single(CssRules(css), r => r.Selector == ".editor-bar").Body;
         foreach (string declaration in new[]
         {
-            "position: sticky;", "top: 0;", "z-index: 1;", "background: var(--background);",
+            "position: sticky;", "top: var(--top-bar-height);", "z-index: 1;", "background: var(--background);",
             "height: var(--editor-bar-height);", "justify-content: flex-start;",
         })
         {
@@ -522,14 +517,42 @@ public sealed class DesktopSourceTests
         string region = Assert.Single(CssRules(css), r => r.Selector == ".current-region").Body;
         Assert.Contains("overflow-y: auto;", region, StringComparison.Ordinal);
         Assert.Contains("--editor-bar-height: 44px;", region, StringComparison.Ordinal);
-        Assert.Contains("scroll-padding-top: var(--editor-bar-height);", region, StringComparison.Ordinal);
+        Assert.Contains(
+            "scroll-padding-top: calc(var(--top-bar-height) + var(--editor-bar-height));", region, StringComparison.Ordinal);
 
         (string Selector, string Body)[] sticky = CssRules(css)
             .Where(r => System.Text.RegularExpressions.Regex.IsMatch(r.Body, @"position:\s*sticky"))
             .ToArray();
-        Assert.Equal([".editor-bar"], sticky.Select(r => r.Selector).ToArray());
+        Assert.Equal([".editor-bar", ".top-bar"], sticky.Select(r => r.Selector).OrderBy(x => x, StringComparer.Ordinal).ToArray());
+    }
+
+    // 607 AC-1..3: the top bar sticks at the top with an opaque background, above the editor bar and below 10; its
+    // height is the one custom property the editor bar and the scroll padding use.
+    [Fact]
+    public void AppCss_TopBar_IsFixedAtTheTop()
+    {
+        string css = AppCss();
         string topBar = Assert.Single(CssRules(css), r => r.Selector == ".top-bar").Body;
-        Assert.Contains("position: relative;", topBar, StringComparison.Ordinal);
+        foreach (string declaration in new[]
+        {
+            "position: sticky;", "top: 0;", "background: var(--panel);", "height: var(--top-bar-height);",
+            "box-sizing: border-box;",
+        })
+        {
+            Assert.Contains(declaration, topBar, StringComparison.Ordinal);
+        }
+
+        int z = int.Parse(System.Text.RegularExpressions.Regex.Match(topBar, @"z-index:\s*(\d+);").Groups[1].Value);
+        Assert.InRange(z, 2, 9);
+        foreach (string above in new[] { ".crash-hint", ".day-appointments .day-pick-backdrop" })
+        {
+            string body = Assert.Single(CssRules(css), r => r.Selector == above).Body;
+            Assert.True(
+                int.Parse(System.Text.RegularExpressions.Regex.Match(body, @"z-index:\s*(\d+);").Groups[1].Value) > z,
+                above);
+        }
+
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(css, @"--top-bar-height:\s*\d+px;"));
     }
 
     // 489 AC-3: the outline and both sidebars still scroll on their own; the layout keeps its height (job 490: the
@@ -544,7 +567,7 @@ public sealed class DesktopSourceTests
         string sidebars = Assert.Single(CssRules(css), r => r.Selector == ".notes-region,\n.todos-region").Body;
         Assert.Contains("overflow-y: auto;", sidebars, StringComparison.Ordinal);
         string layout = Assert.Single(CssRules(css), r => r.Selector == ".layout").Body;
-        Assert.Contains("grid-template-columns: var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
         Assert.Contains("height: calc(100% - var(--status-bar-height));", layout, StringComparison.Ordinal);
     }
 
@@ -643,12 +666,15 @@ public sealed class DesktopSourceTests
         const int SidebarDayPickerRings = 2;
         const int DecisionPickerAndCopyRings = 2; // Job 349: the picker and its rows; the Copy and clash buttons.
         const int SidebarResizeRings = 2; // Job 490: the separators and the sidebar toggles.
+        const int ColourFieldRing = 1; // Job 579: the theme editor's colour pickers.
+        const int LogoToggleRing = 1; // Job 642: the left toggle's logo.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
 
         Assert.Equal(
-            RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings,
+            RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
+                + ColourFieldRing + LogoToggleRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
@@ -748,6 +774,44 @@ public sealed class DesktopSourceTests
         }
     }
 
+    // Job 587 AC-10, AC-11: the built editor.css draws an expanded parent's thread line as a 1px vertical line in
+    // var(--line), hides a collapsed item's sub-lists and keeps its toggle shown; no rule naming the toggle or the
+    // classes is scoped to a theme, so every theme gets it from its own --line.
+    [Fact]
+    public void EditorCss_CollapsedBullets_ThreadLineAndToggle()
+    {
+        List<(string Selector, string Body)> rules = CssRules(BuiltEditorCss()).ToList();
+        string Body(string selector) => Assert.Single(rules, r => r.Selector.Split(',').Select(s => s.Trim()).Contains(selector)).Body;
+
+        string line = Body(".note-editor-body li.has-children:not(.collapsed)::after");
+        Assert.Matches(@"border-left\s*:\s*1px solid var\(--line\)", line);
+        Assert.Matches(@"(^|[;\s])width\s*:\s*0", line);
+        Assert.Matches(@"display\s*:\s*none", Body(".note-editor-body li.collapsed > div > ul"));
+        Assert.Matches(@"display\s*:\s*none", Body(".note-editor-body li.collapsed > div > ol"));
+        Assert.Matches(@"visibility\s*:\s*visible", Body(".note-editor-body li.collapsed > .bullet-toggle"));
+        Assert.Matches(@"cursor\s*:\s*pointer", Body(".note-editor-body .bullet-toggle"));
+        foreach (string css in new[] { EditorFile("editor/src/editor.css"), BuiltEditorCss() })
+        {
+            List<(string Selector, string Body)> all = CssRules(css).ToList();
+            string Rule(string selector) => Assert.Single(all, r => r.Selector.Split(',').Select(s => s.Trim()).Contains(selector)).Body;
+            string toggle = Rule(".note-editor-body .bullet-toggle");
+            Assert.Matches(@"(^|[;\s])height\s*:\s*1\.5em", toggle);
+            Assert.Matches(@"(^|[;\s])line-height\s*:\s*1\.5em", toggle);
+            System.Text.RegularExpressions.Match width = System.Text.RegularExpressions.Regex.Match(toggle, @"(^|[;\s])width\s*:\s*(\d+)px");
+            Assert.True(width.Success && int.Parse(width.Groups[2].Value) >= 20);
+            System.Text.RegularExpressions.Match size = System.Text.RegularExpressions.Regex.Match(toggle, @"(^|[;\s])font-size\s*:\s*([\d.]+)em");
+            Assert.True(size.Success && double.Parse(size.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture) > 1);
+            Assert.Matches(@"position\s*:\s*absolute", toggle);
+            Assert.Matches(@"left\s*:\s*-\d+px", toggle);
+            Assert.Matches(@"left\s*:\s*-\d+px", Rule(".note-editor-body li.task > .bullet-toggle"));
+            Assert.Matches(@"visibility\s*:\s*visible", Rule(".note-editor-body li.has-children:hover > .bullet-toggle"));
+        }
+        Assert.DoesNotContain(rules, r => (r.Selector.Contains("bullet-toggle", StringComparison.Ordinal)
+                || r.Selector.Contains("has-children", StringComparison.Ordinal)
+                || r.Selector.Contains("li.collapsed", StringComparison.Ordinal))
+            && (r.Selector.Contains("data-theme", StringComparison.Ordinal) || r.Selector.Contains(":root", StringComparison.Ordinal)));
+    }
+
     // 215 AC-2 (user change): no editor rule (inside @media blocks too) whose selector names h4 to h6 sets a size, weight or case.
     [Fact]
     public void EditorCss_LeavesH4ToH6Sizes()
@@ -796,7 +860,8 @@ public sealed class DesktopSourceTests
 
     // 215 AC-3: the resolver's inputs: body is 14px, nothing around the editor sets a font-size, and the only app.css
     // heading selectors are the global h1/h2 and the panel ones (219: plus the appointment page's h3 Notes; 243: the
-    // sidebar's Waiting for h3; 256: the To review h3).
+    // sidebar's Waiting for h3; 256: the To review h3; 577: the bold h1 is the global one again; 579: the theme editor's
+    // h4; 590: a meeting's Todos h3, in the todo group heading rule).
     [Fact]
     public void EditorHeadings_ResolverInputsHold()
     {
@@ -824,7 +889,8 @@ public sealed class DesktopSourceTests
             "h1", "h2", ".notes-region h2", ".todos-region h2", ".panel-bar h2", ".settings-panel h3", ".person-panel h2",
             ".links-panel h2", ".review-panel h3", ".review-panel h4.review-day", ".history-bar h2", ".appointment-page h3",
             ".subpages h2", ".board-column h3", ".todos .waiting-for h3", ".todos-region .to-review h3", ".item-panel h2",
-            ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3",
+            ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3", ".settings-panel .theme-editor h4",
+            ".meeting-todos h3",
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), headings);
     }
@@ -971,14 +1037,18 @@ public sealed class DesktopSourceTests
     // 209 AC-9: README and CLAUDE.md mention no Save button in the note editor, and still name Ctrl/Cmd+S and /save.
     [Theory]
     [InlineData("README.md")]
-    [InlineData("CLAUDE.md")]
+    [InlineData("conventions")]
     public void Docs_NameNoEditorSaveButton_ButKeepTheKeyboardSaves(string file)
     {
-        string text = File.ReadAllText(Path.Combine(RepoFiles.Root(), file));
+        // "conventions" means CLAUDE.md plus docs/*.md; the keyboard saves are in docs/desktop-editing.md.
+        string root = RepoFiles.Root();
+        bool conventions = file == "conventions";
+        string text = conventions ? RemovedFeature.ConventionText(root) : File.ReadAllText(Path.Combine(root, file));
+        string saves = conventions ? File.ReadAllText(Path.Combine(root, "docs", "desktop-editing.md")) : text;
 
         Assert.DoesNotContain("Save button", text, StringComparison.Ordinal);
-        Assert.Contains("`/save`", text, StringComparison.Ordinal);
-        Assert.Matches(@"Ctrl/Cmd\+S|Ctrl\+S \(Cmd\+S", text);
+        Assert.Contains("`/save`", saves, StringComparison.Ordinal);
+        Assert.Matches(@"Ctrl/Cmd\+S|Ctrl\+S \(Cmd\+S", saves);
     }
 
     private static string RuleBody(string css, string selector)
@@ -1059,16 +1129,15 @@ public sealed class DesktopSourceTests
             // 455: Bar.Clear( empties the status bar (StatusBar, in memory), never a store or the data folder.
             text = Regex.Replace(text, @"\bBar\.Clear\(", string.Empty);
 
+            // Job 582: the note trail appends to its own in-memory list of names; it touches no store or file.
             // The adapter records observations, undo steps and recovery locations in memory.
-            // Its two managed moves use held Windows directories and require a free destination.
             (string Call, int Count)[] fileOperations = file switch
             {
-                "src/Context.Desktop/JournalDirectory.Mutations.cs" =>
-                    [("Directory.Move(oldPath, newPath);", 1), ("File.Move(oldPath, newPath, overwrite: false);", 1)],
                 "src/Context.Desktop/JournalDirectory.Edit.cs" =>
                     [("changes.Add(new(() => RemoveAt", 1), ("changes.Add(new(() =>", 1), ("changes.Add(new(Undo,", 1), ("changes.Clear();", 2),
                         ("absent.Add(path);", 1), ("absent.Add(to + child[from.Length..]);", 1), ("absent.Add(from);", 1),
                         ("readable.Add(location.Path);", 1), ("entries.Clear();", 1), ("absent.Clear();", 1)],
+                "src/Context.Desktop/NoteTrail.cs" => [("entries.Add(name);", 1)],
                 _ => [],
             };
             foreach ((string operation, int count) in fileOperations)
@@ -1218,8 +1287,8 @@ public sealed class DesktopSourceTests
         Assert.Equal(untyped, UntypedButtons(razor).Count);
     }
 
-    // 080 round 2 / 094 AC-12 / 136 / 178: every <input> is a checkbox, text, date, time, search or password field (the recovery
-    // password in SensitiveSetup), nothing binds a value with
+    // 080 round 2 / 094 AC-12 / 136 / 178 / 579: every <input> is a checkbox, text, date, time, search, password (the
+    // recovery password in SensitiveSetup) or colour field (the theme editor), nothing binds a value with
     // @bind and there is no <textarea> (the note editor is the bundled editor, not a form field).
     [Fact]
     public void Razor_InputsAreAllowedTypesOnly()
@@ -1235,7 +1304,7 @@ public sealed class DesktopSourceTests
         }
 
         Assert.True(inputs >= 1, "Expected the todo checkboxes, found " + inputs);
-        Assert.True(found.Count == 0, "Inputs other than checkbox, text, date, time, search or password: " + string.Join(", ", found));
+        Assert.True(found.Count == 0, "Inputs other than checkbox, text, date, time, search, password or color: " + string.Join(", ", found));
     }
 
     // 080 round 2 / 094 (control): the input check.
@@ -1248,6 +1317,9 @@ public sealed class DesktopSourceTests
     [InlineData("<input>", 1)]
     [InlineData("<input type=\"password\" />", 0)]
     [InlineData("<input type=\"password\" @bind=\"secret\" />", 1)]
+    [InlineData("<input type=\"color\" value=\"@c\" @oninput=\"Changed\" />", 0)]
+    [InlineData("<input type=\"color\" @bind=\"c\" />", 1)]
+    [InlineData("<input type=\"range\" />", 1)]
     [InlineData("<input type=\"text\" @bind=\"x\" />", 1)]
     [InlineData("<input type=\"hidden\" />", 1)]
     [InlineData("<INPUT type=\"file\">", 1)]
@@ -1429,7 +1501,7 @@ public sealed class DesktopSourceTests
     [InlineData(".settings-panel {")]
     [InlineData(".calendar-link-entry {")]
     [InlineData(".key-details td {")]
-    [InlineData(".notes-bar-buttons {")]
+    [InlineData(".activity-strip {")]
     public void AppCss_StylesTheSettings(string selector)
     {
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
@@ -1472,7 +1544,15 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             ["OnJournalBottom", "OnTag", "OnLink", "OnPerson", "OnDirty", "OnDrop", "OnPasteImages", "OnAttachment", "OnWebLink", "OnChanged", "OnPasteLink"],
             invokable.Select(m => m.Groups[1].Value).ToArray());
-        Assert.Equal(14, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 476: OnJournalBottom adds one. 587: OnCollapsed only raises CollapseChanged, and only for a valid list of
+        // paths. 599: MoveTargets only reads through MoveTargetsSource (DesktopState.MoveTargets, List() only).
+        Assert.Equal(16, Regex.Matches(text, @"\[JSInvokable").Count);
+        Assert.Contains("public async Task<string> MoveTargets(string query)", text, StringComparison.Ordinal);
+        Assert.Contains("targets = await source(query);", text, StringComparison.Ordinal);
+        Assert.Contains(
+            "public Task OnCollapsed(string json) =>\n        CollapsedPaths(json) is { } paths ? CollapseChanged?.Invoke(paths) ?? Task.CompletedTask : Task.CompletedTask;",
+            text.Replace("\r\n", "\n", StringComparison.Ordinal),
+            StringComparison.Ordinal);
         // 354: OnWebLink only raises WebLinkClicked.
         Assert.Contains("public Task OnWebLink(string href) => WebLinkClicked?.Invoke(href) ?? Task.CompletedTask;", text, StringComparison.Ordinal);
 
@@ -1513,8 +1593,8 @@ public sealed class DesktopSourceTests
         Assert.Contains("\"OnDirty\"", text, StringComparison.Ordinal);
     }
 
-    // 142 AC-4: chipDom is the only place that makes a tab stop, and only the tag, noteLink and (156) mention nodes
-    // use it.
+    // 142 AC-4: chipDom is the only place that sets a tabindex (644 AC-3: -1, no Tab stop), and only the tag, noteLink
+    // and (156) mention nodes use it.
     [Fact]
     public void EditorSchema_MakesOnlyChipsTabStops()
     {
@@ -1523,7 +1603,8 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(text, "tabindex"));
         Match chipDom = Regex.Match(text, @"export function chipDom\(kind, raw\) \{.*?\n\}\n", RegexOptions.Singleline);
         Assert.True(chipDom.Success, "chipDom not found");
-        Assert.Contains("tabindex: \"0\"", chipDom.Value, StringComparison.Ordinal);
+        Assert.Contains("tabindex: \"-1\"", chipDom.Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("tabindex: \"0\"", text, StringComparison.Ordinal);
 
         // Each call sits in the toDOM of the node of the same name: the last node opened above it.
         MatchCollection calls = Regex.Matches(text, @"toDOM\(node\) \{ return chipDom\(""(\w+)"", node\.attrs\.raw\); \}");
@@ -1536,7 +1617,7 @@ public sealed class DesktopSourceTests
 
     // 142 AC-5: Enter on a focused chip goes through a keydown handler in the source and in the committed bundle,
     // and the page still calls back only through OnTag, OnLink, (141) OnDirty, (156) OnPerson, (177) OnDrop and
-    // OnAttachment, (244) OnPasteLink and (354) OnWebLink.
+    // OnAttachment, (244) OnPasteLink, (354) OnWebLink and (587) OnCollapsed.
     [Theory]
     [InlineData("editor/src/view.js")]
     [InlineData("wwwroot/editor/editor.js")]
@@ -1547,7 +1628,7 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"handleDOMEvents:\s*\{\s*(?://[^\n]*\n\s*)*keydown\(", text);
         Assert.Contains("opensChip", text, StringComparison.Ordinal);
         Assert.Equal(
-            ["DecisionPicks", "OnAttachment", "OnChanged", "OnCopiedDecision", "OnDecision", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"],
+            ["DecisionPicks", "MoveTargets", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"],
             Regex.Matches(text, @"invokeMethodAsync\(""(\w+)""").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
     }
 
@@ -1648,12 +1729,9 @@ public sealed class DesktopSourceTests
     [InlineData("Briefing.Ensure(notes, day, compose)")]
     [InlineData("notes.CreateWithText(prepared.Title, prepared.Text)")]
     [InlineData("dayEnd.CloseDay(day)")]
-    [InlineData("dayEnd.RefreshWorked(day)")]
     [InlineData("dayEnd.RefreshStandup(day, calendar.Zone)")]
     [InlineData("dayEnd.MoveTodos(day)")]
-    [InlineData("dayEnd.AutoClose(today, now)")]
     [InlineData("todos.MoveDue(day, day.AddDays(1))")]
-    [InlineData("settings.SaveDayEnd(values)")]
     [InlineData("settings.SaveSavedSearches(searches)")]
     [InlineData("settings.SaveOutlook(on)")]
     [InlineData("settings.SaveMailDigest(on)")]
@@ -1856,7 +1934,7 @@ public sealed class DesktopSourceTests
             RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
     }
 
-    // 134 AC-9, 178, 260, 282: only the real launcher, the real notifier, the real area picker and the real Times runner
+    // 134 AC-9, 178, 260: only the real launcher, the real notifier, the real area picker and the real URL launcher
     // start a process; Process and System.Diagnostics appear nowhere else in the app.
     [Fact]
     public void Sources_UseProcessOnlyInTheLauncher()
@@ -1888,9 +1966,10 @@ public sealed class DesktopSourceTests
             StringComparison.Ordinal);
     }
 
-    // 171 AC-10, 172 AC-10: the day-end timer runs the two automatic writes: Program.cs calls exactly AutoDayEnd and
-    // AutoBriefing as methods on the actions (in AutoWrites, which runs once at start and in the timer; the
-    // constructor and DesktopActions.DayEndInterval are allowed), and no other .cs or .razor file calls either.
+    // 172 AC-10 and 632 AC-7: the timer runs only the automatic briefing: Program.cs calls exactly AutoBriefing as a
+    // method on the actions (in AutoWrites, which runs once at start and in the timer; the constructor and
+    // DesktopActions.DayEndInterval are allowed), never an automatic day end, and no other .cs or .razor file calls
+    // it.
     [Fact]
     public void Program_CallsOnlyTheAutomaticWritesOnTheActions()
     {
@@ -1901,12 +1980,12 @@ public sealed class DesktopSourceTests
             .Select(m => m.Groups[1].Value)
             .ToArray();
         Assert.Equal(
-            // 329: ConvertTodoMarkers runs once at start, before todos.Migrate(); 349: MigrateDecisions right after.
-            ["ConvertTodoMarkers", "MigrateDecisions", "AutoDayEnd", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoReminders", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
+            // 634: MovePro runs once at start, before ConvertTodoMarkers. 329: ConvertTodoMarkers runs once at start,
+            // before todos.Migrate(); 349: MigrateDecisions right after.
+            ["MovePro", "ConvertTodoMarkers", "MigrateDecisions", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoReminders", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
             calls);
         Assert.Contains(
-            "static Task AutoWrites(DesktopActions actions) =>\n            actions.AutoDayEnd().ContinueWith("
-            + "_ => actions.AutoBriefing(), TaskScheduler.Default).Unwrap();\n",
+            "static Task AutoWrites(DesktopActions actions) => actions.AutoBriefing();\n",
             program,
             StringComparison.Ordinal);
 
@@ -1927,15 +2006,16 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             2, Regex.Matches(program, @"\bDesktopActions\s*\.\s*ReminderInterval\b").Count);
         Assert.Contains(
-            "using Timer dayEnd = new Timer(\n            _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval);",
+            "using Timer briefing = new Timer(\n            _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval);",
             program,
             StringComparison.Ordinal);
         Assert.Equal(3, Regex.Matches(program, @"\bAutoWrites\s*\(").Count);
         Assert.Equal(
             2, Regex.Matches(program, @"\bDesktopActions\s*\.\s*DayEndInterval\b").Count);
-        Assert.DoesNotMatch(@"\bDesktopActions\s*\.\s*(AutoDayEnd|EndDay|AutoBriefing|OpenBriefing|AutoReminders|AutoOpenToday)\b", program);
+        Assert.DoesNotMatch(@"\bAutoDayEnd\b|\bAutoClose\b", program);
+        Assert.DoesNotMatch(@"\bDesktopActions\s*\.\s*(EndDay|AutoBriefing|OpenBriefing|AutoReminders|AutoOpenToday)\b", program);
 
-        foreach (string name in new[] { "AutoDayEnd", "AutoBriefing", "AutoReminders", "AutoOpenToday" })
+        foreach (string name in new[] { "AutoBriefing", "AutoReminders", "AutoOpenToday" })
         {
             List<string> others = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
                 .Where(f => f != ProgramFile && f != ActionsFile)
@@ -2096,12 +2176,7 @@ public sealed class DesktopSourceTests
 
         Assert.Equal([ProgramFile, RealNotifierFile], found);
         Assert.Contains(
-            "string? timesFolder = TimesFolder.Resolve(Environment.GetEnvironmentVariable(TimesFolder.VariableName));\n",
-            File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n"),
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "            timesFolder, new " + RealNotifier + "(),\n"
-                + "            ScreenCapture(folder), new " + RealUrlLauncher + "(), timesRunner);",
+            "            new " + RealNotifier + "(), ScreenCapture(folder), new " + RealUrlLauncher + "());",
             File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n"),
             StringComparison.Ordinal);
     }
@@ -2159,33 +2234,6 @@ public sealed class DesktopSourceTests
         Assert.Contains(
             "tests/Context.Desktop.Tests/FakeNotifier.cs",
             RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
-    }
-
-    // 282 AC-9, 381: only the Times runner's own test names the real runner (it starts temp scripts); every other test
-    // uses FakeTimesRunner (WorkItemSourceTests only reads its source). In the apps only the runner itself (in Core
-    // since job 381) and the two Program.cs name it.
-    [Fact]
-    public void Sources_NameTheTimesRunnerOnlyInItselfProgramAndItsTest()
-    {
-        string root = RepoFiles.Root();
-        List<string> found = [];
-        foreach (string folder in new[] { "tests/Context.Tests", "tests/Context.Desktop.Tests", RepoFiles.DesktopFolder, "src/Context.Core", "src/Context" })
-        {
-            found.AddRange(RepoFiles.Sources(root, folder, ".cs", ".razor", ".csproj")
-                .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(RealTimesRunner, StringComparison.Ordinal)));
-        }
-
-        Assert.Equal(
-            new[] { ProgramFile, CliProgramFile, RealTimesRunnerFile, RealTimesRunnerTestFile, "tests/Context.Tests/WorkItemSourceTests.cs" }
-                .Order(StringComparer.Ordinal),
-            found.Order(StringComparer.Ordinal));
-        Assert.Contains(
-            "tests/Context.Tests/FakeTimesRunner.cs",
-            RepoFiles.Sources(root, "tests/Context.Tests", ".cs"));
-        Assert.Contains(
-            "<Compile Include=\"..\\Context.Tests\\FakeTimesRunner.cs\" Link=\"FakeTimesRunner.cs\" />",
-            File.ReadAllText(Path.Combine(root, "tests/Context.Desktop.Tests/Context.Desktop.Tests.csproj")),
-            StringComparison.Ordinal);
     }
 
     // 282 AC-9: the bar page sets shown text only through textContent and runs no built code.
@@ -2353,7 +2401,7 @@ public sealed class DesktopSourceTests
         string journal = File.ReadAllText(Path.Combine(root, JournalFile));
         Assert.Equal(["CreateDirectoryW", "CreateFileW", "FGetAttrList", "GetAttrListBulk", "GetDirectoryInformation", "GetFileInformationByHandleEx",
             "GetFileType", "GetFinalPathNameByHandleW", "LinuxRenameAt", "MacArmCreateAt", "MacRenameAt", "NtOpenFile",
-            "SetFileInformationByHandle", "Statx", "UnixCreateAt", "UnixMakeDirectoryAt", "UnixOpen", "UnixOpenAt", "UnixUnlinkAt"],
+            "NtSetInformationFile", "SetFileInformationByHandle", "Statx", "UnixCreateAt", "UnixMakeDirectoryAt", "UnixOpen", "UnixOpenAt", "UnixUnlinkAt"],
             Regex.Matches(journal, @"\bextern\s+\w+\s+(\w+)\(").Select(match => match.Groups[1].Value).Order(StringComparer.Ordinal));
     }
 
@@ -2670,25 +2718,28 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain("inbox", section, StringComparison.OrdinalIgnoreCase);
     }
 
-    // 223 AC-8: CLAUDE.md names no removed mail panel or summary.
+    // 223 AC-8: no conventions file (CLAUDE.md, docs/*.md) names a removed mail panel or summary.
     [Theory]
     [InlineData("RecentMailPanel")]
     [InlineData("MailSummary")]
     public void ClaudeMd_NamesNoMailPanel(string forbidden)
     {
-        string text = File.ReadAllText(Path.Combine(RepoFiles.Root(), "CLAUDE.md"));
+        string text = RemovedFeature.ConventionText(RepoFiles.Root());
 
         Assert.DoesNotContain(forbidden, text, StringComparison.Ordinal);
     }
 
-    // 286 AC-12: CLAUDE.md no longer says Context never reads the Inbox; it names the Mail digest's read as the only one.
+    // 286 AC-12: no conventions file says Context never reads the Inbox; docs/desktop-features.md names the Mail digest's
+    // read as the only one.
     [Fact]
     public void ClaudeMd_NamesTheMailDigestInboxRead()
     {
-        string text = File.ReadAllText(Path.Combine(RepoFiles.Root(), "CLAUDE.md"));
+        string root = RepoFiles.Root();
+        string text = RemovedFeature.ConventionText(root);
+        string mail = File.ReadAllText(Path.Combine(root, "docs", "desktop-features.md"));
 
         Assert.DoesNotContain("never reads the Inbox", text, StringComparison.Ordinal);
-        Assert.Contains("The Mail digest's read is the only Inbox read", text, StringComparison.Ordinal);
+        Assert.Contains("The Mail digest's read is the only Inbox read", mail, StringComparison.Ordinal);
     }
 
     // 136 AC-10: the certificate store and CNG are used only in the Windows key store.
@@ -2769,7 +2820,7 @@ public sealed class DesktopSourceTests
             .Where(f => Path.GetFileName(f).StartsWith("Licence", StringComparison.Ordinal) || f == "src/Context.Core/Pro.cs")
             .Concat([RealMacProStoreFile, RealWindowsProStoreFile])
             .ToList();
-        Assert.Equal(7, files.Count);
+        Assert.Equal(8, files.Count);
         string[] banned =
         [
             "ImportECPrivateKey", "ImportPkcs8PrivateKey", "SignData", "HttpClient", "PRIVATE" + " KEY", "Console.",
@@ -2798,10 +2849,81 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(File.ReadAllText(Path.Combine(root, ProgramFile)), @"\bnew " + name + @"\b"));
     }
 
-    // 139 AC-10: the Core calls that read an import source and write an export copy are named only in DesktopActions.cs.
+    // 634 AC-1: the paid tier is Context Pro everywhere under src/: the old names stay only as the old item's constants.
+    [Fact]
+    public void Sources_NameSuiteProOnlyAsTheOldLicenceItem()
+    {
+        string root = RepoFiles.Root();
+        List<string> files = RepoFiles.Sources(
+            root, "src", ".cs", ".razor", ".css", ".html", ".js", ".mjs", ".json", ".md", ".txt", ".sh", ".csproj", ".svg");
+        Assert.Contains(StoreNamesFile, files);
+        List<string> found = [];
+        foreach (string file in files)
+        {
+            string text = File.ReadAllText(Path.Combine(root, file));
+            foreach (string old in new[] { "Suite " + "Pro", "Times and " + "Context", "Times uses " + "it too", "Suite/" + "ProLicence" })
+            {
+                int expected = file == StoreNamesFile && old is "Suite " + "Pro" or "Suite/" + "ProLicence" ? 1 : 0;
+                int count = Regex.Matches(text, Regex.Escape(old)).Count;
+                if (count != expected)
+                {
+                    found.Add($"{file}: {old} x{count}");
+                }
+            }
+        }
+
+        Assert.True(found.Count == 0, "Old names: " + string.Join(", ", found));
+        string names = File.ReadAllText(Path.Combine(root, StoreNamesFile));
+        Assert.Contains("public const string OldMacService = \"Suite " + "Pro licence\";", names, StringComparison.Ordinal);
+        Assert.Contains("public const string OldWindowsTarget = \"Suite/" + "ProLicence\";", names, StringComparison.Ordinal);
+    }
+
+    // 634 AC-3: Program.cs builds the Context Pro store with the new names and the old store with the old names, each
+    // through the one LicenceStore(macService, windowsTarget) helper that passes them to the real stores.
+    [Fact]
+    public void Program_BuildsTheNewAndTheOldLicenceStore()
+    {
+        string program = File.ReadAllText(Path.Combine(RepoFiles.Root(), ProgramFile)).ReplaceLineEndings("\n");
+
+        Assert.Contains(
+            "pro: Pro.ForBuild(LicenceStore(LicenceStoreNames.MacService, LicenceStoreNames.WindowsTarget)),",
+            program,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "oldLicenceStore: LicenceStore(LicenceStoreNames.OldMacService, LicenceStoreNames.OldWindowsTarget));",
+            program,
+            StringComparison.Ordinal);
+        Assert.Contains("static ILicenceStore LicenceStore(string macService, string windowsTarget)", program, StringComparison.Ordinal);
+        Assert.Contains("return new " + RealWindowsProStore + "(windowsTarget);", program, StringComparison.Ordinal);
+        Assert.Contains("return new " + RealMacProStore + "(macService, Environment.ProcessPath);", program, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Matches(program, @"\bLicenceStore\(LicenceStoreNames\.").Count);
+    }
+
+    // 634 AC-9: the licence moves once at start, synchronously, before the todo marker conversion; only Program.cs and
+    // DesktopActions.cs name MovePro.
+    [Fact]
+    public void MovePro_RunsOnceAtStart_BeforeTheTodoConversion()
+    {
+        string root = RepoFiles.Root();
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile));
+
+        const string Call = "actions.MovePro().GetAwaiter()" + ".GetResult();";
+        int move = program.IndexOf(Call, StringComparison.Ordinal);
+        Assert.True(move >= 0);
+        Assert.Single(Regex.Matches(program, @"\bMovePro\b"));
+        Assert.True(move < program.IndexOf("actions.ConvertTodoMarkers()", StringComparison.Ordinal));
+        List<string> naming = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
+            .Where(f => Regex.IsMatch(File.ReadAllText(Path.Combine(root, f)), @"\bMovePro\b"))
+            .ToList();
+        Assert.Equal(new[] { ActionsFile, ProgramFile }.Order(StringComparer.Ordinal), naming.Order(StringComparer.Ordinal));
+    }
+
+    // 139 AC-10, 597 AC-9: the Core calls that read an import source (and its images) and write an export copy are named
+    // only in DesktopActions.cs.
     [Theory]
     [InlineData("WritePlainCopy")]
     [InlineData("ReadImport")]
+    [InlineData("ReadImportImage")]
     public void Sources_NameTheTransferCallsOnlyInDesktopActions(string call)
     {
         string root = RepoFiles.Root();
@@ -2998,12 +3120,12 @@ public sealed class DesktopSourceTests
             .Select(f => Path.GetFileNameWithoutExtension(f))
             .ToHashSet(StringComparer.Ordinal);
 
-    // Every <input> that is not type="checkbox", "text", "date", "time", "search" or "password" or that uses @bind, and every
-    // <textarea>.
+    // Every <input> that is not type="checkbox", "text", "date", "time", "search", "password" or "color" or that uses @bind,
+    // and every <textarea>.
     private static List<string> BadInputs(string razor) =>
         Tag.Matches(MarkupOf(razor))
             .Where(m => m.Groups[1].Value.Equals("input", StringComparison.OrdinalIgnoreCase)
-                ? !Regex.IsMatch(m.Groups[2].Value, @"(?<![\w-])type\s*=\s*""(checkbox|text|date|time|search|password)""")
+                ? !Regex.IsMatch(m.Groups[2].Value, @"(?<![\w-])type\s*=\s*""(checkbox|text|date|time|search|password|color)""")
                     || m.Groups[2].Value.Contains("@bind", StringComparison.Ordinal)
                 : m.Groups[1].Value.Equals("textarea", StringComparison.OrdinalIgnoreCase))
             .Select(m => m.Value)
@@ -3214,14 +3336,33 @@ public sealed class DesktopSourceTests
     [InlineData("date")]
     [InlineData("search")]
     [InlineData("password")]
+    [InlineData("color")]
     public void AppCss_FocusAndDisabledRules_NameTheStateForEveryInputType(string type)
     {
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
-        string bare = $"input[type=\"{type}\"]";
+        string bare = type == "color" ? $".settings-panel input[type=\"{type}\"]" : $"input[type=\"{type}\"]";
 
         Assert.Single(Regex.Matches(css, Regex.Escape(bare) + @"(?=[,\s]*[,{])"));
+        if (type == "color")
+        {
+            Assert.DoesNotMatch(@"(?<!\.settings-panel )input\[type=""color""\]", css);
+        }
+
         Assert.Single(Regex.Matches(css, Regex.Escape(bare + ":focus-visible")));
         Assert.Single(Regex.Matches(css, Regex.Escape(bare + ":disabled")));
+    }
+
+    // 613 AC-4: both colour inputs sit inside the settings-panel section.
+    [Fact]
+    public void SettingsPanel_ColourInputs_AreInsideTheSettingsPanelSection()
+    {
+        string razor = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "SettingsPanel.razor"));
+        int open = razor.IndexOf("<section class=\"page settings-panel\"", StringComparison.Ordinal);
+        int close = razor.LastIndexOf("</section>", StringComparison.Ordinal);
+
+        Assert.True(open >= 0 && close > open);
+        Assert.InRange(razor.IndexOf("theme-colour-field", StringComparison.Ordinal), open, close);
+        Assert.InRange(razor.IndexOf("theme-card-colour-field", StringComparison.Ordinal), open, close);
     }
 
     // 193 AC-9: the page, close and hidden note-area rules exist and use theme variables only.
@@ -3245,7 +3386,8 @@ public sealed class DesktopSourceTests
     public void Css_CaptureBarIsFlushAtTheTop()
     {
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
-        string region = css[css.IndexOf(".current-region {", StringComparison.Ordinal)..];
+        // 608: the first rule that starts a line, not ".layout > .current-region".
+        string region = css[Regex.Match(css, @"(?m)^\.current-region \{").Index..];
         region = region[..region.IndexOf('}')];
         Assert.Contains("padding-top: 0;", region);
         string bar = css[css.IndexOf(".top-bar {", StringComparison.Ordinal)..];
@@ -3281,19 +3423,19 @@ public sealed class DesktopSourceTests
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         Assert.DoesNotContain(".logo", css);
-        string bar = css[css.IndexOf(".notes-bar {", StringComparison.Ordinal)..];
-        bar = bar[..bar.IndexOf('}')];
-        Assert.Contains("justify-content: flex-end;", bar);
+        // 608: the bar's buttons moved into the icon strip, stacked from the top.
+        Assert.Contains("flex-direction: column;", UnscopedRule(css, ".activity-strip"));
+        Assert.DoesNotContain(".notes-bar", css, StringComparison.Ordinal);
         foreach (string f in Directory.EnumerateFiles(Path.Combine(root, RepoFiles.DesktopFolder), "*.razor", SearchOption.AllDirectories)
                      .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)))
         {
             Assert.DoesNotContain("Return to", File.ReadAllText(f));
         }
 
-        string md = File.ReadAllText(Path.Combine(root, "CLAUDE.md"));
+        string md = RemovedFeature.ConventionText(root);
         Assert.DoesNotContain("Sidebar logo", md);
         Assert.DoesNotContain("svg.logo", md);
-        Assert.Contains("Return to", md);
+        Assert.Contains("Return to", File.ReadAllText(Path.Combine(root, "docs", "desktop-pages.md")));
     }
 
     // 198 AC-2: the top bar's buttons align right, the icons are 18px like the sidebar's, no URL in TopBar.razor.
@@ -3311,10 +3453,10 @@ public sealed class DesktopSourceTests
         Assert.Contains("width: 18px;", svg);
         Assert.Contains("height: 18px;", svg);
         Assert.DoesNotContain("http", razor, StringComparison.Ordinal);
-        // Capture, Search (job 218), Today, Pick a day, and (job 213) the calendar's Previous and Next month arrows,
-        // which job 289 moved into DayPicker.razor.
+        // Back and Forward (job 582), Capture, Search (job 218), Today, Pick a day, and (job 213) the calendar's
+        // Previous and Next month arrows, which job 289 moved into DayPicker.razor.
         string picker = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "DayPicker.razor"));
-        Assert.Equal(4, Regex.Matches(razor, "stroke=\"currentColor\"").Count);
+        Assert.Equal(6, Regex.Matches(razor, "stroke=\"currentColor\"").Count);
         Assert.Equal(2, Regex.Matches(picker, "stroke=\"currentColor\"").Count);
         Assert.DoesNotContain("http", picker, StringComparison.Ordinal);
     }
@@ -3620,6 +3762,24 @@ public sealed class DesktopSourceTests
         Assert.NotEqual(Colour(dark, "--task-local-bg"), Colour(dark, "--task-global-bg"));
     }
 
+    // 643 AC-1, 2, 4: a task item of a bullet list keeps a disc at its plain sibling's place (not pulled left), drawn in
+    // the text colour; an ordered task item keeps its old rule; the committed css has it too.
+    [Fact]
+    public void TaskItem_InBulletList_KeepsDisc()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        string editorCss = File.ReadAllText(Path.Combine(desktop, "editor", "src", "editor.css"));
+        string builtCss = File.ReadAllText(Path.Combine(desktop, "wwwroot", "editor", "editor.css"));
+        Assert.Matches(@"\.note-editor-body ul > li\.task \{[^}]*margin-left: 0;[^}]*position: relative;", editorCss);
+        Assert.Matches(
+            @"\.note-editor-body ul > li\.task::before \{[^}]*background: currentColor;[^}]*border-radius: 50%;[^}]*content: """";[^}]*position: absolute;",
+            editorCss);
+        Assert.Matches(@"\.note-editor-body li\.task \{[^}]*margin-left: -20px;", editorCss);
+        Assert.DoesNotMatch(@"\.note-editor-body ol > li\.task::before", editorCss);
+        Assert.Matches(@"li\.task > \.bullet-toggle \{[^}]*left: -42px;", editorCss);
+        Assert.Contains("ul > li.task::before", builtCss, StringComparison.Ordinal);
+    }
+
     // 329 AC-7: editor.css paints the whole li line by its kind and draws the todo marker; view.js names each box's
     // kind and adds the marker (aria-hidden) to a global item only; the committed bundle has both.
     [Fact]
@@ -3814,6 +3974,750 @@ public sealed class DesktopSourceTests
 
         Assert.Single(Regex.Matches(app, "color-scheme: light dark;"));
         Assert.Matches(@"input\[type=""password""\] \{[^}]*color-scheme: inherit;", app);
+    }
+
+    // ---- 575: the Cream theme ----
+
+    private const string CreamFrameHead = ":root[data-theme=\"cream\"] {";
+    private const string CreamCardHead = ":root[data-theme=\"cream\"] .current-region,";
+    private const string CreamTopBarHead = ":root[data-theme=\"cream\"] .top-bar {";
+
+    // 575 AC-5: the frame block and the card block (main and right regions, dialogs) come after the media block, set
+    // their colour scheme and every custom property of the first :root block and every --code-* variable editor.css
+    // uses, so no OS-dark value leaks in; the top bar takes exactly the frame's values back.
+    [Fact]
+    public void Css_Cream_FrameAndCardBlocks_DeclareEveryVariable()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        string app = File.ReadAllText(Path.Combine(desktop, "wwwroot", "app.css"));
+        string editor = File.ReadAllText(Path.Combine(desktop, "editor", "src", "editor.css"));
+        string frame = ThemeBlock(app, CreamFrameHead);
+        string card = ThemeBlock(app, CreamCardHead);
+        string topBar = ThemeBlock(app, CreamTopBarHead);
+
+        int media = app.IndexOf("@media (prefers-color-scheme: dark) {", StringComparison.Ordinal);
+        Assert.True(app.IndexOf(CreamFrameHead, StringComparison.Ordinal) > media);
+        Assert.True(app.IndexOf(CreamCardHead, StringComparison.Ordinal) > media);
+        Assert.Single(Regex.Matches(app, Regex.Escape(CreamFrameHead)));
+        Assert.Matches(
+            @"^:root\[data-theme=""cream""\] \.current-region,\s*:root\[data-theme=""cream""\] \.todos-region,\s*"
+            + @":root\[data-theme=""cream""\] \.dialog \{",
+            card);
+        Assert.Contains("color-scheme: dark;", frame, StringComparison.Ordinal);
+        Assert.Contains("color-scheme: light;", card, StringComparison.Ordinal);
+        Assert.Contains("color-scheme: dark;", topBar, StringComparison.Ordinal);
+
+        Dictionary<string, string> rootVars = Variables(ThemeBlock(app, ":root {"));
+        Dictionary<string, string> frameVars = Variables(frame);
+        Dictionary<string, string> cardVars = Variables(card);
+        Assert.True(rootVars.Count >= 20, string.Join(", ", rootVars.Keys));
+        List<string> codeVars = Regex.Matches(editor, @"var\((--code-[a-z-]+)\)").Select(m => m.Groups[1].Value).Distinct().ToList();
+        Assert.True(codeVars.Count >= 9, string.Join(", ", codeVars));
+        foreach (string name in rootVars.Keys.Concat(codeVars).Append("--selected-row"))
+        {
+            Assert.True(frameVars.ContainsKey(name), "frame " + name);
+            Assert.True(cardVars.ContainsKey(name), "card " + name);
+        }
+
+        foreach (string name in frameVars.Keys)
+        {
+            Assert.True(cardVars.ContainsKey(name), "card " + name);
+            // 583: a derived key follows the block's own --text.
+            string value = ThemeColours.IsDerived(name[2..]) ? "^var\\(--text\\)$" : "^#[0-9a-f]{6}$";
+            Assert.Matches(value, frameVars[name]);
+            Assert.Matches(value, cardVars[name]);
+        }
+
+        Assert.Equal(frameVars.OrderBy(p => p.Key, StringComparer.Ordinal), Variables(topBar).OrderBy(p => p.Key, StringComparer.Ordinal));
+        Assert.Contains("--tag-bg", cardVars.Keys);
+        Assert.Contains("--tag-text", cardVars.Keys);
+    }
+
+    // 575 AC-6: in both Cream blocks the text colours keep 4.5:1 on the background and the panel, the accent text on
+    // the accent, the text on the selected row (frame), the tag chip text on its tint (card), every code colour on the
+    // code background, and the text and grey on both task line backgrounds.
+    [Fact]
+    public void Css_Cream_Contrast()
+    {
+        string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+        string frame = ThemeBlock(app, CreamFrameHead);
+        string card = ThemeBlock(app, CreamCardHead);
+
+        void AtLeast(string block, string text, string background)
+        {
+            double ratio = Contrast(Colour(block, text), Colour(block, background));
+            Assert.True(ratio >= 4.5, $"{block[..30]}: {text} on {background}: {ratio:F2}");
+        }
+
+        foreach (string theme in new[] { frame, card })
+        {
+            foreach (string background in new[] { "--background", "--panel" })
+            {
+                foreach (string text in new[] { "--text", "--grey", "--accent-strong", "--red", "--yellow" })
+                {
+                    AtLeast(theme, text, background);
+                }
+            }
+
+            AtLeast(theme, "--on-accent", "--accent");
+            AtLeast(theme, "--on-accent", "--accent-strong");
+            foreach (string name in Variables(theme).Keys.Where(k => k.StartsWith("--code-", StringComparison.Ordinal) && k != "--code-bg"))
+            {
+                AtLeast(theme, name, "--code-bg");
+            }
+
+            foreach (string background in new[] { "--task-local-bg", "--task-global-bg" })
+            {
+                AtLeast(theme, "--text", background);
+                AtLeast(theme, "--grey", background);
+            }
+        }
+
+        AtLeast(frame, "--text", "--selected-row");
+        AtLeast(card, "--tag-text", "--tag-bg");
+    }
+
+    // ---- 577: the card layout in every theme ----
+
+    // The theme blocks that declare colours (not :root[data-theme="light"], which inherits the first :root block), by
+    // theme name.
+    private static (string Name, string Block)[] ColourBlocks(string app) =>
+    [
+        ("Light", ThemeBlock(app, ":root {")),
+        ("System dark", ThemeBlock(app, "@media (prefers-color-scheme: dark) {")),
+        ("Dark", ThemeBlock(app, ":root[data-theme=\"dark\"] {")),
+        ("Cream frame", ThemeBlock(app, CreamFrameHead)),
+        ("Cream card", ThemeBlock(app, CreamCardHead)),
+        ("Cream top bar", ThemeBlock(app, CreamTopBarHead)),
+    ];
+
+    // The top-level rules of app.css (outside the @media block, comments dropped) whose selectors name no
+    // [data-theme=, as (selector list joined by ", ", body).
+    private static List<(string Selector, string Body)> UnscopedRules(string app)
+    {
+        string media = ThemeBlock(app, "@media (prefers-color-scheme: dark) {");
+        return CssRules(app.Replace(media, string.Empty, StringComparison.Ordinal))
+            .Where(r => !r.Selector.Contains("[data-theme=", StringComparison.Ordinal))
+            .Select(r => (string.Join(", ", r.Selector.Split(',').Select(sel => sel.Trim())), r.Body))
+            .ToList();
+    }
+
+    // The body of the one unscoped rule with exactly this selector list.
+    private static string UnscopedRule(string app, string selector) =>
+        Assert.Single(UnscopedRules(app), r => r.Selector == selector).Body;
+
+    // 577 AC-1: every colour block declares the frame, selected row and tag colours, and each theme keeps its text,
+    // grey, selected row, tag chip and focus ring readable on them.
+    [Fact]
+    public void Css_CardLayout_ThemeColoursReadable()
+    {
+        string app = AppCss();
+        foreach ((string name, string block) in ColourBlocks(app))
+        {
+            foreach (string variable in new[] { "--frame", "--selected-row", "--tag-bg", "--tag-text" })
+            {
+                Assert.True(Variables(block).ContainsKey(variable), $"{name}: {variable}");
+            }
+
+            void AtLeast(double minimum, string text, string background)
+            {
+                double ratio = Contrast(Colour(block, text), Colour(block, background));
+                Assert.True(ratio >= minimum, $"{name}: {text} on {background}: {ratio:F2}");
+            }
+
+            foreach (string text in new[] { "--text", "--grey" })
+            {
+                foreach (string background in new[] { "--frame", "--background", "--panel" })
+                {
+                    AtLeast(4.5, text, background);
+                }
+            }
+
+            AtLeast(4.5, "--text", "--selected-row");
+            AtLeast(4.5, "--tag-text", "--tag-bg");
+            AtLeast(3, "--accent-strong", "--frame");
+            AtLeast(3, "--accent-strong", "--background");
+        }
+
+        Assert.Empty(Variables(ThemeBlock(app, ":root[data-theme=\"light\"] {")));
+    }
+
+    // 577 AC-2: the body, the layout and the left sidebar are the frame; the layout leaves 8px on its top and right,
+    // and the separators keep their columns.
+    [Fact]
+    public void Css_CardLayout_Frame()
+    {
+        string app = AppCss();
+        Assert.Contains(UnscopedRules(app), r => r.Selector == "body" && r.Body.Contains("background: var(--frame);", StringComparison.Ordinal));
+        string layout = UnscopedRule(app, ".layout");
+        Assert.Contains("background: var(--frame);", layout, StringComparison.Ordinal);
+        Assert.Contains("padding-right: 8px;", layout, StringComparison.Ordinal);
+        Assert.Contains("padding-top: 8px;", layout, StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
+        Assert.Contains("grid-column: 3;", UnscopedRule(app, ".layout > .left-resizer"), StringComparison.Ordinal);
+        Assert.Contains("grid-column: 5;", UnscopedRule(app, ".layout > .right-resizer"), StringComparison.Ordinal);
+
+        string notes = UnscopedRule(app, ".notes-region");
+        Assert.Contains("background: var(--frame);", notes, StringComparison.Ordinal);
+        Assert.Contains("border-right: none;", notes, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"border-right:\s*1px", string.Concat(UnscopedRules(app).Where(r => r.Selector.Split(", ").Contains(".notes-region")).Select(r => r.Body)));
+    }
+
+    // 577 AC-3: the main and right regions are rounded cards with an 8px bottom gap; a collapsed right rail is flat on
+    // the frame.
+    [Fact]
+    public void Css_CardLayout_Cards()
+    {
+        string app = AppCss();
+        string cards = UnscopedRule(app, ".current-region, .todos-region");
+        Assert.Contains("background: var(--background);", cards, StringComparison.Ordinal);
+        Match radius = Regex.Match(cards, @"border-radius: (\d+)px;");
+        Assert.True(radius.Success);
+        Assert.InRange(int.Parse(radius.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 14, 16);
+        Assert.Contains("border-left: none;", cards, StringComparison.Ordinal);
+        Assert.Contains("border-right: none;", cards, StringComparison.Ordinal);
+        Assert.Contains("margin-bottom: 8px;", cards, StringComparison.Ordinal);
+
+        string rail = UnscopedRule(app, ".layout.right-collapsed > .todos-region");
+        Assert.Contains("background: var(--frame);", rail, StringComparison.Ordinal);
+        Assert.Contains("border-radius: 0;", rail, StringComparison.Ordinal);
+    }
+
+    // 577 AC-4: buttons are pills and a tag chip is a tinted pill (:root .chip.tag outranks editor.css's
+    // .note-editor-body .chip).
+    [Fact]
+    public void Css_CardLayout_Pills()
+    {
+        string app = AppCss();
+        Assert.Contains("border-radius: 999px;", UnscopedRule(app, "button, .tag-button"), StringComparison.Ordinal);
+        // The editor's own .note-editor-body .chip rule loads later, so :root raises the tag rule above it.
+        string chip = UnscopedRule(app, ":root .chip.tag");
+        Assert.Contains("background: var(--tag-bg);", chip, StringComparison.Ordinal);
+        Assert.Contains("color: var(--tag-text);", chip, StringComparison.Ordinal);
+        Assert.Contains("border-radius: 999px;", chip, StringComparison.Ordinal);
+        Assert.Contains("border-color: transparent;", chip, StringComparison.Ordinal);
+    }
+
+    // 577 AC-5: the icon buttons of the top bar and the notes bar and the sidebar toggles are round.
+    [Theory]
+    [InlineData(".top-bar-buttons button")]
+    [InlineData(".top-bar-start button")]
+    public void Css_CardLayout_RoundIconButtons(string selector)
+    {
+        string body = UnscopedRule(AppCss(), selector);
+        Match width = Regex.Match(body, @"(?m)^\s*width: (\d+px);");
+        Match height = Regex.Match(body, @"(?m)^\s*height: (\d+px);");
+        Assert.True(width.Success && height.Success, selector);
+        Assert.Equal(width.Groups[1].Value, height.Groups[1].Value);
+        Assert.Contains("border-radius: 50%;", body, StringComparison.Ordinal);
+    }
+
+    // 641 AC-1 to AC-3, AC-5: the strip's buttons and the sidebar toggles are rounded squares, the same in every theme.
+    [Theory]
+    [InlineData(".activity-strip button", 36)]
+    [InlineData(".sidebar-toggle", 24)]
+    public void Css_CardLayout_RoundedSquareIconButtons(string selector, int side)
+    {
+        string css = AppCss();
+        string body = UnscopedRule(css, selector);
+        Assert.Matches(@"(?m)^\s*width: " + side + "px;", body);
+        Assert.Matches(@"(?m)^\s*height: " + side + "px;", body);
+        Match radius = Regex.Match(body, @"(?m)^\s*border-radius: (\d+)px;");
+        Assert.True(radius.Success, selector);
+        Assert.True(int.Parse(radius.Groups[1].Value) < side / 2, selector);
+        Assert.DoesNotContain("50%", body, StringComparison.Ordinal);
+        foreach ((string Selector, string Body) r in CssRules(css))
+        {
+            if (r.Selector.Contains("data-theme", StringComparison.Ordinal) && r.Selector.Contains(selector, StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain("border-radius", r.Body, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    // 642 AC-6, AC-7: the left toggle keeps its 36px circle, the logo svg is sized inside it and has fixed colours.
+    [Fact]
+    public void Css_LeftToggle_LogoSizedAndHasFeedback()
+    {
+        string app = AppCss();
+        Assert.Contains("height: 36px;", UnscopedRule(app, ".activity-strip button"), StringComparison.Ordinal);
+        Assert.Contains("width: 36px;", UnscopedRule(app, ".activity-strip button"), StringComparison.Ordinal);
+        string logo = UnscopedRule(app, ".activity-strip .left-toggle svg.toggle-mark");
+        int h = int.Parse(Regex.Match(logo, @"height: (\d+)px;").Groups[1].Value);
+        int w = int.Parse(Regex.Match(logo, @"width: (\d+)px;").Groups[1].Value);
+        Assert.InRange(h, 1, 36);
+        Assert.InRange(w, 1, 36);
+        Assert.Contains("filter:", UnscopedRule(app, ".activity-strip .left-toggle:hover"), StringComparison.Ordinal);
+        Assert.Contains("outline:", UnscopedRule(app, ".activity-strip .left-toggle:focus-visible"), StringComparison.Ordinal);
+        Assert.Contains("filter:", UnscopedRule(app, ".activity-strip .left-toggle:active"), StringComparison.Ordinal);
+
+        string main = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "Main.razor"));
+        int start = main.IndexOf("<svg class=\"toggle-mark\"", StringComparison.Ordinal);
+        Assert.True(start > 0);
+        string svg = main.Substring(start, main.IndexOf("</svg>", start, StringComparison.Ordinal) - start);
+        Assert.DoesNotContain("currentColor", svg, StringComparison.Ordinal);
+        Assert.DoesNotContain("var(", svg, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(main, "id=\"toggle-logo-bg\""));
+    }
+
+    // 608 AC-10: six fixed columns, each region placed by its class (never :first-child/:last-child); the strip's
+    // buttons are 36px rounded squares with 22px icons and the accent focus ring; no rule of the old notes bar is left.
+    [Fact]
+    public void Css_ActivityStrip_ColumnsAndButtons()
+    {
+        string app = AppCss();
+        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", UnscopedRule(app, ".layout"), StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 48px 0 0 minmax(0, 1fr) 6px var(--right-width, 280px);", UnscopedRule(app, ".layout.left-collapsed"), StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;", UnscopedRule(app, ".layout.right-collapsed"), StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 48px 0 0 minmax(0, 1fr) 0 32px;", UnscopedRule(app, ".layout.left-collapsed.right-collapsed"), StringComparison.Ordinal);
+        string[] regions = [".activity-strip", ".notes-region", ".left-resizer", ".current-region", ".right-resizer", ".todos-region"];
+        for (int i = 0; i < regions.Length; i++)
+        {
+            string body = UnscopedRule(app, ".layout > " + regions[i]);
+            Assert.Contains($"grid-column: {i + 1};", body, StringComparison.Ordinal);
+            Assert.Contains("grid-row: 1;", body, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain(UnscopedRules(app), r => r.Selector.StartsWith(".layout > ", StringComparison.Ordinal) && r.Selector.Contains("-child", StringComparison.Ordinal));
+
+        string strip = UnscopedRule(app, ".activity-strip");
+        Assert.Contains("background: var(--frame);", strip, StringComparison.Ordinal);
+        Assert.Contains("color: var(--text);", strip, StringComparison.Ordinal);
+        Assert.Contains("flex-direction: column;", strip, StringComparison.Ordinal);
+        string button = UnscopedRule(app, ".activity-strip button");
+        Assert.Matches(@"(?m)^\s*width: 36px;", button);
+        Assert.Matches(@"(?m)^\s*height: 36px;", button);
+        Assert.Matches(@"(?m)^\s*border-radius: 8px;", button);
+        Assert.DoesNotContain("50%", button, StringComparison.Ordinal);
+        string svg = UnscopedRule(app, ".activity-strip button svg");
+        Assert.Contains("width: 22px;", svg, StringComparison.Ordinal);
+        Assert.Contains("height: 22px;", svg, StringComparison.Ordinal);
+        Assert.Contains("outline: 2px solid var(--accent-strong);", UnscopedRule(app, ".activity-strip button:focus-visible"), StringComparison.Ordinal);
+        Assert.Contains("color: var(--accent-strong);", UnscopedRule(app, ".activity-strip button:hover"), StringComparison.Ordinal);
+        Assert.DoesNotContain(".notes-bar", app, StringComparison.Ordinal);
+    }
+
+    // 608 AC-11: in every colour block the strip's text keeps 4.5:1 on the frame, and the accent (hover, focus ring)
+    // 3:1.
+    [Fact]
+    public void Css_ActivityStrip_ThemeContrast()
+    {
+        foreach ((string name, string block) in ColourBlocks(AppCss()))
+        {
+            double text = Contrast(Colour(block, "--text"), Colour(block, "--frame"));
+            Assert.True(text >= 4.5, $"{name}: --text on --frame: {text:F2}");
+            double accent = Contrast(Colour(block, "--accent-strong"), Colour(block, "--frame"));
+            Assert.True(accent >= 3, $"{name}: --accent-strong on --frame: {accent:F2}");
+        }
+    }
+
+    // 577 AC-6: a todo's checkbox is drawn round with a grey ring, filled with the accent while checked, keeps the
+    // checkbox focus ring and stays a real checkbox in every panel.
+    [Fact]
+    public void Css_CardLayout_RoundTodoCheckbox()
+    {
+        string app = AppCss();
+        string box = UnscopedRule(app, ".todo input.done");
+        Assert.Contains("appearance: none;", box, StringComparison.Ordinal);
+        Assert.Contains("border-radius: 50%;", box, StringComparison.Ordinal);
+        Assert.Matches(@"border: [0-9.]+px solid var\(--grey\);", box);
+        string checkedBox = UnscopedRule(app, ".todo input.done:checked");
+        Assert.Contains("background: var(--accent-strong);", checkedBox, StringComparison.Ordinal);
+        // PR review: a shape cue as well, not only the accent colour; 590: a tick over the fill (was a dot in the ring).
+        string tick = UnscopedRule(app, ".todo input.done:checked + .tick");
+        Assert.Contains("border-right: 2px solid var(--on-accent);", tick, StringComparison.Ordinal);
+        Assert.Contains("border-bottom: 2px solid var(--on-accent);", tick, StringComparison.Ordinal);
+        Assert.Contains("outline: 2px solid var(--accent-strong);", UnscopedRule(app, "input[type=\"checkbox\"]:focus-visible, select.code-language:focus-visible"), StringComparison.Ordinal);
+        foreach ((string Selector, string Body) rule in CssRules(app).Where(r => r.Selector.Contains("input", StringComparison.Ordinal)))
+        {
+            Assert.DoesNotMatch(@"outline:\s*(none|0)\b", rule.Body);
+        }
+
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        foreach (string panel in new[] { "TodoPanel.razor", "AllTodosPanel.razor", "MeetingTodosPanel.razor" })
+        {
+            Assert.Contains("<input type=\"checkbox\" class=\"done\"", File.ReadAllText(Path.Combine(desktop, panel)), StringComparison.Ordinal);
+        }
+    }
+
+    // ---- 590: two-line todo rows with a tick ----
+
+    // 590 AC-2: the meta line is grey and small, its date grey whatever its class; Overdue and an overdue row's time
+    // are in the accent.
+    [Fact]
+    public void Css_TodoRows_MetaLineGreyOverdueAccent()
+    {
+        string app = AppCss();
+        string meta = UnscopedRule(app, ".todo-meta");
+        Assert.Contains("color: var(--grey);", meta, StringComparison.Ordinal);
+        Match size = Regex.Match(meta, @"font-size: (\d+)px;");
+        Assert.True(size.Success);
+        Assert.InRange(int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 11, 12);
+        Assert.Contains("color: var(--grey);", UnscopedRule(app, ".todo-meta .date"), StringComparison.Ordinal);
+        Assert.Contains("color: var(--accent-strong);", UnscopedRule(app, ".todo-meta .overdue-label"), StringComparison.Ordinal);
+        Assert.Contains("color: var(--accent-strong);", UnscopedRule(app, ".overdue-label ~ .time"), StringComparison.Ordinal);
+        // The overdue time rule comes after the grey .todo .time rule of the same weight, so it wins.
+        List<(string Selector, string Body)> rules = UnscopedRules(app);
+        Assert.True(
+            rules.FindIndex(r => r.Selector == ".overdue-label ~ .time") > rules.FindIndex(r => r.Selector == ".todo .time"));
+    }
+
+    // 590 AC-3: the body is a column, the meta line one row that cuts its overflow, the checkbox on the first line.
+    [Fact]
+    public void Css_TodoRows_TwoLineLayout()
+    {
+        string app = AppCss();
+        string body = UnscopedRule(app, ".todo-body");
+        Assert.Contains("display: flex;", body, StringComparison.Ordinal);
+        Assert.Contains("flex-direction: column;", body, StringComparison.Ordinal);
+        Assert.Contains("min-width: 0;", body, StringComparison.Ordinal);
+        Assert.Contains("flex: 1 1 auto;", body, StringComparison.Ordinal);
+        string meta = UnscopedRule(app, ".todo-meta");
+        Assert.Contains("white-space: nowrap;", meta, StringComparison.Ordinal);
+        Assert.Contains("overflow: hidden;", meta, StringComparison.Ordinal);
+        Assert.Matches(@"align-items: (flex-start|baseline);", UnscopedRule(app, ".todo-line"));
+    }
+
+    // 590 AC-4, AC-5: --accent-strong and --grey are readable on the background and the panel, and --on-accent (the
+    // tick) on --accent-strong, in every theme.
+    [Fact]
+    public void Css_TodoRows_ThemeContrast()
+    {
+        foreach ((string name, string block) in ColourBlocks(AppCss()))
+        {
+            void AtLeast(double minimum, string text, string background)
+            {
+                double ratio = Contrast(Colour(block, text), Colour(block, background));
+                Assert.True(ratio >= minimum, $"{name}: {text} on {background}: {ratio:F2}");
+            }
+
+            foreach (string text in new[] { "--accent-strong", "--grey" })
+            {
+                AtLeast(4.5, text, "--background");
+                AtLeast(4.5, text, "--panel");
+            }
+
+            AtLeast(3, "--on-accent", "--accent-strong");
+        }
+    }
+
+    // 590 AC-5: every todo checkbox is followed by its aria-hidden tick; the tick is a shape in --on-accent over the
+    // box, lets clicks through and shows only while checked; still no url( in app.css.
+    [Fact]
+    public void Css_TodoRows_TickAfterEveryCheckbox()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        foreach (string panel in new[] { "TodoPanel.razor", "AllTodosPanel.razor", "MeetingTodosPanel.razor" })
+        {
+            string source = File.ReadAllText(Path.Combine(desktop, panel));
+            MatchCollection boxes = Regex.Matches(source, @"<input type=""checkbox"" class=""done""[\s\S]*?/>\s*(?<next><[^>]*>(</span>)?)");
+            Assert.NotEmpty(boxes);
+            Assert.Equal(Regex.Matches(source, @"<input type=""checkbox"" class=""done""").Count, boxes.Count);
+            Assert.All(boxes, m => Assert.Equal("<span class=\"tick\" aria-hidden=\"true\"></span>", m.Groups["next"].Value));
+        }
+
+        string app = AppCss();
+        string tick = UnscopedRule(app, ".todo .tick");
+        Assert.Contains("pointer-events: none;", tick, StringComparison.Ordinal);
+        Assert.Contains("display: none;", tick, StringComparison.Ordinal);
+        string shown = UnscopedRule(app, ".todo input.done:checked + .tick");
+        Assert.Contains("display: block;", shown, StringComparison.Ordinal);
+        Assert.Contains("position: absolute;", shown, StringComparison.Ordinal);
+        Assert.Matches(@"transform: rotate\(", shown);
+        Assert.Contains("position: relative;", UnscopedRule(app, ".todo-line"), StringComparison.Ordinal);
+        Assert.DoesNotContain("url(", app, StringComparison.Ordinal);
+    }
+
+    // 611 AC-1, AC-3 to AC-6: the tick is drawn in --on-accent, readable on the fill in the cream block too (the
+    // other three blocks are covered by Css_ThemeChoice_RowAndVisiblePressedState), fits the 16px box, and the box
+    // stays a real checkbox.
+    [Fact]
+    public void Css_TodoTick_ReadableFitsAndBoxStaysCheckbox()
+    {
+        string app = AppCss();
+        string shown = UnscopedRule(app, ".todo input.done:checked + .tick");
+        Assert.Equal(2, Regex.Matches(shown, @"border-(bottom|right): 2px solid var\(--on-accent\);").Count);
+
+        string cream = ThemeBlock(app, CreamFrameHead);
+        double ratio = Contrast(Colour(cream, "--on-accent"), Colour(cream, "--accent-strong"));
+        Assert.True(ratio >= 3, $"cream --on-accent on --accent-strong: {ratio:F2}");
+
+        // Measured from the top-left of the .todo-line (the tick's containing block); the box starts 2px down.
+        int Px(string name) => int.Parse(Regex.Match(shown, name + @": (\d+)px;").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(Px("left"), 0, 16 - Px("width"));
+        Assert.InRange(Px("top") - 2, 0, 16 - Px("height"));
+
+        string box = UnscopedRule(app, ".todo input.done");
+        Assert.Contains("appearance: none;", box, StringComparison.Ordinal);
+        Assert.Contains("height: 16px;", box, StringComparison.Ordinal);
+        Assert.Contains("width: 16px;", box, StringComparison.Ordinal);
+        foreach ((string selector, string body) in CssRules(app))
+        {
+            if (selector.Contains("input.done", StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain("pointer-events", body, StringComparison.Ordinal);
+            }
+        }
+
+        string docs = File.ReadAllText(Path.Combine(RepoFiles.Root(), "docs", "desktop-editor.md"));
+        Assert.Matches(@"input\.done`[^.]*tick", docs);
+    }
+
+    // 590 AC-7: one rule makes every todo group heading a small grey label; no other rule sets their colour or size.
+    [Fact]
+    public void Css_TodoRows_GroupHeadings()
+    {
+        string app = AppCss();
+        string[] headings = [".all-todos-panel .all-todos-group h3", ".meeting-todos h3", ".todos .waiting-for h3"];
+        string rule = UnscopedRule(app, string.Join(", ", headings));
+        Assert.Contains("color: var(--grey);", rule, StringComparison.Ordinal);
+        Match size = Regex.Match(rule, @"font-size: (\d+)px;");
+        Assert.True(size.Success);
+        Assert.True(int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) <= 13);
+        Assert.Contains("font-weight: 600;", rule, StringComparison.Ordinal);
+        foreach ((string selector, string body) in CssRules(app))
+        {
+            string[] selectors = selector.Split(',').Select(sel => sel.Trim()).ToArray();
+            if (selectors.Length == headings.Length && headings.All(selectors.Contains))
+            {
+                continue;
+            }
+
+            if (selectors.Any(sel => headings.Contains(sel) || sel == "h3"))
+            {
+                Assert.DoesNotMatch(@"(^|[;\s])(color|font-size|font)\s*:", body);
+            }
+        }
+    }
+
+    // 577 AC-7: a bold, tight title and a small grey h2 label.
+    [Fact]
+    public void Css_CardLayout_TitleAndLabels()
+    {
+        string app = AppCss();
+        string h1 = UnscopedRule(app, "h1");
+        Assert.Contains("font-weight: 700;", h1, StringComparison.Ordinal);
+        Assert.Matches(@"letter-spacing: -[0-9.]+(em|px);", h1);
+        string h2 = UnscopedRule(app, "h2");
+        Assert.Contains("color: var(--grey);", h2, StringComparison.Ordinal);
+        Match size = Regex.Match(h2, @"font-size: (\d+)px;");
+        Assert.True(size.Success);
+        Assert.True(int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) <= 13);
+    }
+
+    // 577 AC-8: the selected note row is a rounded fill without the accent bar.
+    [Fact]
+    public void Css_CardLayout_SelectedRow()
+    {
+        string row = UnscopedRule(AppCss(), ".note-list .note .name[aria-current=\"page\"]");
+        Assert.Contains("background: var(--selected-row);", row, StringComparison.Ordinal);
+        Match radius = Regex.Match(row, @"border-radius: (\d+)px;");
+        Assert.True(radius.Success);
+        Assert.InRange(int.Parse(radius.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 6, 10);
+        Assert.Contains("box-shadow: none;", row, StringComparison.Ordinal);
+        Assert.Contains("font-weight: 600;", row, StringComparison.Ordinal);
+    }
+
+    // 577 AC-9 (replaces 575's Css_Cream_ShapeRules_OnlyUnderCream): only colours are theme specific; no rule under
+    // [data-theme= or in the prefers-color-scheme block sets a shape, size or weight.
+    [Fact]
+    public void Css_CardLayout_ThemeRulesSetOnlyColours()
+    {
+        string app = AppCss();
+        string media = ThemeBlock(app, "@media (prefers-color-scheme: dark) {");
+        List<(string Selector, string Body)> themed = CssRules(app.Replace(media, string.Empty, StringComparison.Ordinal))
+            .Where(r => r.Selector.Contains("[data-theme=", StringComparison.Ordinal))
+            .Concat(CssRules(media))
+            .ToList();
+        Assert.True(themed.Count >= 6, themed.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        string[] properties = ["border-radius", "width", "height", "padding", "margin", "font-weight", "letter-spacing", "appearance"];
+        foreach ((string selector, string body) in themed)
+        {
+            foreach (Match declaration in Regex.Matches(body, @"(?m)^\s*([a-z-]+)\s*:"))
+            {
+                string property = declaration.Groups[1].Value;
+                Assert.False(
+                    properties.Any(p => property == p || property.StartsWith(p + "-", StringComparison.Ordinal) || property.EndsWith("-" + p, StringComparison.Ordinal)),
+                    $"{selector}: {property}");
+            }
+
+            Assert.DoesNotContain("999px", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("font-weight: 700", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("letter-spacing: -", body, StringComparison.Ordinal);
+        }
+    }
+
+    // 579 AC-12: the theme editor's start values are app.css's: light from :root, dark from the dark block (an unset key
+    // from :root), Cream's frame and card sets from its two blocks; the bar block repeats the frame set. 583 AC-1/AC-2:
+    // the derived keys are var(--text) in every theme block (the OS-dark media block too) and the set's text in the
+    // table; red and yellow come from each block.
+    [Fact]
+    public void ThemeColours_BuiltIn_MatchAppCss()
+    {
+        string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+        Dictionary<string, string> light = Variables(ThemeBlock(app, ":root {"));
+        Dictionary<string, string> media = Variables(ThemeBlock(app, "@media (prefers-color-scheme: dark) {"));
+        Dictionary<string, string> dark = Variables(ThemeBlock(app, ":root[data-theme=\"dark\"] {"));
+        Dictionary<string, string> frame = Variables(ThemeBlock(app, ":root[data-theme=\"cream\"] {"));
+        Dictionary<string, string> card = Variables(ThemeBlock(app, ":root[data-theme=\"cream\"] .current-region,"));
+        Dictionary<string, string> bar = Variables(ThemeBlock(app, ":root[data-theme=\"cream\"] .layout.right-collapsed > .todos-region,"));
+        Assert.Equal(["sidebar-text", "todo-text"], ThemeColours.DerivedKeys);
+        List<string> keys = ThemeColours.Keys.ToList();
+        Assert.Equal(["text", "sidebar-text", "todo-text"], keys.Skip(keys.IndexOf("text")).Take(3));
+        Assert.Equal(["red", "yellow"], ThemeColours.Keys.TakeLast(2));
+        foreach (string key in ThemeColours.DerivedKeys)
+        {
+            foreach (Dictionary<string, string> block in new[] { light, media, dark, frame, card, bar })
+            {
+                Assert.Equal("var(--text)", block["--" + key]);
+            }
+
+            foreach (IReadOnlyDictionary<string, string> set in new[]
+            {
+                ThemeColours.BuiltIn(AppTheme.System), ThemeColours.BuiltIn(AppTheme.Light), ThemeColours.BuiltIn(AppTheme.Dark),
+                ThemeColours.BuiltIn(AppTheme.Cream), ThemeColours.BuiltIn(AppTheme.Cream, card: true),
+            })
+            {
+                Assert.Equal(set["text"], set[key]);
+            }
+        }
+
+        foreach (string key in ThemeColours.Keys.Where(k => !ThemeColours.IsDerived(k)))
+        {
+            string name = "--" + key;
+            Assert.Equal(light[name].ToLowerInvariant(), ThemeColours.BuiltIn(AppTheme.Light)[key]);
+            Assert.Equal(light[name].ToLowerInvariant(), ThemeColours.BuiltIn(AppTheme.System)[key]);
+            string darkValue = dark.TryGetValue(name, out string? set) ? set : light[name];
+            Assert.Equal(darkValue.ToLowerInvariant(), ThemeColours.BuiltIn(AppTheme.Dark)[key]);
+            Assert.Equal(frame[name].ToLowerInvariant(), ThemeColours.BuiltIn(AppTheme.Cream)[key]);
+            Assert.Equal(card[name].ToLowerInvariant(), ThemeColours.BuiltIn(AppTheme.Cream, card: true)[key]);
+            Assert.Equal(frame[name], bar[name]);
+        }
+    }
+
+    // 580 AC-1/AC-3: the shipped Dim Cream file is the one in the source tree. 583 AC-6: Dim Cream's card red (Cream's)
+    // and its own card yellow reach 4.5:1 on its card background and panel.
+    [Fact]
+    public void DimCream_ShippedFile_CardRedAndYellowReadable()
+    {
+        string source = Path.Combine(RepoFiles.Root(), "src", "Context.Core", "Themes", "dim-cream.json");
+        Assert.Equal(File.ReadAllBytes(source), ThemePresets.Bytes(ThemePresets.DimCream));
+
+        CustomTheme dim = ThemePresets.Find(ThemePresets.DimCream)!;
+        IReadOnlyDictionary<string, string> cards = ThemeColours.Merged(dim.CardColours, ThemeColours.BuiltIn(AppTheme.Cream, card: true));
+        Assert.Equal("#7a5600", dim.CardColours["yellow"]);
+        foreach (string text in new[] { "red", "yellow" })
+        {
+            foreach (string background in new[] { "background", "panel" })
+            {
+                double ratio = ThemeColours.Contrast(cards[text], cards[background]);
+                Assert.True(ratio >= ThemeColours.MinimumContrast, $"{text} on {background}: {ratio:0.00}");
+            }
+        }
+    }
+
+    // 583 AC-2: exactly one rule colours text with --sidebar-text, the expanded right sidebar, after the Cream card
+    // block (same weight); no rule naming the main region, dialogs or the collapsed rail uses it; a todo's text uses
+    // --todo-text. 564 / AC-7: a contrast warning line has a left border in the warning colour.
+    [Fact]
+    public void Css_SidebarAndTodoText_ContrastBorder()
+    {
+        string app = AppCss();
+        List<(string Selector, string Body)> rules = CssRules(app)
+            .Select(r => (Regex.Replace(r.Selector, @"\s+", " ").Trim(), r.Body))
+            .ToList();
+        (string Selector, string Body) sidebar = Assert.Single(rules, r => Regex.IsMatch(r.Body, @"(?m)^\s*color: var\(--sidebar-text\);"));
+        Assert.Equal(".layout:not(.right-collapsed) > .todos-region", sidebar.Selector);
+        Assert.True(
+            app.IndexOf(".layout:not(.right-collapsed) > .todos-region {", StringComparison.Ordinal)
+                > app.IndexOf(CreamCardHead, StringComparison.Ordinal));
+        foreach ((string selector, string body) in rules.Where(r => r.Selector.Contains(".current-region", StringComparison.Ordinal)
+            || r.Selector.Contains(".dialog", StringComparison.Ordinal) || r.Selector.Contains(".right-collapsed", StringComparison.Ordinal)))
+        {
+            if (selector == sidebar.Selector)
+            {
+                continue;
+            }
+
+            Assert.DoesNotContain("var(--sidebar-text)", body, StringComparison.Ordinal);
+        }
+
+        Assert.Single(rules, r => r.Body.Contains("var(--todo-text)", StringComparison.Ordinal));
+        Assert.Contains("color: var(--todo-text);", UnscopedRule(app, ".todo .text"), StringComparison.Ordinal);
+        Assert.Matches(@"border-left: \d+px solid var\(--yellow\);", UnscopedRule(app, ".settings-panel .theme-contrast"));
+    }
+
+    // ---- 581: readable text in Cream cards ----
+
+    // The selector list of the block that opens with start (up to its brace), whitespace folded to single spaces.
+    private static string BlockSelector(string css, string start)
+    {
+        string block = ThemeBlock(css, start);
+        return Regex.Replace(block[..block.IndexOf('{', StringComparison.Ordinal)], @"\s+", " ").Trim();
+    }
+
+    // The text of a const in theme.js built from single-quoted parts joined with +.
+    private static string ThemeJsConst(string js, string name)
+    {
+        Match match = Regex.Match(js, @"const " + name + @" = ([^;]+);");
+        Assert.True(match.Success, name);
+        return string.Concat(Regex.Matches(match.Groups[1].Value, "'([^']*)'").Select(m => m.Groups[1].Value));
+    }
+
+    // 581 AC-1/AC-2/AC-3: the Cream card block and the bar block (top bar, collapsed rail) each set the text colour
+    // from their own --text, on the same selectors theme.js keys a custom Cream theme's overrides on, and that text
+    // keeps 4.5:1 on what it is drawn on (card background, frame).
+    [Fact]
+    public void Css_Cream_RegionsSetTextColour()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        string app = File.ReadAllText(Path.Combine(desktop, "wwwroot", "app.css"));
+        string js = File.ReadAllText(Path.Combine(desktop, "editor", "src", "theme.js"));
+        const string BarHead = ":root[data-theme=\"cream\"] .layout.right-collapsed > .todos-region,";
+        string card = ThemeBlock(app, CreamCardHead);
+        string bar = ThemeBlock(app, BarHead);
+
+        Assert.Single(Regex.Matches(card, @"(?m)^\s*color\s*:"));
+        Assert.Single(Regex.Matches(bar, @"(?m)^\s*color\s*:"));
+        Assert.Matches(@"(?m)^\s*color: var\(--text\);", card);
+        Assert.Matches(@"(?m)^\s*color: var\(--text\);", bar);
+        Assert.Equal(ThemeJsConst(js, "CREAM_CARD_SELECTOR"), BlockSelector(app, CreamCardHead));
+        Assert.Equal(ThemeJsConst(js, "CREAM_BAR_SELECTOR"), BlockSelector(app, BarHead));
+        Assert.True(Contrast(Colour(card, "--text"), Colour(card, "--background")) >= 4.5);
+        Assert.True(Contrast(Colour(bar, "--text"), Colour(bar, "--frame")) >= 4.5);
+    }
+
+    // 581 AC-3: Dim Cream sets no card text, so its cards draw Cream's card --text, which keeps 4.5:1 on Dim Cream's
+    // card background and panel.
+    [Fact]
+    public void DimCream_CardTextReadable()
+    {
+        string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+        Dictionary<string, string> card = Variables(ThemeBlock(app, CreamCardHead));
+        CustomTheme dim = ThemePresets.Find(ThemePresets.DimCream)!;
+        Assert.False(dim.CardColours.ContainsKey("text"));
+        foreach (string key in new[] { "background", "panel" })
+        {
+            double ratio = ThemeColours.Contrast(card["--text"].ToLowerInvariant(), dim.CardColours[key]);
+            Assert.True(ratio >= ThemeColours.MinimumContrast, $"--text on {key}: {ratio:0.00}");
+        }
+    }
+
+    // 581 AC-4: no other theme rule (Light, Dark, the media block, Cream's frame block) sets a text colour.
+    [Fact]
+    public void Css_Cream_TextColourOnlyInCreamRegions()
+    {
+        string app = AppCss();
+        string media = ThemeBlock(app, "@media (prefers-color-scheme: dark) {");
+        List<string> withColour = CssRules(app.Replace(media, string.Empty, StringComparison.Ordinal))
+            .Where(r => r.Selector.Contains("[data-theme=", StringComparison.Ordinal))
+            .Concat(CssRules(media))
+            .Where(r => Regex.IsMatch(r.Body, @"(?m)^\s*color\s*:"))
+            .Select(r => Regex.Replace(r.Selector, @"\s+", " ").Trim())
+            .ToList();
+        Assert.Equal(2, withColour.Count);
+        Assert.Contains(withColour, sel => sel.StartsWith(CreamCardHead, StringComparison.Ordinal));
+        Assert.Contains(withColour, sel => sel.EndsWith(":root[data-theme=\"cream\"] .top-bar", StringComparison.Ordinal));
     }
 
     // The custom properties (--name: value) set directly in a block, by name.

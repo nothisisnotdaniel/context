@@ -71,7 +71,8 @@ public sealed record InlineImage
 /// <c>ContextEditor</c>) for one host element and passes its tag, link and mention clicks and its dirty flips back as
 /// events. It never changes data: its <see cref="JSInvokableAttribute"/> methods only raise <see cref="TagClicked"/>,
 /// <see cref="LinkClicked"/>, <see cref="PersonClicked"/>, <see cref="DirtyChanged"/>, <see cref="FilesDropped"/>,
-/// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/> and <see cref="Changed"/>, and the component decides what to open, show or store.
+/// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/>, <see cref="CollapseChanged"/> and <see cref="Changed"/>, and the component
+/// decides what to open, show or store.
 /// </summary>
 internal sealed class EditorInterop
 {
@@ -132,6 +133,12 @@ internal sealed class EditorInterop
     /// </summary>
     public event Func<Task>? Changed;
 
+    /// <summary>
+    /// Raised with the index paths of the editor's collapsed bullets (job 587) each time they change, checked by
+    /// <see cref="OnCollapsed"/>; the component decides whether to store them.
+    /// </summary>
+    public event Func<IReadOnlyList<string>, Task>? CollapseChanged;
+
     /// <summary>Raised once per drop of files onto the editor.</summary>
     public event Func<DroppedFiles, Task>? FilesDropped;
 
@@ -172,14 +179,29 @@ internal sealed class EditorInterop
     public Func<string, Task<IReadOnlyList<(string Label, string Reference, string Headline)>>>? DecisionPicksSource { get; set; }
 
     /// <summary>
+    /// Answers the move picker's query (job 599): the target names (<c>@next</c>, <c>&lt;part&gt;@next</c>, note
+    /// names), in order. Set by the component; without it the picker shows no rows.
+    /// </summary>
+    public Func<string, Task<IReadOnlyList<string>>>? MoveTargetsSource { get; set; }
+
+    /// <summary>
     /// Opens <paramref name="markdown"/> in a new editor inside <paramref name="element"/>, showing the
     /// <paramref name="images"/> (already checked by <see cref="NoteAttachments.TryResolve"/>) inline. A first line
-    /// <c># &lt;title&gt;</c> matching <paramref name="name"/> is not shown and is saved back unchanged.
+    /// <c># &lt;title&gt;</c> matching <paramref name="name"/> is not shown and is saved back unchanged. With
+    /// <paramref name="outline"/> (job 584) a body that the editor's <c>isOutlineBody</c> accepts opens in outline
+    /// mode; any other body opens as prose. The bullets at the index paths <paramref name="collapsed"/> (job 587) open
+    /// collapsed; a path that names no bullet with sub-items is ignored.
     /// </summary>
-    public async Task MountAsync(ElementReference element, string markdown, IReadOnlyList<InlineImage> images, string name)
+    public async Task MountAsync(
+        ElementReference element,
+        string markdown,
+        IReadOnlyList<InlineImage> images,
+        string name,
+        bool outline,
+        IReadOnlyList<string> collapsed)
     {
         host = element;
-        await js.InvokeVoidAsync("ContextEditor.mount", element, markdown, CallbackReference, images, name);
+        await js.InvokeVoidAsync("ContextEditor.mount", element, markdown, CallbackReference, images, name, outline, collapsed);
     }
 
     /// <summary>
@@ -300,10 +322,47 @@ internal sealed class EditorInterop
 
     /// <summary>
     /// Applies <paramref name="theme"/> to the page (job 341): <c>ContextEditor.setTheme</c> with one of the fixed
-    /// names <c>system</c>, <c>light</c> or <c>dark</c>. Needs no mounted editor.
+    /// names <c>system</c>, <c>light</c>, <c>dark</c> or <c>cream</c>. Needs no mounted editor.
     /// </summary>
     public ValueTask SetThemeAsync(AppTheme theme) =>
         js.InvokeVoidAsync("ContextEditor.setTheme", SettingsStore.ThemeName(theme));
+
+    /// <summary>
+    /// Applies a theme with colour overrides (job 579): <c>ContextEditor.setTheme</c> with the base's fixed name and
+    /// <c>{"colours":{…},"cardColours":{…}}</c>, holding only keys of <see cref="ThemeColours.Keys"/> whose value is
+    /// <c>#rrggbb</c> (lower-case); card colours only for Cream. With no override left this is the plain
+    /// <see cref="SetThemeAsync(AppTheme)"/>, which removes the custom stylesheet. The bundle checks both again.
+    /// </summary>
+    public ValueTask SetThemeAsync(
+        AppTheme baseTheme, IReadOnlyDictionary<string, string>? colours, IReadOnlyDictionary<string, string>? cardColours)
+    {
+        Dictionary<string, Dictionary<string, string>> overrides = ThemeOverrides(baseTheme, colours, cardColours);
+        return overrides.Count == 0
+            ? SetThemeAsync(baseTheme)
+            : js.InvokeVoidAsync("ContextEditor.setTheme", SettingsStore.ThemeName(baseTheme), overrides);
+    }
+
+    /// <summary>The checked overrides sent to the page; empty when no colour is left.</summary>
+    internal static Dictionary<string, Dictionary<string, string>> ThemeOverrides(
+        AppTheme baseTheme, IReadOnlyDictionary<string, string>? colours, IReadOnlyDictionary<string, string>? cardColours)
+    {
+        Dictionary<string, Dictionary<string, string>> overrides = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        Dictionary<string, string> frame = new Dictionary<string, string>(ThemeColours.Checked(colours), StringComparer.Ordinal);
+        Dictionary<string, string> card = baseTheme == AppTheme.Cream
+            ? new Dictionary<string, string>(ThemeColours.Checked(cardColours), StringComparer.Ordinal)
+            : new Dictionary<string, string>(StringComparer.Ordinal);
+        if (frame.Count > 0)
+        {
+            overrides["colours"] = frame;
+        }
+
+        if (card.Count > 0)
+        {
+            overrides["cardColours"] = card;
+        }
+
+        return overrides;
+    }
 
     /// <summary>
     /// Applies the sidebar widths to the page (job 490): <c>ContextEditor.setSidebars</c> with two integers, which the
@@ -349,6 +408,46 @@ internal sealed class EditorInterop
     /// <summary>Called by the editor on every change of its text.</summary>
     [JSInvokable]
     public Task OnChanged() => Changed?.Invoke() ?? Task.CompletedTask;
+
+    /// <summary>
+    /// Called by the editor when its collapsed bullets changed (job 587), with their index paths as a JSON array of
+    /// strings. Anything else (not such an array, over <see cref="CollapsedBullets.MaxPaths"/> entries, a path that
+    /// fails <see cref="CollapsedBullets.IsValidPath"/>) is ignored; otherwise only <see cref="CollapseChanged"/> is
+    /// raised.
+    /// </summary>
+    [JSInvokable]
+    public Task OnCollapsed(string json) =>
+        CollapsedPaths(json) is { } paths ? CollapseChanged?.Invoke(paths) ?? Task.CompletedTask : Task.CompletedTask;
+
+    /// <summary>The paths in <paramref name="json"/>, distinct and sorted, or null when it is not a valid list.</summary>
+    internal static IReadOnlyList<string>? CollapsedPaths(string? json)
+    {
+        if (json is null || json.Length > CollapsedBullets.MaxPaths * (CollapsedBullets.MaxPathLength + 3) + 2)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(json) is not System.Text.Json.Nodes.JsonArray array
+                || array.Count > CollapsedBullets.MaxPaths)
+            {
+                return null;
+            }
+
+            if (array.Any(item => item is not System.Text.Json.Nodes.JsonValue value
+                || value.GetValueKind() != System.Text.Json.JsonValueKind.String))
+            {
+                return null;
+            }
+
+            return CollapsedBullets.Normalize(array.Select(item => item!.GetValue<string>()));
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Called by the editor when a lone link was pasted.</summary>
     [JSInvokable]
@@ -427,6 +526,63 @@ internal sealed class EditorInterop
 
         return System.Text.Encoding.UTF8.GetString(stream.ToArray());
     }
+
+    /// <summary>
+    /// Called by the move picker (job 599) with the text typed after <c>[=&gt;</c> (at most 200 chars, else no rows):
+    /// the target names as a JSON array of strings, each one line, at most <see cref="DesktopState.MaxMoveTargets"/>.
+    /// <c>[]</c> without a source or on any failure.
+    /// </summary>
+    [JSInvokable]
+    public async Task<string> MoveTargets(string query)
+    {
+        if (MoveTargetsSource is not { } source || query is null || query.Length > TodoMoveMarker.MaxNameLength)
+        {
+            return "[]";
+        }
+
+        IReadOnlyList<string> targets;
+        try
+        {
+            targets = await source(query);
+        }
+        catch (Exception)
+        {
+            return "[]";
+        }
+
+        return MoveTargetsJson(targets);
+    }
+
+    /// <summary>The move picker's rows as JSON (see <see cref="MoveTargets"/>); a name that isn't one line is left out.</summary>
+    internal static string MoveTargetsJson(IReadOnlyList<string> targets)
+    {
+        using MemoryStream stream = new MemoryStream();
+        using (System.Text.Json.Utf8JsonWriter writer = new System.Text.Json.Utf8JsonWriter(stream))
+        {
+            writer.WriteStartArray();
+            foreach (string target in targets.Take(DesktopState.MaxMoveTargets))
+            {
+                if (target.Length > TodoMoveMarker.MaxNameLength || DesktopText.OneLine(target) != target)
+                {
+                    continue;
+                }
+
+                writer.WriteStringValue(target);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    /// <summary>
+    /// Removes the lines a save moved (job 599; <paramref name="movesJson"/>, <c>{"lines":[[index, line]…]}</c>, built
+    /// by .NET) from the live document, out of the undo history, then marks the editor clean when its text equals
+    /// <paramref name="saved"/>. <c>true</c> when it is clean; <c>false</c> when it was edited during the save.
+    /// </summary>
+    public ValueTask<bool> ApplyTodoMovesAsync(ElementReference element, string movesJson, string saved) =>
+        js.InvokeAsync<bool>("ContextEditor.applyTodoMoves", element, movesJson, saved);
 
     /// <summary>Removes the editor from the page and drops the reference the page holds.</summary>
     public async Task DestroyAsync()

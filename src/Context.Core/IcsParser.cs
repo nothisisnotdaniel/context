@@ -117,7 +117,7 @@ internal static class IcsParser
     /// <summary>
     /// Returns every event in <paramref name="text"/> that has a valid <c>DTSTART</c>, isn't
     /// <c>STATUS:CANCELLED</c>, isn't private (<c>CLASS:PRIVATE</c> or <c>CLASS:CONFIDENTIAL</c>) and doesn't end
-    /// before it starts, in file order. Times are converted to
+    /// before it starts, in file order. Start and end are converted to
     /// <paramref name="local"/>.
     /// </summary>
     /// <remarks>Recurrence is not expanded: each <c>VEVENT</c> gives at most one appointment, its <c>DTSTART</c>.</remarks>

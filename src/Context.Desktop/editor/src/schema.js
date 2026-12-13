@@ -8,10 +8,13 @@ const chips = {
   mention: { name: "mention", role: "link" },
 };
 
-/** The toDOM spec of a chip (kind "tag", "noteLink" or "mention"): a span the keyboard can reach, with raw as its text. */
+/**
+ * The toDOM spec of a chip (kind "tag", "noteLink" or "mention"): a span with raw as its text. A click can focus it, but
+ * it is no Tab stop (job 644: Tab indents); the keyboard opens it with Enter while it is node-selected.
+ */
 export function chipDom(kind, raw) {
   const chip = chips[kind];
-  return ["span", { class: "chip " + chip.name + " accent", title: raw, tabindex: "0", role: chip.role }, raw];
+  return ["span", { class: "chip " + chip.name + " accent", title: raw, tabindex: "-1", role: chip.role }, raw];
 }
 
 /**
@@ -84,12 +87,14 @@ export const schema = new Schema({
       toDOM() { return ["ul", 0]; },
     },
     list_item: {
-      content: "paragraph block*",
+      // Job 584: any block may come first, so "- ## Heading" and a fenced block under a bullet parse (outline notes).
+      content: "block+",
       defining: true,
-      // checked null: a plain item; true / false: a task item. kind "global": a note todo (- {x} / - { }) that the
-      // todo views list; "local": a checkbox that stays in its note (- [x] / - [ ]); "carry": a local checkbox carried
-      // to the next meeting (- [>], job 330, never checked); null for a plain item.
-      attrs: { checked: { default: null }, kind: { default: null } },
+      // checked null: a plain item; true / false: a task item. kind "global": a note todo (- GDONE / - GLATER / - GNOW)
+      // that the todo views list; "local": a checkbox that stays in its note (- DONE / - LATER / - NOW); "carry": a
+      // local checkbox carried to the next meeting (- [>], job 330, never checked); null for a plain item. now (job
+      // 602): an open task in progress (NOW / GNOW).
+      attrs: { checked: { default: null }, kind: { default: null }, now: { default: false } },
       parseDOM: [{ tag: "li" }],
       toDOM(node) {
         if (node.attrs.checked === null) {
@@ -171,9 +176,10 @@ export const schema = new Schema({
 
 /**
  * The class of a task item's li: "task global" or "task local" (a carried item "task local carry": it stays local),
- * plus " done" when checked.
+ * plus " done" when checked and " now" when in progress (job 602).
  */
 export function taskClass(node) {
   const kind = node.attrs.kind === "global" ? "global" : "local";
-  return "task " + kind + (node.attrs.checked ? " done" : "") + (node.attrs.kind === "carry" ? " carry" : "");
+  return "task " + kind + (node.attrs.checked ? " done" : "") + (node.attrs.now && !node.attrs.checked ? " now" : "")
+    + (node.attrs.kind === "carry" ? " carry" : "");
 }

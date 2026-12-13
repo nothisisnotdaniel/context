@@ -8,9 +8,9 @@
 2. second
 3. third
 
-- [ ] open task
-- [x] done task
-- [ ] task with #work and [[Plan]]
+- LATER open task
+- DONE done task
+- LATER task with #work and [[Plan]]
 
 Loose list:
 

@@ -588,7 +588,7 @@ public sealed class MeetingNoteTests : IDisposable
     [Fact]
     public void Ensure_PreviousNote_CarriesOverOpenPoints()
     {
-        WriteWeekly("2026-11-12", "# 2026-11-12\n\n- [ ] Send budget\n- [x] Done thing\n");
+        WriteWeekly("2026-11-12", "# 2026-11-12\n\n- LATER Send budget\n- DONE Done thing\n");
         string previous = NotePath("Meetings/Weekly/2026-11-12");
         DateTime written = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         File.SetLastWriteTimeUtc(previous, written);
@@ -598,18 +598,18 @@ public sealed class MeetingNoteTests : IDisposable
 
         Assert.Equal(new MeetingNoteResult(MeetingNoteKind.Created, "Meetings/Weekly/2026-11-19"), result);
         Assert.Equal(
-            MeetingNote.Format(Weekly()) + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- [ ] Send budget\n",
+            MeetingNote.Format(Weekly()) + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- LATER Send budget\n",
             Created());
         Assert.Equal(bytes, File.ReadAllBytes(previous));
         Assert.Equal(written, File.GetLastWriteTimeUtc(previous));
     }
 
-    // 330 AC-3: a "[>]" line of the previous note, also one inside Open points, comes over once as "- [ ]"; the
+    // 330 AC-3: a "[>]" line of the previous note, also one inside Open points, comes over once as "- LATER"; the
     // previous note's bytes stay as they were.
     [Fact]
     public void Ensure_CarriedLines_CopiedAsOpenCheckboxes_PreviousUnchanged()
     {
-        WriteWeekly("2026-11-12", "# 2026-11-12\n\n- [>] Ask about budget\n- [x] Done\n## Open points\n- [>] Hiring plan\n");
+        WriteWeekly("2026-11-12", "# 2026-11-12\n\n- [>] Ask about budget\n- DONE Done\n## Open points\n- [>] Hiring plan\n");
         string previous = NotePath("Meetings/Weekly/2026-11-12");
         byte[] bytes = File.ReadAllBytes(previous);
 
@@ -618,7 +618,7 @@ public sealed class MeetingNoteTests : IDisposable
         Assert.Equal(MeetingNoteKind.Created, result.Kind);
         Assert.Equal(
             MeetingNote.Format(Weekly())
-                + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- [ ] Ask about budget\n- [ ] Hiring plan\n",
+                + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- LATER Ask about budget\n- LATER Hiring plan\n",
             Created());
         Assert.Equal(bytes, File.ReadAllBytes(previous));
     }
@@ -627,20 +627,20 @@ public sealed class MeetingNoteTests : IDisposable
     [Fact]
     public void Ensure_SeveralOccurrences_LatestEarlierCopied()
     {
-        WriteWeekly("2026-11-05", "- [ ] old\n");
-        WriteWeekly("2026-11-12", "- [ ] recent\n");
-        WriteWeekly("2026-11-26", "- [ ] later\n");
-        WriteFile(Path.Combine("Meetings", "Weekly", "Agenda.md"), "- [ ] agenda\n");
+        WriteWeekly("2026-11-05", "- LATER old\n");
+        WriteWeekly("2026-11-12", "- LATER recent\n");
+        WriteWeekly("2026-11-26", "- LATER later\n");
+        WriteFile(Path.Combine("Meetings", "Weekly", "Agenda.md"), "- LATER agenda\n");
 
         MeetingNote.Ensure(new NoteStore(root), Weekly());
 
-        Assert.EndsWith("From [[Meetings/Weekly/2026-11-12]]:\n\n- [ ] recent\n", Created(), StringComparison.Ordinal);
+        Assert.EndsWith("From [[Meetings/Weekly/2026-11-12]]:\n\n- LATER recent\n", Created(), StringComparison.Ordinal);
     }
 
     // 245 AC-5: no previous note, or one with nothing open: exactly Format's text.
     [Theory]
     [InlineData(null)]
-    [InlineData("# 2026-11-12\n\n- [x] Done thing\nnotes\n")]
+    [InlineData("# 2026-11-12\n\n- DONE Done thing\nnotes\n")]
     public void Ensure_NothingToCarry_FormatOnly(string? previous)
     {
         if (previous is not null)
@@ -662,7 +662,7 @@ public sealed class MeetingNoteTests : IDisposable
     public void Ensure_ExistingNote_PreviousNotRead(string file)
     {
         MeetingNoteKind kind = file.EndsWith(".ctxs", StringComparison.Ordinal) ? MeetingNoteKind.Sensitive : MeetingNoteKind.Existing;
-        WriteWeekly("2026-11-12", "- [ ] Send budget\n");
+        WriteWeekly("2026-11-12", "- LATER Send budget\n");
         WriteFile(file, "kept");
         SortedDictionary<string, string> before = FileSnapshot.Take(root);
         int reads = 0;
@@ -678,7 +678,7 @@ public sealed class MeetingNoteTests : IDisposable
     [Fact]
     public void Ensure_PreviousTooLarge_NoSection()
     {
-        WriteWeekly("2026-11-12", "- [ ] Send budget\n" + new string('x', (int)MeetingCarryOver.MaxPreviousBytes));
+        WriteWeekly("2026-11-12", "- LATER Send budget\n" + new string('x', (int)MeetingCarryOver.MaxPreviousBytes));
 
         MeetingNoteResult result = MeetingNote.Ensure(new NoteStore(root), Weekly());
 
@@ -692,7 +692,7 @@ public sealed class MeetingNoteTests : IDisposable
     [InlineData(false)]
     public void Ensure_PreviousUnreadable_NoSection(bool removed)
     {
-        WriteWeekly("2026-11-12", "- [ ] Send budget\n");
+        WriteWeekly("2026-11-12", "- LATER Send budget\n");
 
         MeetingNoteResult result = MeetingNote.Ensure(
             new NoteStore(root),
@@ -745,7 +745,7 @@ public sealed class MeetingNoteTests : IDisposable
     [Fact]
     public void Ensure_Topics_SectionBeforeCarryOver()
     {
-        WriteWeekly("2026-11-12", "- [ ] Send budget\n");
+        WriteWeekly("2026-11-12", "- LATER Send budget\n");
         NoteTopic[] topics =
         [
             Topic("Plan", 3, "Ann Lee", "budget  \u0007 review"),
@@ -764,7 +764,7 @@ public sealed class MeetingNoteTests : IDisposable
                 + "- @[Bob]: travel (from [[people/Bob]])\n"
                 + "- @[Bob]: odd (from A [x] #b)\n"
                 + "- @[Bob]: tick (from Tick`s)\n"
-                + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- [ ] Send budget\n",
+                + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- LATER Send budget\n",
             Created());
     }
 
@@ -801,7 +801,7 @@ public sealed class MeetingNoteTests : IDisposable
     [InlineData(true)]
     public void Ensure_NoTopics_SameBytes(bool empty)
     {
-        WriteWeekly("2026-11-12", "- [ ] Send budget\n");
+        WriteWeekly("2026-11-12", "- LATER Send budget\n");
         string other = Path.Combine(parent, "Other");
         Directory.CreateDirectory(other);
         foreach (string file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
@@ -978,7 +978,7 @@ public sealed class MeetingNoteTests : IDisposable
     [Fact]
     public void Ensure_WithTopicsAndCarryOver_ExactBytes()
     {
-        WriteWeekly("2026-11-12", "# 2026-11-12\n\n## Actions\n\n- { } Send budget\n- [ ] Book room\n");
+        WriteWeekly("2026-11-12", "# 2026-11-12\n\n## Actions\n\n- GLATER Send budget\n- LATER Book room\n");
         NoteTopic topic = new NoteTopic("people/Anna", 3, "Anna", "Ask about Q4", "next: @[Anna] Ask about Q4");
 
         MeetingNote.Ensure(new NoteStore(root), Weekly(), topics: [topic]);
@@ -987,7 +987,7 @@ public sealed class MeetingNoteTests : IDisposable
             "# 2026-11-19\n\n#meeting\n\n- Title: Weekly\n- Time: 2026-11-19 09:00-09:30\n- Attendees: none\n"
             + "\n## Notes\n\n## Decisions\n\n## Actions\n"
             + "\n## Topics\n\n- @[Anna]: Ask about Q4 (from [[people/Anna]])\n"
-            + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- { } Send budget\n- [ ] Book room\n",
+            + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- GLATER Send budget\n- LATER Book room\n",
             Created());
     }
 
@@ -1000,87 +1000,5 @@ public sealed class MeetingNoteTests : IDisposable
 
         Assert.Equal(MeetingNoteKind.Existing, MeetingNote.Ensure(new NoteStore(root), Weekly()).Kind);
         Assert.Equal(before, File.ReadAllBytes(NotePath("Meetings/Weekly/2026-11-19")));
-    }
-
-    // 381 AC-9: the booking name drops every #<n>/AB#<n> token the parser finds, collapses, trims and caps at 200.
-    [Theory]
-    [InlineData("Sprint review AB#1234", "Sprint review")]
-    [InlineData("#12 Planning  #34 sync", "Planning sync")]
-    [InlineData("ab#7 Retro", "Retro")]
-    [InlineData("Release #1a and xAB#12 and AB#0", "Release #1a and xAB#12 and AB#0")]
-    [InlineData("Release #1.0", "Release .0")]
-    [InlineData("AB#12a", "AB#12a")]
-    [InlineData("AB#1234", "Meeting")]
-    [InlineData("", "Meeting")]
-    [InlineData("Line\nbreak #5", "Line break")]
-    [InlineData("`#12` code", "`#12` code")]
-    [InlineData("#05 Weekly", "05 Weekly")]
-    [InlineData("#007 Bond", "007 Bond")]
-    [InlineData("#0 Zero", "0 Zero")]
-    [InlineData("#abc Topic", "abc Topic")]
-    [InlineData("## - #05 Weekly", "05 Weekly")]
-    [InlineData("--version", "version")]
-    [InlineData("-x #1", "x")]
-    [InlineData("#", "Meeting")]
-    [InlineData("--", "Meeting")]
-    [InlineData("Weekly #05", "Weekly #05")]
-    public void BookingName_RemovesWorkItems(string title, string expected)
-    {
-        Assert.Equal(expected, MeetingNote.BookingName(new Appointment(title, null, At(15, 9), At(15, 10), false)));
-    }
-
-    [Fact]
-    public void BookingName_CappedAt200()
-    {
-        string name = MeetingNote.BookingName(new Appointment(new string('x', 300), null, At(15, 9), At(15, 10), false));
-
-        Assert.Equal(new string('x', 200), name);
-        Assert.Equal(200, MeetingNote.MaxBookingName);
-    }
-
-    // 381 AC-9: checkpoint, H:mm, #<position> when the note's first work item is on the quicklist, then the name.
-    [Fact]
-    public void BookingArguments_QuicklistHitAndMiss()
-    {
-        Appointment appointment = new Appointment("Sprint AB#1234", null, At(15, 9, 5), At(15, 10), false);
-        IReadOnlyList<(int WorkItem, string Title)> projects = [(77, "Other"), (1234, "Sprint"), (1234, "Again")];
-
-        Assert.Equal(
-            ["checkpoint", "9:05", "#2", "Sprint"],
-            MeetingNote.BookingArguments(appointment, "- Title: Sprint AB#1234\nsee #77\n", projects));
-        Assert.Equal(
-            ["checkpoint", "9:05", "#1", "Sprint"],
-            MeetingNote.BookingArguments(appointment, "#77 first, then AB#1234", projects));
-        Assert.Equal(
-            ["checkpoint", "9:05", "Sprint"],
-            MeetingNote.BookingArguments(appointment, "#555 only", projects));
-        Assert.Equal(["checkpoint", "9:05", "Sprint"], MeetingNote.BookingArguments(appointment, "no items", projects));
-        Assert.Equal(["checkpoint", "9:05", "Sprint"], MeetingNote.BookingArguments(appointment, "AB#1234", []));
-    }
-
-    // 381 AC-9/AC-10: the texts for each run result; Times' output is one cleaned, capped line.
-    [Fact]
-    public void BookingOutcome_TextsPerKind()
-    {
-        Appointment appointment = new Appointment("Sprint #9", null, At(15, 14, 0), At(15, 15), false);
-
-        Assert.True(MeetingNote.BookingOutcome(appointment, new TimesRunResult(TimesRunKind.Done, 0, "ok", string.Empty), out string text));
-        Assert.Equal("Booked 14:00 Sprint in Times.", text);
-        Assert.False(MeetingNote.BookingOutcome(appointment, TimesRunResult.NotFound(), out text));
-        Assert.Equal("Times isn't installed, so nothing was booked.", text);
-        Assert.False(MeetingNote.BookingOutcome(appointment, TimesRunResult.TimedOut(), out text));
-        Assert.Equal("Times didn't answer in time.", text);
-        Assert.False(MeetingNote.BookingOutcome(
-            appointment, new TimesRunResult(TimesRunKind.Done, 2, "out line\n", "\n  \n bad\u001b time \nmore\n"), out text));
-        Assert.Equal("Times refused the booking: bad� time", text);
-        Assert.False(MeetingNote.BookingOutcome(
-            appointment, new TimesRunResult(TimesRunKind.Done, 1, "\nfrom stdout\n", string.Empty), out text));
-        Assert.Equal("Times refused the booking: from stdout", text);
-        Assert.False(MeetingNote.BookingOutcome(
-            appointment, new TimesRunResult(TimesRunKind.Done, 1, new string('y', 500), string.Empty), out text));
-        Assert.Equal("Times refused the booking: " + new string('y', 200), text);
-        Assert.False(MeetingNote.BookingOutcome(appointment, new TimesRunResult(TimesRunKind.Done, 3, string.Empty, string.Empty), out text));
-        Assert.Equal("Times refused the booking: exit code 3", text);
-        Assert.Equal("Book Sprint at 14:00 in Times?", MeetingNote.BookingQuestion(appointment));
     }
 }

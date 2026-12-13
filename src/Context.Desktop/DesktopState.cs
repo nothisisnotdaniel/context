@@ -37,9 +37,7 @@ internal sealed class DesktopState
     private readonly Func<DateTime> utcNow;
     private readonly IOutlookSource outlook;
     private readonly IPageTitleSource? pageTitles;
-    private readonly string? timesFolder;
     private readonly ICommitLog commitLog;
-    private readonly Func<string?>? timesCommand;
     private string? offeredItemPage;
     private ActionResult? offeredConversion;
 
@@ -72,6 +70,13 @@ internal sealed class DesktopState
     private readonly object pinnedGate = new();
     private IReadOnlyList<string> pinned;
 
+    // The outline notes (job 584): read from outline-notes.json at start and on every refresh, and set by the actions
+    // after each write, so a daily note that Core flagged when it created it shows up with the next refresh.
+    private readonly object outlineGate = new();
+    private HashSet<string> outline;
+    private readonly object collapsedGate = new();
+    private readonly Dictionary<string, IReadOnlyList<string>> collapsed;
+
     // Counts the Changed handlers' reloads that are still running (StateComponent), for tests to wait on.
     private readonly object reloadGate = new();
     private int reloads;
@@ -100,17 +105,15 @@ internal sealed class DesktopState
         TimeSpan? outlookTimeout = null,
         IPageTitleSource? pageTitles = null,
         bool? isMac = null,
-        string? timesFolder = null,
         ICommitLog? commitLog = null,
-        Func<string?>? timesCommand = null,
         Pro? pro = null,
-        LicenceActivationFile? activationFile = null)
+        LicenceActivationFile? activationFile = null,
+        ILicenceStore? oldLicenceStore = null)
     {
+        OldLicenceStore = oldLicenceStore;
         Pro = pro ?? new Pro(new UnsupportedLicenceStore(), LicencePublicKeys.Embedded(), LicenceRevocations.Embedded(), null);
         ActivationFile = activationFile;
         IsMac = isMac ?? OperatingSystem.IsMacOS();
-        this.timesCommand = timesCommand;
-        this.timesFolder = timesFolder;
         this.commitLog = commitLog ?? new GitCommitLog();
         this.pageTitles = pageTitles;
         this.outlook = outlook ?? new UnsupportedOutlookSource();
@@ -129,7 +132,63 @@ internal sealed class DesktopState
         // 338: stored person pages are dropped in memory only; the file changes only with the next normal write.
         recent = RecentNotes.WithoutPeople(new RecentNotesStore(notes.Root).Read());
         pinned = new PinnedNotesStore(notes.Root).Read();
+        outline = new HashSet<string>(new OutlineNotesStore(notes.Root).Read(), StringComparer.Ordinal);
+        collapsed = new Dictionary<string, IReadOnlyList<string>>(new CollapsedBulletsStore(notes.Root).Read(), StringComparer.Ordinal);
     }
+
+    /// <summary>
+    /// The index paths of the bullets of <paramref name="name"/> (a full name) that open collapsed (job 587), as read
+    /// from <c>collapsed-bullets.json</c> at start and set through the app's SetCollapsed action since; empty
+    /// when it has none. Never touches the disk.
+    /// </summary>
+    public IReadOnlyList<string> CollapsedOf(string name)
+    {
+        lock (collapsedGate)
+        {
+            return collapsed.TryGetValue(name, out IReadOnlyList<string>? paths) ? paths : [];
+        }
+    }
+
+    /// <summary>Sets the collapsed paths of <paramref name="name"/> in memory (an empty list removes it; nothing is written).</summary>
+    internal void SetCollapsed(string name, IReadOnlyList<string> paths)
+    {
+        lock (collapsedGate)
+        {
+            if (paths.Count == 0)
+            {
+                collapsed.Remove(name);
+            }
+            else
+            {
+                collapsed[name] = paths;
+            }
+        }
+    }
+
+    /// <summary>
+    /// True when <paramref name="name"/> (a full name) is an outline note (job 584): listed in
+    /// <c>outline-notes.json</c> as last read or written. Never touches the disk.
+    /// </summary>
+    public bool IsOutline(string name)
+    {
+        lock (outlineGate)
+        {
+            return outline.Contains(name);
+        }
+    }
+
+    /// <summary>Replaces the outline notes in memory with <paramref name="names"/> (nothing is written).</summary>
+    internal void SetOutline(IReadOnlyList<string> names)
+    {
+        HashSet<string> next = new HashSet<string>(names, StringComparer.Ordinal);
+        lock (outlineGate)
+        {
+            outline = next;
+        }
+    }
+
+    /// <summary>Reads <c>outline-notes.json</c> again (a broken or missing file is empty). Never throws.</summary>
+    internal void ReloadOutline() => SetOutline(new OutlineNotesStore(notes.Root).Read());
 
     /// <summary>
     /// The full names of the pinned notes in pinned order (<see cref="PinnedNotes"/>), as read once from
@@ -184,25 +243,6 @@ internal sealed class DesktopState
     /// <summary>Whether the app runs on macOS, where the screenshot hotkey works (job 260); tests inject it.</summary>
     public bool IsMac { get; }
 
-    /// <summary>
-    /// True when the Times command (<c>tm</c>, job 282) was found for the command bar; checked on each call, never
-    /// throws. Without a finder (tests that pass none) it is false.
-    /// </summary>
-    public bool TimesCommandFound
-    {
-        get
-        {
-            try
-            {
-                return !string.IsNullOrEmpty(timesCommand?.Invoke());
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
-    }
-
     /// <summary>How long one Outlook source call may take before it counts as timed out.</summary>
     public TimeSpan OutlookTimeout { get; }
 
@@ -213,12 +253,6 @@ internal sealed class DesktopState
 
     /// <summary>Raised (on a background thread) after every refresh, once <see cref="Snapshot"/> is set.</summary>
     public event Action? Changed;
-
-    /// <summary>
-    /// Raised (on the calling thread) by every <see cref="Tick"/>, whether or not it refreshes, so the sidebar's Times
-    /// line (<see cref="TimesNow()"/>) keeps its time left current between refreshes (job 277).
-    /// </summary>
-    public event Action? TimesChanged;
 
     /// <summary>The OS key store of sensitive notes (one that supports nothing unless one was given).</summary>
     public IKeyStore KeyStore { get; }
@@ -335,17 +369,7 @@ internal sealed class DesktopState
     /// Refreshes when the date changed or <see cref="MaxAge"/> passed since the last refresh started; otherwise
     /// does nothing. Returns true when it started (or joined) a refresh.
     /// </summary>
-    public bool Tick()
-    {
-        try
-        {
-            return TickOnce();
-        }
-        finally
-        {
-            TimesChanged?.Invoke();
-        }
-    }
+    public bool Tick() => TickOnce();
 
     /// <summary>
     /// Whether the meeting note of <paramref name="appointment"/> already exists (job 395, the appointment page's create
@@ -361,44 +385,6 @@ internal sealed class DesktopState
         catch (Exception)
         {
             return false;
-        }
-    });
-
-    /// <summary>
-    /// Whether Times is there (job 383): the resolved Times folder is set and is a directory. Checked off the calling
-    /// thread; never throws, never writes.
-    /// </summary>
-    public Task<bool> HasTimes() => Task.Run(() =>
-    {
-        try
-        {
-            return timesFolder is not null && Directory.Exists(timesFolder);
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    });
-
-    /// <summary>Times' project quicklist (<see cref="Context.TimesProjects.Read"/>, job 383) off the calling thread; read only.</summary>
-    public Task<IReadOnlyList<(int WorkItem, string Title)>> TimesProjects() =>
-        Task.Run(() => Context.TimesProjects.Read(timesFolder));
-
-    /// <summary>
-    /// Today's Times bookings (<see cref="Context.TimesNow.Read"/>) off the calling thread, for today and now on the
-    /// state's UTC clock in <see cref="Zone"/>. Only reads the Times folder; never throws (a failure is
-    /// <see cref="TimesNowKind.Unreadable"/>).
-    /// </summary>
-    public Task<TimesNow> TimesNow() => Task.Run(() =>
-    {
-        try
-        {
-            DateTime local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc), calendar.Zone);
-            return Context.TimesNow.Read(timesFolder, DateOnly.FromDateTime(local), TimeOnly.FromDateTime(local));
-        }
-        catch (Exception)
-        {
-            return new TimesNow(TimesNowKind.Unreadable, null, null, TimeSpan.Zero, null);
         }
     });
 
@@ -785,7 +771,7 @@ internal sealed class DesktopState
     /// <summary>
     /// The work item page's data (job 280, <see cref="WorkItemView.Build"/>) for <c>#<paramref name="item"/></c>, under
     /// the index lock, off the calling thread. The repository folders come from <c>settings.json</c>; an unreadable
-    /// file gives no commits and <see cref="WorkItemPageView.SettingsUnreadable"/>. Reads only (git and the Times folder too)
+    /// file gives no commits and <see cref="WorkItemPageView.SettingsUnreadable"/>. Reads only (git too)
     /// and never throws: any other failure gives an empty view with <see cref="WorkItemView.IndexUnreadable"/>.
     /// </summary>
     public Task<WorkItemPageView> Item(int item) => Task.Run(() =>
@@ -806,15 +792,14 @@ internal sealed class DesktopState
             lock (indexGate)
             {
                 return new WorkItemPageView(
-                    WorkItemView.Build(index, notes, todos, calendar, feed, timesFolder, repositories, commitLog, item),
+                    WorkItemView.Build(index, notes, todos, calendar, feed, repositories, commitLog, item),
                     settingsUnreadable);
             }
         }
         catch (Exception)
         {
             WorkItemView empty = new WorkItemView(
-                item, [], [], [], [], [], new WorkItemHours([], TimeSpan.Zero, 0), [], true, false,
-                WorkItemTimesKind.NotSetUp, WorkItemCommitsKind.NotSetUp, [], calendar.Zone);
+                item, [], [], [], [], [], [], true, false, WorkItemCommitsKind.NotSetUp, [], calendar.Zone);
             return new WorkItemPageView(empty, settingsUnreadable);
         }
     });
@@ -1222,6 +1207,53 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// The chosen theme as the window shows it (job 579), off the calling thread: the stored choice and, for a custom
+    /// one, its theme file. Never throws: an unreadable <c>settings.json</c> gives System, and a custom theme whose file
+    /// is gone or can't be read shows System with no overrides.
+    /// </summary>
+    public Task<ResolvedTheme> ChosenTheme() => Task.Run(ChosenThemeNow);
+
+    private ResolvedTheme ChosenThemeNow()
+    {
+        ThemeChoice stored;
+        try
+        {
+            stored = new SettingsStore(notes.Root).ReadThemeChoice();
+        }
+        catch (Exception)
+        {
+            stored = ThemeChoice.Of(AppTheme.System);
+        }
+
+        try
+        {
+            return new ThemeStore(notes.Root).Resolve(stored);
+        }
+        catch (Exception)
+        {
+            return new ResolvedTheme(stored, null);
+        }
+    }
+
+    /// <summary>
+    /// The custom themes in <c>themes/</c> (job 579), sorted by name, at most <see cref="ThemeStore.MaxThemes"/>, off
+    /// the calling thread. Never throws: a folder that can't be read lists nothing.
+    /// </summary>
+    public Task<IReadOnlyList<CustomTheme>> ThemeList() => Task.Run(ThemeListNow);
+
+    private IReadOnlyList<CustomTheme> ThemeListNow()
+    {
+        try
+        {
+            return new ThemeStore(notes.Root).List();
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
     /// The saved sidebar layout (job 490, <c>"sidebars"</c> in <c>settings.json</c>), off the calling thread. Never
     /// throws: a missing, broken or unreadable <c>settings.json</c> gives <see cref="SidebarLayout.Default"/>.
     /// </summary>
@@ -1371,6 +1403,13 @@ internal sealed class DesktopState
             return false;
         }
     }
+
+    /// <summary>
+    /// Outlook's appointments of <paramref name="day"/> for the morning briefing (job 605): <see cref="OutlookDay"/>
+    /// itself (the setting, the cache and <see cref="OutlookTimeout"/>), on the calling thread; Off and nothing asked
+    /// when Outlook is off. Never throws.
+    /// </summary>
+    internal (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookForBriefing(DateOnly day) => OutlookDay(day);
 
     // Outlook's appointments of the day, through the cache; Off and nothing asked when Outlook is off. Never throws.
     private (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookDay(DateOnly day, Func<bool>? journalConsent = null)
@@ -1609,10 +1648,10 @@ internal sealed class DesktopState
     });
 
     /// <summary>
-    /// The notes whose text contains <paramref name="text"/> and the matching Times bookings (job 379), both limited to
-    /// the inclusive range <paramref name="from"/>..<paramref name="to"/> (either may be <c>null</c>), through
-    /// <see cref="SearchView.Build(TagIndex, NoteStore, string?, string, DateOnly?, DateOnly?, TimeZoneInfo)"/> with
-    /// Times' folder and <see cref="Zone"/>, after syncing the index, off the calling thread. Reads only and never
+    /// The notes whose text contains <paramref name="text"/> (job 379), limited to the inclusive range
+    /// <paramref name="from"/>..<paramref name="to"/> (either may be <c>null</c>), through
+    /// <see cref="SearchView.Build(TagIndex, NoteStore, string, DateOnly?, DateOnly?, TimeZoneInfo)"/> with
+    /// <see cref="Zone"/>, after syncing the index, off the calling thread. Reads only and never
     /// throws: any failure gives the <see cref="SearchViewKind.IndexUnreadable"/> view.
     /// </summary>
     public Task<SearchView> Search(string text, DateOnly? from = null, DateOnly? to = null) => Task.Run(() =>
@@ -1621,7 +1660,7 @@ internal sealed class DesktopState
         {
             lock (indexGate)
             {
-                return SearchView.Build(index, notes, timesFolder, text, from, to, calendar.Zone);
+                return SearchView.Build(index, notes, text, from, to, calendar.Zone);
             }
         }
         catch (Exception)
@@ -1967,6 +2006,49 @@ internal sealed class DesktopState
         }
     });
 
+    /// <summary>The most rows the move picker gets (job 599).</summary>
+    public const int MaxMoveTargets = 20;
+
+    /// <summary>
+    /// Job 599: the move picker's rows for the note <paramref name="source"/> and <paramref name="query"/> (trimmed,
+    /// matched ignoring case; blank: all): <c>@next</c> first when the source is a meeting occurrence
+    /// (<c>Meetings/&lt;part&gt;/yyyy-MM-dd</c>), then <c>&lt;part&gt;@next</c> for each meeting page
+    /// <c>Meetings/&lt;part&gt;</c>, then every other note name, each containing the query, at most
+    /// <see cref="MaxMoveTargets"/>. The source, occurrence notes and names a marker can't hold (over 200 chars, a
+    /// bracket or a control char) are left out; sensitive notes are never listed. Reads <see cref="NoteStore.List"/>
+    /// only, off the calling thread; empty on any failure. Raw names.
+    /// </summary>
+    public Task<IReadOnlyList<string>> MoveTargets(string source, string query) => Task.Run(() =>
+    {
+        try
+        {
+            string wanted = (query ?? string.Empty).Trim();
+            IReadOnlyList<NoteInfo> list = notes.List();
+            bool Matches(string row) => wanted.Length == 0 || row.Contains(wanted, StringComparison.OrdinalIgnoreCase);
+            IEnumerable<string> current = TodoMove.TryOccurrence(source, out _, out _) ? [TodoMoveMarker.Next] : [];
+            IEnumerable<string> meetings = list
+                .Select(n => n.Name.Split('/'))
+                .Where(s => s.Length == 2 && string.Equals(s[0], MeetingNote.FolderName, StringComparison.OrdinalIgnoreCase))
+                .Select(s => s[1] + TodoMoveMarker.Next)
+                .Where(Markable);
+            IEnumerable<string> pages = list
+                .Select(n => n.Name)
+                .Where(n => !string.Equals(n, source, StringComparison.OrdinalIgnoreCase)
+                    && !TodoMove.TryOccurrence(n, out _, out _) && Markable(n));
+            return (IReadOnlyList<string>)[.. current.Concat(meetings).Concat(pages).Where(Matches).Take(MaxMoveTargets)];
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    });
+
+    // Whether a marker can hold name as its target: 1 to 200 chars, no bracket, no control char, no outer space.
+    private static bool Markable(string name) =>
+        name.Length is > 0 and <= TodoMoveMarker.MaxNameLength
+        && name.Trim().Length == name.Length
+        && !name.Any(c => c is '[' or ']' || char.IsControl(c));
+
     /// <summary>
     /// Job 349: whether <see cref="TakeDecisionClashes"/> may have a clash to show, as the index saw at its last sync or
     /// clash read (<see cref="CheckDecisionClashes"/> at start). Reads no file and takes no lock, so <c>Main</c> asks it
@@ -2225,14 +2307,20 @@ internal sealed class DesktopState
         }
     });
 
-    /// <summary>The one Suite Pro gate (job 367); the actions write its store and clears its cache.</summary>
+    /// <summary>The one Context Pro gate (job 367); the actions write its store and clears its cache.</summary>
     public Pro Pro { get; }
+
+    /// <summary>
+    /// The old licence item (job 634), which the actions move into <see cref="Pro"/>'s store once at start and also
+    /// clear on a remove; <c>null</c> when there is none to move from.
+    /// </summary>
+    public ILicenceStore? OldLicenceStore { get; }
 
     /// <summary><c>SuitePro/activation.json</c>, shown only (never trusted); <c>null</c> when there is none to read.</summary>
     public LicenceActivationFile? ActivationFile { get; }
 
     /// <summary>
-    /// The Suite Pro state for Settings (job 367), off the calling thread, since reading a Keychain item Times wrote
+    /// The Context Pro state for Settings (job 367), off the calling thread, since reading a Keychain item
     /// may show the macOS prompt. The gate reads only the store; the activation file is read only for the
     /// <see cref="ProViewKind.FileOnly"/> hint. Never throws.
     /// </summary>
@@ -2436,6 +2524,7 @@ internal sealed class DesktopState
     private DesktopSnapshot Build()
     {
         string folder = notes.Root;
+        ReloadOutline();
         DateOnly day = default;
         try
         {

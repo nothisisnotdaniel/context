@@ -12,6 +12,7 @@ internal sealed class FakeLicenceStore : ILicenceStore
     private readonly List<string> writes = [];
     private int reads;
     private int deletes;
+    private bool written;
     private string? stored;
 
     public FakeLicenceStore(bool supported = true, string? stored = null)
@@ -45,6 +46,15 @@ internal sealed class FakeLicenceStore : ILicenceStore
 
     /// <summary>Makes every call throw a <see cref="LicenceStoreException"/>.</summary>
     public bool Throws { get; set; }
+
+    /// <summary>Makes only <see cref="Read"/> throw (job 634).</summary>
+    public bool ReadThrows { get; set; }
+
+    /// <summary>Makes <see cref="Read"/> throw once a write went through (job 634: a failing read-back).</summary>
+    public bool ReadBackThrows { get; set; }
+
+    /// <summary>When set, <see cref="Read"/> returns this once a write went through (job 634: a read-back that differs).</summary>
+    public string? ReadBack { get; set; }
 
     /// <summary>Makes only <see cref="Write"/> throw.</summary>
     public bool WriteThrows { get; set; }
@@ -98,7 +108,12 @@ internal sealed class FakeLicenceStore : ILicenceStore
         {
             reads++;
             ThrowIfSet();
-            return stored;
+            if (ReadThrows || (written && ReadBackThrows))
+            {
+                throw new LicenceStoreException(Failure);
+            }
+
+            return written && ReadBack is { } back ? back : stored;
         }
     }
 
@@ -115,6 +130,7 @@ internal sealed class FakeLicenceStore : ILicenceStore
             }
 
             stored = key;
+            written = true;
         }
     }
 

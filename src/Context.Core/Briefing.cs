@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 
 namespace Context;
@@ -36,16 +35,12 @@ internal sealed record BriefingResult
 
 /// <summary>
 /// The morning briefing: the stored page <c>briefings/yyyy-MM-dd</c> with today's appointments and due todos (the
-/// daily note's sections), the previous Times day's open checkpoints and the flexitime balance through yesterday. It
-/// is written once per day and never refreshed. Times' folder is only ever read.
+/// daily note's sections), the follow-ups and the notes to review. It is written once per day and never refreshed.
 /// </summary>
 internal static class Briefing
 {
     /// <summary>The top-level note the briefings are subpages of.</summary>
     public const string FolderName = "briefings";
-
-    /// <summary>How far back <see cref="Compose"/> looks for the previous Times day.</summary>
-    public const int LookBackDays = 7;
 
     /// <summary>The page's name for <paramref name="day"/>: <c>briefings/yyyy-MM-dd</c>, in any culture.</summary>
     public static string NameFor(DateOnly day) => FolderName + "/" + DailyNote.NameFor(day);
@@ -54,42 +49,35 @@ internal static class Briefing
     /// The briefing's text for <paramref name="today"/>: <c># yyyy-MM-dd</c>, the daily note's <c>## Appointments</c>
     /// and <c>## Todos</c> sections (<see cref="DailyNote.AppendSections"/>), <c>## Follow-ups</c>, <c>## To review</c>
     /// (job 256: the notes of <paramref name="reviews"/> due by <see cref="NoteReviews.Due"/>; <c>null</c> when the
-    /// index can't be read), <c>## Open checkpoint</c> and <c>## Flexitime balance</c>, each after a blank line. Every
-    /// Times name and note name is cleaned to one line. <c>\n</c> line ends, ending in <c>\n</c>. Never writes.
+    /// index can't be read), each after a blank line. Every
+    /// note name is cleaned to one line. <c>\n</c> line ends, ending in <c>\n</c>. Never writes.
+    /// Job 605: <paramref name="outlook"/> (Outlook's appointments of the day, none when it is off) join the files' and
+    /// the feed's in <c>## Appointments</c>, and <paramref name="outlookProblem"/> (Outlook's status line, <c>null</c>
+    /// when there is none) is one more line there, both cleaned to one line.
     /// </summary>
     public static string Compose(
         TodoStore todos,
         CalendarStore calendar,
         CalendarFeed? feed,
-        string? timesFolder,
         DateOnly today,
-        IReadOnlyList<NoteReview>? reviews)
+        IReadOnlyList<NoteReview>? reviews,
+        IReadOnlyList<Appointment> outlook,
+        string? outlookProblem)
     {
         StringBuilder text = new StringBuilder();
         text.Append("# ").Append(DailyNote.NameFor(today)).Append('\n');
-        DailyNote.AppendSections(text, todos, calendar, feed, today);
+        DailyNote.AppendSections(text, todos, calendar, feed, today, DailyNoteForm.Prose, outlook, outlookProblem);
         AppendFollowUps(text, todos, today);
         AppendReviews(text, reviews, today);
-        AppendOpenCheckpoint(text, timesFolder, today);
-        AppendBalance(text, TimesBalance.Compute(timesFolder, today.AddDays(-1)), today.AddDays(-1));
         return text.ToString();
     }
 
     /// <summary>
-    /// True when the briefing should be written now: today's Times file has an arrival, or this is the first run
-    /// (<paramref name="atStart"/>) on Monday to Friday and today is not an absence day.
+    /// True when the briefing should be written now: on the first run (<paramref name="atStart"/>) on Monday to
+    /// Friday.
     /// </summary>
-    public static bool ShouldCreate(DateOnly today, TimesDay timesToday, bool atStart)
-    {
-        if (timesToday.Arrival is not null)
-        {
-            return true;
-        }
-
-        return atStart
-            && today.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
-            && timesToday.Kind != TimesDayKind.Absence;
-    }
+    public static bool ShouldCreate(DateOnly today, bool atStart) =>
+        atStart && today.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday);
 
     /// <summary>
     /// Makes sure <c>briefings/&lt;day&gt;</c> exists. A sensitive top-level <c>briefings</c> gives
@@ -216,84 +204,6 @@ internal static class Briefing
 
             text.Append('\n');
         }
-    }
-
-    // ## Open checkpoint: the open groups of the latest day from today-1 back to today-7 with at least one entry.
-    private static void AppendOpenCheckpoint(StringBuilder text, string? timesFolder, DateOnly today)
-    {
-        text.Append("\n## Open checkpoint\n");
-        for (int back = 1; back <= LookBackDays; back++)
-        {
-            DateOnly day = today.AddDays(-back);
-            string date = DailyNote.NameFor(day);
-            TimesDay record = TimesDay.Read(timesFolder, day);
-            if (record.Kind == TimesDayKind.Unreadable)
-            {
-                text.Append("- Can't read Times' day file for ").Append(date).Append(".\n");
-                return;
-            }
-
-            if (record.Kind != TimesDayKind.Entries || record.Entries.Count == 0)
-            {
-                continue;
-            }
-
-            List<TimesGroup> open = record.Groups.Where(g => g.Open).ToList();
-            if (open.Count == 0)
-            {
-                text.Append("- None open on ").Append(date).Append(".\n");
-                return;
-            }
-
-            foreach (TimesGroup group in open)
-            {
-                text.Append("- ").Append(date).Append(": ");
-                if (group.WorkItem is { } item)
-                {
-                    text.Append('#').Append(item.ToString(CultureInfo.InvariantCulture)).Append(' ');
-                }
-
-                text.Append(string.Join(", ", group.Names.Select(OneLine))).Append('\n');
-            }
-
-            return;
-        }
-
-        text.Append("- No Times bookings in the last 7 days.\n");
-    }
-
-    // ## Flexitime balance: Times' signed balance through the day before today, and how many files were skipped.
-    private static void AppendBalance(StringBuilder text, TimesBalance balance, DateOnly through)
-    {
-        text.Append("\n## Flexitime balance\n");
-        if (balance.Kind == TimesBalanceKind.Unlistable)
-        {
-            text.Append("- Can't read Times' folder.\n");
-            return;
-        }
-
-        if (balance.Kind == TimesBalanceKind.NoFolder || balance.Counted == 0)
-        {
-            text.Append("- No Times bookings.\n");
-            return;
-        }
-
-        text.Append("- ").Append(FormatSigned(balance.Total)).Append(" through ").Append(DailyNote.NameFor(through))
-            .Append(".\n");
-        if (balance.Skipped > 0)
-        {
-            text.Append("- Skipped ").Append(balance.Skipped.ToString(CultureInfo.InvariantCulture))
-                .Append(" Times day file(s) that can't be read.\n");
-        }
-    }
-
-    /// <summary>A balance as <c>+H:mm</c> or <c>-H:mm</c> (whole minutes toward zero; zero is <c>+0:00</c>).</summary>
-    internal static string FormatSigned(TimeSpan value)
-    {
-        long minutes = value.Ticks / TimeSpan.TicksPerMinute;
-        long size = Math.Abs(minutes);
-        string sign = minutes < 0 ? "-" : "+";
-        return string.Create(CultureInfo.InvariantCulture, $"{sign}{size / 60}:{size % 60:00}");
     }
 
     private static string OneLine(string text) => SafeText.Clean(text).Replace('\n', ' ');

@@ -285,8 +285,10 @@ public sealed class DecisionActionsTests : IDisposable
         string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), "src", "Context.Desktop", "DesktopActions.cs"));
 
         Assert.Equal(2, CountOf(source, "state.NumberDecisions("));
-        Assert.Equal(6, CountOf(source, "NumberWritten("));
-        Assert.Equal(4, CountOf(source, "NumberDayEnd("));
+        // 599: a moved todo's target write numbers too.
+        Assert.Equal(7, CountOf(source, "NumberWritten("));
+        // 632: the automatic day's end is gone, so EndDay and WriteStandup remain.
+        Assert.Equal(3, CountOf(source, "NumberDayEnd("));
         Assert.Equal(7, CountOf(source, "Numbered("));
     }
 

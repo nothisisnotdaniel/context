@@ -96,7 +96,6 @@ public sealed class NoteHistoryActionsTests : IDisposable
     [Fact]
     public async Task OtherWriters_KeepNoVersions()
     {
-        Directory.CreateDirectory(data.TimesFolder);
         data.WriteNote(Inbox.NoteName, "# inbox\n");
         data.WriteNote("2026-10-29", "# 2026-10-29\n");
         data.WriteNote("Plan", "old\n");

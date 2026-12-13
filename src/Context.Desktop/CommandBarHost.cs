@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace Context;
 
@@ -12,7 +11,7 @@ namespace Context;
 /// <c>type</c>, or a <c>line</c> that is not a string, gets no answer and runs nothing. One run at a time: a
 /// <c>run</c> while another (or its closing pause) is running is ignored.
 /// </summary>
-internal sealed partial class CommandBarHost
+internal sealed class CommandBarHost
 {
     /// <summary>The largest message (UTF-8 bytes) that is read.</summary>
     public const int MaxMessageBytes = 4096;
@@ -20,31 +19,17 @@ internal sealed partial class CommandBarHost
     /// <summary>The longest result text shown, before the <c>…</c>.</summary>
     public const int MaxResultLength = 200;
 
-    public const string NotFoundText = "Can't find the tm command.";
-
-    public const string TimedOutText = "Times didn't answer in 10 seconds.";
-
-    public const string DoneText = "Done.";
-
     /// <summary>How long an <c>ok</c> result stays before the bar closes.</summary>
     public static readonly TimeSpan CloseDelay = TimeSpan.FromSeconds(1.5);
 
-    private readonly ITimesRunner times;
     private readonly CommandBarContext context;
-    private readonly Func<IReadOnlyList<(int WorkItem, string Title)>> projects;
     private readonly Func<TimeSpan, Task> delay;
     private int running;
     private int runs;
 
-    public CommandBarHost(
-        ITimesRunner times,
-        CommandBarContext context,
-        Func<IReadOnlyList<(int WorkItem, string Title)>> projects,
-        Func<TimeSpan, Task> delay)
+    public CommandBarHost(CommandBarContext context, Func<TimeSpan, Task> delay)
     {
-        this.times = times;
         this.context = context;
-        this.projects = projects;
         this.delay = delay;
     }
 
@@ -100,7 +85,7 @@ internal sealed partial class CommandBarHost
         switch (type)
         {
             case "complete" when line is not null:
-                Answer(Suggestions(CommandBarRouter.Suggest(line, Projects())));
+                Answer(Suggestions(CommandBarRouter.Suggest(line)));
                 break;
             case "run" when line is not null:
                 await RunAsync(line).ConfigureAwait(false);
@@ -111,36 +96,6 @@ internal sealed partial class CommandBarHost
             default:
                 return;
         }
-    }
-
-    /// <summary>
-    /// The one line shown for a Times run: the first non-empty line of stdout, else of stderr, without ANSI CSI
-    /// and OSC sequences, through <see cref="Shorten"/>, cut to <see cref="MaxResultLength"/> plus <c>…</c>.
-    /// </summary>
-    public static CommandBarResult TimesResult(TimesRunResult result)
-    {
-        switch (result.Kind)
-        {
-            case TimesRunKind.NotFound:
-                return CommandBarResult.Error(NotFoundText);
-            case TimesRunKind.TimedOut:
-                return CommandBarResult.Error(TimedOutText);
-        }
-
-        string text = FirstLine(result.Stdout);
-        if (text.Length == 0)
-        {
-            text = FirstLine(result.Stderr);
-        }
-
-        if (result.ExitCode == 0)
-        {
-            return CommandBarResult.Done(text.Length == 0 ? DoneText : text);
-        }
-
-        return CommandBarResult.Error(text.Length == 0
-            ? "Times failed (exit " + result.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")."
-            : text);
     }
 
     /// <summary>
@@ -164,21 +119,6 @@ internal sealed partial class CommandBarHost
         return line[..cut] + "…";
     }
 
-    private static string FirstLine(string output)
-    {
-        string plain = AnsiCsi().Replace(AnsiOsc().Replace(output ?? string.Empty, string.Empty), string.Empty);
-        foreach (string raw in plain.Split(['\r', '\n']))
-        {
-            string line = Shorten(raw);
-            if (line.Length > 0)
-            {
-                return line;
-            }
-        }
-
-        return string.Empty;
-    }
-
     private async Task RunAsync(string line)
     {
         if (Interlocked.CompareExchange(ref running, 1, 0) != 0)
@@ -198,7 +138,7 @@ internal sealed partial class CommandBarHost
         }
         catch (Exception)
         {
-            // A throwing runner or pause shows nothing more; the bar stays open.
+            // A throwing hook or pause shows nothing more; the bar stays open.
         }
         finally
         {
@@ -209,39 +149,14 @@ internal sealed partial class CommandBarHost
 
     private async Task<CommandBarResult> RouteAsync(string line)
     {
-        CommandBarRoute route = CommandBarRouter.Route(line, Projects());
-        switch (route.Target)
+        CommandBarRoute route = CommandBarRouter.Route(line);
+        if (route.Target != CommandBarTarget.Context)
         {
-            case CommandBarTarget.Times:
-                TimesRunResult run;
-                try
-                {
-                    run = await times.Run(route.TimesArguments).ConfigureAwait(false);
-                }
-                catch (Exception)
-                {
-                    run = TimesRunResult.NotFound();
-                }
+            return CommandBarResult.Error(route.Error);
+        }
 
-                return TimesResult(run);
-            case CommandBarTarget.Context:
-                CommandBarResult result = await context.Run(route.ContextLine).ConfigureAwait(false);
-                return new CommandBarResult(result.Ok, Shorten(result.Text));
-            default:
-                return CommandBarResult.Error(route.Error);
-        }
-    }
-
-    private IReadOnlyList<(int WorkItem, string Title)> Projects()
-    {
-        try
-        {
-            return projects();
-        }
-        catch (Exception)
-        {
-            return [];
-        }
+        CommandBarResult result = await context.Run(route.ContextLine).ConfigureAwait(false);
+        return new CommandBarResult(result.Ok, Shorten(result.Text));
     }
 
     private void Close()
@@ -303,11 +218,4 @@ internal sealed partial class CommandBarHost
 
         writer.WriteEndArray();
     });
-
-    [GeneratedRegex(@"\x1B\[[0-?]*[ -/]*[@-~]")]
-    private static partial Regex AnsiCsi();
-
-    // An OSC sequence (a hyperlink or a window title), ended by BEL or ESC \: dropped with its payload.
-    [GeneratedRegex(@"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)")]
-    private static partial Regex AnsiOsc();
 }

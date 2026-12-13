@@ -1,6 +1,6 @@
 namespace Context;
 
-/// <summary>An open <c>- [ ] ...</c> line of a plain note, as <see cref="TagIndex.NoteTodos"/> stores it.</summary>
+/// <summary>An open <c>- GLATER ...</c> or <c>- GNOW ...</c> line of a plain note, as <see cref="TagIndex.NoteTodos"/> stores it.</summary>
 internal sealed record NoteTodo
 {
     public NoteTodo(string note, int line, string text, DateOnly? due, string raw)
@@ -69,7 +69,7 @@ internal sealed record TodoEntry
 /// <summary>How <see cref="NoteTodos.Complete"/> ended.</summary>
 internal enum NoteTodoResult
 {
-    /// <summary>The line's <c>{ }</c> became <c>{x}</c>.</summary>
+    /// <summary>The line's <c>GLATER</c> or <c>GNOW</c> became <c>GDONE</c>.</summary>
     Done,
 
     /// <summary>The line is no longer the todo's line as indexed, or the file changed meanwhile; nothing was written.</summary>
@@ -85,6 +85,8 @@ internal enum NoteTodoResult
 /// <summary>Todos inside notes: loading them from the index, merging them with <c>todos.json</c> and ticking them.</summary>
 internal static class NoteTodos
 {
+    private const string OccurrenceFormat = "yyyy-MM-dd";
+
     /// <summary>The refusal for <see cref="NoteTodoResult.Changed"/>; <paramref name="note"/> is the shown note name.</summary>
     public static string ChangedText(string note) =>
         $"The todo's line in {note} changed. Open the note and tick it there.";
@@ -132,6 +134,84 @@ internal static class NoteTodos
     }
 
     /// <summary>
+    /// The open note todos of <paramref name="open"/> without the copies a meeting carry-over left behind (job 578), in
+    /// the order given. A note is an occurrence when its name is <c>&lt;page&gt;/&lt;title&gt;</c> with a non-empty page
+    /// and a title of exactly <c>yyyy-MM-dd</c> (ASCII digits, a real date), as in <see cref="MeetingCarryOver.Previous"/>.
+    /// An open todo in occurrence <c>P/D</c> is left out when another occurrence of the same page (ignoring case) with a
+    /// later date has an open todo (in <paramref name="open"/>) or a done todo (in <paramref name="done"/>) with the same
+    /// text (ordinal): the latest occurrence holding the text decides. A todo in a note that is no occurrence is always
+    /// kept and never hides another.
+    /// </summary>
+    internal static IReadOnlyList<NoteTodo> DropCarriedCopies(
+        IReadOnlyList<NoteTodo> open,
+        IReadOnlyList<(string Note, string Text)> done)
+    {
+        // Page (ignoring case) -> text (ordinal) -> the latest date of an occurrence holding that text.
+        Dictionary<string, Dictionary<string, DateOnly>> latest = new(StringComparer.OrdinalIgnoreCase);
+        foreach ((string note, string text) in open.Select(t => (t.Note, t.Text)).Concat(done))
+        {
+            if (!TryOccurrence(note, out string page, out DateOnly day))
+            {
+                continue;
+            }
+
+            if (!latest.TryGetValue(page, out Dictionary<string, DateOnly>? texts))
+            {
+                texts = new Dictionary<string, DateOnly>(StringComparer.Ordinal);
+                latest[page] = texts;
+            }
+
+            if (!texts.TryGetValue(text, out DateOnly seen) || day > seen)
+            {
+                texts[text] = day;
+            }
+        }
+
+        List<NoteTodo> kept = new(open.Count);
+        foreach (NoteTodo todo in open)
+        {
+            if (TryOccurrence(todo.Note, out string page, out DateOnly day)
+                && latest[page].TryGetValue(todo.Text, out DateOnly last)
+                && last > day)
+            {
+                continue;
+            }
+
+            kept.Add(todo);
+        }
+
+        return kept;
+    }
+
+    // True when the note name is "<page>/<yyyy-MM-dd>" with a non-empty page and a real date.
+    private static bool TryOccurrence(string note, out string page, out DateOnly day)
+    {
+        page = string.Empty;
+        day = default;
+        int slash = note.LastIndexOf('/');
+        if (slash <= 0)
+        {
+            return false;
+        }
+
+        string title = note[(slash + 1)..];
+        if (title.Length != OccurrenceFormat.Length
+            || !title.All(c => char.IsAsciiDigit(c) || c == '-')
+            || !DateOnly.TryParseExact(
+                title,
+                OccurrenceFormat,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None,
+                out day))
+        {
+            return false;
+        }
+
+        page = note[..slash];
+        return true;
+    }
+
+    /// <summary>
     /// Syncs <paramref name="index"/> with <paramref name="store"/> and returns its note todos; a missing data folder
     /// has none and is not created. Throws <see cref="TagIndexException"/> when <c>context.db</c> can't be read.
     /// </summary>
@@ -149,7 +229,7 @@ internal static class NoteTodos
     /// <summary>
     /// Ticks <paramref name="todo"/> in its note: reads the note (<see cref="NoteStore.ReadForEdit"/>) and, only when
     /// line <see cref="NoteTodo.Line"/> is still exactly <see cref="NoteTodo.Raw"/> (ordinal) and still an open todo
-    /// outside a fence, turns the first <c>{ }</c> on it into <c>{x}</c> and saves through
+    /// outside a fence, turns its keyword (<c>GLATER</c> or <c>GNOW</c>) into <c>GDONE</c> and saves through
     /// <see cref="NoteStore.SaveIfUnchanged(EditableNote, string, out EditableNote?, NoteHistory?)"/> (every other byte,
     /// CRLF and BOM kept; the version is checked again before the move, a change in between is
     /// <see cref="NoteTodoResult.Changed"/>). With <paramref name="history"/> the previous bytes are kept as a version.
@@ -214,7 +294,8 @@ internal static class NoteTodos
             start = text.IndexOf('\n', start) + 1;
         }
 
-        int box = text.IndexOf(NoteTodoParser.TodoBox, start, StringComparison.Ordinal);
-        return string.Concat(text.AsSpan(0, box), NoteTodoParser.DoneTodoBox, text.AsSpan(box + NoteTodoParser.TodoBox.Length));
+        int keyword = start
+            + NoteTodoParser.MarkerStart(current.Raw, out int length, NoteTodoParser.GlobalLater, NoteTodoParser.GlobalNow);
+        return string.Concat(text.AsSpan(0, keyword), NoteTodoParser.GlobalDone, text.AsSpan(keyword + length));
     }
 }

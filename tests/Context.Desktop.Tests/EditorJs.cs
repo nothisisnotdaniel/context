@@ -44,6 +44,8 @@ internal sealed class EditorJs
         js.Setup<bool>("ContextEditor.setLinkTitle", _ => true).SetResult(true);
         js.Setup<bool>("ContextEditor.applyDecisionEdits", i => ApplyDecisionEdits(i)).SetResult(true);
         js.Setup<bool>("ContextEditor.applyDecisionEdits", _ => TypedDuringSave).SetResult(false);
+        js.Setup<bool>("ContextEditor.applyTodoMoves", i => ApplyDecisionEdits(i)).SetResult(true);
+        js.Setup<bool>("ContextEditor.applyTodoMoves", _ => TypedDuringSave).SetResult(false);
         js.Setup<string>("ContextEditor.decisionReferencesIn", _ => true).SetResult("[]");
         js.Setup<bool>("ContextEditor.setDecisionTitles", _ => true).SetResult(true);
         js.Setup<bool>("ContextEditor.scrollToDecision", _ => true).SetResult(false);
@@ -53,8 +55,9 @@ internal sealed class EditorJs
     }
 
     /// <summary>
-    /// Job 343: when true, <c>ContextEditor.applyDecisionEdits</c> answers false (text was typed during the save, so
-    /// the page stays dirty); else it takes the saved text as the editor's, makes the editor clean and answers true.
+    /// Job 343: when true, <c>ContextEditor.applyDecisionEdits</c> (and, job 599, <c>applyTodoMoves</c>) answers
+    /// false (text was typed during the save, so the page stays dirty); else it takes the saved text as the editor's,
+    /// makes the editor clean and answers true.
     /// </summary>
     public bool TypedDuringSave { get; set; }
 
@@ -86,6 +89,10 @@ internal sealed class EditorJs
     /// <summary>The (edits JSON, saved text) pairs passed to <c>ContextEditor.applyDecisionEdits</c> so far.</summary>
     public IReadOnlyList<(string Edits, string Saved)> DecisionEdits() =>
         Calls("ContextEditor.applyDecisionEdits").Select(c => ((string)c.Arguments[1]!, (string)c.Arguments[2]!)).ToList();
+
+    /// <summary>The (moves JSON, saved text) pairs passed to <c>ContextEditor.applyTodoMoves</c> so far (job 599).</summary>
+    public IReadOnlyList<(string Moves, string Saved)> TodoMoves() =>
+        Calls("ContextEditor.applyTodoMoves").Select(c => ((string)c.Arguments[1]!, (string)c.Arguments[2]!)).ToList();
 
     /// <summary>The titles JSON passed to <c>ContextEditor.setDecisionTitles</c> so far.</summary>
     public IReadOnlyList<string> DecisionTitles() =>
@@ -124,15 +131,44 @@ internal sealed class EditorJs
     /// Holds every later <c>ContextEditor.headings</c> call until the returned plan's <c>SetResult</c> (a newer
     /// <see cref="SetHeadings"/> answers the calls after it); <c>Asked</c> completes once such a call came in.
     /// </summary>
-    public (JSRuntimeInvocationHandler<string> Plan, Task Asked) HoldHeadings()
+    public (HeldHeadings Plan, Task Asked) HoldHeadings()
     {
-        TaskCompletionSource asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        JSRuntimeInvocationHandler<string> plan = js.Setup<string>("ContextEditor.headings", _ =>
+        HeldHeadings plan = new HeldHeadings();
+        js.AddInvocationHandler(plan);
+        return (plan, plan.Asked);
+    }
+
+    /// <summary>
+    /// A <c>ContextEditor.headings</c> plan whose calls wait for <see cref="SetResult"/> however long that takes.
+    /// bunit's own plan without a result fails its calls with <see cref="JSRuntimeInvocationNotSetException"/> after
+    /// <see cref="BunitContext.DefaultWaitTimeout"/> (1 s), which a loaded machine can reach before the test answers
+    /// (job 537: <c>OutlinePanelTests.Main_StaleReportFromOldEditor_Ignored</c>).
+    /// </summary>
+    internal sealed class HeldHeadings() : JSRuntimeInvocationHandlerBase<string>(
+        i => i.Identifier == "ContextEditor.headings", isCatchAllHandler: false)
+    {
+        private readonly TaskCompletionSource asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private readonly TaskCompletionSource<string> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes once a call came in.</summary>
+        public Task Asked => asked.Task;
+
+        /// <summary>Answers every call this plan holds, and every later one, with <paramref name="json"/>.</summary>
+        public void SetResult(string json) => answer.TrySetResult(json);
+
+        protected override Task<string> HandleAsync(JSRuntimeInvocation invocation)
         {
+            // The base records the call (for Calls); its own task fails after bunit's timeout, so it is only
+            // observed here and the caller gets the held answer instead.
+            _ = base.HandleAsync(invocation).ContinueWith(
+                t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
             asked.TrySetResult();
-            return true;
-        });
-        return (plan, asked.Task);
+            return answer.Task;
+        }
     }
 
     /// <summary>The heading indexes passed to <c>ContextEditor.scrollToHeading</c> so far, in order.</summary>
@@ -174,14 +210,15 @@ internal sealed class EditorJs
     }
 
     /// <summary>Makes every later <paramref name="identifier"/> call (<c>ContextEditor.mount</c>, <c>focus</c>,
-    /// <c>headings</c> or <c>scrollToHeading</c>) fail with <paramref name="exception"/>.</summary>
+    /// <c>headings</c>, <c>scrollToHeading</c> or, job 616, <c>getMarkdown</c>) fail with <paramref name="exception"/>;
+    /// a later <see cref="Edit"/> or <see cref="Change{T}"/> plans getMarkdown again with a result.</summary>
     public void Fail(string identifier, Exception exception)
     {
         if (identifier == "ContextEditor.scrollToHeading")
         {
             js.Setup<bool>(identifier, _ => true).SetException(exception);
         }
-        else if (identifier == "ContextEditor.headings")
+        else if (identifier == "ContextEditor.headings" || identifier == "ContextEditor.getMarkdown")
         {
             js.Setup<string>(identifier, _ => true).SetException(exception);
         }
