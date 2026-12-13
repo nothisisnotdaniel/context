@@ -17,13 +17,21 @@ internal static class AccentIcon
 
     /// <summary>
     /// The bookmark's colour for a theme: the checked custom <c>accent</c> of <paramref name="colours"/> (lower-case
-    /// <c>#rrggbb</c>) when it has one, else <paramref name="baseTheme"/>'s built-in accent (Cream's frame set).
+    /// <c>#rrggbb</c>) when it has one, else that of <paramref name="cardColours"/> (a Cream theme such as the Dim Cream
+    /// preset that sets its accent only for the cards), else <paramref name="baseTheme"/>'s built-in accent (Cream's
+    /// frame set).
     /// </summary>
-    public static string Accent(AppTheme baseTheme, IReadOnlyDictionary<string, string> colours)
+    public static string Accent(
+        AppTheme baseTheme, IReadOnlyDictionary<string, string> colours, IReadOnlyDictionary<string, string> cardColours)
     {
         if (ThemeColours.Checked(colours).TryGetValue(AccentKey, out string? own))
         {
             return own;
+        }
+
+        if (ThemeColours.Checked(cardColours).TryGetValue(AccentKey, out string? cards))
+        {
+            return cards;
         }
 
         return ThemeColours.BuiltIn(baseTheme)[AccentKey];

@@ -42,12 +42,14 @@ with open(out, "wb") as f:
 PY
 
 # Job 663: the running app's icon layers. AccentIcon paints the theme's accent through Context-bookmark.png's alpha
-# over Context-base.png. Both come from renders made like Context.png (1024 px, scaled to 512 by sips): the SVG with a
-# black and with a white bookmark, and without it. Where the two bookmark renders are equal, the bookmark doesn't reach
-# the pixel: the base is that render and the bookmark's alpha is 0. Elsewhere the alpha is the white render minus the
-# black one (how much of the pixel the bookmark covers, with sips' own edge smoothing), and the base is what the rest of
-# the pixel shows (the black render divided by 1 - alpha; the render without the bookmark where the bookmark covers
-# 90 % or more). So painting #e6007e gives Context.png back, up to sips' overshoot along the bookmark's edges.
+# over Context-base.png, and painting #e6007e must give Context.png back (within 8 per channel). Three renders made like
+# Context.png (1024 px, scaled to 512 by sips) show where the bookmark is: the SVG with a black and with a white
+# bookmark, and without it. Where the two bookmark renders are equal and match Context.png, the bookmark doesn't reach
+# the pixel: alpha 0, and the base is that render. Elsewhere the white render minus the black one is a first guess at
+# the alpha; from the guess outward, each pixel takes the first alpha whose base (Context.png with the fuchsia share
+# taken out, kept out of the pink range the tests check) composes within 2 of Context.png, else the closest one. sips'
+# scaling overshoots in the bookmark's notch (red up to 248, above the bookmark's 230), which no base without pink can
+# give; those pixels keep the closest fit.
 for layer in 000000 ffffff none; do
   if [ "$layer" = none ]; then
     grep -v 'fill="#e6007e"' "$here/context-icon.svg" >"$work/$layer.svg"
@@ -104,19 +106,50 @@ def write(path, rows):
     with open(path, "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
-black, white, plain = (read(f"{work}/{name}-512.png") for name in ("000000", "ffffff", "none"))
-base, mark = [], []
-for krow, wrow, prow in zip(black, white, plain):
-    brow, mrow = [], []
-    for k, w, p in zip(krow, wrow, prow):
-        alpha = 0.0 if k == w else min(1.0, max(0.0, sum(w[i] - k[i] for i in range(3)) / 765))
-        if alpha == 0.0:
-            brow.append(k)
-        elif alpha >= 0.9:
-            brow.append(p)
+FUCHSIA = (0xe6, 0x00, 0x7e)
+
+
+def pink(c):
+    return c[0] >= 180 and c[1] <= 80 and c[2] >= 80
+
+
+def compose(b, a):
+    # The same integer source-over as AccentIcon.Compose, with the fuchsia accent.
+    if a == 0:
+        return tuple(b)
+    keep = b[3] * (255 - a)
+    out = a * 255 + keep
+    return tuple((FUCHSIA[i] * a * 255 + b[i] * keep + out // 2) // out for i in range(3)) + ((out + 127) // 255,)
+
+
+def fit(t, k, p, start):
+    best = None
+    for a in sorted(range(256), key=lambda v: (abs(v - start), v)):
+        if a == 255:
+            tries = [p]
         else:
-            brow.append(tuple(min(255, round(k[i] / (1 - alpha))) for i in range(3)) + (k[3],))
-        mrow.append((0xe6, 0x00, 0x7e, round(alpha * 255)) if alpha > 0 else (0, 0, 0, 0))
+            raw = [min(255, max(0, round((t[i] * 255 - FUCHSIA[i] * a) / (255 - a)))) for i in range(3)]
+            tries = [tuple(raw) + (k[3],)]
+            if pink(raw):
+                tries = [(179, raw[1], raw[2], k[3]), (raw[0], 81, raw[2], k[3]), (raw[0], raw[1], 79, k[3])]
+        for b in tries:
+            e = max(abs(x - y) for x, y in zip(compose(b, a), t))
+            if best is None or e < best[0]:
+                best = (e, a, b)
+        if best[0] <= 2:
+            break
+    return best[1], best[2]
+
+
+black, white, plain, target = (read(f"{work}/{name}.png") for name in ("000000-512", "ffffff-512", "none-512", "512"))
+base, mark = [], []
+for krow, wrow, prow, trow in zip(black, white, plain, target):
+    brow, mrow = [], []
+    for k, w, p, t in zip(krow, wrow, prow, trow):
+        start = 0 if k == w else round(min(1.0, max(0.0, sum(w[i] - k[i] for i in range(3)) / 765)) * 255)
+        a, b = (0, k) if start == 0 and k == t else fit(t, k, p, start)
+        brow.append(b)
+        mrow.append((0xe6, 0x00, 0x7e, a) if a > 0 else (0, 0, 0, 0))
     base.append(brow)
     mark.append(mrow)
 write(base_out, base)

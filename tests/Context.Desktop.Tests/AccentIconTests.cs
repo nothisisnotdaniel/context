@@ -6,6 +6,8 @@ public sealed class AccentIconTests
 {
     private const string AssetsFolder = "src/Context.Desktop/Assets";
 
+    private static readonly IReadOnlyDictionary<string, string> NoColours = new Dictionary<string, string>();
+
     // AC-2: both layers are 512x512; the bookmark covers its middle fully, and neither the tile's corner area nor the
     // page block left of it; the base has no pink pixel.
     [Fact]
@@ -22,9 +24,9 @@ public sealed class AccentIconTests
         Assert.DoesNotContain(Pixels(under), p => IsPink(p.Colour));
     }
 
-    // AC-3: the fuchsia accent gives the committed Context.png back. sips' scaling overshoots along the bookmark's
-    // edges in Context.png (red up to 248 next to the bookmark's 230), which no base without pink can give, so a pixel
-    // next to a partly covered one may differ by up to 20; every other pixel is within 8.
+    // AC-3: the fuchsia accent gives the committed Context.png back within 8 per channel. The only exception is where
+    // sips' scaling overshot inside the bookmark's notch: a pink pixel redder than the bookmark's 230 + 8 can't be
+    // reached by fuchsia over a base without pink (AC-2), so such a pixel (there are two, at most 14 off) gets 16.
     [Fact]
     public void Compose_Fuchsia_IsTheStaticIcon()
     {
@@ -36,13 +38,20 @@ public sealed class AccentIconTests
 
         Assert.Equal((expected.Width, expected.Height), (composed.Width, composed.Height));
         List<string> off = [];
+        int overshot = 0;
         for (int y = 0; y < composed.Height; y++)
         {
             for (int x = 0; x < composed.Width; x++)
             {
-                int limit = NextToAnEdge(bookmark, x, y) ? 20 : 8;
-                int difference = Difference(composed.Pixel(x, y), expected.Pixel(x, y));
-                if (difference > limit)
+                (byte R, byte G, byte B, byte A) wanted = expected.Pixel(x, y);
+                bool unreachable = IsPink(wanted) && wanted.R > 0xe6 + 8;
+                int difference = Difference(composed.Pixel(x, y), wanted);
+                if (unreachable && difference > 8)
+                {
+                    overshot++;
+                }
+
+                if (difference > (unreachable ? 16 : 8))
                 {
                     off.Add($"({x},{y}) {difference}");
                 }
@@ -50,6 +59,7 @@ public sealed class AccentIconTests
         }
 
         Assert.True(off.Count == 0, "pixels off: " + string.Join(", ", off.Take(20)));
+        Assert.True(overshot <= 2, overshot + " overshot pixels are more than 8 off");
     }
 
     // AC-4: a blue accent fills the bookmark with exactly that colour, leaves no pink and keeps every pixel the bookmark
@@ -114,7 +124,7 @@ public sealed class AccentIconTests
     [InlineData("Cream", "#ff6a5c")]
     public void Accent_BuiltInThemes(string theme, string expected)
     {
-        Assert.Equal(expected, AccentIcon.Accent(Enum.Parse<AppTheme>(theme), new Dictionary<string, string>()));
+        Assert.Equal(expected, AccentIcon.Accent(Enum.Parse<AppTheme>(theme), NoColours, NoColours));
     }
 
     // AC-5: a custom theme's own accent, lower-cased; a missing or invalid one falls back to the base's.
@@ -126,55 +136,39 @@ public sealed class AccentIconTests
     [InlineData("Light", "#12345g", "#63b8ff")]
     public void Accent_CustomTheme_OwnOrTheBases(string theme, string accent, string expected)
     {
-        Assert.Equal(expected, AccentIcon.Accent(Enum.Parse<AppTheme>(theme), new Dictionary<string, string> { ["accent"] = accent }));
+        Assert.Equal(expected, AccentIcon.Accent(Enum.Parse<AppTheme>(theme), new Dictionary<string, string> { ["accent"] = accent }, NoColours));
     }
 
     // AC-5: a custom theme without an accent keeps the base's, whatever else it changes.
     [Fact]
     public void Accent_CustomThemeWithoutAccent_IsTheBases()
     {
-        Assert.Equal("#ff6a5c", AccentIcon.Accent(AppTheme.Cream, new Dictionary<string, string> { ["text"] = "#101010" }));
+        Assert.Equal("#ff6a5c", AccentIcon.Accent(AppTheme.Cream, new Dictionary<string, string> { ["text"] = "#101010" }, NoColours));
     }
 
-    // AC-5: the Dim Cream preset changes only its cards' colours (its card accent is #9f362d), so its frame set, and
-    // with it the bookmark, keeps Cream's accent.
+    // AC-5: the Dim Cream preset carries its own accent, #9f362d, in its card set (its frame set is Cream's).
     [Fact]
     public void Accent_DimCreamPreset()
     {
         CustomTheme preset = ThemePresets.Find(ThemePresets.DimCream)!;
 
-        Assert.Equal("#9f362d", preset.CardColours["accent"]);
-        Assert.Equal("#ff6a5c", AccentIcon.Accent(preset.Base, preset.Colours));
+        Assert.Equal("#9f362d", AccentIcon.Accent(preset.Base, preset.Colours, preset.CardColours));
+    }
+
+    // AC-5: a theme's own frame accent wins over its card accent; an invalid card accent falls back to the base's.
+    [Fact]
+    public void Accent_FrameAccentFirst_ThenCards_ThenTheBases()
+    {
+        Dictionary<string, string> cards = new Dictionary<string, string> { ["accent"] = "#9F362D" };
+
+        Assert.Equal("#123456", AccentIcon.Accent(AppTheme.Cream, new Dictionary<string, string> { ["accent"] = "#123456" }, cards));
+        Assert.Equal("#9f362d", AccentIcon.Accent(AppTheme.Cream, NoColours, cards));
+        Assert.Equal("#ff6a5c", AccentIcon.Accent(AppTheme.Cream, NoColours, new Dictionary<string, string> { ["accent"] = "red" }));
     }
 
     private static byte[] ReadAsset(string name) => File.ReadAllBytes(Path.Combine(RepoFiles.Root(), AssetsFolder, name));
 
     private static IconImage Asset(string name) => IconPng.Read(ReadAsset(name)) ?? throw new InvalidDataException(name);
-
-    // Whether the bookmark covers this pixel or one of its eight neighbours only in part.
-    private static bool NextToAnEdge(IconImage bookmark, int x, int y)
-    {
-        for (int dy = -1; dy <= 1; dy++)
-        {
-            for (int dx = -1; dx <= 1; dx++)
-            {
-                int nx = x + dx;
-                int ny = y + dy;
-                if (nx < 0 || ny < 0 || nx >= bookmark.Width || ny >= bookmark.Height)
-                {
-                    continue;
-                }
-
-                byte a = bookmark.Pixel(nx, ny).A;
-                if (a is > 0 and < 255)
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
 
     private static int Difference((byte R, byte G, byte B, byte A) one, (byte R, byte G, byte B, byte A) other) =>
         new[] { Math.Abs(one.R - other.R), Math.Abs(one.G - other.G), Math.Abs(one.B - other.B), Math.Abs(one.A - other.A) }.Max();

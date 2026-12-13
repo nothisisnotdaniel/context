@@ -1012,7 +1012,7 @@ else
             return;
         }
 
-        ShowAppIcon(AccentIcon.Accent(chosen.Base, chosen.Colours));
+        ShowAppIcon(AccentIcon.Accent(chosen.Base, chosen.Colours, chosen.CardColours));
         await ApplyTheme(chosen.Base, chosen.Colours, chosen.CardColours);
     }
 
