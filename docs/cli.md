@@ -8,7 +8,8 @@ Read this before you change a `context` command, its output, its exit codes or i
   (`src/Context/Cli.cs`) and exits; no arguments is the usage error `No command given. Run 'context help'.`
   (exit code 2, the data folder is not created). `Cli(stdout, stderr,
   folder, today, now, HttpMessageHandler, launcher)` (it takes no stdin and reads no environment, so no command can
-  read either; job 666: `Program.cs` reads `CONTEXT_GRAPH` and passes it as the init property `GraphVariable`, and
+  read either; job 668: `mcp` hands the resolved root to the init property `Mcp` (`IMcpHost`), whose `StdioMcpHost`
+  from `Program.cs` serves MCP over the standard input and output, see [mcp.md](mcp.md); job 666: `Program.cs` reads `CONTEXT_GRAPH` and passes it as the init property `GraphVariable`, and
   `folder` stays the app folder, see **Graphs** below) writes plain text only (results on stdout with `\n` line ends, tab-separated
   columns; errors on stderr), no markup and no prompt; `int Run(args)` never throws.
   Commands (matched ignoring case): `help`/`--help`/`-h` (never reads the folder), `version`/`--version` (prints

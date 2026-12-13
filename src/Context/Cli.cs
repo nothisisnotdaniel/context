@@ -7,9 +7,10 @@ namespace Context;
 /// The scriptable command line: <c>Context [--graph &lt;name&gt;] &lt;command&gt; [args]</c> runs one command against
 /// the chosen graph's data folder (job 666: <c>--graph</c>, else <see cref="GraphVariable"/>, else the saved choice,
 /// else <c>default</c>) and returns. Output is plain text: results on stdout, one error line on stderr. Exit codes:
-/// 0 success, 1 error, 2 usage error. It never reads stdin or the environment itself (<c>Program.cs</c> passes
-/// <c>CONTEXT_GRAPH</c> in) and never prompts. This class writes through the given <see cref="TextWriter"/>s only, so
-/// it needs no terminal library.
+/// 0 success, 1 error, 2 usage error. It never reads the standard input or the environment itself (<c>Program.cs</c>
+/// passes <c>CONTEXT_GRAPH</c> in) and never prompts; job 668: <c>mcp</c> hands the resolved graph to
+/// <see cref="Mcp"/>, which serves the MCP protocol over the standard input and output. This class writes through the
+/// given <see cref="TextWriter"/>s only, so it needs no terminal library.
 /// </summary>
 internal sealed class Cli
 {
@@ -43,6 +44,7 @@ internal sealed class Cli
     private const string GraphFlag = "--graph";
     private const string GraphForm = "Type: context --graph <name> <command> with --graph once, before the command.";
     private const string GraphsForm = "Type: context graphs [--json] with nothing else.";
+    private const string McpForm = "Type: context [--graph <name>] mcp with nothing else.";
     private const string MeetingNumberForm = "Type: context meeting <n> with the appointment's number in context current.";
 
     // Job 273: refused anywhere on the line. Spelled in pieces: the whole word must not appear in the source.
@@ -79,6 +81,7 @@ internal sealed class Cli
         ("export <note> <path>", "Write a note to a new plain file."),
         ("item <n> [--open]", "What mentions work item #n: notes, todos, people, meetings, commits; --open opens its page in the desktop app."),
         ("graphs", "List the graphs: name, folder, and saved on the one the desktop app opens; as JSON, one array."),
+        ("mcp", "Serve notes, todos and today's calendar to Claude Code over MCP, read only."),
         ("--graph <name> <command...>", "Run the command on graph <name>; without it CONTEXT_GRAPH, then the saved graph, then default."),
         ("<command> --json", "Print one JSON object: version, todos, notes, note show, tags, find, search, current, review, item."),
     ];
@@ -157,6 +160,12 @@ internal sealed class Cli
     /// </summary>
     internal string? GraphVariable { get; init; }
 
+    /// <summary>
+    /// Serves the resolved graph for <c>mcp</c> (job 668), built by <c>Program.cs</c>; without one <c>mcp</c> is an
+    /// error. The class itself never reads the standard input.
+    /// </summary>
+    internal IMcpHost? Mcp { get; init; }
+
     /// <summary>Runs one command and returns its exit code. Never throws.</summary>
     public int Run(string[] args)
     {
@@ -217,6 +226,12 @@ internal sealed class Cli
         {
             // Checked before the json rule: any argument, --json included, is this usage error, before the folder is read.
             return Usage(StandupForm);
+        }
+
+        if (name == "mcp" && (json || rest.Length > 0))
+        {
+            // Job 668: any argument, --json included, is this usage error, before the folder is read.
+            return Usage(McpForm);
         }
 
         if (json && name == "item" && rest.Any(IsOpenFlag))
@@ -400,6 +415,9 @@ internal sealed class Cli
                 return s => Export(s, args[0], args[1]);
             case "item":
                 return ParseItem(args, out usage);
+            case "mcp":
+                // Arguments were refused in RunCommand.
+                return ServeMcp;
             default:
                 return null;
         }
@@ -613,6 +631,10 @@ internal sealed class Cli
         usage = "Type: context todo add <date> <text> or context todo done <text>.";
         return null;
     }
+
+    // mcp: the graph was resolved once; the host serves it until the client closes the connection.
+    private int ServeMcp(Session session) =>
+        Mcp is { } host ? host.Serve(session.Root) : Error("Can't start the MCP server.");
 
     private int Help()
     {

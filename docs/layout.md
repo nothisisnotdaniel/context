@@ -21,8 +21,11 @@ Read this before you add or move a file in `Context.slnx`, `src/Context.Core/` o
     `CurrentView.cs` (the current view; meeting prep in `MeetingPrep.cs`), the daily note in `DailyNote.cs`, meeting notes in `MeetingNote.cs` (the agenda carry-over in `MeetingCarryOver.cs`, a series' earlier notes in `MeetingSeries.cs`), the Mail digest's rules in `MailDigest.cs`, note templates in `NoteTemplates.cs`, the done log in `DoneLog.cs` (job 293), the inbox capture in `Inbox.cs` (its triage queue, remove and snooze in `InboxTriage.cs`), the day's end in `DayEnd.cs` (`settings.json` in `SettingsStore.cs`, custom themes in `ThemeStore.cs` and `ThemeColours.cs`, the preset themes in `ThemePresets.cs` from `Themes/*.json`), the morning briefing in `Briefing.cs`, the todo input rules (`TryParseDate`,
     `MaxTextLength`, `TryParseRepeat`, `NextDue`) in `TodoInput.cs`, the todo repeat in `TodoRepeat.cs`, waiting-for todos in `WaitingFor.cs`, `TagsView.cs` (tags), `LinksView.cs` (links), `PersonView.cs` (a person page), `FindView.cs` (`find`), `SearchView.cs` (`search`), `TagFilter.cs` (tag filters), `DecisionsView.cs` (`decisions`, with `DecisionParser.cs`), `GlossaryView.cs` (the glossary, with `GlossaryParser.cs`), `SimilarNotes.cs` (similar notes), `BoardView.cs` (tag boards), `ReviewView.cs` (the weekly review) and `CalendarLinkView.cs`
     (the calendar link), and the command ranking for the desktop palette in `CommandMatcher.cs`; the notes list is `NoteStore.List()` itself.
-  - `src/Context/`: the command-line tool (references `Context.Core` by `ProjectReference`, no package; packed as the
+  - `src/Context/`: the command-line tool (references `Context.Core` by `ProjectReference`; its only package is
+    `ModelContextProtocol.Core`; packed as the
     .NET tool `context`). `Program.cs` only wires things up: whatever the arguments, it sets UTF-8 output and returns
     `new Cli(...).Run(args)` over `Console.Out`/`Error`, `NoteStore.DefaultFolder()`, the local clock and a
     `SocketsHttpHandler` with `MaxAutomaticRedirections = 5`. The commands are in `Cli.cs` and the version text in
-    `AppVersion.cs`. Data and storage go to Core.
+    `AppVersion.cs`. Data and storage go to Core. Job 668: the MCP server is `ContextMcpServer.cs`, served by
+    `StdioMcpHost.cs` behind `IMcpHost.cs` (`Cli.Mcp`); its `#private` rules are Core's `PrivateText.cs` (see
+    [mcp.md](mcp.md)).

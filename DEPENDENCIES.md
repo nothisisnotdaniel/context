@@ -40,6 +40,7 @@ Direct and transitive packages from every `packages.lock.json` (all targets and 
 | Microsoft.CodeCoverage | 17.14.1 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.CodeCoverage/17.14.1/License) |
 | Microsoft.Data.Sqlite | 10.0.14 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Data.Sqlite/10.0.14/License) |
 | Microsoft.Data.Sqlite.Core | 10.0.14 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Data.Sqlite.Core/10.0.14/License) |
+| Microsoft.Extensions.AI.Abstractions | 10.11.0 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.AI.Abstractions/10.11.0/License) |
 | Microsoft.Extensions.Caching.Abstractions | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Caching.Abstractions/10.0.13/License) |
 | Microsoft.Extensions.Caching.Memory | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Caching.Memory/10.0.13/License) |
 | Microsoft.Extensions.Configuration | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Configuration/9.0.1/License) |
@@ -55,6 +56,7 @@ Direct and transitive packages from every `packages.lock.json` (all targets and 
 | Microsoft.Extensions.DependencyInjection | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection/9.0.1/License) |
 | Microsoft.Extensions.DependencyInjection | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection/10.0.13/License) |
 | Microsoft.Extensions.DependencyInjection.Abstractions | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection.Abstractions/9.0.1/License) |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.14 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection.Abstractions/10.0.14/License) |
 | Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.16 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection.Abstractions/10.0.16/License) |
 | Microsoft.Extensions.Diagnostics | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Diagnostics/10.0.13/License) |
 | Microsoft.Extensions.Diagnostics.Abstractions | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Diagnostics.Abstractions/10.0.13/License) |
@@ -71,6 +73,7 @@ Direct and transitive packages from every `packages.lock.json` (all targets and 
 | Microsoft.Extensions.Logging | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Logging/10.0.13/License) |
 | Microsoft.Extensions.Logging.Abstractions | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Logging.Abstractions/9.0.1/License) |
 | Microsoft.Extensions.Logging.Abstractions | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Logging.Abstractions/10.0.13/License) |
+| Microsoft.Extensions.Logging.Abstractions | 10.0.14 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Logging.Abstractions/10.0.14/License) |
 | Microsoft.Extensions.Logging.Configuration | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Logging.Configuration/9.0.1/License) |
 | Microsoft.Extensions.Logging.Console | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Logging.Console/9.0.1/License) |
 | Microsoft.Extensions.Options | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Options/9.0.1/License) |
@@ -86,6 +89,7 @@ Direct and transitive packages from every `packages.lock.json` (all targets and 
 | Microsoft.NET.Test.Sdk | 17.14.1 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.NET.Test.Sdk/17.14.1/License) |
 | Microsoft.TestPlatform.ObjectModel | 17.14.1 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.TestPlatform.ObjectModel/17.14.1/License) |
 | Microsoft.TestPlatform.TestHost | 17.14.1 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.TestPlatform.TestHost/17.14.1/License) |
+| ModelContextProtocol.Core | 2.4.1 | Apache-2.0 | runtime | [nuget.org](https://www.nuget.org/packages/ModelContextProtocol.Core/2.4.1/License) |
 | Newtonsoft.Json | 13.0.3 | MIT | test | [nuget.org](https://www.nuget.org/packages/Newtonsoft.Json/13.0.3/License) |
 | Photino.Blazor | 4.0.13 | Apache-2.0 | runtime | [nuget.org](https://www.nuget.org/packages/Photino.Blazor/4.0.13/License) |
 | Photino.Native | 4.0.22 | Apache-2.0 | runtime | [nuget.org](https://www.nuget.org/packages/Photino.Native/4.0.22/License) |

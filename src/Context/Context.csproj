@@ -25,6 +25,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Job 668: the official C# MCP SDK for `context mcp` (stdio only; no hosting or ASP.NET package). -->
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.4.1" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Context.Tests" Key="$(ContextPublicKey)" />
   </ItemGroup>
 

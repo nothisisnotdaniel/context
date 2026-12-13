@@ -118,6 +118,7 @@ public sealed class CliTests : IDisposable
             "note show <name...>", "tags [tag...]", "find <attribute> <value...>",
             "search [--from yyyy-MM-dd] [--to yyyy-MM-dd] <text...>", "current", "review", "new <title...> [--template <name>]", "import <path>",
             "export <note> <path>", "version", "dayend [today|yyyy-MM-dd]", "decisions [--full] [tag...]", "decisions <reference>",
+            "mcp",
         })
         {
             Assert.Contains($"context {usage} ", result.Out, StringComparison.Ordinal);
@@ -3613,5 +3614,99 @@ public sealed class CliTests : IDisposable
 
         Assert.Contains("context graphs", help, StringComparison.Ordinal);
         Assert.Contains("context --graph <name> <command...>", help, StringComparison.Ordinal);
+    }
+
+    // Job 668: mcp ------------------------------------------------------------------------------
+
+    // A run with an MCP host that records the root it is given and returns its code.
+    private Result RunMcp(FakeMcpHost host, string? variable, params string[] args)
+    {
+        StringWriter stdout = new StringWriter();
+        StringWriter stderr = new StringWriter();
+        Cli cli = new Cli(stdout, stderr, root, () => Today, () => clock, http, TimeZoneInfo.Utc, graphLauncher, new FakeCommitLog())
+        {
+            GraphVariable = variable,
+            Mcp = host,
+        };
+        int code = cli.Run(args);
+        return new Result(code, stdout.ToString(), stderr.ToString());
+    }
+
+    // 668 AC-1: mcp resolves the graph once (flag, variable, saved choice, default), hands its root to the host and
+    // returns the host's code, with nothing on stdout or stderr.
+    [Fact]
+    public void Mcp_ServesTheResolvedGraph_ReturnsTheHostsCode()
+    {
+        (string a, string b) = TwoGraphs();
+        FakeMcpHost host = new FakeMcpHost { Code = 7 };
+
+        Result saved = RunMcp(host, null, "mcp");
+        Result flag = RunMcp(host, "b", "--graph", "a", "mcp");
+        Result variable = RunMcp(host, "a", "MCP");
+        Result fallback = RunMcp(host, null, "--graph", "default", "mcp");
+
+        Assert.All([saved, flag, variable, fallback], r => Assert.Equal((7, string.Empty, string.Empty), (r.Code, r.Out, r.Err)));
+        Assert.Equal(
+            [Path.GetFullPath(b), Path.GetFullPath(a), Path.GetFullPath(a), Path.GetFullPath(root)],
+            host.Roots.Select(Path.GetFullPath));
+    }
+
+    // 668 AC-1: on a fresh app folder (no graphs.json) the default graph is served.
+    [Fact]
+    public void Mcp_NoGraphsFile_ServesTheAppFolder()
+    {
+        WriteNote("Plan", "# Plan\n");
+        FakeMcpHost host = new FakeMcpHost();
+
+        Result result = RunMcp(host, null, "mcp");
+
+        Assert.Equal((0, string.Empty, string.Empty), (result.Code, result.Out, result.Err));
+        Assert.Equal([Path.GetFullPath(root)], host.Roots.Select(Path.GetFullPath));
+    }
+
+    // 668 AC-1: an unknown graph is the existing one error line (exit 1) and the host is never called.
+    [Fact]
+    public void Mcp_UnknownGraph_OneErrorLine_NotServed()
+    {
+        TwoGraphs();
+        Dictionary<string, string> before = TreeSnapshot();
+        FakeMcpHost host = new FakeMcpHost();
+
+        AssertError(RunMcp(host, null, "--graph", "zz", "mcp"), 1, GraphRegistry.UnknownText);
+        AssertError(RunMcp(host, "zz", "mcp"), 1, GraphRegistry.UnknownText);
+
+        Assert.Empty(host.Roots);
+        Assert.Equal(before, TreeSnapshot());
+    }
+
+    // 668 AC-1: any further argument or --json is the usage error (exit 2), the folder untouched, the host not called.
+    [Theory]
+    [InlineData("mcp", "x")]
+    [InlineData("mcp", "--json")]
+    [InlineData("--json", "mcp")]
+    [InlineData("--graph", "a", "mcp", "x")]
+    [InlineData("mcp", "--graph", "a")]
+    public void Mcp_WithAnythingElse_IsTheUsageError(params string[] args)
+    {
+        FakeMcpHost host = new FakeMcpHost();
+
+        Result result = RunMcp(host, null, args);
+
+        Assert.Equal(Cli.ExitUsage, result.Code);
+        Assert.Equal(string.Empty, result.Out);
+        Assert.Equal(["Type: context [--graph <name>] mcp with nothing else. Run 'context help'."], result.ErrLines);
+        Assert.Empty(host.Roots);
+        Assert.False(Directory.Exists(root));
+    }
+
+    // 668 AC-1: help lists mcp with its line.
+    [Fact]
+    public void Help_ListsMcp()
+    {
+        string line = Assert.Single(
+            Run("help").Out.Split('\n'), l => l.StartsWith("context mcp ", StringComparison.Ordinal));
+
+        Assert.EndsWith(
+            "Serve notes, todos and today's calendar to Claude Code over MCP, read only.", line, StringComparison.Ordinal);
     }
 }
