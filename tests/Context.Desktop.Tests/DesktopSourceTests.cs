@@ -4257,7 +4257,10 @@ public sealed class DesktopSourceTests
         string svg = main.Substring(start, main.IndexOf("</svg>", start, StringComparison.Ordinal) - start);
         Assert.DoesNotContain("currentColor", svg, StringComparison.Ordinal);
         Assert.DoesNotContain("var(", svg, StringComparison.Ordinal);
-        Assert.Single(Regex.Matches(main, "id=\"toggle-logo-bg\""));
+        // 653 AC-6: the folded book has no ids and no <defs>, so nothing can clash or need a theme rule.
+        Assert.DoesNotContain("id=", svg, StringComparison.Ordinal);
+        Assert.DoesNotContain("<defs", svg, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(app, @"@media \(prefers-color-scheme"));
     }
 
     // 608 AC-10: six fixed columns, each region placed by its class (never :first-child/:last-child); the strip's
