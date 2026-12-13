@@ -19,14 +19,7 @@
                 <button type="button" class="sidebar-toggle left-toggle" @ref="leftToggle" aria-label="@ToggleText(SidebarSide.Left)" title="@ToggleText(SidebarSide.Left)"
                         aria-expanded="@(sidebars.LeftCollapsed ? "false" : "true")" aria-controls="@LeftRegionId"
                         @onclick="() => SaveSidebarsAsync(sidebars.Toggled(SidebarSide.Left))">
-                    @if (sidebars.LeftCollapsed)
-                    {
-                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="9 6 15 12 9 18"/></svg>
-                    }
-                    else
-                    {
-                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="15 6 9 12 15 18"/></svg>
-                    }
+                    <svg class="toggle-mark" viewBox="0 0 1024 1024" width="28" height="28" aria-hidden="true" focusable="false"><defs><linearGradient id="toggle-logo-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d74f2"/><stop offset="1" stop-color="#1d3a9c"/></linearGradient></defs><rect x="64" y="64" width="896" height="896" rx="200" ry="200" fill="url(#toggle-logo-bg)" stroke="#16307f" stroke-width="8"/><path d="M 703.5 351.3 A 250 250 0 1 0 703.5 672.7" fill="none" stroke="#ffffff" stroke-width="140" stroke-linecap="round"/><circle cx="512" cy="512" r="88" fill="#ffb627"/></svg>
                 </button>
                 <ActivityStrip Collapsed="@sidebars.LeftCollapsed" OpenName="@openName" OnOpen="RequestOpen" OnTriage="ShowTriage" OnPeople="ShowPeople" OnTags="ShowTags" OnTodos="ShowTodos" OnDecisions="ShowDecisions" OnSettings="ShowSettings" />
             </nav>
