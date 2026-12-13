@@ -86,7 +86,11 @@ CLI never names it. `DesktopFixture.WritePinned` seeds the file before the state
 list for equal or unlisted names; entries naming no note keep their relative places); `Actions.MovePinned(name,
 target)` (`Run`, `refresh: false`, under `pinnedWriteGate`, file first) is Done, Done/Unchanged with nothing written,
 or Failed/WriteFailed `Can't write pinned.json.`. Each pinned `li` is `draggable="true"` (`dragstart` remembers the
-rendered name, `dragend` forgets it, `drop` on another pinned row moves; nothing is read from `DataTransfer`);
+rendered name, `dragend` forgets it, `drop` on another pinned row moves; nothing is read from `DataTransfer`;
+job 664: a pinned row and its name show `cursor: grab`, the `ul` has class `dragging` while a pinned note is
+dragged (its rows' children then take no pointer events), and the row it is dragged over gets `drop-before` (the
+note moves up) or `drop-after` (down), an inset `--accent-strong` line; the mark clears on `dragstart`, `dragend`,
+`drop` and `dragleave` of that row, and the dragged row itself or a drag from outside marks nothing);
 Alt+ArrowUp/Down on a pinned `button.name` (`aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"`) moves it past the
 visible pinned row above/below. A failed move shows red in the status bar until
 the next Done move. Recent rows are not draggable. A whole-folder snapshot that includes `context.db` while panels may still load goes

@@ -38,15 +38,21 @@
             List<(NoteInfo Note, bool Locked)> pinnedRows = PinnedRows.Select(snapshot, State.Pinned);
             @if (pinnedRows.Count > 0)
             {
-                <ul class="note-list pinned-notes" aria-label="Pinned notes">
-                    @foreach ((NoteInfo note, bool locked) in pinnedRows)
+                int draggedIndex = pinnedRows.FindIndex(r => string.Equals(r.Note.Name, dragged, StringComparison.Ordinal));
+                <ul class="@(dragged is null ? "note-list pinned-notes" : "note-list pinned-notes dragging")" aria-label="Pinned notes">
+                    @for (int i = 0; i < pinnedRows.Count; i++)
                     {
                         // 451: a pinned row can be dragged onto another pinned row, or moved with Alt+ArrowUp/Down
-                        // on its name; only rendered names are used, nothing is read from the DataTransfer.
+                        // on its name; only rendered names are used, nothing is read from the DataTransfer. 664: the
+                        // row under a dragged pinned note gets drop-before (the note moves up) or drop-after (down);
+                        // dragstart, dragend, drop and leaving that row clear it.
+                        (NoteInfo note, bool locked) = pinnedRows[i];
                         NoteInfo row = note;
                         string rowTitle = DesktopText.OneLine(row.Name);
-                        <li class="note" @key="row.Name" draggable="true"
-                            @ondragstart="() => dragged = row.Name" @ondragend="() => dragged = null"
+                        string rowClass = DropClass(row.Name, i, draggedIndex);
+                        <li class="@rowClass" @key="row.Name" draggable="true"
+                            @ondragstart="() => DragStarted(row.Name)" @ondragend="DragEnded"
+                            @ondragenter="() => DragEntered(row.Name)" @ondragleave="() => DragLeft(row.Name)"
                             @ondragover:preventDefault @ondrop:preventDefault @ondrop="() => Dropped(row.Name)">
                             <button type="button" class="name cut" title="@rowTitle" aria-current="@(IsOpen(row) ? "page" : null)"
                                     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" @onkeydown="e => PinnedKey(e, row.Name)"
@@ -205,9 +211,55 @@
     // The pinned row being dragged (451); only names of rendered rows, nothing is read from the DataTransfer.
     private string? dragged;
 
+    // The pinned row a pinned note is dragged over (664), or null; its li shows where the note lands.
+    private string? dropTarget;
+
+    private void DragStarted(string name)
+    {
+        dragged = name;
+        dropTarget = null;
+    }
+
+    private void DragEnded()
+    {
+        dragged = null;
+        dropTarget = null;
+    }
+
+    // Only a pinned drag that started in this list marks a row, and never the dragged row itself.
+    private void DragEntered(string target)
+    {
+        if (dragged is { } name && !string.Equals(name, target, StringComparison.Ordinal))
+        {
+            dropTarget = target;
+        }
+    }
+
+    // Leaving a row clears the mark only when that row holds it (the next row's enter may already have moved it).
+    private void DragLeft(string target)
+    {
+        if (string.Equals(dropTarget, target, StringComparison.Ordinal))
+        {
+            dropTarget = null;
+        }
+    }
+
+    // A pinned row's classes: drop-before when the dragged row is below it (it moves up and lands before), drop-after
+    // when the dragged row is above it, the same rule as PinnedNotes.Move.
+    private string DropClass(string name, int index, int draggedIndex)
+    {
+        if (draggedIndex < 0 || !string.Equals(dropTarget, name, StringComparison.Ordinal) || index == draggedIndex)
+        {
+            return "note";
+        }
+
+        return draggedIndex > index ? "note drop-before" : "note drop-after";
+    }
+
     // A drop on a pinned row: the dragged row takes its place. A drop with nothing dragged does nothing.
     private async Task Dropped(string target)
     {
+        dropTarget = null;
         if (dragged is not { } name)
         {
             return;
