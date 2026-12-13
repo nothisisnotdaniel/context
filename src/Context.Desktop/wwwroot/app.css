@@ -3649,9 +3649,17 @@ ul.search-pop-hits mark {
 }
 
 .journal-region {
-    /* Reserve a classic scrollbar's width from the first batch, including in older WebViews. */
+    /* Reserve a classic scrollbar's width from the first batch. Older WebViews without scrollbar-gutter always
+       show the track; newer ones reserve the width and show the bar only when the journal overflows. */
     overflow-y: scroll;
     overflow-anchor: none;
+}
+
+@supports (scrollbar-gutter: stable) {
+    .journal-region {
+        overflow-y: auto;
+        scrollbar-gutter: stable;
+    }
 }
 
 .journal-body {

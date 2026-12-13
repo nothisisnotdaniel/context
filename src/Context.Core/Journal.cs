@@ -26,6 +26,9 @@ internal sealed class Journal : IDisposable
     // days are read only where a dated note is, so a batch never steps through empty days before the horizon.
     internal const int CalendarYears = 10;
 
+    // Days a ReadBatch call returns at most.
+    internal const int BatchDays = 14;
+
     public Journal(Func<IReadOnlyList<NoteInfo>> listNotes, Func<NoteInfo, FileStream> openPlain,
         DateOnly today, DateOnly? calendarStart, Func<DateOnly, IReadOnlyList<Appointment>> appointments,
         Func<DateOnly?>? outlookStart = null, IDisposable? sources = null)
@@ -104,7 +107,7 @@ internal sealed class Journal : IDisposable
     public IReadOnlyList<JournalDay> ReadBatch()
     {
         List<JournalDay> result = [];
-        for (int i = 0; i < 14 && next is { } date; i++)
+        for (int i = 0; i < BatchDays && next is { } date; i++)
         {
             IReadOnlyList<Appointment> items = appointments(date);
             string? daily = null;

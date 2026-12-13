@@ -776,6 +776,7 @@ public sealed class JournalPanelTests : IDisposable
         IElement status = cut.Find(".main-status.red");
         Assert.Equal("0", status.GetAttribute("tabindex"));
         Assert.DoesNotContain("cut", status.ClassList);
+        Assert.Contains("recovery-status", status.ClassList);
         IElement paths = cut.Find("details.recovery-paths");
         Assert.Equal("Recovery paths", paths.QuerySelector("summary")!.TextContent);
         Assert.NotEmpty(paths.QuerySelectorAll("input[readonly]"));
@@ -1885,6 +1886,7 @@ public sealed class JournalPanelTests : IDisposable
             }
         }
         cut.WaitForAssertion(() => Assert.Equal(JournalPanel.OlderText, cut.Find("button.journal-more").TextContent), Wait);
+        Assert.Equal("8 empty weeks skipped.", JournalPanel.SkippedText);
         Assert.Equal(JournalPanel.SkippedText, cut.Find("p.grey[role=status]").TextContent);
         Assert.Equal(0, watching.CurrentCount);
         await cut.InvokeAsync(cut.Instance.Bridge.OnJournalBottom).WaitAsync(Wait);

@@ -108,8 +108,8 @@
     internal const string LoadFailedText = "The journal could not be loaded.";
     internal const string RetryText = "Close and reopen the journal to try again.";
     internal const string OlderText = "Show older days";
-    // EmptyBatchesBeforePause batches of 14 days each.
-    internal const string SkippedText = "8 empty weeks skipped.";
+    // EmptyBatchesBeforePause batches of Journal.BatchDays days each, in weeks.
+    internal static readonly string SkippedText = $"{EmptyBatchesBeforePause * Journal.BatchDays / 7} empty weeks skipped.";
     internal const string AppointmentHint = "Open the appointment page";
     internal const int EmptyBatchesBeforePause = 4;
 
