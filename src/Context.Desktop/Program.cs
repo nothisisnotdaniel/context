@@ -116,6 +116,19 @@ internal static class Program
             return null;
         }
 
+        // Job 663: the running app's icon with the bookmark in the theme's accent: the Dock icon on macOS, else the
+        // window icon from <app folder>/.desktop (job 666: next to the open requests, whatever graph is open; a graph
+        // switch restarts the app). It reaches the window through the getter once the window exists.
+        static IAppIcon RunningIcon(string root, Func<PhotinoWindow?> window, (IconImage Base, IconImage Bookmark)? layers)
+        {
+            if (OperatingSystem.IsMacOS())
+            {
+                return new MacDockIcon(window, layers);
+            }
+
+            return new WindowAppIcon(root, OperatingSystem.IsWindows(), window, layers);
+        }
+
         // Each hotkey with its own id (job 282), so the screenshot and the command bar presses stay apart.
         static IGlobalHotkey? Hotkey(uint keyCode, uint modifiers, uint id)
         {
@@ -212,6 +225,7 @@ internal static class Program
         PhotinoWindow? window = null;
         CloseGuard closeGuard = new CloseGuard(() => window?.Invoke(() => window.Close()));
         builder.Services.AddSingleton(closeGuard);
+        builder.Services.AddSingleton(RunningIcon(appFolder, () => window, AppIcon.Layers(AppContext.BaseDirectory)));
         PhotinoFileDialog dialog = new PhotinoFileDialog();
         builder.Services.AddSingleton<IFileDialog>(dialog);
         // The command bar's way into Main (job 282): Main registers its runner for todo, note and capture lines.

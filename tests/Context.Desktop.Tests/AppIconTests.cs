@@ -7,7 +7,8 @@ using System.Xml.Linq;
 namespace Context.Tests;
 
 // Job 284: the committed icon files, their place in the build output, the window icon lookup and its use in Program.cs;
-// job 653: the rendered book colours; job 655: the book artwork (light and dark SVG) and its rendered colours.
+// job 653: the rendered book colours; job 655: the book artwork (light and dark SVG) and its rendered colours; job 663:
+// the closed book with page lines.
 public sealed class AppIconTests
 {
     private const string AssetsFolder = "src/Context.Desktop/Assets";
@@ -97,7 +98,8 @@ public sealed class AppIconTests
         Assert.Equal("svg", root.Name.LocalName);
     }
 
-    // AC-5: the csproj names the exe icon, and the build output holds the three icon files but not the SVG.
+    // AC-5: the csproj names the exe icon, and the build output holds the three icon files and (job 663) the two layers
+    // of the running icon, but not the SVG.
     [Fact]
     public void Build_NamesTheExeIcon_AndCopiesTheIconFilesButNotTheSvg()
     {
@@ -113,7 +115,7 @@ public sealed class AppIconTests
 
         Assert.True(Directory.Exists(assets), "no Assets folder in " + assets);
         List<string> files = [.. Directory.GetFiles(assets).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal)];
-        Assert.Equal(["Context.icns", "Context.ico", "Context.png"], files);
+        Assert.Equal(["Context-base.png", "Context-bookmark.png", "Context.icns", "Context.ico", "Context.png"], files);
         foreach (string file in files)
         {
             Assert.Equal(ReadAsset(file), File.ReadAllBytes(Path.Combine(assets, file)));
@@ -136,6 +138,41 @@ public sealed class AppIconTests
 
             File.WriteAllBytes(Path.Combine(assets, own), [1]);
             Assert.Equal(Path.Combine(folder, "Assets", own), AppIcon.File(folder, windows));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // Job 663: the running icon's layers read from a copy of the committed ones; a layer over MaxLayerBytes, a folder in
+    // its place or a missing one gives no layers.
+    [Fact]
+    public void Layers_ReadTheCopies_ButNotAnOversizedFileOrAFolder()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "context-icon-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string assets = Path.Combine(folder, "Assets");
+            Directory.CreateDirectory(assets);
+            string under = Path.Combine(assets, "Context-base.png");
+            string bookmark = Path.Combine(assets, "Context-bookmark.png");
+            File.WriteAllBytes(under, ReadAsset("Context-base.png"));
+            Assert.Null(AppIcon.Layers(folder));
+
+            File.WriteAllBytes(bookmark, ReadAsset("Context-bookmark.png"));
+            Assert.NotNull(AppIcon.Layers(folder));
+
+            using (FileStream big = new FileStream(bookmark, FileMode.Append))
+            {
+                big.SetLength(AppIcon.MaxLayerBytes + 1);
+            }
+
+            Assert.Null(AppIcon.Layers(folder));
+
+            File.Delete(bookmark);
+            Directory.CreateDirectory(bookmark);
+            Assert.Null(AppIcon.Layers(folder));
         }
         finally
         {
@@ -216,42 +253,67 @@ public sealed class AppIconTests
         Assert.Contains(paths, p => Is(p, "stroke", "#ffffff"));
     }
 
-    // 655 AC-4: both variants share the last three paths (page top, body, bookmark) in every attribute.
+    // 655 AC-4, 663: both variants share the whole book in every attribute: the body three times (black edge, white
+    // gap, black fill), the white page block, three black page lines and the bookmark; only the tile differs.
     [Fact]
-    public void Svgs_ShareTheBookPageSlotAndBookmark()
+    public void Svgs_ShareTheBookPageLinesAndBookmark()
     {
         List<XElement> light = Paths(LoadSvg("context-icon.svg"));
         List<XElement> dark = Paths(LoadSvg("context-icon-dark.svg"));
-        Assert.True(light.Count >= 3 && dark.Count >= 3, "fewer than three paths");
 
-        List<XElement> lightBook = light[^3..];
-        List<XElement> darkBook = dark[^3..];
-        for (int i = 0; i < 3; i++)
+        Assert.Equal(8, light.Count);
+        Assert.Equal(light.Count, dark.Count);
+        for (int i = 0; i < light.Count; i++)
         {
-            Assert.Equal(Attributes(lightBook[i]), Attributes(darkBook[i]));
+            Assert.Equal(Attributes(light[i]), Attributes(dark[i]));
         }
 
-        Assert.True(Is(lightBook[0], "fill", "#ffffff") && Is(lightBook[0], "stroke", "#111111"), "the page top");
-        Assert.True(Is(lightBook[1], "fill", "#111111"), "the body");
-        Assert.True(Is(lightBook[2], "fill", "#e6007e"), "the bookmark");
+        string body = (string)light[0].Attribute("d")!;
+        Assert.All(light[..3], p => Assert.Equal(body, (string?)p.Attribute("d")));
+        Assert.True(Is(light[0], "fill", "#111111") && Is(light[0], "stroke", "#111111"), "the black edge");
+        Assert.True(Is(light[1], "fill", "#111111") && Is(light[1], "stroke", "#ffffff"), "the white gap");
+        Assert.True(Is(light[2], "fill", "#111111") && light[2].Attribute("stroke") is null, "the body");
+        Assert.True(Is(light[3], "fill", "#ffffff"), "the page block");
+        Assert.All(light[4..7], p => Assert.True(p.Parent!.Attribute("stroke")?.Value == "#111111", "a page line"));
+        Assert.True(Is(light[7], "fill", "#e6007e"), "the bookmark");
     }
 
-    // 653 AC-3, 655 AC-5: the 512 px PNG and the 16 px .ico entry were made from the book: pink bookmark and black
-    // body, no old blue.
-    [Theory]
-    [InlineData("Context.png")]
-    [InlineData("Context.ico")]
-    public void Rendered_HasPinkAndBlack_AndNoBlue(string asset)
+    // 663: in the 512 px PNG, going down at x 200 (left of the bookmark) through the white page block, three black page
+    // lines lie between white rows before the black body starts.
+    [Fact]
+    public void Png_ThePageBlockShowsThreeLines()
     {
-        TestPng image = TestPng.Decode(asset == "Context.ico" ? IcoEntry(ReadAsset(asset), 16) : ReadAsset(asset));
-        if (asset == "Context.png")
+        TestPng image = TestPng.Decode(ReadAsset("Context.png"));
+
+        int lines = 0;
+        bool dark = false;
+        for (int y = 123; y <= 141; y++)
         {
-            Assert.Equal(512, image.Width);
+            bool now = IsNearBlack(image.Pixel(200, y));
+            if (now && !dark)
+            {
+                lines++;
+            }
+
+            dark = now;
         }
-        else
-        {
-            Assert.Equal(16, image.Width);
-        }
+
+        Assert.True(IsLight(image.Pixel(200, 124)), "no white page above the lines at 200,124");
+        Assert.True(IsLight(image.Pixel(200, 140)), "no white page below the lines at 200,140");
+        Assert.True(IsNearBlack(image.Pixel(200, 146)), "no black body under the page at 200,146");
+        Assert.Equal(3, lines);
+    }
+
+    // 653 AC-3, 655 AC-5, 663 AC-6: the 512 px PNG and the 16 and 32 px .ico entries were made from the book: pink
+    // bookmark and black body, no old blue.
+    [Theory]
+    [InlineData("Context.png", 512)]
+    [InlineData("Context.ico", 16)]
+    [InlineData("Context.ico", 32)]
+    public void Rendered_HasPinkAndBlack_AndNoBlue(string asset, int size)
+    {
+        TestPng image = TestPng.Decode(asset == "Context.ico" ? IcoEntry(ReadAsset(asset), size) : ReadAsset(asset));
+        Assert.Equal(size, image.Width);
 
         int pink = 0;
         int black = 0;
@@ -354,6 +416,12 @@ public sealed class AppIconTests
             e => e.Name.LocalName is "linearGradient" or "radialGradient" or "text" or "defs" or "image" or "style");
         Assert.DoesNotContain(root.DescendantsAndSelf(), e => e.Attribute("class") is not null);
     }
+
+    private static bool IsNearBlack((byte R, byte G, byte B, byte A) pixel) =>
+        pixel.A >= 128 && pixel.R <= 40 && pixel.G <= 40 && pixel.B <= 40;
+
+    private static bool IsLight((byte R, byte G, byte B, byte A) pixel) =>
+        pixel.A >= 128 && pixel.R >= 200 && pixel.G >= 200 && pixel.B >= 200;
 
     private static List<XElement> Paths(XElement root) => [.. root.Descendants().Where(e => e.Name.LocalName == "path")];
 
