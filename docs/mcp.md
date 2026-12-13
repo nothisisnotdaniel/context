@@ -64,6 +64,13 @@ downloads the feed. `today_calendar` uses the day the server started on.
   `TagParser.Parse` skips). Such a line is left out of `read_note`, never a search hit (a note whose only hits are
   on such lines is dropped), never a todo (stored todos and note todos whose text holds it), and its `#<n>` and
   mentions don't count for `work_item`. A private fence line becomes a bare fence, so the other fences stay paired.
+- The line rule hides only the tagged line itself: in an outline, the indented bullets under a `- ... #private`
+  bullet still go to the client. Tag each line, or the note, to hide a whole block.
+- A subpage of a private note is not private by itself: its name (`Hidden/Child`) holds the parent's name, and a
+  `[[Hidden]]` link on a line of another note is returned as written. Tag the subpage too, and keep such links on
+  `#private` lines.
+- Calendar events are not filtered: an appointment title with `#private` in it is still returned.
+- A note that can't be read is `No such note.` too, so a read failure doesn't tell that a private note exists.
 - Sensitive notes are never read: they are not listed, so no tool finds them.
 - Core's `PrivateText` holds these rules; `SearchView.Build(..., leaveOutPrivate)` and
   `WorkItemView.Build(..., leaveOutPrivate)` apply them. The CLI and the desktop call them with `false`.

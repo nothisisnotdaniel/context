@@ -36,7 +36,6 @@ internal sealed class ContextMcpServer
     internal const string NoSuchNote = "No such note.";
     internal const string DateForm = "Type from and to as yyyy-MM-dd.";
     internal const string ItemForm = "Type number as a work item number from 1 to 999999999.";
-    internal const string NoteUnreadable = "Can't read the note.";
     internal const string IndexUnreadable = "Can't read context.db.";
     internal const string TodosUnreadable = "Can't read todos.json.";
     internal const string ArchiveUnreadable = "Can't read todos-archive.json.";
@@ -230,7 +229,8 @@ internal sealed class ContextMcpServer
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return Error(NoteUnreadable);
+            // The same text too: whether the note is private is only known after the read.
+            return Error(NoSuchNote);
         }
 
         if (PrivateText.IsPrivateNote(note.Text))

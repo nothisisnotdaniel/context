@@ -412,6 +412,8 @@ public sealed class McpServerTests : IDisposable
             + "zebralinesecret #42 @[Anna] #private\n- GLATER linetodosecret #private due:2026-11-10\n```\n");
         // One #private line outside a fence makes the whole note private (AC-6's rule).
         WriteNote("Third", "# Third\nzebrathird #42 @[Carl] #private\nnothing else here\n");
+        // Not private either; its only search match, #42 and mention are on a fenced #private line, so it is dropped.
+        WriteNote("Fenced", "# Fenced\n```\nfencesecret zebra #42 @[Dora] #private\n```\n");
         File.WriteAllText(Path.Combine(root, "Sealed.ctxs"), "{\"v\":1,\"text\":\"c2VhbGVk\"}");
         AddTodo("storedsecret #42 #private", 10);
         AddTodo("stored open #42", 10);
@@ -435,7 +437,7 @@ public sealed class McpServerTests : IDisposable
         string[] markers =
         [
             "Hidden", "zebrasecret", "hiddentodo", "zebralinesecret", "linetodosecret", "fencesecret", "Third",
-            "zebrathird", "Carl", "Anna", "Sealed", "storedsecret", "private",
+            "zebrathird", "Carl", "Anna", "Fenced", "Dora", "Sealed", "storedsecret", "private",
         ];
         foreach (string output in outputs)
         {
