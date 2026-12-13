@@ -47,7 +47,8 @@ internal sealed record DayAppointmentsView
 /// <summary>
 /// The appointment page (<see cref="DesktopState.AppointmentPage"/>): every note related to the appointments of one
 /// day with one title (<see cref="MeetingPrep.Related(Appointment, IReadOnlyList{NoteInfo}, IReadOnlyList{ValueTuple{string, string}}, int?)"/>
-/// with no cap), the first of those appointments (for its meeting note) and their people by role. All text is raw.
+/// with no cap), the first of those appointments (for its meeting note), their people by role and the series' earlier
+/// meeting notes. All text is raw.
 /// </summary>
 internal sealed record AppointmentPageView
 {
@@ -58,10 +59,12 @@ internal sealed record AppointmentPageView
         Appointment? first,
         bool indexUnreadable,
         IReadOnlyList<NoteTopic>? topics = null,
-        IReadOnlyList<MeetingPerson>? people = null)
+        IReadOnlyList<MeetingPerson>? people = null,
+        IReadOnlyList<SeriesNote>? earlier = null)
     {
         Topics = topics ?? [];
         People = people ?? [];
+        Earlier = earlier ?? [];
         Title = title;
         Day = day;
         Related = related;
@@ -93,6 +96,12 @@ internal sealed record AppointmentPageView
     /// Read from the calendar before the index, so it is set even when <see cref="IndexUnreadable"/> is.
     /// </summary>
     public IReadOnlyList<MeetingPerson> People { get; }
+
+    /// <summary>
+    /// The earlier meeting notes of the series (job 661, <see cref="MeetingSeries.Earlier"/>), newest first; empty when
+    /// the appointments have no Uid, there are none, reading them failed or <see cref="IndexUnreadable"/> is set.
+    /// </summary>
+    public IReadOnlyList<SeriesNote> Earlier { get; }
 
     /// <summary>Returns only the type name, so formatting the view never prints note or calendar text.</summary>
     public override string ToString() => nameof(AppointmentPageView);

@@ -263,6 +263,22 @@ exists.`), in one `Run`; Done closes the field and `OnCreated` goes to `Main.App
 the status bar and keeps the field, its text and focus. Esc or Cancel closes it with
 nothing written and focuses the link again; a second click while open focuses the field.
 
+**Earlier meetings** (job 661): between Topics and `MeetingTodosPanel`, when `AppointmentPageView.Earlier` isn't empty
+(never with `Loading…` or the red index line), `section.series-history` (its `h3` `Earlier meetings` inside it, so
+`.appointment-page > h3` stays `Notes` alone, labelling `ul.series-notes`) lists the series' earlier meeting notes,
+newest first: the first 20 (`MaxEarlierShown`, a front-end constant) as `li` > `button.series-note.cut` with the
+day as `yyyy-MM-dd` (invariant), the full name through `OneLine` in `title`, and a click calling `OnOpen(name)`
+(no `note-button` class); past 20 a last grey `li.series-more` `… <n> more`. `DesktopState.AppointmentPage` reads
+them after the index block with Core's `MeetingSeries.Earlier(listed, same, day, readDay)`, `readDay` being the
+`NextMeeting` sources (files, the feed cache read once per load, Outlook when on; never downloads); a failure there
+gives none and changes nothing else. The rule: the series Uids are the non-null `Uid`s of the day's appointments with
+the title (none: empty, nothing read). A candidate is a listed note dated `d` before the day that is the meeting note
+(`MeetingNote.IsNoteOf`, new `Meetings/<part>/yyyy-MM-dd` or legacy `yyyy-MM-dd <title>`, ignoring case) of one of
+those appointments moved to `d`. The distinct candidate days are read newest first, once each, at most
+`MeetingSeries.MaxDays` (100; older ones are neither read nor listed); a candidate counts when its day has an
+appointment with a series Uid (ordinal) whose meeting note it is. Ordered by day descending, then name ignoring case;
+`SeriesNote(Name, Day)` is raw and its `ToString()` is only the type name. Uids are never shown.
+
 ## Meeting todos
 
 **Meeting todos** (job 287; the desktop has no `/current`, so the appointment page stands in for it and for the

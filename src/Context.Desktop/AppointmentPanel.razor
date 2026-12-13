@@ -7,7 +7,9 @@
    OnCreated. It reloads whenever the state changes, keeping the shown rows. Above the notes, the open topics for the next 1:1 with
    the attendees (job 253) each have a checkbox that ticks the topic off in its note after a confirmation. Below them, the
    todos tied to these appointments (job 287, MeetingTodosPanel). At the top, the appointments' people by role (job 483),
-   each a person link that hands its name to OnPerson. *@
+   each a person link that hands its name to OnPerson. Between the topics and the todos (job 661), the earlier meeting
+   notes of the series (same Uid), newest first, each a date that opens its note through OnOpen; past MaxEarlierShown
+   a grey "… <n> more" line. *@
 
 <section class="page appointment-page" aria-label="Appointment">
     <div class="panel-bar">
@@ -48,6 +50,27 @@
                         </label>
                         <button type="button" class="topic-note cut" title="@noteName" @onclick="() => OnOpen.InvokeAsync(topic.Note)">@noteName</button>
                     </li>
+                }
+            </ul>
+        </section>
+    }
+    @if (view is { IndexUnreadable: false, Earlier.Count: > 0 })
+    {
+        <section class="series-history" aria-labelledby="series-history-heading">
+            <h3 id="series-history-heading">Earlier meetings</h3>
+            <ul class="series-notes" aria-labelledby="series-history-heading">
+                @foreach (SeriesNote earlier in view.Earlier.Take(MaxEarlierShown))
+                {
+                    string name = earlier.Name;
+                    string shownName = DesktopText.OneLine(name);
+                    string date = earlier.Day.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture);
+                    <li>
+                        <button type="button" class="series-note cut" title="@shownName" @onclick="() => OnOpen.InvokeAsync(name)">@date</button>
+                    </li>
+                }
+                @if (view.Earlier.Count > MaxEarlierShown)
+                {
+                    <li class="series-more grey">@($"… {(view.Earlier.Count - MaxEarlierShown).ToString(CultureInfo.InvariantCulture)} more")</li>
                 }
             </ul>
         </section>
@@ -106,6 +129,9 @@
 </section>
 
 @code {
+    // Job 661: the most earlier meeting notes shown; the rest are counted in the "… <n> more" line.
+    private const int MaxEarlierShown = 20;
+
     private AppointmentPageView? view;
     private NoteTopic? askingTopic;
     // Job 455: the id of the red failed-tick line in the status bar.
