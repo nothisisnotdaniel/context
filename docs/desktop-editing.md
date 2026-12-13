@@ -98,9 +98,9 @@ More actions item `Focus mode` (`button.focus`, `menuitemcheckbox` right after `
 checked while on) toggle `Main.focusMode`. It is for the session only: nothing is written (not `settings.json`), and
 a restart starts without it. While it is on (`Focused`: a note open and no page) `.layout` gets `focus`, the icon
 strip and both `aside` regions get `hidden`, the separators are not rendered, and the search-back button,
-breadcrumb, `MeetingTodosPanel`, subpages, `HistoryPanel`, `PersonPanel`, `ItemPanel` and `LinksPanel` are not
-rendered; the top bar, the editor with its format bar, the rename/subpage/move field, `role=alert` lines and the
-decision-clash lines stay. `app.css` zeroes every column but the current region's and centres it at
+breadcrumb, `MeetingTodosPanel`, subpages, `SourcesPanel` (so Ctrl/Cmd+Shift+O does nothing), `HistoryPanel`,
+`PersonPanel`, `ItemPanel` and `LinksPanel` are not rendered; the top bar, the editor with its format bar, the
+rename/subpage/move field, `role=alert` lines and the decision-clash lines stay. `app.css` zeroes every column but the current region's and centres it at
 `72ch` + its padding; `[hidden]` rules for the strip, the sidebars and the status bar let the markup hide them.
 `StatusBarView` gets `Focus` and hides its footer unless the message is a recovery warning or red (its class, or a
 line's). The sidebar layout is never changed, so off again shows the same widths and collapsed states.

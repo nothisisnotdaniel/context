@@ -50,6 +50,30 @@ public sealed class FocusModeTests : IDisposable
         Assert.Single(cut.FindAll(".top-bar"));
     }
 
+    // AC-1 with job 660: focus mode drops the Sources box, so Ctrl/Cmd+Shift+O opens nothing while it is on; off again
+    // shows the box and the key opens the first source.
+    [Fact]
+    public async Task Focus_HidesSources_SourceKeyWaits()
+    {
+        data.WriteNote("Plan", "# Plan\n\nsource:: https://ex.com/a\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        cut.WaitForAssertion(() => Assert.False(cut.Find("section.sources-panel").HasAttribute("hidden")), Wait);
+
+        await RunPalette(cut, "/focus");
+        WaitFocus(cut, true);
+        Assert.Empty(cut.FindAll("section.sources-panel"));
+        await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "O", CtrlKey = true, ShiftKey = true });
+        Assert.Empty(data.UrlLauncher.Opened);
+
+        await RunPalette(cut, "/focus");
+        WaitFocus(cut, false);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("section.sources-panel").HasAttribute("hidden")), Wait);
+        await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "O", CtrlKey = true, ShiftKey = true });
+        cut.WaitForAssertion(() => Assert.Equal("https://ex.com/a", Assert.Single(data.UrlLauncher.Opened).OriginalString), Wait);
+    }
+
     // AC-2: Ctrl+Shift+F and Cmd+Shift+F (f or F) toggle focus mode; with Alt it does nothing.
     [Theory]
     [InlineData("f", true, false)]

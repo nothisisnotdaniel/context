@@ -73,6 +73,14 @@ internal interface IOutlookSource
     /// <see cref="MailDigest.MaxBodyLength"/> body characters; private items are skipped.
     /// </summary>
     public OutlookRead<MailMessage> RecentMail(DateTime sinceUtc, int max);
+
+    /// <summary>
+    /// Shows the first non-private Inbox mail from <paramref name="sender"/> received in the minute of
+    /// <paramref name="receivedUtc"/> in Outlook's own window (job 660, a note's mail source): Ok with
+    /// <c>[true]</c> when one was shown, Ok and empty when none matches. Reads only each item's sensitivity and sender
+    /// name, never starts Outlook and never changes an item.
+    /// </summary>
+    public OutlookRead<bool> OpenMail(string sender, DateTime receivedUtc);
 }
 
 /// <summary>The Outlook source on an OS other than Windows: nothing can be read.</summary>
@@ -85,6 +93,8 @@ internal sealed class UnsupportedOutlookSource : IOutlookSource
     public OutlookRead<Appointment> Appointments(DateOnly day, TimeZoneInfo zone) => new(OutlookReadKind.Failed);
 
     public OutlookRead<MailMessage> RecentMail(DateTime sinceUtc, int max) => new(OutlookReadKind.Failed);
+
+    public OutlookRead<bool> OpenMail(string sender, DateTime receivedUtc) => new(OutlookReadKind.Failed);
 }
 
 /// <summary>

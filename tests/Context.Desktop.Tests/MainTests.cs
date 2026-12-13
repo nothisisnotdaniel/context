@@ -2621,6 +2621,9 @@ public sealed class MainTests : IDisposable
                 () => Assert.All(cut.FindAll(panel), p => Assert.DoesNotContain("Loading…", p.TextContent, StringComparison.Ordinal)),
                 Wait);
         }
+
+        // 660: the Sources box loads behind Task.Run too; it is busy until its sources are in.
+        cut.WaitForAssertion(() => Assert.All(cut.FindAll(".sources-panel"), p => Assert.False(p.HasAttribute("aria-busy"))), Wait);
     }
 
     // 278 AC-3: the Pinned item is a menuitemcheckbox after History; choosing it pins the open note (pinned.json), the
@@ -5486,5 +5489,154 @@ public sealed class MainTests : IDisposable
         Assert.Empty(cut.FindAll(".times-today"));
         Assert.Empty(cut.FindAll("[aria-label=Times]"));
         Assert.DoesNotContain("Times", cut.Markup, StringComparison.Ordinal);
+    }
+
+    // 660 AC-2: the Sources box sits right after the editor and shows the open note's sources.
+    [Fact]
+    public async Task Sources_PanelAfterEditor()
+    {
+        data.WriteNote("Plan", "# Plan\n\nsource:: https://ex.com/a\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await Open(cut, js, "Plan");
+
+        IElement panel = cut.Find("section.sources-panel");
+        Assert.False(panel.HasAttribute("hidden"));
+        Assert.True(panel.PreviousElementSibling!.ClassList.Contains("note-editor"));
+        Assert.Equal("https://ex.com/a", cut.Find(".source-row .source-text").TextContent);
+    }
+
+    // 660 AC-7: Ctrl+Shift+O and Cmd+Shift+O open the first source with an Open button (the text row has none), as
+    // its button does.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task SourceKey_OpensFirstOpenableSource(bool ctrl, bool meta)
+    {
+        data.WriteNote("Plan", "# Plan\n\nsource:: see ticket\nsource:: https://ex.com/a\nsource:: #12\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "O", CtrlKey = ctrl, MetaKey = meta, ShiftKey = true });
+
+        Uri uri = Assert.Single(data.UrlLauncher.Opened);
+        Assert.Equal("https://ex.com/a", uri.OriginalString);
+        Assert.False(File.Exists(Path.Combine(data.Root, "items", "12.md")));
+    }
+
+    // 660 AC-7 (AC-4): the keys on a work item source create items/<n> and open that page, as the button does.
+    [Fact]
+    public async Task SourceKey_WorkItem_OpensItemPage()
+    {
+        data.WriteNote("Plan", "# Plan\n\nsource:: AB#12\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "o", CtrlKey = true, ShiftKey = true });
+
+        cut.WaitForAssertion(() => Assert.Equal("items/12", cut.FindComponent<NoteEditor>().Instance.Name), Wait);
+        Assert.True(File.Exists(Path.Combine(data.Root, "items", "12.md")));
+    }
+
+    // 660 AC-4: the Open button on a work item row in the page opens the item page.
+    [Fact]
+    public async Task SourceButton_WorkItem_OpensItemPage()
+    {
+        data.WriteNote("Plan", "# Plan\n\nsource:: #12\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await StaleClick.ClickAsync(cut, "button.source-open");
+
+        cut.WaitForAssertion(() => Assert.Equal("items/12", cut.FindComponent<NoteEditor>().Instance.Name), Wait);
+        Assert.True(File.Exists(Path.Combine(data.Root, "items", "12.md")));
+    }
+
+    // 660 AC-7: with no source that has an Open button, the grey status line says so.
+    [Theory]
+    [InlineData("# Plan\n")]
+    [InlineData("# Plan\n\nsource:: see ticket\nsource:: mail: Anna, 2026-11-02 09:15\n")]
+    public async Task SourceKey_NoOpenableSource_GreyLine(string text)
+    {
+        data.WriteNote("Plan", text);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "o", CtrlKey = true, ShiftKey = true });
+
+        cut.WaitForAssertion(() => Assert.Equal("This note has no source to open.", cut.Find(".main-status").TextContent), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("grey"));
+        Assert.Empty(data.UrlLauncher.Opened);
+        Assert.Empty(data.Outlook.OpenCalls);
+    }
+
+    // 660 AC-7: the keys do nothing with Alt held, while the palette, the switcher or a dialog is open, or with no
+    // note open.
+    [Theory]
+    [InlineData("alt")]
+    [InlineData("palette")]
+    [InlineData("switcher")]
+    [InlineData("dialog")]
+    [InlineData("none")]
+    public async Task SourceKey_Blocked_DoesNothing(string blocker)
+    {
+        data.WriteNote("Plan", "# Plan\n\nsource:: https://ex.com/a\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        if (blocker != "none")
+        {
+            await Open(cut, js, "Plan");
+        }
+
+        switch (blocker)
+        {
+            case "palette":
+                await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "k", CtrlKey = true });
+                Assert.NotEmpty(cut.FindAll(".palette-input"));
+                break;
+            case "switcher":
+                await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "p", CtrlKey = true });
+                Assert.NotEmpty(cut.FindAll(".switcher-input"));
+                break;
+            case "dialog":
+                await ChooseAsync(cut, "delete");
+                Assert.NotEmpty(cut.FindAll("[role=dialog]"));
+                break;
+        }
+
+        string status = cut.FindAll(".main-status").Select(e => e.TextContent).FirstOrDefault() ?? string.Empty;
+        await StaleClick.KeyDownAsync(
+            cut, ".layout", new KeyboardEventArgs { Key = "o", CtrlKey = true, ShiftKey = true, AltKey = blocker == "alt" });
+
+        Assert.Empty(data.UrlLauncher.Opened);
+        Assert.Equal(status, cut.FindAll(".main-status").Select(e => e.TextContent).FirstOrDefault() ?? string.Empty);
+        Assert.True(File.Exists(Path.Combine(data.Root, "Plan.md")));
+    }
+
+    // 660 AC-7: while an open runs (Outlook holds the mail call), the keys start no second one.
+    [Fact]
+    public async Task SourceKey_WhileOpenRuns_DoesNothing()
+    {
+        data.WriteNote("Plan", "# Plan\n\nsource:: mail: Anna, 2026-11-02 09:15\nsource:: https://ex.com/a\n");
+        new SettingsStore(data.Root).SaveOutlook(true);
+        data.Outlook.Block();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        Task first = StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "o", CtrlKey = true, ShiftKey = true });
+        await data.Outlook.OpenEntered.Task.WaitAsync(Wait);
+        await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "o", MetaKey = true, ShiftKey = true });
+
+        Assert.Single(data.Outlook.OpenCalls);
+        Assert.Empty(data.UrlLauncher.Opened);
+        data.Outlook.Release();
+        await first.WaitAsync(Wait);
+        Assert.Single(data.Outlook.OpenCalls);
     }
 }

@@ -2504,6 +2504,44 @@ ul.search-pop-hits .line {
     font-variant-numeric: tabular-nums;
 }
 
+/* 660: the open note's sources under the editor: a grey kind, the source as one cut line and its Open button. */
+.sources-panel {
+    border-top: 1px solid var(--line);
+    margin-top: 16px;
+    padding-top: 12px;
+}
+
+.sources-panel h2 {
+    margin-top: 0;
+}
+
+.source-rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.source-row {
+    align-items: baseline;
+    display: flex;
+    gap: 10px;
+    padding: 3px 0;
+}
+
+.source-row .source-kind {
+    flex: none;
+    min-width: 5em;
+}
+
+.source-row .source-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.source-row .source-open {
+    flex: none;
+}
+
 /* The linked notes under the open note: name, link text, shared tags. */
 .links-panel {
     border-top: 1px solid var(--line);

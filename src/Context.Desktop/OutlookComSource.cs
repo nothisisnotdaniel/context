@@ -12,7 +12,8 @@ namespace Context;
 /// (job 483) the organizer and attendee display names of the default Calendar's items; a private or confidential item (see <see cref="OutlookSensitivity"/>) is skipped. When the
 /// Mail digest asks (job 286, opt-in), it also reads the Inbox, read-only: the sensitivity first, then only the subject,
 /// sender name, received time, message class and the first <see cref="MailDigest.MaxBodyLength"/> body characters of
-/// each item. Every COM object it touches is released in a <c>finally</c>. A COM error becomes a kind, never an exception text.
+/// each item. To open a note's mail source (job 660) it shows one Inbox mail with <c>Display()</c>, found by its
+/// received minute and sender name after the private check, and changes nothing. Every COM object it touches is released in a <c>finally</c>. A COM error becomes a kind, never an exception text.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed class OutlookComSource : IOutlookSource
@@ -200,6 +201,77 @@ internal sealed class OutlookComSource : IOutlookSource
         finally
         {
             Release(held);
+        }
+    }
+
+    public OutlookRead<bool> OpenMail(string sender, DateTime receivedUtc)
+    {
+        // OlDefaultFolders: olFolderInbox.
+        const int InboxFolder = 6;
+        Stack<object> held = new();
+        try
+        {
+            if (Attach(held) is not { } application)
+            {
+                return new OutlookRead<bool>(OutlookReadKind.NotRunning);
+            }
+
+            // Only the minute's two times go into the filter; the sender is compared here, never put into it.
+            DateTime local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(receivedUtc, DateTimeKind.Utc), TimeZoneInfo.Local);
+            DateTime minute = new(local.Year, local.Month, local.Day, local.Hour, local.Minute, 0, DateTimeKind.Unspecified);
+            string filter = "[ReceivedTime] >= '" + Filter(minute) + "' AND [ReceivedTime] < '" + Filter(minute.AddMinutes(1)) + "'";
+            string wanted = DesktopText.OneLine(sender);
+
+            dynamic ns = Hold(held, application.GetNamespace("MAPI"));
+            dynamic folder = Hold(held, ns.GetDefaultFolder(InboxFolder));
+            dynamic items = Hold(held, folder.Items);
+            dynamic restricted = Hold(held, items.Restrict(filter));
+
+            int walked = 0;
+            object? next = restricted.GetFirst();
+            while (next is not null && walked < MaxMails)
+            {
+                walked++;
+                dynamic item = Hold(held, next);
+                if (IsSender(item, wanted))
+                {
+                    item.Display();
+                    return new OutlookRead<bool>(OutlookReadKind.Ok, [true]);
+                }
+
+                next = restricted.GetNext();
+            }
+
+            return new OutlookRead<bool>(OutlookReadKind.Ok, []);
+        }
+        catch (Exception e)
+        {
+            return new OutlookRead<bool>(KindOf(e));
+        }
+        finally
+        {
+            Release(held);
+        }
+    }
+
+    // Sensitivity first (private items are skipped as in ReadMail), then only the sender's display name.
+    private static bool IsSender(dynamic item, string wanted)
+    {
+        try
+        {
+            object? sensitivity = item.Sensitivity;
+            if (OutlookSensitivity.IsPrivate(sensitivity))
+            {
+                return false;
+            }
+
+            string name = (string?)item.SenderName ?? string.Empty;
+            return string.Equals(DesktopText.OneLine(name), wanted, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is RuntimeBinderException or InvalidCastException)
+        {
+            // Not a mail item: skipped.
+            return false;
         }
     }
 
