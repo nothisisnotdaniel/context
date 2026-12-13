@@ -9,7 +9,7 @@ namespace Context.Tests;
 
 // Job 284: the committed icon files, their place in the build output, the window icon lookup and its use in Program.cs;
 // job 653: the rendered book colours; job 655: the book artwork (light and dark SVG) and its rendered colours; job 663:
-// the book redrawn as four filled shapes (cover, pages, spine, bookmark) and the dark file's white outline shape.
+// the folded book redrawn as filled shapes that share their outlines (no stacked strokes, no stray corner).
 public sealed class AppIconTests
 {
     private const string AssetsFolder = "src/Context.Desktop/Assets";
@@ -186,18 +186,23 @@ public sealed class AppIconTests
         AssertPlainBookSvg(LoadSvg("context-icon.svg"), "#ffffff");
     }
 
-    // 663 AC-1: the tile and exactly the four filled book shapes, in order, with no stroke, transform or style.
+    // 663 AC-1: the tile and exactly the five filled shapes of the folded book, in order: the black outer edge, the
+    // white gap, the black book (cover and folded top in one shape), the white page and the bookmark; each path has
+    // only an id, a d and a fill (no stroke, transform, class or style).
     [Fact]
-    public void Svg_HasTheTileAndTheFourFilledBookShapes()
+    public void Svg_HasTheTileAndTheFiveFilledBookShapes()
     {
         XElement root = LoadSvg("context-icon.svg");
 
-        Assert.Equal(["rect", "path", "path", "path", "path"], root.Elements().Select(e => e.Name.LocalName));
-        Assert.Equal(5, root.Descendants().Count());
-        AssertBookPaths(Paths(root));
+        Assert.Equal(["rect", "path", "path", "path", "path", "path"], root.Elements().Select(e => e.Name.LocalName));
+        Assert.Equal(6, root.Descendants().Count());
+        AssertFilledPaths(
+            Paths(root),
+            ["edge", "gap", "book", "page", "bookmark"],
+            ["#111111", "#ffffff", "#111111", "#ffffff", "#e6007e"]);
     }
 
-    // 655 AC-2, 663: the magenta bookmark and a #111111 cover; no path has a stroke; none of the old marks' colours.
+    // 655 AC-2, 663: the magenta bookmark and a #111111 book; no path has a stroke; none of the old marks' colours.
     [Fact]
     public void Svg_UsesTheBookColours_AndNoneOfTheOldMarks()
     {
@@ -218,70 +223,86 @@ public sealed class AppIconTests
     }
 
     // 655 AC-3, 663 AC-3: the dark variant: the same plain structure on a #1c1c1e tile, then the white outline shape
-    // (filled, no stroke) around the cover, then the four book shapes.
+    // (filled, no stroke), then the book, page and bookmark.
     [Fact]
     public void DarkSvg_IsTheBookOnADarkTile_WithAWhiteOutline()
     {
         XElement root = LoadSvg("context-icon-dark.svg");
         AssertPlainBookSvg(root, "#1c1c1e");
 
-        Assert.Equal(["rect", "path", "path", "path", "path", "path"], root.Elements().Select(e => e.Name.LocalName));
-        Assert.Equal(6, root.Descendants().Count());
-        List<XElement> paths = Paths(root);
-        XElement outline = paths[0];
-        Assert.Equal("outline", (string?)outline.Attribute("id"));
-        Assert.True(Is(outline, "fill", "#ffffff"), "the outline fill is " + (string?)outline.Attribute("fill"));
-        Assert.DoesNotContain(outline.Attributes(), a => a.Name.LocalName.StartsWith("stroke", StringComparison.Ordinal));
-        Assert.Equal((232, 792, 168, 856), Extents((string)outline.Attribute("d")!));
-        AssertBookPaths(paths[1..]);
+        Assert.Equal(["rect", "path", "path", "path", "path"], root.Elements().Select(e => e.Name.LocalName));
+        Assert.Equal(5, root.Descendants().Count());
+        AssertFilledPaths(Paths(root), ["outline", "book", "page", "bookmark"], ["#ffffff", "#111111", "#ffffff", "#e6007e"]);
     }
 
-    // 655 AC-4, 663 AC-3: both variants share the four book shapes (cover, pages, spine, bookmark) in every attribute.
+    // 655 AC-4, 663 AC-3: both variants share the book, page and bookmark in every attribute.
     [Fact]
-    public void Svgs_ShareTheCoverPagesSpineAndBookmark()
+    public void Svgs_ShareTheBookPageAndBookmark()
     {
         List<XElement> light = Paths(LoadSvg("context-icon.svg"));
         List<XElement> dark = Paths(LoadSvg("context-icon-dark.svg"));
-        Assert.Equal(4, light.Count);
-        Assert.Equal(5, dark.Count);
+        Assert.Equal(5, light.Count);
+        Assert.Equal(4, dark.Count);
 
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 3; i++)
         {
-            Assert.Equal(Attributes(light[i]), Attributes(dark[i + 1]));
+            Assert.Equal(Attributes(light[i + 2]), Attributes(dark[i + 1]));
         }
     }
 
-    // 663 AC-2: every d holds only path commands, whole numbers, spaces and commas, and the cover spans x 256-768 and
-    // y 192-832.
+    // 663 AC-2: every d holds only path commands, whole numbers, spaces and commas. The outlines are the book grown
+    // evenly: the book's left, right and bottom lie at x 256, x 768 and y 816, the edge 48 further out, the gap 22
+    // and the dark outline 26, so the white and black bands meet the book at the same distance on every side.
     [Theory]
-    [InlineData("context-icon.svg")]
-    [InlineData("context-icon-dark.svg")]
-    public void Svg_PathDataIsWholeNumbers_AndTheCoverSpansItsBox(string name)
+    [InlineData("context-icon.svg", "book", 256, 768, 816)]
+    [InlineData("context-icon.svg", "edge", 208, 816, 864)]
+    [InlineData("context-icon.svg", "gap", 234, 790, 838)]
+    [InlineData("context-icon-dark.svg", "book", 256, 768, 816)]
+    [InlineData("context-icon-dark.svg", "outline", 230, 794, 842)]
+    public void Svg_PathDataIsWholeNumbers_AndTheOutlinesAreTheBookGrownEvenly(
+        string name,
+        string id,
+        int left,
+        int right,
+        int bottom)
     {
         List<XElement> paths = Paths(LoadSvg(name));
         foreach (XElement path in paths)
         {
-            string d = (string)path.Attribute("d")!;
-            Assert.Matches(@"^[MmLlHhVvCcSsQqTtAaZz0-9 ,]+$", d);
+            Assert.Matches(@"^[MmLlHhVvCcSsQqTtAaZz0-9 ,]+$", (string)path.Attribute("d")!);
         }
 
-        XElement cover = Assert.Single(paths, p => (string?)p.Attribute("id") == "cover");
-        Assert.Equal((256, 768, 192, 832), Extents((string)cover.Attribute("d")!));
+        XElement shape = Assert.Single(paths, p => (string?)p.Attribute("id") == id);
+        (int minX, int maxX, int _, int maxY) = Extents((string)shape.Attribute("d")!);
+        Assert.Equal((left, right, bottom), (minX, maxX, maxY));
     }
 
-    // 663 AC-4, AC-5: in the 512 px PNG the near-black pixels lie within 2 px of the cover at half scale (x 128-384,
-    // y 96-416), and 3 px inside each corner of that box is light, so every cover corner is rounded.
+    // 663 AC-4, AC-5: in the 512 px PNG the black edge's left side is one straight line from the folded top down to
+    // the bottom corner (no stray step at the cover's top-left corner, as the job 655 icon had), the black lies inside
+    // the edge shape at half scale, and 3 px inside each corner of its bounding box is light (rounded corners).
     [Fact]
-    public void Png_BlackIsOnlyTheCover_WithFourRoundedCorners()
+    public void Png_TheBookHasAStraightLeftEdge_AndRoundedCorners()
     {
         TestPng image = TestPng.Decode(ReadAsset("Context.png"));
         (int left, int top, int right, int bottom) = NearBlackBox(image);
 
-        Assert.InRange(left, 126, 130);
-        Assert.InRange(right, 382, 386);
-        Assert.InRange(top, 94, 98);
-        Assert.InRange(bottom, 414, 418);
-        foreach ((int x, int y) in new[] { (131, 99), (381, 99), (131, 413), (381, 413) })
+        Assert.InRange(left, 102, 106);
+        Assert.InRange(right, 406, 410);
+        Assert.InRange(bottom, 430, 434);
+        Assert.InRange(top, 78, 90);
+        for (int y = 150; y <= 375; y++)
+        {
+            int first = 0;
+            while (first < image.Width && !IsNearBlack(image.Pixel(first, y)))
+            {
+                first++;
+            }
+
+            Assert.True(Math.Abs(first - left) <= 1, "row " + y + " starts its black at x " + first + ", not " + left);
+        }
+
+        (int X, int Y)[] corners = [(left + 3, top + 3), (right - 3, top + 3), (left + 3, bottom - 3), (right - 3, bottom - 3)];
+        foreach ((int x, int y) in corners)
         {
             (byte r, byte g, byte b, byte _) = image.Pixel(x, y);
             Assert.True(r >= 200 && g >= 200 && b >= 200, "the corner at " + x + "," + y + " is " + r + "/" + g + "/" + b);
@@ -289,7 +310,7 @@ public sealed class AppIconTests
     }
 
     // 653 AC-3, 655 AC-5, 663 AC-6: the 512 px PNG and the 16 and 32 px .ico entries were made from the book: pink
-    // bookmark and black cover, no old blue.
+    // bookmark and black body, no old blue.
     [Theory]
     [InlineData("Context.png", 512)]
     [InlineData("Context.ico", 16)]
@@ -334,8 +355,8 @@ public sealed class AppIconTests
         Assert.Equal(0, blue);
     }
 
-    // 653 AC-4, 663 AC-6: the 512 px PNG shows the white page block and spine strip inside the book's bounding box
-    // (of the near-black pixels).
+    // 653 AC-4, 663 AC-6: the 512 px PNG shows the white page and gap inside the book's bounding box (of the
+    // near-black pixels).
     [Fact]
     public void Png_HasAWhitePageSlotInsideTheBook()
     {
@@ -382,22 +403,23 @@ public sealed class AppIconTests
         Assert.DoesNotContain(root.DescendantsAndSelf(), e => e.Attribute("class") is not null);
     }
 
-    // The four book shapes in order (cover, pages, spine, bookmark) with their fills, each with only id, d and fill.
-    private static void AssertBookPaths(List<XElement> paths)
+    // The paths in order with the given ids and fills, each with only an id, a d and a fill.
+    private static void AssertFilledPaths(List<XElement> paths, string[] ids, string[] fills)
     {
-        Assert.Equal(["cover", "pages", "spine", "bookmark"], paths.Select(p => (string?)p.Attribute("id")));
-        string[] fills = ["#111111", "#ffffff", "#ffffff", "#e6007e"];
-        for (int i = 0; i < 4; i++)
+        Assert.Equal(ids, paths.Select(p => (string?)p.Attribute("id")));
+        for (int i = 0; i < ids.Length; i++)
         {
-            Assert.True(Is(paths[i], "fill", fills[i]), "path " + i + " fills " + (string?)paths[i].Attribute("fill"));
+            Assert.True(Is(paths[i], "fill", fills[i]), ids[i] + " fills " + (string?)paths[i].Attribute("fill"));
             Assert.Equal(["id", "d", "fill"], paths[i].Attributes().Select(a => a.Name.LocalName));
         }
     }
 
-    // The x and y extents of a path written with absolute commands only (M, L, Q, Z), so its numbers come in x,y pairs.
+    // The x and y extents of the end points of a path written with absolute M, L, A and Z only: each end point is an
+    // x,y pair with a comma, and an arc's radii and flags are written with spaces only, so they are not read as pairs.
+    // The book's straight left, right and bottom sides end on such points, so these extents are the shape's there.
     private static (int MinX, int MaxX, int MinY, int MaxY) Extents(string d)
     {
-        Assert.DoesNotMatch("[a-zHhVvAa]", d);
+        Assert.DoesNotMatch("[a-zHhVvCcSsQqTt]", d);
         List<(int X, int Y)> points =
         [
             .. Regex.Matches(d, @"(\d+),(\d+)").Select(m => (
@@ -419,8 +441,7 @@ public sealed class AppIconTests
         {
             for (int x = 0; x < image.Width; x++)
             {
-                (byte r, byte g, byte b, byte a) = image.Pixel(x, y);
-                if (a >= 128 && r <= 40 && g <= 40 && b <= 40)
+                if (IsNearBlack(image.Pixel(x, y)))
                 {
                     left = Math.Min(left, x);
                     top = Math.Min(top, y);
@@ -433,6 +454,9 @@ public sealed class AppIconTests
         Assert.True(right >= 0, "the image has no near-black pixel");
         return (left, top, right, bottom);
     }
+
+    private static bool IsNearBlack((byte R, byte G, byte B, byte A) pixel) =>
+        pixel.A >= 128 && pixel.R <= 40 && pixel.G <= 40 && pixel.B <= 40;
 
     private static List<XElement> Paths(XElement root) => [.. root.Descendants().Where(e => e.Name.LocalName == "path")];
 
