@@ -4,7 +4,7 @@
 bookmark hanging from the top of its body, a white page slot above the body, then a white gap and a black outline
 around the whole book, on a white rounded square (`#ffffff`, thin `#d9d9de` outline). Since job 663 (story #662) a
 white outline as high as the white gap (22) also runs along the top edge of the front cover, under the page's black
-border: on the right it joins the gap round the cover's top-right corner, on the left it ends in a round cap 26 before
+border: on the right it joins the gap round the cover's top-right corner, on the left it ends flat 26 before
 the spine (the book's left side). It is a filled path drawn after the body, before the bookmark. The file uses only
 plain shapes (one `rect` and eight `path`s in a `g`): no gradient, no `<defs>`, no text, no `class` attributes.
 The three icon files are made from it and committed:

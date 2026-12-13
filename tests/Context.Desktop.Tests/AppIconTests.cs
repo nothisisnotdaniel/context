@@ -239,13 +239,13 @@ public sealed class AppIconTests
     }
 
     // 663: the cover's top outline is a white band as high as the file's outline (light 22, dark 26) from y 338 under
-    // the page, joining the outline round the cover's top-right corner on the right and ending in a round cap before the
-    // spine on the left: its cap starts at x 285, 26 right of the cover's left side (x 259), like the outline's black edge.
+    // the page, joining the outline round the cover's top-right corner on the right and ending flat (a square end)
+    // before the spine on the left, at x 285, 26 right of the cover's left side (x 259), like the outline's black edge.
     [Theory]
     [InlineData("context-icon.svg",
-        "M 296 338 H 687.5 A 10 10 0 0 0 697.5 328 V 310 H 711 Q 775 310 775 374 V 416 H 767 A 56 56 0 0 0 711 360 H 296 A 11 11 0 0 1 296 338 Z")]
+        "M 285 338 H 687.5 A 10 10 0 0 0 697.5 328 V 310 H 711 Q 775 310 775 374 V 416 H 767 A 56 56 0 0 0 711 360 H 285 Z")]
     [InlineData("context-icon-dark.svg",
-        "M 298 338 H 687.5 A 10 10 0 0 0 697.5 328 V 310 H 711 Q 775 310 775 374 V 420 H 767 A 56 56 0 0 0 711 364 H 298 A 13 13 0 0 1 298 338 Z")]
+        "M 285 338 H 687.5 A 10 10 0 0 0 697.5 328 V 310 H 711 Q 775 310 775 374 V 420 H 767 A 56 56 0 0 0 711 364 H 285 Z")]
     public void Svg_TheCoverTopOutline_StopsBeforeTheSpine(string name, string d)
     {
         List<XElement> paths = Paths(LoadSvg(name));
