@@ -667,13 +667,14 @@ public sealed class DesktopSourceTests
         const int DecisionPickerAndCopyRings = 2; // Job 349: the picker and its rows; the Copy and clash buttons.
         const int SidebarResizeRings = 2; // Job 490: the separators and the sidebar toggles.
         const int ColourFieldRing = 1; // Job 579: the theme editor's colour pickers.
+        const int LogoToggleRing = 1; // Job 642: the left toggle's logo.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
 
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
-                + ColourFieldRing,
+                + ColourFieldRing + LogoToggleRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
@@ -4192,6 +4193,31 @@ public sealed class DesktopSourceTests
         Assert.True(width.Success && height.Success, selector);
         Assert.Equal(width.Groups[1].Value, height.Groups[1].Value);
         Assert.Contains("border-radius: 50%;", body, StringComparison.Ordinal);
+    }
+
+    // 642 AC-6, AC-7: the left toggle keeps its 36px circle, the logo svg is sized inside it and has fixed colours.
+    [Fact]
+    public void Css_LeftToggle_LogoSizedAndHasFeedback()
+    {
+        string app = AppCss();
+        Assert.Contains("height: 36px;", UnscopedRule(app, ".activity-strip button"), StringComparison.Ordinal);
+        Assert.Contains("width: 36px;", UnscopedRule(app, ".activity-strip button"), StringComparison.Ordinal);
+        string logo = UnscopedRule(app, ".activity-strip .left-toggle svg.toggle-mark");
+        int h = int.Parse(Regex.Match(logo, @"height: (\d+)px;").Groups[1].Value);
+        int w = int.Parse(Regex.Match(logo, @"width: (\d+)px;").Groups[1].Value);
+        Assert.InRange(h, 1, 36);
+        Assert.InRange(w, 1, 36);
+        Assert.Contains("filter:", UnscopedRule(app, ".activity-strip .left-toggle:hover"), StringComparison.Ordinal);
+        Assert.Contains("outline:", UnscopedRule(app, ".activity-strip .left-toggle:focus-visible"), StringComparison.Ordinal);
+        Assert.Contains("filter:", UnscopedRule(app, ".activity-strip .left-toggle:active"), StringComparison.Ordinal);
+
+        string main = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "Main.razor"));
+        int start = main.IndexOf("<svg class=\"toggle-mark\"", StringComparison.Ordinal);
+        Assert.True(start > 0);
+        string svg = main.Substring(start, main.IndexOf("</svg>", start, StringComparison.Ordinal) - start);
+        Assert.DoesNotContain("currentColor", svg, StringComparison.Ordinal);
+        Assert.DoesNotContain("var(", svg, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(main, "id=\"toggle-logo-bg\""));
     }
 
     // 608 AC-10: six fixed columns, each region placed by its class (never :first-child/:last-child); the strip's

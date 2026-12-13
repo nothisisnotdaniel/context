@@ -79,7 +79,7 @@ panel's column and its separator's are 0, only the strip stays), `right-collapse
 rendered, its column 0) and `resizing` (no text selection). Job 577: the layout is the frame
 (`--frame`, 8px padding on its top and right), the left sidebar lies flat on it, and the main and right regions are
 rounded cards with the frame between them (a collapsed right rail stays flat; see the theme paragraph in
-[desktop-editor.md](desktop-editor.md)). The icon-only `button.sidebar-toggle.left-toggle` is the first button of
+[desktop-editor.md](desktop-editor.md)). The icon-only `button.sidebar-toggle.left-toggle` (its icon is the Context logo as one inline SVG with fixed colours, open and collapsed alike; job 642) is the first button of
 the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
 right aside's `div.sidebar-head` (both `Collapse/Expand left/right sidebar` as `aria-label` and `title`,
 `aria-expanded`, `aria-controls`). Each aside (`#left-sidebar`, `#right-sidebar`) holds `div.sidebar-panels`,

@@ -83,6 +83,13 @@ public sealed class ActivityStripTests : IDisposable
         Assert.Equal(Labels, children.Skip(1).Select(b => b.GetAttribute("title")!).ToArray());
         string[] expanded = children.Skip(1).Select(b => b.OuterHtml).ToArray();
         Assert.Equal("true", children[0].GetAttribute("aria-expanded"));
+        IElement logoSvg = Assert.Single(children[0].QuerySelectorAll("svg"));
+        Assert.Equal("true", logoSvg.GetAttribute("aria-hidden"));
+        Assert.NotNull(logoSvg.QuerySelector("path[d^='M 703.5']"));
+        Assert.NotNull(logoSvg.QuerySelector("circle"));
+        Assert.Empty(children[0].QuerySelectorAll("polyline"));
+        string logo = logoSvg.OuterHtml;
+        Assert.Single(cut.FindAll("#toggle-logo-bg"));
         Assert.Empty(cut.FindAll(".notes-region .notes-bar"));
 
         await StaleClick.ClickAsync(cut, ".activity-strip .left-toggle");
@@ -95,6 +102,8 @@ public sealed class ActivityStripTests : IDisposable
         Assert.True(after[0].ClassList.Contains("left-toggle"));
         Assert.Equal("false", after[0].GetAttribute("aria-expanded"));
         Assert.Equal("Expand left sidebar", after[0].GetAttribute("aria-label"));
+        Assert.Equal("Expand left sidebar", after[0].GetAttribute("title"));
+        Assert.Equal(logo, after[0].QuerySelector("svg")!.OuterHtml);
         Assert.Equal(expanded, after.Skip(1).Select(b => b.OuterHtml).ToArray());
         Assert.Empty(cut.FindAll(".strip-pinned"));
     }
