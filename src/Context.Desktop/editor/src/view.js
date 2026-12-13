@@ -970,8 +970,8 @@ function escapePlugin() {
 }
 
 // Job 659: whether the editor uses an Escape itself (it closes an open completion list, or the caret is in a code
-// block). Such an Escape stops at the editor, so it never reaches the page's .layout, where Escape ends focus mode;
-// every other Escape bubbles on.
+// block). Such an Escape stops at the editor, so it never reaches NoteEditor's .note-editor keydown, where Escape
+// ends focus mode (NoteEditor.OnEscape); every other Escape bubbles on.
 function escapeUsed(state, key, listOpen) {
   return key === "Escape" && (listOpen === true || inCodeBlock(state));
 }

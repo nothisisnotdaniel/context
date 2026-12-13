@@ -115,11 +115,14 @@ public sealed class FocusModeTests : IDisposable
         Assert.Equal("menuitemcheckbox", item.GetAttribute("role"));
         Assert.Equal("false", item.GetAttribute("aria-checked"));
         Assert.Equal("Focus mode", item.TextContent);
+        Assert.Null(item.GetAttribute("title"));
         await StaleClick.ClickAsync(cut, ".page-menu button.focus");
         WaitFocus(cut, true);
 
+        // While on, the item's tooltip says how to leave (the status bar with its hints is hidden then).
         await MainTests.OpenMenuAsync(cut);
         Assert.Equal("true", cut.Find(".page-menu button.focus").GetAttribute("aria-checked"));
+        Assert.Equal(Main.FocusLeaveHint, cut.Find(".page-menu button.focus").GetAttribute("title"));
         await StaleClick.ClickAsync(cut, ".page-menu button.focus");
         WaitFocus(cut, false);
     }
@@ -134,6 +137,10 @@ public sealed class FocusModeTests : IDisposable
 
         await StaleClick.KeyDownAsync(cut, ".note-editor", new KeyboardEventArgs { Key = "Escape" });
 
+        WaitFocus(cut, false);
+
+        // A second Escape with focus mode already off changes nothing.
+        await StaleClick.KeyDownAsync(cut, ".note-editor", new KeyboardEventArgs { Key = "Escape" });
         WaitFocus(cut, false);
     }
 
