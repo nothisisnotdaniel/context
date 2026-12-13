@@ -54,7 +54,7 @@ chip reaches no keymap. The Tab rule is in [desktop-editor.md](desktop-editor.md
 be opened (`Can't read <name>.`), a save that would be bigger is refused, and a file that grew past it counts as
 changed on disk. New components are styled
 in `app.css`; `editor.css` holds only `.note-editor-body` and ProseMirror's own classes. `TagPanel` lists `DesktopState.NotesWithTag`. `CommandPalette` (Ctrl/Cmd+K) ranks
-`/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/glossary`, `/import`, `/journal`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
+`/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/focus`, `/glossary`, `/import`, `/journal`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
 in Levenshtein score are ordered by `SwapDistance`, which counts an adjacent swap as one edit, so `/opne` runs `/open`).
 `QuickSwitcher` (Ctrl/Cmd+P, job 364; `div.dialog.switcher` like the palette, opened by `Main.OpenSwitcher` under
 the palette's guards and never with the palette, which in turn doesn't open over it) lists `NoteSwitcher.Match`
@@ -89,6 +89,27 @@ current` numbers them, the desktop no longer shows the numbers, job 216) and wor
 `DesktopActions.OpenBriefing()` (`BriefingName()` for the unsaved-changes check): accent `Created <name>` after a
 create, red `briefings is sensitive, so no briefing can be written.` (`BriefingSensitiveText`) or
 `Can't write <name>.` (`BriefingFailedText`).
+
+## Focus mode
+
+Job 659 (story #478): `/focus` (hint `Hide everything but the editor, or show it again`), Ctrl/Cmd+Shift+F on
+`.layout` (`f` or `F`, no Alt; never while the palette, the quick switcher or a confirm/share dialog is open) and the
+More actions item `Focus mode` (`button.focus`, `menuitemcheckbox` right after `Pinned`, plain and sensitive notes,
+checked while on) toggle `Main.focusMode`. It is for the session only: nothing is written (not `settings.json`), and
+a restart starts without it. While it is on (`Focused`: a note open and no page) `.layout` gets `focus`, the icon
+strip and both `aside` regions get `hidden`, the separators are not rendered, and the search-back button,
+breadcrumb, `MeetingTodosPanel`, subpages, `HistoryPanel`, `PersonPanel`, `ItemPanel` and `LinksPanel` are not
+rendered; the top bar, the editor with its format bar, the rename/subpage/move field, `role=alert` lines and the
+decision-clash lines stay. `app.css` zeroes every column but the current region's and centres it at
+`72ch` + its padding; `[hidden]` rules for the strip, the sidebars and the status bar let the markup hide them.
+`StatusBarView` gets `Focus` and hides its footer unless the message is a recovery warning or red (its class, or a
+line's). The sidebar layout is never changed, so off again shows the same widths and collapsed states.
+Esc in the note editor ends it (`NoteEditor.OnEscape`, raised by an Escape keydown on `.note-editor`); the bundle
+stops an Escape it uses itself (see [desktop-editor.md](desktop-editor.md)), and the palette, switcher, dialogs, the
+More actions menu, the top bar's popovers and the rename/subpage/move fields handle their own Escape outside the
+editor, so it stays on. With no note or on a page `/focus` (and the key or item) shows red
+`Open a note to use focus mode.` (`Main.FocusNeedsNoteText`). Opening a page or closing the note ends it (checked
+after each render, so closing that page doesn't bring it back); opening another note keeps it.
 
 ## Moving todos
 

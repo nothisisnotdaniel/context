@@ -272,6 +272,35 @@ ol {
     grid-template-columns: 48px 0 0 minmax(0, 1fr) 0 32px;
 }
 
+/* 659: focus mode. Main hides the icon strip and both sidebars (hidden) and renders no separators, so every column but
+   the current region's is 0; the region is centred at a readable width. Only the [hidden] rules below take part, so
+   markup alone decides what is hidden. Listed with each collapsed state, so it outweighs the rules above. */
+.layout.focus,
+.layout.focus.left-collapsed,
+.layout.focus.right-collapsed,
+.layout.focus.left-collapsed.right-collapsed {
+    grid-template-columns: 0 0 0 minmax(0, 1fr) 0 0;
+    padding-left: 8px;
+}
+
+.layout.focus > .current-region {
+    justify-self: center;
+    max-width: calc(72ch + 48px);
+    width: 100%;
+}
+
+.activity-strip[hidden],
+.notes-region[hidden],
+.todos-region[hidden],
+.status-bar[hidden] {
+    display: none;
+}
+
+/* With the status bar hidden, the layout takes its row too. */
+.layout.focus:has(~ .status-bar[hidden]) {
+    height: 100%;
+}
+
 /* Fixed columns, each region placed by its class, so a missing separator never moves a region into another column. */
 .layout > .activity-strip {
     grid-column: 1;

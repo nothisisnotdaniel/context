@@ -126,6 +126,14 @@ once with the sorted JSON array. Jint test hooks: `collapseJson(markdown, collap
 `outlineKeySequenceMarkdown`, plus `toggle:<path>`; `{handled, markdown, collapsed, parents, caret, dirty, changes,
 reported}`) and `listItemViewTest`.
 
+## Escape and focus mode
+
+Job 659: an Escape the editor uses itself stops at the editor (`event.stopPropagation()`), so the page's focus-mode
+Escape (`NoteEditor.OnEscape`) never sees it: the two completion lists (`decisionPicker`, `todoMovePicker`) when one
+is open and closes, and `escapePlugin` when the caret is in a code block (`escapeUsed(state, key, listOpen)`). Every
+other Escape bubbles on. Jint test hook: `escapeStoppedJson(markdown, typed)` (⟦ caret, `typed` through the input
+rules; `{stopped, listOpen, inCode}`, a list counting as open where the cursor ends a `#!d` text or a move marker).
+
 ## Forward delete
 
 Job 596: Del on an empty paragraph that is not inside a list item and has a block after it (`deleteEmptyLine` in
