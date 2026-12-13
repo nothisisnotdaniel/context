@@ -3,7 +3,7 @@
 
 <ConfirmDialog Question="@($"Import the LogSeq graph {DesktopText.OneLine(Folder)}?")"
                ConfirmLabel="Import" Busy="Busy" OnConfirm="Confirm" OnCancel="Cancel">
-    <div class="logseq-preview">
+    <div class="logseq-preview" role="region" aria-label="Import preview" tabindex="0">
         <p class="logseq-counts accent">@DesktopText.OneLine(Counts)</p>
         @if (Notes.Count > 0)
         {

@@ -635,6 +635,9 @@ public sealed class NotesPanelTests : IDisposable
         Assert.Equal(["Already in Context: plan"], cut.FindAll(".logseq-clashes li").Select(l => l.TextContent).ToArray());
         Assert.Equal(["Not a journal date: journals/oops.md"], cut.FindAll(".logseq-skipped li").Select(l => l.TextContent).ToArray());
         Assert.Equal("Import", cut.Find("[role=dialog] button.confirm").TextContent);
+        IElement preview = cut.Find(".logseq-preview");
+        Assert.Equal(("region", "Import preview", "0"),
+            (preview.GetAttribute("role"), preview.GetAttribute("aria-label"), preview.GetAttribute("tabindex")));
 
         if (how == "cancel")
         {

@@ -333,6 +333,7 @@ internal sealed class DesktopActions
         LogseqFailureKind.AssetsFailed => $"Imported without its assets: {failure.Name}",
         _ => $"Not imported, can't save: {failure.Name}",
     };
+
     public const string ExportInsideText = "Export to a path outside the Context folder. Nothing was written.";
 
     public const string CalendarLinkInvalidText = "The calendar link must be an https:// or webcal:// address.";
