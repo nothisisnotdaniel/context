@@ -272,6 +272,35 @@ ol {
     grid-template-columns: 48px 0 0 minmax(0, 1fr) 0 32px;
 }
 
+/* 659: focus mode. Main hides the icon strip and both sidebars (hidden) and renders no separators, so every column but
+   the current region's is 0; the region is centred at a readable width. Only the [hidden] rules below take part, so
+   markup alone decides what is hidden. Listed with each collapsed state, so it outweighs the rules above. */
+.layout.focus,
+.layout.focus.left-collapsed,
+.layout.focus.right-collapsed,
+.layout.focus.left-collapsed.right-collapsed {
+    grid-template-columns: 0 0 0 minmax(0, 1fr) 0 0;
+    padding-left: 8px;
+}
+
+.layout.focus > .current-region {
+    justify-self: center;
+    max-width: calc(72ch + 48px);
+    width: 100%;
+}
+
+.activity-strip[hidden],
+.notes-region[hidden],
+.todos-region[hidden],
+.status-bar[hidden] {
+    display: none;
+}
+
+/* With the status bar hidden, the layout takes its row too. */
+.layout.focus:has(~ .status-bar[hidden]) {
+    height: 100%;
+}
+
 /* Fixed columns, each region placed by its class, so a missing separator never moves a region into another column. */
 .layout > .activity-strip {
     grid-column: 1;
@@ -830,9 +859,10 @@ button:focus-visible,
 }
 
 /* 283: the code-block header's language picker (styled in editor.css) has the same ring; its Copy button has the one
-   of every button. */
+   of every button. 657: so has a todo's priority picker. */
 input[type="checkbox"]:focus-visible,
-select.code-language:focus-visible {
+select.code-language:focus-visible,
+.todo select.todo-priority:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;
 }
@@ -2497,6 +2527,44 @@ ul.search-pop-hits .line {
     font-variant-numeric: tabular-nums;
 }
 
+/* 660: the open note's sources under the editor: a grey kind, the source as one cut line and its Open button. */
+.sources-panel {
+    border-top: 1px solid var(--line);
+    margin-top: 16px;
+    padding-top: 12px;
+}
+
+.sources-panel h2 {
+    margin-top: 0;
+}
+
+.source-rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.source-row {
+    align-items: baseline;
+    display: flex;
+    gap: 10px;
+    padding: 3px 0;
+}
+
+.source-row .source-kind {
+    flex: none;
+    min-width: 5em;
+}
+
+.source-row .source-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.source-row .source-open {
+    flex: none;
+}
+
 /* The linked notes under the open note: name, link text, shared tags. */
 .links-panel {
     border-top: 1px solid var(--line);
@@ -3862,4 +3930,42 @@ button,
 
 .overdue-label ~ .time {
     color: var(--accent-strong);
+}
+
+/* 657: an active todo says so first on its grey line, in words and in the accent. */
+.todo-meta .active-label {
+    color: var(--accent-strong);
+    flex: none;
+    font-weight: 600;
+}
+
+/* 657: a stored todo's Start/Stop button and priority picker, small and grey at the row's end, outside its label. */
+.todo .todo-actions {
+    align-items: center;
+    display: flex;
+    flex: none;
+    gap: 4px;
+}
+
+.todo .todo-start,
+.todo .todo-priority {
+    color: var(--grey);
+    font-size: 12px;
+}
+
+.todo .todo-start {
+    padding: 0 8px;
+}
+
+.todo .todo-priority {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    font-family: inherit;
+    padding: 0 4px;
+}
+
+.todo .todo-priority:disabled {
+    cursor: default;
+    opacity: 0.5;
 }

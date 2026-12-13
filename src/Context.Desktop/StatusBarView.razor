@@ -1,13 +1,14 @@
 @* The status bar (job 455): one footer fixed along the bottom of the window, rendered once by Main outside the layout,
    holding the one feedback message of StatusBar in p.main-status (role="status", the full text in title; a multi-line
-   message as one span.line per line; a recovery warning wraps and lists its RecoveryPaths). *@
+   message as one span.line per line; a recovery warning wraps and lists its RecoveryPaths). In focus mode (job 659,
+   Focus) the footer is hidden unless it shows a red message or line, or a recovery warning. *@
 @implements IDisposable
 
 @{
     // One read per render, so a change between reads never draws a mix of two messages.
     StatusBar.Message shown = Bar.Current;
 }
-<footer class="status-bar@(shown.Recovery ? " recovery" : null)">
+<footer class="status-bar@(shown.Recovery ? " recovery" : null)" hidden="@(Focus && !Kept(shown))">
     @if (shown.Recovery)
     {
         @* A recovery warning wraps in full (no title), can be focused, and lists its paths below. *@
@@ -33,6 +34,17 @@
 @code {
     [Inject]
     internal StatusBar Bar { get; set; } = null!;
+
+    /// <summary>Main's focus mode: the footer hides unless <see cref="Kept"/>.</summary>
+    [Parameter]
+    public bool Focus { get; set; }
+
+    // A message focus mode never hides: a recovery warning, or a red message or line (a failed save among them).
+    private static bool Kept(StatusBar.Message message) =>
+        message.Recovery || IsRed(message.Css) || message.Lines.Any(line => IsRed(line.Css));
+
+    private static bool IsRed(string css) =>
+        css.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("red", StringComparer.Ordinal);
 
     private volatile bool disposed;
 

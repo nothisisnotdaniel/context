@@ -5,7 +5,7 @@
     @if (Snapshot is { } snapshot)
     {
         IReadOnlyList<TodoEntry> entries = NoteTodos.Merge(snapshot.Todos, snapshot.NoteTodos);
-        bool busy = asking is not null || askingNote is not null || running || adding;
+        bool busy = asking is not null || askingNote is not null || running || adding || changing;
         @if (snapshot.TodosUnreadable)
         {
             <p class="red">Can't read todos.json</p>
@@ -14,8 +14,20 @@
         {
             <p class="red note-todos-unreadable">Can't read the note todos.</p>
         }
-        List<TodoEntry> plain = entries.Where(e => !IsWaiting(e)).ToList();
-        List<TodoEntry> waiting = entries.Where(IsWaiting).ToList();
+        @* Job 657: each group in focus order: active todos first, then high, normal and low priority. A stored row ends
+           with its Start/Stop button and priority picker (written here, so their handlers are bound in the markup). *@
+        RenderFragment<TodoItem> actions = todo => @<span class="todo-actions">
+            <button type="button" class="todo-start" disabled="@busy"
+                    @onclick="() => ToggleActive(todo)">@(todo.Active ? "Stop" : "Start")</button>
+            <select @key="(todo.Id, priorityGeneration)" class="todo-priority" aria-label="Priority" disabled="@busy"
+                    @onchange="e => PriorityChosen(todo, e)">
+                <option value="high" selected="@(todo.Priority == TodoPriority.High)">High</option>
+                <option value="" selected="@(todo.Priority is null)">Normal</option>
+                <option value="low" selected="@(todo.Priority == TodoPriority.Low)">Low</option>
+            </select>
+        </span>;
+        IReadOnlyList<TodoEntry> plain = TodoFocus.Order(entries.Where(e => !IsWaiting(e)).ToList());
+        IReadOnlyList<TodoEntry> waiting = TodoFocus.Order(entries.Where(IsWaiting).ToList());
         @if (plain.Count == 0)
         {
             @if (waiting.Count == 0 && !snapshot.TodosUnreadable && !snapshot.NoteTodosUnreadable)
@@ -28,7 +40,7 @@
             <ul class="todo-list">
                 @foreach (TodoEntry entry in plain)
                 {
-                    @Row(entry, snapshot.Today, busy)
+                    @Row(entry, snapshot.Today, busy, actions)
                 }
             </ul>
         }
@@ -40,7 +52,7 @@
                 <ul class="waiting-list">
                     @foreach (TodoEntry entry in waiting)
                     {
-                        @Row(entry, snapshot.Today, busy)
+                        @Row(entry, snapshot.Today, busy, actions)
                     }
                 </ul>
             </section>
@@ -91,6 +103,10 @@
     private DateOnly? due;
     private TimeOnly? dueTime;
     private bool adding;
+    private bool changing;
+
+    // Bumped after a refused or failed priority change, so every select is drawn again with the stored value.
+    private int priorityGeneration;
     private ElementReference textField;
     private bool refocus;
 
@@ -210,18 +226,67 @@
         }
     }
 
+    private async Task ToggleActive(TodoItem todo)
+    {
+        if (changing || running || adding || asking is not null || askingNote is not null)
+        {
+            return;
+        }
+
+        changing = true;
+        try
+        {
+            ShowChange(await Actions.SetTodoActive(todo, !todo.Active));
+        }
+        finally
+        {
+            changing = false;
+        }
+    }
+
+    private async Task PriorityChosen(TodoItem todo, ChangeEventArgs e)
+    {
+        TodoPriority? chosen = TodoPriorities.TryParseStored(e.Value?.ToString(), out TodoPriority parsed) ? parsed : null;
+        if (changing || running || adding || asking is not null || askingNote is not null || chosen == todo.Priority)
+        {
+            priorityGeneration++;
+            return;
+        }
+
+        changing = true;
+        try
+        {
+            ShowChange(await Actions.SetTodoPriority(todo, chosen));
+        }
+        finally
+        {
+            changing = false;
+        }
+    }
+
+    // A Start, Stop or priority change says nothing when it worked (the row moves); a refused or failed one is red.
+    private void ShowChange(ActionResult result)
+    {
+        if (result.Kind != ActionKind.Done)
+        {
+            priorityGeneration++;
+            Bar.Show(result.Text, "red");
+        }
+    }
+
     private static bool IsWaiting(TodoEntry entry) =>
         WaitingFor.TryParse(entry.Stored?.Text ?? entry.Note?.Text) is not null;
 
     // One todo row (a stored todo or a todo inside a note), the same in the todo list and the waiting-for group. Job 590:
-    // two lines, the text on top and a grey line below it with Overdue, the date, time, repeat, meeting or note.
-    private RenderFragment Row(TodoEntry entry, DateOnly today, bool busy) => __builder =>
+    // two lines, the text on top and a grey line below it with Overdue, the date, time, repeat, meeting or note. Job 657:
+    // a stored row is "active" when active (its grey line starts with Active) and ends with actions(todo).
+    private RenderFragment Row(TodoEntry entry, DateOnly today, bool busy, RenderFragment<TodoItem> actions) => __builder =>
     {
         @if (entry.Stored is { } todo)
         {
             string text = DesktopText.OneLine(todo.Text);
             string when = DateClass(todo.Due, today);
-            <li class="todo">
+            <li class="@(todo.Active ? "todo active" : "todo")">
                 <label class="todo-line">
                     <input type="checkbox" class="done" checked="@(asking?.Id == todo.Id)"
                            disabled="@busy" @onchange="() => Ask(todo)" />
@@ -231,6 +296,11 @@
                         @* A code block drops the whitespace around it, so the spaces between the parts are written out. *@
                         @(" ")
                         <span class="todo-meta">
+                            @if (todo.Active)
+                            {
+                                <span class="active-label">Active</span>
+                                @(" ")
+                            }
                             @if (todo.Due < today)
                             {
                                 <span class="overdue-label">Overdue</span>
@@ -257,6 +327,8 @@
                         </span>
                     </span>
                 </label>
+                @* Job 657: Start/Stop and the priority sit outside the label, so neither ticks the checkbox. *@
+                @actions(todo)
             </li>
         }
         else if (entry.Note is { } noteTodo)

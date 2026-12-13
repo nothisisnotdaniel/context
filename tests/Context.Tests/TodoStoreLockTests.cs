@@ -224,7 +224,8 @@ public sealed class TodoStoreLockTests : IDisposable
         Assert.Equal(100, all.Select(t => t.Id).Distinct().Count());
     }
 
-    public static TheoryData<string> Writers => new() { "Add", "Complete", "MarkNotified", "MoveDue", "Tie" };
+    public static TheoryData<string> Writers =>
+        new() { "Add", "Complete", "MarkNotified", "MoveDue", "Tie", "SetActive", "SetPriority" };
 
     private static void Call(TodoStore store, string writer, Guid id)
     {
@@ -241,6 +242,12 @@ public sealed class TodoStoreLockTests : IDisposable
                 break;
             case "MoveDue":
                 store.MoveDue(Due, Due.AddDays(1));
+                break;
+            case "SetActive":
+                store.SetActive(id, true);
+                break;
+            case "SetPriority":
+                store.SetPriority(id, TodoPriority.High);
                 break;
             default:
                 store.Tie(id, Weekly);

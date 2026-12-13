@@ -264,6 +264,10 @@
     [Parameter]
     public EventCallback OnLocked { get; set; }
 
+    /// <summary>Called on an Escape keydown the editor bundle let through (job 659: the page ends focus mode).</summary>
+    [Parameter]
+    public EventCallback OnEscape { get; set; }
+
     /// <summary>
     /// Called with the open note's headings (in document order) each time they are read from the mounted editor: after
     /// the mount, every Done save, a reload and a shown restore; an empty list when there are none or they can't be
@@ -1364,6 +1368,13 @@
     private async Task Save(KeyboardEventArgs key)
     {
         Used();
+        // Job 659: an Escape the editor bundle left alone (it stops one it uses) tells the page, which ends focus mode.
+        if (key.Key == "Escape")
+        {
+            await OnEscape.InvokeAsync();
+            return;
+        }
+
         if ((key.CtrlKey || key.MetaKey) && string.Equals(key.Key, "s", StringComparison.OrdinalIgnoreCase))
         {
             await SaveAsync(false);

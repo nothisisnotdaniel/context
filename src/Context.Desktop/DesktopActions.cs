@@ -188,6 +188,7 @@ internal sealed class DesktopActions
     public const string NotConfirmedText = "Not confirmed. Nothing was done.";
     public const string NotOnBoardText = "That column is not on the board. Nothing was moved.";
     public const string TodosChangedText = "The todo list changed. Nothing was done.";
+    public const string TodoChangedText = "The todo list changed. Nothing was changed.";
     public const string DoneLogLeftText = "Done, but it couldn't be added to the done log.";
     public const string TodosUnreadableText =
         "Can't read todos.json, so nothing was changed. Fix or move the file and try again.";
@@ -548,6 +549,21 @@ internal sealed class DesktopActions
 
     /// <summary>The red line when a web link can't be (or may not be) opened (job 354).</summary>
     public const string OpenWebLinkText = "Can't open this link.";
+
+    /// <summary>The red line for a source that has no way to be opened (job 660, a text source).</summary>
+    public const string SourceNotOpenableText = "This source can't be opened.";
+
+    /// <summary>The red line when a mail source is opened with Outlook off (job 660).</summary>
+    public const string MailOutlookOffText = "Turn on Outlook in Settings to open mail.";
+
+    /// <summary>The red line when Outlook has no matching mail for a mail source (job 660).</summary>
+    public const string MailNotFoundText = "Can't find this mail in Outlook.";
+
+    /// <summary>The red line when Outlook isn't running for a mail source (job 660).</summary>
+    public const string MailNotRunningText = "Outlook isn't running. Start it to open this mail.";
+
+    /// <summary>The red line when Outlook refused, failed or timed out on a mail source (job 660).</summary>
+    public const string MailFailedText = "Can't open this mail in Outlook.";
 
     /// <summary>The red line when a delete fails.</summary>
     public static string DeleteFailedText(string name) => $"Can't delete {name}.";
@@ -1110,6 +1126,21 @@ internal sealed class DesktopActions
     /// <see cref="NoMeetingTodosText"/>; neither writes anything.
     /// </summary>
     public Task<ActionResult> TieTodo(Guid id, Appointment appointment) => Run(() => TieTodoNow(id, appointment));
+
+    /// <summary>
+    /// Marks the open <paramref name="todo"/> active or not (<see cref="TodoStore.SetActive"/>, job 657). A todo that
+    /// went away or was done is <see cref="TodoChangedText"/> and writes nothing; an unreadable file is
+    /// <see cref="TodosUnreadableText"/>, a failed or locked write <see cref="TodosWriteFailedText"/>.
+    /// </summary>
+    public Task<ActionResult> SetTodoActive(TodoItem todo, bool active) =>
+        Run(() => ChangeTodoNow(() => todos.SetActive(todo.Id, active)));
+
+    /// <summary>
+    /// Sets the priority of the open <paramref name="todo"/> (<c>null</c>: normal; <see cref="TodoStore.SetPriority"/>,
+    /// job 657), with the results of <see cref="SetTodoActive"/>.
+    /// </summary>
+    public Task<ActionResult> SetTodoPriority(TodoItem todo, TodoPriority? priority) =>
+        Run(() => ChangeTodoNow(() => todos.SetPriority(todo.Id, priority)));
 
     /// <summary>
     /// Creates the note <paramref name="title"/> through <see cref="NoteStore.Create"/>. An invalid title is refused
@@ -1928,6 +1959,19 @@ internal sealed class DesktopActions
     public Task<ActionResult> OpenWebLink(string? href) => Run(() => OpenWebLinkNow(href), refresh: false);
 
     /// <summary>
+    /// Opens one source of the open note (job 660, the Sources box): a <see cref="NoteSourceKind.Link"/> through
+    /// <see cref="OpenWebLink"/>'s path; a <see cref="NoteSourceKind.WorkItem"/> like <see cref="OpenItem"/> (the page is
+    /// created when missing; Done with the page's name); a <see cref="NoteSourceKind.Mail"/> through
+    /// <see cref="DesktopState.OpenMail"/> with the received time taken from the state's zone to UTC (Done with no text
+    /// when shown, Refused <see cref="MailNotFoundText"/>, <see cref="MailNotRunningText"/> or, with Outlook off and
+    /// nothing asked, <see cref="MailOutlookOffText"/>, else Failed <see cref="MailFailedText"/>); a
+    /// <see cref="NoteSourceKind.Text"/> is Refused <see cref="SourceNotOpenableText"/>. Only the work item page is ever
+    /// written; Link and Mail never refresh.
+    /// </summary>
+    public Task<ActionResult> OpenSource(NoteSource source) =>
+        Run(() => OpenSourceNow(source), refresh: source.Kind == NoteSourceKind.WorkItem);
+
+    /// <summary>
     /// Opens the crash folder of <paramref name="hint"/> in the OS file manager through the <see cref="INoteLauncher"/>
     /// (job 237): <see cref="CrashHint.Folder"/> is the only path given, never text from the page. False when the
     /// launcher throws, and false without a launch when the folder is not a plain folder at click time (missing, a file, a
@@ -2072,7 +2116,8 @@ internal sealed class DesktopActions
     /// Accepts one Mail digest suggestion (job 286): a <see cref="MailSuggestionKind.Todo"/> is added due today, a
     /// <see cref="MailSuggestionKind.FollowUp"/> due on its date, both like <see cref="AddTodo"/>;
     /// a <see cref="MailSuggestionKind.MeetingNote"/> creates the top-level note <see cref="MailSuggestion.Title"/>
-    /// with <c># &lt;Title&gt;</c> and a line naming the sender and the mail's date. An invalid title is
+    /// with <c># &lt;Title&gt;</c>, (job 660) a <c>source:: mail: &lt;sender&gt;, &lt;yyyy-MM-dd HH:mm&gt;</c> line when the
+    /// sender fits one, and a line naming the sender and the mail's date. An invalid title is
     /// Refused/<see cref="ActionReason.Invalid"/> with the <see cref="NoteStore.ValidateTitle"/> text, a taken name
     /// Refused/<see cref="ActionReason.Exists"/> with <see cref="ExistsText"/>. A Done suggestion is left out of the
     /// session's later digests.
@@ -2108,7 +2153,11 @@ internal sealed class DesktopActions
         DateTime received = TimeZoneInfo.ConvertTimeFromUtc(
             DateTime.SpecifyKind(suggestion.Source.Received, DateTimeKind.Utc), state.Zone);
         string sender = DesktopText.OneLine(suggestion.Source.Sender);
-        string text = "# " + title + "\n\nFrom mail by " + sender + ", "
+        // Job 660: the mail as the note's source, when its sender fits a source line.
+        string source = sender.Trim().Length == 0 || sender.Length > NoteSources.MaxSenderLength
+            ? string.Empty
+            : NoteSources.Key + ":: " + NoteSources.MailValue(sender, received) + "\n\n";
+        string text = "# " + title + "\n\n" + source + "From mail by " + sender + ", "
             + received.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".\n";
         try
         {
@@ -3487,6 +3536,25 @@ internal sealed class DesktopActions
         }
         catch (Exception)
         {
+            return Failed(ActionReason.WriteFailed, TodosWriteFailedText);
+        }
+    }
+
+    private static ActionResult ChangeTodoNow(Func<TodoItem?> change)
+    {
+        try
+        {
+            return change() is { } changed
+                ? new ActionResult(ActionKind.Done, ActionReason.None, changed.Text)
+                : Refused(ActionReason.Changed, TodoChangedText);
+        }
+        catch (TodoStoreException)
+        {
+            return Failed(ActionReason.Unreadable, TodosUnreadableText);
+        }
+        catch (Exception)
+        {
+            // A locked file (TodoStoreBusyException) counts as a failed write too.
             return Failed(ActionReason.WriteFailed, TodosWriteFailedText);
         }
     }
@@ -5396,6 +5464,38 @@ internal sealed class DesktopActions
         {
             return Failed(ActionReason.WriteFailed, OpenWebLinkText);
         }
+    }
+
+    private ActionResult OpenSourceNow(NoteSource source) => source.Kind switch
+    {
+        NoteSourceKind.Link => OpenWebLinkNow(source.Text),
+        NoteSourceKind.WorkItem when source.Item is { } item => OpenItemNow(item),
+        NoteSourceKind.Mail when source.Sender is { } sender && source.ReceivedLocal is { } received => OpenMailNow(sender, received),
+        _ => Refused(ActionReason.Invalid, SourceNotOpenableText),
+    };
+
+    private ActionResult OpenMailNow(string sender, DateTime receivedLocal)
+    {
+        DateTime receivedUtc;
+        try
+        {
+            receivedUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(receivedLocal, DateTimeKind.Unspecified), state.Zone);
+        }
+        catch (ArgumentException)
+        {
+            // A wall-clock time that doesn't exist in the zone (a DST gap).
+            return Failed(ActionReason.Invalid, MailFailedText);
+        }
+
+        (OutlookStatus status, bool found) = state.OpenMail(sender, receivedUtc);
+        return status switch
+        {
+            OutlookStatus.Ok when found => new ActionResult(ActionKind.Done, ActionReason.None, string.Empty),
+            OutlookStatus.Ok => Refused(ActionReason.Missing, MailNotFoundText),
+            OutlookStatus.Off => Refused(ActionReason.Invalid, MailOutlookOffText),
+            OutlookStatus.NotRunning => Refused(ActionReason.Unreadable, MailNotRunningText),
+            _ => Failed(ActionReason.Unreadable, MailFailedText),
+        };
     }
 
     // The console's /import with the path from the OS dialog, which is still untrusted: every check runs again here.
