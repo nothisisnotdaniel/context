@@ -967,8 +967,9 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     }
 
     // 656 AC-7: the edited note (with a title, without one, with an empty body) parses the new row in JS and C#, keeps
-    // the body as its own paragraph and round-trips byte for byte. A CRLF note reaches the editor as LF (the desktop
-    // reads it with "\r\n" as "\n" before the mount), so the CRLF note is checked as the text the editor gets.
+    // the body as its own paragraph and round-trips byte for byte. AC-7 as amended after round 2: a CRLF note reaches
+    // the editor as LF (the desktop mounts it with "\r\n" as "\n", Open_MountsTextAndFocuses), so the CRLF note is
+    // checked as the text the editor gets; an exact CRLF result is out of scope.
     [Theory]
     [InlineData("# Plan\n\nBody\n", "# Plan\n\nStatus:: in review\n\nBody\n")]
     [InlineData("Body\n", "Status:: in review\n\nBody\n")]
