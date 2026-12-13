@@ -8,7 +8,7 @@ namespace Context.Tests;
 
 // Job 284: the committed icon files, their place in the build output, the window icon lookup and its use in Program.cs;
 // job 653: the rendered book colours; job 655: the book artwork (light and dark SVG) and its rendered colours; job 663:
-// the white outline along the front cover's top edge.
+// the closed book with page lines.
 public sealed class AppIconTests
 {
     private const string AssetsFolder = "src/Context.Desktop/Assets";
@@ -217,58 +217,55 @@ public sealed class AppIconTests
         Assert.Contains(paths, p => Is(p, "stroke", "#ffffff"));
     }
 
-    // 655 AC-4, 663: both variants share the page top, the body and the bookmark in every attribute; between the body
-    // and the bookmark each has the cover's top outline (white, no stroke), whose height differs with the file's outline.
+    // 655 AC-4, 663: both variants share the whole book in every attribute: the body three times (black edge, white
+    // gap, black fill), the white page block, three black page lines and the bookmark; only the tile differs.
     [Fact]
-    public void Svgs_ShareTheBookPageSlotAndBookmark()
+    public void Svgs_ShareTheBookPageLinesAndBookmark()
     {
         List<XElement> light = Paths(LoadSvg("context-icon.svg"));
         List<XElement> dark = Paths(LoadSvg("context-icon-dark.svg"));
-        Assert.True(light.Count >= 4 && dark.Count >= 4, "fewer than four paths");
 
-        foreach (Index i in new Index[] { ^4, ^3, ^1 })
+        Assert.Equal(8, light.Count);
+        Assert.Equal(light.Count, dark.Count);
+        for (int i = 0; i < light.Count; i++)
         {
             Assert.Equal(Attributes(light[i]), Attributes(dark[i]));
         }
 
-        Assert.True(Is(light[^4], "fill", "#ffffff") && Is(light[^4], "stroke", "#111111"), "the page top");
-        Assert.True(Is(light[^3], "fill", "#111111"), "the body");
-        Assert.True(Is(light[^1], "fill", "#e6007e"), "the bookmark");
-        Assert.True(Is(light[^2], "fill", "#ffffff") && light[^2].Attribute("stroke") is null, "the light top outline");
-        Assert.True(Is(dark[^2], "fill", "#ffffff") && dark[^2].Attribute("stroke") is null, "the dark top outline");
+        string body = (string)light[0].Attribute("d")!;
+        Assert.All(light[..3], p => Assert.Equal(body, (string?)p.Attribute("d")));
+        Assert.True(Is(light[0], "fill", "#111111") && Is(light[0], "stroke", "#111111"), "the black edge");
+        Assert.True(Is(light[1], "fill", "#111111") && Is(light[1], "stroke", "#ffffff"), "the white gap");
+        Assert.True(Is(light[2], "fill", "#111111") && light[2].Attribute("stroke") is null, "the body");
+        Assert.True(Is(light[3], "fill", "#ffffff"), "the page block");
+        Assert.All(light[4..7], p => Assert.True(p.Parent!.Attribute("stroke")?.Value == "#111111", "a page line"));
+        Assert.True(Is(light[7], "fill", "#e6007e"), "the bookmark");
     }
 
-    // 663: the cover's top outline is a white band as high as the file's outline (light 22, dark 26) from y 338 under
-    // the page, joining the outline round the cover's top-right corner on the right and ending flat (a square end)
-    // before the spine on the left, at x 285, 26 right of the cover's left side (x 259), like the outline's black edge.
-    [Theory]
-    [InlineData("context-icon.svg",
-        "M 285 338 H 687.5 A 10 10 0 0 0 697.5 328 V 310 H 711 Q 775 310 775 374 V 416 H 767 A 56 56 0 0 0 711 360 H 285 Z")]
-    [InlineData("context-icon-dark.svg",
-        "M 285 338 H 687.5 A 10 10 0 0 0 697.5 328 V 310 H 711 Q 775 310 775 374 V 420 H 767 A 56 56 0 0 0 711 364 H 285 Z")]
-    public void Svg_TheCoverTopOutline_StopsBeforeTheSpine(string name, string d)
-    {
-        List<XElement> paths = Paths(LoadSvg(name));
-
-        Assert.Equal(d, (string?)paths[^2].Attribute("d"));
-    }
-
-    // 663: in the 512 px PNG, going down at x 175 (left of the bookmark) the white page, a black band, the white top
-    // outline and the black cover follow each other; at the outline's height the spine (x 136) is black and the book's
-    // left white gap (x 124) light, and on the right the outline joins the white gap round the cover's corner.
+    // 663: in the 512 px PNG, going down at x 200 (left of the bookmark) through the white page block, three black page
+    // lines lie between white rows before the black body starts.
     [Fact]
-    public void Png_TheCoverTopOutline_RunsUnderThePage_AndStopsBeforeTheSpine()
+    public void Png_ThePageBlockShowsThreeLines()
     {
         TestPng image = TestPng.Decode(ReadAsset("Context.png"));
 
-        Assert.True(IsLight(image.Pixel(175, 148)), "no white page at 175,148");
-        Assert.True(IsNearBlack(image.Pixel(175, 160)), "no black band under the page at 175,160");
-        Assert.True(IsLight(image.Pixel(175, 172)), "no white top outline at 175,172");
-        Assert.True(IsNearBlack(image.Pixel(175, 190)), "no black cover under the outline at 175,190");
-        Assert.True(IsNearBlack(image.Pixel(136, 172)), "the outline runs into the spine at 136,172");
-        Assert.True(IsLight(image.Pixel(124, 172)), "no left white gap at 124,172");
-        Assert.True(IsLight(image.Pixel(380, 172)), "the outline does not reach the right side at 380,172");
-        Assert.True(IsNearBlack(image.Pixel(380, 205)), "no black cover under the right end at 380,205");
+        int lines = 0;
+        bool dark = false;
+        for (int y = 123; y <= 141; y++)
+        {
+            bool now = IsNearBlack(image.Pixel(200, y));
+            if (now && !dark)
+            {
+                lines++;
+            }
+
+            dark = now;
+        }
+
+        Assert.True(IsLight(image.Pixel(200, 124)), "no white page above the lines at 200,124");
+        Assert.True(IsLight(image.Pixel(200, 140)), "no white page below the lines at 200,140");
+        Assert.True(IsNearBlack(image.Pixel(200, 146)), "no black body under the page at 200,146");
+        Assert.Equal(3, lines);
     }
 
     // 653 AC-3, 655 AC-5, 663 AC-6: the 512 px PNG and the 16 and 32 px .ico entries were made from the book: pink
