@@ -156,8 +156,8 @@ block's line ending, control characters as spaces, malformed edits give `null`) 
 (value `@onchange`, Remove, Add with `AttributeParser.NormalizeKey`, values `CollapseWhitespace`d) re-read the rows,
 set the dot from `isDirty` and restart the pause.
 **Add attribute** (job 656): a mounted, unlocked note with no rows (once the mount's loads are in) shows
-`div.attribute-first` in the box's place: a text-link `button.attribute-first-button` (`aria-expanded`) that opens the
-box's add row (`input.attribute-new-key`/`-value`, `Add`, plus `button.attribute-first-cancel`) and focuses the name
+`div.attribute-first` in the box's place: a text-link `button.attribute-first-button` (`aria-expanded`;
+`--accent-strong` for contrast on light themes, the global `button:focus-visible` ring) that opens the box's add row (`input.attribute-new-key`/`-value`, `Add`, plus `button.attribute-first-cancel`) and focuses the name
 field. Cancel or `Escape` in a field closes the row, clears it and focuses the button; a mount, `ReloadAsync` or
 `ShowSavedAsync` closes it too. A successful add shows the box and focuses its `summary`; removing the last row
 focuses the button. A new block (`attrs` was empty) is `key:: value\n\n`: LF, plus one blank line so the body stays its
