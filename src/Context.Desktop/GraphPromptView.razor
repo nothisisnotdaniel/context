@@ -26,6 +26,7 @@
     internal IServiceProvider Services { get; set; } = null!;
 
     private PhotinoGraphPrompt Prompt { get; set; } = null!;
+    private volatile bool disposed;
 
     protected override void OnInitialized()
     {
@@ -33,11 +34,40 @@
         Prompt.Changed += Refresh;
     }
 
-    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+    // Raised from the start-up thread: skipped once disposed, and the fire-and-forget render observes its own failure.
+    private void Refresh()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        _ = RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (ObjectDisposedException)
+        {
+            // The window's renderer went away between the check and the render; nothing is left to show.
+        }
+        catch (InvalidOperationException)
+        {
+            // The component was taken off the page meanwhile.
+        }
+    }
 
     private void OpenDefault() => Prompt.Answer(GraphPromptChoice.OpenDefault);
 
     private void Quit() => Prompt.Answer(GraphPromptChoice.Quit);
 
-    public void Dispose() => Prompt.Changed -= Refresh;
+    public void Dispose()
+    {
+        disposed = true;
+        Prompt.Changed -= Refresh;
+    }
 }

@@ -541,7 +541,10 @@ internal sealed class GraphRegistry
     // default's and from each of the others' (a missing or unresolvable other is compared by its full path).
     private PathProblem CheckFolder(string path, IEnumerable<GraphEntry> others)
     {
-        if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) || path.Any(char.IsControl))
+        // A "." or ".." part is refused too: the checks below see the lexically normalised path, while the stores would
+        // open the stored one through any link before the "..".
+        if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) || path.Any(char.IsControl)
+            || path.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]).Any(p => p is "." or ".."))
         {
             return PathProblem.Relative;
         }

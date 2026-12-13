@@ -2076,6 +2076,7 @@ ul.search-pop-hits .line {
 .graph-row {
     align-items: baseline;
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     min-width: 0;
     padding: 2px 0;
@@ -2087,7 +2088,7 @@ ul.search-pop-hits .line {
 }
 
 .graph-row .graph-folder {
-    flex: 1 1 auto;
+    flex: 1 1 12em;
     min-width: 0;
 }
 

@@ -21,7 +21,9 @@ builds the stores, `DesktopState` (with `Graphs` and `ActiveGraph`), `DesktopAct
 `DataWatcher`, the screenshot watcher and `OpenRequestWatcher(appFolder)` on the graph root, and its owned objects are
 disposed after `app.Run()` (`GraphData`); `StartHotkeys` registers the hotkeys. `DesktopState` and `DesktopActions` are
 registered through factories that read the started `GraphData`. On success `StartData` runs before the window; on a
-failure the window shows `GraphPromptView` (`App.razor` gate, `PhotinoGraphPrompt`), a `Task.Run` waits for
+failure the window shows `GraphPromptView` (`App.razor` gate, `PhotinoGraphPrompt`; in the window because Photino
+has no window for a native message box before `app.Run()` and exits when its first window closes; both components
+skip `Changed` once disposed and catch a failed fire-and-forget render), a `Task.Run` waits for
 `GraphStart.Ask`, then `Quit` closes the window or `Open default` runs `StartData`, sets the title and starts the
 hotkeys on the window's thread and opens `Main`; an exception there goes to the crash log as `graph-start`. The crash
 log, the `DesktopStartup` lock, `OpenRequestWatcher` and `UpdateLog` stay on the app folder. The title is

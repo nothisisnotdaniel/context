@@ -3569,6 +3569,22 @@ public sealed class CliTests : IDisposable
         Assert.Equal(1, graphLauncher.Calls);
     }
 
+    // 666 AC-8 (review nit): with an unreadable graphs.json the saved choice is unknown, so even --graph default can't
+    // send the request; it is the fixed read error and nothing is written or started.
+    [Fact]
+    public void Graph_ItemOpen_UnreadableFile_DefaultRefused()
+    {
+        _ = TwoGraphs();
+        File.WriteAllText(Path.Combine(root, GraphRegistry.FileName), "{broken");
+        Dictionary<string, string> before = TreeSnapshot();
+
+        AssertError(RunGraph(null, "--graph", "default", "item", "3", "--open"), 1, "Can't read graphs.json.");
+        AssertError(RunGraph("default", "item", "3", "--open"), 1, "Can't read graphs.json.");
+
+        Assert.Equal(before, TreeSnapshot());
+        Assert.Equal(0, graphLauncher.Calls);
+    }
+
     // 666: the help names the graphs command and the --graph form.
     [Fact]
     public void Help_NamesGraphs()

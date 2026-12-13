@@ -21,7 +21,8 @@ Job 666: several data folders ("graphs"), one open at a time.
 - `Register(name, path)` refuses each of the following with a fixed text and leaves the registry unchanged:
   - an invalid, reserved or duplicate name;
   - a 21st graph;
-  - a relative path;
+  - a relative path, or one with a `.` or `..` part (the checks would see the normalised path while the stores open
+    the stored one through any link before the `..`);
   - a missing path, or a path that is not a folder;
   - a path that is itself a link;
   - a real path equal to, inside or around the real path of `default` or of any registered graph.

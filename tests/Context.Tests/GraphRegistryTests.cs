@@ -237,6 +237,8 @@ public sealed class GraphRegistryTests : IDisposable
             ("Default", Folder("x"), GraphRegistry.ReservedNameText),
             ("A", Folder("x"), GraphRegistry.DuplicateNameText),
             ("x", Path.Combine("relative", "x"), GraphRegistry.RelativeText),
+            ("x", Path.Combine(link, ".."), GraphRegistry.RelativeText),
+            ("x", Path.Combine(graphs, ".", "x"), GraphRegistry.RelativeText),
             ("x", Path.Combine(graphs, "missing"), GraphRegistry.MissingText),
             ("x", file, GraphRegistry.NotFolderText),
             ("x", link, GraphRegistry.LinkText),
@@ -313,6 +315,22 @@ public sealed class GraphRegistryTests : IDisposable
         File.WriteAllText(a, "x");
         GraphResolution notFolder = registry.Resolve("a", null);
         Assert.Equal((GraphResolveKind.Failed, GraphRegistry.NotFolderReason), (notFolder.Kind, notFolder.Reason));
+    }
+
+    // AC-6 (review nit): a stored path with a ".." part fails its open check, so the stores never open a path through a
+    // link the checks didn't see.
+    [Fact]
+    public void Resolve_StoredDotDotPath_Fails()
+    {
+        string target = Folder("target");
+        Directory.CreateDirectory(Path.Combine(target, "x"));
+        string link = Path.Combine(graphs, "link");
+        Directory.CreateSymbolicLink(link, Path.Combine(target, "x"));
+        WriteFile(Json("a", ("a", Path.Combine(link, ".."))));
+
+        GraphResolution opened = Registry().Resolve(null, null);
+
+        Assert.Equal((GraphResolveKind.Failed, GraphRegistry.RelativeReason, null), (opened.Kind, opened.Reason, opened.Root));
     }
 
     // AC-6: the default graph's folder may be a link; overlap compares its real path.

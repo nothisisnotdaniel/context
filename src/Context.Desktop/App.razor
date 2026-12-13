@@ -16,6 +16,7 @@ else
 
 @code {
     private PhotinoGraphPrompt? prompt;
+    private volatile bool disposed;
 
     /// <summary>Gives the start-up graph prompt when Program registered one.</summary>
     [Inject]
@@ -30,10 +31,36 @@ else
         }
     }
 
-    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+    // Raised from the start-up thread: skipped once disposed, and the fire-and-forget render observes its own failure.
+    private void Refresh()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        _ = RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (ObjectDisposedException)
+        {
+            // The window's renderer went away between the check and the render; nothing is left to show.
+        }
+        catch (InvalidOperationException)
+        {
+            // The component was taken off the page meanwhile.
+        }
+    }
 
     public void Dispose()
     {
+        disposed = true;
         if (prompt is not null)
         {
             prompt.Changed -= Refresh;
