@@ -49,7 +49,7 @@ internal sealed class ProStatus
 }
 
 /// <summary>
-/// The one Suite Pro gate (a port of Times' <c>Pro</c>). <see cref="IsUnlocked"/> is true exactly when the licence
+/// The one Context Pro gate (first ported from Times' <c>Pro</c>). <see cref="IsUnlocked"/> is true exactly when the licence
 /// store holds a key that verifies against the public-key table, is not revoked, and whose updates-until date is on or
 /// after this build's date. It never reads the activation file and never touches the network. The store is read once
 /// and the status cached until <see cref="Forget"/> (called by <c>DesktopActions</c> after an activate or remove), so a
@@ -126,8 +126,8 @@ internal sealed class Pro
         }
     }
 
-    /// <summary>The one line a locked Pro feature shows (plain text): what Pro is.</summary>
-    public static string LockedHint(string feature) => $"{feature} needs Suite Pro, the licence for Times and Context.";
+    /// <summary>The one line a locked Pro feature shows (plain text): that it needs Context Pro.</summary>
+    public static string LockedHint(string feature) => $"{feature} needs Context Pro.";
 
     private ProStatus ReadStatus()
     {

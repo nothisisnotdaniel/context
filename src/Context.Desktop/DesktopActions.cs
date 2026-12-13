@@ -1300,7 +1300,7 @@ internal sealed class DesktopActions
     public Task<ActionResult> RemoveRepository(string folder) => Run(() => RemoveRepositoryNow(folder));
 
     /// <summary>
-    /// Activates Suite Pro (job 367): the key is trimmed, verified against this build's table and revocations, written
+    /// Activates Context Pro (job 367): the key is trimmed, verified against this build's table and revocations, written
     /// to the licence store and then to <c>activation.json</c>. Refused with nothing stored: empty
     /// (<see cref="DesktopText.ProEmptyKeyText"/>), a key that does not verify (<see cref="DesktopText.ProKeyRefusedText"/>
     /// with the fixed reason), an OS without a store and the store's own refusal (the shared <c>dotnet</c> host). A
@@ -1310,10 +1310,22 @@ internal sealed class DesktopActions
     public Task<ActionResult> ActivatePro(string key) => Run(() => ActivateProNow(key), refresh: false);
 
     /// <summary>
-    /// Removes the Suite Pro licence (job 367): the stored key, then <c>activation.json</c>. Needs a
-    /// <see cref="Confirmation"/>. No refresh.
+    /// Removes the Context Pro licence (job 367): the stored key, then (job 634) the old licence item when the state
+    /// has one, so the next start's <see cref="MovePro"/> does not bring it back (a failure there is ignored and does
+    /// not change the text), then <c>activation.json</c>. Needs a <see cref="Confirmation"/>. No refresh.
     /// </summary>
     public Task<ActionResult> RemovePro(Confirmation? confirmation) => Run(() => RemoveProNow(confirmation), refresh: false);
+
+    /// <summary>
+    /// The one-time move of the licence key from the old licence item to the Context Pro item (job 634), called only by
+    /// <c>Program.cs</c> at start, before the todo marker conversion: <see cref="LicenceMove.Run"/> from
+    /// <see cref="DesktopState.OldLicenceStore"/> into the gate's store, then <see cref="Pro.Forget"/> when a write may
+    /// have happened. Done when the key moved, Done/<see cref="ActionReason.Unchanged"/> when there was nothing to move
+    /// (no old store, an unsupported store, an empty old item, a key already in place),
+    /// Failed/<see cref="ActionReason.WriteFailed"/> when the move failed or was refused (the old item is kept). No
+    /// text, no status line. Never refreshes or throws.
+    /// </summary>
+    public Task<ActionResult> MovePro() => Run(MoveProNow, refresh: false);
 
     /// <summary>The name of today's daily note (<see cref="DailyNote.NameFor"/>), by the injected local clock.</summary>
     public string DailyNoteName() => DailyNoteName(DateOnly.FromDateTime(localNow()));
@@ -4966,6 +4978,8 @@ internal sealed class DesktopActions
             pro.Forget();
         }
 
+        RemoveOldLicence();
+
         try
         {
             state.ActivationFile?.Delete();
@@ -4980,6 +4994,48 @@ internal sealed class DesktopActions
         return removed
             ? new ActionResult(ActionKind.Done, ActionReason.None, DesktopText.ProRemovedText)
             : new ActionResult(ActionKind.Done, ActionReason.Unchanged, DesktopText.ProNothingToRemoveText);
+    }
+
+    // Job 634: also clears the old licence item, so a removed licence is not moved back at the next start. Best effort:
+    // a failure leaves the old item and never changes the result.
+    private void RemoveOldLicence()
+    {
+        try
+        {
+            if (state.OldLicenceStore is { IsSupported: true } old)
+            {
+                old.Delete();
+            }
+        }
+        catch (Exception)
+        {
+            // The result is about the current item; the old one stays until the next remove.
+        }
+    }
+
+    private ActionResult MoveProNow()
+    {
+        if (state.OldLicenceStore is not { } old)
+        {
+            return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+        }
+
+        Pro pro = state.Pro;
+        LicenceMoveOutcome outcome = LicenceMove.Run(pro.Store, old);
+        switch (outcome)
+        {
+            case LicenceMoveOutcome.Moved:
+            case LicenceMoveOutcome.MovedOldKept:
+                pro.Forget();
+                return new ActionResult(ActionKind.Done, ActionReason.None, string.Empty);
+            case LicenceMoveOutcome.Failed:
+                pro.Forget();
+                return new ActionResult(ActionKind.Failed, ActionReason.WriteFailed, string.Empty);
+            case LicenceMoveOutcome.Refused:
+                return new ActionResult(ActionKind.Failed, ActionReason.WriteFailed, string.Empty);
+            default:
+                return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+        }
     }
 
     private ActionResult RemoveRepositoryNow(string folder)

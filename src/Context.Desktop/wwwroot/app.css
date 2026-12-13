@@ -11,7 +11,7 @@
     --todo-text: var(--text);
     --grey: #6e6e73;
     --red: #d70015;
-    /* 367: a warning that is not an error (a Suite Pro licence that does not cover this build); 4.5:1 or more. */
+    /* 367: a warning that is not an error (a Context Pro licence that does not cover this build); 4.5:1 or more. */
     --yellow: #8a6100;
     --background: #ffffff;
     --panel: #f5f5f7;
@@ -3667,7 +3667,7 @@ ul.search-pop-hits mark {
     white-space: nowrap;
 }
 
-/* 367: the Suite Pro section of Settings and the locked hint of a Pro feature. */
+/* 367: the Context Pro section of Settings and the locked hint of a Pro feature. */
 .pro-entry {
     display: flex;
     flex-wrap: wrap;

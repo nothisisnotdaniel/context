@@ -21,8 +21,8 @@ internal sealed class LicenceActivation
 }
 
 /// <summary>
-/// <c>&lt;ApplicationData&gt;/SuitePro/activation.json</c>, shared with Times (a port of Times'
-/// <c>src/Times/LicenceActivationFile.cs</c>, byte for byte the same format):
+/// <c>&lt;ApplicationData&gt;/SuitePro/activation.json</c>, the Context Pro activation file (the folder keeps its old
+/// name, job 634; a port of Times' <c>src/Times/LicenceActivationFile.cs</c>, byte for byte the same format):
 /// <c>{"format":1,"licenceId":…,"licensee":…,"updatesUntil":"yyyy-MM-dd"}</c>. Off Windows the folder is
 /// <c>0700</c> and the file <c>0600</c>, both made through <see cref="PrivateFile"/>. It is written to a temp file and
 /// moved into place, and read through <see cref="BoundedFile"/> with a 4 KiB cap. The folder is a sibling of the
