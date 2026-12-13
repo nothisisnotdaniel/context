@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -9,8 +8,7 @@ namespace Context.Tests;
 
 // Job 284: the committed icon files, their place in the build output, the window icon lookup and its use in Program.cs;
 // job 653: the rendered book colours; job 655: the book artwork (light and dark SVG) and its rendered colours; job 663:
-// the folded book redrawn as filled shapes that share their outlines (no stacked strokes, no stray corner), with the
-// front cover's outline curving round its top-left corner and running on down its left side, parting it from the spine.
+// the white outline along the front cover's top edge.
 public sealed class AppIconTests
 {
     private const string AssetsFolder = "src/Context.Desktop/Assets";
@@ -187,24 +185,7 @@ public sealed class AppIconTests
         AssertPlainBookSvg(LoadSvg("context-icon.svg"), "#ffffff");
     }
 
-    // 663 AC-1: the tile and exactly the seven filled shapes of the folded book, in order: the black outer edge, the
-    // white gap and the black back (folded top and cover in one shape), the white page, then the front cover's top
-    // outline (black band, and the white gap that also runs down its left side) and the bookmark; each path has only an id, a d and a fill (no stroke,
-    // transform, class or style).
-    [Fact]
-    public void Svg_HasTheTileAndTheFilledBookShapes()
-    {
-        XElement root = LoadSvg("context-icon.svg");
-
-        Assert.Equal(["rect", .. Enumerable.Repeat("path", 7)], root.Elements().Select(e => e.Name.LocalName));
-        Assert.Equal(8, root.Descendants().Count());
-        AssertFilledPaths(
-            Paths(root),
-            ["edge", "gap", "back", "page", "cover-edge", "cover-gap", "bookmark"],
-            ["#111111", "#ffffff", "#111111", "#ffffff", "#111111", "#ffffff", "#e6007e"]);
-    }
-
-    // 655 AC-2, 663: the magenta bookmark and a #111111 book; no path has a stroke; none of the old marks' colours.
+    // 655 AC-2: the magenta bookmark, a #111111 body and outline; none of the old marks' colours.
     [Fact]
     public void Svg_UsesTheBookColours_AndNoneOfTheOldMarks()
     {
@@ -213,7 +194,7 @@ public sealed class AppIconTests
 
         Assert.Contains(paths, p => Is(p, "fill", "#e6007e"));
         Assert.Contains(paths, p => Is(p, "fill", "#111111"));
-        Assert.DoesNotContain(paths, p => p.Attribute("stroke") is not null);
+        Assert.Contains(paths, p => Is(p, "stroke", "#111111"));
         string[] old = ["#3d74f2", "#1d3a9c", "#ffb627", "#F5F5F7"];
         foreach (XAttribute attribute in root.DescendantsAndSelf().SelectMany(e => e.Attributes()))
         {
@@ -224,156 +205,70 @@ public sealed class AppIconTests
         }
     }
 
-    // 655 AC-3, 663 AC-3: the dark variant: the same plain structure on a #1c1c1e tile, then the white outline shape
-    // (filled, no stroke), the back and page, the front cover's white outline and the bookmark.
+    // 655 AC-3: the dark variant: the same plain structure on a #1c1c1e tile, the bookmark and a white outline.
     [Fact]
     public void DarkSvg_IsTheBookOnADarkTile_WithAWhiteOutline()
     {
         XElement root = LoadSvg("context-icon-dark.svg");
         AssertPlainBookSvg(root, "#1c1c1e");
 
-        Assert.Equal(["rect", .. Enumerable.Repeat("path", 5)], root.Elements().Select(e => e.Name.LocalName));
-        Assert.Equal(6, root.Descendants().Count());
-        AssertFilledPaths(
-            Paths(root),
-            ["outline", "back", "page", "cover-outline", "bookmark"],
-            ["#ffffff", "#111111", "#ffffff", "#ffffff", "#e6007e"]);
+        List<XElement> paths = Paths(root);
+        Assert.Contains(paths, p => Is(p, "fill", "#e6007e"));
+        Assert.Contains(paths, p => Is(p, "stroke", "#ffffff"));
     }
 
-    // 655 AC-4, 663 AC-3: both variants share the back, page and bookmark in every attribute.
-    [Theory]
-    [InlineData("back")]
-    [InlineData("page")]
-    [InlineData("bookmark")]
-    public void Svgs_ShareTheBackPageAndBookmark(string id)
+    // 655 AC-4, 663: both variants share the page top, the body and the bookmark in every attribute; between the body
+    // and the bookmark each has the cover's top outline (white, no stroke), whose height differs with the file's outline.
+    [Fact]
+    public void Svgs_ShareTheBookPageSlotAndBookmark()
     {
-        XElement light = Assert.Single(Paths(LoadSvg("context-icon.svg")), p => (string?)p.Attribute("id") == id);
-        XElement dark = Assert.Single(Paths(LoadSvg("context-icon-dark.svg")), p => (string?)p.Attribute("id") == id);
+        List<XElement> light = Paths(LoadSvg("context-icon.svg"));
+        List<XElement> dark = Paths(LoadSvg("context-icon-dark.svg"));
+        Assert.True(light.Count >= 4 && dark.Count >= 4, "fewer than four paths");
 
-        Assert.Equal(Attributes(light), Attributes(dark));
+        foreach (Index i in new Index[] { ^4, ^3, ^1 })
+        {
+            Assert.Equal(Attributes(light[i]), Attributes(dark[i]));
+        }
+
+        Assert.True(Is(light[^4], "fill", "#ffffff") && Is(light[^4], "stroke", "#111111"), "the page top");
+        Assert.True(Is(light[^3], "fill", "#111111"), "the body");
+        Assert.True(Is(light[^1], "fill", "#e6007e"), "the bookmark");
+        Assert.True(Is(light[^2], "fill", "#ffffff") && light[^2].Attribute("stroke") is null, "the light top outline");
+        Assert.True(Is(dark[^2], "fill", "#ffffff") && dark[^2].Attribute("stroke") is null, "the dark top outline");
     }
 
-    // 663 AC-2: every d holds only path commands, whole numbers, spaces and commas. The outlines are the book grown
-    // evenly: the back's left, right and bottom lie at x 256, x 768 and y 824, the edge 48 further out, the gap 22 and
-    // the dark outline 26. The front cover's outline bands run at the same distances above the cover's top (y 360):
-    // black from 312, white from 338 (dark: white from 334); on the right they reach the book's own bands. The black
-    // band stops at y 416; the white one runs on down the cover's left side and closes inside the book's bottom white
-    // gap (x 250 at the left, y 832 at the bottom).
+    // 663: the cover's top outline is a white band as high as the file's outline (light 22, dark 26) from y 338 under
+    // the page, joining the outline round the cover's top-right corner on the right and ending in a round cap before the
+    // spine on the left: its cap starts at x 285, 26 right of the cover's left side (x 259), like the outline's black edge.
     [Theory]
-    [InlineData("context-icon.svg", "back", 256, 768, -1, 824)]
-    [InlineData("context-icon.svg", "edge", 208, 816, -1, 872)]
-    [InlineData("context-icon.svg", "gap", 234, 790, -1, 846)]
-    [InlineData("context-icon.svg", "cover-edge", 256, 816, 312, 416)]
-    [InlineData("context-icon.svg", "cover-gap", 250, 790, 338, 832)]
-    [InlineData("context-icon-dark.svg", "back", 256, 768, -1, 824)]
-    [InlineData("context-icon-dark.svg", "outline", 230, 794, -1, 850)]
-    [InlineData("context-icon-dark.svg", "cover-outline", 250, 794, 334, 832)]
-    public void Svg_PathDataIsWholeNumbers_AndTheOutlinesAreTheBookGrownEvenly(
-        string name,
-        string id,
-        int left,
-        int right,
-        int top,
-        int bottom)
+    [InlineData("context-icon.svg",
+        "M 296 338 H 687.5 A 10 10 0 0 0 697.5 328 V 310 H 711 Q 775 310 775 374 V 416 H 767 A 56 56 0 0 0 711 360 H 296 A 11 11 0 0 1 296 338 Z")]
+    [InlineData("context-icon-dark.svg",
+        "M 298 338 H 687.5 A 10 10 0 0 0 697.5 328 V 310 H 711 Q 775 310 775 374 V 420 H 767 A 56 56 0 0 0 711 364 H 298 A 13 13 0 0 1 298 338 Z")]
+    public void Svg_TheCoverTopOutline_StopsBeforeTheSpine(string name, string d)
     {
         List<XElement> paths = Paths(LoadSvg(name));
-        foreach (XElement path in paths)
-        {
-            Assert.Matches(@"^[MmLlHhVvCcSsQqTtAaZz0-9 ,]+$", (string)path.Attribute("d")!);
-        }
 
-        XElement shape = Assert.Single(paths, p => (string?)p.Attribute("id") == id);
-        (int minX, int maxX, int minY, int maxY) = Extents((string)shape.Attribute("d")!);
-        Assert.Equal((left, right, bottom), (minX, maxX, maxY));
-
-        // A cover band's top is a straight side that ends on such points; the back's top is the slanted fold, whose
-        // arcs reach above their end points (-1: not checked).
-        if (top >= 0)
-        {
-            Assert.Equal(top, minY);
-        }
+        Assert.Equal(d, (string?)paths[^2].Attribute("d"));
     }
 
-    // 663 AC-4, AC-5: in the 512 px PNG the black edge's left side is one straight line from the folded top down to
-    // the bottom corner (no stray step at the cover's top-left corner, as the job 655 icon had), the black lies inside
-    // the edge shape at half scale, and 3 px inside each corner of its bounding box is light (rounded corners).
+    // 663: in the 512 px PNG, going down at x 175 (left of the bookmark) the white page, a black band, the white top
+    // outline and the black cover follow each other; at the outline's height the spine (x 136) is black and the book's
+    // left white gap (x 124) light, and on the right the outline joins the white gap round the cover's corner.
     [Fact]
-    public void Png_TheBookHasAStraightLeftEdge_AndRoundedCorners()
-    {
-        TestPng image = TestPng.Decode(ReadAsset("Context.png"));
-        (int left, int top, int right, int bottom) = NearBlackBox(image);
-
-        Assert.InRange(left, 102, 106);
-        Assert.InRange(right, 406, 410);
-        Assert.InRange(bottom, 430, 434);
-        Assert.InRange(top, 70, 82);
-        for (int y = 150; y <= 375; y++)
-        {
-            int first = 0;
-            while (first < image.Width && !IsNearBlack(image.Pixel(first, y)))
-            {
-                first++;
-            }
-
-            Assert.True(Math.Abs(first - left) <= 1, "row " + y + " starts its black at x " + first + ", not " + left);
-        }
-
-        (int X, int Y)[] corners = [(left + 3, top + 3), (right - 3, top + 3), (left + 3, bottom - 3), (right - 3, bottom - 3)];
-        foreach ((int x, int y) in corners)
-        {
-            (byte r, byte g, byte b, byte _) = image.Pixel(x, y);
-            Assert.True(r >= 200 && g >= 200 && b >= 200, "the corner at " + x + "," + y + " is " + r + "/" + g + "/" + b);
-        }
-    }
-
-    // 663 (rounds 1c, 1e): in the 512 px PNG, going down at x 175 (left of the bookmark), the white page is followed
-    // by the front cover's black band and curved white gap before the black cover, so it is set apart from the page.
-    [Fact]
-    public void Png_TheFrontCoverIsOutlinedAboveAsWell()
+    public void Png_TheCoverTopOutline_RunsUnderThePage_AndStopsBeforeTheSpine()
     {
         TestPng image = TestPng.Decode(ReadAsset("Context.png"));
 
-        Assert.True(IsLight(image.Pixel(175, 150)), "no white page at 175,150");
-        Assert.True(IsNearBlack(image.Pixel(175, 162)), "no black band above the cover at 175,162");
-        Assert.True(IsLight(image.Pixel(175, 174)), "no white gap above the cover at 175,174");
-        Assert.True(IsNearBlack(image.Pixel(175, 190)), "no black cover at 175,190");
-    }
-
-    // 663 (round 1f): the front cover's white outline curves round its rounded top-left corner (centre 360,416) and runs
-    // on down its left side (x 282-304, dark 278-304) to the book's bottom white gap, parting the cover from the spine
-    // (the black strip from x 256). The spine ends in a half circle where the book's bottom-left corner starts (y 768),
-    // and the cover's bottom-left corner is rounded like its others. The black band stops at y 416 on the book's black.
-    [Theory]
-    [InlineData("context-icon.svg", "cover-edge", "M 256,416 A 104 104 0 0 1 360,312 L", "A 78 78 0 0 0 282,416 Z")]
-    [InlineData("context-icon.svg", "cover-gap", "M 256,768 A 13 13 0 0 0 282,768 L 282,416 A 78 78 0 0 1 360,338 L",
-        "A 56 56 0 0 0 304,416 L 304,768 A 56 56 0 0 0 360,824 L 360,832 L 304,832 L 262,812 L 250,780 Z")]
-    [InlineData("context-icon-dark.svg", "cover-outline", "M 256,768 A 11 11 0 0 0 278,768 L 278,416 A 82 82 0 0 1 360,334 L",
-        "A 56 56 0 0 0 304,416 L 304,768 A 56 56 0 0 0 360,824 L 360,832 L 304,832 L 262,812 L 250,780 Z")]
-    public void Svg_TheCoverOutline_CurvesRoundTheCorner_AndRunsDownToTheSpine(string name, string id, string start, string end)
-    {
-        XElement shape = Assert.Single(Paths(LoadSvg(name)), p => (string?)p.Attribute("id") == id);
-        string d = (string)shape.Attribute("d")!;
-
-        Assert.StartsWith(start, d, StringComparison.Ordinal);
-        Assert.EndsWith(end, d, StringComparison.Ordinal);
-    }
-
-    // 663 (round 1f): in the 512 px PNG the cover's white gap runs round the top-left corner and on down the cover's
-    // left side, with the black spine between it and the book's left white gap; the spine ends in a round end and the
-    // cover's bottom-left corner is rounded.
-    [Fact]
-    public void Png_TheCoverOutline_RunsDownToTheSpine()
-    {
-        TestPng image = TestPng.Decode(ReadAsset("Context.png"));
-
-        Assert.True(IsLight(image.Pixel(156, 184)), "no curved white gap at the corner, 156,184");
-        Assert.True(IsLight(image.Pixel(146, 300)), "the white gap does not run down the cover's left side at 146,300");
-        Assert.True(IsNearBlack(image.Pixel(134, 300)), "no black spine at 134,300");
-        Assert.True(IsLight(image.Pixel(122, 300)), "no left white band at 122,300");
-        Assert.True(IsNearBlack(image.Pixel(134, 378)), "the spine ends too early at 134,378");
-        Assert.True(IsLight(image.Pixel(134, 395)), "the spine does not end at 134,395");
-        Assert.True(IsLight(image.Pixel(155, 409)), "the cover's bottom-left corner is not rounded at 155,409");
-        Assert.True(IsNearBlack(image.Pixel(170, 400)), "no black cover at 170,400");
+        Assert.True(IsLight(image.Pixel(175, 148)), "no white page at 175,148");
+        Assert.True(IsNearBlack(image.Pixel(175, 160)), "no black band under the page at 175,160");
+        Assert.True(IsLight(image.Pixel(175, 172)), "no white top outline at 175,172");
+        Assert.True(IsNearBlack(image.Pixel(175, 190)), "no black cover under the outline at 175,190");
+        Assert.True(IsNearBlack(image.Pixel(136, 172)), "the outline runs into the spine at 136,172");
+        Assert.True(IsLight(image.Pixel(124, 172)), "no left white gap at 124,172");
+        Assert.True(IsLight(image.Pixel(380, 172)), "the outline does not reach the right side at 380,172");
+        Assert.True(IsNearBlack(image.Pixel(380, 205)), "no black cover under the right end at 380,205");
     }
 
     // 653 AC-3, 655 AC-5, 663 AC-6: the 512 px PNG and the 16 and 32 px .ico entries were made from the book: pink
@@ -422,13 +317,32 @@ public sealed class AppIconTests
         Assert.Equal(0, blue);
     }
 
-    // 653 AC-4, 663 AC-6: the 512 px PNG shows the white page and gap inside the book's bounding box (of the
+    // 653 AC-4, 655 AC-5: the 512 px PNG shows the white page slot and gap inside the book's bounding box (of the
     // near-black pixels).
     [Fact]
     public void Png_HasAWhitePageSlotInsideTheBook()
     {
         TestPng image = TestPng.Decode(ReadAsset("Context.png"));
-        (int left, int top, int right, int bottom) = NearBlackBox(image);
+        int left = int.MaxValue;
+        int top = int.MaxValue;
+        int right = -1;
+        int bottom = -1;
+        for (int y = 0; y < image.Height; y++)
+        {
+            for (int x = 0; x < image.Width; x++)
+            {
+                (byte r, byte g, byte b, byte a) = image.Pixel(x, y);
+                if (a >= 128 && r <= 40 && g <= 40 && b <= 40)
+                {
+                    left = Math.Min(left, x);
+                    top = Math.Min(top, y);
+                    right = Math.Max(right, x);
+                    bottom = Math.Max(bottom, y);
+                }
+            }
+        }
+
+        Assert.True(right >= 0, "Context.png has no near-black pixel");
         int white = 0;
         for (int y = top; y <= bottom; y++)
         {
@@ -468,58 +382,6 @@ public sealed class AppIconTests
             root.Descendants(),
             e => e.Name.LocalName is "linearGradient" or "radialGradient" or "text" or "defs" or "image" or "style");
         Assert.DoesNotContain(root.DescendantsAndSelf(), e => e.Attribute("class") is not null);
-    }
-
-    // The paths in order with the given ids and fills, each with only an id, a d and a fill.
-    private static void AssertFilledPaths(List<XElement> paths, string[] ids, string[] fills)
-    {
-        Assert.Equal(ids, paths.Select(p => (string?)p.Attribute("id")));
-        for (int i = 0; i < ids.Length; i++)
-        {
-            Assert.True(Is(paths[i], "fill", fills[i]), ids[i] + " fills " + (string?)paths[i].Attribute("fill"));
-            Assert.Equal(["id", "d", "fill"], paths[i].Attributes().Select(a => a.Name.LocalName));
-        }
-    }
-
-    // The x and y extents of the end points of a path written with absolute M, L, A and Z only: each end point is an
-    // x,y pair with a comma, and an arc's radii and flags are written with spaces only, so they are not read as pairs.
-    // The book's straight left, right and bottom sides end on such points, so these extents are the shape's there.
-    private static (int MinX, int MaxX, int MinY, int MaxY) Extents(string d)
-    {
-        Assert.DoesNotMatch("[a-zHhVvCcSsQqTt]", d);
-        List<(int X, int Y)> points =
-        [
-            .. Regex.Matches(d, @"(\d+),(\d+)").Select(m => (
-                int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture),
-                int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture))),
-        ];
-        Assert.NotEmpty(points);
-        return (points.Min(p => p.X), points.Max(p => p.X), points.Min(p => p.Y), points.Max(p => p.Y));
-    }
-
-    // The bounding box of the near-black pixels (alpha >= 128, r, g and b <= 40).
-    private static (int Left, int Top, int Right, int Bottom) NearBlackBox(TestPng image)
-    {
-        int left = int.MaxValue;
-        int top = int.MaxValue;
-        int right = -1;
-        int bottom = -1;
-        for (int y = 0; y < image.Height; y++)
-        {
-            for (int x = 0; x < image.Width; x++)
-            {
-                if (IsNearBlack(image.Pixel(x, y)))
-                {
-                    left = Math.Min(left, x);
-                    top = Math.Min(top, y);
-                    right = Math.Max(right, x);
-                    bottom = Math.Max(bottom, y);
-                }
-            }
-        }
-
-        Assert.True(right >= 0, "the image has no near-black pixel");
-        return (left, top, right, bottom);
     }
 
     private static bool IsNearBlack((byte R, byte G, byte B, byte A) pixel) =>
