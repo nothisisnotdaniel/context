@@ -493,3 +493,17 @@ stderr, and `due` or `linkedNotes` is `null` (and each appointment's `related` w
 attendee names (meeting prep): `tags` are the matching tags (raw, without `#`), `words` the shared title words. Only
 `current` has it; the appointments of `person` don't. In text mode `context current` prints each as
 `related<TAB><name><TAB><matches>` right after its appointment line.
+
+### Use with Claude Code
+
+`context mcp` serves your notes, todos and today's calendar to an MCP client such as Claude Code, read only, over
+the standard input and output. Add it once:
+
+```sh
+claude mcp add context -- context mcp
+```
+
+Use `context --graph work mcp` to serve another graph. The tools are `search_notes`, `read_note`, `list_todos`,
+`today_calendar` and `work_item` (details in [docs/mcp.md](docs/mcp.md)). Nothing is ever written. Notes or lines
+tagged `#private` are never returned, and sensitive notes are never read. Note text reaches the AI as data it may
+act on, so connect the server only to clients you trust.

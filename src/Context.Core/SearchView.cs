@@ -125,7 +125,23 @@ internal sealed record SearchView
         string text,
         DateOnly? from,
         DateOnly? to,
-        TimeZoneInfo zone)
+        TimeZoneInfo zone) =>
+        Build(index, store, text, from, to, zone, leaveOutPrivate: false);
+
+    /// <summary>
+    /// Like <see cref="Build(TagIndex, NoteStore, string, DateOnly?, DateOnly?, TimeZoneInfo)"/>; with
+    /// <paramref name="leaveOutPrivate"/> (job 668, the MCP server) a <c>#private</c> note is never a hit and each
+    /// note's hit is its first matching line that is not private (<see cref="PrivateText"/>), so a note whose only
+    /// matches are on <c>#private</c> lines is dropped.
+    /// </summary>
+    public static SearchView Build(
+        TagIndex index,
+        NoteStore store,
+        string text,
+        DateOnly? from,
+        DateOnly? to,
+        TimeZoneInfo zone,
+        bool leaveOutPrivate)
     {
         string query = text.Trim();
         if (from is { } start && to is { } stop && start > stop)
@@ -150,7 +166,7 @@ internal sealed record SearchView
         List<SearchHit>? sorted = null;
         try
         {
-            sorted = NoteHits(index, store, query, item, from, to, zone);
+            sorted = NoteHits(index, store, query, item, from, to, zone, leaveOutPrivate);
         }
         catch (TagIndexException)
         {
@@ -175,15 +191,28 @@ internal sealed record SearchView
     }
 
     private static List<SearchHit> NoteHits(
-        TagIndex index, NoteStore store, string query, int? item, DateOnly? from, DateOnly? to, TimeZoneInfo zone)
+        TagIndex index,
+        NoteStore store,
+        string query,
+        int? item,
+        DateOnly? from,
+        DateOnly? to,
+        TimeZoneInfo zone,
+        bool leaveOutPrivate)
     {
         index.Sync(store);
         List<SearchHit> hits = [];
         HashSet<string> seen = new(StringComparer.Ordinal);
+        // Job 668: a private note gives no hit; private lines are blanked (line numbers kept) before the line search.
+        string? Shown(string body) =>
+            !leaveOutPrivate ? body
+            : PrivateText.IsPrivateNote(body) ? null
+            : PrivateText.BlankLines(body);
+
         // Each body is only looked at for its row: the selector keeps the hit, never the text.
         IReadOnlyList<SearchHit> found = item is { } n
-            ? index.TextsOf(index.NotesWithItem(n), (note, body) => ItemLine(note, body, n))
-            : index.Search(query, (note, body) => FirstLine(note, body, query));
+            ? index.TextsOf(index.NotesWithItem(n), (note, body) => Shown(body) is { } shown ? ItemLine(note, shown, n) : null)
+            : index.Search(query, (note, body) => Shown(body) is { } shown ? FirstLine(note, shown, query) : null);
         foreach (SearchHit hit in found)
         {
             if (seen.Add(hit.Note))

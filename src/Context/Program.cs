@@ -16,4 +16,7 @@ return new Cli(
 {
     // Job 666: the graph variable is read here, so Cli itself reads no environment.
     GraphVariable = Environment.GetEnvironmentVariable("CONTEXT_GRAPH"),
+    // Job 668: `context mcp` serves MCP over the standard streams; nothing else is written to stdout meanwhile.
+    Mcp = new StdioMcpHost(
+        Console.OpenStandardInput(), Console.OpenStandardOutput(), Today, TimeZoneInfo.Local, new GitCommitLog()),
 }.Run(args);

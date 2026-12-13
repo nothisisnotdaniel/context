@@ -90,7 +90,9 @@ graph is not the saved one. The open request and the running lock stay in the ap
 - Settings' *Graphs* section is described in [desktop-pages.md](desktop-pages.md).
 - Switching needs a restart: `Switch and close` saves the choice and closes the window through `CloseGuard`.
 
-## MCP server (not built yet)
+## MCP server
 
-The MCP server (#106) will take a graph the same way, with a leading `--graph <name>` in its start command (then
-`CONTEXT_GRAPH`, then the saved choice), resolved once at start through `GraphRegistry.Resolve`.
+The MCP server (`context [--graph <name>] mcp`, job 668) takes a graph the same way as every command: `--graph
+<name>`, then `CONTEXT_GRAPH`, then the saved choice, then `default`, resolved once at start through
+`GraphRegistry.Resolve`. Its tools always read that root; a `graph` argument in a tool call is ignored. See
+[mcp.md](mcp.md).

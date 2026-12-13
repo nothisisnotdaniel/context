@@ -34,7 +34,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   that changes what one of them prints or does updates it and its tests.
 - **Stack:** .NET 10 (`net10.0`), C# with nullable reference types and implicit usings on. `Microsoft.Data.Sqlite`
   10.0.14 for `context.db` (referenced by `Context.Core` only; it reaches the command-line tool and the desktop
-  through the project reference). The command-line tool has no package of its own. Tests: xUnit.
+  through the project reference). The command-line tool's only package is `ModelContextProtocol.Core` 2.4.1
+  (Apache-2.0, the official MCP SDK for `context mcp`, see [docs/mcp.md](docs/mcp.md)). Tests: xUnit.
   Desktop: `Photino.Blazor` 4.0.13 (Apache-2.0; Blazor in the OS web view: WebView2 / WKWebView), `Context.Desktop`
   only; its tests use `bunit` 2.13.3 and `Jint` 4.17.0 (BSD-2, test project only; runs the editor bundle).
   The desktop tests pin `Microsoft.Extensions.Validation` 10.0.16 directly (security fix GHSA-rqwp-67g9-2w53 of
@@ -189,6 +190,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/note-history.md](docs/note-history.md): note versions and the history panel.
   - [docs/context-pro.md](docs/context-pro.md): the Context Pro licence.
   - [docs/cli.md](docs/cli.md): any `context` command, its output, options and exit codes.
+  - [docs/mcp.md](docs/mcp.md): `context mcp`, the read-only MCP server: tools, `#private` filter, client setup.
   - [docs/graphs.md](docs/graphs.md): graphs (several data folders): `graphs.json`, precedence, checks, desktop start.
   - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI and the release
     workflow.

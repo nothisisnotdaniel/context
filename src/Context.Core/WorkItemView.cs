@@ -162,7 +162,28 @@ internal sealed record WorkItemView
         CalendarFeed? feed,
         IReadOnlyList<string> repositories,
         ICommitLog commitLog,
-        int item)
+        int item) =>
+        Build(index, store, todos, calendar, feed?.ReadCache(), repositories, commitLog, item, leaveOutPrivate: false);
+
+    /// <summary>
+    /// Like the other overload, but the feed comes as its cached text <paramref name="feedCache"/> (job 668:
+    /// <c>CalendarStore.ReadText</c> of <see cref="CalendarFeed.CacheFileName"/>; <c>null</c> for none), so no
+    /// <see cref="CalendarFeed"/> and no handler is needed and no request can be made. With
+    /// <paramref name="leaveOutPrivate"/> (the MCP server) nothing private reaches the page (<see cref="PrivateText"/>):
+    /// a note is listed only when it is not private and a <c>#&lt;n&gt;</c> reference stands on one of its other
+    /// lines, its people come from those lines only, and a todo with a <c>#private</c> line is left out (also from
+    /// the people).
+    /// </summary>
+    public static WorkItemView Build(
+        TagIndex index,
+        NoteStore store,
+        TodoStore? todos,
+        CalendarStore calendar,
+        string? feedCache,
+        IReadOnlyList<string> repositories,
+        ICommitLog commitLog,
+        int item,
+        bool leaveOutPrivate)
     {
         IReadOnlyList<string> notes = [];
         IReadOnlyList<(string Note, string Spelling)> noteMentions = [];
@@ -171,8 +192,16 @@ internal sealed record WorkItemView
         try
         {
             index.Sync(store);
-            notes = index.NotesWithItem(item);
-            noteMentions = index.MentionsIn(notes);
+            if (leaveOutPrivate)
+            {
+                (notes, noteMentions) = PublicNotesWithItem(index, item);
+            }
+            else
+            {
+                notes = index.NotesWithItem(item);
+                noteMentions = index.MentionsIn(notes);
+            }
+
             aliases = index.Aliases();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -192,9 +221,12 @@ internal sealed record WorkItemView
         {
             try
             {
-                openTodos = todos.List().Where(t => WorkItemParser.Mentions(t.Text, item)).ToList();
+                openTodos = todos.List()
+                    .Where(t => WorkItemParser.Mentions(t.Text, item) && !(leaveOutPrivate && PrivateText.HasPrivateLine(t.Text)))
+                    .ToList();
                 doneTodos = todos.ListAllDone(out archiveUnreadable)
-                    .Where(t => WorkItemParser.Mentions(t.Text, item)).ToList();
+                    .Where(t => WorkItemParser.Mentions(t.Text, item) && !(leaveOutPrivate && PrivateText.HasPrivateLine(t.Text)))
+                    .ToList();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -206,12 +238,33 @@ internal sealed record WorkItemView
         }
 
         IReadOnlyList<WorkItemPerson> people = PeopleOf(noteMentions, openTodos.Concat(doneTodos), aliases);
-        IReadOnlyList<Appointment> meetings = MeetingsOf(calendar, feed, item);
+        IReadOnlyList<Appointment> meetings = MeetingsOf(calendar, feedCache, item);
         (WorkItemCommitsKind commitsKind, IReadOnlyList<WorkItemCommit> commits, IReadOnlyList<string> failed) =
             CommitsOf(repositories, commitLog, item);
         return new WorkItemView(
             item, notes, openTodos, doneTodos, people, meetings, commits, indexUnreadable, todosUnreadable,
             commitsKind, failed, calendar.Zone, archiveUnreadable);
+    }
+
+    // The notes with #item on a line that is not private, never a private note, each with the mentions of its
+    // non-private lines (the same spellings the index stores: PersonParser.Parse). A note without an indexed text is
+    // left out.
+    private static (IReadOnlyList<string>, IReadOnlyList<(string Note, string Spelling)>) PublicNotesWithItem(
+        TagIndex index, int item)
+    {
+        IReadOnlyList<PublicNote> found = index.TextsOf(index.NotesWithItem(item), (note, body) =>
+        {
+            if (PrivateText.IsPrivateNote(body))
+            {
+                return null;
+            }
+
+            string shown = PrivateText.BlankLines(body);
+            return WorkItemParser.Mentions(shown, item) ? new PublicNote(note, PersonParser.Parse(shown)) : null;
+        });
+        List<string> notes = found.Select(n => n.Name).ToList();
+        List<(string Note, string Spelling)> mentions = found.SelectMany(n => n.People.Select(p => (n.Name, p))).ToList();
+        return (notes, mentions);
     }
 
     private static List<WorkItemPerson> PeopleOf(
@@ -264,12 +317,11 @@ internal sealed record WorkItemView
             .ToList();
     }
 
-    private static List<Appointment> MeetingsOf(CalendarStore calendar, CalendarFeed? feed, int item)
+    private static List<Appointment> MeetingsOf(CalendarStore calendar, string? cached, int item)
     {
         try
         {
             IReadOnlyList<Appointment> extra = [];
-            string? cached = feed?.ReadCache();
             if (cached is not null)
             {
                 try
@@ -336,5 +388,21 @@ internal sealed record WorkItemView
         string trimmed = folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string name = Path.GetFileName(trimmed);
         return name.Length > 0 ? name : folder;
+    }
+
+    // One listed note of PublicNotesWithItem (a class, as TagIndex.TextsOf needs).
+    private sealed class PublicNote
+    {
+        public PublicNote(string name, IReadOnlyList<string> people)
+        {
+            Name = name;
+            People = people;
+        }
+
+        public string Name { get; }
+
+        public IReadOnlyList<string> People { get; }
+
+        public override string ToString() => nameof(PublicNote);
     }
 }
