@@ -24,9 +24,10 @@ public sealed class AccentIconTests
         Assert.DoesNotContain(Pixels(under), p => IsPink(p.Colour));
     }
 
-    // AC-3: the fuchsia accent gives the committed Context.png back within 8 per channel. The only exception is where
-    // sips' scaling overshot inside the bookmark's notch: a pink pixel redder than the bookmark's 230 + 8 can't be
-    // reached by fuchsia over a base without pink (AC-2), so such a pixel (there are two, at most 14 off) gets 16.
+    // AC-3: the fuchsia accent gives the committed Context.png back within 8 per channel. The only exception (the
+    // user's decision) is the two pixels where sips' scaling overshot inside the bookmark's notch, (217,304) and
+    // (293,304): redder than the bookmark's 230 + 8, which fuchsia over a base without pink (AC-2) can't reach. They
+    // may be off by up to 16.
     [Fact]
     public void Compose_Fuchsia_IsTheStaticIcon()
     {
@@ -38,20 +39,13 @@ public sealed class AccentIconTests
 
         Assert.Equal((expected.Width, expected.Height), (composed.Width, composed.Height));
         List<string> off = [];
-        int overshot = 0;
         for (int y = 0; y < composed.Height; y++)
         {
             for (int x = 0; x < composed.Width; x++)
             {
-                (byte R, byte G, byte B, byte A) wanted = expected.Pixel(x, y);
-                bool unreachable = IsPink(wanted) && wanted.R > 0xe6 + 8;
-                int difference = Difference(composed.Pixel(x, y), wanted);
-                if (unreachable && difference > 8)
-                {
-                    overshot++;
-                }
-
-                if (difference > (unreachable ? 16 : 8))
+                bool overshot = y == 304 && (x == 217 || x == 293);
+                int difference = Difference(composed.Pixel(x, y), expected.Pixel(x, y));
+                if (difference > (overshot ? 16 : 8))
                 {
                     off.Add($"({x},{y}) {difference}");
                 }
@@ -59,7 +53,6 @@ public sealed class AccentIconTests
         }
 
         Assert.True(off.Count == 0, "pixels off: " + string.Join(", ", off.Take(20)));
-        Assert.True(overshot <= 2, overshot + " overshot pixels are more than 8 off");
     }
 
     // AC-4: a blue accent fills the bookmark with exactly that colour, leaves no pink and keeps every pixel the bookmark

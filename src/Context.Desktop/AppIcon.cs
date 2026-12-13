@@ -21,15 +21,16 @@ internal static class AppIcon
     /// <summary>
     /// The running icon's layers (job 663), <c>Assets/Context-base.png</c> and <c>Assets/Context-bookmark.png</c> under
     /// <paramref name="baseDirectory"/>, or <c>null</c> when either is missing, can't be read or isn't a PNG of the
-    /// same size as the other (the icon then stays as it is).
+    /// same size as the other (the icon then stays as it is). A file that isn't a regular file or is over
+    /// <see cref="MaxLayerBytes"/> isn't read.
     /// </summary>
     public static (IconImage Base, IconImage Bookmark)? Layers(string baseDirectory)
     {
         try
         {
             string assets = Path.Combine(baseDirectory, "Assets");
-            IconImage? under = IconPng.Read(System.IO.File.ReadAllBytes(Path.Combine(assets, "Context-base.png")));
-            IconImage? bookmark = IconPng.Read(System.IO.File.ReadAllBytes(Path.Combine(assets, "Context-bookmark.png")));
+            IconImage? under = ReadLayer(Path.Combine(assets, "Context-base.png"));
+            IconImage? bookmark = ReadLayer(Path.Combine(assets, "Context-bookmark.png"));
             if (under is null || bookmark is null || under.Width != bookmark.Width || under.Height != bookmark.Height)
             {
                 return null;
@@ -41,5 +42,21 @@ internal static class AppIcon
         {
             return null;
         }
+    }
+
+    /// <summary>The largest layer file <see cref="Layers"/> reads (the committed ones are well under 100 KB).</summary>
+    public const long MaxLayerBytes = 4 * 1024 * 1024;
+
+    // The PNG at path, or null when it isn't a regular file of at most MaxLayerBytes or isn't a PNG IconPng takes.
+    private static IconImage? ReadLayer(string path)
+    {
+        FileInfo file = new FileInfo(path);
+        if (!file.Exists || (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0
+            || file.Length > MaxLayerBytes)
+        {
+            return null;
+        }
+
+        return IconPng.Read(System.IO.File.ReadAllBytes(path));
     }
 }

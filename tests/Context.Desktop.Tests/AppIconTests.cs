@@ -145,6 +145,41 @@ public sealed class AppIconTests
         }
     }
 
+    // Job 663: the running icon's layers read from a copy of the committed ones; a layer over MaxLayerBytes, a folder in
+    // its place or a missing one gives no layers.
+    [Fact]
+    public void Layers_ReadTheCopies_ButNotAnOversizedFileOrAFolder()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "context-icon-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string assets = Path.Combine(folder, "Assets");
+            Directory.CreateDirectory(assets);
+            string under = Path.Combine(assets, "Context-base.png");
+            string bookmark = Path.Combine(assets, "Context-bookmark.png");
+            File.WriteAllBytes(under, ReadAsset("Context-base.png"));
+            Assert.Null(AppIcon.Layers(folder));
+
+            File.WriteAllBytes(bookmark, ReadAsset("Context-bookmark.png"));
+            Assert.NotNull(AppIcon.Layers(folder));
+
+            using (FileStream big = new FileStream(bookmark, FileMode.Append))
+            {
+                big.SetLength(AppIcon.MaxLayerBytes + 1);
+            }
+
+            Assert.Null(AppIcon.Layers(folder));
+
+            File.Delete(bookmark);
+            Directory.CreateDirectory(bookmark);
+            Assert.Null(AppIcon.Layers(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     // AC-6: no Assets folder at all is no icon.
     [Fact]
     public void File_IsNullWithoutAnAssetsFolder()
