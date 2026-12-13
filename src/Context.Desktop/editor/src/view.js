@@ -2478,6 +2478,12 @@ function chipEnter(dotnet) {
   };
 }
 
+// The page's key bindings, first to last (mount and the chipKeyJson hook share this order): chip Enter, the outline
+// keys in outline mode, the editor's own keys, baseKeymap.
+function pageKeymaps(dotnet, outlined) {
+  return [{ "Enter": chipEnter(dotnet) }, ...(outlined ? [outlineKeys()] : []), editorKeys(), baseKeymap];
+}
+
 // True for a tag, noteLink or mention node.
 function isChip(node) {
   return node.type === schema.nodes.tag || node.type === schema.nodes.noteLink || node.type === schema.nodes.mention;
@@ -2638,9 +2644,9 @@ function recordingDotnet() {
 }
 
 /**
- * Test hook (job 644): key pressed on markdown with the ⟦ caret, through the page's keymaps in order (chip Enter, the
- * outline keys when outline, editorKeys, baseKeymap). With nodeSelected the first chip at or after the caret is
- * node-selected first, as arrowing onto a chip does. Returns { handled, calls: [[method, raw]] (what .NET was told to
+ * Test hook (job 644): key pressed on markdown with the ⟦ caret, through the page's keymaps in mount's order
+ * (pageKeymaps: chip Enter, the outline keys when outline, editorKeys, baseKeymap). With nodeSelected the first chip
+ * at or after the caret is node-selected first, as arrowing onto a chip does. Returns { handled, calls: [[method, raw]] (what .NET was told to
  * open), markdown } (markdown as an outline note is written when outline). DOM-free.
  */
 export function chipKeyJson(markdown, key, nodeSelected, outline) {
@@ -2650,9 +2656,7 @@ export function chipKeyJson(markdown, key, nodeSelected, outline) {
   }
   const dotnet = recordingDotnet();
   const name = String(key);
-  const commands = [
-    { "Enter": chipEnter(dotnet) }[name], outline ? outlineKeys()[name] : null, editorKeys()[name], baseKeymap[name],
-  ].filter(Boolean);
+  const commands = pageKeymaps(dotnet, !!outline).map(bindings => bindings[name]).filter(Boolean);
   const dispatch = tr => { state = outline ? state.applyTransaction(tr).state : state.apply(tr); };
   const handled = commands.length > 0 && chainCommands(...commands)(state, dispatch);
   const text = outline ? serializeOutline(state.doc) : serialize(state.doc);
@@ -2966,10 +2970,8 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       history(),
       codeHighlight(),
       escapePlugin(),
-      keymap({ "Enter": chipEnter(dotnet) }),
-      ...(outlined ? [outlinePlugin(), keymap(outlineKeys())] : []),
-      keymap(editorKeys()),
-      keymap(baseKeymap),
+      ...(outlined ? [outlinePlugin()] : []),
+      ...pageKeymaps(dotnet, outlined).map(bindings => keymap(bindings)),
       decisionPlugin(editor),
       decisionPicker(editor),
       glossaryPlugin(editor),
