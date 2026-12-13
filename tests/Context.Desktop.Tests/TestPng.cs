@@ -8,6 +8,9 @@ namespace Context.Tests;
 // It reads bytes only (no file writes) and returns the pixels as RGBA.
 internal sealed class TestPng
 {
+    // The largest side it decodes; the icons are at most 1024 px, so a bigger header is a broken file.
+    private const int MaxSide = 4096;
+
     private readonly byte[] rgba;
 
     private TestPng(int width, int height, byte[] rgba)
@@ -60,6 +63,11 @@ internal sealed class TestPng
                 if (depth != 8 || (colour != 2 && colour != 6) || interlace != 0)
                 {
                     throw new InvalidDataException("only 8-bit RGB/RGBA, not interlaced");
+                }
+
+                if (width <= 0 || height <= 0 || width > MaxSide || height > MaxSide)
+                {
+                    throw new InvalidDataException("image size " + width + "x" + height + " is out of range");
                 }
 
                 channels = colour == 6 ? 4 : 3;
