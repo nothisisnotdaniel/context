@@ -208,3 +208,4 @@ Every factory agent reads this file before working on Context. Keep it short and
 - In tests, wait for an event or state the code reports, never for a fixed time; a time limit only bounds that wait.
 - For a change to how the window looks, run the app and check it in every theme it touches; if you cannot, say so in build.md.
 - When you add or change a file the spec's Scope doesn't name, list it in build.md with one line on why.
+- When a change alters what code does or how it looks, search for comments and doc comments that describe the old behaviour and update them.
