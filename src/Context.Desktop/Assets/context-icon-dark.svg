@@ -1,4 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <rect x="64" y="64" width="896" height="896" rx="200" fill="#1c1c1e" stroke="#2c2c2e" stroke-width="8"/>
-  <g transform="translate(0 -5)"><path d="M 276.5 298 Q 276.5 265 308.3 261.1 L 656.2 218 Q 680 215 680 239 V 330 H 308.5 Q 276.5 330 276.5 298 Z" fill="#ffffff" stroke="#ffffff" stroke-width="87" stroke-linejoin="round"/><path d="M 259 318 H 711 Q 767 318 767 374 V 776 Q 767 832 711 832 H 315 Q 259 832 259 776 Z" fill="#ffffff" stroke="#ffffff" stroke-width="52" stroke-linejoin="round"/><path d="M 276.5 298 Q 276.5 265 308.3 261.1 L 656.2 218 Q 680 215 680 239 V 330 H 308.5 Q 276.5 330 276.5 298 Z" fill="#ffffff" stroke="#111111" stroke-width="35" stroke-linejoin="round"/><path d="M 259 318 H 711 Q 767 318 767 374 V 776 Q 767 832 711 832 H 315 Q 259 832 259 776 Z" fill="#111111"/><path d="M 433 318 H 591 V 604 L 512 545 L 433 604 Z" fill="#e6007e"/></g>
+  <path id="outline" d="M 304,168 L 720,168 Q 792,168 792,240 L 792,784 Q 792,856 720,856 L 304,856 Q 232,856 232,784 L 232,240 Q 232,168 304,168 Z" fill="#ffffff"/>
+  <path id="cover" d="M 304,192 L 720,192 Q 768,192 768,240 L 768,784 Q 768,832 720,832 L 304,832 Q 256,832 256,784 L 256,240 Q 256,192 304,192 Z" fill="#111111"/>
+  <path id="pages" d="M 320,712 L 720,712 L 720,768 L 320,768 Z" fill="#ffffff"/>
+  <path id="spine" d="M 320,192 L 352,192 L 352,712 L 320,712 Z" fill="#ffffff"/>
+  <path id="bookmark" d="M 600,192 L 696,192 L 696,480 L 648,432 L 600,480 Z" fill="#e6007e"/>
 </svg>

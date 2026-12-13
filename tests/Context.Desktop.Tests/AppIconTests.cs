@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -7,7 +8,8 @@ using System.Xml.Linq;
 namespace Context.Tests;
 
 // Job 284: the committed icon files, their place in the build output, the window icon lookup and its use in Program.cs;
-// job 653: the rendered book colours; job 655: the book artwork (light and dark SVG) and its rendered colours.
+// job 653: the rendered book colours; job 655: the book artwork (light and dark SVG) and its rendered colours; job 663:
+// the book redrawn as four filled shapes (cover, pages, spine, bookmark) and the dark file's white outline shape.
 public sealed class AppIconTests
 {
     private const string AssetsFolder = "src/Context.Desktop/Assets";
@@ -184,7 +186,18 @@ public sealed class AppIconTests
         AssertPlainBookSvg(LoadSvg("context-icon.svg"), "#ffffff");
     }
 
-    // 655 AC-2: the magenta bookmark, a #111111 body and outline; none of the old marks' colours.
+    // 663 AC-1: the tile and exactly the four filled book shapes, in order, with no stroke, transform or style.
+    [Fact]
+    public void Svg_HasTheTileAndTheFourFilledBookShapes()
+    {
+        XElement root = LoadSvg("context-icon.svg");
+
+        Assert.Equal(["rect", "path", "path", "path", "path"], root.Elements().Select(e => e.Name.LocalName));
+        Assert.Equal(5, root.Descendants().Count());
+        AssertBookPaths(Paths(root));
+    }
+
+    // 655 AC-2, 663: the magenta bookmark and a #111111 cover; no path has a stroke; none of the old marks' colours.
     [Fact]
     public void Svg_UsesTheBookColours_AndNoneOfTheOldMarks()
     {
@@ -193,7 +206,7 @@ public sealed class AppIconTests
 
         Assert.Contains(paths, p => Is(p, "fill", "#e6007e"));
         Assert.Contains(paths, p => Is(p, "fill", "#111111"));
-        Assert.Contains(paths, p => Is(p, "stroke", "#111111"));
+        Assert.DoesNotContain(paths, p => p.Attribute("stroke") is not null);
         string[] old = ["#3d74f2", "#1d3a9c", "#ffb627", "#F5F5F7"];
         foreach (XAttribute attribute in root.DescendantsAndSelf().SelectMany(e => e.Attributes()))
         {
@@ -204,54 +217,87 @@ public sealed class AppIconTests
         }
     }
 
-    // 655 AC-3: the dark variant: the same plain structure on a #1c1c1e tile, the bookmark and a white outline.
+    // 655 AC-3, 663 AC-3: the dark variant: the same plain structure on a #1c1c1e tile, then the white outline shape
+    // (filled, no stroke) around the cover, then the four book shapes.
     [Fact]
     public void DarkSvg_IsTheBookOnADarkTile_WithAWhiteOutline()
     {
         XElement root = LoadSvg("context-icon-dark.svg");
         AssertPlainBookSvg(root, "#1c1c1e");
 
+        Assert.Equal(["rect", "path", "path", "path", "path", "path"], root.Elements().Select(e => e.Name.LocalName));
+        Assert.Equal(6, root.Descendants().Count());
         List<XElement> paths = Paths(root);
-        Assert.Contains(paths, p => Is(p, "fill", "#e6007e"));
-        Assert.Contains(paths, p => Is(p, "stroke", "#ffffff"));
+        XElement outline = paths[0];
+        Assert.Equal("outline", (string?)outline.Attribute("id"));
+        Assert.True(Is(outline, "fill", "#ffffff"), "the outline fill is " + (string?)outline.Attribute("fill"));
+        Assert.DoesNotContain(outline.Attributes(), a => a.Name.LocalName.StartsWith("stroke", StringComparison.Ordinal));
+        Assert.Equal((232, 792, 168, 856), Extents((string)outline.Attribute("d")!));
+        AssertBookPaths(paths[1..]);
     }
 
-    // 655 AC-4: both variants share the last three paths (page top, body, bookmark) in every attribute.
+    // 655 AC-4, 663 AC-3: both variants share the four book shapes (cover, pages, spine, bookmark) in every attribute.
     [Fact]
-    public void Svgs_ShareTheBookPageSlotAndBookmark()
+    public void Svgs_ShareTheCoverPagesSpineAndBookmark()
     {
         List<XElement> light = Paths(LoadSvg("context-icon.svg"));
         List<XElement> dark = Paths(LoadSvg("context-icon-dark.svg"));
-        Assert.True(light.Count >= 3 && dark.Count >= 3, "fewer than three paths");
+        Assert.Equal(4, light.Count);
+        Assert.Equal(5, dark.Count);
 
-        List<XElement> lightBook = light[^3..];
-        List<XElement> darkBook = dark[^3..];
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
         {
-            Assert.Equal(Attributes(lightBook[i]), Attributes(darkBook[i]));
+            Assert.Equal(Attributes(light[i]), Attributes(dark[i + 1]));
         }
-
-        Assert.True(Is(lightBook[0], "fill", "#ffffff") && Is(lightBook[0], "stroke", "#111111"), "the page top");
-        Assert.True(Is(lightBook[1], "fill", "#111111"), "the body");
-        Assert.True(Is(lightBook[2], "fill", "#e6007e"), "the bookmark");
     }
 
-    // 653 AC-3, 655 AC-5: the 512 px PNG and the 16 px .ico entry were made from the book: pink bookmark and black
-    // body, no old blue.
+    // 663 AC-2: every d holds only path commands, whole numbers, spaces and commas, and the cover spans x 256-768 and
+    // y 192-832.
     [Theory]
-    [InlineData("Context.png")]
-    [InlineData("Context.ico")]
-    public void Rendered_HasPinkAndBlack_AndNoBlue(string asset)
+    [InlineData("context-icon.svg")]
+    [InlineData("context-icon-dark.svg")]
+    public void Svg_PathDataIsWholeNumbers_AndTheCoverSpansItsBox(string name)
     {
-        TestPng image = TestPng.Decode(asset == "Context.ico" ? IcoEntry(ReadAsset(asset), 16) : ReadAsset(asset));
-        if (asset == "Context.png")
+        List<XElement> paths = Paths(LoadSvg(name));
+        foreach (XElement path in paths)
         {
-            Assert.Equal(512, image.Width);
+            string d = (string)path.Attribute("d")!;
+            Assert.Matches(@"^[MmLlHhVvCcSsQqTtAaZz0-9 ,]+$", d);
         }
-        else
+
+        XElement cover = Assert.Single(paths, p => (string?)p.Attribute("id") == "cover");
+        Assert.Equal((256, 768, 192, 832), Extents((string)cover.Attribute("d")!));
+    }
+
+    // 663 AC-4, AC-5: in the 512 px PNG the near-black pixels lie within 2 px of the cover at half scale (x 128-384,
+    // y 96-416), and 3 px inside each corner of that box is light, so every cover corner is rounded.
+    [Fact]
+    public void Png_BlackIsOnlyTheCover_WithFourRoundedCorners()
+    {
+        TestPng image = TestPng.Decode(ReadAsset("Context.png"));
+        (int left, int top, int right, int bottom) = NearBlackBox(image);
+
+        Assert.InRange(left, 126, 130);
+        Assert.InRange(right, 382, 386);
+        Assert.InRange(top, 94, 98);
+        Assert.InRange(bottom, 414, 418);
+        foreach ((int x, int y) in new[] { (131, 99), (381, 99), (131, 413), (381, 413) })
         {
-            Assert.Equal(16, image.Width);
+            (byte r, byte g, byte b, byte _) = image.Pixel(x, y);
+            Assert.True(r >= 200 && g >= 200 && b >= 200, "the corner at " + x + "," + y + " is " + r + "/" + g + "/" + b);
         }
+    }
+
+    // 653 AC-3, 655 AC-5, 663 AC-6: the 512 px PNG and the 16 and 32 px .ico entries were made from the book: pink
+    // bookmark and black cover, no old blue.
+    [Theory]
+    [InlineData("Context.png", 512)]
+    [InlineData("Context.ico", 16)]
+    [InlineData("Context.ico", 32)]
+    public void Rendered_HasPinkAndBlack_AndNoBlue(string asset, int size)
+    {
+        TestPng image = TestPng.Decode(asset == "Context.ico" ? IcoEntry(ReadAsset(asset), size) : ReadAsset(asset));
+        Assert.Equal(size, image.Width);
 
         int pink = 0;
         int black = 0;
@@ -288,32 +334,13 @@ public sealed class AppIconTests
         Assert.Equal(0, blue);
     }
 
-    // 653 AC-4, 655 AC-5: the 512 px PNG shows the white page slot and gap inside the book's bounding box (of the
-    // near-black pixels).
+    // 653 AC-4, 663 AC-6: the 512 px PNG shows the white page block and spine strip inside the book's bounding box
+    // (of the near-black pixels).
     [Fact]
     public void Png_HasAWhitePageSlotInsideTheBook()
     {
         TestPng image = TestPng.Decode(ReadAsset("Context.png"));
-        int left = int.MaxValue;
-        int top = int.MaxValue;
-        int right = -1;
-        int bottom = -1;
-        for (int y = 0; y < image.Height; y++)
-        {
-            for (int x = 0; x < image.Width; x++)
-            {
-                (byte r, byte g, byte b, byte a) = image.Pixel(x, y);
-                if (a >= 128 && r <= 40 && g <= 40 && b <= 40)
-                {
-                    left = Math.Min(left, x);
-                    top = Math.Min(top, y);
-                    right = Math.Max(right, x);
-                    bottom = Math.Max(bottom, y);
-                }
-            }
-        }
-
-        Assert.True(right >= 0, "Context.png has no near-black pixel");
+        (int left, int top, int right, int bottom) = NearBlackBox(image);
         int white = 0;
         for (int y = top; y <= bottom; y++)
         {
@@ -353,6 +380,58 @@ public sealed class AppIconTests
             root.Descendants(),
             e => e.Name.LocalName is "linearGradient" or "radialGradient" or "text" or "defs" or "image" or "style");
         Assert.DoesNotContain(root.DescendantsAndSelf(), e => e.Attribute("class") is not null);
+    }
+
+    // The four book shapes in order (cover, pages, spine, bookmark) with their fills, each with only id, d and fill.
+    private static void AssertBookPaths(List<XElement> paths)
+    {
+        Assert.Equal(["cover", "pages", "spine", "bookmark"], paths.Select(p => (string?)p.Attribute("id")));
+        string[] fills = ["#111111", "#ffffff", "#ffffff", "#e6007e"];
+        for (int i = 0; i < 4; i++)
+        {
+            Assert.True(Is(paths[i], "fill", fills[i]), "path " + i + " fills " + (string?)paths[i].Attribute("fill"));
+            Assert.Equal(["id", "d", "fill"], paths[i].Attributes().Select(a => a.Name.LocalName));
+        }
+    }
+
+    // The x and y extents of a path written with absolute commands only (M, L, Q, Z), so its numbers come in x,y pairs.
+    private static (int MinX, int MaxX, int MinY, int MaxY) Extents(string d)
+    {
+        Assert.DoesNotMatch("[a-zHhVvAa]", d);
+        List<(int X, int Y)> points =
+        [
+            .. Regex.Matches(d, @"(\d+),(\d+)").Select(m => (
+                int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture),
+                int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture))),
+        ];
+        Assert.NotEmpty(points);
+        return (points.Min(p => p.X), points.Max(p => p.X), points.Min(p => p.Y), points.Max(p => p.Y));
+    }
+
+    // The bounding box of the near-black pixels (alpha >= 128, r, g and b <= 40).
+    private static (int Left, int Top, int Right, int Bottom) NearBlackBox(TestPng image)
+    {
+        int left = int.MaxValue;
+        int top = int.MaxValue;
+        int right = -1;
+        int bottom = -1;
+        for (int y = 0; y < image.Height; y++)
+        {
+            for (int x = 0; x < image.Width; x++)
+            {
+                (byte r, byte g, byte b, byte a) = image.Pixel(x, y);
+                if (a >= 128 && r <= 40 && g <= 40 && b <= 40)
+                {
+                    left = Math.Min(left, x);
+                    top = Math.Min(top, y);
+                    right = Math.Max(right, x);
+                    bottom = Math.Max(bottom, y);
+                }
+            }
+        }
+
+        Assert.True(right >= 0, "the image has no near-black pixel");
+        return (left, top, right, bottom);
     }
 
     private static List<XElement> Paths(XElement root) => [.. root.Descendants().Where(e => e.Name.LocalName == "path")];
