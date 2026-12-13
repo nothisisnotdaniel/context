@@ -747,6 +747,62 @@ internal sealed class DesktopState
     });
 
     /// <summary>
+    /// The <c>source::</c> lines of the plain note <paramref name="name"/> (job 660, <see cref="NoteSources.Parse"/>)
+    /// from its saved text, and whether a mail source can be opened (the Outlook setting is on and Outlook is
+    /// <see cref="OutlookAvailability.Available"/>), off the calling thread. Reads only and never throws: a missing,
+    /// sensitive or unreadable note gives <see cref="SourcesView.Unreadable"/>.
+    /// </summary>
+    public Task<SourcesView> Sources(NoteReference name) => Task.Run(() =>
+    {
+        try
+        {
+            if (!notes.TryFind(name, out NoteInfo? plain) || plain is null)
+            {
+                return SourcesView.Unreadable;
+            }
+
+            string text = NoteStore.ReadSelectedForEdit(plain, name.Resolved(plain)).Text;
+            IReadOnlyList<NoteSource> sources = NoteSources.Parse(text);
+            bool mail = sources.Any(s => s.Kind == NoteSourceKind.Mail) && OutlookOn();
+            return new SourcesView(SourcesViewKind.Found, sources, mail);
+        }
+        catch (Exception)
+        {
+            return SourcesView.Unreadable;
+        }
+    });
+
+    /// <summary>
+    /// Asks Outlook to show the Inbox mail from <paramref name="sender"/> received in the minute of
+    /// <paramref name="receivedUtc"/> (job 660, <see cref="IOutlookSource.OpenMail"/>), on the calling thread, bounded by
+    /// <see cref="OutlookTimeout"/>. Off and nothing asked when Outlook is off, also when it was turned off while the call
+    /// waited; Found is true only when a mail was shown. A call that timed out keeps running, so a slow Outlook may still
+    /// show the mail later. Never cached and never throws.
+    /// </summary>
+    internal (OutlookStatus Status, bool Found) OpenMail(string sender, DateTime receivedUtc)
+    {
+        try
+        {
+            if (!OutlookOn())
+            {
+                return (OutlookStatus.Off, false);
+            }
+
+            // The setting is asked again when the queued call starts and when it ends, so turning Outlook off while
+            // the call waits on the Outlook scheduler means nothing is shown (an off result, as for the Journal).
+            Func<bool> consent = () => new SettingsStore(notes.Root).ReadOutlook();
+            DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
+            (OutlookStatus status, IReadOnlyList<bool> shown) =
+                Finish(Start(nowUtc, () => outlook.OpenMail(sender, receivedUtc), consent), consent);
+            return (status, status == OutlookStatus.Ok && shown.Contains(true));
+        }
+        catch (Exception)
+        {
+            return (OutlookStatus.Failed, false);
+        }
+    }
+
+    /// <summary>
     /// The person page of <paramref name="name"/> (<see cref="PersonView.Build"/>): the notes that mention the person,
     /// their appointments from the calendar files and the cached published calendar, their open and done todos and the
     /// open note todos that mention them (job 487), after syncing the index, off

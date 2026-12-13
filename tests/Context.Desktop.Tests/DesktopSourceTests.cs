@@ -890,7 +890,7 @@ public sealed class DesktopSourceTests
             ".links-panel h2", ".review-panel h3", ".review-panel h4.review-day", ".history-bar h2", ".appointment-page h3",
             ".subpages h2", ".board-column h3", ".todos .waiting-for h3", ".todos-region .to-review h3", ".item-panel h2",
             ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3", ".settings-panel .theme-editor h4",
-            ".meeting-todos h3",
+            ".meeting-todos h3", ".sources-panel h2",
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), headings);
     }
@@ -2494,7 +2494,7 @@ public sealed class DesktopSourceTests
     }
 
     // 217 AC-8: the Outlook source only attaches to a running Outlook (GetActiveObject) and never starts one or
-    // writes to it.
+    // writes to it. 660: Display( is allowed once, in OpenMail (OutlookSource_DisplaysOnlyAFoundMailInOpenMail).
     [Theory]
     [InlineData("Activator.CreateInstance")]
     [InlineData("CoCreateInstance")]
@@ -2502,7 +2502,6 @@ public sealed class DesktopSourceTests
     [InlineData(".Send(")]
     [InlineData(".Delete(")]
     [InlineData(".Move(")]
-    [InlineData(".Display(")]
     [InlineData("CreateItem")]
     public void OutlookSource_AttachesOnlyAndNeverWrites(string forbidden)
     {
@@ -2532,7 +2531,8 @@ public sealed class DesktopSourceTests
     }
 
     // 223 AC-3, 286 AC-11: the Outlook source reads no sender, no received time and no Inbox folder outside the
-    // Mail digest's two mail methods (comments aside), and those read only the listed fields.
+    // Mail digest's two mail methods (comments aside), and those read only the listed fields. 660: OpenMail and its
+    // IsSender sit between RecentMail and Attach, so they count as mail methods here.
     [Theory]
     [InlineData("SenderName")]
     [InlineData("ReceivedTime")]
@@ -2578,13 +2578,13 @@ public sealed class DesktopSourceTests
         Assert.Equal(4000, MailDigest.MaxBodyLength);
     }
 
-    // 286 AC-11: the mail read never writes, sends, deletes, moves or shows an item.
+    // 286 AC-11: the mail read never writes, sends, deletes, moves or shows an item. 660: only OpenMail shows one
+    // (OutlookSource_DisplaysOnlyAFoundMailInOpenMail).
     [Theory]
     [InlineData(".Save(")]
     [InlineData(".Send(")]
     [InlineData(".Delete(")]
     [InlineData(".Move(")]
-    [InlineData(".Display(")]
     [InlineData("HTMLBody")]
     [InlineData("Recipients")]
     [InlineData("SenderEmailAddress")]
@@ -2593,6 +2593,33 @@ public sealed class DesktopSourceTests
         string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RealOutlookFile));
 
         Assert.DoesNotContain(forbidden, source, StringComparison.Ordinal);
+    }
+
+    // 660: a note's mail source is shown with Display(), once in the source and only in OpenMail, after IsSender
+    // matched; IsSender reads each item's Sensitivity first, skips private items, then reads only SenderName; the
+    // Restrict filter holds only times, never the sender.
+    [Fact]
+    public void OutlookSource_DisplaysOnlyAFoundMailInOpenMail()
+    {
+        string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RealOutlookFile)).ReplaceLineEndings("\n");
+        string open = Between(source, "public OutlookRead<bool> OpenMail(", "// Sensitivity first");
+        string match = Between(source, "private static bool IsSender(", "// The running Outlook");
+
+        Assert.Single(Regex.Matches(source, @"\.Display\("));
+        Assert.Single(Regex.Matches(open, @"\.Display\("));
+        int check = open.IndexOf("IsSender(item, wanted)", StringComparison.Ordinal);
+        Assert.True(check >= 0 && open.IndexOf("item.Display()", StringComparison.Ordinal) > check);
+        Assert.Contains("restricted.GetFirst()", open, StringComparison.Ordinal);
+        Assert.DoesNotContain("item.Body", open + match, StringComparison.Ordinal);
+        string filter = open.Split('\n').Single(l => l.Contains("string filter =", StringComparison.Ordinal));
+        Assert.DoesNotContain("sender", filter, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("wanted", filter, StringComparison.Ordinal);
+
+        string[] names = [.. Regex.Matches(match, @"\bitem\.(\w+)").Select(m => m.Groups[1].Value).Distinct()];
+        Assert.Equal(["Sensitivity", "SenderName"], names);
+        int sensitivity = match.IndexOf("item.Sensitivity", StringComparison.Ordinal);
+        int isPrivate = match.IndexOf("OutlookSensitivity.IsPrivate(", StringComparison.Ordinal);
+        Assert.True(sensitivity >= 0 && isPrivate > sensitivity && match.IndexOf("item.SenderName", StringComparison.Ordinal) > isPrivate);
     }
 
     // 286 AC-11: the mail read, too, reads each item's Sensitivity and skips private ones before anything else.
