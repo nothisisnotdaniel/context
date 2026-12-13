@@ -10,7 +10,7 @@ namespace Context.Tests;
 // Job 284: the committed icon files, their place in the build output, the window icon lookup and its use in Program.cs;
 // job 653: the rendered book colours; job 655: the book artwork (light and dark SVG) and its rendered colours; job 663:
 // the folded book redrawn as filled shapes that share their outlines (no stacked strokes, no stray corner), with the
-// front cover's top outline curving round its top-left corner and ending before the book's left side.
+// front cover's outline curving round its top-left corner and running on down its left side, parting it from the spine.
 public sealed class AppIconTests
 {
     private const string AssetsFolder = "src/Context.Desktop/Assets";
@@ -189,7 +189,7 @@ public sealed class AppIconTests
 
     // 663 AC-1: the tile and exactly the seven filled shapes of the folded book, in order: the black outer edge, the
     // white gap and the black back (folded top and cover in one shape), the white page, then the front cover's top
-    // outline (black band and white gap) and the bookmark; each path has only an id, a d and a fill (no stroke,
+    // outline (black band, and the white gap that also runs down its left side) and the bookmark; each path has only an id, a d and a fill (no stroke,
     // transform, class or style).
     [Fact]
     public void Svg_HasTheTileAndTheFilledBookShapes()
@@ -225,7 +225,7 @@ public sealed class AppIconTests
     }
 
     // 655 AC-3, 663 AC-3: the dark variant: the same plain structure on a #1c1c1e tile, then the white outline shape
-    // (filled, no stroke), the back and page, the front cover's white top outline and the bookmark.
+    // (filled, no stroke), the back and page, the front cover's white outline and the bookmark.
     [Fact]
     public void DarkSvg_IsTheBookOnADarkTile_WithAWhiteOutline()
     {
@@ -255,18 +255,19 @@ public sealed class AppIconTests
 
     // 663 AC-2: every d holds only path commands, whole numbers, spaces and commas. The outlines are the book grown
     // evenly: the back's left, right and bottom lie at x 256, x 768 and y 824, the edge 48 further out, the gap 22 and
-    // the dark outline 26. The front cover's top outline bands run at the same distances above the cover's top (y 360):
-    // black from 312, white from 338 (dark: white from 334); on the right they reach the book's own bands and both
-    // ends stop at y 416, where the cover's corners end.
+    // the dark outline 26. The front cover's outline bands run at the same distances above the cover's top (y 360):
+    // black from 312, white from 338 (dark: white from 334); on the right they reach the book's own bands. The black
+    // band stops at y 416; the white one runs on down the cover's left side and closes inside the book's bottom white
+    // gap (x 250 at the left, y 832 at the bottom).
     [Theory]
     [InlineData("context-icon.svg", "back", 256, 768, -1, 824)]
     [InlineData("context-icon.svg", "edge", 208, 816, -1, 872)]
     [InlineData("context-icon.svg", "gap", 234, 790, -1, 846)]
     [InlineData("context-icon.svg", "cover-edge", 256, 816, 312, 416)]
-    [InlineData("context-icon.svg", "cover-gap", 282, 790, 338, 416)]
+    [InlineData("context-icon.svg", "cover-gap", 250, 790, 338, 832)]
     [InlineData("context-icon-dark.svg", "back", 256, 768, -1, 824)]
     [InlineData("context-icon-dark.svg", "outline", 230, 794, -1, 850)]
-    [InlineData("context-icon-dark.svg", "cover-outline", 278, 794, 334, 416)]
+    [InlineData("context-icon-dark.svg", "cover-outline", 250, 794, 334, 832)]
     public void Svg_PathDataIsWholeNumbers_AndTheOutlinesAreTheBookGrownEvenly(
         string name,
         string id,
@@ -338,14 +339,17 @@ public sealed class AppIconTests
         Assert.True(IsNearBlack(image.Pixel(175, 190)), "no black cover at 175,190");
     }
 
-    // 663 (round 1e): the front cover's top outline curves round its top-left corner (centre 360,416) and stops at
-    // y 416 before the book's left side: the black band ends on the back's black at x 256-282, the white gap ends in a
-    // round cap at x 282-304 (dark: 278-304), so no outline runs into the book's left band.
+    // 663 (round 1f): the front cover's white outline curves round its rounded top-left corner (centre 360,416) and runs
+    // on down its left side (x 282-304, dark 278-304) to the book's bottom white gap, parting the cover from the spine
+    // (the black strip from x 256). The spine ends in a half circle where the book's bottom-left corner starts (y 768),
+    // and the cover's bottom-left corner is rounded like its others. The black band stops at y 416 on the book's black.
     [Theory]
     [InlineData("context-icon.svg", "cover-edge", "M 256,416 A 104 104 0 0 1 360,312 L", "A 78 78 0 0 0 282,416 Z")]
-    [InlineData("context-icon.svg", "cover-gap", "M 282,416 A 78 78 0 0 1 360,338 L", "A 56 56 0 0 0 304,416 A 11 11 0 0 1 282,416 Z")]
-    [InlineData("context-icon-dark.svg", "cover-outline", "M 278,416 A 82 82 0 0 1 360,334 L", "A 56 56 0 0 0 304,416 A 13 13 0 0 1 278,416 Z")]
-    public void Svg_TheCoverOutline_CurvesRoundTheCorner_AndStopsBeforeTheLeftSide(string name, string id, string start, string end)
+    [InlineData("context-icon.svg", "cover-gap", "M 256,768 A 13 13 0 0 0 282,768 L 282,416 A 78 78 0 0 1 360,338 L",
+        "A 56 56 0 0 0 304,416 L 304,768 A 56 56 0 0 0 360,824 L 360,832 L 304,832 L 262,812 L 250,780 Z")]
+    [InlineData("context-icon-dark.svg", "cover-outline", "M 256,768 A 11 11 0 0 0 278,768 L 278,416 A 82 82 0 0 1 360,334 L",
+        "A 56 56 0 0 0 304,416 L 304,768 A 56 56 0 0 0 360,824 L 360,832 L 304,832 L 262,812 L 250,780 Z")]
+    public void Svg_TheCoverOutline_CurvesRoundTheCorner_AndRunsDownToTheSpine(string name, string id, string start, string end)
     {
         XElement shape = Assert.Single(Paths(LoadSvg(name)), p => (string?)p.Attribute("id") == id);
         string d = (string)shape.Attribute("d")!;
@@ -354,18 +358,22 @@ public sealed class AppIconTests
         Assert.EndsWith(end, d, StringComparison.Ordinal);
     }
 
-    // 663 (round 1e): in the 512 px PNG the cover's white gap runs round the top-left corner and ends before the book's
-    // left band, with black between them; the left band runs on past it.
+    // 663 (round 1f): in the 512 px PNG the cover's white gap runs round the top-left corner and on down the cover's
+    // left side, with the black spine between it and the book's left white gap; the spine ends in a round end and the
+    // cover's bottom-left corner is rounded.
     [Fact]
-    public void Png_TheCoverOutline_StopsBeforeTheLeftSide()
+    public void Png_TheCoverOutline_RunsDownToTheSpine()
     {
         TestPng image = TestPng.Decode(ReadAsset("Context.png"));
 
         Assert.True(IsLight(image.Pixel(156, 184)), "no curved white gap at the corner, 156,184");
-        Assert.True(IsLight(image.Pixel(146, 205)), "no white gap end at 146,205");
-        Assert.True(IsNearBlack(image.Pixel(146, 220)), "the white gap runs on below its end at 146,220");
-        Assert.True(IsNearBlack(image.Pixel(134, 208)), "no black between the gap end and the left band at 134,208");
-        Assert.True(IsLight(image.Pixel(122, 210)), "no left white band at 122,210");
+        Assert.True(IsLight(image.Pixel(146, 300)), "the white gap does not run down the cover's left side at 146,300");
+        Assert.True(IsNearBlack(image.Pixel(134, 300)), "no black spine at 134,300");
+        Assert.True(IsLight(image.Pixel(122, 300)), "no left white band at 122,300");
+        Assert.True(IsNearBlack(image.Pixel(134, 378)), "the spine ends too early at 134,378");
+        Assert.True(IsLight(image.Pixel(134, 395)), "the spine does not end at 134,395");
+        Assert.True(IsLight(image.Pixel(155, 409)), "the cover's bottom-left corner is not rounded at 155,409");
+        Assert.True(IsNearBlack(image.Pixel(170, 400)), "no black cover at 170,400");
     }
 
     // 653 AC-3, 655 AC-5, 663 AC-6: the 512 px PNG and the 16 and 32 px .ico entries were made from the book: pink
