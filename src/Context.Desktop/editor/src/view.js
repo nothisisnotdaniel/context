@@ -2,7 +2,7 @@
 // renderer and document.createElement; tag, link, mention and attachment PDF clicks (and Enter on a focused chip) and
 // dropped files are reported to .NET, which decides what to open or store. A pasted lone link is reported too (job 244):
 // .NET may answer with its page title through setLinkTitle.
-import { EditorState, Selection, TextSelection, Plugin, PluginKey } from "prosemirror-state";
+import { EditorState, Selection, TextSelection, NodeSelection, Plugin, PluginKey } from "prosemirror-state";
 import { EditorView, Decoration, DecorationSet } from "prosemirror-view";
 import { Fragment, Slice, NodeRange } from "prosemirror-model";
 import { keymap } from "prosemirror-keymap";
@@ -1053,7 +1053,9 @@ function outdentCode(state, dispatch) {
   return true;
 }
 
-// Tab or Shift-Tab: after Esc in a code block the key is left to the browser (and the flag cleared).
+// Tab or Shift-Tab: after Esc in a code block the key is left to the browser (and the flag cleared). Otherwise the key
+// is always handled (job 644): when neither the code nor the list command can act (the first item, a plain paragraph)
+// nothing changes, and focus never moves on to a chip or out of the editor.
 function tabCommand(codeCommand, listCommand) {
   const chain = chainCommands(codeCommand, listCommand);
   return (state, dispatch) => {
@@ -1063,8 +1065,22 @@ function tabCommand(codeCommand, listCommand) {
       }
       return false;
     }
-    return chain(state, dispatch);
+    chain(state, dispatch);
+    return true;
   };
+}
+
+// Shift-Tab outside a code block (job 644): a nested list item moves one level out; a top-level one (no list item
+// around it) is left as it is, so the key only ever outdents within the list and never ends it.
+function liftNestedItem(state, dispatch) {
+  const $from = state.selection.$from;
+  let items = 0;
+  for (let depth = $from.depth; depth > 0; depth--) {
+    if ($from.node(depth).type === schema.nodes.list_item) {
+      items++;
+    }
+  }
+  return items >= 2 && liftListItem(schema.nodes.list_item)(state, dispatch);
 }
 
 // Job 596: Del on an empty paragraph outside a list item, with a block after it, removes only that paragraph (one
@@ -1104,7 +1120,7 @@ function editorKeys() {
     "Mod-Enter": cycleCommand,
     "Enter": chainCommands(newlineInCode, enterFence, collapsedEnter, splitItem),
     "Tab": tabCommand(indentCode, sinkListItem(schema.nodes.list_item)),
-    "Shift-Tab": tabCommand(outdentCode, liftListItem(schema.nodes.list_item)),
+    "Shift-Tab": tabCommand(outdentCode, liftNestedItem),
     "Shift-Ctrl-0": setBlockType(schema.nodes.paragraph),
     "Mod-s": swallow,
     "Mod-k": swallow,
@@ -2447,6 +2463,26 @@ function openChip(node, dotnet) {
   return false;
 }
 
+// Job 644: Enter while a tag, note link or mention chip is node-selected (arrowed onto) opens it, as a click does. Any
+// other selection is left to the next Enter binding. Runs in front of every other keymap, the outline keys included.
+function chipEnter(dotnet) {
+  return (state, dispatch) => {
+    const selection = state.selection;
+    if (!(selection instanceof NodeSelection) || !isChip(selection.node)) {
+      return false;
+    }
+    if (dispatch) {
+      openChip(selection.node, dotnet);
+    }
+    return true;
+  };
+}
+
+// True for a tag, noteLink or mention node.
+function isChip(node) {
+  return node.type === schema.nodes.tag || node.type === schema.nodes.noteLink || node.type === schema.nodes.mention;
+}
+
 // The tag, noteLink or mention node a focused chip element stands for, or null.
 function chipNode(view, target) {
   if (!target || !target.classList || !target.classList.contains("chip")) {
@@ -2454,9 +2490,7 @@ function chipNode(view, target) {
   }
   try {
     const node = view.state.doc.nodeAt(view.posAtDOM(target, 0));
-    return node && (node.type === schema.nodes.tag || node.type === schema.nodes.noteLink || node.type === schema.nodes.mention)
-      ? node
-      : null;
+    return node && isChip(node) ? node : null;
   } catch {
     return null;
   }
@@ -2582,6 +2616,61 @@ export function keySequenceMarkdown(markdown, keys) {
   const result = serialize(state.doc);
   press("Mod-z");
   return { handled, markdown: result, undone: serialize(state.doc) };
+}
+
+// The position of the first chip node at or after pos in doc (a test hook's ⟦ can't sit right before a chip: "⟦@[Ann]"
+// is no mention), or -1.
+function chipFrom(doc, pos) {
+  let found = -1;
+  doc.nodesBetween(pos, doc.content.size, (node, at) => {
+    if (found === -1 && at >= pos && isChip(node)) {
+      found = at;
+    }
+    return found === -1;
+  });
+  return found;
+}
+
+// A stand-in for the .NET reference in the chip test hooks: it records every call as [method, argument].
+function recordingDotnet() {
+  const calls = [];
+  return { calls, invokeMethodAsync(method, arg) { calls.push([method, arg]); return Promise.resolve(); } };
+}
+
+/**
+ * Test hook (job 644): key pressed on markdown with the ⟦ caret, through the page's keymaps in order (chip Enter, the
+ * outline keys when outline, editorKeys, baseKeymap). With nodeSelected the first chip at or after the caret is
+ * node-selected first, as arrowing onto a chip does. Returns { handled, calls: [[method, raw]] (what .NET was told to
+ * open), markdown } (markdown as an outline note is written when outline). DOM-free.
+ */
+export function chipKeyJson(markdown, key, nodeSelected, outline) {
+  let state = markedState(markdown, !!outline).state;
+  if (nodeSelected) {
+    state = state.apply(state.tr.setSelection(NodeSelection.create(state.doc, chipFrom(state.doc, state.selection.from))));
+  }
+  const dotnet = recordingDotnet();
+  const name = String(key);
+  const commands = [
+    { "Enter": chipEnter(dotnet) }[name], outline ? outlineKeys()[name] : null, editorKeys()[name], baseKeymap[name],
+  ].filter(Boolean);
+  const dispatch = tr => { state = outline ? state.applyTransaction(tr).state : state.apply(tr); };
+  const handled = commands.length > 0 && chainCommands(...commands)(state, dispatch);
+  const text = outline ? serializeOutline(state.doc) : serialize(state.doc);
+  return JSON.stringify({ handled, calls: dotnet.calls, markdown: text });
+}
+
+/**
+ * Test hook (job 644): what a click on the first chip at or after the ⟦ caret of markdown (the node right after the
+ * caret when there is none) tells .NET, as the view's handleClickOn does: { opened, calls: [[method, raw]] } as JSON.
+ * DOM-free.
+ */
+export function clickedChipJson(markdown) {
+  const state = markedState(markdown).state;
+  const at = chipFrom(state.doc, state.selection.from);
+  const node = state.doc.nodeAt(at === -1 ? state.selection.from : at);
+  const dotnet = recordingDotnet();
+  const opened = node !== null && openChip(node, dotnet);
+  return JSON.stringify({ opened, calls: dotnet.calls });
 }
 
 /**
@@ -2877,6 +2966,7 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       history(),
       codeHighlight(),
       escapePlugin(),
+      keymap({ "Enter": chipEnter(dotnet) }),
       ...(outlined ? [outlinePlugin(), keymap(outlineKeys())] : []),
       keymap(editorKeys()),
       keymap(baseKeymap),

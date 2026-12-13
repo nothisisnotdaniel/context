@@ -1,7 +1,7 @@
 // The bundle's entry: everything the page and the tests use hangs off globalThis.ContextEditor.
 import { roundTrip, isLossless, inlineNodes, docJson, webHref, splitTitle, outline, attributeRows, editAttributes, attributeSplit, isOutlineBody } from "./markdown.js";
 import { chipDom, headingDom } from "./schema.js";
-import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, isDrawingSrc, imageViewTest, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves } from "./view.js";
+import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, isDrawingSrc, imageViewTest, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves, chipKeyJson, clickedChipJson } from "./view.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText } from "./todomove.js";
 import { glossaryMatches } from "./glossary.js";
 import { decisionsJson, decisionReferences, applyDecisionEditsText, withFolderLine, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs } from "./decisions.js";
@@ -88,6 +88,9 @@ globalThis.ContextEditor = Object.freeze({
   // picker's options and params rule, and the copy fallback chain (given its clipboard functions).
   commandMarkdown,
   keySequenceMarkdown,
+  // Job 644: Enter on a node-selected chip, and a chip click.
+  chipKeyJson,
+  clickedChipJson,
   typedAtMarkdown,
   typedAtJson,
   // Job 329: ticking a task item keeps its kind.

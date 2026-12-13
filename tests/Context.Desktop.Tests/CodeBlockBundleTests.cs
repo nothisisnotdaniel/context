@@ -600,13 +600,14 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
         Assert.Equal([true], Keys(Item, "Tab").Handled);
     }
 
-    // 447 AC-5: outside code blocks the list keys and the paragraph behaviour are unchanged.
+    // 447 AC-5: outside code blocks the list keys are unchanged. 644 AC-2: in a plain paragraph Tab and Shift-Tab
+    // change nothing but are handled, so focus never moves on to a chip.
     [Fact]
-    public void Tab_OutsideCode_ListSinksAndLifts_ParagraphUnhandled()
+    public void Tab_OutsideCode_ListSinksAndLifts_ParagraphHandled()
     {
         Assert.Equal("- a\n  - b", Command("- a\n- ⟦b", "Tab"));
         Assert.Equal("- a\n- b", Command("- a\n  - ⟦b", "Shift-Tab"));
-        Assert.Equal([false, false], Keys("⟦x", "Tab", "Shift-Tab").Handled);
+        Assert.Equal([true, true], Keys("⟦x", "Tab", "Shift-Tab").Handled);
         Assert.Equal("x", Keys("⟦x", "Tab").Markdown);
     }
 
@@ -626,14 +627,15 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("```\n  a\n```", back.Markdown);
     }
 
-    // 447 AC-6: any other key in between restores indenting; Esc outside a code block sets nothing.
+    // 447 AC-6: any other key in between restores indenting; Esc outside a code block sets nothing (644 AC-2: Tab in
+    // a paragraph is handled). 644 AC-5: after Esc in a code block in a list, Tab is still left to the browser.
     [Fact]
     public void Escape_ThenOtherKey_RestoresIndent()
     {
         KeyResult other = Keys("```\n⟦a\n```", "Escape", "Left", "Tab");
         Assert.True(other.Handled[2]);
         Assert.Equal("```\n  a\n```", other.Markdown);
-        Assert.False(Keys("p⟦", "Escape", "Tab").Handled[1]);
+        Assert.True(Keys("p⟦", "Escape", "Tab").Handled[1]);
         KeyResult list = Keys("- a\n- ⟦b", "Escape", "Tab");
         Assert.True(list.Handled[1]);
         KeyResult inList = Keys("- ```\n  ⟦a\n  ```", "Escape", "Tab");

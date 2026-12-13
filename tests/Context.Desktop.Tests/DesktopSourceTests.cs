@@ -1592,8 +1592,8 @@ public sealed class DesktopSourceTests
         Assert.Contains("\"OnDirty\"", text, StringComparison.Ordinal);
     }
 
-    // 142 AC-4: chipDom is the only place that makes a tab stop, and only the tag, noteLink and (156) mention nodes
-    // use it.
+    // 142 AC-4: chipDom is the only place that sets a tabindex (644 AC-3: -1, no Tab stop), and only the tag, noteLink
+    // and (156) mention nodes use it.
     [Fact]
     public void EditorSchema_MakesOnlyChipsTabStops()
     {
@@ -1602,7 +1602,8 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(text, "tabindex"));
         Match chipDom = Regex.Match(text, @"export function chipDom\(kind, raw\) \{.*?\n\}\n", RegexOptions.Singleline);
         Assert.True(chipDom.Success, "chipDom not found");
-        Assert.Contains("tabindex: \"0\"", chipDom.Value, StringComparison.Ordinal);
+        Assert.Contains("tabindex: \"-1\"", chipDom.Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("tabindex: \"0\"", text, StringComparison.Ordinal);
 
         // Each call sits in the toDOM of the node of the same name: the last node opened above it.
         MatchCollection calls = Regex.Matches(text, @"toDOM\(node\) \{ return chipDom\(""(\w+)"", node\.attrs\.raw\); \}");

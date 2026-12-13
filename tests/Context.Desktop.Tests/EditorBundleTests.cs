@@ -537,7 +537,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
             .ToList();
     }
 
-    // 142 AC-1, AC-2: a chip is a span the keyboard can reach, with a role that says what Enter does.
+    // 142 AC-1, AC-2: a chip is a span with a role that says what Enter does. 644 AC-3: it is no Tab stop.
     [Theory]
     [InlineData("tag", "#work", "chip tag accent", "button")]
     [InlineData("noteLink", "[[A|b]]", "chip note-link accent", "link")]
@@ -554,7 +554,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(4, attributes.Count);
         Assert.Equal(cssClass, attributes["class"]);
         Assert.Equal(raw, attributes["title"]);
-        Assert.Equal("0", attributes["tabindex"]);
+        Assert.Equal("-1", attributes["tabindex"]);
         Assert.Equal(role, attributes["role"]);
         Assert.Equal(raw, parts[2].GetString());
     }
@@ -2032,6 +2032,11 @@ public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposabl
     [InlineData("- a⟦\n", "Tab", "- a\n")]
     [InlineData("- a\n  - b\n  - c⟦\n", "Tab", "- a\n  - b\n    - c\n")]
     [InlineData("- a⟦\n- b\n", "Shift-Tab", "- a\n- b\n")]
+    // 644 AC-1, AC-2: the same on notes with chips (mention, tag, note link).
+    [InlineData("- @[Ann]\n- a @[Ann]\n- b⟦\n", "Tab", "- @[Ann]\n- a @[Ann]\n  - b\n")]
+    [InlineData("- a @[Ann] #work\n  - b [[N]]⟦\n", "Shift-Tab", "- a @[Ann] #work\n- b [[N]]\n")]
+    [InlineData("- a⟦ @[Ann]\n- b\n", "Tab", "- a @[Ann]\n- b\n")]
+    [InlineData("- a @[Ann]⟦\n- b\n", "Shift-Tab", "- a @[Ann]\n- b\n")]
     public void Tab_MovesTheSubtree(string markdown, string key, string expected)
     {
         KeyResult result = Keys(markdown, key);
@@ -2325,6 +2330,135 @@ public sealed class ForwardDeleteBundleTests : IClassFixture<EditorBundle>
 
     private JsonDocument Sequence(string hook, string markdown, params string[] keys) =>
         JsonDocument.Parse(bundle.Json($"ContextEditor.{hook}({Js(markdown)}, {JsonSerializer.Serialize(keys)})"));
+
+    private static string Js(string text) => JsonSerializer.Serialize(text);
+}
+
+/// <summary>
+/// Job 644: on notes with chips, Tab and Shift-Tab only indent and outdent (never left to the browser outside a code
+/// block after Esc), and Enter on a node-selected chip opens it.
+/// </summary>
+public sealed class ChipTabBundleTests : IClassFixture<EditorBundle>
+{
+    private readonly EditorBundle bundle;
+
+    public ChipTabBundleTests(EditorBundle bundle)
+    {
+        this.bundle = bundle;
+    }
+
+    // AC-1: Tab sinks "- b" under "- a @[Ann]"; Shift-Tab lifts it back.
+    [Fact]
+    public void Tab_OnNoteWithMentions_SinksAndLifts()
+    {
+        const string Note = "@[Ann]\n\n- a @[Ann]\n- ⟦b";
+
+        Assert.Equal("@[Ann]\n\n- a @[Ann]\n  - b", Keys(Note, "Tab").Markdown);
+        KeyResult back = Keys(Note, "Tab", "Shift-Tab");
+        Assert.Equal([true, true], back.Handled);
+        Assert.Equal("@[Ann]\n\n- a @[Ann]\n- b", back.Markdown);
+    }
+
+    // AC-2: where nothing can move, the key changes no text and is handled, so focus never moves on to a chip.
+    [Theory]
+    [InlineData("- ⟦a @[Ann]\n- b", "Tab")]
+    [InlineData("⟦x @[Ann] #work [[N]]", "Tab")]
+    [InlineData("⟦x @[Ann] #work [[N]]", "Shift-Tab")]
+    [InlineData("- a @[Ann]⟦\n- b", "Shift-Tab")]
+    public void Tab_WhereNothingMoves_IsHandledAndChangesNothing(string markdown, string key)
+    {
+        KeyResult result = Keys(markdown, key);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), result.Markdown);
+    }
+
+    // AC-4: Enter with a chip node-selected opens it (the .NET call with its raw text) and changes no text, in a page
+    // and in an outline note.
+    [Theory]
+    [InlineData("x⟦ @[Ann] y", "OnPerson", "@[Ann]", false)]
+    [InlineData("x⟦ #work y", "OnTag", "#work", false)]
+    [InlineData("x⟦ [[N]] y", "OnLink", "[[N]]", false)]
+    [InlineData("- x⟦ @[Ann] y\n", "OnPerson", "@[Ann]", true)]
+    [InlineData("- x⟦ #work y\n", "OnTag", "#work", true)]
+    public void Enter_OnSelectedChip_OpensIt(string markdown, string method, string raw, bool outline)
+    {
+        ChipKey result = ChipKeys(markdown, "Enter", true, outline);
+
+        Assert.True(result.Handled);
+        Assert.Equal([(method, raw)], result.Calls);
+        Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), result.Markdown);
+    }
+
+    // AC-4: with a text selection (a caret in front of the chip), Enter does what it did before and opens nothing.
+    [Fact]
+    public void Enter_WithTextSelection_SplitsAsBefore()
+    {
+        const string Note = "x⟦ @[Ann] y";
+        ChipKey result = ChipKeys(Note, "Enter", false, false);
+        string before = JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.commandMarkdown({Js(Note)}, \"Enter\")"))!;
+
+        Assert.True(result.Handled);
+        Assert.Empty(result.Calls);
+        Assert.Equal(before, result.Markdown);
+        Assert.NotEqual("x @[Ann] y", result.Markdown);
+    }
+
+    // AC-4: a node-selected chip turns only Enter into an open; Tab there is still the indent key.
+    [Fact]
+    public void Tab_OnSelectedChip_OpensNothing()
+    {
+        ChipKey result = ChipKeys("- a\n- b⟦ @[Ann]", "Tab", true, false);
+
+        Assert.True(result.Handled);
+        Assert.Empty(result.Calls);
+        Assert.Equal("- a\n  - b @[Ann]", result.Markdown);
+    }
+
+    // AC-6: a click on a chip still opens it; a click on text opens nothing.
+    [Theory]
+    [InlineData("x⟦ @[Ann]", "OnPerson", "@[Ann]")]
+    [InlineData("x⟦ #work", "OnTag", "#work")]
+    [InlineData("x⟦ [[N]]", "OnLink", "[[N]]")]
+    public void Click_OnChip_OpensIt(string markdown, string method, string raw)
+    {
+        using JsonDocument doc = JsonDocument.Parse(
+            JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.clickedChipJson({Js(markdown)})"))!);
+
+        Assert.True(doc.RootElement.GetProperty("opened").GetBoolean());
+        Assert.Equal([(method, raw)], Calls(doc.RootElement));
+        using JsonDocument text = JsonDocument.Parse(
+            JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.clickedChipJson({Js("x @[Ann] ⟦y")})"))!);
+        Assert.False(text.RootElement.GetProperty("opened").GetBoolean());
+        Assert.Empty(Calls(text.RootElement));
+    }
+
+    private sealed record KeyResult(List<bool> Handled, string Markdown);
+
+    private sealed record ChipKey(bool Handled, List<(string, string)> Calls, string Markdown);
+
+    private KeyResult Keys(string markdown, params string[] keys)
+    {
+        using JsonDocument doc = JsonDocument.Parse(bundle.Json(
+            $"ContextEditor.keySequenceMarkdown({Js(markdown)}, {JsonSerializer.Serialize(keys)})"));
+        JsonElement result = doc.RootElement;
+        return new KeyResult(
+            result.GetProperty("handled").EnumerateArray().Select(e => e.GetBoolean()).ToList(),
+            result.GetProperty("markdown").GetString()!);
+    }
+
+    private ChipKey ChipKeys(string markdown, string key, bool nodeSelected, bool outline)
+    {
+        string call = $"ContextEditor.chipKeyJson({Js(markdown)}, {Js(key)}, {Bool(nodeSelected)}, {Bool(outline)})";
+        using JsonDocument doc = JsonDocument.Parse(JsonSerializer.Deserialize<string>(bundle.Json(call))!);
+        JsonElement result = doc.RootElement;
+        return new ChipKey(result.GetProperty("handled").GetBoolean(), Calls(result), result.GetProperty("markdown").GetString()!);
+    }
+
+    private static List<(string, string)> Calls(JsonElement result) =>
+        result.GetProperty("calls").EnumerateArray().Select(c => (c[0].GetString()!, c[1].GetString()!)).ToList();
+
+    private static string Bool(bool value) => value ? "true" : "false";
 
     private static string Js(string text) => JsonSerializer.Serialize(text);
 }

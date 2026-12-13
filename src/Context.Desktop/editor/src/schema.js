@@ -8,10 +8,13 @@ const chips = {
   mention: { name: "mention", role: "link" },
 };
 
-/** The toDOM spec of a chip (kind "tag", "noteLink" or "mention"): a span the keyboard can reach, with raw as its text. */
+/**
+ * The toDOM spec of a chip (kind "tag", "noteLink" or "mention"): a span with raw as its text. A click can focus it, but
+ * it is no Tab stop (job 644: Tab indents); the keyboard opens it with Enter while it is node-selected.
+ */
 export function chipDom(kind, raw) {
   const chip = chips[kind];
-  return ["span", { class: "chip " + chip.name + " accent", title: raw, tabindex: "0", role: chip.role }, raw];
+  return ["span", { class: "chip " + chip.name + " accent", title: raw, tabindex: "-1", role: chip.role }, raw];
 }
 
 /**
