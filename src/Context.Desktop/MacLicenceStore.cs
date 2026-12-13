@@ -8,8 +8,7 @@ namespace Context;
 /// <summary>
 /// A Pro licence item on macOS: the Keychain generic password of the given service
 /// (<see cref="LicenceStoreNames.MacService"/>, or <see cref="LicenceStoreNames.OldMacService"/> for the move), account
-/// <see cref="LicenceStoreNames.MacAccount"/> (a port of Times' <c>MacKeychainLicenceStore</c> and
-/// <c>MacKeychainItem</c>, without unsafe code). A new item gets its own access list
+/// <see cref="LicenceStoreNames.MacAccount"/>, without unsafe code. A new item gets its own access list
 /// trusting only the running apphost; through the shared <c>dotnet</c> host nothing is stored. Every message is fixed
 /// and never holds the key.
 /// </summary>

@@ -1,21 +1,11 @@
 namespace Context.Tests;
 
 // 265: DesktopActions.WriteStandup (the Standup item and /standup) against real files: the section is appended or
-// replaced (AC-8), a sensitive note is neither read nor written (AC-9), and Times' folder, todos.json and
-// settings.json are never changed (AC-11).
+// replaced (AC-8), a sensitive note is neither read nor written (AC-9), and todos.json and settings.json are never
+// changed (AC-11).
 public sealed class StandupActionsTests : IDisposable
 {
     private readonly DesktopFixture data = new();
-
-    public StandupActionsTests()
-    {
-        Directory.CreateDirectory(data.TimesFolder);
-        File.WriteAllText(
-            Path.Combine(data.TimesFolder, "2026-10-28.json"),
-            "{\"entries\":[{\"kind\":\"arrival\",\"time\":\"08:00\"},"
-            + "{\"kind\":\"checkpoint\",\"time\":\"08:00\",\"name\":\"A\",\"workItem\":12},"
-            + "{\"kind\":\"leaving\",\"time\":\"09:00\"}]}");
-    }
 
     public void Dispose()
     {
@@ -25,7 +15,7 @@ public sealed class StandupActionsTests : IDisposable
     private string NotePath => Path.Combine(data.Root, "2026-10-29.md");
 
     private const string Expected =
-        "## Standup\n\nYesterday (2026-10-28)\n- #12 A: 1:00\n\nToday\n- call Anna\n\nBlocked\n"
+        "## Standup\n\nYesterday (2026-10-28)\n- Nothing logged.\n\nToday\n- call Anna\n\nBlocked\n"
         + "- Ben: slides (follow up 2026-11-03)\n";
 
     private void AddTodos()
@@ -35,14 +25,13 @@ public sealed class StandupActionsTests : IDisposable
     }
 
     // AC-8: an existing note gets the section appended after a blank line; the rest stays byte for byte; a second
-    // write leaves the same bytes and says Unchanged. AC-11: Times, todos.json and settings.json are unchanged.
+    // write leaves the same bytes and says Unchanged. AC-11: todos.json and settings.json are unchanged.
     [Fact]
     public async Task WriteStandup_Appends_SameBytesTwice()
     {
         AddTodos();
         data.WriteNote("2026-10-29", "# 2026-10-29\n\nmy notes\n");
         await data.RefreshAsync();
-        SortedDictionary<string, string> times = FileSnapshot.Take(data.TimesFolder);
         string todos = File.ReadAllText(Path.Combine(data.Root, TodoStore.FileName));
 
         ActionResult first = await data.Actions!.WriteStandup(DesktopFixture.Today);
@@ -56,7 +45,6 @@ public sealed class StandupActionsTests : IDisposable
         Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (second.Kind, second.Reason));
         Assert.Equal("# 2026-10-29\n\nmy notes\n\n" + Expected, File.ReadAllText(NotePath));
         Assert.Equal(once, File.ReadAllBytes(NotePath));
-        Assert.Equal(times, FileSnapshot.Take(data.TimesFolder));
         Assert.Equal(todos, File.ReadAllText(Path.Combine(data.Root, TodoStore.FileName)));
         Assert.False(File.Exists(Path.Combine(data.Root, SettingsStore.FileName)));
     }
@@ -90,7 +78,7 @@ public sealed class StandupActionsTests : IDisposable
         // Job 584: the note it creates is a new (bullet-form) daily note, so the standup is one nested bullet.
         Assert.Contains("\n- ## Todos\n", text, StringComparison.Ordinal);
         Assert.EndsWith(
-            "\n- ## Standup\n  - Yesterday (2026-10-28)\n    - #12 A: 1:00\n  - Today\n    - call Anna\n  - Blocked\n"
+            "\n- ## Standup\n  - Yesterday (2026-10-28)\n    - Nothing logged.\n  - Today\n    - call Anna\n  - Blocked\n"
             + "    - Ben: slides (follow up 2026-11-03)\n",
             text,
             StringComparison.Ordinal);

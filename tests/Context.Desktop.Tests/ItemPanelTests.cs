@@ -1,11 +1,10 @@
-using System.Globalization;
 using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components.Web;
 
 namespace Context.Tests;
 
-// 280 AC-11: the work item page's panel: notes, todos, people, meetings, hours and commits that mention #1234.
+// 280 AC-11: the work item page's panel: notes, todos, people, meetings and commits that mention #1234.
 public sealed class ItemPanelTests : IDisposable
 {
     private const string NotADatabase = "this is not a database, just some text that fills the header....";
@@ -26,21 +25,6 @@ public sealed class ItemPanelTests : IDisposable
 
     private void SetRepositories(params string[] folders) => new SettingsStore(data.Root).SaveRepositories(folders);
 
-    // A day with `minutes` booked on `item` from 08:00, then 30 minutes on #99.
-    private void WriteBooking(DateOnly day, int item, int minutes)
-    {
-        Directory.CreateDirectory(data.TimesFolder);
-        string end = new TimeOnly(8, 0).AddMinutes(minutes).ToString("HH:mm", CultureInfo.InvariantCulture);
-        string after = new TimeOnly(8, 0).AddMinutes(minutes + 30).ToString("HH:mm", CultureInfo.InvariantCulture);
-        File.WriteAllText(
-            Path.Combine(data.TimesFolder, day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".json"),
-            "{\"entries\":["
-            + "{\"kind\":\"arrival\",\"time\":\"07:55\"},"
-            + $"{{\"kind\":\"checkpoint\",\"time\":\"08:00\",\"name\":\"Work\",\"workItem\":{item}}},"
-            + $"{{\"kind\":\"checkpoint\",\"time\":\"{end}\",\"name\":\"Other\",\"workItem\":99}},"
-            + $"{{\"kind\":\"leaving\",\"time\":\"{after}\"}}]}}");
-    }
-
     private IRenderedComponent<ItemPanel> Render(int item, List<string>? opened = null, List<string>? people = null) =>
         data.Bunit.Render<ItemPanel>(p => p
             .Add(c => c.Item, item)
@@ -59,7 +43,7 @@ public sealed class ItemPanelTests : IDisposable
     private static string Row(IElement li) => string.Join("|", li.Children.Select(c => c.TextContent));
 
     // AC-11: every section with rows shows, in order; buttons report the note or the person; nothing is written but
-    // context.db.
+    // context.db. 632 AC-4: there is no Hours section.
     [Fact]
     public async Task Render_AllSections_ButtonsReport()
     {
@@ -70,27 +54,25 @@ public sealed class ItemPanelTests : IDisposable
         data.WriteCalendar("work.ics",
             "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Sync #1234\r\nLOCATION:Room 1\r\n"
             + "DTSTART:20261028T100000\r\nDTEND:20261028T110000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
-        WriteBooking(new DateOnly(2026, 10, 26), 1234, 90);
-        WriteBooking(new DateOnly(2026, 10, 27), 1234, 60);
         string repo = Repo("app");
         SetRepositories(repo);
         data.CommitLog.Set(repo, new LoggedCommit("0123456789abcdef", new DateOnly(2026, 10, 27), "Fix #1234"));
         await data.RefreshAsync();
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
-        SortedDictionary<string, string> times = FileSnapshot.Take(data.TimesFolder);
         List<string> opened = [];
         List<string> people = [];
 
         IRenderedComponent<ItemPanel> cut = Render(1234, opened, people);
 
         WaitLoaded(cut);
-        Assert.Equal(["Notes", "Open todos", "People", "Meetings", "Hours", "Commits"], Headings(cut));
+        Assert.Equal(["Notes", "Open todos", "People", "Meetings", "Commits"], Headings(cut));
         Assert.Equal("Work item", cut.Find("section.item-panel").GetAttribute("aria-label"));
         Assert.Equal(["Plan", "Review"], cut.FindAll(".item-notes button").Select(b => b.TextContent).ToArray());
         Assert.Equal(["2026-10-30|open #1234"], cut.FindAll(".item-open-todos li").Select(Row).ToArray());
         Assert.Equal(["Anna|1"], cut.FindAll(".item-people li").Select(Row).ToArray());
         Assert.Equal(["2026-10-28|10:00-11:00|Sync #1234|Room 1"], cut.FindAll(".item-meetings li").Select(Row).ToArray());
-        Assert.Equal(["2026-W44|2:30", "Total|2:30"], cut.FindAll(".item-hours li").Select(Row).ToArray());
+        Assert.Empty(cut.FindAll(".item-hours"));
+        Assert.DoesNotContain("Hours", cut.Markup, StringComparison.Ordinal);
         Assert.Equal(["2026-10-27|app|0123456|Fix #1234"], cut.FindAll(".item-commits li").Select(Row).ToArray());
         Assert.All(cut.FindAll("button"), b => Assert.Equal("button", b.GetAttribute("type")));
         Assert.Empty(cut.FindAll("p[role=status]"));
@@ -101,7 +83,6 @@ public sealed class ItemPanelTests : IDisposable
         Assert.Equal(["Review"], opened);
         Assert.Equal(["Anna"], people);
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
-        Assert.Equal(times, FileSnapshot.Take(data.TimesFolder));
     }
 
     // AC-11: a done todo shows under Done todos with its done date.
@@ -121,7 +102,7 @@ public sealed class ItemPanelTests : IDisposable
         Assert.DoesNotContain("Open todos", Headings(cut));
     }
 
-    // AC-11: nothing found and nothing set up shows the three grey hints and no section.
+    // AC-11: nothing found and nothing set up shows the two grey hints and no section; 632 AC-4: no hours line.
     [Fact]
     public async Task Render_NothingSetUp_GreyHints()
     {
@@ -132,8 +113,7 @@ public sealed class ItemPanelTests : IDisposable
 
         WaitLoaded(cut);
         Assert.Equal(
-            ["No notes, todos or meetings mention #1234.", "Times isn't set up, so no hours.",
-                "Set repository folders in Settings to see commits."],
+            ["No notes, todos or meetings mention #1234.", "Set repository folders in Settings to see commits."],
             Lines(cut, "grey"));
         Assert.Empty(Lines(cut, "red"));
         Assert.Empty(cut.FindAll("h2"));
@@ -141,7 +121,7 @@ public sealed class ItemPanelTests : IDisposable
         Assert.Empty(data.CommitLog.Calls);
     }
 
-    // AC-11: a bad index, a bad todos.json, an unreadable Times day file and a failing repo each show their red line;
+    // AC-11: a bad index, a bad todos.json and a failing repo each show their red line;
     // the other repo's commits still show.
     [Fact]
     public async Task Render_Failures_RedLines()
@@ -149,8 +129,6 @@ public sealed class ItemPanelTests : IDisposable
         data.WriteNote("Plan", "#1234\n");
         data.WriteFile(TagIndex.FileName, NotADatabase);
         data.WriteFile("todos.json", "not json");
-        WriteBooking(new DateOnly(2026, 10, 26), 1234, 60);
-        File.WriteAllText(Path.Combine(data.TimesFolder, "2026-10-27.json"), "{broken");
         string good = Repo("good");
         string bad = Repo("bad");
         SetRepositories(bad, good);
@@ -162,10 +140,9 @@ public sealed class ItemPanelTests : IDisposable
 
         WaitLoaded(cut);
         Assert.Equal(
-            ["Can't read the mentions.", "Can't read the todos.", "Skipped 1 unreadable Times day file(s).",
-                "Can't read commits in bad."],
+            ["Can't read the mentions.", "Can't read the todos.", "Can't read commits in bad."],
             Lines(cut, "red"));
-        Assert.Equal(["Hours", "Commits"], Headings(cut));
+        Assert.Equal(["Commits"], Headings(cut));
         Assert.Equal(["2026-10-25|good|abcdef0|Work on #1234"], cut.FindAll(".item-commits li").Select(Row).ToArray());
         Assert.Empty(Lines(cut, "grey"));
     }

@@ -8,8 +8,8 @@ namespace Context;
 /// <summary>
 /// A Pro licence item on Windows: a generic credential in the Credential Manager (advapi32), the given target
 /// (<see cref="LicenceStoreNames.WindowsTarget"/>, or <see cref="LicenceStoreNames.OldWindowsTarget"/> for the move),
-/// user name <see cref="LicenceStoreNames.WindowsUserName"/>, a UTF-8 blob persisted for the local machine (a port of
-/// Times' <c>WindowsCredentialLicenceStore</c> and <c>WindowsCredential</c>, without unsafe code). Buffers from
+/// user name <see cref="LicenceStoreNames.WindowsUserName"/>, a UTF-8 blob persisted for the local machine, without
+/// unsafe code. Buffers from
 /// <c>CredReadW</c> are freed with <c>CredFree</c>; unmanaged copies are zeroed before they are freed.
 /// </summary>
 [SupportedOSPlatform("windows")]

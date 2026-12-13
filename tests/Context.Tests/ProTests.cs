@@ -125,7 +125,7 @@ public sealed class ProTests : IDisposable
         Assert.Equal(parses, BuildInfo.ParseBuildDate(value) is not null);
     }
 
-    // AC-8: one sentence, without Times' CLI unlock hint.
+    // AC-8: one sentence, without a CLI unlock hint. 632 AC-12, 634 AC-2: it names only Context Pro.
     [Fact]
     public void LockedHint_IsTheOneSentence_WithoutTheUnlockCommand()
     {

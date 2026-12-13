@@ -157,13 +157,6 @@ internal static class Program
             }
         }
 
-        // The installed Times command (job 282): the .NET tool's `tm` in ~/.dotnet/tools, else on PATH.
-        static string? TimesCommand() => TimesExecutable.Find(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            Environment.GetEnvironmentVariable("PATH"),
-            OperatingSystem.IsWindows(),
-            File.Exists);
-
         string folder = NoteStore.DefaultFolder();
         NoteStore notes = new NoteStore(folder);
         TagIndex index = new TagIndex(folder);
@@ -188,20 +181,16 @@ internal static class Program
         };
         PageTitleFetcher pageTitles = new PageTitleFetcher(titleHttp, TimeSpan.FromSeconds(3));
         SensitiveSession session = new SensitiveSession(() => DateTime.UtcNow);
-        string? timesFolder = TimesFolder.Resolve(Environment.GetEnvironmentVariable(TimesFolder.VariableName));
         DesktopState state = new DesktopState(
             notes, todos, index, calendar, feed, Today, () => DateTime.UtcNow, KeyStore(), session, calendarLink, Outlook(),
-            pageTitles: pageTitles, timesFolder: timesFolder, timesCommand: TimesCommand,
+            pageTitles: pageTitles,
             pro: Pro.ForBuild(LicenceStore(LicenceStoreNames.MacService, LicenceStoreNames.WindowsTarget)),
             activationFile: new LicenceActivationFile(LicenceActivationFile.DefaultFolder(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData))),
             oldLicenceStore: LicenceStore(LicenceStoreNames.OldMacService, LicenceStoreNames.OldWindowsTarget));
-        // The Times runner (job 282): the command bar's one-shots and /meeting's booking (job 381); no shell, 10 s timeout.
-        TimesProcessRunner timesRunner = new TimesProcessRunner(TimesCommand, TimeSpan.FromSeconds(10));
         DesktopActions actions = new DesktopActions(
             notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,
-            timesFolder, new SystemNotifier(),
-            ScreenCapture(folder), new ShellUrlLauncher(), timesRunner);
+            new SystemNotifier(), ScreenCapture(folder), new ShellUrlLauncher());
 
         PhotinoBlazorAppBuilder builder = PhotinoBlazorAppBuilder.CreateDefault(args);
         builder.Services.AddSingleton(state);
@@ -298,22 +287,20 @@ internal static class Program
         // refresh; an unreadable file is left alone and shows as unreadable.
         todos.Migrate();
 
-        // The two automatic writes, always through DesktopActions. Once now, then on their own timer (never from
-        // DesktopState, the watcher or Tick): the day's end (Times' worked hours into the daily note at a leaving, and
-        // the due todos moved once a day, see DayEnd.AutoClose), and once it has finished, the morning briefing
-        // (written once a day at the first Times arrival or a weekday start, see Briefing.ShouldCreate).
-        static Task AutoWrites(DesktopActions actions) =>
-            actions.AutoDayEnd().ContinueWith(_ => actions.AutoBriefing(), TaskScheduler.Default).Unwrap();
+        // The automatic write, always through DesktopActions. Once now, then on its own timer (never from
+        // DesktopState, the watcher or Tick): the morning briefing (written once a day at a weekday start, see
+        // Briefing.ShouldCreate).
+        static Task AutoWrites(DesktopActions actions) => actions.AutoBriefing();
 
         // The timed-todo reminders, also through DesktopActions: once now, before the automatic writes (so a todo whose
         // time passed while the app was closed shows at start), then on their own timer, half an interval after the
-        // day-end timer so the two rarely meet (a call refused as busy is retried on the next tick). Between them, once
+        // briefing timer so the two rarely meet (a call refused as busy is retried on the next tick). Between them, once
         // at start only, today's daily note is made sure of (created when missing) and offered to Main, which opens it
         // while nothing else is shown.
         _ = actions.AutoReminders()
             .ContinueWith(_ => actions.AutoOpenToday(), TaskScheduler.Default).Unwrap()
             .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap();
-        using Timer dayEnd = new Timer(
+        using Timer briefing = new Timer(
             _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval);
         using Timer reminders = new Timer(
             _ => _ = actions.AutoReminders(), null, DesktopActions.ReminderInterval / 2, DesktopActions.ReminderInterval);
@@ -341,11 +328,11 @@ internal static class Program
             hotkey is null ? null : new ScreenshotHotkey(hotkey, () => actions.CaptureScreenshot());
         _ = screenshotHotkey?.Register();
 
-        // The command bar (job 282): on macOS Control+Option+Space opens a small window that runs Times one-shots
-        // (`tm <words>`, no shell, 10 s timeout) or Context's todo, note and capture lines through Main's hook.
+        // The command bar (job 282): on macOS Control+Option+Space opens a small window that runs Context's todo, note
+        // and capture lines through Main's hook.
         PhotinoCommandBarWindow commandBar = new PhotinoCommandBarWindow(
             app.MainWindow,
-            () => new CommandBarHost(timesRunner, commandBarContext, () => TimesProjects.Read(timesFolder), Task.Delay));
+            () => new CommandBarHost(commandBarContext, Task.Delay));
         IGlobalHotkey? barHotkey = Hotkey(GlobalHotkeys.KeySpace, GlobalHotkeys.CommandBarModifiers, GlobalHotkeys.CommandBarId);
         using CommandBarHotkey? commandBarHotkey = barHotkey is null ? null : new CommandBarHotkey(barHotkey, commandBar);
         _ = commandBarHotkey?.Register();

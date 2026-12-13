@@ -33,14 +33,12 @@ internal sealed class Cli
     private const string FindForm = "Type: context find <attribute> <value>.";
     private const string SearchForm = "Type: context search <text>.";
 
-    private const string SearchDateForm = "Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>.";
+    private const string SearchDateForm = "Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] <text>.";
     private const string DecisionsForm = "Type: context decisions [--full] [tag] or context decisions <reference>.";
     private const string ItemForm = "Type: context item <n> [--json] [--open] with the work item's number.";
     private const string OpenFlag = "--open";
     private const string LaunchFailed = "Can't start the desktop app.";
     private const string MeetingNumberForm = "Type: context meeting <n> with the appointment's number in context current.";
-    private const string MeetingForm = "Type: context meeting [<n>|<H:mm>|<title...>] [--book].";
-    private const string BookFlag = "--book";
 
     // Job 273: refused anywhere on the line. Spelled in pieces: the whole word must not appear in the source.
     private const string RemovedSecretOption = "--pass" + "phrase";
@@ -62,19 +60,19 @@ internal sealed class Cli
         ("note show <name...>", "Print a note."),
         ("tags [tag...]", "List tags with counts, or the notes with a tag."),
         ("find <attribute> <value...>", "List the notes with an attribute line, e.g. find role Bereichsleiter."),
-        ("search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text...>", "List the notes whose text contains the text (or #n), with the first matching line; --times adds the Times bookings."),
+        ("search [--from yyyy-MM-dd] [--to yyyy-MM-dd] <text...>", "List the notes whose text contains the text (or #n), with the first matching line."),
         ("decisions [--full] [tag...]", "List the !d decisions of all notes, or of the notes with a tag, newest first; --full prints the whole text."),
         ("decisions <reference>", "Show decision #!d1234 or #!dab12-1234 with its note, date, people, copies and whole text."),
-        ("current", "Today's Times bookings, appointments, due todos and linked notes."),
+        ("current", "Today's appointments, due todos and linked notes."),
         ("review", "The last 7 days' changed notes and done todos, overdue todos and the next 7 days' appointments."),
         ("today", "Print today's note, creating it with the day's appointments and due todos."),
-        ("dayend [today|yyyy-MM-dd]", "Write Times' worked hours into the day's note and move its due todos to the next day."),
-        ("standup", "Print a standup: the last workday's bookings and done todos, today's plan and what is blocked."),
-        ("meeting [<n>|<H:mm>|<title...>] [--book]", "Print the note for today's current or next appointment, appointment n of current, the one at H:mm or with that title, creating it first; --book books it in Times."),
+        ("dayend [today|yyyy-MM-dd]", "Move the day's due todos to the next day."),
+        ("standup", "Print a standup: the last workday's done todos, today's plan and what is blocked."),
+        ("meeting [<n>|<H:mm>|<title...>]", "Print the note for today's current or next appointment, appointment n of current, the one at H:mm or with that title, creating it first."),
         ("new <title...> [--template <name>]", "Create a note, from templates/<name>.md if given."),
         ("import <path>", "Store a Markdown file as a note."),
         ("export <note> <path>", "Write a note to a new plain file."),
-        ("item <n> [--open]", "What mentions work item #n: notes, todos, people, meetings, Times hours, commits; --open opens its page in the desktop app."),
+        ("item <n> [--open]", "What mentions work item #n: notes, todos, people, meetings, commits; --open opens its page in the desktop app."),
         ("<command> --json", "Print one JSON object: version, todos, notes, note show, tags, find, search, current, review, item."),
     ];
 
@@ -85,10 +83,8 @@ internal sealed class Cli
     private readonly Func<DateTime> now;
     private readonly HttpMessageHandler http;
     private readonly TimeZoneInfo zone;
-    private readonly string? timesFolder;
     private readonly IDesktopLauncher? launcher;
     private readonly ICommitLog commitLog;
-    private readonly ITimesRunner? timesRunner;
 
     /// <param name="stdout">Where results go.</param>
     /// <param name="stderr">Where error and warning lines go.</param>
@@ -96,9 +92,7 @@ internal sealed class Cli
     /// <param name="today">The local date.</param>
     /// <param name="now">The local time, for capture lines and the calendar download.</param>
     /// <param name="http">The handler the Exchange calendar download goes through.</param>
-    /// <param name="timesFolder">Times' data folder (<see cref="TimesFolder.Resolve(string?)"/>), only ever read; <c>null</c> for none.</param>
     /// <param name="launcher">Starts the desktop app for <c>item &lt;n&gt; --open</c>.</param>
-    /// <param name="timesRunner">Runs <c>tm</c> for <c>meeting --book</c> (job 381).</param>
     internal Cli(
         TextWriter stdout,
         TextWriter stderr,
@@ -106,16 +100,14 @@ internal sealed class Cli
         Func<DateOnly> today,
         Func<DateTime> now,
         HttpMessageHandler http,
-        string? timesFolder,
-        IDesktopLauncher launcher,
-        ITimesRunner? timesRunner)
-        : this(stdout, stderr, folder, today, now, http, TimeZoneInfo.Local, timesFolder, launcher, new GitCommitLog(), timesRunner)
+        IDesktopLauncher launcher)
+        : this(stdout, stderr, folder, today, now, http, TimeZoneInfo.Local, launcher, new GitCommitLog())
     {
     }
 
     /// <summary>
     /// Like the other constructor with a fixed zone (tests). Without a launcher <c>--open</c> can't start the desktop
-    /// app; without a commit log <c>git</c> is run; without a Times runner <c>meeting --book</c> finds no Times.
+    /// app; without a commit log <c>git</c> is run.
     /// </summary>
     internal Cli(
         TextWriter stdout,
@@ -125,12 +117,9 @@ internal sealed class Cli
         Func<DateTime> now,
         HttpMessageHandler http,
         TimeZoneInfo zone,
-        string? timesFolder = null,
         IDesktopLauncher? launcher = null,
-        ICommitLog? commitLog = null,
-        ITimesRunner? timesRunner = null)
+        ICommitLog? commitLog = null)
     {
-        this.timesRunner = timesRunner;
         this.launcher = launcher;
         this.commitLog = commitLog ?? new GitCommitLog();
         this.stdout = stdout;
@@ -140,7 +129,6 @@ internal sealed class Cli
         this.now = now;
         this.http = http;
         this.zone = zone;
-        this.timesFolder = timesFolder;
     }
 
     /// <summary>The random source of a new <c>decision-folder.json</c> prefix (job 349); tests set a fake.</summary>
@@ -329,25 +317,17 @@ internal sealed class Cli
         }
     }
 
-    // search takes --from, --to (each once, a yyyy-MM-dd date) and --times (any case) before the text, which is the
-    // rest joined with one space. A start after the end is a usage error; all before the folder is read.
+    // search takes --from and --to (each once, a yyyy-MM-dd date, any case) before the text, which is the rest joined
+    // with one space. A start after the end is a usage error; all before the folder is read.
     private Func<Session, int>? ParseSearch(string[] args, out string? usage)
     {
         usage = null;
         DateOnly? from = null;
         DateOnly? to = null;
-        bool times = false;
         int i = 0;
         while (i < args.Length)
         {
             string option = args[i];
-            if (option.Equals("--times", StringComparison.OrdinalIgnoreCase))
-            {
-                times = true;
-                i++;
-                continue;
-            }
-
             bool isFrom = option.Equals("--from", StringComparison.OrdinalIgnoreCase);
             if (!isFrom && !option.Equals("--to", StringComparison.OrdinalIgnoreCase))
             {
@@ -386,7 +366,7 @@ internal sealed class Cli
             return null;
         }
 
-        return s => Search(s, query, from, to, times);
+        return s => Search(s, query, from, to);
     }
 
     // dayend takes nothing, "today" (any case) or one yyyy-MM-dd date.
@@ -873,11 +853,11 @@ internal sealed class Cli
         return ShowNote(session, result.Name);
     }
 
-    // Closes the day: Times' worked hours into its daily note, then its due todos moved to the next day. Never reads
-    // or writes settings.json.
+    // Closes the day: its due todos moved to the next day and listed in both daily notes. Never reads or writes
+    // settings.json.
     private int DayEndCommand(Session session, DateOnly day)
     {
-        DayEnd dayEnd = new DayEnd(session.Notes, session.Todos, session.Calendar, session.Feed, timesFolder, null);
+        DayEnd dayEnd = new DayEnd(session.Notes, session.Todos, session.Calendar, session.Feed);
         DayEndResult result = dayEnd.CloseDay(day);
         switch (result.Kind)
         {
@@ -900,24 +880,17 @@ internal sealed class Cli
     {
         MigrateTodos(session);
         string text = Context.Standup.Compose(
-            session.Todos, session.Calendar, session.Feed, timesFolder, today(), zone, out bool todosUnreadable);
+            session.Todos, session.Calendar, session.Feed, today(), zone, out bool todosUnreadable);
         stdout.Write(text);
         return todosUnreadable ? Error(TodosUnreadable) : ExitOk;
     }
 
-    // meeting [<n>|<H:mm>|<title...>] [--book] (job 381): --book once at most, in any position and case; a single
-    // digits-only argument must be a number of at least 1 (job 167). Everything else is picked by MeetingNote.Select.
+    // meeting [<n>|<H:mm>|<title...>]: a single digits-only argument must be a number of at least 1 (job 167).
+    // Everything else is picked by MeetingNote.Select.
     private Func<Session, int>? ParseMeeting(string[] args, out string? usage)
     {
         usage = null;
-        int books = args.Count(IsBookFlag);
-        if (books > 1)
-        {
-            usage = MeetingForm;
-            return null;
-        }
-
-        string[] words = [.. args.Where(a => !IsBookFlag(a))];
+        string[] words = args;
         if (words.Length == 1 && words[0].Length > 0 && words[0].All(char.IsAsciiDigit)
             && !MeetingNote.TryParseNumber(words[0], out _))
         {
@@ -927,16 +900,12 @@ internal sealed class Cli
 
         // One argument as given, so a digits-only one is the number; several joined with one space are a title.
         string argument = words.Length == 1 ? words[0] : string.Join(' ', words);
-        bool book = books == 1;
-        return session => Meeting(session, argument, book);
+        return session => Meeting(session, argument);
     }
 
-    private static bool IsBookFlag(string arg) => string.Equals(arg, BookFlag, StringComparison.OrdinalIgnoreCase);
-
     // Prints the note for today's appointment (MeetingNote.Select: current or next, number, time or title) like note
-    // show, creating it first with the appointment's title, time, location and attendees when it is missing. With
-    // book the note is printed first, then tm books it as a checkpoint (job 381).
-    private int Meeting(Session session, string argument, bool book)
+    // show, creating it first with the appointment's title, time, location and attendees when it is missing.
+    private int Meeting(Session session, string argument)
     {
         IReadOnlyList<Appointment> appointments = MeetingNote.Today(session.Calendar, session.Feed, today());
         if (MeetingNote.Select(appointments, argument, now(), out string? error) is not { } appointment)
@@ -959,35 +928,7 @@ internal sealed class Cli
             return Error(SensitiveText(OneLine(result.Name)));
         }
 
-        int shown = ShowNote(session, result.Name, out string? noteText);
-        if (!book || shown != ExitOk)
-        {
-            return shown;
-        }
-
-        return Book(appointment, noteText ?? string.Empty);
-    }
-
-    // Books the printed meeting as a Times checkpoint through the runner only (no shell); never for an all-day one.
-    private int Book(Appointment appointment, string noteText)
-    {
-        if (appointment.AllDay)
-        {
-            return Error(MeetingNote.AllDayBookingText);
-        }
-
-        IReadOnlyList<string> arguments =
-            MeetingNote.BookingArguments(appointment, noteText, TimesProjects.Read(timesFolder));
-        TimesRunResult run = timesRunner is null
-            ? TimesRunResult.NotFound()
-            : timesRunner.Run(arguments).GetAwaiter().GetResult();
-        if (MeetingNote.BookingOutcome(appointment, run, out string text))
-        {
-            Out(text);
-            return ExitOk;
-        }
-
-        return Error(text);
+        return ShowNote(session, result.Name);
     }
 
     /// <summary>The error line for a command that would need the text of a sensitive note.</summary>
@@ -1002,12 +943,8 @@ internal sealed class Cli
             ? SensitiveText(OneLine(locked.Name))
             : null;
 
-    private int ShowNote(Session session, string name) => ShowNote(session, name, out _);
-
-    // Like ShowNote; text is the printed (cleaned) note text, null when nothing was printed.
-    private int ShowNote(Session session, string name, out string? text)
+    private int ShowNote(Session session, string name)
     {
-        text = null;
         Note? note;
         try
         {
@@ -1026,7 +963,6 @@ internal sealed class Cli
         }
 
         string cleaned = SafeText.Clean(note.Text);
-        text = cleaned;
         if (session.Json)
         {
             string shown = OneLine(note.Name);
@@ -1216,12 +1152,9 @@ internal sealed class Cli
         }
     }
 
-    private int Search(Session session, string text, DateOnly? from, DateOnly? to, bool times)
+    private int Search(Session session, string text, DateOnly? from, DateOnly? to)
     {
-        // Times' folder is read only when its bookings are printed: plain output stays the notes only.
-        bool withTimes = times || session.Json;
-        SearchView view = SearchView.Build(
-            session.Index, session.Notes, withTimes ? timesFolder : null, text, from, to, zone);
+        SearchView view = SearchView.Build(session.Index, session.Notes, text, from, to, zone);
         switch (view.Kind)
         {
             case SearchViewKind.InvalidRange:
@@ -1247,35 +1180,8 @@ internal sealed class Cli
                     }
 
                     w.WriteEndArray();
-                    w.WriteStartArray("times");
-                    foreach (TimesSearchHit booking in view.Times)
-                    {
-                        w.WriteStartObject();
-                        w.WriteString("date", booking.Date.ToString(DateFormat, CultureInfo.InvariantCulture));
-                        if (booking.WorkItem is { } item)
-                        {
-                            w.WriteNumber("workItem", item);
-                        }
-                        else
-                        {
-                            w.WriteNull("workItem");
-                        }
-
-                        w.WriteStartArray("names");
-                        foreach (string name in booking.Names)
-                        {
-                            w.WriteStringValue(OneLine(name));
-                        }
-
-                        w.WriteEndArray();
-                        w.WriteNumber("minutes", (long)Math.Floor(booking.Total.TotalMinutes));
-                        w.WriteBoolean("open", booking.Open);
-                        w.WriteEndObject();
-                    }
-
-                    w.WriteEndArray();
                 });
-                return SearchTimesErrors(view);
+                return ExitOk;
             default:
                 // NoMatches lists nothing, like find.
                 foreach (SearchHit hit in view.Hits)
@@ -1283,34 +1189,8 @@ internal sealed class Cli
                     Out($"{OneLine(hit.Note)}\t{hit.LineNumber.ToString(CultureInfo.InvariantCulture)}\t{OneLine(hit.Line)}");
                 }
 
-                foreach (TimesSearchHit booking in view.Times)
-                {
-                    string item = booking.WorkItem is { } n ? "#" + n.ToString(CultureInfo.InvariantCulture) : string.Empty;
-                    Out($"times\t{booking.Date.ToString(DateFormat, CultureInfo.InvariantCulture)}\t{item}\t"
-                        + $"{OneLine(string.Join(", ", booking.Names))}\t{DayEnd.FormatDuration(booking.Total)}");
-                }
-
-                return SearchTimesErrors(view);
+                return ExitOk;
         }
-    }
-
-    // After the output: Times' folder that can't be listed and the day files that couldn't be read, exit 1.
-    private int SearchTimesErrors(SearchView view)
-    {
-        int exit = ExitOk;
-        if (view.TimesKind == WorkItemTimesKind.Unlistable)
-        {
-            Err("Can't read Times' folder.");
-            exit = ExitError;
-        }
-
-        if (view.TimesSkipped > 0)
-        {
-            Err($"Skipped {view.TimesSkipped.ToString(CultureInfo.InvariantCulture)} unreadable Times day file(s).");
-            exit = ExitError;
-        }
-
-        return exit;
     }
 
     // One appointment as a JSON object: start, end, allDay, title, location (null when missing).
@@ -1366,35 +1246,13 @@ internal sealed class Cli
         MigrateTodos(session);
         CurrentView view = CurrentView.Build(
             session.Todos, session.Index, session.Notes, session.Calendar, session.Feed, today());
-        TimesNow times = TimesNow.Read(timesFolder, view.Today, TimeOnly.FromDateTime(now()));
         if (session.Json)
         {
-            return CurrentJson(view, times);
+            return CurrentJson(view);
         }
 
         bool failed = false;
         Out($"Today, {Date(view.Today)}");
-        if (times.Kind == TimesNowKind.Booked)
-        {
-            Out("Times");
-            Out($"arrival\t{TimesTime(times.Arrival)}");
-            if (times.Leaving is not null)
-            {
-                Out($"leaving\t{TimesTime(times.Leaving)}");
-            }
-
-            Out($"left\t{TimesNow.FormatLeft(times.Left)}");
-            if (times.Checkpoint is { } checkpoint)
-            {
-                Out($"checkpoint\t{TimesCheckpointText(checkpoint)}");
-            }
-        }
-        else if (times.Kind == TimesNowKind.Unreadable)
-        {
-            failed = true;
-            Err(TimesUnreadable(view.Today));
-        }
-
         Out("Appointments");
         if (view.Appointments.Count == 0)
         {
@@ -1482,25 +1340,10 @@ internal sealed class Cli
         return failed ? ExitError : ExitOk;
     }
 
-    // Today's Times line texts (job 277): a booked time as HH:mm, a checkpoint as [#<n> ]<name> on one line.
-    private static string TimesTime(TimeOnly? time) =>
-        time?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? string.Empty;
-
-    private static string TimesCheckpointText(TimesCheckpoint checkpoint) =>
-        (checkpoint.WorkItem is { } n ? "#" + n.ToString(CultureInfo.InvariantCulture) + " " : string.Empty)
-        + OneLine(checkpoint.Name);
-
-    private static string TimesUnreadable(DateOnly day) => $"Can't read Times' day file for {Date(day)}.";
-
     // current as one JSON document: the same stderr lines and exit code as plain, no hint texts.
-    private int CurrentJson(CurrentView view, TimesNow times)
+    private int CurrentJson(CurrentView view)
     {
         bool failed = false;
-        if (times.Kind == TimesNowKind.Unreadable)
-        {
-            failed = true;
-            Err(TimesUnreadable(view.Today));
-        }
 
         foreach (string file in view.UnreadableCalendarFiles)
         {
@@ -1595,54 +1438,8 @@ internal sealed class Cli
 
                 w.WriteEndArray();
             }
-
-            WriteTimes(w, times);
         }));
         return failed ? ExitError : ExitOk;
-    }
-
-    // "times": null unless booked, else {arrival, leaving, leftMinutes, checkpoint:{workItem,name}|null} (job 277).
-    private static void WriteTimes(Utf8JsonWriter w, TimesNow times)
-    {
-        if (times.Kind != TimesNowKind.Booked)
-        {
-            w.WriteNull("times");
-            return;
-        }
-
-        w.WriteStartObject("times");
-        w.WriteString("arrival", TimesTime(times.Arrival));
-        if (times.Leaving is null)
-        {
-            w.WriteNull("leaving");
-        }
-        else
-        {
-            w.WriteString("leaving", TimesTime(times.Leaving));
-        }
-
-        w.WriteNumber("leftMinutes", times.Left.Ticks / TimeSpan.TicksPerMinute);
-        if (times.Checkpoint is { } checkpoint)
-        {
-            w.WriteStartObject("checkpoint");
-            if (checkpoint.WorkItem is { } n)
-            {
-                w.WriteNumber("workItem", n);
-            }
-            else
-            {
-                w.WriteNull("workItem");
-            }
-
-            w.WriteString("name", OneLine(checkpoint.Name));
-            w.WriteEndObject();
-        }
-        else
-        {
-            w.WriteNull("checkpoint");
-        }
-
-        w.WriteEndObject();
     }
 
     private int Review(Session session)
@@ -1862,9 +1659,8 @@ internal sealed class Cli
         }
 
         WorkItemView view = WorkItemView.Build(
-            session.Index, session.Notes, session.Todos, session.Calendar, session.Feed, timesFolder, repositories, commitLog, item);
+            session.Index, session.Notes, session.Todos, session.Calendar, session.Feed, repositories, commitLog, item);
         int exit = view.IndexUnreadable || view.TodosUnreadable || view.ArchiveUnreadable || settingsUnreadable
-            || view.Hours.SkippedFiles > 0
             || view.CommitsKind == WorkItemCommitsKind.GitMissing || view.FailedRepos.Count > 0
             ? ExitError
             : ExitOk;
@@ -1891,11 +1687,6 @@ internal sealed class Cli
         if (view.ArchiveUnreadable)
         {
             Err(ArchiveUnreadable);
-        }
-
-        if (view.Hours.SkippedFiles > 0)
-        {
-            Err($"Skipped {view.Hours.SkippedFiles.ToString(CultureInfo.InvariantCulture)} unreadable Times day file(s).");
         }
 
         if (settingsUnreadable)
@@ -1953,21 +1744,6 @@ internal sealed class Cli
             Out($"{when}\t{OneLine(title + where)}");
         }
 
-        Out("Hours");
-        if (view.TimesKind == WorkItemTimesKind.NotSetUp)
-        {
-            Out("- Times isn't set up.");
-        }
-        else if (view.TimesKind == WorkItemTimesKind.Read)
-        {
-            foreach (WorkItemWeek week in view.Hours.Weeks)
-            {
-                Out($"{week.Week}\t{TimesNow.FormatLeft(week.Total)}");
-            }
-
-            Out($"total\t{TimesNow.FormatLeft(view.Hours.Total)}");
-        }
-
         Out("Commits");
         if (view.CommitsKind == WorkItemCommitsKind.NotSetUp && !settingsUnreadable)
         {
@@ -1981,7 +1757,7 @@ internal sealed class Cli
         }
     }
 
-    // {item,notes,todos,people,meetings,hours,commits}; a part that couldn't be read is null.
+    // {item,notes,todos,people,meetings,commits}; a part that couldn't be read is null.
     private void ItemJson(WorkItemView view)
     {
         stdout.Write(CliJson.Document(w =>
@@ -2049,28 +1825,6 @@ internal sealed class Cli
             }
 
             w.WriteEndArray();
-            if (view.TimesKind != WorkItemTimesKind.Read)
-            {
-                w.WriteNull("hours");
-            }
-            else
-            {
-                w.WriteStartObject("hours");
-                w.WriteStartArray("weeks");
-                foreach (WorkItemWeek week in view.Hours.Weeks)
-                {
-                    w.WriteStartObject();
-                    w.WriteString("week", week.Week);
-                    w.WriteNumber("minutes", week.Total.Ticks / TimeSpan.TicksPerMinute);
-                    w.WriteEndObject();
-                }
-
-                w.WriteEndArray();
-                w.WriteNumber("totalMinutes", view.Hours.Total.Ticks / TimeSpan.TicksPerMinute);
-                w.WriteNumber("skippedFiles", view.Hours.SkippedFiles);
-                w.WriteEndObject();
-            }
-
             if (view.CommitsKind != WorkItemCommitsKind.Read)
             {
                 w.WriteNull("commits");

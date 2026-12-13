@@ -68,8 +68,8 @@ internal sealed class LicenceCheck
 /// <see cref="MaxLength"/> characters. The payload is UTF-8 JSON with exactly the properties
 /// <c>v</c>, <c>kid</c>, <c>lid</c>, <c>name</c>, <c>ed</c>, <c>until</c> and <c>issued</c>; the signature is
 /// ECDSA P-256 over SHA-256 of the exact payload bytes in IEEE P1363 form (64 bytes). The signature is
-/// checked before any JSON is parsed. A port of Times' <c>src/Times/LicenceKey.cs</c> (Times#39): the constants,
-/// limits and reasons are the same, so a key Times accepts Context accepts too.
+/// checked before any JSON is parsed. The constants, limits and reasons never change, so every key issued so far
+/// still verifies.
 /// </summary>
 internal static partial class LicenceKey
 {
@@ -209,7 +209,7 @@ internal static partial class LicenceKey
         licenceId is { Length: 22 } && TryDecode(licenceId, out byte[] bytes) && bytes.Length == 16;
 
     /// <summary>
-    /// True for a licensee: Times' project title rules (<c>ProjectList.IsValidTitle</c>) with at most 100 characters:
+    /// True for a licensee: the licensee title rules with at most 100 characters:
     /// not blank, no control character or line or paragraph separator, no invisible code point and no unpaired
     /// surrogate (U+FE0E and U+FE0F only right after a visible code point, so emoji such as <c>❤️</c> stay valid).
     /// </summary>
@@ -309,12 +309,12 @@ internal static partial class LicenceKey
         return new Licence(kid!, lid!, name!, untilDate, issuedDate);
     }
 
-    // Times' ProjectList.HasControlCharacters.
+    // True when the text holds a control character or a line or paragraph separator.
     private static bool HasControlCharacters(string text) =>
         text.Any(c => char.IsControl(c)
             || CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator);
 
-    // Times' ProjectList.DefaultIgnorableRanges: the Unicode Default_Ignorable_Code_Point ranges (Unicode 16), inclusive.
+    // The Unicode Default_Ignorable_Code_Point ranges (Unicode 16), inclusive.
     private static readonly (int First, int Last)[] DefaultIgnorableRanges =
     [
         (0x00AD, 0x00AD),
@@ -340,7 +340,7 @@ internal static partial class LicenceKey
     private const int TextPresentationSelector = 0xFE0E;
     private const int EmojiPresentationSelector = 0xFE0F;
 
-    // Times' ProjectList.HasInvisibleOrBrokenCharacters: an unpaired surrogate, a Format (Cf) or default-ignorable
+    // An unpaired surrogate, a Format (Cf) or default-ignorable
     // code point, or the braille blank; U+FE0E/U+FE0F only right after a visible code point.
     private static bool HasInvisibleOrBrokenCharacters(string text)
     {

@@ -27,7 +27,7 @@ public sealed class DesktopSourceTests
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*RestoreVersion\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshWorked|RefreshStandup|MoveTodos|AutoClose|MoveDue|SaveDayEnd|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|MarkNotified|Tie|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|MarkNotified|Tie|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -51,12 +51,6 @@ public sealed class DesktopSourceTests
     private const string RealScreenCaptureFile = "src/Context.Desktop/" + RealScreenCapture + ".cs";
     private const string RealHotkeyFile = "src/Context.Desktop/" + RealHotkey + ".cs";
 
-    // 282: the real Times runner (starts tm), named only by itself, Program.cs and its own test.
-    private const string RealTimesRunner = "Times" + "ProcessRunner";
-    // Job 381: the runner and its test moved to Core and Context.Tests, so the command line can book too.
-    private const string RealTimesRunnerFile = "src/Context.Core/" + RealTimesRunner + ".cs";
-    private const string RealTimesRunnerTestFile = "tests/Context.Tests/" + RealTimesRunner + "Tests.cs";
-    private const string CliProgramFile = "src/Context/Program.cs";
     private const string CommandBarFolder = "src/Context.Desktop/wwwroot/commandbar/";
 
     // 136: SealedNote.cs makes P-256 keys in memory with .NET's ECDiffieHellman.Create; that writes no data.
@@ -1733,12 +1727,9 @@ public sealed class DesktopSourceTests
     [InlineData("Briefing.Ensure(notes, day, compose)")]
     [InlineData("notes.CreateWithText(prepared.Title, prepared.Text)")]
     [InlineData("dayEnd.CloseDay(day)")]
-    [InlineData("dayEnd.RefreshWorked(day)")]
     [InlineData("dayEnd.RefreshStandup(day, calendar.Zone)")]
     [InlineData("dayEnd.MoveTodos(day)")]
-    [InlineData("dayEnd.AutoClose(today, now)")]
     [InlineData("todos.MoveDue(day, day.AddDays(1))")]
-    [InlineData("settings.SaveDayEnd(values)")]
     [InlineData("settings.SaveSavedSearches(searches)")]
     [InlineData("settings.SaveOutlook(on)")]
     [InlineData("settings.SaveMailDigest(on)")]
@@ -1941,7 +1932,7 @@ public sealed class DesktopSourceTests
             RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
     }
 
-    // 134 AC-9, 178, 260, 282: only the real launcher, the real notifier, the real area picker and the real Times runner
+    // 134 AC-9, 178, 260: only the real launcher, the real notifier, the real area picker and the real URL launcher
     // start a process; Process and System.Diagnostics appear nowhere else in the app.
     [Fact]
     public void Sources_UseProcessOnlyInTheLauncher()
@@ -1973,9 +1964,10 @@ public sealed class DesktopSourceTests
             StringComparison.Ordinal);
     }
 
-    // 171 AC-10, 172 AC-10: the day-end timer runs the two automatic writes: Program.cs calls exactly AutoDayEnd and
-    // AutoBriefing as methods on the actions (in AutoWrites, which runs once at start and in the timer; the
-    // constructor and DesktopActions.DayEndInterval are allowed), and no other .cs or .razor file calls either.
+    // 172 AC-10 and 632 AC-7: the timer runs only the automatic briefing: Program.cs calls exactly AutoBriefing as a
+    // method on the actions (in AutoWrites, which runs once at start and in the timer; the constructor and
+    // DesktopActions.DayEndInterval are allowed), never an automatic day end, and no other .cs or .razor file calls
+    // it.
     [Fact]
     public void Program_CallsOnlyTheAutomaticWritesOnTheActions()
     {
@@ -1988,11 +1980,10 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             // 634: MovePro runs once at start, before ConvertTodoMarkers. 329: ConvertTodoMarkers runs once at start,
             // before todos.Migrate(); 349: MigrateDecisions right after.
-            ["MovePro", "ConvertTodoMarkers", "MigrateDecisions", "AutoDayEnd", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoReminders", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
+            ["MovePro", "ConvertTodoMarkers", "MigrateDecisions", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoReminders", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
             calls);
         Assert.Contains(
-            "static Task AutoWrites(DesktopActions actions) =>\n            actions.AutoDayEnd().ContinueWith("
-            + "_ => actions.AutoBriefing(), TaskScheduler.Default).Unwrap();\n",
+            "static Task AutoWrites(DesktopActions actions) => actions.AutoBriefing();\n",
             program,
             StringComparison.Ordinal);
 
@@ -2013,15 +2004,16 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             2, Regex.Matches(program, @"\bDesktopActions\s*\.\s*ReminderInterval\b").Count);
         Assert.Contains(
-            "using Timer dayEnd = new Timer(\n            _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval);",
+            "using Timer briefing = new Timer(\n            _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval);",
             program,
             StringComparison.Ordinal);
         Assert.Equal(3, Regex.Matches(program, @"\bAutoWrites\s*\(").Count);
         Assert.Equal(
             2, Regex.Matches(program, @"\bDesktopActions\s*\.\s*DayEndInterval\b").Count);
-        Assert.DoesNotMatch(@"\bDesktopActions\s*\.\s*(AutoDayEnd|EndDay|AutoBriefing|OpenBriefing|AutoReminders|AutoOpenToday)\b", program);
+        Assert.DoesNotMatch(@"\bAutoDayEnd\b|\bAutoClose\b", program);
+        Assert.DoesNotMatch(@"\bDesktopActions\s*\.\s*(EndDay|AutoBriefing|OpenBriefing|AutoReminders|AutoOpenToday)\b", program);
 
-        foreach (string name in new[] { "AutoDayEnd", "AutoBriefing", "AutoReminders", "AutoOpenToday" })
+        foreach (string name in new[] { "AutoBriefing", "AutoReminders", "AutoOpenToday" })
         {
             List<string> others = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
                 .Where(f => f != ProgramFile && f != ActionsFile)
@@ -2182,12 +2174,7 @@ public sealed class DesktopSourceTests
 
         Assert.Equal([ProgramFile, RealNotifierFile], found);
         Assert.Contains(
-            "string? timesFolder = TimesFolder.Resolve(Environment.GetEnvironmentVariable(TimesFolder.VariableName));\n",
-            File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n"),
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "            timesFolder, new " + RealNotifier + "(),\n"
-                + "            ScreenCapture(folder), new " + RealUrlLauncher + "(), timesRunner);",
+            "            new " + RealNotifier + "(), ScreenCapture(folder), new " + RealUrlLauncher + "());",
             File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n"),
             StringComparison.Ordinal);
     }
@@ -2245,33 +2232,6 @@ public sealed class DesktopSourceTests
         Assert.Contains(
             "tests/Context.Desktop.Tests/FakeNotifier.cs",
             RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
-    }
-
-    // 282 AC-9, 381: only the Times runner's own test names the real runner (it starts temp scripts); every other test
-    // uses FakeTimesRunner (WorkItemSourceTests only reads its source). In the apps only the runner itself (in Core
-    // since job 381) and the two Program.cs name it.
-    [Fact]
-    public void Sources_NameTheTimesRunnerOnlyInItselfProgramAndItsTest()
-    {
-        string root = RepoFiles.Root();
-        List<string> found = [];
-        foreach (string folder in new[] { "tests/Context.Tests", "tests/Context.Desktop.Tests", RepoFiles.DesktopFolder, "src/Context.Core", "src/Context" })
-        {
-            found.AddRange(RepoFiles.Sources(root, folder, ".cs", ".razor", ".csproj")
-                .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(RealTimesRunner, StringComparison.Ordinal)));
-        }
-
-        Assert.Equal(
-            new[] { ProgramFile, CliProgramFile, RealTimesRunnerFile, RealTimesRunnerTestFile, "tests/Context.Tests/WorkItemSourceTests.cs" }
-                .Order(StringComparer.Ordinal),
-            found.Order(StringComparer.Ordinal));
-        Assert.Contains(
-            "tests/Context.Tests/FakeTimesRunner.cs",
-            RepoFiles.Sources(root, "tests/Context.Tests", ".cs"));
-        Assert.Contains(
-            "<Compile Include=\"..\\Context.Tests\\FakeTimesRunner.cs\" Link=\"FakeTimesRunner.cs\" />",
-            File.ReadAllText(Path.Combine(root, "tests/Context.Desktop.Tests/Context.Desktop.Tests.csproj")),
-            StringComparison.Ordinal);
     }
 
     // 282 AC-9: the bar page sets shown text only through textContent and runs no built code.

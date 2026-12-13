@@ -225,13 +225,8 @@ Job 379: a text whose trim is `#<n>` (`SearchPanel.IsWorkItemQuery`) goes to `St
 the `TagFilter.IsTagFilter` check (`#project` stays a tag filter). After the input, `div.search-dates` holds
 `input[type=date].search-from`/`.search-to` (`aria-label` `From`/`To`); a change searches the shown text again (not
 the typed one), a cleared box removes that bound, a new request clears both; saved searches keep only the query, and `Save search` is not offered for `#<n>`. Red
-`The start date is after the end date.` for `InvalidRange`. Below the note hits (also with none, or under the red
-index error) `section.search-times` (`aria-label="Times bookings"`) lists at most `MaxRows` bookings (then `… <n>
-more`): grey `span.date` `yyyy-MM-dd`, `span.item` `#<n>` when there is one, `span.names` joined `, `, `span.total`
-`DayEnd.FormatDuration`, grey `span.open` ` (open)`, all through `OneLine`. The count line is `<n> notes found, <m>
-bookings found` (singular for 1) when Times' folder was read, else as before; `No notes contain …` only with neither
-kind of hit. Red `Can't read Times' folder.` (`Unlistable`) and `Skipped <k> unreadable Times day file(s).`; nothing
-for `NotSetUp`. The roving tab stop covers only the note results.
+`The start date is after the end date.` for `InvalidRange`. Only notes are listed (job 632), with the usual count
+line. The roving tab stop covers the note results.
 Keyboard (job 285): the result buttons are a roving tab stop (`tabindex` 0 on one, `-1` on the rest; ArrowDown in
 the input focuses the first, ArrowDown/ArrowUp move and stop at the last, ArrowUp on the first goes back to the
 input; Enter opens, and the click the browser sends after it is ignored until keyup). `OnOpen` carries `(Note,
@@ -400,7 +395,7 @@ is no tag filter or work item query, `OnLiveSearch` (a public `LiveSearch` wrapp
 (`role=status`, full count), `ul.search-pop-hits` (`aria-label="Search results"`, at most `TopBar.MaxLiveHits` 8
 rows, each a `button` with `span.name` (`NoteName`, also `title`) and grey `span.line` from `SearchPanel.SnippetOf`
 with `<mark>`), then grey `Press Return to see all <n>.` over 8; grey `No notes contain <text>.` or red `Can't read
-the search index.` instead; no Times hits. Other text removes the list; a result overtaken by a newer pause or a
+the search index.` instead. Other text removes the list; a result overtaken by a newer pause or a
 close is dropped, and the previous list stays while the next call runs. A row (click, or ArrowDown from the input,
 arrows stopping at the last row, ArrowUp from the first back to the input, Enter) calls `OnOpenHit((note, query))`
 (`Main.OpenFromSearch`, so `Back to search` shows) and closes; Esc on a row closes and focuses

@@ -1,6 +1,6 @@
 # Desktop: editor extras, sidebar panels, Outlook, mail and update
 
-Read this before you change review dates, the attribute box, decisions or heading links in the editor, the sidebar appointments or Times panels, meeting todos, Outlook and the Mail digest, smart paste, web links, screenshots, the command bar, the crash log or the update.
+Read this before you change review dates, the attribute box, decisions or heading links in the editor, the sidebar appointments panel, meeting todos, Outlook and the Mail digest, smart paste, web links, screenshots, the command bar, the crash log or the update.
 
 ## Review dates
 
@@ -232,31 +232,7 @@ arrows never move). CSS: the section is `position: relative`, its `.day-pick` ce
 `Zone` as `LocalNow`) through `AppointmentList.Shown` (Core, pure: on today the last past appointment, `End <= now`,
 last in `CalendarStore.Day` order, plus every one not yet past; other days all) as `button.appointment-item`
 (`CurrentView.Time` for that day, `OneLine` title or `(no title)`); grey `No appointments.`, red
-`Can't read calendar/<file>`; it reloads on `State.Changed` keeping the rows, a day change shows `Loading…`.
-
-## Sidebar Times
-
-**Sidebar Times** (job 277): `TimesTodayPanel` (a `StateComponent`) is right after `DayAppointmentsPanel` in
-`aside.todos-region`. `DesktopState` takes the optional `timesFolder` (`Program.cs` resolves it once and passes it to
-the state and the actions); `TimesNow()` (`Task.Run`, never throws) reads `TimesNow.Read` for today and now from the
-state's UTC clock in `Zone`, and every `Tick()` raises `TimesChanged`. The panel renders nothing while
-`DesktopState.HasTimes()` (job 383: the folder is set and a directory) is false and before its first load; else
-`section.times-today` (`aria-label="Times"`) with one grey `p.times-line` (cut, line in `title`) for a booked day:
-`Arrived HH:mm[ · Left HH:mm] · Time left H:mm[ · #<n> <name>| · <name>]` (names through `OneLine`), or only
-`Can't read Times' day file.` (no buttons). It reloads on `State.Changed` and `TimesChanged` keeping the shown line
-(no `Loading…`). **Buttons** (job 383) in `div.times-actions`, by `TimesNow.State`: `Out`/`Left` `button.times-arrive`
-`Arrive`; `Working` `button.times-break` `Break`, `button.times-checkpoint` `Checkpoint…` (`aria-expanded`) and
-`button.times-leave` `Leave`; `OnBreak` `button.times-breakend` `End break`. Each runs `DesktopActions.BookTimes(action
-[, position, name])` (Core `TimesBooking.Arguments`: `arrive|break|breakend|leave <H:mm>` or `checkpoint <H:mm>
-[#<position>] <CleanName>`, the actions' local clock; one `ITimesRunner` run through `Run(refresh: false)`; a blank
-cleaned name is Refused `Name the checkpoint.` with no run). Checkpoint… opens `div.times-form`:
-`select.times-project` (`No project`, then `DesktopState.TimesProjects()` rows as `#<n> <title>` through `OneLine`,
-value the 1-based position), `input.times-name` (maxlength 200, focused on open), `button.times-book`,
-`button.times-cancel`; Enter books, Esc (field or select) and Cancel close it and focus Checkpoint…. The result is
-the status bar: accent `TimesBooking.BookedText` (`Booked <arrival|break|break end|leaving|checkpoint
-<name>> at <H:mm> in Times.`), then the form closes and the panel reads `TimesNow` once; or red `TimesBooking.Outcome`'s
-text (the form keeps its input). While a run is pending every control is `disabled`, the section `aria-busy="true"`,
-and a second click runs nothing. Context never writes the Times folder: `tm` does. `StateComponent.OnDisposing` is the hook to drop extra subscriptions. A click
+`Can't read calendar/<file>`; it reloads on `State.Changed` keeping the rows, a day change shows `Loading…`. `StateComponent.OnDisposing` is the hook to drop extra subscriptions. A click
 goes to `Main.OpenAppointment` (save first, else `Discard changes to <name>?`; Discard drops the note and shows the page
 over the placeholder): `Page.Appointment` shows `AppointmentPanel` (`section.page.appointment-page`, `h2` title, icon-only × `button.close`, `h3 Notes` above every state, the list `aria-labelledby` it;
 the outline is hidden, opening any note closes it). Same-titled appointments (ordinal) on the day share one page (a
@@ -464,21 +440,15 @@ serving only `wwwroot/commandbar/commandbar.{html,js,css}` through its `ctxbar:`
 text only through `textContent`). `CommandBarHotkey` shows the bar when none is open and focuses it otherwise.
 Each bar gets a `CommandBarHost`: JSON messages `complete`/`run`/`close` (over 4 KiB, malformed or unknown: no
 answer), answers `suggestions`/`result`/`close`/`focus`; one run at a time; an `ok` result closes after
-`CloseDelay` (1.5 s, through the injected `delay`). `CommandBarRouter` (pure): `Route` sends `todo`/`note`/`capture`
-to Context, everything else to Times as separate arguments (one leading `times`/`tm` dropped; in `cp`/`checkpoint`
-a quicklist work item becomes `#<position>`); `Suggest` ranks command names with `CommandMatcher` and lists
-quicklist rows after `cp `. Core `TimesProjects.Read(timesFolder)` reads Times' `projects.json` (read-only, 64 KiB,
-any bad row: empty). `ITimesRunner`, `TimesExecutable` and `TimesProcessRunner` live in Core since job 381 (the
-CLI's `meeting --book` uses them too). `TimesExecutable.Find` looks in `~/.dotnet/tools` then `PATH` (`tm`,
-`tm.exe` on Windows); `TimesProcessRunner` runs it with `ArgumentList`, stdin closed, `NO_COLOR=1`, 64 KiB per stream, killed after 10 s.
+`CloseDelay` (1.5 s, through the injected `delay`). `CommandBarRouter` (pure, reads no file): `Route` sends `todo`/`note`/`capture`
+(first word, any case) to Context; any other line runs nothing and shows `Type todo, note or capture.` (job 632);
+`Suggest` ranks only those three command names with `CommandMatcher`.
 Context lines go through `CommandBarContext` (a singleton) to `Main.RunFromBar`, which Main registers in
 `OnInitialized` and unregisters on dispose (the one Actions caller not bound to an event attribute, allowed by
 `ActionCallProblems`); `todo` uses `TodoCommand.TryParse` (shared with the palette's `/todo`), `note` calls
 `DesktopActions.NoteToday` (`- HH:mm <text>` at the end of today's daily note, 1-1000 chars, 3 retries, sensitive
-refused). Settings `h3` `Command bar` (after Screenshots): the hotkey line and, when `DesktopState.TimesCommandFound`
-is false (`DesktopFixture.TimesCommand`), a grey "tm not found" line. Tests: `CommandBarRouterTests`,
-`CommandBarHostTests`, `CommandBarHotkeyTests`, `CommandBarMainTests`, `NoteTodayActionsTests`,
-`TimesExecutableTests`, `TimesProcessRunnerTests`, `TimesProjectsTests`.
+refused). Settings `h3` `Command bar` (after Screenshots): the hotkey line. Tests: `CommandBarRouterTests`,
+`CommandBarHostTests`, `CommandBarHotkeyTests`, `CommandBarMainTests`, `NoteTodayActionsTests`.
 
 ## Crash log
 

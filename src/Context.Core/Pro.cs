@@ -49,7 +49,7 @@ internal sealed class ProStatus
 }
 
 /// <summary>
-/// The one Context Pro gate (first ported from Times' <c>Pro</c>). <see cref="IsUnlocked"/> is true exactly when the licence
+/// The one Context Pro gate. <see cref="IsUnlocked"/> is true exactly when the licence
 /// store holds a key that verifies against the public-key table, is not revoked, and whose updates-until date is on or
 /// after this build's date. It never reads the activation file and never touches the network. The store is read once
 /// and the status cached until <see cref="Forget"/> (called by <c>DesktopActions</c> after an activate or remove), so a

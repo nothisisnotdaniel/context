@@ -30,7 +30,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   (`https://<host>/…`); never echo it, put it in another file or render an exception message that could hold it. The
   desktop's rule for it is under **Desktop rules** below; the feed is in [docs/views.md](docs/views.md).
 - **New features are desktop-only.** Don't add a CLI command (or a new CLI option) for a new feature unless its story
-  asks for one, for example because Times or a script needs it. The commands below stay and keep working; a feature
+  asks for one, for example because another app or a script needs it. The commands below stay and keep working; a feature
   that changes what one of them prints or does updates it and its tests.
 - **Stack:** .NET 10 (`net10.0`), C# with nullable reference types and implicit usings on. `Microsoft.Data.Sqlite`
   10.0.14 for `context.db` (referenced by `Context.Core` only; it reaches the command-line tool and the desktop
@@ -84,8 +84,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   `DesktopActions.cs`), `Snooze` (`InboxTriage.Snooze`; `InboxTriage.Remove` is checked on its own, since components
   remove from their own lists), `Ensure` (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note
   history (`Keep`, `RemoveHistory`, `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is
-  allowed), `CreateWithText` (`CreateNoteFromTemplate`), the day's end (`CloseDay`, `RefreshWorked`, `RefreshStandup`,
-  `MoveTodos`, `AutoClose`, `MoveDue`, `SaveDayEnd`), and for sensitive notes `Seal`, `AddRecipient`,
+  allowed), `CreateWithText` (`CreateNoteFromTemplate`), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`,
+  `MoveDue`), and for sensitive notes `Seal`, `AddRecipient`,
   `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`) appear only in `DesktopActions.cs` (exemptions:
   `DotNetObjectReference.Create(` once in `EditorInterop.cs`, `ECDiffieHellman.Create(` in `SealedNote.cs`,
   `WindowsKeyStore.cs`, whose .NET calls change the certificate store and which names no Core store, `File.`,
@@ -96,13 +96,13 @@ Every factory agent reads this file before working on Context. Keep it short and
   `CalendarFeed.Fetch`, as on the command line).
   `DesktopActions` is named only by `.razor` files, `Program.cs` and `StateComponent`, never by `DesktopState`,
   `DataWatcher` or `DesktopSnapshot`, so nothing writes on render, refresh, the watcher or the tick. The named
-  exception: `Program.cs`'s `AutoWrites` (once at start and in the day-end timer) calls `DesktopActions.AutoDayEnd()`
-  and then `DesktopActions.AutoBriefing()`, `DesktopActions.AutoReminders()` runs once at start before `AutoWrites`
-  and on its own timer every `ReminderInterval` (30 s, first after half of it, so it doesn't collide with the day-end
+  exception: `Program.cs`'s `AutoWrites` (once at start and in the briefing timer) calls only
+  `DesktopActions.AutoBriefing()` (nothing ends the day by itself), `DesktopActions.AutoReminders()` runs once at start before `AutoWrites`
+  and on its own timer every `ReminderInterval` (30 s, first after half of it, so it doesn't collide with the briefing
   timer), and `DesktopActions.AutoOpenToday()` runs once at start after the first `AutoReminders()` and before the
   first `AutoWrites` (it creates today's daily note when missing); these are the only methods `Program.cs` calls on
-  the actions and named by no other `.cs` or `.razor` file, so the automatic writes (the day's end, the morning
-  briefing and today's note at start) still write only through `DesktopActions.cs`; `Briefing.Ensure`,
+  the actions and named by no other `.cs` or `.razor` file, so the automatic writes (the morning briefing and
+  today's note at start) still write only through `DesktopActions.cs`; `Briefing.Ensure`,
   `DesktopState.OfferBriefing` and `DesktopState.OfferStartNote` are called only there.
   In `.razor` files every `@code` method that calls `Actions.` is bound by an event attribute in the same file
   (`@on<event>=` on an element or an `On<Event>=` callback parameter on a component), is no lifecycle method
@@ -116,12 +116,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   store or actions), built in `Program.cs` on `NoteStore.DefaultFolder()`; no test references `VelopackUpdateSource`
   (tests use `FakeUpdateSource`, never the network).
   **Launcher rule:** `Process` / `System.Diagnostics` appear only in `ShellNoteLauncher.cs`, `ShellUrlLauncher.cs`,
-  `SystemNotifier.cs`, `MacScreenCapture.cs` and `TimesProcessRunner.cs` (in Core), each named only in itself and in
-  `Program.cs` (the runner in both the desktop's and the command line's `Program.cs`, and in its own
-  `TimesProcessRunnerTests` in `Context.Tests`, Unix-only temp `tm` scripts, plus `WorkItemSourceTests`, which reads
-  its source; every other test uses `FakeTimesRunner`, in `Context.Tests` and linked into `Context.Desktop.Tests`),
-  and outside the desktop only in Core's `GitCommitLog.cs` and `TimesProcessRunner.cs` and the command line's
-  `ProcessDesktopLauncher.cs` (all `ArgumentList` only, never a shell; `WorkItemSourceTests`); no test names
+  `SystemNotifier.cs` and `MacScreenCapture.cs`, each named only in itself and in `Program.cs`, and outside the
+  desktop only in Core's `GitCommitLog.cs` and the command line's `ProcessDesktopLauncher.cs` (all `ArgumentList` only, never a shell; `WorkItemSourceTests`); no test names
   `ProcessDesktopLauncher`; no test names `MacScreenCapture` or `MacGlobalHotkey` (tests use `FakeScreenCapture` and
   `FakeGlobalHotkey`); no test names `SystemNotifier` (tests use `FakeNotifier`, which records `(title, body)` and can
   throw), and the notifier passes the text only as arguments or environment values. The only path `ShellNoteLauncher`

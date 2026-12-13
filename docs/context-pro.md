@@ -4,19 +4,19 @@ Read this before you change the Context Pro licence.
 
 ## Context Pro
 
-- **Context Pro** (job 367 as Suite Pro, renamed in job 634; desktop only): the paid tier's licence, in the key format
-  Times#39 wrote.
-  Core holds ports of Times' `src/Times/Licence*.cs` and `Pro.cs`: `LicenceKey.TryVerify` (`CTX1-<b64url payload>.<b64url
+- **Context Pro** (job 367 as Suite Pro, renamed in job 634; desktop only): the paid tier's licence, for Context alone
+  (job 632; the key format is unchanged, so an existing activation still unlocks). Core holds the licence files and
+  `Pro.cs`: `LicenceKey.TryVerify` (`CTX1-<b64url payload>.<b64url
   sig>`, at most 1024 chars, ECDSA P-256 over the payload bytes in P1363 format, checked before the JSON is parsed;
-  Times' fixed refusal reasons, never the key), `LicencePublicKeys` (`FromTable` drops the whole table when a PEM holds a
+  fixed refusal reasons, never the key), `LicencePublicKeys` (`FromTable` drops the whole table when a PEM holds a
   private key, skips non-P-256 keys, bad ids and second PEM blocks), `LicenceRevocations`, `LicenceActivationFile`
   (`<ApplicationData>/SuitePro/activation.json`, `{"format":1,"licenceId","licensee","updatesUntil"}`, written through
   `PrivateFile` temp + move, `0700`/`0600`, read through `BoundedFile` at 4 KiB; shown only, never trusted), `ILicenceStore`
   (`UnsupportedLicenceStore`) and `Pro` (`IsUnlocked`: the stored key verifies, is not revoked and `until` >= the build
   date from `BuildInfo.BuildDate`, the `BuildDate` assembly metadata of `Directory.Build.props`, `-p:BuildDate=`
   overrides; the status is read once and cached until `Forget()`, which `ActivatePro`/`RemovePro` call; `LockedHint`
-  without Times' CLI line). **The key table (`LicencePublicKeys.Embedded`) and the revocations must match Times'
-  compiled lists, and the licensee name rule (`LicenceKey.IsValidName`, a copy of Times' title rules) must match Times'; change both apps together.** The files are verify-only: no private key import, no signing, no
+  `<f> needs Context Pro.`). **The key table (`LicencePublicKeys.Embedded`), the revocations and the licensee name rule
+  (`LicenceKey.IsValidName`) must stay as they are, or keys issued before job 632 stop verifying.** The files are verify-only: no private key import, no signing, no
   `HttpClient` (`DesktopSourceTests`). Desktop: `MacLicenceStore` (Keychain generic password `Context Pro licence`/`key`,
   access list only the resolved apphost, refuses the shared `dotnet` host) and `WindowsLicenceStore` (Credential Manager
   `Context/ProLicence`, UTF-8 blob), each given its service/target, built by `Program.cs` only;
@@ -30,7 +30,7 @@ Read this before you change the Context Pro licence.
 ## Moving the old item (job 634)
 
 - The names live in `LicenceStoreNames` (`ILicenceStore.cs`): `MacService`/`WindowsTarget` are the Context Pro item,
-  `OldMacService` (`Suite Pro licence`) and `OldWindowsTarget` (`Suite/ProLicence`) the item earlier builds (and Times)
+  `OldMacService` (`Suite Pro licence`) and `OldWindowsTarget` (`Suite/ProLicence`) the item earlier builds
   used; both accounts stay `key`. These two constants are the only places `src/` may name the old item
   (`DesktopSourceTests`).
 - `Program.cs` builds both stores through one `LicenceStore(macService, windowsTarget)` helper: the current one goes
@@ -51,7 +51,7 @@ Read this before you change the Context Pro licence.
   the rest Done/Unchanged. A failed move leaves the old item and the app starts normally (Settings shows no licence).
 - `RemovePro` deletes the current item and then the old one (when the state has one and it is supported), so a removed
   licence does not come back at the next start; a failure on the old item is ignored and never changes the result.
-- On macOS, reading an old item that Times wrote may show one Keychain prompt at that start; the new item gets the usual
+- On macOS, reading an old item that another app wrote may show one Keychain prompt at that start; the new item gets the usual
   access list (only the resolved apphost). The attempt is not remembered: while the old item exists and the new one is
   empty, a denied prompt (outcome `Failed`) comes back at every start until the user allows it or removes the old item.
 - Unchanged: the key's edition stays `suite-pro` (`LicenceKey.Edition`, issued keys carry it) and the activation file

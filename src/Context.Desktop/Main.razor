@@ -246,7 +246,6 @@
                 </div>
                 <div class="sidebar-panels" hidden="@sidebars.RightCollapsed">
                     <DayAppointmentsPanel OnOpen="OpenAppointment" />
-                    <TimesTodayPanel />
                     @if (openName is not null && page == Page.None)
                     {
                         <OutlinePanel Headings="outline" OnJump="JumpToOutline" />
@@ -289,12 +288,6 @@
         {
             <ConfirmDialog Question="@($"Restore {DesktopText.OneLine(restored)} to the version from {HistoryPanel.TimeText(version.SavedUtc, State.Zone)}? The current text is kept as a version.")"
                            ConfirmLabel="Restore" Busy="running" OnConfirm="RestoreConfirmed" OnCancel="CancelRestore" />
-        }
-        @if (bookingOffer is { } offer)
-        {
-            @* Job 381: a just-created meeting note's appointment is booked in Times only after this explicit yes. *@
-            <ConfirmDialog Question="@MeetingNote.BookingQuestion(offer.Appointment)" ConfirmLabel="Book"
-                           Busy="running" OnConfirm="BookConfirmed" OnCancel="CancelBooking" />
         }
         @if (paletteOpen)
         {
@@ -391,10 +384,6 @@ else
     private DateOnly? pendingPickedDay;
     private bool pendingBriefing;
     private Appointment? pendingMeeting;
-    // Job 381: true when pendingMeeting came from /meeting, so its created note offers the Times booking.
-    private bool pendingMeetingOffersBooking;
-    // Job 381: the created meeting note whose appointment the Book dialog offers to book in Times.
-    private (Appointment Appointment, string Note)? bookingOffer;
     private bool paletteOpen;
     // The quick switcher (job 364) and the notes it offers, taken from the snapshot when it opens.
     private bool switcherOpen;
@@ -1252,7 +1241,6 @@ else
             pendingBriefing = false;
             pendingAppointment = null;
             pendingMeeting = first;
-            pendingMeetingOffersBooking = false;
             discarding = true;
             return;
         }
@@ -1690,9 +1678,7 @@ else
 
         if (pendingMeeting is { } meeting)
         {
-            bool offersBooking = pendingMeetingOffersBooking;
             pendingMeeting = null;
-            pendingMeetingOffersBooking = false;
             pendingAppointment = null;
             if (running)
             {
@@ -1711,10 +1697,6 @@ else
             }
 
             ShowDaily(meetingNote);
-            if (offersBooking)
-            {
-                OfferBooking(meeting, meetingNote);
-            }
 
             return;
         }
@@ -2222,7 +2204,6 @@ else
                     pendingBriefing = false;
                     pendingAppointment = null;
                     pendingMeeting = appointment;
-                    pendingMeetingOffersBooking = true;
                     discarding = true;
                     break;
                 }
@@ -2241,7 +2222,6 @@ else
                     }
 
                     ShowDaily(meetingNote);
-                    OfferBooking(appointment, meetingNote);
                 }
 
                 break;
@@ -3764,40 +3744,6 @@ else
 
     // Job 381: the red text for a digits-only /meeting argument that isn't a number of at least 1.
     internal const string MeetingUsageText = "Type /meeting [<number>|<H:mm>|<title>].";
-
-    // Job 381: only a note /meeting just created, for a timed appointment, with tm found, offers the booking.
-    private void OfferBooking(Appointment appointment, ActionResult meetingNote)
-    {
-        if (meetingNote.Kind == ActionKind.Done && meetingNote.Reason != ActionReason.Unchanged
-            && !appointment.AllDay && State.TimesCommandFound)
-        {
-            bookingOffer = (appointment, meetingNote.Text);
-        }
-    }
-
-    private async Task BookConfirmed(Confirmation confirmed)
-    {
-        if (bookingOffer is not { } offer || running)
-        {
-            return;
-        }
-
-        running = true;
-        ActionResult booked;
-        try
-        {
-            booked = await Actions.BookMeeting(offer.Appointment, offer.Note, confirmed);
-        }
-        finally
-        {
-            running = false;
-            bookingOffer = null;
-        }
-
-        ShowStatus(DesktopText.OneLine(booked.Text), booked.Kind == ActionKind.Done ? "accent" : "red");
-    }
-
-    private void CancelBooking() => bookingOffer = null;
 
     // Job 455: Main's messages go to the status bar; an empty text clears only Main's own latest message.
     // A result with recovery details (or plain history left behind) shows the wrapping recovery warning with its paths.

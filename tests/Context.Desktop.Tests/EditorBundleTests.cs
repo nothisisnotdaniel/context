@@ -2172,17 +2172,10 @@ public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposabl
     public void DailyNote_AfterCloseDayAndStandup_IsAnOutlineBody()
     {
         DateOnly day = new DateOnly(2026, 11, 14);
-        string times = Path.Combine(parent, "Times");
-        Directory.CreateDirectory(times);
-        File.WriteAllText(
-            Path.Combine(times, "2026-11-14.json"),
-            "{\"entries\":[{\"kind\":\"arrival\",\"time\":\"08:00\"},"
-            + "{\"kind\":\"checkpoint\",\"time\":\"08:00\",\"name\":\"A\",\"workItem\":12},"
-            + "{\"kind\":\"leaving\",\"time\":\"12:00\"}]}");
         DateTime clock = new DateTime(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc);
         TodoStore todos = new TodoStore(root, () => clock = clock.AddMinutes(1));
         CalendarStore calendar = new CalendarStore(root, TimeZoneInfo.Utc);
-        DayEnd dayEnd = new DayEnd(new NoteStore(root), todos, calendar, null, times, null);
+        DayEnd dayEnd = new DayEnd(new NoteStore(root), todos, calendar, null);
         DailyNote.Ensure(new NoteStore(root), day, () => DailyNote.Compose(todos, calendar, null, day));
         todos.Add("Task", day);
 
@@ -2190,7 +2183,7 @@ public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposabl
         Assert.Equal(DayEndKind.Done, dayEnd.RefreshStandup(day, TimeZoneInfo.Utc).Kind);
 
         string text = File.ReadAllText(Path.Combine(root, "2026-11-14.md"));
-        Assert.Contains("- ## Worked\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Worked", text, StringComparison.Ordinal);
         Assert.Contains("- ## Moved to tomorrow\n  - Task\n", text, StringComparison.Ordinal);
         Assert.Contains("- ## Standup\n", text, StringComparison.Ordinal);
         AssertOutline(text, "2026-11-14");
