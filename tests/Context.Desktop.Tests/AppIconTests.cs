@@ -287,8 +287,9 @@ public sealed class AppIconTests
         (int minX, int maxX, int minY, int maxY) = Extents((string)shape.Attribute("d")!);
         Assert.Equal((left, right, bottom), (minX, maxX, maxY));
 
-        // The cover's top is a straight side from its square top-left corner, so it ends on such points; the back's
-        // top is the slanted fold, whose arcs reach above their end points (-1: not checked).
+        // The cover's top is a straight side that ends on such points (after the top-left arc, or at the square outer
+        // corner of the outermost band); the back's top is the slanted fold, whose arcs reach above their end points
+        // (-1: not checked).
         if (top >= 0)
         {
             Assert.Equal(top, minY);
@@ -338,6 +339,33 @@ public sealed class AppIconTests
         Assert.True(IsNearBlack(image.Pixel(175, 162)), "no black band above the cover at 175,162");
         Assert.True(IsLight(image.Pixel(175, 174)), "no white gap above the cover at 175,174");
         Assert.True(IsNearBlack(image.Pixel(175, 190)), "no black cover at 175,190");
+    }
+
+    // 663 (round 1d): the cover's top-left corner is rounded with the radius of its other corners (cover 56, light gap
+    // 78), while the outermost band around the cover (light black edge, dark white outline) keeps a square outer
+    // corner on the book's left band, so the bands join with no pointed wedge.
+    [Theory]
+    [InlineData("context-icon.svg", "cover", "L 256,416 A 56 56 0 0 1 312,360 L")]
+    [InlineData("context-icon.svg", "cover-gap", "L 234,416 A 78 78 0 0 1 312,338 L")]
+    [InlineData("context-icon.svg", "cover-edge", "L 208,312 L 712,312")]
+    [InlineData("context-icon-dark.svg", "cover", "L 256,416 A 56 56 0 0 1 312,360 L")]
+    [InlineData("context-icon-dark.svg", "cover-outline", "L 230,334 L 712,334")]
+    public void Svg_TheCoverTopLeftCorner_IsRoundedInside_AndSquareOnTheLeftBand(string name, string id, string corner)
+    {
+        XElement shape = Assert.Single(Paths(LoadSvg(name)), p => (string?)p.Attribute("id") == id);
+
+        Assert.Contains(corner, (string)shape.Attribute("d")!, StringComparison.Ordinal);
+    }
+
+    // 663 (round 1d): in the 512 px PNG the corner between the book's left band and the cover's curved white gap is
+    // solid black (where draft 1c's rounded corner showed a white wedge), and the gap itself curves round the corner.
+    [Fact]
+    public void Png_TheCoverTopLeftCorner_HasNoWedge()
+    {
+        TestPng image = TestPng.Decode(ReadAsset("Context.png"));
+
+        Assert.True(IsNearBlack(image.Pixel(119, 170)), "the corner at 119,170 is not black");
+        Assert.True(IsLight(image.Pixel(132, 184)), "no curved white gap at 132,184");
     }
 
     // 653 AC-3, 655 AC-5, 663 AC-6: the 512 px PNG and the 16 and 32 px .ico entries were made from the book: pink
