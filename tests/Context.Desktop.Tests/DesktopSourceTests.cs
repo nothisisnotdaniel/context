@@ -4216,7 +4216,7 @@ public sealed class DesktopSourceTests
     }
 
     // 608 AC-10: six fixed columns, each region placed by its class (never :first-child/:last-child); the strip's
-    // buttons are 36px circles with 22px icons and the accent focus ring; no rule of the old notes bar is left.
+    // buttons are 36px rounded squares with 22px icons and the accent focus ring; no rule of the old notes bar is left.
     [Fact]
     public void Css_ActivityStrip_ColumnsAndButtons()
     {
