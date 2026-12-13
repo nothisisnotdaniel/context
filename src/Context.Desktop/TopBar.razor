@@ -88,12 +88,12 @@
                 PageAction action = PageActions[index];
                 @if (action.Checked is { } on)
                 {
-                    <button type="button" class="@action.Id" role="menuitemcheckbox" aria-checked="@(on ? "true" : "false")" tabindex="-1"
+                    <button type="button" class="@action.Id" role="menuitemcheckbox" aria-checked="@(on ? "true" : "false")" title="@action.Title" tabindex="-1"
                             @ref="items[index]" @onfocus="() => focused = index" @onclick="() => Choose(action.Id)">@action.Label</button>
                 }
                 else
                 {
-                    <button type="button" class="@action.Id" role="menuitem" tabindex="-1"
+                    <button type="button" class="@action.Id" role="menuitem" title="@action.Title" tabindex="-1"
                             @ref="items[index]" @onfocus="() => focused = index" @onclick="() => Choose(action.Id)">@action.Label</button>
                 }
             }

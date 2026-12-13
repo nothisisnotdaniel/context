@@ -15,7 +15,7 @@
              @onpointermove="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, ResizeMove))"
              @onpointerup="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, EndResize))"
              @onpointercancel="@(resize is null ? default : EventCallback.Factory.Create<PointerEventArgs>(this, EndResize))">
-            <nav class="activity-strip" aria-label="Sidebar">
+            <nav class="activity-strip" aria-label="Sidebar" hidden="@Focused">
                 <button type="button" class="sidebar-toggle left-toggle" @ref="leftToggle" aria-label="@ToggleText(SidebarSide.Left)" title="@ToggleText(SidebarSide.Left)"
                         aria-expanded="@(sidebars.LeftCollapsed ? "false" : "true")" aria-controls="@LeftRegionId"
                         @onclick="() => SaveSidebarsAsync(sidebars.Toggled(SidebarSide.Left))">
@@ -23,12 +23,12 @@
                 </button>
                 <ActivityStrip Collapsed="@sidebars.LeftCollapsed" OpenName="@openName" OnOpen="RequestOpen" OnTriage="ShowTriage" OnPeople="ShowPeople" OnTags="ShowTags" OnTodos="ShowTodos" OnDecisions="ShowDecisions" OnSettings="ShowSettings" />
             </nav>
-            <aside class="notes-region" id="@LeftRegionId">
+            <aside class="notes-region" id="@LeftRegionId" hidden="@Focused">
                 <div class="sidebar-panels" hidden="@sidebars.LeftCollapsed">
                     <NotesPanel @ref="notesPanel" OpenName="@openName" OnOpen="RequestOpen" OnSearch="ShowSearch" />
                 </div>
             </aside>
-            @if (!sidebars.LeftCollapsed)
+            @if (!sidebars.LeftCollapsed && !Focused)
             {
                 <div class="sidebar-resizer left-resizer" role="separator" aria-orientation="vertical" aria-label="Resize left sidebar" tabindex="0"
                      aria-controls="@LeftRegionId" aria-valuenow="@sidebars.LeftWidth" aria-valuemin="@SidebarLayout.LeftMin" aria-valuemax="@SidebarLayout.LeftMax"
@@ -122,11 +122,13 @@
                 <div class="note-area" hidden="@(page != Page.None)">
                     @if (openName is { } name)
                     {
-                        @if (searchBack is { } back && string.Equals(back.Note, name, StringComparison.Ordinal))
+                        @* Job 659: focus mode shows only the editor, its rename/subpage/move field and the alert lines. *@
+                        bool focused = Focused;
+                        @if (!focused && searchBack is { } back && string.Equals(back.Note, name, StringComparison.Ordinal))
                         {
                             <button type="button" class="search-back" @onclick="BackToSearch">Back to search</button>
                         }
-                        @if (name.Contains('/'))
+                        @if (!focused && name.Contains('/'))
                         {
                             <nav class="breadcrumb" aria-label="Breadcrumb">
                                 <ol>
@@ -169,7 +171,7 @@
                                 }
                             </div>
                         }
-                        @if (DesktopState.MeetingNoteDay(name) is { } meetingDay)
+                        @if (!focused && DesktopState.MeetingNoteDay(name) is { } meetingDay)
                         {
                             @* A meeting note's tied todos (job 287); the panel shows nothing unless one of the day's
                                appointments has this note. *@
@@ -179,10 +181,13 @@
                         <NoteEditor @key="(name, openSensitive, journalNote)" @ref="editor" Name="@name" Sensitive="openSensitive" JournalLink="journalNote"
                                     OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                     OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnOpenWebLink="OpenWebLink"
-                                    OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" />
-                        <SourcesPanel @ref="sourcesPanel" Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnOpen="RequestOpen" />
+                                    OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" />
+                        @if (!focused)
+                        {
+                            <SourcesPanel @ref="sourcesPanel" Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnOpen="RequestOpen" />
+                        }
                         @* 338: a person page is a flat page, so it shows no Subpages section. *@
-                        @if (People.PersonOf(name) is null && Children(Snapshot, name) is { Count: > 0 } children)
+                        @if (!focused && People.PersonOf(name) is null && Children(Snapshot, name) is { Count: > 0 } children)
                         {
                             <nav class="subpages" aria-label="Subpages">
                                 <h2>Subpages</h2>
@@ -201,19 +206,22 @@
                                 </ul>
                             </nav>
                         }
-                        @if (historyShown)
+                        @if (!focused && historyShown)
                         {
                             <HistoryPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnRestore="AskRestore" OnClose="CloseHistory" />
                         }
-                        @if (People.PersonOf(name) is { } person)
+                        @if (!focused && People.PersonOf(name) is { } person)
                         {
                             <PersonPanel Person="@person" OnOpen="RequestOpen" OnPerson="OpenMention" />
                         }
-                        @if (WorkItems.ItemOf(name) is { } item)
+                        @if (!focused && WorkItems.ItemOf(name) is { } item)
                         {
                             <ItemPanel Item="item" OnOpen="RequestOpen" OnPerson="OpenMention" />
                         }
-                        <LinksPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnOpen="RequestOpen" OnTag="ShowTag" />
+                        @if (!focused)
+                        {
+                            <LinksPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnOpen="RequestOpen" OnTag="ShowTag" />
+                        }
                     }
                     else
                     {
@@ -221,13 +229,13 @@
                     }
                 </div>
             </main>
-            @if (!sidebars.RightCollapsed)
+            @if (!sidebars.RightCollapsed && !Focused)
             {
                 <div class="sidebar-resizer right-resizer" role="separator" aria-orientation="vertical" aria-label="Resize right sidebar" tabindex="0"
                      aria-controls="@RightRegionId" aria-valuenow="@sidebars.RightWidth" aria-valuemin="@SidebarLayout.RightMin" aria-valuemax="@SidebarLayout.RightMax"
                      @onpointerdown="e => StartResize(SidebarSide.Right, e)" @onkeydown="e => ResizerKey(SidebarSide.Right, e)"></div>
             }
-            <aside class="todos-region" id="@RightRegionId">
+            <aside class="todos-region" id="@RightRegionId" hidden="@Focused">
                 <div class="sidebar-head">
                     <button type="button" class="sidebar-toggle right-toggle" @ref="rightToggle" aria-label="@ToggleText(SidebarSide.Right)" title="@ToggleText(SidebarSide.Right)"
                             aria-expanded="@(sidebars.RightCollapsed ? "false" : "true")" aria-controls="@RightRegionId"
@@ -302,7 +310,7 @@ else
 {
     <p class="grey loading" role="status">Loading…</p>
 }
-<StatusBarView />
+<StatusBarView Focus="@Focused" />
 
 @code {
     private string? openName;
@@ -655,6 +663,12 @@ else
             await ApplySavedTheme();
         }
 
+        // Job 659: the render just drawn showed no focus mode (a page or no note), so it stays off from here on.
+        if (focusMode && !Focused)
+        {
+            focusMode = false;
+        }
+
         if (focusToggle is { } toggle)
         {
             focusToggle = null;
@@ -681,13 +695,15 @@ else
     }
 
     // Ctrl/Cmd+K opens the palette, Ctrl/Cmd+P the quick switcher (job 364), never while a dialog asks or the other one is open.
-    // Ctrl/Cmd+Shift+O (job 660) opens the open note's first source that has an Open button, as that button does.
+    // Ctrl/Cmd+Shift+F toggles focus mode (job 659). Ctrl/Cmd+Shift+O (job 660) opens the open note's first source that has
+    // an Open button, as that button does; not in focus mode, which hides the sources.
     private async Task LayoutKey(KeyboardEventArgs e)
     {
         bool sourceKey = (e.CtrlKey || e.MetaKey) && e.ShiftKey && !e.AltKey && string.Equals(e.Key, "o", StringComparison.OrdinalIgnoreCase);
         OpenPalette(e);
         OpenSwitcher(e);
-        if (!sourceKey || openName is null || page != Page.None || discarding || deleting || marking || unsealing || sharing
+        FocusKey(e);
+        if (!sourceKey || Focused || openName is null || page != Page.None || discarding || deleting || marking || unsealing || sharing
             || renameAsk is not null || restoring is not null || paletteOpen || switcherOpen || running
             || sourcesPanel is not { } panel || panel.Opening)
         {
@@ -1052,7 +1068,64 @@ else
 
     private string LayoutClass =>
         "layout" + (sidebars.LeftCollapsed ? " left-collapsed" : string.Empty)
-        + (sidebars.RightCollapsed ? " right-collapsed" : string.Empty) + (resize is null ? string.Empty : " resizing");
+        + (sidebars.RightCollapsed ? " right-collapsed" : string.Empty) + (resize is null ? string.Empty : " resizing")
+        + (Focused ? " focus" : string.Empty);
+
+    // Job 659: focus mode, for this session only (nothing is written, a restart starts without it): the icon strip,
+    // both sidebars, the panels around the editor and the status bar (unless it shows a red line or a recovery
+    // warning) are hidden and the editor is centred. It needs a shown note: once a page shows or the note closes it
+    // ends (OnAfterRenderAsync), so closing that page never brings it back; opening another note keeps it. The
+    // sidebar layout is never touched.
+    private bool focusMode;
+
+    internal const string FocusNeedsNoteText = "Open a note to use focus mode.";
+
+    // The Focus mode item's tooltip while focus mode is on: the status bar (and its hints) is hidden then.
+    internal const string FocusLeaveHint = "Press Esc in the editor or Ctrl/Cmd+Shift+F to leave focus mode.";
+
+    private bool Focused => focusMode && openName is not null && page == Page.None;
+
+    // /focus, Ctrl/Cmd+Shift+F and the More actions item: on with a shown note, off again; otherwise a red hint.
+    private void ToggleFocus()
+    {
+        if (Focused)
+        {
+            focusMode = false;
+            return;
+        }
+
+        if (openName is null || page != Page.None)
+        {
+            ShowStatus(FocusNeedsNoteText, "red");
+            return;
+        }
+
+        focusMode = true;
+    }
+
+    // Esc in the note editor ends focus mode. The editor bundle stops an Escape it uses itself (an open completion
+    // list, the caret in a code block), and the fields and menus outside the editor handle their own Escape, so only
+    // an Escape the editor leaves alone gets here.
+    private void LeaveFocus()
+    {
+        if (!focusMode)
+        {
+            return;
+        }
+
+        focusMode = false;
+    }
+
+    // Ctrl/Cmd+Shift+F toggles focus mode, never while the palette, the quick switcher or a dialog is open.
+    private void FocusKey(KeyboardEventArgs e)
+    {
+        if ((e.CtrlKey || e.MetaKey) && e.ShiftKey && !e.AltKey && string.Equals(e.Key, "f", StringComparison.OrdinalIgnoreCase)
+            && !paletteOpen && !switcherOpen && !discarding && !deleting && renameAsk is null && !marking && !unsealing
+            && !sharing && restoring is null)
+        {
+            ToggleFocus();
+        }
+    }
 
     private string ToggleText(SidebarSide side) =>
         (sidebars.Collapsed(side) ? "Expand " : "Collapse ") + (side == SidebarSide.Left ? "left" : "right") + " sidebar";
@@ -2130,6 +2203,9 @@ else
                     }
                 }
 
+                break;
+            case "/focus":
+                ToggleFocus();
                 break;
             case "/save":
                 if (editor is null || openName is null)
@@ -3468,6 +3544,7 @@ else
             new PageAction("delete", "Delete"),
             new PageAction("history", "History", historyShown),
             new PageAction("pin", "Pinned", openName is { } open && State.Pinned.Contains(open, StringComparer.Ordinal)),
+            new PageAction("focus", "Focus mode", Focused, Focused ? FocusLeaveHint : null),
         ];
         if (openSensitive)
         {
@@ -3519,6 +3596,9 @@ else
                 break;
             case "lock":
                 await LockOpen();
+                break;
+            case "focus":
+                ToggleFocus();
                 break;
             case "share":
                 await AskShare();

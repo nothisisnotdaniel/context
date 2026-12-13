@@ -958,11 +958,22 @@ function escapePlugin() {
         if (["Shift", "Control", "Alt", "Meta", "Tab"].includes(event.key)) {
           return false;
         }
-        noteKey(view.state, event.key === "Esc" ? "Escape" : event.key, tr => view.dispatch(tr));
+        const key = event.key === "Esc" ? "Escape" : event.key;
+        if (escapeUsed(view.state, key, false)) {
+          event.stopPropagation();
+        }
+        noteKey(view.state, key, tr => view.dispatch(tr));
         return false;
       },
     },
   });
+}
+
+// Job 659: whether the editor uses an Escape itself (it closes an open completion list, or the caret is in a code
+// block). Such an Escape stops at the editor, so it never reaches NoteEditor's .note-editor keydown, where Escape
+// ends focus mode (NoteEditor.OnEscape); every other Escape bubbles on.
+function escapeUsed(state, key, listOpen) {
+  return key === "Escape" && (listOpen === true || inCodeBlock(state));
 }
 
 function inCodeBlock(state) {
@@ -2160,6 +2171,9 @@ function decisionPicker(editor) {
         const handled = act(view, key);
         if (handled) {
           event.preventDefault();
+          if (escapeUsed(view.state, key, true)) {
+            event.stopPropagation();
+          }
         }
         return handled;
       },
@@ -2327,6 +2341,9 @@ function todoMovePicker(editor) {
         const handled = act(view, key);
         if (handled) {
           event.preventDefault();
+          if (escapeUsed(view.state, key, true)) {
+            event.stopPropagation();
+          }
         }
         return handled;
       },
@@ -2603,6 +2620,19 @@ export function commandMarkdown(markdown, key, typed, before) {
   chainCommands(...commands)(state, tr => { state = state.apply(tr); });
   state = typeText(state, marked.plugin, typed === undefined ? "" : typed);
   return serialize(state.doc);
+}
+
+/**
+ * Test hook (job 659): markdown with the ⟦ caret, then typed typed through the input rules, as JSON
+ * { stopped, listOpen, inCode }: whether an Escape there stops at the editor (escapeUsed). A completion list counts as
+ * open where the cursor ends a #!d text or a move marker (pickerRange, moveRange): the page opens its list there, and
+ * an open list always has a row (a no-match row at least). DOM-free.
+ */
+export function escapeStoppedJson(markdown, typed) {
+  const marked = markedState(markdown);
+  const state = typed === undefined ? marked.state : typeText(marked.state, marked.plugin, String(typed));
+  const listOpen = pickerRange(state) !== null || moveRange(state) !== null;
+  return JSON.stringify({ stopped: escapeUsed(state, "Escape", listOpen), listOpen, inCode: inCodeBlock(state) });
 }
 
 /**
