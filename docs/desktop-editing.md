@@ -49,9 +49,10 @@ it is display only (every decision still asks `IsDirtyAsync`). Tag, note-link an
 (job 644; `chipDom` in `schema.js`: `tabindex="-1"`, role `button` / `link`, a `:focus-visible` ring in
 `editor.css`); Enter with a chip node-selected (arrowed onto) opens it, and a bare Enter on a chip focused by a click
 (`opensChip` in `view.js`) calls the same `OnTag` / `OnLink` / `OnPerson` as a click; every other key on a focused
-chip reaches no keymap. The Tab rule is in [desktop-editor.md](desktop-editor.md). Open and save both stop at `NoteStore.MaxEditBytes` (5 MB of plain
-file bytes, read through `BoundedFile`): a bigger or non-seekable note can't be opened (`Can't read <name>.`), a save
-that would be bigger is refused, and a file that grew past it counts as changed on disk. New components are styled
+chip reaches no keymap. The Tab rule is in [desktop-editor.md](desktop-editor.md). Open and save both stop at
+`NoteStore.MaxEditBytes` (5 MB of plain file bytes, read through `BoundedFile`): a bigger or non-seekable note can't
+be opened (`Can't read <name>.`), a save that would be bigger is refused, and a file that grew past it counts as
+changed on disk. New components are styled
 in `app.css`; `editor.css` holds only `.note-editor-body` and ProseMirror's own classes. `TagPanel` lists `DesktopState.NotesWithTag`. `CommandPalette` (Ctrl/Cmd+K) ranks
 `/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/glossary`, `/import`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
 in Levenshtein score are ordered by `SwapDistance`, which counts an adjacent swap as one edit, so `/opne` runs `/open`).
