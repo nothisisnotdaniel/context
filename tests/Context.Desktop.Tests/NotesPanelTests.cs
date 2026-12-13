@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
@@ -1252,7 +1253,7 @@ public sealed class NotesPanelTests : IDisposable
     {
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"))
             .Replace("\r\n", "\n", StringComparison.Ordinal);
-        css = System.Text.RegularExpressions.Regex.Replace(css, @"/\*.*?\*/", string.Empty, System.Text.RegularExpressions.RegexOptions.Singleline);
+        css = Regex.Replace(css, @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
         List<(string, string)> rules = [];
         foreach (string chunk in css.Split('}'))
         {
