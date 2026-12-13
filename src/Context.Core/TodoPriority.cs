@@ -33,7 +33,10 @@ internal static class TodoPriorities
         _ => throw new ArgumentOutOfRangeException(nameof(priority)),
     };
 
-    /// <summary>Reads a stored priority: exactly <c>high</c> or <c>low</c>; anything else (other case, <c>normal</c>) is <c>false</c>.</summary>
+    /// <summary>
+    /// Reads a stored priority: exactly <c>high</c> or <c>low</c>; anything else (other case, <c>normal</c>) is
+    /// <c>false</c>.
+    /// </summary>
     public static bool TryParseStored(string? stored, out TodoPriority priority)
     {
         switch (stored)

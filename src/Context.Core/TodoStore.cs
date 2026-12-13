@@ -303,9 +303,9 @@ internal sealed class TodoStore
 
     /// <summary>
     /// <see cref="Complete(Guid)"/>; when the todo repeats, the same write also appends one new open todo with the
-    /// same text, repeat, time and priority (not notified, not active), a new id, <see cref="TodoItem.Created"/> from the clock and the due date
-    /// <see cref="TodoInput.NextDue"/> gives for <paramref name="today"/>, and returns it in <paramref name="next"/>
-    /// (<c>null</c> for a todo that doesn't repeat, and whenever <c>null</c> is returned).
+    /// same text, repeat, time and priority (not notified, not active), a new id, <see cref="TodoItem.Created"/> from
+    /// the clock and the due date <see cref="TodoInput.NextDue"/> gives for <paramref name="today"/>, and returns it
+    /// in <paramref name="next"/> (<c>null</c> for a todo that doesn't repeat, and whenever <c>null</c> is returned).
     /// </summary>
     public TodoItem? Complete(Guid id, DateOnly today, out TodoItem? next)
     {
@@ -347,10 +347,10 @@ internal sealed class TodoStore
     /// <summary>
     /// Moves every open todo due on or before <paramref name="through"/> to <paramref name="to"/> in one read and
     /// one write, keeping its id, text, <see cref="TodoItem.Created"/>, <see cref="TodoItem.Repeat"/>,
-    /// <see cref="TodoItem.Time"/>, <see cref="TodoItem.Active"/> and <see cref="TodoItem.Priority"/> and clearing <see cref="TodoItem.Notified"/> (so it reminds again), and returns
-    /// the moved todos (with their new due date) in <see cref="List"/> order. Done todos and todos due later are not
-    /// changed. When nothing is due, nothing is written. Throws <see cref="TodoStoreException"/> (and writes nothing)
-    /// if the file can't be read.
+    /// <see cref="TodoItem.Time"/>, <see cref="TodoItem.Active"/> and <see cref="TodoItem.Priority"/> and clearing
+    /// <see cref="TodoItem.Notified"/> (so it reminds again), and returns the moved todos (with their new due date) in
+    /// <see cref="List"/> order. Done todos and todos due later are not changed. When nothing is due, nothing is
+    /// written. Throws <see cref="TodoStoreException"/> (and writes nothing) if the file can't be read.
     /// </summary>
     public IReadOnlyList<TodoItem> MoveDue(DateOnly through, DateOnly to)
     {
@@ -743,7 +743,8 @@ internal sealed class TodoStore
                 meeting = ReadMeeting(storedMeeting) ?? throw new TodoStoreException($"Can't read {fileName}.");
             }
 
-            // Job 657: status is "active" or absent/null, priority "high", "low" or absent/null; anything else is unreadable.
+            // Job 657: status is "active" or absent/null, priority "high", "low" or absent/null; anything else is
+            // unreadable.
             if (item.Status is not null && item.Status != ActiveStatus)
             {
                 throw new TodoStoreException($"Can't read {fileName}.");
