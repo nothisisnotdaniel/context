@@ -2484,12 +2484,16 @@ ul.search-pop-hits .line {
     background: var(--background);
     border: 1px solid var(--line);
     border-radius: 4px;
-    cursor: grab;
     display: flex;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
     padding: 6px 8px;
+}
+
+.board-card:active,
+.board-card:active * {
+    cursor: grabbing;
 }
 
 .board-card .note-button {
@@ -2744,11 +2748,14 @@ ul.search-pop-hits .line {
     margin-bottom: 8px;
 }
 
-/* 664: a pinned row shows a grab cursor; while a pinned note is dragged its children take no pointer events (so the
+/* 673: the pointer stays normal on hover and turns into the closed hand while the button is held and for the whole drag
+   (`dragging` lasts from dragstart to dragend). 664: while a pinned note is dragged its children take no pointer events (so the
    row's enter and leave fire once), and an inset accent line marks where it lands, with no layout shift. */
-ul.pinned-notes li.note,
-ul.pinned-notes li.note .name {
-    cursor: grab;
+ul.pinned-notes li.note:active,
+ul.pinned-notes li.note:active .name,
+ul.pinned-notes.dragging li.note,
+ul.pinned-notes.dragging li.note .name {
+    cursor: grabbing;
 }
 
 ul.pinned-notes.dragging li.note > * {

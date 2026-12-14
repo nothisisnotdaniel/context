@@ -1319,21 +1319,40 @@ public sealed class NotesPanelTests : IDisposable
         Assert.Empty(cut.FindAll("ul.recent-notes .drop-before, ul.recent-notes .drop-after"));
     }
 
-    // 664 AC-1: pinned rows and their name buttons show a grab cursor; no recent-list rule does.
+    // 673 AC-1, AC-2, AC-3, AC-4: no open-hand cursor anywhere; pinned rows grab while pressed or dragged; recent rows never.
     [Fact]
-    public void PinnedCue_Css_GrabCursorOnPinnedRowsOnly()
+    public void PinnedCue_Css_GrabbingCursorWhilePressedOrDragged()
     {
         IReadOnlyList<(string Selector, string Body)> rules = CssRules();
 
-        (string _, string body) = Assert.Single(rules, r => r.Selector.Split(',').Select(s => s.Trim())
-            .SequenceEqual(["ul.pinned-notes li.note", "ul.pinned-notes li.note .name"]));
-        Assert.Contains("cursor: grab;", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(rules, r => r.Body.Contains("cursor: grab;", StringComparison.Ordinal));
+        string[] pressed = ["ul.pinned-notes li.note:active", "ul.pinned-notes li.note:active .name"];
+        string[] dragged = ["ul.pinned-notes.dragging li.note", "ul.pinned-notes.dragging li.note .name"];
+        foreach (string selector in pressed.Concat(dragged))
+        {
+            Assert.Contains(
+                rules,
+                r => r.Body.Contains("cursor: grabbing;", StringComparison.Ordinal)
+                    && r.Selector.Split(',').Select(x => x.Trim()).Contains(selector));
+        }
+
         Assert.DoesNotContain(
             rules,
             r => r.Body.Contains("cursor: grab", StringComparison.Ordinal)
                 && (r.Selector.Contains("recent-notes", StringComparison.Ordinal)
                     || (r.Selector.Contains("note-list", StringComparison.Ordinal)
                         && !r.Selector.Contains("pinned-notes", StringComparison.Ordinal))));
+    }
+
+    // 673 AC-3: the dragging class (which the grabbing rule hangs on) lasts from dragstart to dragend.
+    [Fact]
+    public async Task PinnedCue_DraggingClass_FromDragStartToDragEnd()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+        await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
+        cut.WaitForAssertion(() => Assert.Contains("dragging", cut.Find("ul.pinned-notes").ClassList), Wait);
+        await PinnedRow(cut, "B").TriggerEventAsync("ondragend", new DragEventArgs());
+        cut.WaitForAssertion(() => Assert.DoesNotContain("dragging", cut.Find("ul.pinned-notes").ClassList), Wait);
     }
 
     // 664 AC-6, AC-8: children take no pointer events only while dragging; the marks use the theme's accent only.

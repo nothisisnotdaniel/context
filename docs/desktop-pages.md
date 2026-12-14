@@ -138,7 +138,7 @@ calendar texts (as `DayAppointmentsPanel`'s feed line). It reloads on `State.Cha
 `Main`'s `page`, `Page.Board`, `boardShown`; a bad argument is red `Type /board <tag>.` in the status line) has the
 heading `Board #tag` and the icon-only ×, and shows `DesktopState.Board(tag)` (`BoardPage`: settings read, then
 `BoardView.Build` under the index lock): one `section.board-column` per column (`aria-label` and `h3` its name, `No
-status` for cards without a token) with a `ul` of `li.board-card[draggable=true]`: the note's name as a
+(Job 673: the card shows the normal pointer on hover and `cursor: grabbing` while pressed, children included; no open hand.) status` for cards without a token) with a `ul` of `li.board-card[draggable=true]`: the note's name as a
 `button.note-button` (`RequestOpen`), a todo card's text in `span.board-todo`, and `button.board-move` ← / →
 (`Move to <col>`, the columns on either side; a No status card only to the first). A drop on another column or a
 move button calls `DesktopActions.MoveBoardCard` (`BoardView.Move`): Done reloads; Changed, Missing, Failed and

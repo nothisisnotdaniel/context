@@ -344,4 +344,14 @@ public sealed class BoardPanelTests : IDisposable
         WaitForBoard(cut);
         return cut;
     }
+
+    // 673 AC-1, AC-2: board cards show the normal pointer on hover and the closed hand while pressed.
+    [Fact]
+    public void BoardCard_Css_GrabbingOnlyWhilePressed()
+    {
+        string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"))
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.DoesNotContain("cursor: grab;", css, StringComparison.Ordinal);
+        Assert.Matches(@"\.board-card:active,\s*\.board-card:active \* \{\s*cursor: grabbing;", css);
+    }
 }
