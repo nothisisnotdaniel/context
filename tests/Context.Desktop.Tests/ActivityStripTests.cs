@@ -86,16 +86,24 @@ public sealed class ActivityStripTests : IDisposable
         IElement logoSvg = Assert.Single(children[0].QuerySelectorAll("svg"));
         Assert.Equal("true", logoSvg.GetAttribute("aria-hidden"));
         Assert.True(logoSvg.ClassList.Contains("toggle-mark"));
-        // 653 AC-5: the folded book alone (page edge, black cover with a white outline, pink ribbon), no id.
-        Assert.Single(logoSvg.QuerySelectorAll(".book-page"));
+        // 672 AC-1, AC-2, AC-5: the app icon's book without the tile, fixed colours, white outline ring, no id.
         IElement cover = Assert.Single(logoSvg.QuerySelectorAll(".book-cover"));
+        IElement page = Assert.Single(logoSvg.QuerySelectorAll(".book-page"));
         IElement mark = Assert.Single(logoSvg.QuerySelectorAll(".book-mark"));
-        Assert.Equal("#000000", cover.GetAttribute("fill"), StringComparer.OrdinalIgnoreCase);
+        IElement lines = Assert.Single(logoSvg.QuerySelectorAll(".book-lines"));
+        Assert.Equal(3, lines.Children.Count(c => c.LocalName == "path"));
+        Assert.Equal(3, lines.Children.Length);
+        Assert.Equal("#111111", cover.GetAttribute("fill"), StringComparer.OrdinalIgnoreCase);
         Assert.Equal("#FFFFFF", cover.GetAttribute("stroke"), StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("#FFFFFF", page.GetAttribute("fill"), StringComparer.OrdinalIgnoreCase);
         Assert.Equal("#E6007E", mark.GetAttribute("fill"), StringComparer.OrdinalIgnoreCase);
-        Assert.Empty(logoSvg.QuerySelectorAll("circle"));
-        Assert.Empty(logoSvg.QuerySelectorAll("[id]"));
-        Assert.Empty(children[0].QuerySelectorAll("polyline"));
+        Assert.Empty(logoSvg.QuerySelectorAll("rect, circle, polyline, defs, [id]"));
+        Assert.DoesNotContain("var(", logoSvg.OuterHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("currentColor", logoSvg.OuterHtml, StringComparison.OrdinalIgnoreCase);
+        // 672 AC-3: the body is the app icon's body.
+        System.Xml.Linq.XDocument icon = System.Xml.Linq.XDocument.Load(Path.Combine(RepoFiles.Root(), "src", "Context.Desktop", "Assets", "context-icon.svg"));
+        string[] iconBodies = icon.Descendants().Where(e => e.Name.LocalName == "path" && (string?)e.Attribute("fill") == "#111111").Select(e => (string)e.Attribute("d")!).Distinct().ToArray();
+        Assert.Equal(cover.GetAttribute("d"), Assert.Single(iconBodies));
         string logo = logoSvg.OuterHtml;
         Assert.Empty(cut.FindAll(".notes-region .notes-bar"));
 
