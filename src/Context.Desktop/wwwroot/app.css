@@ -764,6 +764,11 @@ ol {
     padding: 0 0 0 28px;
 }
 
+/* A board card is narrow: its list starts with a smaller indent. */
+.board-card > .todo-children {
+    padding-left: 16px;
+}
+
 .todo-children .todo-children {
     list-style: circle;
     margin: 0;
