@@ -219,3 +219,4 @@ Every factory agent reads this file before working on Context. Keep it short and
 - When you add or change a file the spec's Scope doesn't name, list it in build.md with one line on why.
 - When a change alters what code does or how it looks, search for comments and doc comments that describe the old behaviour and update them.
 - In a spec, search the tests for every key, selector or rule you change, and list each existing test the change flips in Scope with its new expectation.
+- Insert new doc text only at a sentence or paragraph boundary, never inside a code span; reread the whole paragraph after the edit.
