@@ -2,16 +2,45 @@ using System.Globalization;
 
 namespace Context;
 
+/// <summary>
+/// One sub-bullet under an open global note todo (job 675), as <see cref="NoteTodoParser.Parse"/> finds it: its nesting
+/// <see cref="Depth"/> (1 for a bullet right under the todo, at most <see cref="NoteTodoParser.MaxChildDepth"/>) and its
+/// raw text.
+/// </summary>
+internal sealed record NoteTodoChild
+{
+    public NoteTodoChild(int depth, string text)
+    {
+        Depth = depth;
+        Text = text;
+    }
+
+    /// <summary>Returns only the type name: the text is raw outside text, so formatting this record must never print it.</summary>
+    public override string ToString() => nameof(NoteTodoChild);
+
+    /// <summary>The nesting level: 1 right under the todo, 2 under such a child, and so on.</summary>
+    public int Depth { get; }
+
+    /// <summary>The text after the bullet marker as written (keywords kept), trimmed and collapsed (raw), never empty.</summary>
+    public string Text { get; }
+}
+
 /// <summary>An open <c>- GLATER ...</c> or <c>- GNOW ...</c> line found by <see cref="NoteTodoParser.Parse"/>.</summary>
 internal sealed record ParsedNoteTodo
 {
     public ParsedNoteTodo(int line, string text, DateOnly? due, string raw, bool now = false)
+        : this(line, text, due, raw, now, [])
+    {
+    }
+
+    public ParsedNoteTodo(int line, string text, DateOnly? due, string raw, bool now, IReadOnlyList<NoteTodoChild> children)
     {
         Line = line;
         Text = text;
         Due = due;
         Raw = raw;
         Now = now;
+        Children = children;
     }
 
     /// <summary>
@@ -33,6 +62,39 @@ internal sealed record ParsedNoteTodo
 
     /// <summary>True for a todo in progress (<c>GNOW</c> / <c>NOW</c>), false for a later one.</summary>
     public bool Now { get; }
+
+    /// <summary>
+    /// The sub-bullets under the todo in line order (job 675); only <see cref="NoteTodoParser.Parse(string)"/> fills
+    /// them, every other parse leaves this empty.
+    /// </summary>
+    public IReadOnlyList<NoteTodoChild> Children { get; }
+
+    /// <summary>Equal when every value is equal, <see cref="Children"/> compared element by element.</summary>
+    public bool Equals(ParsedNoteTodo? other) =>
+        other is not null
+        && Line == other.Line
+        && string.Equals(Text, other.Text, StringComparison.Ordinal)
+        && Due == other.Due
+        && string.Equals(Raw, other.Raw, StringComparison.Ordinal)
+        && Now == other.Now
+        && Children.SequenceEqual(other.Children);
+
+    /// <summary>A hash over every value, <see cref="Children"/> element by element.</summary>
+    public override int GetHashCode()
+    {
+        HashCode hash = new();
+        hash.Add(Line);
+        hash.Add(Text, StringComparer.Ordinal);
+        hash.Add(Due);
+        hash.Add(Raw, StringComparer.Ordinal);
+        hash.Add(Now);
+        foreach (NoteTodoChild child in Children)
+        {
+            hash.Add(child);
+        }
+
+        return hash.ToHashCode();
+    }
 }
 
 /// <summary>
@@ -45,6 +107,12 @@ internal static class NoteTodoParser
 {
     /// <summary>The most characters a note todo's text keeps; a longer one is cut (never inside a surrogate pair).</summary>
     public const int MaxTextLength = 1000;
+
+    /// <summary>The most sub-bullets one todo keeps (job 675); later ones are dropped.</summary>
+    public const int MaxChildren = 50;
+
+    /// <summary>The deepest <see cref="NoteTodoChild.Depth"/>; a deeper sub-bullet gets this depth.</summary>
+    public const int MaxChildDepth = 6;
 
     /// <summary>An open note-local checkbox (also the open form of a <see cref="TopicParser"/> topic line).</summary>
     public const string Later = "LATER";
@@ -82,8 +150,34 @@ internal static class NoteTodoParser
     /// and is removed from the text; the text is then trimmed and collapsed (<see cref="TagParser.Collapse"/>) and cut
     /// to <see cref="MaxTextLength"/>. An empty text is no todo, and a line <see cref="TopicParser"/> reads as a
     /// topic is no todo.
+    /// Each todo's <see cref="ParsedNoteTodo.Children"/> (job 675) are the bullet lines of its block: the lines after
+    /// it up to the first non-blank line whose indent width (tab = 4, space = 1) is not greater than the todo's, or a
+    /// fence line. A block line that is <c>-</c>, <c>*</c> or <c>+</c>, one space, then text is a child (its text
+    /// trimmed, collapsed and cut like a todo's, an empty one skipped); other lines are skipped. A child's depth is 1
+    /// plus the number of earlier children of the block with a smaller indent still open, capped at
+    /// <see cref="MaxChildDepth"/>; at most <see cref="MaxChildren"/> are kept.
     /// </summary>
-    public static IReadOnlyList<ParsedNoteTodo> Parse(string markdown) => Parse(markdown, GlobalLater, GlobalNow);
+    public static IReadOnlyList<ParsedNoteTodo> Parse(string markdown)
+    {
+        List<(int Number, string Line)> lines = TagParser.NumberedLinesOutsideFences(markdown).ToList();
+        List<ParsedNoteTodo> found = [];
+        for (int i = 0; i < lines.Count; i++)
+        {
+            (int number, string line) = lines[i];
+            ParsedNoteTodo? todo = ParseLine(number, line, GlobalLater, false) ?? ParseLine(number, line, GlobalNow, true);
+            if (todo is null)
+            {
+                continue;
+            }
+
+            IReadOnlyList<NoteTodoChild> children = Children(lines, i);
+            found.Add(children.Count == 0
+                ? todo
+                : new ParsedNoteTodo(todo.Line, todo.Text, todo.Due, todo.Raw, todo.Now, children));
+        }
+
+        return found;
+    }
 
     /// <summary>
     /// The open note-local checkboxes (<c>- LATER text</c> and <c>- NOW text</c>) in <paramref name="markdown"/>, in
@@ -174,6 +268,79 @@ internal static class NoteTodoParser
         }
 
         return -1;
+    }
+
+    // The sub-bullets of the todo at lines[at] (see Parse(string)). The lines skip fences, so a gap in the numbers is a
+    // fence line, which ends the block.
+    private static List<NoteTodoChild> Children(List<(int Number, string Line)> lines, int at)
+    {
+        List<NoteTodoChild> children = [];
+        int own = IndentWidth(lines[at].Line, out _);
+        Stack<int> open = new();
+        for (int j = at + 1; j < lines.Count && children.Count < MaxChildren; j++)
+        {
+            if (lines[j].Number != lines[j - 1].Number + 1)
+            {
+                break;
+            }
+
+            string line = lines[j].Line;
+            int indent = IndentWidth(line, out int end);
+            if (end == line.Length)
+            {
+                // A blank line doesn't end the block.
+                continue;
+            }
+
+            if (indent <= own)
+            {
+                break;
+            }
+
+            int start = ContentStart(line);
+            if (start < 0)
+            {
+                continue;
+            }
+
+            System.Text.StringBuilder builder = new();
+            TagParser.Collapse(line.AsSpan(start), builder, int.MaxValue, null);
+            if (builder.Length > MaxTextLength)
+            {
+                int cut = char.IsHighSurrogate(builder[MaxTextLength - 1]) ? MaxTextLength - 1 : MaxTextLength;
+                builder.Length = cut;
+            }
+
+            string text = builder.ToString().TrimEnd();
+            if (text.Length == 0)
+            {
+                continue;
+            }
+
+            while (open.Count > 0 && open.Peek() >= indent)
+            {
+                open.Pop();
+            }
+
+            children.Add(new NoteTodoChild(Math.Min(open.Count + 1, MaxChildDepth), text));
+            open.Push(indent);
+        }
+
+        return children;
+    }
+
+    // The width of the line's leading spaces and tabs (a tab counts 4), with the index of its first other character.
+    private static int IndentWidth(string line, out int end)
+    {
+        int width = 0;
+        end = 0;
+        while (end < line.Length && (line[end] == ' ' || line[end] == '\t'))
+        {
+            width += line[end] == '\t' ? 4 : 1;
+            end++;
+        }
+
+        return width;
     }
 
     // The index after the indent, the list marker ("-", "*" or "+") and its space on the line, or -1.

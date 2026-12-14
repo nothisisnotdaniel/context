@@ -607,4 +607,29 @@ public sealed class PersonPanelTests : IDisposable
             .Select(r => (r.QuerySelector(".date")?.TextContent ?? string.Empty) + "|" + r.QuerySelector(".text")!.TextContent
                 + "|" + r.QuerySelector(".todo-note")!.TextContent)
             .ToArray();
+
+    // 675 AC-8: the person page's "Todos in notes" row shows the todo's sub-bullets as the nested tree; a todo without
+    // children has none.
+    [Fact]
+    public async Task Render_NoteTodoChildren_NestedTree()
+    {
+        WriteAnna();
+        data.WriteNote("Meet", TodoChildrenAssert.Note.Replace("GLATER a", "GLATER a @[Anna]", StringComparison.Ordinal));
+        data.WriteNote("Other", "- GLATER plain @[Anna]\n");
+        await data.RefreshAsync();
+
+        IRenderedComponent<PersonPanel> cut = Render("Anna");
+
+        cut.WaitForAssertion(
+            () =>
+            {
+                Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal);
+                Assert.Equal(2, cut.FindAll("ul.note-todos li.note-todo").Count);
+            },
+            Wait);
+        IElement row = cut.FindAll("ul.note-todos li.note-todo").Single(r => r.QuerySelector(".todo-note")!.TextContent == "Meet");
+        TodoChildrenAssert.Tree(row);
+        IElement plain = cut.FindAll("ul.note-todos li.note-todo").Single(r => r.QuerySelector(".todo-note")!.TextContent == "Other");
+        Assert.Empty(plain.QuerySelectorAll("ul.todo-children"));
+    }
 }

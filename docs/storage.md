@@ -229,7 +229,16 @@ Read this before you change how notes, subpages, templates, attachments or todos
     carry-over). Done forms: `GDONE` (`ParseDone`) and `DONE`. `NoteTodoParser.MarkerStart(line, out length, markers)`
     finds a keyword after the bullet. Job 330: `- [>] text` (`NoteTodoParser.CarryBox`, no Logseq keyword) is a
     checkbox carried to the next meeting, read only by `ParseCarried(markdown)` (same rules), never by
-    `Parse`/`ParseCheckboxes`, so no todo view lists it. The editor (`schema.js` `list_item` attrs `kind`: `"global"`
+    `Parse`/`ParseCheckboxes`, so no todo view lists it. **Sub-bullets** (job 675): `Parse` (only it; `ParseCheckboxes`,
+    `ParseCarried`, `ParseDone` and `ParseLine` give none) fills `ParsedNoteTodo.Children` with `NoteTodoChild(Depth,
+    Text)` rows: the block is the lines after the todo, outside fences, up to the first non-blank line whose indent
+    width (tab = 4, space = 1) is not greater than the todo's, or a fence line; blank lines don't end it. A block line
+    that is `-`/`*`/`+`, one space, text is a child (text as written after the marker, keywords kept, trimmed,
+    collapsed, cut to `MaxTextLength`; an empty one is skipped); other lines are skipped. `Depth` is 1 + the number of
+    earlier children of the block with a smaller indent still open (a stack popping indents >= this one), capped at
+    `MaxChildDepth` (6); at most `MaxChildren` (50) per todo. A nested `- GLATER x` is a child (`GLATER x`) and its
+    own todo. `NoteTodo.Children` carries them; `NoteTodo` and `ParsedNoteTodo` compare `Children` element-wise in
+    `Equals`/`GetHashCode`. Only the desktop lists show them; the CLI and MCP don't. The editor (`schema.js` `list_item` attrs `kind`: `"global"`
     for `GLATER`/`GNOW`/`GDONE`, `"local"` for `LATER`/`NOW`/`DONE`, `"carry"` for `[>]`; `now` true for an open
     `NOW`/`GNOW` item, li class `now`, `editor.css` a half-filled box `li.task.now > .task-box::before`, box
     `aria-checked` `mixed`; an old box `[ ]`/`[x]`/`{ }`/`{x}` still parses and is saved as its keyword

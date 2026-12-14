@@ -354,4 +354,30 @@ public sealed class BoardPanelTests : IDisposable
         Assert.DoesNotContain("cursor: grab;", css, StringComparison.Ordinal);
         Assert.Matches(@"\.board-card:active,\s*\.board-card:active \*:not\(\.board-move\) \{\s*cursor: grabbing;", css);
     }
+
+    // 675 AC-8, AC-9: a board todo card shows the todo's sub-bullets as the nested tree right after its text; a hostile
+    // child text is encoded; a card without children has none.
+    [Fact]
+    public async Task Render_TodoCardChildren_NestedTree()
+    {
+        data.WriteNote("Plan", "#launch\n" + TodoChildrenAssert.Note.Replace("GLATER a", "GLATER a #launch", StringComparison.Ordinal));
+        data.WriteNote("Idea", "#launch\n- GLATER plain #launch\n  - bell \u0007 <b>bold</b>\n");
+        data.WriteNote("Bare", "#launch\n- GLATER bare #launch\n");
+        await data.RefreshAsync();
+
+        IRenderedComponent<BoardPanel> cut = data.Bunit.Render<BoardPanel>(p => p.Add(c => c.Tag, "launch"));
+        WaitForBoard(cut);
+
+        IElement[] cards = cut.FindAll("li.board-card").Where(c => c.QuerySelector("span.board-todo") is not null).ToArray();
+        Assert.Equal(3, cards.Length);
+        IElement plan = cards.Single(c => c.QuerySelector("span.board-todo")!.TextContent == "a #launch");
+        TodoChildrenAssert.Tree(plan);
+        IElement after = plan.QuerySelector("span.board-todo")!.NextElementSibling!;
+        Assert.True(after.ClassList.Contains("todo-children"));
+        IElement idea = cards.Single(c => c.QuerySelector("span.board-todo")!.TextContent == "plain #launch");
+        Assert.Empty(idea.QuerySelectorAll("li.todo-child b"));
+        Assert.Equal("bell \uFFFD <b>bold</b>", idea.QuerySelector(".todo-child-text")!.TextContent);
+        IElement bare = cards.Single(c => c.QuerySelector("span.board-todo")!.TextContent == "bare #launch");
+        Assert.Empty(bare.QuerySelectorAll("ul.todo-children"));
+    }
 }

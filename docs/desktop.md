@@ -119,3 +119,11 @@ with `span.active-label` (`Active`, accent). A note todo's row has no actions. B
 runs or the done dialog is open; a todo gone since render shows the red `TodoChangedText` (`The todo list changed.
 Nothing was changed.`), an unreadable file `TodosUnreadableText`, a failed or locked write `TodosWriteFailedText`, and
 the select falls back to the stored value.
+Job 675: a note todo with sub-bullets (`NoteTodo.Children`) shows them under its row in `TodoPanel`, `AllTodosPanel`,
+`PersonPanel` (Todos in notes) and on a `BoardPanel` todo card, through `TodoChildren.Render(children)` (a static
+`RenderFragment` in `TodoChildren.razor`, since the Core type is internal and can't be a component parameter): a
+`ul.todo-children` with one `li.todo-child` per child, each holding `span.todo-child-text.cut` (`DesktopText.OneLine`,
+full text in `title`) and its own children in a nested `ul.todo-children`. It sits inside the row's `li` after the
+`label` (so clicking a child never ticks the box; no handler is bound on it), on a card right after `span.board-todo`;
+a todo without children renders exactly as before. CSS: grey 12px text, 28px first indent and 16px per deeper level,
+the row wraps so the list takes the full width.

@@ -1,0 +1,73 @@
+@* Job 675: the sub-bullets of a note todo as a nested list, wherever the todo is listed outside its note (the sidebar,
+   All todos, a person page, a board card). Each child is one line (DesktopText.OneLine, Blazor encoding only), cut by
+   CSS with the full text in title; a todo without children renders nothing. NoteTodoChild is internal to Core, so it
+   can't be a component parameter: the panels write @TodoChildren.Render(todo.Children) instead of a <TodoChildren>
+   element, and this file renders nothing by itself. *@
+
+@code {
+    /// <summary>
+    /// The tree of <paramref name="children"/> (in line order, each with its depth, see <see cref="NoteTodoChild"/>):
+    /// a <c>ul.todo-children</c> with an <c>li.todo-child</c> per top-level child, or nothing when there are none.
+    /// </summary>
+    internal static RenderFragment Render(IReadOnlyList<NoteTodoChild> children) => __builder =>
+    {
+        @if (children.Count > 0)
+        {
+            Level level = new(children);
+            @Tree(level, level.Roots())
+        }
+    };
+
+    // One level of the tree: a ul.todo-children with an li.todo-child per child, its own children nested inside it.
+    private static RenderFragment Tree(Level level, int[] items) => __builder =>
+    {
+        <ul class="todo-children">
+            @foreach (int item in items)
+            {
+                string text = level.Texts[item];
+                int[] kids = level.KidsOf(item);
+                <li class="todo-child">
+                    <span class="todo-child-text cut" title="@text">@text</span>
+                    @if (kids.Length > 0)
+                    {
+                        @Tree(level, kids)
+                    }
+                </li>
+            }
+        </ul>
+    };
+
+    // The flat list read as a tree by index. A depth more than one below the previous child (a row edited by hand)
+    // counts as one level deeper only, so every child is shown.
+    private sealed class Level
+    {
+        private readonly int[] depths;
+
+        public Level(IReadOnlyList<NoteTodoChild> children)
+        {
+            Texts = children.Select(c => DesktopText.OneLine(c.Text)).ToArray();
+            depths = new int[children.Count];
+            for (int i = 0; i < children.Count; i++)
+            {
+                depths[i] = Math.Clamp(children[i].Depth, 1, (i == 0 ? 0 : depths[i - 1]) + 1);
+            }
+        }
+
+        public string[] Texts { get; }
+
+        // The top-level children.
+        public int[] Roots() => Enumerable.Range(0, depths.Length).Where(i => depths[i] == 1).ToArray();
+
+        // The children one level below item: the following items one deeper, up to the next item not deeper than it.
+        public int[] KidsOf(int item)
+        {
+            int end = item + 1;
+            while (end < depths.Length && depths[end] > depths[item])
+            {
+                end++;
+            }
+
+            return Enumerable.Range(item + 1, end - item - 1).Where(i => depths[i] == depths[item] + 1).ToArray();
+        }
+    }
+}

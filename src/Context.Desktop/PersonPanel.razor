@@ -115,6 +115,7 @@
                             }
                             @TodoText(text)
                             <button type="button" class="todo-note cut" title="@noteName" @onclick="() => OnOpen.InvokeAsync(todo.Note)">@noteName</button>
+                            @TodoChildren.Render(todo.Children)
                         </li>
                     }
                 </ul>
