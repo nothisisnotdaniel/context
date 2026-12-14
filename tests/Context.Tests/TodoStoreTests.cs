@@ -795,7 +795,7 @@ public sealed class TodoStoreTests : IDisposable
         DateTime created = new(2026, 10, 1, 9, 0, 0, DateTimeKind.Utc);
         Guid derived = TodoStore.DerivedId("a", new DateOnly(2026, 11, 4), created, 0);
 
-        Assert.True(new TodoStore(root).Migrate());
+        Assert.True(new TodoStore(root, () => Now).Migrate());
 
         string expected = JsonList(
             JsonTodo(derived, "a", "2026-11-04", "2026-10-01T09:00:00Z"),
@@ -819,7 +819,7 @@ public sealed class TodoStoreTests : IDisposable
             JsonTodo(IdA, "Buy milk", "2026-11-03", "2026-10-28T09:00:00Z", "2026-11-14T08:30:00Z"),
             JsonTodo(IdB, "Call", "2026-11-01", "2026-10-28T09:00:00Z"));
         Assert.Equal(expected, File.ReadAllText(FilePath));
-        TodoStore fresh = new TodoStore(root);
+        TodoStore fresh = new TodoStore(root, () => Now);
         Assert.Equal([IdB], fresh.List().Select(t => t.Id));
         Assert.Equal([done], fresh.ListDone());
         AssertNoTempFile();
@@ -835,7 +835,7 @@ public sealed class TodoStoreTests : IDisposable
         new TodoStore(root, () => DoneAt).Complete(IdB);
         new TodoStore(root, () => DoneAt.AddHours(1)).Complete(IdA);
 
-        TodoStore store = new TodoStore(root);
+        TodoStore store = new TodoStore(root, () => Now);
         Assert.Empty(store.List());
         Assert.Equal(
             [(IdA, DoneAt.AddHours(1)), (IdB, DoneAt)],
@@ -853,7 +853,7 @@ public sealed class TodoStoreTests : IDisposable
             JsonTodo(IdB, "b", "2026-11-03", "2026-10-01T09:00:00Z", "2026-11-14T08:30:00Z"),
             JsonTodo(idC, "c", "2026-11-01", "2026-10-02T09:00:00Z", "2026-11-14T08:30:00Z")));
 
-        Assert.Equal([IdB, IdA, idC], new TodoStore(root).ListDone().Select(t => t.Id));
+        Assert.Equal([IdB, IdA, idC], new TodoStore(root, () => Now).ListDone().Select(t => t.Id));
     }
 
     // 159 AC-2: completing a done todo again returns null and writes nothing.
@@ -869,7 +869,7 @@ public sealed class TodoStoreTests : IDisposable
 
         Assert.Equal(before, File.ReadAllBytes(FilePath));
         Assert.Equal(written, File.GetLastWriteTimeUtc(FilePath));
-        Assert.Equal(DoneAt, Assert.Single(new TodoStore(root).ListDone()).Done);
+        Assert.Equal(DoneAt, Assert.Single(new TodoStore(root, () => Now).ListDone()).Done);
     }
 
     // 159 AC-3: a done todo survives Add, another Complete and Migrate with its marker.
