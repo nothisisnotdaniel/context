@@ -117,8 +117,8 @@ replace the macOS Cmd+Up/Down jump to the document's start/end); outside a list 
 is no undo step; collapsing with the selection in the item's sub-items moves the caret to the end of its first
 paragraph. Enter at the end of a collapsed item's first paragraph (`collapsedEnter`, before `splitItem`) inserts the
 new empty sibling after the item, which stays collapsed. The toggle (job 606) is as tall as a text line
-(`height`/`line-height` 1.25em of the 1.2em toggle font,
-which is 1.5em of the base), 22px wide with a 1.2em arrow, left of the bullet. `editor.css`: a parent that isn't collapsed draws a 1px
+(`height`/`line-height` 1.25em of the 1.2em toggle font, which is 1.5em of the base), 22px wide with a 1.2em
+arrow, left of the bullet. `editor.css`: a parent that isn't collapsed draws a 1px
 thread line in `var(--line)` from under its bullet (`li.has-children:not(.collapsed)::after`); a collapsed item hides
 its nested lists and always shows its toggle (pointing right); no theme-scoped rule. `mount(…, outline, collapsed)`
 takes the stored paths (child indices from the doc down to the item joined by `.`, for example `0.1.1.0`; a path that
