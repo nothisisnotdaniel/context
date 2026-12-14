@@ -808,8 +808,8 @@ public sealed class DesktopSourceTests
             List<(string Selector, string Body)> all = CssRules(css).ToList();
             string Rule(string selector) => Assert.Single(all, r => r.Selector.Split(',').Select(s => s.Trim()).Contains(selector)).Body;
             string toggle = Rule(".note-editor-body .bullet-toggle");
-            Assert.Matches(@"(^|[;\s])height\s*:\s*1\.5em", toggle);
-            Assert.Matches(@"(^|[;\s])line-height\s*:\s*1\.5em", toggle);
+            Assert.Matches(@"(^|[;\s])height\s*:\s*1\.25em", toggle);
+            Assert.Matches(@"(^|[;\s])line-height\s*:\s*1\.25em", toggle);
             System.Text.RegularExpressions.Match width = System.Text.RegularExpressions.Regex.Match(toggle, @"(^|[;\s])width\s*:\s*(\d+)px");
             Assert.True(width.Success && int.Parse(width.Groups[2].Value) >= 20);
             System.Text.RegularExpressions.Match size = System.Text.RegularExpressions.Regex.Match(toggle, @"(^|[;\s])font-size\s*:\s*([\d.]+)em");
