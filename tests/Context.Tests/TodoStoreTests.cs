@@ -730,6 +730,7 @@ public sealed class TodoStoreTests : IDisposable
     private static readonly Guid IdA = new("aaaaaaaa-0000-0000-0000-000000000001");
     private static readonly Guid IdB = new("bbbbbbbb-0000-0000-0000-000000000002");
     private static readonly DateTime DoneAt = new(2026, 11, 14, 8, 30, 0, DateTimeKind.Utc);
+    private static readonly DateTime Now = DoneAt.AddDays(1);
 
     // 159: a todo the way every build writes it: id, text, due, created, then done only when it is set.
     // 168: then repeat, only when it is set.
@@ -877,21 +878,21 @@ public sealed class TodoStoreTests : IDisposable
     {
         new TodoStore(root, () => Start, () => IdA).Add("a", new DateOnly(2026, 11, 3));
         new TodoStore(root, () => DoneAt).Complete(IdA);
-        TodoItem doneA = Assert.Single(new TodoStore(root).ListDone());
+        TodoItem doneA = Assert.Single(new TodoStore(root, () => Now).ListDone());
 
         TodoItem b = new TodoStore(root, () => Start, () => IdB).Add("b", new DateOnly(2026, 11, 4));
-        Assert.Equal([doneA], new TodoStore(root).ListDone());
+        Assert.Equal([doneA], new TodoStore(root, () => Now).ListDone());
 
         TodoItem c = new TodoStore(root, () => Start).Add("c", new DateOnly(2026, 11, 5));
         new TodoStore(root, () => DoneAt.AddHours(2)).Complete(b.Id);
-        Assert.Equal([b.Id, IdA], new TodoStore(root).ListDone().Select(t => t.Id));
+        Assert.Equal([b.Id, IdA], new TodoStore(root, () => Now).ListDone().Select(t => t.Id));
 
         // An older build dropped c's id: Migrate writes it again and keeps both done markers.
         string text = File.ReadAllText(FilePath).Replace($"\"id\": \"{c.Id}\",", string.Empty, StringComparison.Ordinal);
         File.WriteAllText(FilePath, text);
-        Assert.True(new TodoStore(root).Migrate());
+        Assert.True(new TodoStore(root, () => Now).Migrate());
 
-        TodoStore store = new TodoStore(root);
+        TodoStore store = new TodoStore(root, () => Now);
         Assert.Equal(["c"], store.List().Select(t => t.Text));
         Assert.Equal(
             [(b.Id, DoneAt.AddHours(2)), (IdA, DoneAt)],
@@ -907,14 +908,14 @@ public sealed class TodoStoreTests : IDisposable
             "[{\"text\":\"a\",\"due\":\"2026-11-04\",\"created\":\"2026-10-01T09:00:00Z\",\"done\":\"2026-11-14T08:30:00Z\"}]");
         DateTime created = new(2026, 10, 1, 9, 0, 0, DateTimeKind.Utc);
         Guid derived = TodoStore.DerivedId("a", new DateOnly(2026, 11, 4), created, 0);
-        Assert.Equal(derived, Assert.Single(new TodoStore(root).ListDone()).Id);
+        Assert.Equal(derived, Assert.Single(new TodoStore(root, () => Now).ListDone()).Id);
 
-        Assert.True(new TodoStore(root).Migrate());
+        Assert.True(new TodoStore(root, () => Now).Migrate());
 
         Assert.Equal(
             JsonList(JsonTodo(derived, "a", "2026-11-04", "2026-10-01T09:00:00Z", "2026-11-14T08:30:00Z")),
             File.ReadAllText(FilePath));
-        Assert.False(new TodoStore(root).Migrate());
+        Assert.False(new TodoStore(root, () => Now).Migrate());
     }
 
     // 159 AC-3: a new todo never takes the id of a done one.
@@ -988,11 +989,11 @@ public sealed class TodoStoreTests : IDisposable
             "[{\"id\":\"" + IdA + "\",\"text\":\"a\",\"due\":\"2026-11-03\",\"created\":\"2026-10-01T09:00:00Z\",\"done\":\"" + done + "\"},"
             + "{\"text\":\"b\",\"due\":\"2026-11-03\",\"created\":\"2026-10-01T09:00:00Z\"}]");
 
-        TodoItem read = Assert.Single(new TodoStore(root).ListDone());
+        TodoItem read = Assert.Single(new TodoStore(root, () => Now).ListDone());
         Assert.Equal(DoneAt, read.Done);
         Assert.Equal(DateTimeKind.Utc, read.Done!.Value.Kind);
 
-        Assert.True(new TodoStore(root).Migrate());
+        Assert.True(new TodoStore(root, () => Now).Migrate());
         Assert.Contains("\"done\": \"2026-11-14T08:30:00Z\"", File.ReadAllText(FilePath), StringComparison.Ordinal);
     }
 
