@@ -72,7 +72,7 @@ refresh) is Done with an empty text, else Refused/Failed with `SidebarsNotSavedT
 which `Main` shows red in the status bar (the layout stays for the session; the next Done clears only that message).
 `Main` reads it on its first render (after the theme) and calls `EditorInterop.SetSidebarsAsync(left, right)`
 (`ContextEditor.setSidebars`, `editor/src/sidebars.js`: sets `--left-width`/`--right-width` in px on the root
-element only for integers in bounds). `.layout` has six fixed columns (job 608: `48px var(--left-width,240px) 6px
+element only for integers in bounds). `.layout` has six fixed columns (job 608: `56px var(--left-width,240px) 6px
 minmax(0,1fr) 6px var(--right-width,280px)`, each region placed by its class: `.activity-strip`, `.notes-region`,
 `.left-resizer`, `.current-region`, `.right-resizer`, `.todos-region`) and the classes `left-collapsed` (the
 panel's column and its separator's are 0, only the strip stays), `right-collapsed` (a 32px rail, that separator not
@@ -80,8 +80,7 @@ rendered, its column 0) and `resizing` (no text selection). Job 577: the layout 
 (`--frame`, 8px padding on its top and right), the left sidebar lies flat on it, and the main and right regions are
 rounded cards with the frame between them (a collapsed right rail stays flat; see the theme paragraph in
 [desktop-editor.md](desktop-editor.md)). The icon-only `button.sidebar-toggle.left-toggle` (its icon is the Context logo as one inline SVG with fixed
-colours, open and collapsed alike; job 642; since job 653 the book alone without the tile: `.book-page`,
-`.book-cover` with a thin `#FFFFFF` outline so the black book shows on the dark frames, and the pink `.book-mark`;
+colours, open and collapsed alike; job 642; since job 672 the app icon's closed book without the tile: the dark body (`.book-cover`, with a `#FFFFFF` outline ring so it shows on dark frames), the white `.book-page` strip with three `.book-lines` page lines, and the pink `.book-mark` ribbon;
 no `id`, `<defs>`, `var(` or `currentColor`) is the first button of the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
 right aside's `div.sidebar-head` (both `Collapse/Expand left/right sidebar` as `aria-label` and `title`,
 `aria-expanded`, `aria-controls`). Each aside (`#left-sidebar`, `#right-sidebar`) holds `div.sidebar-panels`,
@@ -140,7 +139,8 @@ heading `Board #tag` and the icon-only ×, and shows `DesktopState.Board(tag)` (
 `BoardView.Build` under the index lock): one `section.board-column` per column (`aria-label` and `h3` its name, `No
 status` for cards without a token) with a `ul` of `li.board-card[draggable=true]`: the note's name as a
 `button.note-button` (`RequestOpen`), a todo card's text in `span.board-todo`, and `button.board-move` ← / →
-(`Move to <col>`, the columns on either side; a No status card only to the first). A drop on another column or a
+(`Move to <col>`, the columns on either side; a No status card only to the first). (Job 673: the card shows the normal
+pointer on hover and `cursor: grabbing` while pressed, children included; no open hand.) A drop on another column or a
 move button calls `DesktopActions.MoveBoardCard` (`BoardView.Move`): Done reloads; Changed, Missing, Failed and
 Busy show their red line in the status bar. Grey `No board for #tag. Add it under "boards" in settings.json.`,
 red `Can't read settings.json.`, red `Can't read the board.`, grey `No notes or todos have #tag.`. It reloads on
@@ -417,7 +417,7 @@ Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImag
 sidebar is expanded or collapsed: the left toggle, then `ActivityStrip.razor` with the icon buttons `triage-open`,
 `people-open`, `tags-open`, `todos-open` (job 331), `decisions-open` (job 488), `settings-open` (`aria-label` and
 `title` the page, one `aria-hidden` svg in `currentColor`; callbacks `OnTriage` … `OnSettings` to `Main`'s `Show*`),
-stacked vertically as 36px rounded-square buttons (`border-radius: 8px`; the 24px sidebar toggles use `6px`) with 22px icons and a `2px solid var(--accent-strong)` focus ring. Only while
+stacked vertically as 42px rounded-square buttons (`border-radius: 8px`; the 24px sidebar toggles use `6px`) with 26px icons and a `2px solid var(--accent-strong)` focus ring. The strip column is 56px wide, the left toggle logo 30px. Only while
 the left sidebar is collapsed (`Collapsed`), `ul.strip-pinned` (`aria-label="Pinned notes"`) follows with one
 `button.strip-pin` per pinned row (`PinnedRows.Select`, the same rows as `NotesPanel`'s pinned list): `title` and
 `aria-label` the shown title (`DesktopText.NoteName`, ` (locked)` for a sensitive note), the visible text its first
