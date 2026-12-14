@@ -2492,7 +2492,7 @@ ul.search-pop-hits .line {
 }
 
 .board-card:active,
-.board-card:active * {
+.board-card:active *:not(.board-move) {
     cursor: grabbing;
 }
 

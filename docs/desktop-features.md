@@ -87,13 +87,17 @@ list for equal or unlisted names; entries naming no note keep their relative pla
 target)` (`Run`, `refresh: false`, under `pinnedWriteGate`, file first) is Done, Done/Unchanged with nothing written,
 or Failed/WriteFailed `Can't write pinned.json.`. Each pinned `li` is `draggable="true"` (`dragstart` remembers the
 rendered name, `dragend` forgets it, `drop` on another pinned row moves; nothing is read from `DataTransfer`;
-job 664 (cursor changed by job 673): a pinned row and its name show the normal pointer on hover and `cursor: grabbing` while pressed (`:active`) and while the `ul` is `dragging`; the `ul` has class `dragging` while a pinned note is
+job 664 (cursor changed by job 673): a pinned row and its name show the normal pointer on hover and `cursor: grabbing`
+while pressed (`:active`) and while the `ul` is `dragging`; the `ul` has class `dragging` while a pinned note is
 dragged (its rows' children then take no pointer events), and the row it is dragged over gets `drop-before` (the
 note moves up) or `drop-after` (down), an inset `--accent-strong` line; the mark clears on `dragstart`, `dragend`,
 `drop` and `dragleave` of that row, and the dragged row itself or a drag from outside marks nothing);
 Alt+ArrowUp/Down on a pinned `button.name` (`aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"`) moves it past the
 visible pinned row above/below. A failed move shows red in the status bar until
-the next Done move. Web view (job 673): the OS drag session, driven by the drag effect, normally draws its own cursor during a native HTML drag, so the closed hand is only certain between press and drag start; the CSS keeps `grabbing` for the whole drag as the closest match and forces nothing through JS. Recent rows are not draggable. A whole-folder snapshot that includes `context.db` while panels may still load goes
+the next Done move. Web view (job 673): the OS drag session, driven by the drag effect, normally draws its own cursor
+during a native HTML drag, so the closed hand is only certain between press and drag start; the CSS keeps `grabbing`
+for the whole drag as the closest match and forces nothing through JS. Recent rows are not draggable. A whole-folder
+snapshot that includes `context.db` while panels may still load goes
 through `DesktopFixture.SnapshotUnderIndexGate(syncFirst)` (under `IndexGate`; `syncFirst: true` for "before"), since
 reading the file during a panel's index sync fails on macOS. An open subpage shows `<nav class="breadcrumb" aria-label="Breadcrumb">`
 as the first child of `.note-area`: each ancestor a `button.crumb` opening it through `RequestOpen`, the last item a span with

@@ -352,6 +352,6 @@ public sealed class BoardPanelTests : IDisposable
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"))
             .Replace("\r\n", "\n", StringComparison.Ordinal);
         Assert.DoesNotContain("cursor: grab;", css, StringComparison.Ordinal);
-        Assert.Matches(@"\.board-card:active,\s*\.board-card:active \* \{\s*cursor: grabbing;", css);
+        Assert.Matches(@"\.board-card:active,\s*\.board-card:active \*:not\(\.board-move\) \{\s*cursor: grabbing;", css);
     }
 }
