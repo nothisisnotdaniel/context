@@ -4430,8 +4430,8 @@ public sealed class DesktopSourceTests
         string logo = UnscopedRule(app, ".activity-strip .left-toggle svg.toggle-mark");
         int h = int.Parse(Regex.Match(logo, @"height: (\d+)px;").Groups[1].Value);
         int w = int.Parse(Regex.Match(logo, @"width: (\d+)px;").Groups[1].Value);
-        Assert.InRange(h, 1, 36);
-        Assert.InRange(w, 1, 36);
+        Assert.Equal(30, h);
+        Assert.Equal(30, w);
         Assert.Contains("filter:", UnscopedRule(app, ".activity-strip .left-toggle:hover"), StringComparison.Ordinal);
         Assert.Contains("outline:", UnscopedRule(app, ".activity-strip .left-toggle:focus-visible"), StringComparison.Ordinal);
         Assert.Contains("filter:", UnscopedRule(app, ".activity-strip .left-toggle:active"), StringComparison.Ordinal);
