@@ -214,11 +214,12 @@ public sealed class AppIconTests
             program);
     }
 
-    // 655 AC-1: the light book icon: XML with an <svg> root, a 1024 viewBox, one white rounded tile; plain shapes only.
+    // 655 AC-1, 670 AC-1: the light book icon: XML with an <svg> root, a 1024 viewBox, no tile (no rect); plain shapes
+    // only.
     [Fact]
-    public void Svg_IsTheBookOnAWhiteTile_WithPlainShapesOnly()
+    public void Svg_IsTheBookWithoutATile_WithPlainShapesOnly()
     {
-        AssertPlainBookSvg(LoadSvg("context-icon.svg"), "#ffffff");
+        AssertPlainBookSvg(LoadSvg("context-icon.svg"));
     }
 
     // 655 AC-2: the magenta bookmark, a #111111 body and outline; none of the old marks' colours.
@@ -241,27 +242,27 @@ public sealed class AppIconTests
         }
     }
 
-    // 655 AC-3: the dark variant: the same plain structure on a #1c1c1e tile, the bookmark and a white outline.
+    // 655 AC-3, 670 AC-1: the dark variant: the same plain structure without a tile, the bookmark and a white outline.
     [Fact]
-    public void DarkSvg_IsTheBookOnADarkTile_WithAWhiteOutline()
+    public void DarkSvg_IsTheBookWithoutATile_WithAWhiteOutline()
     {
         XElement root = LoadSvg("context-icon-dark.svg");
-        AssertPlainBookSvg(root, "#1c1c1e");
+        AssertPlainBookSvg(root);
 
         List<XElement> paths = Paths(root);
         Assert.Contains(paths, p => Is(p, "fill", "#e6007e"));
         Assert.Contains(paths, p => Is(p, "stroke", "#ffffff"));
     }
 
-    // 655 AC-4, 663: both variants share the whole book in every attribute: the body three times (black edge, white
-    // gap, black fill), the white page block, three black page lines and the bookmark; only the tile differs.
+    // 655 AC-4, 663, 670 AC-1: both variants are equal path for path: the body four times (the white ring, black edge,
+    // white gap, black fill), the white page block, three black page lines and the bookmark.
     [Fact]
     public void Svgs_ShareTheBookPageLinesAndBookmark()
     {
         List<XElement> light = Paths(LoadSvg("context-icon.svg"));
         List<XElement> dark = Paths(LoadSvg("context-icon-dark.svg"));
 
-        Assert.Equal(8, light.Count);
+        Assert.Equal(9, light.Count);
         Assert.Equal(light.Count, dark.Count);
         for (int i = 0; i < light.Count; i++)
         {
@@ -269,17 +270,20 @@ public sealed class AppIconTests
         }
 
         string body = (string)light[0].Attribute("d")!;
-        Assert.All(light[..3], p => Assert.Equal(body, (string?)p.Attribute("d")));
-        Assert.True(Is(light[0], "fill", "#111111") && Is(light[0], "stroke", "#111111"), "the black edge");
-        Assert.True(Is(light[1], "fill", "#111111") && Is(light[1], "stroke", "#ffffff"), "the white gap");
-        Assert.True(Is(light[2], "fill", "#111111") && light[2].Attribute("stroke") is null, "the body");
-        Assert.True(Is(light[3], "fill", "#ffffff"), "the page block");
-        Assert.All(light[4..7], p => Assert.True(p.Parent!.Attribute("stroke")?.Value == "#111111", "a page line"));
-        Assert.True(Is(light[7], "fill", "#e6007e"), "the bookmark");
+        Assert.All(light[..4], p => Assert.Equal(body, (string?)p.Attribute("d")));
+        Assert.True(
+            Is(light[0], "fill", "#ffffff") && Is(light[0], "stroke", "#ffffff") && (string?)light[0].Attribute("stroke-width") == "88",
+            "the white ring");
+        Assert.True(Is(light[1], "fill", "#111111") && Is(light[1], "stroke", "#111111"), "the black edge");
+        Assert.True(Is(light[2], "fill", "#111111") && Is(light[2], "stroke", "#ffffff"), "the white gap");
+        Assert.True(Is(light[3], "fill", "#111111") && light[3].Attribute("stroke") is null, "the body");
+        Assert.True(Is(light[4], "fill", "#ffffff"), "the page block");
+        Assert.All(light[5..8], p => Assert.True(p.Parent!.Attribute("stroke")?.Value == "#111111", "a page line"));
+        Assert.True(Is(light[8], "fill", "#e6007e"), "the bookmark");
     }
 
-    // 663: in the 512 px PNG, going down at x 200 (left of the bookmark) through the white page block, three black page
-    // lines lie between white rows before the black body starts.
+    // 663, 670 AC-6: in the 512 px PNG, going down at x 190 (left of the bookmark) through the white page block, three
+    // black page lines lie between white rows before the black body starts.
     [Fact]
     public void Png_ThePageBlockShowsThreeLines()
     {
@@ -287,9 +291,9 @@ public sealed class AppIconTests
 
         int lines = 0;
         bool dark = false;
-        for (int y = 123; y <= 141; y++)
+        for (int y = 93; y <= 116; y++)
         {
-            bool now = IsNearBlack(image.Pixel(200, y));
+            bool now = IsNearBlack(image.Pixel(190, y));
             if (now && !dark)
             {
                 lines++;
@@ -298,9 +302,9 @@ public sealed class AppIconTests
             dark = now;
         }
 
-        Assert.True(IsLight(image.Pixel(200, 124)), "no white page above the lines at 200,124");
-        Assert.True(IsLight(image.Pixel(200, 140)), "no white page below the lines at 200,140");
-        Assert.True(IsNearBlack(image.Pixel(200, 146)), "no black body under the page at 200,146");
+        Assert.True(IsLight(image.Pixel(190, 94)), "no white page above the lines at 190,94");
+        Assert.True(IsLight(image.Pixel(190, 114)), "no white page below the lines at 190,114");
+        Assert.True(IsNearBlack(image.Pixel(190, 120)), "no black body under the page at 190,120");
         Assert.Equal(3, lines);
     }
 
@@ -392,6 +396,92 @@ public sealed class AppIconTests
         Assert.True(white >= 50, "only " + white + " white pixels inside the book");
     }
 
+    // 670 AC-2: no tile: the corners and the edges' middles of the 512 px PNG are transparent, and so are the corner
+    // pixels of the 16, 32 and 256 px .ico entries.
+    [Fact]
+    public void Rendered_HasATransparentBackground()
+    {
+        TestPng image = TestPng.Decode(ReadAsset("Context.png"));
+        (int X, int Y)[] points = [(0, 0), (511, 0), (0, 511), (511, 511), (40, 40), (471, 471), (20, 256), (491, 256)];
+        foreach ((int x, int y) in points)
+        {
+            Assert.True(image.Pixel(x, y).A == 0, $"Context.png ({x},{y}) has alpha {image.Pixel(x, y).A}");
+        }
+
+        foreach (int size in new[] { 16, 32, 256 })
+        {
+            TestPng entry = TestPng.Decode(IcoEntry(ReadAsset("Context.ico"), size));
+            int last = size - 1;
+            foreach ((int x, int y) in new[] { (0, 0), (last, 0), (0, last), (last, last) })
+            {
+                Assert.True(entry.Pixel(x, y).A == 0, $"the {size} px entry's ({x},{y}) has alpha {entry.Pixel(x, y).A}");
+            }
+        }
+    }
+
+    // 670 AC-3: the book fills the space the tile took (32..480): the box of its pixels with alpha >= 128 is 436-456 px
+    // tall, lies within 24..488 and is centred within 6 px of (256,256).
+    [Fact]
+    public void Png_TheBookFillsTheIcon_Centred()
+    {
+        TestPng image = TestPng.Decode(ReadAsset("Context.png"));
+        int left = int.MaxValue;
+        int top = int.MaxValue;
+        int right = -1;
+        int bottom = -1;
+        for (int y = 0; y < image.Height; y++)
+        {
+            for (int x = 0; x < image.Width; x++)
+            {
+                if (image.Pixel(x, y).A >= 128)
+                {
+                    left = Math.Min(left, x);
+                    top = Math.Min(top, y);
+                    right = Math.Max(right, x);
+                    bottom = Math.Max(bottom, y);
+                }
+            }
+        }
+
+        string box = $"({left},{top})-({right},{bottom})";
+        int height = bottom - top + 1;
+        Assert.True(height is >= 436 and <= 456, "the book is " + height + " px tall: " + box);
+        Assert.True(left >= 24 && top >= 24 && right <= 488 && bottom <= 488, "the book leaves 24..488: " + box);
+        Assert.True(Math.Abs(((left + right) / 2.0) - 256) <= 6 && Math.Abs(((top + bottom) / 2.0) - 256) <= 6, "off centre: " + box);
+    }
+
+    // 670 AC-4: a thin white ring round the black edge: from outside along row 256 (from the left and from the right)
+    // and up column 256 from the bottom, the first pixel with alpha >= 128 is light and starts a run of 4-10 light
+    // pixels, then the black edge (one anti-aliased pixel between the two allowed).
+    [Theory]
+    [InlineData(0, 256, 1, 0)]
+    [InlineData(511, 256, -1, 0)]
+    [InlineData(256, 511, 0, -1)]
+    public void Png_AWhiteRingRoundTheBlackEdge(int startX, int startY, int stepX, int stepY)
+    {
+        TestPng image = TestPng.Decode(ReadAsset("Context.png"));
+        int x = startX;
+        int y = startY;
+        while (image.Pixel(x, y).A < 128)
+        {
+            x += stepX;
+            y += stepY;
+        }
+
+        string from = $"from ({startX},{startY}): first opaque pixel ({x},{y})";
+        int light = 0;
+        while (IsRing(image.Pixel(x, y)))
+        {
+            light++;
+            x += stepX;
+            y += stepY;
+        }
+
+        Assert.True(light is >= 4 and <= 10, from + " starts a run of " + light + " light pixels");
+        bool black = IsNearBlack(image.Pixel(x, y)) || IsNearBlack(image.Pixel(x + stepX, y + stepY));
+        Assert.True(black, from + ": no near-black pixel after the light run at (" + x + "," + y + ")");
+    }
+
     private static byte[] ReadAsset(string name) => File.ReadAllBytes(Path.Combine(RepoFiles.Root(), AssetsFolder, name));
 
     private static XElement LoadSvg(string name)
@@ -402,23 +492,23 @@ public sealed class AppIconTests
         return XDocument.Load(reader).Root!;
     }
 
-    // An <svg> root with the 1024 viewBox, exactly one rect (the tile, rx 200, the given fill), no gradient, text,
-    // defs, image or style element and no class attribute.
-    private static void AssertPlainBookSvg(XElement root, string tileFill)
+    // An <svg> root with the 1024 viewBox, no rect (job 670 dropped the tile), no gradient, text, defs, image or style
+    // element and no class attribute.
+    private static void AssertPlainBookSvg(XElement root)
     {
         Assert.Equal("svg", root.Name.LocalName);
         Assert.Equal("0 0 1024 1024", (string?)root.Attribute("viewBox"));
-        XElement tile = Assert.Single(root.Descendants(), e => e.Name.LocalName == "rect");
-        Assert.True(Is(tile, "fill", tileFill), "the tile fill is " + (string?)tile.Attribute("fill"));
-        Assert.Equal("200", (string?)tile.Attribute("rx"));
         Assert.DoesNotContain(
             root.Descendants(),
-            e => e.Name.LocalName is "linearGradient" or "radialGradient" or "text" or "defs" or "image" or "style");
+            e => e.Name.LocalName is "rect" or "linearGradient" or "radialGradient" or "text" or "defs" or "image" or "style");
         Assert.DoesNotContain(root.DescendantsAndSelf(), e => e.Attribute("class") is not null);
     }
 
     private static bool IsNearBlack((byte R, byte G, byte B, byte A) pixel) =>
         pixel.A >= 128 && pixel.R <= 40 && pixel.G <= 40 && pixel.B <= 40;
+
+    private static bool IsRing((byte R, byte G, byte B, byte A) pixel) =>
+        pixel.A >= 128 && pixel.R >= 230 && pixel.G >= 230 && pixel.B >= 230;
 
     private static bool IsLight((byte R, byte G, byte B, byte A) pixel) =>
         pixel.A >= 128 && pixel.R >= 200 && pixel.G >= 200 && pixel.B >= 200;

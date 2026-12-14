@@ -8,8 +8,8 @@ public sealed class AccentIconTests
 
     private static readonly IReadOnlyDictionary<string, string> NoColours = new Dictionary<string, string>();
 
-    // AC-2: both layers are 512x512; the bookmark covers its middle fully, and neither the tile's corner area nor the
-    // page block left of it; the base has no pink pixel.
+    // AC-2 (670 AC-5): both layers are 512x512; the bookmark covers its middle fully, and neither the transparent
+    // corner area nor the page block left of it; the base has no pink pixel.
     [Fact]
     public void Layers_AreTheBookWithoutTheBookmark_AndTheBookmarkAlone()
     {
@@ -20,14 +20,14 @@ public sealed class AccentIconTests
         Assert.Equal((512, 512), (bookmark.Width, bookmark.Height));
         Assert.Equal(255, bookmark.Pixel(255, 200).A);
         Assert.Equal(0, bookmark.Pixel(40, 40).A);
-        Assert.Equal(0, bookmark.Pixel(200, 124).A);
+        Assert.Equal(0, bookmark.Pixel(190, 100).A);
         Assert.DoesNotContain(Pixels(under), p => IsPink(p.Colour));
     }
 
-    // AC-3: the fuchsia accent gives the committed Context.png back within 8 per channel. The only exception (the
-    // user's decision) is the two pixels where sips' scaling overshot inside the bookmark's notch, (217,304) and
-    // (293,304): redder than the bookmark's 230 + 8, which fuchsia over a base without pink (AC-2) can't reach. They
-    // may be off by up to 16.
+    // AC-3 (670 AC-5): the fuchsia accent gives the committed Context.png back within 8 per channel. The only exception
+    // (the user's decision in job 663) is where sips' scaling overshot past the bookmark's pink: since job 670 the one
+    // pixel (208,320) at the bookmark's lower left point (red 244, above the bookmark's 230 + 8, which fuchsia over a
+    // base without pink (AC-2) can't reach). It may be off by up to 16.
     [Fact]
     public void Compose_Fuchsia_IsTheStaticIcon()
     {
@@ -43,7 +43,7 @@ public sealed class AccentIconTests
         {
             for (int x = 0; x < composed.Width; x++)
             {
-                bool overshot = y == 304 && (x == 217 || x == 293);
+                bool overshot = x == 208 && y == 320;
                 int difference = Difference(composed.Pixel(x, y), expected.Pixel(x, y));
                 if (difference > (overshot ? 16 : 8))
                 {
