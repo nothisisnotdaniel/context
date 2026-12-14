@@ -416,7 +416,7 @@ Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImag
 sidebar is expanded or collapsed: the left toggle, then `ActivityStrip.razor` with the icon buttons `triage-open`,
 `people-open`, `tags-open`, `todos-open` (job 331), `decisions-open` (job 488), `settings-open` (`aria-label` and
 `title` the page, one `aria-hidden` svg in `currentColor`; callbacks `OnTriage` … `OnSettings` to `Main`'s `Show*`),
-stacked vertically as 42px rounded-square buttons (`border-radius: 8px`; the 24px sidebar toggles use `6px`) with 26px icons and a `2px solid var(--accent-strong)` focus ring. Only while The strip column is 56px wide, the left toggle logo 30px.
+stacked vertically as 42px rounded-square buttons (`border-radius: 8px`; the 24px sidebar toggles use `6px`) with 26px icons and a `2px solid var(--accent-strong)` focus ring. The strip column is 56px wide, the left toggle logo 30px. Only while
 the left sidebar is collapsed (`Collapsed`), `ul.strip-pinned` (`aria-label="Pinned notes"`) follows with one
 `button.strip-pin` per pinned row (`PinnedRows.Select`, the same rows as `NotesPanel`'s pinned list): `title` and
 `aria-label` the shown title (`DesktopText.NoteName`, ` (locked)` for a sensitive note), the visible text its first
