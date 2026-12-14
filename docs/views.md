@@ -37,6 +37,8 @@ Read this before you change the review view, the done log, the current view, the
     yyyy-MM-dd` when set (`app.css` lays the rows out like the review's todo rows); grey `Nothing done yet.` without entries, red `Can't read the done log.` when unreadable;
     it reloads on `State.Changed` (also when `done.md` changes on disk) keeping the shown rows. `done.md` is an
     ordinary note: it is listed, searched and indexed like any other.
+  - **Journal (job 476):** palette `/journal` shows the days with content, newest first; see
+    [journal.md](journal.md).
   - **Current view:** all relevant information for now: today's appointments, due todos and linked notes.
     `CurrentView.Build` in Core reads the data (including the untruncated appointments, the time text and the
     calendar's `Zone`, in which a front end shows the cache time); `context current` prints it as text; the desktop
@@ -48,17 +50,6 @@ Read this before you change the review view, the done log, the current view, the
     tags. Flags instead of exceptions: `TodosUnreadable` for a bad `todos.json` (the day and the appointments are
     still there) and `IndexUnreadable` for a bad `context.db` (the due todos are still there). With no appointment
     and nothing due the index is not synced. Order in both front ends: day, appointments, due todos, linked notes.
-    **Times today** (job 277, Core `TimesNow.cs`): `TimesNow.Read(folder, today, now)` (never throws, never writes)
-    gives `Kind` (`None`: null folder, no file, an absence day or no arrival; `Unreadable` (`TimesDay.Read`'s);
-    `Booked`), `Arrival`, `Leaving` (only when `HasLeft`), `Left` (`TimesBalance.ReadTarget` minus
-    `TimesDay.WorkTimeAt(now)`: `WorkTime` plus `now - last entry` while `IsWorking` and `now` is after it; can be
-    negative) and `Checkpoint` (`TimesCheckpoint(WorkItem, Name)`: the last checkpoint with no later checkpoint, break
-    start or leaving; else null), and (job 383) `State` (`TimesNowState`: `Left` once left, `Working` while
-    `IsWorking`, else `OnBreak` for a booked day; `Out` for every other kind). `FormatLeft` is Times' `H:mm`, truncated
-    to whole minutes, `-` for negative, `0:00` for zero. Booking arguments, the name clean-up (`CleanName`, also
-    `MeetingNote.BookingName`'s) and the result texts (`Outcome`, also `MeetingNote.BookingOutcome`'s) are in
-    `TimesBooking.cs` (job 383). It is not part of `CurrentView`: `context current` reads it for `today()` and `now()`, the desktop through
-    `DesktopState.TimesNow()` (see Sidebar Times).
     **Meeting prep** (job 160, `MeetingPrep.cs`): `Related` (parallel to `Appointments`, same count and order) holds
     up to `MeetingPrep.MaxRelated` (3) `RelatedNote(Name, Tags, Words)` per appointment (the 3-argument `Related`; the
     overload with `int? max`, `null` uncapped, serves the desktop's appointment page, job 214). `MeetingPrep.Words(text)`:
@@ -81,7 +72,7 @@ Read this before you change the review view, the done log, the current view, the
     (ordinal ignoring case), and the names of unreadable files (IO/access error, `FormatException`, too large).
     `IcsParser.Parse(text, zone)` scans linearly (no regexes): unfolds lines starting with space/tab, matches
     names ignoring case, unescapes `\n \N \, \; \\`, reads `SUMMARY`, `LOCATION`, `DTSTART`, `DTEND`, `STATUS`, `CLASS`, the `ORGANIZER`
-    `CN` and the `ATTENDEE` `CN`/`ROLE` (job 483) of each `VEVENT` (nested components like `VALARM` ignored). Times: `…Z` (UTC), `;TZID=` (unknown id = local),
+    `CN` and the `ATTENDEE` `CN`/`ROLE` (job 483) of each `VEVENT` (nested components like `VALARM` ignored). Date-times: `…Z` (UTC), `;TZID=` (unknown id = local),
     floating (local), `;VALUE=DATE` (all-day, `DTEND` exclusive). No `DTEND`: ends at start (all-day: one day).
     Skips `STATUS:CANCELLED`, private events (job 227: `PRIVATE` or `CONFIDENTIAL`, trimmed, ignoring case, on any
     `CLASS` line; always on, no setting, so they never reach the sidebar, `/meeting`, `context current`, review or

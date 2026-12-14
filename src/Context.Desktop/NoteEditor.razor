@@ -32,7 +32,7 @@
     {
         @* Collapsed on every open: Blazor never renders "open", so the user's toggle survives re-renders. *@
         <details class="note-attributes">
-            <summary>Attributes (@attributeRows.Count)</summary>
+            <summary @ref="attributesSummary">Attributes (@attributeRows.Count)</summary>
             <ul class="attribute-rows">
                 @for (int i = 0; i < attributeRows.Count; i++)
                 {
@@ -59,6 +59,31 @@
                 <p class="red attribute-error" role="alert">Type an attribute name that starts with a letter.</p>
             }
         </details>
+    }
+    else if (mounted && !loadingAfterMount && !locked)
+    {
+        @* 656: a note without attribute lines gets a link-style button in the box's place that opens the same add row. *@
+        <div class="attribute-first">
+            <button type="button" class="attribute-first-button" aria-expanded="@(addingFirst ? "true" : "false")"
+                    @ref="firstButton" @onclick="OpenFirstRow">Add attribute</button>
+            @if (addingFirst)
+            {
+                <div class="attribute-add">
+                    <input type="text" class="attribute-new-key" maxlength="50" value="@newAttributeKey" aria-label="New attribute name"
+                           placeholder="Name" @ref="firstKeyField" @onkeydown="FirstRowKeyDown"
+                           @oninput="e => newAttributeKey = e.Value?.ToString() ?? string.Empty" />
+                    <input type="text" class="attribute-new-value" maxlength="400" value="@newAttributeValue" aria-label="New attribute value"
+                           placeholder="Value" @onkeydown="FirstRowKeyDown"
+                           @oninput="e => newAttributeValue = e.Value?.ToString() ?? string.Empty" />
+                    <button type="button" class="attribute-add-button" @onclick="AddAttribute">Add</button>
+                    <button type="button" class="attribute-first-cancel" @onclick="CancelFirstRow">Cancel</button>
+                </div>
+                @if (attributeKeyRefused)
+                {
+                    <p class="red attribute-error" role="alert">Type an attribute name that starts with a letter.</p>
+                }
+            }
+        </div>
     }
     @if (unreadable)
     {
@@ -109,6 +134,22 @@
     private string newAttributeValue = string.Empty;
     private bool attributeKeyRefused;
 
+    // 656: the add row under the Add attribute button (a note without rows) is open; and where the focus goes after the
+    // next render (the row's name field, the button, or the box's summary once the first row was added).
+    private bool addingFirst;
+    private ElementReference firstButton;
+    private ElementReference firstKeyField;
+    private ElementReference attributesSummary;
+    private AttributeFocus pendingFocus;
+
+    private enum AttributeFocus
+    {
+        None,
+        FirstKeyField,
+        FirstButton,
+        Summary,
+    }
+
     /// <summary>The bridge to the page's editor; one per editor.</summary>
     [Inject]
     internal EditorInterop Interop { get; set; } = null!;
@@ -122,7 +163,10 @@
     [EditorRequired]
     public string Name { get; set; } = string.Empty;
 
-    private Task<EditableNote?> ReadPlain() => State.ReadForEdit(Name, storedName: true);
+    [Parameter]
+    public JournalNoteLink? JournalLink { get; set; }
+
+    private Task<EditableNote?> ReadPlain() => JournalLink?.ReadForEdit() ?? State.ReadForEdit(Name, storedName: true);
 
     /// <summary>Called with the tag (as found by TagParser) when a tag in the text is clicked.</summary>
     [Parameter]
@@ -219,6 +263,10 @@
     /// <summary>Called when the open sensitive note was locked; the parent takes this editor down.</summary>
     [Parameter]
     public EventCallback OnLocked { get; set; }
+
+    /// <summary>Called on an Escape keydown the editor bundle let through (job 659: the page ends focus mode).</summary>
+    [Parameter]
+    public EventCallback OnEscape { get; set; }
 
     /// <summary>
     /// Called with the open note's headings (in document order) each time they are read from the mounted editor: after
@@ -479,6 +527,7 @@
             await Interop.MountAsync(host, note.Text, await State.InlineImages(note.Target, note.Text), Name, Outline, Collapsed);
             opened = note;
             dirty = false;
+            CloseFirstRow();
             await LoadAttributesAsync();
             await LoadOutlineAsync();
             await LoadDecisionPrefixesAsync(note.Text);
@@ -513,6 +562,7 @@
             opened = saved;
             dirty = false;
             ShowStatus(string.Empty, string.Empty);
+            CloseFirstRow();
             await LoadAttributesAsync();
             await LoadOutlineAsync();
             await LoadDecisionPrefixesAsync(saved.Text);
@@ -564,6 +614,7 @@
     {
         if (!firstRender)
         {
+            await FocusPendingAsync();
             return;
         }
 
@@ -625,6 +676,7 @@
                 // The editor is mounted and works; it only didn't take the focus.
             }
 
+            CloseFirstRow();
             await LoadAttributesAsync();
             await LoadOutlineAsync();
             await LoadDecisionPrefixesAsync(note.Text);
@@ -702,20 +754,94 @@
         return ApplyAttributesAsync(edits);
     }
 
-    // A row's Remove button: every other row stays as it is.
-    private Task RemoveAttribute(int index)
+    // A row's Remove button: every other row stays as it is. Removing the last row moves the focus to the Add attribute
+    // button that takes the box's place.
+    private async Task RemoveAttribute(int index)
     {
         if (index < 0 || index >= attributeRows.Count)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         List<(int Line, string Key, string Value)> edits = Unchanged();
         edits.RemoveAt(index);
-        return ApplyAttributesAsync(edits);
+        if (await ApplyAttributesAsync(edits) && attributeRows.Count == 0)
+        {
+            pendingFocus = AttributeFocus.FirstButton;
+        }
     }
 
-    // The add row: a name AttributeParser accepts becomes a new row (normalized key) after the last one.
+    // The Add attribute button: opens the add row (empty fields) and focuses its name field.
+    private void OpenFirstRow()
+    {
+        if (!addingFirst)
+        {
+            CloseFirstRow();
+            addingFirst = true;
+        }
+
+        pendingFocus = AttributeFocus.FirstKeyField;
+    }
+
+    // Cancel, or Escape in one of the row's fields: closes the row and gives the focus back to the button.
+    private void CancelFirstRow()
+    {
+        CloseFirstRow();
+        pendingFocus = AttributeFocus.FirstButton;
+    }
+
+    private void FirstRowKeyDown(KeyboardEventArgs key)
+    {
+        if (key.Key == "Escape")
+        {
+            CancelFirstRow();
+        }
+    }
+
+    // Closes the add row under the Add attribute button and clears its fields and error (no focus change).
+    private void CloseFirstRow()
+    {
+        addingFirst = false;
+        newAttributeKey = string.Empty;
+        newAttributeValue = string.Empty;
+        attributeKeyRefused = false;
+    }
+
+    // Moves the focus asked for by the last attribute action once the element it names is drawn (TodoPanel's refocus
+    // pattern); a page that is gone keeps its focus.
+    private async Task FocusPendingAsync()
+    {
+        AttributeFocus target = pendingFocus;
+        if (target == AttributeFocus.None || disposed)
+        {
+            return;
+        }
+
+        pendingFocus = AttributeFocus.None;
+        ElementReference? element = target switch
+        {
+            AttributeFocus.FirstKeyField when addingFirst => firstKeyField,
+            AttributeFocus.FirstButton when attributeRows.Count == 0 => firstButton,
+            AttributeFocus.Summary when attributeRows.Count > 0 => attributesSummary,
+            _ => null,
+        };
+        if (element is not { } shown)
+        {
+            return;
+        }
+
+        try
+        {
+            await shown.FocusAsync();
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The page is gone; the focus stays where it is.
+        }
+    }
+
+    // The add row (in the box, or under the Add attribute button): a name AttributeParser accepts becomes a new row
+    // (normalized key) after the last one. The first row added from the button closes that row and focuses the box.
     private async Task AddAttribute()
     {
         if (AttributeParser.NormalizeKey(newAttributeKey) is not { } key)
@@ -730,6 +856,11 @@
         {
             newAttributeKey = string.Empty;
             newAttributeValue = string.Empty;
+            if (addingFirst)
+            {
+                addingFirst = false;
+                pendingFocus = AttributeFocus.Summary;
+            }
         }
     }
 
@@ -1237,6 +1368,13 @@
     private async Task Save(KeyboardEventArgs key)
     {
         Used();
+        // Job 659: an Escape the editor bundle left alone (it stops one it uses) tells the page, which ends focus mode.
+        if (key.Key == "Escape")
+        {
+            await OnEscape.InvokeAsync();
+            return;
+        }
+
         if ((key.CtrlKey || key.MetaKey) && string.Equals(key.Key, "s", StringComparison.OrdinalIgnoreCase))
         {
             await SaveAsync(false);

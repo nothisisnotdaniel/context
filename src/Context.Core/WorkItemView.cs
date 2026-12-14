@@ -2,19 +2,6 @@ using System.Globalization;
 
 namespace Context;
 
-/// <summary>How the Times hours of a work item page were read.</summary>
-internal enum WorkItemTimesKind
-{
-    /// <summary>No Times folder: <c>null</c> or missing.</summary>
-    NotSetUp,
-
-    /// <summary>The Times folder exists but can't be listed.</summary>
-    Unlistable,
-
-    /// <summary>The day files were read (<see cref="WorkItemView.Hours"/>).</summary>
-    Read,
-}
-
 /// <summary>How the commits of a work item page were read.</summary>
 internal enum WorkItemCommitsKind
 {
@@ -46,45 +33,6 @@ internal sealed record WorkItemPerson
     public override string ToString() => nameof(WorkItemPerson);
 }
 
-/// <summary>The hours booked on a work item in one ISO week.</summary>
-internal sealed record WorkItemWeek
-{
-    public WorkItemWeek(string week, TimeSpan total)
-    {
-        Week = week;
-        Total = total;
-    }
-
-    /// <summary>The ISO week, <c>yyyy-Www</c> (<see cref="ISOWeek"/>).</summary>
-    public string Week { get; }
-
-    public TimeSpan Total { get; }
-
-    public override string ToString() => nameof(WorkItemWeek);
-}
-
-/// <summary>The hours booked on a work item in Times.</summary>
-internal sealed record WorkItemHours
-{
-    public WorkItemHours(IReadOnlyList<WorkItemWeek> weeks, TimeSpan total, int skippedFiles)
-    {
-        Weeks = weeks;
-        Total = total;
-        SkippedFiles = skippedFiles;
-    }
-
-    /// <summary>The weeks with time above zero, newest first.</summary>
-    public IReadOnlyList<WorkItemWeek> Weeks { get; }
-
-    /// <summary>The sum of every week.</summary>
-    public TimeSpan Total { get; }
-
-    /// <summary>The day files that couldn't be read.</summary>
-    public int SkippedFiles { get; }
-
-    public override string ToString() => nameof(WorkItemHours);
-}
-
 /// <summary>A commit that mentions a work item, with the folder name of its repository (raw).</summary>
 internal sealed record WorkItemCommit
 {
@@ -110,9 +58,9 @@ internal sealed record WorkItemCommit
 
 /// <summary>
 /// The data of a work item page (job 280: <c>items/&lt;n&gt;</c>, <c>context item &lt;n&gt;</c>), with no rendering:
-/// the notes, todos, people and meetings that mention <c>#&lt;n&gt;</c>, the hours booked on it in Times and the
-/// commits that mention it. All text is raw outside text: every front end cleans it. Only <c>context.db</c> may be
-/// written; the Times folder and the repositories are only read.
+/// the notes, todos, people and meetings that mention <c>#&lt;n&gt;</c> and the commits that mention it. All text is
+/// raw outside text: every front end cleans it. Only <c>context.db</c> may be written; the repositories are only
+/// read.
 /// </summary>
 internal sealed record WorkItemView
 {
@@ -123,11 +71,9 @@ internal sealed record WorkItemView
         IReadOnlyList<TodoItem> doneTodos,
         IReadOnlyList<WorkItemPerson> people,
         IReadOnlyList<Appointment> meetings,
-        WorkItemHours hours,
         IReadOnlyList<WorkItemCommit> commits,
         bool indexUnreadable,
         bool todosUnreadable,
-        WorkItemTimesKind timesKind,
         WorkItemCommitsKind commitsKind,
         IReadOnlyList<string> failedRepos,
         TimeZoneInfo zone,
@@ -139,11 +85,9 @@ internal sealed record WorkItemView
         DoneTodos = doneTodos;
         People = people;
         Meetings = meetings;
-        Hours = hours;
         Commits = commits;
         IndexUnreadable = indexUnreadable;
         TodosUnreadable = todosUnreadable;
-        TimesKind = timesKind;
         CommitsKind = commitsKind;
         FailedRepos = failedRepos;
         Zone = zone;
@@ -178,12 +122,9 @@ internal sealed record WorkItemView
 
     /// <summary>
     /// The events (calendar files and the cached feed, one entry per <c>VEVENT</c>) whose title or location mentions
-    /// the item, latest first, then by title ignoring case. Times are local in <see cref="Zone"/>.
+    /// the item, latest first, then by title ignoring case. Start and end are local in <see cref="Zone"/>.
     /// </summary>
     public IReadOnlyList<Appointment> Meetings { get; }
-
-    /// <summary>The booked hours; empty unless <see cref="TimesKind"/> is <see cref="WorkItemTimesKind.Read"/>.</summary>
-    public WorkItemHours Hours { get; }
 
     /// <summary>The commits that mention the item, newest first, then in repository order.</summary>
     public IReadOnlyList<WorkItemCommit> Commits { get; }
@@ -193,8 +134,6 @@ internal sealed record WorkItemView
 
     /// <summary>True when <c>todos.json</c> can't be read; then both todo lists are empty.</summary>
     public bool TodosUnreadable { get; }
-
-    public WorkItemTimesKind TimesKind { get; }
 
     public WorkItemCommitsKind CommitsKind { get; }
 
@@ -210,17 +149,9 @@ internal sealed record WorkItemView
             ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(done, Zone))
             : throw new ArgumentException("The todo is not done.", nameof(todo));
 
-    /// <summary>The ISO week name of <paramref name="day"/>: <c>yyyy-Www</c>.</summary>
-    public static string WeekOf(DateOnly day)
-    {
-        DateTime date = day.ToDateTime(TimeOnly.MinValue);
-        return ISOWeek.GetYear(date).ToString("0000", CultureInfo.InvariantCulture)
-            + "-W" + ISOWeek.GetWeekOfYear(date).ToString("00", CultureInfo.InvariantCulture);
-    }
-
     /// <summary>
     /// Syncs the index and builds the page of work item <paramref name="item"/>. Never throws. Reads the feed's cache
-    /// only (no request), Times' day files read-only and each repository through <paramref name="commitLog"/>, which is
+    /// only (no request) and each repository through <paramref name="commitLog"/>, which is
     /// not called without repositories.
     /// </summary>
     public static WorkItemView Build(
@@ -229,20 +160,50 @@ internal sealed record WorkItemView
         TodoStore? todos,
         CalendarStore calendar,
         CalendarFeed? feed,
-        string? timesFolder,
         IReadOnlyList<string> repositories,
         ICommitLog commitLog,
-        int item)
+        int item) =>
+        Build(index, store, todos, calendar, feed?.ReadCache(), repositories, commitLog, item, leaveOutPrivate: false);
+
+    /// <summary>
+    /// Like the other overload, but the feed comes as its cached text <paramref name="feedCache"/> (job 668:
+    /// <c>CalendarStore.ReadText</c> of <see cref="CalendarFeed.CacheFileName"/>; <c>null</c> for none), so no
+    /// <see cref="CalendarFeed"/> and no handler is needed and no request can be made. With
+    /// <paramref name="leaveOutPrivate"/> (the MCP server) nothing private reaches the page (<see cref="PrivateText"/>):
+    /// a note is listed only when it is not private and a <c>#&lt;n&gt;</c> reference stands on one of its other
+    /// lines, its people come from those lines only, and a todo with a <c>#private</c> line is left out (also from
+    /// the people).
+    /// </summary>
+    public static WorkItemView Build(
+        TagIndex index,
+        NoteStore store,
+        TodoStore? todos,
+        CalendarStore calendar,
+        string? feedCache,
+        IReadOnlyList<string> repositories,
+        ICommitLog commitLog,
+        int item,
+        bool leaveOutPrivate)
     {
         IReadOnlyList<string> notes = [];
         IReadOnlyList<(string Note, string Spelling)> noteMentions = [];
         PersonAliases? aliases = null;
+        HashSet<string>? privatePeople = null;
         bool indexUnreadable = false;
         try
         {
             index.Sync(store);
-            notes = index.NotesWithItem(item);
-            noteMentions = index.MentionsIn(notes);
+            if (leaveOutPrivate)
+            {
+                (notes, noteMentions) = PublicNotesWithItem(index, item);
+                privatePeople = PrivatePeople(index);
+            }
+            else
+            {
+                notes = index.NotesWithItem(item);
+                noteMentions = index.MentionsIn(notes);
+            }
+
             aliases = index.Aliases();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -252,7 +213,8 @@ internal sealed record WorkItemView
             noteMentions = [];
         }
 
-        aliases ??= PersonAliases.Load(store);
+        // Without the index it is unknown which person pages are private, so no mention resolves to a page title.
+        aliases ??= leaveOutPrivate ? PersonAliases.Empty : PersonAliases.Load(store);
 
         List<TodoItem> openTodos = [];
         List<TodoItem> doneTodos = [];
@@ -262,9 +224,12 @@ internal sealed record WorkItemView
         {
             try
             {
-                openTodos = todos.List().Where(t => WorkItemParser.Mentions(t.Text, item)).ToList();
+                openTodos = todos.List()
+                    .Where(t => WorkItemParser.Mentions(t.Text, item) && !(leaveOutPrivate && PrivateText.HasPrivateLine(t.Text)))
+                    .ToList();
                 doneTodos = todos.ListAllDone(out archiveUnreadable)
-                    .Where(t => WorkItemParser.Mentions(t.Text, item)).ToList();
+                    .Where(t => WorkItemParser.Mentions(t.Text, item) && !(leaveOutPrivate && PrivateText.HasPrivateLine(t.Text)))
+                    .ToList();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -275,18 +240,50 @@ internal sealed record WorkItemView
             }
         }
 
-        IReadOnlyList<WorkItemPerson> people = PeopleOf(noteMentions, openTodos.Concat(doneTodos), aliases);
-        IReadOnlyList<Appointment> meetings = MeetingsOf(calendar, feed, item);
-        (WorkItemTimesKind timesKind, WorkItemHours hours) = HoursOf(timesFolder, item);
+        IReadOnlyList<WorkItemPerson> people = PeopleOf(
+            noteMentions, openTodos.Concat(doneTodos), aliases, privatePeople);
+        IReadOnlyList<Appointment> meetings = MeetingsOf(calendar, feedCache, item);
         (WorkItemCommitsKind commitsKind, IReadOnlyList<WorkItemCommit> commits, IReadOnlyList<string> failed) =
             CommitsOf(repositories, commitLog, item);
         return new WorkItemView(
-            item, notes, openTodos, doneTodos, people, meetings, hours, commits, indexUnreadable, todosUnreadable,
-            timesKind, commitsKind, failed, calendar.Zone, archiveUnreadable);
+            item, notes, openTodos, doneTodos, people, meetings, commits, indexUnreadable, todosUnreadable,
+            commitsKind, failed, calendar.Zone, archiveUnreadable);
     }
 
+    // The notes with #item on a line that is not private, never a private note, each with the mentions of its
+    // non-private lines (the same spellings the index stores: PersonParser.Parse). A note without an indexed text is
+    // left out.
+    private static (IReadOnlyList<string>, IReadOnlyList<(string Note, string Spelling)>) PublicNotesWithItem(
+        TagIndex index, int item)
+    {
+        IReadOnlyList<PublicNote> found = index.TextsOf(index.NotesWithItem(item), (note, body) =>
+        {
+            if (PrivateText.IsPrivateNote(body))
+            {
+                return null;
+            }
+
+            string shown = PrivateText.BlankLines(body);
+            return WorkItemParser.Mentions(shown, item) ? new PublicNote(note, PersonParser.Parse(shown)) : null;
+        });
+        List<string> notes = found.Select(n => n.Name).ToList();
+        List<(string Note, string Spelling)> mentions = found.SelectMany(n => n.People.Select(p => (n.Name, p))).ToList();
+        return (notes, mentions);
+    }
+
+    // The person keys of the private person pages: a mention never resolves to their title.
+    private static HashSet<string> PrivatePeople(TagIndex index) =>
+        index.NotesWithTag(PrivateText.Tag)
+            .Select(Context.People.PersonOf)
+            .OfType<string>()
+            .Select(PersonParser.Key)
+            .ToHashSet(StringComparer.Ordinal);
+
     private static List<WorkItemPerson> PeopleOf(
-        IReadOnlyList<(string Note, string Spelling)> noteMentions, IEnumerable<TodoItem> todos, PersonAliases aliases)
+        IReadOnlyList<(string Note, string Spelling)> noteMentions,
+        IEnumerable<TodoItem> todos,
+        PersonAliases aliases,
+        IReadOnlySet<string>? privatePeople)
     {
         // key -> (shown name, the sources that mention them)
         Dictionary<string, (string Name, HashSet<string> Sources)> found = new(StringComparer.Ordinal);
@@ -294,6 +291,14 @@ internal sealed record WorkItemView
         {
             AliasResolution resolved = aliases.Resolve(spelling);
             string key = aliases.PersonKey(spelling);
+            if (privatePeople is not null && resolved.Person is { } person
+                && privatePeople.Contains(PersonParser.Key(person)))
+            {
+                // A private person page: the mention stays its own spelling, never the page's title.
+                resolved = new AliasResolution(AliasResolutionKind.None, null, []);
+                key = PersonAliases.Empty.PersonKey(spelling);
+            }
+
             string name = resolved.Person ?? spelling;
             if (found.TryGetValue(key, out (string Name, HashSet<string> Sources) entry))
             {
@@ -335,12 +340,11 @@ internal sealed record WorkItemView
             .ToList();
     }
 
-    private static List<Appointment> MeetingsOf(CalendarStore calendar, CalendarFeed? feed, int item)
+    private static List<Appointment> MeetingsOf(CalendarStore calendar, string? cached, int item)
     {
         try
         {
             IReadOnlyList<Appointment> extra = [];
-            string? cached = feed?.ReadCache();
             if (cached is not null)
             {
                 try
@@ -364,67 +368,6 @@ internal sealed record WorkItemView
         {
             return [];
         }
-    }
-
-    private static (WorkItemTimesKind, WorkItemHours) HoursOf(string? folder, int item)
-    {
-        WorkItemHours empty = new WorkItemHours([], TimeSpan.Zero, 0);
-        if (folder is null || !Directory.Exists(folder))
-        {
-            return (WorkItemTimesKind.NotSetUp, empty);
-        }
-
-        List<DateOnly> days = [];
-        try
-        {
-            foreach (string path in Directory.EnumerateFiles(folder, "*", SearchOption.TopDirectoryOnly))
-            {
-                if (TimesBalance.TryParseDayFile(Path.GetFileName(path), out DateOnly day))
-                {
-                    days.Add(day);
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
-            or System.Security.SecurityException)
-        {
-            return (WorkItemTimesKind.Unlistable, empty);
-        }
-
-        Dictionary<string, TimeSpan> weeks = new(StringComparer.Ordinal);
-        int skipped = 0;
-        foreach (DateOnly day in days)
-        {
-            TimesDay record = TimesDay.Read(folder, day);
-            if (record.Kind == TimesDayKind.Unreadable)
-            {
-                skipped++;
-                continue;
-            }
-
-            TimeSpan booked = TimeSpan.Zero;
-            foreach (TimesGroup group in record.Groups)
-            {
-                if (group.WorkItem == item)
-                {
-                    booked += group.Total;
-                }
-            }
-
-            if (booked > TimeSpan.Zero)
-            {
-                string week = WeekOf(day);
-                weeks[week] = weeks.GetValueOrDefault(week) + booked;
-            }
-        }
-
-        List<WorkItemWeek> rows = weeks
-            .Where(w => w.Value > TimeSpan.Zero)
-            .OrderByDescending(w => w.Key, StringComparer.Ordinal)
-            .Select(w => new WorkItemWeek(w.Key, w.Value))
-            .ToList();
-        TimeSpan total = rows.Aggregate(TimeSpan.Zero, (sum, w) => sum + w.Total);
-        return (WorkItemTimesKind.Read, new WorkItemHours(rows, total, skipped));
     }
 
     private static (WorkItemCommitsKind, IReadOnlyList<WorkItemCommit>, IReadOnlyList<string>) CommitsOf(
@@ -468,5 +411,21 @@ internal sealed record WorkItemView
         string trimmed = folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string name = Path.GetFileName(trimmed);
         return name.Length > 0 ? name : folder;
+    }
+
+    // One listed note of PublicNotesWithItem (a class, as TagIndex.TextsOf needs).
+    private sealed class PublicNote
+    {
+        public PublicNote(string name, IReadOnlyList<string> people)
+        {
+            Name = name;
+            People = people;
+        }
+
+        public string Name { get; }
+
+        public IReadOnlyList<string> People { get; }
+
+        public override string ToString() => nameof(PublicNote);
     }
 }

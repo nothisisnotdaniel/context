@@ -129,6 +129,7 @@ public sealed class MailDigestActionsTests : IDisposable
     }
 
     // AC-8: a MeetingNote creates the top-level note <Title> with the heading, the sender and the date in the zone.
+    // 660 AC-8: after the heading comes the mail as the note's source line, its received time in the zone (00:30).
     [Fact]
     public async Task Accept_MeetingNote_CreatesTopLevelNote()
     {
@@ -139,7 +140,9 @@ public sealed class MailDigestActionsTests : IDisposable
 
         Assert.Equal((ActionKind.Done, "Q4 Q1 plan"), (result.Kind, result.Text));
         string path = Path.Combine(data.Root, "Q4 Q1 plan.md");
-        Assert.Equal("# Q4 Q1 plan\n\nFrom mail by Eve Adams, 2026-10-28.\n", File.ReadAllText(path));
+        Assert.Equal(
+            "# Q4 Q1 plan\n\nsource:: mail: Eve Adams, 2026-10-28 00:30\n\nFrom mail by Eve Adams, 2026-10-28.\n",
+            File.ReadAllText(path));
         Assert.Equal(["Q4 Q1 plan.md"], Files().Keys.Where(k => k.EndsWith(".md", StringComparison.Ordinal)).ToArray());
         Assert.Empty(data.Todos!.List());
     }

@@ -38,15 +38,21 @@
             List<(NoteInfo Note, bool Locked)> pinnedRows = PinnedRows.Select(snapshot, State.Pinned);
             @if (pinnedRows.Count > 0)
             {
-                <ul class="note-list pinned-notes" aria-label="Pinned notes">
-                    @foreach ((NoteInfo note, bool locked) in pinnedRows)
+                int draggedIndex = pinnedRows.FindIndex(r => string.Equals(r.Note.Name, dragged, StringComparison.Ordinal));
+                <ul class="@(dragged is null ? "note-list pinned-notes" : "note-list pinned-notes dragging")" aria-label="Pinned notes">
+                    @for (int i = 0; i < pinnedRows.Count; i++)
                     {
                         // 451: a pinned row can be dragged onto another pinned row, or moved with Alt+ArrowUp/Down
-                        // on its name; only rendered names are used, nothing is read from the DataTransfer.
+                        // on its name; only rendered names are used, nothing is read from the DataTransfer. 664: the
+                        // row under a dragged pinned note gets drop-before (the note moves up) or drop-after (down);
+                        // dragstart, dragend, drop and leaving that row clear it.
+                        (NoteInfo note, bool locked) = pinnedRows[i];
                         NoteInfo row = note;
                         string rowTitle = DesktopText.OneLine(row.Name);
-                        <li class="note" @key="row.Name" draggable="true"
-                            @ondragstart="() => dragged = row.Name" @ondragend="() => dragged = null"
+                        string rowClass = DropClass(row.Name, i, draggedIndex);
+                        <li class="@rowClass" @key="row.Name" draggable="true"
+                            @ondragstart="() => DragStarted(row.Name)" @ondragend="DragEnded"
+                            @ondragenter="() => DragEntered(row.Name)" @ondragleave="() => DragLeft(row.Name)"
                             @ondragover:preventDefault @ondrop:preventDefault @ondrop="() => Dropped(row.Name)">
                             <button type="button" class="name cut" title="@rowTitle" aria-current="@(IsOpen(row) ? "page" : null)"
                                     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" @onkeydown="e => PinnedKey(e, row.Name)"
@@ -81,6 +87,7 @@
         </div>
         <div class="note-import">
             <button type="button" class="import" disabled="@importing" @onclick="Import">Import</button>
+            <button type="button" class="import-logseq" disabled="@importing" @onclick="ImportLogseq">Import LogSeq graph</button>
         </div>
         <div class="import-result" role="status">
             @foreach (ImportLine line in importLines)
@@ -95,6 +102,12 @@
         {
             <ConfirmDialog Question="@question" ConfirmLabel="Replace" Busy="importing"
                            OnConfirm="ReplaceConfirmed" OnCancel="ReplaceCancelled" />
+        }
+        @if (logseqPreview is { Plan: { } logseqPlan } preview)
+        {
+            <LogseqImportDialog Folder="@logseqPlan.Graph" Counts="@preview.Result.Text" Notes="preview.Notes"
+                                Clashes="preview.Clashes" Skipped="preview.Skipped" Busy="importing"
+                                OnConfirm="LogseqConfirmed" OnCancel="LogseqCancelled" />
         }
         @if (snapshot.SensitiveSupported)
         {
@@ -205,9 +218,55 @@
     // The pinned row being dragged (451); only names of rendered rows, nothing is read from the DataTransfer.
     private string? dragged;
 
+    // The pinned row a pinned note is dragged over (664), or null; its li shows where the note lands.
+    private string? dropTarget;
+
+    private void DragStarted(string name)
+    {
+        dragged = name;
+        dropTarget = null;
+    }
+
+    private void DragEnded()
+    {
+        dragged = null;
+        dropTarget = null;
+    }
+
+    // Only a pinned drag that started in this list marks a row, and never the dragged row itself.
+    private void DragEntered(string target)
+    {
+        if (dragged is { } name && !string.Equals(name, target, StringComparison.Ordinal))
+        {
+            dropTarget = target;
+        }
+    }
+
+    // Leaving a row clears the mark only when that row holds it (the next row's enter may already have moved it).
+    private void DragLeft(string target)
+    {
+        if (string.Equals(dropTarget, target, StringComparison.Ordinal))
+        {
+            dropTarget = null;
+        }
+    }
+
+    // A pinned row's classes: drop-before when the dragged row is below it (it moves up and lands before), drop-after
+    // when the dragged row is above it, the same rule as PinnedNotes.Move.
+    private string DropClass(string name, int index, int draggedIndex)
+    {
+        if (draggedIndex < 0 || !string.Equals(dropTarget, name, StringComparison.Ordinal) || index == draggedIndex)
+        {
+            return "note";
+        }
+
+        return draggedIndex > index ? "note drop-before" : "note drop-after";
+    }
+
     // A drop on a pinned row: the dragged row takes its place. A drop with nothing dragged does nothing.
     private async Task Dropped(string target)
     {
+        dropTarget = null;
         if (dragged is not { } name)
         {
             return;
@@ -328,7 +387,7 @@
     // files and stores each as a note. A file that would replace a note is left for the question afterwards.
     internal async Task Import()
     {
-        if (importing || replaceQuestion is not null)
+        if (importing || replaceQuestion is not null || logseqPreview is not null)
         {
             return;
         }
@@ -393,6 +452,78 @@
         }
 
         StateHasChanged();
+    }
+
+    // Job 662: the LogSeq graph waiting for the preview dialog's answer.
+    private LogseqPreview? logseqPreview;
+
+    // The Import LogSeq graph button: asks the OS for the graph folder, then shows the preview (or the refusal as a red
+    // line). A cancelled picker shows nothing and clears the previous lines.
+    private async Task ImportLogseq()
+    {
+        if (importing || replaceQuestion is not null || logseqPreview is not null)
+        {
+            return;
+        }
+
+        string? folder = Dialog.OpenFolder();
+        importLines = [];
+        if (folder is null)
+        {
+            return;
+        }
+
+        importing = true;
+        LogseqPreview preview;
+        try
+        {
+            preview = await Actions.PreviewLogseqImport(folder);
+        }
+        finally
+        {
+            importing = false;
+        }
+
+        if (preview.Plan is null)
+        {
+            importLines = [new ImportLine { Text = DesktopText.OneLine(preview.Result.Text), Css = "red" }];
+            return;
+        }
+
+        logseqPreview = preview;
+    }
+
+    // Import in the preview dialog: creates the notes, then one accent line and a red line per page that failed.
+    private async Task LogseqConfirmed(Confirmation confirmed)
+    {
+        if (importing || logseqPreview?.Plan is not { } plan)
+        {
+            return;
+        }
+
+        importing = true;
+        try
+        {
+            LogseqImportReport report = await Actions.ImportLogseqGraph(plan, confirmed);
+            string css = report.Result.Kind == ActionKind.Done ? "accent" : "red";
+            List<ImportLine> lines = [new ImportLine { Text = DesktopText.OneLine(report.Result.Text), Css = css }];
+            lines.AddRange(report.Failures.Select(f => new ImportLine { Text = DesktopText.OneLine(f), Css = "red" }));
+            importLines = lines;
+        }
+        finally
+        {
+            importing = false;
+            logseqPreview = null;
+        }
+    }
+
+    // Cancel or Esc in the preview dialog: nothing is written.
+    private void LogseqCancelled()
+    {
+        if (!importing)
+        {
+            logseqPreview = null;
+        }
     }
 
     // Confirmed in the dialog: the waiting files replace their notes.

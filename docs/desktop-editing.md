@@ -1,6 +1,6 @@
 # Desktop: editing, meeting and daily notes, day end and briefing
 
-Read this before you change the note editor, auto save, meeting or daily notes, the day's end, Times corrections or the morning briefing.
+Read this before you change the note editor, auto save, meeting or daily notes, the day's end or the morning briefing.
 
 ## Editing
 
@@ -45,14 +45,16 @@ its newest is at least `AutoVersionGap` (5 min, history clock; `NoteHistory.Kept
 differs from the saved text, a
 `span.dirty-dot` (`role="img"`, `Unsaved changes`) shows right after the note title: the page calls
 `EditorInterop.OnDirty(bool)` only when that state flips (`DirtyChanged`), a `Done` save and a reload clear it, and
-it is display only (every decision still asks `IsDirtyAsync`). Tag and note-link chips are tab stops (`chipDom` in
-`schema.js`: `tabindex="0"`, role `button` / `link`, a `:focus-visible` ring in `editor.css`), and a bare Enter on a
-focused chip (`opensChip` in `view.js`) calls the same `OnTag` / `OnLink` as a click; every other key on a chip
-reaches no keymap. Open and save both stop at `NoteStore.MaxEditBytes` (5 MB of plain
-file bytes, read through `BoundedFile`): a bigger or non-seekable note can't be opened (`Can't read <name>.`), a save
-that would be bigger is refused, and a file that grew past it counts as changed on disk. New components are styled
+it is display only (every decision still asks `IsDirtyAsync`). Tag, note-link and mention chips are no tab stops
+(job 644; `chipDom` in `schema.js`: `tabindex="-1"`, role `button` / `link`, a `:focus-visible` ring in
+`editor.css`); Enter with a chip node-selected (arrowed onto) opens it, and a bare Enter on a chip focused by a click
+(`opensChip` in `view.js`) calls the same `OnTag` / `OnLink` / `OnPerson` as a click; every other key on a focused
+chip reaches no keymap. The Tab rule is in [desktop-editor.md](desktop-editor.md). Open and save both stop at
+`NoteStore.MaxEditBytes` (5 MB of plain file bytes, read through `BoundedFile`): a bigger or non-seekable note can't
+be opened (`Can't read <name>.`), a save that would be bigger is refused, and a file that grew past it counts as
+changed on disk. New components are styled
 in `app.css`; `editor.css` holds only `.note-editor-body` and ProseMirror's own classes. `TagPanel` lists `DesktopState.NotesWithTag`. `CommandPalette` (Ctrl/Cmd+K) ranks
-`/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/glossary`, `/import`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
+`/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/focus`, `/glossary`, `/import`, `/journal`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
 in Levenshtein score are ordered by `SwapDistance`, which counts an adjacent swap as one edit, so `/opne` runs `/open`).
 `QuickSwitcher` (Ctrl/Cmd+P, job 364; `div.dialog.switcher` like the palette, opened by `Main.OpenSwitcher` under
 the palette's guards and never with the palette, which in turn doesn't open over it) lists `NoteSwitcher.Match`
@@ -82,16 +84,32 @@ through `DesktopActions.SelectMeeting` (`MeetingNote.Select`, the CLI's rules an
 current` numbers them, the desktop no longer shows the numbers, job 216) and works like `/today` through
 `DesktopActions.OpenMeetingNote(appointment)`; an all-digits argument that is no valid number is red
 `Type /meeting [<number>|<H:mm>|<title>].`, the CLI's texts in red otherwise, a failed write red `Can't write
-<name>.`. When the note was just created (also after a discard), the appointment is timed and
-`DesktopState.TimesCommandFound` is true, a `ConfirmDialog` asks `Book <name> at <H:mm> in Times?` (`Book`/Cancel,
-Escape cancels, nothing runs); `Book` calls `DesktopActions.BookMeeting(appointment, note, confirmation)`
-(`NotConfirmed` without one, all-day refused) with the CLI's arguments through the injected `ITimesRunner` and
-shows accent `Booked <H:mm> <name> in Times.` or the CLI's failure text in red. The appointment page's create
-link offers no booking.
+<name>.`. Opening or creating a meeting note never asks anything more (job 632).
 `/briefing` (job 172, hint `Open today's briefing`, argument ignored) works like `/today` through
 `DesktopActions.OpenBriefing()` (`BriefingName()` for the unsaved-changes check): accent `Created <name>` after a
 create, red `briefings is sensitive, so no briefing can be written.` (`BriefingSensitiveText`) or
 `Can't write <name>.` (`BriefingFailedText`).
+
+## Focus mode
+
+Job 659 (story #478): `/focus` (hint `Hide everything but the editor, or show it again`), Ctrl/Cmd+Shift+F on
+`.layout` (`f` or `F`, no Alt; never while the palette, the quick switcher or a confirm/share dialog is open) and the
+More actions item `Focus mode` (`button.focus`, `menuitemcheckbox` right after `Pinned`, plain and sensitive notes,
+checked while on) toggle `Main.focusMode`. It is for the session only: nothing is written (not `settings.json`), and
+a restart starts without it. While it is on (`Focused`: a note open and no page) `.layout` gets `focus`, the icon
+strip and both `aside` regions get `hidden`, the separators are not rendered, and the search-back button,
+breadcrumb, `MeetingTodosPanel`, subpages, `SourcesPanel` (so Ctrl/Cmd+Shift+O does nothing), `HistoryPanel`,
+`PersonPanel`, `ItemPanel` and `LinksPanel` are not rendered; the top bar, the editor with its format bar, the
+rename/subpage/move field, `role=alert` lines and the decision-clash lines stay. `app.css` zeroes every column but the current region's and centres it at
+`72ch` + its padding; `[hidden]` rules for the strip, the sidebars and the status bar let the markup hide them.
+`StatusBarView` gets `Focus` and hides its footer unless the message is a recovery warning or red (its class, or a
+line's). The sidebar layout is never changed, so off again shows the same widths and collapsed states.
+Esc in the note editor ends it (`NoteEditor.OnEscape`, raised by an Escape keydown on `.note-editor`); the bundle
+stops an Escape it uses itself (see [desktop-editor.md](desktop-editor.md)), and the palette, switcher, dialogs, the
+More actions menu, the top bar's popovers and the rename/subpage/move fields handle their own Escape outside the
+editor, so it stays on. With no note or on a page `/focus` (and the key or item) shows red
+`Open a note to use focus mode.` (`Main.FocusNeedsNoteText`). Opening a page or closing the note ends it (checked
+after each render, so closing that page doesn't bring it back); opening another note keeps it.
 
 ## Moving todos
 
@@ -193,51 +211,38 @@ note" rule now holds per form. Notes written before job 584 stay prose and are n
 
 ## Day's end
 
-**Day's end** (job 171, Core `TimesDay.cs`, `DayEnd.cs`, `SettingsStore.cs`): `TimesFolder.Resolve(value)` gives
-the Times app's data folder from `TIMES_DATA_DIR` (absolute, no whitespace at either end; `null`/empty:
-`<ApplicationData>/Times`; anything else `null`). `TimesDay.Read(folder, day)` reads `<folder>/yyyy-MM-dd.json`
-read-only through `BoundedFile` (64 KiB, BOM dropped, duplicate properties refused; never throws): `Missing`,
-`Unreadable`, `Absence` or `Entries` (Times' entries format or the legacy `arrival`/`leaving` one) with `Arrival`,
-`Leaving`, `HasLeft`, `WorkTime`, `IsWorking`, `WorkTimeAt(now)` (job 277) and `Groups` (per work item or name, in first-booked order). Nothing in
-Context ever writes into the Times folder; the desktop's Times panel (job 383) and `meeting --book` only run `tm`
-through `ITimesRunner`, which writes it. `DayEnd(notes, todos, calendar, feed, timesFolder, settings?)`: `RefreshWorked(D)` replaces
-or adds D's `## Worked` section (`- Arrived HH:mm, left HH:mm, worked h:mm`, a missing arrival `--:--`, one line
-per group; or the missing/unreadable/absent/not-left line), creating the daily note through `DailyNote.Ensure`;
+**Day's end** (job 171, Core `DayEnd.cs`; job 632 dropped the time tracking part): `DayEnd(notes, todos, calendar,
+feed)` never writes a `## Worked` section; one that a note already has stays as it is.
 `RefreshStandup(D, zone)` (job 265) replaces or adds D's `## Standup` section (`## Standup\n\n` + `Standup.Compose`)
-the same way (never for a sensitive D). **Standup:** `Standup.Compose(todos, calendar, feed, timesFolder, today,
-zone[, out todosUnreadable])` (Core, read only) gives `Yesterday (<last workday>)` (`Standup.LastWorkday`: the
-latest of today-1..today-7 with Times entries, an unreadable file met first, else the latest Monday to Friday
-with `- No Times bookings in the last 7 days.`; the groups as `DayEnd.FormatGroup`, then `- Done: <text>` for todos
-done (local date in zone) from that day to yesterday, oldest first; else `- Nothing logged.`), `Today` (the daily
+(creating the daily note through `DailyNote.Ensure`; never for a sensitive D). **Standup:**
+`Standup.Compose(todos, calendar, feed, today, zone[, out todosUnreadable])` (Core, read only) gives `Yesterday (<last
+workday>)` (`Standup.LastWorkday`: the latest Monday to Friday before today; `- Done: <text>` for todos done (local
+date in zone) from that day to yesterday, oldest first; else `- Nothing logged.`), `Today` (the daily
 note's appointment lines via `DailyNote.AppendAppointmentLines` without `- No appointments.`, then the due
 non-waiting todos as in `## Todos`; else `- Nothing planned.`) and `Blocked` (every open waiting-for todo, `- Person:
 Rest (follow up yyyy-MM-dd)`, `- Person (follow up …)` when there is no rest; else `- Nothing blocked.`), blank lines
 between blocks; a bad `todos.json` puts `- Can't read todos.json.` in place of each block's todo lines.
 `MoveTodos(D)` calls `TodoStore.MoveDue(D, D+1)` (open todos due on or before D get due D+1, id/created/repeat
 kept, one write, none when nothing is due) and appends `- <text>` lines to `## Moved to tomorrow` in D's note and
-`## Moved from <D>` in D+1's (created after the move); `CloseDay(D)` does both. Every edit is `ReadForEdit` +
+`## Moved from <D>` in D+1's (created after the move; in a prose note the moved section still goes after an existing
+`## Worked`); `CloseDay(D)` is exactly `MoveTodos(D)`, so nothing due writes nothing. Every edit is `ReadForEdit` +
 `SaveIfUnchanged` with 3 retries; a sensitive D (or D+1 for the move) is never read or written.
 **Forms** (job 584): `DayEnd.DailyForm(text)` is `Bullet` when the body after the `# ` title line is non-empty and
 every non-blank line starts with `- ` or two spaces, else `Prose`, chosen per note. A prose note gets every section
-above byte for byte as before. A bullet note keeps one bullet list: `RefreshWorked` replaces or appends the top-level
-bullet `- ## Worked` with its lines as `  - <line>` children (other bullets and their order kept; trailing blank lines
-dropped before an append); `MoveTodos` adds `  - <text>` children to `- ## Moved to tomorrow` in D (a new one right
-after Worked's children, else at the end) and to `- ## Moved from <D>` in D+1 (a D+1 it creates is a new bullet-form
+above byte for byte as before. A bullet note keeps one bullet list (other bullets and their order kept; trailing
+blank lines dropped before an append): `MoveTodos` adds `  - <text>` children to `- ## Moved to tomorrow` in D (a new
+one at the note's end) and to `- ## Moved from <D>` in D+1 (a D+1 it creates is a new bullet-form
 daily note); `RefreshStandup` writes `- ## Standup` with each block's label as `  - <label>` and its `- ` lines as
 `    - <text>`, blank lines dropped (`Standup.Compose` itself is unchanged).
-`AutoClose(today, now)` (only with a `SettingsStore`): `<root>/settings.json` `{"dayEnd":{"worked":
-"yyyy-MM-ddTHH:mm","moved":"yyyy-MM-dd"}}` (other properties kept, temp file + move, a broken file is never
-overwritten and stops the run) records each step before it runs: catch-up for yesterday (left, not yet moved),
-today's Worked refresh once per new leaving that is not later than `now`, and today's move once at a leaving at or
-after `EveningCutoff` (17:00) when tomorrow is not sensitive. Manual runs (`CloseDay`, the CLI, the button) never
-touch `settings.json`. **Saved searches** (job 207) live in the same file: `"savedSearches":[{"name":"…","query":"…"}]`
+Nothing closes the day by itself and the day's end never reads or writes `settings.json`; an older `"dayEnd"`
+property there is never read and is kept by every write. **Saved searches** (job 207) live in the same file: `"savedSearches":[{"name":"…","query":"…"}]`
 in saved order (`SettingsStore.ReadSavedSearches`/`SaveSavedSearches`, `SavedSearch(Name, Query)`; rules in
 `SavedSearches`: name trimmed with whitespace runs collapsed, 1 to `MaxNameLength` (50) chars, no control
 or format characters (bidi marks, zero-width) or lone surrogates, unique ignoring case; query a valid tag filter of at most 200 chars or a full-text text of 3 to 200;
 at most `MaxCount` (50)). A non-array, an item that isn't an object with exactly string `name` and `query`, or a
-broken rule throws `SettingsStoreException`; a saved-search write re-checks `dayEnd` and `savedSearches` and never
+broken rule throws `SettingsStoreException`; a saved-search write re-checks `savedSearches` and never
 overwrites a broken file. Every write uses relaxed JSON escaping (non-ASCII as is) and throws
-`SettingsTooLargeException` (an `IOException`), writing nothing, when the file would be over 64 KiB. `ReadDayEnd`/`SaveDayEnd` ignore and keep `savedSearches`. `DesktopActions.SaveSearch(name,
+`SettingsTooLargeException` (an `IOException`), writing nothing, when the file would be over 64 KiB. `DesktopActions.SaveSearch(name,
 query)` (texts `Type a name for the search.`, `A search name can be at most 50 characters, without control
 characters.`, `Can't save that search.`, `A saved search named <name> already exists.`, `Can't save more than 50
 searches.`, `settings.json would be over 64 KiB. Nothing was saved.`, Failed `Can't read settings.json. Nothing was saved.`, Done `Saved search <name>.`) and
@@ -247,39 +252,23 @@ and sensitive alike; job 200 had it on the dashboard). `Main.RunPageAction("end-
 first (a failed save is red `Save <name> first.` and nothing is written), calls
 `DesktopActions.EndDay(Snapshot.Today)`, shows the result in the status bar (grey on Done/Unchanged, `Day closed.
 Moved <n> todo(s) to <D+1>.`, else red) and then reloads the editor (`NoteEditor.ReloadAsync`) so the new
-`## Worked` and `## Moved to tomorrow` sections show and a later save is not refused as changed on disk; Standup
+`## Moved to tomorrow` section shows and a later save is not refused as changed on disk; Standup
 (`standup`, job 265) is the next item on today's note and works the same way through
 `DesktopActions.WriteStandup(Snapshot.Today)` (grey `Standup written to <D>.`, red `<D> is sensitive, so no standup
 can be written.` or `Can't write <name>.`); `/standup` (hint `Write today's standup`, argument ignored) runs it
-on today's note, opening it first (from another note it writes, then opens today's note); `Program.cs` calls `DesktopActions.AutoDayEnd()`
-at start and every `DayEndInterval` (30 s) from its own timer (Busy: Refused, skipped), followed by `AutoBriefing()`.
-
-## Corrections and balance
-
-**Corrections and balance** (job 172): `TimesDay.Corrections` reads Times' `"corrections":[{"minutes":<int>,
-"reason":<string>}]` (exactly those two properties; minutes never 0, at most `MaxCorrectionMinutes` 59999 either
-way) for entries and absence files; any other shape makes the file `Unreadable`. `TimesBalance.Compute(folder,
-through)` lists only the folder's top-level files named exactly `yyyy-MM-dd.json` (a real date) on or before
-`through` and reads each through `TimesDay.Read`: an arrival day adds `WorkTime - target`, an absence day 0, every
-readable day its corrections; `Counted` is the days with an arrival, an absence or a correction, `Skipped` the
-unreadable files; `NoFolder` (null or missing) and `Unlistable` (listing threw). The target is
-`{"settings":{"daily-target":N}}` from `<folder>/settings.json` (`ReadTarget`, `BoundedFile` 64 KiB, 0 to 1440,
-duplicates refused), else 480. Nothing ever writes into the Times folder.
+on today's note, opening it first (from another note it writes, then opens today's note); `Program.cs` calls only `DesktopActions.AutoBriefing()`
+at start and every `DayEndInterval` (30 s) from its `briefing` timer (Busy: Refused, skipped).
 
 ## Morning briefing
 
 **Morning briefing** (job 172, Core `Briefing.cs`): the stored page `briefings/yyyy-MM-dd`, a subpage of the
-top-level `briefings` note (`# briefings\n`, created when missing). `Compose(todos, calendar, feed, timesFolder,
-today, reviews)` writes `# yyyy-MM-dd`, the daily note's `## Appointments` and `## Todos` byte for byte
-(`DailyNote.AppendSections`), `## Follow-ups` (job 243, see Waiting for), `## To review` (job 256, see Review dates), `## Open checkpoint` (one `- <date>: #<n> <names>` / `- <date>: <name>` line per
-open group of the latest day from today-1 back to today-7 with at least one entry; else `- None open on <date>.`,
-`- No Times bookings in the last 7 days.` or `- Can't read Times' day file for <date>.` for the first unreadable
-file met) and `## Flexitime balance` (`- <+|->H:mm through <today-1>.`, `+0:00` for zero, plus `- Skipped <n>
-Times day file(s) that can't be read.`; else `- No Times bookings.` or `- Can't read Times' folder.`); every Times
-name is one line through `SafeText.Clean`. `Ensure(notes, day, compose)`: a sensitive `briefings` is `Sensitive`
+top-level `briefings` note (`# briefings\n`, created when missing). `Compose(todos, calendar, feed,
+today, reviews, outlook, outlookProblem)` writes `# yyyy-MM-dd`, the daily note's `## Appointments` and `## Todos` byte for byte
+(`DailyNote.AppendSections`), `## Follow-ups` (job 243, see Waiting for), `## To review` (job 256, see Review dates); every inserted name is one line
+through `SafeText.Clean`. `Ensure(notes, day, compose)`: a sensitive `briefings` is `Sensitive`
 (nothing read or written), an existing page `Existing` without calling `compose`, else `CreateChild` (a race counts
-as existing); an existing page or `briefings` note is never changed. `ShouldCreate(today, timesToday, atStart)`:
-today's Times file has an arrival, or `atStart` on Monday to Friday and today is no absence day.
+as existing); an existing page or `briefings` note is never changed. `ShouldCreate(today, atStart)` (job 632):
+only `atStart` on Monday to Friday, so a later tick never creates one.
 `DesktopActions.AutoBriefing()` (the first call that runs is the start) creates the page once per day when
 `ShouldCreate` holds and then offers it through `DesktopState.OfferBriefing(name)`; an existing page is only
 remembered, never offered. `Main` takes the offer (`State.TakeBriefing()`, in `OnInitialized` and after every

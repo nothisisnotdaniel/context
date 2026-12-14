@@ -11,7 +11,7 @@
     --todo-text: var(--text);
     --grey: #6e6e73;
     --red: #d70015;
-    /* 367: a warning that is not an error (a Suite Pro licence that does not cover this build); 4.5:1 or more. */
+    /* 367: a warning that is not an error (a Context Pro licence that does not cover this build); 4.5:1 or more. */
     --yellow: #8a6100;
     --background: #ffffff;
     --panel: #f5f5f7;
@@ -274,6 +274,35 @@ ol {
     grid-template-columns: 48px 0 0 minmax(0, 1fr) 0 32px;
 }
 
+/* 659: focus mode. Main hides the icon strip and both sidebars (hidden) and renders no separators, so every column but
+   the current region's is 0; the region is centred at a readable width. Only the [hidden] rules below take part, so
+   markup alone decides what is hidden. Listed with each collapsed state, so it outweighs the rules above. */
+.layout.focus,
+.layout.focus.left-collapsed,
+.layout.focus.right-collapsed,
+.layout.focus.left-collapsed.right-collapsed {
+    grid-template-columns: 0 0 0 minmax(0, 1fr) 0 0;
+    padding-left: 8px;
+}
+
+.layout.focus > .current-region {
+    justify-self: center;
+    max-width: calc(72ch + 48px);
+    width: 100%;
+}
+
+.activity-strip[hidden],
+.notes-region[hidden],
+.todos-region[hidden],
+.status-bar[hidden] {
+    display: none;
+}
+
+/* With the status bar hidden, the layout takes its row too. */
+.layout.focus:has(~ .status-bar[hidden]) {
+    height: 100%;
+}
+
 /* Fixed columns, each region placed by its class, so a missing separator never moves a region into another column. */
 .layout > .activity-strip {
     grid-column: 1;
@@ -325,7 +354,7 @@ ol {
 
 .activity-strip button {
     align-items: center;
-    border-radius: 50%;
+    border-radius: 8px;
     color: var(--text);
     display: inline-flex;
     flex: none;
@@ -347,6 +376,25 @@ ol {
 .activity-strip button svg {
     height: 22px;
     width: 22px;
+}
+
+/* 642: the left toggle shows the Context logo (fixed colours); feedback is a ring and brightness, not text colour. */
+.activity-strip .left-toggle:hover {
+    filter: brightness(1.15);
+}
+
+.activity-strip .left-toggle:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+.activity-strip .left-toggle:active {
+    filter: brightness(0.85);
+}
+
+.activity-strip .left-toggle svg.toggle-mark {
+    height: 28px;
+    width: 28px;
 }
 
 .activity-strip .strip-pinned {
@@ -404,7 +452,7 @@ ol {
 
 .sidebar-toggle {
     align-items: center;
-    border-radius: 50%;
+    border-radius: 6px;
     color: var(--text);
     display: inline-flex;
     flex: none;
@@ -761,7 +809,8 @@ ol {
 .person-panel .note-todo .todo-note:focus-visible,
 .all-todos-panel .todo .todo-meeting:focus-visible,
 .topic .topic-note:focus-visible,
-.to-review .review-note:focus-visible {
+.to-review .review-note:focus-visible,
+.appointment-page .series-history .series-note:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;
 }
@@ -816,9 +865,10 @@ button:focus-visible,
 }
 
 /* 283: the code-block header's language picker (styled in editor.css) has the same ring; its Copy button has the one
-   of every button. */
+   of every button. 657: so has a todo's priority picker. */
 input[type="checkbox"]:focus-visible,
-select.code-language:focus-visible {
+select.code-language:focus-visible,
+.todo select.todo-priority:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;
 }
@@ -1211,7 +1261,8 @@ p.decision-clash button {
 }
 
 .note-attributes .attribute-row,
-.note-attributes .attribute-add {
+.note-attributes .attribute-add,
+.attribute-first .attribute-add {
     align-items: center;
     display: flex;
     gap: 8px;
@@ -1225,12 +1276,14 @@ p.decision-clash button {
 }
 
 .note-attributes .attribute-value,
-.note-attributes .attribute-new-value {
+.note-attributes .attribute-new-value,
+.attribute-first .attribute-new-value {
     flex: 1 1 auto;
     min-width: 0;
 }
 
-.note-attributes .attribute-new-key {
+.note-attributes .attribute-new-key,
+.attribute-first .attribute-new-key {
     flex: 0 0 140px;
     min-width: 0;
 }
@@ -1249,8 +1302,28 @@ p.decision-clash button {
     background: var(--panel);
 }
 
-.note-attributes .attribute-error {
+.note-attributes .attribute-error,
+.attribute-first .attribute-error {
     margin: 4px 0;
+}
+
+/* 656: a note without attribute lines gets a text-link button in the box's place; it opens the box's add row. Its
+   focus ring is the one of every button (button:focus-visible). */
+.attribute-first {
+    margin: 8px 0 0;
+}
+
+.attribute-first .attribute-first-button {
+    background: none;
+    border: none;
+    color: var(--accent-strong);
+    cursor: pointer;
+    font: inherit;
+    padding: 0;
+}
+
+.attribute-first .attribute-first-button:hover {
+    text-decoration: underline;
 }
 
 .tag-panel,
@@ -1696,7 +1769,36 @@ ul.search-pop-hits .line {
 /* Import: the button under the new-note row and one result line per chosen file. */
 .note-import {
     display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
     margin-top: 8px;
+}
+
+/* Job 662: the LogSeq import preview: counts, then the notes, clashes and skipped files, scrolled when long. */
+.logseq-preview {
+    margin: 0 0 16px;
+    max-height: 50vh;
+    overflow-y: auto;
+}
+
+.logseq-preview:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+.logseq-preview .logseq-counts {
+    margin: 0 0 8px;
+}
+
+.logseq-list {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+}
+
+.logseq-list li {
+    display: block;
+    max-width: 100%;
 }
 
 /* Always in the page, so screen readers announce the lines when they arrive; empty it takes no room. */
@@ -1983,6 +2085,61 @@ ul.search-pop-hits .line {
 .repository-entry .repository-field {
     flex: 1 1 240px;
     min-width: 0;
+}
+
+/* Job 666: Settings' Graphs section, laid out like the repository folders. */
+.graph-list {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+}
+
+.graph-row {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+    padding: 2px 0;
+}
+
+.graph-row .graph-name {
+    flex: none;
+    font-weight: 600;
+}
+
+.graph-row .graph-folder {
+    flex: 1 1 12em;
+    min-width: 0;
+}
+
+.graph-row .graph-open,
+.graph-row .graph-saved,
+.graph-row .graph-switch,
+.graph-row .graph-remove {
+    flex: none;
+}
+
+.graph-entry {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.graph-entry .graph-name-field {
+    flex: 1 1 160px;
+    min-width: 0;
+}
+
+.graph-entry .graph-choose {
+    flex: none;
+}
+
+.graph-entry .graph-add {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    flex: none;
 }
 
 .repository-entry .repository-add {
@@ -2453,7 +2610,7 @@ ul.search-pop-hits .line {
 }
 
 /* The work item page's panel above the linked notes (job 280): the notes, todos, people and meetings that mention the
-   item, its Times hours and its commits. Rows reuse the person page's list styles. */
+   item and its commits. Rows reuse the person page's list styles. */
 .item-panel {
     border-top: 1px solid var(--line);
     margin-top: 16px;
@@ -2471,10 +2628,47 @@ ul.search-pop-hits .line {
 }
 
 .item-commit .hash,
-.item-people .count,
-.item-hours .text {
+.item-people .count {
     flex: none;
     font-variant-numeric: tabular-nums;
+}
+
+/* 660: the open note's sources under the editor: a grey kind, the source as one cut line and its Open button. */
+.sources-panel {
+    border-top: 1px solid var(--line);
+    margin-top: 16px;
+    padding-top: 12px;
+}
+
+.sources-panel h2 {
+    margin-top: 0;
+}
+
+.source-rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.source-row {
+    align-items: baseline;
+    display: flex;
+    gap: 10px;
+    padding: 3px 0;
+}
+
+.source-row .source-kind {
+    flex: none;
+    min-width: 5em;
+}
+
+.source-row .source-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.source-row .source-open {
+    flex: none;
 }
 
 /* The linked notes under the open note: name, link text, shared tags. */
@@ -2569,6 +2763,25 @@ ul.search-pop-hits .line {
 /* 278: the pinned notes above the recent list; each pinned row has a small pin icon in the theme's grey. */
 .note-list.pinned-notes {
     margin-bottom: 8px;
+}
+
+/* 664: a pinned row shows a grab cursor; while a pinned note is dragged its children take no pointer events (so the
+   row's enter and leave fire once), and an inset accent line marks where it lands, with no layout shift. */
+ul.pinned-notes li.note,
+ul.pinned-notes li.note .name {
+    cursor: grab;
+}
+
+ul.pinned-notes.dragging li.note > * {
+    pointer-events: none;
+}
+
+ul.pinned-notes li.note.drop-before {
+    box-shadow: inset 0 2px 0 var(--accent-strong);
+}
+
+ul.pinned-notes li.note.drop-after {
+    box-shadow: inset 0 -2px 0 var(--accent-strong);
 }
 
 .note-list .note .pin-icon {
@@ -2695,46 +2908,13 @@ ul.search-pop-hits mark {
     width: 100%;
 }
 
-/* 379: the From and To date boxes after the input, and the Times bookings below the note hits. */
+/* 379: the From and To date boxes after the input. */
 .search-panel .search-dates {
     align-items: center;
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
     margin: 0 0 8px;
-}
-
-.search-panel .search-times {
-    margin-top: 12px;
-}
-
-.search-panel .search-times ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-
-.search-panel .search-times li {
-    align-items: baseline;
-    border-bottom: 1px solid var(--line);
-    display: flex;
-    gap: 10px;
-    min-width: 0;
-    padding: 6px 0;
-}
-
-.search-panel .search-times .date,
-.search-panel .search-times .item,
-.search-panel .search-times .total {
-    flex: none;
-    unicode-bidi: isolate;
-    white-space: nowrap;
-}
-
-.search-panel .search-times .names {
-    flex: 0 1 auto;
-    min-width: 0;
-    unicode-bidi: isolate;
 }
 
 .search-save-bar {
@@ -3234,40 +3414,6 @@ ul.search-pop-hits mark {
     padding-bottom: 8px;
 }
 
-/* Today's Times bookings (TimesTodayPanel, job 277), right after the appointments: one plain grey line, cut, with
-   the whole line in its title. */
-.todos-region .times-today {
-    border-bottom: 1px solid var(--line);
-    margin-bottom: 16px;
-    padding-bottom: 8px;
-}
-
-.times-today .times-line {
-    margin: 0;
-}
-
-/* 383: the Times buttons, small secondary buttons in one row below the line; the checkpoint form only while open. */
-.times-today .times-actions,
-.times-today .times-form {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin: 6px 0 0;
-}
-
-.times-today .times-actions button,
-.times-today .times-form button {
-    font-size: 0.85em;
-    padding: 2px 8px;
-}
-
-.times-today .times-form .times-project,
-.times-today .times-form .times-name {
-    flex: 1 1 100%;
-    min-width: 0;
-}
-
 .day-appointments .day-appointments-bar {
     align-items: center;
     display: flex;
@@ -3497,6 +3643,33 @@ ul.search-pop-hits mark {
     flex: none;
 }
 
+/* Job 661: the series' earlier meeting notes, newest first, each date a link-like button; a grey count past 20. */
+.appointment-page .series-history .series-notes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.appointment-page .series-history li {
+    padding: 3px 0;
+}
+
+.appointment-page .series-history .series-note {
+    background: none;
+    border: none;
+    border-radius: 3px;
+    color: var(--accent-strong);
+    cursor: pointer;
+    font: inherit;
+    max-width: 100%;
+    padding: 0;
+    text-align: left;
+}
+
+.appointment-page .series-history .series-note:hover:not(:disabled) {
+    text-decoration: underline;
+}
+
 .create-note-link {
     background: none;
     border: none;
@@ -3688,7 +3861,7 @@ ul.search-pop-hits mark {
     white-space: nowrap;
 }
 
-/* 367: the Suite Pro section of Settings and the locked hint of a Pro feature. */
+/* 367: the Context Pro section of Settings and the locked hint of a Pro feature. */
 .pro-entry {
     display: flex;
     flex-wrap: wrap;
@@ -3716,6 +3889,58 @@ ul.search-pop-hits mark {
     gap: 8px;
     align-items: center;
     flex-wrap: wrap;
+}
+
+.journal-region {
+    /* Reserve a classic scrollbar's width from the first batch. Older WebViews without scrollbar-gutter always
+       show the track; newer ones reserve the width and show the bar only when the journal overflows. */
+    overflow-y: scroll;
+    overflow-anchor: none;
+}
+
+@supports (scrollbar-gutter: stable) {
+    .journal-region {
+        overflow-y: auto;
+        scrollbar-gutter: stable;
+    }
+}
+
+.journal-body {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.journal-panel article {
+    padding-block: 0.5rem;
+    border-bottom: 1px solid var(--line);
+}
+
+.journal-panel article button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: block;
+    margin-block: 4px;
+    text-align: left;
+}
+
+/* An appointment opens its page, not a note: a lighter row, transparent with a dashed border and grey text. */
+.journal-panel article button.journal-appointment {
+    background: transparent;
+    border-style: dashed;
+    color: var(--grey);
+}
+
+/* Hovered or pressed it stays transparent (the global button rule only colours the border) and its text darkens. */
+.journal-panel article button.journal-appointment:hover:not(:disabled),
+.journal-panel article button.journal-appointment:active:not(:disabled) {
+    background: transparent;
+    color: var(--text);
+}
+
+.journal-bottom {
+    height: 1px;
+    overflow-anchor: none;
 }
 
 /* 575: Cream's top bar is part of the frame, though it sits inside the main region's card; 577: so is a collapsed
@@ -3857,4 +4082,42 @@ button,
 
 .overdue-label ~ .time {
     color: var(--accent-strong);
+}
+
+/* 657: an active todo says so first on its grey line, in words and in the accent. */
+.todo-meta .active-label {
+    color: var(--accent-strong);
+    flex: none;
+    font-weight: 600;
+}
+
+/* 657: a stored todo's Start/Stop button and priority picker, small and grey at the row's end, outside its label. */
+.todo .todo-actions {
+    align-items: center;
+    display: flex;
+    flex: none;
+    gap: 4px;
+}
+
+.todo .todo-start,
+.todo .todo-priority {
+    color: var(--grey);
+    font-size: 12px;
+}
+
+.todo .todo-start {
+    padding: 0 8px;
+}
+
+.todo .todo-priority {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    font-family: inherit;
+    padding: 0 4px;
+}
+
+.todo .todo-priority:disabled {
+    cursor: default;
+    opacity: 0.5;
 }

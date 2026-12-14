@@ -2,8 +2,9 @@
 
 A personal app for keeping notes, todos and the day's appointments in one place, with a desktop app and a
 scriptable command-line tool, `context`.
-The desktop app shows the Context icon (a white "C" around an amber dot) in the window, the Dock, the taskbar and
-the Windows installer; the artwork and how the icon files are made are in `src/Context.Desktop/Assets/`.
+The desktop app shows the Context icon (a black book with a magenta bookmark and a white page slot, on a white
+rounded tile) in the window, the Dock, the taskbar and the Windows installer; the artwork and how the icon files are made are in
+`src/Context.Desktop/Assets/`.
 Every package and tool Context uses or ships, with its licence, is listed in [DEPENDENCIES.md](DEPENDENCIES.md).
 
 ## Command line
@@ -78,9 +79,7 @@ text needs at least 3 and at most 200 characters. Sensitive notes are never sear
 
 `context search '#1234'` lists the notes that mention work item 1234 (not `#12345`), with the first line that does;
 `#7` works too. `--from 2026-10-01` and `--to 2026-10-31` (both inclusive, each at most once) keep only the notes
-last changed in that range, and `--times` adds the matching Times bookings as `times<TAB>2026-10-05<TAB>#1234<TAB>Work<TAB>1:30`
-rows (for text, every booking whose checkpoint name contains it). The desktop Search page shows the bookings below the
-notes and has From and To date boxes. Times' day files are only read.
+last changed in that range. The desktop Search page has the same From and To date boxes.
 
 ### Decision log
 
@@ -147,12 +146,6 @@ today; `context meeting 14:00` picks the one running at 14:00, and `context meet
 `review` (ignoring case) or else contains it. `/meeting`, `/meeting 14:00` and `/meeting review` do the same in the
 desktop app.
 
-To book the meeting in Times as well, add `--book`: `context meeting --book` prints the note and then runs
-`tm checkpoint <start time> <title>`, with `#<position>` when the note's first work item (`#1234` or `AB#1234`) is on
-Times' quicklist, and prints `Booked 10:00 Sprint review in Times.`. In the desktop app, a newly created meeting note
-asks `Book Sprint review at 10:00 in Times?` instead; nothing is booked unless you choose `Book`. All-day appointments
-are never booked.
-
 To carry one point over without moving it under `Open points`, mark its checkbox `- [>]`: right-click the box in the
 editor, or press Ctrl+Alt+N (Cmd+Option+N on a Mac) with the caret in the line, and do the same again to take the mark
 off. The box shows an arrow, and the next note lists the point as an open `- LATER` checkbox. A `- [>]` line stays in its
@@ -160,17 +153,15 @@ note like any checkbox: no todo view lists it.
 
 ### Day's end
 
-`context dayend` writes the day's worked hours from the Times app into today's daily note (a `## Worked` section) and
-moves the todos due today or earlier to tomorrow, listing them in both daily notes. `context dayend 2026-11-14` closes
-that day instead. Times' data folder is `TIMES_DATA_DIR` when set (an absolute path), else `Times` in the app data
-folder; it is only read. In the desktop app, `End the day` is the first item of the More actions menu (the three dots)
-while today's note is open, and the app closes the day by
-itself after you book your leaving in Times (the todos move once, at a leaving at 17:00 or later).
+`context dayend` moves the todos due today or earlier to tomorrow, listing them in both daily notes (`## Moved to
+tomorrow` and `## Moved from <date>`). `context dayend 2026-11-14` closes that day instead. A `## Worked` section an
+older version wrote stays as it is. In the desktop app, `End the day` is the first item of the More actions menu (the
+three dots) while today's note is open; nothing closes the day by itself.
 
 ### Standup
 
-`context standup` prints a standup to paste into a chat, in three blocks: `Yesterday (<date>)` with the last workday's
-Times bookings (the latest of the last 7 days with bookings) and the todos done since then, `Today` with today's
+`context standup` prints a standup to paste into a chat, in three blocks: `Yesterday (<date>)` with the todos done on
+the last workday (the latest Monday to Friday before today) as `- Done:` lines, or `- Nothing logged.`, `Today` with today's
 appointments and due todos, and `Blocked` with every open waiting-for todo and its follow-up date. It only reads.
 In the desktop app, `Standup` (right after `End the day` in the More actions menu of today's note) and `/standup`
 write the same text into today's daily note as a `## Standup` section, replacing an earlier one.
@@ -326,19 +317,19 @@ desktop app, `/donelog` shows it grouped by week, newest week first.
 
 ### Work items
 
-A work item from Times is referenced as `#1234` (digits only, so it is never a tag), or as `AB#1234` as Azure Boards
+A work item is referenced as `#1234` (digits only, so it is never a tag), or as `AB#1234` as Azure Boards
 writes it. Its page is the note `items/1234`:
-above its links it shows the notes, todos, people and meetings that mention `#1234`, the hours booked on it in Times
-(per ISO week and in total, read from Times' day files, never changed) and the commits whose message mentions it in
+above its links it shows the notes, todos, people and meetings that mention `#1234` and the commits whose message
+mentions it in
 the git repositories you list in Settings, under *Repository folders* (absolute paths, at most 20; stored as
 `"repositories"` in `settings.json`). `git` must be on the app's PATH.
 
-`context item 1234` prints the same sections as text (`Item #1234`, `Notes`, `Todos`, `People`, `Meetings`, `Hours`,
+`context item 1234` prints the same sections as text (`Item #1234`, `Notes`, `Todos`, `People`, `Meetings`,
 `Commits`), `context item 1234 --json` as one JSON object, and `context item 1234 --open` creates the page when it is
 missing and opens it in the desktop app (starting it when it isn't running; macOS and the installed Windows build).
 
 ```powershell
-(context item 1234 --json | ConvertFrom-Json).hours.totalMinutes
+(context item 1234 --json | ConvertFrom-Json).commits.Count
 ```
 
 ### Outlook
@@ -433,18 +424,15 @@ background. Type a line and press Enter:
 - `todo <yyyy-MM-dd|today|tomorrow> [HH:mm] <text>` or `todo every <weekday|day|month> <text>` adds a todo.
 - `note <text>` adds `- HH:mm <text>` to the end of today's note (created first when needed).
 - `capture <text>` adds the text to the inbox.
-- Any other line runs the Times tool `tm` with its words as arguments, for example `a`, `l`, `b`, `be`, `status`,
-  or `cp 1234 review`. A leading `times` or `tm` is left out. In a checkpoint, a work item from Times' project
-  quicklist is passed as its number in the list (`#2`).
+- Any other line runs nothing and shows `Type todo, note or capture.`.
 
 Tab completes the picked suggestion (↑/↓ pick), Esc or clicking elsewhere closes the bar. A result stays in red until
-you type again; a success closes the bar after a moment. The bar finds `tm` in `~/.dotnet/tools` first, then on
-`PATH`; Settings says when it isn't found. On Windows and Linux there is no command bar.
+you type again; a success closes the bar after a moment. On Windows and Linux there is no command bar.
 
 Manual check (the real hotkey and window can't run in tests): with the app running, press Control+Option+Space in
 another app; the bar opens centred and focused. Press it again: the same bar keeps focus. Control+Option+Shift+S
-still opens only the screen-area picker, and Control+Option+Space only the bar. With Times installed, `a`, `status`,
-`cp <work item> test` and `l` each show Times' answer; `todo today x`, `note x` and `capture x` show up in Context.
+still opens only the screen-area picker, and Control+Option+Space only the bar. `todo today x`, `note x` and
+`capture x` show up in Context; `status` shows `Type todo, note or capture.`.
 
 ### JSON output
 
@@ -465,8 +453,8 @@ plain ASCII; any JSON parser, `ConvertFrom-Json` included, reads them back.
 | `tags` | `{"tags":[{"tag":"work","count":2}]}` |
 | `tags <tag>` | `{"tag":"work","notes":["A"]}` |
 | `find <key> <value>` | `{"key":"role","value":"Bereichsleiter","notes":["people/Anna Schmidt"]}` |
-| `search <text>` | `{"query":"budget","results":[{"note":"A","line":3,"text":"Budget 2027"}],"times":[{"date":"2026-10-05","workItem":null,"names":["Budget"],"minutes":30,"open":false}]}` |
-| `current` | `{"today":"...","appointments":[{"start":"...","end":"...","allDay":false,"title":"ACME kickoff","location":null,"related":[{"name":"projects/ACME Rollout","tags":["acme"],"words":["acme"]}]}],"calendar":{...},"due":[...],"linkedNotes":[...],"times":{"arrival":"08:00","leaving":null,"leftMinutes":330,"checkpoint":{"workItem":1234,"name":"Review"}}}` (`times` is `null` without Times bookings today) |
+| `search <text>` | `{"query":"budget","results":[{"note":"A","line":3,"text":"Budget 2027"}]}` |
+| `current` | `{"today":"...","appointments":[{"start":"...","end":"...","allDay":false,"title":"ACME kickoff","location":null,"related":[{"name":"projects/ACME Rollout","tags":["acme"],"words":["acme"]}]}],"calendar":{...},"due":[...],"linkedNotes":[...]}` |
 | `review` | `{"from":"...","to":"...","changedNotes":[{"name":"A","modified":"..."}],"doneTodos":[{"due":"...","done":"...","text":"..."}],"overdue":[{"due":"...","text":"..."}],"appointments":[...],"calendar":{...}}` |
 
 PowerShell examples:
@@ -483,7 +471,6 @@ $todos | Where-Object { [datetime]$_.due -le (Get-Date).AddDays(7) } | ForEach-O
 $current = context current --json | ConvertFrom-Json
 $current.appointments | ForEach-Object { "$($_.start) $($_.title)" }
 if ($null -eq $current.due) { Write-Warning 'todos.json could not be read' }
-if ($current.times) { "Time left: $($current.times.leftMinutes) min" }
 
 # Meeting prep: the notes related to each of today's appointments
 $current.appointments | ForEach-Object { "$($_.title): $(($_.related | ForEach-Object { $_.name }) -join ', ')" }
@@ -506,3 +493,17 @@ stderr, and `due` or `linkedNotes` is `null` (and each appointment's `related` w
 attendee names (meeting prep): `tags` are the matching tags (raw, without `#`), `words` the shared title words. Only
 `current` has it; the appointments of `person` don't. In text mode `context current` prints each as
 `related<TAB><name><TAB><matches>` right after its appointment line.
+
+### Use with Claude Code
+
+`context mcp` serves your notes, todos and today's calendar to an MCP client such as Claude Code, read only, over
+the standard input and output. Add it once:
+
+```sh
+claude mcp add context -- context mcp
+```
+
+Use `context --graph work mcp` to serve another graph. The tools are `search_notes`, `read_note`, `list_todos`,
+`today_calendar` and `work_item` (details in [docs/mcp.md](docs/mcp.md)). Nothing is ever written. Notes or lines
+tagged `#private` are never returned, and sensitive notes are never read. Note text reaches the AI as data it may
+act on, so connect the server only to clients you trust.

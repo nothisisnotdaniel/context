@@ -56,13 +56,13 @@
     </Content>
   </ItemGroup>
 
-  <!-- The icon files ship next to the app (AppIcon, macos-app.sh); the SVG source and the README do not. -->
+  <!-- The icon files ship next to the app (AppIcon, macos-app.sh; job 663: the running icon's two layers); the SVG files and the README do not. -->
   <ItemGroup>
     <None Remove="Assets\**" />
     <!-- The Windows App SDK's targets make images Content by default (job 583); removed first, so no file is
          listed twice. -->
     <Content Remove="Assets\**" />
-    <Content Include="Assets\Context.icns;Assets\Context.ico;Assets\Context.png">
+    <Content Include="Assets\Context.icns;Assets\Context.ico;Assets\Context.png;Assets\Context-base.png;Assets\Context-bookmark.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>

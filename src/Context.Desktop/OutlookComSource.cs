@@ -12,7 +12,8 @@ namespace Context;
 /// (job 483) the organizer and attendee display names of the default Calendar's items; a private or confidential item (see <see cref="OutlookSensitivity"/>) is skipped. When the
 /// Mail digest asks (job 286, opt-in), it also reads the Inbox, read-only: the sensitivity first, then only the subject,
 /// sender name, received time, message class and the first <see cref="MailDigest.MaxBodyLength"/> body characters of
-/// each item. Every COM object it touches is released in a <c>finally</c>. A COM error becomes a kind, never an exception text.
+/// each item. To open a note's mail source (job 660) it shows one Inbox mail with <c>Display()</c>, found by its
+/// received minute and sender name after the private check, and changes nothing. Every COM object it touches is released in a <c>finally</c>. A COM error becomes a kind, never an exception text.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed class OutlookComSource : IOutlookSource
@@ -41,6 +42,56 @@ internal sealed class OutlookComSource : IOutlookSource
         catch (Exception)
         {
             return OutlookAvailability.NotInstalled;
+        }
+    }
+
+    public OutlookRead<DateOnly> Oldest(DateOnly today, TimeZoneInfo zone)
+    {
+        Stack<object> held = new();
+        try
+        {
+            if (Attach(held) is not { } application)
+            {
+                return new OutlookRead<DateOnly>(OutlookReadKind.NotRunning);
+            }
+            dynamic ns = Hold(held, application.GetNamespace("MAPI"));
+            dynamic folder = Hold(held, ns.GetDefaultFolder(CalendarFolder));
+            dynamic items = Hold(held, folder.Items);
+            items.Sort("[Start]");
+            items.IncludeRecurrences = true;
+            DateTime end = ToMachine(today.AddDays(1).ToDateTime(TimeOnly.MinValue), zone);
+            dynamic visible = Hold(held, items.Restrict("[Start] < '" + Filter(end) + "' AND ([Sensitivity] = 0 OR [Sensitivity] = 1)"));
+            int walked = 0;
+            for (object? item = visible.GetFirst(); item is not null; item = visible.GetNext())
+            {
+                try
+                {
+                    if (walked++ >= MaxItems)
+                    {
+                        return new OutlookRead<DateOnly>(OutlookReadKind.Failed);
+                    }
+                    if (ReadStart(item, zone) is { } start && start <= today)
+                    {
+                        return new OutlookRead<DateOnly>(OutlookReadKind.Ok, [start]);
+                    }
+                }
+                finally
+                {
+                    if (Marshal.IsComObject(item))
+                    {
+                        Marshal.ReleaseComObject(item);
+                    }
+                }
+            }
+            return new OutlookRead<DateOnly>(OutlookReadKind.Ok);
+        }
+        catch (Exception e)
+        {
+            return new OutlookRead<DateOnly>(KindOf(e));
+        }
+        finally
+        {
+            Release(held);
         }
     }
 
@@ -153,6 +204,77 @@ internal sealed class OutlookComSource : IOutlookSource
         }
     }
 
+    public OutlookRead<bool> OpenMail(string sender, DateTime receivedUtc)
+    {
+        // OlDefaultFolders: olFolderInbox.
+        const int InboxFolder = 6;
+        Stack<object> held = new();
+        try
+        {
+            if (Attach(held) is not { } application)
+            {
+                return new OutlookRead<bool>(OutlookReadKind.NotRunning);
+            }
+
+            // Only the minute's two times go into the filter; the sender is compared here, never put into it.
+            DateTime local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(receivedUtc, DateTimeKind.Utc), TimeZoneInfo.Local);
+            DateTime minute = new(local.Year, local.Month, local.Day, local.Hour, local.Minute, 0, DateTimeKind.Unspecified);
+            string filter = "[ReceivedTime] >= '" + Filter(minute) + "' AND [ReceivedTime] < '" + Filter(minute.AddMinutes(1)) + "'";
+            string wanted = DesktopText.OneLine(sender);
+
+            dynamic ns = Hold(held, application.GetNamespace("MAPI"));
+            dynamic folder = Hold(held, ns.GetDefaultFolder(InboxFolder));
+            dynamic items = Hold(held, folder.Items);
+            dynamic restricted = Hold(held, items.Restrict(filter));
+
+            int walked = 0;
+            object? next = restricted.GetFirst();
+            while (next is not null && walked < MaxMails)
+            {
+                walked++;
+                dynamic item = Hold(held, next);
+                if (IsSender(item, wanted))
+                {
+                    item.Display();
+                    return new OutlookRead<bool>(OutlookReadKind.Ok, [true]);
+                }
+
+                next = restricted.GetNext();
+            }
+
+            return new OutlookRead<bool>(OutlookReadKind.Ok, []);
+        }
+        catch (Exception e)
+        {
+            return new OutlookRead<bool>(KindOf(e));
+        }
+        finally
+        {
+            Release(held);
+        }
+    }
+
+    // Sensitivity first (private items are skipped as in ReadMail), then only the sender's display name.
+    private static bool IsSender(dynamic item, string wanted)
+    {
+        try
+        {
+            object? sensitivity = item.Sensitivity;
+            if (OutlookSensitivity.IsPrivate(sensitivity))
+            {
+                return false;
+            }
+
+            string name = (string?)item.SenderName ?? string.Empty;
+            return string.Equals(DesktopText.OneLine(name), wanted, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is RuntimeBinderException or InvalidCastException)
+        {
+            // Not a mail item: skipped.
+            return false;
+        }
+    }
+
     // The running Outlook, or null when none runs. Never starts one.
     private static dynamic? Attach(Stack<object> held)
     {
@@ -175,6 +297,28 @@ internal sealed class OutlookComSource : IOutlookSource
 
         held.Push(running);
         return running;
+    }
+
+    // The journal's history bound needs only an item's start day: Sensitivity first (private items are skipped as in
+    // ReadAppointment), then Start and AllDayEvent, nothing else of the item.
+    private static DateOnly? ReadStart(dynamic item, TimeZoneInfo zone)
+    {
+        try
+        {
+            object? sensitivity = item.Sensitivity;
+            if (OutlookSensitivity.IsPrivate(sensitivity))
+            {
+                return null;
+            }
+
+            DateTime start = (DateTime)item.Start;
+            return DateOnly.FromDateTime((bool)item.AllDayEvent ? start.Date : ToZone(start, zone));
+        }
+        catch (Exception e) when (e is RuntimeBinderException or InvalidCastException or ArgumentException)
+        {
+            // Not an appointment item, or a time that doesn't exist in the zone: skipped.
+            return null;
+        }
     }
 
     private static Appointment? ReadAppointment(dynamic item, TimeZoneInfo zone)

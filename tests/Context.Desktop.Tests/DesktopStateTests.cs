@@ -73,21 +73,16 @@ public sealed class DesktopStateTests : IDisposable
         Assert.Equal(CalendarFeedStatus.Stale, snapshot.Current!.Status);
     }
 
-    // 171 AC-10: with a Times day that has left after 17:00 and todos due, refresh and tick write nothing: no
-    // settings.json, no daily note, no moved todo; only the day-end timer (through DesktopActions) closes the day.
+    // 171 AC-10 and 632 AC-7: in the evening with todos due, refresh and tick write nothing: no settings.json, no
+    // daily note, no moved todo; nothing closes the day by itself.
     [Fact]
-    public async Task RefreshAndTick_AfterLeaving_WriteNothing()
+    public async Task RefreshAndTick_InTheEvening_WriteNothing()
     {
-        Directory.CreateDirectory(data.TimesFolder);
-        File.WriteAllText(
-            Path.Combine(data.TimesFolder, "2026-10-29.json"),
-            "{\"entries\":[{\"kind\":\"arrival\",\"time\":\"08:00\"},{\"kind\":\"leaving\",\"time\":\"17:30\"}]}");
         data.LocalNow = new DateTime(2026, 10, 29, 18, 0, 0, DateTimeKind.Local);
         data.AddTodo("call Anna", DesktopFixture.Today);
         DesktopState state = data.CreateState();
         await state.Refresh();
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
-        SortedDictionary<string, string> times = FileSnapshot.Take(data.TimesFolder);
 
         await state.Refresh();
         data.UtcNow = data.UtcNow.AddMinutes(10);
@@ -95,7 +90,6 @@ public sealed class DesktopStateTests : IDisposable
         await WaitForBuilds(state, 3);
 
         Assert.Equal(before, FileSnapshot.Take(data.Root));
-        Assert.Equal(times, FileSnapshot.Take(data.TimesFolder));
         Assert.False(File.Exists(Path.Combine(data.Root, SettingsStore.FileName)));
         Assert.False(File.Exists(Path.Combine(data.Root, "2026-10-29.md")));
     }

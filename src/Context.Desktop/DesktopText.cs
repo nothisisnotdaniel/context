@@ -53,14 +53,14 @@ internal static class DesktopText
         return DateOnly.TryParseExact(token, DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out due);
     }
 
-    // Suite Pro (job 367): the Settings section, its results and the locked hint. Raw text; the panel cleans names.
+    // Context Pro (job 367): the Settings section, its results and the locked hint. Raw text; the panel cleans names.
 
-    /// <summary>The Settings heading of the Suite Pro section.</summary>
-    public const string ProHeading = "Suite Pro";
+    /// <summary>The Settings heading of the Context Pro section.</summary>
+    public const string ProHeading = "Context Pro";
 
     public const string ProNoneText = "No Pro licence activated.";
 
-    public const string ProUnsupportedText = "Suite Pro needs macOS or Windows.";
+    public const string ProUnsupportedText = "Context Pro needs macOS or Windows.";
 
     public const string ProUnreadableText = "Can't read the licence store.";
 
@@ -75,9 +75,9 @@ internal static class DesktopText
     public const string ProFileFailedKeyLeftText =
         "Can't write the activation file, and the stored key could not be removed. Click Remove licence.";
 
-    public const string ProRemoveQuestion = "Remove the Suite Pro licence from this computer? Times uses it too.";
+    public const string ProRemoveQuestion = "Remove the Context Pro licence from this computer?";
 
-    public const string ProRemovedText = "Suite Pro licence removed from this computer.";
+    public const string ProRemovedText = "Context Pro licence removed from this computer.";
 
     public const string ProNothingToRemoveText = "No Pro licence was activated.";
 
@@ -93,7 +93,7 @@ internal static class DesktopText
 
     /// <summary>The accent state line of an active licence.</summary>
     public static string ProActiveText(string name, DateOnly until) =>
-        $"Suite Pro: {name} · updates until {Date(until)}.";
+        $"Context Pro: {name} · updates until {Date(until)}.";
 
     /// <summary>The grey state line when only <c>activation.json</c> names a licensee.</summary>
     public static string ProFileOnlyText(string licensee) =>
@@ -111,7 +111,7 @@ internal static class DesktopText
 
     /// <summary>The accent result of a successful activation.</summary>
     public static string ProActivatedText(string name, DateOnly until) =>
-        $"Suite Pro activated for {name} · updates until {Date(until)}.";
+        $"Context Pro activated for {name} · updates until {Date(until)}.";
 
     private static string Date(DateOnly date) => date.ToString(DateFormat, CultureInfo.InvariantCulture);
 }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 
 namespace Context;
@@ -17,9 +16,6 @@ internal enum DayEndKind
 
     /// <summary>The file in <see cref="DayEndResult.Name"/> (a note or <c>todos.json</c>) couldn't be written.</summary>
     WriteFailed,
-
-    /// <summary><c>settings.json</c> can't be read or written; the automatic run did nothing more.</summary>
-    SettingsUnreadable,
 }
 
 /// <summary>
@@ -48,7 +44,7 @@ internal sealed record DayEndResult
     /// <summary>The day the todos moved to (the closed day plus one).</summary>
     public DateOnly To { get; }
 
-    /// <summary>True when a note, <c>todos.json</c> or <c>settings.json</c> was written.</summary>
+    /// <summary>True when a note or <c>todos.json</c> was written.</summary>
     public bool Changed { get; }
 
     /// <summary>Only the type name, like the view records.</summary>
@@ -56,19 +52,15 @@ internal sealed record DayEndResult
 }
 
 /// <summary>
-/// Closes a day in its daily note: <see cref="RefreshWorked"/> writes a <c>## Worked</c> section from Times' day file,
-/// <see cref="MoveTodos"/> moves the open todos due on or before the day to the next day and lists them in both
-/// daily notes, <see cref="CloseDay"/> does both, and <see cref="AutoClose"/> is the automatic trigger, recorded in
-/// <c>settings.json</c>. Times' folder is only ever read. A sensitive daily note is never read or written. Each note
+/// Closes a day in its daily notes: <see cref="MoveTodos"/> (also <see cref="CloseDay"/>) moves the open todos due on
+/// or before the day to the next day and lists them in both daily notes. It never writes a <c>## Worked</c> section;
+/// an existing one stays as it is. A sensitive daily note is never read or written. Each note
 /// gets its sections in its own form (job 584, <see cref="DailyForm"/>): a prose note as <c>## Heading</c> sections, a
 /// bullet-form note as <c>- ## Heading</c> bullets with <c>  - </c> children, so it stays one bullet list.
 /// </summary>
 internal sealed class DayEnd
 {
-    /// <summary>A leaving at or after this time closes the day and moves its todos automatically.</summary>
-    public static readonly TimeOnly EveningCutoff = new(17, 0);
-
-    /// <summary>The heading of the worked section.</summary>
+    /// <summary>The heading of an older worked section, which a prose note's moved list follows.</summary>
     public const string WorkedHeading = "## Worked";
 
     /// <summary>The heading of the moved list in the closed day's note.</summary>
@@ -84,23 +76,17 @@ internal sealed class DayEnd
     private readonly TodoStore todos;
     private readonly CalendarStore calendar;
     private readonly CalendarFeed? feed;
-    private readonly string? timesFolder;
-    private readonly SettingsStore? settings;
 
     public DayEnd(
         NoteStore notes,
         TodoStore todos,
         CalendarStore calendar,
-        CalendarFeed? feed,
-        string? timesFolder,
-        SettingsStore? settings)
+        CalendarFeed? feed)
     {
         this.notes = notes;
         this.todos = todos;
         this.calendar = calendar;
         this.feed = feed;
-        this.timesFolder = timesFolder;
-        this.settings = settings;
     }
 
     /// <summary>Runs after each note read and before each save (tests change the note in between).</summary>
@@ -138,78 +124,6 @@ internal sealed class DayEnd
         return any ? DailyNoteForm.Bullet : DailyNoteForm.Prose;
     }
 
-    /// <summary>A duration as <c>H:mm</c> (hours not capped at 24).</summary>
-    public static string FormatDuration(TimeSpan duration)
-    {
-        long minutes = (long)Math.Floor(duration.TotalMinutes);
-        return string.Create(CultureInfo.InvariantCulture, $"{minutes / 60}:{minutes % 60:00}");
-    }
-
-    /// <summary>
-    /// The worked section for <paramref name="day"/>: <c>## Worked</c>, then <c>- Arrived HH:mm, left HH:mm, worked
-    /// H:mm</c> and one line per checkpoint group (<c>- #n a, b: H:mm</c> or <c>- name: H:mm</c>, <c> (open)</c> for an
-    /// open group), or exactly one line saying why there are none. A missing arrival shows as <c>--:--</c>. Every name
-    /// is cleaned to one line. <c>\n</c> line ends, ending in <c>\n</c>.
-    /// </summary>
-    public static string FormatWorked(TimesDay day)
-    {
-        StringBuilder text = new StringBuilder();
-        text.Append(WorkedHeading).Append('\n');
-        switch (day.Kind)
-        {
-            case TimesDayKind.Missing:
-                text.Append("- No Times bookings for this day.\n");
-                return text.ToString();
-            case TimesDayKind.Unreadable:
-                text.Append("- Can't read Times' day file.\n");
-                return text.ToString();
-            case TimesDayKind.Absence:
-                text.Append("- Absent (").Append(AbsenceText(day.Absence)).Append(").\n");
-                return text.ToString();
-            default:
-                break;
-        }
-
-        if (!day.HasLeft || day.Leaving is not { } leaving)
-        {
-            text.Append("- No leaving booked in Times yet.\n");
-            return text.ToString();
-        }
-
-        string arrival = day.Arrival is { } a ? Time(a) : "--:--";
-        text.Append("- Arrived ").Append(arrival).Append(", left ").Append(Time(leaving))
-            .Append(", worked ").Append(FormatDuration(day.WorkTime)).Append('\n');
-        foreach (TimesGroup group in day.Groups)
-        {
-            text.Append(FormatGroup(group));
-        }
-
-        return text.ToString();
-    }
-
-    /// <summary>
-    /// One checkpoint group as a worked line: <c>- #n a, b: H:mm</c> or <c>- name: H:mm</c>, <c> (open)</c> for an open
-    /// group, ending in <c>\n</c>. Every name is cleaned to one line. Shared with the standup.
-    /// </summary>
-    internal static string FormatGroup(TimesGroup group)
-    {
-        StringBuilder text = new StringBuilder();
-        text.Append("- ");
-        string names = string.Join(", ", group.Names.Select(OneLine));
-        if (group.WorkItem is { } item)
-        {
-            text.Append('#').Append(item.ToString(CultureInfo.InvariantCulture)).Append(' ');
-        }
-
-        text.Append(names).Append(": ").Append(FormatDuration(group.Total));
-        if (group.Open)
-        {
-            text.Append(" (open)");
-        }
-
-        return text.Append('\n').ToString();
-    }
-
     /// <summary>
     /// Writes the <c>## Standup</c> section of <paramref name="day"/>'s daily note: <c>## Standup</c>, a blank line and
     /// <see cref="Standup.Compose(TodoStore, CalendarStore, CalendarFeed?, string?, DateOnly, TimeZoneInfo)"/>'s text
@@ -217,7 +131,7 @@ internal sealed class DayEnd
     /// missing; an existing section (the line that is exactly <c>## Standup</c>, up to the next <c>## </c> line) is
     /// replaced, else one is appended after a blank line; the rest of the note is unchanged. A sensitive note gives
     /// <see cref="DayEndKind.Sensitive"/> with nothing read. An unreadable <c>todos.json</c> is a line of the text,
-    /// not an error. Never reads or writes <c>settings.json</c>, Times' folder or <c>todos.json</c>. Never throws. On a
+    /// not an error. Never reads or writes <c>settings.json</c> or <c>todos.json</c>. Never throws. On a
     /// bullet-form note (<see cref="DailyForm"/>) the section is the bullet <c>- ## Standup</c> with each block's label
     /// as <c>  - &lt;label&gt;</c> and its <c>- </c> lines as <c>    - &lt;text&gt;</c>, blank lines dropped.
     /// </summary>
@@ -230,7 +144,7 @@ internal sealed class DayEnd
             return new DayEndResult(DayEndKind.Sensitive, name, [], to, false);
         }
 
-        string standup = Standup.Compose(todos, calendar, feed, timesFolder, day, zone);
+        string standup = Standup.Compose(todos, calendar, feed, day, zone);
         string section = StandupHeading + "\n\n" + standup;
         string bullet = "- " + StandupHeading + "\n" + NestedStandup(standup);
         NoteEdit edit = Edit(day, text => DailyForm(text) == DailyNoteForm.Bullet
@@ -240,36 +154,13 @@ internal sealed class DayEnd
     }
 
     /// <summary>
-    /// Writes the <c>## Worked</c> section of <paramref name="day"/>'s daily note from Times' day file, creating the
-    /// note first (<see cref="DailyNote.Ensure"/> with the usual text) when it is missing. An existing section (a line
-    /// that is exactly <c>## Worked</c>, up to the next <c>## </c> line) is replaced, else one is appended after a
-    /// blank line; the rest of the note is unchanged. A sensitive note gives <see cref="DayEndKind.Sensitive"/> with
-    /// nothing read (not even Times' file). Never throws. On a bullet-form note the bullet <c>- ## Worked</c> with its
-    /// lines as <c>  - </c> children is replaced or appended instead (<see cref="ReplaceBullet"/>).
-    /// </summary>
-    public DayEndResult RefreshWorked(DateOnly day)
-    {
-        string name = DailyNote.NameFor(day);
-        DateOnly to = day.AddDays(1);
-        if (IsSensitive(day))
-        {
-            return new DayEndResult(DayEndKind.Sensitive, name, [], to, false);
-        }
-
-        string section = FormatWorked(TimesDay.Read(timesFolder, day));
-        NoteEdit edit = Edit(day, text => DailyForm(text) == DailyNoteForm.Bullet
-            ? ReplaceBullet(text, "- " + WorkedHeading, DailyNote.Bulleted(section))
-            : ReplaceSection(text, WorkedHeading, section));
-        return new DayEndResult(edit.Kind, name, [], to, edit.Changed);
-    }
-
-    /// <summary>
     /// Moves the open todos due on or before <paramref name="day"/> to the next day (<see cref="TodoStore.MoveDue"/>)
     /// and lists each as <c>- &lt;text&gt;</c> under <c>## Moved to tomorrow</c> in the day's note (at the section's
     /// end; a new section goes after <c>## Worked</c>, or at the end) and under <c>## Moved from yyyy-MM-dd</c> in the
     /// next day's note (created first when missing, after the move). When either note is sensitive nothing moves and
     /// nothing is written; when nothing is due, nothing is written. Never throws. A bullet-form note gets the lines as
-    /// <c>  - &lt;text&gt;</c> children of the bullets <c>- ## Moved to tomorrow</c> and <c>- ## Moved from …</c>.
+    /// <c>  - &lt;text&gt;</c> children of the bullets <c>- ## Moved to tomorrow</c> and <c>- ## Moved from …</c>; a new
+    /// <c>- ## Moved to tomorrow</c> bullet goes at the note's end.
     /// </summary>
     public DayEndResult MoveTodos(DateOnly day)
     {
@@ -326,136 +217,10 @@ internal sealed class DayEnd
     }
 
     /// <summary>
-    /// <see cref="RefreshWorked"/>, then <see cref="MoveTodos"/> (not after a sensitive or failed Worked write); the
-    /// first problem is the answer. Never reads or writes <c>settings.json</c>. Never throws.
+    /// Closes <paramref name="day"/>: exactly <see cref="MoveTodos"/>. Never reads or writes <c>settings.json</c>.
+    /// Never throws.
     /// </summary>
-    public DayEndResult CloseDay(DateOnly day)
-    {
-        DayEndResult worked = RefreshWorked(day);
-        if (worked.Kind != DayEndKind.Done)
-        {
-            return worked;
-        }
-
-        DayEndResult moved = MoveTodos(day);
-        return new DayEndResult(
-            moved.Kind, moved.Kind == DayEndKind.Done ? worked.Name : moved.Name, moved.Moved, moved.To,
-            worked.Changed || moved.Changed);
-    }
-
-    /// <summary>
-    /// The automatic day's end at <paramref name="now"/> (local) on <paramref name="today"/>, recorded in
-    /// <c>settings.json</c> before each action:
-    /// <list type="number">
-    /// <item>Catch-up: when yesterday's Times day has left and <c>dayEnd.moved</c> is neither yesterday nor today (and
-    /// neither note is sensitive), it records <c>moved</c> = yesterday, refreshes yesterday's Worked and moves its
-    /// todos to today.</item>
-    /// <item>When today has left (the last leaving not later than <paramref name="now"/>) and that leaving differs
-    /// from <c>dayEnd.worked</c>, it records it and refreshes today's Worked.</item>
-    /// <item>When that leaving is at or after <see cref="EveningCutoff"/>, <c>dayEnd.moved</c> is not today and
-    /// tomorrow's note is not sensitive, it records <c>moved</c> = today and moves today's todos.</item>
-    /// </list>
-    /// A sensitive today reads nothing. A broken <c>settings.json</c> stops everything and is never overwritten.
-    /// Days before yesterday are never closed. Never throws.
-    /// </summary>
-    public DayEndResult AutoClose(DateOnly today, DateTime now)
-    {
-        string name = DailyNote.NameFor(today);
-        DateOnly tomorrow = today.AddDays(1);
-        DayEndResult nothing = new DayEndResult(DayEndKind.Done, name, [], tomorrow, false);
-        if (settings is null || IsSensitive(today))
-        {
-            return nothing;
-        }
-
-        DayEndSettings recorded;
-        try
-        {
-            recorded = settings.ReadDayEnd();
-        }
-        catch (SettingsStoreException)
-        {
-            return new DayEndResult(DayEndKind.SettingsUnreadable, SettingsStore.FileName, [], tomorrow, false);
-        }
-
-        List<DayEndResult> results = [];
-        DateOnly yesterday = today.AddDays(-1);
-        if (recorded.Moved != yesterday && recorded.Moved != today && !IsSensitive(yesterday)
-            && TimesDay.Read(timesFolder, yesterday).HasLeft)
-        {
-            recorded = new DayEndSettings(recorded.Worked, yesterday);
-            if (!Record(recorded))
-            {
-                return Stopped(results, tomorrow);
-            }
-
-            results.Add(RefreshWorked(yesterday));
-            results.Add(MoveTodos(yesterday));
-        }
-
-        TimesDay day = TimesDay.Read(timesFolder, today);
-        DateOnly nowDay = DateOnly.FromDateTime(now);
-        if (day.HasLeft && day.Leaving is { } leaving
-            && (nowDay > today || (nowDay == today && leaving <= TimeOnly.FromDateTime(now))))
-        {
-            string stamp = SettingsStore.Stamp(today, leaving);
-            if (stamp != recorded.Worked)
-            {
-                recorded = new DayEndSettings(stamp, recorded.Moved);
-                if (!Record(recorded))
-                {
-                    return Stopped(results, tomorrow);
-                }
-
-                results.Add(RefreshWorked(today));
-            }
-
-            if (leaving >= EveningCutoff && recorded.Moved != today && !IsSensitive(tomorrow))
-            {
-                recorded = new DayEndSettings(recorded.Worked, today);
-                if (!Record(recorded))
-                {
-                    return Stopped(results, tomorrow);
-                }
-
-                results.Add(MoveTodos(today));
-            }
-        }
-
-        return Combine(results, name, tomorrow, changedSettings: results.Count > 0);
-    }
-
-    private static DayEndResult Stopped(List<DayEndResult> results, DateOnly tomorrow)
-    {
-        bool changed = results.Count > 0;
-        return new DayEndResult(
-            DayEndKind.SettingsUnreadable, SettingsStore.FileName, results.SelectMany(r => r.Moved).ToList(),
-            tomorrow, changed);
-    }
-
-    private static DayEndResult Combine(List<DayEndResult> results, string name, DateOnly tomorrow, bool changedSettings)
-    {
-        DayEndResult? problem = results.FirstOrDefault(r => r.Kind != DayEndKind.Done);
-        List<TodoItem> moved = results.SelectMany(r => r.Moved).ToList();
-        bool changed = changedSettings || results.Any(r => r.Changed);
-        return problem is null
-            ? new DayEndResult(DayEndKind.Done, name, moved, tomorrow, changed)
-            : new DayEndResult(problem.Kind, problem.Name, moved, tomorrow, changed);
-    }
-
-    // Writes the day's end record; false when settings.json is broken or can't be written.
-    private bool Record(DayEndSettings values)
-    {
-        try
-        {
-            settings!.SaveDayEnd(values);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
+    public DayEndResult CloseDay(DateOnly day) => MoveTodos(day);
 
     // True when the day's note is sensitive: no plain note of that name, but a sealed one.
     private bool IsSensitive(DateOnly day)
@@ -603,18 +368,8 @@ internal sealed class DayEnd
         return InsertAt(text, BulletContentEnd(text, start), lines);
     }
 
-    // The closed day's moved bullet: at the end of an existing one, else a new bullet after Worked, else at the end.
-    private static string AddTodayBullet(string text, string lines)
-    {
-        string movedTo = "- " + MovedToHeading;
-        int at = FindHeading(text, "- " + WorkedHeading);
-        if (FindHeading(text, movedTo) >= 0 || at < 0)
-        {
-            return AppendToBullet(text, movedTo, lines);
-        }
-
-        return InsertAt(text, BulletContentEnd(text, at), movedTo + "\n" + lines);
-    }
+    // The closed day's moved bullet: at the end of an existing one, else a new bullet at the note's end.
+    private static string AddTodayBullet(string text, string lines) => AppendToBullet(text, "- " + MovedToHeading, lines);
 
     // text with block (whole lines) inserted at index, which is just after a line; a missing final newline is added.
     private static string InsertAt(string text, int index, string block)
@@ -766,15 +521,6 @@ internal sealed class DayEnd
         int end = text.IndexOf('\n', index);
         return end < 0 ? text.Length : end + 1;
     }
-
-    private static string AbsenceText(TimesAbsence? absence) => absence switch
-    {
-        TimesAbsence.Vacation => "vacation",
-        TimesAbsence.Sick => "sick",
-        _ => "public holiday",
-    };
-
-    private static string Time(TimeOnly time) => time.ToString("HH:mm", CultureInfo.InvariantCulture);
 
     private static string OneLine(string text) => SafeText.Clean(text).Replace('\n', ' ');
 

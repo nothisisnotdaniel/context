@@ -82,6 +82,33 @@ internal sealed class EditorInterop
     private DotNetObjectReference<EditorInterop>? self;
     private ElementReference? host;
 
+    private DotNetObjectReference<EditorInterop> CallbackReference => self ??= DotNetObjectReference.Create(this);
+
+    public event Func<Task>? JournalBottom;
+
+    [JSInvokable]
+    public Task OnJournalBottom() => JournalBottom?.Invoke() ?? Task.CompletedTask;
+
+    public ValueTask WatchJournal(ElementReference marker) =>
+        js.InvokeVoidAsync("ContextJournal.watch", marker, CallbackReference, marker.Id);
+
+    public async ValueTask StopJournal(ElementReference marker)
+    {
+        try
+        {
+            await js.InvokeVoidAsync("ContextJournal.stop", marker.Id);
+        }
+        catch (Exception e) when (e is JSDisconnectedException or JSException or TaskCanceledException or InvalidOperationException)
+        {
+            // The window may already have closed.
+        }
+        finally
+        {
+            self?.Dispose();
+            self = null;
+        }
+    }
+
     public EditorInterop(IJSRuntime js)
     {
         this.js = js;
@@ -182,7 +209,7 @@ internal sealed class EditorInterop
         IReadOnlyList<string> collapsed)
     {
         host = element;
-        await js.InvokeVoidAsync("ContextEditor.mount", element, markdown, Self(), images, name, outline, collapsed);
+        await js.InvokeVoidAsync("ContextEditor.mount", element, markdown, CallbackReference, images, name, outline, collapsed);
     }
 
     /// <summary>
@@ -358,7 +385,7 @@ internal sealed class EditorInterop
     /// mounted editor.
     /// </summary>
     public ValueTask StartTitleBarAsync(double insetDip, double heightDip) =>
-        js.InvokeVoidAsync("ContextTitleBar.start", insetDip, heightDip, Self());
+        js.InvokeVoidAsync("ContextTitleBar.start", insetDip, heightDip, CallbackReference);
 
     /// <summary>
     /// Called by <c>titlebar.js</c> with the bar's layout as JSON (job 583). Anything
@@ -583,9 +610,6 @@ internal sealed class EditorInterop
     /// </summary>
     public ValueTask<bool> ApplyTodoMovesAsync(ElementReference element, string movesJson, string saved) =>
         js.InvokeAsync<bool>("ContextEditor.applyTodoMoves", element, movesJson, saved);
-
-    // The one reference the page holds for this object (editor and title bar callbacks), made on first use.
-    private DotNetObjectReference<EditorInterop> Self() => self ??= DotNetObjectReference.Create(this);
 
     /// <summary>Removes the editor from the page and drops the reference the page holds.</summary>
     public async Task DestroyAsync()

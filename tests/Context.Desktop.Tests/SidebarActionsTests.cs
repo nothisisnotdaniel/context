@@ -37,7 +37,7 @@ public sealed class SidebarActionsTests : IDisposable
             SettingsStore.FileName,
             state switch
             {
-                "broken" => "{\"dayEnd\":{\"moved\":5}}",
+                "broken" => "{\"savedSearches\":5}",
                 "large" => "{\"padding\":\"" + new string('x', 65_516) + "\"}",
                 _ => "{}",
             });

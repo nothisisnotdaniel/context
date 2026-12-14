@@ -125,13 +125,13 @@ public sealed class ProTests : IDisposable
         Assert.Equal(parses, BuildInfo.ParseBuildDate(value) is not null);
     }
 
-    // AC-8: one sentence, without Times' CLI unlock hint.
+    // AC-8: one sentence, without a CLI unlock hint. 632 AC-12, 634 AC-2: it names only Context Pro.
     [Fact]
     public void LockedHint_IsTheOneSentence_WithoutTheUnlockCommand()
     {
         string hint = Pro.LockedHint("Meeting flow");
 
-        Assert.Equal("Meeting flow needs Suite Pro, the licence for Times and Context.", hint);
+        Assert.Equal("Meeting flow needs Context Pro.", hint);
         Assert.DoesNotContain("pro activate", hint, StringComparison.Ordinal);
     }
 

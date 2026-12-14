@@ -1,0 +1,199 @@
+@inherits StateComponent
+@* The open note's sources (job 660, DesktopState.Sources): one row per source:: line, in note order, with an Open
+   button for a link, a work item and (with Outlook on) a mail. It reads only and reloads whenever the state changes;
+   it stays hidden while loading, for a note without sources and for a sensitive note, whose text is never read. *@
+
+<section class="sources-panel" aria-label="Sources" hidden="@Hidden" aria-busy="@(Loading ? "true" : null)">
+    <h2>Sources</h2>
+    @if (view is { Kind: SourcesViewKind.Unreadable })
+    {
+        <p class="red" role="status">Can't read the sources.</p>
+    }
+    else if (view is { } shown && shown.Sources.Count > 0)
+    {
+        <ul class="source-rows">
+            @foreach (NoteSource source in shown.Sources.Take(MaxRows))
+            {
+                NoteSource row = source;
+                string line = LineOf(row);
+                <li class="source-row">
+                    <span class="source-kind grey">@KindText(row.Kind)</span>
+                    <span class="source-text cut" title="@line">@line</span>
+                    @if (Openable(row, shown))
+                    {
+                        <button type="button" class="source-open" aria-label="@("Open " + line)" disabled="@opening" @onclick="() => Open(row)">Open</button>
+                    }
+                </li>
+            }
+        </ul>
+        @if (shown.Sources.Count > MaxRows)
+        {
+            <p class="grey source-more">+@(shown.Sources.Count - MaxRows) more</p>
+        }
+    }
+    @if (status is { } text)
+    {
+        <p class="sources-status red" role="status">@text</p>
+    }
+</section>
+
+@code {
+    /// <summary>The most rows shown; the rest are counted in a grey <c>+N more</c>.</summary>
+    public const int MaxRows = 20;
+
+    private SourcesView? view;
+    private string? status;
+    private bool opening;
+    private bool disposed;
+    private string? loaded;
+    private bool loadedSensitive;
+    private JournalNoteLink? loadedLink;
+    private int request;
+
+    /// <summary>The open note's name.</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>True for a sensitive note (locked or open): nothing is read and the panel stays hidden.</summary>
+    [Parameter]
+    public bool Sensitive { get; set; }
+
+    [Parameter]
+    public JournalNoteLink? JournalLink { get; set; }
+
+    /// <summary>Called with the work item page's name when a work item source opened it.</summary>
+    [Parameter]
+    public EventCallback<string> OnOpen { get; set; }
+
+    /// <summary>The first shown source that has an Open button (Ctrl/Cmd+Shift+O, job 660); null when none has.</summary>
+    internal NoteSource? FirstOpenable =>
+        !Sensitive && !disposed && view is { Kind: SourcesViewKind.Found } shown
+            ? shown.Sources.Take(MaxRows).FirstOrDefault(s => Openable(s, shown))
+            : null;
+
+    /// <summary>True while an Open of this panel runs.</summary>
+    internal bool Opening => opening;
+
+    private bool Loading => !Sensitive && view is null;
+
+    private bool Hidden => Sensitive || view is null || (view.Kind == SourcesViewKind.Found && view.Sources.Count == 0);
+
+    /// <summary>
+    /// Shows the result of opening <paramref name="source"/> as its Open button does: a work item page that opened is
+    /// handed to <see cref="OnOpen"/>, any other Done clears the line, and a refusal or failure is the red status line.
+    /// </summary>
+    internal async Task ShowResult(NoteSource source, ActionResult result)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            status = null;
+            if (source.Kind == NoteSourceKind.WorkItem)
+            {
+                await OnOpen.InvokeAsync(result.Text);
+            }
+        }
+        else
+        {
+            status = DesktopText.OneLine(result.Text);
+        }
+
+        if (!disposed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (string.Equals(loaded, Name, StringComparison.Ordinal) && loadedSensitive == Sensitive && loadedLink == JournalLink)
+        {
+            return Task.CompletedTask;
+        }
+
+        // Another note: its sources are not known yet, so the old ones and the old line go.
+        loaded = Name;
+        loadedSensitive = Sensitive;
+        loadedLink = JournalLink;
+        view = null;
+        status = null;
+        return Load();
+    }
+
+    protected override async Task OnStateChangedAsync()
+    {
+        await Load();
+        if (!disposed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    protected override void OnDisposing() => disposed = true;
+
+    private async Task Open(NoteSource source)
+    {
+        if (opening)
+        {
+            return;
+        }
+
+        opening = true;
+        status = null;
+        ActionResult result;
+        try
+        {
+            result = await Actions.OpenSource(source);
+        }
+        finally
+        {
+            opening = false;
+        }
+
+        await ShowResult(source, result);
+    }
+
+    private static bool Openable(NoteSource source, SourcesView shown) => source.Kind switch
+    {
+        NoteSourceKind.Link or NoteSourceKind.WorkItem => true,
+        NoteSourceKind.Mail => shown.MailOpenable,
+        _ => false,
+    };
+
+    private static string KindText(NoteSourceKind kind) => kind switch
+    {
+        NoteSourceKind.WorkItem => "Work item",
+        NoteSourceKind.Mail => "Mail",
+        NoteSourceKind.Link => "Link",
+        _ => "Text",
+    };
+
+    // The row's one line: a mail as "Sender · yyyy-MM-dd HH:mm", anything else as written.
+    private static string LineOf(NoteSource source) =>
+        source is { Kind: NoteSourceKind.Mail, Sender: { } sender, ReceivedLocal: { } received }
+            ? DesktopText.OneLine(sender) + " · " + received.ToString(NoteSources.MailTimeFormat, System.Globalization.CultureInfo.InvariantCulture)
+            : DesktopText.OneLine(source.Text);
+
+    // Keeps the shown rows while it reloads. A result for a note that is no longer the open one, or an older
+    // request's result, is dropped.
+    private async Task Load()
+    {
+        int mine = ++request;
+        if (Sensitive || disposed)
+        {
+            return;
+        }
+
+        string name = Name;
+        SourcesView result = await State.Sources(JournalLink?.Target ?? NoteReference.Stored(name));
+        if (mine == request && !Sensitive && !disposed && string.Equals(name, Name, StringComparison.Ordinal))
+        {
+            view = result;
+        }
+    }
+}

@@ -2,8 +2,7 @@ namespace Context;
 
 /// <summary>
 /// Licence ids (<c>lid</c>) that no longer unlock Pro, compiled into the build. It starts empty; add a
-/// revoked id from the issuer's ledger as one more string, in Times' list (<c>src/Times/LicenceRevocations.cs</c>) and
-/// here alike. Tests build their own set.
+/// revoked id from the issuer's ledger as one more string. Tests build their own set.
 /// </summary>
 internal sealed class LicenceRevocations
 {

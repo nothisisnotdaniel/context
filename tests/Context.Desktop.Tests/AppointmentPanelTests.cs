@@ -1,3 +1,4 @@
+using System.Globalization;
 using AngleSharp.Dom;
 using Bunit;
 using Bunit.Web.AngleSharp;
@@ -1318,5 +1319,162 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.Equal("AppointmentPageView", view.ToString());
         Assert.Equal("MeetingPerson", view.People[0].ToString());
         Assert.DoesNotContain(view.People, p => p.Name.Contains('@', StringComparison.Ordinal));
+    }
+
+    // Job 661: the meeting notes of a series titled title on the given days, with their parents, as /meeting writes
+    // them (title part = title).
+    private void WriteSeriesNotes(string part, IEnumerable<DateOnly> days)
+    {
+        data.WriteNote("Meetings", "# Meetings\n");
+        data.WriteFile(Path.Combine("Meetings", part + ".md"), "# " + part + "\n");
+        foreach (DateOnly day in days)
+        {
+            string date = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            data.WriteFile(Path.Combine("Meetings", part, date + ".md"), "# " + date + "\n\n#meeting\n");
+        }
+    }
+
+    // Job 661: the Thursdays from today (2026-10-29) on, count of them.
+    private static IEnumerable<DateOnly> Thursdays(int count) =>
+        Enumerable.Range(0, count).Select(w => DesktopFixture.Today.AddDays(7 * w));
+
+    // Job 661: renders the page of title on day, records OnOpen's names, and waits until it shows no Loading…; AC-6:
+    // while it shows Loading…, there is no Earlier meetings section.
+    private async Task<IRenderedComponent<AppointmentPanel>> RenderSeries(string title, DateOnly day, List<string> opened)
+    {
+        await data.RefreshAsync();
+        IRenderedComponent<AppointmentPanel> cut = data.Bunit.Render<AppointmentPanel>(p => p
+            .Add(c => c.Title, title)
+            .Add(c => c.Day, day)
+            .Add(c => c.OnOpen, (string name) => opened.Add(name)));
+        if (cut.Find(".appointment-page").TextContent.Contains("Loading…", StringComparison.Ordinal))
+        {
+            Assert.Empty(cut.FindAll(".appointment-page section.series-history"));
+        }
+
+        WaitForMeetingTodos(cut);
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        return cut;
+    }
+
+    private static string[] SeriesRows(IRenderedComponent<AppointmentPanel> cut) =>
+        cut.FindAll(".appointment-page section.series-history button.series-note").Select(b => b.TextContent).ToArray();
+
+    // Job 661 AC-4: three earlier notes of the weekly Sync series show newest first as dates under Earlier meetings,
+    // each titled with its full name; a click opens that note.
+    [Fact]
+    public async Task Series_EarlierNotes_NewestFirst_ClickOpens()
+    {
+        data.WriteCalendar("meetings.ics", DesktopFixture.Calendar(MeetingCalendar.Sync()));
+        WriteSeriesNotes("Sync", Thursdays(3));
+        List<string> opened = [];
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderSeries("Sync", DesktopFixture.Today.AddDays(21), opened);
+
+        IElement section = cut.Find(".appointment-page > section.series-history");
+        IElement heading = section.QuerySelector("h3")!;
+        Assert.Equal("Earlier meetings", heading.TextContent);
+        Assert.Equal(heading.Id, section.GetAttribute("aria-labelledby"));
+        Assert.Equal(heading.Id, section.QuerySelector("ul.series-notes")!.GetAttribute("aria-labelledby"));
+        Assert.Single(cut.FindAll(".appointment-page > h3"));
+        Assert.True(Before(section, cut.Find(".appointment-page > section.meeting-todos")));
+        Assert.Equal(["2026-11-12", "2026-11-05", "2026-10-29"], SeriesRows(cut));
+        foreach (IElement button in cut.FindAll(".appointment-page button.series-note"))
+        {
+            Assert.Equal("button", button.GetAttribute("type"));
+            Assert.Equal("Meetings/Sync/" + button.TextContent, button.GetAttribute("title"));
+            Assert.Equal("Open meeting note " + button.TextContent, button.GetAttribute("aria-label"));
+            Assert.Contains("cut", button.ClassList);
+            Assert.DoesNotContain("note-button", button.ClassList);
+        }
+
+        Assert.Empty(cut.FindAll(".appointment-page li.series-more"));
+        await cut.InvokeAsync(() => cut.FindAll(".appointment-page button.series-note")[1].ClickAsync(new MouseEventArgs()));
+
+        Assert.Equal(["Meetings/Sync/2026-11-05"], opened);
+    }
+
+    // Job 661 AC-5: 23 earlier notes show the newest 20 and a grey "… 3 more" line.
+    [Fact]
+    public async Task Series_MoreThanTwenty_ShowsNewestTwentyAndCount()
+    {
+        data.WriteCalendar("meetings.ics", DesktopFixture.Calendar(MeetingCalendar.Sync()));
+        WriteSeriesNotes("Sync", Thursdays(23));
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderSeries("Sync", DesktopFixture.Today.AddDays(7 * 23), []);
+
+        string[] expected = Enumerable.Range(0, 20)
+            .Select(w => new DateOnly(2027, 4, 1).AddDays(-7 * w).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+            .ToArray();
+        Assert.Equal(expected, SeriesRows(cut));
+        Assert.Equal("2026-11-19", expected[^1]);
+        IElement more = Assert.Single(cut.FindAll(".appointment-page section.series-history li.series-more"));
+        Assert.Equal("… 3 more", more.TextContent);
+        Assert.Contains("grey", more.ClassList);
+        Assert.Same(Raw(more), Raw(cut.Find(".appointment-page ul.series-notes")).LastElementChild);
+    }
+
+    // Job 661 AC-6: a series with no earlier note shows no Earlier meetings section.
+    [Fact]
+    public async Task Series_NoEarlierNote_NoSection()
+    {
+        data.WriteCalendar("meetings.ics", DesktopFixture.Calendar(MeetingCalendar.Sync()));
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderSeries("Sync", DesktopFixture.Today.AddDays(7), []);
+
+        Assert.Empty(cut.FindAll(".appointment-page section.series-history"));
+    }
+
+    // Job 661 AC-6: a weekly appointment without a Uid shows no Earlier meetings section, even with an earlier note.
+    [Fact]
+    public async Task Series_NoUid_NoSection()
+    {
+        string plain = DesktopFixture.Event("Plain", "20261029T150000", "20261029T160000")
+            .Replace("BEGIN:VEVENT\r\n", "BEGIN:VEVENT\r\nRRULE:FREQ=WEEKLY\r\n", StringComparison.Ordinal);
+        data.WriteCalendar("meetings.ics", DesktopFixture.Calendar(plain));
+        WriteSeriesNotes("Plain", Thursdays(1));
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderSeries("Plain", DesktopFixture.Today.AddDays(7), []);
+
+        Assert.Empty(cut.FindAll(".appointment-page section.series-history"));
+    }
+
+    // Job 661 AC-7: each row's title is the note's name through DesktopText.OneLine; a series whose title has a control
+    // character keeps none in the title (a meeting note's name never has one: its title part has U+FFFD there).
+    [Fact]
+    public async Task Series_ControlCharInTitle_TitleThroughOneLine()
+    {
+        data.WriteCalendar("meetings.ics", DesktopFixture.Calendar(
+            MeetingCalendar.WithUid(DesktopFixture.Event("Sy\u0007nc", "20261029T110000", "20261029T113000"), "bell-1", "RRULE:FREQ=WEEKLY")));
+        string part = MeetingNote.TitlePartFor(MeetingCalendar.At("Sy\u0007nc", MeetingCalendar.SyncToday, "bell-1"));
+        Assert.Equal("Sy\uFFFDnc", part);
+        WriteSeriesNotes(part, Thursdays(3));
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderSeries("Sy\u0007nc", DesktopFixture.Today.AddDays(21), []);
+
+        Assert.Equal(["2026-11-12", "2026-11-05", "2026-10-29"], SeriesRows(cut));
+        foreach (IElement button in cut.FindAll(".appointment-page button.series-note"))
+        {
+            string title = button.GetAttribute("title")!;
+            Assert.Equal(DesktopText.OneLine("Meetings/" + part + "/" + button.TextContent), title);
+            Assert.DoesNotContain(title, char.IsControl);
+        }
+    }
+
+    // Job 661 AC-8: an unreadable context.db shows the red line and People as before, and no Earlier meetings.
+    [Fact]
+    public async Task Series_CorruptIndex_NoSection()
+    {
+        data.WriteCalendar("meetings.ics", DesktopFixture.Calendar(
+            Event("Sync", "20261029T110000", "20261029T113000", "Anna").Replace(
+                "BEGIN:VEVENT\r\n", "BEGIN:VEVENT\r\nUID:" + MeetingCalendar.SyncUid + "\r\nRRULE:FREQ=WEEKLY\r\n", StringComparison.Ordinal)));
+        WriteSeriesNotes("Sync", Thursdays(3));
+        data.WriteFile(TagIndex.FileName, NotADatabase);
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderSeries("Sync", DesktopFixture.Today.AddDays(21), []);
+
+        Assert.Equal("Can't read the related notes.", cut.Find(".appointment-page p.red").TextContent);
+        Assert.Single(cut.FindAll(".appointment-page section.appointment-people"));
+        Assert.Empty(cut.FindAll(".appointment-page section.series-history"));
     }
 }

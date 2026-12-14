@@ -53,7 +53,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal("Close", close.GetAttribute("aria-label"));
         Assert.Equal("Close", close.GetAttribute("title"));
         Assert.NotNull(close.QuerySelector("svg"));
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Pasting", "Screenshots", "Command bar", "Repository folders", "Sensitive notes", "Suite Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Pasting", "Screenshots", "Command bar", "Repository folders", "Graphs", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
         IElement line = cut.Find(".calendar-link-state");
         Assert.Equal("No calendar link set.", line.TextContent);
         Assert.True(line.ClassList.Contains("grey"));
@@ -72,7 +72,7 @@ public sealed class SettingsPanelTests : IDisposable
     {
         // 217: without Outlook here the Outlook section has no checkbox, so (244: besides the Pasting checkbox) the link
         // field is the only input (260: besides the screenshot folder field; 280: and the repository folder field; 367: and
-        // the licence key field).
+        // the licence key field; 666: and the graph name field).
         data.Outlook.Available = OutlookAvailability.Unsupported;
         IRenderedComponent<SettingsPanel> cut = await Show();
 
@@ -80,7 +80,8 @@ public sealed class SettingsPanelTests : IDisposable
         IElement field = Assert.Single(
             cut.FindAll("input"),
             i => i.GetAttribute("type") != "checkbox" && !i.ClassList.Contains("screenshot-folder-field")
-                && !i.ClassList.Contains("repository-field") && !i.ClassList.Contains("pro-key"));
+                && !i.ClassList.Contains("repository-field") && !i.ClassList.Contains("graph-name-field")
+                && !i.ClassList.Contains("pro-key"));
         Assert.Equal("password", field.GetAttribute("type"));
         Assert.Equal("Calendar link", field.GetAttribute("aria-label"));
         Assert.Equal("off", field.GetAttribute("autocomplete"));
@@ -633,7 +634,7 @@ public sealed class SettingsPanelTests : IDisposable
     [Fact]
     public async Task Outlook_Toggle_BrokenSettings_RedFailedText()
     {
-        data.WriteFile(SettingsStore.FileName, "{\"dayEnd\":{\"moved\":5}}");
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5}");
         string path = Path.Combine(data.Root, SettingsStore.FileName);
         byte[] before = File.ReadAllBytes(path);
         IRenderedComponent<SettingsPanel> cut = await Show();
@@ -720,7 +721,7 @@ public sealed class SettingsPanelTests : IDisposable
     [Fact]
     public async Task Pasting_Toggle_BrokenSettings_RedText_BoxBack()
     {
-        data.WriteFile(SettingsStore.FileName, "{\"dayEnd\":{\"moved\":5}}");
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5}");
         string path = Path.Combine(data.Root, SettingsStore.FileName);
         byte[] before = File.ReadAllBytes(path);
         IRenderedComponent<SettingsPanel> cut = await Show();
@@ -830,7 +831,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal(string.Empty, result.TextContent);
         Assert.Empty(group.QuerySelectorAll("input"));
         Assert.Equal(
-            ["calendar-link-field", "fetch-titles", "screenshot-folder-field", "repository-field", "pro-key"],
+            ["calendar-link-field", "fetch-titles", "screenshot-folder-field", "repository-field", "graph-name-field", "pro-key"],
             cut.FindAll("input").Select(i => i.ClassName!.Split(' ')[0]).ToArray());
     }
 
@@ -922,7 +923,7 @@ public sealed class SettingsPanelTests : IDisposable
     [Fact]
     public async Task Appearance_BrokenSettings_RedLine_PressedStays_NoSetTheme()
     {
-        data.WriteFile(SettingsStore.FileName, "{\"dayEnd\":{\"moved\":5},\"appearance\":{\"theme\":\"light\"}}");
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5,\"appearance\":{\"theme\":\"light\"}}");
         IRenderedComponent<Main> cut = await OpenSettingsInMain();
         byte[] before = File.ReadAllBytes(SettingsPath);
 
@@ -1493,6 +1494,89 @@ public sealed class SettingsPanelTests : IDisposable
             () => Assert.Equal(["Bay", "Ocean"], cut.FindAll("button.theme-custom").Select(b => b.TextContent).ToArray()), Wait);
     }
 
+    // 663 AC-7: opening Main with a saved Cream theme gives the running icon Cream's accent, and only that one (Main
+    // may apply the saved theme more than once).
+    [Fact]
+    public async Task AppIcon_SavedCream_ShowsCreamsAccent()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"cream\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+
+        await WaitForAccent("#ff6a5c");
+        await Settled(cut);
+
+        Assert.All(data.AppIcon.Accents, a => Assert.Equal("#ff6a5c", a));
+    }
+
+    // 663 AC-8: choosing Dark after Cream gives the icon #63b8ff; saving an edited custom theme gives its new accent; a
+    // colour changed in the editor without saving (a preview) gives the icon nothing.
+    [Fact]
+    public async Task AppIcon_FollowsSavedThemes_NotPreviews()
+    {
+        WriteTheme("ocean", "{\"name\":\"Ocean\",\"base\":\"dark\",\"colours\":{\"accent\":\"#00aaff\"}}");
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"cream\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        await WaitForAccent("#ff6a5c");
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "button.theme-dark");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Dark.", data.StatusBar.Text), Wait);
+        await WaitForAccent("#63b8ff");
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "button.theme-custom[data-slug=\"ocean\"]");
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Ocean.", data.StatusBar.Text), Wait);
+        await WaitForAccent("#00aaff");
+        await Settled(cut);
+
+        await StaleClick.ClickAsync(cut, "li.theme-row[data-slug=\"ocean\"] button.theme-edit");
+        await StaleClick.InputAsync(cut, "input.theme-colour-field[data-key=\"accent\"]", new ChangeEventArgs { Value = "#123456" });
+        await WaitForTheme(c => c.Contains("#123456", StringComparison.Ordinal));
+        await Settled(cut);
+        Assert.DoesNotContain("#123456", data.AppIcon.Accents);
+        Assert.Equal("#00aaff", data.AppIcon.Accents[^1]);
+
+        await StaleClick.ClickAsync(cut, "button.theme-save");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Ocean.", data.StatusBar.Text), Wait);
+        await WaitForAccent("#123456");
+        Assert.Equal("#123456", new ThemeStore(data.Root).Read("ocean")!.Colours["accent"]);
+    }
+
+    // 663 AC-9: an icon that throws changes nothing on the page: the theme still applies and only the theme's own line
+    // shows.
+    [Fact]
+    public async Task AppIcon_Throws_ThemeStillApplies_NoErrorLine()
+    {
+        data.AppIcon.Throws = new InvalidOperationException("no dock");
+        data.WriteFile(SettingsStore.FileName, "{\"appearance\":{\"theme\":\"light\"}}");
+        IRenderedComponent<Main> cut = await OpenSettingsInMain();
+        Assert.True(await data.AppIcon.Calls.WaitAsync(Wait));
+        await Settled(cut);
+        Assert.Equal(string.Empty, data.StatusBar.Text);
+
+        await StaleClick.ClickAsync(cut, "button.theme-dark");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Theme: Dark.", data.StatusBar.Text), Wait);
+        await WaitForAccent("#63b8ff");
+        await Settled(cut);
+        Assert.Equal(["light", "dark"], data.Themes());
+        Assert.Equal("Theme: Dark.", data.StatusBar.Text);
+        Assert.Equal("accent", data.StatusBar.Css);
+    }
+
+    // Waits (each icon call releases FakeAppIcon.Calls once, bounded by Wait) until the latest accent is the given one.
+    private async Task WaitForAccent(string accent)
+    {
+        while (data.AppIcon.Accents is not [.., string last] || last != accent)
+        {
+            Assert.True(
+                await data.AppIcon.Calls.WaitAsync(Wait),
+                "waited for the icon to show " + accent + "; it showed " + string.Join(", ", data.AppIcon.Accents));
+        }
+    }
+
     // 363: the theme buttons are enabled, nothing shows Loading…, every state reload has finished and the renderer has
     // nothing left queued.
     private async Task Settled(IRenderedComponent<Main> cut)
@@ -1571,22 +1655,6 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal(text, line.TextContent);
         Assert.Contains("grey", line.ClassList);
         Assert.Empty(cut.FindAll(".command-bar-times"));
-    }
-
-    // 282 AC-10: with no tm found, a grey line says Times commands need it.
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    public async Task CommandBar_NoTimesCommand_GreyLine(string? found)
-    {
-        data.TimesCommand = found;
-
-        IRenderedComponent<SettingsPanel> cut = await Show();
-
-        cut.WaitForAssertion(() => Assert.Contains("Command bar", cut.FindAll("h3").Select(h => h.TextContent)), Wait);
-        IElement line = cut.Find(".command-bar-times");
-        Assert.Equal("Times commands need the tm command, which wasn't found.", line.TextContent);
-        Assert.Contains("grey", line.ClassList);
     }
 
     // 260 AC-8, AC-9: no folder: the grey line, the field, Save folder and no Remove folder.

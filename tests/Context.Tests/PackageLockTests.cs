@@ -172,7 +172,7 @@ public sealed partial class PackageLockTests : IDisposable
             }
         }
 
-        // Context.csproj has no package of its own but still gets the SDK's and Core's packages.
+        // Every app lock file has package entries (Context.csproj's own MCP SDK, the desktop's WebView packages).
         Assert.True(packages > 0, "no package entries in " + LockPath(project));
     }
 

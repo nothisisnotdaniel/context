@@ -11,7 +11,6 @@ public sealed class CliItemTests : IDisposable
 
     private readonly string parent;
     private readonly string root;
-    private readonly string times;
     private readonly FakeCommitLog log = new FakeCommitLog();
     private readonly FakeDesktopLauncher launcher = new FakeDesktopLauncher();
 
@@ -19,7 +18,6 @@ public sealed class CliItemTests : IDisposable
     {
         parent = Path.Combine(Path.GetTempPath(), "context-cliitem-" + Guid.NewGuid().ToString("N"));
         root = Path.Combine(parent, "Context");
-        times = Path.Combine(parent, "Times");
         Directory.CreateDirectory(root);
     }
 
@@ -44,7 +42,7 @@ public sealed class CliItemTests : IDisposable
         StringWriter stderr = new StringWriter();
         Cli cli = new Cli(
             stdout, stderr, folder, () => Today, () => Now, FakeHttpHandler.Ok(CalendarFeedTests.Ics), TimeZoneInfo.Utc,
-            times, launcher, log);
+            launcher, log);
         int code = cli.Run(args);
         return new Result(code, stdout.ToString(), stderr.ToString());
     }
@@ -74,16 +72,6 @@ public sealed class CliItemTests : IDisposable
         File.WriteAllText(Path.Combine(folder, "a.ics"), text);
     }
 
-    private void WriteBooking(string day, string from, string to, int item)
-    {
-        Directory.CreateDirectory(times);
-        File.WriteAllText(
-            Path.Combine(times, day + ".json"),
-            "{\"entries\":[{\"kind\":\"arrival\",\"time\":\"" + from + "\"},"
-            + "{\"kind\":\"checkpoint\",\"time\":\"" + from + "\",\"name\":\"Work\",\"workItem\":" + item + "},"
-            + "{\"kind\":\"leaving\",\"time\":\"" + to + "\"}]}");
-    }
-
     private string Repo(string name)
     {
         string folder = Path.Combine(parent, name);
@@ -103,14 +91,12 @@ public sealed class CliItemTests : IDisposable
         AddTodo("done #1234", 5, done: true);
         WriteCalendar("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Plan #1234\r\nLOCATION:Room 1\r\nDTSTART:20261105T090000Z\r\nDTEND:20261105T100000Z\r\nEND:VEVENT\r\n"
             + "BEGIN:VEVENT\r\nSUMMARY:Day #1234\r\nDTSTART;VALUE=DATE:20261104\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
-        WriteBooking("2026-11-09", "08:00", "09:30", 1234);
-        WriteBooking("2026-11-10", "08:00", "08:15", 1234);
         string repo = Repo("app");
         log.Set(repo, new LoggedCommit("0123456789abcdef", new DateOnly(2026, 11, 9), "Fix #1234"));
         SetRepositories(repo);
     }
 
-    // 280 AC-7: every section, each heading always printed, fields one line.
+    // 280 AC-7, 632 AC-4: every section (no Hours), each heading always printed, fields one line.
     [Fact]
     public void Item_PrintsEverySection()
     {
@@ -125,7 +111,6 @@ public sealed class CliItemTests : IDisposable
                 "Todos", "2026-11-12\tcall @[Anna] about #1234", "done\t2026-11-10\tdone #1234",
                 "People", "Anna\t2",
                 "Meetings", "2026-11-05 09:00\tPlan #1234 (Room 1)", "2026-11-04\tDay #1234",
-                "Hours", "2026-W46\t1:45", "total\t1:45",
                 "Commits", "2026-11-09\tapp\t0123456\tFix #1234",
             ],
             result.OutLines);
@@ -139,7 +124,7 @@ public sealed class CliItemTests : IDisposable
 
         Assert.Equal((0, string.Empty), (result.Code, result.Err));
         Assert.Equal(
-            ["Item #1234", "Notes", "Todos", "People", "Meetings", "Hours", "- Times isn't set up.", "Commits", "- No repository folders set."],
+            ["Item #1234", "Notes", "Todos", "People", "Meetings", "Commits", "- No repository folders set."],
             result.OutLines);
         Assert.Empty(log.Calls);
     }
@@ -151,8 +136,6 @@ public sealed class CliItemTests : IDisposable
         WriteCalendar("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Plan #1234\r\nDTSTART:20261105T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
         File.WriteAllText(Path.Combine(root, TagIndex.FileName), "not a database at all, not at all, really not");
         File.WriteAllText(Path.Combine(root, "todos.json"), "{ broken");
-        WriteBooking("2026-11-09", "08:00", "09:00", 1234);
-        File.WriteAllText(Path.Combine(times, "2026-11-08.json"), "{ broken");
         string good = Repo("good");
         string bad = Repo("bad");
         log.Set(good, new LoggedCommit("abcdef0123", new DateOnly(2026, 11, 9), "Fix\n#1234\u001b[31m"));
@@ -163,11 +146,11 @@ public sealed class CliItemTests : IDisposable
 
         Assert.Equal(1, result.Code);
         Assert.Equal(
-            ["Item #1234", "Notes", "Todos", "People", "Meetings", "2026-11-05 09:00\tPlan #1234", "Hours", "2026-W46\t1:00", "total\t1:00",
+            ["Item #1234", "Notes", "Todos", "People", "Meetings", "2026-11-05 09:00\tPlan #1234",
                 "Commits", "2026-11-09\tgood\tabcdef0\tFix #1234\uFFFD[31m"],
             result.OutLines);
         Assert.Equal(
-            ["Can't read context.db.", "Can't read todos.json.", "Skipped 1 unreadable Times day file(s).", "Can't read commits in bad."],
+            ["Can't read context.db.", "Can't read todos.json.", "Can't read commits in bad."],
             result.ErrLines);
     }
 
@@ -226,7 +209,6 @@ public sealed class CliItemTests : IDisposable
             + "\"people\":[{\"name\":\"Anna\",\"count\":2}],"
             + "\"meetings\":[{\"start\":\"2026-11-05T09:00:00\\u002B00:00\",\"end\":\"2026-11-05T10:00:00\\u002B00:00\",\"allDay\":false,\"title\":\"Plan #1234\",\"location\":\"Room 1\"},"
             + "{\"start\":\"2026-11-04T00:00:00\\u002B00:00\",\"end\":\"2026-11-05T00:00:00\\u002B00:00\",\"allDay\":true,\"title\":\"Day #1234\",\"location\":null}],"
-            + "\"hours\":{\"weeks\":[{\"week\":\"2026-W46\",\"minutes\":105}],\"totalMinutes\":105,\"skippedFiles\":0},"
             + "\"commits\":[{\"repo\":\"app\",\"hash\":\"0123456789abcdef\",\"date\":\"2026-11-09\",\"subject\":\"Fix #1234\"}]}\n",
             result.Out);
     }
@@ -244,13 +226,13 @@ public sealed class CliItemTests : IDisposable
         using JsonDocument document = JsonDocument.Parse(result.Out);
         JsonElement r = document.RootElement;
         Assert.Equal(
-            ["item", "notes", "todos", "people", "meetings", "hours", "commits"],
+            ["item", "notes", "todos", "people", "meetings", "commits"],
             r.EnumerateObject().Select(p => p.Name));
         Assert.Equal(JsonValueKind.Null, r.GetProperty("notes").ValueKind);
         Assert.Equal(JsonValueKind.Null, r.GetProperty("todos").ValueKind);
         Assert.Equal(JsonValueKind.Null, r.GetProperty("people").ValueKind);
         Assert.Equal(JsonValueKind.Array, r.GetProperty("meetings").ValueKind);
-        Assert.Equal(JsonValueKind.Null, r.GetProperty("hours").ValueKind);
+        Assert.False(r.TryGetProperty("hours", out _));
         Assert.Equal(JsonValueKind.Null, r.GetProperty("commits").ValueKind);
         Assert.Equal(["Can't read context.db.", "Can't read todos.json."], result.ErrLines);
     }

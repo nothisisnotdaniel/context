@@ -1240,7 +1240,7 @@ public sealed class NoteEditorTests : IDisposable
         Assert.Equal("c d", cut.Find("input.attribute-value").GetAttribute("value"));
     }
 
-    // 236 AC-5: no rows, a malformed list or a failing read show no box.
+    // 236 AC-5: no rows, a malformed list or a failing read show no box; 656 AC-1: the Add attribute button instead.
     [Theory]
     [InlineData("[]")]
     [InlineData("not json")]
@@ -1256,6 +1256,7 @@ public sealed class NoteEditorTests : IDisposable
 
         Assert.Single(js.Calls("ContextEditor.attributes"));
         Assert.Empty(cut.FindAll(".note-attributes"));
+        Assert.Single(cut.FindAll("button.attribute-first-button"));
     }
 
     // 236 AC-5: an unreadable note and an editor that didn't start show no box and never ask for rows.
@@ -1270,6 +1271,7 @@ public sealed class NoteEditorTests : IDisposable
         IRenderedComponent<NoteEditor> failed = await RenderFailed("Plan");
 
         Assert.Empty(failed.FindAll(".note-attributes"));
+        Assert.Empty(failed.FindAll(".attribute-first"));
         Assert.Empty(js.Calls("ContextEditor.attributes"));
 
         data.WriteNote("Big", new string('a', (int)NoteStore.MaxEditBytes + 1));
@@ -1278,6 +1280,7 @@ public sealed class NoteEditorTests : IDisposable
         big.WaitForAssertion(() => Assert.Single(big.FindAll(".unreadable")), Wait);
 
         Assert.Empty(big.FindAll(".note-attributes"));
+        Assert.Empty(big.FindAll(".attribute-first"));
         Assert.Empty(js.Calls("ContextEditor.attributes"));
     }
 
@@ -1300,6 +1303,7 @@ public sealed class NoteEditorTests : IDisposable
         await cut.InvokeAsync(() => cut.Instance.ShowSavedAsync(saved));
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".note-attributes")), Wait);
         Assert.Equal(3, js.Calls("ContextEditor.attributes").Count);
+        Assert.Single(cut.FindAll("button.attribute-first-button"));
     }
 
     // 236 AC-6, AC-7: a changed value sends every row (the changed one trimmed and collapsed), shows the dot, restarts
@@ -1427,6 +1431,218 @@ public sealed class NoteEditorTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".note-attributes")), Wait);
     }
+
+    // 656 AC-1: a note without rows shows the closed Add attribute button between the bar and the host; one with rows
+    // doesn't.
+    [Fact]
+    public async Task FirstAttribute_NoRows_ButtonBetweenBarAndHost()
+    {
+        IRenderedComponent<NoteEditor> cut = await RenderNoRows(new EditorJs(data.Bunit));
+
+        IElement first = cut.Find("div.attribute-first");
+        Assert.Equal("editor-bar", first.PreviousElementSibling!.ClassName);
+        Assert.Equal("editor-host", first.NextElementSibling!.ClassName);
+        IElement button = Assert.Single(first.QuerySelectorAll("button"));
+        Assert.True(button.ClassList.Contains("attribute-first-button"));
+        Assert.Equal(("button", "Add attribute", "false"), (button.GetAttribute("type"), button.TextContent, button.GetAttribute("aria-expanded")));
+        Assert.Empty(first.QuerySelectorAll("input"));
+        Assert.Empty(cut.FindAll(".note-attributes"));
+    }
+
+    // 656 AC-1: a note with rows shows the box, never the button.
+    [Fact]
+    public async Task FirstAttribute_WithRows_NoButton()
+    {
+        data.WriteNote("Plan", "# Plan\n\naliases:: A, B\nRole::\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        js.SetAttributeRows(PersonRows);
+
+        IRenderedComponent<NoteEditor> cut = await RenderAttributes("Plan");
+
+        Assert.Empty(cut.FindAll(".attribute-first"));
+    }
+
+    // 656 AC-1: a locked sensitive note shows neither the button nor the box.
+    [Fact]
+    public async Task FirstAttribute_SensitiveLock_ButtonGone()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteSensitive("Plan", "# Plan\n\nBody\n");
+        _ = new EditorJs(data.Bunit);
+        await data.RefreshAsync();
+        IRenderedComponent<NoteEditor> cut = data.Bunit.Render<NoteEditor>(p => p
+            .Add(e => e.Name, "Plan")
+            .Add(e => e.Sensitive, true));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".attribute-first")), Wait);
+
+        data.Session!.Lock();
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".attribute-first")), Wait);
+        Assert.Empty(cut.FindAll(".note-attributes"));
+    }
+
+    // 656 AC-2: the button opens the add row (labelled fields, Add and Cancel) and focuses the name field.
+    [Fact]
+    public async Task FirstAttribute_Open_ShowsRowAndFocusesName()
+    {
+        IRenderedComponent<NoteEditor> cut = await RenderNoRows(new EditorJs(data.Bunit));
+
+        await StaleClick.ClickAsync(cut, "button.attribute-first-button");
+
+        IElement key = cut.Find(".attribute-first input.attribute-new-key");
+        Assert.Equal(("text", "New attribute name", "50"), (key.GetAttribute("type"), key.GetAttribute("aria-label"), key.GetAttribute("maxlength")));
+        IElement value = cut.Find(".attribute-first input.attribute-new-value");
+        Assert.Equal(("text", "New attribute value", "400"), (value.GetAttribute("type"), value.GetAttribute("aria-label"), value.GetAttribute("maxlength")));
+        Assert.Equal("Add", cut.Find(".attribute-first button.attribute-add-button").TextContent);
+        Assert.Equal("Cancel", cut.Find(".attribute-first button.attribute-first-cancel").TextContent);
+        Assert.All(cut.FindAll(".attribute-first button"), b => Assert.Equal("button", b.GetAttribute("type")));
+        Assert.Equal("true", cut.Find("button.attribute-first-button").GetAttribute("aria-expanded"));
+        cut.WaitForAssertion(() => Assert.Equal(ElementRefs.Id<NoteEditor, NoteEditor>(cut, "firstKeyField"), LastFocusId()), Wait);
+    }
+
+    // 656 AC-3: a valid name sends the normalized first row, shows the dot and the box (focused), and the pause saves.
+    [Fact]
+    public async Task FirstAttribute_Add_SendsRowShowsBoxAndSaves()
+    {
+        EditorJs js = new EditorJs(data.Bunit, markdown: "# Plan\n\nstatus:: in review\n\nBody\n");
+        IRenderedComponent<NoteEditor> cut = await RenderNoRows(js);
+        await StaleClick.ClickAsync(cut, "button.attribute-first-button");
+        js.SetAttributeRows("[{\"key\":\"status\",\"value\":\"in review\"}]");
+
+        await StaleClick.InputAsync(cut, "input.attribute-new-key", new ChangeEventArgs { Value = "Status" });
+        await StaleClick.InputAsync(cut, "input.attribute-new-value", new ChangeEventArgs { Value = "  in   review " });
+        await StaleClick.ClickAsync(cut, "button.attribute-add-button");
+
+        Assert.Equal(["[{\"line\":-1,\"key\":\"status\",\"value\":\"in review\"}]"], js.AttributeEdits());
+        cut.WaitForAssertion(() => Assert.Equal("Attributes (1)", cut.Find(".note-attributes summary").TextContent), Wait);
+        Assert.Empty(cut.FindAll(".attribute-first"));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("span.dirty-dot")), Wait);
+        Assert.Equal(1, data.AutoSave.Pending);
+        cut.WaitForAssertion(() => Assert.Equal(ElementRefs.Id<NoteEditor, NoteEditor>(cut, "attributesSummary"), LastFocusId()), Wait);
+        Assert.Equal("# Plan\n\nBody\n", File.ReadAllText(PlanPath));
+
+        data.AutoSave.Elapse();
+
+        Bar.WaitForAssertion(() => Assert.Equal("Saved.", data.StatusBar.Text), Wait);
+        Assert.Equal("# Plan\n\nstatus:: in review\n\nBody\n", File.ReadAllText(PlanPath));
+    }
+
+    // 656 AC-4: a refused name sends nothing and shows the red line; the row stays open with the typed text.
+    [Theory]
+    [InlineData("")]
+    [InlineData("1x")]
+    public async Task FirstAttribute_InvalidName_RedLineRowStays(string name)
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderNoRows(js);
+        await StaleClick.ClickAsync(cut, "button.attribute-first-button");
+
+        await StaleClick.InputAsync(cut, "input.attribute-new-key", new ChangeEventArgs { Value = name });
+        await StaleClick.InputAsync(cut, "input.attribute-new-value", new ChangeEventArgs { Value = "x" });
+        await StaleClick.ClickAsync(cut, "button.attribute-add-button");
+
+        IElement error = cut.Find(".attribute-first p.attribute-error");
+        Assert.Equal("Type an attribute name that starts with a letter.", error.TextContent);
+        Assert.Equal("alert", error.GetAttribute("role"));
+        Assert.True(error.ClassList.Contains("red"));
+        Assert.Empty(js.AttributeEdits());
+        Assert.Empty(cut.FindAll("span.dirty-dot"));
+        Assert.Equal(name, cut.Find(".attribute-first input.attribute-new-key").GetAttribute("value"));
+        Assert.Equal("x", cut.Find(".attribute-first input.attribute-new-value").GetAttribute("value"));
+        Assert.Equal("true", cut.Find("button.attribute-first-button").GetAttribute("aria-expanded"));
+    }
+
+    // 656 AC-5: Cancel, or Escape in either field, closes and clears the row, sends nothing and focuses the button.
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("input.attribute-new-key")]
+    [InlineData("input.attribute-new-value")]
+    public async Task FirstAttribute_CancelOrEscape_ClosesClearsAndFocusesButton(string how)
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await RenderNoRows(js);
+        await StaleClick.ClickAsync(cut, "button.attribute-first-button");
+        await StaleClick.InputAsync(cut, "input.attribute-new-key", new ChangeEventArgs { Value = "1x" });
+        await StaleClick.InputAsync(cut, "input.attribute-new-value", new ChangeEventArgs { Value = "v" });
+        await StaleClick.ClickAsync(cut, "button.attribute-add-button");
+        Assert.Single(cut.FindAll(".attribute-error"));
+
+        if (how == "cancel")
+        {
+            await StaleClick.ClickAsync(cut, "button.attribute-first-cancel");
+        }
+        else
+        {
+            await StaleClick.KeyDownAsync(cut, how, new KeyboardEventArgs { Key = "Escape" });
+        }
+
+        Assert.Empty(cut.FindAll(".attribute-first input"));
+        Assert.Empty(cut.FindAll(".attribute-error"));
+        Assert.Equal("false", cut.Find("button.attribute-first-button").GetAttribute("aria-expanded"));
+        Assert.Empty(js.AttributeEdits());
+        cut.WaitForAssertion(() => Assert.Equal(ElementRefs.Id<NoteEditor, NoteEditor>(cut, "firstButton"), LastFocusId()), Wait);
+
+        await StaleClick.ClickAsync(cut, "button.attribute-first-button");
+
+        Assert.Equal(string.Empty, cut.Find("input.attribute-new-key").GetAttribute("value"));
+        Assert.Equal(string.Empty, cut.Find("input.attribute-new-value").GetAttribute("value"));
+    }
+
+    // 656: a reload or a shown restore closes the open row and clears its fields.
+    [Fact]
+    public async Task FirstAttribute_ReloadAndShowSaved_CloseTheRow()
+    {
+        IRenderedComponent<NoteEditor> cut = await RenderNoRows(new EditorJs(data.Bunit));
+        await StaleClick.ClickAsync(cut, "button.attribute-first-button");
+        await StaleClick.InputAsync(cut, "input.attribute-new-key", new ChangeEventArgs { Value = "status" });
+
+        await cut.InvokeAsync(() => cut.Instance.ReloadAsync());
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".attribute-first input")), Wait);
+        await StaleClick.ClickAsync(cut, "button.attribute-first-button");
+        Assert.Equal(string.Empty, cut.Find("input.attribute-new-key").GetAttribute("value"));
+
+        EditableNote saved = (await data.State!.ReadForEdit("Plan"))!;
+        await cut.InvokeAsync(() => cut.Instance.ShowSavedAsync(saved));
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".attribute-first input")), Wait);
+        Assert.Equal("false", cut.Find("button.attribute-first-button").GetAttribute("aria-expanded"));
+    }
+
+    // 656 AC-6: removing the last row shows the closed Add attribute button and focuses it.
+    [Fact]
+    public async Task FirstAttribute_RemoveLastRow_FocusesButton()
+    {
+        data.WriteNote("Plan", "# Plan\n\nrole:: x\n\nBody\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        js.SetAttributeRows("[{\"key\":\"role\",\"value\":\"x\"}]");
+        IRenderedComponent<NoteEditor> cut = await RenderAttributes("Plan");
+        js.SetAttributeRows("[]");
+
+        await StaleClick.ClickAsync(cut, "button.attribute-remove");
+
+        Assert.Equal(["[]"], js.AttributeEdits());
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".attribute-first")), Wait);
+        Assert.Empty(cut.FindAll(".note-attributes"));
+        Assert.Empty(cut.FindAll(".attribute-first input"));
+        Assert.Equal("false", cut.Find("button.attribute-first-button").GetAttribute("aria-expanded"));
+        cut.WaitForAssertion(() => Assert.Equal(ElementRefs.Id<NoteEditor, NoteEditor>(cut, "firstButton"), LastFocusId()), Wait);
+    }
+
+    // A plain note "Plan" without attribute rows, opened and with its own loads drawn (the button shown).
+    private async Task<IRenderedComponent<NoteEditor>> RenderNoRows(EditorJs js)
+    {
+        data.WriteNote("Plan", "# Plan\n\nBody\n");
+        IRenderedComponent<NoteEditor> cut = await Render("Plan");
+        cut.WaitForAssertion(() => Assert.NotEmpty(js.Calls("ContextEditor.headings")), Wait);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("button.attribute-first-button")), Wait);
+        return cut;
+    }
+
+    // The id of the element the last domWrapper.focus call focused, null before one.
+    private string? LastFocusId() => data.JsCalls("Blazor._internal.domWrapper.focus")
+        .Select(i => Assert.IsType<ElementReference>(i.Arguments[0]).Id)
+        .LastOrDefault();
 
     // 283 AC-3: the formatting toolbar in the editor bar: two buttons with the platform's shortcut names in their titles.
     [Theory]

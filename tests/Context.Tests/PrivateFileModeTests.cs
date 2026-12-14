@@ -108,11 +108,11 @@ public sealed class PrivateFileModeTests : IDisposable
 
         SettingsStore settings = new SettingsStore(root);
         string path = Path.Combine(root, "settings.json");
-        settings.SaveDayEnd(new DayEndSettings("2026-11-19T17:00", null));
+        settings.SaveFetchTitles(true);
         Assert.Equal(Private, Mode(path));
 
         File.SetUnixFileMode(path, Readable);
-        settings.SaveDayEnd(new DayEndSettings("2026-11-19T18:00", null));
+        settings.SaveFetchTitles(false);
         Assert.Equal(Private, Mode(path));
     }
 

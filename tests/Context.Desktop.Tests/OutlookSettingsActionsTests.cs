@@ -68,7 +68,7 @@ public sealed class OutlookSettingsActionsTests : IDisposable
     // AC-2: a broken settings.json is Failed with the fixed text and left as it is.
     [Theory]
     [InlineData("not json")]
-    [InlineData("{\"dayEnd\":{\"moved\":5}}")]
+    [InlineData("{\"savedSearches\":5}")]
     public async Task SetOutlookEnabled_BrokenSettings_Failed_Unchanged(string text)
     {
         data.WriteFile(SettingsStore.FileName, text);

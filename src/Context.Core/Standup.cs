@@ -4,8 +4,8 @@ namespace Context;
 
 /// <summary>
 /// The standup (job 265): plain text with three blocks for pasting into a chat, <c>Yesterday (yyyy-MM-dd)</c> (the
-/// last workday's Times groups and the todos done since then), <c>Today</c> (today's appointments and due todos) and
-/// <c>Blocked</c> (every open waiting-for todo). It only reads: Times' folder, <c>todos.json</c>, the calendar files and
+/// todos done since the last workday), <c>Today</c> (today's appointments and due todos) and
+/// <c>Blocked</c> (every open waiting-for todo). It only reads: <c>todos.json</c>, the calendar files and
 /// the feed (fetched once, like the daily note). It never opens <c>context.db</c> or <c>settings.json</c>.
 /// </summary>
 internal static class Standup
@@ -14,16 +14,15 @@ internal static class Standup
     public const string TodosUnreadableLine = "- Can't read todos.json.\n";
 
     /// <summary>
-    /// The standup for <paramref name="today"/>; see <see cref="Compose(TodoStore, CalendarStore, CalendarFeed?, string?, DateOnly, TimeZoneInfo, out bool)"/>.
+    /// The standup for <paramref name="today"/>; see <see cref="Compose(TodoStore, CalendarStore, CalendarFeed?, DateOnly, TimeZoneInfo, out bool)"/>.
     /// </summary>
     public static string Compose(
         TodoStore todos,
         CalendarStore calendar,
         CalendarFeed? feed,
-        string? timesFolder,
         DateOnly today,
         TimeZoneInfo zone) =>
-        Compose(todos, calendar, feed, timesFolder, today, zone, out _);
+        Compose(todos, calendar, feed, today, zone, out _);
 
     /// <summary>
     /// The standup for <paramref name="today"/>: the blocks <c>Yesterday (yyyy-MM-dd)</c>, <c>Today</c> and
@@ -35,7 +34,6 @@ internal static class Standup
         TodoStore todos,
         CalendarStore calendar,
         CalendarFeed? feed,
-        string? timesFolder,
         DateOnly today,
         TimeZoneInfo zone,
         out bool todosUnreadable)
@@ -54,7 +52,7 @@ internal static class Standup
         }
 
         StringBuilder text = new StringBuilder();
-        AppendYesterday(text, timesFolder, today, zone, todosUnreadable, done);
+        AppendYesterday(text, today, zone, todosUnreadable, done);
         text.Append('\n');
         AppendToday(text, calendar, feed, today, todosUnreadable, open);
         text.Append('\n');
@@ -62,63 +60,30 @@ internal static class Standup
         return text.ToString();
     }
 
-    /// <summary>
-    /// The last workday before <paramref name="today"/> and its Times file: the latest day from today-1 back to
-    /// today-<see cref="Briefing.LookBackDays"/> whose file has entries, or an unreadable file met first. With none,
-    /// the latest Monday to Friday before today and a <c>null</c> record.
-    /// </summary>
-    internal static (DateOnly Day, TimesDay? Record) LastWorkday(string? timesFolder, DateOnly today)
+    /// <summary>The last workday before <paramref name="today"/>: the latest Monday to Friday before it.</summary>
+    internal static DateOnly LastWorkday(DateOnly today)
     {
-        for (int back = 1; back <= Briefing.LookBackDays; back++)
-        {
-            DateOnly day = today.AddDays(-back);
-            TimesDay record = TimesDay.Read(timesFolder, day);
-            if (record.Kind == TimesDayKind.Unreadable
-                || (record.Kind == TimesDayKind.Entries && record.Entries.Count > 0))
-            {
-                return (day, record);
-            }
-        }
-
         DateOnly weekday = today.AddDays(-1);
         while (weekday.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
         {
             weekday = weekday.AddDays(-1);
         }
 
-        return (weekday, null);
+        return weekday;
     }
 
-    // Yesterday (yyyy-MM-dd): the last workday's groups (or why there are none), then the todos done from that day up
-    // to the day before today, oldest first.
+    // Yesterday (yyyy-MM-dd): the todos done from the last workday up to the day before today, oldest first.
     private static void AppendYesterday(
         StringBuilder text,
-        string? timesFolder,
         DateOnly today,
         TimeZoneInfo zone,
         bool todosUnreadable,
         IReadOnlyList<TodoItem> done)
     {
-        (DateOnly day, TimesDay? record) = LastWorkday(timesFolder, today);
+        DateOnly day = LastWorkday(today);
         string date = DailyNote.NameFor(day);
         text.Append("Yesterday (").Append(date).Append(")\n");
         int start = text.Length;
-        if (record is null)
-        {
-            text.Append("- No Times bookings in the last ").Append(Briefing.LookBackDays).Append(" days.\n");
-        }
-        else if (record.Kind == TimesDayKind.Unreadable)
-        {
-            text.Append("- Can't read Times' day file for ").Append(date).Append(".\n");
-        }
-        else
-        {
-            foreach (TimesGroup group in record.Groups)
-            {
-                text.Append(DayEnd.FormatGroup(group));
-            }
-        }
-
         if (todosUnreadable)
         {
             text.Append(TodosUnreadableLine);

@@ -8,10 +8,10 @@ namespace Context;
 /// <summary>
 /// A todo: its id, its text, the day it is due, when it was added (UTC), when it was done (UTC, <c>null</c> while
 /// it is open), how it repeats (<c>null</c> for a todo that doesn't), its time of day (<c>null</c> for an untimed
-/// todo), when its reminder was shown (UTC, <c>null</c> until then) and the meeting occurrence it is tied to
-/// (<c>null</c> for an untied todo). The id is never shown; it is how a todo is
-/// addressed for <see cref="TodoStore.Complete(Guid)"/>, so a list that changed since it was shown can't make another
-/// todo done.
+/// todo), when its reminder was shown (UTC, <c>null</c> until then), the meeting occurrence it is tied to
+/// (<c>null</c> for an untied todo), whether it is active (being worked on) and its priority (<c>null</c>: normal;
+/// job 657). The id is never shown; it is how a todo is addressed for <see cref="TodoStore.Complete(Guid)"/>, so a
+/// list that changed since it was shown can't make another todo done.
 /// </summary>
 internal sealed record TodoItem
 {
@@ -24,7 +24,9 @@ internal sealed record TodoItem
         TodoRepeat? repeat = null,
         TimeOnly? time = null,
         DateTime? notified = null,
-        MeetingLink? meeting = null)
+        MeetingLink? meeting = null,
+        bool active = false,
+        TodoPriority? priority = null)
     {
         Id = id;
         Text = text;
@@ -35,6 +37,8 @@ internal sealed record TodoItem
         Time = time;
         Notified = notified;
         Meeting = meeting;
+        Active = active;
+        Priority = priority;
     }
 
     /// <summary>Unique within the list, stable across reads; never shown to the user.</summary>
@@ -61,6 +65,12 @@ internal sealed record TodoItem
 
     /// <summary>The meeting occurrence the todo is tied to (job 287); <c>null</c> for an untied todo. Not part of the id.</summary>
     public MeetingLink? Meeting { get; }
+
+    /// <summary>Whether the user marked the open todo as being worked on (job 657). Not part of the id.</summary>
+    public bool Active { get; }
+
+    /// <summary>The todo's priority (job 657); <c>null</c> for normal. Not part of the id.</summary>
+    public TodoPriority? Priority { get; }
 }
 
 /// <summary>Thrown when <c>todos.json</c> exists but can't be read or parsed. The file is never overwritten then.</summary>
@@ -127,6 +137,9 @@ internal sealed class TodoStore
 
     /// <summary>The wait between two tries to take <see cref="LockPath"/> (about 5 s over all tries).</summary>
     public static readonly TimeSpan LockRetry = TimeSpan.FromMilliseconds(50);
+
+    /// <summary>The stored <c>status</c> of an active todo (job 657).</summary>
+    public const string ActiveStatus = "active";
 
     /// <summary>A todo done longer ago than this (strictly) moves to the archive on the next write.</summary>
     public static readonly TimeSpan ArchiveAfter = TimeSpan.FromDays(30);
@@ -211,7 +224,7 @@ internal sealed class TodoStore
             if (todo.Done is null && todo.Notified is null && wanted.Contains(todo.Id))
             {
                 todos[i] = new TodoItem(
-                    todo.Id, todo.Text, todo.Due, todo.Created, null, todo.Repeat, todo.Time, now, todo.Meeting);
+                    todo.Id, todo.Text, todo.Due, todo.Created, null, todo.Repeat, todo.Time, now, todo.Meeting, todo.Active, todo.Priority);
                 marked.Add(todos[i]);
             }
         }
@@ -290,9 +303,9 @@ internal sealed class TodoStore
 
     /// <summary>
     /// <see cref="Complete(Guid)"/>; when the todo repeats, the same write also appends one new open todo with the
-    /// same text, repeat and time (not notified), a new id, <see cref="TodoItem.Created"/> from the clock and the due date
-    /// <see cref="TodoInput.NextDue"/> gives for <paramref name="today"/>, and returns it in <paramref name="next"/>
-    /// (<c>null</c> for a todo that doesn't repeat, and whenever <c>null</c> is returned).
+    /// same text, repeat, time and priority (not notified, not active), a new id, <see cref="TodoItem.Created"/> from
+    /// the clock and the due date <see cref="TodoInput.NextDue"/> gives for <paramref name="today"/>, and returns it
+    /// in <paramref name="next"/> (<c>null</c> for a todo that doesn't repeat, and whenever <c>null</c> is returned).
     /// </summary>
     public TodoItem? Complete(Guid id, DateOnly today, out TodoItem? next)
     {
@@ -315,12 +328,14 @@ internal sealed class TodoStore
             open.Repeat,
             open.Time,
             open.Notified,
-            open.Meeting);
+            open.Meeting,
+            active: false,
+            priority: open.Priority);
         todos[index] = done;
         TodoItem? again = null;
         if (open.Repeat is { } repeat && TryNextDue(repeat, open.Due, today, out DateOnly nextDue))
         {
-            again = NewTodo(todos, open.Text, nextDue, repeat, open.Time, null);
+            again = NewTodo(todos, open.Text, nextDue, repeat, open.Time, null, open.Priority);
             todos.Add(again);
         }
 
@@ -331,11 +346,11 @@ internal sealed class TodoStore
 
     /// <summary>
     /// Moves every open todo due on or before <paramref name="through"/> to <paramref name="to"/> in one read and
-    /// one write, keeping its id, text, <see cref="TodoItem.Created"/>, <see cref="TodoItem.Repeat"/> and
-    /// <see cref="TodoItem.Time"/> and clearing <see cref="TodoItem.Notified"/> (so it reminds again), and returns
-    /// the moved todos (with their new due date) in <see cref="List"/> order. Done todos and todos due later are not
-    /// changed. When nothing is due, nothing is written. Throws <see cref="TodoStoreException"/> (and writes nothing)
-    /// if the file can't be read.
+    /// one write, keeping its id, text, <see cref="TodoItem.Created"/>, <see cref="TodoItem.Repeat"/>,
+    /// <see cref="TodoItem.Time"/>, <see cref="TodoItem.Active"/> and <see cref="TodoItem.Priority"/> and clearing
+    /// <see cref="TodoItem.Notified"/> (so it reminds again), and returns the moved todos (with their new due date) in
+    /// <see cref="List"/> order. Done todos and todos due later are not changed. When nothing is due, nothing is
+    /// written. Throws <see cref="TodoStoreException"/> (and writes nothing) if the file can't be read.
     /// </summary>
     public IReadOnlyList<TodoItem> MoveDue(DateOnly through, DateOnly to)
     {
@@ -353,20 +368,22 @@ internal sealed class TodoStore
             TodoItem todo = todos[i];
             if (todo.Done is null && ids.Contains(todo.Id))
             {
-                todos[i] = new TodoItem(todo.Id, todo.Text, to, todo.Created, null, todo.Repeat, todo.Time, null, todo.Meeting);
+                todos[i] = new TodoItem(
+                    todo.Id, todo.Text, to, todo.Created, null, todo.Repeat, todo.Time, null, todo.Meeting, todo.Active, todo.Priority);
             }
         }
 
         Write(todos);
-        return due.Select(t => new TodoItem(t.Id, t.Text, to, t.Created, null, t.Repeat, t.Time, null, t.Meeting)).ToList();
+        return due.Select(t => new TodoItem(t.Id, t.Text, to, t.Created, null, t.Repeat, t.Time, null, t.Meeting, t.Active, t.Priority))
+            .ToList();
     }
 
     /// <summary>
     /// Ties the open todo with <paramref name="id"/> to <paramref name="link"/> in one read and one write: sets
     /// <see cref="TodoItem.Meeting"/>, sets <see cref="TodoItem.Due"/> to <see cref="MeetingLink.Day"/> and clears
-    /// <see cref="TodoItem.Notified"/>, keeping id, text, created, repeat and time, and returns it. Returns <c>null</c>
-    /// (and writes nothing) when no open todo has that id. Throws <see cref="TodoStoreException"/> (and writes nothing)
-    /// if the file can't be read.
+    /// <see cref="TodoItem.Notified"/>, keeping id, text, created, repeat, time, active and priority, and returns it.
+    /// Returns <c>null</c> (and writes nothing) when no open todo has that id. Throws <see cref="TodoStoreException"/>
+    /// (and writes nothing) if the file can't be read.
     /// </summary>
     public TodoItem? Tie(Guid id, MeetingLink link)
     {
@@ -379,15 +396,62 @@ internal sealed class TodoStore
         }
 
         TodoItem open = todos[index];
-        TodoItem tied = new TodoItem(open.Id, open.Text, link.Day, open.Created, null, open.Repeat, open.Time, null, link);
+        TodoItem tied = new TodoItem(
+            open.Id, open.Text, link.Day, open.Created, null, open.Repeat, open.Time, null, link, open.Active, open.Priority);
         todos[index] = tied;
         Write(todos);
         return tied;
     }
 
     /// <summary>
+    /// Marks the open todo with <paramref name="id"/> active or not (job 657) in one read and one write, keeping every
+    /// other field, and returns it. Returns <c>null</c> (and writes nothing) when no open todo has that id; returns
+    /// the todo and writes nothing when it already has that value. Throws <see cref="TodoStoreException"/> (and writes
+    /// nothing) if the file can't be read.
+    /// </summary>
+    public TodoItem? SetActive(Guid id, bool active) =>
+        Change(id, open => open.Active == active ? null : new TodoItem(
+            open.Id, open.Text, open.Due, open.Created, null, open.Repeat, open.Time, open.Notified, open.Meeting, active, open.Priority));
+
+    /// <summary>
+    /// Sets the priority of the open todo with <paramref name="id"/> (<c>null</c>: normal; job 657) like
+    /// <see cref="SetActive"/>: one read and one write, every other field kept, <c>null</c> for an unknown or done id,
+    /// no write when the value is the same.
+    /// </summary>
+    public TodoItem? SetPriority(Guid id, TodoPriority? priority) =>
+        Change(id, open => open.Priority == priority ? null : new TodoItem(
+            open.Id, open.Text, open.Due, open.Created, null, open.Repeat, open.Time, open.Notified, open.Meeting, open.Active, priority));
+
+    /// <summary>
+    /// Replaces the open todo with <paramref name="id"/> by what <paramref name="change"/> gives under the lock and
+    /// writes the list (archive step included). <paramref name="change"/> returns <c>null</c> when nothing changes:
+    /// then nothing is written and the todo is returned as it is. <c>null</c> (no write) when no open todo has the id.
+    /// </summary>
+    private TodoItem? Change(Guid id, Func<TodoItem, TodoItem?> change)
+    {
+        using FileStream? held = LockIfRootExists();
+        List<TodoItem> todos = Read();
+        int index = todos.FindIndex(t => t.Id == id && t.Done is null);
+        if (index < 0)
+        {
+            return null;
+        }
+
+        TodoItem open = todos[index];
+        if (change(open) is not { } changed)
+        {
+            return open;
+        }
+
+        todos[index] = changed;
+        Write(todos);
+        return changed;
+    }
+
+    /// <summary>
     /// Stores the ids <see cref="List"/> would return when some todo has no stored, non-empty, unique id: writes
-    /// the list once, in file order with the same text, due, created, done, repeat, time and notified, and returns <c>true</c>. Returns
+    /// the list once, in file order with the same text, due, created, done, repeat, time, notified, meeting, status
+    /// and priority, and returns <c>true</c>. Returns
     /// <c>false</c> and writes nothing when every id is already stored, the file is missing, or it can't be read,
     /// parsed or written (an unreadable file is never touched; the next <see cref="List"/> reports it). Never throws
     /// for those.
@@ -455,7 +519,13 @@ internal sealed class TodoStore
 
     /// <summary>A new open todo with an id no todo in <paramref name="todos"/> has and the clock's time.</summary>
     private TodoItem NewTodo(
-        List<TodoItem> todos, string text, DateOnly due, TodoRepeat? repeat, TimeOnly? time, MeetingLink? meeting)
+        List<TodoItem> todos,
+        string text,
+        DateOnly due,
+        TodoRepeat? repeat,
+        TimeOnly? time,
+        MeetingLink? meeting,
+        TodoPriority? priority = null)
     {
         Guid id = newId();
         while (id == Guid.Empty || todos.Any(t => t.Id == id))
@@ -464,7 +534,14 @@ internal sealed class TodoStore
         }
 
         return new TodoItem(
-            id, text, due, DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc), repeat: repeat, time: time, meeting: meeting);
+            id,
+            text,
+            due,
+            DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc),
+            repeat: repeat,
+            time: time,
+            meeting: meeting,
+            priority: priority);
     }
 
     /// <summary><see cref="TodoInput.NextDue"/>, or <c>false</c> at the end of the calendar (no next todo then).</summary>
@@ -666,8 +743,36 @@ internal sealed class TodoStore
                 meeting = ReadMeeting(storedMeeting) ?? throw new TodoStoreException($"Can't read {fileName}.");
             }
 
+            // Job 657: status is "active" or absent/null, priority "high", "low" or absent/null; anything else is
+            // unreadable.
+            if (item.Status is not null && item.Status != ActiveStatus)
+            {
+                throw new TodoStoreException($"Can't read {fileName}.");
+            }
+
+            TodoPriority? priority = null;
+            if (item.Priority is { } storedPriority)
+            {
+                if (!TodoPriorities.TryParseStored(storedPriority, out TodoPriority parsedPriority))
+                {
+                    throw new TodoStoreException($"Can't read {fileName}.");
+                }
+
+                priority = parsedPriority;
+            }
+
             todos.Add(new TodoItem(
-                id, item.Text!, item.Due!.Value, created, AsUtc(item.Done), repeat, time, AsUtc(item.Notified), meeting));
+                id,
+                item.Text!,
+                item.Due!.Value,
+                created,
+                AsUtc(item.Done),
+                repeat,
+                time,
+                AsUtc(item.Notified),
+                meeting,
+                item.Status is not null,
+                priority));
         }
 
         return todos;
@@ -843,6 +948,8 @@ internal sealed class TodoStore
                         Title = meeting.Title,
                     },
                     JsonOptions) : null,
+                Status = t.Active ? ActiveStatus : null,
+                Priority = t.Priority?.Stored(),
             })
             .ToList();
         string json = JsonSerializer.Serialize(items, JsonOptions) + "\n";
@@ -920,6 +1027,21 @@ internal sealed class TodoStore
         /// </summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public JsonElement? Meeting { get; set; }
+
+        /// <summary>
+        /// <c>active</c> for a todo being worked on (job 657); left out otherwise, so a list without active todos is
+        /// written as before. Any other value (<c>"open"</c>, <c>"Active"</c>, a number, an object) makes the file
+        /// unreadable; null reads as absent.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Status { get; set; }
+
+        /// <summary>
+        /// <c>high</c> or <c>low</c> (<see cref="TodoPriorities.Stored"/>, job 657); left out for normal priority. Any
+        /// other value (<c>"normal"</c>, <c>"HIGH"</c>, a number) makes the file unreadable; null reads as absent.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Priority { get; set; }
     }
 
     /// <summary>The JSON shape of a stored meeting, in written order.</summary>

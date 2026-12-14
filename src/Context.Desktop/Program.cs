@@ -11,7 +11,8 @@ namespace Context;
 /// page's editor is reached only through <see cref="EditorInterop"/>, a newer build through <see cref="StartupUpdate"/>,
 /// the OS default editor through <see cref="ShellNoteLauncher"/>, system notifications through
 /// <see cref="SystemNotifier"/>, the OS key store for sensitive notes through
-/// <see cref="IKeyStore"/>, unexpected errors through <see cref="CrashLog"/>.
+/// <see cref="IKeyStore"/>, unexpected errors through <see cref="CrashLog"/>; the graph it opens through
+/// <see cref="GraphStart"/> (job 666).
 /// </summary>
 internal static class Program
 {
@@ -76,17 +77,18 @@ internal static class Program
             return new UnsupportedKeyStore();
         }
 
-        // The shared Suite Pro licence item (job 367): the Keychain or the Credential Manager; other systems have none.
-        static ILicenceStore LicenceStore()
+        // A Pro licence item (job 367): the Keychain or the Credential Manager; other systems have none. Job 634: the
+        // Context Pro item, and the old licence item the key is moved from once at start.
+        static ILicenceStore LicenceStore(string macService, string windowsTarget)
         {
             if (OperatingSystem.IsWindows())
             {
-                return new WindowsLicenceStore();
+                return new WindowsLicenceStore(windowsTarget);
             }
 
             if (OperatingSystem.IsMacOS())
             {
-                return new MacLicenceStore(Environment.ProcessPath);
+                return new MacLicenceStore(macService, Environment.ProcessPath);
             }
 
             return new UnsupportedLicenceStore();
@@ -112,6 +114,19 @@ internal static class Program
             }
 
             return null;
+        }
+
+        // Job 663: the running app's icon with the bookmark in the theme's accent: the Dock icon on macOS, else the
+        // window icon from <app folder>/.desktop (job 666: next to the open requests, whatever graph is open; a graph
+        // switch restarts the app). It reaches the window through the getter once the window exists.
+        static IAppIcon RunningIcon(string root, Func<PhotinoWindow?> window, (IconImage Base, IconImage Bookmark)? layers)
+        {
+            if (OperatingSystem.IsMacOS())
+            {
+                return new MacDockIcon(window, layers);
+            }
+
+            return new WindowAppIcon(root, OperatingSystem.IsWindows(), window, layers);
         }
 
         // Each hotkey with its own id (job 282), so the screenshot and the command bar presses stay apart.
@@ -168,25 +183,20 @@ internal static class Program
             return new NoTitleBar();
         }
 
-        // The installed Times command (job 282): the .NET tool's `tm` in ~/.dotnet/tools, else on PATH.
-        static string? TimesCommand() => TimesExecutable.Find(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            Environment.GetEnvironmentVariable("PATH"),
-            OperatingSystem.IsWindows(),
-            File.Exists);
+        // Job 666: the graph is the saved choice of <app folder>/graphs.json (no flag, no variable), checked before any
+        // store is built. The crash log, the running lock, the open requests and the update log stay in the app folder.
+        string appFolder = NoteStore.DefaultFolder();
+        GraphRegistry graphs = new GraphRegistry(appFolder);
+        GraphStart graphStart = new GraphStart(graphs);
+        GraphResolution first = graphStart.TryOpen();
+        bool openedAtOnce = first.Kind == GraphResolveKind.Opened && first.Root is not null;
+        PhotinoGraphPrompt graphPrompt = new PhotinoGraphPrompt(openedAtOnce);
 
-        string folder = NoteStore.DefaultFolder();
-        NoteStore notes = new NoteStore(folder);
-        TagIndex index = new TagIndex(folder);
-        TodoStore todos = new TodoStore(folder);
-        CalendarStore calendar = new CalendarStore(folder, TimeZoneInfo.Local);
-        CalendarLink calendarLink = new CalendarLink(folder);
         using SocketsHttpHandler http = new SocketsHttpHandler
         {
             AllowAutoRedirect = true,
             MaxAutomaticRedirections = 5,
         };
-        CalendarFeed feed = new CalendarFeed(folder, calendarLink, http, () => DateTime.UtcNow);
 
         // Page titles for pasted links (job 244, only when the setting is on): a handler of its own, without cookies or
         // credentials, so nothing of the calendar feed's is shared; each fetch is cut off after 3 s.
@@ -199,29 +209,21 @@ internal static class Program
         };
         PageTitleFetcher pageTitles = new PageTitleFetcher(titleHttp, TimeSpan.FromSeconds(3));
         SensitiveSession session = new SensitiveSession(() => DateTime.UtcNow);
-        string? timesFolder = TimesFolder.Resolve(Environment.GetEnvironmentVariable(TimesFolder.VariableName));
-        DesktopState state = new DesktopState(
-            notes, todos, index, calendar, feed, Today, () => DateTime.UtcNow, KeyStore(), session, calendarLink, Outlook(),
-            pageTitles: pageTitles, timesFolder: timesFolder, timesCommand: TimesCommand,
-            pro: Pro.ForBuild(LicenceStore()),
-            activationFile: new LicenceActivationFile(LicenceActivationFile.DefaultFolder(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData))));
-        // The Times runner (job 282): the command bar's one-shots and /meeting's booking (job 381); no shell, 10 s timeout.
-        TimesProcessRunner timesRunner = new TimesProcessRunner(TimesCommand, TimeSpan.FromSeconds(10));
-        DesktopActions actions = new DesktopActions(
-            notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,
-            timesFolder, new SystemNotifier(),
-            ScreenCapture(folder), new ShellUrlLauncher(), timesRunner);
+
+        // The graph's state and actions exist once its stores are built (at once, or after the start-up prompt); the
+        // page asks for them only then (App shows Main only after the prompt opened).
+        GraphData? data = null;
 
         PhotinoBlazorAppBuilder builder = PhotinoBlazorAppBuilder.CreateDefault(args);
-        builder.Services.AddSingleton(state);
+        builder.Services.AddSingleton(_ => data?.State ?? throw new InvalidOperationException("The graph is not open."));
         builder.Services.AddSingleton(crashLog);
         if (crashHint is not null)
         {
             builder.Services.AddSingleton(crashHint);
         }
 
-        builder.Services.AddSingleton(actions);
+        builder.Services.AddSingleton(_ => data?.Changes ?? throw new InvalidOperationException("The graph is not open."));
+        builder.Services.AddSingleton(graphPrompt);
         // Job 396: what this start's update check found, shown in Settings' Version section.
         UpdateStatus updateStatus = new UpdateStatus();
         builder.Services.AddSingleton(updateStatus);
@@ -235,6 +237,7 @@ internal static class Program
         PhotinoWindow? window = null;
         CloseGuard closeGuard = new CloseGuard(() => window?.Invoke(() => window.Close()));
         builder.Services.AddSingleton(closeGuard);
+        builder.Services.AddSingleton(RunningIcon(appFolder, () => window, AppIcon.Layers(AppContext.BaseDirectory)));
         PhotinoFileDialog dialog = new PhotinoFileDialog();
         builder.Services.AddSingleton<IFileDialog>(dialog);
         // The command bar's way into Main (job 282): Main registers its runner for todo, note and capture lines.
@@ -254,7 +257,7 @@ internal static class Program
         const bool DevTools = false;
 #endif
         app.MainWindow
-            .SetTitle("Context")
+            .SetTitle(GraphStart.Title(openedAtOnce ? first.Name ?? GraphRegistry.DefaultName : GraphRegistry.DefaultName))
             .SetSize(1100, 750)
             .SetGrantBrowserPermissions(false)
             .SetDevToolsEnabled(DevTools);
@@ -298,74 +301,149 @@ internal static class Program
         });
         using Timer idle = new Timer(_ => session.Tick(), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
 
-        // Old "- [ ]" note todos become "- { }" once per data folder (job 329), then every box its Logseq keyword (job
-        // 602), before the todo migrate, the watcher and the first refresh, so the first index sync already sees them as
-        // todos; Main shows the result.
-        actions.ConvertTodoMarkers().GetAwaiter().GetResult();
+        // Builds the graph's stores, state and actions and starts its timers and watchers (everything but the hotkeys,
+        // which StartHotkeys registers on the window's thread).
+        GraphData StartData(GraphResolution graph)
+        {
+            string folder = graph.Root ?? appFolder;
+            NoteStore notes = new NoteStore(folder);
+            TagIndex index = new TagIndex(folder);
+            TodoStore todos = new TodoStore(folder);
+            CalendarStore calendar = new CalendarStore(folder, TimeZoneInfo.Local);
+            CalendarLink calendarLink = new CalendarLink(folder);
+            CalendarFeed feed = new CalendarFeed(folder, calendarLink, http, () => DateTime.UtcNow);
+            DesktopState state = new DesktopState(
+                notes, todos, index, calendar, feed, Today, () => DateTime.UtcNow, KeyStore(), session, calendarLink, Outlook(),
+                pageTitles: pageTitles,
+                pro: Pro.ForBuild(LicenceStore(LicenceStoreNames.MacService, LicenceStoreNames.WindowsTarget)),
+                activationFile: new LicenceActivationFile(LicenceActivationFile.DefaultFolder(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData))),
+                oldLicenceStore: LicenceStore(LicenceStoreNames.OldMacService, LicenceStoreNames.OldWindowsTarget))
+            {
+                Graphs = graphs,
+                ActiveGraph = graph.Name ?? GraphRegistry.DefaultName,
+            };
+            DesktopActions actions = new DesktopActions(
+                notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,
+                new SystemNotifier(), ScreenCapture(folder), new ShellUrlLauncher());
+            GraphData started = new GraphData(state, actions);
 
-        // Job 343's "#!d" decision markers become "!d <prefix>-<n>" once per data folder (job 349), before the first
-        // refresh and the first numbering; the old bytes of each rewritten note are kept as a version.
-        actions.MigrateDecisions().GetAwaiter().GetResult();
+            // Job 634: a licence in the old licence item moves to the Context Pro item once, before the app shows, so
+            // nobody activates again; a failure keeps the old item and the app starts as usual.
+            actions.MovePro().GetAwaiter().GetResult();
 
-        // Job 349: the clash lines Main shows; a clash stored by another process is found here.
-        state.CheckDecisionClashes();
+            // Old "- [ ]" note todos become "- { }" once per data folder (job 329), then every box its Logseq keyword
+            // (job 602), before the todo migrate, the watcher and the first refresh, so the first index sync already sees
+            // them as todos; Main shows the result.
+            actions.ConvertTodoMarkers().GetAwaiter().GetResult();
 
-        // Todos stored without a usable id get their derived ids written once, before the watcher and the first
-        // refresh; an unreadable file is left alone and shows as unreadable.
-        todos.Migrate();
+            // Job 343's "#!d" decision markers become "!d <prefix>-<n>" once per data folder (job 349), before the first
+            // refresh and the first numbering; the old bytes of each rewritten note are kept as a version.
+            actions.MigrateDecisions().GetAwaiter().GetResult();
 
-        // The two automatic writes, always through DesktopActions. Once now, then on their own timer (never from
-        // DesktopState, the watcher or Tick): the day's end (Times' worked hours into the daily note at a leaving, and
-        // the due todos moved once a day, see DayEnd.AutoClose), and once it has finished, the morning briefing
-        // (written once a day at the first Times arrival or a weekday start, see Briefing.ShouldCreate).
-        static Task AutoWrites(DesktopActions actions) =>
-            actions.AutoDayEnd().ContinueWith(_ => actions.AutoBriefing(), TaskScheduler.Default).Unwrap();
+            // Job 349: the clash lines Main shows; a clash stored by another process is found here.
+            state.CheckDecisionClashes();
 
-        // The timed-todo reminders, also through DesktopActions: once now, before the automatic writes (so a todo whose
-        // time passed while the app was closed shows at start), then on their own timer, half an interval after the
-        // day-end timer so the two rarely meet (a call refused as busy is retried on the next tick). Between them, once
-        // at start only, today's daily note is made sure of (created when missing) and offered to Main, which opens it
-        // while nothing else is shown.
-        _ = actions.AutoReminders()
-            .ContinueWith(_ => actions.AutoOpenToday(), TaskScheduler.Default).Unwrap()
-            .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap();
-        using Timer dayEnd = new Timer(
-            _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval);
-        using Timer reminders = new Timer(
-            _ => _ = actions.AutoReminders(), null, DesktopActions.ReminderInterval / 2, DesktopActions.ReminderInterval);
+            // Todos stored without a usable id get their derived ids written once, before the watcher and the first
+            // refresh; an unreadable file is left alone and shows as unreadable.
+            todos.Migrate();
 
-        using DataWatcher watcher = new DataWatcher(folder, state);
-        watcher.Start();
+            // The automatic write, always through DesktopActions. Once now, then on its own timer (never from
+            // DesktopState, the watcher or Tick): the morning briefing (written once a day at a weekday start, see
+            // Briefing.ShouldCreate).
+            static Task AutoWrites(DesktopActions actions) => actions.AutoBriefing();
 
-        // Work item pages from the command line (job 280): while the app runs it holds <root>/.desktop/running.lock open
-        // (taken at start, see DesktopStartup), so `context item <n> --open` knows not to start a second copy and only
-        // leaves its request, which this watcher reads, deletes and hands to the actions (Main then opens the page). When
-        // the lock can't be taken the app runs without it; the command line then starts the app again, which only brings
-        // it to the front on macOS. A show request from a second copy on Windows (job 315) brings this window to the front.
-        using OpenRequestWatcher openRequests = new OpenRequestWatcher(folder);
-        openRequests.ItemRequested += item => _ = actions.OpenRequestedItem(item);
-        openRequests.ShowRequested += () => BringToFront(app.MainWindow);
-        openRequests.Start();
+            // The timed-todo reminders, also through DesktopActions: once now, before the automatic writes (so a todo
+            // whose time passed while the app was closed shows at start), then on their own timer, half an interval after
+            // the briefing timer so the two rarely meet (a call refused as busy is retried on the next tick). Between
+            // them, once at start only, today's daily note is made sure of (created when missing) and offered to Main,
+            // which opens it while nothing else is shown.
+            _ = actions.AutoReminders()
+                .ContinueWith(_ => actions.AutoOpenToday(), TaskScheduler.Default).Unwrap()
+                .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap();
+            _ = started.Own(new Timer(
+                _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval));
+            _ = started.Own(new Timer(
+                _ => _ = actions.AutoReminders(), null, DesktopActions.ReminderInterval / 2, DesktopActions.ReminderInterval));
 
-        // Screenshots into the inbox (job 260): the watched folder from the settings page follows every state change, and
-        // on macOS Control+Option+Shift+S opens the area picker. Both write only through the actions.
-        using ScreenshotFolderWatcher screenshots = new ScreenshotFolderWatcher(
-            new SettingsStore(folder), state, (path, lastTry) => actions.ImportScreenshot(path, lastTry));
-        screenshots.Start();
-        IGlobalHotkey? hotkey = Hotkey(GlobalHotkeys.KeyS, GlobalHotkeys.ScreenshotModifiers, GlobalHotkeys.ScreenshotId);
-        using ScreenshotHotkey? screenshotHotkey =
-            hotkey is null ? null : new ScreenshotHotkey(hotkey, () => actions.CaptureScreenshot());
-        _ = screenshotHotkey?.Register();
+            DataWatcher watcher = started.Own(new DataWatcher(folder, state));
+            watcher.Start();
 
-        // The command bar (job 282): on macOS Control+Option+Space opens a small window that runs Times one-shots
-        // (`tm <words>`, no shell, 10 s timeout) or Context's todo, note and capture lines through Main's hook.
-        PhotinoCommandBarWindow commandBar = new PhotinoCommandBarWindow(
-            app.MainWindow,
-            () => new CommandBarHost(timesRunner, commandBarContext, () => TimesProjects.Read(timesFolder), Task.Delay));
-        IGlobalHotkey? barHotkey = Hotkey(GlobalHotkeys.KeySpace, GlobalHotkeys.CommandBarModifiers, GlobalHotkeys.CommandBarId);
-        using CommandBarHotkey? commandBarHotkey = barHotkey is null ? null : new CommandBarHotkey(barHotkey, commandBar);
-        _ = commandBarHotkey?.Register();
-        _ = state.Refresh();
+            // Work item pages from the command line (job 280): while the app runs it holds <app folder>/.desktop/
+            // running.lock open (taken at start, see DesktopStartup), so `context item <n> --open` knows not to start a
+            // second copy and only leaves its request, which this watcher reads, deletes and hands to the actions (Main
+            // then opens the page). Job 666: the request lives in the app folder whatever graph is open; the command line
+            // only leaves one for the saved graph. When the lock can't be taken the app runs without it; the command line
+            // then starts the app again, which only brings it to the front on macOS. A show request from a second copy
+            // on Windows (job 315) brings this window to the front.
+            OpenRequestWatcher openRequests = started.Own(new OpenRequestWatcher(appFolder));
+            openRequests.ItemRequested += item => _ = actions.OpenRequestedItem(item);
+            openRequests.ShowRequested += () => BringToFront(app.MainWindow);
+            openRequests.Start();
+
+            // Screenshots into the inbox (job 260): the watched folder from the settings page follows every state
+            // change. Writes go only through the actions.
+            ScreenshotFolderWatcher screenshots = started.Own(new ScreenshotFolderWatcher(
+                new SettingsStore(folder), state, (path, lastTry) => actions.ImportScreenshot(path, lastTry)));
+            screenshots.Start();
+            return started;
+        }
+
+        // On macOS Control+Option+Shift+S opens the screenshot area picker (job 260), and Control+Option+Space the command
+        // bar (job 282), a small window that runs Context's todo, note and capture lines through Main's hook. Registered
+        // on the window's thread.
+        void StartHotkeys(GraphData started, DesktopActions actions)
+        {
+            IGlobalHotkey? hotkey = Hotkey(GlobalHotkeys.KeyS, GlobalHotkeys.ScreenshotModifiers, GlobalHotkeys.ScreenshotId);
+            ScreenshotHotkey? screenshotHotkey =
+                hotkey is null ? null : started.Own(new ScreenshotHotkey(hotkey, () => actions.CaptureScreenshot()));
+            _ = screenshotHotkey?.Register();
+
+            PhotinoCommandBarWindow commandBar = new PhotinoCommandBarWindow(
+                app.MainWindow,
+                () => new CommandBarHost(commandBarContext, Task.Delay));
+            IGlobalHotkey? barHotkey = Hotkey(GlobalHotkeys.KeySpace, GlobalHotkeys.CommandBarModifiers, GlobalHotkeys.CommandBarId);
+            CommandBarHotkey? commandBarHotkey = barHotkey is null ? null : started.Own(new CommandBarHotkey(barHotkey, commandBar));
+            _ = commandBarHotkey?.Register();
+            _ = started.State.Refresh();
+        }
+
+        if (openedAtOnce)
+        {
+            data = StartData(first);
+            StartHotkeys(data, data.Changes);
+        }
+        else
+        {
+            // Job 666: the saved graph can't be opened. The window shows the prompt (GraphPromptView); its answer is
+            // waited for on a pool thread, never the window's. Open default saves default and starts on it; Quit closes the
+            // window with nothing written.
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    GraphResolution? chosen = graphStart.Ask(first, graphPrompt);
+                    if (chosen is null)
+                    {
+                        app.MainWindow.Invoke(() => app.MainWindow.Close());
+                        return;
+                    }
+
+                    GraphData started = StartData(chosen);
+                    data = started;
+                    app.MainWindow.Invoke(() =>
+                    {
+                        app.MainWindow.SetTitle(GraphStart.Title(chosen.Name ?? GraphRegistry.DefaultName));
+                        StartHotkeys(started, started.Changes);
+                        graphPrompt.Open();
+                    });
+                }
+                catch (Exception e)
+                {
+                    crashLog.Write("graph-start", e);
+                }
+            });
+        }
 
         // Installed Windows copies only: look for a newer build in the background; it is put in place after exit.
         // Job 396: every start's outcome becomes one line in <data folder>/.logs/update.log and shows in Settings.
@@ -381,5 +459,52 @@ internal static class Program
         _ = update.Start();
         app.Run();
         crashLog.End();
+        data?.Dispose();
+    }
+
+    /// <summary>The open graph's state and actions and what its start owns (timers, watchers, hotkeys), disposed at exit.</summary>
+    private sealed class GraphData : IDisposable
+    {
+        private readonly object gate = new();
+        private readonly Stack<IDisposable> owned = new();
+
+        public GraphData(DesktopState state, DesktopActions changes)
+        {
+            State = state;
+            Changes = changes;
+        }
+
+        public DesktopState State { get; }
+
+        /// <summary>The graph's <see cref="DesktopActions"/>.</summary>
+        public DesktopActions Changes { get; }
+
+        public T Own<T>(T item)
+            where T : IDisposable
+        {
+            lock (gate)
+            {
+                owned.Push(item);
+            }
+
+            return item;
+        }
+
+        public void Dispose()
+        {
+            while (true)
+            {
+                IDisposable? item;
+                lock (gate)
+                {
+                    if (!owned.TryPop(out item))
+                    {
+                        return;
+                    }
+                }
+
+                item.Dispose();
+            }
+        }
     }
 }

@@ -30,11 +30,12 @@ Every factory agent reads this file before working on Context. Keep it short and
   (`https://<host>/…`); never echo it, put it in another file or render an exception message that could hold it. The
   desktop's rule for it is under **Desktop rules** below; the feed is in [docs/views.md](docs/views.md).
 - **New features are desktop-only.** Don't add a CLI command (or a new CLI option) for a new feature unless its story
-  asks for one, for example because Times or a script needs it. The commands below stay and keep working; a feature
+  asks for one, for example because another app or a script needs it. The commands below stay and keep working; a feature
   that changes what one of them prints or does updates it and its tests.
 - **Stack:** .NET 10 (`net10.0`), C# with nullable reference types and implicit usings on. `Microsoft.Data.Sqlite`
   10.0.14 for `context.db` (referenced by `Context.Core` only; it reaches the command-line tool and the desktop
-  through the project reference). The command-line tool has no package of its own. Tests: xUnit.
+  through the project reference). The command-line tool's only package is `ModelContextProtocol.Core` 2.4.1
+  (Apache-2.0, the official MCP SDK for `context mcp`, see [docs/mcp.md](docs/mcp.md)). Tests: xUnit.
   Desktop: `Photino.Blazor` 4.0.13 (Apache-2.0; Blazor in the OS web view: WebView2 / WKWebView), `Context.Desktop`
   only; its tests use `bunit` 2.13.3 and `Jint` 4.17.0 (BSD-2, test project only; runs the editor bundle).
   The desktop tests pin `Microsoft.Extensions.Validation` 10.0.16 directly (security fix GHSA-rqwp-67g9-2w53 of
@@ -85,12 +86,16 @@ Every factory agent reads this file before working on Context. Keep it short and
 - **Desktop rules:** the Core writing calls (`Create`, `Save`, `SaveIfUnchanged`, `Add`, `Complete` (also
   `NoteTodos.Complete`), `Set`, `Clear`, `Delete`, `Rename`, `CreateChild`, `Move`, `MoveWithNote`, `RemoveUnlinked`
   (`NoteAttachments`), `ClearCache`, `Capture` (`Inbox.Capture`), `MarkNotified` (named only in `TodoStore.cs` and
-  `DesktopActions.cs`), `Snooze` (`InboxTriage.Snooze`; `InboxTriage.Remove` is checked on its own, since components
-  remove from their own lists), `Ensure` (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note
-  history (`Keep`, `RemoveHistory`, `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is
-  allowed), `CreateWithText` (`CreateNoteFromTemplate`), the day's end (`CloseDay`, `RefreshWorked`, `RefreshStandup`,
-  `MoveTodos`, `AutoClose`, `MoveDue`, `SaveDayEnd`), and for sensitive notes `Seal`, `AddRecipient`,
-  `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`) appear only in `DesktopActions.cs` (exemptions:
+  `DesktopActions.cs`), `SetActive`, `SetPriority` (the todo's status and priority), `Snooze` (`InboxTriage.Snooze`;
+  `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure`
+  (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note history (`Keep`, `RemoveHistory`,
+  `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText`
+  (`CreateNoteFromTemplate`), `ImportGraph`
+  (`LogseqImport`), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
+  notes `Seal`, `AddRecipient`,
+  `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`, and for graphs (job 666) `GraphRegistry`'s `Register`,
+  `Unregister` and `SaveChoice`) appear only in `DesktopActions.cs` (exemptions: `GraphStart.cs`'s one
+  `SaveChoice(GraphRegistry.DefaultName)` for `Open default`,
   `DotNetObjectReference.Create(` once in `EditorInterop.cs`, `ECDiffieHellman.Create(` in `SealedNote.cs`,
   `WindowsKeyStore.cs`, whose .NET calls change the certificate store and which names no Core store, `File.`,
   `Directory.` or `Path.`, and (PR #7) the editor file layer, which writes only for `DesktopActions`:
@@ -100,13 +105,13 @@ Every factory agent reads this file before working on Context. Keep it short and
   `CalendarFeed.Fetch`, as on the command line).
   `DesktopActions` is named only by `.razor` files, `Program.cs` and `StateComponent`, never by `DesktopState`,
   `DataWatcher` or `DesktopSnapshot`, so nothing writes on render, refresh, the watcher or the tick. The named
-  exception: `Program.cs`'s `AutoWrites` (once at start and in the day-end timer) calls `DesktopActions.AutoDayEnd()`
-  and then `DesktopActions.AutoBriefing()`, `DesktopActions.AutoReminders()` runs once at start before `AutoWrites`
-  and on its own timer every `ReminderInterval` (30 s, first after half of it, so it doesn't collide with the day-end
+  exception: `Program.cs`'s `AutoWrites` (once at start and in the briefing timer) calls only
+  `DesktopActions.AutoBriefing()` (nothing ends the day by itself), `DesktopActions.AutoReminders()` runs once at start before `AutoWrites`
+  and on its own timer every `ReminderInterval` (30 s, first after half of it, so it doesn't collide with the briefing
   timer), and `DesktopActions.AutoOpenToday()` runs once at start after the first `AutoReminders()` and before the
   first `AutoWrites` (it creates today's daily note when missing); these are the only methods `Program.cs` calls on
-  the actions and named by no other `.cs` or `.razor` file, so the automatic writes (the day's end, the morning
-  briefing and today's note at start) still write only through `DesktopActions.cs`; `Briefing.Ensure`,
+  the actions and named by no other `.cs` or `.razor` file, so the automatic writes (the morning briefing and
+  today's note at start) still write only through `DesktopActions.cs`; `Briefing.Ensure`,
   `DesktopState.OfferBriefing` and `DesktopState.OfferStartNote` are called only there.
   In `.razor` files every `@code` method that calls `Actions.` is bound by an event attribute in the same file
   (`@on<event>=` on an element or an `On<Event>=` callback parameter on a component), is no lifecycle method
@@ -120,12 +125,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   store or actions), built in `Program.cs` on `NoteStore.DefaultFolder()`; no test references `VelopackUpdateSource`
   (tests use `FakeUpdateSource`, never the network).
   **Launcher rule:** `Process` / `System.Diagnostics` appear only in `ShellNoteLauncher.cs`, `ShellUrlLauncher.cs`,
-  `SystemNotifier.cs`, `MacScreenCapture.cs` and `TimesProcessRunner.cs` (in Core), each named only in itself and in
-  `Program.cs` (the runner in both the desktop's and the command line's `Program.cs`, and in its own
-  `TimesProcessRunnerTests` in `Context.Tests`, Unix-only temp `tm` scripts, plus `WorkItemSourceTests`, which reads
-  its source; every other test uses `FakeTimesRunner`, in `Context.Tests` and linked into `Context.Desktop.Tests`),
-  and outside the desktop only in Core's `GitCommitLog.cs` and `TimesProcessRunner.cs` and the command line's
-  `ProcessDesktopLauncher.cs` (all `ArgumentList` only, never a shell; `WorkItemSourceTests`); no test names
+  `SystemNotifier.cs` and `MacScreenCapture.cs`, each named only in itself and in `Program.cs`, and outside the
+  desktop only in Core's `GitCommitLog.cs` and the command line's `ProcessDesktopLauncher.cs` (all `ArgumentList` only, never a shell; `WorkItemSourceTests`); no test names
   `ProcessDesktopLauncher`; no test names `MacScreenCapture` or `MacGlobalHotkey` (tests use `FakeScreenCapture` and
   `FakeGlobalHotkey`); no test names `SystemNotifier` (tests use `FakeNotifier`, which records `(title, body)` and can
   throw), and the notifier passes the text only as arguments or environment values. The only path `ShellNoteLauncher`
@@ -194,8 +195,10 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/storage.md](docs/storage.md): notes, subpages, templates, attachments and todos on disk.
   - [docs/sensitive-notes.md](docs/sensitive-notes.md): sealed notes: format, keys, recovery, actions, UI, rules.
   - [docs/note-history.md](docs/note-history.md): note versions and the history panel.
-  - [docs/suite-pro.md](docs/suite-pro.md): the Suite Pro licence shared with Times.
+  - [docs/context-pro.md](docs/context-pro.md): the Context Pro licence.
   - [docs/cli.md](docs/cli.md): any `context` command, its output, options and exit codes.
+  - [docs/mcp.md](docs/mcp.md): `context mcp`, the read-only MCP server: tools, `#private` filter, client setup.
+  - [docs/graphs.md](docs/graphs.md): graphs (several data folders): `graphs.json`, precedence, checks, desktop start.
   - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI and the release
     workflow.
   - [docs/layout.md](docs/layout.md): files in the solution, `src/Context.Core/` and `src/Context/`,
@@ -205,10 +208,12 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/desktop-editor.md](docs/desktop-editor.md): the editor bundle: code in notes, code blocks, theme, Jint test
     hooks.
   - [docs/desktop-editing.md](docs/desktop-editing.md): editor, auto save, meeting and daily notes, day end, briefing.
-  - [docs/desktop-pages.md](docs/desktop-pages.md): desktop pages, import/export/share, sidebar, top bar, capture,
-    triage.
+  - [docs/desktop-pages.md](docs/desktop-pages.md): desktop pages, import/export/share, LogSeq import, sidebar, top
+    bar, capture, triage.
   - [docs/desktop-features.md](docs/desktop-features.md): editor extras, sidebar panels, Outlook, Mail digest, paste,
     screenshots, crash log, update.
+  - [docs/journal.md](docs/journal.md): the journal page (`/journal`), Core's `Journal`, its bound files and
+    Outlook reads.
   - [docs/testing.md](docs/testing.md): the test projects, their helpers and the full wait rules.
 
 ## Lessons
@@ -219,3 +224,5 @@ Every factory agent reads this file before working on Context. Keep it short and
 - In tests, wait for an event or state the code reports, never for a fixed time; a time limit only bounds that wait.
 - For a change to how the window looks, run the app and check it in every theme it touches; if you cannot, say so in build.md.
 - When you add or change a file the spec's Scope doesn't name, list it in build.md with one line on why.
+- When a change alters what code does or how it looks, search for comments and doc comments that describe the old behaviour and update them.
+- In a spec, search the tests for every key, selector or rule you change, and list each existing test the change flips in Scope with its new expectation.

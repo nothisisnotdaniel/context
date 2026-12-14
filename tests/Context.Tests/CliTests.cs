@@ -14,12 +14,10 @@ public sealed class CliTests : IDisposable
     private readonly string parent;
     private readonly string root;
     private readonly string outside;
-    private readonly string times;
     private FakeHttpHandler http = FakeHttpHandler.Ok(CalendarFeedTests.Ics);
 
-    // 381: the local time the Cli sees, and the Times runner meeting --book uses (null: no runner given).
+    // 381: the local time the Cli sees.
     private DateTime clock = Now;
-    private FakeTimesRunner? runner = new FakeTimesRunner();
 
     // 614: the wait between two tries to take todos.json's lock (null: the store's own sleep).
     private Action<TimeSpan>? todoLockWait;
@@ -29,7 +27,6 @@ public sealed class CliTests : IDisposable
         parent = Path.Combine(Path.GetTempPath(), "context-cli-" + Guid.NewGuid().ToString("N"));
         root = Path.Combine(parent, "Context");
         outside = Path.Combine(parent, "outside");
-        times = Path.Combine(parent, "Times");
         Directory.CreateDirectory(outside);
     }
 
@@ -52,7 +49,7 @@ public sealed class CliTests : IDisposable
         StringWriter stderr = new StringWriter();
         // 349: a new decision-folder.json gets the prefix ab12 and DecisionFolderGuid, never a random one.
         Queue<int> prefix = new([10, 11, 1, 2]);
-        Cli cli = new Cli(stdout, stderr, root, () => Today, () => clock, http, TimeZoneInfo.Utc, times, timesRunner: runner)
+        Cli cli = new Cli(stdout, stderr, root, () => Today, () => clock, http, TimeZoneInfo.Utc)
         {
             DecisionRandom = _ => prefix.Count > 0 ? prefix.Dequeue() : 0,
             DecisionGuid = () => DecisionFolderGuid,
@@ -119,8 +116,9 @@ public sealed class CliTests : IDisposable
             "capture <text...>", "todos", "todo add <yyyy-MM-dd|today|tomorrow> [HH:mm] <text...>",
             "todo add every <weekday|day|month> <text...>", "todo done <text...>", "notes",
             "note show <name...>", "tags [tag...]", "find <attribute> <value...>",
-            "search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text...>", "current", "review", "new <title...> [--template <name>]", "import <path>",
+            "search [--from yyyy-MM-dd] [--to yyyy-MM-dd] <text...>", "current", "review", "new <title...> [--template <name>]", "import <path>",
             "export <note> <path>", "version", "dayend [today|yyyy-MM-dd]", "decisions [--full] [tag...]", "decisions <reference>",
+            "mcp",
         })
         {
             Assert.Contains($"context {usage} ", result.Out, StringComparison.Ordinal);
@@ -615,8 +613,8 @@ public sealed class CliTests : IDisposable
             new TodoStore(root).List().Select(t => t.Repeat));
         Assert.Equal("2026-10-29\tstretch\n2026-10-29\tpay rent\n2026-11-02\twater plants\n", Run("todos").Out);
         Assert.Equal(
-            "{\"todos\":[{\"due\":\"2026-10-29\",\"time\":null,\"text\":\"stretch\",\"note\":null},{\"due\":\"2026-10-29\",\"time\":null,\"text\":\"pay rent\",\"note\":null},"
-            + "{\"due\":\"2026-11-02\",\"time\":null,\"text\":\"water plants\",\"note\":null}]}\n",
+            "{\"todos\":[{\"due\":\"2026-10-29\",\"time\":null,\"text\":\"stretch\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},{\"due\":\"2026-10-29\",\"time\":null,\"text\":\"pay rent\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},"
+            + "{\"due\":\"2026-11-02\",\"time\":null,\"text\":\"water plants\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"}]}\n",
             Run("todos", "--json").Out);
     }
 
@@ -733,9 +731,9 @@ public sealed class CliTests : IDisposable
             new TodoStore(root).List().Select(t => t.Time));
         Assert.Equal("2026-10-29\tCall Bob\n2026-11-16 09:30\tstandup\n2026-11-16 14:00\tCall Anna\n", Run("todos").Out);
         Assert.Equal(
-            "{\"todos\":[{\"due\":\"2026-10-29\",\"time\":null,\"text\":\"Call Bob\",\"note\":null},"
-            + "{\"due\":\"2026-11-16\",\"time\":\"09:30\",\"text\":\"standup\",\"note\":null},"
-            + "{\"due\":\"2026-11-16\",\"time\":\"14:00\",\"text\":\"Call Anna\",\"note\":null}]}\n",
+            "{\"todos\":[{\"due\":\"2026-10-29\",\"time\":null,\"text\":\"Call Bob\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},"
+            + "{\"due\":\"2026-11-16\",\"time\":\"09:30\",\"text\":\"standup\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},"
+            + "{\"due\":\"2026-11-16\",\"time\":\"14:00\",\"text\":\"Call Anna\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"}]}\n",
             Run("todos", "--json").Out);
     }
 
@@ -792,7 +790,7 @@ public sealed class CliTests : IDisposable
         // decision reference's (349 lists "decisions <reference>").
         string help = string.Join(
             '\n',
-            Run("help").Out.Split('\n').Where(l => !l.StartsWith("context meeting [<n>|<H:mm>|<title...>] [--book] ", StringComparison.Ordinal)
+            Run("help").Out.Split('\n').Where(l => !l.StartsWith("context meeting [<n>|<H:mm>|<title...>] ", StringComparison.Ordinal)
                 && !l.StartsWith("context item <n>", StringComparison.Ordinal)
                 && !l.StartsWith("context decisions <reference>", StringComparison.Ordinal)));
         string text = help + Run("todo").Err + Run("todo", "done").Err;
@@ -1791,72 +1789,45 @@ public sealed class CliTests : IDisposable
         Assert.Equal(string.Empty, result.Err);
     }
 
-    // 379: a day file in Times' entries format: "Work" on #1234 08:00-09:30, then "Code Review" (no item) 09:30-10:00.
-    private void WriteTimesDay(string day)
-    {
-        Directory.CreateDirectory(times);
-        File.WriteAllText(Path.Combine(times, day + ".json"), "{\"entries\":["
-            + "{\"kind\":\"checkpoint\",\"time\":\"08:00\",\"name\":\"Work\",\"workItem\":1234},"
-            + "{\"kind\":\"checkpoint\",\"time\":\"09:30\",\"name\":\"Code\\u0007 Review\"},"
-            + "{\"kind\":\"leaving\",\"time\":\"10:00\"}]}");
-    }
-
-    // 379 AC-10: plain lines stay as they are; --times adds one times row per booking, newest first; --from/--to limit
-    // both (the notes by their date in the zone, UTC here).
+    // 379 AC-10, 632 AC-3: a #<n> query finds the notes mentioning it, and --from/--to limit them (by their date in
+    // the zone, UTC here); no other kind of row is printed.
     [Fact]
-    public void Search_Times_RowsAfterNotes_AndRange()
+    public void Search_WorkItem_NotesOnly_AndRange()
     {
         WriteNote("A", "# A\nfix #1234 today");
         WriteNote("B", "#12345 only");
         File.SetLastWriteTimeUtc(Path.Combine(root, "A.md"), new DateTime(2026, 10, 10, 12, 0, 0, DateTimeKind.Utc));
-        WriteTimesDay("2026-10-05");
-        WriteTimesDay("2026-10-20");
 
         Result plain = Run("search", "#1234");
-        Assert.Equal(0, plain.Code);
-        Assert.Equal("A\t2\tfix #1234 today\n", plain.Out);
-
-        Result withTimes = Run("search", "--times", "#1234");
-        Assert.Equal(0, withTimes.Code);
-        Assert.Equal(string.Empty, withTimes.Err);
-        Assert.Equal(
-            "A\t2\tfix #1234 today\ntimes\t2026-10-20\t#1234\tWork\t1:30\ntimes\t2026-10-05\t#1234\tWork\t1:30\n",
-            withTimes.Out);
-
-        Assert.Equal(
-            "times\t2026-10-20\t\tCode� Review\t0:30\n",
-            Run("search", "--FROM", "2026-10-11", "--times", "--to", "2026-10-31", "review").Out);
-        Assert.Equal(
-            "A\t2\tfix #1234 today\ntimes\t2026-10-05\t#1234\tWork\t1:30\n",
-            Run("search", "--to", "2026-10-10", "--times", "#1234").Out);
+        Assert.Equal((0, "A\t2\tfix #1234 today\n", string.Empty), (plain.Code, plain.Out, plain.Err));
         Assert.Equal("A\t2\tfix #1234 today\n", Run("search", "--from", "2026-10-10", "--to", "2026-10-10", "#1234").Out);
+        Assert.Equal(string.Empty, Run("search", "--from", "2026-10-11", "#1234").Out);
     }
 
-    // 379 AC-10, AC-6: unreadable day files and an unlistable folder are reported after the rows, exit 1.
+    // 632 AC-3: --times is no option any more: it is the start of the searched text, before or after --from/--to.
     [Fact]
-    public void Search_Times_SkippedFile_ReportedAfterRows()
+    public void Search_TimesWord_IsOrdinaryText()
     {
-        WriteNote("A", "nothing");
-        WriteTimesDay("2026-10-05");
-        File.WriteAllText(Path.Combine(times, "2026-10-06.json"), "{ broken");
+        WriteNote("A", "# A\nrun with --times 2 now");
+        WriteNote("B", "nothing here");
 
-        Result result = Run("search", "--times", "#1234");
-
-        Assert.Equal(1, result.Code);
-        Assert.Equal("times\t2026-10-05\t#1234\tWork\t1:30\n", result.Out);
-        Assert.Equal(["Skipped 1 unreadable Times day file(s)."], result.ErrLines);
+        Result first = Run("search", "--times", "2");
+        Assert.Equal((0, "A\t2\trun with --times 2 now\n", string.Empty), (first.Code, first.Out, first.Err));
+        Result after = Run("search", "--from", "2026-01-01", "--times", "2");
+        Assert.Equal((0, "A\t2\trun with --times 2 now\n", string.Empty), (after.Code, after.Out, after.Err));
+        Result trailing = Run("search", "--times", "--from", "2026-10-02");
+        Assert.Equal((0, string.Empty, string.Empty), (trailing.Code, trailing.Out, trailing.Err));
     }
 
     // 379 AC-5, AC-10: a bad date, a missing date, a repeated --from/--to or a start after the end is a usage error
     // before the folder is read.
     [Theory]
-    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>. Run 'context help'.", "--from", "2026-13-01", "abc")]
-    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>. Run 'context help'.", "--to", "1.10.2026", "abc")]
-    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>. Run 'context help'.", "--from")]
-    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>. Run 'context help'.", "--from", "2026-10-01", "--from", "2026-10-02", "abc")]
-    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] [--times] <text>. Run 'context help'.", "--to", "2026-10-01", "--TO", "2026-10-02", "abc")]
+    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] <text>. Run 'context help'.", "--from", "2026-13-01", "abc")]
+    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] <text>. Run 'context help'.", "--to", "1.10.2026", "abc")]
+    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] <text>. Run 'context help'.", "--from")]
+    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] <text>. Run 'context help'.", "--from", "2026-10-01", "--from", "2026-10-02", "abc")]
+    [InlineData("Type: context search [--from yyyy-MM-dd] [--to yyyy-MM-dd] <text>. Run 'context help'.", "--to", "2026-10-01", "--TO", "2026-10-02", "abc")]
     [InlineData("The start date is after the end date. Run 'context help'.", "--from", "2026-10-02", "--to", "2026-10-01", "abc")]
-    [InlineData("Type: context search <text>. Run 'context help'.", "--times", "--from", "2026-10-02")]
     public void Search_BadRange_UsageError_FolderNotRead(string error, params string[] words)
     {
         Result result = Run(["search", .. words]);
@@ -1866,7 +1837,6 @@ public sealed class CliTests : IDisposable
         Assert.Equal(Cli.ExitUsage, result.Code);
         Assert.Equal(2, Cli.ExitUsage);
         Assert.False(Directory.Exists(root));
-        Assert.False(Directory.Exists(times));
     }
 
     [Theory]
@@ -2543,14 +2513,11 @@ public sealed class CliTests : IDisposable
         Assert.Equal(before, Snapshot());
     }
 
-    // 167 AC-5/AC-7, 381 AC-2/AC-10: a zero or overflowing number, --json, --book twice or --book with --json is a
-    // usage error before the folder is read (the other rows of 167 now pick by AC-1/AC-4); help lists meeting.
+    // 167 AC-5/AC-7, 381 AC-2: a zero or overflowing number or --json is a usage error before the folder is read (the
+    // other rows of 167 now pick by AC-1/AC-4); help lists meeting.
     [Theory]
     [InlineData("meeting", "0")]
     [InlineData("meeting", "00")]
-    [InlineData("meeting", "0", "--book")]
-    [InlineData("meeting", "--book", "--book")]
-    [InlineData("meeting", "--BOOK", "Review", "--book")]
     [InlineData("meeting", "--book", "--json")]
     [InlineData("--json", "meeting", "Review", "--book")]
     [InlineData("meeting", "--json")]
@@ -2569,7 +2536,7 @@ public sealed class CliTests : IDisposable
     {
         Assert.Contains(
             Run("help").Out.Split('\n'),
-            l => l.StartsWith("context meeting [<n>|<H:mm>|<title...>] [--book] ", StringComparison.Ordinal));
+            l => l.StartsWith("context meeting [<n>|<H:mm>|<title...>] ", StringComparison.Ordinal));
     }
 
     // 381 ----------------------------------------------------------------------------------------
@@ -2589,17 +2556,6 @@ public sealed class CliTests : IDisposable
 
     private static string TitleLine(Result result) =>
         result.Out.Split('\n').Single(l => l.StartsWith("- Title: ", StringComparison.Ordinal))["- Title: ".Length..];
-
-    private void WriteQuicklist() =>
-        WriteFile(
-            Path.Combine(times, TimesProjects.FileName),
-            "{\"projects\":[{\"workItem\":77,\"title\":\"x\"},{\"workItem\":1234,\"title\":\"Sprint\"}]}");
-
-    private static void WriteFile(string path, string text)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, text);
-    }
 
     // 381 AC-1: no argument (or a blank one) picks the running timed appointment, else the next one; never all-day.
     [Theory]
@@ -2621,8 +2577,6 @@ public sealed class CliTests : IDisposable
             Assert.Equal((0, string.Empty), (result.Code, result.Err));
             Assert.Equal(title, TitleLine(result));
         }
-
-        Assert.Empty(runner!.Calls);
     }
 
     // 381 AC-1: after the last timed appointment (an all-day one is still on), one stderr line, nothing written.
@@ -2634,9 +2588,7 @@ public sealed class CliTests : IDisposable
         Dictionary<string, string> before = Snapshot();
 
         AssertError(Run("meeting"), 1, "There is no current or next appointment today.");
-        AssertError(Run("meeting", "--book"), 1, "There is no current or next appointment today.");
         Assert.Equal(before, Snapshot());
-        Assert.Empty(runner!.Calls);
     }
 
     // 381 AC-2: a number still picks as current lists it (the all-day one included).
@@ -2673,7 +2625,34 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal("Plan", TitleLine(Run("meeting", "PLAN")));
         Assert.Equal("Retro", TitleLine(Run("meeting", "etr")));
-        Assert.Equal("Standup", TitleLine(Run("meeting", "stand", "--book")));
+    }
+
+    // 632 AC-5: --book is no option any more; in any position it is a title word like any other.
+    [Theory]
+    [InlineData("stand --book", "stand", "--book")]
+    [InlineData("--book stand", "--book", "stand")]
+    [InlineData("--book", "--book")]
+    [InlineData("--BOOK", "--BOOK")]
+    public void Meeting_BookWord_IsATitleWord(string shown, params string[] words)
+    {
+        WriteDayCalendar();
+        Dictionary<string, string> before = Snapshot();
+
+        AssertError(Run(["meeting", .. words]), 1, $"There is no appointment called {shown} today.");
+        Assert.Equal(before, Snapshot());
+    }
+
+    // 632 AC-5: a title holding --book picks that appointment; help lists meeting without --book.
+    [Fact]
+    public void Meeting_BookInTitle_Picks_HelpHasNoBook()
+    {
+        WriteIcs("book.ics", "BEGIN:VCALENDAR\r\n" + Event("Plan --book", "20261029T100000Z", "20261029T110000Z") + "END:VCALENDAR\r\n");
+
+        Result result = Run("meeting", "plan", "--book");
+
+        Assert.Equal((0, string.Empty), (result.Code, result.Err));
+        Assert.Equal("Plan --book", TitleLine(result));
+        Assert.DoesNotContain("--book", Run("help").Out, StringComparison.Ordinal);
     }
 
     // 381 AC-4: words that were usage errors in 167 are now a title that matches nothing: one line, nothing written.
@@ -2726,136 +2705,6 @@ public sealed class CliTests : IDisposable
         Assert.Contains("Sprint AB#1234", lines[notes + 1], StringComparison.Ordinal);
     }
 
-    // 381 AC-8: without --book nothing runs Times and stdout is the note, as in 167.
-    [Fact]
-    public void Meeting_WithoutBook_NeverRunsTimes()
-    {
-        WriteMeetingCalendar();
-        WriteQuicklist();
-
-        Result first = Run("meeting", "2");
-        Result second = Run("meeting", "Review");
-
-        Assert.Equal((0, string.Empty), (first.Code, first.Err));
-        Assert.Equal(Run("note", "show", "Meetings/Review Q4 plan/2026-10-29").Out, first.Out);
-        Assert.Equal(first.Out, second.Out);
-        Assert.Empty(runner!.Calls);
-    }
-
-    // 381 AC-9: --book in any position and case prints the note, runs checkpoint once, then the Booked line.
-    [Theory]
-    [InlineData("meeting", "Sprint", "--book")]
-    [InlineData("meeting", "--book", "Sprint")]
-    [InlineData("meeting", "--BOOK")]
-    [InlineData("MEETING", "10:00", "--Book")]
-    [InlineData("meeting", "1", "--book")]
-    public void Meeting_Book_RunsCheckpointOnQuicklist(params string[] args)
-    {
-        WriteIcs("sprint.ics", "BEGIN:VCALENDAR\r\n" + Event("Sprint  AB#1234 #5", "20261029T100000Z", "20261029T110000Z") + "END:VCALENDAR\r\n");
-        WriteQuicklist();
-
-        Result result = Run(args);
-
-        string note = Run("meeting", "Sprint").Out;
-        Assert.Equal((0, note + "Booked 10:00 Sprint in Times.\n", string.Empty), (result.Code, result.Out, result.Err));
-        Assert.Equal([["checkpoint", "10:00", "#2", "Sprint"]], runner!.Calls);
-    }
-
-    // 381 (security review): a title whose first word starts with # or - never reaches tm as a project or an option;
-    // with a quicklist hit there is still exactly one #<position>.
-    [Fact]
-    public void Meeting_Book_HashTitle_OnePositionOnly()
-    {
-        WriteIcs("weekly.ics", "BEGIN:VCALENDAR\r\n" + Event("#05 Weekly AB#1234", "20261029T091500Z", "20261029T100000Z") + "END:VCALENDAR\r\n");
-        WriteQuicklist();
-
-        Result result = Run("meeting", "--book");
-
-        Assert.Equal((0, string.Empty), (result.Code, result.Err));
-        Assert.EndsWith("\nBooked 9:15 05 Weekly in Times.\n", result.Out, StringComparison.Ordinal);
-        Assert.Equal([["checkpoint", "9:15", "#2", "05 Weekly"]], runner!.Calls);
-    }
-
-    // 381 AC-9: a work item not on the quicklist (or none at all) books without a position; an empty name is Meeting.
-    [Theory]
-    [InlineData("Planning #99", "Planning")]
-    [InlineData("Planning", "Planning")]
-    [InlineData("AB#1234", "Meeting")]
-    [InlineData("#05 Weekly", "05 Weekly")]
-    [InlineData("--version", "version")]
-    public void Meeting_Book_NoQuicklistHit_NoPosition(string title, string name)
-    {
-        WriteIcs("one.ics", "BEGIN:VCALENDAR\r\n" + Event(title, "20261029T091500Z", "20261029T100000Z") + "END:VCALENDAR\r\n");
-        WriteQuicklist();
-
-        Result result = Run("meeting", "--book");
-
-        Assert.Equal((0, string.Empty), (result.Code, result.Err));
-        Assert.EndsWith($"\nBooked 9:15 {name} in Times.\n", result.Out, StringComparison.Ordinal);
-        Assert.Equal(
-            title == "AB#1234" ? [["checkpoint", "9:15", "#2", name]] : [["checkpoint", "9:15", name]],
-            runner!.Calls);
-    }
-
-    // 381 AC-10: a failed run still prints the note, then one stderr line and exit 1.
-    [Theory]
-    [InlineData("notfound", "Times isn't installed, so nothing was booked.")]
-    [InlineData("timedout", "Times didn't answer in time.")]
-    [InlineData("refused", "Times refused the booking: no project Sprint")]
-    [InlineData("quiet", "Times refused the booking: exit code 3")]
-    [InlineData("norunner", "Times isn't installed, so nothing was booked.")]
-    public void Meeting_Book_Failure_NotePrintedErrorLine(string kind, string line)
-    {
-        WriteMeetingCalendar();
-        runner = kind == "norunner" ? null : new FakeTimesRunner
-        {
-            Result = kind switch
-            {
-                "notfound" => TimesRunResult.NotFound(),
-                "timedout" => TimesRunResult.TimedOut(),
-                "refused" => new TimesRunResult(TimesRunKind.Done, 2, "ignored\n", "\n  no project\tSprint \nmore"),
-                _ => new TimesRunResult(TimesRunKind.Done, 3, string.Empty, string.Empty),
-            },
-        };
-
-        Result result = Run("meeting", "Review", "--book");
-
-        Assert.Equal(1, result.Code);
-        Assert.Equal(Run("note", "show", "Meetings/Review Q4 plan/2026-10-29").Out, result.Out);
-        Assert.Equal([line], result.ErrLines);
-    }
-
-    // 381 AC-10: an all-day appointment prints its note and the all-day line, and starts no run.
-    [Fact]
-    public void Meeting_Book_AllDay_NoRun()
-    {
-        WriteDayCalendar();
-
-        Result result = Run("meeting", "Holiday", "--book");
-
-        Assert.Equal(1, result.Code);
-        Assert.StartsWith("# 2026-10-29\n\n#meeting\n\n- Title: Holiday\n", result.Out, StringComparison.Ordinal);
-        Assert.Equal(["All-day appointments can't be booked in Times."], result.ErrLines);
-        Assert.Empty(runner!.Calls);
-    }
-
-    // 381 AC-10: when the note can't be made (sensitive, failed write) --book gives the same error and runs nothing.
-    [Fact]
-    public void Meeting_Book_NoteNotMade_NoRun()
-    {
-        WriteIcs("work.ics", MeetingIcs);
-        WriteSealed("2026-10-29 Review Q4 plan");
-        AssertError(Run("meeting", "1", "--book"), 1, Cli.SensitiveText("2026-10-29 Review Q4 plan"));
-
-        File.Delete(Directory.GetFiles(root, "2026-10-29 Review Q4 plan*").Single());
-        WriteNested("Meetings", "# Meetings\n");
-        WriteNested("Meetings/Review Q4 plan", "# Review Q4 plan\n");
-        Directory.CreateDirectory(Path.Combine(root, "Meetings", "Review Q4 plan", "2026-10-29.md"));
-        AssertError(Run("meeting", "--book", "1"), 1, "Can't write Meetings/Review Q4 plan/2026-10-29.");
-
-        Assert.Empty(runner!.Calls);
-    }
-
     // 167 AC-5: current's text and JSON output stay byte for byte as before (no numbers).
     [Fact]
     public void Meeting_CurrentOutputUnchanged()
@@ -2879,7 +2728,7 @@ public sealed class CliTests : IDisposable
         + "{\"start\":\"2026-10-29T10:00:00\\u002B00:00\",\"end\":\"2026-10-29T11:00:00\\u002B00:00\",\"allDay\":false,"
         + "\"title\":\"Review: Q4/plan\",\"location\":\"Room 1\",\"related\":[]}],"
         + "\"calendar\":{\"status\":\"fresh\",\"cachedAt\":\"2026-10-29T09:00:00\\u002B00:00\",\"unreadableFiles\":[]},"
-        + "\"due\":[],\"linkedNotes\":[],\"times\":null}\n";
+        + "\"due\":[],\"linkedNotes\":[]}\n";
 
     // 169 review ---------------------------------------------------------------------------------
 
@@ -3055,39 +2904,33 @@ public sealed class CliTests : IDisposable
         Assert.False(Directory.Exists(root));
     }
 
-    // 171 AC-9: dayend closes today: Worked from Times, then the due todos moved; settings.json is never touched.
+    // 171 AC-9, 632 AC-6: dayend closes today: only the due todos moved, no worked section; settings.json is never
+    // touched.
     [Theory]
     [InlineData]
     [InlineData("today")]
     [InlineData("TODAY")]
     public void DayEnd_ClosesToday(params string[] args)
     {
-        Directory.CreateDirectory(times);
-        File.WriteAllText(Path.Combine(times, "2026-10-29.json"), TimesDayTests.Example);
         Run("todo", "add", "today", "call Anna");
         Run("todo", "add", "2026-10-30", "later");
         File.WriteAllText(Path.Combine(root, SettingsStore.FileName), "broken");
-        SortedDictionary<string, string> timesBefore = FileSnapshot.Take(times);
 
         Result result = Run(["dayend", .. args]);
 
         Assert.Equal(0, result.Code);
         Assert.Equal(string.Empty, result.Err);
         Assert.Equal("Updated 2026-10-29.\nMoved 1 todo(s) to 2026-10-30.\n", result.Out);
-        Assert.Contains(
-            "- ## Worked\n  - Arrived 08:00, left 17:00, worked 8:30\n  - #12 A: 4:00\n  - B: 4:30\n"
-            + "- ## Moved to tomorrow\n  - call Anna\n",
-            Read("2026-10-29.md"),
-            StringComparison.Ordinal);
+        Assert.EndsWith("- ## Moved to tomorrow\n  - call Anna\n", Read("2026-10-29.md"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Worked", Read("2026-10-29.md"), StringComparison.Ordinal);
         Assert.EndsWith("- ## Moved from 2026-10-29\n  - call Anna\n", Read("2026-10-30.md"), StringComparison.Ordinal);
         Assert.Equal("broken", Read(SettingsStore.FileName));
-        Assert.Equal(timesBefore, FileSnapshot.Take(times));
 
         Result again = Run(["dayend", .. args]);
         Assert.Equal("Updated 2026-10-29.\nMoved 0 todo(s) to 2026-10-30.\n", again.Out);
     }
 
-    // 171 AC-9: a given day; no Times file says so in the note.
+    // 171 AC-9, 632 AC-6: a given day; the note gets the moved todo and no worked section.
     [Fact]
     public void DayEnd_GivenDay()
     {
@@ -3097,7 +2940,8 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal(0, result.Code);
         Assert.Equal("Updated 2026-11-14.\nMoved 1 todo(s) to 2026-11-15.\n", result.Out);
-        Assert.Contains("- ## Worked\n  - No Times bookings for this day.\n", Read("2026-11-14.md"), StringComparison.Ordinal);
+        Assert.EndsWith("- ## Moved to tomorrow\n  - old\n", Read("2026-11-14.md"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Worked", Read("2026-11-14.md"), StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(root, SettingsStore.FileName)));
     }
 
@@ -3128,13 +2972,15 @@ public sealed class CliTests : IDisposable
 
         File.WriteAllText(Path.Combine(root, "2026-10-30.ctxs"), "{\"v\":1,\"text\":\"c2VhbGVk\"}");
         AssertError(Run("dayend"), Cli.ExitError, Cli.SensitiveText("2026-10-30"));
-        Assert.Contains("## Worked", Read("2026-10-29.md"), StringComparison.Ordinal);
         File.Delete(Path.Combine(root, "2026-10-30.ctxs"));
 
         File.WriteAllText(Path.Combine(root, TodoStore.FileName), "not json");
         AssertError(Run("dayend"), Cli.ExitError, "Can't read todos.json.");
         Assert.Equal("not json", Read(TodoStore.FileName));
 
+        // 632: the day's end writes only when a todo moves.
+        File.Delete(Path.Combine(root, TodoStore.FileName));
+        new TodoStore(root).Add("Task", new DateOnly(2026, 10, 28));
         WriteNote("2026-10-28", "# 2026-10-28\n" + new string('x', (int)NoteStore.MaxEditBytes - 20));
         AssertError(Run("dayend", "2026-10-28"), Cli.ExitError, "Can't write 2026-10-28.");
     }
@@ -3194,7 +3040,7 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal((0, "-\tb\tMeeting\n", string.Empty), (list.Code, list.Out, list.Err));
         Assert.Equal(
-            "{\"todos\":[{\"due\":null,\"time\":null,\"text\":\"b\",\"note\":\"Meeting\"}]}\n",
+            "{\"todos\":[{\"due\":null,\"time\":null,\"text\":\"b\",\"note\":\"Meeting\",\"status\":null,\"priority\":null}]}\n",
             Run("todos", "--json").Out);
         AssertError(Run("todo", "done", "a"), 1, "No todo matches \"a\".");
 
@@ -3274,12 +3120,65 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal((0, string.Empty), (result.Code, result.Err));
         Assert.Equal(
-            "{\"todos\":[{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"stored one\",\"note\":null},"
-                + "{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"first\",\"note\":\"alpha\"},"
-                + "{\"due\":\"2026-11-20\",\"time\":\"14:00\",\"text\":\"stored two\",\"note\":null},"
-                + "{\"due\":\"2026-11-20\",\"time\":null,\"text\":\"call Anna\",\"note\":\"Meeting\"},"
-                + "{\"due\":null,\"time\":null,\"text\":\"no date\",\"note\":\"Meeting\"}]}\n",
+            "{\"todos\":[{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"stored one\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},"
+                + "{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"first\",\"note\":\"alpha\",\"status\":null,\"priority\":null},"
+                + "{\"due\":\"2026-11-20\",\"time\":\"14:00\",\"text\":\"stored two\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},"
+                + "{\"due\":\"2026-11-20\",\"time\":null,\"text\":\"call Anna\",\"note\":\"Meeting\",\"status\":null,\"priority\":null},"
+                + "{\"due\":null,\"time\":null,\"text\":\"no date\",\"note\":\"Meeting\",\"status\":null,\"priority\":null}]}\n",
             result.Out);
+    }
+
+    // 657: the stored todos of NoteTodoFixture made active and high, timed low and high (in that order).
+    private void FocusFixture()
+    {
+        NoteTodoFixture();
+        TodoStore store = new TodoStore(root);
+        Guid one = store.List().Single(t => t.Text == "stored one").Id;
+        Guid two = store.List().Single(t => t.Text == "stored two").Id;
+        store.SetActive(one, true);
+        store.SetPriority(one, TodoPriority.High);
+        store.SetPriority(two, TodoPriority.Low);
+    }
+
+    // 657 AC-11: the first column adds " active" and " high"/" low"; the order and the other lines stay.
+    [Fact]
+    public void Todos_ActiveAndPriority_InFirstColumn()
+    {
+        FocusFixture();
+
+        Result result = Run("todos");
+
+        Assert.Equal((0, string.Empty), (result.Code, result.Err));
+        Assert.Equal(
+            "2026-11-01 active high\tstored one\n2026-11-01\tfirst\talpha\n2026-11-20 14:00 low\tstored two\n"
+                + "2026-11-20\tcall Anna\tMeeting\n-\tno date\tMeeting\n",
+            result.Out);
+    }
+
+    // 657 AC-12: --json gives a stored todo status active/open and priority high/normal/low, a note todo null for both.
+    [Fact]
+    public void Todos_Json_StatusAndPriority()
+    {
+        FocusFixture();
+        TodoStore store = new TodoStore(root);
+        store.SetActive(store.List().Single(t => t.Text == "stored one").Id, false);
+
+        Result result = Run("todos", "--json");
+
+        Assert.Equal((0, string.Empty), (result.Code, result.Err));
+        Assert.Equal(
+            "{\"todos\":[{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"stored one\",\"note\":null,\"status\":\"open\",\"priority\":\"high\"},"
+                + "{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"first\",\"note\":\"alpha\",\"status\":null,\"priority\":null},"
+                + "{\"due\":\"2026-11-20\",\"time\":\"14:00\",\"text\":\"stored two\",\"note\":null,\"status\":\"open\",\"priority\":\"low\"},"
+                + "{\"due\":\"2026-11-20\",\"time\":null,\"text\":\"call Anna\",\"note\":\"Meeting\",\"status\":null,\"priority\":null},"
+                + "{\"due\":null,\"time\":null,\"text\":\"no date\",\"note\":\"Meeting\",\"status\":null,\"priority\":null}]}\n",
+            result.Out);
+
+        store.SetActive(store.List().Single(t => t.Text == "stored two").Id, true);
+        using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(Run("todos", "--json").Out);
+        System.Text.Json.JsonElement two = document.RootElement.GetProperty("todos")[2];
+        Assert.Equal("active", two.GetProperty("status").GetString());
+        Assert.Equal("low", two.GetProperty("priority").GetString());
     }
 
     // AC-10: note text and names go through OneLine.
@@ -3306,8 +3205,8 @@ public sealed class CliTests : IDisposable
         Assert.Equal(["Can't read context.db."], text.ErrLines);
         Assert.Equal(1, json.Code);
         Assert.Equal(
-            "{\"todos\":[{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"stored one\",\"note\":null},"
-                + "{\"due\":\"2026-11-20\",\"time\":\"14:00\",\"text\":\"stored two\",\"note\":null}]}\n",
+            "{\"todos\":[{\"due\":\"2026-11-01\",\"time\":null,\"text\":\"stored one\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"},"
+                + "{\"due\":\"2026-11-20\",\"time\":\"14:00\",\"text\":\"stored two\",\"note\":null,\"status\":\"open\",\"priority\":\"normal\"}]}\n",
             json.Out);
         Assert.Equal(["Can't read context.db."], json.ErrLines);
     }
@@ -3397,27 +3296,23 @@ public sealed class CliTests : IDisposable
 
     // 265 ----------------------------------------------------------------------------------------
 
-    // 265 AC-7: standup prints the text and exits 0; it writes nothing (AC-11) and help lists it.
+    // 265 AC-7, 632 AC-8: standup prints the text and exits 0; it writes nothing (AC-11) and help lists it.
     [Fact]
     public void Standup_PrintsText()
     {
-        Directory.CreateDirectory(times);
-        File.WriteAllText(Path.Combine(times, "2026-10-28.json"), TimesDayTests.Example);
         Run("todo", "add", "today", "call Anna");
         Run("todo", "add", "2026-11-02", "waiting: @[Ben] the slides");
         Dictionary<string, string> before = Snapshot();
-        SortedDictionary<string, string> timesBefore = FileSnapshot.Take(times);
 
         Result result = Run("standup");
 
         Assert.Equal(0, result.Code);
         Assert.Equal(string.Empty, result.Err);
         Assert.Equal(
-            "Yesterday (2026-10-28)\n- #12 A: 4:00\n- B: 4:30\n\nToday\n- call Anna\n\nBlocked\n"
+            "Yesterday (2026-10-28)\n- Nothing logged.\n\nToday\n- call Anna\n\nBlocked\n"
             + "- Ben: the slides (follow up 2026-11-02)\n",
             result.Out);
         Assert.Equal(before, Snapshot());
-        Assert.Equal(timesBefore, FileSnapshot.Take(times));
         Assert.Contains(Run("help").Out.Split('\n'), l => l.StartsWith("context standup ", StringComparison.Ordinal));
     }
 
@@ -3446,7 +3341,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal(Cli.ExitError, result.Code);
         Assert.Equal(["Can't read todos.json."], result.ErrLines);
         Assert.Equal(
-            "Yesterday (2026-10-28)\n- No Times bookings in the last 7 days.\n- Can't read todos.json.\n\nToday\n"
+            "Yesterday (2026-10-28)\n- Can't read todos.json.\n\nToday\n"
             + "- Can't read todos.json.\n\nBlocked\n- Can't read todos.json.\n",
             result.Out);
         Assert.Equal("not json", Read(TodoStore.FileName));
@@ -3490,5 +3385,328 @@ public sealed class CliTests : IDisposable
         Assert.Equal(["Can't read Big: it is over 5 MB."], export.ErrLines);
         Assert.False(File.Exists(target));
         Assert.Empty(Directory.GetFileSystemEntries(outside));
+    }
+
+    // Job 666: graphs ----------------------------------------------------------------------------
+
+    private readonly FakeDesktopLauncher graphLauncher = new FakeDesktopLauncher();
+
+    // A run with CONTEXT_GRAPH's value passed in (never set on the process) and a launcher that starts nothing.
+    private Result RunGraph(string? variable, params string[] args)
+    {
+        StringWriter stdout = new StringWriter();
+        StringWriter stderr = new StringWriter();
+        Cli cli = new Cli(stdout, stderr, root, () => Today, () => clock, http, TimeZoneInfo.Utc, graphLauncher, new FakeCommitLog())
+        {
+            GraphVariable = variable,
+        };
+        int code = cli.Run(args);
+        return new Result(code, stdout.ToString(), stderr.ToString());
+    }
+
+    private string GraphFolder(string name)
+    {
+        string folder = Path.Combine(parent, "graphs", name);
+        // Job 666: a graph's folder must be closed to other users, like the app folder.
+        PrivateFile.CreateFolder(folder);
+        return folder;
+    }
+
+    // Graphs a and b with one note each, a note in default, and b saved.
+    private (string A, string B) TwoGraphs()
+    {
+        string a = GraphFolder("a");
+        string b = GraphFolder("b");
+        File.WriteAllText(Path.Combine(a, "InA.md"), "# InA\n");
+        File.WriteAllText(Path.Combine(b, "InB.md"), "# InB\n");
+        WriteNote("InDefault", "# InDefault\n");
+        GraphRegistry registry = new GraphRegistry(root);
+        Assert.Equal(GraphChangeKind.Done, registry.Register("a", a).Kind);
+        Assert.Equal(GraphChangeKind.Done, registry.Register("b", b).Kind);
+        Assert.Equal(GraphChangeKind.Done, registry.SaveChoice("b").Kind);
+        return (a, b);
+    }
+
+    private Dictionary<string, string> TreeSnapshot() =>
+        Directory.GetFiles(parent, "*", SearchOption.AllDirectories)
+            .Where(f => !f.EndsWith(TodoStore.LockFileName, StringComparison.Ordinal))
+            .ToDictionary(f => Path.GetRelativePath(parent, f), f => Convert.ToBase64String(File.ReadAllBytes(f)));
+
+    // 666 AC-1: without graphs.json, flag or variable the app folder is used and graphs.json is never created.
+    [Fact]
+    public void Graph_NoFile_UsesTheAppFolder_CreatesNoGraphsFile()
+    {
+        WriteNote("Plan", "# Plan\n");
+
+        Result notes = RunGraph(null, "notes");
+        Result added = RunGraph(string.Empty, "todo", "add", "today", "x");
+
+        Assert.Equal((0, "Plan\n", string.Empty), (notes.Code, notes.Out, notes.Err));
+        Assert.Equal(0, added.Code);
+        Assert.True(File.Exists(Path.Combine(root, "todos.json")));
+        Assert.False(File.Exists(Path.Combine(root, GraphRegistry.FileName)));
+    }
+
+    // 666 AC-2: --graph beats CONTEXT_GRAPH, which beats the saved graph; an empty variable is unset; default works too.
+    [Fact]
+    public void Graph_Precedence()
+    {
+        TwoGraphs();
+
+        Assert.Equal("InA\n", RunGraph("b", "--graph", "a", "notes").Out);
+        Assert.Equal("InA\n", RunGraph("a", "notes").Out);
+        Assert.Equal("InA\n", RunGraph(null, "--GRAPH", "A", "notes").Out);
+        Assert.Equal("InB\n", RunGraph(string.Empty, "notes").Out);
+        Assert.Equal("InB\n", RunGraph(null, "notes").Out);
+        Assert.Equal("InDefault\n", RunGraph("b", "--graph", "default", "notes").Out);
+    }
+
+    // 666 AC-2: --graph only before the command and once; a missing name or a second --graph is a usage error before any
+    // folder is read.
+    [Theory]
+    [InlineData("--graph")]
+    [InlineData("--graph", "notes")]
+    [InlineData("--graph", "--json", "notes")]
+    [InlineData("--graph", "a", "--graph", "b", "notes")]
+    [InlineData("--graph", "-x", "notes")]
+    [InlineData("notes", "--graph", "a")]
+    public void Graph_FlagMisused_UsageError_FolderUntouched(params string[] args)
+    {
+        Result result = RunGraph(null, args);
+
+        AssertUsage(result);
+        Assert.False(Directory.Exists(root));
+    }
+
+    // 666 AC-3/AC-4: an unknown or bad name, a missing folder and an unreadable graphs.json are one fixed error each
+    // (exit 1, the name never echoed unchecked); nothing is created and no other graph is used.
+    [Fact]
+    public void Graph_Failures_FixedErrors_NothingWritten()
+    {
+        (string a, _) = TwoGraphs();
+        Directory.Delete(a, recursive: true);
+        Dictionary<string, string> before = TreeSnapshot();
+
+        AssertError(RunGraph(null, "--graph", "zz", "notes"), 1, "Unknown graph. Run 'context graphs'.");
+        AssertError(RunGraph("zz", "capture", "hello"), 1, "Unknown graph. Run 'context graphs'.");
+        AssertError(RunGraph(null, "--graph", "../secret55", "notes"), 1, "Unknown graph. Run 'context graphs'.");
+        AssertError(RunGraph(null, "--graph", "a", "todo", "add", "today", "x"), 1, "Can't open graph a: the folder is missing.");
+        Assert.Equal(before, TreeSnapshot());
+        Assert.False(Directory.Exists(a));
+
+        File.WriteAllText(Path.Combine(root, GraphRegistry.FileName), "{broken");
+        before = TreeSnapshot();
+        AssertError(RunGraph(null, "notes"), 1, "Can't read graphs.json.");
+        AssertError(RunGraph("b", "notes"), 1, "Can't read graphs.json.");
+        Assert.Equal(before, TreeSnapshot());
+
+        // default asked for by name still opens.
+        Result flag = RunGraph(null, "--graph", "default", "notes");
+        Result variable = RunGraph("default", "notes");
+        Assert.Equal((0, "InDefault\n"), (flag.Code, flag.Out));
+        Assert.Equal((0, "InDefault\n"), (variable.Code, variable.Out));
+    }
+
+    // 666 AC-7: graphs lists default and the registered graphs, marks the saved one, and never creates the folder.
+    [Fact]
+    public void Graphs_ListsTextAndJson()
+    {
+        Result empty = RunGraph(null, "graphs");
+        Assert.Equal((0, $"default\t{root}\tsaved\n", string.Empty), (empty.Code, empty.Out, empty.Err));
+        Assert.False(Directory.Exists(root));
+
+        (string a, string b) = TwoGraphs();
+
+        Result text = RunGraph("a", "graphs");
+        Assert.Equal((0, $"default\t{root}\na\t{a}\nb\t{b}\tsaved\n", string.Empty), (text.Code, text.Out, text.Err));
+
+        Result json = RunGraph(null, "graphs", "--json");
+        Assert.Equal(0, json.Code);
+        using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(json.Out);
+        Assert.Equal(
+            [("default", root, false), ("a", a, false), ("b", b, true)],
+            document.RootElement.EnumerateArray()
+                .Select(g => (g.GetProperty("name").GetString(), g.GetProperty("path").GetString(), g.GetProperty("saved").GetBoolean()))
+                .ToArray());
+        Assert.Equal(["name", "path", "saved"], document.RootElement[0].EnumerateObject().Select(p => p.Name).ToArray());
+
+        File.WriteAllText(Path.Combine(root, GraphRegistry.FileName), "{broken");
+        AssertError(RunGraph(null, "graphs"), 1, "Can't read graphs.json.");
+    }
+
+    // 666 AC-7: any argument, or a leading --graph, is a usage error.
+    [Theory]
+    [InlineData("graphs", "x")]
+    [InlineData("graphs", "--all")]
+    [InlineData("--graph", "a", "graphs")]
+    public void Graphs_Arguments_UsageError(params string[] args)
+    {
+        Result result = RunGraph(null, args);
+
+        AssertUsage(result);
+        Assert.Equal("Type: context graphs [--json] with nothing else. Run 'context help'.", result.ErrLines[0]);
+        Assert.False(Directory.Exists(root));
+    }
+
+    // 666 AC-8: item --open on a graph the desktop app doesn't open is refused; nothing is written or started. On the
+    // saved graph the page goes into that graph and the request into the app folder.
+    [Fact]
+    public void Graph_ItemOpen_OnlyForTheSavedGraph()
+    {
+        (string a, string b) = TwoGraphs();
+        Dictionary<string, string> before = TreeSnapshot();
+
+        AssertError(RunGraph(null, "--graph", "a", "item", "3", "--open"), 1, "The desktop app opens graph b. Switch graphs there first.");
+        AssertError(RunGraph(null, "--graph", "default", "item", "3", "--open"), 1, "The desktop app opens graph b. Switch graphs there first.");
+        Assert.Equal(before, TreeSnapshot());
+        Assert.Equal(0, graphLauncher.Calls);
+
+        Result opened = RunGraph("b", "item", "3", "--open");
+
+        Assert.Equal((0, string.Empty), (opened.Code, opened.Err));
+        Assert.True(File.Exists(Path.Combine(b, "items", "3.md")));
+        Assert.False(Directory.Exists(Path.Combine(a, "items")));
+        Assert.Equal("item 3\n", File.ReadAllText(DesktopRequest.RequestPath(root)));
+        Assert.False(Directory.Exists(DesktopRequest.Folder(b)));
+        Assert.Equal(1, graphLauncher.Calls);
+    }
+
+    // 666 AC-8 (review nit): with an unreadable graphs.json the saved choice is unknown, so even --graph default can't
+    // send the request; it is the fixed read error and nothing is written or started.
+    [Fact]
+    public void Graph_ItemOpen_UnreadableFile_DefaultRefused()
+    {
+        _ = TwoGraphs();
+        File.WriteAllText(Path.Combine(root, GraphRegistry.FileName), "{broken");
+        Dictionary<string, string> before = TreeSnapshot();
+
+        AssertError(RunGraph(null, "--graph", "default", "item", "3", "--open"), 1, "Can't read graphs.json.");
+        AssertError(RunGraph("default", "item", "3", "--open"), 1, "Can't read graphs.json.");
+
+        Assert.Equal(before, TreeSnapshot());
+        Assert.Equal(0, graphLauncher.Calls);
+    }
+
+    // 666 feedback (review-security 2): off Windows a graph whose folder other users can open fails, and nothing is
+    // written; the other graphs still open.
+    [Fact]
+    public void Graph_FolderOpenToOthers_Fails()
+    {
+        (string a, _) = TwoGraphs();
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        File.SetUnixFileMode(a, PrivateFile.FolderBits | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        Dictionary<string, string> before = TreeSnapshot();
+
+        AssertError(RunGraph(null, "--graph", "a", "notes"), 1, "Can't open graph a: other users can open the folder.");
+        Assert.Equal(before, TreeSnapshot());
+        Assert.Equal((0, "InB\n"), (RunGraph(null, "notes").Code, RunGraph(null, "notes").Out));
+    }
+
+    // 666: the help names the graphs command and the --graph form.
+    [Fact]
+    public void Help_NamesGraphs()
+    {
+        string help = RunGraph(null, "help").Out;
+
+        Assert.Contains("context graphs", help, StringComparison.Ordinal);
+        Assert.Contains("context --graph <name> <command...>", help, StringComparison.Ordinal);
+    }
+
+    // Job 668: mcp ------------------------------------------------------------------------------
+
+    // A run with an MCP host that records the root it is given and returns its code.
+    private Result RunMcp(FakeMcpHost host, string? variable, params string[] args)
+    {
+        StringWriter stdout = new StringWriter();
+        StringWriter stderr = new StringWriter();
+        Cli cli = new Cli(stdout, stderr, root, () => Today, () => clock, http, TimeZoneInfo.Utc, graphLauncher, new FakeCommitLog())
+        {
+            GraphVariable = variable,
+            Mcp = host,
+        };
+        int code = cli.Run(args);
+        return new Result(code, stdout.ToString(), stderr.ToString());
+    }
+
+    // 668 AC-1: mcp resolves the graph once (flag, variable, saved choice, default), hands its root to the host and
+    // returns the host's code, with nothing on stdout or stderr.
+    [Fact]
+    public void Mcp_ServesTheResolvedGraph_ReturnsTheHostsCode()
+    {
+        (string a, string b) = TwoGraphs();
+        FakeMcpHost host = new FakeMcpHost { Code = 7 };
+
+        Result saved = RunMcp(host, null, "mcp");
+        Result flag = RunMcp(host, "b", "--graph", "a", "mcp");
+        Result variable = RunMcp(host, "a", "MCP");
+        Result fallback = RunMcp(host, null, "--graph", "default", "mcp");
+
+        Assert.All([saved, flag, variable, fallback], r => Assert.Equal((7, string.Empty, string.Empty), (r.Code, r.Out, r.Err)));
+        Assert.Equal(
+            [Path.GetFullPath(b), Path.GetFullPath(a), Path.GetFullPath(a), Path.GetFullPath(root)],
+            host.Roots.Select(Path.GetFullPath));
+    }
+
+    // 668 AC-1: on a fresh app folder (no graphs.json) the default graph is served.
+    [Fact]
+    public void Mcp_NoGraphsFile_ServesTheAppFolder()
+    {
+        WriteNote("Plan", "# Plan\n");
+        FakeMcpHost host = new FakeMcpHost();
+
+        Result result = RunMcp(host, null, "mcp");
+
+        Assert.Equal((0, string.Empty, string.Empty), (result.Code, result.Out, result.Err));
+        Assert.Equal([Path.GetFullPath(root)], host.Roots.Select(Path.GetFullPath));
+    }
+
+    // 668 AC-1: an unknown graph is the existing one error line (exit 1) and the host is never called.
+    [Fact]
+    public void Mcp_UnknownGraph_OneErrorLine_NotServed()
+    {
+        TwoGraphs();
+        Dictionary<string, string> before = TreeSnapshot();
+        FakeMcpHost host = new FakeMcpHost();
+
+        AssertError(RunMcp(host, null, "--graph", "zz", "mcp"), 1, GraphRegistry.UnknownText);
+        AssertError(RunMcp(host, "zz", "mcp"), 1, GraphRegistry.UnknownText);
+
+        Assert.Empty(host.Roots);
+        Assert.Equal(before, TreeSnapshot());
+    }
+
+    // 668 AC-1: any further argument or --json is the usage error (exit 2), the folder untouched, the host not called.
+    [Theory]
+    [InlineData("mcp", "x")]
+    [InlineData("mcp", "--json")]
+    [InlineData("--json", "mcp")]
+    [InlineData("--graph", "a", "mcp", "x")]
+    [InlineData("mcp", "--graph", "a")]
+    public void Mcp_WithAnythingElse_IsTheUsageError(params string[] args)
+    {
+        FakeMcpHost host = new FakeMcpHost();
+
+        Result result = RunMcp(host, null, args);
+
+        Assert.Equal(Cli.ExitUsage, result.Code);
+        Assert.Equal(string.Empty, result.Out);
+        Assert.Equal(["Type: context [--graph <name>] mcp with nothing else. Run 'context help'."], result.ErrLines);
+        Assert.Empty(host.Roots);
+        Assert.False(Directory.Exists(root));
+    }
+
+    // 668 AC-1: help lists mcp with its line.
+    [Fact]
+    public void Help_ListsMcp()
+    {
+        string line = Assert.Single(
+            Run("help").Out.Split('\n'), l => l.StartsWith("context mcp ", StringComparison.Ordinal));
+
+        Assert.EndsWith(
+            "Serve notes, todos and today's calendar to Claude Code over MCP, read only.", line, StringComparison.Ordinal);
     }
 }

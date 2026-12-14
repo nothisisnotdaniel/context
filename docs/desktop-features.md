@@ -1,6 +1,6 @@
 # Desktop: editor extras, sidebar panels, Outlook, mail and update
 
-Read this before you change review dates, the attribute box, decisions or heading links in the editor, the sidebar appointments or Times panels, meeting todos, Outlook and the Mail digest, smart paste, web links, screenshots, the command bar, the crash log or the update.
+Read this before you change review dates, the attribute box, decisions or heading links in the editor, the sidebar appointments panel, meeting todos, Outlook and the Mail digest, smart paste, web links, note sources, screenshots, the command bar, the crash log or the update.
 
 ## Review dates
 
@@ -86,7 +86,11 @@ CLI never names it. `DesktopFixture.WritePinned` seeds the file before the state
 list for equal or unlisted names; entries naming no note keep their relative places); `Actions.MovePinned(name,
 target)` (`Run`, `refresh: false`, under `pinnedWriteGate`, file first) is Done, Done/Unchanged with nothing written,
 or Failed/WriteFailed `Can't write pinned.json.`. Each pinned `li` is `draggable="true"` (`dragstart` remembers the
-rendered name, `dragend` forgets it, `drop` on another pinned row moves; nothing is read from `DataTransfer`);
+rendered name, `dragend` forgets it, `drop` on another pinned row moves; nothing is read from `DataTransfer`;
+job 664: a pinned row and its name show `cursor: grab`, the `ul` has class `dragging` while a pinned note is
+dragged (its rows' children then take no pointer events), and the row it is dragged over gets `drop-before` (the
+note moves up) or `drop-after` (down), an inset `--accent-strong` line; the mark clears on `dragstart`, `dragend`,
+`drop` and `dragleave` of that row, and the dragged row itself or a drag from outside marks nothing);
 Alt+ArrowUp/Down on a pinned `button.name` (`aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"`) moves it past the
 visible pinned row above/below. A failed move shows red in the status bar until
 the next Done move. Recent rows are not draggable. A whole-folder snapshot that includes `context.db` while panels may still load goes
@@ -155,6 +159,13 @@ block's line ending, control characters as spaces, malformed edits give `null`) 
 (never `open`) right after `div.editor-bar`, re-read after every mount, `ReloadAsync` and `ShowSavedAsync`; edits
 (value `@onchange`, Remove, Add with `AttributeParser.NormalizeKey`, values `CollapseWhitespace`d) re-read the rows,
 set the dot from `isDirty` and restart the pause.
+**Add attribute** (job 656): a mounted, unlocked note with no rows (once the mount's loads are in) shows
+`div.attribute-first` in the box's place: a text-link `button.attribute-first-button` (`aria-expanded`;
+`--accent-strong` for contrast on light themes, the global `button:focus-visible` ring) that opens the box's add row
+(`input.attribute-new-key`/`-value`, `Add`, plus `button.attribute-first-cancel`) and focuses the name field. Cancel or `Escape` in a field closes the row, clears it and focuses the button; a mount, `ReloadAsync` or
+`ShowSavedAsync` closes it too. A successful add shows the box and focuses its `summary`; removing the last row
+focuses the button. A new block (`attrs` was empty) is `key:: value\n\n`: LF, plus one blank line so the body stays its
+own paragraph; existing blocks keep their bytes and line ending.
 A note that was read (or unlocked) but whose page editor didn't start (`mount` threw) shows red
 `The editor couldn't start. <name> was not changed.` (`p.editor-failed`, never together with `.unreadable`) and
 can't be saved, while a failed `focus` after a mount shows nothing.
@@ -232,31 +243,7 @@ arrows never move). CSS: the section is `position: relative`, its `.day-pick` ce
 `Zone` as `LocalNow`) through `AppointmentList.Shown` (Core, pure: on today the last past appointment, `End <= now`,
 last in `CalendarStore.Day` order, plus every one not yet past; other days all) as `button.appointment-item`
 (`CurrentView.Time` for that day, `OneLine` title or `(no title)`); grey `No appointments.`, red
-`Can't read calendar/<file>`; it reloads on `State.Changed` keeping the rows, a day change shows `Loading…`.
-
-## Sidebar Times
-
-**Sidebar Times** (job 277): `TimesTodayPanel` (a `StateComponent`) is right after `DayAppointmentsPanel` in
-`aside.todos-region`. `DesktopState` takes the optional `timesFolder` (`Program.cs` resolves it once and passes it to
-the state and the actions); `TimesNow()` (`Task.Run`, never throws) reads `TimesNow.Read` for today and now from the
-state's UTC clock in `Zone`, and every `Tick()` raises `TimesChanged`. The panel renders nothing while
-`DesktopState.HasTimes()` (job 383: the folder is set and a directory) is false and before its first load; else
-`section.times-today` (`aria-label="Times"`) with one grey `p.times-line` (cut, line in `title`) for a booked day:
-`Arrived HH:mm[ · Left HH:mm] · Time left H:mm[ · #<n> <name>| · <name>]` (names through `OneLine`), or only
-`Can't read Times' day file.` (no buttons). It reloads on `State.Changed` and `TimesChanged` keeping the shown line
-(no `Loading…`). **Buttons** (job 383) in `div.times-actions`, by `TimesNow.State`: `Out`/`Left` `button.times-arrive`
-`Arrive`; `Working` `button.times-break` `Break`, `button.times-checkpoint` `Checkpoint…` (`aria-expanded`) and
-`button.times-leave` `Leave`; `OnBreak` `button.times-breakend` `End break`. Each runs `DesktopActions.BookTimes(action
-[, position, name])` (Core `TimesBooking.Arguments`: `arrive|break|breakend|leave <H:mm>` or `checkpoint <H:mm>
-[#<position>] <CleanName>`, the actions' local clock; one `ITimesRunner` run through `Run(refresh: false)`; a blank
-cleaned name is Refused `Name the checkpoint.` with no run). Checkpoint… opens `div.times-form`:
-`select.times-project` (`No project`, then `DesktopState.TimesProjects()` rows as `#<n> <title>` through `OneLine`,
-value the 1-based position), `input.times-name` (maxlength 200, focused on open), `button.times-book`,
-`button.times-cancel`; Enter books, Esc (field or select) and Cancel close it and focus Checkpoint…. The result is
-the status bar: accent `TimesBooking.BookedText` (`Booked <arrival|break|break end|leaving|checkpoint
-<name>> at <H:mm> in Times.`), then the form closes and the panel reads `TimesNow` once; or red `TimesBooking.Outcome`'s
-text (the form keeps its input). While a run is pending every control is `disabled`, the section `aria-busy="true"`,
-and a second click runs nothing. Context never writes the Times folder: `tm` does. `StateComponent.OnDisposing` is the hook to drop extra subscriptions. A click
+`Can't read calendar/<file>`; it reloads on `State.Changed` keeping the rows, a day change shows `Loading…`. `StateComponent.OnDisposing` is the hook to drop extra subscriptions. A click
 goes to `Main.OpenAppointment` (save first, else `Discard changes to <name>?`; Discard drops the note and shows the page
 over the placeholder): `Page.Appointment` shows `AppointmentPanel` (`section.page.appointment-page`, `h2` title, icon-only × `button.close`, `h3 Notes` above every state, the list `aria-labelledby` it;
 the outline is hidden, opening any note closes it). Same-titled appointments (ordinal) on the day share one page (a
@@ -286,6 +273,23 @@ exists.`), in one `Run`; Done closes the field and `OnCreated` goes to `Main.App
 (`RequestOpen`, so a dirty editor asks first, then accent `Created <name>`); a refusal shows the red
 the status bar and keeps the field, its text and focus. Esc or Cancel closes it with
 nothing written and focuses the link again; a second click while open focuses the field.
+
+**Earlier meetings** (job 661): between Topics and `MeetingTodosPanel`, when `AppointmentPageView.Earlier` isn't empty
+(never with `Loading…` or the red index line), `section.series-history` (its `h3` `Earlier meetings` inside it, so
+`.appointment-page > h3` stays `Notes` alone, labelling `ul.series-notes`) lists the series' earlier meeting notes,
+newest first: the first 20 (`MaxEarlierShown`, a front-end constant) as `li` > `button.series-note.cut` with the
+day as `yyyy-MM-dd` (invariant), the full name through `OneLine` in `title`, `aria-label`
+`Open meeting note <date>`, an accent focus ring, and a click calling `OnOpen(name)`
+(no `note-button` class); past 20 a last grey `li.series-more` `… <n> more`. `DesktopState.AppointmentPage` reads
+them after the index block with Core's `MeetingSeries.Earlier(listed, same, day, readDay)`, `readDay` being the
+`NextMeeting` sources (files, the feed cache read once per load, Outlook when on; never downloads); a failure there
+gives none and changes nothing else. The rule: the series Uids are the non-null `Uid`s of the day's appointments with
+the title (none: empty, nothing read). A candidate is a listed note dated `d` before the day that is the meeting note
+(`MeetingNote.IsNoteOf`, new `Meetings/<part>/yyyy-MM-dd` or legacy `yyyy-MM-dd <title>`, ignoring case) of one of
+those appointments moved to `d`. The distinct candidate days are read newest first, once each, at most
+`MeetingSeries.MaxDays` (100; older ones are neither read nor listed); a candidate counts when its day has an
+appointment with a series Uid (ordinal) whose meeting note it is. Ordered by day descending, then name ignoring case;
+`SeriesNote(Name, Day)` is raw and its `ToString()` is only the type name. Uids are never shown.
 
 ## Meeting todos
 
@@ -321,7 +325,9 @@ note or failing `headings` shows none, and a locked sensitive note's outline goe
 
 **Outlook** (job 217, Windows with classic Outlook only): `IOutlookSource` (`Availability()` `Unsupported`/
 `NotInstalled`/`Available`; `Appointments(day, zone)` gives `OutlookRead<T>` with a
-kind `Ok`/`NotRunning`/`Denied`/`Failed` and the items, never an exception text; `RecentMail(sinceUtc, max)` for
+kind `Ok`/`NotRunning`/`Denied`/`Failed` (`Off`: consent withdrawn before the call, job 476) and the items, never
+an exception text; `Oldest(today, zone)` for the journal, the date of the oldest visible appointment up to today
+(only each item's `Sensitivity`, `Start` and `AllDayEvent` are read); `RecentMail(sinceUtc, max)` for
 the Mail digest, below. Job 223 removed the old mail panel. The Mail digest's read is the only Inbox read: opt-in,
 only on a click of Read mail, private items skipped, `Body` capped). `Program.cs` is the only file naming `OutlookComSource` (Windows; elsewhere `UnsupportedOutlookSource`),
 and no test does (tests use `FakeOutlookSource`: availability, kind and items per call, call counts, `Throws`, a
@@ -427,6 +433,34 @@ Settings `h3` `Pasting` (after Outlook): `input.fetch-titles` `Fetch page titles
 settings.json.` with the box back. Tests use `FakePageTitles` and `FakeHttpHandler` (`RedirectTo`). Manual check:
 Cmd+Shift+V in WKWebView (README).
 
+## Sources
+
+**Sources** (job 660, Core `NoteSources.cs`): `NoteSources.Parse(markdown)` takes the `source::` pairs of
+`AttributeParser.Parse` (fences skipped, repeats dropped) in note order and `Classify`s each value: the whole value
+`#<n>` or `AB#<n>` (any case, `WorkItemParser.TryParseNumber`) is a work item; `mail: <sender>, <yyyy-MM-dd HH:mm>`
+(prefix any case, split at the last `, `, sender trimmed 1 to 200 chars, invariant exact time, `Unspecified` wall
+clock in the note's zone) a mail; `https://` (any case, at most 2048 chars, no whitespace or control char, absolute,
+a host, no user info) a link; anything else text. `NoteSource(Kind, Text, Item, Url, Sender, ReceivedLocal)` keeps
+the raw value and prints only its type name. `NoteSources.MailValue(sender, local)` is the value a new mail note
+writes: `DesktopActions.CreateMailNoteNow` adds `source:: mail: <sender>, <time>` after the title (left out for a
+blank or over-long sender). `DesktopState.Sources(name)` gives `SourcesView(Kind, Sources, MailOpenable)` (Found or
+Unreadable; never for a sensitive note), `MailOpenable` = a mail source and Outlook on. `SourcesPanel.razor` sits
+right after the editor in `Main`: `section.sources-panel` `aria-label="Sources"` with `h2` `Sources`, hidden while
+loading, for a sensitive note and for a note without sources; up to 20 `li.source-row` (grey kind, `.source-text.cut`
+with the line in `title`, a mail as `Sender · yyyy-MM-dd HH:mm`, all through `DesktopText.OneLine`), then a grey `+N
+more`; red `Can't read the sources.` for an unreadable note. A link, a work item and (Outlook on) a mail get a
+`button.source-open` `Open`; `DesktopActions.OpenSource(source)` opens a link through `OpenWebLinkNow`, a work item
+through `OpenItemNow` (its page opens in `Main`), a mail through `DesktopState.OpenMail(sender, receivedUtc)`
+(bounded by `OutlookTimeout`): `OutlookComSource.OpenMail` restricts the Inbox to the received minute (machine local
+time), skips private items and `Display()`s the first whose sender name matches (ignoring case); the setting is
+asked again when the queued call starts and ends (off then reads as off), and a call that timed out keeps running, so
+a slow Outlook may still show the mail after the red line. Refusals and
+failures are the panel's red line (`Can't find this mail in Outlook.`, `Outlook isn't running. Start it to open this
+mail.`, `Turn on Outlook in Settings to open mail.`, `Can't open this mail in Outlook.`, `This source can't be
+opened.`). Ctrl/Cmd+Shift+O (no Alt) opens the first openable source when a note is open and no page, dialog,
+palette, switcher or action is in the way; without one the status bar says grey `This note has no source to open.`
+Tests: `NoteSourcesTests`, `SourcesPanelTests`, `MainTests.Source*`, the `.Display(` scan in `DesktopSourceTests`.
+
 ## Screenshots into the inbox
 
 **Screenshots into the inbox** (job 260): Core `ScreenshotInbox.Add(store, attachments, fileName, bytes, now)`
@@ -464,21 +498,15 @@ serving only `wwwroot/commandbar/commandbar.{html,js,css}` through its `ctxbar:`
 text only through `textContent`). `CommandBarHotkey` shows the bar when none is open and focuses it otherwise.
 Each bar gets a `CommandBarHost`: JSON messages `complete`/`run`/`close` (over 4 KiB, malformed or unknown: no
 answer), answers `suggestions`/`result`/`close`/`focus`; one run at a time; an `ok` result closes after
-`CloseDelay` (1.5 s, through the injected `delay`). `CommandBarRouter` (pure): `Route` sends `todo`/`note`/`capture`
-to Context, everything else to Times as separate arguments (one leading `times`/`tm` dropped; in `cp`/`checkpoint`
-a quicklist work item becomes `#<position>`); `Suggest` ranks command names with `CommandMatcher` and lists
-quicklist rows after `cp `. Core `TimesProjects.Read(timesFolder)` reads Times' `projects.json` (read-only, 64 KiB,
-any bad row: empty). `ITimesRunner`, `TimesExecutable` and `TimesProcessRunner` live in Core since job 381 (the
-CLI's `meeting --book` uses them too). `TimesExecutable.Find` looks in `~/.dotnet/tools` then `PATH` (`tm`,
-`tm.exe` on Windows); `TimesProcessRunner` runs it with `ArgumentList`, stdin closed, `NO_COLOR=1`, 64 KiB per stream, killed after 10 s.
+`CloseDelay` (1.5 s, through the injected `delay`). `CommandBarRouter` (pure, reads no file): `Route` sends `todo`/`note`/`capture`
+(first word, any case) to Context; any other line runs nothing and shows `Type todo, note or capture.` (job 632);
+`Suggest` ranks only those three command names with `CommandMatcher`.
 Context lines go through `CommandBarContext` (a singleton) to `Main.RunFromBar`, which Main registers in
 `OnInitialized` and unregisters on dispose (the one Actions caller not bound to an event attribute, allowed by
 `ActionCallProblems`); `todo` uses `TodoCommand.TryParse` (shared with the palette's `/todo`), `note` calls
 `DesktopActions.NoteToday` (`- HH:mm <text>` at the end of today's daily note, 1-1000 chars, 3 retries, sensitive
-refused). Settings `h3` `Command bar` (after Screenshots): the hotkey line and, when `DesktopState.TimesCommandFound`
-is false (`DesktopFixture.TimesCommand`), a grey "tm not found" line. Tests: `CommandBarRouterTests`,
-`CommandBarHostTests`, `CommandBarHotkeyTests`, `CommandBarMainTests`, `NoteTodayActionsTests`,
-`TimesExecutableTests`, `TimesProcessRunnerTests`, `TimesProjectsTests`.
+refused). Settings `h3` `Command bar` (after Screenshots): the hotkey line. Tests: `CommandBarRouterTests`,
+`CommandBarHostTests`, `CommandBarHotkeyTests`, `CommandBarMainTests`, `NoteTodayActionsTests`.
 
 ## Crash log
 
@@ -559,11 +587,11 @@ is true only for a SemVer version with a prerelease label (`StartupUpdate.Curren
 informational version). `VelopackUpdateSource` is the one real source: Velopack's `UpdateManager` over
 `GithubSource` with the fixed repository URL, no access token (so it can never list a draft release), no explicit channel and no downgrade; installed
 means Windows, installed by `Setup.exe` and not the portable copy. The only update UI is the read-only *Version*
-section last in `SettingsPanel` (after *Suite Pro*): `h3#version-heading`, `p.app-version` `Version <ShownVersion>`,
+section last in `SettingsPanel` (after *Context Pro*): `h3#version-heading`, `p.app-version` `Version <ShownVersion>`,
 `p.update-mode` (grey `Checking for updates…` before the first outcome, `Couldn't tell whether this copy updates
 itself.`, `This copy doesn't update itself (not installed by Setup.exe).`, else `Updates itself from the
 develop|stable channel.`; grey `Update status unknown.` without an `UpdateStatus` service) and `p.update-last`
 (`role="status"`, grey `No update check yet.` or `Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when
 failed); it re-renders on `UpdateStatus.Changed` and has no button and no dialog.
-`wwwroot/index.html` (CSP meta tag, `img-src 'self' blob:` for attachment images, `frame-src 'self'` for the Mermaid frame (job 263), only `_framework/blazor.webview.js` and `editor/editor.js`), `wwwroot/app.css`
+`wwwroot/index.html` (CSP meta tag, `img-src 'self' blob:` for attachment images, `frame-src 'self'` for the Mermaid frame (job 263), only `journal.js`, `editor/editor.js` and `_framework/blazor.webview.js`), `wwwroot/app.css`
 and `wwwroot/editor/editor.css`.

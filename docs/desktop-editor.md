@@ -12,7 +12,7 @@ empty span, none after a backtick or backslash, none over a chip or code text; t
 code block with that `params`. No text is ever escaped on save (`markdown.js` writes `node.text` as is; the parser
 keeps `\*` and `&amp;` as their source characters through `keep_escapes`, so they show raw and round-trip). The two toggles are also run by the `div.format-bar` toolbar (`EditorInterop.ToggleInlineCodeAsync` /
 `ToggleCodeBlockAsync`, shown only while mounted and not locked). Enter in a code block is a newline (also in a list
-item); Tab in a code block (job 447, `indentCode`/`outdentCode` before the list bindings, also inside a list item) adds two spaces at the caret or at the start of each touched line and Shift-Tab removes up to two spaces or one tab; Esc there lets the next Tab or Shift-Tab move focus on (`escapePlugin`; test hook `keySequenceMarkdown`); the block input rules carry `inCodeMark = false`. `src/highlight.js` (DOM-free; `lowlight` 3.3.0 MIT and
+item); Tab in a code block (job 447, `indentCode`/`outdentCode` before the list bindings, also inside a list item) adds two spaces at the caret or at the start of each touched line and Shift-Tab removes up to two spaces or one tab; Esc there lets the next Tab or Shift-Tab move focus on (`escapePlugin`; test hook `keySequenceMarkdown`).; the block input rules carry `inCodeMark = false`. `src/highlight.js` (DOM-free; `lowlight` 3.3.0 MIT and
 `highlight.js` 11.11.2 BSD-3, only the 11 languages of its `Languages` table, no auto-detection) gives `tokens(text,
 lang)`, drawn as class decorations by the `codeHighlight` plugin for the blocks `changedCodeBlocks` names (over
 20,000 chars stay plain). Long code lines wrap at the block's edge (job 438: `pre-wrap` +
@@ -52,6 +52,13 @@ Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` i
 `editorKeys`, then `baseKeymap`) and `typedAtMarkdown` (`⟦ ⟧` mark the selection, a lone `⟦` the caret),
 `changedCodeBlocksJson`, `tokensJson`, `languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a
 promise.
+
+Tab and chips (job 644): outside a code block, and unless Esc was pressed there, Tab and Shift-Tab are always
+handled (`tabCommand`), so focus never leaves the editor or jumps to a chip. Tab sinks a list item; Shift-Tab lifts a
+nested one (`liftNestedItem`; on a top-level item it does nothing, where it used to turn the item into a paragraph);
+where nothing can move (the first item, a top-level item, a plain paragraph) the text stays. Chips are no tab stops
+(`chipDom`: `tabindex="-1"`); Enter with a chip node-selected opens it (`chipEnter`, the first of `pageKeymaps`, in
+front of the outline keys; test hooks `chipKeyJson`, `clickedChipJson`).
 
 ## Outline notes
 
@@ -119,6 +126,14 @@ once with the sorted JSON array. Jint test hooks: `collapseJson(markdown, collap
 `outlineKeySequenceMarkdown`, plus `toggle:<path>`; `{handled, markdown, collapsed, parents, caret, dirty, changes,
 reported}`) and `listItemViewTest`.
 
+## Escape and focus mode
+
+Job 659: an Escape the editor uses itself stops at the editor (`event.stopPropagation()`), so the page's focus-mode
+Escape (`NoteEditor.OnEscape`) never sees it: the two completion lists (`decisionPicker`, `todoMovePicker`) when one
+is open and closes, and `escapePlugin` when the caret is in a code block (`escapeUsed(state, key, listOpen)`). Every
+other Escape bubbles on. Jint test hook: `escapeStoppedJson(markdown, typed)` (⟦ caret, `typed` through the input
+rules; `{stopped, listOpen, inCode}`, a list counting as open where the cursor ends a `#!d` text or a move marker).
+
 ## Forward delete
 
 Job 596: Del on an empty paragraph that is not inside a list item and has a block after it (`deleteEmptyLine` in
@@ -128,3 +143,7 @@ last block, a code block, an empty paragraph in a list item, outline notes) is s
 
 A web or attachment link in a note shows the pointer cursor, and on hover turns to the text colour with a thicker
 underline (`.note-editor-body .link` and `:hover` in `editor.css`, job 610).
+
+A task item in a bullet list keeps the list's disc (job 643): `ul > li.task::before` draws it in the text colour at the
+place a plain item's disc has, in front of the toggle and checkbox. An ordered task item is unchanged, and the Markdown
+a TODO saves as is the same.

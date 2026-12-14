@@ -108,6 +108,7 @@ public sealed class SidebarLayoutUiTests : IDisposable
             Assert.Equal(region, toggle.GetAttribute("aria-controls"));
             Assert.Equal(string.Empty, toggle.TextContent.Trim());
             Assert.NotNull(toggle.QuerySelector("svg[aria-hidden='true']"));
+            Assert.Equal(side == "right", toggle.QuerySelector("polyline") is not null);
             Assert.Equal(regionClass, cut.Find("#" + region).ClassName);
         }
 
@@ -310,7 +311,7 @@ public sealed class SidebarLayoutUiTests : IDisposable
     {
         data.WriteFile(
             SettingsStore.FileName,
-            state == "broken" ? "{\"dayEnd\":{\"moved\":5}}" : "{\"padding\":\"" + new string('x', 65_516) + "\"}");
+            state == "broken" ? "{\"savedSearches\":5}" : "{\"padding\":\"" + new string('x', 65_516) + "\"}");
         byte[] before = File.ReadAllBytes(SettingsPath);
         IRenderedComponent<Main> cut = await RenderSettledAsync();
 

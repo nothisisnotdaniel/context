@@ -23,11 +23,12 @@ public sealed class DesktopSourceTests
     // 177: NoteAttachments.Add (caught by Add), MoveWithNote and RemoveUnlinked. 178: TodoStore.MarkNotified.
     // 179: InboxTriage.Snooze; InboxTriage.Remove is checked on its own (Sources_CallInboxTriageWritesOnlyInDesktopActions),
     // since components remove from their own lists. 201: NoteTodos.Complete (matched by Complete). 217: SettingsStore.SaveOutlook.
-    // 286: SettingsStore.SaveMailDigest. 287: TodoStore.Tie.
+    // 286: SettingsStore.SaveMailDigest. 287: TodoStore.Tie. 657: TodoStore.SetActive, TodoStore.SetPriority.
+    // 662: LogseqImport.ImportGraph.
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*RestoreVersion\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshWorked|RefreshStandup|MoveTodos|AutoClose|MoveDue|SaveDayEnd|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|MarkNotified|Tie|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -51,12 +52,13 @@ public sealed class DesktopSourceTests
     private const string RealScreenCaptureFile = "src/Context.Desktop/" + RealScreenCapture + ".cs";
     private const string RealHotkeyFile = "src/Context.Desktop/" + RealHotkey + ".cs";
 
-    // 282: the real Times runner (starts tm), named only by itself, Program.cs and its own test.
-    private const string RealTimesRunner = "Times" + "ProcessRunner";
-    // Job 381: the runner and its test moved to Core and Context.Tests, so the command line can book too.
-    private const string RealTimesRunnerFile = "src/Context.Core/" + RealTimesRunner + ".cs";
-    private const string RealTimesRunnerTestFile = "tests/Context.Tests/" + RealTimesRunner + "Tests.cs";
-    private const string CliProgramFile = "src/Context/Program.cs";
+    // 663: the real running icons (the Dock through the Objective-C runtime, and the window icon file), spelled in
+    // pieces: no test file may hold their names.
+    private const string RealDockIcon = "Mac" + "DockIcon";
+    private const string RealWindowIcon = "Window" + "AppIcon";
+    private const string RealDockIconFile = "src/Context.Desktop/" + RealDockIcon + ".cs";
+    private const string RealWindowIconFile = "src/Context.Desktop/" + RealWindowIcon + ".cs";
+
     private const string CommandBarFolder = "src/Context.Desktop/wwwroot/commandbar/";
 
     // 136: SealedNote.cs makes P-256 keys in memory with .NET's ECDiffieHellman.Create; that writes no data.
@@ -83,6 +85,7 @@ public sealed class DesktopSourceTests
 
     // The .cs files that may name DesktopActions (besides DesktopActions.cs itself).
     private const string ProgramFile = "src/Context.Desktop/Program.cs";
+    private const string StoreNamesFile = "src/Context.Core/ILicenceStore.cs";
 
     // 138: where the calendar link may be named, and the page that sets it.
     private const string StateFile = "src/Context.Desktop/DesktopState.cs";
@@ -213,8 +216,8 @@ public sealed class DesktopSourceTests
         Assert.True(found.Count == 0, "Forbidden markup in .razor files: " + string.Join(", ", found));
     }
 
-    // AC-6 / 094 AC-12: exactly the CSP meta tag, two external scripts (the editor bundle and blazor.webview.js), no
-    // inline script or style.
+    // AC-6 / 094 AC-12: exactly the CSP meta tag, three external scripts (journal.js, the editor bundle and
+    // blazor.webview.js), no inline script or style.
     [Fact]
     public void IndexHtml_HasCspAndNoInlineCode()
     {
@@ -230,10 +233,10 @@ public sealed class DesktopSourceTests
         MatchCollection scripts = Regex.Matches(html, "<script\\b([^>]*)>(.*?)</script>", RegexOptions.IgnoreCase
             | RegexOptions.Singleline);
         Assert.Equal(
-            [" src=\"editor/editor.js\"", " src=\"titlebar/titlebar.js\"", " src=\"_framework/blazor.webview.js\""],
+            [" src=\"journal.js\"", " src=\"editor/editor.js\"", " src=\"titlebar/titlebar.js\"", " src=\"_framework/blazor.webview.js\""],
             scripts.Select(m => m.Groups[1].Value).ToArray());
         Assert.All(scripts, m => Assert.Equal(string.Empty, m.Groups[2].Value));
-        Assert.Equal(3, Regex.Matches(html, "<script", RegexOptions.IgnoreCase).Count);
+        Assert.Equal(4, Regex.Matches(html, "<script", RegexOptions.IgnoreCase).Count);
         Assert.Equal(
             ["app.css", "editor/editor.css"],
             Regex.Matches(html, "<link\\s+href=\"([^\"]*)\"\\s+rel=\"stylesheet\"").Select(m => m.Groups[1].Value).ToArray());
@@ -672,14 +675,20 @@ public sealed class DesktopSourceTests
         const int DecisionPickerAndCopyRings = 2; // Job 349: the picker and its rows; the Copy and clash buttons.
         const int SidebarResizeRings = 2; // Job 490: the separators and the sidebar toggles.
         const int ColourFieldRing = 1; // Job 579: the theme editor's colour pickers.
+        const int LogoToggleRing = 1; // Job 642: the left toggle's logo.
+        const int LogseqPreviewRing = 1; // Job 662: the scrolled LogSeq import preview.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
 
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
-                + ColourFieldRing,
+                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
+        Assert.Contains(
+            "outline: 2px solid var(--accent-strong);",
+            RuleBody(css, ".logseq-preview:focus-visible"),
+            StringComparison.Ordinal);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
             RuleBody(editorCss, ".note-editor-body .chip:focus-visible"),
@@ -894,7 +903,7 @@ public sealed class DesktopSourceTests
             ".links-panel h2", ".review-panel h3", ".review-panel h4.review-day", ".history-bar h2", ".appointment-page h3",
             ".subpages h2", ".board-column h3", ".todos .waiting-for h3", ".todos-region .to-review h3", ".item-panel h2",
             ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3", ".settings-panel .theme-editor h4",
-            ".meeting-todos h3",
+            ".meeting-todos h3", ".sources-panel h2",
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), headings);
     }
@@ -1130,6 +1139,17 @@ public sealed class DesktopSourceTests
                 text = text.Replace(CrashLogDelete, string.Empty, StringComparison.Ordinal);
             }
 
+            // 663: the window icon moves its own new temp file over <app>/.desktop/app-icon.* and deletes the temp
+            // file when the move failed; nothing else (see Sources_WindowIconWritesOnlyUnderDesktop_AndNothingWritesToAssets).
+            if (file == RealWindowIconFile)
+            {
+                foreach (string call in new[] { "File.Move(temp, path, overwrite: true);", "File.Delete(temp);" })
+                {
+                    Assert.Single(Regex.Matches(text, Regex.Escape(call)));
+                    text = text.Replace(call, string.Empty, StringComparison.Ordinal);
+                }
+            }
+
             // 455: Bar.Clear( empties the status bar (StatusBar, in memory), never a store or the data folder.
             text = Regex.Replace(text, @"\bBar\.Clear\(", string.Empty);
 
@@ -1156,6 +1176,49 @@ public sealed class DesktopSourceTests
         }
 
         Assert.True(found.Count == 0, "Context.Desktop calls writing methods outside DesktopActions: " + string.Join(", ", found));
+    }
+
+    // 666 AC-9: the graph registry's writing calls (Register, Unregister, SaveChoice) appear only in DesktopActions.cs and
+    // once in GraphStart.cs (SaveChoice of default); the command line has none. The hotkeys' and the command bar's own
+    // Register/Unregister are other methods.
+    [Fact]
+    public void Sources_CallGraphRegistryWritesOnlyInActionsAndGraphStart()
+    {
+        string root = RepoFiles.Root();
+        Regex calls = new Regex(@"(\w+)(?:\(\))?\??\.\s*(Register|Unregister|SaveChoice)\s*\(", RegexOptions.CultureInvariant);
+        string[] others = ["hotkey", "screenshotHotkey", "commandBarHotkey", "CommandBar"];
+        List<string> found = [];
+        foreach (string file in RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
+            .Concat(RepoFiles.Sources(root, "src/Context", ".cs")))
+        {
+            string text = File.ReadAllText(Path.Combine(root, file));
+            found.AddRange(calls.Matches(text)
+                .Where(m => !others.Contains(m.Groups[1].Value, StringComparer.Ordinal))
+                .Select(m => $"{file}: {m.Groups[2].Value}"));
+        }
+
+        Assert.Equal(
+            [
+                $"{ActionsFile}: Register", $"{ActionsFile}: SaveChoice", $"{ActionsFile}: Unregister",
+                "src/Context.Desktop/GraphStart.cs: SaveChoice",
+            ],
+            found.Order(StringComparer.Ordinal).ToArray());
+        Assert.Contains(
+            "_ = registry.SaveChoice(GraphRegistry.DefaultName);",
+            File.ReadAllText(Path.Combine(root, "src/Context.Desktop/GraphStart.cs")),
+            StringComparison.Ordinal);
+    }
+
+    // 666 AC-11: the window title comes from GraphStart.Title (Context, or Context · <name>), never a fixed text.
+    [Fact]
+    public void Program_TitlesTheWindowByTheGraph()
+    {
+        string program = File.ReadAllText(Path.Combine(RepoFiles.Root(), ProgramFile));
+
+        Assert.Equal(2, Regex.Matches(program, @"SetTitle\(GraphStart\.Title\(").Count);
+        Assert.Equal(2, Regex.Matches(program, @"SetTitle\(").Count);
+        Assert.Contains("new OpenRequestWatcher(appFolder)", program, StringComparison.Ordinal);
+        Assert.Contains("DesktopStartup.Begin(NoteStore.DefaultFolder(),", program, StringComparison.Ordinal);
     }
 
     // AC-8: DesktopActions is named only by .razor files, Program.cs and StateComponent.cs, never by the state,
@@ -1549,12 +1612,12 @@ public sealed class DesktopSourceTests
 
         // 203: OnChanged (no parameters) only raises Changed; the editor decides when to save.
         Assert.Equal(
-            ["OnTag", "OnLink", "OnPerson", "OnDirty", "OnDrop", "OnPasteImages", "OnAttachment", "OnWebLink", "OnChanged", "OnPasteLink"],
+            ["OnJournalBottom", "OnTag", "OnLink", "OnPerson", "OnDirty", "OnDrop", "OnPasteImages", "OnAttachment", "OnWebLink", "OnChanged", "OnPasteLink"],
             invokable.Select(m => m.Groups[1].Value).ToArray());
-        // 587: OnCollapsed is the 14th; it only raises CollapseChanged, and only for a valid list of paths. 599:
-        // MoveTargets is the 15th; it only reads through MoveTargetsSource (DesktopState.MoveTargets, List() only).
-        // 583: OnTitleBar is the 16th; it only raises TitleBarChanged, and only for a layout TryParse accepts.
-        Assert.Equal(16, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 476: OnJournalBottom adds one. 587: OnCollapsed only raises CollapseChanged, and only for a valid list of
+        // paths. 599: MoveTargets only reads through MoveTargetsSource (DesktopState.MoveTargets, List() only).
+        // 583: OnTitleBar adds one; it only raises TitleBarChanged, and only for a layout TryParse accepts.
+        Assert.Equal(17, Regex.Matches(text, @"\[JSInvokable").Count);
         Assert.Contains(
             "public Task OnTitleBar(string json) =>\n        TitleBarLayout.TryParse(json) is { } layout\n"
             + "            ? TitleBarChanged?.Invoke(layout) ?? Task.CompletedTask\n            : Task.CompletedTask;",
@@ -1584,7 +1647,7 @@ public sealed class DesktopSourceTests
         Assert.Contains("public async Task<string> DecisionPicks(string query)", unix, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"\bActions\b|DesktopActions", unix);
         Assert.All(invokable, m => Assert.Matches(
-            @"^\s*(TagClicked\?\.Invoke\(raw\)|LinkClicked\?\.Invoke\(raw\)|PersonClicked\?\.Invoke\(raw\)|DirtyChanged\?\.Invoke\(dirty\)"
+            @"^\s*(JournalBottom\?\.Invoke\(\)|TagClicked\?\.Invoke\(raw\)|LinkClicked\?\.Invoke\(raw\)|PersonClicked\?\.Invoke\(raw\)|DirtyChanged\?\.Invoke\(dirty\)"
             + @"|FilesDropped\?\.Invoke\(new DroppedFiles\(count, files\)\)|ImagesPasted\?\.Invoke\(new DroppedFiles\(count, files\)\)|AttachmentClicked\?\.Invoke\(href\)|WebLinkClicked\?\.Invoke\(href\)|LinkPasted\?\.Invoke\(url\)|Changed\?\.Invoke\(\)) \?\? Task\.CompletedTask$",
             m.Groups[2].Value));
         Assert.Equal(
@@ -1606,8 +1669,8 @@ public sealed class DesktopSourceTests
         Assert.Contains("\"OnDirty\"", text, StringComparison.Ordinal);
     }
 
-    // 142 AC-4: chipDom is the only place that makes a tab stop, and only the tag, noteLink and (156) mention nodes
-    // use it.
+    // 142 AC-4: chipDom is the only place that sets a tabindex (644 AC-3: -1, no Tab stop), and only the tag, noteLink
+    // and (156) mention nodes use it.
     [Fact]
     public void EditorSchema_MakesOnlyChipsTabStops()
     {
@@ -1616,7 +1679,8 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(text, "tabindex"));
         Match chipDom = Regex.Match(text, @"export function chipDom\(kind, raw\) \{.*?\n\}\n", RegexOptions.Singleline);
         Assert.True(chipDom.Success, "chipDom not found");
-        Assert.Contains("tabindex: \"0\"", chipDom.Value, StringComparison.Ordinal);
+        Assert.Contains("tabindex: \"-1\"", chipDom.Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("tabindex: \"0\"", text, StringComparison.Ordinal);
 
         // Each call sits in the toDOM of the node of the same name: the last node opened above it.
         MatchCollection calls = Regex.Matches(text, @"toDOM\(node\) \{ return chipDom\(""(\w+)"", node\.attrs\.raw\); \}");
@@ -1741,22 +1805,22 @@ public sealed class DesktopSourceTests
     [InlineData("Briefing.Ensure(notes, day, compose)")]
     [InlineData("notes.CreateWithText(prepared.Title, prepared.Text)")]
     [InlineData("dayEnd.CloseDay(day)")]
-    [InlineData("dayEnd.RefreshWorked(day)")]
     [InlineData("dayEnd.RefreshStandup(day, calendar.Zone)")]
     [InlineData("dayEnd.MoveTodos(day)")]
-    [InlineData("dayEnd.AutoClose(today, now)")]
     [InlineData("todos.MoveDue(day, day.AddDays(1))")]
-    [InlineData("settings.SaveDayEnd(values)")]
     [InlineData("settings.SaveSavedSearches(searches)")]
     [InlineData("settings.SaveOutlook(on)")]
     [InlineData("settings.SaveMailDigest(on)")]
     [InlineData("todos.Tie(id, link)")]
+    [InlineData("todos.SetActive(id, true)")]
+    [InlineData("todos.SetPriority(id, null)")]
     [InlineData("history.Keep(note.Path, bytes)")]
     [InlineData("state.HistoryStore.Keep(found.Path, current, found.Name)")]
     [InlineData("state.HistoryStore.RemoveHistory(path, \".md\")")]
     [InlineData("desktopActions.RestoreVersion(name, id, opened, confirmed)")]
     [InlineData("Actions.Save(text)")]
     [InlineData("x.Actions.Delete(name)")]
+    [InlineData("LogseqImport.ImportGraph(plan, notes, attachments)")]
     public void Writes_Pattern_CatchesCalls(string call)
     {
         Assert.Matches(Writes, call);
@@ -1803,6 +1867,10 @@ public sealed class DesktopSourceTests
     [InlineData("State.Session.Touch()")]
     [InlineData("Dialog.SaveRecoveryFile()")]
     [InlineData("builder.Services.AddSingleton<IFileDialog>(dialog)")]
+    [InlineData("Actions.ImportLogseqGraph(plan, confirmed)")]
+    [InlineData("Actions.PreviewLogseqImport(folder)")]
+    [InlineData("Dialog.OpenFolder()")]
+    [InlineData("LogseqImport.Scan(path, notes)")]
     public void Writes_Pattern_AllowsReads(string call)
     {
         Assert.DoesNotMatch(Writes, call);
@@ -1994,7 +2062,7 @@ public sealed class DesktopSourceTests
             RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
     }
 
-    // 134 AC-9, 178, 260, 282: only the real launcher, the real notifier, the real area picker and the real Times runner
+    // 134 AC-9, 178, 260: only the real launcher, the real notifier, the real area picker and the real URL launcher
     // start a process; Process and System.Diagnostics appear nowhere else in the app.
     [Fact]
     public void Sources_UseProcessOnlyInTheLauncher()
@@ -2026,9 +2094,10 @@ public sealed class DesktopSourceTests
             StringComparison.Ordinal);
     }
 
-    // 171 AC-10, 172 AC-10: the day-end timer runs the two automatic writes: Program.cs calls exactly AutoDayEnd and
-    // AutoBriefing as methods on the actions (in AutoWrites, which runs once at start and in the timer; the
-    // constructor and DesktopActions.DayEndInterval are allowed), and no other .cs or .razor file calls either.
+    // 172 AC-10 and 632 AC-7: the timer runs only the automatic briefing: Program.cs calls exactly AutoBriefing as a
+    // method on the actions (in AutoWrites, which runs once at start and in the timer; the constructor and
+    // DesktopActions.DayEndInterval are allowed), never an automatic day end, and no other .cs or .razor file calls
+    // it.
     [Fact]
     public void Program_CallsOnlyTheAutomaticWritesOnTheActions()
     {
@@ -2039,41 +2108,43 @@ public sealed class DesktopSourceTests
             .Select(m => m.Groups[1].Value)
             .ToArray();
         Assert.Equal(
-            // 329: ConvertTodoMarkers runs once at start, before todos.Migrate(); 349: MigrateDecisions right after.
-            ["ConvertTodoMarkers", "MigrateDecisions", "AutoDayEnd", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoReminders", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
+            // 634: MovePro runs once at start, before ConvertTodoMarkers. 329: ConvertTodoMarkers runs once at start,
+            // before todos.Migrate(); 349: MigrateDecisions right after.
+            ["MovePro", "ConvertTodoMarkers", "MigrateDecisions", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoReminders", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
             calls);
         Assert.Contains(
-            "static Task AutoWrites(DesktopActions actions) =>\n            actions.AutoDayEnd().ContinueWith("
-            + "_ => actions.AutoBriefing(), TaskScheduler.Default).Unwrap();\n",
+            "static Task AutoWrites(DesktopActions actions) => actions.AutoBriefing();\n",
             program,
             StringComparison.Ordinal);
 
         // 178 AC-6, AC-7: the reminders run once at start before the automatic writes, then on their own timer.
         // 216 AC-4: today's note is made sure of and offered once at start, after the reminders and before the writes.
+        // 666: these run in Program's StartData, once the graph is known.
         Assert.Contains(
-            "        _ = actions.AutoReminders()\n"
-            + "            .ContinueWith(_ => actions.AutoOpenToday(), TaskScheduler.Default).Unwrap()\n"
-            + "            .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap();\n",
+            "            _ = actions.AutoReminders()\n"
+            + "                .ContinueWith(_ => actions.AutoOpenToday(), TaskScheduler.Default).Unwrap()\n"
+            + "                .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap();\n",
             program,
             StringComparison.Ordinal);
         Assert.Single(Regex.Matches(program, @"\bAutoOpenToday\b"));
         Assert.Contains(
-            "using Timer reminders = new Timer(\n            _ => _ = actions.AutoReminders(), null, "
-            + "DesktopActions.ReminderInterval / 2, DesktopActions.ReminderInterval);",
+            "_ = started.Own(new Timer(\n                _ => _ = actions.AutoReminders(), null, "
+            + "DesktopActions.ReminderInterval / 2, DesktopActions.ReminderInterval));",
             program,
             StringComparison.Ordinal);
         Assert.Equal(
             2, Regex.Matches(program, @"\bDesktopActions\s*\.\s*ReminderInterval\b").Count);
         Assert.Contains(
-            "using Timer dayEnd = new Timer(\n            _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval);",
+            "_ = started.Own(new Timer(\n                _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval));",
             program,
             StringComparison.Ordinal);
         Assert.Equal(3, Regex.Matches(program, @"\bAutoWrites\s*\(").Count);
         Assert.Equal(
             2, Regex.Matches(program, @"\bDesktopActions\s*\.\s*DayEndInterval\b").Count);
-        Assert.DoesNotMatch(@"\bDesktopActions\s*\.\s*(AutoDayEnd|EndDay|AutoBriefing|OpenBriefing|AutoReminders|AutoOpenToday)\b", program);
+        Assert.DoesNotMatch(@"\bAutoDayEnd\b|\bAutoClose\b", program);
+        Assert.DoesNotMatch(@"\bDesktopActions\s*\.\s*(EndDay|AutoBriefing|OpenBriefing|AutoReminders|AutoOpenToday)\b", program);
 
-        foreach (string name in new[] { "AutoDayEnd", "AutoBriefing", "AutoReminders", "AutoOpenToday" })
+        foreach (string name in new[] { "AutoBriefing", "AutoReminders", "AutoOpenToday" })
         {
             List<string> others = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
                 .Where(f => f != ProgramFile && f != ActionsFile)
@@ -2234,12 +2305,7 @@ public sealed class DesktopSourceTests
 
         Assert.Equal([ProgramFile, RealNotifierFile], found);
         Assert.Contains(
-            "string? timesFolder = TimesFolder.Resolve(Environment.GetEnvironmentVariable(TimesFolder.VariableName));\n",
-            File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n"),
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "            timesFolder, new " + RealNotifier + "(),\n"
-                + "            ScreenCapture(folder), new " + RealUrlLauncher + "(), timesRunner);",
+            "            new " + RealNotifier + "(), ScreenCapture(folder), new " + RealUrlLauncher + "());",
             File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n"),
             StringComparison.Ordinal);
     }
@@ -2297,33 +2363,6 @@ public sealed class DesktopSourceTests
         Assert.Contains(
             "tests/Context.Desktop.Tests/FakeNotifier.cs",
             RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
-    }
-
-    // 282 AC-9, 381: only the Times runner's own test names the real runner (it starts temp scripts); every other test
-    // uses FakeTimesRunner (WorkItemSourceTests only reads its source). In the apps only the runner itself (in Core
-    // since job 381) and the two Program.cs name it.
-    [Fact]
-    public void Sources_NameTheTimesRunnerOnlyInItselfProgramAndItsTest()
-    {
-        string root = RepoFiles.Root();
-        List<string> found = [];
-        foreach (string folder in new[] { "tests/Context.Tests", "tests/Context.Desktop.Tests", RepoFiles.DesktopFolder, "src/Context.Core", "src/Context" })
-        {
-            found.AddRange(RepoFiles.Sources(root, folder, ".cs", ".razor", ".csproj")
-                .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(RealTimesRunner, StringComparison.Ordinal)));
-        }
-
-        Assert.Equal(
-            new[] { ProgramFile, CliProgramFile, RealTimesRunnerFile, RealTimesRunnerTestFile, "tests/Context.Tests/WorkItemSourceTests.cs" }
-                .Order(StringComparer.Ordinal),
-            found.Order(StringComparer.Ordinal));
-        Assert.Contains(
-            "tests/Context.Tests/FakeTimesRunner.cs",
-            RepoFiles.Sources(root, "tests/Context.Tests", ".cs"));
-        Assert.Contains(
-            "<Compile Include=\"..\\Context.Tests\\FakeTimesRunner.cs\" Link=\"FakeTimesRunner.cs\" />",
-            File.ReadAllText(Path.Combine(root, "tests/Context.Desktop.Tests/Context.Desktop.Tests.csproj")),
-            StringComparison.Ordinal);
     }
 
     // 282 AC-9: the bar page sets shown text only through textContent and runs no built code.
@@ -2485,9 +2524,19 @@ public sealed class DesktopSourceTests
             new[]
             {
                 RealHotkeyFile, RealMacStoreFile, RealOutlookFile, RealSessionWatcherFile, RealMacProStoreFile,
-                RealWindowsProStoreFile, JournalFile,
+                RealWindowsProStoreFile, JournalFile, RealDockIconFile,
             }.Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
+
+        // 663: the Dock icon calls only the Objective-C runtime's class and selector lookups and objc_msgSend.
+        string dock = File.ReadAllText(Path.Combine(root, RealDockIconFile));
+        Assert.Equal(
+            ["objc_getClass", "objc_msgSend", "sel_registerName"],
+            Regex.Matches(dock, @"EntryPoint = ""(\w+)""").Select(match => match.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Regex.Matches(dock, @"\bextern\b").Count,
+            Regex.Matches(dock, @"\[DllImport\(ObjC, EntryPoint = ""\w+""\)\]\s*private static extern").Count);
+        Assert.Contains("private const string ObjC = \"/usr/lib/libobjc.A.dylib\";", dock, StringComparison.Ordinal);
         string journal = File.ReadAllText(Path.Combine(root, JournalFile));
         Assert.Equal(["CreateDirectoryW", "CreateFileW", "FGetAttrList", "GetAttrListBulk", "GetDirectoryInformation", "GetFileInformationByHandleEx",
             "GetFileType", "GetFinalPathNameByHandleW", "LinuxRenameAt", "MacArmCreateAt", "MacRenameAt", "NtOpenFile",
@@ -2500,6 +2549,7 @@ public sealed class DesktopSourceTests
     [Theory]
     [InlineData(RealScreenCapture, RealScreenCaptureFile, "return new " + RealScreenCapture + "(root);")]
     [InlineData(RealHotkey, RealHotkeyFile, "return new " + RealHotkey + "(keyCode, modifiers, id);")]
+    [InlineData(RealDockIcon, RealDockIconFile, "return new " + RealDockIcon + "(window, layers);")]
     public void Sources_NameTheScreenshotPartsOnlyInThemselvesAndProgram(string name, string file, string made)
     {
         string root = RepoFiles.Root();
@@ -2511,6 +2561,77 @@ public sealed class DesktopSourceTests
         string program = File.ReadAllText(Path.Combine(root, ProgramFile));
         Assert.Single(Regex.Matches(program, @"\bnew " + name + @"\b"));
         Assert.Matches(@"if \(OperatingSystem\.IsMacOS\(\)\)\s*\{\s*" + Regex.Escape(made), program);
+    }
+
+    // 663 AC-10: the real window icon is named only by itself and Program.cs, which makes it once, as the branch after
+    // the Dock icon's macOS branch.
+    [Fact]
+    public void Sources_NameTheWindowIconOnlyInItselfAndProgram()
+    {
+        string root = RepoFiles.Root();
+        List<string> found = RepoFiles.Sources(root, "src", ".cs", ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(RealWindowIcon, StringComparison.Ordinal))
+            .ToList();
+
+        Assert.Equal(new[] { RealWindowIconFile, ProgramFile }.Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile));
+        Assert.Single(Regex.Matches(program, @"\bnew " + RealWindowIcon + @"\b"));
+        // Job 666: the icon file goes to the app folder's .desktop, next to the open requests, whatever graph is open.
+        Assert.Contains("RunningIcon(appFolder, () => window, AppIcon.Layers(AppContext.BaseDirectory))", program, StringComparison.Ordinal);
+        Assert.Matches(
+            @"if \(OperatingSystem\.IsMacOS\(\)\)\s*\{\s*return new " + RealDockIcon + @"\(window, layers\);\s*\}\s*return new "
+                + RealWindowIcon + @"\(root, OperatingSystem\.IsWindows\(\), window, layers\);",
+            program);
+    }
+
+    // 663 AC-10: no test names the real running icons (they would change the Dock or write the icon file); tests use
+    // FakeAppIcon.
+    [Fact]
+    public void Tests_NeverReferenceTheRealRunningIcons()
+    {
+        string root = RepoFiles.Root();
+        List<string> found = [];
+        foreach (string folder in new[] { "tests/Context.Tests", "tests/Context.Desktop.Tests" })
+        {
+            found.AddRange(RepoFiles.Sources(root, folder, ".cs", ".csproj")
+                .Where(f =>
+                {
+                    string text = File.ReadAllText(Path.Combine(root, f));
+                    return text.Contains(RealDockIcon, StringComparison.Ordinal)
+                        || text.Contains(RealWindowIcon, StringComparison.Ordinal);
+                }));
+        }
+
+        Assert.True(found.Count == 0, "Tests name the real running icons: " + string.Join(", ", found));
+    }
+
+    // 663 AC-10: the window icon writes only a new temp file through PrivateFile and moves it over app-icon.* in
+    // <app folder>/.desktop; no source that names an Assets folder writes a file.
+    [Fact]
+    public void Sources_WindowIconWritesOnlyUnderDesktop_AndNothingWritesToAssets()
+    {
+        string root = RepoFiles.Root();
+        string icon = File.ReadAllText(Path.Combine(root, RealWindowIconFile));
+
+        Assert.Equal(
+            ["File.Delete", "File.Exists", "File.Move", "PrivateFile.CreateFolder", "PrivateFile.Write"],
+            Regex.Matches(icon, @"\b(File|PrivateFile|Directory)\.(\w+)\(").Select(m => m.Groups[1].Value + "." + m.Groups[2].Value)
+                .Distinct().Order(StringComparer.Ordinal));
+        Assert.Contains("folder = Path.Combine(root, DesktopRequest.FolderName);", icon, StringComparison.Ordinal);
+        Assert.Contains("string path = Path.Combine(folder, windows ? \"app-icon.ico\" : \"app-icon.png\");", icon, StringComparison.Ordinal);
+        Assert.Contains("string temp = Path.Combine(folder, $\".app-icon.{Guid.NewGuid():N}.tmp\");", icon, StringComparison.Ordinal);
+        Assert.Contains("File.Move(temp, path, overwrite: true);", icon, StringComparison.Ordinal);
+        Assert.DoesNotContain("Assets", icon, StringComparison.Ordinal);
+
+        string[] writes = ["File.Write", "File.Move", "File.Copy", "File.Create", "PrivateFile.", "new FileStream(", "File.Open"];
+        List<string> assetWriters = RepoFiles.Sources(root, "src", ".cs", ".razor")
+            .Where(f =>
+            {
+                string text = File.ReadAllText(Path.Combine(root, f));
+                return text.Contains("\"Assets\"", StringComparison.Ordinal) && writes.Any(w => text.Contains(w, StringComparison.Ordinal));
+            })
+            .ToList();
+        Assert.True(assetWriters.Count == 0, "Sources name Assets and write files: " + string.Join(", ", assetWriters));
     }
 
     // 260 AC-11: no test names the real area picker or hotkey (they would open the screen picker or register a
@@ -2582,7 +2703,7 @@ public sealed class DesktopSourceTests
     }
 
     // 217 AC-8: the Outlook source only attaches to a running Outlook (GetActiveObject) and never starts one or
-    // writes to it.
+    // writes to it. 660: Display( is allowed once, in OpenMail (OutlookSource_DisplaysOnlyAFoundMailInOpenMail).
     [Theory]
     [InlineData("Activator.CreateInstance")]
     [InlineData("CoCreateInstance")]
@@ -2590,7 +2711,6 @@ public sealed class DesktopSourceTests
     [InlineData(".Send(")]
     [InlineData(".Delete(")]
     [InlineData(".Move(")]
-    [InlineData(".Display(")]
     [InlineData("CreateItem")]
     public void OutlookSource_AttachesOnlyAndNeverWrites(string forbidden)
     {
@@ -2620,7 +2740,8 @@ public sealed class DesktopSourceTests
     }
 
     // 223 AC-3, 286 AC-11: the Outlook source reads no sender, no received time and no Inbox folder outside the
-    // Mail digest's two mail methods (comments aside), and those read only the listed fields.
+    // Mail digest's two mail methods (comments aside), and those read only the listed fields. 660: OpenMail and its
+    // IsSender sit between RecentMail and Attach, so they count as mail methods here.
     [Theory]
     [InlineData("SenderName")]
     [InlineData("ReceivedTime")]
@@ -2666,13 +2787,13 @@ public sealed class DesktopSourceTests
         Assert.Equal(4000, MailDigest.MaxBodyLength);
     }
 
-    // 286 AC-11: the mail read never writes, sends, deletes, moves or shows an item.
+    // 286 AC-11: the mail read never writes, sends, deletes, moves or shows an item. 660: only OpenMail shows one
+    // (OutlookSource_DisplaysOnlyAFoundMailInOpenMail).
     [Theory]
     [InlineData(".Save(")]
     [InlineData(".Send(")]
     [InlineData(".Delete(")]
     [InlineData(".Move(")]
-    [InlineData(".Display(")]
     [InlineData("HTMLBody")]
     [InlineData("Recipients")]
     [InlineData("SenderEmailAddress")]
@@ -2681,6 +2802,33 @@ public sealed class DesktopSourceTests
         string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RealOutlookFile));
 
         Assert.DoesNotContain(forbidden, source, StringComparison.Ordinal);
+    }
+
+    // 660: a note's mail source is shown with Display(), once in the source and only in OpenMail, after IsSender
+    // matched; IsSender reads each item's Sensitivity first, skips private items, then reads only SenderName; the
+    // Restrict filter holds only times, never the sender.
+    [Fact]
+    public void OutlookSource_DisplaysOnlyAFoundMailInOpenMail()
+    {
+        string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RealOutlookFile)).ReplaceLineEndings("\n");
+        string open = Between(source, "public OutlookRead<bool> OpenMail(", "// Sensitivity first");
+        string match = Between(source, "private static bool IsSender(", "// The running Outlook");
+
+        Assert.Single(Regex.Matches(source, @"\.Display\("));
+        Assert.Single(Regex.Matches(open, @"\.Display\("));
+        int check = open.IndexOf("IsSender(item, wanted)", StringComparison.Ordinal);
+        Assert.True(check >= 0 && open.IndexOf("item.Display()", StringComparison.Ordinal) > check);
+        Assert.Contains("restricted.GetFirst()", open, StringComparison.Ordinal);
+        Assert.DoesNotContain("item.Body", open + match, StringComparison.Ordinal);
+        string filter = open.Split('\n').Single(l => l.Contains("string filter =", StringComparison.Ordinal));
+        Assert.DoesNotContain("sender", filter, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("wanted", filter, StringComparison.Ordinal);
+
+        string[] names = [.. Regex.Matches(match, @"\bitem\.(\w+)").Select(m => m.Groups[1].Value).Distinct()];
+        Assert.Equal(["Sensitivity", "SenderName"], names);
+        int sensitivity = match.IndexOf("item.Sensitivity", StringComparison.Ordinal);
+        int isPrivate = match.IndexOf("OutlookSensitivity.IsPrivate(", StringComparison.Ordinal);
+        Assert.True(sensitivity >= 0 && isPrivate > sensitivity && match.IndexOf("item.SenderName", StringComparison.Ordinal) > isPrivate);
     }
 
     // 286 AC-11: the mail read, too, reads each item's Sensitivity and skips private ones before anything else.
@@ -2910,7 +3058,7 @@ public sealed class DesktopSourceTests
             .Where(f => Path.GetFileName(f).StartsWith("Licence", StringComparison.Ordinal) || f == "src/Context.Core/Pro.cs")
             .Concat([RealMacProStoreFile, RealWindowsProStoreFile])
             .ToList();
-        Assert.Equal(7, files.Count);
+        Assert.Equal(8, files.Count);
         string[] banned =
         [
             "ImportECPrivateKey", "ImportPkcs8PrivateKey", "SignData", "HttpClient", "PRIVATE" + " KEY", "Console.",
@@ -2937,6 +3085,76 @@ public sealed class DesktopSourceTests
 
         Assert.Equal(new[] { file, ProgramFile }.Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
         Assert.Single(Regex.Matches(File.ReadAllText(Path.Combine(root, ProgramFile)), @"\bnew " + name + @"\b"));
+    }
+
+    // 634 AC-1: the paid tier is Context Pro everywhere under src/: the old names stay only as the old item's constants.
+    [Fact]
+    public void Sources_NameSuiteProOnlyAsTheOldLicenceItem()
+    {
+        string root = RepoFiles.Root();
+        List<string> files = RepoFiles.Sources(
+            root, "src", ".cs", ".razor", ".css", ".html", ".js", ".mjs", ".json", ".md", ".txt", ".sh", ".csproj", ".svg");
+        Assert.Contains(StoreNamesFile, files);
+        List<string> found = [];
+        foreach (string file in files)
+        {
+            string text = File.ReadAllText(Path.Combine(root, file));
+            foreach (string old in new[] { "Suite " + "Pro", "Times and " + "Context", "Times uses " + "it too", "Suite/" + "ProLicence" })
+            {
+                int expected = file == StoreNamesFile && old is "Suite " + "Pro" or "Suite/" + "ProLicence" ? 1 : 0;
+                int count = Regex.Matches(text, Regex.Escape(old)).Count;
+                if (count != expected)
+                {
+                    found.Add($"{file}: {old} x{count}");
+                }
+            }
+        }
+
+        Assert.True(found.Count == 0, "Old names: " + string.Join(", ", found));
+        string names = File.ReadAllText(Path.Combine(root, StoreNamesFile));
+        Assert.Contains("public const string OldMacService = \"Suite " + "Pro licence\";", names, StringComparison.Ordinal);
+        Assert.Contains("public const string OldWindowsTarget = \"Suite/" + "ProLicence\";", names, StringComparison.Ordinal);
+    }
+
+    // 634 AC-3: Program.cs builds the Context Pro store with the new names and the old store with the old names, each
+    // through the one LicenceStore(macService, windowsTarget) helper that passes them to the real stores.
+    [Fact]
+    public void Program_BuildsTheNewAndTheOldLicenceStore()
+    {
+        string program = File.ReadAllText(Path.Combine(RepoFiles.Root(), ProgramFile)).ReplaceLineEndings("\n");
+
+        Assert.Contains(
+            "pro: Pro.ForBuild(LicenceStore(LicenceStoreNames.MacService, LicenceStoreNames.WindowsTarget)),",
+            program,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            // 666: the state also takes the graph registry and the open graph's name in an initializer.
+            "oldLicenceStore: LicenceStore(LicenceStoreNames.OldMacService, LicenceStoreNames.OldWindowsTarget))\n",
+            program,
+            StringComparison.Ordinal);
+        Assert.Contains("static ILicenceStore LicenceStore(string macService, string windowsTarget)", program, StringComparison.Ordinal);
+        Assert.Contains("return new " + RealWindowsProStore + "(windowsTarget);", program, StringComparison.Ordinal);
+        Assert.Contains("return new " + RealMacProStore + "(macService, Environment.ProcessPath);", program, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Matches(program, @"\bLicenceStore\(LicenceStoreNames\.").Count);
+    }
+
+    // 634 AC-9: the licence moves once at start, synchronously, before the todo marker conversion; only Program.cs and
+    // DesktopActions.cs name MovePro.
+    [Fact]
+    public void MovePro_RunsOnceAtStart_BeforeTheTodoConversion()
+    {
+        string root = RepoFiles.Root();
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile));
+
+        const string Call = "actions.MovePro().GetAwaiter()" + ".GetResult();";
+        int move = program.IndexOf(Call, StringComparison.Ordinal);
+        Assert.True(move >= 0);
+        Assert.Single(Regex.Matches(program, @"\bMovePro\b"));
+        Assert.True(move < program.IndexOf("actions.ConvertTodoMarkers()", StringComparison.Ordinal));
+        List<string> naming = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
+            .Where(f => Regex.IsMatch(File.ReadAllText(Path.Combine(root, f)), @"\bMovePro\b"))
+            .ToList();
+        Assert.Equal(new[] { ActionsFile, ProgramFile }.Order(StringComparer.Ordinal), naming.Order(StringComparer.Ordinal));
     }
 
     // 139 AC-10, 597 AC-9: the Core calls that read an import source (and its images) and write an export copy are named
@@ -3783,6 +4001,24 @@ public sealed class DesktopSourceTests
         Assert.NotEqual(Colour(dark, "--task-local-bg"), Colour(dark, "--task-global-bg"));
     }
 
+    // 643 AC-1, 2, 4: a task item of a bullet list keeps a disc at its plain sibling's place (not pulled left), drawn in
+    // the text colour; an ordered task item keeps its old rule; the committed css has it too.
+    [Fact]
+    public void TaskItem_InBulletList_KeepsDisc()
+    {
+        string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
+        string editorCss = File.ReadAllText(Path.Combine(desktop, "editor", "src", "editor.css"));
+        string builtCss = File.ReadAllText(Path.Combine(desktop, "wwwroot", "editor", "editor.css"));
+        Assert.Matches(@"\.note-editor-body ul > li\.task \{[^}]*margin-left: 0;[^}]*position: relative;", editorCss);
+        Assert.Matches(
+            @"\.note-editor-body ul > li\.task::before \{[^}]*background: currentColor;[^}]*border-radius: 50%;[^}]*content: """";[^}]*position: absolute;",
+            editorCss);
+        Assert.Matches(@"\.note-editor-body li\.task \{[^}]*margin-left: -20px;", editorCss);
+        Assert.DoesNotMatch(@"\.note-editor-body ol > li\.task::before", editorCss);
+        Assert.Matches(@"li\.task > \.bullet-toggle \{[^}]*left: -42px;", editorCss);
+        Assert.Contains("ul > li.task::before", builtCss, StringComparison.Ordinal);
+    }
+
     // 329 AC-7: editor.css paints the whole li line by its kind and draws the todo marker; view.js names each box's
     // kind and adds the marker (aria-hidden) to a global item only; the committed bundle has both.
     [Fact]
@@ -4205,8 +4441,6 @@ public sealed class DesktopSourceTests
     [Theory]
     [InlineData(".top-bar-buttons button")]
     [InlineData(".top-bar-start button")]
-    [InlineData(".activity-strip button")]
-    [InlineData(".sidebar-toggle")]
     public void Css_CardLayout_RoundIconButtons(string selector)
     {
         string body = UnscopedRule(AppCss(), selector);
@@ -4217,8 +4451,59 @@ public sealed class DesktopSourceTests
         Assert.Contains("border-radius: 50%;", body, StringComparison.Ordinal);
     }
 
+    // 641 AC-1 to AC-3, AC-5: the strip's buttons and the sidebar toggles are rounded squares, the same in every theme.
+    [Theory]
+    [InlineData(".activity-strip button", 36)]
+    [InlineData(".sidebar-toggle", 24)]
+    public void Css_CardLayout_RoundedSquareIconButtons(string selector, int side)
+    {
+        string css = AppCss();
+        string body = UnscopedRule(css, selector);
+        Assert.Matches(@"(?m)^\s*width: " + side + "px;", body);
+        Assert.Matches(@"(?m)^\s*height: " + side + "px;", body);
+        Match radius = Regex.Match(body, @"(?m)^\s*border-radius: (\d+)px;");
+        Assert.True(radius.Success, selector);
+        Assert.True(int.Parse(radius.Groups[1].Value) < side / 2, selector);
+        Assert.DoesNotContain("50%", body, StringComparison.Ordinal);
+        foreach ((string Selector, string Body) r in CssRules(css))
+        {
+            if (r.Selector.Contains("data-theme", StringComparison.Ordinal) && r.Selector.Contains(selector, StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain("border-radius", r.Body, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    // 642 AC-6, AC-7: the left toggle keeps its 36px circle, the logo svg is sized inside it and has fixed colours.
+    [Fact]
+    public void Css_LeftToggle_LogoSizedAndHasFeedback()
+    {
+        string app = AppCss();
+        Assert.Contains("height: 36px;", UnscopedRule(app, ".activity-strip button"), StringComparison.Ordinal);
+        Assert.Contains("width: 36px;", UnscopedRule(app, ".activity-strip button"), StringComparison.Ordinal);
+        string logo = UnscopedRule(app, ".activity-strip .left-toggle svg.toggle-mark");
+        int h = int.Parse(Regex.Match(logo, @"height: (\d+)px;").Groups[1].Value);
+        int w = int.Parse(Regex.Match(logo, @"width: (\d+)px;").Groups[1].Value);
+        Assert.InRange(h, 1, 36);
+        Assert.InRange(w, 1, 36);
+        Assert.Contains("filter:", UnscopedRule(app, ".activity-strip .left-toggle:hover"), StringComparison.Ordinal);
+        Assert.Contains("outline:", UnscopedRule(app, ".activity-strip .left-toggle:focus-visible"), StringComparison.Ordinal);
+        Assert.Contains("filter:", UnscopedRule(app, ".activity-strip .left-toggle:active"), StringComparison.Ordinal);
+
+        string main = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "Main.razor"));
+        int start = main.IndexOf("<svg class=\"toggle-mark\"", StringComparison.Ordinal);
+        Assert.True(start > 0);
+        string svg = main.Substring(start, main.IndexOf("</svg>", start, StringComparison.Ordinal) - start);
+        Assert.DoesNotContain("currentColor", svg, StringComparison.Ordinal);
+        Assert.DoesNotContain("var(", svg, StringComparison.Ordinal);
+        // 653 AC-6: the folded book has no ids and no <defs>, so nothing can clash or need a theme rule.
+        Assert.DoesNotContain("id=", svg, StringComparison.Ordinal);
+        Assert.DoesNotContain("<defs", svg, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(app, @"@media \(prefers-color-scheme"));
+    }
+
     // 608 AC-10: six fixed columns, each region placed by its class (never :first-child/:last-child); the strip's
-    // buttons are 36px circles with 22px icons and the accent focus ring; no rule of the old notes bar is left.
+    // buttons are 36px rounded squares with 22px icons and the accent focus ring; no rule of the old notes bar is left.
     [Fact]
     public void Css_ActivityStrip_ColumnsAndButtons()
     {
@@ -4244,7 +4529,8 @@ public sealed class DesktopSourceTests
         string button = UnscopedRule(app, ".activity-strip button");
         Assert.Matches(@"(?m)^\s*width: 36px;", button);
         Assert.Matches(@"(?m)^\s*height: 36px;", button);
-        Assert.Contains("border-radius: 50%;", button, StringComparison.Ordinal);
+        Assert.Matches(@"(?m)^\s*border-radius: 8px;", button);
+        Assert.DoesNotContain("50%", button, StringComparison.Ordinal);
         string svg = UnscopedRule(app, ".activity-strip button svg");
         Assert.Contains("width: 22px;", svg, StringComparison.Ordinal);
         Assert.Contains("height: 22px;", svg, StringComparison.Ordinal);
@@ -4283,7 +4569,8 @@ public sealed class DesktopSourceTests
         string tick = UnscopedRule(app, ".todo input.done:checked + .tick");
         Assert.Contains("border-right: 2px solid var(--on-accent);", tick, StringComparison.Ordinal);
         Assert.Contains("border-bottom: 2px solid var(--on-accent);", tick, StringComparison.Ordinal);
-        Assert.Contains("outline: 2px solid var(--accent-strong);", UnscopedRule(app, "input[type=\"checkbox\"]:focus-visible, select.code-language:focus-visible"), StringComparison.Ordinal);
+        // 657: the group also rings a todo's priority picker.
+        Assert.Contains("outline: 2px solid var(--accent-strong);", UnscopedRule(app, "input[type=\"checkbox\"]:focus-visible, select.code-language:focus-visible, .todo select.todo-priority:focus-visible"), StringComparison.Ordinal);
         foreach ((string Selector, string Body) rule in CssRules(app).Where(r => r.Selector.Contains("input", StringComparison.Ordinal)))
         {
             Assert.DoesNotMatch(@"outline:\s*(none|0)\b", rule.Body);

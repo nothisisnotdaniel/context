@@ -1,6 +1,6 @@
 namespace Context;
 
-/// <summary>Which Suite Pro line Settings shows (job 367).</summary>
+/// <summary>Which Context Pro line Settings shows (job 367).</summary>
 internal enum ProViewKind
 {
     /// <summary>A stored key verifies and covers this build.</summary>
@@ -25,7 +25,7 @@ internal enum ProViewKind
     Unreadable,
 }
 
-/// <summary>The Suite Pro state for Settings: raw data only, drawn by <c>SettingsPanel</c>.</summary>
+/// <summary>The Context Pro state for Settings: raw data only, drawn by <c>SettingsPanel</c>.</summary>
 internal sealed class ProView
 {
     public ProView(
