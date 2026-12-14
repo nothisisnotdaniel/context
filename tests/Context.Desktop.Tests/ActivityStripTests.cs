@@ -123,7 +123,7 @@ public sealed class ActivityStripTests : IDisposable
         Assert.Empty(cut.FindAll(".strip-pinned"));
     }
 
-    // AC-1: each button is icon-only, typed, named and has one decorative svg in currentColor (22px).
+    // AC-1: each button is icon-only, typed, named and has one decorative svg in currentColor (26px).
     [Theory]
     [InlineData("triage-open", "Triage")]
     [InlineData("people-open", "People")]
@@ -143,7 +143,7 @@ public sealed class ActivityStripTests : IDisposable
         IElement svg = Assert.Single(button.QuerySelectorAll("svg"));
         Assert.Equal("true", svg.GetAttribute("aria-hidden"));
         Assert.Equal("false", svg.GetAttribute("focusable"));
-        Assert.Equal("22", svg.GetAttribute("width"));
+        Assert.Equal("26", svg.GetAttribute("width"));
         string markup = svg.OuterHtml;
         foreach (string banned in new[] { "<script", "href", "src=", "url(", "style" })
         {

@@ -252,7 +252,7 @@ ol {
 .layout {
     background: var(--frame);
     display: grid;
-    grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);
+    grid-template-columns: 56px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);
     height: calc(100% - var(--status-bar-height));
     padding-right: 8px;
     padding-top: 8px;
@@ -261,15 +261,15 @@ ol {
 /* 490: a collapsed sidebar's separator is not rendered, so its column is 0. 608: the collapsed left sidebar is only
    the icon strip; its panel's column is 0 too. A collapsed right sidebar is a 32px rail with its toggle. */
 .layout.left-collapsed {
-    grid-template-columns: 48px 0 0 minmax(0, 1fr) 6px var(--right-width, 280px);
+    grid-template-columns: 56px 0 0 minmax(0, 1fr) 6px var(--right-width, 280px);
 }
 
 .layout.right-collapsed {
-    grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;
+    grid-template-columns: 56px var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;
 }
 
 .layout.left-collapsed.right-collapsed {
-    grid-template-columns: 48px 0 0 minmax(0, 1fr) 0 32px;
+    grid-template-columns: 56px 0 0 minmax(0, 1fr) 0 32px;
 }
 
 /* 659: focus mode. Main hides the icon strip and both sidebars (hidden) and renders no separators, so every column but
@@ -353,10 +353,10 @@ ol {
     color: var(--text);
     display: inline-flex;
     flex: none;
-    height: 36px;
+    height: 42px;
     justify-content: center;
     padding: 0;
-    width: 36px;
+    width: 42px;
 }
 
 .activity-strip button:hover {
@@ -369,8 +369,8 @@ ol {
 }
 
 .activity-strip button svg {
-    height: 22px;
-    width: 22px;
+    height: 26px;
+    width: 26px;
 }
 
 /* 642: the left toggle shows the Context logo (fixed colours); feedback is a ring and brightness, not text colour. */
@@ -388,8 +388,8 @@ ol {
 }
 
 .activity-strip .left-toggle svg.toggle-mark {
-    height: 28px;
-    width: 28px;
+    height: 30px;
+    width: 30px;
 }
 
 .activity-strip .strip-pinned {
