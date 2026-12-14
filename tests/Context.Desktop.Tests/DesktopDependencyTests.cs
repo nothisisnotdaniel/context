@@ -222,6 +222,41 @@ public sealed class DesktopDependencyTests
             StringComparison.Ordinal);
     }
 
+    // 583: the App SDK's self-contained step runs mt.exe and its resource index MakePri.exe, so both are on only when
+    // the build runs on Windows; off Windows self-contained is false (unset, the App SDK turns it on), and the desktop
+    // folder's Directory.Build.targets keeps the App SDK's runtime package check to Windows. The Linux CI still builds
+    // the Windows target: both target frameworks stay unconditional.
+    [Fact]
+    public void DesktopProject_SelfContainedAppSdk_OnlyWhenBuildingOnWindows()
+    {
+        const string OnWindows = "$([MSBuild]::IsOSPlatform('Windows'))";
+        const string OffWindows = "!$([MSBuild]::IsOSPlatform('Windows'))";
+        string root = RepoFiles.Root();
+        XDocument desktop = XDocument.Load(Path.Combine(root, DesktopProject));
+
+        Assert.Equal(
+            [(OnWindows, "true"), (OffWindows, "false")],
+            desktop.Descendants("WindowsAppSDKSelfContained")
+                .Select(e => (e.Attribute("Condition")?.Value ?? string.Empty, e.Value))
+                .ToArray());
+        XElement pri = Assert.Single(desktop.Descendants("AppxGeneratePriEnabled"));
+        Assert.Equal((OffWindows, "false"), (pri.Attribute("Condition")?.Value ?? string.Empty, pri.Value));
+        Assert.All(
+            desktop.Descendants("WindowsAppSDKSelfContained").Append(pri),
+            e => Assert.Contains(
+                "net10.0-windows10.0.19041.0", e.Parent?.Attribute("Condition")?.Value, StringComparison.Ordinal));
+        XElement frameworks = Assert.Single(desktop.Descendants("TargetFrameworks"));
+        Assert.Equal("net10.0;net10.0-windows10.0.19041.0", frameworks.Value);
+        Assert.Null(frameworks.Attribute("Condition"));
+        Assert.Null(frameworks.Parent?.Attribute("Condition"));
+
+        XDocument targets = XDocument.Load(Path.Combine(root, "src/Context.Desktop/Directory.Build.targets"));
+        XElement check = Assert.Single(targets.Root!.Elements("Target"));
+        Assert.Equal("WindowsAppSDKFrameworkPackageDependentWithoutPackages", check.Attribute("Name")?.Value);
+        Assert.StartsWith(OnWindows + " and ", check.Attribute("Condition")?.Value, StringComparison.Ordinal);
+        Assert.Single(check.Elements("Error"));
+    }
+
     // 217 AC-8: Outlook is read late-bound through dynamic: no Office interop assembly and no Outlook package, in the
     // assembly's references or the desktop's lock file.
     [Fact]

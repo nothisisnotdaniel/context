@@ -29,7 +29,11 @@ Read this before you change a workflow, a package or lock file, the strong-name 
   own RID sections. `PackageLockTests` reads each reference's condition and checks the direct entries per framework,
   and checks that the lock file holds both frameworks. `release.yml` publishes macOS with `-f net10.0` and Windows
   with `-f net10.0-windows10.0.19041.0`; the Windows build is unpackaged (`WindowsPackageType` `None`) and carries
-  the App SDK runtime itself (`WindowsAppSDKSelfContained`, no bootstrapper, nothing to install). Measured on job
+  the App SDK runtime itself (`WindowsAppSDKSelfContained`, no bootstrapper, nothing to install). That property is
+  set only when the build runs on Windows (`$([MSBuild]::IsOSPlatform('Windows'))`): its deployment step runs
+  Windows tools such as `mt.exe`, which fail with `Exec format error` on the Linux CI. Off Windows both target
+  frameworks still compile (title bar code included) without that step; the shipped self-contained app comes only
+  from `release.yml`'s Windows job. `DesktopDependencyTests` pins the condition. Measured on job
   583 (self-contained `win-x64` publish folder): 97,869,085 bytes in 271 files for `net10.0` before, 139,638,051
   bytes in 294 files for the Windows target after (+41.8 MB, of which `Microsoft.Windows.SDK.NET.dll` is 24.9 MB;
   new: `Microsoft.UI*.dll`, `Microsoft.UI.Windowing*.dll`, `Microsoft.InteractiveExperiences.Projection.dll`,
