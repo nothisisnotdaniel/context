@@ -395,7 +395,7 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"margin-bottom: \d+px;", panel);
         Assert.DoesNotContain(".lossy", css, StringComparison.Ordinal);
         Assert.DoesNotMatch(@"(?m)^\.outline-panel\s*\{", css);
-        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", css, StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 56px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", css, StringComparison.Ordinal);
 
         string[] outlineRules = System.Text.RegularExpressions.Regex.Matches(css.ReplaceLineEndings("\n"), @"(?m)^([^\n{}]*outline-(?:panel|item)[^\n{]*)\{([^}]*)\}")
             .Select(m => m.Groups[2].Value)
@@ -575,7 +575,7 @@ public sealed class DesktopSourceTests
         string sidebars = Assert.Single(CssRules(css), r => r.Selector == ".notes-region,\n.todos-region").Body;
         Assert.Contains("overflow-y: auto;", sidebars, StringComparison.Ordinal);
         string layout = Assert.Single(CssRules(css), r => r.Selector == ".layout").Body;
-        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 56px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
         Assert.Contains("height: calc(100% - var(--status-bar-height));", layout, StringComparison.Ordinal);
     }
 
@@ -4338,7 +4338,7 @@ public sealed class DesktopSourceTests
         Assert.Contains("background: var(--frame);", layout, StringComparison.Ordinal);
         Assert.Contains("padding-right: 8px;", layout, StringComparison.Ordinal);
         Assert.Contains("padding-top: 8px;", layout, StringComparison.Ordinal);
-        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 56px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", layout, StringComparison.Ordinal);
         Assert.Contains("grid-column: 3;", UnscopedRule(app, ".layout > .left-resizer"), StringComparison.Ordinal);
         Assert.Contains("grid-column: 5;", UnscopedRule(app, ".layout > .right-resizer"), StringComparison.Ordinal);
 
@@ -4399,7 +4399,7 @@ public sealed class DesktopSourceTests
 
     // 641 AC-1 to AC-3, AC-5: the strip's buttons and the sidebar toggles are rounded squares, the same in every theme.
     [Theory]
-    [InlineData(".activity-strip button", 36)]
+    [InlineData(".activity-strip button", 42)]
     [InlineData(".sidebar-toggle", 24)]
     public void Css_CardLayout_RoundedSquareIconButtons(string selector, int side)
     {
@@ -4420,18 +4420,18 @@ public sealed class DesktopSourceTests
         }
     }
 
-    // 642 AC-6, AC-7: the left toggle keeps its 36px circle, the logo svg is sized inside it and has fixed colours.
+    // 642 AC-6, AC-7: the left toggle keeps its 42px button, the logo svg is sized inside it and has fixed colours.
     [Fact]
     public void Css_LeftToggle_LogoSizedAndHasFeedback()
     {
         string app = AppCss();
-        Assert.Contains("height: 36px;", UnscopedRule(app, ".activity-strip button"), StringComparison.Ordinal);
-        Assert.Contains("width: 36px;", UnscopedRule(app, ".activity-strip button"), StringComparison.Ordinal);
+        Assert.Contains("height: 42px;", UnscopedRule(app, ".activity-strip button"), StringComparison.Ordinal);
+        Assert.Contains("width: 42px;", UnscopedRule(app, ".activity-strip button"), StringComparison.Ordinal);
         string logo = UnscopedRule(app, ".activity-strip .left-toggle svg.toggle-mark");
         int h = int.Parse(Regex.Match(logo, @"height: (\d+)px;").Groups[1].Value);
         int w = int.Parse(Regex.Match(logo, @"width: (\d+)px;").Groups[1].Value);
-        Assert.InRange(h, 1, 36);
-        Assert.InRange(w, 1, 36);
+        Assert.Equal(30, h);
+        Assert.Equal(30, w);
         Assert.Contains("filter:", UnscopedRule(app, ".activity-strip .left-toggle:hover"), StringComparison.Ordinal);
         Assert.Contains("outline:", UnscopedRule(app, ".activity-strip .left-toggle:focus-visible"), StringComparison.Ordinal);
         Assert.Contains("filter:", UnscopedRule(app, ".activity-strip .left-toggle:active"), StringComparison.Ordinal);
@@ -4449,15 +4449,15 @@ public sealed class DesktopSourceTests
     }
 
     // 608 AC-10: six fixed columns, each region placed by its class (never :first-child/:last-child); the strip's
-    // buttons are 36px rounded squares with 22px icons and the accent focus ring; no rule of the old notes bar is left.
+    // buttons are 42px rounded squares with 26px icons and the accent focus ring; no rule of the old notes bar is left.
     [Fact]
     public void Css_ActivityStrip_ColumnsAndButtons()
     {
         string app = AppCss();
-        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", UnscopedRule(app, ".layout"), StringComparison.Ordinal);
-        Assert.Contains("grid-template-columns: 48px 0 0 minmax(0, 1fr) 6px var(--right-width, 280px);", UnscopedRule(app, ".layout.left-collapsed"), StringComparison.Ordinal);
-        Assert.Contains("grid-template-columns: 48px var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;", UnscopedRule(app, ".layout.right-collapsed"), StringComparison.Ordinal);
-        Assert.Contains("grid-template-columns: 48px 0 0 minmax(0, 1fr) 0 32px;", UnscopedRule(app, ".layout.left-collapsed.right-collapsed"), StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 56px var(--left-width, 240px) 6px minmax(0, 1fr) 6px var(--right-width, 280px);", UnscopedRule(app, ".layout"), StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 56px 0 0 minmax(0, 1fr) 6px var(--right-width, 280px);", UnscopedRule(app, ".layout.left-collapsed"), StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 56px var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;", UnscopedRule(app, ".layout.right-collapsed"), StringComparison.Ordinal);
+        Assert.Contains("grid-template-columns: 56px 0 0 minmax(0, 1fr) 0 32px;", UnscopedRule(app, ".layout.left-collapsed.right-collapsed"), StringComparison.Ordinal);
         string[] regions = [".activity-strip", ".notes-region", ".left-resizer", ".current-region", ".right-resizer", ".todos-region"];
         for (int i = 0; i < regions.Length; i++)
         {
@@ -4473,13 +4473,13 @@ public sealed class DesktopSourceTests
         Assert.Contains("color: var(--text);", strip, StringComparison.Ordinal);
         Assert.Contains("flex-direction: column;", strip, StringComparison.Ordinal);
         string button = UnscopedRule(app, ".activity-strip button");
-        Assert.Matches(@"(?m)^\s*width: 36px;", button);
-        Assert.Matches(@"(?m)^\s*height: 36px;", button);
+        Assert.Matches(@"(?m)^\s*width: 42px;", button);
+        Assert.Matches(@"(?m)^\s*height: 42px;", button);
         Assert.Matches(@"(?m)^\s*border-radius: 8px;", button);
         Assert.DoesNotContain("50%", button, StringComparison.Ordinal);
         string svg = UnscopedRule(app, ".activity-strip button svg");
-        Assert.Contains("width: 22px;", svg, StringComparison.Ordinal);
-        Assert.Contains("height: 22px;", svg, StringComparison.Ordinal);
+        Assert.Contains("width: 26px;", svg, StringComparison.Ordinal);
+        Assert.Contains("height: 26px;", svg, StringComparison.Ordinal);
         Assert.Contains("outline: 2px solid var(--accent-strong);", UnscopedRule(app, ".activity-strip button:focus-visible"), StringComparison.Ordinal);
         Assert.Contains("color: var(--accent-strong);", UnscopedRule(app, ".activity-strip button:hover"), StringComparison.Ordinal);
         Assert.DoesNotContain(".notes-bar", app, StringComparison.Ordinal);

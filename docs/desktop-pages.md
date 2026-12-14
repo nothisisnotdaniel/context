@@ -72,7 +72,7 @@ refresh) is Done with an empty text, else Refused/Failed with `SidebarsNotSavedT
 which `Main` shows red in the status bar (the layout stays for the session; the next Done clears only that message).
 `Main` reads it on its first render (after the theme) and calls `EditorInterop.SetSidebarsAsync(left, right)`
 (`ContextEditor.setSidebars`, `editor/src/sidebars.js`: sets `--left-width`/`--right-width` in px on the root
-element only for integers in bounds). `.layout` has six fixed columns (job 608: `48px var(--left-width,240px) 6px
+element only for integers in bounds). `.layout` has six fixed columns (job 608: `56px var(--left-width,240px) 6px
 minmax(0,1fr) 6px var(--right-width,280px)`, each region placed by its class: `.activity-strip`, `.notes-region`,
 `.left-resizer`, `.current-region`, `.right-resizer`, `.todos-region`) and the classes `left-collapsed` (the
 panel's column and its separator's are 0, only the strip stays), `right-collapsed` (a 32px rail, that separator not
@@ -417,7 +417,7 @@ Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImag
 sidebar is expanded or collapsed: the left toggle, then `ActivityStrip.razor` with the icon buttons `triage-open`,
 `people-open`, `tags-open`, `todos-open` (job 331), `decisions-open` (job 488), `settings-open` (`aria-label` and
 `title` the page, one `aria-hidden` svg in `currentColor`; callbacks `OnTriage` … `OnSettings` to `Main`'s `Show*`),
-stacked vertically as 36px rounded-square buttons (`border-radius: 8px`; the 24px sidebar toggles use `6px`) with 22px icons and a `2px solid var(--accent-strong)` focus ring. Only while
+stacked vertically as 42px rounded-square buttons (`border-radius: 8px`; the 24px sidebar toggles use `6px`) with 26px icons and a `2px solid var(--accent-strong)` focus ring. The strip column is 56px wide, the left toggle logo 30px. Only while
 the left sidebar is collapsed (`Collapsed`), `ul.strip-pinned` (`aria-label="Pinned notes"`) follows with one
 `button.strip-pin` per pinned row (`PinnedRows.Select`, the same rows as `NotesPanel`'s pinned list): `title` and
 `aria-label` the shown title (`DesktopText.NoteName`, ` (locked)` for a sensitive note), the visible text its first
