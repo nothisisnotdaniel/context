@@ -48,8 +48,9 @@ PY
 # the pixel: alpha 0, and the base is that render. Elsewhere the white render minus the black one is a first guess at
 # the alpha; from the guess outward, each pixel takes the first alpha whose base (Context.png with the fuchsia share
 # taken out, kept out of the pink range the tests check) composes within 2 of Context.png, else the closest one. sips'
-# scaling overshoots in the bookmark's notch (red up to 248, above the bookmark's 230), which no base without pink can
-# give; those pixels keep the closest fit.
+# scaling overshoots at the bookmark's sharp points (red above the bookmark's 230; since job 670 one pixel at its lower
+# left point), which no base without pink can give; those pixels keep the closest fit. The background is transparent
+# (job 670): there the renders are equal, so the base keeps alpha 0 and the bookmark layer is 0.
 for layer in 000000 ffffff none; do
   if [ "$layer" = none ]; then
     grep -v 'fill="#e6007e"' "$here/context-icon.svg" >"$work/$layer.svg"
