@@ -1038,4 +1038,49 @@ public sealed class TodoPanelTests : IDisposable
         await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
         Assert.All(cut.FindAll(Controls), c => Assert.False(c.HasAttribute("disabled"), c.OuterHtml));
     }
+
+    // 675 ----------------------------------------------------------------------------------------
+
+    // 675 AC-7: a note todo's sub-bullets show as a nested ul.todo-children tree inside the row, outside its label; a
+    // todo without children has none.
+    [Fact]
+    public async Task Render_NoteTodoChildren_NestedTreeOutsideLabel()
+    {
+        WriteNoteInPast("Meeting", TodoChildrenAssert.Note);
+        WriteNoteInPast("Other", "- GLATER plain\n");
+        data.AddTodo("Stored", DesktopFixture.Today);
+
+        IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("li.note-todo").Count), Wait);
+
+        IElement row = cut.FindAll("li.note-todo").Single(r => r.QuerySelector(".text")!.TextContent == "a");
+        TodoChildrenAssert.Tree(row);
+        IElement plain = cut.FindAll("li.note-todo").Single(r => r.QuerySelector(".text")!.TextContent == "plain");
+        Assert.Empty(plain.QuerySelectorAll("ul.todo-children"));
+    }
+
+    // 675 AC-9: a child's control character shows as U+FFFD and markup as literal text; clicking a child opens no
+    // done dialog and ticks nothing.
+    [Fact]
+    public async Task NoteTodoChild_HostileText_Encoded_ClickNoDialog()
+    {
+        WriteNoteInPast("Meeting", "- GLATER a\n  - bell \u0007 <b>bold</b>\n");
+
+        IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
+        cut.WaitForElement("li.note-todo li.todo-child", Wait);
+
+        Assert.Empty(cut.FindAll("li.todo-child b"));
+        Assert.Equal("bell \uFFFD <b>bold</b>", cut.Find(".todo-child-text").TextContent);
+        Assert.Equal("bell \uFFFD <b>bold</b>", cut.Find(".todo-child-text").GetAttribute("title"));
+        SortedDictionary<string, string> files = Files();
+
+        // No click handler sits on a child or above it, so the click reaches nothing (and in the window it is outside the
+        // label, so it never ticks the checkbox).
+        await Assert.ThrowsAsync<MissingEventHandlerException>(
+            () => StaleClick.ClickAsync(cut, "li.todo-child"));
+
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.False(Box(cut, 0).HasAttribute("checked"));
+        Assert.Equal(files, Files());
+    }
 }

@@ -493,4 +493,42 @@ public sealed class AllTodosPanelTests : IDisposable
         }, Wait);
         Assert.DoesNotContain("Today plain", data.Todos!.List().Select(t => t.Text));
     }
+
+    // 675 AC-7: on the All todos page a note todo's sub-bullets show as the nested tree, outside the row's label; a
+    // todo without children has none.
+    [Fact]
+    public async Task Render_NoteTodoChildren_NestedTreeOutsideLabel()
+    {
+        WriteNoteInPast("Meeting", TodoChildrenAssert.Note);
+        WriteNoteInPast("Other", "- GLATER plain\n");
+
+        IRenderedComponent<AllTodosPanel> cut = await Render();
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("li.note-todo").Count), Wait);
+
+        TodoChildrenAssert.Tree(cut.FindAll("li.note-todo").Single(r => r.QuerySelector(".text")!.TextContent == "a"));
+        IElement plain = cut.FindAll("li.note-todo").Single(r => r.QuerySelector(".text")!.TextContent == "plain");
+        Assert.Empty(plain.QuerySelectorAll("ul.todo-children"));
+    }
+
+    // 675 AC-9: a child's control character shows as U+FFFD and markup as literal text; a click on a child opens no
+    // done dialog and writes nothing.
+    [Fact]
+    public async Task NoteTodoChild_HostileText_Encoded_ClickNoDialog()
+    {
+        WriteNoteInPast("Meeting", "- GLATER a\n  - bell \u0007 <b>bold</b>\n");
+
+        IRenderedComponent<AllTodosPanel> cut = await Render();
+        cut.WaitForElement("li.note-todo li.todo-child", Wait);
+
+        Assert.Empty(cut.FindAll("li.todo-child b"));
+        Assert.Equal("bell \uFFFD <b>bold</b>", cut.Find(".todo-child-text").TextContent);
+        SortedDictionary<string, string> files = Files();
+
+        // No click handler sits on a child or above it, so the click reaches nothing.
+        await Assert.ThrowsAsync<MissingEventHandlerException>(
+            () => StaleClick.ClickAsync(cut, "li.todo-child"));
+
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(files, Files());
+    }
 }

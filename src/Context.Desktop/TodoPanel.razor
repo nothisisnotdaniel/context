@@ -361,6 +361,8 @@
                         </span>
                     </span>
                 </label>
+                @* Job 675: the todo's sub-bullets sit outside the label, so clicking one never ticks the checkbox. *@
+                @TodoChildren.Render(noteTodo.Children)
             </li>
         }
     };

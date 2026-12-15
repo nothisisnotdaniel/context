@@ -468,5 +468,39 @@ public sealed class NoteTodoTests : IDisposable
             ["P/2026-12-01:1", later + ":1"],
             Kept([Open("P/2026-12-01", "a"), Open(later, "a")], (later, "a")));
     }
-}
 
+    // 675 AC-6: equal values with distinct but equal child lists are equal with equal hashes; other children are not.
+    [Fact]
+    public void NoteTodo_Equality_ComparesChildrenElementWise()
+    {
+        DateOnly due = new(2026, 12, 1);
+        NoteTodo first = new("N", 1, "a", due, "- GLATER a", [new NoteTodoChild(1, "b"), new NoteTodoChild(2, "c")]);
+        NoteTodo second = new("N", 1, "a", due, "- GLATER a", [new NoteTodoChild(1, "b"), new NoteTodoChild(2, "c")]);
+        NoteTodo otherText = new("N", 1, "a", due, "- GLATER a", [new NoteTodoChild(1, "b"), new NoteTodoChild(2, "x")]);
+        NoteTodo otherDepth = new("N", 1, "a", due, "- GLATER a", [new NoteTodoChild(1, "b"), new NoteTodoChild(1, "c")]);
+        NoteTodo none = new("N", 1, "a", due, "- GLATER a");
+
+        Assert.True(first.Equals(second));
+        Assert.True(first == second);
+        Assert.Equal(first.GetHashCode(), second.GetHashCode());
+        Assert.NotEqual(first, otherText);
+        Assert.NotEqual(first, otherDepth);
+        Assert.NotEqual(first, none);
+        Assert.Empty(none.Children);
+        Assert.Equal(none, new NoteTodo("N", 1, "a", due, "- GLATER a", []));
+    }
+
+    // 675 AC-6: two loads of the same index give equal todos with their children.
+    [Fact]
+    public void Load_Twice_TodosWithChildrenEqual()
+    {
+        Write("N", Utf8("- GLATER a\n  - b\n"));
+
+        NoteTodo first = Only();
+        NoteTodo second = Only();
+
+        Assert.Single(first.Children);
+        Assert.Equal(first, second);
+        Assert.Equal(first.GetHashCode(), second.GetHashCode());
+    }
+}

@@ -250,4 +250,151 @@ public sealed class NoteTodoParserTests
         Assert.Equal(at, one);
         Assert.Equal(length, oneLength);
     }
+
+    // 675: a todo's children as "depth:text", in order.
+    private static string[] Kids(ParsedNoteTodo todo) =>
+        todo.Children.Select(c => c.Depth + ":" + c.Text).ToArray();
+
+    // 675 AC-1: nested bullets under a todo are its children with their depth; a bullet at the todo's indent is not.
+    [Fact]
+    public void Parse_NestedBullets_AreChildrenWithDepth()
+    {
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse("- GLATER a\n  - b\n    - c\n  - d\n- e"));
+
+        Assert.Equal("a", todo.Text);
+        Assert.Equal(["1:b", "2:c", "1:d"], Kids(todo));
+    }
+
+    // 675 AC-1: CRLF line ends give the same children.
+    [Fact]
+    public void Parse_NestedBullets_Crlf_SameChildren()
+    {
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse("- GLATER a\r\n  - b\r\n    - c\r\n  - d\r\n- e\r\n"));
+
+        Assert.Equal(["1:b", "2:c", "1:d"], Kids(todo));
+    }
+
+    // 675 AC-2: a tab counts as an indent.
+    [Fact]
+    public void Parse_TabIndent_GivesChild()
+    {
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse("\t- GNOW a\n\t\t- b"));
+
+        Assert.True(todo.Now);
+        Assert.Equal(["1:b"], Kids(todo));
+    }
+
+    // 675 AC-2: a blank line inside the block doesn't end it; an indented line that is no bullet is skipped.
+    [Fact]
+    public void Parse_BlankAndPlainLines_InsideBlock()
+    {
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse("- GLATER a\n  - b\n\n   \n  just text\n  - c\n"));
+
+        Assert.Equal(["1:b", "1:c"], Kids(todo));
+    }
+
+    // 675 AC-2: a non-blank line at the todo's indent or less ends the block, also when it is no bullet.
+    [Theory]
+    [InlineData("  - GLATER a\n    - b\n  text\n    - c")]
+    [InlineData("  - GLATER a\n    - b\nheading\n    - c")]
+    [InlineData("  - GLATER a\n    - b\n  - next\n    - c")]
+    public void Parse_LineAtTodoIndent_EndsBlock(string markdown)
+    {
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse(markdown));
+
+        Assert.Equal(["1:b"], Kids(todo));
+    }
+
+    // 675 AC-2: a fence line ends the block, and lines inside a fence are never children.
+    [Fact]
+    public void Parse_Fence_EndsBlock_FencedLinesNoChildren()
+    {
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse("- GLATER a\n  - b\n  ```\n  - fenced\n  ```\n  - after"));
+
+        Assert.Equal(["1:b"], Kids(todo));
+    }
+
+    // 675 AC-3: a nested todo is a child of the outer todo (keyword kept) and also a todo of its own.
+    [Fact]
+    public void Parse_NestedTodo_IsChildAndOwnTodo()
+    {
+        IReadOnlyList<ParsedNoteTodo> todos = NoteTodoParser.Parse("- GLATER a\n  - GLATER x\n    - y");
+
+        Assert.Equal(2, todos.Count);
+        Assert.Equal(["1:GLATER x", "2:y"], Kids(todos[0]));
+        Assert.Equal("x", todos[1].Text);
+        Assert.Equal(["1:y"], Kids(todos[1]));
+    }
+
+    // 675 AC-3: the other parses never carry children.
+    [Fact]
+    public void ParseOthers_HaveNoChildren()
+    {
+        Assert.Empty(Assert.Single(NoteTodoParser.ParseCheckboxes("- LATER a\n  - b")).Children);
+        Assert.Empty(Assert.Single(NoteTodoParser.ParseCarried("- [>] a\n  - b")).Children);
+        Assert.Empty(Assert.Single(NoteTodoParser.ParseDone("- GDONE a\n  - b")).Children);
+        Assert.Empty(NoteTodoParser.ParseLine(1, "- GLATER a")!.Children);
+    }
+
+    // 675 AC-4: at most 50 children, the first ones kept.
+    [Fact]
+    public void Parse_ManyChildren_KeepsFirst50()
+    {
+        string markdown = "- GLATER a\n" + string.Concat(Enumerable.Range(1, 60).Select(n => "  - c" + n + "\n"));
+
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse(markdown));
+
+        Assert.Equal(NoteTodoParser.MaxChildren, todo.Children.Count);
+        Assert.Equal(50, NoteTodoParser.MaxChildren);
+        Assert.Equal("c1", todo.Children[0].Text);
+        Assert.Equal("c50", todo.Children[49].Text);
+    }
+
+    // 675 AC-4: depth is capped at 6.
+    [Fact]
+    public void Parse_DeepNesting_CapsDepthAt6()
+    {
+        string markdown = "- GLATER a\n" + string.Concat(Enumerable.Range(1, 8).Select(n => new string(' ', 2 * n) + "- d" + n + "\n"));
+
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse(markdown));
+
+        Assert.Equal(["1:d1", "2:d2", "3:d3", "4:d4", "5:d5", "6:d6", "6:d7", "6:d8"], Kids(todo));
+    }
+
+    // 675 AC-4: a long child text is cut to 1000 characters; an empty bullet is no child.
+    [Fact]
+    public void Parse_LongAndEmptyChildren()
+    {
+        string markdown = "- GLATER a\n  - \n  -\n  - " + new string('x', 1500) + "\n  -    \n";
+
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse(markdown));
+
+        NoteTodoChild child = Assert.Single(todo.Children);
+        Assert.Equal(1, child.Depth);
+        Assert.Equal(NoteTodoParser.MaxTextLength, child.Text.Length);
+    }
+
+    // 675: the child text is collapsed and a child formats as its type name only.
+    [Fact]
+    public void Parse_ChildText_CollapsedAndHidden()
+    {
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse("- GLATER a\n  *   spaced    out  "));
+
+        NoteTodoChild child = Assert.Single(todo.Children);
+        Assert.Equal("spaced out", child.Text);
+        Assert.Equal(nameof(NoteTodoChild), child.ToString());
+    }
+
+    // 675 AC-6: parsed todos compare their children element by element.
+    [Fact]
+    public void ParsedNoteTodo_Equality_ComparesChildren()
+    {
+        ParsedNoteTodo first = Assert.Single(NoteTodoParser.Parse("- GLATER a\n  - b"));
+        ParsedNoteTodo second = Assert.Single(NoteTodoParser.Parse("- GLATER a\n  - b"));
+        ParsedNoteTodo other = Assert.Single(NoteTodoParser.Parse("- GLATER a\n  - c"));
+
+        Assert.Equal(first, second);
+        Assert.Equal(first.GetHashCode(), second.GetHashCode());
+        Assert.NotEqual(first, other);
+    }
 }

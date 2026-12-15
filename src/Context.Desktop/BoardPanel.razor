@@ -59,6 +59,7 @@
                                 {
                                     string text = DesktopText.OneLine(todo.Text);
                                     <span class="board-todo cut" title="@text">@text</span>
+                                    @TodoChildren.Render(todo.Children)
                                 }
                                 <span class="board-moves">
                                     @if (Before(card) is { } before)

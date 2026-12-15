@@ -747,6 +747,47 @@ ol {
     margin: 0;
 }
 
+/* 675: a note todo's sub-bullets under its row (sidebar, All todos, person page, board card): a nested list in grey,
+   smaller text, one more indent per level, each line cut with the full text in its title. */
+.todo:has(> .todo-children),
+.person-todo:has(> .todo-children) {
+    flex-wrap: wrap;
+}
+
+.todo > .todo-children,
+.person-todo > .todo-children {
+    flex: 0 0 100%;
+    min-width: 0;
+}
+
+.todo-children {
+    color: var(--grey);
+    font-size: 12px;
+    list-style: disc;
+    margin: 2px 0 0;
+    min-width: 0;
+    padding: 0 0 0 28px;
+}
+
+/* A board card is narrow: its list starts with a smaller indent. */
+.board-card > .todo-children {
+    padding-left: 16px;
+}
+
+.todo-children .todo-children {
+    list-style: circle;
+    margin: 0;
+    padding-left: 16px;
+}
+
+.todo-child {
+    min-width: 0;
+}
+
+.todo-child-text {
+    display: block;
+}
+
 /* A timed todo's time right after its date, in the date's grey. */
 .todo .time {
     color: var(--grey);
