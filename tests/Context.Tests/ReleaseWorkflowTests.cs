@@ -243,7 +243,8 @@ public sealed class ReleaseWorkflowTests
 
     // 146 AC-10: the Windows job is byte-for-byte what it was before signing came to the macOS job (272 changed it
     // on purpose: timeout, line-break check, gh-based delta download; 284 added vpk's --icon; 521 the upload's
-    // retry through gh-retry.sh), and nothing in the workflow signs a Windows build.
+    // retry through gh-retry.sh; 583 the publish's -f net10.0-windows10.0.19041.0), and nothing in the workflow
+    // signs a Windows build.
     [Fact]
     public void WindowsJob_IsUnchanged_AndNothingSignsForWindows()
     {
@@ -254,7 +255,7 @@ public sealed class ReleaseWorkflowTests
         string job = workflow[start..end];
 
         Assert.Equal(
-            "5F0091894B97B0BC826428A7D2F36E49D141AC9A18F295E45DF534A15F633326",
+            "23D5CBBA50E665B4876CB196D8371964ACF5CDD14958DA96529A135A9F3C2A08",
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(job))));
         Assert.All(AllRunScripts(workflow), script =>
         {
@@ -1614,7 +1615,11 @@ public sealed class ReleaseWorkflowTests
 
         string[] publish = Lines(JobScript("desktop-macos", "Publish"));
         Assert.Equal(
-            ["for RID in osx-arm64 osx-x64; do", PublishCommand + " -r \"$RID\" -o \"publish/$RID\"", "done"],
+            [
+                "for RID in osx-arm64 osx-x64; do",
+                PublishCommand + " -f net10.0 -r \"$RID\" -o \"publish/$RID\"",
+                "done",
+            ],
             publish);
 
         string[] bundle = Lines(JobScript("desktop-macos", "Bundle, ad-hoc sign and zip"));
@@ -1909,7 +1914,7 @@ public sealed class ReleaseWorkflowTests
 
         Assert.Equal(["src/Context.Desktop/Context.Desktop.csproj: Velopack " + match.Groups[1].Value], references);
         Assert.Equal(
-            [PublishCommand + " -r win-x64 -o publish/win-x64"],
+            [PublishCommand + " -f net10.0-windows10.0.19041.0 -r win-x64 -o publish/win-x64"],
             Lines(JobScript("desktop-windows", "Publish")));
     }
 

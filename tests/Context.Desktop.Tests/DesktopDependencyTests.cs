@@ -198,15 +198,63 @@ public sealed class DesktopDependencyTests
 
     private static bool IsSpectre(string name) => name.StartsWith("Spectre", StringComparison.OrdinalIgnoreCase);
 
-    // 136 AC-10: sensitive notes use only what .NET ships; the desktop project gets no new package.
+    // 136 AC-10: sensitive notes use only what .NET ships; the desktop project gets no new package. 583 adds the
+    // Windows App SDK's title bar package, for the Windows target only.
     [Fact]
     public void DesktopProject_HasExactlyItsTwoPackages()
     {
         XDocument desktop = XDocument.Load(Path.Combine(RepoFiles.Root(), DesktopProject));
+        List<XElement> references = [.. desktop.Descendants("PackageReference")];
 
         Assert.Equal(
             ["Photino.Blazor", "Velopack"],
-            desktop.Descendants("PackageReference").Select(e => e.Attribute("Include")?.Value ?? string.Empty).Order(StringComparer.Ordinal).ToArray());
+            references
+                .Where(e => e.Parent?.Attribute("Condition") is null && e.Attribute("Condition") is null)
+                .Select(e => e.Attribute("Include")?.Value ?? string.Empty)
+                .Order(StringComparer.Ordinal)
+                .ToArray());
+        XElement windowsOnly = Assert.Single(
+            references, e => e.Parent?.Attribute("Condition") is not null || e.Attribute("Condition") is not null);
+        Assert.Equal("Microsoft.WindowsAppSDK.InteractiveExperiences", windowsOnly.Attribute("Include")?.Value);
+        Assert.Contains(
+            "net10.0-windows10.0.19041.0",
+            (windowsOnly.Parent?.Attribute("Condition") ?? windowsOnly.Attribute("Condition"))!.Value,
+            StringComparison.Ordinal);
+    }
+
+    // 583: the App SDK's self-contained step runs mt.exe and its resource index MakePri.exe, so both are on only when
+    // the build runs on Windows; off Windows self-contained is false (unset, the App SDK turns it on), and the desktop
+    // folder's Directory.Build.targets keeps the App SDK's runtime package check to Windows. The Linux CI still builds
+    // the Windows target: both target frameworks stay unconditional.
+    [Fact]
+    public void DesktopProject_SelfContainedAppSdk_OnlyWhenBuildingOnWindows()
+    {
+        const string OnWindows = "$([MSBuild]::IsOSPlatform('Windows'))";
+        const string OffWindows = "!$([MSBuild]::IsOSPlatform('Windows'))";
+        string root = RepoFiles.Root();
+        XDocument desktop = XDocument.Load(Path.Combine(root, DesktopProject));
+
+        Assert.Equal(
+            [(OnWindows, "true"), (OffWindows, "false")],
+            desktop.Descendants("WindowsAppSDKSelfContained")
+                .Select(e => (e.Attribute("Condition")?.Value ?? string.Empty, e.Value))
+                .ToArray());
+        XElement pri = Assert.Single(desktop.Descendants("AppxGeneratePriEnabled"));
+        Assert.Equal((OffWindows, "false"), (pri.Attribute("Condition")?.Value ?? string.Empty, pri.Value));
+        Assert.All(
+            desktop.Descendants("WindowsAppSDKSelfContained").Append(pri),
+            e => Assert.Contains(
+                "net10.0-windows10.0.19041.0", e.Parent?.Attribute("Condition")?.Value, StringComparison.Ordinal));
+        XElement frameworks = Assert.Single(desktop.Descendants("TargetFrameworks"));
+        Assert.Equal("net10.0;net10.0-windows10.0.19041.0", frameworks.Value);
+        Assert.Null(frameworks.Attribute("Condition"));
+        Assert.Null(frameworks.Parent?.Attribute("Condition"));
+
+        XDocument targets = XDocument.Load(Path.Combine(root, "src/Context.Desktop/Directory.Build.targets"));
+        XElement check = Assert.Single(targets.Root!.Elements("Target"));
+        Assert.Equal("WindowsAppSDKFrameworkPackageDependentWithoutPackages", check.Attribute("Name")?.Value);
+        Assert.StartsWith(OnWindows + " and ", check.Attribute("Condition")?.Value, StringComparison.Ordinal);
+        Assert.Single(check.Elements("Error"));
     }
 
     // 217 AC-8: Outlook is read late-bound through dynamic: no Office interop assembly and no Outlook package, in the

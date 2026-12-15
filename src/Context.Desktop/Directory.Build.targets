@@ -1,0 +1,12 @@
+<Project>
+
+  <!-- Job 583: off Windows the csproj builds the Windows target without the App SDK's self-contained step (it runs
+       mt.exe). The App SDK then asks for its runtime package (Microsoft.WindowsAppSDK.Runtime), which the Linux CI
+       build does not need: it only compiles, nothing it builds is shipped. This replaces that check (imported after
+       the package's targets, so it wins) with the same check, kept to builds on Windows. -->
+  <Target Name="WindowsAppSDKFrameworkPackageDependentWithoutPackages"
+          Condition="$([MSBuild]::IsOSPlatform('Windows')) and '$(WindowsAppSDKSelfContained)' != 'true' and '$(MicrosoftWindowsAppSDKPackageDir)' == '' and '$(OutputType)' != 'Library'">
+    <Error Text="A framework package dependent Windows App SDK app requires a package reference to Microsoft.WindowsAppSDK.Runtime. Please add a reference to this package or set the &lt;WindowsAppSdkSelfContained&gt; property to true." />
+  </Target>
+
+</Project>

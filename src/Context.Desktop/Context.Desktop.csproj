@@ -2,7 +2,10 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- Job 583: net10.0 for macOS (and every test), the Windows TFM for the Windows build, which draws Context's own
+         title bar through the Windows App SDK. EnableWindowsTargeting lets the Linux CI restore and build it. -->
+    <TargetFrameworks>net10.0;net10.0-windows10.0.19041.0</TargetFrameworks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <!-- The RIDs release.yml publishes, so a locked restore has their runtime packages in packages.lock.json. -->
     <RuntimeIdentifiers>osx-arm64;osx-x64;win-x64</RuntimeIdentifiers>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -22,6 +25,35 @@
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
+  <!-- Job 583: the Windows TFM only. InteractiveExperiences is the smallest Windows App SDK component package with
+       Microsoft.UI.Windowing (AppWindow, AppWindowTitleBar, InputNonClientPointerSource) and Microsoft.UI.Dispatching
+       (DispatcherQueueController); the metapackage would also bring WinUI, the AI and ML packages and more, which the
+       title bar does not use. Unpackaged and self-contained (decided 2026-12-12): the runtime ships in the app folder,
+       so no Windows App Runtime install and no bootstrapper call. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
+    <WindowsPackageType>None</WindowsPackageType>
+    <!-- Self-contained only when building on Windows: its deployment step runs Windows tools (mt.exe), which fail
+         with "Exec format error" on the Linux CI. Off Windows it is set to false explicitly (unset, the App SDK turns
+         it on by default), both TFMs still compile, title bar code included, and Directory.Build.targets keeps the
+         App SDK's "needs the runtime package" check to Windows. The self-contained app is only ever published by
+         release.yml's Windows job. -->
+    <WindowsAppSDKSelfContained Condition="$([MSBuild]::IsOSPlatform('Windows'))">true</WindowsAppSDKSelfContained>
+    <WindowsAppSDKSelfContained Condition="!$([MSBuild]::IsOSPlatform('Windows'))">false</WindowsAppSDKSelfContained>
+    <!-- The same for the resource index: its generation runs MakePri.exe, so off Windows no .pri is made. -->
+    <AppxGeneratePriEnabled Condition="!$([MSBuild]::IsOSPlatform('Windows'))">false</AppxGeneratePriEnabled>
+    <!-- Self-contained needs an architecture; a build or run without -r takes the one release.yml publishes. -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
+    <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="1.8.260708001" />
+  </ItemGroup>
+
+  <!-- The only file that names Microsoft.UI; the net10.0 build has no Windows App SDK. -->
+  <ItemGroup Condition="'$(TargetFramework)' != 'net10.0-windows10.0.19041.0'">
+    <Compile Remove="WindowsTitleBar.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Context.Core\Context.Core.csproj" />
   </ItemGroup>
@@ -35,6 +67,9 @@
   <!-- The icon files ship next to the app (AppIcon, macos-app.sh; job 663: the running icon's two layers); the SVG files and the README do not. -->
   <ItemGroup>
     <None Remove="Assets\**" />
+    <!-- The Windows App SDK's targets make images Content by default (job 583); removed first, so no file is
+         listed twice. -->
+    <Content Remove="Assets\**" />
     <Content Include="Assets\Context.icns;Assets\Context.ico;Assets\Context.png;Assets\Context-base.png;Assets\Context-bookmark.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>

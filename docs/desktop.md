@@ -127,3 +127,15 @@ full text in `title`) and its own children in a nested `ul.todo-children`. It si
 `label` (so clicking a child never ticks the box; no handler is bound on it), on a card right after `span.board-todo`;
 a todo without children renders exactly as before. CSS: grey 12px text, 28px first indent and 16px per deeper level,
 the row wraps so the list takes the full width.
+
+**Title bar (job 583):** `ITitleBar.cs` (`Active`, `RightInset`, `CaptionHeight`, `Apply(CaptionPlan)`; `NoTitleBar`
+does nothing), `CaptionLayout.cs` (`TitleBarLayout.TryParse` reads the page's report with size limits;
+`CaptionLayout.Plan` turns it into drag strips and button colours; pure, tested in `CaptionLayoutTests`) and
+`WindowsTitleBar.cs` (compiled for the Windows target only and the one source file that names the Windows App SDK: after
+Photino creates the window it makes a `DispatcherQueueController` on the UI thread, extends the content into the title
+bar of the window's `AppWindow` (tall, 48 DIPs), and sets the caption regions with
+`InputNonClientPointerSource.SetRegionRects` and the button colours on that thread; any failure in setup leaves it
+inactive and the window as before). `Program.cs` registers `WindowsTitleBar` on Windows and `NoTitleBar` elsewhere;
+`EditorInterop.StartTitleBarAsync` and the `[JSInvokable] OnTitleBar` link the page's `titlebar/titlebar.js` (see
+docs/desktop-pages.md, Top bar), and `Main` applies each changed plan once. Tests use `FakeTitleBar` (registered by
+`DesktopFixture`).

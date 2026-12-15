@@ -71,8 +71,10 @@ public sealed record InlineImage
 /// <c>ContextEditor</c>) for one host element and passes its tag, link and mention clicks and its dirty flips back as
 /// events. It never changes data: its <see cref="JSInvokableAttribute"/> methods only raise <see cref="TagClicked"/>,
 /// <see cref="LinkClicked"/>, <see cref="PersonClicked"/>, <see cref="DirtyChanged"/>, <see cref="FilesDropped"/>,
-/// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/>, <see cref="CollapseChanged"/> and <see cref="Changed"/>, and the component
-/// decides what to open, show or store.
+/// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>,
+/// <see cref="DecisionClicked"/>, <see cref="CollapseChanged"/>, <see cref="Changed"/> and (job 583, from
+/// <c>wwwroot/titlebar/titlebar.js</c>) <see cref="TitleBarChanged"/>, and the component decides what to open, show or
+/// store.
 /// </summary>
 internal sealed class EditorInterop
 {
@@ -183,6 +185,12 @@ internal sealed class EditorInterop
     /// names), in order. Set by the component; without it the picker shows no rows.
     /// </summary>
     public Func<string, Task<IReadOnlyList<string>>>? MoveTargetsSource { get; set; }
+
+    /// <summary>
+    /// Raised with each layout <c>titlebar.js</c> reports (job 583), checked by <see cref="TitleBarLayout.TryParse"/>;
+    /// the component turns it into a caption plan. Nothing is read or written here.
+    /// </summary>
+    public event Func<TitleBarLayout, Task>? TitleBarChanged;
 
     /// <summary>
     /// Opens <paramref name="markdown"/> in a new editor inside <paramref name="element"/>, showing the
@@ -370,6 +378,25 @@ internal sealed class EditorInterop
     /// </summary>
     public ValueTask SetSidebarsAsync(int left, int right) =>
         js.InvokeVoidAsync("ContextEditor.setSidebars", left, right);
+
+    /// <summary>
+    /// Starts the page's title bar reports (job 583): <c>ContextTitleBar.start</c> with the caption buttons' width and
+    /// height in CSS pixels and this object's reference, which the page calls <see cref="OnTitleBar"/> on. Needs no
+    /// mounted editor.
+    /// </summary>
+    public ValueTask StartTitleBarAsync(double insetDip, double heightDip) =>
+        js.InvokeVoidAsync("ContextTitleBar.start", insetDip, heightDip, CallbackReference);
+
+    /// <summary>
+    /// Called by <c>titlebar.js</c> with the bar's layout as JSON (job 583). Anything
+    /// <see cref="TitleBarLayout.TryParse"/> refuses is ignored; otherwise only <see cref="TitleBarChanged"/> is
+    /// raised.
+    /// </summary>
+    [JSInvokable]
+    public Task OnTitleBar(string json) =>
+        TitleBarLayout.TryParse(json) is { } layout
+            ? TitleBarChanged?.Invoke(layout) ?? Task.CompletedTask
+            : Task.CompletedTask;
 
     /// <summary>Called by the editor when a tag is clicked.</summary>
     [JSInvokable]
