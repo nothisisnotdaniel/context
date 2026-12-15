@@ -14,7 +14,7 @@ import { schema, taskClass } from "./schema.js";
 import { smartPaste, linkMeta, linkTitleTransaction, webLinkContent, pastedImages } from "./paste.js";
 import { codeBlockView, mermaidEditing, isMermaidFence } from "./mermaid.js";
 import { tokens, firstWord, languageOptions, withLanguage } from "./highlight.js";
-import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite } from "./markdown.js";
+import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite, textblockLines } from "./markdown.js";
 import { Token, readEdits, applySet, hasFolderLine, withFolderLine, decisionReferences as decisionReferencesText, leadingMarker, label, parseReference, referenceAt, referenceMayStart, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs, isPrefix } from "./decisions.js";
 import { readGlossary, bucketTerms, matchTerms } from "./glossary.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText, readMoves } from "./todomove.js";
@@ -3652,6 +3652,64 @@ export function setDecisionPrefixes(element, prefixesJson) {
   editor.decisionPrefixes = prefixes;
   editor.view.dispatch(editor.view.state.tr.setMeta(decisionKey, {}));
   return true;
+}
+
+// Job 683: the position of the first textblock of doc that starts on or after the 1-based line of the editor's whole
+// text (head + attrs + body), or -1. body is doc's Markdown; its first line follows the head and attribute lines. The
+// textblocks pair with markdown-it's block tokens of body in order; when their counts differ nothing is found.
+function lineBlockPos(head, attrs, body, doc, line) {
+  if (!Number.isInteger(line) || line < 1) {
+    return -1;
+  }
+  const whole = joinTitle(head, attrs + body);
+  const prefix = whole.slice(0, whole.length - body.length);
+  const skipped = prefix.split("\n").length - 1;
+  const starts = textblockLines(body);
+  const blocks = [];
+  doc.descendants((node, pos) => {
+    if (node.isTextblock) {
+      blocks.push(pos);
+      return false;
+    }
+    return true;
+  });
+  if (blocks.length !== starts.length) {
+    return -1;
+  }
+  const wanted = line - 1 - skipped;
+  const index = starts.findIndex(start => start >= wanted);
+  return index < 0 ? -1 : blocks[index];
+}
+
+/**
+ * Job 683: puts the cursor at the start of the first textblock that starts on or after line (1-based, a line of
+ * getMarkdown's text), scrolls it into view and focuses the editor. Returns false, changing nothing, without an editor,
+ * for a line that is not a whole number of at least 1, or when no textblock starts there or later.
+ */
+export function scrollToLine(element, line) {
+  const editor = editors.get(element);
+  if (!editor) {
+    return false;
+  }
+  const view = editor.view;
+  const doc = view.state.doc;
+  const found = lineBlockPos(editor.head, editor.attrs, bodyMarkdown(editor, doc), doc, line);
+  if (found < 0) {
+    return false;
+  }
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, found + 1)).scrollIntoView());
+  view.focus();
+  return true;
+}
+
+/** Job 683 test hook: the text of the textblock scrollToLine would pick in markdown opened as prose, or null. */
+export function lineBlockText(markdown, line) {
+  if (typeof markdown !== "string") {
+    return null;
+  }
+  const { head, attrs, doc } = openedDoc(markdown, null, false);
+  const found = lineBlockPos(head, attrs, serialize(doc), doc, line);
+  return found < 0 ? null : doc.nodeAt(found).textContent;
 }
 
 /**

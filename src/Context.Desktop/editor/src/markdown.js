@@ -738,6 +738,27 @@ export function parse(markdown) {
   return trailingNewline ? doc : schema.topNodeType.create({ trailingNewline: false }, doc.content);
 }
 
+/**
+ * Job 683: the 0-based source line each textblock of parse(markdown) starts on, in document order: every paragraph,
+ * heading and code block, plus the empty paragraph that fills an empty list item or blockquote.
+ */
+export function textblockLines(markdown) {
+  const tokens = tokenizer.parse(markdown, {});
+  const lines = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    const next = tokens[i + 1];
+    const block = token.type === "paragraph_open" || token.type === "heading_open"
+      || token.type === "code_block" || token.type === "fence";
+    const filled = (token.type === "list_item_open" || token.type === "blockquote_open")
+      && next !== undefined && next.nesting === -1;
+    if ((block || filled) && token.map) {
+      lines.push(token.map[0]);
+    }
+  }
+  return lines;
+}
+
 /** Writes a document back as Markdown. */
 export function serialize(doc) {
   const out = serializer.serialize(linkSources(doc));
