@@ -1073,7 +1073,8 @@
         }
     }
 
-    // {"lines":[[index, line]…]} (job 599): each moved line's 0-based index in the saved text and the line as written.
+    // {"lines":[[index, line, [child…]]…]} (job 599, job 685): each moved line's 0-based index in the saved text, the
+    // line as written and its block's lines (outdented), which the editor drops after it while they match.
     internal static string TodoMovesJson(TodoMoveEdits moves)
     {
         using MemoryStream stream = new MemoryStream();
@@ -1086,6 +1087,13 @@
                 writer.WriteStartArray();
                 writer.WriteNumberValue(line.Index);
                 writer.WriteStringValue(line.Raw);
+                writer.WriteStartArray();
+                foreach (string child in line.Children)
+                {
+                    writer.WriteStringValue(child);
+                }
+
+                writer.WriteEndArray();
                 writer.WriteEndArray();
             }
 

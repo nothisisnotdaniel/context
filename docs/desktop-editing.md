@@ -117,8 +117,12 @@ after each render, so closing that page doesn't bring it back); opening another 
 decision numbering, a plain note's `Saved` result (never a restore, a sensitive note, an `Unchanged` or refused save)
 runs `MoveTodos`: for each `TodoMove.Find` line (at most 20; the rest wait for the next save that changes the text)
 the target is written first through `ReadForEdit` + `SaveIfUnchanged` with the history (line endings and BOM kept,
-one version), then `NumberWritten`; then the note is saved once more without the moved lines (no new version). A
-line leaves only after its target was written, so a todo is never lost; if that last save fails the targets hold the
+one version), then `NumberWritten`; then the note is saved once more without the moved lines (no new version). Since
+job 685 the target gets `Moved` and then each line of the todo's block (`TodoMoveLine.Children`, outdented, in the
+target's line endings), and the source loses the todo and its block (`Without` with `Indexes`); a block over
+`TodoMove.MaxChildLines` (200) is refused in red with `Too many lines under this todo. The todo stays.` before
+anything is written, and the save's other moves still run. A line leaves only after its target was written, so a
+todo is never lost; if that last save fails the targets hold the
 todo and the note still does (`Can't write <name>. The todo stays.` first). Targets: a page (`FindPage`; a sensitive
 one is refused), or for `@next`/`<name>@next` the next instance (`TodoMove.Next`; `@next` from the day after the
 occurrence note's date, `<name>@next` from today, the actions' clock, or from the day after the source's date when
@@ -133,9 +137,12 @@ TodoMove.CarryFilter(...)`, so a later `/meeting` finds it (`Unchanged`); a sens
 page and no instance); moves and a refusal show `<moved text> <first refusal>` in red. `ActionResult.TodoMoves`
 carries the `TodoMoveEdits(Text, Moved, Targets, Refusals)`. `NoteEditor` shows `TodoMove.StatusText` (OneLine,
 before a decision notice) in place of `Saved.`; when lines moved it calls `ContextEditor.applyTodoMoves(element,
-movesJson, saved)` (`{"lines":[[index, line]...]}`, `TodoMovesJson`) instead of `markCleanIf`: one transaction out of
-the undo history removes each line equal to a moved one nearest its index (`todomove.js` `applyTodoMovesText`), then
-the page is clean only if its text equals the saved text; text typed during the save keeps it dirty and restarts the
+movesJson, saved)` (`{"lines":[[index, line, [child...]]...]}`, `TodoMovesJson`, job 685) instead of `markCleanIf`:
+one transaction out of the undo history removes each line equal to a moved one nearest its index (`todomove.js`
+`applyTodoMovesText`) and the lines right after it while they equal the row's children in order (leading spaces and
+tabs and a trailing `\r` ignored, blank matches blank); from the first child that differs (typed during the save) the
+rest stay, so no text is lost. `readMoves` accepts only 3-element rows `[int >= 0, string, string[]]` with at most
+200 children, and at most 20 rows (else `null`). Then the page is clean only if its text equals the saved text; text typed during the save keeps it dirty and restarts the
 pause. A moved line that was edited during the save is not found, so it stays on the page and a later save may move it
 again: a duplicate in the target, never a lost todo.
 
@@ -180,7 +187,13 @@ subpage of the same `Meetings/<part>` page (any case) titled exactly `yyyy-MM-dd
 and the text after its marker as written (also inside an Open points section, once)
 and the lines of every ATX `Open points` section (ignoring case, outside fences, up to the next heading of the same
 or higher level outside fences; copied as written without its heading, outer blank lines dropped; a todo in it once),
-`\r` dropped; `Section(name, lines)` writes `\n## From last time\n\nFrom [[<name>]]:\n\n` (plain `From <name>:`
+`\r` dropped. Since job 685 each copied todo (open todo, checkbox or `[>]` line outside an Open points section)
+comes with its block (`NoteTodoParser.BlockLength`), outdented by the todo's indent: a `[>]` line inside it is
+written as `<its outdented indent>- LATER <text>`, and a todo inside a copied block is not copied again on its own.
+Lines inside an Open points section stay exactly as written. `ExtractGroups` gives the same lines grouped (a todo
+with its block, every other line alone; `Extract` flattens them), and `CarryOver` applies `keepCarried` to each
+group's first line, so a todo a save moves early (`CarryFilter`) leaves its block out too. The cap below counts
+child lines. `Section(name, lines)` writes `\n## From last time\n\nFrom [[<name>]]:\n\n` (plain `From <name>:`
 for a name with `[`, `]`, `#` or a backtick) and at most `MaxLines` (200) lines, then `- … and <k> more in the
 previous note.`. The previous note is read through `BoundedFile` at `MaxPreviousBytes` (1 MiB), never written; too
 large, unreadable (`IOException`, `UnauthorizedAccessException`) or nothing open: no section. The copied

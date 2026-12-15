@@ -604,6 +604,21 @@ public sealed class MeetingNoteTests : IDisposable
         Assert.Equal(written, File.GetLastWriteTimeUtc(previous));
     }
 
+    // 685 AC-7: an open todo of the previous note comes with its block, outdented; a done one and its block do not.
+    [Fact]
+    public void Ensure_CarriesTheTodosBlock()
+    {
+        WriteWeekly("2026-11-12", "# 2026-11-12\n\n- LATER a\n  - b\n    - c\n- DONE d\n  - e\n  - GLATER x\n    - y\n");
+
+        MeetingNoteResult result = MeetingNote.Ensure(new NoteStore(root), Weekly());
+
+        Assert.Equal(MeetingNoteKind.Created, result.Kind);
+        Assert.Equal(
+            MeetingNote.Format(Weekly())
+                + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- LATER a\n  - b\n    - c\n- GLATER x\n  - y\n",
+            Created());
+    }
+
     // 330 AC-3: a "[>]" line of the previous note, also one inside Open points, comes over once as "- LATER"; the
     // previous note's bytes stay as they were.
     [Fact]

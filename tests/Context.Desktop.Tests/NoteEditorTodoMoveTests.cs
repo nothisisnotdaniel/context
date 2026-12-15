@@ -37,11 +37,33 @@ public sealed class NoteEditorTodoMoveTests : IDisposable
         Assert.Equal("# Plan\n\n- LATER keep\n", File.ReadAllText(PathOf("Plan")));
         Assert.Equal("t\n- LATER Call Bob\n", File.ReadAllText(PathOf("Target")));
         // The writer escapes ">" as \u003E (default JSON encoder); JSON.parse reads it back.
-        Assert.Equal([("{\"lines\":[[2,\"- LATER Call Bob [=\\u003ETarget]\"]]}", "# Plan\n\n- LATER keep\n")], js.TodoMoves());
+        Assert.Equal([("{\"lines\":[[2,\"- LATER Call Bob [=\\u003ETarget]\",[]]]}", "# Plan\n\n- LATER keep\n")], js.TodoMoves());
         Assert.Empty(js.Calls("ContextEditor.markCleanIf"));
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("span.dirty-dot")), Wait);
         Assert.False(await cut.InvokeAsync(() => cut.Instance.IsDirtyAsync()));
         Assert.Equal(0, data.AutoSave.Pending);
+    }
+
+    // 685 AC-9: a moved todo's child goes with it: the editor gets the row with its children and the page is clean.
+    [Fact]
+    public async Task Save_MovedWithChild_PassesChildren_Clean()
+    {
+        data.WriteNote("Target", "t\n");
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await Render("Plan");
+        await js.Change(cut, "# Plan\n\n- LATER Call Bob [=>Target]\n  - child\n- LATER keep\n");
+
+        data.AutoSave.Elapse();
+
+        Bar.WaitForAssertion(() => Assert.Equal(("Moved to Target.", "accent"), (data.StatusBar.Text, data.StatusBar.Css)), Wait);
+        Assert.Equal("# Plan\n\n- LATER keep\n", File.ReadAllText(PathOf("Plan")));
+        Assert.Equal("t\n- LATER Call Bob\n  - child\n", File.ReadAllText(PathOf("Target")));
+        Assert.Equal(
+            [("{\"lines\":[[2,\"- LATER Call Bob [=\\u003ETarget]\",[\"  - child\"]]]}", "# Plan\n\n- LATER keep\n")],
+            js.TodoMoves());
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("span.dirty-dot")), Wait);
+        Assert.False(await cut.InvokeAsync(() => cut.Instance.IsDirtyAsync()));
     }
 
     // AC-8: text typed during that save keeps the page dirty and its pause pending; several moves show their count.

@@ -350,7 +350,8 @@ internal static class MeetingNote
     /// <paramref name="beforeReadPrevious"/> (tests only) runs just before that note is read. With
     /// <paramref name="topics"/> (job 253) a created note also gets a <c>## Topics</c> section (<see cref="TopicsSection"/>)
     /// before that one; an existing note is never written. With <paramref name="keepCarried"/> (job 599) only the
-    /// carried lines it keeps are copied (a todo a save moves into the new note is not carried as well).
+    /// carried groups whose first line it keeps are copied (a todo a save moves into the new note is not carried as
+    /// well, nor its block; job 685).
     /// </summary>
     public static MeetingNoteResult Ensure(
         NoteStore notes,
@@ -467,7 +468,8 @@ internal static class MeetingNote
     /// <summary>
     /// The carry-over section for a new note of <paramref name="date"/> under <paramref name="meetingPage"/>, or the
     /// empty text when there is no previous note, it is over <see cref="MeetingCarryOver.MaxPreviousBytes"/>, it can't
-    /// be read or it has no open points (after <paramref name="keep"/>, job 599). The previous note is only read.
+    /// be read or it has no open points (after <paramref name="keep"/>, job 599, which keeps or drops each group of
+    /// <see cref="MeetingCarryOver.ExtractGroups"/> by its first line, job 685). The previous note is only read.
     /// </summary>
     internal static string CarryOver(
         NoteStore notes, string meetingPage, DateOnly date, Action<NoteInfo>? beforeRead = null, Func<string, bool>? keep = null)
@@ -489,11 +491,10 @@ internal static class MeetingNote
             return string.Empty;
         }
 
-        IReadOnlyList<string> lines = MeetingCarryOver.Extract(text);
-        if (keep is not null)
-        {
-            lines = [.. lines.Where(keep)];
-        }
+        // Job 685: a todo comes with its block, so the filter keeps or drops the whole group by its first line.
+        IReadOnlyList<string> lines = [.. MeetingCarryOver.ExtractGroups(text)
+            .Where(group => keep is null || keep(group[0]))
+            .SelectMany(group => group)];
 
         return lines.Count == 0 ? string.Empty : MeetingCarryOver.Section(previous.Name, lines);
     }
