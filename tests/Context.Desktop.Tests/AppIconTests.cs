@@ -8,7 +8,7 @@ namespace Context.Tests;
 
 // Job 284: the committed icon files, their place in the build output, the window icon lookup and its use in Program.cs;
 // job 653: the rendered book colours; job 655: the book artwork (light and dark SVG) and its rendered colours; job 663:
-// the closed book with page lines.
+// the closed book with page lines; job 687: the tilted book redrawn from the Gemini reference.
 public sealed class AppIconTests
 {
     private const string AssetsFolder = "src/Context.Desktop/Assets";
@@ -222,7 +222,8 @@ public sealed class AppIconTests
         AssertPlainBookSvg(LoadSvg("context-icon.svg"));
     }
 
-    // 655 AC-2: the magenta bookmark, a #111111 body and outline; none of the old marks' colours.
+    // 655 AC-2, 687 AC-1: the magenta bookmark, a #222222 cover with a #111111 outline; the only colours are #ffffff,
+    // #111111, #222222 and #e6007e, so none of the old marks' colours.
     [Fact]
     public void Svg_UsesTheBookColours_AndNoneOfTheOldMarks()
     {
@@ -231,7 +232,11 @@ public sealed class AppIconTests
 
         Assert.Contains(paths, p => Is(p, "fill", "#e6007e"));
         Assert.Contains(paths, p => Is(p, "fill", "#111111"));
+        Assert.Contains(paths, p => Is(p, "fill", "#222222"));
         Assert.Contains(paths, p => Is(p, "stroke", "#111111"));
+        string text = File.ReadAllText(Path.Combine(RepoFiles.Root(), AssetsFolder, "context-icon.svg"));
+        string[] colours = [.. Regex.Matches(text, "#[0-9A-Fa-f]{3,8}\\b").Select(m => m.Value.ToLowerInvariant()).Distinct().Order(StringComparer.Ordinal)];
+        Assert.Equal(["#111111", "#222222", "#e6007e", "#ffffff"], colours);
         string[] old = ["#3d74f2", "#1d3a9c", "#ffb627", "#F5F5F7"];
         foreach (XAttribute attribute in root.DescendantsAndSelf().SelectMany(e => e.Attributes()))
         {
@@ -254,58 +259,128 @@ public sealed class AppIconTests
         Assert.Contains(paths, p => Is(p, "stroke", "#ffffff"));
     }
 
-    // 655 AC-4, 663, 670 AC-1: both variants are equal path for path: the body four times (the white ring, black edge,
-    // white gap, black fill), the white page block, three black page lines and the bookmark.
+    // 655 AC-4, 663, 670 AC-1, 687 AC-1: both variants are equal path for path, eight paths in one turned group: the
+    // silhouette twice (the white ring, then the black outline with a smaller stroke), the white page block, the
+    // #222222 cover and spine, two black page lines and the bookmark.
     [Fact]
     public void Svgs_ShareTheBookPageLinesAndBookmark()
     {
         List<XElement> light = Paths(LoadSvg("context-icon.svg"));
         List<XElement> dark = Paths(LoadSvg("context-icon-dark.svg"));
 
-        Assert.Equal(9, light.Count);
+        Assert.Equal(8, light.Count);
         Assert.Equal(light.Count, dark.Count);
         for (int i = 0; i < light.Count; i++)
         {
             Assert.Equal(Attributes(light[i]), Attributes(dark[i]));
         }
 
-        string body = (string)light[0].Attribute("d")!;
-        Assert.All(light[..4], p => Assert.Equal(body, (string?)p.Attribute("d")));
-        Assert.True(
-            Is(light[0], "fill", "#ffffff") && Is(light[0], "stroke", "#ffffff") && (string?)light[0].Attribute("stroke-width") == "88",
-            "the white ring");
-        Assert.True(Is(light[1], "fill", "#111111") && Is(light[1], "stroke", "#111111"), "the black edge");
-        Assert.True(Is(light[2], "fill", "#111111") && Is(light[2], "stroke", "#ffffff"), "the white gap");
-        Assert.True(Is(light[3], "fill", "#111111") && light[3].Attribute("stroke") is null, "the body");
-        Assert.True(Is(light[4], "fill", "#ffffff"), "the page block");
-        Assert.All(light[5..8], p => Assert.True(p.Parent!.Attribute("stroke")?.Value == "#111111", "a page line"));
-        Assert.True(Is(light[8], "fill", "#e6007e"), "the bookmark");
+        Assert.Equal((string?)light[0].Attribute("d"), (string?)light[1].Attribute("d"));
+        Assert.True(Is(light[0], "fill", "#ffffff") && Is(light[0], "stroke", "#ffffff"), "the white ring");
+        Assert.True(Is(light[1], "fill", "#111111") && Is(light[1], "stroke", "#111111"), "the black outline");
+        Assert.True(StrokeWidth(light[0]) > StrokeWidth(light[1]), "the ring's stroke is not wider than the outline's");
+        Assert.True(Is(light[2], "fill", "#ffffff"), "the page block");
+        Assert.True(Is(light[3], "fill", "#222222") && Is(light[3], "stroke", "#111111"), "the cover");
+        Assert.True(Is(light[4], "fill", "#222222") && Is(light[4], "stroke", "#111111"), "the spine");
+        Assert.All(light[5..7], p => Assert.True(p.Parent!.Attribute("stroke")?.Value == "#111111", "a page line"));
+        Assert.True(Is(light[7], "fill", "#e6007e") && light[7].Attribute("stroke") is null, "the bookmark");
+        Assert.Single(light, p => Is(p, "fill", "#e6007e"));
+
+        XElement group = Assert.Single(light.Select(p => p.Ancestors().First(a => a.Name.LocalName == "g" && a.Attribute("transform") is not null)).Distinct());
+        Match turn = Regex.Match((string)group.Attribute("transform")!, @"rotate\((-?\d+(?:\.\d+)?) 512 512\)");
+        Assert.True(turn.Success, "the group is not turned about the centre: " + group.Attribute("transform"));
+        double angle = double.Parse(turn.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(angle, -12, -6);
     }
 
-    // 663, 670 AC-6: in the 512 px PNG, going down at x 190 (left of the bookmark) through the white page block, three
-    // black page lines lie between white rows before the black body starts.
+    // 687 AC-3: in the 512 px PNG on row 256, read from the right edge inwards: the ring and the black outline, then the
+    // white page block with exactly two thin black page lines (white on both sides of each), then the cover.
     [Fact]
-    public void Png_ThePageBlockShowsThreeLines()
+    public void Png_ThePageBlockShowsTwoLines()
     {
         TestPng image = TestPng.Decode(ReadAsset("Context.png"));
-
-        int lines = 0;
-        bool dark = false;
-        for (int y = 93; y <= 116; y++)
+        int x = 511;
+        while (image.Pixel(x, 256).A < 128)
         {
-            bool now = IsNearBlack(image.Pixel(190, y));
-            if (now && !dark)
-            {
-                lines++;
-            }
-
-            dark = now;
+            x--;
         }
 
-        Assert.True(IsLight(image.Pixel(190, 94)), "no white page above the lines at 190,94");
-        Assert.True(IsLight(image.Pixel(190, 114)), "no white page below the lines at 190,114");
-        Assert.True(IsNearBlack(image.Pixel(190, 120)), "no black body under the page at 190,120");
-        Assert.Equal(3, lines);
+        while (!IsNearBlack(image.Pixel(x, 256)))
+        {
+            x--;
+        }
+
+        while (!IsLight(image.Pixel(x, 256)))
+        {
+            x--;
+        }
+
+        // Runs of near-black pixels from the first white page pixel on, until the first run of 20 or more (the cover);
+        // a gap counts as white when it holds a light pixel.
+        List<int> lines = [];
+        List<bool> whiteBefore = [];
+        bool white = false;
+        int cover = 0;
+        while (x > 0 && cover == 0)
+        {
+            int run = 0;
+            while (x > 0 && IsNearBlack(image.Pixel(x, 256)))
+            {
+                run++;
+                x--;
+            }
+
+            if (run >= 20)
+            {
+                cover = run;
+            }
+            else if (run > 0)
+            {
+                lines.Add(run);
+                whiteBefore.Add(white);
+                white = false;
+            }
+            else
+            {
+                white |= IsLight(image.Pixel(x, 256));
+                x--;
+            }
+        }
+
+        whiteBefore.Add(white);
+        Assert.True(cover >= 20, "no cover after the page block on row 256");
+        Assert.Equal(2, lines.Count);
+        Assert.All(lines, run => Assert.True(run <= 4, "a page line is " + run + " px wide"));
+        Assert.All(whiteBefore, w => Assert.True(w, "a page line without white on both sides: " + string.Join(",", whiteBefore)));
+    }
+
+    // 687 AC-5: the book is turned counter-clockwise: the topmost pixel in the right quarter of the book's box lies at
+    // least 20 px higher than the topmost one in its left quarter.
+    [Fact]
+    public void Png_TheBookIsTilted()
+    {
+        TestPng image = TestPng.Decode(ReadAsset("Context.png"));
+        (int left, int top, int right, int bottom) = OpaqueBox(image);
+        int quarter = (right - left + 1) / 4;
+
+        int leftTop = TopIn(image, left, left + quarter - 1);
+        int rightTop = TopIn(image, right - quarter + 1, right);
+
+        Assert.True(leftTop - rightTop >= 20, $"left quarter's top {leftTop}, right quarter's top {rightTop}; box {left},{top}-{right},{bottom}");
+    }
+
+    // 687 AC-9: the reference picture is kept next to the artwork as a PNG of at most 512 px a side; it stays out of the
+    // build output (Build_NamesTheExeIcon_AndCopiesTheIconFilesButNotTheSvg lists the output exactly).
+    [Fact]
+    public void Reference_IsASmallPng_OutsideTheBuildOutput()
+    {
+        byte[] png = ReadAsset("book-icon-reference.png");
+
+        (int width, int height) = PngSize(png);
+        Assert.InRange(width, 1, 512);
+        Assert.InRange(height, 1, 512);
+        string project = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "Context.Desktop.csproj"));
+        Assert.DoesNotContain("book-icon-reference", project, StringComparison.Ordinal);
     }
 
     // 653 AC-3, 655 AC-5, 663 AC-6: the 512 px PNG and the 16 and 32 px .ico entries were made from the book: pink
@@ -419,33 +494,17 @@ public sealed class AppIconTests
         }
     }
 
-    // 670 AC-3: the book fills the space the tile took (32..480): the box of its pixels with alpha >= 128 is 436-456 px
-    // tall, lies within 24..488 and is centred within 6 px of (256,256).
+    // 670 AC-3, 687 AC-4: the book fills the icon: the box of its pixels with alpha >= 128 is at least 420 px tall,
+    // lies within 24..488 and is centred within 6 px of (256,256).
     [Fact]
     public void Png_TheBookFillsTheIcon_Centred()
     {
         TestPng image = TestPng.Decode(ReadAsset("Context.png"));
-        int left = int.MaxValue;
-        int top = int.MaxValue;
-        int right = -1;
-        int bottom = -1;
-        for (int y = 0; y < image.Height; y++)
-        {
-            for (int x = 0; x < image.Width; x++)
-            {
-                if (image.Pixel(x, y).A >= 128)
-                {
-                    left = Math.Min(left, x);
-                    top = Math.Min(top, y);
-                    right = Math.Max(right, x);
-                    bottom = Math.Max(bottom, y);
-                }
-            }
-        }
+        (int left, int top, int right, int bottom) = OpaqueBox(image);
 
         string box = $"({left},{top})-({right},{bottom})";
         int height = bottom - top + 1;
-        Assert.True(height is >= 436 and <= 456, "the book is " + height + " px tall: " + box);
+        Assert.True(height >= 420, "the book is " + height + " px tall: " + box);
         Assert.True(left >= 24 && top >= 24 && right <= 488 && bottom <= 488, "the book leaves 24..488: " + box);
         Assert.True(Math.Abs(((left + right) / 2.0) - 256) <= 6 && Math.Abs(((top + bottom) / 2.0) - 256) <= 6, "off centre: " + box);
     }
@@ -481,6 +540,51 @@ public sealed class AppIconTests
         bool black = IsNearBlack(image.Pixel(x, y)) || IsNearBlack(image.Pixel(x + stepX, y + stepY));
         Assert.True(black, from + ": no near-black pixel after the light run at (" + x + "," + y + ")");
     }
+
+    // The box of the pixels with alpha >= 128.
+    private static (int Left, int Top, int Right, int Bottom) OpaqueBox(TestPng image)
+    {
+        int left = int.MaxValue;
+        int top = int.MaxValue;
+        int right = -1;
+        int bottom = -1;
+        for (int y = 0; y < image.Height; y++)
+        {
+            for (int x = 0; x < image.Width; x++)
+            {
+                if (image.Pixel(x, y).A >= 128)
+                {
+                    left = Math.Min(left, x);
+                    top = Math.Min(top, y);
+                    right = Math.Max(right, x);
+                    bottom = Math.Max(bottom, y);
+                }
+            }
+        }
+
+        Assert.True(right >= 0, "no pixel with alpha >= 128");
+        return (left, top, right, bottom);
+    }
+
+    // The smallest y with alpha >= 128 in the columns from..to.
+    private static int TopIn(TestPng image, int from, int to)
+    {
+        for (int y = 0; y < image.Height; y++)
+        {
+            for (int x = from; x <= to; x++)
+            {
+                if (image.Pixel(x, y).A >= 128)
+                {
+                    return y;
+                }
+            }
+        }
+
+        return image.Height;
+    }
+
+    private static double StrokeWidth(XElement path) =>
+        double.Parse((string)path.Attribute("stroke-width")!, System.Globalization.CultureInfo.InvariantCulture);
 
     private static byte[] ReadAsset(string name) => File.ReadAllBytes(Path.Combine(RepoFiles.Root(), AssetsFolder, name));
 
