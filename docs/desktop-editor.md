@@ -148,3 +148,12 @@ underline (`.note-editor-body .link` and `:hover` in `editor.css`, job 610).
 A task item in a bullet list keeps the list's disc (job 643): `ul > li.task::before` draws it in the text colour at the
 place a plain item's disc has, in front of the toggle and checkbox. An ordered task item is unchanged, and the Markdown
 a TODO saves as is the same.
+
+## Jump to a line
+
+`scrollToLine(element, line)` (job 683) puts the cursor at the start of the first text block that starts on or
+after the 1-based file line `line` of the saved note (title line and attribute lines counted), scrolls it into
+view, focuses the editor and returns true; a line that is not a whole number above 0, or past the last block, or a
+document whose blocks don't match the Markdown's block tokens (`textblockLines` in `markdown.js`) gives false and
+changes nothing. `EditorInterop.ScrollToLineAsync`; the Jint hook `lineBlockText(markdown, line)` returns that
+block's text (or null) for `EditorBundleTests`.

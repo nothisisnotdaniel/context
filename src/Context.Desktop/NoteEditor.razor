@@ -203,6 +203,13 @@
     public string? Decision { get; set; }
 
     /// <summary>
+    /// Job 683: the 1-based line of the note's text to jump to once the note is mounted (a last closed task); read on
+    /// the first mount only, and only without <see cref="Heading"/> or <see cref="Decision"/>.
+    /// </summary>
+    [Parameter]
+    public int? Line { get; set; }
+
+    /// <summary>
     /// Called with the owner's name and the marker's token there when a reference to a decision in another note is
     /// clicked (jobs 343 and 349);
     /// the parent saves this note first. Without a delegate the owner is opened through <see cref="OnOpenNote"/>.
@@ -690,6 +697,10 @@
             {
                 await JumpToDecisionAsync(decision);
             }
+            else if (Line is int line)
+            {
+                await JumpToLineAsync(line);
+            }
         }
 
         loadingAfterMount = false;
@@ -997,6 +1008,28 @@
             {
                 ShowStatus($"{DisplayName} has no decision {DecisionParser.Format(wanted.Prefix, wanted.Number)}.", "grey");
             }
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The page is gone; the editor stays where it is.
+        }
+    }
+
+    /// <summary>
+    /// Job 683: puts the cursor at the start of the first block that starts on or after the 1-based
+    /// <paramref name="line"/> of the open note's text and scrolls to it, keeping unsaved text; a line before 1 or past
+    /// the last block leaves the editor where it is.
+    /// </summary>
+    internal async Task JumpToLineAsync(int line)
+    {
+        if (!mounted || disposed || line < 1)
+        {
+            return;
+        }
+
+        try
+        {
+            await Interop.ScrollToLineAsync(host, line);
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {

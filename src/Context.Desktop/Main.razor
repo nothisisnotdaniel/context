@@ -179,7 +179,7 @@
                         }
                         int shownEditor = editorGeneration;
                         <NoteEditor @key="(name, openSensitive, journalNote)" @ref="editor" Name="@name" Sensitive="openSensitive" JournalLink="journalNote"
-                                    OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
+                                    OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" Line="@openLine" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                     OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnOpenWebLink="OpenWebLink"
                                     OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" />
                         @if (!focused)
@@ -257,6 +257,7 @@
                         <OutlinePanel Headings="outline" OnJump="JumpToOutline" />
                     }
                     <TodoPanel @ref="todoPanel" OnPerson="OpenMention" OnOpen="RequestOpen" />
+                    <LastClosedPanel OnOpen="OpenClosedTask" />
                     <ToReviewPanel Guard="ReviewHeld" OnReviewed="Reviewed" OnOpen="RequestOpen" />
                 </div>
             </aside>
@@ -389,6 +390,9 @@ else
     // Job 343: the decision a reference or the log opened the note at; the new editor jumps there once, after its mount.
     private string? pendingDecision;
     private string? openDecision;
+    // Job 683: the 1-based line a last closed task opened the note at; the new editor jumps there once, after its mount.
+    private int? pendingLine;
+    private int? openLine;
     private string? pendingPerson;
     private string? pendingLink;
     private bool pendingToday;
@@ -1589,12 +1593,16 @@ else
     // A decision reference clicked in the editor, or a decision in the log (jobs 343 and 349; the token as written in the owner): opens its note at the decision.
     private Task OpenDecision((string Name, string Decision) target) => RequestOpen(target.Name, null, target.Decision);
 
+    // Job 683: a last closed task clicked in the sidebar: opens its note (or the done log) at its line.
+    private Task OpenClosedTask((string Note, int Line) target) => RequestOpen(target.Note, null, null, line: target.Line);
+
     // Opens the note called name (null: no note) at heading (null: at the top), asking first when the open
     // note has unsaved changes. The open note itself only jumps to the heading, keeping what is typed.
     private Task RequestOpen(string? name, string? heading) => RequestOpen(name, heading, null);
 
-    // As above, or at decision (its marker token, jobs 343 and 349) when heading is null.
-    private async Task RequestOpen(string? name, string? heading, string? decision, JournalNoteLink? link = null)
+    // As above, or at decision (its marker token, jobs 343 and 349) when heading is null, or at line (job 683, 1-based)
+    // when both are null.
+    private async Task RequestOpen(string? name, string? heading, string? decision, JournalNoteLink? link = null, int? line = null)
     {
         if (link is null && name is not null && string.Equals(name, openName, StringComparison.Ordinal))
         {
@@ -1614,6 +1622,10 @@ else
             {
                 await editor.JumpToDecisionAsync(token);
             }
+            else if (line is int at && editor is not null)
+            {
+                await editor.JumpToLineAsync(at);
+            }
 
             return;
         }
@@ -1623,6 +1635,7 @@ else
             pendingNote = (name, link);
             pendingHeading = heading;
             pendingDecision = decision;
+            pendingLine = line;
             pendingPerson = null;
             pendingLink = null;
             pendingAppointment = null;
@@ -1630,12 +1643,12 @@ else
             return;
         }
 
-        await OpenRequestedNote(name, heading, decision, link);
+        await OpenRequestedNote(name, heading, decision, link, line);
     }
 
     // Opens the requested note; a journal note is bound to its files first, and is dropped (with Can't read in the
     // journal) when that fails or the journal closed meanwhile.
-    private async Task OpenRequestedNote(string? name, string? heading, string? decision, JournalNoteLink? link)
+    private async Task OpenRequestedNote(string? name, string? heading, string? decision, JournalNoteLink? link, int? line = null)
     {
         if (link is not null && (!await link.Bind() || disposed || page != Page.Journal))
         {
@@ -1646,7 +1659,7 @@ else
             }
             return;
         }
-        ShowNote(name, heading, decision: decision, link: link);
+        ShowNote(name, heading, decision: decision, link: link, line: line);
     }
 
     // Saves the open note first when it has unsaved changes (job 203). True when unsaved changes are left because that
@@ -1671,6 +1684,7 @@ else
             pendingNote = default;
             pendingHeading = null;
             pendingDecision = null;
+            pendingLine = null;
             pendingPerson = null;
             pendingLink = null;
             pendingToday = false;
@@ -1975,7 +1989,7 @@ else
         {
             (string? name, JournalNoteLink? linkToOpen) = pendingNote;
             pendingNote = default;
-            await OpenRequestedNote(name, pendingHeading, pendingDecision, linkToOpen);
+            await OpenRequestedNote(name, pendingHeading, pendingDecision, linkToOpen, pendingLine);
             return;
         }
 
@@ -2008,6 +2022,7 @@ else
         pendingNote = default;
         pendingHeading = null;
         pendingDecision = null;
+        pendingLine = null;
         pendingPerson = null;
         pendingLink = null;
         pendingToday = false;
@@ -2062,7 +2077,7 @@ else
     // record false: the open note was just renamed or moved, and the action already changed its recent entry in place.
     // A Back/Forward step (ShowStep) moves the trail's position; a rename or move renames the open note's entries;
     // every other shown note is a new entry (job 582).
-    private void ShowNote(string? name, string? heading = null, bool record = true, string? decision = null, JournalNoteLink? link = null)
+    private void ShowNote(string? name, string? heading = null, bool record = true, string? decision = null, JournalNoteLink? link = null, int? line = null)
     {
         (string? Name, bool Sensitive, JournalNoteLink? Link) before = (openName, openSensitive, journalNote);
         journalNote?.Dispose();
@@ -2090,8 +2105,10 @@ else
         openName = name;
         openHeading = name is null ? null : heading;
         openDecision = name is null || heading is not null ? null : decision;
+        openLine = name is null || heading is not null || decision is not null ? null : line;
         pendingHeading = null;
         pendingDecision = null;
+        pendingLine = null;
         openSensitive = link is null && name is not null
             && Snapshot is { } snapshot
             && snapshot.Sensitive.Any(n => string.Equals(n.Name, name, StringComparison.Ordinal));

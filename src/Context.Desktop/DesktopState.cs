@@ -77,6 +77,10 @@ internal sealed class DesktopState
     private readonly object collapsedGate = new();
     private readonly Dictionary<string, IReadOnlyList<string>> collapsed;
 
+    // Job 683: the note todos the desktop closed in this session, newest first, at most MaxClosedSources; memory only.
+    private readonly object closedGate = new();
+    private readonly List<ClosedNoteSource> closedSources = [];
+
     // Counts the Changed handlers' reloads that are still running (StateComponent), for tests to wait on.
     private readonly object reloadGate = new();
     private int reloads;
@@ -1721,6 +1725,59 @@ internal sealed class DesktopState
             return new DoneLogView([], true);
         }
     });
+
+    /// <summary>How many closed note todos <see cref="RecordClosedNote"/> keeps (job 683).</summary>
+    public const int MaxClosedSources = 20;
+
+    /// <summary>
+    /// Job 683: remembers a note todo the desktop just closed, newest first, so <see cref="LastClosed()"/> can open its
+    /// note at its line. Kept in memory only (at most <see cref="MaxClosedSources"/>), never written to disk.
+    /// </summary>
+    public void RecordClosedNote(ClosedNoteSource source)
+    {
+        lock (closedGate)
+        {
+            closedSources.Insert(0, source);
+            if (closedSources.Count > MaxClosedSources)
+            {
+                closedSources.RemoveRange(MaxClosedSources, closedSources.Count - MaxClosedSources);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Job 683: the tasks closed most recently (<see cref="Context.LastClosed.Build"/> over the done log and the note
+    /// todos closed in this session), off the calling thread. Reads only, never opens <c>context.db</c> and never
+    /// throws: any failure gives an empty view with <see cref="LastClosedView.Unreadable"/>.
+    /// </summary>
+    public Task<LastClosedView> LastClosed() => Task.Run(() =>
+    {
+        try
+        {
+            DoneLogView log = DoneLogView.Build(notes);
+            if (log.Unreadable)
+            {
+                return new LastClosedView([], true);
+            }
+
+            List<ClosedNoteSource> sources;
+            lock (closedGate)
+            {
+                sources = [.. closedSources];
+            }
+
+            return Context.LastClosed.Build(log.Entries, sources, NoteExists);
+        }
+        catch (Exception)
+        {
+            return new LastClosedView([], true);
+        }
+    });
+
+    // True when a plain note is called exactly name (job 683: a closed note todo's note still exists).
+    private bool NoteExists(string name) =>
+        notes.TryFind(name, out NoteInfo? match) && match is not null
+        && string.Equals(match.Name, name, StringComparison.Ordinal);
 
     /// <summary>
     /// The notes with the attribute <paramref name="key"/><c>::</c> <paramref name="value"/> (<see cref="FindView.Build"/>)
