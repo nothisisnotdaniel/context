@@ -10,7 +10,8 @@ namespace Context.Tests;
 /// (no longer called by the desktop since job 210) returns true, so a test can check it is never asked. markClean
 /// makes the editor clean; markCleanIf does so only when its Markdown is the editor's current one, and returns that.
 /// attributes returns <c>[]</c> (or what <see cref="SetAttributeRows"/> sets); setAttributes makes the editor dirty and
-/// returns true. setLinkTitle (job 244) returns true and is recorded (<see cref="LinkTitles"/>).
+/// returns true. setLinkTitle (job 244) returns true and is recorded (<see cref="LinkTitles"/>). selectedText (job 681)
+/// returns <see cref="Selected"/>.
 /// </summary>
 internal sealed class EditorJs
 {
@@ -53,7 +54,24 @@ internal sealed class EditorJs
         js.Setup<bool>("ContextEditor.setDecisionPrefixes", _ => true).SetResult(true);
         js.Setup<string>("ContextEditor.copyToClipboard", _ => true).SetResult("Copied");
         js.Setup<bool>("ContextEditor.setGlossary", _ => true).SetResult(true);
+        Selected = string.Empty;
     }
+
+    /// <summary>
+    /// Job 681: what every later <c>ContextEditor.selectedText</c> call returns (the editor's selected text); empty at
+    /// first.
+    /// </summary>
+    public string Selected
+    {
+        get => selected;
+        set
+        {
+            selected = value;
+            js.Setup<string>("ContextEditor.selectedText", _ => true).SetResult(value);
+        }
+    }
+
+    private string selected = string.Empty;
 
     /// <summary>
     /// Job 343: when true, <c>ContextEditor.applyDecisionEdits</c> (and, job 599, <c>applyTodoMoves</c>) answers

@@ -805,6 +805,68 @@ public sealed class TopBarTests : IDisposable
         Assert.Equal("false", cut.Find("button.search-open").GetAttribute("aria-expanded"));
     }
 
+    // 681 AC-2: OpenSearch (the Ctrl/Cmd+Shift+U shortcut) closes the other popovers, opens Search with the text and
+    // the input focused, and the live search runs once for that text when the pause elapses.
+    [Fact]
+    public async Task OpenSearch_WithText_OpensFocused_SearchesOnce()
+    {
+        IRenderedComponent<TopBar> cut = RenderLive();
+        StaleClick.Fire(() => cut.Find("button.day-pick-open"), e => e.ClickAsync(new MouseEventArgs()));
+        Assert.Equal(["day"], Open(cut));
+
+        await cut.InvokeAsync(() => cut.Instance.OpenSearch("foo bar"));
+
+        Assert.Equal(["search"], Open(cut));
+        Assert.Equal("foo bar", SearchField(cut).GetAttribute("value"));
+        Assert.Equal(Ref(cut, "searchField"), LastFocusId());
+        Assert.Equal(1, pause.Started);
+        pause.Elapse();
+        await liveSearch.WaitForCalls(1, Wait);
+        Assert.Equal(["foo bar"], liveSearch.Texts);
+        Assert.Equal(1, pause.Started);
+        Assert.Empty(searched);
+    }
+
+    // 681 AC-1: OpenSearch with no text opens an empty, focused field and starts no pause.
+    [Fact]
+    public async Task OpenSearch_Empty_OpensFocused_NoPause()
+    {
+        IRenderedComponent<TopBar> cut = RenderLive();
+
+        await cut.InvokeAsync(() => cut.Instance.OpenSearch(string.Empty));
+
+        Assert.Equal(["search"], Open(cut));
+        Assert.Equal(string.Empty, SearchField(cut).GetAttribute("value") ?? string.Empty);
+        Assert.Equal(Ref(cut, "searchField"), LastFocusId());
+        Assert.Equal(0, pause.Started);
+    }
+
+    // 681 AC-5: already open with typed text, OpenSearch keeps the popover and the text and focuses the input again.
+    [Fact]
+    public async Task OpenSearch_AlreadyOpen_KeepsTypedText_Refocuses()
+    {
+        IRenderedComponent<TopBar> cut = RenderLive();
+        OpenSearch(cut);
+        Type(cut, "abc");
+        int started = pause.Started;
+        string field = Ref(cut, "searchField");
+        int focused = FocusCalls(field);
+
+        await cut.InvokeAsync(() => cut.Instance.OpenSearch("other"));
+
+        Assert.Equal(["search"], Open(cut));
+        Assert.Equal("abc", SearchField(cut).GetAttribute("value"));
+        Assert.Equal(focused + 1, FocusCalls(field));
+        Assert.Equal(started, pause.Started);
+    }
+
+    private int FocusCalls(string id) =>
+        BoundedWait.Result(
+            context.Renderer.Dispatcher.InvokeAsync(() => context.JSInterop.Invocations
+                .Count(i => i.Identifier == "Blazor._internal.domWrapper.focus" && i.Arguments[0] is ElementReference r && r.Id == id)),
+            BoundedWait.Dispatcher,
+            "TopBarTests.FocusCalls on the renderer's dispatcher");
+
     private IRenderedComponent<TopBar> RenderLive(bool live = true) =>
         context.Render<TopBar>(p =>
         {

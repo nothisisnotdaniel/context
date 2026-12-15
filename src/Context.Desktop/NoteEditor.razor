@@ -295,6 +295,28 @@
     public async Task<bool> IsDirtyAsync() => mounted && !disposed && await Interop.IsDirtyAsync(host);
 
     /// <summary>
+    /// Job 681: the text selected in the editor while it has the focus (block breaks as spaces), for the search
+    /// shortcut; empty when nothing is selected, the editor is not mounted or disposed, the note is sensitive (whose
+    /// text never leaves the editor this way) or the page can't be asked.
+    /// </summary>
+    public async Task<string> SelectedTextAsync()
+    {
+        if (!mounted || disposed || Sensitive)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return await Interop.SelectedTextAsync(host);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return string.Empty;
+        }
+    }
+
+    /// <summary>
     /// True (without asking the page) while the editor shows unsaved changes, a save runs or an automatic save is
     /// pending: the window close asks this from its own thread.
     /// </summary>

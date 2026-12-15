@@ -508,6 +508,18 @@ as it is; another dirty note is saved first (`KeptUnsaved`), and when that fails
 `pendingPickedDay` behind the `Discard changes to <name>?` dialog. There is no read-only day view and no dashboard: `CurrentPanel` was
 removed in job 216.
 
+**Search shortcut (job 681):** Ctrl/Cmd+Shift+U (`u` or `U`, no Alt) on `.layout` opens the Search popover through
+`TopBar.OpenSearch(text)`: like the icon it closes the other popovers and the menu and focuses the input, with `text`
+as its value, and a non-empty text starts the live-search pause as an `input` event would; when the popover is
+already open it keeps its typed text and only focuses the input again. `Main.SearchKey` asks the shown page editor
+for its selection (`NoteEditor.SelectedTextAsync`, empty when not mounted, disposed or `Sensitive`; the bundle's
+`selectedText` answers only while the editor has the focus) only when a note is open and no page is shown, and
+makes it one line with `SearchShortcut.Prefill` (C0/C1 controls and whitespace runs become one space, trimmed, cut to
+200 UTF-16 chars without splitting a surrogate pair); a page, no note or a sensitive note opens it empty. It does
+nothing while the palette, the quick switcher, the discard, delete, rename, mark, unseal, share or restore dialog is
+open, or while `running`. Ctrl/Cmd+Shift+F stays with focus mode: every letter that hints at search is taken by the
+app, the editor, the web view or the OS, and U is in none of those lists (the reasons are in the job's spec).
+
 **Back and Forward (job 582):** `.top-bar-start` holds `button.note-back` and `button.note-forward` (icon-only arrows,
 `aria-label`/`title` `Back` and `Forward`, fixed texts only), `disabled` while `TopBar`'s `CanGoBack`/`CanGoForward`
 is false; a click calls `OnBack`/`OnForward` (`Main.GoBack`/`GoForward`). `Main` keeps one `NoteTrail`
