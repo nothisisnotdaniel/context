@@ -2491,6 +2491,18 @@ public sealed class ChipTabBundleTests : IClassFixture<EditorBundle>
     public void SelectedTextFor_BlockBreaksAsSpaces(string markdown, string expected) =>
         Assert.Equal(expected, bundle.Call("selectedTextFor", markdown));
 
+    // 681 (review-security nit 1): a long selection is cut to 1000 chars in the bundle, after leading whitespace and
+    // whitespace runs became one space.
+    [Fact]
+    public void SelectedTextFor_LongSelection_CutTo1000()
+    {
+        string spaced = "a\u27e6" + new string(' ', 1500) + "x" + string.Concat(Enumerable.Repeat("y  ", 1000)) + "\u27e7\n";
+        string cut = bundle.Call("selectedTextFor", spaced);
+        Assert.Equal(1000, cut.Length);
+        Assert.StartsWith("xy y y ", cut, StringComparison.Ordinal);
+        Assert.Equal(new string('z', 1000), bundle.Call("selectedTextFor", "\u27e6" + new string('z', 3000) + "\u27e7\n"));
+    }
+
     private ChipKey ChipKeys(string markdown, string key, bool nodeSelected, bool outline)
     {
         string call = $"ContextEditor.chipKeyJson({Js(markdown)}, {Js(key)}, {Bool(nodeSelected)}, {Bool(outline)})";

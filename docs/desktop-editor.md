@@ -138,7 +138,8 @@ rules; `{stopped, listOpen, inCode}`, a list counting as open where the cursor e
 ## Selected text
 
 Job 681: `selectedText(element)` returns the text of the view's selection (`doc.textBetween(from, to, " ")`, so
-block breaks become spaces) while the view has the focus and the selection is not empty, else `""`; the search
+block breaks become spaces; a text over 1000 chars has its whitespace runs made one space, leading whitespace
+dropped and is cut to 1000) while the view has the focus and the selection is not empty, else `""`; the search
 shortcut (Ctrl/Cmd+Shift+U, `NoteEditor.SelectedTextAsync` through `EditorInterop.SelectedTextAsync`) prefills the
 Search popover with it. Jint test hook: `selectedTextFor(markdown)` (the same text over the ⟦ ⟧ selection, no focus
 check; a lone ⟦ gives `""`).

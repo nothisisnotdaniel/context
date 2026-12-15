@@ -3197,10 +3197,18 @@ export function isDirty(element) {
   return editor ? editorDirty(editor) : false;
 }
 
+// Job 681: the most chars selectedText hands to .NET (which keeps 200 of them); a select-all of a long note is cut
+// here, after leading whitespace and whitespace runs became one space, so the cut never drops text Prefill keeps.
+const MaxSelectedText = 1000;
+
 // Job 681: the selection's text, block breaks as spaces; "" for a collapsed selection.
 function selectionText(state) {
   const { from, to, empty } = state.selection;
-  return empty ? "" : state.doc.textBetween(from, to, " ");
+  if (empty) {
+    return "";
+  }
+  const text = state.doc.textBetween(from, to, " ");
+  return text.length <= MaxSelectedText ? text : text.replace(/\s+/g, " ").trimStart().slice(0, MaxSelectedText);
 }
 
 /** Job 681: the text selected in the editor while it has the focus (for the search shortcut), else "". */
