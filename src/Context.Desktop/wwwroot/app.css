@@ -664,6 +664,57 @@ ol {
     gap: 4px;
 }
 
+/* The Last closed tasks panel (job 683): its own block below the todo panel, headed like To review; one row per
+   task, its text cut by CSS with the note's name in grey after it. */
+.todos-region .last-closed {
+    border-top: 1px solid var(--line);
+    margin-top: 12px;
+    padding-top: 12px;
+}
+
+.todos-region .last-closed h3 {
+    color: var(--grey);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    margin: 0 0 8px;
+    text-transform: uppercase;
+}
+
+.last-closed .closed-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.last-closed .closed-task {
+    padding: 4px 0;
+}
+
+.last-closed .closed-open {
+    background: none;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    display: block;
+    font: inherit;
+    max-width: 100%;
+    overflow: hidden;
+    padding: 0;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.last-closed .closed-open:hover {
+    color: var(--accent-strong);
+}
+
+.last-closed .closed-where {
+    font-size: 12px;
+    margin-left: 6px;
+}
+
 .current-region {
     /* 489: the sticky editor bar's height; scroll-padding keeps jump targets below it. */
     --editor-bar-height: 44px;
@@ -851,6 +902,7 @@ ol {
 .all-todos-panel .todo .todo-meeting:focus-visible,
 .topic .topic-note:focus-visible,
 .to-review .review-note:focus-visible,
+.last-closed .closed-open:focus-visible,
 .appointment-page .series-history .series-note:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;

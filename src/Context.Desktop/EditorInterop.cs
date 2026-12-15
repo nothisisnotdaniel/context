@@ -279,6 +279,14 @@ internal sealed class EditorInterop
         js.InvokeAsync<bool>("ContextEditor.scrollToHeading", element, index);
 
     /// <summary>
+    /// Job 683: puts the cursor at the start of the first textblock that starts on or after the 1-based
+    /// <paramref name="line"/> of the editor's Markdown (<c>getMarkdown</c>) and scrolls to it; <c>false</c> when there
+    /// is no such block.
+    /// </summary>
+    public ValueTask<bool> ScrollToLineAsync(ElementReference element, int line) =>
+        js.InvokeAsync<bool>("ContextEditor.scrollToLine", element, line);
+
+    /// <summary>
     /// Replays a save's decision edits (<paramref name="editsJson"/>, <c>{"set":[[k, old or null, new]…],"folder":guid
     /// or null}</c>, built by .NET from validated tokens)
     /// on the live document, out of the undo history, then marks the editor clean when its text equals

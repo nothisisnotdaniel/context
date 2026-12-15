@@ -3274,12 +3274,25 @@ internal sealed class DesktopActions
         string note = DesktopText.OneLine(todo.Note);
         return NoteTodos.Complete(notes, todo, state.HistoryStore) switch
         {
-            NoteTodoResult.Done => new ActionResult(
-                ActionKind.Done, LogDone(DateOnly.FromDateTime(localNow()), todo.Text, todo.Due), todo.Text),
+            NoteTodoResult.Done => new ActionResult(ActionKind.Done, LogClosedNoteTodo(todo), todo.Text),
             NoteTodoResult.Missing => Refused(ActionReason.Missing, NoteTodos.MissingText(note)),
             NoteTodoResult.Failed => Failed(ActionReason.WriteFailed, NoteTodos.FailedText(note)),
             _ => Refused(ActionReason.Changed, NoteTodos.ChangedText(note)),
         };
+    }
+
+    // Job 683: appends a ticked note todo to the done log like LogDone; only when that line was added, the state
+    // remembers the todo's note and line with it, so the last closed tasks open the note there.
+    private ActionReason LogClosedNoteTodo(NoteTodo todo)
+    {
+        DateOnly day = DateOnly.FromDateTime(localNow());
+        ActionReason logged = LogDone(day, todo.Text, todo.Due);
+        if (logged == ActionReason.None)
+        {
+            state.RecordClosedNote(new ClosedNoteSource(todo.Note, todo.Line, DoneLog.Line(day, todo.Text, todo.Due)));
+        }
+
+        return logged;
     }
 
     // Appends a completed todo to the done log (never throws): None when it was added, else DoneLogLeft.

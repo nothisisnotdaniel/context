@@ -6,8 +6,8 @@ namespace Context.Tests;
 /// <summary>
 /// Plans bunit's strict JS interop for the bundled editor (<c>ContextEditor.*</c>): mount, focus, markClean,
 /// insertAttachment and destroy do nothing; headings returns <c>[]</c> (or what <see cref="SetHeadings"/> sets) and
-/// scrollToHeading true; isDirty and getMarkdown return what the test sets; isLossless (no longer called by
-/// the desktop since job 210) returns true, so a test can check it is never asked. markClean
+/// scrollToHeading and (job 683) scrollToLine true; isDirty and getMarkdown return what the test sets; isLossless
+/// (no longer called by the desktop since job 210) returns true, so a test can check it is never asked. markClean
 /// makes the editor clean; markCleanIf does so only when its Markdown is the editor's current one, and returns that.
 /// attributes returns <c>[]</c> (or what <see cref="SetAttributeRows"/> sets); setAttributes makes the editor dirty and
 /// returns true. setLinkTitle (job 244) returns true and is recorded (<see cref="LinkTitles"/>). selectedText (job 681)
@@ -40,6 +40,7 @@ internal sealed class EditorJs
         js.Setup<string>("ContextEditor.getMarkdown", _ => true).SetResult(markdown);
         js.Setup<string>("ContextEditor.headings", _ => true).SetResult("[]");
         js.Setup<bool>("ContextEditor.scrollToHeading", _ => true).SetResult(true);
+        js.Setup<bool>("ContextEditor.scrollToLine", _ => true).SetResult(true);
         js.Setup<string>("ContextEditor.attributes", _ => true).SetResult("[]");
         js.Setup<bool>("ContextEditor.setAttributes", _ => SetAttributes()).SetResult(true);
         js.Setup<bool>("ContextEditor.setLinkTitle", _ => true).SetResult(true);
@@ -191,6 +192,9 @@ internal sealed class EditorJs
 
     /// <summary>The heading indexes passed to <c>ContextEditor.scrollToHeading</c> so far, in order.</summary>
     public IReadOnlyList<int> Jumps() => Calls("ContextEditor.scrollToHeading").Select(c => (int)c.Arguments[1]!).ToList();
+
+    /// <summary>The lines passed to <c>ContextEditor.scrollToLine</c> so far, in order (job 683).</summary>
+    public IReadOnlyList<int> LineJumps() => Calls("ContextEditor.scrollToLine").Select(c => (int)c.Arguments[1]!).ToList();
 
     public bool Dirty { get; private set; }
 

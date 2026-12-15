@@ -2514,6 +2514,69 @@ public sealed class ChipTabBundleTests : IClassFixture<EditorBundle>
     private static List<(string, string)> Calls(JsonElement result) =>
         result.GetProperty("calls").EnumerateArray().Select(c => (c[0].GetString()!, c[1].GetString()!)).ToList();
 
+    // 683 AC-7: the page function and its hook exist in the bundle.
+    [Fact]
+    public void Bundle_HasLineFunctions()
+    {
+        Assert.Equal("[\"function\",\"function\"]", bundle.Json(
+            "[typeof ContextEditor.scrollToLine, typeof ContextEditor.lineBlockText]"));
+    }
+
+    // 683 AC-7: a line gives the text of the paragraph, heading or list item that starts on it; a blank line, or a line
+    // inside a block after its first, gives the next block's text.
+    [Theory]
+    [InlineData(1, "Plan")]
+    [InlineData(2, "call Bob")]
+    [InlineData(3, "call Bob")]
+    [InlineData(4, "first\nsecond")]
+    [InlineData(5, "first\nsecond")]
+    [InlineData(6, "after")]
+    [InlineData(8, "after")]
+    [InlineData(9, "code")]
+    [InlineData(10, "code")]
+    public void LineBlockText_GivesBlockOnOrAfterLine(int line, string expected)
+    {
+        string markdown = "# Plan\n\n- GLATER call Bob\n\nfirst\nsecond\n\nafter\n\n```\ncode\n```\n";
+
+        Assert.Equal(Js(expected), bundle.Json($"ContextEditor.lineBlockText({Js(markdown)}, {line})"));
+    }
+
+    // 683 AC-7: a line past the last block's start, 0, a negative or a non-integer line gives null.
+    [Theory]
+    [InlineData("4")]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("1.5")]
+    [InlineData("\"2\"")]
+    [InlineData("null")]
+    public void LineBlockText_NoBlock_Null(string line)
+    {
+        Assert.Equal("null", bundle.Json($"ContextEditor.lineBlockText({Js("# Plan\n\nfirst\n\n")}, {line})"));
+    }
+
+    // 683 AC-7: for a note with a heading, a blank line and a todo, the todo's line as NoteTodoParser reports it gives
+    // the todo's block.
+    [Fact]
+    public void LineBlockText_NoteTodoLine_GivesTodoBlock()
+    {
+        string markdown = "# Plan\n\n- GLATER call Bob\n";
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse(markdown));
+
+        Assert.Equal(3, todo.Line);
+        Assert.Equal(Js("call Bob"), bundle.Json($"ContextEditor.lineBlockText({Js(markdown)}, {todo.Line})"));
+    }
+
+    // 683 AC-7: attribute lines at the top are counted, an empty list item is a block of its own.
+    [Fact]
+    public void LineBlockText_AttributesAndEmptyItem_Counted()
+    {
+        string markdown = "type:: project\n\n- \n- second\n";
+
+        Assert.Equal(Js(""), bundle.Json($"ContextEditor.lineBlockText({Js(markdown)}, 3)"));
+        Assert.Equal(Js(""), bundle.Json($"ContextEditor.lineBlockText({Js(markdown)}, 1)"));
+        Assert.Equal(Js("second"), bundle.Json($"ContextEditor.lineBlockText({Js(markdown)}, 4)"));
+    }
+
     private static string Bool(bool value) => value ? "true" : "false";
 
     private static string Js(string text) => JsonSerializer.Serialize(text);

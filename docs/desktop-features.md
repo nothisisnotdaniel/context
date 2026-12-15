@@ -1,6 +1,6 @@
 # Desktop: editor extras, sidebar panels, Outlook, mail and update
 
-Read this before you change review dates, the attribute box, decisions or heading links in the editor, the sidebar appointments panel, meeting todos, Outlook and the Mail digest, smart paste, web links, note sources, screenshots, the command bar, the crash log or the update.
+Read this before you change review dates, the Last closed tasks panel, the attribute box, decisions or heading links in the editor, the sidebar appointments panel, meeting todos, Outlook and the Mail digest, smart paste, web links, note sources, screenshots, the command bar, the crash log or the update.
 
 ## Review dates
 
@@ -148,6 +148,24 @@ it as a hidden head that is never parsed and that `getMarkdown`/`roundTrip` put 
 editor a level-1 heading keeps `level` 1 (saved as `# `) but is drawn as `h2.heading-level-1` (`headingDom`; job 215: `editor.css` sizes it 2em, `h2` 1.6em, `h3` 1.3em, h4–h6 keep the browser defaults), while typing `# ` makes level 2 (`typedBlock` tests the input rules without a view).
 Job 353: the desktop `RenameNote` rewrites such a title line (`NoteTitleLine.Rewrite`, the same rule) to the new
 name, so it stays hidden after a rename; `NoteStore.Rename` (CLI) still leaves the bytes unchanged.
+
+## Last closed tasks
+
+**Last closed tasks** (job 683): `LastClosedPanel` sits in `aside.todos-region > .sidebar-panels` right after
+`TodoPanel` and before `ToReviewPanel`. It loads `DesktopState.LastClosed()` (behind `Task.Run`, again on every
+state change; only the newest load is kept) and renders nothing when the done log is missing or has no entries.
+Otherwise it shows `section.last-closed` (`aria-label` and `h3` `Last closed tasks`) with up to
+`LastClosed.MaxCount` (5) rows `li.closed-task > button.closed-open` (type `button`, text through
+`DesktopText.OneLine`), each with a grey `span.closed-where`: the note's name, or `Done log`; the `title` is
+`<text> — <that label>`, so a cut-off row still says where it opens. An unreadable done log shows red `Can't read
+the done log.`. `LastClosed.Build` (Core, pure) takes the newest done-log entries in
+`DoneLogView` order and pairs each with the newest unused `ClosedNoteSource` whose log line is the same and whose
+note still exists (exact name); such a row opens that note at the todo's line, any other the done log at the
+entry's line. `DesktopActions.CompleteNoteTodo` records the source (`DesktopState.RecordClosedNote`, in memory,
+newest 20 kept) only when its done-log line was written. A click calls `Main.OpenClosedTask` ->
+`RequestOpen(note, line: n)`: the open note jumps in place (`NoteEditor.JumpToLineAsync`), else the note opens and
+its `Line` parameter jumps once after mount; a dirty editor asks first and the line is kept only when the user
+discards (Keep editing drops it). The jump is the editor's `scrollToLine` (see `desktop-editor.md`).
 
 ## Attribute box
 
