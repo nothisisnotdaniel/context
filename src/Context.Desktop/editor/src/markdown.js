@@ -1,5 +1,6 @@
-// Markdown <-> document. markdown-it in CommonMark mode with raw HTML off, plus three inline rules that mirror the C#
-// TagParser, NoteLinkParser and PersonParser. The serializer writes the house style (- bullets, * emphasis, ** strong, ``` fences)
+// Markdown <-> document. markdown-it in CommonMark mode with raw HTML off and ~~strikethrough~~ on, plus three inline
+// rules that mirror the C# TagParser, NoteLinkParser and PersonParser. The serializer writes the house style (- bullets,
+// * emphasis, ** strong, ~~ strikethrough, ``` fences)
 // and never escapes text (job 290): what the user typed is what the file gets. The parser keeps a backslash escape
 // (\*) and an entity (&amp;) as their source characters in the text, so a note that holds them comes back byte for byte.
 import MarkdownIt from "markdown-it";
@@ -291,6 +292,8 @@ function sourceRule(original, autolink) {
 }
 
 const md = MarkdownIt("commonmark", { html: false, linkify: false, typographer: false });
+// Job 686: ~~text~~ is strikethrough (markdown-it's own rule, off in its commonmark preset).
+md.enable("strikethrough");
 for (const name of ["link", "autolink"]) {
   const rule = md.inline.ruler.__rules__.find(r => r.name === name);
   md.inline.ruler.at(name, sourceRule(rule.fn, name === "autolink"));
@@ -457,7 +460,10 @@ function signature(pieces) {
   return merged.map(p => p.atom !== null ? "\ufffc" + p.atom : "<" + p.marks + ">" + p.text).join("\u0001");
 }
 
-const markTokens = { em_open: ["em", 1], em_close: ["em", -1], strong_open: ["strong", 1], strong_close: ["strong", -1] };
+const markTokens = {
+  em_open: ["em", 1], em_close: ["em", -1], strong_open: ["strong", 1], strong_close: ["strong", -1],
+  s_open: ["strikethrough", 1], s_close: ["strikethrough", -1],
+};
 const atomTokens = new Set(["tag", "note_link", "mention"]);
 
 // The link mark's attrs from its link_open token at tokens[i]: href and title, and (job 354) the source raw and dest
@@ -639,6 +645,7 @@ const parser = new MarkdownParser(schema, tokenizer, {
   hardbreak: { node: "hard_break" },
   em: { mark: "em" },
   strong: { mark: "strong" },
+  s: { mark: "strikethrough" },
   link: { mark: "link", getAttrs: (tok, tokens, i) => linkAttrs(tok, tokens, i) },
   code_inline: { mark: "code", noCloseToken: true },
   tag: { node: "tag", getAttrs: tok => ({ raw: tok.content, tag: tok.meta.tag }) },
@@ -720,6 +727,7 @@ const serializer = new MarkdownSerializer({
 }, {
   em: { open: "*", close: "*", mixable: true, expelEnclosingWhitespace: true },
   strong: { open: "**", close: "**", mixable: true, expelEnclosingWhitespace: true },
+  strikethrough: { open: "~~", close: "~~", mixable: true, expelEnclosingWhitespace: true },
   // A link that changed since it was parsed (or has no source) is rebuilt as [text](dest), dest as it was written
   // (job 354): no autolink form, no backslash added.
   link: {

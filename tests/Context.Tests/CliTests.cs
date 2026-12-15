@@ -291,6 +291,20 @@ public sealed class CliTests : IDisposable
         Assert.Contains("the removed secret option is a usage error in any position", text, StringComparison.Ordinal);
     }
 
+    // 686 AC-8: struck text (~~a~~) is shown as written; the command line keeps the tildes.
+    [Fact]
+    public void NoteShow_StrikethroughText_KeepsTheTildes()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "Plan.md"), "- DONE ~~a~~ b\nx ~~c~~\n");
+
+        Result shown = Run("note", "show", "Plan");
+
+        Assert.Equal((0, string.Empty), (shown.Code, shown.Err));
+        Assert.Contains("~~a~~ b", shown.Out, StringComparison.Ordinal);
+        Assert.Contains("x ~~c~~", shown.Out, StringComparison.Ordinal);
+    }
+
     // 132 AC-7: a note that starts with the old magic bytes is shown like any other note.
     [Fact]
     public void NoteShow_FileStartingWithTheOldMagicBytes_IsShownAsText()

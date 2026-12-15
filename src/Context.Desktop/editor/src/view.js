@@ -508,7 +508,8 @@ function inlineCodeRule() {
 // backslash nor another delimiter character of its kind, and an underscore one no letter or digit (snake_case stays
 // text). Strong comes first, so the second * of a closing ** never makes em. Never in a code block or over inline
 // code (inCodeMark false), nor when the word before the opening delimiter holds "](" or "://" (a URL being typed).
-// Other marks on the text stay; the next typed character gets no such mark.
+// Other marks on the text stay; the next typed character gets no such mark. Job 686: ~~text~~ becomes strikethrough
+// the same way (no tilde in the text, the opening ~~ after neither a backslash nor a third tilde).
 function markRules() {
   const rule = (pattern, size, type) => {
     const result = new InputRule(pattern, (state, match, start, end) => {
@@ -534,11 +535,13 @@ function markRules() {
   };
   const strong = schema.marks.strong;
   const em = schema.marks.em;
+  const strike = schema.marks.strikethrough;
   return [
     rule(/(^|[^\\*])\*\*([^\s*\ufffc](?:[^*\ufffc]*[^\s*\\\ufffc])?)\*\*$/, 2, strong),
     rule(/(^|[^\\_\p{L}\p{N}])__([^\s_\ufffc](?:[^_\ufffc]*[^\s_\\\ufffc])?)__$/u, 2, strong),
     rule(/(^|[^\\*])\*([^\s*\ufffc](?:[^*\ufffc]*[^\s*\\\ufffc])?)\*$/, 1, em),
     rule(/(^|[^\\_\p{L}\p{N}])_([^\s_\ufffc](?:[^_\ufffc]*[^\s_\\\ufffc])?)_$/u, 1, em),
+    rule(/(^|[^\\~])~~([^\s~\ufffc](?:[^~\ufffc]*[^\s~\\\ufffc])?)~~$/, 2, strike),
   ];
 }
 
@@ -1124,6 +1127,7 @@ function editorKeys() {
     "Mod-y": redo,
     "Mod-b": toggleMark(schema.marks.strong),
     "Mod-i": toggleMark(schema.marks.em),
+    "Shift-Mod-x": toggleMark(schema.marks.strikethrough),
     "Mod-e": toggleInlineCode,
     "Mod-`": toggleInlineCode,
     "Mod-Alt-c": toggleCodeBlock,

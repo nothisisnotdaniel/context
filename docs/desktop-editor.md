@@ -166,3 +166,16 @@ view, focuses the editor and returns true; a line that is not a whole number abo
 document whose blocks don't match the Markdown's block tokens (`textblockLines` in `markdown.js`) gives false and
 changes nothing. `EditorInterop.ScrollToLineAsync`; the Jint hook `lineBlockText(markdown, line)` returns that
 block's text (or null) for `EditorBundleTests`.
+
+## Strikethrough
+
+Strikethrough (job 686): `~~text~~` is the mark `strikethrough` (`schema.js`, after `strong` and before `link`; drawn
+as a bare `<s>`, the browser's own line-through in the text colour, no attribute or style; `s`, `del` and `strike`
+parse to it). `markdown.js` enables markdown-it's own `strikethrough` rule on the `commonmark` instance (token `s`) and
+writes the mark back as `~~` (mixable, whitespace expelled), so struck text round-trips byte for byte; `~a~`,
+`~~ a ~~` and `a ~~~ b` stay text. A link's source signature counts `s_open`/`s_close`, so `[~~a~~](url)` keeps its
+source. Typing: a fifth `markRules()` rule makes `~~text~~` struck on the closing tilde under the same guards as bold
+and italic (no whitespace at either end, no tilde, chip or line break inside, no backslash or third tilde before the
+opening `~~`, never in code or a URL being typed). Ctrl/Cmd+Shift+X (`Shift-Mod-x` in `editorKeys`) toggles the mark
+on the selection, or the stored mark with an empty one. A DONE task with struck text keeps its DONE look. The command
+line, MCP and `NoteHtml` show the tildes as written. Tests: `StrikethroughBundleTests`.
