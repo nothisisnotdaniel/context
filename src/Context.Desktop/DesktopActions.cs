@@ -3429,8 +3429,8 @@ internal sealed class DesktopActions
     }
 
     // Job 599: moves the marked open checkboxes of the plain note just saved (as typed) to their targets, at most
-    // TodoMove.MaxMoves. Each target is written (or its meeting note created) first; then the note is saved once more
-    // without the lines that went, without a new version. A line leaves only after its target was written, so a todo
+    // TodoMove.MaxMoves, each with its block (job 685). Each target is written (or its meeting note created) first;
+    // then the note is saved once more without the lines that went (each todo and its block), without a new version. A line leaves only after its target was written, so a todo
     // is never lost. Null when the note has no marked todo. Never throws.
     private TodoMoveEdits? MoveTodos(EditableNote source, out EditableNote final)
     {
@@ -3451,7 +3451,10 @@ internal sealed class DesktopActions
             string? refusal;
             try
             {
-                refusal = MoveTodo(source.Name, line, marked, feed, out target);
+                // Job 685: a block over the cap is refused before anything is written.
+                refusal = line.Children.Count > TodoMove.MaxChildLines
+                    ? TodoMove.TooManyLinesText(line.Target.Name)
+                    : MoveTodo(source.Name, line, marked, feed, out target);
             }
             catch (Exception)
             {
@@ -3474,7 +3477,7 @@ internal sealed class DesktopActions
             return new TodoMoveEdits(source.Text, [], [], refusals);
         }
 
-        string text = TodoMove.Without(source.Text, moved.Select(m => m.Index));
+        string text = TodoMove.Without(source.Text, moved.SelectMany(m => m.Indexes));
         try
         {
             if (notes.SaveIfUnchanged(source, text, out EditableNote? saved) == NoteSaveResult.Saved && saved is not null)
@@ -3491,7 +3494,7 @@ internal sealed class DesktopActions
         return new TodoMoveEdits(source.Text, [], [], [.. refusals.Prepend(TodoMove.WriteFailedText(source.Name))]);
     }
 
-    // One move: writes the line to its target and gives null with the target's name, or the refusal text.
+    // One move: writes the line and its block to its target and gives null with the target's name, or the refusal text.
     private string? MoveTodo(
         string source, TodoMoveLine line, IReadOnlyList<TodoMoveLine> marked, Lazy<CalendarFeedResult> feed, out string? target)
     {
@@ -3584,7 +3587,7 @@ internal sealed class DesktopActions
         }
 
         EditableNote opened = notes.ReadForEdit(note);
-        string text = TodoMove.Appended(opened.Text, line.Moved);
+        string text = TodoMove.Appended(opened.Text, line.Moved, line.Children);
         if (System.Text.Encoding.UTF8.GetByteCount(text) > MaxNoteBytes
             || notes.SaveIfUnchanged(opened, text, out _, state.HistoryStore) != NoteSaveResult.Saved)
         {

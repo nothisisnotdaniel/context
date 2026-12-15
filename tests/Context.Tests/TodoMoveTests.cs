@@ -69,6 +69,65 @@ public sealed class TodoMoveTests : IDisposable
         Assert.Equal(nameof(TodoMoveLine), found[0].ToString());
     }
 
+    // 685 AC-1, AC-2: Find gives each todo its block, outdented by the todo's indent (a tab that doesn't start with it
+    // stays), "\r" dropped, inner blank lines as empty strings, trailing ones left out; a line at the todo's indent or
+    // less, or a fence, ends it. Indexes lists the todo's line and its block's, which Without drops.
+    [Fact]
+    public void Find_Children_BlockRule()
+    {
+        string text = "# A\r\n  - LATER x [=>P]\r\n    - y\r\n\t- z\r\n\r\n      - w\r\n\r\n  - after\r\n"
+            + "- LATER f [=>P]\n  - g\n  ```\n  - fenced\n  ```\n- LATER bare [=>P]\n";
+
+        IReadOnlyList<TodoMoveLine> found = TodoMove.Find(text);
+
+        Assert.Equal(3, found.Count);
+        Assert.Equal(["  - y", "\t- z", "", "    - w"], found[0].Children);
+        Assert.Equal([1, 2, 3, 4, 5], found[0].Indexes);
+        Assert.Equal(["  - g"], found[1].Children);
+        Assert.Empty(found[2].Children);
+        Assert.Equal([13], found[2].Indexes);
+        Assert.Equal(
+            "# A\r\n\r\n  - after\r\n  ```\n  - fenced\n  ```\n",
+            TodoMove.Without(text, found.SelectMany(f => f.Indexes)));
+    }
+
+    // 685 AC-4: a marked todo inside a found todo's block is skipped; one under an unmarked parent is found with its
+    // own block.
+    [Fact]
+    public void Find_NestedMarkers()
+    {
+        TodoMoveLine parent = Assert.Single(TodoMove.Find("- LATER a [=>P]\n  - LATER b [=>Q]\n"));
+        Assert.Equal((0, "P"), (parent.Index, parent.Target.Name));
+        Assert.Equal(["  - LATER b [=>Q]"], parent.Children);
+
+        TodoMoveLine nested = Assert.Single(TodoMove.Find("- LATER a\n  - LATER b [=>Q]\n    - c\n  - d\n"));
+        Assert.Equal((1, "Q"), (nested.Index, nested.Target.Name));
+        Assert.Equal(["  - c"], nested.Children);
+    }
+
+    // 685: the block rule and Outdented on their own.
+    [Theory]
+    [InlineData("- a\n  - b\n\n", 0, 1)]
+    [InlineData("- a\n\n  - b\n- c", 0, 2)]
+    [InlineData("  - a\n\t- b\n  - c", 0, 1)]
+    [InlineData("- a\n  ```\n  - b", 0, 0)]
+    [InlineData("- a\n\t```\n", 0, 0)]
+    [InlineData("- a", 0, 0)]
+    public void BlockLength(string text, int at, int expected) =>
+        Assert.Equal(expected, NoteTodoParser.BlockLength(text.Split('\n'), at));
+
+    [Theory]
+    [InlineData("    - y", "  ", "  - y")]
+    [InlineData("\t- z", "  ", "\t- z")]
+    [InlineData("- y", "", "- y")]
+    public void Outdented(string line, string prefix, string expected) =>
+        Assert.Equal(expected, NoteTodoParser.Outdented(line, prefix));
+
+    // 685 AC-1: the target gets the moved line, then each child line.
+    [Fact]
+    public void Appended_AddsTheChildrenAfterTheLine() =>
+        Assert.Equal("a\n- LATER x\n  - y\n\n  - z\n", TodoMove.Appended("a", "- LATER x", ["  - y", "", "  - z"]));
+
     // AC-8: at most 20 per save.
     [Fact]
     public void Find_AtMostTwenty()
@@ -215,6 +274,31 @@ public sealed class TodoMoveTests : IDisposable
         Assert.Contains("- LATER Other", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Call Bob", text, StringComparison.Ordinal);
     }
+
+    // 685 AC-6: the filter drops a moved todo's whole carried group, its block too; other todos carry their blocks.
+    [Fact]
+    public void Ensure_KeepCarried_DropsTheMovedBlock()
+    {
+        WriteNote("Meetings", "# Meetings\n");
+        WriteNote("Meetings/Standup", "# Standup\n");
+        WriteNote(
+            "Meetings/Standup/2026-10-29",
+            "# 2026-10-29\n\n- LATER Call Bob [=>@next]\n  - kid\n- LATER Other\n  - other kid\n");
+        NoteStore notes = new NoteStore(root);
+        Appointment next = new Appointment("Standup", null, new DateTime(2026, 11, 5, 9, 0, 0), new DateTime(2026, 11, 5, 9, 30, 0), false);
+
+        MeetingNote.Ensure(notes, next, keepCarried: TodoMove.CarryFilter([Line("- LATER Call Bob [=>@next]")]));
+
+        string text = File.ReadAllText(Path.Combine(root, "Meetings", "Standup", "2026-11-05.md"));
+        Assert.EndsWith(":\n\n- LATER Other\n  - other kid\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Call Bob", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("- kid", text, StringComparison.Ordinal);
+    }
+
+    // 685 AC-5: the refusal text.
+    [Fact]
+    public void TooManyLinesText() =>
+        Assert.Equal("Too many lines under this todo. The todo stays.", TodoMove.TooManyLinesText("P"));
 
     // AC-2, AC-3, AC-8: one move, several, a refusal alone and after moves.
     [Fact]

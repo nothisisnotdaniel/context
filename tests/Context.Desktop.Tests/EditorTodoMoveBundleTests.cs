@@ -148,18 +148,61 @@ public sealed class EditorTodoMoveBundleTests : IClassFixture<EditorBundle>
     }
 
     // AC-2, AC-8: the save's lines leave the text by content (the one nearest its index), each with its line end; a
-    // line that is gone already is skipped; malformed moves give null.
+    // line that is gone already is skipped; malformed moves give null (685: a row without children too).
     [Fact]
     public void ApplyTodoMovesText_RemovesTheMovedLines()
     {
-        string moves = "{\"lines\":[[2,\"- LATER a [=>P]\"],[4,\"- LATER gone [=>P]\"]]}";
+        string moves = "{\"lines\":[[2,\"- LATER a [=>P]\",[]],[4,\"- LATER gone [=>P]\",[]]]}";
         Assert.Equal(
             "# A\n\n  - child\n- LATER a [=>P]\ntyped\n",
             Call2("applyTodoMovesText", "# A\n\n- LATER a [=>P]\n  - child\n- LATER a [=>P]\ntyped\n", moves));
         Assert.Equal("x\r\n", Call2("applyTodoMovesText", "x\r\n- LATER a [=>P]\r\n", moves));
         Assert.Equal("null", bundle.Json("ContextEditor.applyTodoMovesText(\"x\", \"{bad\")"));
         Assert.Equal("null", bundle.Json("ContextEditor.applyTodoMovesText(\"x\", \"{\\\"lines\\\":[[-1,\\\"x\\\"]]}\")"));
+        Assert.Equal("null", bundle.Json("ContextEditor.applyTodoMovesText(\"x\", \"{\\\"lines\\\":[[0,\\\"x\\\"]]}\")"));
     }
+
+    // 685 AC-8: the todo leaves with the lines right after it while they equal its children in order (leading spaces
+    // and tabs and a trailing "\r" ignored, blank matches blank); from the first child that differs, the rest stay.
+    [Fact]
+    public void ApplyTodoMovesText_DropsTheMatchingChildren()
+    {
+        string moves = Moves(Row(2, "- LATER a [=>P]", "  - b", "    - c", "", "  - d"));
+        Assert.Equal(
+            "# A\n\n- LATER keep\n",
+            Call2("applyTodoMovesText", "# A\n\n- LATER a [=>P]\n\t- b\r\n - c\n\n      - d\n- LATER keep\n", moves));
+
+        // "c" was typed over during the save: the todo and "b" leave, the changed line and everything after it stay.
+        Assert.Equal(
+            "# A\n\n    - c changed\n\n  - d\n",
+            Call2("applyTodoMovesText", "# A\n\n- LATER a [=>P]\n  - b\n    - c changed\n\n  - d\n", moves));
+    }
+
+    // 685 AC-8: rows must be [int >= 0, string, string[] of at most 200]; more than 20 rows give null.
+    [Fact]
+    public void ApplyTodoMovesText_MalformedChildren_Null()
+    {
+        string[] bad =
+        [
+            "{\"lines\":[[0,\"x\",\"y\"]]}",
+            "{\"lines\":[[0,\"x\",[1]]]}",
+            "{\"lines\":[[0,\"x\",[],1]]}",
+            "{\"lines\":[[0.5,\"x\",[]]]}",
+            Moves(Row(0, "x", [.. Enumerable.Repeat("c", 201)])),
+            Moves([.. Enumerable.Repeat(Row(0, "x"), 21)]),
+        ];
+        foreach (string moves in bad)
+        {
+            Assert.Equal("null", bundle.Json($"ContextEditor.applyTodoMovesText(\"x\", {JsonSerializer.Serialize(moves)})"));
+        }
+
+        Assert.Equal("", Call2("applyTodoMovesText", "x", Moves(Row(0, "x", [.. Enumerable.Repeat("c", 200)]))));
+        Assert.Equal("", Call2("applyTodoMovesText", "x", Moves([.. Enumerable.Repeat(Row(0, "x"), 20)])));
+    }
+
+    private static object[] Row(int index, string line, params string[] children) => [index, line, children];
+
+    private static string Moves(params object[][] rows) => JsonSerializer.Serialize(new { lines = rows });
 
     private string Call2(string function, string a, string b) =>
         JsonDocument.Parse(bundle.Json($"ContextEditor.{function}({JsonSerializer.Serialize(a)}, {JsonSerializer.Serialize(b)})"))

@@ -62,15 +62,26 @@ internal static class MeetingCarryOver
     }
 
     /// <summary>
-    /// The open points of <paramref name="markdown"/> in line order: every open todo <see cref="NoteTodoParser.Parse"/>
-    /// finds and every open checkbox <see cref="NoteTodoParser.ParseCheckboxes"/> finds (job 329; its raw line with
-    /// leading spaces and tabs removed), every line <see cref="NoteTodoParser.ParseCarried"/> finds (job 330), written
-    /// as <c>- LATER </c> and the text after its marker as written, and the lines of every section whose ATX heading
-    /// (outside fences) is <see cref="OpenPointsHeading"/> ignoring case, up to the next heading of the same or higher
-    /// level outside fences, copied as written without the heading and without leading and trailing blank lines. A
-    /// todo inside such a section appears once, as written (a <c>[&gt;]</c> line once, as <c>- LATER </c> and its text). <c>\r</c> is dropped from every line.
+    /// The open points of <paramref name="markdown"/> in line order: the lines of <see cref="ExtractGroups"/>, one
+    /// group after another.
     /// </summary>
-    public static IReadOnlyList<string> Extract(string markdown)
+    public static IReadOnlyList<string> Extract(string markdown) => [.. ExtractGroups(markdown).SelectMany(g => g)];
+
+    /// <summary>
+    /// The open points of <paramref name="markdown"/> in line order, each a group of lines: every open todo
+    /// <see cref="NoteTodoParser.Parse"/> finds and every open checkbox <see cref="NoteTodoParser.ParseCheckboxes"/>
+    /// finds (job 329; its raw line with leading spaces and tabs removed), every line
+    /// <see cref="NoteTodoParser.ParseCarried"/> finds (job 330), written as <c>- LATER </c> and the text after its
+    /// marker as written, each followed by the lines of its block (job 685, <see cref="NoteTodoParser.BlockLength"/>),
+    /// <see cref="NoteTodoParser.Outdented"/> by the todo's indent; a <c>[&gt;]</c> line inside a block is written as its
+    /// outdented indent, <c>- LATER </c> and its text, and a todo inside a copied block is not a group of its own. The
+    /// lines of every section whose ATX heading (outside fences) is <see cref="OpenPointsHeading"/> ignoring case, up
+    /// to the next heading of the same or higher level outside fences, are copied as written without the heading and
+    /// without leading and trailing blank lines, each a group of its own, apart from a todo and its block, which form
+    /// one group. A todo inside such a section appears once, as written (a <c>[&gt;]</c> line once, as
+    /// <c>- LATER </c> and its text). <c>\r</c> is dropped from every line.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<string>> ExtractGroups(string markdown)
     {
         string[] lines = markdown.Split('\n');
         for (int i = 0; i < lines.Length; i++)
@@ -78,71 +89,57 @@ internal static class MeetingCarryOver
             lines[i] = lines[i].Replace("\r", string.Empty, StringComparison.Ordinal);
         }
 
-        // Kept lines by 0-based index: the text to copy.
-        SortedDictionary<int, string> kept = [];
+        // The todo lines by 0-based index (true for a [>] line), and the Open points section lines.
+        SortedDictionary<int, bool> todos = [];
         foreach (ParsedNoteTodo todo in NoteTodoParser.Parse(markdown).Concat(NoteTodoParser.ParseCheckboxes(markdown)))
         {
-            kept[todo.Line - 1] = lines[todo.Line - 1].TrimStart(' ', '\t');
+            todos[todo.Line - 1] = false;
         }
 
-        bool inFence = false;
-        int sectionLevel = 0;
-        List<int> section = [];
+        foreach (ParsedNoteTodo carried in NoteTodoParser.ParseCarried(markdown))
+        {
+            todos[carried.Line - 1] = true;
+        }
+
+        HashSet<int> section = Sections(lines);
+        List<IReadOnlyList<string>> groups = [];
         for (int i = 0; i < lines.Length; i++)
         {
-            string line = lines[i];
-            bool isFence = line.TrimStart().StartsWith(Fence, StringComparison.Ordinal);
-            int level = 0;
-            string? text = null;
-            if (!inFence && !isFence)
+            bool isTodo = todos.TryGetValue(i, out bool carried);
+            if (section.Contains(i))
             {
-                text = AtxHeading(line, out level);
-            }
+                // As written, as before; a todo keeps its block lines in its group so a filter drops them together.
+                int last = isTodo ? i + NoteTodoParser.BlockLength(lines, i) : i;
+                List<string> group = [];
+                for (int j = i; j <= last; j++)
+                {
+                    group.Add(todos.TryGetValue(j, out bool box) && box ? Carried(lines[j], string.Empty) : lines[j]);
+                }
 
-            if (isFence)
-            {
-                inFence = !inFence;
-            }
-
-            // A heading of the same or higher level ends the open section; the check below may then start a new one at
-            // this same heading (another Open points). A deeper heading falls through and is copied as a section line.
-            if (text is not null && sectionLevel > 0 && level <= sectionLevel)
-            {
-                Keep(lines, section, kept);
-                sectionLevel = 0;
-            }
-
-            if (text is not null && sectionLevel == 0
-                && string.Equals(text, OpenPointsHeading, StringComparison.OrdinalIgnoreCase))
-            {
-                sectionLevel = level;
+                groups.Add(group);
+                i = last;
                 continue;
             }
 
-            if (sectionLevel > 0)
+            if (!isTodo)
             {
-                section.Add(i);
+                continue;
             }
+
+            int block = NoteTodoParser.BlockLength(lines, i);
+            string prefix = NoteTodoParser.Indent(lines[i]);
+            List<string> copied = [carried ? Carried(lines[i], string.Empty) : lines[i].TrimStart(' ', '\t')];
+            for (int j = i + 1; j <= i + block; j++)
+            {
+                string line = NoteTodoParser.Outdented(lines[j], prefix);
+                copied.Add(todos.TryGetValue(j, out bool box) && box ? Carried(line, NoteTodoParser.Indent(line)) : line);
+            }
+
+            groups.Add(copied);
+            i += block;
         }
 
-        if (sectionLevel > 0)
-        {
-            Keep(lines, section, kept);
-        }
-
-        // Job 330: a line marked for the next meeting comes over as an open checkbox, also inside an Open points
-        // section (so this runs after the section pass, which copies lines as written).
-        foreach (ParsedNoteTodo carried in NoteTodoParser.ParseCarried(markdown))
-        {
-            string line = lines[carried.Line - 1];
-            int indent = line.Length - line.TrimStart(' ', '\t').Length;
-
-            // The text starts after the list marker, its space, the box and the space after it ("- [>] ").
-            int text = indent + 2 + NoteTodoParser.CarryBox.Length + 1;
-            kept[carried.Line - 1] = "- " + NoteTodoParser.Later + " " + line[text..];
-        }
-
-        return kept.Values.ToList();
+        return groups;
     }
 
     /// <summary>
@@ -191,8 +188,70 @@ internal static class MeetingCarryOver
         return line[(level + 1)..].TrimEnd('#', ' ').Trim();
     }
 
-    // Copies the section's lines as written, leading and trailing blank lines dropped, then empties it.
-    private static void Keep(string[] lines, List<int> section, SortedDictionary<int, string> kept)
+    // The 0-based indexes of the lines of every Open points section (see ExtractGroups).
+    private static HashSet<int> Sections(string[] lines)
+    {
+        HashSet<int> kept = [];
+        bool inFence = false;
+        int sectionLevel = 0;
+        List<int> section = [];
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            bool isFence = line.TrimStart().StartsWith(Fence, StringComparison.Ordinal);
+            int level = 0;
+            string? text = null;
+            if (!inFence && !isFence)
+            {
+                text = AtxHeading(line, out level);
+            }
+
+            if (isFence)
+            {
+                inFence = !inFence;
+            }
+
+            // A heading of the same or higher level ends the open section; the check below may then start a new one at
+            // this same heading (another Open points). A deeper heading falls through and is copied as a section line.
+            if (text is not null && sectionLevel > 0 && level <= sectionLevel)
+            {
+                Keep(lines, section, kept);
+                sectionLevel = 0;
+            }
+
+            if (text is not null && sectionLevel == 0
+                && string.Equals(text, OpenPointsHeading, StringComparison.OrdinalIgnoreCase))
+            {
+                sectionLevel = level;
+                continue;
+            }
+
+            if (sectionLevel > 0)
+            {
+                section.Add(i);
+            }
+        }
+
+        if (sectionLevel > 0)
+        {
+            Keep(lines, section, kept);
+        }
+
+        return kept;
+    }
+
+    // A [>] line (job 330) as an open checkbox: indent, "- LATER " and the text after its box as written.
+    private static string Carried(string line, string indent)
+    {
+        int at = line.Length - line.TrimStart(' ', '\t').Length;
+
+        // The text starts after the list marker, its space, the box and the space after it ("- [>] ").
+        int text = at + 2 + NoteTodoParser.CarryBox.Length + 1;
+        return indent + "- " + NoteTodoParser.Later + " " + line[text..];
+    }
+
+    // Keeps the section's lines, leading and trailing blank lines dropped, then empties it.
+    private static void Keep(string[] lines, List<int> section, HashSet<int> kept)
     {
         int first = 0;
         int last = section.Count - 1;
@@ -208,7 +267,7 @@ internal static class MeetingCarryOver
 
         for (int i = first; i <= last; i++)
         {
-            kept[section[i]] = lines[section[i]];
+            kept.Add(section[i]);
         }
 
         section.Clear();
