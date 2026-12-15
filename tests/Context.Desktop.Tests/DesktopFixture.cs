@@ -108,6 +108,9 @@ internal sealed class DesktopFixture : IDisposable
     /// <summary>The Search popover's pause (job 492); it ends only on <see cref="FakeSearchPause.Elapse"/>.</summary>
     public FakeSearchPause SearchPause { get; } = new();
 
+    /// <summary>The window's own title bar (job 583); inactive unless a test sets <see cref="FakeTitleBar.Active"/>.</summary>
+    public FakeTitleBar TitleBar { get; } = new();
+
     /// <summary>The window close guard; its close action only counts (<see cref="CloseCalls"/>).</summary>
     public CloseGuard Guard { get; }
 
@@ -365,6 +368,7 @@ internal sealed class DesktopFixture : IDisposable
         Bunit.Services.AddSingleton<IAppIcon>(AppIcon);
         Bunit.Services.AddSingleton<IAutoSavePause>(AutoSave);
         Bunit.Services.AddSingleton<ISearchPause>(SearchPause);
+        Bunit.Services.AddSingleton<ITitleBar>(TitleBar);
         Bunit.Services.AddSingleton(Guard);
         Bunit.Services.AddSingleton(CommandBar);
         Bunit.Services.AddSingleton(StatusBar);

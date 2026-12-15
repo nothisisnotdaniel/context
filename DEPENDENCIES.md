@@ -89,6 +89,10 @@ Direct and transitive packages from every `packages.lock.json` (all targets and 
 | Microsoft.NET.Test.Sdk | 17.14.1 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.NET.Test.Sdk/17.14.1/License) |
 | Microsoft.TestPlatform.ObjectModel | 17.14.1 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.TestPlatform.ObjectModel/17.14.1/License) |
 | Microsoft.TestPlatform.TestHost | 17.14.1 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.TestPlatform.TestHost/17.14.1/License) |
+| Microsoft.Windows.SDK.BuildTools | 10.0.26100.4654 | LicenseRef-Microsoft-Windows-SDK | build | [aka.ms](https://aka.ms/WinSDKLicenseURL) |
+| Microsoft.Windows.SDK.BuildTools.MSIX | 1.7.20250829.1 | LicenseRef-Microsoft-Windows-SDK | build | [nuget.org](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools.MSIX/1.7.20250829.1/License) |
+| Microsoft.WindowsAppSDK.Base | 1.8.251216001 | LicenseRef-Microsoft-Windows-App-SDK | build | [nuget.org](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Base/1.8.251216001/License) |
+| Microsoft.WindowsAppSDK.InteractiveExperiences | 1.8.260708001 | LicenseRef-Microsoft-Windows-App-SDK | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.InteractiveExperiences/1.8.260708001/License) |
 | ModelContextProtocol.Core | 2.4.1 | Apache-2.0 | runtime | [nuget.org](https://www.nuget.org/packages/ModelContextProtocol.Core/2.4.1/License) |
 | Newtonsoft.Json | 13.0.3 | MIT | test | [nuget.org](https://www.nuget.org/packages/Newtonsoft.Json/13.0.3/License) |
 | Photino.Blazor | 4.0.13 | Apache-2.0 | runtime | [nuget.org](https://www.nuget.org/packages/Photino.Blazor/4.0.13/License) |

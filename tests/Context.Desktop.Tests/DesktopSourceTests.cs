@@ -233,10 +233,10 @@ public sealed class DesktopSourceTests
         MatchCollection scripts = Regex.Matches(html, "<script\\b([^>]*)>(.*?)</script>", RegexOptions.IgnoreCase
             | RegexOptions.Singleline);
         Assert.Equal(
-            [" src=\"journal.js\"", " src=\"editor/editor.js\"", " src=\"_framework/blazor.webview.js\""],
+            [" src=\"journal.js\"", " src=\"editor/editor.js\"", " src=\"titlebar/titlebar.js\"", " src=\"_framework/blazor.webview.js\""],
             scripts.Select(m => m.Groups[1].Value).ToArray());
         Assert.All(scripts, m => Assert.Equal(string.Empty, m.Groups[2].Value));
-        Assert.Equal(3, Regex.Matches(html, "<script", RegexOptions.IgnoreCase).Count);
+        Assert.Equal(4, Regex.Matches(html, "<script", RegexOptions.IgnoreCase).Count);
         Assert.Equal(
             ["app.css", "editor/editor.css"],
             Regex.Matches(html, "<link\\s+href=\"([^\"]*)\"\\s+rel=\"stylesheet\"").Select(m => m.Groups[1].Value).ToArray());
@@ -1155,6 +1155,7 @@ public sealed class DesktopSourceTests
 
             // Job 582: the note trail appends to its own in-memory list of names; it touches no store or file.
             // The adapter records observations, undo steps and recovery locations in memory.
+            // Job 583: the caption layout fills its own local lists and a hash; it touches no store or file.
             (string Call, int Count)[] fileOperations = file switch
             {
                 "src/Context.Desktop/JournalDirectory.Edit.cs" =>
@@ -1162,6 +1163,8 @@ public sealed class DesktopSourceTests
                         ("absent.Add(path);", 1), ("absent.Add(to + child[from.Length..]);", 1), ("absent.Add(from);", 1),
                         ("readable.Add(location.Path);", 1), ("entries.Clear();", 1), ("absent.Clear();", 1)],
                 "src/Context.Desktop/NoteTrail.cs" => [("entries.Add(name);", 1)],
+                "src/Context.Desktop/CaptionLayout.cs" =>
+                    [("hash.Add(", 2), ("holes.Add(hole);", 1), ("rects.Add(new PixelRect(", 1), ("rest.Add((", 3)],
                 _ => [],
             };
             foreach ((string operation, int count) in fileOperations)
@@ -1613,7 +1616,13 @@ public sealed class DesktopSourceTests
             invokable.Select(m => m.Groups[1].Value).ToArray());
         // 476: OnJournalBottom adds one. 587: OnCollapsed only raises CollapseChanged, and only for a valid list of
         // paths. 599: MoveTargets only reads through MoveTargetsSource (DesktopState.MoveTargets, List() only).
-        Assert.Equal(16, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 583: OnTitleBar adds one; it only raises TitleBarChanged, and only for a layout TryParse accepts.
+        Assert.Equal(17, Regex.Matches(text, @"\[JSInvokable").Count);
+        Assert.Contains(
+            "public Task OnTitleBar(string json) =>\n        TitleBarLayout.TryParse(json) is { } layout\n"
+            + "            ? TitleBarChanged?.Invoke(layout) ?? Task.CompletedTask\n            : Task.CompletedTask;",
+            text.Replace("\r\n", "\n", StringComparison.Ordinal),
+            StringComparison.Ordinal);
         Assert.Contains("public async Task<string> MoveTargets(string query)", text, StringComparison.Ordinal);
         Assert.Contains("targets = await source(query);", text, StringComparison.Ordinal);
         Assert.Contains(
@@ -1877,6 +1886,51 @@ public sealed class DesktopSourceTests
     public void ActionsName_Pattern(string source, bool mentions)
     {
         Assert.Equal(mentions, ActionsName.IsMatch(source));
+    }
+
+    // 583 AC-6: only WindowsTitleBar.cs (and the project file, for the package) names the Windows App SDK; every other
+    // source under src/ stays free of it, so the macOS build and the shared code never need it.
+    [Fact]
+    public void Sources_NameTheWindowsAppSdkOnlyInWindowsTitleBar()
+    {
+        string root = RepoFiles.Root();
+        List<string> found = RepoFiles.Sources(root, "src", ".cs", ".razor", ".js", ".mjs", ".html", ".css", ".csproj")
+            .Where(f =>
+            {
+                string text = File.ReadAllText(Path.Combine(root, f));
+                return text.Contains("Microsoft.UI", StringComparison.Ordinal)
+                    || text.Contains("WindowsAppSDK", StringComparison.Ordinal);
+            })
+            .ToList();
+
+        Assert.Equal(["src/Context.Desktop/Context.Desktop.csproj", "src/Context.Desktop/WindowsTitleBar.cs"], found);
+        string project = File.ReadAllText(Path.Combine(root, "src/Context.Desktop/Context.Desktop.csproj"));
+        Assert.Contains("<Compile Remove=\"WindowsTitleBar.cs\" />", project, StringComparison.Ordinal);
+    }
+
+    // 583 AC-6: the title bar script reads geometry and colours only: none of the HTML-string or code-eval APIs.
+    [Fact]
+    public void TitleBarScript_UsesNoHtmlStringsOrEval()
+    {
+        string text = File.ReadAllText(
+            Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "titlebar", "titlebar.js"));
+
+        Assert.Contains("globalThis.ContextTitleBar = Object.freeze(", text, StringComparison.Ordinal);
+        string[] found = [.. EditorForbidden.Where(m => text.Contains(m, StringComparison.Ordinal))];
+        Assert.True(found.Length == 0, "titlebar.js uses: " + string.Join(", ", found));
+    }
+
+    // 583: Main starts the title bar only through EditorInterop, and Program registers the Windows one only on Windows.
+    [Fact]
+    public void Program_RegistersTheWindowsTitleBarOnlyOnWindows()
+    {
+        string program = File.ReadAllText(Path.Combine(RepoFiles.Root(), ProgramFile));
+
+        Assert.Matches(
+            @"#if WINDOWS\s+if \(OperatingSystem\.IsWindows\(\)\)\s+\{\s+return new WindowsTitleBar\(\);\s+\}\s+#endif\s+"
+                + @"return new NoTitleBar\(\);",
+            program.ReplaceLineEndings("\n"));
+        Assert.Single(Regex.Matches(program, @"new WindowsTitleBar\("));
     }
 
     // 133 AC-12: only the real update source and Program.cs name Velopack; nothing else in the app can reach it.

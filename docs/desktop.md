@@ -119,3 +119,15 @@ with `span.active-label` (`Active`, accent). A note todo's row has no actions. B
 runs or the done dialog is open; a todo gone since render shows the red `TodoChangedText` (`The todo list changed.
 Nothing was changed.`), an unreadable file `TodosUnreadableText`, a failed or locked write `TodosWriteFailedText`, and
 the select falls back to the stored value.
+
+**Title bar (job 583):** `ITitleBar.cs` (`Active`, `RightInset`, `CaptionHeight`, `Apply(CaptionPlan)`; `NoTitleBar`
+does nothing), `CaptionLayout.cs` (`TitleBarLayout.TryParse` reads the page's report with size limits;
+`CaptionLayout.Plan` turns it into drag strips and button colours; pure, tested in `CaptionLayoutTests`) and
+`WindowsTitleBar.cs` (compiled for the Windows target only and the one source file that names the Windows App SDK: after
+Photino creates the window it makes a `DispatcherQueueController` on the UI thread, extends the content into the title
+bar of the window's `AppWindow` (tall, 48 DIPs), and sets the caption regions with
+`InputNonClientPointerSource.SetRegionRects` and the button colours on that thread; any failure in setup leaves it
+inactive and the window as before). `Program.cs` registers `WindowsTitleBar` on Windows and `NoTitleBar` elsewhere;
+`EditorInterop.StartTitleBarAsync` and the `[JSInvokable] OnTitleBar` link the page's `titlebar/titlebar.js` (see
+docs/desktop-pages.md, Top bar), and `Main` applies each changed plan once. Tests use `FakeTitleBar` (registered by
+`DesktopFixture`).

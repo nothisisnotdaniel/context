@@ -42,6 +42,9 @@ Every factory agent reads this file before working on Context. Keep it short and
   bunit's 10.0.13); drop the pin once bunit asks for 10.0.16 or later (see docs/release.md).
   `Velopack` 1.2.161 (MIT; the Windows installer and updater), `Context.Desktop` only; its version must equal the
   `vpk` tool version in `release.yml` (`ReleaseWorkflowTests` compares them), so change both together.
+  `Microsoft.WindowsAppSDK.InteractiveExperiences` 1.8.260708001 (Microsoft licence; the Windows title bar),
+  `Context.Desktop`'s Windows target `net10.0-windows10.0.19041.0` only (the desktop builds `net10.0` too, for macOS
+  and every test), self-contained and unpackaged (see [docs/release.md](docs/release.md)).
   Editor bundle: `src/Context.Desktop/editor/` is an npm project (exact versions in `package.json`,
   `package-lock.json`; ProseMirror + prosemirror-markdown/markdown-it, esbuild; licenses in
   `THIRD-PARTY-LICENSES.txt`, update it when a package changes). After changing `editor/src/*`, run
@@ -54,7 +57,8 @@ Every factory agent reads this file before working on Context. Keep it short and
 - **Build:** `dotnet build` (must stay at 0 warnings)
 - **Test command:** `dotnet test`
 - **Run:** `dotnet run --project src/Context -- help` (command line; any `Cli` command after `--`),
-  `dotnet run --project src/Context.Desktop` (desktop window)
+  `dotnet run --project src/Context.Desktop -f net10.0` (desktop window; on Windows
+  `-f net10.0-windows10.0.19041.0` for the Windows build with its own title bar)
 - **Style:**
   - `Cli` writes plain text through injected `TextWriter`s (stdout, stderr) and mentions no `Console.` (checked by
     `CliTests`); only `Program.cs` names `Console`. The desktop shows text through Blazor components only.
@@ -155,6 +159,9 @@ Every factory agent reads this file before working on Context. Keep it short and
   `NavigateTo`, and `SettingsPanel.razor`, `DesktopActions.cs` and `DesktopState.cs` name no `ILogger`, `Console.`,
   `Debug.` or `Trace.`. Colours by CSS class (`accent`, `grey`, `red`, dates `overdue`/`today`/`later`); long lines
   cut by CSS with the full text in `title`.
+  The Windows App SDK (`Microsoft.UI`, `WindowsAppSDK`) is named only in `WindowsTitleBar.cs` (compiled for the
+  Windows target only) and the project file; everything else talks to the title bar through `ITitleBar`
+  (`DesktopSourceTests`; see [docs/desktop.md](docs/desktop.md)).
 - **bUnit wait rule:** A `WaitForAssertion` that waits for work behind `Task.Run` (such as every wait in
   `SensitiveFlowTests`, which runs real ECDH and AES-GCM) passes an explicit, bounded timeout from a named constant in
   its class, and no test ever changes `BunitContext.DefaultWaitTimeout`. The guard finds every `.cs` file under
