@@ -18,8 +18,9 @@
                 {
                     string text = DesktopText.OneLine(task.Text);
                     string where = task.FromNote ? DesktopText.NoteName(task.Note) : "Done log";
+                    @* The title names where the row opens too, as a long text can cut the grey label off. *@
                     <li class="closed-task">
-                        <button type="button" class="closed-open cut" title="@text"
+                        <button type="button" class="closed-open cut" title="@($"{text} — {where}")"
                                 @onclick="() => OnOpen.InvokeAsync((task.Note, task.Line))">@text<span class="grey closed-where">@where</span></button>
                     </li>
                 }

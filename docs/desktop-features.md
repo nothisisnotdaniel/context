@@ -155,9 +155,10 @@ name, so it stays hidden after a rename; `NoteStore.Rename` (CLI) still leaves t
 `TodoPanel` and before `ToReviewPanel`. It loads `DesktopState.LastClosed()` (behind `Task.Run`, again on every
 state change; only the newest load is kept) and renders nothing when the done log is missing or has no entries.
 Otherwise it shows `section.last-closed` (`aria-label` and `h3` `Last closed tasks`) with up to
-`LastClosed.MaxCount` (5) rows `li.closed-task > button.closed-open` (type `button`, `title` and text through
-`DesktopText.OneLine`), each with a grey `span.closed-where`: the note's name, or `Done log`. An unreadable done
-log shows red `Can't read the done log.`. `LastClosed.Build` (Core, pure) takes the newest done-log entries in
+`LastClosed.MaxCount` (5) rows `li.closed-task > button.closed-open` (type `button`, text through
+`DesktopText.OneLine`), each with a grey `span.closed-where`: the note's name, or `Done log`; the `title` is
+`<text> — <that label>`, so a cut-off row still says where it opens. An unreadable done log shows red `Can't read
+the done log.`. `LastClosed.Build` (Core, pure) takes the newest done-log entries in
 `DoneLogView` order and pairs each with the newest unused `ClosedNoteSource` whose log line is the same and whose
 note still exists (exact name); such a row opens that note at the todo's line, any other the done log at the
 entry's line. `DesktopActions.CompleteNoteTodo` records the source (`DesktopState.RecordClosedNote`, in memory,

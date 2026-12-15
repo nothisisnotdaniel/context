@@ -43,7 +43,7 @@ public sealed class LastClosedPanelTests : IDisposable
         Assert.Equal("to-review", panel.NextElementSibling!.ClassName);
         IElement row = cut.Find("li.closed-task button.closed-open");
         Assert.Equal("button", row.GetAttribute("type"));
-        Assert.Equal("call Anna", row.GetAttribute("title"));
+        Assert.Equal("call Anna — Meeting", row.GetAttribute("title"));
         Assert.Equal("Meeting", row.QuerySelector("span.grey.closed-where")!.TextContent);
 
         Assert.Equal("Plan", cut.Find(".note-title").TextContent);
@@ -226,7 +226,7 @@ public sealed class LastClosedPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("li.closed-task")), Wait);
         IElement row = cut.Find("li.closed-task button.closed-open");
         string expected = DesktopText.OneLine("bad\u0007bell\u001b[31m");
-        Assert.Equal(expected, row.GetAttribute("title"));
+        Assert.Equal(expected + " — Done log", row.GetAttribute("title"));
         Assert.Equal(expected + "Done log", row.TextContent);
         Assert.DoesNotContain(row.TextContent + row.GetAttribute("title"), c => char.IsControl(c));
     }
