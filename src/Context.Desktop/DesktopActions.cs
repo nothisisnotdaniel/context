@@ -3430,8 +3430,9 @@ internal sealed class DesktopActions
 
     // Job 599: moves the marked open checkboxes of the plain note just saved (as typed) to their targets, at most
     // TodoMove.MaxMoves, each with its block (job 685). Each target is written (or its meeting note created) first;
-    // then the note is saved once more without the lines that went (each todo and its block), without a new version. A line leaves only after its target was written, so a todo
-    // is never lost. Null when the note has no marked todo. Never throws.
+    // then the note is saved once more without the lines that went (each todo and its block), without a new version.
+    // A line leaves only after its target was written, so a todo is never lost. Null when the note has no marked todo.
+    // Never throws.
     private TodoMoveEdits? MoveTodos(EditableNote source, out EditableNote final)
     {
         final = source;

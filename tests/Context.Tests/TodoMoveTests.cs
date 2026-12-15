@@ -116,6 +116,24 @@ public sealed class TodoMoveTests : IDisposable
     public void BlockLength(string text, int at, int expected) =>
         Assert.Equal(expected, NoteTodoParser.BlockLength(text.Split('\n'), at));
 
+    // 685: BlockLength and job 675's Children share one end rule; with only bullet lines in the block, Children holds
+    // exactly the block's non-blank lines.
+    [Theory]
+    [InlineData("- GLATER a\n  - b\n\n    - c\n- d\n")]
+    [InlineData("  - GLATER a\n\t- b\n  - c\n")]
+    [InlineData("- GLATER a\n  - b\n  ```\n  - c\n  ```\n")]
+    [InlineData("- GLATER a\r\n  - b\r\n\r\n\r\n")]
+    [InlineData("- GLATER a\n- b\n")]
+    public void BlockLength_MatchesParsedChildren(string text)
+    {
+        string[] lines = text.Split('\n');
+        int block = NoteTodoParser.BlockLength(lines, 0);
+
+        Assert.Equal(
+            lines.Skip(1).Take(block).Count(l => l.Trim().Length > 0),
+            Assert.Single(NoteTodoParser.Parse(text)).Children.Count);
+    }
+
     [Theory]
     [InlineData("    - y", "  ", "  - y")]
     [InlineData("\t- z", "  ", "\t- z")]
