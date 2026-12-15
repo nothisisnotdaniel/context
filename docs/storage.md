@@ -372,7 +372,17 @@ Read this before you change how notes, subpages, templates, attachments or todos
     means no marker. `Unmarked(line)` gives a list line without its marker (any one-char box or Logseq keyword). `TodoMove.Find(text)` gives at
     most `MaxMoves` (20) `TodoMoveLine(Index, Raw, Moved, Target)` in line order, each with text before the marker;
     `Moved` is `- LATER <text>` or `- NOW <text>` (the keyword kept, marker removed, text trimmed). `Without(text, indexes)` drops lines with their own line
-    end; `Appended(text, line)` adds a missing final newline first. Names resolve only against `NoteStore.List()`
+    end; `Appended(text, line)` adds a missing final newline first.
+    Each line also has `Children` (job 685): the lines of its block, outdented, `\r` dropped, blank lines as empty
+    strings. The block (`NoteTodoParser.BlockLength(lines, at)`, the same end rule as job 675's `Children`) is the
+    lines after the todo up to (not including) the first non-blank line whose indent width (tab = 4, space = 1) is
+    not greater than the todo's, a fence line (```` ``` ```` after optional spaces or tabs), or the end; trailing
+    blank lines are not part of it. `NoteTodoParser.Outdented(line, prefix)` removes the todo line's leading
+    whitespace from a block line that starts with it and leaves any other line as written. `Indexes` is the todo's
+    line and its block's (for `Without`); `Appended(text, line, children)` adds the children after the line. A
+    marked todo inside the block of one `Find` already returned is skipped (nested markers: it travels inside its
+    parent's block, marker as written); under an unmarked parent it is found with its own block. A block of more
+    than `MaxChildLines` (200) lines is refused (`TooManyLinesText`). Names resolve only against `NoteStore.List()`
     (`FindPage`: exact, then ignoring case) and calendar titles, never as paths. Meetings: `TryOccurrence(name)`
     reads `Meetings/<part>/yyyy-MM-dd` (folder any case, a real date), `MeetingPart(name)` strips a leading
     `Meetings/` (empty for another `/`), and `Next(list, calendar, feedFor, part, from)` is the earliest instance

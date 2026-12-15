@@ -4,20 +4,61 @@ namespace Context;
 
 /// <summary>
 /// One todo a save moves (job 599): its 0-based line in the saved text, the line as written, the line the target
-/// gets (<c>- LATER &lt;text&gt;</c> or <c>- NOW &lt;text&gt;</c>, the keyword kept and the marker removed; job 602) and
-/// the parsed marker. Raw note text.
+/// gets (<c>- LATER &lt;text&gt;</c> or <c>- NOW &lt;text&gt;</c>, the keyword kept and the marker removed; job 602),
+/// the parsed marker and the lines of its block (job 685). Raw note text.
 /// </summary>
 internal sealed record TodoMoveLine
 {
     public TodoMoveLine(int index, string raw, string moved, TodoMoveTarget target)
+        : this(index, raw, moved, target, [])
+    {
+    }
+
+    public TodoMoveLine(int index, string raw, string moved, TodoMoveTarget target, IReadOnlyList<string> children)
     {
         Index = index;
         Raw = raw;
         Moved = moved;
         Target = target;
+        Children = children;
     }
 
     public int Index { get; }
+
+    /// <summary>
+    /// The lines of the todo's block (<see cref="NoteTodoParser.BlockLength"/>, job 685) in line order, each
+    /// <see cref="NoteTodoParser.Outdented"/> by the todo's indent, <c>\r</c> dropped, a blank line as an empty string.
+    /// They follow the todo to its target and leave the source with it.
+    /// </summary>
+    public IReadOnlyList<string> Children { get; }
+
+    /// <summary>The 0-based lines that leave the source when the todo moves: its own line, then its block's.</summary>
+    public IEnumerable<int> Indexes => Enumerable.Range(Index, Children.Count + 1);
+
+    /// <summary>Equal when every value is equal, <see cref="Children"/> compared element by element.</summary>
+    public bool Equals(TodoMoveLine? other) =>
+        other is not null
+        && Index == other.Index
+        && string.Equals(Raw, other.Raw, StringComparison.Ordinal)
+        && string.Equals(Moved, other.Moved, StringComparison.Ordinal)
+        && Target == other.Target
+        && Children.SequenceEqual(other.Children, StringComparer.Ordinal);
+
+    /// <summary>A hash over every value, <see cref="Children"/> element by element.</summary>
+    public override int GetHashCode()
+    {
+        HashCode hash = new();
+        hash.Add(Index);
+        hash.Add(Raw, StringComparer.Ordinal);
+        hash.Add(Moved, StringComparer.Ordinal);
+        hash.Add(Target);
+        foreach (string child in Children)
+        {
+            hash.Add(child, StringComparer.Ordinal);
+        }
+
+        return hash.ToHashCode();
+    }
 
     public string Raw { get; }
 
@@ -84,6 +125,9 @@ internal static class TodoMove
     /// <summary>The most moves one save makes; the rest wait for the next save.</summary>
     public const int MaxMoves = 20;
 
+    /// <summary>The most block lines a todo moves with (job 685); a todo with more is refused.</summary>
+    public const int MaxChildLines = 200;
+
     /// <summary>How many days, from the first allowed date, the next instance is looked for.</summary>
     public const int WindowDays = 35;
 
@@ -110,6 +154,9 @@ internal static class TodoMove
 
     /// <summary>Red: the meeting has no instance in the window.</summary>
     public static string NoNextText(string part) => $"No next {part} meeting. The todo stays.";
+
+    /// <summary>Red: the todo's block has more than <see cref="MaxChildLines"/> lines (job 685).</summary>
+    public static string TooManyLinesText(string name) => "Too many lines under this todo. The todo stays.";
 
     /// <summary>Red: <c>[=&gt;@next]</c> outside a meeting occurrence note.</summary>
     public const string NotMeetingNoteText = "[=>@next] works only in a meeting note. The todo stays.";
@@ -149,13 +196,21 @@ internal static class TodoMove
     /// The marked todos of <paramref name="text"/> in line order, at most <see cref="MaxMoves"/>: every open local
     /// checkbox (<see cref="NoteTodoParser.ParseCheckboxes"/>: <c>LATER</c> or <c>NOW</c>, so outside fences and never
     /// a topic) whose raw text after the keyword has a marker (<see cref="TodoMoveMarker.TryParse"/>) and some text
-    /// before it.
+    /// before it. Each comes with its block (<see cref="TodoMoveLine.Children"/>, job 685); a marked todo inside the
+    /// block of one already found is skipped, since it travels inside its parent's block.
     /// </summary>
     public static IReadOnlyList<TodoMoveLine> Find(string text)
     {
         List<TodoMoveLine> found = [];
+        string[] lines = text.Split('\n');
+        int covered = -1;
         foreach (ParsedNoteTodo todo in NoteTodoParser.ParseCheckboxes(text))
         {
+            if (todo.Line - 1 <= covered)
+            {
+                continue;
+            }
+
             string raw = todo.Raw;
             int at = NoteTodoParser.MarkerStart(raw, out int length, NoteTodoParser.Later, NoteTodoParser.Now);
             if (at < 0)
@@ -175,7 +230,18 @@ internal static class TodoMove
                 continue;
             }
 
-            found.Add(new TodoMoveLine(todo.Line - 1, raw.TrimEnd('\r'), "- " + raw[at..(at + length)] + " " + body, target));
+            int index = todo.Line - 1;
+            int block = NoteTodoParser.BlockLength(lines, index);
+            string prefix = NoteTodoParser.Indent(raw);
+            List<string> children = new List<string>(block);
+            for (int j = index + 1; j <= index + block; j++)
+            {
+                children.Add(NoteTodoParser.Outdented(lines[j].Replace("\r", string.Empty, StringComparison.Ordinal), prefix));
+            }
+
+            covered = index + block;
+            found.Add(new TodoMoveLine(
+                index, raw.TrimEnd('\r'), "- " + raw[at..(at + length)] + " " + body, target, children));
             if (found.Count == MaxMoves)
             {
                 break;
@@ -209,8 +275,28 @@ internal static class TodoMove
     }
 
     /// <summary><paramref name="text"/> with <paramref name="line"/> as its last line, after a missing final newline.</summary>
-    public static string Appended(string text, string line) =>
-        (text.Length == 0 || text.EndsWith('\n') ? text : text + "\n") + line + "\n";
+    public static string Appended(string text, string line) => Appended(text, line, []);
+
+    /// <summary>
+    /// <paramref name="text"/> with <paramref name="line"/> and then each of <paramref name="children"/> as its last
+    /// lines (job 685), after a missing final newline.
+    /// </summary>
+    public static string Appended(string text, string line, IReadOnlyList<string> children)
+    {
+        System.Text.StringBuilder appended = new System.Text.StringBuilder(text);
+        if (text.Length > 0 && !text.EndsWith('\n'))
+        {
+            appended.Append('\n');
+        }
+
+        appended.Append(line).Append('\n');
+        foreach (string child in children)
+        {
+            appended.Append(child).Append('\n');
+        }
+
+        return appended.ToString();
+    }
 
     /// <summary>
     /// The page <paramref name="name"/> names among <paramref name="list"/>: an exact match first, then one ignoring
@@ -320,7 +406,8 @@ internal static class TodoMove
 
     /// <summary>
     /// A filter for <see cref="MeetingNote.Ensure"/>'s carry-over: keeps a line unless, without its marker
-    /// (<see cref="TodoMoveMarker.Unmarked"/>), it is one of <paramref name="moved"/>.
+    /// (<see cref="TodoMoveMarker.Unmarked"/>), it is one of <paramref name="moved"/>. The carry-over applies it to the
+    /// first line of each group (job 685), so a dropped todo's block is dropped with it.
     /// </summary>
     public static Func<string, bool> CarryFilter(IReadOnlyList<TodoMoveLine> moved)
     {

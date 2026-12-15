@@ -57,7 +57,7 @@ public sealed class TodoMoveActionsTests : IDisposable
     private static string? Status(ActionResult result, out bool red) => TodoMove.StatusText(result.TodoMoves, out red);
 
     // AC-2: the todo goes to the end of the page named ignoring case, which keeps its CRLF and BOM and gets a version;
-    // the source loses only that line (its child stays); accent status.
+    // the source loses that line and its child (685, which the target gets after it); accent status.
     [Fact]
     public async Task SaveNote_PageMarker_AppendsToTargetAndRemovesLine()
     {
@@ -70,14 +70,14 @@ public sealed class TodoMoveActionsTests : IDisposable
 
         Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
         Assert.Equal(
-            [.. Bom, .. Encoding.UTF8.GetBytes("# Alpha\r\n\r\n- old\r\n- LATER Call Bob\r\n")],
+            [.. Bom, .. Encoding.UTF8.GetBytes("# Alpha\r\n\r\n- old\r\n- LATER Call Bob\r\n  - child\r\n")],
             File.ReadAllBytes(PathOf("Projects/Alpha")));
         Assert.Equal(
             [.. Bom, .. Encoding.UTF8.GetBytes("# Alpha\r\n\r\n- old")],
             File.ReadAllBytes(Path.Combine(data.Root, "Projects", ".history", "Alpha", Id + ".md")));
-        Assert.Equal("# A\n\n  - child\n- LATER keep\n", Read("A"));
-        Assert.Equal("# A\n\n  - child\n- LATER keep\n", result.Note!.Text);
-        Assert.Equal("# A\n\n  - child\n- LATER keep\n", result.TodoMoves!.Text);
+        Assert.Equal("# A\n\n- LATER keep\n", Read("A"));
+        Assert.Equal("# A\n\n- LATER keep\n", result.Note!.Text);
+        Assert.Equal("# A\n\n- LATER keep\n", result.TodoMoves!.Text);
         TodoMoveLine line = Assert.Single(result.TodoMoves.Moved);
         Assert.Equal((2, "- LATER Call Bob [=>projects/alpha]"), (line.Index, line.Raw));
         Assert.Equal("Moved to Projects/Alpha.", Status(result, out bool red));
@@ -279,6 +279,130 @@ public sealed class TodoMoveActionsTests : IDisposable
         Assert.Null(result.TodoMoves);
         Assert.Equal(typed, Read("A"));
         Assert.Equal("t\n", Read("Target"));
+    }
+
+    // 685 AC-1: the todo's whole block (nested and blank lines too) follows it to the target in order; the source
+    // loses the todo and its block.
+    [Fact]
+    public async Task SaveNote_MovesTheBlock()
+    {
+        WriteAt("P", "p\n");
+        string typed = "# A\n\n- LATER Call Bob [=>P]\n  - b\n    - c\n\n  - d\n- LATER keep\n";
+
+        ActionResult result = await Save("A", "# A\n", typed);
+
+        Assert.Equal("p\n- LATER Call Bob\n  - b\n    - c\n\n  - d\n", Read("P"));
+        Assert.Equal("# A\n\n- LATER keep\n", Read("A"));
+        Assert.Equal("Moved to P.", Status(result, out bool red));
+        Assert.False(red);
+    }
+
+    // 685 AC-2: the todo's indent leaves its children (a tab that doesn't start with it stays as written); a line at
+    // the todo's indent or a fence ends the block, and what follows stays; a CRLF target with a BOM keeps both.
+    [Theory]
+    [InlineData("  - after\n")]
+    [InlineData("  ```\n  - fenced\n  ```\n")]
+    public async Task SaveNote_Block_OutdentedAndEnded(string after)
+    {
+        WriteAt("P", "p\n");
+        File.WriteAllBytes(PathOf("P"), [.. Bom, .. Encoding.UTF8.GetBytes("p\r\n")]);
+        string typed = "# A\n\n  - LATER x [=>P]\n    - y\n\t- z\n" + after;
+
+        ActionResult result = await Save("A", "# A\n", typed);
+
+        Assert.Equal([.. Bom, .. Encoding.UTF8.GetBytes("p\r\n- LATER x\r\n  - y\r\n\t- z\r\n")], File.ReadAllBytes(PathOf("P")));
+        Assert.Equal("# A\n\n" + after, Read("A"));
+        Assert.Equal("Moved to P.", Status(result, out _));
+    }
+
+    // 685 AC-3: a todo without a block moves the same bytes as before; a refused move keeps the todo and its block
+    // and writes nothing to the target.
+    [Fact]
+    public async Task SaveNote_NoBlock_SameBytes_RefusedKeepsBlock()
+    {
+        WriteAt("P", "p\n");
+        ActionResult moved = await Save("A", "# A\n", "# A\n\n- LATER x [=>P]\n\n- y\n");
+
+        Assert.Equal("p\n- LATER x\n", Read("P"));
+        Assert.Equal("# A\n\n\n- y\n", Read("A"));
+        Assert.Single(moved.TodoMoves!.Moved);
+
+        string typed = "# B\n\n- LATER x [=>Nowhere]\n  - kid\n";
+        ActionResult refused = await Save("B", "# B\n", typed);
+
+        Assert.Equal(typed, Read("B"));
+        Assert.Equal("p\n- LATER x\n", Read("P"));
+        Assert.Equal("No page Nowhere. The todo stays.", Status(refused, out bool red));
+        Assert.True(red);
+    }
+
+    // 685 AC-4: a marked todo inside a moved block travels with it (its marker as written); a marked todo whose
+    // parent is not marked moves on its own with its own block.
+    [Fact]
+    public async Task SaveNote_NestedMarkers()
+    {
+        WriteAt("P", "p\n");
+        WriteAt("Q", "q\n");
+        ActionResult both = await Save("A", "# A\n", "# A\n\n- LATER a [=>P]\n  - LATER b [=>Q]\n");
+
+        Assert.Equal("p\n- LATER a\n  - LATER b [=>Q]\n", Read("P"));
+        Assert.Equal("q\n", Read("Q"));
+        Assert.Equal("# A\n\n", Read("A"));
+        Assert.Single(both.TodoMoves!.Moved);
+
+        ActionResult nested = await Save("B", "# B\n", "# B\n\n- LATER a\n  - LATER b [=>Q]\n    - c\n  - d\n");
+
+        Assert.Equal("q\n- LATER b\n  - c\n", Read("Q"));
+        Assert.Equal("# B\n\n- LATER a\n  - d\n", Read("B"));
+        Assert.Equal("Moved to Q.", Status(nested, out _));
+    }
+
+    // 685 AC-5: a block of more than 200 lines is refused in red and nothing is written; the save's other moves run.
+    [Fact]
+    public async Task SaveNote_BlockOverCap_Refused_OthersMove()
+    {
+        WriteAt("P", "p\n");
+        string big = "- LATER big [=>P]\n" + string.Concat(Enumerable.Range(1, 201).Select(i => $"  - c{i}\n"));
+        string typed = "# A\n\n" + big + "- LATER small [=>P]\n  - s\n";
+
+        ActionResult result = await Save("A", "# A\n", typed);
+
+        Assert.Equal("p\n- LATER small\n  - s\n", Read("P"));
+        Assert.Equal("# A\n\n" + big, Read("A"));
+        Assert.Equal("Moved to P. Too many lines under this todo. The todo stays.", Status(result, out bool red));
+        Assert.True(red);
+
+        string exact = "- LATER cap [=>P]\n" + string.Concat(Enumerable.Range(1, 200).Select(i => $"  - e{i}\n"));
+        ActionResult capped = await Save("B", "# B\n", "# B\n\n" + exact);
+        Assert.Equal("# B\n\n", Read("B"));
+        Assert.EndsWith("- LATER cap\n" + exact[(exact.IndexOf('\n') + 1)..], Read("P"), StringComparison.Ordinal);
+        Assert.Equal("Moved to P.", Status(capped, out _));
+    }
+
+    // 685 AC-6: a todo moved with @next into a meeting note created early comes with its children, and the note's
+    // From last time holds neither; other todos carry over with their blocks. Opening that meeting later is Unchanged.
+    [Fact]
+    public async Task SaveNote_AtNext_CreatesEarly_BlockNotCarried()
+    {
+        MeetingCalendar.WriteAll(data);
+        string typed = "# 2026-10-29\n\n- LATER Call Bob [=>@next]\n  - kid\n    - grandkid\n- LATER Other\n  - other kid\n";
+
+        ActionResult result = await Save("Meetings/Sync/2026-10-29", "# 2026-10-29\n", typed);
+
+        string created = Read("Meetings/Sync/2026-11-05");
+        Assert.EndsWith("\n- LATER Call Bob\n  - kid\n    - grandkid\n", created, StringComparison.Ordinal);
+        Assert.Single(created.Split('\n'), l => l.Contains("Call Bob", StringComparison.Ordinal));
+        Assert.Single(created.Split('\n'), l => l.Contains("grandkid", StringComparison.Ordinal));
+        Assert.Single(created.Split('\n'), l => l.EndsWith("- kid", StringComparison.Ordinal));
+        Assert.Contains("- LATER Other\n  - other kid\n", created, StringComparison.Ordinal);
+        Assert.Equal("# 2026-10-29\n\n- LATER Other\n  - other kid\n", Read("Meetings/Sync/2026-10-29"));
+        Assert.Equal("Moved to Meetings/Sync/2026-11-05.", Status(result, out _));
+
+        ActionResult opened = await data.Actions!.OpenMeetingNote(
+            MeetingCalendar.At("Sync", MeetingCalendar.SyncToday.AddDays(7), MeetingCalendar.SyncUid));
+
+        Assert.Equal((ActionKind.Done, ActionReason.Unchanged), (opened.Kind, opened.Reason));
+        Assert.Equal(created, Read("Meetings/Sync/2026-11-05"));
     }
 
     // AC-9: the picker's targets: @next in an occurrence, then <part>@next per meeting page, then other notes

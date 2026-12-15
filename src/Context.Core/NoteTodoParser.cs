@@ -139,6 +139,7 @@ internal static class NoteTodoParser
     public const string CarryBox = "[>]";
 
     private const string DuePrefix = "due:";
+    private const string Fence = "```";
     private const string DayFormat = "yyyy-MM-dd";
 
     /// <summary>
@@ -269,6 +270,47 @@ internal static class NoteTodoParser
 
         return -1;
     }
+
+    /// <summary>
+    /// The length of the block of the todo at <paramref name="lines"/>[<paramref name="at"/>] (job 685): the lines after
+    /// it up to (not including) the first non-blank line whose indent width (tab = 4, space = 1) is not greater than the
+    /// todo's, a fence line (<c>```</c> after optional spaces or tabs), or the end. Trailing blank lines are not part of
+    /// the block. The same end rule as <see cref="ParsedNoteTodo.Children"/>. A line's <c>\r</c> is ignored.
+    /// </summary>
+    internal static int BlockLength(IReadOnlyList<string> lines, int at)
+    {
+        int own = IndentWidth(lines[at].TrimEnd('\r'), out _);
+        int length = 0;
+        for (int j = at + 1; j < lines.Count; j++)
+        {
+            string line = lines[j].TrimEnd('\r');
+            int indent = IndentWidth(line, out int end);
+            if (end == line.Length)
+            {
+                // A blank line doesn't end the block, but only a later block line keeps it.
+                continue;
+            }
+
+            if (indent <= own || string.CompareOrdinal(line, end, Fence, 0, Fence.Length) == 0)
+            {
+                break;
+            }
+
+            length = j - at;
+        }
+
+        return length;
+    }
+
+    /// <summary>
+    /// <paramref name="line"/> without the todo line's leading whitespace <paramref name="prefix"/> when it starts with
+    /// it (job 685); any other line as written.
+    /// </summary>
+    internal static string Outdented(string line, string prefix) =>
+        prefix.Length > 0 && line.StartsWith(prefix, StringComparison.Ordinal) ? line[prefix.Length..] : line;
+
+    /// <summary>The leading spaces and tabs of <paramref name="line"/>.</summary>
+    internal static string Indent(string line) => line[..(line.Length - line.TrimStart(' ', '\t').Length)];
 
     // The sub-bullets of the todo at lines[at] (see Parse(string)). The lines skip fences, so a gap in the numbers is a
     // fence line, which ends the block.
