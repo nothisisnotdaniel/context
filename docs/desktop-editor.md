@@ -135,6 +135,14 @@ is open and closes, and `escapePlugin` when the caret is in a code block (`escap
 other Escape bubbles on. Jint test hook: `escapeStoppedJson(markdown, typed)` (⟦ caret, `typed` through the input
 rules; `{stopped, listOpen, inCode}`, a list counting as open where the cursor ends a `#!d` text or a move marker).
 
+## Selected text
+
+Job 681: `selectedText(element)` returns the text of the view's selection (`doc.textBetween(from, to, " ")`, so
+block breaks become spaces) while the view has the focus and the selection is not empty, else `""`; the search
+shortcut (Ctrl/Cmd+Shift+U, `NoteEditor.SelectedTextAsync` through `EditorInterop.SelectedTextAsync`) prefills the
+Search popover with it. Jint test hook: `selectedTextFor(markdown)` (the same text over the ⟦ ⟧ selection, no focus
+check; a lone ⟦ gives `""`).
+
 ## Forward delete
 
 Job 596: Del on an empty paragraph that is not inside a list item and has a block after it (`deleteEmptyLine` in

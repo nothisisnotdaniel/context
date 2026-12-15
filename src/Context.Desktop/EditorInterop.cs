@@ -227,6 +227,12 @@ internal sealed class EditorInterop
     /// <summary>True when the text changed since it was opened or last saved.</summary>
     public ValueTask<bool> IsDirtyAsync(ElementReference element) => js.InvokeAsync<bool>("ContextEditor.isDirty", element);
 
+    /// <summary>
+    /// Job 681: the editor's selected text (block breaks as spaces) while the editor has the focus, else <c>""</c>.
+    /// </summary>
+    public ValueTask<string> SelectedTextAsync(ElementReference element) =>
+        js.InvokeAsync<string>("ContextEditor.selectedText", element);
+
     /// <summary>Marks the editor's current text as saved.</summary>
     public ValueTask MarkCleanAsync(ElementReference element) => js.InvokeVoidAsync("ContextEditor.markClean", element);
 

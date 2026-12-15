@@ -3197,6 +3197,26 @@ export function isDirty(element) {
   return editor ? editorDirty(editor) : false;
 }
 
+// Job 681: the selection's text, block breaks as spaces; "" for a collapsed selection.
+function selectionText(state) {
+  const { from, to, empty } = state.selection;
+  return empty ? "" : state.doc.textBetween(from, to, " ");
+}
+
+/** Job 681: the text selected in the editor while it has the focus (for the search shortcut), else "". */
+export function selectedText(element) {
+  const editor = editors.get(element);
+  if (!editor || !editor.view.hasFocus()) {
+    return "";
+  }
+  return selectionText(editor.view.state);
+}
+
+/** Test hook (job 681): selectedText on markdown with the ⟦ ⟧ selection, without the focus check. DOM-free. */
+export function selectedTextFor(markdown) {
+  return selectionText(markedState(markdown).state);
+}
+
 /** Marks the current document as saved. */
 export function markClean(element) {
   const editor = editors.get(element);

@@ -709,14 +709,16 @@ else
     }
 
     // Ctrl/Cmd+K opens the palette, Ctrl/Cmd+P the quick switcher (job 364), never while a dialog asks or the other one is open.
-    // Ctrl/Cmd+Shift+F toggles focus mode (job 659). Ctrl/Cmd+Shift+O (job 660) opens the open note's first source that has
-    // an Open button, as that button does; not in focus mode, which hides the sources.
+    // Ctrl/Cmd+Shift+F toggles focus mode (job 659). Ctrl/Cmd+Shift+U (job 681) opens the top bar's search with the
+    // editor's selected text. Ctrl/Cmd+Shift+O (job 660) opens the open note's first source that has an Open button, as
+    // that button does; not in focus mode, which hides the sources.
     private async Task LayoutKey(KeyboardEventArgs e)
     {
         bool sourceKey = (e.CtrlKey || e.MetaKey) && e.ShiftKey && !e.AltKey && string.Equals(e.Key, "o", StringComparison.OrdinalIgnoreCase);
         OpenPalette(e);
         OpenSwitcher(e);
         FocusKey(e);
+        await SearchKey(e);
         if (!sourceKey || Focused || openName is null || page != Page.None || discarding || deleting || marking || unsealing || sharing
             || renameAsk is not null || restoring is not null || paletteOpen || switcherOpen || running
             || sourcesPanel is not { } panel || panel.Opening)
@@ -1201,6 +1203,27 @@ else
         {
             ToggleFocus();
         }
+    }
+
+    // Job 681: Ctrl/Cmd+Shift+U opens the top bar's search popover with its input focused, never while the palette,
+    // the quick switcher or a dialog is open or an action runs. Text selected in the shown page editor becomes the search
+    // text (SearchShortcut.Prefill); a sensitive note's editor reports none, and a page or no note gives an empty field.
+    private async Task SearchKey(KeyboardEventArgs e)
+    {
+        if (!(e.CtrlKey || e.MetaKey) || !e.ShiftKey || e.AltKey || !string.Equals(e.Key, "u", StringComparison.OrdinalIgnoreCase)
+            || paletteOpen || switcherOpen || discarding || deleting || renameAsk is not null || marking || unsealing
+            || sharing || restoring is not null || running || topBar is null)
+        {
+            return;
+        }
+
+        string selected = string.Empty;
+        if (editor is { } shown && openName is not null && page == Page.None)
+        {
+            selected = SearchShortcut.Prefill(await shown.SelectedTextAsync());
+        }
+
+        topBar?.OpenSearch(selected);
     }
 
     private string ToggleText(SidebarSide side) =>
