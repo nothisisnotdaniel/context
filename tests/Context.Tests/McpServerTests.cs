@@ -271,6 +271,18 @@ public sealed class McpServerTests : IDisposable
         Assert.Equal("No such note.", await ErrorAsync(connection, "read_note"));
     }
 
+    // 686 AC-8: a note with struck text (~~a~~) is read with its tildes, as written.
+    [Fact]
+    public async Task ReadNote_StrikethroughText_KeepsTheTildes()
+    {
+        WriteNote("Plan", "x ~~a~~ y\n");
+        await using Connection connection = await ConnectAsync();
+
+        JsonElement note = await JsonAsync(connection, "read_note", Args(("name", "Plan")));
+
+        Assert.Equal("x ~~a~~ y\n", note.GetProperty("text").GetString());
+    }
+
     // AC-5: stored and note todos like todos --json.
     [Fact]
     public async Task ListTodos_StoredAndNoteTodos()
