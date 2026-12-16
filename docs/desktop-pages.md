@@ -9,6 +9,13 @@ Read this before you change a desktop page (settings, review, board, people, tod
 Today to open today's note.`, job 216) gets `hidden` while a page shows, but stays mounted so
 unsaved editor text survives. Each page's root has class `page` and an icon-only `button.close` (aria-label and title
 `Close`) last in `.panel-bar`; `TagPanel` keeps its text `Close`.
+Header (job 697): the page title (`.editor-bar .note-title, .panel-bar h2`) is 24px, bold, `letter-spacing: -0.02em`
+in `--accent-strong`, inside the unchanged 44px bar. A daily note (a top-level `yyyy-MM-dd` name), a meeting note
+(`DesktopState.MeetingNoteDay`) and the appointment page show their day as `p.page-subtitle` (`MonthGrid.DayLabel`,
+13px `--grey`, from the name or the `DateOnly` only) as the next sibling of the bar; it scrolls with the page, and no
+other page or note has one. The bar's buttons (`.panel-bar > button`, `.format-bar button`) are pills
+(`border-radius: 999px`, `nowrap`, `flex: none`) grouped at the right (the first one has `margin-left: auto`); the icon
+`.page .close` keeps its 32px rounded square.
 
 ## Settings
 

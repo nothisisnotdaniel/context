@@ -1297,18 +1297,39 @@ p.decision-clash button {
     justify-content: space-between;
 }
 
+/* 697: the page title is large, bold and slightly tight, like the global h1. */
 .editor-bar .note-title,
 .panel-bar h2 {
     color: var(--accent-strong);
-    font-size: 18px;
-    letter-spacing: normal;
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
     margin: 0;
     min-width: 0;
     text-transform: none;
 }
 
+/* 697: the page's date in small grey text under the bar (a daily note, a meeting note, an appointment page). */
+.page-subtitle {
+    color: var(--grey);
+    font-size: 13px;
+    margin: 2px 0 8px;
+}
+
 .panel-bar .close {
     flex: none;
+}
+
+/* 697: the bar's own actions are pills grouped at the card's top right; .page .close stays the 32px icon button. */
+.panel-bar > button {
+    border-radius: 999px;
+    flex: none;
+    padding: 4px 14px;
+    white-space: nowrap;
+}
+
+.panel-bar > button:first-of-type {
+    margin-left: auto;
 }
 
 /* The dot sits right after the name; space-between would push a lone dot to the right edge.
@@ -1332,8 +1353,11 @@ p.decision-clash button {
 }
 
 .format-bar button {
+    border-radius: 999px;
+    flex: none;
     font-size: 13px;
-    padding: 2px 8px;
+    padding: 4px 14px;
+    white-space: nowrap;
 }
 
 .dirty-dot {

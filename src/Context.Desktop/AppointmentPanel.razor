@@ -9,13 +9,14 @@
    todos tied to these appointments (job 287, MeetingTodosPanel). At the top, the appointments' people by role (job 483),
    each a person link that hands its name to OnPerson. Between the topics and the todos (job 661), the earlier meeting
    notes of the series (same Uid), newest first, each a date that opens its note through OnOpen; past MaxEarlierShown
-   a grey "… <n> more" line. *@
+   a grey "… <n> more" line. Under the bar (job 697), the day as a small grey subtitle (MonthGrid.DayLabel). *@
 
 <section class="page appointment-page" aria-label="Appointment">
     <div class="panel-bar">
         <h2 class="cut" title="@Heading">@Heading</h2>
         <button type="button" class="close" aria-label="Close" title="Close" @onclick="() => OnClose.InvokeAsync()"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
     </div>
+    <p class="page-subtitle">@MonthGrid.DayLabel(Day)</p>
     @if (view is { People.Count: > 0 })
     {
         <section class="appointment-people" aria-labelledby="appointment-people-heading">

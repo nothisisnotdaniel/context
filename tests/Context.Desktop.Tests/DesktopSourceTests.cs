@@ -4879,6 +4879,78 @@ public sealed class DesktopSourceTests
         Assert.True(int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) <= 13);
     }
 
+    // 697 AC-1: the page title is 24px, bold and slightly tight, and keeps its colour and shrink; no theme rule sets a
+    // weight, spacing or radius (577 AC-9 checks every theme rule).
+    [Fact]
+    public void Css_PageHeader_Title()
+    {
+        string title = UnscopedRule(AppCss(), ".editor-bar .note-title, .panel-bar h2");
+        Assert.Contains("font-size: 24px;", title, StringComparison.Ordinal);
+        Assert.Contains("font-weight: 700;", title, StringComparison.Ordinal);
+        Assert.Matches(@"letter-spacing: -[0-9.]+(em|px);", title);
+        Assert.Contains("color: var(--accent-strong);", title, StringComparison.Ordinal);
+        Assert.Contains("min-width: 0;", title, StringComparison.Ordinal);
+        Assert.Contains("margin: 0;", title, StringComparison.Ordinal);
+        Assert.Contains("text-transform: none;", title, StringComparison.Ordinal);
+    }
+
+    // 697 AC-2: the subtitle is a small, unscoped grey line.
+    [Fact]
+    public void Css_PageHeader_Subtitle()
+    {
+        string subtitle = UnscopedRule(AppCss(), ".page-subtitle");
+        Assert.Contains("color: var(--grey);", subtitle, StringComparison.Ordinal);
+        Match size = Regex.Match(subtitle, @"font-size: (\d+)px;");
+        Assert.True(size.Success);
+        Assert.InRange(int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 12, 13);
+        Assert.DoesNotContain(CssRules(AppCss()), r => r.Selector.Contains("page-subtitle", StringComparison.Ordinal)
+            && (r.Selector.Contains("[data-theme=", StringComparison.Ordinal) || r.Selector.Contains(":root", StringComparison.Ordinal)));
+    }
+
+    // 697 AC-3: the bar's buttons are pills grouped at the right, the format bar's too; the icon close keeps its
+    // 32px rounded square; none of them drops its focus outline.
+    [Fact]
+    public void Css_PageHeader_PillActions()
+    {
+        string app = AppCss();
+        Assert.Contains("margin-left: auto;", UnscopedRule(app, ".panel-bar > button:first-of-type"), StringComparison.Ordinal);
+        foreach (string selector in new[] { ".panel-bar > button", ".format-bar button" })
+        {
+            string body = UnscopedRule(app, selector);
+            Assert.Contains("border-radius: 999px;", body, StringComparison.Ordinal);
+            Assert.Contains("white-space: nowrap;", body, StringComparison.Ordinal);
+            Assert.Contains("flex: none;", body, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("font-size: 13px;", UnscopedRule(app, ".format-bar button"), StringComparison.Ordinal);
+        string close = UnscopedRule(app, ".page .close");
+        Assert.Matches(@"(?m)^\s*width: 32px;", close);
+        Assert.Matches(@"(?m)^\s*height: 32px;", close);
+        Assert.Contains("border-radius: 6px;", close, StringComparison.Ordinal);
+        foreach ((string selector, string body) in CssRules(app))
+        {
+            if (selector.Split(',').Select(sel => sel.Trim()).Any(sel =>
+                sel.StartsWith(".panel-bar", StringComparison.Ordinal) || sel.StartsWith(".format-bar", StringComparison.Ordinal)
+                || sel.StartsWith(".page .close", StringComparison.Ordinal)))
+            {
+                Assert.DoesNotMatch(@"outline:\s*(none|0)\b", body);
+            }
+        }
+    }
+
+    // 697 AC-6: only the note editor and the appointment page render a subtitle.
+    [Fact]
+    public void PageSubtitle_OnlyInNoteEditorAndAppointmentPage()
+    {
+        string root = RepoFiles.Root();
+        string[] files = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains("page-subtitle", StringComparison.Ordinal))
+            .Select(f => Path.GetFileName(f))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(["AppointmentPanel.razor", "NoteEditor.razor"], files);
+    }
+
     // 696 AC-8: the bodies of every unscoped rule whose selector list names exactly this selector, joined.
     private static string UnscopedBodies(string app, string selector) =>
         string.Join("\n", UnscopedRules(app).Where(r => r.Selector.Split(", ").Contains(selector)).Select(r => r.Body));
