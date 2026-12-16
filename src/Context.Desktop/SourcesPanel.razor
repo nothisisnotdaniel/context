@@ -66,7 +66,9 @@
     [Parameter]
     public EventCallback<string> OnOpen { get; set; }
 
-    /// <summary>The first shown source that has an Open button (Ctrl/Cmd+Shift+O, job 660); null when none has.</summary>
+    /// <summary>
+    /// The first shown source that has an Open button (default Ctrl/Cmd+Shift+O, job 660); null when none has.
+    /// </summary>
     internal NoteSource? FirstOpenable =>
         !Sensitive && !disposed && view is { Kind: SourcesViewKind.Found } shown
             ? shown.Sources.Take(MaxRows).FirstOrDefault(s => Openable(s, shown))

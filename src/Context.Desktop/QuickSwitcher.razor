@@ -1,6 +1,7 @@
-@* The quick switcher (Ctrl/Cmd+P, job 364): a text field and the notes whose name matches it (NoteSwitcher: recent,
-   then pinned, then the rest). Up/Down pick a row, Enter or a click opens it through OnOpen; a query that matches
-   nothing offers Create "<query>" through OnCreate. Esc or a click on the backdrop closes it. It changes nothing itself. *@
+@* The quick switcher (default Ctrl/Cmd+P, job 364): a text field and the notes whose name matches it (NoteSwitcher:
+   recent, then pinned, then the rest). Up/Down pick a row, Enter or a click opens it through OnOpen; a query that
+   matches nothing offers Create "<query>" through OnCreate. Esc or a click on the backdrop closes it. It changes
+   nothing itself. *@
 
 <div class="dialog-backdrop" @onclick="Backdrop">
     <div class="dialog switcher" role="dialog" aria-modal="true" aria-label="Open note" @onclick:stopPropagation="true">

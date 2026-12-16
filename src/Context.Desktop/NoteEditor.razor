@@ -3,8 +3,8 @@
 @implements IAsyncDisposable
 @* The note editor: the bundled ProseMirror editor (EditorInterop) in a host element and a status line; no Save
    button. Every save goes through one serialized path to DesktopActions.SaveNote: on its own after the pause that
-   follows the last edit (IAutoSavePause), from Ctrl/Cmd+S and /save, and from the parent before it leaves
-   the note (SaveFirstAsync). Tag and link clicks
+   follows the last edit (IAutoSavePause), from the save key (default Ctrl/Cmd+S) and /save, and from the parent
+   before it leaves the note (SaveFirstAsync). Tag and link clicks
    come back from the page as events and only open things; the page's dirty flips only show or hide the dot next
    to the name (every decision still asks IsDirtyAsync). A sensitive note is read through DesktopState.ReadSensitive
    (the one place the OS is asked for the key); its text lives only in the SensitiveSession and in the page's editor,
@@ -274,6 +274,10 @@
     /// <summary>Called on an Escape keydown the editor bundle let through (job 659: the page ends focus mode).</summary>
     [Parameter]
     public EventCallback OnEscape { get; set; }
+
+    /// <summary>The key that saves at once (job 688; default Ctrl/Cmd+S), from the page's key bindings.</summary>
+    [Parameter]
+    public BoundKey SaveKey { get; set; } = new(KeyBindings.Default(KeyAction.SaveNote));
 
     /// <summary>
     /// Called with the open note's headings (in document order) each time they are read from the mounted editor: after
@@ -1427,7 +1431,7 @@
         }
     }
 
-    // Ctrl/Cmd+S saves at once; every other key only counts as use.
+    // The save key (default Ctrl/Cmd+S, job 688: SaveKey) saves at once; every other key only counts as use.
     private async Task Save(KeyboardEventArgs key)
     {
         Used();
@@ -1438,7 +1442,7 @@
             return;
         }
 
-        if ((key.CtrlKey || key.MetaKey) && string.Equals(key.Key, "s", StringComparison.OrdinalIgnoreCase))
+        if (SaveKey.Binding.Matches(key.CtrlKey, key.MetaKey, key.ShiftKey, key.AltKey, key.Key))
         {
             await SaveAsync(false);
         }

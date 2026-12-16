@@ -146,7 +146,7 @@ public sealed class FocusModeTests : IDisposable
         // While on, the item's tooltip says how to leave (the status bar with its hints is hidden then).
         await MainTests.OpenMenuAsync(cut);
         Assert.Equal("true", cut.Find(".page-menu button.focus").GetAttribute("aria-checked"));
-        Assert.Equal(Main.FocusLeaveHint, cut.Find(".page-menu button.focus").GetAttribute("title"));
+        Assert.Equal(Main.FocusLeaveHintFor("Cmd+Shift+F"), cut.Find(".page-menu button.focus").GetAttribute("title"));
         await StaleClick.ClickAsync(cut, ".page-menu button.focus");
         WaitFocus(cut, false);
     }
