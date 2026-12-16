@@ -2,7 +2,7 @@
 // renderer and document.createElement; tag, link, mention and attachment PDF clicks (and Enter on a focused chip) and
 // dropped files are reported to .NET, which decides what to open or store. A pasted lone link is reported too (job 244):
 // it goes in as the placeholder [](<url>) (job 690), and .NET may answer with its page title through setLinkTitle.
-import { EditorState, Selection, TextSelection, NodeSelection, Plugin, PluginKey } from "prosemirror-state";
+import { EditorState, Selection, TextSelection, NodeSelection, AllSelection, Plugin, PluginKey } from "prosemirror-state";
 import { EditorView, Decoration, DecorationSet } from "prosemirror-view";
 import { Fragment, Slice, NodeRange } from "prosemirror-model";
 import { keymap } from "prosemirror-keymap";
@@ -1514,8 +1514,14 @@ export function outlinePaste(state, text) {
 // The state is a sorted list of the collapsed items' start positions, mapped through every transaction and never part
 // of the document, so the note's Markdown, its dirty state and the undo history never change by it. .NET keeps it as
 // index paths (collapsedPaths) in collapsed-bullets.json.
+// Job 693: the selection never ends inside hidden sub-items. A plain caret move (a selection-only transaction) that
+// lands there skips them: forward to the first visible text after the outermost collapsed item, else to the end of
+// that item's first block. A jump (jumpTransaction, the collapseRevealKey meta) or a document change (an edit, undo,
+// redo) that lands there expands every collapsed item hiding the selection instead (collapseAppend).
 
 const collapseKey = new PluginKey("collapse");
+// The meta of a jump to a place the user asked to see: hidden sub-items holding the selection are expanded.
+const collapseRevealKey = new PluginKey("collapseReveal");
 
 // The most paths mount reads and the longest path, as .NET's CollapsedBulletsStore checks them.
 const maxCollapsedPaths = 1000;
@@ -1621,7 +1627,8 @@ function collapseValue(doc, collapsed) {
 }
 
 // The plugin: starts with the items paths names, maps them through every change (an item whose start was deleted, or
-// that lost its last sub-item, is no longer collapsed) and applies a transaction's { pos, collapsed } meta.
+// that lost its last sub-item, is no longer collapsed) and applies a transaction's { pos, collapsed } meta, or its
+// { expand } meta (a list of item positions to expand, job 693). Its appendTransaction keeps the selection visible.
 function collapsePlugin(paths) {
   return new Plugin({
     key: collapseKey,
@@ -1650,6 +1657,11 @@ function collapsePlugin(paths) {
             next.delete(meta.pos);
           }
         }
+        if (meta && Array.isArray(meta.expand)) {
+          for (const pos of meta.expand) {
+            next.delete(pos);
+          }
+        }
         const collapsed = Array.from(next).filter(pos => collapsibleAt(newState.doc, pos)).sort((a, b) => a - b);
         if (!tr.docChanged && collapsed.length === value.collapsed.length && collapsed.every((pos, i) => pos === value.collapsed[i])) {
           return value;
@@ -1657,12 +1669,101 @@ function collapsePlugin(paths) {
         return collapseValue(newState.doc, collapsed);
       },
     },
+    appendTransaction(transactions, oldState, newState) {
+      return collapseAppend(transactions, oldState, newState);
+    },
     props: {
       decorations(state) {
         return collapseKey.getState(state).decorations;
       },
     },
   });
+}
+
+// Job 693: true when the nested list of the item at `at` of doc strictly holds pos (as collapseTransaction's inside).
+function subItemsHold(doc, at, pos) {
+  const item = doc.nodeAt(at);
+  let inside = false;
+  let start = at + 1;
+  if (item !== null) {
+    item.forEach(child => {
+      const end = start + child.nodeSize;
+      if ((child.type === schema.nodes.bullet_list || child.type === schema.nodes.ordered_list) && pos > start && pos < end) {
+        inside = true;
+      }
+      start = end;
+    });
+  }
+  return inside;
+}
+
+// Job 693: the outermost collapsed item of state whose nested list strictly holds pos, as { pos, node }, or null.
+function hiddenBy(state, pos) {
+  const value = collapseKey.getState(state);
+  // The positions are sorted, so the first item that holds pos is the outermost one.
+  const at = value ? value.collapsed.find(start => subItemsHold(state.doc, start, pos)) : undefined;
+  return at === undefined ? null : { pos: at, node: state.doc.nodeAt(at) };
+}
+
+// Job 693: where a plain caret move into the sub-items hidden by item (from hiddenBy) goes: forward, the first text
+// position after the item that no collapsed item hides; otherwise, or when there is none, the end of the item's first
+// block.
+function skipTarget(state, item, forward) {
+  const doc = state.doc;
+  if (forward) {
+    let after = item.pos + item.node.nodeSize;
+    while (after <= doc.content.size) {
+      const found = Selection.findFrom(doc.resolve(after), 1, true);
+      if (found === null) {
+        break;
+      }
+      const hider = hiddenBy(state, found.head);
+      if (hider === null) {
+        return found.head;
+      }
+      after = hider.pos + hider.node.nodeSize;
+    }
+  }
+  const first = item.node.firstChild;
+  return first.isTextblock ? item.pos + first.nodeSize : Selection.near(doc.resolve(item.pos + 1)).head;
+}
+
+// Job 693: the fix after transactions that set the selection or changed the doc, or null. A doc change or the reveal
+// meta expands every collapsed item hiding the selection's from or to, nested ones too (one { expand } meta, no undo
+// step); a selection-only move skips the hidden sub-items. An AllSelection is left alone.
+function collapseAppend(transactions, oldState, newState) {
+  if (!collapseKey.getState(newState) || !transactions.some(tr => tr.selectionSet || tr.docChanged)) {
+    return null;
+  }
+  const selection = newState.selection;
+  if (selection instanceof AllSelection) {
+    return null;
+  }
+  const reveal = transactions.some(tr => tr.docChanged || tr.getMeta(collapseRevealKey));
+  if (reveal) {
+    const { from, to } = selection;
+    const expand = collapseKey.getState(newState).collapsed
+      .filter(at => subItemsHold(newState.doc, at, from) || subItemsHold(newState.doc, at, to));
+    if (expand.length === 0) {
+      return null;
+    }
+    return newState.tr.setMeta(collapseKey, { expand }).setMeta("addToHistory", false);
+  }
+  const headItem = hiddenBy(newState, selection.head);
+  const anchorItem = selection instanceof TextSelection ? hiddenBy(newState, selection.anchor) : null;
+  if (headItem === null && anchorItem === null) {
+    return null;
+  }
+  const head = headItem === null
+    ? selection.head
+    : skipTarget(newState, headItem, selection.head > oldState.selection.head);
+  const anchor = selection instanceof TextSelection && anchorItem === null ? selection.anchor : head;
+  return newState.tr.setSelection(TextSelection.create(newState.doc, anchor, head)).setMeta("addToHistory", false);
+}
+
+/** Job 693: a jump to pos (heading, line, decision): the caret there, the reveal meta and scrollIntoView. */
+function jumpTransaction(state, pos) {
+  return state.tr.setSelection(TextSelection.create(state.doc, pos)).setMeta(collapseRevealKey, true).scrollIntoView();
 }
 
 /** True when the item at pos of state is collapsed. */
@@ -3111,11 +3212,14 @@ export function outlineKeySequenceMarkdown(markdown, keys) {
 /**
  * Test hook (job 587): the collapse keys on markdown with the ⟦ ⟧ selection, opened with the collapsed paths, in
  * outline mode or prose. keys are as outlineKeySequenceMarkdown's ("type:<text>" types text), plus "toggle:<path>", a
- * mouse down on the toggle of the item at path. Every transaction is reported as the page's mount does. Returns
- * { handled, markdown, collapsed (paths after the keys), parents (paths of every item that can collapse), caret (the
- * markdown with ⟦ at the selection head), dirty (the document changed), changes (transactions that changed it),
- * reported (the OnCollapsed payloads, "OnCollapsed <json>") }. A toggle key is handled when it made a transaction.
- * DOM-free.
+ * mouse down on the toggle of the item at path. Job 693: "caret:<path>" and "caretEnd:<path>" put the caret at the
+ * start / end of the textblock at path (a selection-only transaction), "extend:<path>" keeps the anchor and moves the
+ * head to that textblock's start, and "reveal:<path>" jumps to its start through jumpTransaction; each is handled when
+ * its path names a textblock. Every transaction is reported as the page's mount does. Returns { handled, markdown,
+ * collapsed (paths after the keys), parents (paths of every item that can collapse), caret (the markdown with ⟦ at the
+ * selection head), dirty (the document changed), changes (transactions that changed it), reported (the OnCollapsed
+ * payloads, "OnCollapsed <json>"), hidden (the selection's from or to is in hidden sub-items) }. A toggle key is
+ * handled when it made a transaction. DOM-free.
  */
 export function collapseJson(markdown, collapsed, keys, outline) {
   const outlined = outline === true;
@@ -3160,6 +3264,23 @@ export function collapseJson(markdown, collapsed, keys, outline) {
       }
       return tr !== null;
     }
+    const place = /^(caret|caretEnd|extend|reveal):(.*)$/.exec(name);
+    if (place !== null) {
+      const pos = posOfPath(state.doc, place[2]);
+      const block = pos >= 0 ? state.doc.nodeAt(pos) : null;
+      if (block === null || !block.isTextblock) {
+        return false;
+      }
+      const start = pos + 1;
+      if (place[1] === "reveal") {
+        dispatch(jumpTransaction(state, start));
+      } else {
+        const head = place[1] === "caretEnd" ? start + block.content.size : start;
+        const anchor = place[1] === "extend" ? state.selection.anchor : head;
+        dispatch(state.tr.setSelection(TextSelection.create(state.doc, anchor, head)));
+      }
+      return true;
+    }
     noteKey(state, name, dispatch);
     const commands = [...(outlined ? [outlineKeys()[name]] : []), editorKeys()[name], baseKeymap[name]].filter(Boolean);
     return commands.length > 0 && chainCommands(...commands)(state, dispatch);
@@ -3177,6 +3298,7 @@ export function collapseJson(markdown, collapsed, keys, outline) {
     dirty: !state.doc.eq(start),
     changes,
     reported: reported.map(call => call.method + " " + call.json),
+    hidden: hiddenBy(state, state.selection.from) !== null || hiddenBy(state, state.selection.to) !== null,
   });
 }
 
@@ -3719,7 +3841,7 @@ export function scrollToHeading(element, index) {
     return false;
   }
   const view = editor.view;
-  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, found + 1)).scrollIntoView());
+  view.dispatch(jumpTransaction(view.state, found + 1));
   view.focus();
   const dom = view.nodeDOM(found);
   if (dom && typeof dom.scrollIntoView === "function") {
@@ -4092,7 +4214,7 @@ export function scrollToLine(element, line) {
   if (found < 0) {
     return false;
   }
-  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, found + 1)).scrollIntoView());
+  view.dispatch(jumpTransaction(view.state, found + 1));
   view.focus();
   return true;
 }
@@ -4136,8 +4258,7 @@ export function scrollToDecision(element, token) {
   if (found < 0) {
     return false;
   }
-  const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, found + 1)).setMeta(decisionKey, { flash: found });
-  view.dispatch(tr.scrollIntoView());
+  view.dispatch(jumpTransaction(view.state, found + 1).setMeta(decisionKey, { flash: found }));
   view.focus();
   const dom = view.nodeDOM(found);
   if (dom && typeof dom.scrollIntoView === "function") {
