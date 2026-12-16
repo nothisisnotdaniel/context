@@ -1632,6 +1632,8 @@ p.decision-clash button {
     width: 16px;
 }
 
+/* The text's 200px is the pill's preferred width (about 330px with the magnifier and the key, under its 480px
+   limit); flex-shrink with min-width 0 lets it give way first in a narrow window, cut with an ellipsis. */
 .search-open-text {
     flex: 0 1 auto;
     min-width: 0;
