@@ -3,7 +3,8 @@ using System.Text;
 namespace Context;
 
 /// <summary>
-/// Job 681: Ctrl/Cmd+Shift+U opens the top bar's search popover; text selected in the page editor becomes its text.
+/// Job 681: the search key (default Ctrl/Cmd+Shift+U) opens the top bar's search popover; text selected in the page
+/// editor becomes its text.
 /// </summary>
 internal static class SearchShortcut
 {

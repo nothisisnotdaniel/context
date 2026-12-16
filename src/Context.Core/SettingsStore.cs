@@ -308,6 +308,7 @@ internal sealed class SettingsStore
     private const string RightKey = "right";
     private const string WidthKey = "width";
     private const string CollapsedKey = "collapsed";
+    private const string KeyBindingsKey = "keyBindings";
 
     /// <summary>The longest screenshot folder path.</summary>
     public const int MaxScreenshotFolderLength = 1024;
@@ -496,6 +497,49 @@ internal sealed class SettingsStore
             [LeftKey] = new JsonObject { [WidthKey] = layout.LeftWidth, [CollapsedKey] = layout.LeftCollapsed },
             [RightKey] = new JsonObject { [WidthKey] = layout.RightWidth, [CollapsedKey] = layout.RightCollapsed },
         };
+        Write(document);
+    }
+
+    /// <summary>
+    /// The saved key bindings (job 688): <c>"keyBindings":{"&lt;id&gt;":"Mod+F"|"Mod+Shift+F"}</c> on top of the
+    /// defaults. A missing file or section gives <see cref="KeyBindingMap.Default"/>. An unknown id, a value that is
+    /// not a string, a malformed or a reserved value is ignored, and overrides that make two actions share a key are
+    /// dropped (<see cref="KeyBindingMap.Resolve"/>). Throws <see cref="SettingsStoreException"/> only when the file
+    /// itself can't be read or isn't a JSON object.
+    /// </summary>
+    public KeyBindingMap ReadKeyBindings() => KeyBindingsOf(ReadRoot());
+
+    /// <summary>
+    /// Writes the non-default bindings of <paramref name="map"/> as
+    /// <c>"keyBindings":{"&lt;id&gt;":"&lt;stored&gt;"}</c> in registry order, or removes <c>keyBindings</c> when every
+    /// binding is the default, keeping every other property. Throws <see cref="ArgumentException"/> (nothing read or
+    /// written) for a map with a reserved key or two actions on one key, otherwise like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveKeyBindings(KeyBindingMap map)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        if (!map.IsValid)
+        {
+            throw new ArgumentException("Bad key bindings.", nameof(map));
+        }
+
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        if (map.IsAllDefault)
+        {
+            document.Remove(KeyBindingsKey);
+        }
+        else
+        {
+            JsonObject section = [];
+            foreach ((KeyAction action, KeyBinding binding) in map.Overrides)
+            {
+                section[KeyBindings.Id(action)] = binding.Stored;
+            }
+
+            document[KeyBindingsKey] = section;
+        }
+
         Write(document);
     }
 
@@ -922,6 +966,26 @@ internal sealed class SettingsStore
         }
 
         return layout;
+    }
+
+    // The stored key bindings; every entry that isn't a known id with a well-formed, unreserved string is ignored.
+    private static KeyBindingMap KeyBindingsOf(JsonObject document)
+    {
+        if (!document.TryGetPropertyValue(KeyBindingsKey, out JsonNode? node) || node is not JsonObject section)
+        {
+            return KeyBindingMap.Default;
+        }
+
+        Dictionary<KeyAction, KeyBinding> stored = [];
+        foreach ((string id, JsonNode? value) in section)
+        {
+            if (KeyBindings.ActionOf(id) is { } action && KeyBinding.Parse(StringOf(value)) is { } binding)
+            {
+                stored[action] = binding;
+            }
+        }
+
+        return KeyBindingMap.Resolve(stored);
     }
 
     private static int? IntOf(JsonObject section, string key) =>

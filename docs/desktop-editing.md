@@ -23,7 +23,8 @@ the move; per-line endings and BOM kept, `saved` has the flags of the bytes writ
 `docChanged` transaction; each `Changed` restarts the pause (`IAutoSavePause`, real `AutoSavePause.Pause` = 1 s,
 tests `FakeAutoSavePause.Elapse()`), and when it elapses a dirty editor saves. `NoteEditor.SaveAsync(bool auto)` is
 the one save path, serialized by a `SemaphoreSlim` (cancels the pending pause, waits for a running save): grey
-`Saving…`, then grey `Saved.` (auto) or accent `Saved <name>.` (Ctrl/Cmd+S, `/save`, `LockOpen`); a
+`Saving…`, then grey `Saved.` (auto) or accent `Saved <name>.` (the save key, default Ctrl/Cmd+S,
+see docs/key-bindings.md; `/save`; `LockOpen`); a
 refusal or failure shows its red text, keeps the text (no remount) and starts no new save without a new edit; an
 auto save refused as `Busy` restores the previous status and waits for the next pause. After `Done` the editor is
 marked clean only through `ContextEditor.markCleanIf(element, markdown)` (compare and mark in one JS turn), so text
@@ -32,7 +33,8 @@ an explicit save and dispose; an unedited note is never saved. `SaveFirstAsync()
 left) is what `Main` calls before leaving the note (`KeptUnsaved`: `RequestOpen`, mentions, `/today`, `/briefing`,
 `/meeting`) and before every `Save <name> first.` refusal; the source rule that only bound handlers call a method
 that calls `Actions` exempts exactly `SaveFirstAsync`/`AutoSaveAsync` -> `SaveAsync`, and `SaveAsync` counts as
-bound only through the bound key handler `Save` (Ctrl/Cmd+S). Window close: `Program`'s
+bound only through the bound key handler `Save` (`NoteEditor.SaveKey`, default Ctrl/Cmd+S, see docs/key-bindings.md).
+Window close: `Program`'s
 closing handler asks the singleton `CloseGuard` (wired by `Main` through `Attach`/`Detach`, `HasUnsaved` read
 without the dispatcher): with unsaved changes it cancels the close, saves first asynchronously and closes once
 through the window thread (`PhotinoWindow.Invoke`), or shows `Discard changes to <name>?` (Discard closes, Cancel
@@ -53,10 +55,12 @@ chip reaches no keymap. The Tab rule is in [desktop-editor.md](desktop-editor.md
 `NoteStore.MaxEditBytes` (5 MB of plain file bytes, read through `BoundedFile`): a bigger or non-seekable note can't
 be opened (`Can't read <name>.`), a save that would be bigger is refused, and a file that grew past it counts as
 changed on disk. New components are styled
-in `app.css`; `editor.css` holds only `.note-editor-body` and ProseMirror's own classes. `TagPanel` lists `DesktopState.NotesWithTag`. `CommandPalette` (Ctrl/Cmd+K) ranks
+in `app.css`; `editor.css` holds only `.note-editor-body` and ProseMirror's own classes. `TagPanel` lists `DesktopState.NotesWithTag`. `CommandPalette` (default Ctrl/Cmd+K,
+see docs/key-bindings.md) ranks
 `/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/focus`, `/glossary`, `/import`, `/journal`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
 in Levenshtein score are ordered by `SwapDistance`, which counts an adjacent swap as one edit, so `/opne` runs `/open`).
-`QuickSwitcher` (Ctrl/Cmd+P, job 364; `div.dialog.switcher` like the palette, opened by `Main.OpenSwitcher` under
+`QuickSwitcher` (default Ctrl/Cmd+P, see docs/key-bindings.md; job 364; `div.dialog.switcher` like the palette, opened by
+`Main.OpenSwitcher` under
 the palette's guards and never with the palette, which in turn doesn't open over it) lists `NoteSwitcher.Match`
 (Core, pure: the trimmed query's non-whitespace characters in order, `OrdinalIgnoreCase` per char; recent, then
 pinned, then the rest with a one-run match first, then by name; at most `MaxRows` 50) over `Snapshot.Notes` plus
@@ -92,13 +96,14 @@ create, red `briefings is sensitive, so no briefing can be written.` (`BriefingS
 
 ## Focus mode
 
-Job 659 (story #478): `/focus` (hint `Hide everything but the editor, or show it again`), Ctrl/Cmd+Shift+F on
-`.layout` (`f` or `F`, no Alt; never while the palette, the quick switcher or a confirm/share dialog is open) and the
+Job 659 (story #478): `/focus` (hint `Hide everything but the editor, or show it again`), the focus key (default
+Ctrl/Cmd+Shift+F, see docs/key-bindings.md) on `.layout` (`f` or `F`, no Alt; never while the palette, the quick
+switcher or a confirm/share dialog is open) and the
 More actions item `Focus mode` (`button.focus`, `menuitemcheckbox` right after `Pinned`, plain and sensitive notes,
 checked while on) toggle `Main.focusMode`. It is for the session only: nothing is written (not `settings.json`), and
 a restart starts without it. While it is on (`Focused`: a note open and no page) `.layout` gets `focus`, the icon
 strip and both `aside` regions get `hidden`, the separators are not rendered, and the search-back button,
-breadcrumb, `MeetingTodosPanel`, subpages, `SourcesPanel` (so Ctrl/Cmd+Shift+O does nothing), `HistoryPanel`,
+breadcrumb, `MeetingTodosPanel`, subpages, `SourcesPanel` (so the source key, default Ctrl/Cmd+Shift+O, does nothing), `HistoryPanel`,
 `PersonPanel`, `ItemPanel` and `LinksPanel` are not rendered; the top bar, the editor with its format bar, the
 rename/subpage/move field, `role=alert` lines and the decision-clash lines stay. `app.css` zeroes every column but the current region's and centres it at
 `72ch` + its padding; `[hidden]` rules for the strip, the sidebars and the status bar let the markup hide them.

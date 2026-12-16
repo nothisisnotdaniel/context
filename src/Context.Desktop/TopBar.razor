@@ -5,7 +5,8 @@
    same kind of popover; Return hands the text to the parent, which shows the search panel, and Esc gives the focus
    back to the icon. While typing, after a short pause (ISearchPause), the popover lists up to MaxLiveHits matching
    notes from the parent's live search (job 492); a row (click, or Enter after the arrow keys) opens that note.
-   Ctrl/Cmd+Shift+U opens it too, through OpenSearch (job 681), with the editor's selected text as its text. The
+   The search key (default Ctrl/Cmd+Shift+U) opens it too, through OpenSearch (job 681), with the editor's selected
+   text as its text. The
    pick opens a month calendar (Monday-first weeks with ISO week numbers, today and the shown day marked); the picked day is handed to the parent, which opens that day's note (saving unsaved changes first).
    More actions (three dots, last) opens the shown page's actions as a menu; the chosen item's id goes to the parent,
    which runs it. At most one of the four popovers is open. *@
@@ -308,9 +309,9 @@
     }
 
     /// <summary>
-    /// Job 681 (Ctrl/Cmd+Shift+U): opens the search popover as its icon does, with <paramref name="text"/> as its text
-    /// and the input focused, and starts the live-search pause for it as typing would. Already open, it keeps the
-    /// typed text and only gives the input the focus again.
+    /// Job 681 (default Ctrl/Cmd+Shift+U): opens the search popover as its icon does, with <paramref name="text"/> as
+    /// its text and the input focused, and starts the live-search pause for it as typing would. Already open, it keeps
+    /// the typed text and only gives the input the focus again.
     /// </summary>
     public void OpenSearch(string text)
     {

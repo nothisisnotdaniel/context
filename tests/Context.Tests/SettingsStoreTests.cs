@@ -1122,4 +1122,146 @@ public sealed class SettingsStoreTests : IDisposable
 
         Assert.Equal(ThemeChoice.Of(AppTheme.System), new SettingsStore(root).ReadThemeChoice());
     }
+
+    // 688 AC-1: no file or no keyBindings gives the defaults.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{\"theme\":\"dark\"}")]
+    [InlineData("{\"keyBindings\":[]}")]
+    [InlineData("{\"keyBindings\":\"Mod+G\"}")]
+    [InlineData("{\"keyBindings\":{}}")]
+    public void ReadKeyBindings_Missing_IsDefault(string? text)
+    {
+        if (text is not null)
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(FilePath, text);
+        }
+
+        Assert.True(new SettingsStore(root).ReadKeyBindings().IsAllDefault);
+    }
+
+    // 688 AC-2: only the non-default entry is written, the other properties stay, and the read gives the map back.
+    [Fact]
+    public void SaveKeyBindings_WritesOnlyOverrides_KeepsOthers_RoundTrips()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "{\"theme\":\"dark\",\"outlook\":{\"enabled\":true}}");
+        KeyBindingMap map = KeyBindingMap.Default.With(KeyAction.FocusMode, new KeyBinding(true, 'G'));
+
+        new SettingsStore(root).SaveKeyBindings(map);
+
+        JsonObject saved = Assert.IsType<JsonObject>(JsonNode.Parse(File.ReadAllText(FilePath)));
+        Assert.Equal("dark", saved["theme"]!.GetValue<string>());
+        Assert.True(saved["outlook"]!["enabled"]!.GetValue<bool>());
+        JsonObject section = Assert.IsType<JsonObject>(saved["keyBindings"]);
+        KeyValuePair<string, JsonNode?> only = Assert.Single(section);
+        Assert.Equal("focusMode", only.Key);
+        Assert.Equal("Mod+Shift+G", only.Value!.GetValue<string>());
+        Assert.Contains("\"Mod+Shift+G\"", File.ReadAllText(FilePath), StringComparison.Ordinal);
+        KeyBindingMap read = new SettingsStore(root).ReadKeyBindings();
+        Assert.Equal(map.Overrides, read.Overrides);
+        Assert.Equal(new KeyBinding(true, 'G'), read.Of(KeyAction.FocusMode));
+        Assert.Empty(Directory.GetFiles(root, "*.tmp"));
+    }
+
+    // 688 AC-2: saving the defaults removes keyBindings and keeps the rest.
+    [Fact]
+    public void SaveKeyBindings_Defaults_RemovesTheSection()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "{\"theme\":\"dark\",\"keyBindings\":{\"focusMode\":\"Mod+Shift+G\"}}");
+
+        new SettingsStore(root).SaveKeyBindings(KeyBindingMap.Default);
+
+        JsonObject saved = Assert.IsType<JsonObject>(JsonNode.Parse(File.ReadAllText(FilePath)));
+        Assert.False(saved.ContainsKey("keyBindings"));
+        Assert.Equal("dark", saved["theme"]!.GetValue<string>());
+    }
+
+    // 688 AC-2: a map with a reserved key or a clash is refused before anything is read or written.
+    [Fact]
+    public void SaveKeyBindings_InvalidMap_ThrowsAndWritesNothing()
+    {
+        SettingsStore store = new SettingsStore(root);
+        Assert.Throws<ArgumentException>(
+            () => store.SaveKeyBindings(KeyBindingMap.Default.With(KeyAction.FocusMode, new KeyBinding(false, 'A'))));
+        Assert.Throws<ArgumentException>(
+            () => store.SaveKeyBindings(KeyBindingMap.Default.With(KeyAction.FocusMode, new KeyBinding(false, 'K'))));
+        Assert.False(File.Exists(FilePath));
+    }
+
+    // 688: the write throws like SaveSidebars: a broken file is never overwritten, a folder in place throws.
+    [Fact]
+    public void SaveKeyBindings_BrokenFile_ThrowsAndKeepsIt()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "{broken");
+        KeyBindingMap map = KeyBindingMap.Default.With(KeyAction.FocusMode, new KeyBinding(true, 'G'));
+
+        Assert.Throws<SettingsStoreException>(() => new SettingsStore(root).SaveKeyBindings(map));
+        Assert.Equal("{broken", File.ReadAllText(FilePath));
+
+        File.Delete(FilePath);
+        Directory.CreateDirectory(FilePath);
+        Assert.Throws<SettingsStoreException>(() => new SettingsStore(root).SaveKeyBindings(map));
+    }
+
+    // 688: the 64 KiB rule holds for this write too.
+    [Fact]
+    public void SaveKeyBindings_TooLarge_ThrowsAndWritesNothing()
+    {
+        Directory.CreateDirectory(root);
+        string big = "{\"other\":\"" + new string('x', (int)SettingsStore.MaxBytes - 40) + "\"}";
+        File.WriteAllText(FilePath, big);
+        KeyBindingMap map = KeyBindingMap.Default.With(KeyAction.FocusMode, new KeyBinding(true, 'G'));
+
+        Assert.Throws<SettingsTooLargeException>(() => new SettingsStore(root).SaveKeyBindings(map));
+        Assert.Equal(big, File.ReadAllText(FilePath));
+    }
+
+    // 688 AC-3: unknown ids, non-strings, malformed and reserved values are ignored; the valid entry is kept.
+    [Fact]
+    public void ReadKeyBindings_BadEntries_AreIgnored()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            FilePath,
+            "{\"keyBindings\":{\"newNote\":\"Mod+D\",\"commandPalette\":5,\"quickSwitcher\":null,"
+            + "\"focusMode\":\"Mod+Alt+J\",\"search\":\"Mod+1\",\"openSource\":\"J\",\"saveNote\":\"Mod+JJ\"}}");
+        Assert.True(new SettingsStore(root).ReadKeyBindings().IsAllDefault);
+
+        File.WriteAllText(
+            FilePath, "{\"keyBindings\":{\"focusMode\":\"Mod+Shift+C\",\"search\":\"Mod+A\",\"saveNote\":\"Mod+D\"}}");
+        KeyBindingMap map = new SettingsStore(root).ReadKeyBindings();
+        Assert.Equal(KeyBindings.Default(KeyAction.FocusMode), map.Of(KeyAction.FocusMode));
+        Assert.Equal(KeyBindings.Default(KeyAction.Search), map.Of(KeyAction.Search));
+        Assert.Equal(new KeyBinding(false, 'D'), map.Of(KeyAction.SaveNote));
+    }
+
+    // 688 AC-3: clashing overrides are dropped, a saved swap is kept.
+    [Fact]
+    public void ReadKeyBindings_Clash_Dropped_SwapKept()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "{\"keyBindings\":{\"focusMode\":\"Mod+K\",\"saveNote\":\"Mod+D\",\"search\":\"Mod+D\"}}");
+        Assert.True(new SettingsStore(root).ReadKeyBindings().IsAllDefault);
+
+        File.WriteAllText(FilePath, "{\"keyBindings\":{\"focusMode\":\"Mod+Shift+U\",\"search\":\"Mod+Shift+F\"}}");
+        KeyBindingMap swap = new SettingsStore(root).ReadKeyBindings();
+        Assert.Equal(new KeyBinding(true, 'U'), swap.Of(KeyAction.FocusMode));
+        Assert.Equal(new KeyBinding(true, 'F'), swap.Of(KeyAction.Search));
+    }
+
+    // 688 AC-3: a file that is not a JSON object still throws.
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("\"text\"")]
+    [InlineData("{broken")]
+    public void ReadKeyBindings_NotAnObject_Throws(string text)
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, text);
+        Assert.Throws<SettingsStoreException>(() => new SettingsStore(root).ReadKeyBindings());
+    }
 }

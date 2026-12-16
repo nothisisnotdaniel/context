@@ -73,7 +73,7 @@
                 }
                 @if (page == Page.Settings)
                 {
-                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" />
+                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" />
                 }
                 @if (page == Page.Appointment && appointmentShown is { } shownAppointment)
                 {
@@ -181,7 +181,7 @@
                         <NoteEditor @key="(name, openSensitive, journalNote)" @ref="editor" Name="@name" Sensitive="openSensitive" JournalLink="journalNote"
                                     OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" Line="@openLine" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                     OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnOpenWebLink="OpenWebLink"
-                                    OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" />
+                                    OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" />
                         @if (!focused)
                         {
                             <SourcesPanel @ref="sourcesPanel" Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnOpen="RequestOpen" />
@@ -446,6 +446,11 @@ else
     private const string RightRegionId = "right-sidebar";
     private SidebarLayout sidebars = SidebarLayout.Default;
 
+    // Job 688: the key bindings in use (docs/key-bindings.md), and whether Settings changed them since the start.
+    private KeyBindingMap keyBindings = KeyBindingMap.Default;
+    private bool keyBindingsChanged;
+    private BoundKey saveKey = new(KeyBindings.Default(KeyAction.SaveNote));
+
     // Job 579: what the page's theme is now (base and checked colours), whether the theme editor's preview is shown,
     // whether the first theme was applied, and the latest theme request (an older read is dropped).
     private string? appliedTheme;
@@ -461,7 +466,10 @@ else
     private bool sidebarPending;
     private bool quietEvent;
 
-    /// <summary>The grey status line when Ctrl/Cmd+Shift+O finds no source with an Open button (job 660).</summary>
+    /// <summary>
+    /// The grey status line when the source key (default Ctrl/Cmd+Shift+O) finds no source with an Open button
+    /// (job 660).
+    /// </summary>
     internal const string NoSourceText = "This note has no source to open.";
 
     /// <summary>The status line when the automatic briefing was written while a note had unsaved changes.</summary>
@@ -671,6 +679,7 @@ else
         if (firstRender)
         {
             await ApplySavedTheme();
+            await ApplySavedKeyBindings();
             await ApplySavedSidebars();
             await StartTitleBar();
         }
@@ -712,13 +721,15 @@ else
         }
     }
 
-    // Ctrl/Cmd+K opens the palette, Ctrl/Cmd+P the quick switcher (job 364), never while a dialog asks or the other one is open.
-    // Ctrl/Cmd+Shift+F toggles focus mode (job 659). Ctrl/Cmd+Shift+U (job 681) opens the top bar's search with the
-    // editor's selected text. Ctrl/Cmd+Shift+O (job 660) opens the open note's first source that has an Open button, as
-    // that button does; not in focus mode, which hides the sources.
+    // The palette key (default Ctrl/Cmd+K) opens the palette, the switcher key (default Ctrl/Cmd+P) the quick switcher
+    // (job 364), never while a dialog asks or the other one is open. The focus key (default Ctrl/Cmd+Shift+F) toggles
+    // focus mode (job 659). The search key (default Ctrl/Cmd+Shift+U, job 681) opens the top bar's search with the
+    // editor's selected text. The source key (default Ctrl/Cmd+Shift+O, job 660) opens the open note's first source
+    // that has an Open button, as that button does; not in focus mode, which hides the sources. Job 688: every key
+    // comes from keyBindings (docs/key-bindings.md).
     private async Task LayoutKey(KeyboardEventArgs e)
     {
-        bool sourceKey = (e.CtrlKey || e.MetaKey) && e.ShiftKey && !e.AltKey && string.Equals(e.Key, "o", StringComparison.OrdinalIgnoreCase);
+        bool sourceKey = keyBindings.Matches(KeyAction.OpenSource, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key);
         OpenPalette(e);
         OpenSwitcher(e);
         FocusKey(e);
@@ -754,7 +765,7 @@ else
 
     private void OpenPalette(KeyboardEventArgs e)
     {
-        if ((e.CtrlKey || e.MetaKey) && string.Equals(e.Key, "k", StringComparison.OrdinalIgnoreCase) && !discarding && !deleting
+        if (keyBindings.Matches(KeyAction.CommandPalette, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key) && !discarding && !deleting
             && !marking && !unsealing && !sharing && !switcherOpen)
         {
             paletteOpen = true;
@@ -763,7 +774,7 @@ else
 
     private void OpenSwitcher(KeyboardEventArgs e)
     {
-        if ((e.CtrlKey || e.MetaKey) && !e.AltKey && !e.ShiftKey && string.Equals(e.Key, "p", StringComparison.OrdinalIgnoreCase)
+        if (keyBindings.Matches(KeyAction.QuickSwitcher, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
             && !discarding && !deleting && !marking && !unsealing && !sharing && !paletteOpen && !switcherOpen
             && Snapshot is { } snapshot)
         {
@@ -1148,6 +1159,33 @@ else
         StateHasChanged();
     }
 
+    // Job 688: the saved key bindings at first render; an unreadable settings.json gives the defaults, with no error.
+    // A change from Settings that lands first wins over this read.
+    private async Task ApplySavedKeyBindings()
+    {
+        KeyBindingMap saved = await State.KeyBindingSetting();
+        if (disposed || keyBindingsChanged || saved.IsAllDefault)
+        {
+            return;
+        }
+
+        UseKeyBindings(saved);
+        StateHasChanged();
+    }
+
+    // Job 688: Settings saved new key bindings; every shortcut uses them from the next key press on.
+    private void KeyBindingsChanged(BoundKeys saved)
+    {
+        keyBindingsChanged = true;
+        UseKeyBindings(saved.Map);
+    }
+
+    private void UseKeyBindings(KeyBindingMap map)
+    {
+        keyBindings = map;
+        saveKey = new BoundKey(map.Of(KeyAction.SaveNote));
+    }
+
     private string LayoutClass =>
         "layout" + (sidebars.LeftCollapsed ? " left-collapsed" : string.Empty)
         + (sidebars.RightCollapsed ? " right-collapsed" : string.Empty) + (resize is null ? string.Empty : " resizing")
@@ -1162,12 +1200,14 @@ else
 
     internal const string FocusNeedsNoteText = "Open a note to use focus mode.";
 
-    // The Focus mode item's tooltip while focus mode is on: the status bar (and its hints) is hidden then.
-    internal const string FocusLeaveHint = "Press Esc in the editor or Ctrl/Cmd+Shift+F to leave focus mode.";
+    // The Focus mode item's tooltip while focus mode is on: the status bar (and its hints) is hidden then. Job 688:
+    // keyText is the current focus key's platform text (Cmd+Shift+F on a Mac, Ctrl+Shift+F elsewhere by default).
+    internal static string FocusLeaveHintFor(string keyText) => $"Press Esc in the editor or {keyText} to leave focus mode.";
 
     private bool Focused => focusMode && openName is not null && page == Page.None;
 
-    // /focus, Ctrl/Cmd+Shift+F and the More actions item: on with a shown note, off again; otherwise a red hint.
+    // /focus, the focus key (default Ctrl/Cmd+Shift+F) and the More actions item: on with a shown note, off again;
+    // otherwise a red hint.
     private void ToggleFocus()
     {
         if (Focused)
@@ -1198,10 +1238,11 @@ else
         focusMode = false;
     }
 
-    // Ctrl/Cmd+Shift+F toggles focus mode, never while the palette, the quick switcher or a dialog is open.
+    // The focus key (default Ctrl/Cmd+Shift+F) toggles focus mode, never while the palette, the quick switcher or a
+    // dialog is open.
     private void FocusKey(KeyboardEventArgs e)
     {
-        if ((e.CtrlKey || e.MetaKey) && e.ShiftKey && !e.AltKey && string.Equals(e.Key, "f", StringComparison.OrdinalIgnoreCase)
+        if (keyBindings.Matches(KeyAction.FocusMode, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
             && !paletteOpen && !switcherOpen && !discarding && !deleting && renameAsk is null && !marking && !unsealing
             && !sharing && restoring is null)
         {
@@ -1209,12 +1250,13 @@ else
         }
     }
 
-    // Job 681: Ctrl/Cmd+Shift+U opens the top bar's search popover with its input focused, never while the palette,
-    // the quick switcher or a dialog is open or an action runs. Text selected in the shown page editor becomes the search
-    // text (SearchShortcut.Prefill); a sensitive note's editor reports none, and a page or no note gives an empty field.
+    // Job 681: the search key (default Ctrl/Cmd+Shift+U) opens the top bar's search popover with its input focused,
+    // never while the palette, the quick switcher or a dialog is open or an action runs. Text selected in the shown
+    // page editor becomes the search text (SearchShortcut.Prefill); a sensitive note's editor reports none, and a page
+    // or no note gives an empty field.
     private async Task SearchKey(KeyboardEventArgs e)
     {
-        if (!(e.CtrlKey || e.MetaKey) || !e.ShiftKey || e.AltKey || !string.Equals(e.Key, "u", StringComparison.OrdinalIgnoreCase)
+        if (!keyBindings.Matches(KeyAction.Search, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
             || paletteOpen || switcherOpen || discarding || deleting || renameAsk is not null || marking || unsealing
             || sharing || restoring is not null || running || topBar is null)
         {
@@ -3660,7 +3702,7 @@ else
             new PageAction("delete", "Delete"),
             new PageAction("history", "History", historyShown),
             new PageAction("pin", "Pinned", openName is { } open && State.Pinned.Contains(open, StringComparer.Ordinal)),
-            new PageAction("focus", "Focus mode", Focused, Focused ? FocusLeaveHint : null),
+            new PageAction("focus", "Focus mode", Focused, Focused ? FocusLeaveHintFor(keyBindings.Of(KeyAction.FocusMode).Text(State.IsMac)) : null),
         ];
         if (openSensitive)
         {

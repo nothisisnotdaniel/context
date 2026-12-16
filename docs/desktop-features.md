@@ -479,7 +479,8 @@ asked again when the queued call starts and ends (off then reads as off), and a 
 a slow Outlook may still show the mail after the red line. Refusals and
 failures are the panel's red line (`Can't find this mail in Outlook.`, `Outlook isn't running. Start it to open this
 mail.`, `Turn on Outlook in Settings to open mail.`, `Can't open this mail in Outlook.`, `This source can't be
-opened.`). Ctrl/Cmd+Shift+O (no Alt) opens the first openable source when a note is open and no page, dialog,
+opened.`). The source key (default Ctrl/Cmd+Shift+O, see docs/key-bindings.md; no Alt)
+opens the first openable source when a note is open and no page, dialog,
 palette, switcher or action is in the way; without one the status bar says grey `This note has no source to open.`
 Tests: `NoteSourcesTests`, `SourcesPanelTests`, `MainTests.Source*`, the `.Display(` scan in `DesktopSourceTests`.
 
