@@ -118,7 +118,10 @@ public sealed class NotesPanelTests : IDisposable
         IElement[] order = cut.Find("section.notes").Children.ToArray();
         int navAt = Array.FindIndex(order, e => e.ClassList.Contains("saved-searches"));
         Assert.Equal(0, navAt);
-        Assert.True(order[1].ClassList.Contains("note-list"));
+        // 696: the Recent heading and its body (holding the note list) follow the saved searches.
+        Assert.True(order[1].ClassList.Contains("section-head"));
+        Assert.True(order[2].ClassList.Contains("recent-body"));
+        Assert.True(order[2].Children[0].ClassList.Contains("note-list"));
         IElement[] entries = nav.QuerySelectorAll("button.saved-search").ToArray();
         Assert.Equal(["Open job1234", "<b>Budget</b>"], entries.Select(b => b.TextContent).ToArray());
         Assert.Empty(nav.QuerySelectorAll("b"));
@@ -724,8 +727,9 @@ public sealed class NotesPanelTests : IDisposable
     }
 
     // A row's title: the button's own text, without the parent span.
+    // 696: the title sits in the button's span.row-label, after the row icon.
     private static string Title(IElement button) =>
-        string.Concat(button.ChildNodes.Where(n => n.NodeType == NodeType.Text).Select(n => n.TextContent));
+        string.Concat((button.QuerySelector("span.row-label") ?? button).ChildNodes.Where(n => n.NodeType == NodeType.Text).Select(n => n.TextContent));
 
     private static string[] Titles(IRenderedComponent<NotesPanel> cut) =>
         cut.FindAll("li.note .name").Select(Title).ToArray();
@@ -1055,8 +1059,8 @@ public sealed class NotesPanelTests : IDisposable
         IElement recent = Assert.Single(cut.FindAll("ul.recent-notes > li"));
         Assert.Null(recent.GetAttribute("draggable"));
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
 
         WaitPinnedOrder(cut, "C", "A", "B");
         Assert.Equal(["C", "A", "B"], new PinnedNotesStore(data.Root).Read());
@@ -1073,10 +1077,10 @@ public sealed class NotesPanelTests : IDisposable
         WaitPinnedOrder(cut, "A", "B");
         SortedDictionary<string, string> before = Files();
 
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragend", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragend", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
 
         Assert.Equal(["A", "B"], PinnedOrder(cut));
         Assert.Equal(before, Files());
@@ -1096,11 +1100,11 @@ public sealed class NotesPanelTests : IDisposable
             cut.FindAll("ul.pinned-notes button.name"),
             b => Assert.Equal("Alt+ArrowUp Alt+ArrowDown", b.GetAttribute("aria-keyshortcuts")));
 
-        await PinnedName(cut, "A").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "A", "onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
         WaitPinnedOrder(cut, "B", "A", "C");
         Assert.Equal(["B", "A", "C"], new PinnedNotesStore(data.Root).Read());
 
-        await PinnedName(cut, "C").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "C", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
         WaitPinnedOrder(cut, "B", "C", "A");
         Assert.Equal(["B", "C", "A"], new PinnedNotesStore(data.Root).Read());
     }
@@ -1117,9 +1121,9 @@ public sealed class NotesPanelTests : IDisposable
         WaitPinnedOrder(cut, "A", "B", "C");
         SortedDictionary<string, string> before = Files();
 
-        await PinnedName(cut, "A").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
-        await PinnedName(cut, "C").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
-        await PinnedName(cut, "A").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowDown" });
+        await FirePinnedAsync(cut, PinnedName, "A", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "C", "onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "A", "onkeydown", new KeyboardEventArgs { Key = "ArrowDown" });
 
         Assert.Equal(["A", "B", "C"], PinnedOrder(cut));
         Assert.Equal(before, Files());
@@ -1139,12 +1143,12 @@ public sealed class NotesPanelTests : IDisposable
 
         if (drop)
         {
-            await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
-            await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
         }
         else
         {
-            await PinnedName(cut, "B").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+            await FirePinnedAsync(cut, PinnedName, "B", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
         }
 
         WaitPinnedOrder(cut, "B", "A");
@@ -1169,12 +1173,12 @@ public sealed class NotesPanelTests : IDisposable
 
         if (drop)
         {
-            await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
-            await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
         }
         else
         {
-            await PinnedName(cut, "B").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+            await FirePinnedAsync(cut, PinnedName, "B", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
         }
 
         Bar.WaitForAssertion(() => Assert.Equal("Can't write pinned.json.", data.StatusBar.Text), Wait);
@@ -1185,7 +1189,7 @@ public sealed class NotesPanelTests : IDisposable
         Assert.Equal(["A", "B"], data.State!.Pinned);
 
         Directory.Delete(file);
-        await PinnedName(cut, "B").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "B", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
 
         WaitPinnedOrder(cut, "B", "A");
         Bar.WaitForAssertion(() => Assert.Equal(string.Empty, data.StatusBar.Text), Wait);
@@ -1198,13 +1202,13 @@ public sealed class NotesPanelTests : IDisposable
     {
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
         Assert.Equal(["A drop-before"], DropMarks(cut));
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragend", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragend", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragenter", new DragEventArgs());
         Assert.Equal(["C drop-after"], DropMarks(cut));
     }
 
@@ -1214,10 +1218,10 @@ public sealed class NotesPanelTests : IDisposable
     {
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
 
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragenter", new DragEventArgs());
         Assert.Equal(["B drop-after"], DropMarks(cut));
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragenter", new DragEventArgs());
 
         Assert.Equal(["C drop-after"], DropMarks(cut));
     }
@@ -1228,12 +1232,12 @@ public sealed class NotesPanelTests : IDisposable
     {
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
 
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
         Assert.Empty(DropMarks(cut));
         Assert.False(PinnedList(cut).ClassList.Contains("dragging"));
 
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragenter", new DragEventArgs());
         Assert.Empty(DropMarks(cut));
     }
 
@@ -1246,20 +1250,20 @@ public sealed class NotesPanelTests : IDisposable
     {
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
         Assert.True(PinnedList(cut).ClassList.Contains("dragging"));
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragleave", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragleave", new DragEventArgs());
         Assert.Equal(["A drop-before"], DropMarks(cut));
 
         if (end)
         {
-            await PinnedRow(cut, "C").TriggerEventAsync("ondragend", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "C", "ondragend", new DragEventArgs());
             Assert.False(PinnedList(cut).ClassList.Contains("dragging"));
         }
         else
         {
-            await PinnedRow(cut, "A").TriggerEventAsync("ondragleave", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "A", "ondragleave", new DragEventArgs());
             Assert.True(PinnedList(cut).ClassList.Contains("dragging"));
         }
 
@@ -1272,9 +1276,9 @@ public sealed class NotesPanelTests : IDisposable
     {
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
 
         WaitPinnedOrder(cut, "C", "A", "B");
         Assert.Equal(["C", "A", "B"], new PinnedNotesStore(data.Root).Read());
@@ -1291,9 +1295,9 @@ public sealed class NotesPanelTests : IDisposable
         File.Delete(file);
         Directory.CreateDirectory(file);
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
 
         Bar.WaitForAssertion(() => Assert.Equal("Can't write pinned.json.", data.StatusBar.Text), Wait);
         Assert.True(Bar.Find(".main-status").ClassList.Contains("red"));
@@ -1310,8 +1314,8 @@ public sealed class NotesPanelTests : IDisposable
         data.WriteRecent("R");
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
 
         IElement recent = Assert.Single(cut.FindAll("ul.recent-notes > li"));
         Assert.Equal(["note"], recent.ClassList.ToArray());
@@ -1349,9 +1353,9 @@ public sealed class NotesPanelTests : IDisposable
     public async Task PinnedCue_DraggingClass_FromDragStartToDragEnd()
     {
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
         cut.WaitForAssertion(() => Assert.Contains("dragging", cut.Find("ul.pinned-notes").ClassList), Wait);
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragend", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragend", new DragEventArgs());
         cut.WaitForAssertion(() => Assert.DoesNotContain("dragging", cut.Find("ul.pinned-notes").ClassList), Wait);
     }
 
@@ -1432,4 +1436,280 @@ public sealed class NotesPanelTests : IDisposable
 
     private static IElement PinnedName(IRenderedComponent<NotesPanel> cut, string name) =>
         cut.Find($"ul.pinned-notes button.name[title='{name}']");
+
+    // Fires a drag or key event on a pinned row (or its name), finding it again when a later render (the sidebar folds
+    // load, a reload) replaced the handler the first lookup saw.
+    private static Task FirePinnedAsync(
+        IRenderedComponent<NotesPanel> cut,
+        Func<IRenderedComponent<NotesPanel>, string, IElement> find,
+        string name,
+        string eventName,
+        EventArgs args) =>
+        StaleClick.FireAsync(cut, () => find(cut, name), e => e.TriggerEventAsync(eventName, args));
+
+    // ---- 696: row icons and foldable sections ----
+
+    private static readonly string[] SectionIds = ["sidebar-saved-searches", "sidebar-pinned", "sidebar-recent"];
+
+    private string SettingsPath => Path.Combine(data.Root, SettingsStore.FileName);
+
+    private static string FoldSelector(string id) => $"button.section-fold[aria-controls='{id}']";
+
+    // The ids stored in settings.json's sidebarFolds, in file order.
+    private string[] StoredFolds() =>
+        System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(SettingsPath))!["sidebarFolds"]!.AsArray()
+            .Select(n => n!.GetValue<string>()).ToArray();
+
+    // Saved searches, a pinned plain note, a pinned sensitive note, and a plain and a sensitive recent note.
+    private async Task<IRenderedComponent<NotesPanel>> RenderAllSectionsAsync(string extraSettings = "")
+    {
+        data.WriteNote("Plan", "p");
+        data.WriteNote("Ideas", "i");
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteSensitive("Secret", "x");
+        data.WriteSensitive("Diary", "v");
+        data.WritePinned("Plan", "Secret");
+        data.WriteRecent("Ideas", "Diary");
+        data.WriteFile(
+            SettingsStore.FileName,
+            "{\"savedSearches\":[{\"name\":\"Work\",\"query\":\"#work\"}]" + extraSettings + "}");
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find("ul.recent-notes")), Wait);
+        return cut;
+    }
+
+    // Checks one row icon: an inline, hidden, uncolored-by-itself svg with no text, title or id, of the given shape.
+    private static void AssertRowIcon(IElement button, string shape)
+    {
+        IElement icon = button.FirstElementChild!;
+        Assert.Equal("svg", icon.LocalName);
+        Assert.True(icon.ClassList.Contains("row-icon"));
+        Assert.Single(button.QuerySelectorAll("svg.row-icon"));
+        Assert.Equal("true", icon.GetAttribute("aria-hidden"));
+        Assert.Equal("false", icon.GetAttribute("focusable"));
+        Assert.Equal("currentColor", icon.GetAttribute("stroke"));
+        Assert.Null(icon.GetAttribute("id"));
+        Assert.Empty(icon.QuerySelectorAll("title"));
+        Assert.Equal(string.Empty, icon.TextContent);
+        Assert.Empty(icon.QuerySelectorAll("[id]"));
+        string kind = icon.QuerySelector("circle") is not null ? "magnifier" : icon.QuerySelector("rect") is not null ? "lock" : "page";
+        Assert.Equal(shape, kind);
+    }
+
+    // 696 AC-1: every saved search and note row starts with one decorative icon: a magnifier, a page, a lock; the
+    // buttons' text, title, aria-current and the rows' children are unchanged.
+    [Fact]
+    public async Task Rows_StartWithIcon_TextUnchanged()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderAllSectionsAsync();
+
+        IElement search = cut.Find("button.saved-search");
+        AssertRowIcon(search, "magnifier");
+        Assert.Equal("Work", search.TextContent);
+        Assert.Equal("#work", search.GetAttribute("title"));
+
+        IElement[] pinned = cut.FindAll("ul.pinned-notes button.name").ToArray();
+        AssertRowIcon(pinned[0], "page");
+        AssertRowIcon(pinned[1], "lock");
+        Assert.Equal(["Plan", "Secret"], pinned.Select(b => b.TextContent).ToArray());
+        Assert.Equal(["Plan", "Secret"], pinned.Select(b => b.GetAttribute("title")!).ToArray());
+        Assert.Equal(
+            ["name", "pin-icon", "locked"],
+            cut.FindAll("ul.pinned-notes li.note")[1].Children.Select(c => c.ClassList.First()).ToArray());
+
+        IElement[] recent = cut.FindAll("ul.recent-notes button.name").ToArray();
+        AssertRowIcon(recent[0], "page");
+        AssertRowIcon(recent[1], "lock");
+        Assert.Equal(["Ideas", "Diary"], recent.Select(b => b.TextContent).ToArray());
+        Assert.Equal(["name"], cut.FindAll("ul.recent-notes li.note")[0].Children.Select(c => c.ClassList.First()).ToArray());
+        Assert.Equal(["name", "locked"], cut.FindAll("ul.recent-notes li.note")[1].Children.Select(c => c.ClassList.First()).ToArray());
+        Assert.All(pinned.Concat(recent), b => Assert.Null(b.GetAttribute("aria-current")));
+    }
+
+    // 696 AC-1: the open note's row keeps aria-current with its icon in front.
+    [Fact]
+    public async Task OpenRow_KeepsAriaCurrent_WithIcon()
+    {
+        data.WriteNote("Plan", "p");
+        data.WriteRecent("Plan");
+        await data.RefreshAsync();
+
+        IRenderedComponent<NotesPanel> cut = data.Bunit.Render<NotesPanel>(p => p.Add(n => n.OpenName, "Plan"));
+
+        IElement button = cut.Find("ul.recent-notes button.name");
+        Assert.Equal("page", button.GetAttribute("aria-current"));
+        AssertRowIcon(button, "page");
+        Assert.Equal("Plan", button.TextContent);
+    }
+
+    // 696 AC-2: each section with entries has a grey h2 whose only child is its fold button, open and pointing at its
+    // mounted body; the Recent body holds the list.
+    [Fact]
+    public async Task Sections_HaveFoldHeadings()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderAllSectionsAsync();
+
+        IElement[] heads = cut.FindAll("h2.section-head").ToArray();
+        Assert.Equal(3, heads.Length);
+        string[] labels = ["Saved searches", "Pinned", "Recent"];
+        for (int i = 0; i < heads.Length; i++)
+        {
+            IElement button = Assert.Single(heads[i].Children);
+            Assert.Equal("button", button.LocalName);
+            Assert.True(button.ClassList.Contains("section-fold"));
+            Assert.Equal("button", button.GetAttribute("type"));
+            Assert.Equal(labels[i], button.TextContent);
+            Assert.Equal("true", button.GetAttribute("aria-expanded"));
+            Assert.Equal(SectionIds[i], button.GetAttribute("aria-controls"));
+            IElement chevron = Assert.Single(button.QuerySelectorAll("svg"));
+            Assert.Equal("true", chevron.GetAttribute("aria-hidden"));
+            IElement body = cut.Find("#" + SectionIds[i]);
+            Assert.False(body.HasAttribute("hidden"));
+        }
+
+        Assert.Equal("ul", cut.Find("#sidebar-saved-searches").LocalName);
+        Assert.True(cut.Find("#sidebar-pinned").ClassList.Contains("pinned-notes"));
+        Assert.NotNull(cut.Find("#sidebar-recent").QuerySelector("ul.recent-notes"));
+    }
+
+    // 696 AC-2: no saved searches and no pinned rows: only Recent has a heading, and its body holds the empty line;
+    // with no notes at all there is no heading.
+    [Fact]
+    public async Task Sections_NothingToShow_NoHeading()
+    {
+        data.WriteNote("Plan", "p");
+
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+
+        Assert.Equal(["Recent"], cut.FindAll("button.section-fold").Select(b => b.TextContent).ToArray());
+        Assert.NotNull(cut.Find("#sidebar-recent").QuerySelector("p.recent-empty"));
+
+        using DesktopFixture empty = new();
+        IRenderedComponent<NotesPanel> none = await empty.RenderAsync<NotesPanel>();
+        Assert.Equal("No notes yet", none.Find("p.grey").TextContent);
+        Assert.Empty(none.FindAll("h2"));
+    }
+
+    // 696 AC-3, AC-4: a click folds only its section (hidden, still mounted) and saves the folded set with the other
+    // properties kept; a second click opens it again.
+    [Fact]
+    public async Task Fold_Click_HidesOnlyThatBody_SavesIt()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderAllSectionsAsync();
+
+        await StaleClick.ClickAsync(cut, FoldSelector("sidebar-pinned"));
+
+        cut.WaitForAssertion(() => Assert.Equal("false", cut.Find(FoldSelector("sidebar-pinned")).GetAttribute("aria-expanded")), Wait);
+        Assert.True(cut.Find("#sidebar-pinned").HasAttribute("hidden"));
+        Assert.Equal(2, cut.FindAll("#sidebar-pinned li.note").Count);
+        Assert.False(cut.Find("#sidebar-saved-searches").HasAttribute("hidden"));
+        Assert.False(cut.Find("#sidebar-recent").HasAttribute("hidden"));
+        Assert.Equal("true", cut.Find(FoldSelector("sidebar-recent")).GetAttribute("aria-expanded"));
+        Assert.Equal(["pinned"], StoredFolds());
+        Assert.Equal("Work", Assert.Single(new SettingsStore(data.Root).ReadSavedSearches()).Name);
+
+        await StaleClick.ClickAsync(cut, FoldSelector("sidebar-saved-searches"));
+        await StaleClick.ClickAsync(cut, FoldSelector("sidebar-recent"));
+
+        cut.WaitForAssertion(() => Assert.True(cut.Find("#sidebar-recent").HasAttribute("hidden")), Wait);
+        Assert.True(cut.Find("#sidebar-saved-searches").HasAttribute("hidden"));
+        Assert.NotNull(cut.Find("#sidebar-recent").QuerySelector("ul.recent-notes"));
+        Assert.Equal(["saved-searches", "pinned", "recent"], StoredFolds());
+
+        await StaleClick.ClickAsync(cut, FoldSelector("sidebar-pinned"));
+
+        cut.WaitForAssertion(() => Assert.False(cut.Find("#sidebar-pinned").HasAttribute("hidden")), Wait);
+        Assert.Equal("true", cut.Find(FoldSelector("sidebar-pinned")).GetAttribute("aria-expanded"));
+        Assert.Equal(["saved-searches", "recent"], StoredFolds());
+    }
+
+    // 696 AC-4: toggles made one right after another (the second while the first save may still run) end with the
+    // file holding the last state.
+    [Fact]
+    public async Task Fold_QuickToggles_FileEndsWithLastState()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderAllSectionsAsync();
+
+        Task first = StaleClick.ClickAsync(cut, FoldSelector("sidebar-pinned"));
+        Task second = StaleClick.ClickAsync(cut, FoldSelector("sidebar-recent"));
+        Task third = StaleClick.ClickAsync(cut, FoldSelector("sidebar-saved-searches"));
+        await Task.WhenAll(first, second, third).WaitAsync(Wait);
+
+        cut.WaitForAssertion(() => Assert.All(SectionIds, id => Assert.True(cut.Find("#" + id).HasAttribute("hidden"))), Wait);
+        Assert.Equal(["saved-searches", "pinned", "recent"], StoredFolds());
+    }
+
+    // 696 AC-5: a new panel shows the stored folds.
+    [Fact]
+    public async Task Fold_StoredFolds_RenderFolded()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderAllSectionsAsync(",\"sidebarFolds\":[\"pinned\"]");
+
+        cut.WaitForAssertion(() => Assert.Equal("false", cut.Find(FoldSelector("sidebar-pinned")).GetAttribute("aria-expanded")), Wait);
+        Assert.True(cut.Find("#sidebar-pinned").HasAttribute("hidden"));
+        Assert.Equal("true", cut.Find(FoldSelector("sidebar-saved-searches")).GetAttribute("aria-expanded"));
+        Assert.Equal("true", cut.Find(FoldSelector("sidebar-recent")).GetAttribute("aria-expanded"));
+
+        // Read once: a later change of the file and a refresh leave the panel's folds as they are.
+        data.WriteFile(SettingsStore.FileName, "{\"sidebarFolds\":[\"recent\"]}");
+        await data.State!.Refresh();
+        await data.State.ReloadsSettled().WaitAsync(Wait);
+        await cut.InvokeAsync(() => { });
+        Assert.Equal("false", cut.Find(FoldSelector("sidebar-pinned")).GetAttribute("aria-expanded"));
+        Assert.Equal("true", cut.Find(FoldSelector("sidebar-recent")).GetAttribute("aria-expanded"));
+    }
+
+    // 696 AC-5: a missing, broken or key-less settings.json leaves every section open.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not json")]
+    [InlineData("{\"sidebarFolds\":5}")]
+    [InlineData("{}")]
+    public async Task Fold_NoStoredFolds_AllOpen(string? settings)
+    {
+        data.WriteNote("Plan", "p");
+        data.WritePinned("Plan");
+        data.WriteNote("Ideas", "i");
+        data.WriteRecent("Ideas");
+        if (settings is not null)
+        {
+            data.WriteFile(SettingsStore.FileName, settings);
+        }
+
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find("ul.recent-notes")), Wait);
+        Assert.Equal(2, cut.FindAll("button.section-fold").Count);
+        Assert.All(cut.FindAll("button.section-fold"), b => Assert.Equal("true", b.GetAttribute("aria-expanded")));
+        Assert.All(cut.FindAll(".notes [hidden]"), e => Assert.Fail("hidden: " + e.Id));
+    }
+
+    // 696 AC-6: a failed save shows the red line and keeps the fold on screen; the next successful save clears it.
+    [Fact]
+    public async Task Fold_SaveFails_RedLine_KeepsFold_NextSaveClears()
+    {
+        data.WriteNote("Plan", "p");
+        data.WritePinned("Plan");
+        data.WriteNote("Ideas", "i");
+        data.WriteRecent("Ideas");
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5}");
+        byte[] before = File.ReadAllBytes(SettingsPath);
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        _ = Bar;
+
+        await StaleClick.ClickAsync(cut, FoldSelector("sidebar-pinned"));
+
+        Bar.WaitForAssertion(() => Assert.Equal("Can't save the sidebar sections.", data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
+        Assert.True(Bar.Find(".main-status").ClassList.Contains("red"));
+        Assert.Equal("false", cut.Find(FoldSelector("sidebar-pinned")).GetAttribute("aria-expanded"));
+        Assert.True(cut.Find("#sidebar-pinned").HasAttribute("hidden"));
+        Assert.Equal(before, File.ReadAllBytes(SettingsPath));
+
+        data.WriteFile(SettingsStore.FileName, "{}");
+        await StaleClick.ClickAsync(cut, FoldSelector("sidebar-recent"));
+
+        Bar.WaitForAssertion(() => Assert.Equal(string.Empty, data.StatusBar.Text), Wait);
+        Assert.Equal(["pinned", "recent"], StoredFolds());
+    }
 }

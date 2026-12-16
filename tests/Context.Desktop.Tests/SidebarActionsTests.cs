@@ -80,4 +80,74 @@ public sealed class SidebarActionsTests : IDisposable
 
         Assert.Equal(SidebarLayout.Default, await data.State!.SidebarSetting());
     }
+
+    // 696 AC-4: a fold save answers Done with no text, stores exactly the folded ids and keeps the other properties.
+    [Fact]
+    public async Task SetSidebarFolds_Done_StoresIt_KeepsOthers()
+    {
+        data.WriteFile(
+            SettingsStore.FileName,
+            "{\"sidebars\":{\"left\":{\"width\":300,\"collapsed\":false},\"right\":{\"width\":280,\"collapsed\":true}},"
+            + "\"savedSearches\":[{\"name\":\"Work\",\"query\":\"#work\"}]}");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.SetSidebarFolds([SidebarSection.Recent, SidebarSection.Pinned]);
+
+        Assert.Equal((ActionKind.Done, ActionReason.None, string.Empty), (result.Kind, result.Reason, result.Text));
+        Assert.Equal(
+            [SidebarSection.Pinned, SidebarSection.Recent],
+            new SettingsStore(data.Root).ReadSidebarFolds().Order().ToArray());
+        Assert.Equal(new SidebarLayout(300, false, 280, true), new SettingsStore(data.Root).ReadSidebars());
+        Assert.Equal("Work", Assert.Single(new SettingsStore(data.Root).ReadSavedSearches()).Name);
+    }
+
+    // 696 AC-6: a broken file is Failed and an over-64-KiB result Refused, both with SidebarFoldsNotSavedText and
+    // nothing written.
+    [Theory]
+    [InlineData("broken", nameof(ActionKind.Failed))]
+    [InlineData("large", nameof(ActionKind.Refused))]
+    public async Task SetSidebarFolds_NotSaved_RefusedOrFailed_Unchanged(string state, string kind)
+    {
+        data.WriteFile(
+            SettingsStore.FileName,
+            state == "broken" ? "{\"savedSearches\":5}" : "{\"padding\":\"" + new string('x', 65_516) + "\"}");
+        byte[] before = File.ReadAllBytes(SettingsPath);
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.SetSidebarFolds([SidebarSection.SavedSearches, SidebarSection.Pinned, SidebarSection.Recent]);
+
+        Assert.Equal((kind, DesktopActions.SidebarFoldsNotSavedText), (result.Kind.ToString(), result.Text));
+        Assert.Equal("Can't save the sidebar sections.", DesktopActions.SidebarFoldsNotSavedText);
+        Assert.Equal(before, File.ReadAllBytes(SettingsPath));
+    }
+
+    // 696 AC-5: SidebarFolds never throws; a missing, broken or unreadable file, or no key, folds nothing.
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("{\"sidebarFolds\":[\"pinned\",\"recent\"]}", "Pinned,Recent")]
+    [InlineData("{\"sidebarFolds\":5}", "")]
+    [InlineData("{}", "")]
+    [InlineData("not json", "")]
+    [InlineData("[1]", "")]
+    public async Task SidebarFolds_SavedOrNone(string? settings, string expected)
+    {
+        if (settings is not null)
+        {
+            data.WriteFile(SettingsStore.FileName, settings);
+        }
+
+        data.CreateState();
+
+        Assert.Equal(expected, string.Join(",", (await data.State!.SidebarFolds()).Order()));
+    }
+
+    // 696 AC-5: a folder in place of settings.json folds nothing.
+    [Fact]
+    public async Task SidebarFolds_Folder_IsNone()
+    {
+        Directory.CreateDirectory(SettingsPath);
+        data.CreateState();
+
+        Assert.Empty(await data.State!.SidebarFolds());
+    }
 }

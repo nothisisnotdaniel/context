@@ -3059,6 +3059,63 @@ nav.saved-searches ul {
     margin: 0 0 8px;
 }
 
+/* 696: each saved search and note row starts with a small grey icon (magnifier, page, or lock for a sensitive note);
+   the label sits in its own item, so a long name is still cut with an ellipsis and a subpage's parent keeps its margin. */
+.note-list .note .name,
+.saved-search-row .saved-search {
+    align-items: center;
+    display: flex;
+    gap: 6px;
+}
+
+.row-icon {
+    color: var(--grey);
+    flex: none;
+    height: 16px;
+    width: 16px;
+}
+
+.row-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 696: the sidebar's section headings (Saved searches, Pinned, Recent) are the small grey h2 label; the whole label is
+   a button that folds its section, with a chevron that turns when the section is folded. */
+.notes .section-head {
+    margin: 8px 0 4px;
+}
+
+.section-fold {
+    align-items: center;
+    background: none;
+    border: none;
+    border-radius: 4px;
+    color: inherit;
+    cursor: pointer;
+    display: inline-flex;
+    font: inherit;
+    gap: 4px;
+    letter-spacing: inherit;
+    padding: 0;
+    text-transform: inherit;
+}
+
+.section-fold:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+.section-fold .fold-chevron {
+    flex: none;
+}
+
+.section-fold[aria-expanded="false"] .fold-chevron {
+    transform: rotate(-90deg);
+}
+
 /* 285: the Search page in place of the note area. Per text hit: the note name, its grey type and date on one line,
    then the matching line with the match marked; every piece is isolated so its text can't reorder the others. */
 .search-panel .search-hits li {
