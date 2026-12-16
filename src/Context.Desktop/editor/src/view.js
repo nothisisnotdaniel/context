@@ -1970,6 +1970,228 @@ function decisionPlugin(editor) {
   });
 }
 
+// Job 689: a Copy button after every inline code span outside code blocks. A span is one maximal run of adjacent text
+// with the code mark in one textblock, whatever other marks it carries. The button is a widget decoration (it is
+// never part of the document), copies the span's text through copyText and is hidden by CSS until the pointer is over
+// the span or the button, the caret is strictly inside the span, or the button has focus. Tab with the caret strictly
+// inside a span moves focus to its button (inlineCodeTab, in front of the outline keys and editorKeys).
+const inlineCodeCopyKey = new PluginKey("inlineCodeCopy");
+const InlineCodeCopyAttrs = Object.freeze({
+  type: "button", class: "inline-code-copy", "aria-label": "Copy code", title: "Copy", contentEditable: "false",
+  text: "Copy",
+});
+const InlineCodeCopySpec = Object.freeze({ side: 1, ignoreSelection: true });
+// The widget position (getPos) of every drawn inline code Copy button.
+const inlineCodeCopyPos = new WeakMap();
+
+function isCodeText(node) {
+  return node !== null && node !== undefined && node.isText && node.marks.some(mark => mark.type === schema.marks.code);
+}
+
+// The inline code spans of a textblock whose content starts at start: [{ from, to, text, offset }], offset being the
+// span's end in the textblock's text (where its widget goes).
+function textblockSpans(node, start) {
+  const spans = [];
+  let span = null;
+  node.forEach((child, offset) => {
+    if (!isCodeText(child)) {
+      span = null;
+      return;
+    }
+    if (span === null) {
+      span = { from: start + offset, to: start + offset, text: "", offset };
+      spans.push(span);
+    }
+    span.text += child.text;
+    span.to = start + offset + child.nodeSize;
+    span.offset = offset + child.nodeSize;
+  });
+  return spans;
+}
+
+// Every inline code span of doc outside code blocks, in document order.
+function inlineCodeSpans(doc) {
+  const spans = [];
+  doc.descendants((node, pos) => {
+    if (node.type.spec.code) {
+      return false;
+    }
+    if (!node.isTextblock) {
+      return true;
+    }
+    spans.push(...textblockSpans(node, pos + 1));
+    return false;
+  });
+  return spans;
+}
+
+// The span the collapsed caret is strictly inside (code-marked text on both sides of it), or null.
+function caretCodeSpan(state) {
+  const selection = state.selection;
+  if (!(selection instanceof TextSelection) || !selection.empty) {
+    return null;
+  }
+  const $pos = selection.$from;
+  if (!isCodeText($pos.nodeBefore) || !isCodeText($pos.nodeAfter)) {
+    return null;
+  }
+  return textblockSpans($pos.parent, $pos.start()).find(s => s.from < selection.from && selection.from < s.to) || null;
+}
+
+// Tab with the caret strictly inside an inline code span: handled, and with a view the span's Copy button takes the
+// focus. The document and the selection stay as they are. Anywhere else the key goes on to the next binding.
+function inlineCodeTab(state, dispatch, view) {
+  const span = caretCodeSpan(state);
+  if (span === null) {
+    return false;
+  }
+  if (dispatch && view) {
+    const button = inlineCodeCopyButton(view, span.to);
+    if (button !== null) {
+      button.focus();
+    }
+  }
+  return true;
+}
+
+function widgetPos(button) {
+  const getPos = inlineCodeCopyPos.get(button);
+  try {
+    return typeof getPos === "function" ? getPos() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function inlineCodeCopyButton(view, end) {
+  for (const button of view.dom.querySelectorAll("button.inline-code-copy")) {
+    if (widgetPos(button) === end) {
+      return button;
+    }
+  }
+  return null;
+}
+
+// The Copy button widget: a click, Enter or Space copies the span's current text (a value, never markup) and changes
+// only the button's label; Tab, Shift-Tab and Escape give the focus back to the editor with its selection, and Escape
+// stops here, so focus mode's Escape does not run.
+function inlineCodeCopyWidget(view, getPos) {
+  const attrs = InlineCodeCopyAttrs;
+  const button = document.createElement("button");
+  button.type = attrs.type;
+  button.className = attrs.class;
+  button.setAttribute("aria-label", attrs["aria-label"]);
+  button.title = attrs.title;
+  button.contentEditable = attrs.contentEditable;
+  button.textContent = attrs.text;
+  inlineCodeCopyPos.set(button, getPos);
+  const reset = () => {
+    button.textContent = attrs.text;
+  };
+  const copy = () => {
+    const end = widgetPos(button);
+    const span = inlineCodeCopyKey.getState(view.state).spans.find(s => s.to === end);
+    if (!span) {
+      return;
+    }
+    copyText(span.text, { writeText: clipboardWrite(), execCopy: copyThroughSelection }).then(label => {
+      button.textContent = label;
+    });
+  };
+  button.addEventListener("mousedown", event => event.preventDefault());
+  button.addEventListener("click", event => {
+    event.preventDefault();
+    copy();
+  });
+  button.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      copy();
+    } else if (event.key === "Tab" || event.key === "Escape" || event.key === "Esc") {
+      event.preventDefault();
+      event.stopPropagation();
+      view.focus();
+    }
+  });
+  button.addEventListener("mouseleave", reset);
+  button.addEventListener("blur", reset);
+  return button;
+}
+
+// The plugin state of doc: the spans and their widgets.
+function inlineCodeCopyState(doc) {
+  const spans = inlineCodeSpans(doc);
+  const decorations = spans.map(span => Decoration.widget(span.to, inlineCodeCopyWidget,
+    { ...InlineCodeCopySpec, stopEvent: () => true, key: "inline-code-copy" }));
+  return { spans, set: DecorationSet.create(doc, decorations) };
+}
+
+// The span end under a mouseover target (inside a code element of the editor, outside code blocks), or null.
+function hoveredSpanEnd(view, target) {
+  const code = target && typeof target.closest === "function" ? target.closest("code") : null;
+  if (code === null || !view.dom.contains(code) || code.closest("pre") !== null) {
+    return null;
+  }
+  try {
+    const pos = view.posAtDOM(code, 0);
+    const span = inlineCodeCopyKey.getState(view.state).spans.find(s => s.from <= pos && pos < s.to);
+    return span ? span.to : null;
+  } catch {
+    return null;
+  }
+}
+
+function inlineCodeCopyPlugin() {
+  let hover = null;
+  // Class "shown" on the buttons of the hovered span and the span holding the caret (only the buttons' DOM changes).
+  const show = view => {
+    const caret = caretCodeSpan(view.state);
+    for (const button of view.dom.querySelectorAll("button.inline-code-copy")) {
+      const end = widgetPos(button);
+      button.classList.toggle("shown", end !== undefined && ((caret !== null && caret.to === end) || hover === end));
+    }
+  };
+  return new Plugin({
+    key: inlineCodeCopyKey,
+    state: {
+      init(config, state) { return inlineCodeCopyState(state.doc); },
+      apply(tr, value, oldState, newState) { return tr.docChanged ? inlineCodeCopyState(newState.doc) : value; },
+    },
+    props: {
+      decorations(state) { return inlineCodeCopyKey.getState(state).set; },
+      handleDOMEvents: {
+        mouseover(view, event) {
+          const end = hoveredSpanEnd(view, event.target);
+          if (end !== hover) {
+            hover = end;
+            show(view);
+          }
+          return false;
+        },
+        mouseleave(view) {
+          if (hover !== null) {
+            hover = null;
+            show(view);
+          }
+          return false;
+        },
+      },
+    },
+    view(view) {
+      show(view);
+      return {
+        update(next, prev) {
+          if (next.state.doc !== prev.doc) {
+            hover = null;
+          }
+          show(next);
+        },
+      };
+    },
+  });
+}
+
 // Job 380: the glossary decorations of doc: every known term outside code blocks and code marks, as an inline
 // span.glossary-term with its meanings as the native title. Code-marked runs become U+FFFC before matching, so a term
 // never matches into or out of one.
@@ -2499,10 +2721,11 @@ function chipEnter(dotnet) {
   };
 }
 
-// The page's key bindings, first to last (mount and the chipKeyJson hook share this order): chip Enter, the outline
-// keys in outline mode, the editor's own keys, baseKeymap.
+// The page's key bindings, first to last (mount and the chipKeyJson hook share this order): chip Enter, Tab inside
+// inline code (job 689), the outline keys in outline mode, the editor's own keys, baseKeymap.
 function pageKeymaps(dotnet, outlined) {
-  return [{ "Enter": chipEnter(dotnet) }, ...(outlined ? [outlineKeys()] : []), editorKeys(), baseKeymap];
+  return [{ "Enter": chipEnter(dotnet) }, { "Tab": inlineCodeTab }, ...(outlined ? [outlineKeys()] : []), editorKeys(),
+    baseKeymap];
 }
 
 // True for a tag, noteLink or mention node.
@@ -2637,6 +2860,51 @@ export function escapeStoppedJson(markdown, typed) {
   const state = typed === undefined ? marked.state : typeText(marked.state, marked.plugin, String(typed));
   const listOpen = pickerRange(state) !== null || moveRange(state) !== null;
   return JSON.stringify({ stopped: escapeUsed(state, "Escape", listOpen), listOpen, inCode: inCodeBlock(state) });
+}
+
+/**
+ * Test hook (job 689): the inline code Copy widgets of markdown in document order, as JSON: one { text, offset, side,
+ * ignoreSelection, attrs } per span, text being what the button copies, offset the widget's index in its textblock's
+ * text, side and ignoreSelection from the widget's spec and attrs the button's attributes and label. DOM-free.
+ */
+export function inlineCodeCopiesJson(markdown) {
+  const doc = parse(String(markdown));
+  const { spans, set } = inlineCodeCopyState(doc);
+  return JSON.stringify(set.find().map(decoration => {
+    const span = spans.find(s => s.to === decoration.from);
+    return {
+      text: span.text, offset: doc.resolve(decoration.from).parentOffset, side: decoration.spec.side,
+      ignoreSelection: decoration.spec.ignoreSelection, attrs: InlineCodeCopyAttrs,
+    };
+  }));
+}
+
+/**
+ * Test hook (job 689): key (Tab or Shift-Tab) on markdown with the ⟦ ⟧ selection, run as the page's keymaps do (Tab
+ * inside inline code first, then the outline keys when outline, editorKeys, baseKeymap). Returns JSON { handled, span
+ * (the index of the inline code span whose Copy button takes the focus, or null), markdown (written as an outline note
+ * is when outline), docChanges (transactions that changed the document), undoDepth }. DOM-free.
+ */
+export function inlineCodeTabJson(markdown, key, outline) {
+  const outlined = outline === true;
+  let state = markedState(markdown, outlined).state;
+  let docChanges = 0;
+  const dispatch = tr => {
+    docChanges += tr.docChanged ? 1 : 0;
+    state = state.applyTransaction(tr).state;
+  };
+  const name = String(key);
+  const caret = caretCodeSpan(state);
+  const ownTab = name === "Tab" && caret !== null;
+  noteKey(state, name, dispatch);
+  const commands = [name === "Tab" ? inlineCodeTab : null, ...(outlined ? [outlineKeys()[name]] : []),
+    editorKeys()[name], baseKeymap[name]].filter(Boolean);
+  const handled = commands.length > 0 && chainCommands(...commands)(state, dispatch);
+  const span = ownTab ? inlineCodeSpans(state.doc).findIndex(s => s.to === caret.to) : null;
+  return JSON.stringify({
+    handled, span, markdown: outlined ? serializeOutline(state.doc) : serialize(state.doc), docChanges,
+    undoDepth: undoDepth(state),
+  });
 }
 
 /**
@@ -3007,6 +3275,7 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       ...(outlined ? [outlinePlugin()] : []),
       ...pageKeymaps(dotnet, outlined).map(bindings => keymap(bindings)),
       decisionPlugin(editor),
+      inlineCodeCopyPlugin(),
       decisionPicker(editor),
       glossaryPlugin(editor),
       collapsePlugin(collapsed),

@@ -613,7 +613,12 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain(".editor-host:focus", css, StringComparison.Ordinal);
         Assert.DoesNotContain(CssSelectors(css), IsEditorFocusSelector);
         Assert.Equal(
-            [".note-editor-body .chip:focus-visible", ".note-editor-body button.decision-copy:focus-visible"],
+            [
+                ".note-editor-body .chip:focus-visible",
+                ".note-editor-body button.decision-copy:focus-visible",
+                ".note-editor-body button.inline-code-copy:focus",
+                ".note-editor-body button.inline-code-copy:focus-visible",
+            ],
             CssSelectors(editorCss).Where(IsEditorFocusSelector));
 
         int media = css.IndexOf("@media (prefers-color-scheme: dark)", StringComparison.Ordinal);
