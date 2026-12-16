@@ -18,7 +18,7 @@ public sealed class CollapseBundleTests : IClassFixture<EditorBundle>
 
     private sealed record Result(
         bool[] Handled, string Markdown, string[] Collapsed, string[] Parents, string Caret, bool Dirty, int Changes,
-        string[] Reported);
+        string[] Reported, bool Hidden);
 
     // Runs keys on markdown (⟦ marks the caret, ⟧ the selection's end) opened with the collapsed paths.
     private Result Run(string markdown, string[] collapsed, string[] keys, bool outline = false)
@@ -37,7 +37,8 @@ public sealed class CollapseBundleTests : IClassFixture<EditorBundle>
             root.GetProperty("caret").GetString()!,
             root.GetProperty("dirty").GetBoolean(),
             root.GetProperty("changes").GetInt32(),
-            Strings("reported"));
+            Strings("reported"),
+            root.GetProperty("hidden").GetBoolean());
     }
 
     // AC-1: only an item of a bullet list that holds a nested list has sub-items (a parent); a task item counts, an
@@ -288,6 +289,134 @@ public sealed class CollapseBundleTests : IClassFixture<EditorBundle>
         {
             Assert.Equal(Paths(expected), Assert.Single(raised));
         }
+    }
+
+    // Job 693 tests: Plan opened with 0.0 collapsed; paths 0.0.0 is "a", 0.0.1.0.0 "b", 0.0.1.1.0 "c", 0.1.0 "d".
+
+    // Job 693 AC-1: a caret move forward into hidden sub-items skips them to the next visible text.
+    [Fact]
+    public void CaretForward_IntoHiddenItems_SkipsThem()
+    {
+        Result result = Run(Plan, ["0.0"], ["caret:0.0.1.0.0"]);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal("- a\n  - b\n  - c\n- ⟦d\n", result.Caret);
+        Assert.False(result.Hidden);
+        Assert.Equal(["0.0"], result.Collapsed);
+        Assert.False(result.Dirty);
+        Assert.Empty(result.Reported);
+    }
+
+    // Job 693 AC-2: a caret move backward into hidden sub-items lands at the end of the collapsed item's text.
+    [Fact]
+    public void CaretBackward_IntoHiddenItems_LandsAtItem()
+    {
+        Result result = Run("- a\n  - b\n  - c\n- ⟦d\n", ["0.0"], ["caretEnd:0.0.1.1.0"]);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal("- a⟦\n  - b\n  - c\n- d\n", result.Caret);
+        Assert.False(result.Hidden);
+        Assert.Equal(["0.0"], result.Collapsed);
+        Assert.Empty(result.Reported);
+    }
+
+    // Job 693 AC-3: with no visible text after the collapsed item, a forward move goes to the item.
+    [Fact]
+    public void CaretForward_NothingAfter_LandsAtItem()
+    {
+        Result result = Run("- a⟦\n  - b\n", ["0.0"], ["caret:0.0.1.0.0"]);
+
+        Assert.Equal("- a⟦\n  - b\n", result.Caret);
+        Assert.False(result.Hidden);
+        Assert.Equal(["0.0"], result.Collapsed);
+    }
+
+    // Job 693 AC-4: nested collapsed items skip as the outermost one; both stay collapsed.
+    [Fact]
+    public void CaretForward_NestedCollapsed_UsesOutermost()
+    {
+        Result result = Run("- a⟦\n  - b\n    - c\n- d\n", ["0.0", "0.0.1.0"], ["caret:0.0.1.0.1.0.0"]);
+
+        Assert.Equal("- a\n  - b\n    - c\n- ⟦d\n", result.Caret);
+        Assert.False(result.Hidden);
+        Assert.Equal(["0.0", "0.0.1.0"], result.Collapsed);
+        Assert.Empty(result.Reported);
+    }
+
+    // Job 693 AC-5: a jump into hidden sub-items expands the item (one OnCollapsed, no doc change); a jump to visible
+    // text changes nothing.
+    [Fact]
+    public void Jump_IntoHiddenItems_Reveals()
+    {
+        Result result = Run(Plan, ["0.0"], ["reveal:0.0.1.1.0"]);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal("- a\n  - b\n  - ⟦c\n- d\n", result.Caret);
+        Assert.Empty(result.Collapsed);
+        Assert.False(result.Hidden);
+        Assert.Equal(["OnCollapsed []"], result.Reported);
+        Assert.False(result.Dirty);
+
+        Result visible = Run(Plan, ["0.0"], ["reveal:0.1.0"]);
+        Assert.Equal("- a\n  - b\n  - c\n- ⟦d\n", visible.Caret);
+        Assert.Equal(["0.0"], visible.Collapsed);
+        Assert.Empty(visible.Reported);
+    }
+
+    // Job 693 AC-5: a jump into nested collapsed items expands both.
+    [Fact]
+    public void Jump_IntoNestedCollapsed_RevealsAll()
+    {
+        Result result = Run("- a⟦\n  - b\n    - c\n- d\n", ["0.0", "0.0.1.0"], ["reveal:0.0.1.0.1.0.0"]);
+
+        Assert.Empty(result.Collapsed);
+        Assert.False(result.Hidden);
+        Assert.Equal(["OnCollapsed []"], result.Reported);
+    }
+
+    // Job 693 AC-6: an undo that puts the caret into hidden sub-items expands the item.
+    [Fact]
+    public void Undo_IntoHiddenItems_Reveals()
+    {
+        Result result = Run("- a\n  - b⟦\n- d\n", [], ["type:x", "caret:0.1.0", "toggle:0.0", "Mod-z"]);
+
+        Assert.Equal([true, true, true, true], result.Handled);
+        Assert.Empty(result.Collapsed);
+        Assert.Equal("- a\n  - b⟦\n- d\n", result.Caret);
+        Assert.False(result.Hidden);
+        Assert.Equal("- a\n  - b\n- d\n", result.Markdown);
+    }
+
+    // Job 693 AC-7: a range keeps its visible anchor; its head skips the hidden sub-items.
+    [Fact]
+    public void Extend_IntoHiddenItems_KeepsVisibleAnchor()
+    {
+        Result result = Run("- ⟦a\n  - b\n  - c\n- d\n", ["0.0"], ["extend:0.0.1.0.0"]);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal("- a\n  - b\n  - c\n- ⟦d\n", result.Caret);
+        Assert.False(result.Hidden);
+        Assert.Equal(["0.0"], result.Collapsed);
+
+        // Typing over the range replaces everything from the start of "a" to the start of "d": the anchor stayed.
+        Result typed = Run("- ⟦a\n  - b\n  - c\n- d\n", ["0.0"], ["extend:0.0.1.0.0", "type:z"]);
+        Assert.Equal("- zd\n", typed.Markdown);
+    }
+
+    // Job 693 AC-8: select-all with collapsed items changes nothing in them; with nothing collapsed the caret goes
+    // into the sub-items.
+    [Fact]
+    public void SelectAll_AndUncollapsed_Unchanged()
+    {
+        Result all = Run("- a⟦\n  - b\n", ["0.0"], ["Mod-a"]);
+        Assert.Equal([true], all.Handled);
+        Assert.Equal(["0.0"], all.Collapsed);
+        Assert.Empty(all.Reported);
+
+        Result open = Run(Plan, [], ["caret:0.0.1.0.0"]);
+        Assert.Equal("- a\n  - ⟦b\n  - c\n- d\n", open.Caret);
+        Assert.False(open.Hidden);
+        Assert.Empty(open.Collapsed);
     }
 
     private static string[] Paths(string joined) => joined.Length == 0 ? [] : joined.Split(',');

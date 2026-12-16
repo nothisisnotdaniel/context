@@ -127,6 +127,19 @@ once with the sorted JSON array. Jint test hooks: `collapseJson(markdown, collap
 `outlineKeySequenceMarkdown`, plus `toggle:<path>`; `{handled, markdown, collapsed, parents, caret, dirty, changes,
 reported}`) and `listItemViewTest`.
 
+Job 693: the selection never ends inside hidden sub-items (`collapsePlugin`'s `appendTransaction`, `collapseAppend`,
+which runs after a transaction that set the selection or changed the doc). `hiddenBy(state, pos)` is the outermost
+collapsed item whose nested list strictly holds `pos`. A selection-only move that lands there skips it: a head that
+moved forward goes to the first text position after the item that no collapsed item hides, else (or when there is
+none) to the end of the item's first block; a hidden anchor of a `TextSelection` goes to the same place, a visible
+one stays. A jump (`jumpTransaction(state, pos)`: caret, the `collapseRevealKey` meta, `scrollIntoView`; used by
+`scrollToHeading`, `scrollToLine` and `scrollToDecision`) or any doc change (an edit, undo, redo) that lands there
+expands every collapsed item hiding `from` or `to` instead, in one `{expand: [positions]}` meta transaction (no undo
+step, the note stays clean, one `OnCollapsed`). An `AllSelection` is left alone. `collapseJson` also takes
+`caret:<path>` and `caretEnd:<path>` (a selection-only move to the start / end of the textblock at path),
+`extend:<path>` (keeps the anchor, head to that textblock's start) and `reveal:<path>` (through `jumpTransaction`),
+each handled when its path names a textblock, and returns `hidden` (the selection's `from` or `to` is hidden).
+
 ## Escape and focus mode
 
 Job 659: an Escape the editor uses itself stops at the editor (`event.stopPropagation()`), so the page's focus-mode
