@@ -5696,7 +5696,7 @@ internal sealed class DesktopActions
         AttachmentDeleteKind deleted = attachments.DeleteUnused(reference, src);
         string text = deleted switch
         {
-            AttachmentDeleteKind.Deleted => ImageDeletedText(shown),
+            AttachmentDeleteKind.Deleted => ImageDeletedText(DesktopText.OneLine(shown)),
             AttachmentDeleteKind.InUse => ImageFileInUseText,
             _ => ImageFileKeptText,
         };
