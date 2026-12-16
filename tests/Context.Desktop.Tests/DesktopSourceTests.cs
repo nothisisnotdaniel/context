@@ -24,11 +24,11 @@ public sealed class DesktopSourceTests
     // 179: InboxTriage.Snooze; InboxTriage.Remove is checked on its own (Sources_CallInboxTriageWritesOnlyInDesktopActions),
     // since components remove from their own lists. 201: NoteTodos.Complete (matched by Complete). 217: SettingsStore.SaveOutlook.
     // 286: SettingsStore.SaveMailDigest. 287: TodoStore.Tie. 657: TodoStore.SetActive, TodoStore.SetPriority.
-    // 662: LogseqImport.ImportGraph.
+    // 662: LogseqImport.ImportGraph. 691: NoteAttachments.DeleteUnused.
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*RestoreVersion\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -1251,6 +1251,21 @@ public sealed class DesktopSourceTests
         }
     }
 
+    // 691 AC-9: Main.razor calls Actions.DeleteImage once, from DeleteImageConfirmed, which only the image delete
+    // question's OnConfirm binds (and Razor_CallsActionsOnlyFromEventHandlers checks no other method calls it).
+    [Fact]
+    public void Main_DeleteImage_OnlyFromConfirm()
+    {
+        string main = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "Main.razor"));
+        Assert.Single(Regex.Matches(main, @"Actions\.DeleteImage\("));
+        Assert.Single(Regex.Matches(main, @"OnConfirm=""DeleteImageConfirmed"""));
+        int call = main.IndexOf("Actions.DeleteImage(", StringComparison.Ordinal);
+        int method = main.LastIndexOf("private async Task DeleteImageConfirmed(Confirmation confirmed)", call, StringComparison.Ordinal);
+        Assert.True(method >= 0);
+        Assert.DoesNotContain("\n    private ", main[method..call], StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Matches(main, @"\bDeleteImageConfirmed\b").Count);
+    }
+
     // AC-9: in .razor files every @code method that calls Actions. is bound by an event attribute in the same file,
     // is no lifecycle method and is called by no other method; no .cs file calls Actions.
     [Fact]
@@ -1618,7 +1633,12 @@ public sealed class DesktopSourceTests
         // 476: OnJournalBottom adds one. 587: OnCollapsed only raises CollapseChanged, and only for a valid list of
         // paths. 599: MoveTargets only reads through MoveTargetsSource (DesktopState.MoveTargets, List() only).
         // 583: OnTitleBar adds one; it only raises TitleBarChanged, and only for a layout TryParse accepts.
-        Assert.Equal(17, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 691: OnDeleteImage adds one; it only raises ImageDeleteAsked.
+        Assert.Equal(18, Regex.Matches(text, @"\[JSInvokable").Count);
+        Assert.Contains(
+            "public Task OnDeleteImage(string src, int pos) => ImageDeleteAsked?.Invoke(src, pos) ?? Task.CompletedTask;",
+            text,
+            StringComparison.Ordinal);
         Assert.Contains(
             "public Task OnTitleBar(string json) =>\n        TitleBarLayout.TryParse(json) is { } layout\n"
             + "            ? TitleBarChanged?.Invoke(layout) ?? Task.CompletedTask\n            : Task.CompletedTask;",
@@ -1694,7 +1714,7 @@ public sealed class DesktopSourceTests
 
     // 142 AC-5: Enter on a focused chip goes through a keydown handler in the source and in the committed bundle,
     // and the page still calls back only through OnTag, OnLink, (141) OnDirty, (156) OnPerson, (177) OnDrop and
-    // OnAttachment, (244) OnPasteLink, (354) OnWebLink and (587) OnCollapsed.
+    // OnAttachment, (244) OnPasteLink, (354) OnWebLink, (587) OnCollapsed and (691) OnDeleteImage.
     [Theory]
     [InlineData("editor/src/view.js")]
     [InlineData("wwwroot/editor/editor.js")]
@@ -1705,7 +1725,7 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"handleDOMEvents:\s*\{\s*(?://[^\n]*\n\s*)*keydown\(", text);
         Assert.Contains("opensChip", text, StringComparison.Ordinal);
         Assert.Equal(
-            ["DecisionPicks", "MoveTargets", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"],
+            ["DecisionPicks", "MoveTargets", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"],
             Regex.Matches(text, @"invokeMethodAsync\(""(\w+)""").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
     }
 
@@ -1792,6 +1812,7 @@ public sealed class DesktopSourceTests
     [InlineData("notes.CreateChild(owner.Name, normalized)")]
     [InlineData("attachments.MoveWithNote(source.Name, owner?.Name)")]
     [InlineData("attachments.RemoveUnlinked(plain, linked)")]
+    [InlineData("attachments.DeleteUnused(reference, src)")]
     [InlineData("attachments.Add(name, file.Name, file.Bytes)")]
     [InlineData("SealedNote.Seal(name, text, recipients)")]
     [InlineData("SealedNote.AddRecipient(name, file, key, agree, added)")]

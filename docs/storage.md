@@ -123,6 +123,28 @@ Read this before you change how notes, subpages, templates, attachments or todos
     (never throws). `DesktopActions.AttachFiles(name, count, files)` (one line per file in `ActionResult.Attached`,
     more than 10: `Drop at most 10 files.`; sensitive: `Attachments can't be added to a sensitive note.`, no key-store
     call) and `OpenAttachment(name, src)` (a `TryResolve` PDF to the launcher; a drawing (`NoteAttachments.IsDrawingSrc`) only when the plain note's text lists it in `DrawingSources` and it resolves as `Excalidraw`; else `Can't open <name>.`).
+    **Deleting an image** (job 691): the editor (`view.js` `imageView`) draws an attachment image with a URL (`src`
+    `^\.attachments\/[^/\\]+$`, not a drawing) as `span.image` with the `img` and `button.image-delete` `Delete image`
+    (`aria-label` `Delete <alt>` or `Delete image`), which `editor.css` shows only while the image is node-selected
+    (`selectNode`/`deselectNode` toggle `selected`); a placeholder, a drawing and any other image render as before.
+    The button, or Delete on the node-selected image, only calls `OnDeleteImage(src, pos)` (no transaction);
+    `EditorInterop` raises `ImageDeleteAsked`, `NoteEditor.OnDeleteImage` passes it on for a plain note, and `Main`
+    asks `Delete image <name>?` (`The link leaves the note. The file is deleted only when no other note or kept
+    version uses it.`, `Delete`/Cancel; Cancel or Esc changes nothing). On confirm `NoteEditor.RemoveImageAsync` calls
+    `ContextEditor.removeImage(element, src, pos)`, which removes the node in one undoable transaction only while it
+    is still that image (else red `The image changed. Nothing was deleted.`); then `SaveFirstAsync` (a failed save
+    keeps the file) and `DesktopActions.DeleteImage(name, src, confirmed)` (Refused without a confirmation). Its
+    `NoteAttachments.DeleteUnused(note, src)` (never throws) deletes the file only when `TryResolve` accepts it as an
+    image of a plain note and the note's saved text and every kept plain version of each `.md` note in its level
+    (itself included) lack the name ignoring case, with no sensitive note at the top level for a top-level note:
+    Done `Deleted <name>.`, then `.attachments` goes when empty. A user keeps it: Done `The image is removed. Its
+    file stays because another note or a kept version uses it.` Anything it can't check (a refused source, a
+    sensitive note, an unreadable or oversized sibling or version, an I/O failure; no key-store call) keeps it: Done
+    `The image is removed. Its file could not be checked, so it stays.` A journal-bound note's file goes through
+    `DiscardUnlinked` and the edit's commit; any other only as a regular stored-shape file, never through a link.
+    A save keeps the previous text, still linking the image, as a version unless one was kept within
+    `AutoVersionGap`, so the file often stays until that version is gone. Test hooks `imageKeyJson`,
+    `removedImageJson`.
     **Pasted pictures** (job 435): `DesktopActions.PasteImages(name, count, files)` has `AttachFiles`' rules (shared `AttachEach`) but names each file `paste-yyyyMMdd-HHmmss.<ext>` from `localNow` (clash `-2`.. through `Add`), `<ext>` from the sniffed bytes (`png`, `jpg`, `gif`, `webp`; anything else, SVG and PDF included, `AttachUnsupportedText`), never the clipboard's name; `EditorInterop.OnPasteImages` raises only `ImagesPasted`, `NoteEditor.OnPasteImages`, `Main.AttachPasted` then `ShowAttachedAsync`.
     **Drawings** (job 384, `ExcalidrawSvg.cs`): `NoteAttachments.DrawingSources(text)` is `ImageSources`' scan for `.excalidraw` sources (at most `MaxInlineDrawings` 20; `ImageSources` never holds one). `ExcalidrawSvg.Render(bytes)` (pure, never throws) draws the non-deleted `rectangle`, `ellipse`, `diamond`, `line`, `arrow` (fixed head), `freedraw` and `text` elements in order (fields `x y width height angle points strokeColor backgroundColor strokeWidth opacity text fontSize textAlign`; any other type, `files` and frames skipped; viewBox = bounds + 10), writing only `svg g rect ellipse polygon polyline path text tspan`, no `href`/`style`/`on*`, colours only `#rgb`/`#rrggbb`/`#rrggbbaa` or 1-20 lower-case letters (else stroke `#1e1e1e`, fill `none`), numbers finite and clamped to ±1e6 (else the element is skipped), arrowheads inside the bounds, text XML-escaped (controls dropped; a lone surrogate escape skips the element); `null` for bad JSON, depth over 64, no `elements` array, over 5000 elements, 5000 points in one or 100,000 in all, or an SVG over 5,000,000 chars. `DesktopState.InlineImages` adds each rendering drawing as `image/svg+xml`; `AttachFiles` inserts a rendering drawing as an image of its SVG, else a plain link. The editor (`view.js` `isDrawingSrc`, `^\.attachments\/[^/\\]+\.excalidraw$`) draws a drawing with a URL as `span.drawing` with the `img` and `button.drawing-open` `Open in Excalidraw` (`aria-label` `Open <alt> in Excalidraw`), whose click only calls `OnAttachment(src)` (no transaction); test hooks `isDrawingSrc`, `imageViewTest(editor)`. Context never writes a drawing file; it is redrawn when the note is reopened. The page
     makes one `OnDrop(count, files)` call per drop, gets `insertAttachment` per stored file and shows images from

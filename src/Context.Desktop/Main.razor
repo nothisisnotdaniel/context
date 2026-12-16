@@ -180,7 +180,7 @@
                         int shownEditor = editorGeneration;
                         <NoteEditor @key="(name, openSensitive, journalNote)" @ref="editor" Name="@name" Sensitive="openSensitive" JournalLink="journalNote"
                                     OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" Line="@openLine" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
-                                    OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnOpenWebLink="OpenWebLink"
+                                    OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink"
                                     OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" />
                         @if (!focused)
                         {
@@ -271,6 +271,13 @@
         {
             <ConfirmDialog Question="@DeleteQuestion(doomed.Target.Name, doomed.Below)" ConfirmLabel="Delete"
                            Busy="running" OnConfirm="DeleteConfirmed" OnCancel="CancelDelete" />
+        }
+        @if (imageDelete is { } image)
+        {
+            <ConfirmDialog Question="@ImageDeleteQuestion(image.Src)" ConfirmLabel="Delete"
+                           Busy="running" OnConfirm="DeleteImageConfirmed" OnCancel="CancelDeleteImage">
+                <p class="image-delete-note grey">@ImageDeleteNote</p>
+            </ConfirmDialog>
         }
         @if (renameAsk is { } ask && openName is { } renamingName)
         {
@@ -417,6 +424,8 @@ else
     // While set, the rename question is open: the new full name and how many notes' links change.
     private (string NewName, int Count)? renameAsk;
     private (NoteReference Target, int Below, JournalDirectory.Edit.DeleteSelection? Selection)? deleteTarget;
+    // Job 691: while set, the image delete question is open: the note, the image's source and its editor position.
+    private (string Name, string Src, int Pos)? imageDelete;
     private bool deleting => deleteTarget.HasValue;
 
     private NoteReference StoredTarget(string name) =>
@@ -3649,6 +3658,76 @@ else
         else
         {
             ShowStatus(DesktopText.OneLine(opened.Text), "red");
+        }
+    }
+
+    // Job 691: the text under the image delete question.
+    internal const string ImageDeleteNote =
+        "The link leaves the note. The file is deleted only when no other note or kept version uses it.";
+
+    // Job 691: the red line when the image moved or changed between the question and the confirm.
+    internal const string ImageChangedText = "The image changed. Nothing was deleted.";
+
+    // Job 691: "Delete image <name>?", the name being what follows .attachments/ in the (untrusted) source.
+    internal static string ImageDeleteQuestion(string src) =>
+        $"Delete image {DesktopText.OneLine(src.StartsWith(NoteAttachments.SrcPrefix, StringComparison.Ordinal) ? src[NoteAttachments.SrcPrefix.Length..] : src)}?";
+
+    // Job 691: the editor asked to delete an image of the open plain note: ask first; nothing changes yet.
+    private void AskDeleteImage((string Src, int Pos) asked)
+    {
+        if (openName is not { } name || openSensitive || running)
+        {
+            return;
+        }
+
+        imageDelete = (name, asked.Src, asked.Pos);
+    }
+
+    private void CancelDeleteImage()
+    {
+        if (!running)
+        {
+            imageDelete = null;
+        }
+    }
+
+    // Job 691: on confirm, the image leaves the editor (only while it is still there), the note is saved, and only
+    // then the action deletes the stored file when nothing else uses it. A failed save keeps the file.
+    private async Task DeleteImageConfirmed(Confirmation confirmed)
+    {
+        if (imageDelete is not { } image || running)
+        {
+            return;
+        }
+
+        if (editor is not { } open || !string.Equals(openName, image.Name, StringComparison.Ordinal) || openSensitive)
+        {
+            imageDelete = null;
+            return;
+        }
+
+        running = true;
+        try
+        {
+            if (!await open.RemoveImageAsync(image.Src, image.Pos))
+            {
+                ShowStatus(ImageChangedText, "red");
+                return;
+            }
+
+            // The save shows its own red text when it fails; the file then stays.
+            if (!await open.SaveFirstAsync())
+            {
+                return;
+            }
+
+            ActionResult deleted = await Actions.DeleteImage(StoredTarget(image.Name), image.Src, confirmed);
+            ShowStatus(DesktopText.OneLine(deleted.Text), deleted.Kind == ActionKind.Done ? "grey" : "red");
+        }
+        finally
+        {
+            running = false;
+            imageDelete = null;
         }
     }
 

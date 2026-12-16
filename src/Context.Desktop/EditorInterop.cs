@@ -71,8 +71,9 @@ public sealed record InlineImage
 /// <c>ContextEditor</c>) for one host element and passes its tag, link and mention clicks and its dirty flips back as
 /// events. It never changes data: its <see cref="JSInvokableAttribute"/> methods only raise <see cref="TagClicked"/>,
 /// <see cref="LinkClicked"/>, <see cref="PersonClicked"/>, <see cref="DirtyChanged"/>, <see cref="FilesDropped"/>,
-/// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>,
-/// <see cref="DecisionClicked"/>, <see cref="CollapseChanged"/>, <see cref="Changed"/> and (job 583, from
+/// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="ImageDeleteAsked"/>,
+/// <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/>, <see cref="CollapseChanged"/>,
+/// <see cref="Changed"/> and (job 583, from
 /// <c>wwwroot/titlebar/titlebar.js</c>) <see cref="TitleBarChanged"/>, and the component decides what to open, show or
 /// store.
 /// </summary>
@@ -151,6 +152,13 @@ internal sealed class EditorInterop
     public event Func<string, Task>? AttachmentClicked;
 
     /// <summary>
+    /// Raised with the source and document position of an attachment image whose <c>Delete image</c> button was
+    /// clicked or that was node-selected when Delete was pressed (job 691; raw, untrusted: the component asks first and
+    /// the action checks the source again).
+    /// </summary>
+    public event Func<string, int, Task>? ImageDeleteAsked;
+
+    /// <summary>
     /// Raised with the href of a web link Cmd/Ctrl+clicked in the editor (job 354; raw, untrusted: the editor's
     /// <c>webHref</c> passed it, and the app's open action checks it again).
     /// </summary>
@@ -219,6 +227,13 @@ internal sealed class EditorInterop
     public ValueTask InsertAttachmentAsync(
         ElementReference element, string src, string name, bool isImage, string mime, string? base64) =>
         js.InvokeVoidAsync("ContextEditor.insertAttachment", element, src, name, isImage, mime, base64);
+
+    /// <summary>
+    /// Job 691: removes the image node at <paramref name="pos"/> in one transaction, only while it is still an image
+    /// with source <paramref name="src"/>; <c>false</c> when it is not (nothing changed).
+    /// </summary>
+    public ValueTask<bool> RemoveImageAsync(ElementReference element, string src, int pos) =>
+        js.InvokeAsync<bool>("ContextEditor.removeImage", element, src, pos);
 
     /// <summary>The editor's text as Markdown.</summary>
     public ValueTask<string> GetMarkdownAsync(ElementReference element) =>
@@ -442,6 +457,10 @@ internal sealed class EditorInterop
     /// <summary>Called by the editor when an attachment PDF link is clicked.</summary>
     [JSInvokable]
     public Task OnAttachment(string href) => AttachmentClicked?.Invoke(href) ?? Task.CompletedTask;
+
+    /// <summary>Called by the editor when an attachment image is to be deleted (job 691); only raises the event.</summary>
+    [JSInvokable]
+    public Task OnDeleteImage(string src, int pos) => ImageDeleteAsked?.Invoke(src, pos) ?? Task.CompletedTask;
 
     /// <summary>Called by the editor when a web link is Cmd/Ctrl+clicked (job 354).</summary>
     [JSInvokable]

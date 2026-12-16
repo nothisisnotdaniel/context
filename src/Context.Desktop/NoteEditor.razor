@@ -236,6 +236,13 @@
     [Parameter]
     public EventCallback<string> OnOpenAttachment { get; set; }
 
+    /// <summary>
+    /// Called with the source and position of an attachment image the user asked to delete (job 691); the parent asks
+    /// to confirm, then calls <see cref="RemoveImageAsync"/>.
+    /// </summary>
+    [Parameter]
+    public EventCallback<(string Src, int Pos)> OnDeleteImage { get; set; }
+
     /// <summary>Called with the href of a Cmd/Ctrl+clicked web link (job 354); the parent opens it.</summary>
     [Parameter]
     public EventCallback<string> OnOpenWebLink { get; set; }
@@ -499,6 +506,27 @@
     }
 
     /// <summary>
+    /// Job 691: removes the image node at <paramref name="pos"/> from the editor (an ordinary, unsaved edit) only while
+    /// it is still the image <paramref name="src"/>. False when it changed, the editor isn't mounted or the page is gone.
+    /// </summary>
+    internal async Task<bool> RemoveImageAsync(string src, int pos)
+    {
+        if (disposed || !mounted || Sensitive)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await Interop.RemoveImageAsync(host, src, pos);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Shows how a drop ended: inserts the link of every stored file at the drop position, in drop order (the editor
     /// becomes dirty), and one status line per file (accent when stored, red otherwise), or the one red refusal.
     /// </summary>
@@ -632,6 +660,7 @@
         Interop.FilesDropped -= FilesDropped;
         Interop.ImagesPasted -= ImagesPasted;
         Interop.AttachmentClicked -= AttachmentClicked;
+        Interop.ImageDeleteAsked -= ImageDeleteAsked;
         Interop.WebLinkClicked -= WebLinkClicked;
         Interop.LinkPasted -= LinkPasted;
         Interop.DecisionClicked -= DecisionClicked;
@@ -674,6 +703,7 @@
             Interop.FilesDropped += FilesDropped;
             Interop.ImagesPasted += ImagesPasted;
             Interop.AttachmentClicked += AttachmentClicked;
+            Interop.ImageDeleteAsked += ImageDeleteAsked;
             Interop.WebLinkClicked += WebLinkClicked;
             Interop.LinkPasted += LinkPasted;
             Interop.DecisionClicked += DecisionClicked;
@@ -1596,6 +1626,10 @@
     private Task ImagesPasted(DroppedFiles pasted) => InvokeAsync(() => OnPasteImages.InvokeAsync(pasted));
 
     private Task AttachmentClicked(string href) => InvokeAsync(() => OnOpenAttachment.InvokeAsync(href));
+
+    // Job 691: a plain note's image delete goes to the parent, which asks first; a sensitive note's goes nowhere.
+    private Task ImageDeleteAsked(string src, int pos) => InvokeAsync(
+        () => Sensitive || disposed || !mounted ? Task.CompletedTask : OnDeleteImage.InvokeAsync((src, pos)));
 
     private Task WebLinkClicked(string href) => InvokeAsync(() => OnOpenWebLink.InvokeAsync(href));
 

@@ -994,6 +994,11 @@ input[type="checkbox"]:disabled {
     overflow-wrap: anywhere;
 }
 
+/* Job 691: the line under the image delete question. */
+.dialog .image-delete-note {
+    margin: 0 0 16px;
+}
+
 /* Share: the #private choice. */
 .share-option {
     align-items: center;
