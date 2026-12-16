@@ -1059,8 +1059,8 @@ public sealed class NotesPanelTests : IDisposable
         IElement recent = Assert.Single(cut.FindAll("ul.recent-notes > li"));
         Assert.Null(recent.GetAttribute("draggable"));
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
 
         WaitPinnedOrder(cut, "C", "A", "B");
         Assert.Equal(["C", "A", "B"], new PinnedNotesStore(data.Root).Read());
@@ -1077,10 +1077,10 @@ public sealed class NotesPanelTests : IDisposable
         WaitPinnedOrder(cut, "A", "B");
         SortedDictionary<string, string> before = Files();
 
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragend", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragend", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
 
         Assert.Equal(["A", "B"], PinnedOrder(cut));
         Assert.Equal(before, Files());
@@ -1100,11 +1100,11 @@ public sealed class NotesPanelTests : IDisposable
             cut.FindAll("ul.pinned-notes button.name"),
             b => Assert.Equal("Alt+ArrowUp Alt+ArrowDown", b.GetAttribute("aria-keyshortcuts")));
 
-        await PinnedName(cut, "A").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "A", "onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
         WaitPinnedOrder(cut, "B", "A", "C");
         Assert.Equal(["B", "A", "C"], new PinnedNotesStore(data.Root).Read());
 
-        await PinnedName(cut, "C").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "C", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
         WaitPinnedOrder(cut, "B", "C", "A");
         Assert.Equal(["B", "C", "A"], new PinnedNotesStore(data.Root).Read());
     }
@@ -1121,9 +1121,9 @@ public sealed class NotesPanelTests : IDisposable
         WaitPinnedOrder(cut, "A", "B", "C");
         SortedDictionary<string, string> before = Files();
 
-        await PinnedName(cut, "A").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
-        await PinnedName(cut, "C").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
-        await PinnedName(cut, "A").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowDown" });
+        await FirePinnedAsync(cut, PinnedName, "A", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "C", "onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "A", "onkeydown", new KeyboardEventArgs { Key = "ArrowDown" });
 
         Assert.Equal(["A", "B", "C"], PinnedOrder(cut));
         Assert.Equal(before, Files());
@@ -1143,12 +1143,12 @@ public sealed class NotesPanelTests : IDisposable
 
         if (drop)
         {
-            await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
-            await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
         }
         else
         {
-            await PinnedName(cut, "B").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+            await FirePinnedAsync(cut, PinnedName, "B", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
         }
 
         WaitPinnedOrder(cut, "B", "A");
@@ -1173,12 +1173,12 @@ public sealed class NotesPanelTests : IDisposable
 
         if (drop)
         {
-            await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
-            await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
         }
         else
         {
-            await PinnedName(cut, "B").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+            await FirePinnedAsync(cut, PinnedName, "B", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
         }
 
         Bar.WaitForAssertion(() => Assert.Equal("Can't write pinned.json.", data.StatusBar.Text), Wait);
@@ -1189,7 +1189,7 @@ public sealed class NotesPanelTests : IDisposable
         Assert.Equal(["A", "B"], data.State!.Pinned);
 
         Directory.Delete(file);
-        await PinnedName(cut, "B").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "B", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
 
         WaitPinnedOrder(cut, "B", "A");
         Bar.WaitForAssertion(() => Assert.Equal(string.Empty, data.StatusBar.Text), Wait);
@@ -1202,13 +1202,13 @@ public sealed class NotesPanelTests : IDisposable
     {
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
         Assert.Equal(["A drop-before"], DropMarks(cut));
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragend", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragend", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragenter", new DragEventArgs());
         Assert.Equal(["C drop-after"], DropMarks(cut));
     }
 
@@ -1218,10 +1218,10 @@ public sealed class NotesPanelTests : IDisposable
     {
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
 
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragenter", new DragEventArgs());
         Assert.Equal(["B drop-after"], DropMarks(cut));
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragenter", new DragEventArgs());
 
         Assert.Equal(["C drop-after"], DropMarks(cut));
     }
@@ -1232,12 +1232,12 @@ public sealed class NotesPanelTests : IDisposable
     {
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
 
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
         Assert.Empty(DropMarks(cut));
         Assert.False(PinnedList(cut).ClassList.Contains("dragging"));
 
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragenter", new DragEventArgs());
         Assert.Empty(DropMarks(cut));
     }
 
@@ -1250,20 +1250,20 @@ public sealed class NotesPanelTests : IDisposable
     {
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
         Assert.True(PinnedList(cut).ClassList.Contains("dragging"));
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragleave", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragleave", new DragEventArgs());
         Assert.Equal(["A drop-before"], DropMarks(cut));
 
         if (end)
         {
-            await PinnedRow(cut, "C").TriggerEventAsync("ondragend", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "C", "ondragend", new DragEventArgs());
             Assert.False(PinnedList(cut).ClassList.Contains("dragging"));
         }
         else
         {
-            await PinnedRow(cut, "A").TriggerEventAsync("ondragleave", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "A", "ondragleave", new DragEventArgs());
             Assert.True(PinnedList(cut).ClassList.Contains("dragging"));
         }
 
@@ -1276,9 +1276,9 @@ public sealed class NotesPanelTests : IDisposable
     {
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
 
         WaitPinnedOrder(cut, "C", "A", "B");
         Assert.Equal(["C", "A", "B"], new PinnedNotesStore(data.Root).Read());
@@ -1295,9 +1295,9 @@ public sealed class NotesPanelTests : IDisposable
         File.Delete(file);
         Directory.CreateDirectory(file);
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
 
         Bar.WaitForAssertion(() => Assert.Equal("Can't write pinned.json.", data.StatusBar.Text), Wait);
         Assert.True(Bar.Find(".main-status").ClassList.Contains("red"));
@@ -1314,8 +1314,8 @@ public sealed class NotesPanelTests : IDisposable
         data.WriteRecent("R");
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
 
         IElement recent = Assert.Single(cut.FindAll("ul.recent-notes > li"));
         Assert.Equal(["note"], recent.ClassList.ToArray());
@@ -1353,9 +1353,9 @@ public sealed class NotesPanelTests : IDisposable
     public async Task PinnedCue_DraggingClass_FromDragStartToDragEnd()
     {
         IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
         cut.WaitForAssertion(() => Assert.Contains("dragging", cut.Find("ul.pinned-notes").ClassList), Wait);
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragend", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragend", new DragEventArgs());
         cut.WaitForAssertion(() => Assert.DoesNotContain("dragging", cut.Find("ul.pinned-notes").ClassList), Wait);
     }
 
@@ -1436,6 +1436,16 @@ public sealed class NotesPanelTests : IDisposable
 
     private static IElement PinnedName(IRenderedComponent<NotesPanel> cut, string name) =>
         cut.Find($"ul.pinned-notes button.name[title='{name}']");
+
+    // Fires a drag or key event on a pinned row (or its name), finding it again when a later render (the sidebar folds
+    // load, a reload) replaced the handler the first lookup saw.
+    private static Task FirePinnedAsync(
+        IRenderedComponent<NotesPanel> cut,
+        Func<IRenderedComponent<NotesPanel>, string, IElement> find,
+        string name,
+        string eventName,
+        EventArgs args) =>
+        StaleClick.FireAsync(cut, () => find(cut, name), e => e.TriggerEventAsync(eventName, args));
 
     // ---- 696: row icons and foldable sections ----
 
