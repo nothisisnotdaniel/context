@@ -543,10 +543,10 @@ img.ProseMirror-separator {
   color: var(--grey);
   cursor: pointer;
   font: inherit;
-  font-size: 0.7em;
+  font-size: 0.75em;
   margin: 0 2px;
   opacity: 0;
-  padding: 0 5px;
+  padding: 0 6px;
   vertical-align: baseline;
 }
 
