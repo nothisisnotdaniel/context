@@ -53,10 +53,57 @@ export function isDrawingSrc(src) {
   return typeof src === "string" && attachmentDrawing.test(src);
 }
 
+// An image stored next to the note (job 691): .attachments/<one name>, not a drawing.
+const attachmentImage = /^\.attachments\/[^/\\]+$/;
+
+function isAttachmentImageSrc(src) {
+  return typeof src === "string" && attachmentImage.test(src) && !isDrawingSrc(src);
+}
+
+// Job 691: asks .NET to delete the attachment image src at pos; .NET asks the user first and calls removeImage. No
+// transaction here.
+function askDeleteImage(dotnet, src, pos) {
+  const call = dotnet.invokeMethodAsync("OnDeleteImage", src, pos);
+  if (call && typeof call.catch === "function") {
+    call.catch(() => {});
+  }
+}
+
+// Job 691: Delete on a node-selected attachment image that has a URL only asks .NET to delete it (no transaction);
+// any other selection, a placeholder and a drawing fall through to the other Delete bindings.
+function imageDeleteKey(dotnet, images) {
+  return state => {
+    const selection = state.selection;
+    if (!(selection instanceof NodeSelection) || selection.node.type !== schema.nodes.image) {
+      return false;
+    }
+    const src = selection.node.attrs.src;
+    if (!isAttachmentImageSrc(src) || !images || !images.has(src)) {
+      return false;
+    }
+    askDeleteImage(dotnet, src, selection.from);
+    return true;
+  };
+}
+
+// The transaction that removes the image node at pos when it is still an image with src, else null (job 691).
+function removeImageTr(state, src, pos) {
+  if (!Number.isInteger(pos) || pos < 0 || pos >= state.doc.content.size) {
+    return null;
+  }
+  const node = state.doc.nodeAt(pos);
+  if (!node || node.type !== schema.nodes.image || node.attrs.src !== src) {
+    return null;
+  }
+  return state.tr.delete(pos, pos + node.nodeSize);
+}
+
 // An image whose src .NET gave bytes for is an <img> with a blob: URL; any other stays the grey placeholder. A drawing
-// with a URL also gets an "Open in Excalidraw" button under it, which only asks .NET to open the file.
+// with a URL also gets an "Open in Excalidraw" button under it, which only asks .NET to open the file. An attachment
+// image with a URL (job 691) sits in span.image with a "Delete image" button that CSS shows only while the image is
+// node-selected; its click only asks .NET to delete the image.
 function imageView(editor) {
-  return node => {
+  return (node, view, getPos) => {
     const alt = node.attrs.alt || "";
     const src = node.attrs.src;
     const url = editor.images.get(src);
@@ -65,6 +112,33 @@ function imageView(editor) {
       img.src = url;
       img.alt = alt;
       img.title = alt;
+      if (isAttachmentImageSrc(src)) {
+        const wrap = document.createElement("span");
+        wrap.className = "image";
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "image-delete";
+        remove.textContent = "Delete image";
+        remove.setAttribute("aria-label", alt ? "Delete " + alt : "Delete image");
+        remove.contentEditable = "false";
+        remove.addEventListener("click", event => {
+          event.preventDefault();
+          event.stopPropagation();
+          const pos = typeof getPos === "function" ? getPos() : undefined;
+          if (Number.isInteger(pos)) {
+            askDeleteImage(editor.dotnet, src, pos);
+          }
+        });
+        wrap.appendChild(img);
+        wrap.appendChild(remove);
+        return {
+          dom: wrap,
+          selectNode() { wrap.className = "image selected"; },
+          deselectNode() { wrap.className = "image"; },
+          stopEvent(event) { return event.target === remove; },
+          ignoreMutation() { return true; },
+        };
+      }
       if (!isDrawingSrc(src)) {
         return { dom: img };
       }
@@ -2722,11 +2796,11 @@ function chipEnter(dotnet) {
   };
 }
 
-// The page's key bindings, first to last (mount and the chipKeyJson hook share this order): chip Enter, Tab inside
-// inline code (job 689), the outline keys in outline mode, the editor's own keys, baseKeymap.
-function pageKeymaps(dotnet, outlined) {
-  return [{ "Enter": chipEnter(dotnet) }, { "Tab": inlineCodeTab }, ...(outlined ? [outlineKeys()] : []), editorKeys(),
-    baseKeymap];
+// The page's key bindings, first to last (mount and the chipKeyJson hook share this order): chip Enter (and Delete on
+// an image), Tab inside inline code (job 689), the outline keys in outline mode, the editor's own keys, baseKeymap.
+function pageKeymaps(dotnet, outlined, images) {
+  return [{ "Enter": chipEnter(dotnet), "Delete": imageDeleteKey(dotnet, images) }, { "Tab": inlineCodeTab },
+    ...(outlined ? [outlineKeys()] : []), editorKeys(), baseKeymap];
 }
 
 // True for a tag, noteLink or mention node.
@@ -2940,10 +3014,58 @@ function chipFrom(doc, pos) {
   return found;
 }
 
-// A stand-in for the .NET reference in the chip test hooks: it records every call as [method, argument].
+// A stand-in for the .NET reference in the chip test hooks: it records every call as [method, ...arguments].
 function recordingDotnet() {
   const calls = [];
-  return { calls, invokeMethodAsync(method, arg) { calls.push([method, arg]); return Promise.resolve(); } };
+  return { calls, invokeMethodAsync(method, ...args) { calls.push([method, ...args]); return Promise.resolve(); } };
+}
+
+// The position of the first image node at or after pos in doc, or -1.
+function imageFrom(doc, pos) {
+  let found = -1;
+  doc.nodesBetween(pos, doc.content.size, (node, at) => {
+    if (found === -1 && at >= pos && node.type === schema.nodes.image) {
+      found = at;
+    }
+    return found === -1;
+  });
+  return found;
+}
+
+/**
+ * Test hook (job 691): key pressed on markdown through the page's keymaps in mount's order, with the first image at
+ * or after the ⟦ caret node-selected first when nodeSelected (as a click on it does), and srcs the image sources that
+ * have a URL. Returns { handled, calls: [[method, ...args]], markdown, at } (at: the selected image's position)
+ * as JSON. DOM-free.
+ */
+export function imageKeyJson(markdown, key, nodeSelected, srcs) {
+  let state = markedState(markdown).state;
+  const at = imageFrom(state.doc, state.selection.from);
+  if (nodeSelected && at !== -1) {
+    state = state.apply(state.tr.setSelection(NodeSelection.create(state.doc, at)));
+  }
+  const dotnet = recordingDotnet();
+  const images = new Map((srcs || []).map(src => [src, "blob:" + src]));
+  const name = String(key);
+  const commands = pageKeymaps(dotnet, false, images).map(bindings => bindings[name]).filter(Boolean);
+  const dispatch = tr => { state = state.apply(tr); };
+  const handled = commands.length > 0 && chainCommands(...commands)(state, dispatch);
+  return JSON.stringify({ handled, calls: dotnet.calls, markdown: serialize(state.doc), at });
+}
+
+/**
+ * Test hook (job 691): removeImage's rule on markdown: { removed, markdown, undone } as JSON, where undone is the
+ * markdown after an undo. DOM-free.
+ */
+export function removedImageJson(markdown, src, pos) {
+  let state = EditorState.create({ doc: parse(markdown), plugins: [history()] });
+  const tr = removeImageTr(state, src, pos);
+  if (tr !== null) {
+    state = state.apply(tr);
+  }
+  const removed = serialize(state.doc);
+  undo(state, next => { state = state.apply(next); });
+  return JSON.stringify({ removed: tr !== null, markdown: removed, undone: serialize(state.doc) });
 }
 
 /**
@@ -3274,7 +3396,7 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       codeHighlight(),
       escapePlugin(),
       ...(outlined ? [outlinePlugin()] : []),
-      ...pageKeymaps(dotnet, outlined).map(bindings => keymap(bindings)),
+      ...pageKeymaps(dotnet, outlined, editor.images).map(bindings => keymap(bindings)),
       decisionPlugin(editor),
       inlineCodeCopyPlugin(),
       decisionPicker(editor),
@@ -3436,6 +3558,23 @@ export function insertAttachment(element, src, name, isImage, mime, base64) {
   editor.dropPos = null;
   editor.view.dispatch(tr);
   editor.dropPos = pos + node.nodeSize;
+}
+
+/**
+ * Job 691: removes the image node at pos in one transaction (its own undo step), only while it is still an image
+ * with src. Returns whether it did; nothing changes otherwise.
+ */
+export function removeImage(element, src, pos) {
+  const editor = editors.get(element);
+  if (!editor) {
+    return false;
+  }
+  const tr = removeImageTr(editor.view.state, src, pos);
+  if (tr === null) {
+    return false;
+  }
+  editor.view.dispatch(tr);
+  return true;
 }
 
 /**

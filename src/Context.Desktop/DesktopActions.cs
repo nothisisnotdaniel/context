@@ -653,6 +653,15 @@ internal sealed class DesktopActions
     /// <summary>The red line when an attachment link can't be opened.</summary>
     public static string OpenAttachmentText(string name) => $"Can't open {name}.";
 
+    /// <summary>Job 691: the grey line when a deleted image's stored file went too.</summary>
+    public static string ImageDeletedText(string name) => $"Deleted {name}.";
+
+    /// <summary>Job 691: the grey line when the image's link went but another note or a kept version uses its file.</summary>
+    public const string ImageFileInUseText = "The image is removed. Its file stays because another note or a kept version uses it.";
+
+    /// <summary>Job 691: the grey line when the image's link went but its file couldn't be checked, so it stays.</summary>
+    public const string ImageFileKeptText = "The image is removed. Its file could not be checked, so it stays.";
+
     /// <summary>The red line when a web link can't be (or may not be) opened (job 354).</summary>
     public const string OpenWebLinkText = "Can't open this link.";
 
@@ -2081,6 +2090,17 @@ internal sealed class DesktopActions
     /// </summary>
     public Task<ActionResult> OpenAttachment(NoteReference name, string src) =>
         Run(() => OpenAttachmentNow(name, src), refresh: false);
+
+    /// <summary>
+    /// Job 691: after the user <paramref name="confirmed"/> deleting an image whose link already left the saved note
+    /// <paramref name="name"/>, deletes its stored file through <see cref="NoteAttachments.DeleteUnused"/> only when
+    /// nothing else uses it. Done <see cref="ImageDeletedText"/> when the file went, Done
+    /// <see cref="ImageFileInUseText"/> when it stays because it is in use, Done <see cref="ImageFileKeptText"/> when it
+    /// couldn't be checked (a sensitive note, a refused source, an unreadable user, an I/O failure: no key-store
+    /// call). Without a confirmation it is Refused and touches no file.
+    /// </summary>
+    public Task<ActionResult> DeleteImage(NoteReference name, string src, Confirmation? confirmed) =>
+        Run(() => DeleteImageNow(name, src, confirmed));
 
     /// <summary>
     /// Opens the web link <paramref name="href"/> (a Cmd/Ctrl+click in the editor, job 354) in the default browser or
@@ -5662,6 +5682,25 @@ internal sealed class DesktopActions
         {
             return Failed(ActionReason.WriteFailed, OpenAttachmentText(shown));
         }
+    }
+
+    private ActionResult DeleteImageNow(NoteReference reference, string src, Confirmation? confirmed)
+    {
+        if (confirmed is null)
+        {
+            return Refused(ActionReason.NotConfirmed, NotConfirmedText);
+        }
+
+        int slash = src.LastIndexOfAny(['/', '\\']);
+        string shown = src[(slash + 1)..];
+        AttachmentDeleteKind deleted = attachments.DeleteUnused(reference, src);
+        string text = deleted switch
+        {
+            AttachmentDeleteKind.Deleted => ImageDeletedText(DesktopText.OneLine(shown)),
+            AttachmentDeleteKind.InUse => ImageFileInUseText,
+            _ => ImageFileKeptText,
+        };
+        return new ActionResult(ActionKind.Done, ActionReason.None, text);
     }
 
     // True when the plain note's text holds src among its drawing sources; reads the note, never a sensitive one.
