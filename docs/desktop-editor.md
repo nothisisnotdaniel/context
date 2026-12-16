@@ -53,6 +53,12 @@ Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` i
 `changedCodeBlocksJson`, `tokensJson`, `languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a
 promise.
 
+Linkify is off in every markdown-it instance, but markdown-it's constructor still runs `new LinkifyIt()`, which used
+to build regexes of 13 to 19 KB while the bundle loaded: about 400 ms of a 1.9 s Jint load, and under heavy load a
+`RegexMatchTimeoutException` in the `EditorBundle` fixture. Since job 689, `build.mjs` aliases `linkify-it` to
+`src/linkify-off.js`, a stand-in whose methods find no link, so the load builds 5 small regexes instead of 27. Keep
+the alias while linkify stays off; turning linkify on needs the real package back.
+
 Tab and chips (job 644): outside a code block, and unless Esc was pressed there, Tab and Shift-Tab are always
 handled (`tabCommand`), so focus never leaves the editor or jumps to a chip. Tab sinks a list item; Shift-Tab lifts a
 nested one (`liftNestedItem`; on a top-level item it does nothing, where it used to turn the item into a paragraph);
@@ -204,8 +210,9 @@ Code blocks (Mermaid too) get none. The button is a widget decoration (`side: 1`
 label `Copy`; a mousedown on it is prevented, so the caret and selection stay. A click, or Enter or Space while it
 has the focus, copies the span's current text without backticks through `copyText` (clipboard first,
 `execCommand("copy")` fallback); the label turns to `Copied` or `Can't copy` and back to `Copy` on mouse leave or
-blur. Nothing of it is in the document: `getMarkdown()`, the dirty flag, the undo history, a copied selection of the
-note and `NoteHtml` stay as they were.
+blur. The button is at least `6ch` wide, so `Copied` takes the room `Copy` had and the text after it stays put.
+Nothing of it is in the document: `getMarkdown()`, the dirty flag, the undo history, a copied selection of the note
+and `NoteHtml` stay as they were.
 
 Tab with a collapsed caret strictly inside a span (code-marked text on both sides; `inlineCodeTab`, a keymap in
 `pageKeymaps` right after chip Enter, so in front of the outline keys and `editorKeys`) is handled, changes nothing
