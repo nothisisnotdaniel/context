@@ -99,7 +99,7 @@ public sealed class IconPngTests
     }
 
     // AC-6: the accent icon's .ico has exactly the 16, 32, 48 and 256 px PNG entries, all inside the file, and its
-    // 32 px entry shows the accent in the bookmark's middle.
+    // 32 px entry shows the accent at AccentIconTests.BookmarkProbe / 16 (687 AC-6).
     [Fact]
     public void Ico_HoldsTheFourSizes_WithTheAccentBookmark()
     {
@@ -130,7 +130,7 @@ public sealed class IconPngTests
 
         Assert.Equal([16, 32, 48, 256], sizes);
         Assert.Superset(new HashSet<int> { 16, 32, 48, 256 }, sizes.ToHashSet());
-        (byte r, byte g, byte b, byte a) = TestPng.Decode(Entry(ico, 32)).Pixel(16, 12);
+        (byte r, byte g, byte b, byte a) = TestPng.Decode(Entry(ico, 32)).Pixel(AccentIconTests.BookmarkProbe.X / 16, AccentIconTests.BookmarkProbe.Y / 16);
         Assert.True(Math.Abs(r - 0x63) <= 40 && Math.Abs(g - 0xb8) <= 40 && Math.Abs(b - 0xff) <= 40 && a == 255, $"({r},{g},{b},{a})");
     }
 
