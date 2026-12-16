@@ -65,6 +65,8 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     is `Anna Schmidt` for mentions, `NormalizeTyped`, `.ics` `CN`s and Outlook attendees; other comma names stay as
     they are, and the note keeps its raw text. `PersonAliases.Resolve`/`PersonKey` apply the same swap to a queried
     name; `aliases::` parts are split at `,` first, so they never swap. The editor's `normalizePerson` does the same.
+    Job 694: `People.SurnameFirst(title)` gives the name an older `people/Surname, Firstname` page's mentions now go
+    to, and the desktop offers to rename or merge such a page (see [desktop-pages.md](desktop-pages.md)).
     `note_people` keys a mention by `PersonParser.Key` (lower case) and keeps the spelling. A person's page is the note
     `people/<Name>` (`People.PersonNote`, `People.PersonOf`: a direct subpage of the top-level `people`, ignoring case);
     its own mentions never count. `People()` gives each person once with the number of mentioning notes, shown by the

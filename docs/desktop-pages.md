@@ -154,7 +154,9 @@ of `Snapshot.Notes` only (no index, no file read), sorted by `Title` ignoring ca
 `ul.people-list` (`aria-label="People"`): one `button.person-open.cut` per page, text `DesktopText.NoteName(Title)`,
 `title` through `OneLine`, opening it through `RequestOpen` (job 338: person pages are flat: never in the recent list,
 no grey parent in the pinned list, no Subpages section, no `New subpage`/`Move`); none: grey `p[role=status]` `No people yet. Mention
-someone as @[Name] and open the mention to add their page.`. Sensitive notes are not listed. Its × closes it.
+someone as @[Name] and open the mention to add their page.`. Sensitive notes are not listed. Job 694: a row whose
+title has a `People.SurnameFirst` name holds, inside its button after the name, a grey `span.surname-target`
+`→ <name>` with `title` `Mentions now go to <name>`. Its × closes it.
 
 ## Filters
 
@@ -210,6 +212,18 @@ rows meanwhile; a result for another note or an older request is dropped.
 `PersonView.AliasClashes` entry; it follows the same read-only, `indexGate`, reload and stale-result rules. A
 mention chip calls `OnPerson`; `Main` (asking first when dirty) calls `DesktopActions.OpenPerson` and opens the
 result, or shows its red refusal.
+Job 694: on a plain page titled `Surname, Firstname` (`People.SurnameFirst(Person)` non-null; no offer when `Main`'s
+`Sensitive` is true), `PersonPanel` shows above everything an accent `p.surname-move.cut` `Mentions of @[<title>] now go
+to <name>.` (full text in `title`) and one button: `button.surname-rename` `Rename to <name>`, or, when another person
+page of `Snapshot.Notes` has that name ignoring case (`People.PersonOf`, `PersonParser.Key`), `button.surname-merge`
+`Merge into <that page's title>`. A click asks `Main`'s `Guard` (`MergeHeld`: red `Save <page> first.` in the status
+bar when the open page is dirty, no dialog), then opens a `ConfirmDialog`: `DesktopActions.RenameQuestion(page,
+people/<name>, LinkUpdateCount)` with `Rename`, or `MergeQuestion(page, target, MergeLinkCount)` with `Merge`. Confirm
+calls `RenameNote(page, <name>)` or `MergeNotes(target, page)` (links updated, history kept as for any rename or
+merge); the result shows in the status bar (accent when done, red for a refusal or links left; the dialog closes and
+the page stays), and a done move calls `OnMoved` → `Main.Merged`, which opens the target (and, as after any merge of
+the open note, shows the similar notes). Mentions in note text are never rewritten; there is no bulk migration and
+no CLI command.
 `FindPanel` (job 157, `/find <attribute> <value>`: split at the first space, `NormalizeKey`, value collapsed;
 a bad one shows red `Type /find <attribute> <value>.`) sits after `TagPanel` with the heading `<key>:: <value>`
 and a Close button, and lists `DesktopState.Find(key, value)` as note buttons (through `OnOpen`); grey
