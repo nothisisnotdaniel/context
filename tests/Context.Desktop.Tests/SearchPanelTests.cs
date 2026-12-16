@@ -795,69 +795,41 @@ public sealed class SearchPanelTests : IDisposable
 
     // 379 ---------------------------------------------------------------------------------------------------------
 
-    // A day file in Times' entries format: "Work" on #1234 08:00-09:30, "Code Review" (no item) 09:30-10:00, then an
-    // open "Late" checkpoint on #1234 when asked.
-    private void WriteTimesDay(string day, bool open = false, string review = "Code Review")
-    {
-        Directory.CreateDirectory(data.TimesFolder);
-        File.WriteAllText(Path.Combine(data.TimesFolder, day + ".json"), "{\"entries\":["
-            + "{\"kind\":\"checkpoint\",\"time\":\"08:00\",\"name\":\"Work\",\"workItem\":1234},"
-            + $"{{\"kind\":\"checkpoint\",\"time\":\"09:30\",\"name\":\"{review}\"}},"
-            + (open
-                ? "{\"kind\":\"checkpoint\",\"time\":\"10:00\",\"name\":\"Late\",\"workItem\":1234}]}"
-                : "{\"kind\":\"leaving\",\"time\":\"10:00\"}]}"));
-    }
-
     private void Touch(string note, DateTime utc) =>
         File.SetLastWriteTimeUtc(Path.Combine(data.Root, note + ".md"), utc);
 
-    private static string[] TimesRows(IRenderedComponent<SearchPanel> cut) =>
-        cut.FindAll("section.search-times li")
-            .Select(li => string.Join(' ', li.Children.Select(c => c.TextContent)))
-            .ToArray();
-
-    // Waits until the panel no longer shows Loading…, then for the expected Times rows.
-    private static void WaitForRows(IRenderedComponent<SearchPanel> cut, string[] rows) =>
+    // Waits until the panel no longer shows Loading…, then for the expected note rows.
+    private static void WaitForNotes(IRenderedComponent<SearchPanel> cut, string[] names) =>
         cut.WaitForAssertion(
             () =>
             {
                 Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal);
-                Assert.Equal(rows, TimesRows(cut));
+                Assert.Equal(names, NoteNames(cut));
             },
             Wait);
 
-    // AC-9, AC-8: #1234 shows the note hits and the Times bookings for 1234 (newest first), not the red tag filter
-    // error; each row has the date, #n, names joined ", ", H:mm and a grey " (open)" for an open group.
+    // AC-9: #1234 shows the note hits, not the red tag filter error. 632 AC-3: with a Times folder next to the data
+    // folder there is still no bookings section and the count line names only notes.
     [Fact]
-    public async Task WorkItem_ShowsNotesAndBookings_NotTagFilter()
+    public async Task WorkItem_ShowsNotes_NotTagFilter_NoBookingsSection()
     {
         data.WriteNote("Plan", "# Plan\nfix #1234 today\n");
         data.WriteNote("Other", "#12345 only\n");
-        WriteTimesDay("2026-10-05");
-        WriteTimesDay("2026-10-20", open: true);
+        string times = Path.Combine(Path.GetDirectoryName(data.Root)!, "Times");
+        Directory.CreateDirectory(times);
+        File.WriteAllText(
+            Path.Combine(times, "2026-10-05.json"),
+            "{\"entries\":[{\"kind\":\"checkpoint\",\"time\":\"08:00\",\"name\":\"Work\",\"workItem\":1234}]}");
         await data.RefreshAsync();
 
         IRenderedComponent<SearchPanel> cut = Render(" #1234 ");
 
-        WaitForRows(cut, ["2026-10-20 #1234 Work, Late 1:30  (open)", "2026-10-05 #1234 Work 1:30"]);
-        Assert.Equal(["Plan"], NoteNames(cut));
+        WaitForNotes(cut, ["Plan"]);
         Assert.Equal("#1234", cut.Find(".search-hits mark").TextContent);
-        Assert.Equal("1 note found, 2 bookings found", cut.Find("p.search-count").TextContent);
+        Assert.Equal("1 note found", cut.Find("p.search-count").TextContent);
         Assert.Empty(cut.FindAll("p.red"));
-        AngleSharp.Dom.IElement section = cut.Find("section.search-times");
-        Assert.Equal("Times bookings", section.GetAttribute("aria-label"));
-        AngleSharp.Dom.IElement first = cut.FindAll("section.search-times li")[0];
-        Assert.Equal("2026-10-20", first.QuerySelector(".date")!.TextContent);
-        Assert.True(first.QuerySelector(".date")!.ClassList.Contains("grey"));
-        Assert.Equal("#1234", first.QuerySelector(".item")!.TextContent);
-        Assert.Equal("Work, Late", first.QuerySelector(".names")!.TextContent);
-        Assert.Equal("1:30", first.QuerySelector(".total")!.TextContent);
-        Assert.Equal(" (open)", first.QuerySelector(".open")!.TextContent);
-        Assert.True(first.QuerySelector(".open")!.ClassList.Contains("grey"));
-        Assert.Null(cut.FindAll("section.search-times li")[1].QuerySelector(".open"));
-        // The bookings come after the note hits.
-        Assert.True(cut.Markup.IndexOf("search-hits", StringComparison.Ordinal)
-            < cut.Markup.IndexOf("search-times", StringComparison.Ordinal));
+        Assert.Empty(cut.FindAll("section.search-times"));
+        Assert.DoesNotContain("booking", cut.Markup, StringComparison.OrdinalIgnoreCase);
 
         await StaleClick.InputAsync(cut, ".search-input", new ChangeEventArgs { Value = "#plan" });
         await StaleClick.KeyDownAsync(cut, ".search-input", new KeyboardEventArgs { Key = "Enter" });
@@ -869,123 +841,20 @@ public sealed class SearchPanelTests : IDisposable
         Assert.False(SearchPanel.IsWorkItemQuery("#1234 and #a"));
     }
 
-    // AC-8: bookings alone show the section and the count line, never "No notes contain"; a text query matches names;
-    // no notes and no bookings is the grey line; names go through OneLine.
+    // AC-7: under the red index error there is no count line and no "No notes contain" line.
     [Fact]
-    public async Task Bookings_WithoutNoteHits_ShowSection_NoNoMatchLine()
-    {
-        data.WriteNote("Plan", "nothing\n");
-        WriteTimesDay("2026-10-05", review: "Code\\u0007 <b>Review</b>");
-        await data.RefreshAsync();
-
-        IRenderedComponent<SearchPanel> cut = Render("review");
-
-        WaitForRows(cut, ["2026-10-05 Code� <b>Review</b> 0:30"]);
-        Assert.Empty(cut.FindAll("section.search-times b"));
-        Assert.Empty(cut.FindAll("section.search-times .item"));
-        Assert.Equal("0 notes found, 1 booking found", cut.Find("p.search-count").TextContent);
-        Assert.Empty(cut.FindAll("ul.search-hits"));
-        Assert.DoesNotContain("No notes contain", cut.Markup, StringComparison.Ordinal);
-
-        IRenderedComponent<SearchPanel> none = Render("zzz top");
-        none.WaitForAssertion(() => Assert.Equal("No notes contain zzz top.", none.Find("p[role=status]").TextContent), Wait);
-        Assert.Empty(none.FindAll("section.search-times"));
-    }
-
-    // AC-8: at most MaxRows bookings, then "… n more" inside the section.
-    [Fact]
-    public async Task Bookings_Capped_WithMoreLine()
-    {
-        DateOnly day = new DateOnly(2026, 1, 1);
-        for (int i = 0; i < SearchPanel.MaxRows + 2; i++)
-        {
-            WriteTimesDay(day.AddDays(i).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-        }
-
-        await data.RefreshAsync();
-
-        IRenderedComponent<SearchPanel> cut = Render("#1234");
-
-        cut.WaitForAssertion(() => Assert.Equal(SearchPanel.MaxRows, TimesRows(cut).Length), Wait);
-        Assert.Equal("… 2 more", cut.Find("section.search-times p.more").TextContent);
-        Assert.Equal("0 notes found, 102 bookings found", cut.Find("p.search-count").TextContent);
-    }
-
-    // AC-8, AC-7: under the red index error the bookings still show.
-    [Fact]
-    public async Task BadIndex_RedLine_BookingsStillShown()
+    public async Task BadIndex_RedLine()
     {
         data.WriteNote("Plan", "#1234\n");
         data.WriteFile(TagIndex.FileName, NotADatabase);
-        WriteTimesDay("2026-10-05");
         await data.RefreshAsync();
 
         IRenderedComponent<SearchPanel> cut = Render("#1234");
 
-        WaitForRows(cut, ["2026-10-05 #1234 Work 1:30"]);
-        Assert.Equal("Can't read the search index.", cut.Find("p.red").TextContent);
+        cut.WaitForAssertion(() => Assert.Equal("Can't read the search index.", cut.Find("p.red").TextContent), Wait);
         Assert.Empty(cut.FindAll("p.search-count"));
+        Assert.Empty(cut.FindAll("section.search-times"));
         Assert.DoesNotContain("No notes contain", cut.Markup, StringComparison.Ordinal);
-    }
-
-    // AC-6: an unreadable day file is the red skipped line and the other files still show; no Times folder shows no
-    // error and no bookings part; nothing is written into the Times folder.
-    [Fact]
-    public async Task Times_SkippedLine_NotSetUpSilent_NothingWritten()
-    {
-        data.WriteNote("Plan", "#1234\n");
-        await data.RefreshAsync();
-        IRenderedComponent<SearchPanel> plain = Render("#1234");
-        plain.WaitForAssertion(() => Assert.Equal("1 note found", plain.Find("p.search-count").TextContent), Wait);
-        Assert.Empty(plain.FindAll("p.red"));
-        Assert.Empty(plain.FindAll("section.search-times"));
-
-        WriteTimesDay("2026-10-05");
-        File.WriteAllText(Path.Combine(data.TimesFolder, "2026-10-06.json"), "{ broken");
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.TimesFolder);
-
-        IRenderedComponent<SearchPanel> cut = Render("#1234");
-
-        WaitForRows(cut, ["2026-10-05 #1234 Work 1:30"]);
-        Assert.Equal("Skipped 1 unreadable Times day file(s).", cut.Find("p.red").TextContent);
-        Assert.Equal(before, FileSnapshot.Take(data.TimesFolder));
-    }
-
-    // AC-6: a Times folder that can't be listed is the red line; the notes still show.
-    [Fact]
-    public async Task Times_UnlistableFolder_RedLine()
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        data.WriteNote("Plan", "#1234\n");
-        WriteTimesDay("2026-10-05");
-        await data.RefreshAsync();
-        UnixFileMode mode = File.GetUnixFileMode(data.TimesFolder);
-        File.SetUnixFileMode(data.TimesFolder, UnixFileMode.None);
-        try
-        {
-            try
-            {
-                Directory.EnumerateFiles(data.TimesFolder).ToList();
-                return; // Listing still works (for example as root): nothing to check here.
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
-
-            IRenderedComponent<SearchPanel> cut = Render("#1234");
-
-            cut.WaitForAssertion(() => Assert.Equal("Can't read Times' folder.", cut.Find("p.red").TextContent), Wait);
-            Assert.Equal(["Plan"], NoteNames(cut));
-            Assert.Empty(cut.FindAll("section.search-times"));
-        }
-        finally
-        {
-            File.SetUnixFileMode(data.TimesFolder, mode);
-        }
     }
 
     // AC-9, AC-5: the From and To boxes come after the input; a change searches the shown text again (not the typed
@@ -997,13 +866,10 @@ public sealed class SearchPanelTests : IDisposable
         data.WriteNote("Late", "#1234 late\n");
         Touch("Early", new DateTime(2026, 10, 2, 12, 0, 0, DateTimeKind.Utc));
         Touch("Late", new DateTime(2026, 10, 25, 12, 0, 0, DateTimeKind.Utc));
-        WriteTimesDay("2026-10-02");
-        WriteTimesDay("2026-10-25");
         await data.RefreshAsync();
 
         IRenderedComponent<SearchPanel> cut = Render("#1234");
-        WaitForRows(cut, ["2026-10-25 #1234 Work 1:30", "2026-10-02 #1234 Work 1:30"]);
-        Assert.Equal(["Early", "Late"], NoteNames(cut));
+        WaitForNotes(cut, ["Early", "Late"]);
 
         AngleSharp.Dom.IElement from = cut.Find("input.search-from");
         Assert.Equal("date", from.GetAttribute("type"));
@@ -1018,8 +884,7 @@ public sealed class SearchPanelTests : IDisposable
         // Typed but not searched: the date change searches the shown text.
         await StaleClick.InputAsync(cut, ".search-input", new ChangeEventArgs { Value = "typed only" });
         await StaleClick.ChangeAsync(cut, "input.search-from", new ChangeEventArgs { Value = "2026-10-10" });
-        WaitForRows(cut, ["2026-10-25 #1234 Work 1:30"]);
-        Assert.Equal(["Late"], NoteNames(cut));
+        WaitForNotes(cut, ["Late"]);
         Assert.Equal("2026-10-10", cut.Find("input.search-from").GetAttribute("value"));
 
         await StaleClick.ChangeAsync(cut, "input.search-to", new ChangeEventArgs { Value = "2026-10-01" });
@@ -1030,11 +895,10 @@ public sealed class SearchPanelTests : IDisposable
 
         await StaleClick.ChangeAsync(cut, "input.search-from", new ChangeEventArgs { Value = string.Empty });
         await StaleClick.ChangeAsync(cut, "input.search-to", new ChangeEventArgs { Value = "2026-10-05" });
-        WaitForRows(cut, ["2026-10-02 #1234 Work 1:30"]);
-        Assert.Equal(["Early"], NoteNames(cut));
+        WaitForNotes(cut, ["Early"]);
 
         await StaleClick.ChangeAsync(cut, "input.search-to", new ChangeEventArgs { Value = string.Empty });
-        WaitForRows(cut, ["2026-10-25 #1234 Work 1:30", "2026-10-02 #1234 Work 1:30"]);
+        WaitForNotes(cut, ["Early", "Late"]);
 
         // A work item query is not offered for saving (SavedSearches.IsValidQuery refuses it).
         Assert.Empty(cut.FindAll("button.search-save"));
@@ -1046,15 +910,13 @@ public sealed class SearchPanelTests : IDisposable
     {
         data.WriteNote("Plan", "budget review\n");
         Touch("Plan", new DateTime(2026, 10, 2, 12, 0, 0, DateTimeKind.Utc));
-        WriteTimesDay("2026-10-02");
         await data.RefreshAsync();
 
         IRenderedComponent<SearchPanel> cut = Render("review");
-        WaitForRows(cut, ["2026-10-02 Code Review 0:30"]);
+        WaitForNotes(cut, ["Plan"]);
         await StaleClick.ChangeAsync(cut, "input.search-from", new ChangeEventArgs { Value = "2026-10-01" });
         await StaleClick.ChangeAsync(cut, "input.search-to", new ChangeEventArgs { Value = "2026-10-05" });
-        WaitForRows(cut, ["2026-10-02 Code Review 0:30"]);
-        Assert.Equal(["Plan"], NoteNames(cut));
+        WaitForNotes(cut, ["Plan"]);
 
         await StaleClick.ClickAsync(cut, "button.search-save");
         await StaleClick.InputAsync(cut, "input.search-save-name", new ChangeEventArgs { Value = "Reviews" });

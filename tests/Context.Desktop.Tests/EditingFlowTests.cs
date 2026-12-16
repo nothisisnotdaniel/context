@@ -32,7 +32,7 @@ public sealed class EditingFlowTests : IDisposable
         Assert.Empty(cut.FindAll(".current-region p.no-note"));
         Assert.Equal("# Plan\n", js.MountedText());
         Assert.Equal(
-            ["activity-strip", "notes-region", "sidebar-resizer left-resizer", "current-region", "sidebar-resizer right-resizer", "todos-region"],
+            ["activity-strip", "notes-region", "sidebar-resizer left-resizer", "top-bar", "current-region", "sidebar-resizer right-resizer", "todos-region"],
             cut.Find(".layout").Children.Select(c => c.ClassName ?? string.Empty).ToArray());
     }
 
@@ -186,7 +186,7 @@ public sealed class EditingFlowTests : IDisposable
             ElementRefs.Id<CommandPalette, Main>(cut, "input"),
             ((Microsoft.AspNetCore.Components.ElementReference)focus.Arguments[0]!).Id);
         Assert.Equal(
-            ["/board <tag>", "/briefing", "/capture <text>", "/decisions [tag]", "/digest", "/done <text>", "/donelog", "/export", "/find <attribute> <value>", "/glossary [filter]", "/import", "/meeting [<number>|<H:mm>|<title>]", "/new <title> [--template <name>]", "/open <note>", "/review", "/save", "/search <text>", "/settings", "/share", "/similar", "/standup", "/tags [tag]", "/today", "/todo <<yyyy-MM-dd|today|tomorrow> [HH:mm]|every <weekday|day|month>> <text>", "/triage"],
+            ["/board <tag>", "/briefing", "/capture <text>", "/decisions [tag]", "/digest", "/done <text>", "/donelog", "/export", "/find <attribute> <value>", "/focus", "/glossary [filter]", "/import", "/journal", "/meeting [<number>|<H:mm>|<title>]", "/new <title> [--template <name>]", "/open <note>", "/review", "/save", "/search <text>", "/settings", "/share", "/similar", "/standup", "/tags [tag]", "/today", "/todo <<yyyy-MM-dd|today|tomorrow> [HH:mm]|every <weekday|day|month>> <text>", "/triage"],
             cut.FindAll(".palette-row .usage").Select(u => u.TextContent).ToArray());
 
         await StaleClick.KeyDownAsync(cut, ".palette-input", new KeyboardEventArgs { Key = "Escape" });

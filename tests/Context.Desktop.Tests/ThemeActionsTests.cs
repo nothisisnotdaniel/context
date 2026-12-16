@@ -48,7 +48,7 @@ public sealed class ThemeActionsTests : IDisposable
     {
         data.WriteFile(
             SettingsStore.FileName,
-            state == "broken" ? "{\"dayEnd\":{\"moved\":5}}" : "{\"padding\":\"" + new string('x', 65_516) + "\"}");
+            state == "broken" ? "{\"savedSearches\":5}" : "{\"padding\":\"" + new string('x', 65_516) + "\"}");
         byte[] before = File.ReadAllBytes(SettingsPath);
         await data.RefreshAsync();
 

@@ -6,6 +6,7 @@ export const MaxMoveRows = 20;
 export const MaxQueryLength = 200;
 export const NoMoveMatchText = "No matching pages.";
 const MaxMoves = 20;
+const MaxChildLines = 200;
 
 function isControl(c) {
   const code = c.charCodeAt(0);
@@ -133,7 +134,10 @@ export function moveAttrs() {
   return { class: "todo-move-picker", role: "listbox", label: "Move to" };
 }
 
-/** The moves of a save ({ lines: [[index, line]...] }), checked: null unless a short list of such rows. */
+/**
+ * The moves of a save ({ lines: [[index, line, [child...]]...] }, job 685: the todo's block lines, outdented), checked:
+ * null unless a short list of such rows, each with at most MaxChildLines children.
+ */
 export function readMoves(movesJson) {
   let moves;
   try {
@@ -145,17 +149,25 @@ export function readMoves(movesJson) {
     return null;
   }
   for (const row of moves.lines) {
-    if (!Array.isArray(row) || row.length !== 2 || !Number.isInteger(row[0]) || row[0] < 0 || typeof row[1] !== "string") {
+    if (!Array.isArray(row) || row.length !== 3 || !Number.isInteger(row[0]) || row[0] < 0 || typeof row[1] !== "string"
+      || !Array.isArray(row[2]) || row[2].length > MaxChildLines || row[2].some(child => typeof child !== "string")) {
       return null;
     }
   }
   return moves.lines;
 }
 
+// A block line as the removal compares it: without its leading spaces and tabs and a trailing "\r".
+function blockLine(line) {
+  return line.replace(/\r$/, "").replace(/^[ \t]+/, "");
+}
+
 /**
  * markdown without the lines a save moved (movesJson, see readMoves): for each row the line equal to it (a "\r" at
- * its end ignored) nearest its index, each with its line end; a row with no such line is left out. Returns null for
- * malformed moves.
+ * its end ignored) nearest its index, each with its line end, then the lines right after it while they equal the
+ * row's children in order (job 685; leading spaces and tabs and a trailing "\r" ignored, so a blank line matches a
+ * blank child). The first child that differs and every line after it stay, so no text is lost. A row with no such
+ * line is left out. Returns null for malformed moves.
  */
 export function applyTodoMovesText(markdown, movesJson) {
   const rows = readMoves(movesJson);
@@ -164,7 +176,7 @@ export function applyTodoMovesText(markdown, movesJson) {
   }
   const lines = String(markdown).split("\n");
   const drop = new Set();
-  for (const [index, raw] of rows) {
+  for (const [index, raw, children] of rows) {
     let best = -1;
     for (let i = 0; i < lines.length; i++) {
       if (!drop.has(i) && lines[i].replace(/\r$/, "") === raw
@@ -172,8 +184,17 @@ export function applyTodoMovesText(markdown, movesJson) {
         best = i;
       }
     }
-    if (best >= 0) {
-      drop.add(best);
+    if (best < 0) {
+      continue;
+    }
+    drop.add(best);
+    let next = best + 1;
+    for (const child of children) {
+      if (next >= lines.length || drop.has(next) || blockLine(lines[next]) !== blockLine(child)) {
+        break;
+      }
+      drop.add(next);
+      next++;
     }
   }
   return lines.filter((line, i) => !drop.has(i) || (i === lines.length - 1 && line.length === 0)).join("\n");

@@ -3,13 +3,20 @@ namespace Context;
 /// <summary>An open <c>- GLATER ...</c> or <c>- GNOW ...</c> line of a plain note, as <see cref="TagIndex.NoteTodos"/> stores it.</summary>
 internal sealed record NoteTodo
 {
-    public NoteTodo(string note, int line, string text, DateOnly? due, string raw)
+    public NoteTodo(
+        string note,
+        int line,
+        string text,
+        DateOnly? due,
+        string raw,
+        IReadOnlyList<NoteTodoChild>? children = null)
     {
         Note = note;
         Line = line;
         Text = text;
         Due = due;
         Raw = raw;
+        Children = children ?? [];
     }
 
     /// <summary>
@@ -32,6 +39,39 @@ internal sealed record NoteTodo
 
     /// <summary>The whole line as it was when the note was indexed.</summary>
     public string Raw { get; }
+
+    /// <summary>The sub-bullets under the todo in line order (job 675, see <see cref="ParsedNoteTodo.Children"/>).</summary>
+    public IReadOnlyList<NoteTodoChild> Children { get; }
+
+    /// <summary>
+    /// Equal when every value is equal, <see cref="Children"/> compared element by element, so two loads of the same
+    /// index give equal todos.
+    /// </summary>
+    public bool Equals(NoteTodo? other) =>
+        other is not null
+        && string.Equals(Note, other.Note, StringComparison.Ordinal)
+        && Line == other.Line
+        && string.Equals(Text, other.Text, StringComparison.Ordinal)
+        && Due == other.Due
+        && string.Equals(Raw, other.Raw, StringComparison.Ordinal)
+        && Children.SequenceEqual(other.Children);
+
+    /// <summary>A hash over every value, <see cref="Children"/> element by element.</summary>
+    public override int GetHashCode()
+    {
+        HashCode hash = new();
+        hash.Add(Note, StringComparer.Ordinal);
+        hash.Add(Line);
+        hash.Add(Text, StringComparer.Ordinal);
+        hash.Add(Due);
+        hash.Add(Raw, StringComparer.Ordinal);
+        foreach (NoteTodoChild child in Children)
+        {
+            hash.Add(child);
+        }
+
+        return hash.ToHashCode();
+    }
 }
 
 /// <summary>

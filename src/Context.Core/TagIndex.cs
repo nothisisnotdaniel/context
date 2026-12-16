@@ -260,6 +260,13 @@ internal sealed class TagIndex
             text TEXT NOT NULL,
             raw TEXT NOT NULL,
             PRIMARY KEY(note, line));
+        CREATE TABLE IF NOT EXISTS note_todo_children(
+            note TEXT NOT NULL,
+            line INTEGER NOT NULL,
+            seq INTEGER NOT NULL,
+            depth INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            PRIMARY KEY(note, line, seq));
         CREATE TABLE IF NOT EXISTS note_done_todos(
             note TEXT NOT NULL,
             line INTEGER NOT NULL,
@@ -328,8 +335,9 @@ internal sealed class TagIndex
     /// 22: <c>@[Surname, Firstname]</c> is stored as <c>Firstname Surname</c> (job 609, <c>note_people</c>).
     /// 23: todos in Logseq notation (job 602): note todos are <c>- GLATER</c> / <c>- GNOW</c> lines, done ones
     /// <c>- GDONE</c>; the old boxes are no longer read.
+    /// 24: the sub-bullets under an open note todo (job 675, <c>note_todo_children</c>).
     /// </summary>
-    public const int ParserVersion = 23;
+    public const int ParserVersion = 24;
 
     /// <summary>
     /// How long opening <c>context.db</c> and starting <see cref="Sync"/>'s write transaction wait while another
@@ -588,6 +596,24 @@ internal sealed class TagIndex
                         ("$raw", todo.Raw));
                 }
 
+                Execute(connection, transaction, "DELETE FROM note_todo_children WHERE note = $note", ("$note", note.Name));
+                foreach (ParsedNoteTodo todo in noteTodos)
+                {
+                    for (int seq = 0; seq < todo.Children.Count; seq++)
+                    {
+                        Execute(
+                            connection,
+                            transaction,
+                            "INSERT INTO note_todo_children(note, line, seq, depth, text) "
+                                + "VALUES($note, $line, $seq, $depth, $text)",
+                            ("$note", note.Name),
+                            ("$line", todo.Line),
+                            ("$seq", seq),
+                            ("$depth", todo.Children[seq].Depth),
+                            ("$text", todo.Children[seq].Text));
+                    }
+                }
+
                 Execute(connection, transaction, "DELETE FROM note_done_todos WHERE note = $note", ("$note", note.Name));
                 foreach (ParsedNoteTodo todo in doneTodos)
                 {
@@ -695,6 +721,7 @@ internal sealed class TagIndex
                 Execute(connection, transaction, "DELETE FROM note_attributes WHERE note = $note", ("$note", gone));
                 Execute(connection, transaction, "DELETE FROM note_decisions WHERE note = $note", ("$note", gone));
                 Execute(connection, transaction, "DELETE FROM note_todos WHERE note = $note", ("$note", gone));
+                Execute(connection, transaction, "DELETE FROM note_todo_children WHERE note = $note", ("$note", gone));
                 Execute(connection, transaction, "DELETE FROM note_done_todos WHERE note = $note", ("$note", gone));
                 Execute(connection, transaction, "DELETE FROM note_topics WHERE note = $note", ("$note", gone));
                 Execute(connection, transaction, "DELETE FROM note_glossary WHERE note = $note", ("$note", gone));
@@ -712,6 +739,7 @@ internal sealed class TagIndex
             Execute(connection, transaction, "DELETE FROM note_attributes WHERE note NOT IN (SELECT name FROM notes)");
             Execute(connection, transaction, "DELETE FROM note_decisions WHERE note NOT IN (SELECT name FROM notes)");
             Execute(connection, transaction, "DELETE FROM note_todos WHERE note NOT IN (SELECT name FROM notes)");
+            Execute(connection, transaction, "DELETE FROM note_todo_children WHERE note NOT IN (SELECT name FROM notes)");
             Execute(connection, transaction, "DELETE FROM note_done_todos WHERE note NOT IN (SELECT name FROM notes)");
             Execute(connection, transaction, "DELETE FROM note_topics WHERE note NOT IN (SELECT name FROM notes)");
             Execute(connection, transaction, "DELETE FROM note_glossary WHERE note NOT IN (SELECT name FROM notes)");
@@ -1118,10 +1146,39 @@ internal sealed class TagIndex
     /// Every row of <c>note_todos</c> of a note with a stored time, unsorted (<see cref="NoteTodos.Merge"/> orders
     /// them). A row edited by hand out of range (line, a due that is no <c>yyyy-MM-dd</c> date) is skipped. The copies
     /// a meeting carry-over left in older occurrences are left out (<see cref="Context.NoteTodos.DropCarriedCopies"/>,
-    /// with the <c>note_done_todos</c> rows of notes with a stored time).
+    /// with the <c>note_done_todos</c> rows of notes with a stored time). Each todo carries its
+    /// <c>note_todo_children</c> rows in <c>seq</c> order (a row with a depth outside 1 to
+    /// <see cref="NoteTodoParser.MaxChildDepth"/> is skipped).
     /// </summary>
     public IReadOnlyList<NoteTodo> NoteTodos() => Run(connection =>
     {
+        Dictionary<(string Note, long Line), List<NoteTodoChild>> children = [];
+        using (SqliteCommand childCommand = Command(
+            connection,
+            null,
+            "SELECT c.note, c.line, c.depth, c.text FROM note_todo_children c "
+                + "JOIN notes n ON n.name = c.note WHERE n.modified IS NOT NULL ORDER BY c.note, c.line, c.seq"))
+        using (SqliteDataReader childReader = childCommand.ExecuteReader())
+        {
+            while (childReader.Read())
+            {
+                long depth = childReader.GetInt64(2);
+                if (depth < 1 || depth > NoteTodoParser.MaxChildDepth)
+                {
+                    continue;
+                }
+
+                (string, long) key = (childReader.GetString(0), childReader.GetInt64(1));
+                if (!children.TryGetValue(key, out List<NoteTodoChild>? list))
+                {
+                    list = [];
+                    children[key] = list;
+                }
+
+                list.Add(new NoteTodoChild((int)depth, childReader.GetString(3)));
+            }
+        }
+
         List<NoteTodo> rows = [];
         using SqliteCommand command = Command(
             connection,
@@ -1153,7 +1210,9 @@ internal sealed class TagIndex
                 due = parsed;
             }
 
-            rows.Add(new NoteTodo(reader.GetString(0), (int)line, reader.GetString(3), due, reader.GetString(4)));
+            string noteName = reader.GetString(0);
+            children.TryGetValue((noteName, line), out List<NoteTodoChild>? childList);
+            rows.Add(new NoteTodo(noteName, (int)line, reader.GetString(3), due, reader.GetString(4), childList));
         }
 
         List<(string Note, string Text)> done = [];

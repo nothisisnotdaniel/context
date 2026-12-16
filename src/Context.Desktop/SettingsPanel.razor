@@ -8,12 +8,14 @@
    is a bearer secret: it is typed into a password field that has no value, kept in one field of this component
    until it is saved or the panel closes, handed only to DesktopActions and never rendered back; what is shown is
    the masked link from DesktopState.CalendarLinkSetting. Every section reloads whenever the state changes.
-   Suite Pro (job 367) comes last: DesktopState.ProStatus is loaded on its own (a Keychain prompt may hold it), the key
+   Context Pro (job 367) comes last: DesktopState.ProStatus is loaded on its own (a Keychain prompt may hold it), the key
    is typed into a password field with no value that is built anew after an activation, and ProFocusRequest moves the
    focus to its heading (Main's OpenProSettings). Version (job 396) comes after it: the running version, whether this copy
    updates itself and from which channel, and this start's update outcome from the optional UpdateStatus service,
    re-rendered whenever it changes; plain text only, never a dialog. Job 580: the read-only presets of ThemePresets
-   follow the built-in theme buttons and New theme… bases. *@
+   follow the built-in theme buttons and New theme… bases. Job 688: Key bindings (after Command bar) lists every
+   in-window shortcut from KeyBindings, records a new key on a click and hands the saved map to the page through
+   OnKeyBindingsChanged (docs/key-bindings.md). *@
 
 <section class="page settings-panel" aria-label="Settings">
     <div class="panel-bar">
@@ -249,9 +251,34 @@
     </div>
     <h3>Command bar</h3>
     <p class="command-bar-hotkey grey">@(State.IsMac ? CommandBarHotkeyText : CommandBarOtherText)</p>
-    @if (!State.TimesCommandFound)
+    <h3>Key bindings</h3>
+    @if (keyBindings is not KeyBindingMap bindings)
     {
-        <p class="command-bar-times grey">@CommandBarNoTimesText</p>
+        <p class="key-bindings-state grey">Loading…</p>
+    }
+    else
+    {
+        <ul class="key-bindings" aria-label="Key bindings">
+            @foreach (KeyAction action in KeyBindings.Actions)
+            {
+                KeyAction rowAction = action;
+                bool recordingRow = recordingKey == rowAction;
+                string keyText = bindings.Of(rowAction).Text(State.IsMac);
+                <li class="key-binding" @key="rowAction" data-action="@KeyBindings.Id(rowAction)" aria-live="polite">
+                    <span class="key-binding-name">@KeyActionName(rowAction)</span>
+                    <button type="button" class="key" disabled="@busy" aria-label="@($"{KeyActionName(rowAction)}: {(recordingRow ? PressKeysText : keyText)}")"
+                            @onclick="() => StartRecording(rowAction)" @onkeydown="e => RecordKey(rowAction, e)"
+                            @onkeydown:stopPropagation="recordingRow" @onkeydown:preventDefault="recordingRow">@(recordingRow ? PressKeysText : keyText)</button>
+                    <button type="button" class="reset" disabled="@(busy || bindings.IsDefault(rowAction))"
+                            aria-label="@($"Reset {KeyActionName(rowAction)}")" @onclick="() => ResetKey(rowAction)">Reset</button>
+                </li>
+            }
+        </ul>
+        @if (keyBindingError is { } shownError)
+        {
+            <p class="key-binding-error red" role="status">@shownError</p>
+        }
+        <button type="button" class="reset-all" disabled="@(busy || bindings.IsAllDefault)" @onclick="ResetAllKeys">@ResetAllText</button>
     }
     <h3>Repository folders</h3>
     @if (repositories is null)
@@ -287,6 +314,60 @@
                @oninput="RepositoryTyped" @onkeydown="e => AddRepository(e)" />
         <button type="button" class="repository-add" disabled="@busy" @onclick="() => AddRepository(null)">Add</button>
     </div>
+    <h3>Graphs</h3>
+    @if (graphList is null)
+    {
+        <p class="graph-state grey">Loading…</p>
+    }
+    else if (graphList.Unreadable)
+    {
+        <p class="graph-state red">@GraphRegistry.UnreadableText</p>
+    }
+    else
+    {
+        <ul class="graph-list" aria-label="Graphs">
+            @foreach (GraphRow graph in graphList.Rows)
+            {
+                string shownName = DesktopText.OneLine(graph.Name);
+                string shownPath = DesktopText.OneLine(graph.Path);
+                <li class="graph-row">
+                    <span class="graph-name">@shownName</span>
+                    <span class="graph-folder cut" title="@shownPath">@shownPath</span>
+                    @if (graph.Open)
+                    {
+                        <span class="graph-open accent">open</span>
+                    }
+                    @if (graph.Saved)
+                    {
+                        <span class="graph-saved grey">saved</span>
+                    }
+                    @if (!graph.Open)
+                    {
+                        <button type="button" class="graph-switch" disabled="@busy" aria-label="@($"Switch to {shownName} and close")"
+                                @onclick="() => SwitchGraph(graph.Name)">Switch and close</button>
+                    }
+                    @if (graph.Registered && !graph.Open && !graph.Saved)
+                    {
+                        <button type="button" class="graph-remove" disabled="@busy" aria-label="@($"Remove graph {shownName}")"
+                                @onclick="() => RemoveGraph(graph.Name)">Remove</button>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    <div class="graph-entry">
+        <input type="text" class="graph-name-field" @key="graphFieldKey"
+               maxlength="@GraphRegistry.MaxNameLength" autocomplete="off" spellcheck="false"
+               disabled="@busy" aria-label="Graph name" placeholder="Name"
+               @oninput="GraphNameTyped" @onkeydown="e => AddGraph(e)" />
+        <button type="button" class="graph-choose" disabled="@busy" @onclick="ChooseGraphFolder">Choose folder…</button>
+        <button type="button" class="graph-add" disabled="@busy" @onclick="() => AddGraph(null)">Add graph</button>
+    </div>
+    <p class="graph-hint grey">@GraphHintText</p>
+    @if (chosenGraphFolder is not null)
+    {
+        <p class="graph-chosen grey cut" title="@DesktopText.OneLine(chosenGraphFolder)">Folder: @DesktopText.OneLine(chosenGraphFolder)</p>
+    }
     <h3>Sensitive notes</h3>
     @if (key is null)
     {
@@ -397,13 +478,19 @@
         "The screenshot hotkey works on macOS. On Windows, set the folder to the Snipping Tool's screenshots folder.";
     public const string CommandBarHotkeyText = "Press Control+Option+Space anywhere to open the command bar.";
     public const string CommandBarOtherText = "The command bar is only on macOS.";
-    public const string CommandBarNoTimesText = "Times commands need the tm command, which wasn't found.";
     public const string RepositoriesNotSetText =
         "No repository folders set. Add a git repository's folder to see its commits on work item pages.";
     public const string ScreenshotUnreadableText = "Can't read the screenshot folder setting.";
     public const string ScreenshotMissingText = "Folder not found.";
     public const string ScreenshotNotSetText = "No screenshot folder set. Once one is set, images saved into it are added to the inbox.";
+    // Job 666: the Graphs section.
+    public const string GraphNoFolderText = "Choose the graph's folder first.";
+    public const string GraphHintText = "A graph's folder must be your own, and no one else may open it (on macOS and Linux: chmod 700).";
     public const string RemoveQuestion = "Remove the calendar link? The downloaded calendar copy is deleted too.";
+
+    // Job 688: the Key bindings section.
+    public const string PressKeysText = "Press keys…";
+    public const string ResetAllText = "Reset all to defaults";
 
     // Job 396: the Version section.
     public const string UpdateUnknownText = "Update status unknown.";
@@ -452,6 +539,12 @@
     private int request;
     private ScreenshotFolderView? screenshots;
     private RepositoryFoldersView? repositories;
+    // Job 666: the Graphs section, the typed name, the chosen folder and this section's latest status bar line.
+    private GraphsView? graphList;
+    private string typedGraphName = string.Empty;
+    private string? chosenGraphFolder;
+    private int graphFieldKey;
+    private long graphResultId;
     private string typedRepository = string.Empty;
     private int repositoryFieldKey;
     // Job 455: the id of this section's latest result in the status bar.
@@ -472,7 +565,7 @@
     // Job 455: the id of this section's latest result in the status bar.
     private long resultId;
 
-    // Suite Pro (job 367).
+    // Context Pro (job 367).
     private ProView? pro;
     private int proRequest;
     private string typedKey = string.Empty;
@@ -484,6 +577,11 @@
     private int proFocusSeen;
     private bool proFocusPending;
 
+    // Job 688: the key bindings as saved (null while loading), the action whose key is being recorded and the red line.
+    private KeyBindingMap? keyBindings;
+    private KeyAction? recordingKey;
+    private string? keyBindingError;
+
     // Job 396: this start's update status; null when no such service is registered.
     private UpdateStatus? updates;
 
@@ -493,7 +591,9 @@
     [Parameter]
     public EventCallback OnClose { get; set; }
 
-    /// <summary>Raised (a higher number each time) when the Suite Pro heading should get the focus, so it scrolls into view.</summary>
+    /// <summary>
+    /// Raised (a higher number each time) when the Context Pro heading should get the focus, so it scrolls into view.
+    /// </summary>
     [Parameter]
     public int ProFocusRequest { get; set; }
 
@@ -507,6 +607,12 @@
     /// <summary>Raised with the theme editor's colours after each change (job 579), so the page shows them at once.</summary>
     [Parameter]
     public EventCallback<ThemePreview> OnThemePreview { get; set; }
+
+    /// <summary>
+    /// Raised with the new key bindings once they were saved (job 688), so the page uses them at once.
+    /// </summary>
+    [Parameter]
+    public EventCallback<BoundKeys> OnKeyBindingsChanged { get; set; }
 
     /// <summary>The line about how this copy updates: the text and its theme class.</summary>
     internal static (string Text, string Css) UpdateModeLine(bool? installed, UpdateOutcome? last) => installed switch
@@ -728,11 +834,15 @@
         bool fetchTitlesNow = await State.FetchTitlesSetting();
         ScreenshotFolderView screenshotsNow = await State.ScreenshotFolderSetting();
         RepositoryFoldersView repositoriesNow = await State.RepositoryFolders();
+        GraphsView graphsNow = await State.GraphList();
         SensitiveKeyView keyNow = await State.SensitiveKey();
+        KeyBindingMap keyBindingsNow = await State.KeyBindingSetting();
         if (mine == request)
         {
+            keyBindings = keyBindingsNow;
             screenshots = screenshotsNow;
             repositories = repositoriesNow;
+            graphList = graphsNow;
             link = linkNow;
             outlook = outlookNow;
             fetchTitles = fetchTitlesNow;
@@ -1391,6 +1501,306 @@
     {
         repositoryResultId = Bar.Update(repositoryResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
         await Load();
+    }
+
+    private void GraphNameTyped(ChangeEventArgs e)
+    {
+        typedGraphName = e.Value?.ToString() ?? string.Empty;
+        graphResultId = Bar.Update(graphResultId, string.Empty, string.Empty);
+    }
+
+    // Job 666: Choose folder… keeps the picked folder for Add graph; cancelling keeps the earlier one.
+    private void ChooseGraphFolder()
+    {
+        if (busy || Services.GetService(typeof(IFileDialog)) is not IFileDialog dialog)
+        {
+            return;
+        }
+
+        if (dialog.OpenFolder() is { } folder)
+        {
+            chosenGraphFolder = folder;
+            graphResultId = Bar.Update(graphResultId, string.Empty, string.Empty);
+        }
+    }
+
+    // Enter in the name field or Add graph; an added graph empties the field and the chosen folder.
+    private async Task AddGraph(KeyboardEventArgs? pressed)
+    {
+        if ((pressed is not null && pressed.Key != "Enter") || busy)
+        {
+            return;
+        }
+
+        if (chosenGraphFolder is null)
+        {
+            graphResultId = Bar.Update(graphResultId, GraphNoFolderText, "red");
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.RegisterGraph(typedGraphName, chosenGraphFolder);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            typedGraphName = string.Empty;
+            chosenGraphFolder = null;
+            graphFieldKey++;
+        }
+
+        await GraphDone(result);
+    }
+
+    private async Task RemoveGraph(string name)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.UnregisterGraph(name);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await GraphDone(result);
+    }
+
+    // Job 666: Switch and close saves the choice, then closes the window through the close guard, so unsaved edits are
+    // saved first; the next start opens the graph.
+    private async Task SwitchGraph(string name)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SwitchGraph(name);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await GraphDone(result);
+        if (result.Kind == ActionKind.Done && Services.GetService(typeof(CloseGuard)) is CloseGuard guard)
+        {
+            guard.Close();
+        }
+    }
+
+    private async Task GraphDone(ActionResult result)
+    {
+        graphResultId = Bar.Update(graphResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
+        await Load();
+    }
+
+    // ---- Job 688: key bindings ----
+
+    // The names in a field, not a method: the source rule (DesktopSourceTests) reads the save handler's name in a
+    // method body as a call to it.
+    private static readonly Dictionary<KeyAction, string> KeyActionNames = new Dictionary<KeyAction, string>
+    {
+        [KeyAction.CommandPalette] = "Command palette",
+        [KeyAction.QuickSwitcher] = "Quick switcher",
+        [KeyAction.FocusMode] = "Focus mode",
+        [KeyAction.Search] = "Search notes",
+        [KeyAction.OpenSource] = "Open first source",
+        [KeyAction.SaveNote] = "Save note",
+    };
+
+    /// <summary>The name of <paramref name="action"/> in the Key bindings section and its messages.</summary>
+    internal static string KeyActionName(KeyAction action) => KeyActionNames[action];
+
+    /// <summary>The red line for a key that isn't Ctrl or Cmd (and Shift) with a letter; Cmd on a Mac.</summary>
+    internal static string KeyNotAllowedText(bool mac) =>
+        $"Use {(mac ? "Cmd" : "Ctrl or Cmd")} (and Shift if you like) with a letter.";
+
+    /// <summary>The red line for a key <paramref name="other"/> already uses.</summary>
+    internal static string KeyUsedText(string keyText, KeyAction other) =>
+        $"{keyText} is used by {KeyActionName(other)}. Choose another.";
+
+    /// <summary>The red line for a reserved key.</summary>
+    internal static string KeyReservedText(string keyText) =>
+        $"{keyText} is reserved by the system or the editor. Choose another.";
+
+    // The keys that are only modifiers: pressing one while recording does nothing.
+    private static readonly HashSet<string> ModifierKeys =
+        new(["Control", "Meta", "Shift", "Alt", "AltGraph", "OS", "CapsLock", "Fn"], StringComparer.Ordinal);
+
+    // A click on a key starts recording it (another row's recording ends); the red line goes.
+    private void StartRecording(KeyAction action)
+    {
+        if (busy || keyBindings is null)
+        {
+            return;
+        }
+
+        recordingKey = action;
+        keyBindingError = null;
+    }
+
+    // The binding a keydown records: Ctrl or Cmd, an optional Shift and a letter A-Z, no Alt; null for anything else.
+    private static KeyBinding? Recorded(KeyboardEventArgs e)
+    {
+        if (!(e.CtrlKey || e.MetaKey) || e.AltKey || e.Key is not { Length: 1 } key)
+        {
+            return null;
+        }
+
+        char letter = char.ToUpperInvariant(key[0]);
+        return letter is >= 'A' and <= 'Z' ? new KeyBinding(e.ShiftKey, letter) : null;
+    }
+
+    // Why binding can't go to action in current (another action's key or a reserved one), or null when it can.
+    private string? Blocked(KeyBindingMap current, KeyAction action, KeyBinding binding)
+    {
+        string text = binding.Text(State.IsMac);
+        if (KeyBindings.IsReserved(binding))
+        {
+            return KeyReservedText(text);
+        }
+
+        return current.UsedBy(binding, action) is { } other ? KeyUsedText(text, other) : null;
+    }
+
+    // The keydown on a recording key: a bare modifier waits, Escape cancels, a key that isn't allowed, used or reserved
+    // shows its red line and keeps recording; an allowed one is saved. The key down never reaches the page while the
+    // row records (stopPropagation), so the page's own shortcuts don't fire.
+    private async Task RecordKey(KeyAction action, KeyboardEventArgs e)
+    {
+        if (busy || recordingKey != action || keyBindings is not KeyBindingMap current || ModifierKeys.Contains(e.Key ?? string.Empty))
+        {
+            return;
+        }
+
+        if (e.Key == "Escape")
+        {
+            recordingKey = null;
+            keyBindingError = null;
+            return;
+        }
+
+        if (Recorded(e) is not { } binding)
+        {
+            keyBindingError = KeyNotAllowedText(State.IsMac);
+            return;
+        }
+
+        if (Blocked(current, action, binding) is { } blocked)
+        {
+            keyBindingError = blocked;
+            return;
+        }
+
+        if (current.Of(action) == binding)
+        {
+            recordingKey = null;
+            keyBindingError = null;
+            return;
+        }
+
+        KeyBindingMap next = current.With(action, binding);
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetKeyBindings(next);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await KeyBindingsSaved(next, result);
+    }
+
+    // Reset: the action's default, blocked like a recorded key when another action now holds it.
+    private async Task ResetKey(KeyAction action)
+    {
+        if (busy || keyBindings is not KeyBindingMap current || current.IsDefault(action))
+        {
+            return;
+        }
+
+        recordingKey = null;
+        KeyBinding binding = KeyBindings.Default(action);
+        if (Blocked(current, action, binding) is { } blocked)
+        {
+            keyBindingError = blocked;
+            return;
+        }
+
+        KeyBindingMap next = current.With(action, binding);
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetKeyBindings(next);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await KeyBindingsSaved(next, result);
+    }
+
+    // Reset all to defaults: keyBindings goes from settings.json. No confirm, since it changes no data.
+    private async Task ResetAllKeys()
+    {
+        if (busy || keyBindings is not KeyBindingMap current || current.IsAllDefault)
+        {
+            return;
+        }
+
+        recordingKey = null;
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetKeyBindings(KeyBindingMap.Default);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await KeyBindingsSaved(KeyBindingMap.Default, result);
+    }
+
+    // After a save: Done shows the new keys and hands them to the page; otherwise the old keys stay with a red line.
+    private async Task KeyBindingsSaved(KeyBindingMap next, ActionResult result)
+    {
+        recordingKey = null;
+        if (result.Kind == ActionKind.Done)
+        {
+            keyBindings = next;
+            keyBindingError = null;
+            await OnKeyBindingsChanged.InvokeAsync(new BoundKeys(next));
+        }
+        else
+        {
+            keyBindingError = DesktopText.OneLine(result.Text);
+        }
     }
 
     private void CancelDialog()

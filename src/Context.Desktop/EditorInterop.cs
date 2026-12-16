@@ -71,14 +71,44 @@ public sealed record InlineImage
 /// <c>ContextEditor</c>) for one host element and passes its tag, link and mention clicks and its dirty flips back as
 /// events. It never changes data: its <see cref="JSInvokableAttribute"/> methods only raise <see cref="TagClicked"/>,
 /// <see cref="LinkClicked"/>, <see cref="PersonClicked"/>, <see cref="DirtyChanged"/>, <see cref="FilesDropped"/>,
-/// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/>, <see cref="CollapseChanged"/> and <see cref="Changed"/>, and the component
-/// decides what to open, show or store.
+/// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="ImageDeleteAsked"/>,
+/// <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/>, <see cref="CollapseChanged"/>,
+/// <see cref="Changed"/> and (job 583, from
+/// <c>wwwroot/titlebar/titlebar.js</c>) <see cref="TitleBarChanged"/>, and the component decides what to open, show or
+/// store.
 /// </summary>
 internal sealed class EditorInterop
 {
     private readonly IJSRuntime js;
     private DotNetObjectReference<EditorInterop>? self;
     private ElementReference? host;
+
+    private DotNetObjectReference<EditorInterop> CallbackReference => self ??= DotNetObjectReference.Create(this);
+
+    public event Func<Task>? JournalBottom;
+
+    [JSInvokable]
+    public Task OnJournalBottom() => JournalBottom?.Invoke() ?? Task.CompletedTask;
+
+    public ValueTask WatchJournal(ElementReference marker) =>
+        js.InvokeVoidAsync("ContextJournal.watch", marker, CallbackReference, marker.Id);
+
+    public async ValueTask StopJournal(ElementReference marker)
+    {
+        try
+        {
+            await js.InvokeVoidAsync("ContextJournal.stop", marker.Id);
+        }
+        catch (Exception e) when (e is JSDisconnectedException or JSException or TaskCanceledException or InvalidOperationException)
+        {
+            // The window may already have closed.
+        }
+        finally
+        {
+            self?.Dispose();
+            self = null;
+        }
+    }
 
     public EditorInterop(IJSRuntime js)
     {
@@ -122,6 +152,13 @@ internal sealed class EditorInterop
     public event Func<string, Task>? AttachmentClicked;
 
     /// <summary>
+    /// Raised with the source and document position of an attachment image whose <c>Delete image</c> button was
+    /// clicked or that was node-selected when Delete was pressed (job 691; raw, untrusted: the component asks first and
+    /// the action checks the source again).
+    /// </summary>
+    public event Func<string, int, Task>? ImageDeleteAsked;
+
+    /// <summary>
     /// Raised with the href of a web link Cmd/Ctrl+clicked in the editor (job 354; raw, untrusted: the editor's
     /// <c>webHref</c> passed it, and the app's open action checks it again).
     /// </summary>
@@ -158,6 +195,12 @@ internal sealed class EditorInterop
     public Func<string, Task<IReadOnlyList<string>>>? MoveTargetsSource { get; set; }
 
     /// <summary>
+    /// Raised with each layout <c>titlebar.js</c> reports (job 583), checked by <see cref="TitleBarLayout.TryParse"/>;
+    /// the component turns it into a caption plan. Nothing is read or written here.
+    /// </summary>
+    public event Func<TitleBarLayout, Task>? TitleBarChanged;
+
+    /// <summary>
     /// Opens <paramref name="markdown"/> in a new editor inside <paramref name="element"/>, showing the
     /// <paramref name="images"/> (already checked by <see cref="NoteAttachments.TryResolve"/>) inline. A first line
     /// <c># &lt;title&gt;</c> matching <paramref name="name"/> is not shown and is saved back unchanged. With
@@ -173,9 +216,8 @@ internal sealed class EditorInterop
         bool outline,
         IReadOnlyList<string> collapsed)
     {
-        self ??= DotNetObjectReference.Create(this);
         host = element;
-        await js.InvokeVoidAsync("ContextEditor.mount", element, markdown, self, images, name, outline, collapsed);
+        await js.InvokeVoidAsync("ContextEditor.mount", element, markdown, CallbackReference, images, name, outline, collapsed);
     }
 
     /// <summary>
@@ -186,12 +228,25 @@ internal sealed class EditorInterop
         ElementReference element, string src, string name, bool isImage, string mime, string? base64) =>
         js.InvokeVoidAsync("ContextEditor.insertAttachment", element, src, name, isImage, mime, base64);
 
+    /// <summary>
+    /// Job 691: removes the image node at <paramref name="pos"/> in one transaction, only while it is still an image
+    /// with source <paramref name="src"/>; <c>false</c> when it is not (nothing changed).
+    /// </summary>
+    public ValueTask<bool> RemoveImageAsync(ElementReference element, string src, int pos) =>
+        js.InvokeAsync<bool>("ContextEditor.removeImage", element, src, pos);
+
     /// <summary>The editor's text as Markdown.</summary>
     public ValueTask<string> GetMarkdownAsync(ElementReference element) =>
         js.InvokeAsync<string>("ContextEditor.getMarkdown", element);
 
     /// <summary>True when the text changed since it was opened or last saved.</summary>
     public ValueTask<bool> IsDirtyAsync(ElementReference element) => js.InvokeAsync<bool>("ContextEditor.isDirty", element);
+
+    /// <summary>
+    /// Job 681: the editor's selected text (block breaks as spaces) while the editor has the focus, else <c>""</c>.
+    /// </summary>
+    public ValueTask<string> SelectedTextAsync(ElementReference element) =>
+        js.InvokeAsync<string>("ContextEditor.selectedText", element);
 
     /// <summary>Marks the editor's current text as saved.</summary>
     public ValueTask MarkCleanAsync(ElementReference element) => js.InvokeVoidAsync("ContextEditor.markClean", element);
@@ -229,7 +284,8 @@ internal sealed class EditorInterop
 
     /// <summary>
     /// Turns the link pasted as <paramref name="url"/> into <paramref name="title"/> (plain text) with a link mark to the
-    /// URL, but only while its text is still exactly the unmarked URL on the same mount; <c>false</c> when it was not.
+    /// URL, but only while its text is still exactly the unmarked pasted text (the placeholder <c>[](&lt;url&gt;)</c>, or
+    /// a bare URL) on the same mount; <c>false</c> when it was not.
     /// </summary>
     public ValueTask<bool> SetLinkTitleAsync(ElementReference element, string url, string title) =>
         js.InvokeAsync<bool>("ContextEditor.setLinkTitle", element, url, title);
@@ -237,6 +293,14 @@ internal sealed class EditorInterop
     /// <summary>Puts the cursor at the index-th heading (0-based) and scrolls to it; <c>false</c> if out of range.</summary>
     public ValueTask<bool> ScrollToHeadingAsync(ElementReference element, int index) =>
         js.InvokeAsync<bool>("ContextEditor.scrollToHeading", element, index);
+
+    /// <summary>
+    /// Job 683: puts the cursor at the start of the first textblock that starts on or after the 1-based
+    /// <paramref name="line"/> of the editor's Markdown (<c>getMarkdown</c>) and scrolls to it; <c>false</c> when there
+    /// is no such block.
+    /// </summary>
+    public ValueTask<bool> ScrollToLineAsync(ElementReference element, int line) =>
+        js.InvokeAsync<bool>("ContextEditor.scrollToLine", element, line);
 
     /// <summary>
     /// Replays a save's decision edits (<paramref name="editsJson"/>, <c>{"set":[[k, old or null, new]…],"folder":guid
@@ -345,6 +409,25 @@ internal sealed class EditorInterop
     public ValueTask SetSidebarsAsync(int left, int right) =>
         js.InvokeVoidAsync("ContextEditor.setSidebars", left, right);
 
+    /// <summary>
+    /// Starts the page's title bar reports (job 583): <c>ContextTitleBar.start</c> with the caption buttons' width and
+    /// height in CSS pixels and this object's reference, which the page calls <see cref="OnTitleBar"/> on. Needs no
+    /// mounted editor.
+    /// </summary>
+    public ValueTask StartTitleBarAsync(double insetDip, double heightDip) =>
+        js.InvokeVoidAsync("ContextTitleBar.start", insetDip, heightDip, CallbackReference);
+
+    /// <summary>
+    /// Called by <c>titlebar.js</c> with the bar's layout as JSON (job 583). Anything
+    /// <see cref="TitleBarLayout.TryParse"/> refuses is ignored; otherwise only <see cref="TitleBarChanged"/> is
+    /// raised.
+    /// </summary>
+    [JSInvokable]
+    public Task OnTitleBar(string json) =>
+        TitleBarLayout.TryParse(json) is { } layout
+            ? TitleBarChanged?.Invoke(layout) ?? Task.CompletedTask
+            : Task.CompletedTask;
+
     /// <summary>Called by the editor when a tag is clicked.</summary>
     [JSInvokable]
     public Task OnTag(string raw) => TagClicked?.Invoke(raw) ?? Task.CompletedTask;
@@ -374,6 +457,10 @@ internal sealed class EditorInterop
     /// <summary>Called by the editor when an attachment PDF link is clicked.</summary>
     [JSInvokable]
     public Task OnAttachment(string href) => AttachmentClicked?.Invoke(href) ?? Task.CompletedTask;
+
+    /// <summary>Called by the editor when an attachment image is to be deleted (job 691); only raises the event.</summary>
+    [JSInvokable]
+    public Task OnDeleteImage(string src, int pos) => ImageDeleteAsked?.Invoke(src, pos) ?? Task.CompletedTask;
 
     /// <summary>Called by the editor when a web link is Cmd/Ctrl+clicked (job 354).</summary>
     [JSInvokable]

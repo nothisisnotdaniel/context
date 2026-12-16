@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g transform="rotate(-10 512 512)" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M 236 142 H 730 Q 742 142 742 154 V 166 H 794 Q 812 166 812 184 V 840 Q 812 858 794 858 H 742 V 870 Q 742 882 730 882 H 236 Q 212 882 212 858 V 166 Q 212 142 236 142 Z" fill="#ffffff" stroke="#ffffff" stroke-width="72"/>
+    <path d="M 236 142 H 730 Q 742 142 742 154 V 166 H 794 Q 812 166 812 184 V 840 Q 812 858 794 858 H 742 V 870 Q 742 882 730 882 H 236 Q 212 882 212 858 V 166 Q 212 142 236 142 Z" fill="#111111" stroke="#111111" stroke-width="44"/>
+    <path d="M 742 166 H 794 Q 812 166 812 184 V 840 Q 812 858 794 858 H 742 Z" fill="#ffffff"/>
+    <path d="M 236 142 H 730 Q 742 142 742 154 V 870 Q 742 882 730 882 H 236 Q 212 882 212 858 V 166 Q 212 142 236 142 Z" fill="#222222" stroke="#111111" stroke-width="16"/>
+    <path d="M 236 142 H 248 Q 272 142 272 166 V 858 Q 272 882 248 882 H 236 Q 212 882 212 858 V 166 Q 212 142 236 142 Z" fill="#222222" stroke="#111111" stroke-width="16"/>
+    <g fill="none" stroke="#111111" stroke-width="6">
+      <path d="M 766 192 V 832"/>
+      <path d="M 788 192 V 832"/>
+    </g>
+    <path d="M 560 142 H 676 V 392 L 618 336 L 560 392 Z" fill="#e6007e"/>
+  </g>
+</svg>

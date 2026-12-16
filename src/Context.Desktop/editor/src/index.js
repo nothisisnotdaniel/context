@@ -1,11 +1,12 @@
 // The bundle's entry: everything the page and the tests use hangs off globalThis.ContextEditor.
 import { roundTrip, isLossless, inlineNodes, docJson, webHref, splitTitle, outline, attributeRows, editAttributes, attributeSplit, isOutlineBody } from "./markdown.js";
 import { chipDom, headingDom } from "./schema.js";
-import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, isDrawingSrc, imageViewTest, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves } from "./view.js";
+import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, scrollToLine, lineBlockText, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, isDrawingSrc, imageViewTest, imageKeyJson, removedImageJson, removeImage, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves, chipKeyJson, clickedChipJson, escapeStoppedJson, inlineCodeCopiesJson, inlineCodeTabJson, selectedText, selectedTextFor, tablePreviewJson, tableKeyJson, tableWidgetTest } from "./view.js";
+import { tableRows } from "./table.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText } from "./todomove.js";
 import { glossaryMatches } from "./glossary.js";
 import { decisionsJson, decisionReferences, applyDecisionEditsText, withFolderLine, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs } from "./decisions.js";
-import { pastedMarkdown, pastedDocJson, titledMarkdown, pastedImagesJson } from "./paste.js";
+import { pastedMarkdown, pastedDocJson, titledMarkdown, pastedImagesJson, pastedTypedMarkdown, titledCaret } from "./paste.js";
 import { isMermaidFence, mermaidResultJson, shouldRender } from "./mermaid.js";
 import { tokensJson, languageOptionsJson, withLanguage } from "./highlight.js";
 import { setTheme, themeCss, mermaidTheme } from "./theme.js";
@@ -67,6 +68,8 @@ globalThis.ContextEditor = Object.freeze({
   opensChip,
   pastedMarkdown,
   titledMarkdown,
+  pastedTypedMarkdown,
+  titledCaret,
   // Pasted pictures (job 435): which clipboard files go to OnPasteImages.
   pastedImagesJson,
   // Web links (job 354): the one web-link rule, the paste and click hooks and the link's toDOM spec.
@@ -88,6 +91,22 @@ globalThis.ContextEditor = Object.freeze({
   // picker's options and params rule, and the copy fallback chain (given its clipboard functions).
   commandMarkdown,
   keySequenceMarkdown,
+  // Job 644: Enter on a node-selected chip, and a chip click.
+  chipKeyJson,
+  clickedChipJson,
+  // Job 659: whether an Escape stops at the editor (an open completion list, the caret in a code block).
+  escapeStoppedJson,
+  // Job 689: the inline code Copy widgets of a document, and Tab inside an inline code span.
+  inlineCodeCopiesJson,
+  inlineCodeTabJson,
+  // Job 681: the selected text for the search shortcut, over a ⟦ ⟧ selection.
+  selectedTextFor,
+  // Job 692: the table preview: the table rule, the preview over a ⟦ ⟧ selection, the arrow keys around a previewed
+  // table and its widget over a fake document.
+  tableRows,
+  tablePreviewJson,
+  tableKeyJson,
+  tableWidgetTest,
   typedAtMarkdown,
   typedAtJson,
   // Job 329: ticking a task item keeps its kind.
@@ -117,6 +136,8 @@ globalThis.ContextEditor = Object.freeze({
   // Drawings (job 384): the drawing source rule and the image node view over a fake editor and document.
   isDrawingSrc,
   imageViewTest,
+  imageKeyJson,
+  removedImageJson,
   pickerQuery,
   pickerRowsJson: (decisionsText, query) => JSON.stringify(pickerRows(JSON.parse(String(decisionsText)), query)),
   pickerKeyJson: (stateText, key) => JSON.stringify(pickerKey(JSON.parse(String(stateText)), key)),
@@ -143,11 +164,16 @@ globalThis.ContextEditor = Object.freeze({
   destroy,
   focus,
   insertAttachment,
+  removeImage,
   headings,
   scrollToHeading,
+  // Job 683: the jump to a line of the note's text (a last closed task), and its DOM-free test hook.
+  scrollToLine,
+  lineBlockText,
   attributes,
   setAttributes,
   setLinkTitle,
+  selectedText,
   applyDecisionEdits,
   applyTodoMoves,
   decisionReferencesIn,

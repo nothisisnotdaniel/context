@@ -1,5 +1,6 @@
-// Markdown <-> document. markdown-it in CommonMark mode with raw HTML off, plus three inline rules that mirror the C#
-// TagParser, NoteLinkParser and PersonParser. The serializer writes the house style (- bullets, * emphasis, ** strong, ``` fences)
+// Markdown <-> document. markdown-it in CommonMark mode with raw HTML off and ~~strikethrough~~ on, plus three inline
+// rules that mirror the C# TagParser, NoteLinkParser and PersonParser. The serializer writes the house style (- bullets,
+// * emphasis, ** strong, ~~ strikethrough, ``` fences)
 // and never escapes text (job 290): what the user typed is what the file gets. The parser keeps a backslash escape
 // (\*) and an entity (&amp;) as their source characters in the text, so a note that holds them comes back byte for byte.
 import MarkdownIt from "markdown-it";
@@ -256,9 +257,11 @@ function sourceRule(original, autolink) {
       return true;
     }
     let open = null;
+    let openIndex = -1;
     for (let i = count; i < state.tokens.length && open === null; i++) {
       if (state.tokens[i].type === "link_open") {
         open = state.tokens[i];
+        openIndex = i;
       }
     }
     if (open === null) {
@@ -277,6 +280,17 @@ function sourceRule(original, autolink) {
     if (labelEnd < 0 || src[labelEnd + 1] !== "(") {
       return true;
     }
+    // Job 690: an inline link with an empty label ([](dest), such as a pasted link's placeholder [](<url>)) would
+    // become a link on no text and vanish on the next save. Its tokens give way to one text token holding the exact
+    // source, which the serializer writes back unchanged (it escapes no text) and which is never read again as an
+    // autolink. Text pending before the link was pushed ahead of link_open and stays.
+    if (labelEnd === start + 1) {
+      state.tokens.length = openIndex;
+      state.tokens_meta.length = openIndex;
+      const text = state.push("text", "", 0);
+      text.content = raw;
+      return true;
+    }
     let pos = labelEnd + 2;
     while (pos < state.pos && (src[pos] === " " || src[pos] === "\n")) {
       pos++;
@@ -291,6 +305,8 @@ function sourceRule(original, autolink) {
 }
 
 const md = MarkdownIt("commonmark", { html: false, linkify: false, typographer: false });
+// Job 686: ~~text~~ is strikethrough (markdown-it's own rule, off in its commonmark preset).
+md.enable("strikethrough");
 for (const name of ["link", "autolink"]) {
   const rule = md.inline.ruler.__rules__.find(r => r.name === name);
   md.inline.ruler.at(name, sourceRule(rule.fn, name === "autolink"));
@@ -457,7 +473,10 @@ function signature(pieces) {
   return merged.map(p => p.atom !== null ? "\ufffc" + p.atom : "<" + p.marks + ">" + p.text).join("\u0001");
 }
 
-const markTokens = { em_open: ["em", 1], em_close: ["em", -1], strong_open: ["strong", 1], strong_close: ["strong", -1] };
+const markTokens = {
+  em_open: ["em", 1], em_close: ["em", -1], strong_open: ["strong", 1], strong_close: ["strong", -1],
+  s_open: ["strikethrough", 1], s_close: ["strikethrough", -1],
+};
 const atomTokens = new Set(["tag", "note_link", "mention"]);
 
 // The link mark's attrs from its link_open token at tokens[i]: href and title, and (job 354) the source raw and dest
@@ -639,6 +658,7 @@ const parser = new MarkdownParser(schema, tokenizer, {
   hardbreak: { node: "hard_break" },
   em: { mark: "em" },
   strong: { mark: "strong" },
+  s: { mark: "strikethrough" },
   link: { mark: "link", getAttrs: (tok, tokens, i) => linkAttrs(tok, tokens, i) },
   code_inline: { mark: "code", noCloseToken: true },
   tag: { node: "tag", getAttrs: tok => ({ raw: tok.content, tag: tok.meta.tag }) },
@@ -720,6 +740,7 @@ const serializer = new MarkdownSerializer({
 }, {
   em: { open: "*", close: "*", mixable: true, expelEnclosingWhitespace: true },
   strong: { open: "**", close: "**", mixable: true, expelEnclosingWhitespace: true },
+  strikethrough: { open: "~~", close: "~~", mixable: true, expelEnclosingWhitespace: true },
   // A link that changed since it was parsed (or has no source) is rebuilt as [text](dest), dest as it was written
   // (job 354): no autolink form, no backslash added.
   link: {
@@ -736,6 +757,27 @@ export function parse(markdown) {
   const doc = parser.parse(markdown);
   const trailingNewline = markdown.length === 0 || markdown.endsWith("\n");
   return trailingNewline ? doc : schema.topNodeType.create({ trailingNewline: false }, doc.content);
+}
+
+/**
+ * Job 683: the 0-based source line each textblock of parse(markdown) starts on, in document order: every paragraph,
+ * heading and code block, plus the empty paragraph that fills an empty list item or blockquote.
+ */
+export function textblockLines(markdown) {
+  const tokens = tokenizer.parse(markdown, {});
+  const lines = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    const next = tokens[i + 1];
+    const block = token.type === "paragraph_open" || token.type === "heading_open"
+      || token.type === "code_block" || token.type === "fence";
+    const filled = (token.type === "list_item_open" || token.type === "blockquote_open")
+      && next !== undefined && next.nesting === -1;
+    if ((block || filled) && token.map) {
+      lines.push(token.map[0]);
+    }
+  }
+  return lines;
 }
 
 /** Writes a document back as Markdown. */
@@ -909,7 +951,8 @@ const MaxEdits = 1000;
  * The attribute block attrs after editsJson ([{ line, key, value }] in the new order; line is the original row index
  * or -1 for a new row). A row whose key and value are unchanged keeps its raw bytes; a changed or new one is written
  * "key:: value" ("key::" when the value is empty) with the block's line ending. New rows go after the last row, before
- * the trailing blank lines; an empty list removes the block. Returns null, changing nothing, for malformed edits
+ * the trailing blank lines; an empty list removes the block. A new block (attrs empty: the note had no rows) uses "\n"
+ * and ends with one blank line, so the body after it stays its own paragraph. Returns null, changing nothing, for malformed edits
  * (not an array, a line out of range, a key or value that isn't a string, a key that is no attribute key).
  */
 export function editAttributes(attrs, editsJson) {
@@ -959,6 +1002,9 @@ export function editAttributes(attrs, editsJson) {
     out += line;
   }
   if (trailing.length > 0 && !out.endsWith("\n")) {
+    out += eol;
+  }
+  if (attrs.length === 0 && out.length > 0) {
     out += eol;
   }
   return out + trailing;

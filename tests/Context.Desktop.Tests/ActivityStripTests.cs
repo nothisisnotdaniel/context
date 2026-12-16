@@ -83,6 +83,33 @@ public sealed class ActivityStripTests : IDisposable
         Assert.Equal(Labels, children.Skip(1).Select(b => b.GetAttribute("title")!).ToArray());
         string[] expanded = children.Skip(1).Select(b => b.OuterHtml).ToArray();
         Assert.Equal("true", children[0].GetAttribute("aria-expanded"));
+        IElement logoSvg = Assert.Single(children[0].QuerySelectorAll("svg"));
+        Assert.Equal("true", logoSvg.GetAttribute("aria-hidden"));
+        Assert.True(logoSvg.ClassList.Contains("toggle-mark"));
+        // 672 AC-1, AC-2, AC-5, 687 AC-8: the app icon's book, one of each part, fixed colours, white outline ring, no id.
+        IElement ring = Assert.Single(logoSvg.QuerySelectorAll(".book-ring"));
+        Assert.Single(logoSvg.QuerySelectorAll(".book-outer"));
+        IElement page = Assert.Single(logoSvg.QuerySelectorAll(".book-page"));
+        IElement cover = Assert.Single(logoSvg.QuerySelectorAll(".book-cover"));
+        Assert.Single(logoSvg.QuerySelectorAll(".book-spine"));
+        IElement mark = Assert.Single(logoSvg.QuerySelectorAll(".book-mark"));
+        IElement lines = Assert.Single(logoSvg.QuerySelectorAll(".book-lines"));
+        Assert.Equal(2, lines.Children.Count(c => c.LocalName == "path"));
+        Assert.Equal(2, lines.Children.Length);
+        Assert.Equal("#FFFFFF", ring.GetAttribute("fill"), StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("#FFFFFF", ring.GetAttribute("stroke"), StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("#222222", cover.GetAttribute("fill"), StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("#FFFFFF", page.GetAttribute("fill"), StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("#E6007E", mark.GetAttribute("fill"), StringComparer.OrdinalIgnoreCase);
+        Assert.Empty(logoSvg.QuerySelectorAll("rect, circle, polyline, defs, [id]"));
+        Assert.DoesNotContain("var(", logoSvg.OuterHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("currentColor", logoSvg.OuterHtml, StringComparison.OrdinalIgnoreCase);
+        // 672 AC-3, 687 AC-8: the logo's eight paths are the app icon's eight paths, in order.
+        System.Xml.Linq.XDocument icon = System.Xml.Linq.XDocument.Load(Path.Combine(RepoFiles.Root(), "src", "Context.Desktop", "Assets", "context-icon.svg"));
+        string[] iconPaths = icon.Descendants().Where(e => e.Name.LocalName == "path").Select(e => (string)e.Attribute("d")!).ToArray();
+        Assert.Equal(8, iconPaths.Length);
+        Assert.Equal(iconPaths, logoSvg.QuerySelectorAll("path").Select(e => e.GetAttribute("d")!).ToArray());
+        string logo = logoSvg.OuterHtml;
         Assert.Empty(cut.FindAll(".notes-region .notes-bar"));
 
         await StaleClick.ClickAsync(cut, ".activity-strip .left-toggle");
@@ -95,11 +122,13 @@ public sealed class ActivityStripTests : IDisposable
         Assert.True(after[0].ClassList.Contains("left-toggle"));
         Assert.Equal("false", after[0].GetAttribute("aria-expanded"));
         Assert.Equal("Expand left sidebar", after[0].GetAttribute("aria-label"));
+        Assert.Equal("Expand left sidebar", after[0].GetAttribute("title"));
+        Assert.Equal(logo, after[0].QuerySelector("svg")!.OuterHtml);
         Assert.Equal(expanded, after.Skip(1).Select(b => b.OuterHtml).ToArray());
         Assert.Empty(cut.FindAll(".strip-pinned"));
     }
 
-    // AC-1: each button is icon-only, typed, named and has one decorative svg in currentColor (22px).
+    // AC-1: each button is icon-only, typed, named and has one decorative svg in currentColor (26px).
     [Theory]
     [InlineData("triage-open", "Triage")]
     [InlineData("people-open", "People")]
@@ -119,7 +148,7 @@ public sealed class ActivityStripTests : IDisposable
         IElement svg = Assert.Single(button.QuerySelectorAll("svg"));
         Assert.Equal("true", svg.GetAttribute("aria-hidden"));
         Assert.Equal("false", svg.GetAttribute("focusable"));
-        Assert.Equal("22", svg.GetAttribute("width"));
+        Assert.Equal("26", svg.GetAttribute("width"));
         string markup = svg.OuterHtml;
         foreach (string banned in new[] { "<script", "href", "src=", "url(", "style" })
         {
@@ -228,6 +257,24 @@ public sealed class ActivityStripTests : IDisposable
         Assert.Equal(
             ["beta", "Secret", "Alpha"],
             cut.FindAll(".notes-region ul.pinned-notes button.name").Select(b => b.GetAttribute("title")!).ToArray());
+    }
+
+    // 696 AC-3: folding the panel's Pinned section leaves the collapsed strip's pinned icons as they are.
+    [Fact]
+    public async Task Collapsed_FoldingPinned_KeepsStripPins()
+    {
+        data.WriteNote("Alpha", "a");
+        data.WriteNote("beta", "b");
+        data.WritePinned("beta", "Alpha");
+
+        IRenderedComponent<Main> cut = await RenderMainAsync(true);
+        cut.WaitForAssertion(() => Assert.Equal(["beta", "Alpha"], PinLabels(cut)), Wait);
+
+        await StaleClick.ClickAsync(cut, ".notes-region button.section-fold[aria-controls='sidebar-pinned']");
+
+        cut.WaitForAssertion(() => Assert.True(cut.Find("#sidebar-pinned").HasAttribute("hidden")), Wait);
+        Assert.Equal(["beta", "Alpha"], PinLabels(cut));
+        Assert.Equal(["B", "A"], cut.FindAll(".strip-pin").Select(p => p.TextContent).ToArray());
     }
 
     // AC-6: expanded, the strip has no pinned icons and the panel shows them; collapsed with no pins, no list either.

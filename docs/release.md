@@ -22,6 +22,22 @@ Read this before you change a workflow, a package or lock file, the strong-name 
   (`PackageLockTests` fails on any `NuGetAudit*` setting or `NU1903` in a warning list). `Context.Desktop.Tests`
   pins `Microsoft.Extensions.Validation` 10.0.16 directly (GHSA-rqwp-67g9-2w53: bunit 2.13.3 brings 10.0.13);
   drop the pin once bunit asks for 10.0.16 or later. `PackageLockTests` fails on any lock file below 10.0.16.
+- **Two target frameworks (job 583):** `Context.Desktop` targets `net10.0` (macOS, and every test) and
+  `net10.0-windows10.0.19041.0` (Windows, `EnableWindowsTargeting` so Linux CI restores it). Only the Windows target
+  references `Microsoft.WindowsAppSDK.InteractiveExperiences` (a `PackageReference` with a `$(TargetFramework)`
+  condition), so its lock file has a `net10.0-windows10.0.19041` section (the key drops the trailing `.0`) with its
+  own RID sections. `PackageLockTests` reads each reference's condition and checks the direct entries per framework,
+  and checks that the lock file holds both frameworks. `release.yml` publishes macOS with `-f net10.0` and Windows
+  with `-f net10.0-windows10.0.19041.0`; the Windows build is unpackaged (`WindowsPackageType` `None`) and carries
+  the App SDK runtime itself (`WindowsAppSDKSelfContained`, no bootstrapper, nothing to install). That property is
+  set only when the build runs on Windows (`$([MSBuild]::IsOSPlatform('Windows'))`): its deployment step runs
+  Windows tools such as `mt.exe`, which fail with `Exec format error` on the Linux CI. Off Windows both target
+  frameworks still compile (title bar code included) without that step; the shipped self-contained app comes only
+  from `release.yml`'s Windows job. `DesktopDependencyTests` pins the condition. Measured on job
+  583 (self-contained `win-x64` publish folder): 97,869,085 bytes in 271 files for `net10.0` before, 139,638,051
+  bytes in 294 files for the Windows target after (+41.8 MB, of which `Microsoft.Windows.SDK.NET.dll` is 24.9 MB;
+  new: `Microsoft.UI*.dll`, `Microsoft.UI.Windowing*.dll`, `Microsoft.InteractiveExperiences.Projection.dll`,
+  `CoreMessagingXP.dll`, `dcompi.dll`, `WinRT.Runtime.dll` and others).
 
 ## Hang timeout
 
@@ -201,7 +217,7 @@ Read this before you change a workflow, a package or lock file, the strong-name 
     and higher prereleases stay. With immutable releases on, GitHub may refuse the delete; the step then only warns.
   - **Rules:** actions pinned to commit SHAs (the same two as `ci.yml`, tag in the trailing comment); no `${{ }}`
     inside a `run:` script: PR fields, refs and the token reach the shell only through `env:` and the runner's own
-    variables. `github.token` is the only credential of every other step than the signing step (the create, publish and prune steps, the Windows `Pack` and the two uploads). The new scripts (also `.github/scripts/gh-retry.sh`) are POSIX `sh` in the style of `macos-app.sh` (`set -eu`, usage refusal before anything is created, arguments never evaluated, no `set -x`). The three version scripts are Times' (`release-pr-version.sh` differs in one pattern: it refuses every prerelease label, Times' only `-develop`). `ReleaseWorkflowTests.cs` reads `release.yml`
+    variables. `github.token` is the only credential of every other step than the signing step (the create, publish and prune steps, the Windows `Pack` and the two uploads). The new scripts (also `.github/scripts/gh-retry.sh`) are POSIX `sh` in the style of `macos-app.sh` (`set -eu`, usage refusal before anything is created, arguments never evaluated, no `set -x`). The three version scripts came from another app of the suite (`release-pr-version.sh` differs in one pattern: it refuses every prerelease label, the original only `-develop`). `ReleaseWorkflowTests.cs` reads `release.yml`
     only through the small YAML reader `tests/Context.Tests/WorkflowYaml.cs` (block mappings and sequences, plain and
     quoted scalars, `|` and `>` blocks, comments; anything else throws), so reformatting the YAML does not break the
     tests, and it runs the scripts with `bash` (also the Version, `Check version` and create steps, the Windows `Pack` and `Upload` steps and the publish step, against stub `vpk`, `gh` and `git` commands, and the macOS signing step and scripts against stub `codesign`, `security`, `xcrun`, `spctl` and `ditto` that log their calls and can fail or answer `Invalid`; never a real keychain, certificate or Apple account). `/factory release --project Context` opens the release PR.

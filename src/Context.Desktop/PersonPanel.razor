@@ -4,9 +4,33 @@
    attendee, then the open topics for the next 1:1 (job 253, each with a checkbox that ticks it off in its note after a
    confirmation), the waiting-for todos, the open todos, the open note todos (job 487: `- GLATER` / `- GNOW` lines,
    each with its note's name opening the note, no checkbox) and the done todos that mention them, with one red line
-   above them per alias on the page that links to no one or to another person. It reads only (no download), and reloads whenever the state changes. *@
+   above them per alias on the page that links to no one or to another person. Job 694: on a plain page titled
+   Surname, Firstname (People.SurnameFirst) a line above the rows says where its mentions now go, with a button that
+   renames the page to Firstname Surname, or merges it into that person's page when one exists (from the snapshot's
+   note list, ignoring case); Main can hold it back (Guard: the page has unsaved changes), the user confirms first
+   (DesktopActions.RenameNote or MergeNotes) and Main hears which page it moved to (OnMoved). Apart from the topic
+   and move dialogs' bound handlers it reads only (no download), and reloads whenever the state changes. *@
 
 <section class="person-panel" aria-label="Person">
+    @if (Offer() is { } offer)
+    {
+        string from = DesktopText.OneLine(Person);
+        string to = DesktopText.OneLine(offer.Name);
+        string line = $"Mentions of @[{from}] now go to {to}.";
+        bool busy = running || asking is not null || askingTopic is not null;
+        <p class="surname-move accent cut" title="@line">@line</p>
+        @if (offer.Target is { } existing)
+        {
+            string into = DesktopText.OneLine(existing.Title);
+            <button type="button" class="surname-merge cut" disabled="@busy" title="@($"Merge into {into}")"
+                    @onclick="() => AskMove(offer)">Merge into @into</button>
+        }
+        else
+        {
+            <button type="button" class="surname-rename cut" disabled="@busy" title="@($"Rename to {to}")"
+                    @onclick="() => AskMove(offer)">Rename to @to</button>
+        }
+    }
     @if (view is null)
     {
         <p class="grey" role="status">Loading…</p>
@@ -115,6 +139,7 @@
                             }
                             @TodoText(text)
                             <button type="button" class="todo-note cut" title="@noteName" @onclick="() => OnOpen.InvokeAsync(todo.Note)">@noteName</button>
+                            @TodoChildren.Render(todo.Children)
                         </li>
                     }
                 </ul>
@@ -148,6 +173,12 @@
         <ConfirmDialog Question="@($"Mark this topic done? {topicAsked.Text}")" ConfirmLabel="Mark done"
                        Busy="running" OnConfirm="CompleteTopicAsked" OnCancel="CloseDialog" />
     }
+    @if (asking is { } move)
+    {
+        <ConfirmDialog Question="@(move.Merge ? DesktopActions.MergeQuestion(move.Source, move.Target, move.Count) : DesktopActions.RenameQuestion(move.Source, move.Target, move.Count))"
+                       ConfirmLabel="@(move.Merge ? "Merge" : "Rename")"
+                       Busy="running" OnConfirm="MoveAsked" OnCancel="CloseMoveDialog" />
+    }
 </section>
 
 @code {
@@ -158,11 +189,39 @@
     private bool running;
     private string? loaded;
     private int request;
+    // Job 694: the asked move (rename or merge into Target, the full names) and the id of its line in the status bar.
+    private MoveAsk? asking;
+    private long moveId;
+
+    // The offer of a Surname, Firstname page: the name its mentions go to, and that person's page when it exists.
+    private sealed record MoveOffer(string Name, NoteInfo? Target);
+
+    // A move waiting for its confirmation: Merge into an existing page, else Rename; Count notes' links change.
+    private sealed record MoveAsk(bool Merge, string Target, string Source, string Title, int Count);
 
     /// <summary>The person's name: the title of the open person page.</summary>
     [Parameter]
     [EditorRequired]
     public string Person { get; set; } = string.Empty;
+
+    /// <summary>The open page's full name (<c>people/&lt;Person&gt;</c>), for the job 694 move.</summary>
+    [Parameter]
+    public string Note { get; set; } = string.Empty;
+
+    /// <summary>True when the open page is sensitive: then no move is offered.</summary>
+    [Parameter]
+    public bool Sensitive { get; set; }
+
+    /// <summary>
+    /// Asked with the target's and the open page's full names before the move's question; a text (shown in red) holds
+    /// the move back, <c>null</c> lets it go on.
+    /// </summary>
+    [Parameter]
+    public Func<string, string, Task<string?>>? Guard { get; set; }
+
+    /// <summary>Called with the target's and the moved (source) page's full names after a rename or merge.</summary>
+    [Parameter]
+    public EventCallback<(string Target, string Source)> OnMoved { get; set; }
 
     /// <summary>Called with a mentioning note's name when it is clicked.</summary>
     [Parameter]
@@ -256,6 +315,97 @@
             running = false;
             askingTopic = null;
         }
+    }
+
+    // The move offered on this page: none on a sensitive page, a page that is no person page or a title that is no
+    // Surname, Firstname name; the target is another person page with the same name, ignoring case.
+    private MoveOffer? Offer()
+    {
+        if (Sensitive || People.PersonOf(Note) is null || People.SurnameFirst(Person) is not { } name)
+        {
+            return null;
+        }
+
+        string key = PersonParser.Key(name);
+        NoteInfo? target = Snapshot?.Notes.FirstOrDefault(n =>
+            !string.Equals(n.Name, Note, StringComparison.Ordinal)
+            && People.PersonOf(n.Name) is { } person
+            && string.Equals(PersonParser.Key(person), key, StringComparison.Ordinal));
+        return new MoveOffer(name, target);
+    }
+
+    // The move button: the guard first, then the number of notes whose links change, then the question.
+    private async Task AskMove(MoveOffer offer)
+    {
+        if (running || asking is not null)
+        {
+            return;
+        }
+
+        string source = Note;
+        string target = offer.Target?.Name ?? source[..(source.IndexOf('/') + 1)] + offer.Name;
+        running = true;
+        Bar.Clear(moveId);
+        try
+        {
+            if (Guard is not null && await Guard(target, source) is { } held)
+            {
+                ShowMove(held, "red");
+                return;
+            }
+
+            bool merge = offer.Target is not null;
+            int count = merge
+                ? await State.MergeLinkCount(target, source)
+                : await State.LinkUpdateCount(NoteReference.Stored(source), offer.Name);
+            asking = new MoveAsk(merge, target, source, offer.Name, count);
+        }
+        finally
+        {
+            running = false;
+        }
+    }
+
+    private void CloseMoveDialog()
+    {
+        if (!running)
+        {
+            asking = null;
+        }
+    }
+
+    private async Task MoveAsked(Confirmation confirmed)
+    {
+        if (asking is not { } move || running)
+        {
+            return;
+        }
+
+        running = true;
+        ActionResult moved;
+        try
+        {
+            moved = move.Merge
+                ? await Actions.MergeNotes(move.Target, move.Source, confirmed)
+                : await Actions.RenameNote(NoteReference.Stored(move.Source), move.Title, confirmed);
+        }
+        finally
+        {
+            running = false;
+            asking = null;
+        }
+
+        bool done = moved.Kind == ActionKind.Done;
+        ShowMove(moved.Text, done && moved.Reason != ActionReason.LinksLeft ? "accent" : "red");
+        if (done)
+        {
+            await OnMoved.InvokeAsync((moved.Name ?? move.Target, move.Source));
+        }
+    }
+
+    private void ShowMove(string text, string colour)
+    {
+        moveId = Bar.Show(DesktopText.OneLine(text), colour);
     }
 
     protected override Task OnParametersSetAsync()

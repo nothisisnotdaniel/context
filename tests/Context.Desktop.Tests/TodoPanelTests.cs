@@ -95,7 +95,10 @@ public sealed class TodoPanelTests : IDisposable
         Assert.Equal(
             ["First 2026-10-29", "Second 2026-10-30"],
             cut.FindAll("li.todo label").Select(l => System.Text.RegularExpressions.Regex.Replace(l.TextContent, "\\s+", " ").Trim()).ToArray());
-        Assert.Empty(cut.FindAll(".todo-list button"));
+        // 657: each stored row has its Start button, outside the label.
+        Assert.Equal(["Start", "Start"], cut.FindAll(".todo-list button").Select(b => b.TextContent).ToArray());
+        Assert.All(cut.FindAll(".todo-list button"), b => Assert.True(b.ClassList.Contains("todo-start"), b.OuterHtml));
+        Assert.Empty(cut.FindAll(".todo-list label button"));
         Assert.Empty(cut.FindAll("[role=dialog]"));
         foreach (TodoItem todo in data.Todos!.List())
         {
@@ -238,7 +241,9 @@ public sealed class TodoPanelTests : IDisposable
         IElement plain = cut.Find("li.todo:nth-child(2) .text");
         Assert.Empty(plain.Children);
         Assert.Equal("No mention here", plain.TextContent);
-        Assert.Empty(cut.FindAll("li.todo:nth-child(2) button"));
+        Assert.Empty(cut.FindAll("li.todo:nth-child(2) label button"));
+        IElement start = Assert.Single(cut.FindAll("li.todo:nth-child(2) button"));
+        Assert.True(start.ClassList.Contains("todo-start"), start.OuterHtml);
     }
 
     // 159 AC-8: clicking a mention calls OnPerson with the normalized name; the checkbox stays unticked, no dialog
@@ -725,7 +730,11 @@ public sealed class TodoPanelTests : IDisposable
         Assert.Equal(6, rows.Count);
         foreach (IElement row in rows)
         {
-            IElement label = Assert.Single(row.Children);
+            // 657: a stored row also has its actions after the label; a note row only the label.
+            IElement label = row.Children[0];
+            Assert.Equal(
+                row.ClassList.Contains("note-todo") ? ["label.todo-line"] : ["label.todo-line", "span.todo-actions"],
+                Parts(row));
             Assert.Equal("label.todo-line", label.LocalName + "." + label.ClassName);
             Assert.Equal(["input.done", "span.tick", "span.todo-body"], Parts(label));
             Assert.Equal("checkbox", label.Children[0].GetAttribute("type"));
@@ -758,7 +767,7 @@ public sealed class TodoPanelTests : IDisposable
         Assert.Equal("Anna", RowOf(cut, "undated @[Anna]").QuerySelector(".text button.mention")!.TextContent.Trim('@', '[', ']'));
         Assert.Equal(
             "Late call Overdue 2026-10-27 09:30",
-            System.Text.RegularExpressions.Regex.Replace(RowOf(cut, "Late call").TextContent, "\\s+", " ").Trim());
+            System.Text.RegularExpressions.Regex.Replace(RowOf(cut, "Late call").QuerySelector("label.todo-line")!.TextContent, "\\s+", " ").Trim());
     }
 
     // 590 AC-6: the text and the checkbox share the row's label (a click on the text ticks the box in the web view),
@@ -804,5 +813,274 @@ public sealed class TodoPanelTests : IDisposable
             Assert.Equal(5, cut.FindAll("li.todo").Count);
         }, Wait);
         Assert.DoesNotContain("Today plain", data.Todos!.List().Select(t => t.Text));
+    }
+
+    // 657 ----------------------------------------------------------------------------------------
+
+    private string TodosText() => File.ReadAllText(Path.Combine(data.Root, TodoStore.FileName));
+
+    private static string[] Texts(IRenderedComponent<TodoPanel> cut, string list) =>
+        cut.FindAll(list + " li.todo .text").Select(t => t.TextContent).ToArray();
+
+    private Guid IdOf(string text) => new TodoStore(data.Root).List().Single(t => t.Text == text).Id;
+
+    private static IElement StartOf(IRenderedComponent<TodoPanel> cut, string text) =>
+        RowOf(cut, text).QuerySelector("button.todo-start")!;
+
+    private static IElement PriorityOf(IRenderedComponent<TodoPanel> cut, string text) =>
+        RowOf(cut, text).QuerySelector("select.todo-priority")!;
+
+    // 657 AC-8: both groups in focus order (active, high, normal and note todos, low); an active row says Active first
+    // on its grey line; a stored row has its actions, a note row none.
+    [Fact]
+    public async Task Render_FocusOrder_ActiveRow_NoteRowsWithoutActions()
+    {
+        data.AddTodo("A low", DesktopFixture.Today);
+        data.AddTodo("B normal", DesktopFixture.Today);
+        data.AddTodo("C high", DesktopFixture.Today);
+        data.AddTodo("D active", DesktopFixture.Today, time: new TimeOnly(9, 0));
+        data.AddTodo("waiting: @[Anna] slides", DesktopFixture.Today);
+        data.AddTodo("waiting: @[Bob] contract", DesktopFixture.Today.AddDays(1));
+        WriteNoteInPast("Meeting", "- GLATER note todo due:2026-11-02\n");
+        TodoStore store = new TodoStore(data.Root);
+        store.SetPriority(IdOf("A low"), TodoPriority.Low);
+        store.SetPriority(IdOf("C high"), TodoPriority.High);
+        store.SetActive(IdOf("D active"), true);
+        store.SetPriority(IdOf("waiting: @[Bob] contract"), TodoPriority.High);
+
+        IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll("ul.todo-list li.todo").Count), Wait);
+
+        Assert.Equal(["D active", "C high", "B normal", "note todo", "A low"], Texts(cut, "ul.todo-list"));
+        Assert.Equal(["waiting: @[Bob] contract", "waiting: @[Anna] slides"], Texts(cut, "ul.waiting-list"));
+        IElement active = RowOf(cut, "D active");
+        Assert.True(active.ClassList.Contains("active"));
+        IElement first = active.QuerySelector(".todo-meta")!.Children[0];
+        Assert.Equal("span.active-label", first.LocalName + "." + first.ClassName);
+        Assert.Equal("Active", first.TextContent);
+        Assert.Equal(
+            "D active Active 2026-10-29 09:00",
+            System.Text.RegularExpressions.Regex.Replace(active.QuerySelector("label.todo-line")!.TextContent, "\\s+", " ").Trim());
+        Assert.Equal("Stop", StartOf(cut, "D active").TextContent);
+        Assert.Single(cut.FindAll("li.todo.active"));
+        Assert.Single(cut.FindAll(".active-label"));
+        Assert.All(new[] { "A low", "B normal", "C high" }, t => Assert.Equal("Start", StartOf(cut, t).TextContent));
+        IElement note = RowOf(cut, "note todo");
+        Assert.Empty(note.QuerySelectorAll("span.todo-actions, button.todo-start, select.todo-priority"));
+        Assert.Equal(6, cut.FindAll("span.todo-actions").Count);
+
+        // The select shows the stored priority; it is typed, labelled and has the three choices.
+        IElement select = PriorityOf(cut, "C high");
+        Assert.Equal("Priority", select.GetAttribute("aria-label"));
+        Assert.Equal(
+            ["high:High", ":Normal", "low:Low"],
+            select.Children.Select(o => o.GetAttribute("value") + ":" + o.TextContent).ToArray());
+        Assert.True(select.QuerySelector("option[value=high]")!.HasAttribute("selected"));
+        Assert.True(PriorityOf(cut, "A low").QuerySelector("option[value=low]")!.HasAttribute("selected"));
+        Assert.True(PriorityOf(cut, "B normal").QuerySelector("option[value='']")!.HasAttribute("selected"));
+        Assert.Single(PriorityOf(cut, "B normal").QuerySelectorAll("option[selected]"));
+        Assert.Equal("button", StartOf(cut, "B normal").GetAttribute("type"));
+    }
+
+    // 657 AC-9: Start writes "status":"active", the row shows Stop and moves to the top; Stop removes the key; neither
+    // ticks the checkbox nor opens the done dialog.
+    [Fact]
+    public async Task Start_Stop_WritesStatusAndReorders_NoTick()
+    {
+        IRenderedComponent<TodoPanel> cut = await ThreeTodos();
+
+        await StaleClick.FireAsync(cut, () => StartOf(cut, "Third todo"), e => e.ClickAsync(new MouseEventArgs()));
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(["Third todo", "First todo", "Second todo"], Texts(cut, "ul.todo-list"));
+            Assert.Equal("Stop", StartOf(cut, "Third todo").TextContent);
+        }, Wait);
+        Assert.Contains("\"status\": \"active\"", TodosText(), StringComparison.Ordinal);
+        Assert.True(data.Todos!.List().Single(t => t.Text == "Third todo").Active);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Empty(cut.FindAll("li.todo input.done[checked]"));
+
+        await StaleClick.FireAsync(cut, () => StartOf(cut, "Third todo"), e => e.ClickAsync(new MouseEventArgs()));
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(["First todo", "Second todo", "Third todo"], Texts(cut, "ul.todo-list"));
+            Assert.Equal("Start", StartOf(cut, "Third todo").TextContent);
+        }, Wait);
+        Assert.DoesNotContain("\"status\"", TodosText(), StringComparison.Ordinal);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Empty(cut.FindAll("li.todo input.done[checked]"));
+        Assert.Equal(string.Empty, data.StatusBar.Text);
+    }
+
+    // 657 AC-9: High and Low write the priority and reorder the list; Normal removes it; no tick, no dialog.
+    [Fact]
+    public async Task Priority_HighLowNormal_WritesAndReorders_NoTick()
+    {
+        IRenderedComponent<TodoPanel> cut = await ThreeTodos();
+
+        await StaleClick.FireAsync(cut, () => PriorityOf(cut, "Third todo"), e => e.ChangeAsync(new ChangeEventArgs { Value = "high" }));
+        cut.WaitForAssertion(() => Assert.Equal(["Third todo", "First todo", "Second todo"], Texts(cut, "ul.todo-list")), Wait);
+        Assert.Contains("\"priority\": \"high\"", TodosText(), StringComparison.Ordinal);
+        Assert.True(PriorityOf(cut, "Third todo").QuerySelector("option[value=high]")!.HasAttribute("selected"));
+
+        await StaleClick.FireAsync(cut, () => PriorityOf(cut, "First todo"), e => e.ChangeAsync(new ChangeEventArgs { Value = "low" }));
+        cut.WaitForAssertion(() => Assert.Equal(["Third todo", "Second todo", "First todo"], Texts(cut, "ul.todo-list")), Wait);
+        Assert.Equal(TodoPriority.Low, data.Todos!.List().Single(t => t.Text == "First todo").Priority);
+
+        await StaleClick.FireAsync(cut, () => PriorityOf(cut, "Third todo"), e => e.ChangeAsync(new ChangeEventArgs { Value = string.Empty }));
+        cut.WaitForAssertion(() => Assert.Equal(["Second todo", "Third todo", "First todo"], Texts(cut, "ul.todo-list")), Wait);
+        Assert.Null(data.Todos.List().Single(t => t.Text == "Third todo").Priority);
+        Assert.DoesNotContain("\"priority\": \"high\"", TodosText(), StringComparison.Ordinal);
+        Assert.Contains("\"priority\": \"low\"", TodosText(), StringComparison.Ordinal);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Empty(cut.FindAll("li.todo input.done[checked]"));
+        Assert.Equal(string.Empty, data.StatusBar.Text);
+    }
+
+    // 657 AC-10: a todo gone from the file since render: the red changed text and nothing is written.
+    [Fact]
+    public async Task StartOrPriority_TodoGone_RedChangedText_NoWrite()
+    {
+        IRenderedComponent<TodoPanel> cut = await ThreeTodos();
+        new TodoStore(data.Root).Complete(IdOf("Second todo"));
+        SortedDictionary<string, string> files = Files();
+
+        await StaleClick.FireAsync(cut, () => StartOf(cut, "Second todo"), e => e.ClickAsync(new MouseEventArgs()));
+
+        Bar.WaitForAssertion(() =>
+        {
+            IElement result = Bar.Find(".main-status");
+            Assert.Equal("The todo list changed. Nothing was changed.", result.TextContent);
+            Assert.True(result.ClassList.Contains("red"));
+        }, Wait);
+        Assert.Equal(files, Files());
+
+        data.StatusBar.Show(string.Empty, "grey");
+        await StaleClick.FireAsync(cut, () => PriorityOf(cut, "Second todo"), e => e.ChangeAsync(new ChangeEventArgs { Value = "low" }));
+
+        Bar.WaitForAssertion(() => Assert.Equal(DesktopActions.TodoChangedText, data.StatusBar.Text), Wait);
+        Assert.Equal(files, Files());
+        Assert.True(PriorityOf(cut, "Second todo").QuerySelector("option[value='']")!.HasAttribute("selected"));
+    }
+
+    // 657 AC-10: an unreadable todos.json shows the red unreadable text.
+    [Fact]
+    public async Task Start_UnreadableFile_RedUnreadableText()
+    {
+        IRenderedComponent<TodoPanel> cut = await ThreeTodos();
+        data.WriteFile(TodoStore.FileName, "[ {");
+
+        await StaleClick.FireAsync(cut, () => StartOf(cut, "First todo"), e => e.ClickAsync(new MouseEventArgs()));
+
+        Bar.WaitForAssertion(() =>
+        {
+            IElement result = Bar.Find(".main-status");
+            Assert.Equal(DesktopActions.TodosUnreadableText, result.TextContent);
+            Assert.True(result.ClassList.Contains("red"));
+        }, Wait);
+        Assert.Equal("[ {", TodosText());
+    }
+
+    // 657 AC-10: a todos.json locked by another holder shows the red failed-write text.
+    [Fact]
+    public async Task Priority_LockedFile_RedWriteFailedText()
+    {
+        data.TodoLockWait = _ => { };
+        IRenderedComponent<TodoPanel> cut = await ThreeTodos();
+        string before = TodosText();
+
+        using (FileStream held = PrivateFile.OpenLock(Path.Combine(data.Root, TodoStore.LockFileName)))
+        {
+            await StaleClick.FireAsync(cut, () => PriorityOf(cut, "First todo"), e => e.ChangeAsync(new ChangeEventArgs { Value = "high" }));
+
+            Bar.WaitForAssertion(() =>
+            {
+                IElement result = Bar.Find(".main-status");
+                Assert.Equal(DesktopActions.TodosWriteFailedText, result.TextContent);
+                Assert.True(result.ClassList.Contains("red"));
+            }, Wait);
+        }
+
+        Assert.Equal(before, TodosText());
+    }
+
+    // 657 AC-10: while a Start runs, and while the done dialog is open, every Start button and priority select is
+    // disabled; they are enabled again after.
+    [Fact]
+    public async Task Controls_DisabledWhileChangeRunsOrDialogOpen()
+    {
+        IRenderedComponent<TodoPanel> cut = await ThreeTodos();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.BeforeWrite = () => release.Wait(Wait);
+        const string Controls = "button.todo-start, select.todo-priority";
+
+        Task start = StaleClick.FireAsync(cut, () => StartOf(cut, "Second todo"), e => e.ClickAsync(new MouseEventArgs()));
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(6, cut.FindAll(Controls).Count);
+            Assert.All(cut.FindAll(Controls), c => Assert.True(c.HasAttribute("disabled"), c.OuterHtml));
+        }, Wait);
+        release.Set();
+        await start;
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(["Second todo", "First todo", "Third todo"], Texts(cut, "ul.todo-list"));
+            Assert.All(cut.FindAll(Controls), c => Assert.False(c.HasAttribute("disabled"), c.OuterHtml));
+        }, Wait);
+
+        await StaleClick.FireAsync(cut, () => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        Assert.NotNull(cut.Find("[role=dialog]"));
+        Assert.Equal(6, cut.FindAll(Controls).Count);
+        Assert.All(cut.FindAll(Controls), c => Assert.True(c.HasAttribute("disabled"), c.OuterHtml));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+        Assert.All(cut.FindAll(Controls), c => Assert.False(c.HasAttribute("disabled"), c.OuterHtml));
+    }
+
+    // 675 ----------------------------------------------------------------------------------------
+
+    // 675 AC-7: a note todo's sub-bullets show as a nested ul.todo-children tree inside the row, outside its label; a
+    // todo without children has none.
+    [Fact]
+    public async Task Render_NoteTodoChildren_NestedTreeOutsideLabel()
+    {
+        WriteNoteInPast("Meeting", TodoChildrenAssert.Note);
+        WriteNoteInPast("Other", "- GLATER plain\n");
+        data.AddTodo("Stored", DesktopFixture.Today);
+
+        IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("li.note-todo").Count), Wait);
+
+        IElement row = cut.FindAll("li.note-todo").Single(r => r.QuerySelector(".text")!.TextContent == "a");
+        TodoChildrenAssert.Tree(row);
+        IElement plain = cut.FindAll("li.note-todo").Single(r => r.QuerySelector(".text")!.TextContent == "plain");
+        Assert.Empty(plain.QuerySelectorAll("ul.todo-children"));
+    }
+
+    // 675 AC-9: a child's control character shows as U+FFFD and markup as literal text; clicking a child opens no
+    // done dialog and ticks nothing.
+    [Fact]
+    public async Task NoteTodoChild_HostileText_Encoded_ClickNoDialog()
+    {
+        WriteNoteInPast("Meeting", "- GLATER a\n  - bell \u0007 <b>bold</b>\n");
+
+        IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
+        cut.WaitForElement("li.note-todo li.todo-child", Wait);
+
+        Assert.Empty(cut.FindAll("li.todo-child b"));
+        Assert.Equal("bell \uFFFD <b>bold</b>", cut.Find(".todo-child-text").TextContent);
+        Assert.Equal("bell \uFFFD <b>bold</b>", cut.Find(".todo-child-text").GetAttribute("title"));
+        SortedDictionary<string, string> files = Files();
+
+        // No click handler sits on a child or above it, so the click reaches nothing (and in the window it is outside the
+        // label, so it never ticks the checkbox).
+        await Assert.ThrowsAsync<MissingEventHandlerException>(
+            () => StaleClick.ClickAsync(cut, "li.todo-child"));
+
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.False(Box(cut, 0).HasAttribute("checked"));
+        Assert.Equal(files, Files());
     }
 }

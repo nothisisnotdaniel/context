@@ -180,6 +180,6 @@ public sealed class ReviewActionsTests : IDisposable
 
         Assert.Equal(ActionKind.Done, result.Kind);
         string page = File.ReadAllText(Path.Combine(data.Root, "briefings", "2026-10-29.md"));
-        Assert.Contains("\n\n## To review\n- [[Old]] (due 2026-09-01)\n- [[Plan]]\n\n## Open checkpoint\n", page, StringComparison.Ordinal);
+        Assert.EndsWith("\n\n## To review\n- [[Old]] (due 2026-09-01)\n- [[Plan]]\n", page, StringComparison.Ordinal);
     }
 }

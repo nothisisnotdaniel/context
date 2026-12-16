@@ -1,8 +1,8 @@
 // The editor in the page: one ProseMirror view per host element. DOM is built only through ProseMirror's
 // renderer and document.createElement; tag, link, mention and attachment PDF clicks (and Enter on a focused chip) and
 // dropped files are reported to .NET, which decides what to open or store. A pasted lone link is reported too (job 244):
-// .NET may answer with its page title through setLinkTitle.
-import { EditorState, Selection, TextSelection, Plugin, PluginKey } from "prosemirror-state";
+// it goes in as the placeholder [](<url>) (job 690), and .NET may answer with its page title through setLinkTitle.
+import { EditorState, Selection, TextSelection, NodeSelection, AllSelection, Plugin, PluginKey } from "prosemirror-state";
 import { EditorView, Decoration, DecorationSet } from "prosemirror-view";
 import { Fragment, Slice, NodeRange } from "prosemirror-model";
 import { keymap } from "prosemirror-keymap";
@@ -11,13 +11,14 @@ import { baseKeymap, toggleMark, setBlockType, chainCommands, newlineInCode } fr
 import { splitListItem, liftListItem, sinkListItem } from "prosemirror-schema-list";
 import { inputRules, wrappingInputRule, textblockTypeInputRule, InputRule } from "prosemirror-inputrules";
 import { schema, taskClass } from "./schema.js";
-import { smartPaste, linkMeta, linkTitleTransaction, webLinkContent, pastedImages } from "./paste.js";
+import { smartPaste, linkMeta, linkTextMeta, linkTitleTransaction, webLinkContent, pastedImages } from "./paste.js";
 import { codeBlockView, mermaidEditing, isMermaidFence } from "./mermaid.js";
 import { tokens, firstWord, languageOptions, withLanguage } from "./highlight.js";
-import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite } from "./markdown.js";
+import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite, textblockLines } from "./markdown.js";
 import { Token, readEdits, applySet, hasFolderLine, withFolderLine, decisionReferences as decisionReferencesText, leadingMarker, label, parseReference, referenceAt, referenceMayStart, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs, isPrefix } from "./decisions.js";
 import { readGlossary, bucketTerms, matchTerms } from "./glossary.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText, readMoves } from "./todomove.js";
+import { tableRows } from "./table.js";
 
 const editors = new WeakMap();
 
@@ -53,10 +54,57 @@ export function isDrawingSrc(src) {
   return typeof src === "string" && attachmentDrawing.test(src);
 }
 
+// An image stored next to the note (job 691): .attachments/<one name>, not a drawing.
+const attachmentImage = /^\.attachments\/[^/\\]+$/;
+
+function isAttachmentImageSrc(src) {
+  return typeof src === "string" && attachmentImage.test(src) && !isDrawingSrc(src);
+}
+
+// Job 691: asks .NET to delete the attachment image src at pos; .NET asks the user first and calls removeImage. No
+// transaction here.
+function askDeleteImage(dotnet, src, pos) {
+  const call = dotnet.invokeMethodAsync("OnDeleteImage", src, pos);
+  if (call && typeof call.catch === "function") {
+    call.catch(() => {});
+  }
+}
+
+// Job 691: Delete on a node-selected attachment image that has a URL only asks .NET to delete it (no transaction);
+// any other selection, a placeholder and a drawing fall through to the other Delete bindings.
+function imageDeleteKey(dotnet, images) {
+  return state => {
+    const selection = state.selection;
+    if (!(selection instanceof NodeSelection) || selection.node.type !== schema.nodes.image) {
+      return false;
+    }
+    const src = selection.node.attrs.src;
+    if (!isAttachmentImageSrc(src) || !images || !images.has(src)) {
+      return false;
+    }
+    askDeleteImage(dotnet, src, selection.from);
+    return true;
+  };
+}
+
+// The transaction that removes the image node at pos when it is still an image with src, else null (job 691).
+function removeImageTr(state, src, pos) {
+  if (!Number.isInteger(pos) || pos < 0 || pos >= state.doc.content.size) {
+    return null;
+  }
+  const node = state.doc.nodeAt(pos);
+  if (!node || node.type !== schema.nodes.image || node.attrs.src !== src) {
+    return null;
+  }
+  return state.tr.delete(pos, pos + node.nodeSize);
+}
+
 // An image whose src .NET gave bytes for is an <img> with a blob: URL; any other stays the grey placeholder. A drawing
-// with a URL also gets an "Open in Excalidraw" button under it, which only asks .NET to open the file.
+// with a URL also gets an "Open in Excalidraw" button under it, which only asks .NET to open the file. An attachment
+// image with a URL (job 691) sits in span.image with a "Delete image" button that CSS shows only while the image is
+// node-selected; its click only asks .NET to delete the image.
 function imageView(editor) {
-  return node => {
+  return (node, view, getPos) => {
     const alt = node.attrs.alt || "";
     const src = node.attrs.src;
     const url = editor.images.get(src);
@@ -65,6 +113,33 @@ function imageView(editor) {
       img.src = url;
       img.alt = alt;
       img.title = alt;
+      if (isAttachmentImageSrc(src)) {
+        const wrap = document.createElement("span");
+        wrap.className = "image";
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "image-delete";
+        remove.textContent = "Delete image";
+        remove.setAttribute("aria-label", alt ? "Delete " + alt : "Delete image");
+        remove.contentEditable = "false";
+        remove.addEventListener("click", event => {
+          event.preventDefault();
+          event.stopPropagation();
+          const pos = typeof getPos === "function" ? getPos() : undefined;
+          if (Number.isInteger(pos)) {
+            askDeleteImage(editor.dotnet, src, pos);
+          }
+        });
+        wrap.appendChild(img);
+        wrap.appendChild(remove);
+        return {
+          dom: wrap,
+          selectNode() { wrap.className = "image selected"; },
+          deselectNode() { wrap.className = "image"; },
+          stopEvent(event) { return event.target === remove; },
+          ignoreMutation() { return true; },
+        };
+      }
       if (!isDrawingSrc(src)) {
         return { dom: img };
       }
@@ -508,7 +583,8 @@ function inlineCodeRule() {
 // backslash nor another delimiter character of its kind, and an underscore one no letter or digit (snake_case stays
 // text). Strong comes first, so the second * of a closing ** never makes em. Never in a code block or over inline
 // code (inCodeMark false), nor when the word before the opening delimiter holds "](" or "://" (a URL being typed).
-// Other marks on the text stay; the next typed character gets no such mark.
+// Other marks on the text stay; the next typed character gets no such mark. Job 686: ~~text~~ becomes strikethrough
+// the same way (no tilde in the text, the opening ~~ after neither a backslash nor a third tilde).
 function markRules() {
   const rule = (pattern, size, type) => {
     const result = new InputRule(pattern, (state, match, start, end) => {
@@ -534,11 +610,13 @@ function markRules() {
   };
   const strong = schema.marks.strong;
   const em = schema.marks.em;
+  const strike = schema.marks.strikethrough;
   return [
     rule(/(^|[^\\*])\*\*([^\s*\ufffc](?:[^*\ufffc]*[^\s*\\\ufffc])?)\*\*$/, 2, strong),
     rule(/(^|[^\\_\p{L}\p{N}])__([^\s_\ufffc](?:[^_\ufffc]*[^\s_\\\ufffc])?)__$/u, 2, strong),
     rule(/(^|[^\\*])\*([^\s*\ufffc](?:[^*\ufffc]*[^\s*\\\ufffc])?)\*$/, 1, em),
     rule(/(^|[^\\_\p{L}\p{N}])_([^\s_\ufffc](?:[^_\ufffc]*[^\s_\\\ufffc])?)_$/u, 1, em),
+    rule(/(^|[^\\~])~~([^\s~\ufffc](?:[^~\ufffc]*[^\s~\\\ufffc])?)~~$/, 2, strike),
   ];
 }
 
@@ -958,11 +1036,22 @@ function escapePlugin() {
         if (["Shift", "Control", "Alt", "Meta", "Tab"].includes(event.key)) {
           return false;
         }
-        noteKey(view.state, event.key === "Esc" ? "Escape" : event.key, tr => view.dispatch(tr));
+        const key = event.key === "Esc" ? "Escape" : event.key;
+        if (escapeUsed(view.state, key, false)) {
+          event.stopPropagation();
+        }
+        noteKey(view.state, key, tr => view.dispatch(tr));
         return false;
       },
     },
   });
+}
+
+// Job 659: whether the editor uses an Escape itself (it closes an open completion list, or the caret is in a code
+// block). Such an Escape stops at the editor, so it never reaches NoteEditor's .note-editor keydown, where Escape
+// ends focus mode (NoteEditor.OnEscape); every other Escape bubbles on.
+function escapeUsed(state, key, listOpen) {
+  return key === "Escape" && (listOpen === true || inCodeBlock(state));
 }
 
 function inCodeBlock(state) {
@@ -1053,7 +1142,9 @@ function outdentCode(state, dispatch) {
   return true;
 }
 
-// Tab or Shift-Tab: after Esc in a code block the key is left to the browser (and the flag cleared).
+// Tab or Shift-Tab: after Esc in a code block the key is left to the browser (and the flag cleared). Otherwise the key
+// is always handled (job 644): when neither the code nor the list command can act (the first item, a plain paragraph)
+// nothing changes, and focus never moves on to a chip or out of the editor.
 function tabCommand(codeCommand, listCommand) {
   const chain = chainCommands(codeCommand, listCommand);
   return (state, dispatch) => {
@@ -1063,8 +1154,22 @@ function tabCommand(codeCommand, listCommand) {
       }
       return false;
     }
-    return chain(state, dispatch);
+    chain(state, dispatch);
+    return true;
   };
+}
+
+// Shift-Tab outside a code block (job 644): a nested list item moves one level out; a top-level one (no list item
+// around it) is left as it is, so the key only ever outdents within the list and never ends it.
+function liftNestedItem(state, dispatch) {
+  const $from = state.selection.$from;
+  let items = 0;
+  for (let depth = $from.depth; depth > 0; depth--) {
+    if ($from.node(depth).type === schema.nodes.list_item) {
+      items++;
+    }
+  }
+  return items >= 2 && liftListItem(schema.nodes.list_item)(state, dispatch);
 }
 
 // Job 596: Del on an empty paragraph outside a list item, with a block after it, removes only that paragraph (one
@@ -1097,6 +1202,7 @@ function editorKeys() {
     "Mod-y": redo,
     "Mod-b": toggleMark(schema.marks.strong),
     "Mod-i": toggleMark(schema.marks.em),
+    "Shift-Mod-x": toggleMark(schema.marks.strikethrough),
     "Mod-e": toggleInlineCode,
     "Mod-`": toggleInlineCode,
     "Mod-Alt-c": toggleCodeBlock,
@@ -1104,7 +1210,7 @@ function editorKeys() {
     "Mod-Enter": cycleCommand,
     "Enter": chainCommands(newlineInCode, enterFence, collapsedEnter, splitItem),
     "Tab": tabCommand(indentCode, sinkListItem(schema.nodes.list_item)),
-    "Shift-Tab": tabCommand(outdentCode, liftListItem(schema.nodes.list_item)),
+    "Shift-Tab": tabCommand(outdentCode, liftNestedItem),
     "Shift-Ctrl-0": setBlockType(schema.nodes.paragraph),
     "Mod-s": swallow,
     "Mod-k": swallow,
@@ -1117,6 +1223,11 @@ function editorKeys() {
     // Job 587: collapse and expand the bullet holding the caret.
     "Mod-ArrowUp": collapseKeyCommand(true),
     "Mod-ArrowDown": collapseKeyCommand(false),
+    // Job 692: the arrow keys into a previewed table's hidden source.
+    "ArrowDown": tableArrow("down"),
+    "ArrowRight": tableArrow("right"),
+    "ArrowUp": tableArrow("up"),
+    "ArrowLeft": tableArrow("left"),
   };
 }
 
@@ -1403,8 +1514,14 @@ export function outlinePaste(state, text) {
 // The state is a sorted list of the collapsed items' start positions, mapped through every transaction and never part
 // of the document, so the note's Markdown, its dirty state and the undo history never change by it. .NET keeps it as
 // index paths (collapsedPaths) in collapsed-bullets.json.
+// Job 693: the selection never ends inside hidden sub-items. A plain caret move (a selection-only transaction) that
+// lands there skips them: forward to the first visible text after the outermost collapsed item, else to the end of
+// that item's first block. A jump (jumpTransaction, the collapseRevealKey meta) or a document change (an edit, undo,
+// redo) that lands there expands every collapsed item hiding the selection instead (collapseAppend).
 
 const collapseKey = new PluginKey("collapse");
+// The meta of a jump to a place the user asked to see: hidden sub-items holding the selection are expanded.
+const collapseRevealKey = new PluginKey("collapseReveal");
 
 // The most paths mount reads and the longest path, as .NET's CollapsedBulletsStore checks them.
 const maxCollapsedPaths = 1000;
@@ -1510,7 +1627,8 @@ function collapseValue(doc, collapsed) {
 }
 
 // The plugin: starts with the items paths names, maps them through every change (an item whose start was deleted, or
-// that lost its last sub-item, is no longer collapsed) and applies a transaction's { pos, collapsed } meta.
+// that lost its last sub-item, is no longer collapsed) and applies a transaction's { pos, collapsed } meta, or its
+// { expand } meta (a list of item positions to expand, job 693). Its appendTransaction keeps the selection visible.
 function collapsePlugin(paths) {
   return new Plugin({
     key: collapseKey,
@@ -1539,6 +1657,11 @@ function collapsePlugin(paths) {
             next.delete(meta.pos);
           }
         }
+        if (meta && Array.isArray(meta.expand)) {
+          for (const pos of meta.expand) {
+            next.delete(pos);
+          }
+        }
         const collapsed = Array.from(next).filter(pos => collapsibleAt(newState.doc, pos)).sort((a, b) => a - b);
         if (!tr.docChanged && collapsed.length === value.collapsed.length && collapsed.every((pos, i) => pos === value.collapsed[i])) {
           return value;
@@ -1546,12 +1669,101 @@ function collapsePlugin(paths) {
         return collapseValue(newState.doc, collapsed);
       },
     },
+    appendTransaction(transactions, oldState, newState) {
+      return collapseAppend(transactions, oldState, newState);
+    },
     props: {
       decorations(state) {
         return collapseKey.getState(state).decorations;
       },
     },
   });
+}
+
+// Job 693: true when the nested list of the item at `at` of doc strictly holds pos (as collapseTransaction's inside).
+function subItemsHold(doc, at, pos) {
+  const item = doc.nodeAt(at);
+  let inside = false;
+  let start = at + 1;
+  if (item !== null) {
+    item.forEach(child => {
+      const end = start + child.nodeSize;
+      if ((child.type === schema.nodes.bullet_list || child.type === schema.nodes.ordered_list) && pos > start && pos < end) {
+        inside = true;
+      }
+      start = end;
+    });
+  }
+  return inside;
+}
+
+// Job 693: the outermost collapsed item of state whose nested list strictly holds pos, as { pos, node }, or null.
+function hiddenBy(state, pos) {
+  const value = collapseKey.getState(state);
+  // The positions are sorted, so the first item that holds pos is the outermost one.
+  const at = value ? value.collapsed.find(start => subItemsHold(state.doc, start, pos)) : undefined;
+  return at === undefined ? null : { pos: at, node: state.doc.nodeAt(at) };
+}
+
+// Job 693: where a plain caret move into the sub-items hidden by item (from hiddenBy) goes: forward, the first text
+// position after the item that no collapsed item hides; otherwise, or when there is none, the end of the item's first
+// block.
+function skipTarget(state, item, forward) {
+  const doc = state.doc;
+  if (forward) {
+    let after = item.pos + item.node.nodeSize;
+    while (after <= doc.content.size) {
+      const found = Selection.findFrom(doc.resolve(after), 1, true);
+      if (found === null) {
+        break;
+      }
+      const hider = hiddenBy(state, found.head);
+      if (hider === null) {
+        return found.head;
+      }
+      after = hider.pos + hider.node.nodeSize;
+    }
+  }
+  const first = item.node.firstChild;
+  return first.isTextblock ? item.pos + first.nodeSize : Selection.near(doc.resolve(item.pos + 1)).head;
+}
+
+// Job 693: the fix after transactions that set the selection or changed the doc, or null. A doc change or the reveal
+// meta expands every collapsed item hiding the selection's from or to, nested ones too (one { expand } meta, no undo
+// step); a selection-only move skips the hidden sub-items. An AllSelection is left alone.
+function collapseAppend(transactions, oldState, newState) {
+  if (!collapseKey.getState(newState) || !transactions.some(tr => tr.selectionSet || tr.docChanged)) {
+    return null;
+  }
+  const selection = newState.selection;
+  if (selection instanceof AllSelection) {
+    return null;
+  }
+  const reveal = transactions.some(tr => tr.docChanged || tr.getMeta(collapseRevealKey));
+  if (reveal) {
+    const { from, to } = selection;
+    const expand = collapseKey.getState(newState).collapsed
+      .filter(at => subItemsHold(newState.doc, at, from) || subItemsHold(newState.doc, at, to));
+    if (expand.length === 0) {
+      return null;
+    }
+    return newState.tr.setMeta(collapseKey, { expand }).setMeta("addToHistory", false);
+  }
+  const headItem = hiddenBy(newState, selection.head);
+  const anchorItem = selection instanceof TextSelection ? hiddenBy(newState, selection.anchor) : null;
+  if (headItem === null && anchorItem === null) {
+    return null;
+  }
+  const head = headItem === null
+    ? selection.head
+    : skipTarget(newState, headItem, selection.head > oldState.selection.head);
+  const anchor = selection instanceof TextSelection && anchorItem === null ? selection.anchor : head;
+  return newState.tr.setSelection(TextSelection.create(newState.doc, anchor, head)).setMeta("addToHistory", false);
+}
+
+/** Job 693: a jump to pos (heading, line, decision): the caret there, the reveal meta and scrollIntoView. */
+function jumpTransaction(state, pos) {
+  return state.tr.setSelection(TextSelection.create(state.doc, pos)).setMeta(collapseRevealKey, true).scrollIntoView();
 }
 
 /** True when the item at pos of state is collapsed. */
@@ -1781,6 +1993,246 @@ function listItemView(node, view, getPos, decorations) {
   };
 }
 
+// ---- Job 692: table preview. A paragraph that holds a Markdown table (tableRows) is drawn as a table while neither
+// selection end is in it; its source comes back as soon as the cursor enters it. Decorations only: the document, the
+// saved Markdown, the dirty state and the undo history never change by it. ----
+
+const tablePreviewKey = new PluginKey("tablePreview");
+
+// Every paragraph of doc (top level, in a list item or a blockquote) whose text is a table, in document order, as
+// { pos, node, text, table }. Code blocks hold no paragraph, so a table in one is never found.
+function tableParagraphs(doc) {
+  const found = [];
+  doc.descendants((node, pos) => {
+    if (node.type === schema.nodes.paragraph) {
+      const text = blockText(node);
+      const table = text.indexOf("|") === -1 ? null : tableRows(text);
+      if (table !== null) {
+        found.push({ pos, node, text, table });
+      }
+      return false;
+    }
+    return !node.isTextblock;
+  });
+  return found;
+}
+
+// True when the paragraph at pos holds the selection's anchor or head (strictly inside its content).
+function holdsSelection(selection, pos, node) {
+  const inside = at => at >= pos + 1 && at <= pos + node.nodeSize - 1;
+  return inside(selection.anchor) || inside(selection.head);
+}
+
+// The tables of the state that are drawn as tables: the found ones that hold neither selection end.
+function previewedTables(state) {
+  const found = tablePreviewKey.getState(state);
+  return (found || []).filter(entry => !holdsSelection(state.selection, entry.pos, entry.node));
+}
+
+// The table widget's DOM: div.table-preview > table > thead/tbody > tr > th/td, built with createElement and
+// textContent only (cell text never becomes markup), not editable. A mouse down on it puts the caret at the start of
+// the table paragraph's content (the paragraph at the widget's position) and focuses the view.
+function tablePreviewDom(view, getPos, table) {
+  const dom = document.createElement("div");
+  dom.className = "table-preview";
+  dom.contentEditable = "false";
+  const grid = document.createElement("table");
+  const row = (cellsOf, tag) => {
+    const tr = document.createElement("tr");
+    cellsOf.forEach((text, i) => {
+      const cell = document.createElement(tag);
+      cell.textContent = text;
+      if (table.align[i] !== null) {
+        cell.className = "align-" + table.align[i];
+      }
+      tr.appendChild(cell);
+    });
+    return tr;
+  };
+  const head = document.createElement("thead");
+  head.appendChild(row(table.header, "th"));
+  grid.appendChild(head);
+  const body = document.createElement("tbody");
+  for (const cellsOf of table.rows) {
+    body.appendChild(row(cellsOf, "td"));
+  }
+  grid.appendChild(body);
+  dom.appendChild(grid);
+  dom.addEventListener("mousedown", event => {
+    event.preventDefault();
+    const pos = getPos();
+    const node = typeof pos === "number" ? view.state.doc.nodeAt(pos) : null;
+    if (node !== null && node.type === schema.nodes.paragraph) {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + 1)));
+    }
+    view.focus();
+  });
+  return dom;
+}
+
+// The preview's decorations: per previewed table a node decoration that hides its source and, at its position, the
+// table widget in front of it.
+function tablePreviewDecorations(state) {
+  const decorations = [];
+  for (const entry of previewedTables(state)) {
+    decorations.push(Decoration.widget(entry.pos, (view, getPos) => tablePreviewDom(view, getPos, entry.table), {
+      side: -1,
+      ignoreSelection: true,
+      key: "table-preview:" + entry.text,
+      stopEvent: event => /^(mouse|click|dblclick)/.test(event.type),
+    }));
+    decorations.push(Decoration.node(entry.pos, entry.pos + entry.node.nodeSize, { class: "table-source-hidden" },
+      { tablePreview: true }));
+  }
+  return DecorationSet.create(state.doc, decorations);
+}
+
+// The table preview plugin: its state is the table paragraphs of the document, found again only when it changes.
+function tablePreview() {
+  return new Plugin({
+    key: tablePreviewKey,
+    state: {
+      init: (config, state) => tableParagraphs(state.doc),
+      apply: (tr, found, before, after) => (tr.docChanged ? tableParagraphs(after.doc) : found),
+    },
+    props: {
+      decorations: tablePreviewDecorations,
+    },
+  });
+}
+
+// True when the caret is at the edge of its textblock in dir: view.endOfTextblock in the page; without a view (the
+// test hooks) at the textblock's end (down, right) or start (up, left).
+function atTextblockEdge(state, view, dir) {
+  if (view && typeof view.endOfTextblock === "function") {
+    return view.endOfTextblock(dir);
+  }
+  const $head = state.selection.$head;
+  return dir === "down" || dir === "right" ? $head.parentOffset === $head.parent.content.size : $head.parentOffset === 0;
+}
+
+// The arrow keys around a previewed table (its source is hidden, so the browser would skip it): at the end edge of the
+// textblock right before one, down and right put the caret at the table paragraph's start; at the start edge of the
+// textblock right after one, up and left put it at its end. Elsewhere not handled, and neither where a completion list
+// may be open at the caret (pickerRange, moveRange), so the list's own arrow keys (a plugin after the keymaps) still run.
+function tableArrow(dir) {
+  const forward = dir === "down" || dir === "right";
+  return (state, dispatch, view) => {
+    const selection = state.selection;
+    if (!(selection instanceof TextSelection) || !selection.empty || !selection.$head.parent.isTextblock) {
+      return false;
+    }
+    if (pickerRange(state) !== null || moveRange(state) !== null) {
+      return false;
+    }
+    const $head = selection.$head;
+    const $edge = state.doc.resolve(forward ? $head.after() : $head.before());
+    const next = Selection.findFrom($edge, forward ? 1 : -1, true);
+    if (next === null || next.$head.parent.type !== schema.nodes.paragraph) {
+      return false;
+    }
+    const pos = next.$head.before();
+    const table = tablePreviewKey.getState(state);
+    const entry = table ? table.find(item => item.pos === pos) : null;
+    if (!entry || !atTextblockEdge(state, view, dir)) {
+      return false;
+    }
+    if (dispatch) {
+      const at = forward ? pos + 1 : pos + entry.node.nodeSize - 1;
+      dispatch(state.tr.setSelection(TextSelection.create(state.doc, at)).scrollIntoView());
+    }
+    return true;
+  };
+}
+
+// The state of the table hooks: markdown with the ⟦ ⟧ selection, with the preview plugin.
+function tableState(markdown) {
+  const { state } = markedState(markdown);
+  return state.reconfigure({ plugins: [...state.plugins, tablePreview()] });
+}
+
+// Each table paragraph of state as the hooks report it, in document order.
+function tablesShown(state) {
+  const hidden = new Set();
+  tablePreviewDecorations(state).find().forEach(decoration => {
+    if (decoration.spec.tablePreview) {
+      hidden.add(decoration.from);
+    }
+  });
+  return tablePreviewKey.getState(state).map(entry => ({
+    text: entry.text,
+    shown: hidden.has(entry.pos) ? "table" : "source",
+    align: entry.table.align,
+    header: entry.table.header,
+    rows: entry.table.rows,
+  }));
+}
+
+// The text of the textblock holding the caret, and the caret's offset in it.
+function caretAt(state) {
+  const $head = state.selection.$head;
+  return { caretText: blockText($head.parent), caretOffset: $head.parentOffset };
+}
+
+/**
+ * Test hook (job 692): markdown with the ⟦ ⟧ selection (a lone ⟦ caret) opened with the table preview, as JSON:
+ * { tables: [{ text, shown: "table" | "source", align, header, rows }] in document order, markdown (serialize of the
+ * doc), dirty (the doc changed since it opened, after a selection transaction through the plugins) }. DOM-free.
+ */
+export function tablePreviewJson(markdown) {
+  let state = tableState(markdown);
+  const start = state.doc;
+  state = state.applyTransaction(state.tr.setSelection(state.selection)).state;
+  return JSON.stringify({ tables: tablesShown(state), markdown: serialize(state.doc), dirty: !state.doc.eq(start) });
+}
+
+/**
+ * Test hook (job 692): the key (as the page's keymaps: editorKeys, then baseKeymap) on markdown with the ⟦ caret and
+ * the table preview, as JSON { handled, caretText, caretOffset, shown (each table's shown after the key) }. DOM-free.
+ */
+export function tableKeyJson(markdown, key) {
+  let state = tableState(markdown);
+  const name = String(key);
+  const commands = [editorKeys()[name], baseKeymap[name]].filter(Boolean);
+  const handled = commands.length > 0 && chainCommands(...commands)(state, tr => { state = state.apply(tr); });
+  return JSON.stringify({ handled, ...caretAt(state), shown: tablesShown(state).map(table => table.shown) });
+}
+
+/**
+ * Test hook (job 692): builds the index-th table paragraph's widget (document order) against the test's fake
+ * document (elements with children and listeners arrays, as listItemViewTest's tests use), then sends its mousedown
+ * listeners one event. Returns JSON { dom (tag, className, contentEditable, textContent, listeners, children, as a
+ * tree), prevented (preventDefault calls), focused (view.focus calls), caretText, caretOffset, shown }.
+ */
+export function tableWidgetTest(markdown, index) {
+  let state = tableState(markdown);
+  const entry = tablePreviewKey.getState(state)[index];
+  let focused = 0;
+  const view = {
+    get state() { return state; },
+    dispatch(tr) { state = state.apply(tr); },
+    focus() { focused++; },
+  };
+  const dom = tablePreviewDom(view, () => entry.pos, entry.table);
+  const describe = element => ({
+    tag: element.tagName,
+    className: element.className,
+    contentEditable: element.contentEditable,
+    textContent: element.textContent,
+    listeners: (element.listeners || []).map(listener => listener.type),
+    children: (element.children || []).map(describe),
+  });
+  const tree = describe(dom);
+  const event = { prevented: 0, preventDefault() { this.prevented++; } };
+  for (const listener of dom.listeners || []) {
+    if (listener.type === "mousedown") {
+      listener.listener(event);
+    }
+  }
+  return JSON.stringify({ dom: tree, prevented: event.prevented, focused, ...caretAt(state),
+    shown: tablesShown(state).map(table => table.shown) });
+}
+
 // Decisions (jobs 343 and 349). A transaction that replays a save's marker edits: kept out of the undo history, and no
 // OnChanged (the text was just saved).
 const decisionEditMeta = "decisionEdits";
@@ -1935,6 +2387,229 @@ function decisionPlugin(editor) {
     },
     props: {
       decorations(state) { return decisionKey.getState(state).set; },
+    },
+  });
+}
+
+// Job 689: a Copy button after every inline code span outside code blocks. A span is one maximal run of adjacent text
+// with the code mark in one textblock, whatever other marks it carries. The button is a widget decoration (it is
+// never part of the document), copies the span's text through copyText and is hidden by CSS until the pointer is over
+// the span or the button, the caret is strictly inside the span, or the button has focus. Tab with the caret strictly
+// inside a span moves focus to its button (inlineCodeTab, in front of the outline keys and editorKeys).
+const inlineCodeCopyKey = new PluginKey("inlineCodeCopy");
+const InlineCodeCopyAttrs = Object.freeze({
+  type: "button", class: "inline-code-copy", "aria-label": "Copy code", title: "Copy", contentEditable: "false",
+  text: "Copy",
+});
+const InlineCodeCopySpec = Object.freeze({ side: 1, ignoreSelection: true });
+// The widget position (getPos) of every drawn inline code Copy button.
+const inlineCodeCopyPos = new WeakMap();
+
+function isCodeText(node) {
+  return node !== null && node !== undefined && node.isText && node.marks.some(mark => mark.type === schema.marks.code);
+}
+
+// The inline code spans of a textblock whose content starts at start: [{ from, to, text, offset }], offset being the
+// span's end in the textblock's text (where its widget goes).
+function textblockSpans(node, start) {
+  const spans = [];
+  let span = null;
+  node.forEach((child, offset) => {
+    if (!isCodeText(child)) {
+      span = null;
+      return;
+    }
+    if (span === null) {
+      span = { from: start + offset, to: start + offset, text: "", offset };
+      spans.push(span);
+    }
+    span.text += child.text;
+    span.to = start + offset + child.nodeSize;
+    span.offset = offset + child.nodeSize;
+  });
+  return spans;
+}
+
+// Every inline code span of doc outside code blocks, in document order.
+function inlineCodeSpans(doc) {
+  const spans = [];
+  doc.descendants((node, pos) => {
+    if (node.type.spec.code) {
+      return false;
+    }
+    if (!node.isTextblock) {
+      return true;
+    }
+    spans.push(...textblockSpans(node, pos + 1));
+    return false;
+  });
+  return spans;
+}
+
+// The span the collapsed caret is strictly inside (code-marked text on both sides of it), or null.
+function caretCodeSpan(state) {
+  const selection = state.selection;
+  if (!(selection instanceof TextSelection) || !selection.empty) {
+    return null;
+  }
+  const $pos = selection.$from;
+  if (!isCodeText($pos.nodeBefore) || !isCodeText($pos.nodeAfter)) {
+    return null;
+  }
+  return textblockSpans($pos.parent, $pos.start()).find(s => s.from < selection.from && selection.from < s.to) || null;
+}
+
+// Tab with the caret strictly inside an inline code span: handled, and with a view the span's Copy button takes the
+// focus. The document and the selection stay as they are. Anywhere else the key goes on to the next binding.
+function inlineCodeTab(state, dispatch, view) {
+  const span = caretCodeSpan(state);
+  if (span === null) {
+    return false;
+  }
+  if (dispatch && view) {
+    const button = inlineCodeCopyButton(view, span.to);
+    if (button !== null) {
+      button.focus();
+    }
+  }
+  return true;
+}
+
+function widgetPos(button) {
+  const getPos = inlineCodeCopyPos.get(button);
+  try {
+    return typeof getPos === "function" ? getPos() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function inlineCodeCopyButton(view, end) {
+  for (const button of view.dom.querySelectorAll("button.inline-code-copy")) {
+    if (widgetPos(button) === end) {
+      return button;
+    }
+  }
+  return null;
+}
+
+// The Copy button widget: a click, Enter or Space copies the span's current text (a value, never markup) and changes
+// only the button's label; Tab, Shift-Tab and Escape give the focus back to the editor with its selection, and Escape
+// stops here, so focus mode's Escape does not run.
+function inlineCodeCopyWidget(view, getPos) {
+  const attrs = InlineCodeCopyAttrs;
+  const button = document.createElement("button");
+  button.type = attrs.type;
+  button.className = attrs.class;
+  button.setAttribute("aria-label", attrs["aria-label"]);
+  button.title = attrs.title;
+  button.contentEditable = attrs.contentEditable;
+  button.textContent = attrs.text;
+  inlineCodeCopyPos.set(button, getPos);
+  const reset = () => {
+    button.textContent = attrs.text;
+  };
+  const copy = () => {
+    const end = widgetPos(button);
+    const span = inlineCodeCopyKey.getState(view.state).spans.find(s => s.to === end);
+    if (!span) {
+      return;
+    }
+    copyText(span.text, { writeText: clipboardWrite(), execCopy: copyThroughSelection }).then(label => {
+      button.textContent = label;
+    });
+  };
+  button.addEventListener("mousedown", event => event.preventDefault());
+  button.addEventListener("click", event => {
+    event.preventDefault();
+    copy();
+  });
+  button.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      copy();
+    } else if (event.key === "Tab" || event.key === "Escape" || event.key === "Esc") {
+      event.preventDefault();
+      event.stopPropagation();
+      view.focus();
+    }
+  });
+  button.addEventListener("mouseleave", reset);
+  button.addEventListener("blur", reset);
+  return button;
+}
+
+// The plugin state of doc: the spans and their widgets.
+function inlineCodeCopyState(doc) {
+  const spans = inlineCodeSpans(doc);
+  // A key per span (its index and text), so ProseMirror reuses a button only for the same span.
+  const decorations = spans.map((span, index) => Decoration.widget(span.to, inlineCodeCopyWidget,
+    { ...InlineCodeCopySpec, stopEvent: () => true, key: "inline-code-copy:" + index + ":" + span.text }));
+  return { spans, set: DecorationSet.create(doc, decorations) };
+}
+
+// The span end under a mouseover target (inside a code element of the editor, outside code blocks), or null.
+function hoveredSpanEnd(view, target) {
+  const code = target && typeof target.closest === "function" ? target.closest("code") : null;
+  if (code === null || !view.dom.contains(code) || code.closest("pre") !== null) {
+    return null;
+  }
+  try {
+    const pos = view.posAtDOM(code, 0);
+    const span = inlineCodeCopyKey.getState(view.state).spans.find(s => s.from <= pos && pos < s.to);
+    return span ? span.to : null;
+  } catch {
+    return null;
+  }
+}
+
+function inlineCodeCopyPlugin() {
+  let hover = null;
+  // Class "shown" on the buttons of the hovered span and the span holding the caret (only the buttons' DOM changes).
+  const show = view => {
+    const caret = caretCodeSpan(view.state);
+    for (const button of view.dom.querySelectorAll("button.inline-code-copy")) {
+      const end = widgetPos(button);
+      button.classList.toggle("shown", end !== undefined && ((caret !== null && caret.to === end) || hover === end));
+    }
+  };
+  return new Plugin({
+    key: inlineCodeCopyKey,
+    state: {
+      init(config, state) { return inlineCodeCopyState(state.doc); },
+      apply(tr, value, oldState, newState) { return tr.docChanged ? inlineCodeCopyState(newState.doc) : value; },
+    },
+    props: {
+      decorations(state) { return inlineCodeCopyKey.getState(state).set; },
+      handleDOMEvents: {
+        mouseover(view, event) {
+          const end = hoveredSpanEnd(view, event.target);
+          if (end !== hover) {
+            hover = end;
+            show(view);
+          }
+          return false;
+        },
+        mouseleave(view) {
+          if (hover !== null) {
+            hover = null;
+            show(view);
+          }
+          return false;
+        },
+      },
+    },
+    view(view) {
+      show(view);
+      return {
+        update(next, prev) {
+          if (next.state.doc !== prev.doc) {
+            hover = null;
+          }
+          show(next);
+        },
+      };
     },
   });
 }
@@ -2144,6 +2819,9 @@ function decisionPicker(editor) {
         const handled = act(view, key);
         if (handled) {
           event.preventDefault();
+          if (escapeUsed(view.state, key, true)) {
+            event.stopPropagation();
+          }
         }
         return handled;
       },
@@ -2311,6 +2989,9 @@ function todoMovePicker(editor) {
         const handled = act(view, key);
         if (handled) {
           event.preventDefault();
+          if (escapeUsed(view.state, key, true)) {
+            event.stopPropagation();
+          }
         }
         return handled;
       },
@@ -2447,6 +3128,33 @@ function openChip(node, dotnet) {
   return false;
 }
 
+// Job 644: Enter while a tag, note link or mention chip is node-selected (arrowed onto) opens it, as a click does. Any
+// other selection is left to the next Enter binding. Runs in front of every other keymap, the outline keys included.
+function chipEnter(dotnet) {
+  return (state, dispatch) => {
+    const selection = state.selection;
+    if (!(selection instanceof NodeSelection) || !isChip(selection.node)) {
+      return false;
+    }
+    if (dispatch) {
+      openChip(selection.node, dotnet);
+    }
+    return true;
+  };
+}
+
+// The page's key bindings, first to last (mount and the chipKeyJson hook share this order): chip Enter (and Delete on
+// an image), Tab inside inline code (job 689), the outline keys in outline mode, the editor's own keys, baseKeymap.
+function pageKeymaps(dotnet, outlined, images) {
+  return [{ "Enter": chipEnter(dotnet), "Delete": imageDeleteKey(dotnet, images) }, { "Tab": inlineCodeTab },
+    ...(outlined ? [outlineKeys()] : []), editorKeys(), baseKeymap];
+}
+
+// True for a tag, noteLink or mention node.
+function isChip(node) {
+  return node.type === schema.nodes.tag || node.type === schema.nodes.noteLink || node.type === schema.nodes.mention;
+}
+
 // The tag, noteLink or mention node a focused chip element stands for, or null.
 function chipNode(view, target) {
   if (!target || !target.classList || !target.classList.contains("chip")) {
@@ -2454,9 +3162,7 @@ function chipNode(view, target) {
   }
   try {
     const node = view.state.doc.nodeAt(view.posAtDOM(target, 0));
-    return node && (node.type === schema.nodes.tag || node.type === schema.nodes.noteLink || node.type === schema.nodes.mention)
-      ? node
-      : null;
+    return node && isChip(node) ? node : null;
   } catch {
     return null;
   }
@@ -2566,6 +3272,64 @@ export function commandMarkdown(markdown, key, typed, before) {
 }
 
 /**
+ * Test hook (job 659): markdown with the ⟦ caret, then typed typed through the input rules, as JSON
+ * { stopped, listOpen, inCode }: whether an Escape there stops at the editor (escapeUsed). A completion list counts as
+ * open where the cursor ends a #!d text or a move marker (pickerRange, moveRange): the page opens its list there, and
+ * an open list always has a row (a no-match row at least). DOM-free.
+ */
+export function escapeStoppedJson(markdown, typed) {
+  const marked = markedState(markdown);
+  const state = typed === undefined ? marked.state : typeText(marked.state, marked.plugin, String(typed));
+  const listOpen = pickerRange(state) !== null || moveRange(state) !== null;
+  return JSON.stringify({ stopped: escapeUsed(state, "Escape", listOpen), listOpen, inCode: inCodeBlock(state) });
+}
+
+/**
+ * Test hook (job 689): the inline code Copy widgets of markdown in document order, as JSON: one { text, offset, side,
+ * ignoreSelection, attrs } per span, text being what the button copies, offset the widget's index in its textblock's
+ * text, side and ignoreSelection from the widget's spec and attrs the button's attributes and label. DOM-free.
+ */
+export function inlineCodeCopiesJson(markdown) {
+  const doc = parse(String(markdown));
+  const { spans, set } = inlineCodeCopyState(doc);
+  return JSON.stringify(set.find().map(decoration => {
+    const span = spans.find(s => s.to === decoration.from);
+    return {
+      text: span.text, offset: doc.resolve(decoration.from).parentOffset, side: decoration.spec.side,
+      ignoreSelection: decoration.spec.ignoreSelection, attrs: InlineCodeCopyAttrs,
+    };
+  }));
+}
+
+/**
+ * Test hook (job 689): key (Tab or Shift-Tab) on markdown with the ⟦ ⟧ selection, run as the page's keymaps do (Tab
+ * inside inline code first, then the outline keys when outline, editorKeys, baseKeymap). Returns JSON { handled, span
+ * (the index of the inline code span whose Copy button takes the focus, or null), markdown (written as an outline note
+ * is when outline), docChanges (transactions that changed the document), undoDepth }. DOM-free.
+ */
+export function inlineCodeTabJson(markdown, key, outline) {
+  const outlined = outline === true;
+  let state = markedState(markdown, outlined).state;
+  let docChanges = 0;
+  const dispatch = tr => {
+    docChanges += tr.docChanged ? 1 : 0;
+    state = state.applyTransaction(tr).state;
+  };
+  const name = String(key);
+  const caret = caretCodeSpan(state);
+  const ownTab = name === "Tab" && caret !== null;
+  noteKey(state, name, dispatch);
+  const commands = [name === "Tab" ? inlineCodeTab : null, ...(outlined ? [outlineKeys()[name]] : []),
+    editorKeys()[name], baseKeymap[name]].filter(Boolean);
+  const handled = commands.length > 0 && chainCommands(...commands)(state, dispatch);
+  const span = ownTab ? inlineCodeSpans(state.doc).findIndex(s => s.to === caret.to) : null;
+  return JSON.stringify({
+    handled, span, markdown: outlined ? serializeOutline(state.doc) : serialize(state.doc), docChanges,
+    undoDepth: undoDepth(state),
+  });
+}
+
+/**
  * Test hook (job 447): the keys applied in order on one state (history and the Esc flag included) of markdown with the
  * ⟦ ⟧ selection. Returns { handled: [bool per key], markdown, undone } where undone is the markdown after a final Mod-z.
  * DOM-free.
@@ -2582,6 +3346,107 @@ export function keySequenceMarkdown(markdown, keys) {
   const result = serialize(state.doc);
   press("Mod-z");
   return { handled, markdown: result, undone: serialize(state.doc) };
+}
+
+// The position of the first chip node at or after pos in doc (a test hook's ⟦ can't sit right before a chip: "⟦@[Ann]"
+// is no mention), or -1.
+function chipFrom(doc, pos) {
+  let found = -1;
+  doc.nodesBetween(pos, doc.content.size, (node, at) => {
+    if (found === -1 && at >= pos && isChip(node)) {
+      found = at;
+    }
+    return found === -1;
+  });
+  return found;
+}
+
+// A stand-in for the .NET reference in the chip test hooks: it records every call as [method, ...arguments].
+function recordingDotnet() {
+  const calls = [];
+  return { calls, invokeMethodAsync(method, ...args) { calls.push([method, ...args]); return Promise.resolve(); } };
+}
+
+// The position of the first image node at or after pos in doc, or -1.
+function imageFrom(doc, pos) {
+  let found = -1;
+  doc.nodesBetween(pos, doc.content.size, (node, at) => {
+    if (found === -1 && at >= pos && node.type === schema.nodes.image) {
+      found = at;
+    }
+    return found === -1;
+  });
+  return found;
+}
+
+/**
+ * Test hook (job 691): key pressed on markdown through the page's keymaps in mount's order, with the first image at
+ * or after the ⟦ caret node-selected first when nodeSelected (as a click on it does), and srcs the image sources that
+ * have a URL. Returns { handled, calls: [[method, ...args]], markdown, at } (at: the selected image's position)
+ * as JSON. DOM-free.
+ */
+export function imageKeyJson(markdown, key, nodeSelected, srcs) {
+  let state = markedState(markdown).state;
+  const at = imageFrom(state.doc, state.selection.from);
+  if (nodeSelected && at !== -1) {
+    state = state.apply(state.tr.setSelection(NodeSelection.create(state.doc, at)));
+  }
+  const dotnet = recordingDotnet();
+  const images = new Map((srcs || []).map(src => [src, "blob:" + src]));
+  const name = String(key);
+  const commands = pageKeymaps(dotnet, false, images).map(bindings => bindings[name]).filter(Boolean);
+  const dispatch = tr => { state = state.apply(tr); };
+  const handled = commands.length > 0 && chainCommands(...commands)(state, dispatch);
+  return JSON.stringify({ handled, calls: dotnet.calls, markdown: serialize(state.doc), at });
+}
+
+/**
+ * Test hook (job 691): removeImage's rule on markdown: { removed, markdown, undone } as JSON, where undone is the
+ * markdown after an undo. DOM-free.
+ */
+export function removedImageJson(markdown, src, pos) {
+  let state = EditorState.create({ doc: parse(markdown), plugins: [history()] });
+  const tr = removeImageTr(state, src, pos);
+  if (tr !== null) {
+    state = state.apply(tr);
+  }
+  const removed = serialize(state.doc);
+  undo(state, next => { state = state.apply(next); });
+  return JSON.stringify({ removed: tr !== null, markdown: removed, undone: serialize(state.doc) });
+}
+
+/**
+ * Test hook (job 644): key pressed on markdown with the ⟦ caret, through the page's keymaps in mount's order
+ * (pageKeymaps: chip Enter, the outline keys when outline, editorKeys, baseKeymap). With nodeSelected the first chip
+ * at or after the caret is node-selected first, as arrowing onto a chip does. Returns { handled, calls: [[method, raw]] (what .NET was told to
+ * open), markdown } (markdown as an outline note is written when outline). DOM-free.
+ */
+export function chipKeyJson(markdown, key, nodeSelected, outline) {
+  let state = markedState(markdown, !!outline).state;
+  if (nodeSelected) {
+    state = state.apply(state.tr.setSelection(NodeSelection.create(state.doc, chipFrom(state.doc, state.selection.from))));
+  }
+  const dotnet = recordingDotnet();
+  const name = String(key);
+  const commands = pageKeymaps(dotnet, !!outline).map(bindings => bindings[name]).filter(Boolean);
+  const dispatch = tr => { state = outline ? state.applyTransaction(tr).state : state.apply(tr); };
+  const handled = commands.length > 0 && chainCommands(...commands)(state, dispatch);
+  const text = outline ? serializeOutline(state.doc) : serialize(state.doc);
+  return JSON.stringify({ handled, calls: dotnet.calls, markdown: text });
+}
+
+/**
+ * Test hook (job 644): what a click on the first chip at or after the ⟦ caret of markdown (the node right after the
+ * caret when there is none) tells .NET, as the view's handleClickOn does: { opened, calls: [[method, raw]] } as JSON.
+ * DOM-free.
+ */
+export function clickedChipJson(markdown) {
+  const state = markedState(markdown).state;
+  const at = chipFrom(state.doc, state.selection.from);
+  const node = state.doc.nodeAt(at === -1 ? state.selection.from : at);
+  const dotnet = recordingDotnet();
+  const opened = node !== null && openChip(node, dotnet);
+  return JSON.stringify({ opened, calls: dotnet.calls });
 }
 
 /**
@@ -2615,11 +3480,14 @@ export function outlineKeySequenceMarkdown(markdown, keys) {
 /**
  * Test hook (job 587): the collapse keys on markdown with the ⟦ ⟧ selection, opened with the collapsed paths, in
  * outline mode or prose. keys are as outlineKeySequenceMarkdown's ("type:<text>" types text), plus "toggle:<path>", a
- * mouse down on the toggle of the item at path. Every transaction is reported as the page's mount does. Returns
- * { handled, markdown, collapsed (paths after the keys), parents (paths of every item that can collapse), caret (the
- * markdown with ⟦ at the selection head), dirty (the document changed), changes (transactions that changed it),
- * reported (the OnCollapsed payloads, "OnCollapsed <json>") }. A toggle key is handled when it made a transaction.
- * DOM-free.
+ * mouse down on the toggle of the item at path. Job 693: "caret:<path>" and "caretEnd:<path>" put the caret at the
+ * start / end of the textblock at path (a selection-only transaction), "extend:<path>" keeps the anchor and moves the
+ * head to that textblock's start, and "reveal:<path>" jumps to its start through jumpTransaction; each is handled when
+ * its path names a textblock. Every transaction is reported as the page's mount does. Returns { handled, markdown,
+ * collapsed (paths after the keys), parents (paths of every item that can collapse), caret (the markdown with ⟦ at the
+ * selection head), dirty (the document changed), changes (transactions that changed it), reported (the OnCollapsed
+ * payloads, "OnCollapsed <json>"), hidden (the selection's from or to is in hidden sub-items) }. A toggle key is
+ * handled when it made a transaction. DOM-free.
  */
 export function collapseJson(markdown, collapsed, keys, outline) {
   const outlined = outline === true;
@@ -2664,6 +3532,23 @@ export function collapseJson(markdown, collapsed, keys, outline) {
       }
       return tr !== null;
     }
+    const place = /^(caret|caretEnd|extend|reveal):(.*)$/.exec(name);
+    if (place !== null) {
+      const pos = posOfPath(state.doc, place[2]);
+      const block = pos >= 0 ? state.doc.nodeAt(pos) : null;
+      if (block === null || !block.isTextblock) {
+        return false;
+      }
+      const start = pos + 1;
+      if (place[1] === "reveal") {
+        dispatch(jumpTransaction(state, start));
+      } else {
+        const head = place[1] === "caretEnd" ? start + block.content.size : start;
+        const anchor = place[1] === "extend" ? state.selection.anchor : head;
+        dispatch(state.tr.setSelection(TextSelection.create(state.doc, anchor, head)));
+      }
+      return true;
+    }
     noteKey(state, name, dispatch);
     const commands = [...(outlined ? [outlineKeys()[name]] : []), editorKeys()[name], baseKeymap[name]].filter(Boolean);
     return commands.length > 0 && chainCommands(...commands)(state, dispatch);
@@ -2681,6 +3566,7 @@ export function collapseJson(markdown, collapsed, keys, outline) {
     dirty: !state.doc.eq(start),
     changes,
     reported: reported.map(call => call.method + " " + call.json),
+    hidden: hiddenBy(state, state.selection.from) !== null || hiddenBy(state, state.selection.to) !== null,
   });
 }
 
@@ -2877,13 +3763,15 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       history(),
       codeHighlight(),
       escapePlugin(),
-      ...(outlined ? [outlinePlugin(), keymap(outlineKeys())] : []),
-      keymap(editorKeys()),
-      keymap(baseKeymap),
+      ...(outlined ? [outlinePlugin()] : []),
+      ...pageKeymaps(dotnet, outlined, editor.images).map(bindings => keymap(bindings)),
       decisionPlugin(editor),
+      inlineCodeCopyPlugin(),
       decisionPicker(editor),
       glossaryPlugin(editor),
       collapsePlugin(collapsed),
+      // Job 692: tables drawn as tables while the cursor is elsewhere.
+      tablePreview(),
     ],
   });
   editor.collapsedJson = JSON.stringify(collapsedPaths(state));
@@ -2961,9 +3849,11 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       }
       view.dispatch(tr.setMeta("paste", true).setMeta("uiEvent", "paste"));
       const url = tr.getMeta(linkMeta);
-      if (typeof url === "string") {
-        const to = view.state.selection.from;
-        editor.links.push({ url, from: to - url.length, to });
+      const text = tr.getMeta(linkTextMeta);
+      if (typeof url === "string" && typeof text === "string") {
+        // The caret sits between the placeholder's brackets, or after a bare URL (job 690).
+        const from = view.state.selection.from - (text === url ? url.length : 1);
+        editor.links.push({ url, text, from, to: from + text.length });
         if (editor.links.length > maxPendingLinks) {
           editor.links.shift();
         }
@@ -3041,9 +3931,27 @@ export function insertAttachment(element, src, name, isImage, mime, base64) {
 }
 
 /**
+ * Job 691: removes the image node at pos in one transaction (its own undo step), only while it is still an image
+ * with src. Returns whether it did; nothing changes otherwise.
+ */
+export function removeImage(element, src, pos) {
+  const editor = editors.get(element);
+  if (!editor) {
+    return false;
+  }
+  const tr = removeImageTr(editor.view.state, src, pos);
+  if (tr === null) {
+    return false;
+  }
+  editor.view.dispatch(tr);
+  return true;
+}
+
+/**
  * Gives the link pasted as url (the oldest such paste on this mount) its page title: in one transaction, its own undo
- * step, the URL text becomes title with a link mark to url, but only while the mapped range still holds exactly that URL
- * text without marks. Returns whether it did; the pending link is forgotten either way.
+ * step, the pasted text (the placeholder [](<url>), or a bare URL) becomes title with a link mark to url, but only while
+ * the mapped range still holds exactly that text without marks. Returns whether it did; the pending link is forgotten
+ * either way.
  */
 export function setLinkTitle(element, url, title) {
   const editor = editors.get(element);
@@ -3055,7 +3963,7 @@ export function setLinkTitle(element, url, title) {
     return false;
   }
   const [link] = editor.links.splice(index, 1);
-  const tr = linkTitleTransaction(editor.view.state, link.from, link.to, url, title);
+  const tr = linkTitleTransaction(editor.view.state, link.from, link.to, url, title, link.text);
   if (tr === null) {
     return false;
   }
@@ -3073,6 +3981,34 @@ export function getMarkdown(element) {
 export function isDirty(element) {
   const editor = editors.get(element);
   return editor ? editorDirty(editor) : false;
+}
+
+// Job 681: the most chars selectedText hands to .NET (which keeps 200 of them); a select-all of a long note is cut
+// here, after leading whitespace and whitespace runs became one space, so the cut never drops text Prefill keeps.
+const MaxSelectedText = 1000;
+
+// Job 681: the selection's text, block breaks as spaces; "" for a collapsed selection.
+function selectionText(state) {
+  const { from, to, empty } = state.selection;
+  if (empty) {
+    return "";
+  }
+  const text = state.doc.textBetween(from, to, " ");
+  return text.length <= MaxSelectedText ? text : text.replace(/\s+/g, " ").trimStart().slice(0, MaxSelectedText);
+}
+
+/** Job 681: the text selected in the editor while it has the focus (for the search shortcut), else "". */
+export function selectedText(element) {
+  const editor = editors.get(element);
+  if (!editor || !editor.view.hasFocus()) {
+    return "";
+  }
+  return selectionText(editor.view.state);
+}
+
+/** Test hook (job 681): selectedText on markdown with the ⟦ ⟧ selection, without the focus check. DOM-free. */
+export function selectedTextFor(markdown) {
+  return selectionText(markedState(markdown).state);
 }
 
 /** Marks the current document as saved. */
@@ -3174,7 +4110,7 @@ export function scrollToHeading(element, index) {
     return false;
   }
   const view = editor.view;
-  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, found + 1)).scrollIntoView());
+  view.dispatch(jumpTransaction(view.state, found + 1));
   view.focus();
   const dom = view.nodeDOM(found);
   if (dom && typeof dom.scrollIntoView === "function") {
@@ -3504,6 +4440,64 @@ export function setDecisionPrefixes(element, prefixesJson) {
   return true;
 }
 
+// Job 683: the position of the first textblock of doc that starts on or after the 1-based line of the editor's whole
+// text (head + attrs + body), or -1. body is doc's Markdown; its first line follows the head and attribute lines. The
+// textblocks pair with markdown-it's block tokens of body in order; when their counts differ nothing is found.
+function lineBlockPos(head, attrs, body, doc, line) {
+  if (!Number.isInteger(line) || line < 1) {
+    return -1;
+  }
+  const whole = joinTitle(head, attrs + body);
+  const prefix = whole.slice(0, whole.length - body.length);
+  const skipped = prefix.split("\n").length - 1;
+  const starts = textblockLines(body);
+  const blocks = [];
+  doc.descendants((node, pos) => {
+    if (node.isTextblock) {
+      blocks.push(pos);
+      return false;
+    }
+    return true;
+  });
+  if (blocks.length !== starts.length) {
+    return -1;
+  }
+  const wanted = line - 1 - skipped;
+  const index = starts.findIndex(start => start >= wanted);
+  return index < 0 ? -1 : blocks[index];
+}
+
+/**
+ * Job 683: puts the cursor at the start of the first textblock that starts on or after line (1-based, a line of
+ * getMarkdown's text), scrolls it into view and focuses the editor. Returns false, changing nothing, without an editor,
+ * for a line that is not a whole number of at least 1, or when no textblock starts there or later.
+ */
+export function scrollToLine(element, line) {
+  const editor = editors.get(element);
+  if (!editor) {
+    return false;
+  }
+  const view = editor.view;
+  const doc = view.state.doc;
+  const found = lineBlockPos(editor.head, editor.attrs, bodyMarkdown(editor, doc), doc, line);
+  if (found < 0) {
+    return false;
+  }
+  view.dispatch(jumpTransaction(view.state, found + 1));
+  view.focus();
+  return true;
+}
+
+/** Job 683 test hook: the text of the textblock scrollToLine would pick in markdown opened as prose, or null. */
+export function lineBlockText(markdown, line) {
+  if (typeof markdown !== "string") {
+    return null;
+  }
+  const { head, attrs, doc } = openedDoc(markdown, null, false);
+  const found = lineBlockPos(head, attrs, serialize(doc), doc, line);
+  return found < 0 ? null : doc.nodeAt(found).textContent;
+}
+
 /**
  * Puts the cursor at the start of the paragraph whose marker has token (as written, lower case: "ab12-1234"), scrolls
  * it into view and flashes it (decision-flash, a CSS animation). Returns false, changing nothing, for a token not in
@@ -3533,8 +4527,7 @@ export function scrollToDecision(element, token) {
   if (found < 0) {
     return false;
   }
-  const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, found + 1)).setMeta(decisionKey, { flash: found });
-  view.dispatch(tr.scrollIntoView());
+  view.dispatch(jumpTransaction(view.state, found + 1).setMeta(decisionKey, { flash: found }));
   view.focus();
   const dom = view.nodeDOM(found);
   if (dom && typeof dom.scrollIntoView === "function") {

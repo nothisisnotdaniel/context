@@ -61,6 +61,19 @@ internal sealed record AttachmentAdd
     public string? Markdown { get; }
 }
 
+/// <summary>How <see cref="NoteAttachments.DeleteUnused"/> ended (job 691).</summary>
+internal enum AttachmentDeleteKind
+{
+    /// <summary>The stored file is gone.</summary>
+    Deleted,
+
+    /// <summary>Another note, a kept version or a top-level sensitive note may use it, so it stays.</summary>
+    InUse,
+
+    /// <summary>The source, the note or a possible user couldn't be checked, so nothing was deleted.</summary>
+    Kept,
+}
+
 /// <summary>A move of a note with its attachments failed and was undone (the cause is the inner exception).</summary>
 internal sealed class AttachmentMoveException : IOException
 {
@@ -1003,26 +1016,43 @@ internal sealed class NoteAttachments
         }
     }
 
-    private static HashSet<string> UnreferencedAtLevel(NoteInfo note, IReadOnlyList<string> names, NoteFileEdit edit)
+    private static HashSet<string> UnreferencedAtLevel(NoteInfo note, IReadOnlyList<string> names, NoteFileEdit edit) =>
+        Unreferenced(note, names, level => edit.List(level).Where(e => !e.Directory).Select(e => e.Name), edit.Read,
+            path => NoteHistory.BoundedPlainVersions(path, edit));
+
+    // Job 691: UnreferencedAtLevel's rule on the files themselves, for a note no edit is bound to. Reading follows the
+    // file layer's own checks (BoundedFile: a file over the limit throws); any failure throws, so nothing is deleted.
+    private static HashSet<string> UnreferencedOnDisk(NoteInfo note, IReadOnlyList<string> names) =>
+        Unreferenced(note, names, level => new DirectoryInfo(level).EnumerateFiles().Select(f => f.Name).ToList(),
+            BoundedFile.Read, path => NoteHistory.BoundedPlainVersions(path, null));
+
+    // The ones of names that no .md note in note's level (itself included) and none of their kept plain versions
+    // contains, ignoring case; none when note is top level and a sensitive note is there.
+    private static HashSet<string> Unreferenced(
+        NoteInfo note,
+        IReadOnlyList<string> names,
+        Func<string, IEnumerable<string>> files,
+        Func<string, long, byte[]> read,
+        Func<string, IReadOnlyList<NoteVersion>> versions)
     {
         string level = Path.GetDirectoryName(note.Path)!;
         HashSet<string> candidates = new(names, StringComparer.Ordinal);
-        foreach (NoteFileEntry entry in edit.List(level).Where(e => !e.Directory))
+        foreach (string file in files(level))
         {
-            if (note.Parent is null && entry.Name.EndsWith(NoteStore.SensitiveExtension, StringComparison.OrdinalIgnoreCase))
+            if (note.Parent is null && file.EndsWith(NoteStore.SensitiveExtension, StringComparison.OrdinalIgnoreCase))
             {
                 return [];
             }
-            if (entry.Name.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+            if (file.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
             {
-                string sibling = Path.Combine(level, entry.Name);
-                KeepReferenced(edit.Read(sibling, NoteStore.MaxEditBytes));
+                string sibling = Path.Combine(level, file);
+                KeepReferenced(read(sibling, NoteStore.MaxEditBytes));
                 if (candidates.Count > 0)
                 {
-                    foreach (NoteVersion version in NoteHistory.BoundedPlainVersions(sibling, edit))
+                    foreach (NoteVersion version in versions(sibling))
                     {
                         string path = Path.Combine(NoteHistory.FolderFor(sibling), NoteHistory.FileName(version.Id, null));
-                        KeepReferenced(edit.Read(path, NoteHistory.MaxVersionBytes));
+                        KeepReferenced(read(path, NoteHistory.MaxVersionBytes));
                     }
                 }
                 if (candidates.Count == 0)
@@ -1080,6 +1110,73 @@ internal sealed class NoteAttachments
         catch (Exception)
         {
             return 0;
+        }
+    }
+
+    /// <summary>
+    /// Job 691: deletes the stored image <paramref name="src"/> links to from the plain note <paramref name="note"/>,
+    /// only when <see cref="TryResolve"/> accepts it as an image and nothing in the note's level uses it any more:
+    /// the saved text and every kept plain version of each <c>.md</c> note in the level (the note itself included)
+    /// lack its name (ignoring case), and, for a top-level note, no sensitive note exists at the top level (never
+    /// read). A sensitive note, a refused source, a file or version that can't be read or is too large, or any I/O
+    /// failure deletes nothing (<see cref="AttachmentDeleteKind.Kept"/>). With <see cref="NoteReference.BeginEdit"/>
+    /// the file goes through <see cref="DiscardUnlinked"/> and the edit's commit; without one only a regular file of
+    /// the stored shape is deleted, never through a link. Then <c>.attachments</c> goes when it is empty. Never throws.
+    /// </summary>
+    public AttachmentDeleteKind DeleteUnused(NoteReference note, string src)
+    {
+        try
+        {
+            if (!notes.TryFind(note, out NoteInfo? found) || found is null
+                || !found.Path.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+            {
+                return AttachmentDeleteKind.Kept;
+            }
+
+            using NoteFileEdit? edit = note.BeginEdit();
+            if (TryResolve(note, src, edit) is not { IsImage: true })
+            {
+                return AttachmentDeleteKind.Kept;
+            }
+
+            string name = src[SrcPrefix.Length..];
+            string folder = Folder(found);
+            string path = Path.Combine(folder, name);
+            if (edit is not null)
+            {
+                if (UnreferencedAtLevel(found, [name], edit).Count == 0)
+                {
+                    return AttachmentDeleteKind.InUse;
+                }
+
+                DiscardUnlinked(found, [name], edit);
+                edit.Commit();
+                edit.RemoveEmpty(folder);
+                return File.Exists(path) ? AttachmentDeleteKind.Kept : AttachmentDeleteKind.Deleted;
+            }
+
+            DirectoryInfo directory = new DirectoryInfo(folder);
+            if (!directory.Exists || NoteStore.IsLink(directory) || !notes.Contains(folder))
+            {
+                return AttachmentDeleteKind.Kept;
+            }
+
+            if (UnreferencedOnDisk(found, [name]).Count == 0)
+            {
+                return AttachmentDeleteKind.InUse;
+            }
+
+            if (!DeleteStored(folder, name))
+            {
+                return AttachmentDeleteKind.Kept;
+            }
+
+            NoteStore.RemoveIfEmpty(folder);
+            return AttachmentDeleteKind.Deleted;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return AttachmentDeleteKind.Kept;
         }
     }
 

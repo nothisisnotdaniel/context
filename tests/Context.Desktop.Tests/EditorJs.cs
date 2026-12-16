@@ -6,11 +6,13 @@ namespace Context.Tests;
 /// <summary>
 /// Plans bunit's strict JS interop for the bundled editor (<c>ContextEditor.*</c>): mount, focus, markClean,
 /// insertAttachment and destroy do nothing; headings returns <c>[]</c> (or what <see cref="SetHeadings"/> sets) and
-/// scrollToHeading true; isDirty and getMarkdown return what the test sets; isLossless (no longer called by
-/// the desktop since job 210) returns true, so a test can check it is never asked. markClean
+/// scrollToHeading and (job 683) scrollToLine true; isDirty and getMarkdown return what the test sets; isLossless
+/// (no longer called by the desktop since job 210) returns true, so a test can check it is never asked. markClean
 /// makes the editor clean; markCleanIf does so only when its Markdown is the editor's current one, and returns that.
 /// attributes returns <c>[]</c> (or what <see cref="SetAttributeRows"/> sets); setAttributes makes the editor dirty and
-/// returns true. setLinkTitle (job 244) returns true and is recorded (<see cref="LinkTitles"/>).
+/// returns true. setLinkTitle (job 244) returns true and is recorded (<see cref="LinkTitles"/>). selectedText (job 681)
+/// returns <see cref="Selected"/>. removeImage (job 691) answers true and makes <see cref="AfterImageRemoved"/> the
+/// editor's text when that is set, else false.
 /// </summary>
 internal sealed class EditorJs
 {
@@ -31,6 +33,8 @@ internal sealed class EditorJs
         js.Setup<bool>("ContextEditor.markCleanIf", i => !Same(i)).SetResult(false);
         js.SetupVoid("ContextEditor.destroy", _ => true).SetVoidResult();
         js.SetupVoid("ContextEditor.insertAttachment", _ => true).SetVoidResult();
+        js.Setup<bool>("ContextEditor.removeImage", _ => AfterImageRemoved is null).SetResult(false);
+        js.Setup<bool>("ContextEditor.removeImage", _ => RemoveImage()).SetResult(true);
         Dirty = dirty;
         Markdown = markdown;
         js.Setup<bool>("ContextEditor.isLossless", _ => true).SetResult(true);
@@ -39,6 +43,7 @@ internal sealed class EditorJs
         js.Setup<string>("ContextEditor.getMarkdown", _ => true).SetResult(markdown);
         js.Setup<string>("ContextEditor.headings", _ => true).SetResult("[]");
         js.Setup<bool>("ContextEditor.scrollToHeading", _ => true).SetResult(true);
+        js.Setup<bool>("ContextEditor.scrollToLine", _ => true).SetResult(true);
         js.Setup<string>("ContextEditor.attributes", _ => true).SetResult("[]");
         js.Setup<bool>("ContextEditor.setAttributes", _ => SetAttributes()).SetResult(true);
         js.Setup<bool>("ContextEditor.setLinkTitle", _ => true).SetResult(true);
@@ -52,7 +57,24 @@ internal sealed class EditorJs
         js.Setup<bool>("ContextEditor.setDecisionPrefixes", _ => true).SetResult(true);
         js.Setup<string>("ContextEditor.copyToClipboard", _ => true).SetResult("Copied");
         js.Setup<bool>("ContextEditor.setGlossary", _ => true).SetResult(true);
+        Selected = string.Empty;
     }
+
+    /// <summary>
+    /// Job 681: what every later <c>ContextEditor.selectedText</c> call returns (the editor's selected text); empty at
+    /// first.
+    /// </summary>
+    public string Selected
+    {
+        get => selected;
+        set
+        {
+            selected = value;
+            js.Setup<string>("ContextEditor.selectedText", _ => true).SetResult(value);
+        }
+    }
+
+    private string selected = string.Empty;
 
     /// <summary>
     /// Job 343: when true, <c>ContextEditor.applyDecisionEdits</c> (and, job 599, <c>applyTodoMoves</c>) answers
@@ -173,6 +195,30 @@ internal sealed class EditorJs
 
     /// <summary>The heading indexes passed to <c>ContextEditor.scrollToHeading</c> so far, in order.</summary>
     public IReadOnlyList<int> Jumps() => Calls("ContextEditor.scrollToHeading").Select(c => (int)c.Arguments[1]!).ToList();
+
+    /// <summary>The lines passed to <c>ContextEditor.scrollToLine</c> so far, in order (job 683).</summary>
+    public IReadOnlyList<int> LineJumps() => Calls("ContextEditor.scrollToLine").Select(c => (int)c.Arguments[1]!).ToList();
+
+    /// <summary>
+    /// Job 691: the editor's text once <c>ContextEditor.removeImage</c> took the image out (an edit: isDirty true);
+    /// while null, removeImage answers false (the image changed) and the editor stays as it is.
+    /// </summary>
+    public string? AfterImageRemoved { get; set; }
+
+    /// <summary>The (src, pos) pairs passed to <c>ContextEditor.removeImage</c> so far (job 691).</summary>
+    public IReadOnlyList<(string Src, int Pos)> RemovedImages() =>
+        Calls("ContextEditor.removeImage").Select(c => ((string)c.Arguments[1]!, (int)c.Arguments[2]!)).ToList();
+
+    private bool RemoveImage()
+    {
+        if (AfterImageRemoved is null)
+        {
+            return false;
+        }
+
+        Edit(AfterImageRemoved);
+        return true;
+    }
 
     public bool Dirty { get; private set; }
 

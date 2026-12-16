@@ -730,6 +730,7 @@ public sealed class TodoStoreTests : IDisposable
     private static readonly Guid IdA = new("aaaaaaaa-0000-0000-0000-000000000001");
     private static readonly Guid IdB = new("bbbbbbbb-0000-0000-0000-000000000002");
     private static readonly DateTime DoneAt = new(2026, 11, 14, 8, 30, 0, DateTimeKind.Utc);
+    private static readonly DateTime Now = DoneAt.AddDays(1);
 
     // 159: a todo the way every build writes it: id, text, due, created, then done only when it is set.
     // 168: then repeat, only when it is set.
@@ -794,7 +795,7 @@ public sealed class TodoStoreTests : IDisposable
         DateTime created = new(2026, 10, 1, 9, 0, 0, DateTimeKind.Utc);
         Guid derived = TodoStore.DerivedId("a", new DateOnly(2026, 11, 4), created, 0);
 
-        Assert.True(new TodoStore(root).Migrate());
+        Assert.True(new TodoStore(root, () => Now).Migrate());
 
         string expected = JsonList(
             JsonTodo(derived, "a", "2026-11-04", "2026-10-01T09:00:00Z"),
@@ -818,7 +819,7 @@ public sealed class TodoStoreTests : IDisposable
             JsonTodo(IdA, "Buy milk", "2026-11-03", "2026-10-28T09:00:00Z", "2026-11-14T08:30:00Z"),
             JsonTodo(IdB, "Call", "2026-11-01", "2026-10-28T09:00:00Z"));
         Assert.Equal(expected, File.ReadAllText(FilePath));
-        TodoStore fresh = new TodoStore(root);
+        TodoStore fresh = new TodoStore(root, () => Now);
         Assert.Equal([IdB], fresh.List().Select(t => t.Id));
         Assert.Equal([done], fresh.ListDone());
         AssertNoTempFile();
@@ -834,7 +835,7 @@ public sealed class TodoStoreTests : IDisposable
         new TodoStore(root, () => DoneAt).Complete(IdB);
         new TodoStore(root, () => DoneAt.AddHours(1)).Complete(IdA);
 
-        TodoStore store = new TodoStore(root);
+        TodoStore store = new TodoStore(root, () => Now);
         Assert.Empty(store.List());
         Assert.Equal(
             [(IdA, DoneAt.AddHours(1)), (IdB, DoneAt)],
@@ -852,7 +853,7 @@ public sealed class TodoStoreTests : IDisposable
             JsonTodo(IdB, "b", "2026-11-03", "2026-10-01T09:00:00Z", "2026-11-14T08:30:00Z"),
             JsonTodo(idC, "c", "2026-11-01", "2026-10-02T09:00:00Z", "2026-11-14T08:30:00Z")));
 
-        Assert.Equal([IdB, IdA, idC], new TodoStore(root).ListDone().Select(t => t.Id));
+        Assert.Equal([IdB, IdA, idC], new TodoStore(root, () => Now).ListDone().Select(t => t.Id));
     }
 
     // 159 AC-2: completing a done todo again returns null and writes nothing.
@@ -868,7 +869,7 @@ public sealed class TodoStoreTests : IDisposable
 
         Assert.Equal(before, File.ReadAllBytes(FilePath));
         Assert.Equal(written, File.GetLastWriteTimeUtc(FilePath));
-        Assert.Equal(DoneAt, Assert.Single(new TodoStore(root).ListDone()).Done);
+        Assert.Equal(DoneAt, Assert.Single(new TodoStore(root, () => Now).ListDone()).Done);
     }
 
     // 159 AC-3: a done todo survives Add, another Complete and Migrate with its marker.
@@ -877,21 +878,21 @@ public sealed class TodoStoreTests : IDisposable
     {
         new TodoStore(root, () => Start, () => IdA).Add("a", new DateOnly(2026, 11, 3));
         new TodoStore(root, () => DoneAt).Complete(IdA);
-        TodoItem doneA = Assert.Single(new TodoStore(root).ListDone());
+        TodoItem doneA = Assert.Single(new TodoStore(root, () => Now).ListDone());
 
         TodoItem b = new TodoStore(root, () => Start, () => IdB).Add("b", new DateOnly(2026, 11, 4));
-        Assert.Equal([doneA], new TodoStore(root).ListDone());
+        Assert.Equal([doneA], new TodoStore(root, () => Now).ListDone());
 
         TodoItem c = new TodoStore(root, () => Start).Add("c", new DateOnly(2026, 11, 5));
         new TodoStore(root, () => DoneAt.AddHours(2)).Complete(b.Id);
-        Assert.Equal([b.Id, IdA], new TodoStore(root).ListDone().Select(t => t.Id));
+        Assert.Equal([b.Id, IdA], new TodoStore(root, () => Now).ListDone().Select(t => t.Id));
 
         // An older build dropped c's id: Migrate writes it again and keeps both done markers.
         string text = File.ReadAllText(FilePath).Replace($"\"id\": \"{c.Id}\",", string.Empty, StringComparison.Ordinal);
         File.WriteAllText(FilePath, text);
-        Assert.True(new TodoStore(root).Migrate());
+        Assert.True(new TodoStore(root, () => Now).Migrate());
 
-        TodoStore store = new TodoStore(root);
+        TodoStore store = new TodoStore(root, () => Now);
         Assert.Equal(["c"], store.List().Select(t => t.Text));
         Assert.Equal(
             [(b.Id, DoneAt.AddHours(2)), (IdA, DoneAt)],
@@ -907,14 +908,14 @@ public sealed class TodoStoreTests : IDisposable
             "[{\"text\":\"a\",\"due\":\"2026-11-04\",\"created\":\"2026-10-01T09:00:00Z\",\"done\":\"2026-11-14T08:30:00Z\"}]");
         DateTime created = new(2026, 10, 1, 9, 0, 0, DateTimeKind.Utc);
         Guid derived = TodoStore.DerivedId("a", new DateOnly(2026, 11, 4), created, 0);
-        Assert.Equal(derived, Assert.Single(new TodoStore(root).ListDone()).Id);
+        Assert.Equal(derived, Assert.Single(new TodoStore(root, () => Now).ListDone()).Id);
 
-        Assert.True(new TodoStore(root).Migrate());
+        Assert.True(new TodoStore(root, () => Now).Migrate());
 
         Assert.Equal(
             JsonList(JsonTodo(derived, "a", "2026-11-04", "2026-10-01T09:00:00Z", "2026-11-14T08:30:00Z")),
             File.ReadAllText(FilePath));
-        Assert.False(new TodoStore(root).Migrate());
+        Assert.False(new TodoStore(root, () => Now).Migrate());
     }
 
     // 159 AC-3: a new todo never takes the id of a done one.
@@ -988,11 +989,11 @@ public sealed class TodoStoreTests : IDisposable
             "[{\"id\":\"" + IdA + "\",\"text\":\"a\",\"due\":\"2026-11-03\",\"created\":\"2026-10-01T09:00:00Z\",\"done\":\"" + done + "\"},"
             + "{\"text\":\"b\",\"due\":\"2026-11-03\",\"created\":\"2026-10-01T09:00:00Z\"}]");
 
-        TodoItem read = Assert.Single(new TodoStore(root).ListDone());
+        TodoItem read = Assert.Single(new TodoStore(root, () => Now).ListDone());
         Assert.Equal(DoneAt, read.Done);
         Assert.Equal(DateTimeKind.Utc, read.Done!.Value.Kind);
 
-        Assert.True(new TodoStore(root).Migrate());
+        Assert.True(new TodoStore(root, () => Now).Migrate());
         Assert.Contains("\"done\": \"2026-11-14T08:30:00Z\"", File.ReadAllText(FilePath), StringComparison.Ordinal);
     }
 
@@ -1738,5 +1739,280 @@ public sealed class TodoStoreTests : IDisposable
         store.Add("a", link.Day, null, null, link);
 
         Assert.Equal(link, Assert.Single(new TodoStore(root).List()).Meeting);
+    }
+
+    // 657: a store with the fixed clock DoneAt and the ids IdA, IdB, IdC in turn.
+    private TodoStore FocusStore()
+    {
+        Guid[] ids = [IdA, IdB, IdC];
+        int next = 0;
+        return new TodoStore(root, () => DoneAt, () => ids[next++]);
+    }
+
+    private static string StoredText(string path) => Encoding.UTF8.GetString(File.ReadAllBytes(path));
+
+    // 657 AC-1: status and priority are written after meeting, read back, and removed again when cleared.
+    [Fact]
+    public void SetActive_SetPriority_WrittenAfterMeeting_ReadBack_ClearedRemoves()
+    {
+        TodoStore store = FocusStore();
+        store.Add("a", Weekly.Day, TodoRepeat.Weekly(DayOfWeek.Friday), new TimeOnly(9, 30), Weekly);
+        byte[] plain = File.ReadAllBytes(FilePath);
+
+        TodoItem? active = store.SetActive(IdA, true);
+        TodoItem? high = store.SetPriority(IdA, TodoPriority.High);
+
+        string json = StoredText(FilePath);
+        int meeting = json.IndexOf("\"meeting\":", StringComparison.Ordinal);
+        int title = json.IndexOf("\"title\": \"Weekly sync\"", StringComparison.Ordinal);
+        int status = json.IndexOf("\"status\": \"active\"", StringComparison.Ordinal);
+        int priority = json.IndexOf("\"priority\": \"high\"", StringComparison.Ordinal);
+        Assert.True(meeting > 0 && title > meeting && status > title && priority > status, json);
+        Assert.True(active!.Active);
+        Assert.Null(active.Priority);
+        Assert.True(high!.Active);
+        Assert.Equal(TodoPriority.High, high.Priority);
+        TodoItem read = Assert.Single(new TodoStore(root).List());
+        Assert.True(read.Active);
+        Assert.Equal(TodoPriority.High, read.Priority);
+
+        store.SetPriority(IdA, TodoPriority.Low);
+        Assert.Contains("\"priority\": \"low\"", StoredText(FilePath), StringComparison.Ordinal);
+        Assert.Equal(TodoPriority.Low, Assert.Single(new TodoStore(root).List()).Priority);
+
+        store.SetActive(IdA, false);
+        store.SetPriority(IdA, null);
+        Assert.Equal(plain, File.ReadAllBytes(FilePath));
+        TodoItem cleared = Assert.Single(new TodoStore(root).List());
+        Assert.False(cleared.Active);
+        Assert.Null(cleared.Priority);
+    }
+
+    // 657 AC-2: a list without the fields keeps its bytes through Add (the new entry aside), Migrate and MoveDue, and no
+    // write adds a status or priority key.
+    [Fact]
+    public void NoStatusOrPriority_BytesKept_AddMigrateMoveDue()
+    {
+        TodoStore store = FocusStore();
+        store.Add("a", new DateOnly(2026, 11, 3), TodoRepeat.Daily, new TimeOnly(8, 0));
+        store.Add("b", new DateOnly(2026, 11, 20), null, null, Weekly);
+        string before = StoredText(FilePath);
+
+        store.Add("c", new DateOnly(2026, 11, 30));
+        string added = StoredText(FilePath);
+        Assert.StartsWith(before[..^"\n]\n".Length] + ",\n", added, StringComparison.Ordinal);
+        Assert.Equal(3, new TodoStore(root).List().Count);
+
+        // Migrate: the same list with IdA's id left out stores the derived id and nothing else changes.
+        string legacy = added.Replace($"    \"id\": \"{IdA}\",\n", string.Empty, StringComparison.Ordinal);
+        Assert.NotEqual(added, legacy);
+        File.WriteAllText(FilePath, legacy);
+        Guid derived = TodoStore.DerivedId("a", new DateOnly(2026, 11, 3), DoneAt, 0);
+        Assert.True(new TodoStore(root, () => DoneAt).Migrate());
+        Assert.Equal(added.Replace(IdA.ToString(), derived.ToString(), StringComparison.Ordinal), StoredText(FilePath));
+
+        // MoveDue: only the moved todo's due date changes.
+        string migrated = StoredText(FilePath);
+        Assert.Single(store.MoveDue(new DateOnly(2026, 11, 3), new DateOnly(2026, 11, 4)));
+        Assert.Equal(
+            migrated.Replace("\"due\": \"2026-11-03\"", "\"due\": \"2026-11-04\"", StringComparison.Ordinal),
+            StoredText(FilePath));
+
+        string json = StoredText(FilePath);
+        Assert.DoesNotContain("\"status\"", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"priority\"", json, StringComparison.Ordinal);
+    }
+
+    // 657 AC-3: any status other than "active" and any priority other than "high"/"low" make the file unreadable;
+    // List and every writer throw, and the file is never overwritten.
+    [Theory]
+    [InlineData("\"status\":\"open\"")]
+    [InlineData("\"status\":\"Active\"")]
+    [InlineData("\"status\":1")]
+    [InlineData("\"status\":{}")]
+    [InlineData("\"status\":true")]
+    [InlineData("\"priority\":\"normal\"")]
+    [InlineData("\"priority\":\"HIGH\"")]
+    [InlineData("\"priority\":2")]
+    [InlineData("\"priority\":[]")]
+    public void BadStatusOrPriority_Unreadable_NeverOverwritten(string field)
+    {
+        Directory.CreateDirectory(root);
+        string text = "[{\"id\":\"" + IdA + "\",\"text\":\"a\",\"due\":\"2026-11-16\",\"created\":\"2026-10-01T09:00:00Z\","
+            + field + "}]";
+        File.WriteAllText(FilePath, text);
+        TodoStore store = new TodoStore(root);
+
+        Assert.Throws<TodoStoreException>(() => store.List());
+        Assert.Throws<TodoStoreException>(() => store.SetActive(IdA, true));
+        Assert.Throws<TodoStoreException>(() => store.SetPriority(IdA, TodoPriority.Low));
+        Assert.Throws<TodoStoreException>(() => store.Add("b", new DateOnly(2026, 11, 16)));
+        Assert.False(store.Migrate());
+        Assert.Equal(text, File.ReadAllText(FilePath));
+    }
+
+    // 657 AC-3: a JSON null reads as absent.
+    [Fact]
+    public void NullStatusAndPriority_ReadAsAbsent()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath,
+            "[{\"id\":\"" + IdA + "\",\"text\":\"a\",\"due\":\"2026-11-16\",\"created\":\"2026-10-01T09:00:00Z\","
+            + "\"status\":null,\"priority\":null}]");
+
+        TodoItem todo = Assert.Single(new TodoStore(root).List());
+
+        Assert.False(todo.Active);
+        Assert.Null(todo.Priority);
+    }
+
+    // 657 AC-4: the derived id of a todo stored without an id doesn't depend on status or priority.
+    [Fact]
+    public void DerivedId_SameWithAndWithoutStatusAndPriority()
+    {
+        Directory.CreateDirectory(root);
+        const string Plain = "{\"text\":\"a\",\"due\":\"2026-11-16\",\"created\":\"2026-10-01T09:00:00Z\"";
+        File.WriteAllText(FilePath, "[" + Plain + "}]");
+        Guid without = Assert.Single(new TodoStore(root).List()).Id;
+
+        File.WriteAllText(FilePath, "[" + Plain + ",\"status\":\"active\",\"priority\":\"low\"}]");
+        TodoItem with = Assert.Single(new TodoStore(root).List());
+
+        Assert.Equal(without, with.Id);
+        Assert.True(with.Active);
+        Assert.Equal(TodoPriority.Low, with.Priority);
+    }
+
+    // 657 AC-5: an unknown or done id gives null and writes nothing (bytes, mtime, no archive).
+    [Fact]
+    public void SetActive_SetPriority_UnknownOrDone_ReturnNull_NoWrite()
+    {
+        TodoStore store = FocusStore();
+        store.Add("a", new DateOnly(2026, 11, 16));
+        store.Complete(IdA);
+        byte[] bytes = File.ReadAllBytes(FilePath);
+        DateTime written = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(FilePath, written);
+
+        Assert.Null(store.SetActive(IdA, true));
+        Assert.Null(store.SetActive(IdB, true));
+        Assert.Null(store.SetPriority(IdA, TodoPriority.High));
+        Assert.Null(store.SetPriority(IdB, TodoPriority.Low));
+
+        Assert.Equal(bytes, File.ReadAllBytes(FilePath));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(FilePath));
+        Assert.False(File.Exists(Path.Combine(root, TodoStore.ArchiveFileName)));
+    }
+
+    // 657 AC-5: the same value returns the todo and writes nothing; a change keeps every other field.
+    [Fact]
+    public void SetActive_SetPriority_SameValueNoWrite_KeepEveryOtherField()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath,
+            "[{\"id\":\"" + IdA + "\",\"text\":\"a\",\"due\":\"2026-11-16\",\"created\":\"2026-10-01T09:00:00Z\",\"repeat\":\"monday\","
+            + "\"time\":\"09:30\",\"notified\":\"2026-11-16T08:30:00Z\","
+            + "\"meeting\":{\"uid\":\"abc\",\"start\":\"2026-11-20T10:00\",\"title\":\"Weekly sync\"}}]");
+        TodoStore store = new TodoStore(root, () => DoneAt);
+        TodoItem original = Assert.Single(store.List());
+        byte[] bytes = File.ReadAllBytes(FilePath);
+        DateTime written = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(FilePath, written);
+
+        Assert.Equal(original, store.SetActive(IdA, false));
+        Assert.Equal(original, store.SetPriority(IdA, null));
+        Assert.Equal(bytes, File.ReadAllBytes(FilePath));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(FilePath));
+
+        store.SetActive(IdA, true);
+        TodoItem changed = store.SetPriority(IdA, TodoPriority.High)!;
+
+        TodoItem expected = new TodoItem(
+            original.Id, original.Text, original.Due, original.Created, null, original.Repeat, original.Time,
+            original.Notified, original.Meeting, true, TodoPriority.High);
+        Assert.Equal(expected, changed);
+        Assert.Equal(expected, Assert.Single(new TodoStore(root).List()));
+        written = File.GetLastWriteTimeUtc(FilePath);
+        Assert.Equal(changed, store.SetActive(IdA, true));
+        Assert.Equal(changed, store.SetPriority(IdA, TodoPriority.High));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(FilePath));
+    }
+
+    // 657 AC-6: MarkNotified, MoveDue, Tie and Migrate keep both fields.
+    [Fact]
+    public void Writers_KeepStatusAndPriority()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath,
+            "[{\"text\":\"a\",\"due\":\"2026-11-10\",\"created\":\"2026-10-01T09:00:00Z\",\"time\":\"09:30\","
+            + "\"status\":\"active\",\"priority\":\"high\"},"
+            + "{\"text\":\"b\",\"due\":\"2026-11-10\",\"created\":\"2026-10-01T09:01:00Z\",\"priority\":\"low\"}]");
+        TodoStore store = new TodoStore(root, () => DoneAt);
+
+        Assert.True(store.Migrate());
+        AssertKept(store);
+        Guid a = store.List().Single(t => t.Text == "a").Id;
+        Guid b = store.List().Single(t => t.Text == "b").Id;
+
+        Assert.Single(store.MarkNotified([a]));
+        AssertKept(store);
+        Assert.Equal(2, store.MoveDue(new DateOnly(2026, 11, 10), new DateOnly(2026, 11, 11)).Count);
+        AssertKept(store);
+        TodoItem tied = store.Tie(b, Weekly)!;
+        Assert.Equal(TodoPriority.Low, tied.Priority);
+        AssertKept(store);
+
+        static void AssertKept(TodoStore store)
+        {
+            TodoItem a = store.List().Single(t => t.Text == "a");
+            TodoItem b = store.List().Single(t => t.Text == "b");
+            Assert.True(a.Active);
+            Assert.Equal(TodoPriority.High, a.Priority);
+            Assert.False(b.Active);
+            Assert.Equal(TodoPriority.Low, b.Priority);
+        }
+    }
+
+    // 657 AC-6: Complete keeps the priority and clears active on the done todo; the next todo of a recurring one has the
+    // same priority and is not active.
+    [Fact]
+    public void Complete_KeepsPriority_ClearsActive_NextKeepsPriorityNotActive()
+    {
+        TodoStore store = FocusStore();
+        store.Add("weekly", new DateOnly(2026, 11, 13), TodoRepeat.Weekly(DayOfWeek.Friday));
+        store.SetActive(IdA, true);
+        store.SetPriority(IdA, TodoPriority.High);
+
+        TodoItem? done = store.Complete(IdA, new DateOnly(2026, 11, 14), out TodoItem? next);
+
+        Assert.False(done!.Active);
+        Assert.Equal(TodoPriority.High, done.Priority);
+        Assert.False(next!.Active);
+        Assert.Equal(TodoPriority.High, next.Priority);
+        TodoItem storedDone = Assert.Single(store.ListDone());
+        Assert.False(storedDone.Active);
+        Assert.Equal(TodoPriority.High, storedDone.Priority);
+        TodoItem storedNext = Assert.Single(store.List());
+        Assert.Equal(IdB, storedNext.Id);
+        Assert.False(storedNext.Active);
+        Assert.Equal(TodoPriority.High, storedNext.Priority);
+    }
+
+    // 657: the stored and shown forms of a priority; only exact lower case parses.
+    [Fact]
+    public void TodoPriority_StoredLabelAndParse()
+    {
+        Assert.Equal("high", TodoPriority.High.Stored());
+        Assert.Equal("low", TodoPriority.Low.Stored());
+        Assert.Equal("High", TodoPriority.High.Label());
+        Assert.Equal("Low", TodoPriority.Low.Label());
+        Assert.True(TodoPriorities.TryParseStored("high", out TodoPriority high));
+        Assert.Equal(TodoPriority.High, high);
+        Assert.True(TodoPriorities.TryParseStored("low", out TodoPriority low));
+        Assert.Equal(TodoPriority.Low, low);
+        foreach (string? bad in new[] { null, string.Empty, "normal", "High", "HIGH", " low" })
+        {
+            Assert.False(TodoPriorities.TryParseStored(bad, out _));
+        }
     }
 }

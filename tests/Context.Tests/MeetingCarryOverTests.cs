@@ -196,7 +196,8 @@ public sealed class MeetingCarryOverTests : IDisposable
     }
 
     // 330 AC-2: "[>]" lines come over as "- LATER " plus the text after the marker as written, in line order with the
-    // open todos, checkboxes and open points; done lines do not.
+    // open todos, checkboxes and open points; done lines do not. The indented "[>]" line is in "- GLATER todo"'s block
+    // (685), so it keeps its outdented indent.
     [Fact]
     public void Extract_CarriedLines_AsOpenCheckboxes_InLineOrder()
     {
@@ -204,7 +205,7 @@ public sealed class MeetingCarryOverTests : IDisposable
             + "- LATER box\n+ [>] second\n```\n- [>] fenced\n```\n## Open points\n- open point\n## Next\n- [>] last\n";
 
         Assert.Equal(
-            ["- GLATER todo", "- LATER carried  `code`  due:2026-01-01", "- LATER box", "- LATER second", "- open point", "- LATER last"],
+            ["- GLATER todo", "  - LATER carried  `code`  due:2026-01-01", "- LATER box", "- LATER second", "- open point", "- LATER last"],
             MeetingCarryOver.Extract(markdown));
     }
 
@@ -215,5 +216,67 @@ public sealed class MeetingCarryOverTests : IDisposable
         string markdown = "## Open points\n- plain\n- [>] carried\r\n- LATER box\n";
 
         Assert.Equal(["- plain", "- LATER carried", "- LATER box"], MeetingCarryOver.Extract(markdown));
+    }
+
+    // 685 AC-7: an open todo comes with its block, outdented and in order; a done todo and its block do not.
+    [Fact]
+    public void Extract_OpenTodo_WithItsBlock()
+    {
+        Assert.Equal(
+            ["- LATER a", "  - b", "    - c"],
+            MeetingCarryOver.Extract("- LATER a\n  - b\n    - c\n- DONE d\n  - e\n"));
+        Assert.Equal(
+            ["- GLATER x", "  - y"],
+            MeetingCarryOver.Extract("# N\n  - GLATER x\r\n    - y\r\n  - after\n"));
+    }
+
+    // 685 AC-7: inner blank lines stay, trailing ones and the lines after the block (a fence ends it) do not; a tab that
+    // doesn't start with the todo's indent stays as written.
+    [Fact]
+    public void Extract_Block_EndsAtIndentOrFence()
+    {
+        Assert.Equal(
+            ["- LATER x", "  - y", "\t- z", "", "  - w"],
+            MeetingCarryOver.Extract("  - LATER x\n    - y\n\t- z\n\n    - w\n\n  - out\n"));
+        Assert.Equal(
+            ["- LATER x", "  - y"],
+            MeetingCarryOver.Extract("- LATER x\n  - y\n  ```\n  - fenced\n  ```\n"));
+    }
+
+    // 685 AC-7: a line in a copied block appears once: a nested todo is not copied again, and a "[>]" line inside the
+    // block is "<outdented indent>- LATER <text>".
+    [Fact]
+    public void Extract_NestedTodosInBlock_Once()
+    {
+        Assert.Equal(
+            ["- GLATER a", "  - LATER b", "    - GNOW c", "  - LATER carried"],
+            MeetingCarryOver.Extract("- GLATER a\n  - LATER b\n    - GNOW c\n  * [>] carried\n"));
+    }
+
+    // 685 AC-7: lines in an Open points section stay exactly as written (a todo's block too); ExtractGroups puts a
+    // todo and its block in one group, every other line in its own.
+    [Fact]
+    public void ExtractGroups_OpenPoints_AsWritten_TodoWithBlockGrouped()
+    {
+        string markdown = "## Open points\n- plain\n  - LATER a\n      - b\n- [>] carried\n    - c\n## Next\n- LATER d\n  - e\n";
+
+        IReadOnlyList<IReadOnlyList<string>> groups = MeetingCarryOver.ExtractGroups(markdown);
+
+        Assert.Equal(
+            ["- plain", "  - LATER a|      - b", "- LATER carried|    - c", "- LATER d|  - e"],
+            groups.Select(g => string.Join('|', g)));
+    }
+
+    // 685 AC-7: the 200-line cap counts child lines, so "… and <k> more" counts them too.
+    [Fact]
+    public void Section_CapCountsChildLines()
+    {
+        string markdown = string.Concat(Enumerable.Range(1, 101).Select(i => $"- LATER t{i}\n  - c{i}\n"));
+
+        IReadOnlyList<string> lines = MeetingCarryOver.Extract(markdown);
+        string section = MeetingCarryOver.Section("P", lines);
+
+        Assert.Equal(202, lines.Count);
+        Assert.EndsWith("- … and 2 more in the previous note.\n", section, StringComparison.Ordinal);
     }
 }

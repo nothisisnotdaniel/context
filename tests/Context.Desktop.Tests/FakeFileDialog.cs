@@ -65,4 +65,15 @@ internal sealed class FakeFileDialog : IFileDialog
         ShareSuggestedName = suggestedName;
         return SharePath;
     }
+
+    /// <summary>What <see cref="OpenFolder"/> returns; <c>null</c> means cancelled.</summary>
+    public string? Folder { get; set; }
+
+    public int FolderOpens { get; private set; }
+
+    public string? OpenFolder()
+    {
+        FolderOpens++;
+        return Folder;
+    }
 }

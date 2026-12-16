@@ -37,14 +37,16 @@ internal sealed class DesktopState
     private readonly Func<DateTime> utcNow;
     private readonly IOutlookSource outlook;
     private readonly IPageTitleSource? pageTitles;
-    private readonly string? timesFolder;
     private readonly ICommitLog commitLog;
-    private readonly Func<string?>? timesCommand;
     private string? offeredItemPage;
     private ActionResult? offeredConversion;
 
     // Guards the Outlook cache: one call per day (appointments), each with its start time.
     private readonly object outlookGate = new();
+    private readonly object journalDayGate = new();
+    private OutlookCall<Appointment>? lastJournalDay;
+    private int outlookOptOuts;
+    private (DateOnly Day, OutlookCall<DateOnly> Call)? outlookHistory;
     private Dictionary<DateOnly, OutlookCall<Appointment>> outlookDays = new();
 
     // The mail suggestions accepted or dismissed in this session (job 286); never written to disk.
@@ -75,6 +77,10 @@ internal sealed class DesktopState
     private readonly object collapsedGate = new();
     private readonly Dictionary<string, IReadOnlyList<string>> collapsed;
 
+    // Job 683: the note todos the desktop closed in this session, newest first, at most MaxClosedSources; memory only.
+    private readonly object closedGate = new();
+    private readonly List<ClosedNoteSource> closedSources = [];
+
     // Counts the Changed handlers' reloads that are still running (StateComponent), for tests to wait on.
     private readonly object reloadGate = new();
     private int reloads;
@@ -103,17 +109,15 @@ internal sealed class DesktopState
         TimeSpan? outlookTimeout = null,
         IPageTitleSource? pageTitles = null,
         bool? isMac = null,
-        string? timesFolder = null,
         ICommitLog? commitLog = null,
-        Func<string?>? timesCommand = null,
         Pro? pro = null,
-        LicenceActivationFile? activationFile = null)
+        LicenceActivationFile? activationFile = null,
+        ILicenceStore? oldLicenceStore = null)
     {
+        OldLicenceStore = oldLicenceStore;
         Pro = pro ?? new Pro(new UnsupportedLicenceStore(), LicencePublicKeys.Embedded(), LicenceRevocations.Embedded(), null);
         ActivationFile = activationFile;
         IsMac = isMac ?? OperatingSystem.IsMacOS();
-        this.timesCommand = timesCommand;
-        this.timesFolder = timesFolder;
         this.commitLog = commitLog ?? new GitCommitLog();
         this.pageTitles = pageTitles;
         this.outlook = outlook ?? new UnsupportedOutlookSource();
@@ -243,39 +247,16 @@ internal sealed class DesktopState
     /// <summary>Whether the app runs on macOS, where the screenshot hotkey works (job 260); tests inject it.</summary>
     public bool IsMac { get; }
 
-    /// <summary>
-    /// True when the Times command (<c>tm</c>, job 282) was found for the command bar; checked on each call, never
-    /// throws. Without a finder (tests that pass none) it is false.
-    /// </summary>
-    public bool TimesCommandFound
-    {
-        get
-        {
-            try
-            {
-                return !string.IsNullOrEmpty(timesCommand?.Invoke());
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
-    }
-
     /// <summary>How long one Outlook source call may take before it counts as timed out.</summary>
     public TimeSpan OutlookTimeout { get; }
+
+    internal TaskScheduler OutlookScheduler { get; set; } = TaskScheduler.Default;
 
     /// <summary>The kept versions of the notes, with the same clock as this state.</summary>
     public NoteHistory HistoryStore { get; }
 
     /// <summary>Raised (on a background thread) after every refresh, once <see cref="Snapshot"/> is set.</summary>
     public event Action? Changed;
-
-    /// <summary>
-    /// Raised (on the calling thread) by every <see cref="Tick"/>, whether or not it refreshes, so the sidebar's Times
-    /// line (<see cref="TimesNow()"/>) keeps its time left current between refreshes (job 277).
-    /// </summary>
-    public event Action? TimesChanged;
 
     /// <summary>The OS key store of sensitive notes (one that supports nothing unless one was given).</summary>
     public IKeyStore KeyStore { get; }
@@ -392,17 +373,7 @@ internal sealed class DesktopState
     /// Refreshes when the date changed or <see cref="MaxAge"/> passed since the last refresh started; otherwise
     /// does nothing. Returns true when it started (or joined) a refresh.
     /// </summary>
-    public bool Tick()
-    {
-        try
-        {
-            return TickOnce();
-        }
-        finally
-        {
-            TimesChanged?.Invoke();
-        }
-    }
+    public bool Tick() => TickOnce();
 
     /// <summary>
     /// Whether the meeting note of <paramref name="appointment"/> already exists (job 395, the appointment page's create
@@ -418,44 +389,6 @@ internal sealed class DesktopState
         catch (Exception)
         {
             return false;
-        }
-    });
-
-    /// <summary>
-    /// Whether Times is there (job 383): the resolved Times folder is set and is a directory. Checked off the calling
-    /// thread; never throws, never writes.
-    /// </summary>
-    public Task<bool> HasTimes() => Task.Run(() =>
-    {
-        try
-        {
-            return timesFolder is not null && Directory.Exists(timesFolder);
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    });
-
-    /// <summary>Times' project quicklist (<see cref="Context.TimesProjects.Read"/>, job 383) off the calling thread; read only.</summary>
-    public Task<IReadOnlyList<(int WorkItem, string Title)>> TimesProjects() =>
-        Task.Run(() => Context.TimesProjects.Read(timesFolder));
-
-    /// <summary>
-    /// Today's Times bookings (<see cref="Context.TimesNow.Read"/>) off the calling thread, for today and now on the
-    /// state's UTC clock in <see cref="Zone"/>. Only reads the Times folder; never throws (a failure is
-    /// <see cref="TimesNowKind.Unreadable"/>).
-    /// </summary>
-    public Task<TimesNow> TimesNow() => Task.Run(() =>
-    {
-        try
-        {
-            DateTime local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc), calendar.Zone);
-            return Context.TimesNow.Read(timesFolder, DateOnly.FromDateTime(local), TimeOnly.FromDateTime(local));
-        }
-        catch (Exception)
-        {
-            return new TimesNow(TimesNowKind.Unreadable, null, null, TimeSpan.Zero, null);
         }
     });
 
@@ -818,6 +751,62 @@ internal sealed class DesktopState
     });
 
     /// <summary>
+    /// The <c>source::</c> lines of the plain note <paramref name="name"/> (job 660, <see cref="NoteSources.Parse"/>)
+    /// from its saved text, and whether a mail source can be opened (the Outlook setting is on and Outlook is
+    /// <see cref="OutlookAvailability.Available"/>), off the calling thread. Reads only and never throws: a missing,
+    /// sensitive or unreadable note gives <see cref="SourcesView.Unreadable"/>.
+    /// </summary>
+    public Task<SourcesView> Sources(NoteReference name) => Task.Run(() =>
+    {
+        try
+        {
+            if (!notes.TryFind(name, out NoteInfo? plain) || plain is null)
+            {
+                return SourcesView.Unreadable;
+            }
+
+            string text = NoteStore.ReadSelectedForEdit(plain, name.Resolved(plain)).Text;
+            IReadOnlyList<NoteSource> sources = NoteSources.Parse(text);
+            bool mail = sources.Any(s => s.Kind == NoteSourceKind.Mail) && OutlookOn();
+            return new SourcesView(SourcesViewKind.Found, sources, mail);
+        }
+        catch (Exception)
+        {
+            return SourcesView.Unreadable;
+        }
+    });
+
+    /// <summary>
+    /// Asks Outlook to show the Inbox mail from <paramref name="sender"/> received in the minute of
+    /// <paramref name="receivedUtc"/> (job 660, <see cref="IOutlookSource.OpenMail"/>), on the calling thread, bounded by
+    /// <see cref="OutlookTimeout"/>. Off and nothing asked when Outlook is off, also when it was turned off while the call
+    /// waited; Found is true only when a mail was shown. A call that timed out keeps running, so a slow Outlook may still
+    /// show the mail later. Never cached and never throws.
+    /// </summary>
+    internal (OutlookStatus Status, bool Found) OpenMail(string sender, DateTime receivedUtc)
+    {
+        try
+        {
+            if (!OutlookOn())
+            {
+                return (OutlookStatus.Off, false);
+            }
+
+            // The setting is asked again when the queued call starts and when it ends, so turning Outlook off while
+            // the call waits on the Outlook scheduler means nothing is shown (an off result, as for the Journal).
+            Func<bool> consent = () => new SettingsStore(notes.Root).ReadOutlook();
+            DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
+            (OutlookStatus status, IReadOnlyList<bool> shown) =
+                Finish(Start(nowUtc, () => outlook.OpenMail(sender, receivedUtc), consent), consent);
+            return (status, status == OutlookStatus.Ok && shown.Contains(true));
+        }
+        catch (Exception)
+        {
+            return (OutlookStatus.Failed, false);
+        }
+    }
+
+    /// <summary>
     /// The person page of <paramref name="name"/> (<see cref="PersonView.Build"/>): the notes that mention the person,
     /// their appointments from the calendar files and the cached published calendar, their open and done todos and the
     /// open note todos that mention them (job 487), after syncing the index, off
@@ -842,7 +831,7 @@ internal sealed class DesktopState
     /// <summary>
     /// The work item page's data (job 280, <see cref="WorkItemView.Build"/>) for <c>#<paramref name="item"/></c>, under
     /// the index lock, off the calling thread. The repository folders come from <c>settings.json</c>; an unreadable
-    /// file gives no commits and <see cref="WorkItemPageView.SettingsUnreadable"/>. Reads only (git and the Times folder too)
+    /// file gives no commits and <see cref="WorkItemPageView.SettingsUnreadable"/>. Reads only (git too)
     /// and never throws: any other failure gives an empty view with <see cref="WorkItemView.IndexUnreadable"/>.
     /// </summary>
     public Task<WorkItemPageView> Item(int item) => Task.Run(() =>
@@ -863,18 +852,62 @@ internal sealed class DesktopState
             lock (indexGate)
             {
                 return new WorkItemPageView(
-                    WorkItemView.Build(index, notes, todos, calendar, feed, timesFolder, repositories, commitLog, item),
+                    WorkItemView.Build(index, notes, todos, calendar, feed, repositories, commitLog, item),
                     settingsUnreadable);
             }
         }
         catch (Exception)
         {
             WorkItemView empty = new WorkItemView(
-                item, [], [], [], [], [], new WorkItemHours([], TimeSpan.Zero, 0), [], true, false,
-                WorkItemTimesKind.NotSetUp, WorkItemCommitsKind.NotSetUp, [], calendar.Zone);
+                item, [], [], [], [], [], [], true, false, WorkItemCommitsKind.NotSetUp, [], calendar.Zone);
             return new WorkItemPageView(empty, settingsUnreadable);
         }
     });
+
+    /// <summary>
+    /// The graph registry over the app folder (job 666): read here for Settings' Graphs section, written only by the
+    /// actions. Null leaves the section saying graphs can't be read.
+    /// </summary>
+    internal GraphRegistry? Graphs { get; init; }
+
+    /// <summary>The name of the graph this window opened (job 666); <c>default</c> unless Program says otherwise.</summary>
+    internal string ActiveGraph { get; init; } = GraphRegistry.DefaultName;
+
+    /// <summary>
+    /// Every graph for Settings' Graphs section (job 666): <c>default</c> (the app folder) first, then the registered ones
+    /// in registry order, each marked open and saved; off the calling thread, never throws. An unreadable
+    /// <c>graphs.json</c> gives no rows with the flag set.
+    /// </summary>
+    public Task<GraphsView> GraphList() => Task.Run(() =>
+    {
+        try
+        {
+            if (Graphs is null)
+            {
+                return new GraphsView([], true);
+            }
+
+            GraphFile file = Graphs.Read();
+            if (file.Kind == GraphFileKind.Unreadable)
+            {
+                return new GraphsView([], true);
+            }
+
+            List<GraphRow> rows =
+            [
+                new GraphRow(GraphRegistry.DefaultName, Graphs.AppFolder, IsActive(GraphRegistry.DefaultName), GraphRegistry.IsDefault(file.Saved), false),
+                .. file.Graphs.Select(g => new GraphRow(
+                    g.Name, g.Path, IsActive(g.Name), string.Equals(g.Name, file.Saved, StringComparison.OrdinalIgnoreCase), true)),
+            ];
+            return new GraphsView(rows, false);
+        }
+        catch (Exception)
+        {
+            return new GraphsView([], true);
+        }
+    });
+
+    private bool IsActive(string name) => string.Equals(name, ActiveGraph, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The repository folders saved in <c>settings.json</c> (job 280), in saved order, for the settings page, off the
@@ -920,7 +953,9 @@ internal sealed class DesktopState
     /// attendees) and their people by role (<see cref="MeetingPeople.For"/>, read before the index), off the calling
     /// thread. Syncs the index under its lock, then reads
     /// <see cref="TagIndex.NoteTags"/> and <see cref="NoteStore.List"/>. Reads only and never throws: an unreadable
-    /// index (or note list) gives <see cref="AppointmentPageView.IndexUnreadable"/>.
+    /// index (or note list) gives <see cref="AppointmentPageView.IndexUnreadable"/>. After the index, the series'
+    /// earlier meeting notes (job 661, <see cref="MeetingSeries.Earlier"/> over the files, the feed's cached copy and
+    /// Outlook when on); a failure there gives none and changes nothing else.
     /// </summary>
     public Task<AppointmentPageView> AppointmentPage(string title, DateOnly day) => Task.Run(() =>
     {
@@ -949,8 +984,20 @@ internal sealed class DesktopState
                 topics = attendees.Count == 0 ? [] : MeetingTopics.For(index.Topics(), index.Aliases(), attendees);
             }
 
+            IReadOnlyList<SeriesNote> earlier;
+            try
+            {
+                // Job 661: the series' earlier meeting notes, from the same sources as NextMeeting (never downloads).
+                string? cached = feed?.ReadCache();
+                earlier = MeetingSeries.Earlier(listed, same, day, d => ReadDay(d, OutlookDay(d).Items, cached).Appointments);
+            }
+            catch (Exception)
+            {
+                earlier = [];
+            }
+
             return new AppointmentPageView(
-                title, day, MeetingPrep.Related(merged, listed, noteTags, null), first, false, topics, people);
+                title, day, MeetingPrep.Related(merged, listed, noteTags, null), first, false, topics, people, earlier);
         }
         catch (Exception)
         {
@@ -1115,27 +1162,99 @@ internal sealed class DesktopState
     private DateTime LocalNow() =>
         TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc), calendar.Zone);
 
+    internal Action<DateOnly>? BeforeJournalDay { get; set; }
+
+    // Runs as a journal opens, after its files are bound (a test can make the open fail).
+    internal Action? BeforeJournalOpen { get; set; }
+
+    public Task<(Journal Journal, JournalOutlook Outlook)> OpenJournal() => Task.Run(() => OpenJournal(null));
+
+    internal JournalFiles BindJournalFiles() => new(notes, calendar, feed);
+
+    internal (Journal Journal, JournalOutlook Outlook) OpenJournal(JournalFiles? boundFiles)
+    {
+        int optOutsAtOpen = Volatile.Read(ref outlookOptOuts);
+        JournalFiles files = boundFiles ?? BindJournalFiles();
+        // An explicit opt-out also applies to an open journal whose original store has since been moved.
+        bool Consent() => files.ReadOutlook() && optOutsAtOpen == Volatile.Read(ref outlookOptOuts);
+        try
+        {
+            BeforeJournalOpen?.Invoke();
+            DateOnly day = today();
+            DateOnly? localStart = calendar.Oldest(day, files.ReadCache(), files.ReadCalendars());
+            (OutlookStatus status, IReadOnlyList<DateOnly> dates) = OutlookOn(Consent) ? JournalHistory(day, Consent) : (OutlookStatus.Off, []);
+            JournalOutlook journalOutlook = new(status, dates.Count > 0 ? dates[0] : null, date => JournalOutlookDay(date, Consent));
+            return (new Journal(files.ListNotes, files.OpenNote, day, localStart, date =>
+            {
+                BeforeJournalDay?.Invoke(date);
+                return ReadDay(date, journalOutlook.Day(date), files.ReadCache(), files.ReadCalendars()).Appointments;
+            }, () => journalOutlook.Oldest, files), journalOutlook);
+        }
+        catch
+        {
+            files.Dispose();
+            throw;
+        }
+    }
+
+    private (OutlookStatus Status, IReadOnlyList<DateOnly> Dates) JournalHistory(DateOnly day, Func<bool> consent)
+    {
+        OutlookCall<DateOnly> call;
+        lock (outlookGate)
+        {
+            if (outlookHistory is { } pending && !pending.Call.Read.IsCompleted)
+            {
+                // An earlier day's unfinished search cannot answer a new date or start another Outlook thread.
+                if (pending.Day != day)
+                {
+                    return (OutlookStatus.TimedOut, []);
+                }
+                call = pending.Call;
+            }
+            else
+            {
+                call = Start(utcNow(), () => outlook.Oldest(day, calendar.Zone), consent);
+                outlookHistory = (day, call);
+            }
+        }
+        return Finish(call, consent);
+    }
+
+    // A later journal, even on a different date, shares the outstanding-call limit until Outlook returns.
+    private (OutlookStatus Status, IReadOnlyList<Appointment> Items) JournalOutlookDay(DateOnly day, Func<bool> consent)
+    {
+        lock (journalDayGate)
+        {
+            return OutlookDay(day, consent);
+        }
+    }
+
     // The day's appointments from the calendar files, the feed's cached copy and Outlook's; never downloads.
     private CalendarDay ReadDay(DateOnly day, IReadOnlyList<Appointment> fromOutlook) =>
         ReadDay(day, fromOutlook, feed?.ReadCache());
 
     // ReadDay with the feed's cached text already read (null: no cache).
-    private CalendarDay ReadDay(DateOnly day, IReadOnlyList<Appointment> fromOutlook, string? cached)
+    private CalendarDay ReadDay(DateOnly day, IReadOnlyList<Appointment> fromOutlook, string? cached,
+        IEnumerable<(string Name, string? Text)>? sources = null)
     {
         IReadOnlyList<Appointment> fromFeed = cached is null
             ? []
             : CurrentView.FeedEvents(new CalendarFeedResult(CalendarFeedStatus.Stale, cached), calendar.Zone, day);
-        return calendar.Day(day, [.. fromFeed, .. fromOutlook]);
+        return calendar.Day(day, [.. fromFeed, .. fromOutlook], sources);
     }
 
     /// <summary>
     /// Forgets every cached Outlook read, so the next read asks the source again. Called when the Outlook setting
     /// changes.
     /// </summary>
-    public void ForgetOutlook()
+    public void ForgetOutlook(bool disabled)
     {
         lock (outlookGate)
         {
+            if (disabled)
+            {
+                Interlocked.Increment(ref outlookOptOuts);
+            }
             outlookDays = new Dictionary<DateOnly, OutlookCall<Appointment>>();
         }
     }
@@ -1272,6 +1391,42 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// The folded sections of the left notes sidebar (job 696, <c>"sidebarFolds"</c> in <c>settings.json</c>), off the
+    /// calling thread. Never throws: a missing, broken or unreadable <c>settings.json</c> gives none folded.
+    /// </summary>
+    public Task<IReadOnlySet<SidebarSection>> SidebarFolds() => Task.Run(SidebarFoldsNow);
+
+    private IReadOnlySet<SidebarSection> SidebarFoldsNow()
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadSidebarFolds();
+        }
+        catch (Exception)
+        {
+            return new HashSet<SidebarSection>();
+        }
+    }
+
+    /// <summary>
+    /// The saved key bindings (job 688, <c>"keyBindings"</c> in <c>settings.json</c>), off the calling thread. Never
+    /// throws: a missing, broken or unreadable <c>settings.json</c> gives <see cref="KeyBindingMap.Default"/>.
+    /// </summary>
+    public Task<KeyBindingMap> KeyBindingSetting() => Task.Run(KeyBindingsNow);
+
+    private KeyBindingMap KeyBindingsNow()
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadKeyBindings();
+        }
+        catch (Exception)
+        {
+            return KeyBindingMap.Default;
+        }
+    }
+
+    /// <summary>
     /// The page title for a link pasted into a plain note, or <c>null</c>. Asks the page-title source (once) only when
     /// the setting is on; with it off (or unreadable), without a source or once <paramref name="token"/> is cancelled,
     /// nothing is requested. Never throws.
@@ -1391,11 +1546,12 @@ internal sealed class DesktopState
     }
 
     // Outlook is read only when the setting is on and the source can read it; an unreadable settings.json is off.
-    private bool OutlookOn()
+    private bool OutlookOn(Func<bool>? journalConsent = null)
     {
         try
         {
-            return new SettingsStore(notes.Root).ReadOutlook() && outlook.Availability() == OutlookAvailability.Available;
+            bool enabled = journalConsent?.Invoke() ?? new SettingsStore(notes.Root).ReadOutlook();
+            return enabled && outlook.Availability() == OutlookAvailability.Available;
         }
         catch (Exception)
         {
@@ -1411,13 +1567,17 @@ internal sealed class DesktopState
     internal (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookForBriefing(DateOnly day) => OutlookDay(day);
 
     // Outlook's appointments of the day, through the cache; Off and nothing asked when Outlook is off. Never throws.
-    private (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookDay(DateOnly day)
+    private (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookDay(DateOnly day, Func<bool>? journalConsent = null)
     {
         try
         {
-            if (!OutlookOn())
+            if (!OutlookOn(journalConsent))
             {
                 return (OutlookStatus.Off, []);
+            }
+            if (journalConsent is not null && lastJournalDay?.Read.IsCompleted == false)
+            {
+                return (OutlookStatus.TimedOut, []);
             }
 
             DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
@@ -1427,14 +1587,18 @@ internal sealed class DesktopState
             {
                 if (!outlookDays.TryGetValue(day, out OutlookCall<Appointment>? cached) || !cached.Usable(nowUtc))
                 {
-                    cached = Start(nowUtc, () => outlook.Appointments(day, zone));
+                    cached = Start(nowUtc, () => outlook.Appointments(day, zone), journalConsent);
                     outlookDays[day] = cached;
                 }
 
                 call = cached;
             }
 
-            return Finish(call);
+            if (journalConsent is not null)
+            {
+                lastJournalDay = call;
+            }
+            return Finish(call, journalConsent);
         }
         catch (Exception)
         {
@@ -1444,13 +1608,14 @@ internal sealed class DesktopState
 
     // One source call on its own thread (it may block on Outlook or its security prompt for long, so it neither waits
     // for nor holds a pool thread); a call that throws reads as Failed.
-    private static OutlookCall<T> Start<T>(DateTime startedUtc, Func<OutlookRead<T>> read) =>
+    private OutlookCall<T> Start<T>(DateTime startedUtc, Func<OutlookRead<T>> read, Func<bool>? journalConsent = null) =>
         new(startedUtc, Task.Factory.StartNew(
             () =>
             {
                 try
                 {
-                    return read();
+                    // Consent can be withdrawn after this read is queued.
+                    return journalConsent is null || journalConsent() ? read() : new OutlookRead<T>(OutlookReadKind.Off);
                 }
                 catch (Exception)
                 {
@@ -1459,12 +1624,18 @@ internal sealed class DesktopState
             },
             CancellationToken.None,
             TaskCreationOptions.LongRunning,
-            TaskScheduler.Default));
+            OutlookScheduler));
 
     // Waits for the call at most OutlookTimeout; the call itself keeps running and stays cached while it does.
-    private (OutlookStatus Status, IReadOnlyList<T> Items) Finish<T>(OutlookCall<T> call)
+    private (OutlookStatus Status, IReadOnlyList<T> Items) Finish<T>(OutlookCall<T> call, Func<bool>? journalConsent = null)
     {
-        if (!call.Read.Wait(OutlookTimeout))
+        bool completed = call.Read.Wait(OutlookTimeout);
+        // A source call may have been running when the user turned Outlook off.
+        if (journalConsent is not null && !journalConsent())
+        {
+            return (OutlookStatus.Off, []);
+        }
+        if (!completed)
         {
             return (OutlookStatus.TimedOut, []);
         }
@@ -1472,6 +1643,7 @@ internal sealed class DesktopState
         OutlookRead<T> read = call.Read.Result;
         return read.Kind switch
         {
+            OutlookReadKind.Off => (OutlookStatus.Off, []),
             OutlookReadKind.Ok => (OutlookStatus.Ok, read.Items),
             OutlookReadKind.NotRunning => (OutlookStatus.NotRunning, []),
             OutlookReadKind.Denied => (OutlookStatus.Denied, []),
@@ -1509,7 +1681,7 @@ internal sealed class DesktopState
             }
 
             TimeSpan age = nowUtc - StartedUtc;
-            return age >= TimeSpan.Zero && age < OutlookCacheAge;
+            return Read.Result.Kind != OutlookReadKind.Off && age >= TimeSpan.Zero && age < OutlookCacheAge;
         }
     }
 
@@ -1590,6 +1762,59 @@ internal sealed class DesktopState
         }
     });
 
+    /// <summary>How many closed note todos <see cref="RecordClosedNote"/> keeps (job 683).</summary>
+    public const int MaxClosedSources = 20;
+
+    /// <summary>
+    /// Job 683: remembers a note todo the desktop just closed, newest first, so <see cref="LastClosed()"/> can open its
+    /// note at its line. Kept in memory only (at most <see cref="MaxClosedSources"/>), never written to disk.
+    /// </summary>
+    public void RecordClosedNote(ClosedNoteSource source)
+    {
+        lock (closedGate)
+        {
+            closedSources.Insert(0, source);
+            if (closedSources.Count > MaxClosedSources)
+            {
+                closedSources.RemoveRange(MaxClosedSources, closedSources.Count - MaxClosedSources);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Job 683: the tasks closed most recently (<see cref="Context.LastClosed.Build"/> over the done log and the note
+    /// todos closed in this session), off the calling thread. Reads only, never opens <c>context.db</c> and never
+    /// throws: any failure gives an empty view with <see cref="LastClosedView.Unreadable"/>.
+    /// </summary>
+    public Task<LastClosedView> LastClosed() => Task.Run(() =>
+    {
+        try
+        {
+            DoneLogView log = DoneLogView.Build(notes);
+            if (log.Unreadable)
+            {
+                return new LastClosedView([], true);
+            }
+
+            List<ClosedNoteSource> sources;
+            lock (closedGate)
+            {
+                sources = [.. closedSources];
+            }
+
+            return Context.LastClosed.Build(log.Entries, sources, NoteExists);
+        }
+        catch (Exception)
+        {
+            return new LastClosedView([], true);
+        }
+    });
+
+    // True when a plain note is called exactly name (job 683: a closed note todo's note still exists).
+    private bool NoteExists(string name) =>
+        notes.TryFind(name, out NoteInfo? match) && match is not null
+        && string.Equals(match.Name, name, StringComparison.Ordinal);
+
     /// <summary>
     /// The notes with the attribute <paramref name="key"/><c>::</c> <paramref name="value"/> (<see cref="FindView.Build"/>)
     /// after syncing the index, off the calling thread. Reads only and never throws: any failure gives the
@@ -1631,10 +1856,10 @@ internal sealed class DesktopState
     });
 
     /// <summary>
-    /// The notes whose text contains <paramref name="text"/> and the matching Times bookings (job 379), both limited to
-    /// the inclusive range <paramref name="from"/>..<paramref name="to"/> (either may be <c>null</c>), through
-    /// <see cref="SearchView.Build(TagIndex, NoteStore, string?, string, DateOnly?, DateOnly?, TimeZoneInfo)"/> with
-    /// Times' folder and <see cref="Zone"/>, after syncing the index, off the calling thread. Reads only and never
+    /// The notes whose text contains <paramref name="text"/> (job 379), limited to the inclusive range
+    /// <paramref name="from"/>..<paramref name="to"/> (either may be <c>null</c>), through
+    /// <see cref="SearchView.Build(TagIndex, NoteStore, string, DateOnly?, DateOnly?, TimeZoneInfo)"/> with
+    /// <see cref="Zone"/>, after syncing the index, off the calling thread. Reads only and never
     /// throws: any failure gives the <see cref="SearchViewKind.IndexUnreadable"/> view.
     /// </summary>
     public Task<SearchView> Search(string text, DateOnly? from = null, DateOnly? to = null) => Task.Run(() =>
@@ -1643,7 +1868,7 @@ internal sealed class DesktopState
         {
             lock (indexGate)
             {
-                return SearchView.Build(index, notes, timesFolder, text, from, to, calendar.Zone);
+                return SearchView.Build(index, notes, text, from, to, calendar.Zone);
             }
         }
         catch (Exception)
@@ -2290,14 +2515,20 @@ internal sealed class DesktopState
         }
     });
 
-    /// <summary>The one Suite Pro gate (job 367); the actions write its store and clears its cache.</summary>
+    /// <summary>The one Context Pro gate (job 367); the actions write its store and clears its cache.</summary>
     public Pro Pro { get; }
+
+    /// <summary>
+    /// The old licence item (job 634), which the actions move into <see cref="Pro"/>'s store once at start and also
+    /// clear on a remove; <c>null</c> when there is none to move from.
+    /// </summary>
+    public ILicenceStore? OldLicenceStore { get; }
 
     /// <summary><c>SuitePro/activation.json</c>, shown only (never trusted); <c>null</c> when there is none to read.</summary>
     public LicenceActivationFile? ActivationFile { get; }
 
     /// <summary>
-    /// The Suite Pro state for Settings (job 367), off the calling thread, since reading a Keychain item Times wrote
+    /// The Context Pro state for Settings (job 367), off the calling thread, since reading a Keychain item
     /// may show the macOS prompt. The gate reads only the store; the activation file is read only for the
     /// <see cref="ProViewKind.FileOnly"/> hint. Never throws.
     /// </summary>

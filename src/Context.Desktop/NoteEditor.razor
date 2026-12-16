@@ -3,12 +3,13 @@
 @implements IAsyncDisposable
 @* The note editor: the bundled ProseMirror editor (EditorInterop) in a host element and a status line; no Save
    button. Every save goes through one serialized path to DesktopActions.SaveNote: on its own after the pause that
-   follows the last edit (IAutoSavePause), from Ctrl/Cmd+S and /save, and from the parent before it leaves
-   the note (SaveFirstAsync). Tag and link clicks
+   follows the last edit (IAutoSavePause), from the save key (default Ctrl/Cmd+S) and /save, and from the parent
+   before it leaves the note (SaveFirstAsync). Tag and link clicks
    come back from the page as events and only open things; the page's dirty flips only show or hide the dot next
    to the name (every decision still asks IsDirtyAsync). A sensitive note is read through DesktopState.ReadSensitive
    (the one place the OS is asked for the key); its text lives only in the SensitiveSession and in the page's editor,
-   and the editor tells its parent when the session locked or sat idle. *@
+   and the editor tells its parent when the session locked or sat idle. Job 697: under the bar, a daily or meeting
+   note shows its date as a small grey subtitle (Subtitle, from the name only). *@
 
 <section class="note-editor" @onkeydown="e => Save(e)" @oninput="Used">
     <div class="editor-bar">
@@ -28,11 +29,15 @@
             </div>
         }
     </div>
+    @if (Subtitle is { } subtitle)
+    {
+        <p class="page-subtitle">@subtitle</p>
+    }
     @if (attributeRows.Count > 0)
     {
         @* Collapsed on every open: Blazor never renders "open", so the user's toggle survives re-renders. *@
         <details class="note-attributes">
-            <summary>Attributes (@attributeRows.Count)</summary>
+            <summary @ref="attributesSummary">Attributes (@attributeRows.Count)</summary>
             <ul class="attribute-rows">
                 @for (int i = 0; i < attributeRows.Count; i++)
                 {
@@ -59,6 +64,31 @@
                 <p class="red attribute-error" role="alert">Type an attribute name that starts with a letter.</p>
             }
         </details>
+    }
+    else if (mounted && !loadingAfterMount && !locked)
+    {
+        @* 656: a note without attribute lines gets a link-style button in the box's place that opens the same add row. *@
+        <div class="attribute-first">
+            <button type="button" class="attribute-first-button" aria-expanded="@(addingFirst ? "true" : "false")"
+                    @ref="firstButton" @onclick="OpenFirstRow">Add attribute</button>
+            @if (addingFirst)
+            {
+                <div class="attribute-add">
+                    <input type="text" class="attribute-new-key" maxlength="50" value="@newAttributeKey" aria-label="New attribute name"
+                           placeholder="Name" @ref="firstKeyField" @onkeydown="FirstRowKeyDown"
+                           @oninput="e => newAttributeKey = e.Value?.ToString() ?? string.Empty" />
+                    <input type="text" class="attribute-new-value" maxlength="400" value="@newAttributeValue" aria-label="New attribute value"
+                           placeholder="Value" @onkeydown="FirstRowKeyDown"
+                           @oninput="e => newAttributeValue = e.Value?.ToString() ?? string.Empty" />
+                    <button type="button" class="attribute-add-button" @onclick="AddAttribute">Add</button>
+                    <button type="button" class="attribute-first-cancel" @onclick="CancelFirstRow">Cancel</button>
+                </div>
+                @if (attributeKeyRefused)
+                {
+                    <p class="red attribute-error" role="alert">Type an attribute name that starts with a letter.</p>
+                }
+            }
+        </div>
     }
     @if (unreadable)
     {
@@ -109,6 +139,22 @@
     private string newAttributeValue = string.Empty;
     private bool attributeKeyRefused;
 
+    // 656: the add row under the Add attribute button (a note without rows) is open; and where the focus goes after the
+    // next render (the row's name field, the button, or the box's summary once the first row was added).
+    private bool addingFirst;
+    private ElementReference firstButton;
+    private ElementReference firstKeyField;
+    private ElementReference attributesSummary;
+    private AttributeFocus pendingFocus;
+
+    private enum AttributeFocus
+    {
+        None,
+        FirstKeyField,
+        FirstButton,
+        Summary,
+    }
+
     /// <summary>The bridge to the page's editor; one per editor.</summary>
     [Inject]
     internal EditorInterop Interop { get; set; } = null!;
@@ -122,7 +168,10 @@
     [EditorRequired]
     public string Name { get; set; } = string.Empty;
 
-    private Task<EditableNote?> ReadPlain() => State.ReadForEdit(Name, storedName: true);
+    [Parameter]
+    public JournalNoteLink? JournalLink { get; set; }
+
+    private Task<EditableNote?> ReadPlain() => JournalLink?.ReadForEdit() ?? State.ReadForEdit(Name, storedName: true);
 
     /// <summary>Called with the tag (as found by TagParser) when a tag in the text is clicked.</summary>
     [Parameter]
@@ -159,6 +208,13 @@
     public string? Decision { get; set; }
 
     /// <summary>
+    /// Job 683: the 1-based line of the note's text to jump to once the note is mounted (a last closed task); read on
+    /// the first mount only, and only without <see cref="Heading"/> or <see cref="Decision"/>.
+    /// </summary>
+    [Parameter]
+    public int? Line { get; set; }
+
+    /// <summary>
     /// Called with the owner's name and the marker's token there when a reference to a decision in another note is
     /// clicked (jobs 343 and 349);
     /// the parent saves this note first. Without a delegate the owner is opened through <see cref="OnOpenNote"/>.
@@ -184,6 +240,13 @@
     /// <summary>Called with the href of a clicked attachment PDF link; the parent opens it.</summary>
     [Parameter]
     public EventCallback<string> OnOpenAttachment { get; set; }
+
+    /// <summary>
+    /// Called with the source and position of an attachment image the user asked to delete (job 691); the parent asks
+    /// to confirm, then calls <see cref="RemoveImageAsync"/>.
+    /// </summary>
+    [Parameter]
+    public EventCallback<(string Src, int Pos)> OnDeleteImage { get; set; }
 
     /// <summary>Called with the href of a Cmd/Ctrl+clicked web link (job 354); the parent opens it.</summary>
     [Parameter]
@@ -220,6 +283,14 @@
     [Parameter]
     public EventCallback OnLocked { get; set; }
 
+    /// <summary>Called on an Escape keydown the editor bundle let through (job 659: the page ends focus mode).</summary>
+    [Parameter]
+    public EventCallback OnEscape { get; set; }
+
+    /// <summary>The key that saves at once (job 688; default Ctrl/Cmd+S), from the page's key bindings.</summary>
+    [Parameter]
+    public BoundKey SaveKey { get; set; } = new(KeyBindings.Default(KeyAction.SaveNote));
+
     /// <summary>
     /// Called with the open note's headings (in document order) each time they are read from the mounted editor: after
     /// the mount, every Done save, a reload and a shown restore; an empty list when there are none or they can't be
@@ -236,8 +307,49 @@
     /// </summary>
     private string ShownTitle => DesktopText.NoteName(Name[(Name.LastIndexOf('/') + 1)..]);
 
+    /// <summary>
+    /// Job 697: the date shown under the title, from <see cref="Name"/> only: the day of a daily note (a top-level
+    /// <c>yyyy-MM-dd</c> name) or of a meeting note (<see cref="DesktopState.MeetingNoteDay"/>) as
+    /// <see cref="MonthGrid.DayLabel"/>; <c>null</c> for every other note.
+    /// </summary>
+    private string? Subtitle
+    {
+        get
+        {
+            if (!Name.Contains('/')
+                && DateOnly.TryParseExact(Name, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly day))
+            {
+                return MonthGrid.DayLabel(day);
+            }
+
+            return DesktopState.MeetingNoteDay(Name) is { } meetingDay ? MonthGrid.DayLabel(meetingDay) : null;
+        }
+    }
+
     /// <summary>True when the text changed since it was opened or last saved.</summary>
     public async Task<bool> IsDirtyAsync() => mounted && !disposed && await Interop.IsDirtyAsync(host);
+
+    /// <summary>
+    /// Job 681: the text selected in the editor while it has the focus (block breaks as spaces), for the search
+    /// shortcut; empty when nothing is selected, the editor is not mounted or disposed, the note is sensitive (whose
+    /// text never leaves the editor this way) or the page can't be asked.
+    /// </summary>
+    public async Task<string> SelectedTextAsync()
+    {
+        if (!mounted || disposed || Sensitive)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return await Interop.SelectedTextAsync(host);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return string.Empty;
+        }
+    }
 
     /// <summary>
     /// True (without asking the page) while the editor shows unsaved changes, a save runs or an automatic save is
@@ -418,6 +530,27 @@
     }
 
     /// <summary>
+    /// Job 691: removes the image node at <paramref name="pos"/> from the editor (an ordinary, unsaved edit) only while
+    /// it is still the image <paramref name="src"/>. False when it changed, the editor isn't mounted or the page is gone.
+    /// </summary>
+    internal async Task<bool> RemoveImageAsync(string src, int pos)
+    {
+        if (disposed || !mounted || Sensitive)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await Interop.RemoveImageAsync(host, src, pos);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Shows how a drop ended: inserts the link of every stored file at the drop position, in drop order (the editor
     /// becomes dirty), and one status line per file (accent when stored, red otherwise), or the one red refusal.
     /// </summary>
@@ -479,6 +612,7 @@
             await Interop.MountAsync(host, note.Text, await State.InlineImages(note.Target, note.Text), Name, Outline, Collapsed);
             opened = note;
             dirty = false;
+            CloseFirstRow();
             await LoadAttributesAsync();
             await LoadOutlineAsync();
             await LoadDecisionPrefixesAsync(note.Text);
@@ -513,6 +647,7 @@
             opened = saved;
             dirty = false;
             ShowStatus(string.Empty, string.Empty);
+            CloseFirstRow();
             await LoadAttributesAsync();
             await LoadOutlineAsync();
             await LoadDecisionPrefixesAsync(saved.Text);
@@ -549,6 +684,7 @@
         Interop.FilesDropped -= FilesDropped;
         Interop.ImagesPasted -= ImagesPasted;
         Interop.AttachmentClicked -= AttachmentClicked;
+        Interop.ImageDeleteAsked -= ImageDeleteAsked;
         Interop.WebLinkClicked -= WebLinkClicked;
         Interop.LinkPasted -= LinkPasted;
         Interop.DecisionClicked -= DecisionClicked;
@@ -564,6 +700,7 @@
     {
         if (!firstRender)
         {
+            await FocusPendingAsync();
             return;
         }
 
@@ -590,6 +727,7 @@
             Interop.FilesDropped += FilesDropped;
             Interop.ImagesPasted += ImagesPasted;
             Interop.AttachmentClicked += AttachmentClicked;
+            Interop.ImageDeleteAsked += ImageDeleteAsked;
             Interop.WebLinkClicked += WebLinkClicked;
             Interop.LinkPasted += LinkPasted;
             Interop.DecisionClicked += DecisionClicked;
@@ -625,6 +763,7 @@
                 // The editor is mounted and works; it only didn't take the focus.
             }
 
+            CloseFirstRow();
             await LoadAttributesAsync();
             await LoadOutlineAsync();
             await LoadDecisionPrefixesAsync(note.Text);
@@ -637,6 +776,10 @@
             else if (Decision is string decision)
             {
                 await JumpToDecisionAsync(decision);
+            }
+            else if (Line is int line)
+            {
+                await JumpToLineAsync(line);
             }
         }
 
@@ -702,20 +845,94 @@
         return ApplyAttributesAsync(edits);
     }
 
-    // A row's Remove button: every other row stays as it is.
-    private Task RemoveAttribute(int index)
+    // A row's Remove button: every other row stays as it is. Removing the last row moves the focus to the Add attribute
+    // button that takes the box's place.
+    private async Task RemoveAttribute(int index)
     {
         if (index < 0 || index >= attributeRows.Count)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         List<(int Line, string Key, string Value)> edits = Unchanged();
         edits.RemoveAt(index);
-        return ApplyAttributesAsync(edits);
+        if (await ApplyAttributesAsync(edits) && attributeRows.Count == 0)
+        {
+            pendingFocus = AttributeFocus.FirstButton;
+        }
     }
 
-    // The add row: a name AttributeParser accepts becomes a new row (normalized key) after the last one.
+    // The Add attribute button: opens the add row (empty fields) and focuses its name field.
+    private void OpenFirstRow()
+    {
+        if (!addingFirst)
+        {
+            CloseFirstRow();
+            addingFirst = true;
+        }
+
+        pendingFocus = AttributeFocus.FirstKeyField;
+    }
+
+    // Cancel, or Escape in one of the row's fields: closes the row and gives the focus back to the button.
+    private void CancelFirstRow()
+    {
+        CloseFirstRow();
+        pendingFocus = AttributeFocus.FirstButton;
+    }
+
+    private void FirstRowKeyDown(KeyboardEventArgs key)
+    {
+        if (key.Key == "Escape")
+        {
+            CancelFirstRow();
+        }
+    }
+
+    // Closes the add row under the Add attribute button and clears its fields and error (no focus change).
+    private void CloseFirstRow()
+    {
+        addingFirst = false;
+        newAttributeKey = string.Empty;
+        newAttributeValue = string.Empty;
+        attributeKeyRefused = false;
+    }
+
+    // Moves the focus asked for by the last attribute action once the element it names is drawn (TodoPanel's refocus
+    // pattern); a page that is gone keeps its focus.
+    private async Task FocusPendingAsync()
+    {
+        AttributeFocus target = pendingFocus;
+        if (target == AttributeFocus.None || disposed)
+        {
+            return;
+        }
+
+        pendingFocus = AttributeFocus.None;
+        ElementReference? element = target switch
+        {
+            AttributeFocus.FirstKeyField when addingFirst => firstKeyField,
+            AttributeFocus.FirstButton when attributeRows.Count == 0 => firstButton,
+            AttributeFocus.Summary when attributeRows.Count > 0 => attributesSummary,
+            _ => null,
+        };
+        if (element is not { } shown)
+        {
+            return;
+        }
+
+        try
+        {
+            await shown.FocusAsync();
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The page is gone; the focus stays where it is.
+        }
+    }
+
+    // The add row (in the box, or under the Add attribute button): a name AttributeParser accepts becomes a new row
+    // (normalized key) after the last one. The first row added from the button closes that row and focuses the box.
     private async Task AddAttribute()
     {
         if (AttributeParser.NormalizeKey(newAttributeKey) is not { } key)
@@ -730,6 +947,11 @@
         {
             newAttributeKey = string.Empty;
             newAttributeValue = string.Empty;
+            if (addingFirst)
+            {
+                addingFirst = false;
+                pendingFocus = AttributeFocus.Summary;
+            }
         }
     }
 
@@ -873,6 +1095,28 @@
         }
     }
 
+    /// <summary>
+    /// Job 683: puts the cursor at the start of the first block that starts on or after the 1-based
+    /// <paramref name="line"/> of the open note's text and scrolls to it, keeping unsaved text; a line before 1 or past
+    /// the last block leaves the editor where it is.
+    /// </summary>
+    internal async Task JumpToLineAsync(int line)
+    {
+        if (!mounted || disposed || line < 1)
+        {
+            return;
+        }
+
+        try
+        {
+            await Interop.ScrollToLineAsync(host, line);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The page is gone; the editor stays where it is.
+        }
+    }
+
     // Job 599: removes a save's moved lines from the page; true when the page is then clean. A page that is gone stays
     // dirty.
     private async Task<bool> ApplyTodoMovesAsync(TodoMoveEdits moves)
@@ -887,7 +1131,8 @@
         }
     }
 
-    // {"lines":[[index, line]…]} (job 599): each moved line's 0-based index in the saved text and the line as written.
+    // {"lines":[[index, line, [child…]]…]} (job 599, job 685): each moved line's 0-based index in the saved text, the
+    // line as written and its block's lines (outdented), which the editor drops after it while they match.
     internal static string TodoMovesJson(TodoMoveEdits moves)
     {
         using MemoryStream stream = new MemoryStream();
@@ -900,6 +1145,13 @@
                 writer.WriteStartArray();
                 writer.WriteNumberValue(line.Index);
                 writer.WriteStringValue(line.Raw);
+                writer.WriteStartArray();
+                foreach (string child in line.Children)
+                {
+                    writer.WriteStringValue(child);
+                }
+
+                writer.WriteEndArray();
                 writer.WriteEndArray();
             }
 
@@ -1233,11 +1485,18 @@
         }
     }
 
-    // Ctrl/Cmd+S saves at once; every other key only counts as use.
+    // The save key (default Ctrl/Cmd+S, job 688: SaveKey) saves at once; every other key only counts as use.
     private async Task Save(KeyboardEventArgs key)
     {
         Used();
-        if ((key.CtrlKey || key.MetaKey) && string.Equals(key.Key, "s", StringComparison.OrdinalIgnoreCase))
+        // Job 659: an Escape the editor bundle left alone (it stops one it uses) tells the page, which ends focus mode.
+        if (key.Key == "Escape")
+        {
+            await OnEscape.InvokeAsync();
+            return;
+        }
+
+        if (SaveKey.Binding.Matches(key.CtrlKey, key.MetaKey, key.ShiftKey, key.AltKey, key.Key))
         {
             await SaveAsync(false);
         }
@@ -1392,6 +1651,10 @@
 
     private Task AttachmentClicked(string href) => InvokeAsync(() => OnOpenAttachment.InvokeAsync(href));
 
+    // Job 691: a plain note's image delete goes to the parent, which asks first; a sensitive note's goes nowhere.
+    private Task ImageDeleteAsked(string src, int pos) => InvokeAsync(
+        () => Sensitive || disposed || !mounted ? Task.CompletedTask : OnDeleteImage.InvokeAsync((src, pos)));
+
     private Task WebLinkClicked(string href) => InvokeAsync(() => OnOpenWebLink.InvokeAsync(href));
 
     // Job 587: the editor's collapsed bullets changed; a plain note's go to the parent, a sensitive note's go nowhere.
@@ -1410,7 +1673,7 @@
         LastTitleFetch = FetchTitleAsync(url, titleFetches.Token);
     });
 
-    // Hands a found title to the editor, which applies it only while the pasted URL text is still untouched.
+    // Hands a found title to the editor, which applies it only while the pasted placeholder is still untouched.
     private async Task FetchTitleAsync(string url, CancellationToken cancel)
     {
         string? title = await State.PageTitle(url, cancel);
@@ -1433,7 +1696,7 @@
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or ObjectDisposedException)
         {
-            // The page or the editor is gone; the URL stays as pasted.
+            // The page or the editor is gone; the placeholder stays.
         }
     }
 

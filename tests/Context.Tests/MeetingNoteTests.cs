@@ -604,6 +604,21 @@ public sealed class MeetingNoteTests : IDisposable
         Assert.Equal(written, File.GetLastWriteTimeUtc(previous));
     }
 
+    // 685 AC-7: an open todo of the previous note comes with its block, outdented; a done one and its block do not.
+    [Fact]
+    public void Ensure_CarriesTheTodosBlock()
+    {
+        WriteWeekly("2026-11-12", "# 2026-11-12\n\n- LATER a\n  - b\n    - c\n- DONE d\n  - e\n  - GLATER x\n    - y\n");
+
+        MeetingNoteResult result = MeetingNote.Ensure(new NoteStore(root), Weekly());
+
+        Assert.Equal(MeetingNoteKind.Created, result.Kind);
+        Assert.Equal(
+            MeetingNote.Format(Weekly())
+                + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- LATER a\n  - b\n    - c\n- GLATER x\n  - y\n",
+            Created());
+    }
+
     // 330 AC-3: a "[>]" line of the previous note, also one inside Open points, comes over once as "- LATER"; the
     // previous note's bytes stay as they were.
     [Fact]
@@ -1000,87 +1015,5 @@ public sealed class MeetingNoteTests : IDisposable
 
         Assert.Equal(MeetingNoteKind.Existing, MeetingNote.Ensure(new NoteStore(root), Weekly()).Kind);
         Assert.Equal(before, File.ReadAllBytes(NotePath("Meetings/Weekly/2026-11-19")));
-    }
-
-    // 381 AC-9: the booking name drops every #<n>/AB#<n> token the parser finds, collapses, trims and caps at 200.
-    [Theory]
-    [InlineData("Sprint review AB#1234", "Sprint review")]
-    [InlineData("#12 Planning  #34 sync", "Planning sync")]
-    [InlineData("ab#7 Retro", "Retro")]
-    [InlineData("Release #1a and xAB#12 and AB#0", "Release #1a and xAB#12 and AB#0")]
-    [InlineData("Release #1.0", "Release .0")]
-    [InlineData("AB#12a", "AB#12a")]
-    [InlineData("AB#1234", "Meeting")]
-    [InlineData("", "Meeting")]
-    [InlineData("Line\nbreak #5", "Line break")]
-    [InlineData("`#12` code", "`#12` code")]
-    [InlineData("#05 Weekly", "05 Weekly")]
-    [InlineData("#007 Bond", "007 Bond")]
-    [InlineData("#0 Zero", "0 Zero")]
-    [InlineData("#abc Topic", "abc Topic")]
-    [InlineData("## - #05 Weekly", "05 Weekly")]
-    [InlineData("--version", "version")]
-    [InlineData("-x #1", "x")]
-    [InlineData("#", "Meeting")]
-    [InlineData("--", "Meeting")]
-    [InlineData("Weekly #05", "Weekly #05")]
-    public void BookingName_RemovesWorkItems(string title, string expected)
-    {
-        Assert.Equal(expected, MeetingNote.BookingName(new Appointment(title, null, At(15, 9), At(15, 10), false)));
-    }
-
-    [Fact]
-    public void BookingName_CappedAt200()
-    {
-        string name = MeetingNote.BookingName(new Appointment(new string('x', 300), null, At(15, 9), At(15, 10), false));
-
-        Assert.Equal(new string('x', 200), name);
-        Assert.Equal(200, MeetingNote.MaxBookingName);
-    }
-
-    // 381 AC-9: checkpoint, H:mm, #<position> when the note's first work item is on the quicklist, then the name.
-    [Fact]
-    public void BookingArguments_QuicklistHitAndMiss()
-    {
-        Appointment appointment = new Appointment("Sprint AB#1234", null, At(15, 9, 5), At(15, 10), false);
-        IReadOnlyList<(int WorkItem, string Title)> projects = [(77, "Other"), (1234, "Sprint"), (1234, "Again")];
-
-        Assert.Equal(
-            ["checkpoint", "9:05", "#2", "Sprint"],
-            MeetingNote.BookingArguments(appointment, "- Title: Sprint AB#1234\nsee #77\n", projects));
-        Assert.Equal(
-            ["checkpoint", "9:05", "#1", "Sprint"],
-            MeetingNote.BookingArguments(appointment, "#77 first, then AB#1234", projects));
-        Assert.Equal(
-            ["checkpoint", "9:05", "Sprint"],
-            MeetingNote.BookingArguments(appointment, "#555 only", projects));
-        Assert.Equal(["checkpoint", "9:05", "Sprint"], MeetingNote.BookingArguments(appointment, "no items", projects));
-        Assert.Equal(["checkpoint", "9:05", "Sprint"], MeetingNote.BookingArguments(appointment, "AB#1234", []));
-    }
-
-    // 381 AC-9/AC-10: the texts for each run result; Times' output is one cleaned, capped line.
-    [Fact]
-    public void BookingOutcome_TextsPerKind()
-    {
-        Appointment appointment = new Appointment("Sprint #9", null, At(15, 14, 0), At(15, 15), false);
-
-        Assert.True(MeetingNote.BookingOutcome(appointment, new TimesRunResult(TimesRunKind.Done, 0, "ok", string.Empty), out string text));
-        Assert.Equal("Booked 14:00 Sprint in Times.", text);
-        Assert.False(MeetingNote.BookingOutcome(appointment, TimesRunResult.NotFound(), out text));
-        Assert.Equal("Times isn't installed, so nothing was booked.", text);
-        Assert.False(MeetingNote.BookingOutcome(appointment, TimesRunResult.TimedOut(), out text));
-        Assert.Equal("Times didn't answer in time.", text);
-        Assert.False(MeetingNote.BookingOutcome(
-            appointment, new TimesRunResult(TimesRunKind.Done, 2, "out line\n", "\n  \n bad\u001b time \nmore\n"), out text));
-        Assert.Equal("Times refused the booking: bad� time", text);
-        Assert.False(MeetingNote.BookingOutcome(
-            appointment, new TimesRunResult(TimesRunKind.Done, 1, "\nfrom stdout\n", string.Empty), out text));
-        Assert.Equal("Times refused the booking: from stdout", text);
-        Assert.False(MeetingNote.BookingOutcome(
-            appointment, new TimesRunResult(TimesRunKind.Done, 1, new string('y', 500), string.Empty), out text));
-        Assert.Equal("Times refused the booking: " + new string('y', 200), text);
-        Assert.False(MeetingNote.BookingOutcome(appointment, new TimesRunResult(TimesRunKind.Done, 3, string.Empty, string.Empty), out text));
-        Assert.Equal("Times refused the booking: exit code 3", text);
-        Assert.Equal("Book Sprint at 14:00 in Times?", MeetingNote.BookingQuestion(appointment));
     }
 }

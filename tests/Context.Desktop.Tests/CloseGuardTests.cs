@@ -239,5 +239,40 @@ public sealed class CloseGuardTests
         Assert.Equal((0, 0, 0), (saves, fails, closes));
     }
 
+    // 666 AC-11: Close from the page closes at once with nothing unsaved, and saves first (then closes once) with
+    // unsaved edits.
+    [Fact]
+    public void Close_NothingUnsaved_ClosesAtOnce()
+    {
+        CloseGuard guard = new CloseGuard(() => closes++);
+        guard.Attach(() => false, () => Task.FromResult(true), () => Task.CompletedTask, NoFail);
+
+        guard.Close();
+        guard.Close();
+
+        Assert.Equal(1, closes);
+    }
+
+    [Fact]
+    public async Task Close_Unsaved_SavesThenClosesOnce()
+    {
+        TaskCompletionSource<bool> save = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int saves = 0;
+        CloseGuard guard = new CloseGuard(() =>
+        {
+            Interlocked.Increment(ref closes);
+            closed.TrySetResult();
+        });
+        guard.Attach(() => true, () => { saves++; return save.Task; }, () => Task.CompletedTask, NoFail);
+
+        guard.Close();
+        Assert.Equal((1, 0), (saves, Volatile.Read(ref closes)));
+
+        save.SetResult(true);
+        await closed.Task.WaitAsync(Wait);
+        Assert.Equal(1, Volatile.Read(ref closes));
+    }
+
     private static Task NoFail() => Task.CompletedTask;
 }

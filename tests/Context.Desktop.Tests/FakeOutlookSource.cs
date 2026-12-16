@@ -15,9 +15,19 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
     private readonly TimeSpan releaseBound = releaseBound ?? DefaultReleaseBound;
     private readonly object gate = new();
     private readonly ManualResetEventSlim open = new(initialState: true);
+    private readonly ManualResetEventSlim appointmentsOpen = new(initialState: true);
     private readonly List<(DateOnly Day, TimeZoneInfo Zone)> appointmentCalls = [];
     private readonly List<(DateTime SinceUtc, int Max)> mailCalls = [];
+    private readonly List<(string Sender, DateTime ReceivedUtc)> openCalls = [];
     private int availabilityCalls;
+    private int oldestCalls;
+
+    public int OldestCalls => Volatile.Read(ref oldestCalls);
+    public TaskCompletionSource OldestEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource AppointmentsEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Set when the first <see cref="OpenMail"/> call has been recorded (job 660), before it waits on the gate.</summary>
+    public TaskCompletionSource OpenEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public OutlookAvailability Available { get; set; } = OutlookAvailability.Available;
 
@@ -33,7 +43,16 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
     /// <summary>The mails an <see cref="OutlookReadKind.Ok"/> <see cref="RecentMail"/> call answers.</summary>
     public List<MailMessage> Mails { get; } = [];
 
-    /// <summary>When set, <see cref="Appointments"/> and <see cref="RecentMail"/> throw this after counting the call.</summary>
+    /// <summary>The kind every <see cref="OpenMail"/> call answers (job 660).</summary>
+    public OutlookReadKind OpenKind { get; set; } = OutlookReadKind.Ok;
+
+    /// <summary>Whether an <see cref="OutlookReadKind.Ok"/> <see cref="OpenMail"/> call found (and showed) the mail.</summary>
+    public bool OpenFound { get; set; } = true;
+
+    /// <summary>
+    /// When set, <see cref="Appointments"/>, <see cref="RecentMail"/> and <see cref="OpenMail"/> throw this after counting
+    /// the call.
+    /// </summary>
     public Exception? Throws { get; set; }
 
     public int AppointmentCalls
@@ -70,6 +89,18 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
         }
     }
 
+    /// <summary>The arguments of every <see cref="OpenMail"/> call, in order.</summary>
+    public IReadOnlyList<(string Sender, DateTime ReceivedUtc)> OpenCalls
+    {
+        get
+        {
+            lock (gate)
+            {
+                return [.. openCalls];
+            }
+        }
+    }
+
     public int AvailabilityCalls => Volatile.Read(ref availabilityCalls);
 
     /// <summary>The arguments of every <see cref="Appointments"/> call, in order.</summary>
@@ -87,13 +118,28 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
     /// <summary>Makes every later read wait until <see cref="Release"/> or <see cref="Dispose"/>.</summary>
     public void Block() => open.Reset();
 
+    public void BlockAppointments() => appointmentsOpen.Reset();
+
     /// <summary>Lets every waiting and later read through.</summary>
-    public void Release() => open.Set();
+    public void Release()
+    {
+        appointmentsOpen.Set();
+        open.Set();
+    }
 
     public OutlookAvailability Availability()
     {
         Interlocked.Increment(ref availabilityCalls);
         return Available;
+    }
+
+    public OutlookRead<DateOnly> Oldest(DateOnly today, TimeZoneInfo zone)
+    {
+        Interlocked.Increment(ref oldestCalls);
+        OldestEntered.TrySetResult();
+        WaitForRelease();
+        return new OutlookRead<DateOnly>(AppointmentKind, Days.Where(pair => pair.Key <= today && pair.Value.Count > 0)
+            .Select(pair => pair.Key).Order().Take(1).ToList());
     }
 
     public OutlookRead<Appointment> Appointments(DateOnly day, TimeZoneInfo zone)
@@ -103,6 +149,8 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
             appointmentCalls.Add((day, zone));
         }
 
+        AppointmentsEntered.TrySetResult();
+        WaitForRelease(appointmentsOpen);
         WaitForRelease();
         if (Throws is not null)
         {
@@ -141,15 +189,39 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
         }
     }
 
-    // Waits for the gate with the release bound; past it the read fails, naming what it waited for.
-    private void WaitForRelease()
+    public OutlookRead<bool> OpenMail(string sender, DateTime receivedUtc)
     {
-        if (!open.Wait(releaseBound))
+        lock (gate)
+        {
+            openCalls.Add((sender, receivedUtc));
+        }
+
+        OpenEntered.TrySetResult();
+        WaitForRelease();
+        if (Throws is not null)
+        {
+            throw Throws;
+        }
+
+        if (OpenKind != OutlookReadKind.Ok)
+        {
+            return new OutlookRead<bool>(OpenKind);
+        }
+
+        return new OutlookRead<bool>(OutlookReadKind.Ok, OpenFound ? [true] : []);
+    }
+
+    // Waits for the gate with the release bound; past it the read fails, naming what it waited for.
+    private void WaitForRelease() => WaitForRelease(open);
+
+    private void WaitForRelease(ManualResetEventSlim latch)
+    {
+        if (!latch.Wait(releaseBound))
         {
             throw new TimeoutException($"FakeOutlookSource: Release() not called within {BoundedWait.Describe(releaseBound)}");
         }
     }
 
     /// <summary>Releases the gate, so no read stays blocked after the test; the gate itself is kept for late reads.</summary>
-    public void Dispose() => open.Set();
+    public void Dispose() => Release();
 }

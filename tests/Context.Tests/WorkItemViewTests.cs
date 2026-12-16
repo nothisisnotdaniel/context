@@ -7,7 +7,6 @@ public sealed class WorkItemViewTests : IDisposable
 
     private readonly string parent;
     private readonly string root;
-    private readonly string times;
     private readonly FakeHttpHandler http = FakeHttpHandler.Ok("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
     private readonly FakeCommitLog log = new FakeCommitLog();
 
@@ -15,7 +14,6 @@ public sealed class WorkItemViewTests : IDisposable
     {
         parent = Path.Combine(Path.GetTempPath(), "context-workitemview-" + Guid.NewGuid().ToString("N"));
         root = Path.Combine(parent, "Context");
-        times = Path.Combine(parent, "Times");
         Directory.CreateDirectory(root);
     }
 
@@ -28,14 +26,14 @@ public sealed class WorkItemViewTests : IDisposable
         }
     }
 
-    private WorkItemView Build(int item = 1234, string? timesFolder = null, IReadOnlyList<string>? repositories = null)
+    private WorkItemView Build(int item = 1234, IReadOnlyList<string>? repositories = null)
     {
         CalendarLink link = new CalendarLink(root);
         link.Set(FakeHttpHandler.Link);
         CalendarFeed feed = new CalendarFeed(root, link, http, () => Now);
         return WorkItemView.Build(
             new TagIndex(root), new NoteStore(root), new TodoStore(root), new CalendarStore(root, Zone), feed,
-            timesFolder, repositories ?? [], log, item);
+            repositories ?? [], log, item);
     }
 
     private void WriteNote(string name, string text)
@@ -64,24 +62,6 @@ public sealed class WorkItemViewTests : IDisposable
     private static string Event(string title, string start, string? location = null) =>
         $"BEGIN:VEVENT\r\nSUMMARY:{title}\r\nDTSTART{start}\r\n"
         + (location is null ? string.Empty : "LOCATION:" + location + "\r\n") + "END:VEVENT\r\n";
-
-    private void WriteDay(DateOnly day, string json)
-    {
-        Directory.CreateDirectory(times);
-        File.WriteAllText(Path.Combine(times, day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + ".json"), json);
-    }
-
-    // A day with one booking of `minutes` on `item` from 08:00, and 30 minutes on #99 after it.
-    private void WriteBooking(DateOnly day, int item, int minutes)
-    {
-        string end = new TimeOnly(8, 0).AddMinutes(minutes).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
-        string after = new TimeOnly(8, 0).AddMinutes(minutes + 30).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
-        WriteDay(day, "{\"entries\":["
-            + "{\"kind\":\"arrival\",\"time\":\"07:55\"},"
-            + $"{{\"kind\":\"checkpoint\",\"time\":\"08:00\",\"name\":\"Work\",\"workItem\":{item}}},"
-            + $"{{\"kind\":\"checkpoint\",\"time\":\"{end}\",\"name\":\"Other\",\"workItem\":99}},"
-            + $"{{\"kind\":\"leaving\",\"time\":\"{after}\"}}]}}");
-    }
 
     // 280 AC-3: every list, in its order.
     [Fact]
@@ -157,45 +137,6 @@ public sealed class WorkItemViewTests : IDisposable
         Assert.Equal(["A"], view.Notes);
         Assert.Equal(["Anna|1"], view.People.Select(p => p.Name + "|" + p.Count));
         Assert.Equal(["Plan #1234"], view.Meetings.Select(a => a.Title));
-    }
-
-    // 280 AC-4: only the item's groups, per ISO week (two days in one week give one row; a week across the year
-    // boundary is named by ISOWeek), newest first; an unreadable day file is skipped; nothing in Times changes.
-    [Fact]
-    public void Hours_PerIsoWeek_SkipsUnreadable_ChangesNothing()
-    {
-        WriteBooking(new DateOnly(2026, 11, 9), 1234, 60);
-        WriteBooking(new DateOnly(2026, 11, 10), 1234, 45);
-        WriteBooking(new DateOnly(2026, 11, 2), 99, 120);
-        // 2026-12-31 (Thursday) and 2027-01-01 (Friday) are both in ISO week 2026-W53.
-        WriteBooking(new DateOnly(2026, 12, 31), 1234, 30);
-        WriteBooking(new DateOnly(2027, 1, 1), 1234, 15);
-        WriteDay(new DateOnly(2026, 11, 11), "{ broken");
-        File.WriteAllText(Path.Combine(times, "settings.json"), "{}");
-        File.WriteAllText(Path.Combine(times, "2026-11-12.txt"), "x");
-        SortedDictionary<string, string> before = FileSnapshot.Take(times);
-
-        WorkItemView view = Build(timesFolder: times);
-
-        Assert.Equal(WorkItemTimesKind.Read, view.TimesKind);
-        Assert.Equal(
-            ["2026-W53|45", "2026-W46|105"],
-            view.Hours.Weeks.Select(w => w.Week + "|" + (int)w.Total.TotalMinutes));
-        Assert.Equal(TimeSpan.FromMinutes(150), view.Hours.Total);
-        Assert.Equal(1, view.Hours.SkippedFiles);
-        Assert.Equal(before, FileSnapshot.Take(times));
-        Assert.Equal("2027-W01", WorkItemView.WeekOf(new DateOnly(2027, 1, 4)));
-    }
-
-    // 280 AC-4: a null or missing folder is NotSetUp.
-    [Fact]
-    public void Hours_NullOrMissingFolder_NotSetUp()
-    {
-        Assert.Equal(WorkItemTimesKind.NotSetUp, Build(timesFolder: null).TimesKind);
-        WorkItemView missing = Build(timesFolder: Path.Combine(parent, "nope"));
-        Assert.Equal(WorkItemTimesKind.NotSetUp, missing.TimesKind);
-        Assert.Empty(missing.Hours.Weeks);
-        Assert.Equal(TimeSpan.Zero, missing.Hours.Total);
     }
 
     // 280 AC-5: no repositories: NotSetUp, and the log is never called.

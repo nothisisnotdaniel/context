@@ -343,7 +343,8 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     }
 
     // Job 384 AC-8: the image node view of a drawing with a URL is the img plus an "Open in Excalidraw" button whose
-    // click only asks .NET to open the source; without a URL it is the placeholder; another image is the plain img.
+    // click only asks .NET to open the source; without a URL it is the placeholder; an attachment image with a URL is
+    // the img with a "Delete image" button (job 691 AC-1).
     [Theory]
     [InlineData(".attachments/d.excalidraw", true)]
     [InlineData(".attachments/d.excalidraw", false)]
@@ -410,9 +411,14 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
 
         if (!src.EndsWith(".excalidraw", StringComparison.Ordinal))
         {
+            // Job 691: an attachment image is now the img inside span.image with its "Delete image" button.
+            Assert.Equal(("SPAN", "image"), (dom.GetProperty("tag").GetString(), dom.GetProperty("cls").GetString()));
+            JsonElement[] parts = root.GetProperty("children").EnumerateArray().ToArray();
             Assert.Equal(("IMG", "blob:drawing", "Sketch"),
-                (dom.GetProperty("tag").GetString(), dom.GetProperty("src").GetString(), dom.GetProperty("alt").GetString()));
-            Assert.Empty(root.GetProperty("children").EnumerateArray());
+                (parts[0].GetProperty("tag").GetString(), parts[0].GetProperty("src").GetString(), parts[0].GetProperty("alt").GetString()));
+            Assert.Equal(("BUTTON", "image-delete"), (parts[1].GetProperty("tag").GetString(), parts[1].GetProperty("cls").GetString()));
+            Assert.Equal(2, parts.Length);
+            Assert.Empty(root.GetProperty("calls").EnumerateArray());
             return;
         }
 
@@ -537,7 +543,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
             .ToList();
     }
 
-    // 142 AC-1, AC-2: a chip is a span the keyboard can reach, with a role that says what Enter does.
+    // 142 AC-1, AC-2: a chip is a span with a role that says what Enter does. 644 AC-3: it is no Tab stop.
     [Theory]
     [InlineData("tag", "#work", "chip tag accent", "button")]
     [InlineData("noteLink", "[[A|b]]", "chip note-link accent", "link")]
@@ -554,7 +560,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(4, attributes.Count);
         Assert.Equal(cssClass, attributes["class"]);
         Assert.Equal(raw, attributes["title"]);
-        Assert.Equal("0", attributes["tabindex"]);
+        Assert.Equal("-1", attributes["tabindex"]);
         Assert.Equal(role, attributes["role"]);
         Assert.Equal(raw, parts[2].GetString());
     }
@@ -757,7 +763,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     public void Sources_NeverSetLevelOne()
     {
         string folder = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor", "src");
-        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "schema.js", "sidebars.js", "theme.js", "todomove.js", "view.js"];
+        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "linkify-off.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "schema.js", "sidebars.js", "table.js", "theme.js", "todomove.js", "view.js"];
         Assert.Equal(files, Directory.EnumerateFiles(folder, "*.js").Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal).ToArray());
 
         foreach (string file in files)
@@ -769,6 +775,22 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
 
         Assert.Contains("level: { default: 1 }", File.ReadAllText(Path.Combine(folder, "schema.js")), StringComparison.Ordinal);
         Assert.Contains("Math.max(m[1].length, 2)", File.ReadAllText(Path.Combine(folder, "view.js")), StringComparison.Ordinal);
+    }
+
+    // 689 rework: linkify-it stays out of the bundle (build.mjs aliases it to src/linkify-off.js), so loading the bundle
+    // builds none of its large regexes; a bare URL is still plain text, as with linkify off.
+    [Fact]
+    public void Bundle_HasNoLinkifyIt_UrlStaysText()
+    {
+        string editor = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor");
+        string js = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.js"));
+        Assert.Contains("alias: { \"linkify-it\": \"./src/linkify-off.js\" }", File.ReadAllText(Path.Combine(editor, "build.mjs")), StringComparison.Ordinal);
+        Assert.DoesNotContain("src_xn", js, StringComparison.Ordinal);
+        Assert.DoesNotContain("tpl_email_fuzzy", js, StringComparison.Ordinal);
+
+        string markdown = "See https://example.com/page and www.example.com today\n";
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+        Assert.DoesNotContain("\"link\"", bundle.Call("docJson", markdown), StringComparison.Ordinal);
     }
 
     // 236 AC-1: the leading block's rows (key as written, value trimmed), the body without it, later lines kept.
@@ -955,6 +977,41 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(
             [("aliases", "A, B"), ("role", "Lead"), ("affiliation", "[[ACME]]"), ("later", "z")],
             AttributeParser.Parse(head + edited + body).Select(a => (a.Key, a.Value)));
+    }
+
+    // 656 AC-7: a first row on a note without a block ends with one blank line (LF), so the body stays its own paragraph.
+    [Fact]
+    public void EditAttributes_NewBlock_EndsWithBlankLine()
+    {
+        Assert.Equal("Status:: in review\n\n", Edit(string.Empty, "[{\"line\":-1,\"key\":\"Status\",\"value\":\"in review\"}]"));
+        Assert.Equal("a:: 1\nb::\n\n", Edit(string.Empty, Edits((-1, "a", "1"), (-1, "b", string.Empty))));
+        Assert.Equal(string.Empty, Edit(string.Empty, "[]"));
+    }
+
+    // 656 AC-7: the edited note (with a title, without one, with an empty body) parses the new row in JS and C#, keeps
+    // the body as its own paragraph and round-trips byte for byte. AC-7 as amended after round 2: a CRLF note reaches
+    // the editor as LF (the desktop mounts it with "\r\n" as "\n", Open_MountsTextAndFocuses), so the CRLF note is
+    // checked as the text the editor gets; an exact CRLF result is out of scope.
+    [Theory]
+    [InlineData("# Plan\n\nBody\n", "# Plan\n\nStatus:: in review\n\nBody\n")]
+    [InlineData("Body\n", "Status:: in review\n\nBody\n")]
+    [InlineData("# Plan\n\n", "# Plan\n\nStatus:: in review\n\n")]
+    [InlineData("# Plan\r\n\r\nBody\r\n", "# Plan\n\nStatus:: in review\n\nBody\n")]
+    public void EditAttributes_NewBlock_WholeNote(string note, string expected)
+    {
+        string markdown = note.Replace("\r\n", "\n", StringComparison.Ordinal);
+        (string head, string attrs, string body) = Split(markdown, "Plan");
+        Assert.Equal(string.Empty, attrs);
+
+        string edited = head + Edit(attrs, Edits((-1, "Status", "in review"))) + body;
+
+        Assert.Equal(expected, edited);
+        Assert.Equal([("Status", "in review")], Rows(bundle.Json($"ContextEditor.attributeRows({Js(edited)}, {Js("Plan")})")));
+        Assert.Equal([("status", "in review")], AttributeParser.Parse(edited).Select(a => (a.Key, a.Value)));
+        Assert.Equal(edited, RoundTrip(edited, "Plan"));
+        (string _, string newAttrs, string rest) = Split(edited, "Plan");
+        Assert.Equal("Status:: in review\n\n", newAttrs);
+        Assert.Equal(body, rest);
     }
 
     private (string Head, string Attrs, string Body) Split(string markdown, string name)
@@ -2032,6 +2089,11 @@ public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposabl
     [InlineData("- a⟦\n", "Tab", "- a\n")]
     [InlineData("- a\n  - b\n  - c⟦\n", "Tab", "- a\n  - b\n    - c\n")]
     [InlineData("- a⟦\n- b\n", "Shift-Tab", "- a\n- b\n")]
+    // 644 AC-1, AC-2: the same on notes with chips (mention, tag, note link).
+    [InlineData("- @[Ann]\n- a @[Ann]\n- b⟦\n", "Tab", "- @[Ann]\n- a @[Ann]\n  - b\n")]
+    [InlineData("- a @[Ann] #work\n  - b [[N]]⟦\n", "Shift-Tab", "- a @[Ann] #work\n- b [[N]]\n")]
+    [InlineData("- a⟦ @[Ann]\n- b\n", "Tab", "- a @[Ann]\n- b\n")]
+    [InlineData("- a @[Ann]⟦\n- b\n", "Shift-Tab", "- a @[Ann]\n- b\n")]
     public void Tab_MovesTheSubtree(string markdown, string key, string expected)
     {
         KeyResult result = Keys(markdown, key);
@@ -2172,17 +2234,10 @@ public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposabl
     public void DailyNote_AfterCloseDayAndStandup_IsAnOutlineBody()
     {
         DateOnly day = new DateOnly(2026, 11, 14);
-        string times = Path.Combine(parent, "Times");
-        Directory.CreateDirectory(times);
-        File.WriteAllText(
-            Path.Combine(times, "2026-11-14.json"),
-            "{\"entries\":[{\"kind\":\"arrival\",\"time\":\"08:00\"},"
-            + "{\"kind\":\"checkpoint\",\"time\":\"08:00\",\"name\":\"A\",\"workItem\":12},"
-            + "{\"kind\":\"leaving\",\"time\":\"12:00\"}]}");
         DateTime clock = new DateTime(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc);
         TodoStore todos = new TodoStore(root, () => clock = clock.AddMinutes(1));
         CalendarStore calendar = new CalendarStore(root, TimeZoneInfo.Utc);
-        DayEnd dayEnd = new DayEnd(new NoteStore(root), todos, calendar, null, times, null);
+        DayEnd dayEnd = new DayEnd(new NoteStore(root), todos, calendar, null);
         DailyNote.Ensure(new NoteStore(root), day, () => DailyNote.Compose(todos, calendar, null, day));
         todos.Add("Task", day);
 
@@ -2190,7 +2245,7 @@ public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposabl
         Assert.Equal(DayEndKind.Done, dayEnd.RefreshStandup(day, TimeZoneInfo.Utc).Kind);
 
         string text = File.ReadAllText(Path.Combine(root, "2026-11-14.md"));
-        Assert.Contains("- ## Worked\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Worked", text, StringComparison.Ordinal);
         Assert.Contains("- ## Moved to tomorrow\n  - Task\n", text, StringComparison.Ordinal);
         Assert.Contains("- ## Standup\n", text, StringComparison.Ordinal);
         AssertOutline(text, "2026-11-14");
@@ -2332,6 +2387,219 @@ public sealed class ForwardDeleteBundleTests : IClassFixture<EditorBundle>
 
     private JsonDocument Sequence(string hook, string markdown, params string[] keys) =>
         JsonDocument.Parse(bundle.Json($"ContextEditor.{hook}({Js(markdown)}, {JsonSerializer.Serialize(keys)})"));
+
+    private static string Js(string text) => JsonSerializer.Serialize(text);
+}
+
+/// <summary>
+/// Job 644: on notes with chips, Tab and Shift-Tab only indent and outdent (never left to the browser outside a code
+/// block after Esc), and Enter on a node-selected chip opens it.
+/// </summary>
+public sealed class ChipTabBundleTests : IClassFixture<EditorBundle>
+{
+    private readonly EditorBundle bundle;
+
+    public ChipTabBundleTests(EditorBundle bundle)
+    {
+        this.bundle = bundle;
+    }
+
+    // AC-1: Tab sinks "- b" under "- a @[Ann]"; Shift-Tab lifts it back.
+    [Fact]
+    public void Tab_OnNoteWithMentions_SinksAndLifts()
+    {
+        const string Note = "@[Ann]\n\n- a @[Ann]\n- ⟦b";
+
+        Assert.Equal("@[Ann]\n\n- a @[Ann]\n  - b", Keys(Note, "Tab").Markdown);
+        KeyResult back = Keys(Note, "Tab", "Shift-Tab");
+        Assert.Equal([true, true], back.Handled);
+        Assert.Equal("@[Ann]\n\n- a @[Ann]\n- b", back.Markdown);
+    }
+
+    // AC-2: where nothing can move, the key changes no text and is handled, so focus never moves on to a chip.
+    [Theory]
+    [InlineData("- ⟦a @[Ann]\n- b", "Tab")]
+    [InlineData("⟦x @[Ann] #work [[N]]", "Tab")]
+    [InlineData("⟦x @[Ann] #work [[N]]", "Shift-Tab")]
+    [InlineData("- a @[Ann]⟦\n- b", "Shift-Tab")]
+    public void Tab_WhereNothingMoves_IsHandledAndChangesNothing(string markdown, string key)
+    {
+        KeyResult result = Keys(markdown, key);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), result.Markdown);
+    }
+
+    // AC-4: Enter with a chip node-selected opens it (the .NET call with its raw text) and changes no text, in a page
+    // and in an outline note.
+    [Theory]
+    [InlineData("x⟦ @[Ann] y", "OnPerson", "@[Ann]", false)]
+    [InlineData("x⟦ #work y", "OnTag", "#work", false)]
+    [InlineData("x⟦ [[N]] y", "OnLink", "[[N]]", false)]
+    [InlineData("- x⟦ @[Ann] y\n", "OnPerson", "@[Ann]", true)]
+    [InlineData("- x⟦ #work y\n", "OnTag", "#work", true)]
+    public void Enter_OnSelectedChip_OpensIt(string markdown, string method, string raw, bool outline)
+    {
+        ChipKey result = ChipKeys(markdown, "Enter", true, outline);
+
+        Assert.True(result.Handled);
+        Assert.Equal([(method, raw)], result.Calls);
+        Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), result.Markdown);
+    }
+
+    // AC-4: with a text selection (a caret in front of the chip), Enter does what it did before and opens nothing.
+    [Fact]
+    public void Enter_WithTextSelection_SplitsAsBefore()
+    {
+        const string Note = "x⟦ @[Ann] y";
+        ChipKey result = ChipKeys(Note, "Enter", false, false);
+        string before = JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.commandMarkdown({Js(Note)}, \"Enter\")"))!;
+
+        Assert.True(result.Handled);
+        Assert.Empty(result.Calls);
+        Assert.Equal(before, result.Markdown);
+        Assert.NotEqual("x @[Ann] y", result.Markdown);
+    }
+
+    // AC-4: a node-selected chip turns only Enter into an open; Tab there is still the indent key.
+    [Fact]
+    public void Tab_OnSelectedChip_OpensNothing()
+    {
+        ChipKey result = ChipKeys("- a\n- b⟦ @[Ann]", "Tab", true, false);
+
+        Assert.True(result.Handled);
+        Assert.Empty(result.Calls);
+        Assert.Equal("- a\n  - b @[Ann]", result.Markdown);
+    }
+
+    // AC-6: a click on a chip still opens it; a click on text opens nothing.
+    [Theory]
+    [InlineData("x⟦ @[Ann]", "OnPerson", "@[Ann]")]
+    [InlineData("x⟦ #work", "OnTag", "#work")]
+    [InlineData("x⟦ [[N]]", "OnLink", "[[N]]")]
+    public void Click_OnChip_OpensIt(string markdown, string method, string raw)
+    {
+        using JsonDocument doc = JsonDocument.Parse(
+            JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.clickedChipJson({Js(markdown)})"))!);
+
+        Assert.True(doc.RootElement.GetProperty("opened").GetBoolean());
+        Assert.Equal([(method, raw)], Calls(doc.RootElement));
+        using JsonDocument text = JsonDocument.Parse(
+            JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.clickedChipJson({Js("x @[Ann] ⟦y")})"))!);
+        Assert.False(text.RootElement.GetProperty("opened").GetBoolean());
+        Assert.Empty(Calls(text.RootElement));
+    }
+
+    private sealed record KeyResult(List<bool> Handled, string Markdown);
+
+    private sealed record ChipKey(bool Handled, List<(string, string)> Calls, string Markdown);
+
+    private KeyResult Keys(string markdown, params string[] keys)
+    {
+        using JsonDocument doc = JsonDocument.Parse(bundle.Json(
+            $"ContextEditor.keySequenceMarkdown({Js(markdown)}, {JsonSerializer.Serialize(keys)})"));
+        JsonElement result = doc.RootElement;
+        return new KeyResult(
+            result.GetProperty("handled").EnumerateArray().Select(e => e.GetBoolean()).ToList(),
+            result.GetProperty("markdown").GetString()!);
+    }
+
+    // 681 AC-8: the selected text for the search shortcut keeps block breaks as spaces; a collapsed selection gives "".
+    [Theory]
+    [InlineData("a\u27e6b\n\nc\u27e7d\n", "b c")]
+    [InlineData("one \u27e6two three\u27e7 four\n", "two three")]
+    [InlineData("- \u27e6x\n- y\u27e7\n", "x y")]
+    [InlineData("a\u27e6bc\n", "")]
+    public void SelectedTextFor_BlockBreaksAsSpaces(string markdown, string expected) =>
+        Assert.Equal(expected, bundle.Call("selectedTextFor", markdown));
+
+    // 681 (review-security nit 1): a long selection is cut to 1000 chars in the bundle, after leading whitespace and
+    // whitespace runs became one space.
+    [Fact]
+    public void SelectedTextFor_LongSelection_CutTo1000()
+    {
+        string spaced = "a\u27e6" + new string(' ', 1500) + "x" + string.Concat(Enumerable.Repeat("y  ", 1000)) + "\u27e7\n";
+        string cut = bundle.Call("selectedTextFor", spaced);
+        Assert.Equal(1000, cut.Length);
+        Assert.StartsWith("xy y y ", cut, StringComparison.Ordinal);
+        Assert.Equal(new string('z', 1000), bundle.Call("selectedTextFor", "\u27e6" + new string('z', 3000) + "\u27e7\n"));
+    }
+
+    private ChipKey ChipKeys(string markdown, string key, bool nodeSelected, bool outline)
+    {
+        string call = $"ContextEditor.chipKeyJson({Js(markdown)}, {Js(key)}, {Bool(nodeSelected)}, {Bool(outline)})";
+        using JsonDocument doc = JsonDocument.Parse(JsonSerializer.Deserialize<string>(bundle.Json(call))!);
+        JsonElement result = doc.RootElement;
+        return new ChipKey(result.GetProperty("handled").GetBoolean(), Calls(result), result.GetProperty("markdown").GetString()!);
+    }
+
+    private static List<(string, string)> Calls(JsonElement result) =>
+        result.GetProperty("calls").EnumerateArray().Select(c => (c[0].GetString()!, c[1].GetString()!)).ToList();
+
+    // 683 AC-7: the page function and its hook exist in the bundle.
+    [Fact]
+    public void Bundle_HasLineFunctions()
+    {
+        Assert.Equal("[\"function\",\"function\"]", bundle.Json(
+            "[typeof ContextEditor.scrollToLine, typeof ContextEditor.lineBlockText]"));
+    }
+
+    // 683 AC-7: a line gives the text of the paragraph, heading or list item that starts on it; a blank line, or a line
+    // inside a block after its first, gives the next block's text.
+    [Theory]
+    [InlineData(1, "Plan")]
+    [InlineData(2, "call Bob")]
+    [InlineData(3, "call Bob")]
+    [InlineData(4, "first\nsecond")]
+    [InlineData(5, "first\nsecond")]
+    [InlineData(6, "after")]
+    [InlineData(8, "after")]
+    [InlineData(9, "code")]
+    [InlineData(10, "code")]
+    public void LineBlockText_GivesBlockOnOrAfterLine(int line, string expected)
+    {
+        string markdown = "# Plan\n\n- GLATER call Bob\n\nfirst\nsecond\n\nafter\n\n```\ncode\n```\n";
+
+        Assert.Equal(Js(expected), bundle.Json($"ContextEditor.lineBlockText({Js(markdown)}, {line})"));
+    }
+
+    // 683 AC-7: a line past the last block's start, 0, a negative or a non-integer line gives null.
+    [Theory]
+    [InlineData("4")]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("1.5")]
+    [InlineData("\"2\"")]
+    [InlineData("null")]
+    public void LineBlockText_NoBlock_Null(string line)
+    {
+        Assert.Equal("null", bundle.Json($"ContextEditor.lineBlockText({Js("# Plan\n\nfirst\n\n")}, {line})"));
+    }
+
+    // 683 AC-7: for a note with a heading, a blank line and a todo, the todo's line as NoteTodoParser reports it gives
+    // the todo's block.
+    [Fact]
+    public void LineBlockText_NoteTodoLine_GivesTodoBlock()
+    {
+        string markdown = "# Plan\n\n- GLATER call Bob\n";
+        ParsedNoteTodo todo = Assert.Single(NoteTodoParser.Parse(markdown));
+
+        Assert.Equal(3, todo.Line);
+        Assert.Equal(Js("call Bob"), bundle.Json($"ContextEditor.lineBlockText({Js(markdown)}, {todo.Line})"));
+    }
+
+    // 683 AC-7: attribute lines at the top are counted, an empty list item is a block of its own.
+    [Fact]
+    public void LineBlockText_AttributesAndEmptyItem_Counted()
+    {
+        string markdown = "type:: project\n\n- \n- second\n";
+
+        Assert.Equal(Js(""), bundle.Json($"ContextEditor.lineBlockText({Js(markdown)}, 3)"));
+        Assert.Equal(Js(""), bundle.Json($"ContextEditor.lineBlockText({Js(markdown)}, 1)"));
+        Assert.Equal(Js("second"), bundle.Json($"ContextEditor.lineBlockText({Js(markdown)}, 4)"));
+    }
+
+    private static string Bool(bool value) => value ? "true" : "false";
 
     private static string Js(string text) => JsonSerializer.Serialize(text);
 }

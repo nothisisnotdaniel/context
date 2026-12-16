@@ -82,3 +82,45 @@ internal sealed record SidebarLayout(int LeftWidth, bool LeftCollapsed, int Righ
     public SidebarLayout EdgeMoved(SidebarSide side, int delta) =>
         WithWidth(side, side == SidebarSide.Left ? Width(side) + delta : Width(side) - delta);
 }
+
+/// <summary>
+/// One foldable section of the left notes sidebar (job 696), stored in <c>settings.json</c> as
+/// <c>"sidebarFolds":["saved-searches","pinned","recent"]</c> (the folded ones only).
+/// </summary>
+internal enum SidebarSection
+{
+    /// <summary>The saved searches; stored as <c>saved-searches</c>.</summary>
+    SavedSearches,
+
+    /// <summary>The pinned notes; stored as <c>pinned</c>.</summary>
+    Pinned,
+
+    /// <summary>The recent notes; stored as <c>recent</c>.</summary>
+    Recent,
+}
+
+/// <summary>The stored ids of <see cref="SidebarSection"/> (job 696).</summary>
+internal static class SidebarSections
+{
+    /// <summary>Every section, in sidebar order.</summary>
+    public static IReadOnlyList<SidebarSection> All { get; } =
+        [SidebarSection.SavedSearches, SidebarSection.Pinned, SidebarSection.Recent];
+
+    /// <summary>The id <paramref name="section"/> is stored as.</summary>
+    public static string Stored(SidebarSection section) => section switch
+    {
+        SidebarSection.SavedSearches => "saved-searches",
+        SidebarSection.Pinned => "pinned",
+        SidebarSection.Recent => "recent",
+        _ => throw new ArgumentOutOfRangeException(nameof(section)),
+    };
+
+    /// <summary>The section stored as <paramref name="id"/> (exact, ordinal), or null for any other text.</summary>
+    public static SidebarSection? Parse(string? id) => id switch
+    {
+        "saved-searches" => SidebarSection.SavedSearches,
+        "pinned" => SidebarSection.Pinned,
+        "recent" => SidebarSection.Recent,
+        _ => null,
+    };
+}

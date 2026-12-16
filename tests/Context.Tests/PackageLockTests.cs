@@ -14,6 +14,10 @@ public sealed partial class PackageLockTests : IDisposable
 {
     private const string Tfm = "net10.0";
 
+    // Job 583: the desktop app's Windows framework as the lock file names it (NuGet drops the trailing ".0").
+    private const string WindowsTfm = "net10.0-windows10.0.19041";
+    private const string AppSdkPackage = "Microsoft.WindowsAppSDK.InteractiveExperiences";
+
     // GHSA-rqwp-67g9-2w53 (NU1903): Microsoft.Extensions.Validation below 10.0.16 is vulnerable (job 591).
     private const string ValidationPackage = "Microsoft.Extensions.Validation";
 
@@ -75,30 +79,74 @@ public sealed partial class PackageLockTests : IDisposable
         Assert.Equal(JsonValueKind.Object, lockFile.RootElement.GetProperty("dependencies").GetProperty(Tfm).ValueKind);
     }
 
-    // AC-3
+    // AC-3; job 583: each target framework of the lock file is checked against the references for that framework (a
+    // reference in an ItemGroup with a TargetFramework condition counts only for the frameworks the condition takes).
     [Theory]
     [MemberData(nameof(Projects))]
     public void EveryPackageReference_IsADirectLockEntry_AndNothingElseIs(string project)
     {
-        Dictionary<string, string> references = XDocument.Load(project).Descendants("PackageReference")
-            .ToDictionary(element => element.Attribute("Include")!.Value, element => element.Attribute("Version")!.Value);
+        XElement[] elements = [.. XDocument.Load(project).Descendants("PackageReference")];
 
         using JsonDocument lockFile = JsonDocument.Parse(File.ReadAllText(LockPath(project)));
-        JsonElement net10 = lockFile.RootElement.GetProperty("dependencies").GetProperty(Tfm);
+        JsonProperty[] frameworks = [.. lockFile.RootElement.GetProperty("dependencies").EnumerateObject()
+            .Where(target => !target.Name.Contains('/', StringComparison.Ordinal))];
+        Assert.Contains(frameworks, target => target.Name == Tfm);
 
-        foreach ((string name, string version) in references)
+        foreach (JsonProperty framework in frameworks)
         {
-            Assert.True(net10.TryGetProperty(name, out JsonElement entry), name + " missing in " + LockPath(project));
-            Assert.Equal("Direct", entry.GetProperty("type").GetString());
-            Assert.Equal("[" + version + ", )", entry.GetProperty("requested").GetString());
-            Assert.Equal(version, entry.GetProperty("resolved").GetString());
+            Dictionary<string, string> references = elements
+                .Where(element => AppliesTo(element, framework.Name))
+                .ToDictionary(element => element.Attribute("Include")!.Value, element => element.Attribute("Version")!.Value);
+            JsonElement target = framework.Value;
+
+            foreach ((string name, string version) in references)
+            {
+                Assert.True(
+                    target.TryGetProperty(name, out JsonElement entry),
+                    name + " missing for " + framework.Name + " in " + LockPath(project));
+                Assert.Equal("Direct", entry.GetProperty("type").GetString());
+                Assert.Equal("[" + version + ", )", entry.GetProperty("requested").GetString());
+                Assert.Equal(version, entry.GetProperty("resolved").GetString());
+            }
+
+            string[] direct = [.. target.EnumerateObject()
+                .Where(entry => entry.Value.GetProperty("type").GetString() == "Direct")
+                .Select(entry => entry.Name)
+                .Order(StringComparer.Ordinal)];
+            Assert.Equal([.. references.Keys.Order(StringComparer.Ordinal)], direct);
+        }
+    }
+
+    // Job 583 AC-1: the desktop app is locked for macOS (net10.0) and for its Windows framework, whose App SDK package
+    // is locked there only.
+    [Fact]
+    public void DesktopLockFile_HasBothTargetFrameworks()
+    {
+        string project = Path.Combine(RepoRoot(), "src", "Context.Desktop", "Context.Desktop.csproj");
+        using JsonDocument lockFile = JsonDocument.Parse(File.ReadAllText(LockPath(project)));
+        JsonElement dependencies = lockFile.RootElement.GetProperty("dependencies");
+
+        Assert.True(dependencies.TryGetProperty(WindowsTfm, out JsonElement windows), "no " + WindowsTfm + " target");
+        Assert.Equal("Direct", windows.GetProperty(AppSdkPackage).GetProperty("type").GetString());
+        Assert.False(dependencies.GetProperty(Tfm).TryGetProperty(AppSdkPackage, out _), AppSdkPackage + " in " + Tfm);
+    }
+
+    // AppliesTo with every condition form the csproj files use.
+    [Theory]
+    [InlineData("", "net10.0", true)]
+    [InlineData("'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'", "net10.0-windows10.0.19041", true)]
+    [InlineData("'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'", "net10.0", false)]
+    [InlineData("'$(TargetFramework)' != 'net10.0-windows10.0.19041.0'", "net10.0", true)]
+    [InlineData("'$(TargetFramework)' != 'net10.0-windows10.0.19041.0'", "net10.0-windows10.0.19041", false)]
+    public void AppliesTo_ReadsTargetFrameworkConditions(string condition, string framework, bool expected)
+    {
+        XElement group = new("ItemGroup", new XElement("PackageReference"));
+        if (condition.Length > 0)
+        {
+            group.SetAttributeValue("Condition", condition);
         }
 
-        string[] direct = [.. net10.EnumerateObject()
-            .Where(entry => entry.Value.GetProperty("type").GetString() == "Direct")
-            .Select(entry => entry.Name)
-            .Order(StringComparer.Ordinal)];
-        Assert.Equal([.. references.Keys.Order(StringComparer.Ordinal)], direct);
+        Assert.Equal(expected, AppliesTo(group.Elements().Single(), framework));
     }
 
     // AC-4
@@ -124,7 +172,7 @@ public sealed partial class PackageLockTests : IDisposable
             }
         }
 
-        // Context.csproj has no package of its own but still gets the SDK's and Core's packages.
+        // Every app lock file has package entries (Context.csproj's own MCP SDK, the desktop's WebView packages).
         Assert.True(packages > 0, "no package entries in " + LockPath(project));
     }
 
@@ -397,6 +445,28 @@ public sealed partial class PackageLockTests : IDisposable
             .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(RepoRoot(), folder), "*.csproj", SearchOption.AllDirectories))
             .Where(path => !path.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "node_modules"))
             .Order(StringComparer.Ordinal);
+
+    // Whether a PackageReference counts for a lock file framework: true without a Condition on it or its ItemGroup,
+    // otherwise by its '$(TargetFramework)' == or != test (the lock file name may lack the TFM's trailing ".0").
+    private static bool AppliesTo(XElement reference, string framework)
+    {
+        string? condition = reference.AncestorsAndSelf()
+            .Select(element => element.Attribute("Condition")?.Value)
+            .FirstOrDefault(value => value is not null);
+        if (condition is null)
+        {
+            return true;
+        }
+
+        Match match = FrameworkCondition().Match(condition);
+        Assert.True(match.Success, "unreadable PackageReference condition: " + condition);
+        string tfm = match.Groups[2].Value;
+        bool same = tfm == framework || tfm == framework + ".0";
+        return match.Groups[1].Value == "==" ? same : !same;
+    }
+
+    [GeneratedRegex(@"^\s*'\$\(TargetFramework\)'\s*(==|!=)\s*'([^']+)'\s*$")]
+    private static partial Regex FrameworkCondition();
 
     private static string LockPath(string project) => Path.Combine(Path.GetDirectoryName(project)!, "packages.lock.json");
 

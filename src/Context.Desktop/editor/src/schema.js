@@ -8,10 +8,13 @@ const chips = {
   mention: { name: "mention", role: "link" },
 };
 
-/** The toDOM spec of a chip (kind "tag", "noteLink" or "mention"): a span the keyboard can reach, with raw as its text. */
+/**
+ * The toDOM spec of a chip (kind "tag", "noteLink" or "mention"): a span with raw as its text. A click can focus it, but
+ * it is no Tab stop (job 644: Tab indents); the keyboard opens it with Enter while it is node-selected.
+ */
 export function chipDom(kind, raw) {
   const chip = chips[kind];
-  return ["span", { class: "chip " + chip.name + " accent", title: raw, tabindex: "0", role: chip.role }, raw];
+  return ["span", { class: "chip " + chip.name + " accent", title: raw, tabindex: "-1", role: chip.role }, raw];
 }
 
 /**
@@ -154,6 +157,11 @@ export const schema = new Schema({
     strong: {
       parseDOM: [{ tag: "strong" }, { tag: "b" }],
       toDOM() { return ["strong"]; },
+    },
+    // Job 686: ~~text~~, drawn crossed out by the browser's own <s> (no attribute, no inline style).
+    strikethrough: {
+      parseDOM: [{ tag: "s" }, { tag: "del" }, { tag: "strike" }],
+      toDOM() { return ["s"]; },
     },
     // Rendered without a live href: a span with the address in its title. Job 354: raw is the link's source as
     // written ([text](dest) or <url>), dest what stood between its parentheses, sig and inner what its text looked like

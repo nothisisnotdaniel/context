@@ -103,6 +103,8 @@ Read this before you change how notes, subpages, templates, attachments or todos
     `0600` temp file in the folder, then a no-overwrite move, never touching the note or `context.db`.
     An import (job 597, `DesktopActions.ImportNote`) stores each local image its file references through `Add` (see
     [desktop-pages.md](desktop-pages.md#import-and-export)).
+    A LogSeq graph import (job 662, `LogseqImport.ImportGraph`) stores the files its pages link inside the graph's
+    `assets/` folder the same way (see [desktop-pages.md](desktop-pages.md#logseq-import)).
     `TryResolve(note, src)` accepts only `.attachments/<stored name>`, a regular file inside the root, no link, at
     most `MaxBytes`, passing `Sniff`. `ImageSources(text)` (at most 20) and `LinkedNames(text)` (ordinal, followed
     by `)` or a space, code included) never read files; both look only `MaxScannedName` (111, `MaxExtensionLength` 10 for `excalidraw`) characters past each
@@ -121,6 +123,28 @@ Read this before you change how notes, subpages, templates, attachments or todos
     (never throws). `DesktopActions.AttachFiles(name, count, files)` (one line per file in `ActionResult.Attached`,
     more than 10: `Drop at most 10 files.`; sensitive: `Attachments can't be added to a sensitive note.`, no key-store
     call) and `OpenAttachment(name, src)` (a `TryResolve` PDF to the launcher; a drawing (`NoteAttachments.IsDrawingSrc`) only when the plain note's text lists it in `DrawingSources` and it resolves as `Excalidraw`; else `Can't open <name>.`).
+    **Deleting an image** (job 691): the editor (`view.js` `imageView`) draws an attachment image with a URL (`src`
+    `^\.attachments\/[^/\\]+$`, not a drawing) as `span.image` with the `img` and `button.image-delete` `Delete image`
+    (`aria-label` `Delete <alt>` or `Delete image`), which `editor.css` shows only while the image is node-selected
+    (`selectNode`/`deselectNode` toggle `selected`); a placeholder, a drawing and any other image render as before.
+    The button, or Delete on the node-selected image, only calls `OnDeleteImage(src, pos)` (no transaction);
+    `EditorInterop` raises `ImageDeleteAsked`, `NoteEditor.OnDeleteImage` passes it on for a plain note, and `Main`
+    asks `Delete image <name>?` (`The link leaves the note. The file is deleted only when no other note or kept
+    version uses it.`, `Delete`/Cancel; Cancel or Esc changes nothing). On confirm `NoteEditor.RemoveImageAsync` calls
+    `ContextEditor.removeImage(element, src, pos)`, which removes the node in one undoable transaction only while it
+    is still that image (else red `The image changed. Nothing was deleted.`); then `SaveFirstAsync` (a failed save
+    keeps the file) and `DesktopActions.DeleteImage(name, src, confirmed)` (Refused without a confirmation). Its
+    `NoteAttachments.DeleteUnused(note, src)` (never throws) deletes the file only when `TryResolve` accepts it as an
+    image of a plain note and the note's saved text and every kept plain version of each `.md` note in its level
+    (itself included) lack the name ignoring case, with no sensitive note at the top level for a top-level note:
+    Done `Deleted <name>.`, then `.attachments` goes when empty. A user keeps it: Done `The image is removed. Its
+    file stays because another note or a kept version uses it.` Anything it can't check (a refused source, a
+    sensitive note, an unreadable or oversized sibling or version, an I/O failure; no key-store call) keeps it: Done
+    `The image is removed. Its file could not be checked, so it stays.` A journal-bound note's file goes through
+    `DiscardUnlinked` and the edit's commit; any other only as a regular stored-shape file, never through a link.
+    A save keeps the previous text, still linking the image, as a version unless one was kept within
+    `AutoVersionGap`, so the file often stays until that version is gone. Test hooks `imageKeyJson`,
+    `removedImageJson`.
     **Pasted pictures** (job 435): `DesktopActions.PasteImages(name, count, files)` has `AttachFiles`' rules (shared `AttachEach`) but names each file `paste-yyyyMMdd-HHmmss.<ext>` from `localNow` (clash `-2`.. through `Add`), `<ext>` from the sniffed bytes (`png`, `jpg`, `gif`, `webp`; anything else, SVG and PDF included, `AttachUnsupportedText`), never the clipboard's name; `EditorInterop.OnPasteImages` raises only `ImagesPasted`, `NoteEditor.OnPasteImages`, `Main.AttachPasted` then `ShowAttachedAsync`.
     **Drawings** (job 384, `ExcalidrawSvg.cs`): `NoteAttachments.DrawingSources(text)` is `ImageSources`' scan for `.excalidraw` sources (at most `MaxInlineDrawings` 20; `ImageSources` never holds one). `ExcalidrawSvg.Render(bytes)` (pure, never throws) draws the non-deleted `rectangle`, `ellipse`, `diamond`, `line`, `arrow` (fixed head), `freedraw` and `text` elements in order (fields `x y width height angle points strokeColor backgroundColor strokeWidth opacity text fontSize textAlign`; any other type, `files` and frames skipped; viewBox = bounds + 10), writing only `svg g rect ellipse polygon polyline path text tspan`, no `href`/`style`/`on*`, colours only `#rgb`/`#rrggbb`/`#rrggbbaa` or 1-20 lower-case letters (else stroke `#1e1e1e`, fill `none`), numbers finite and clamped to ±1e6 (else the element is skipped), arrowheads inside the bounds, text XML-escaped (controls dropped; a lone surrogate escape skips the element); `null` for bad JSON, depth over 64, no `elements` array, over 5000 elements, 5000 points in one or 100,000 in all, or an SVG over 5,000,000 chars. `DesktopState.InlineImages` adds each rendering drawing as `image/svg+xml`; `AttachFiles` inserts a rendering drawing as an image of its SVG, else a plain link. The editor (`view.js` `isDrawingSrc`, `^\.attachments\/[^/\\]+\.excalidraw$`) draws a drawing with a URL as `span.drawing` with the `img` and `button.drawing-open` `Open in Excalidraw` (`aria-label` `Open <alt> in Excalidraw`), whose click only calls `OnAttachment(src)` (no transaction); test hooks `isDrawingSrc`, `imageViewTest(editor)`. Context never writes a drawing file; it is redrawn when the note is reopened. The page
     makes one `OnDrop(count, files)` call per drop, gets `insertAttachment` per stored file and shows images from
@@ -153,26 +177,27 @@ Read this before you change how notes, subpages, templates, attachments or todos
     drops the ids gets the same ids written again on the next start. `Complete(Guid id)`
     sets `Done` from the clock on that open todo in one read and write and returns it, or returns `null` and writes
     nothing (unknown id or already done). Done todos are never shown, reopened or pruned anywhere but the person page.
-    **Archive** (job 361): every write (`Add`, `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `Migrate` when it writes)
-    moves each todo with `Done < utcNow - ArchiveAfter` (30 days, strictly) into `<root>/todos-archive.json`
-    (`ArchiveFileName`, `ArchivePath`; same JSON format; an id already there is replaced in place, else appended; a
-    missing archive is created). The archive is written first (temp + move, `PrivateFile`), then `todos.json`; a failed
-    archive write keeps those todos in `todos.json` and the action succeeds; a failed `todos.json` write throws as
-    before (the todo is then in both files). A write with nothing to move never touches the archive. An archive that
-    can't be read, is over `MaxArchiveBytes` (20 MB, through `BoundedFile`), or has an entry without a valid `done` is
-    never written and nothing moves; neither is a merged archive that would be over the cap. `ListAllDone(out
-    archiveUnreadable)` gives both files' done todos in `ListDone` order (then `todos.json` before the archive), a
-    todo in both once as its `todos.json` copy; a bad archive gives only `todos.json`'s and sets the flag. `ListDone`
-    stays `todos.json` only, so `context todos`, current, review, standup, the done log and search never read the
-    archive. `BeforeWrite` (internal init, the target path) is the test hook. `DataWatcher.IsRelevant` includes it.
-    **Write lock** (job 614): every writer (`Add`, both `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `Migrate`)
-    holds `<root>/.todos.lock` (`LockFileName`, `LockPath`; `PrivateFile.OpenLock`, `FileShare.None`, `0600` off
-    Windows, never written or deleted) from its read through its last write, archive included, and releases it in a
-    `finally`, so writers in any process or store instance take turns, each on the latest list. `Add` creates the
-    root first; the other writers lock only when the root exists (a missing root still lists empty and creates
-    nothing). Reads (`List`, `ListDone`, `ListAllDone`, `DueReminders`) take no lock. A held lock is tried
-    `LockAttempts` (100) times, `LockRetry` (50 ms) apart (about 5 s; `WaitForLock`, internal init, is the test hook,
-    default `Thread.Sleep`), then the writer throws `TodoStoreBusyException` (`IOException`, not a
+    **Archive** (job 361): every write (`Add`, `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `SetActive`,
+    `SetPriority`, `Migrate` when it writes) moves each todo with `Done < utcNow - ArchiveAfter` (30 days, strictly)
+    into `<root>/todos-archive.json` (`ArchiveFileName`, `ArchivePath`; same JSON format; an id already there is
+    replaced in place, else appended; a missing archive is created). The archive is written first (temp + move,
+    `PrivateFile`), then `todos.json`; a failed archive write keeps those todos in `todos.json` and the action
+    succeeds; a failed `todos.json` write throws as before (the todo is then in both files). A write with nothing to
+    move never touches the archive. An archive that can't be read, is over `MaxArchiveBytes` (20 MB, through
+    `BoundedFile`), or has an entry without a valid `done` is never written and nothing moves; neither is a merged
+    archive that would be over the cap. `ListAllDone(out archiveUnreadable)` gives both files' done todos in
+    `ListDone` order (then `todos.json` before the archive), a todo in both once as its `todos.json` copy; a bad
+    archive gives only `todos.json`'s and sets the flag. `ListDone` stays `todos.json` only, so `context todos`,
+    current, review, standup, the done log and search never read the archive. `BeforeWrite` (internal init, the target
+    path) is the test hook. `DataWatcher.IsRelevant` includes it.
+    **Write lock** (job 614): every writer (`Add`, both `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `SetActive`,
+    `SetPriority`, `Migrate`) holds `<root>/.todos.lock` (`LockFileName`, `LockPath`; `PrivateFile.OpenLock`,
+    `FileShare.None`, `0600` off Windows, never written or deleted) from its read through its last write, archive
+    included, and releases it in a `finally`, so writers in any process or store instance take turns, each on the
+    latest list. `Add` creates the root first; the other writers lock only when the root exists (a missing root still
+    lists empty and creates nothing). Reads (`List`, `ListDone`, `ListAllDone`, `DueReminders`) take no lock. A held
+    lock is tried `LockAttempts` (100) times, `LockRetry` (50 ms) apart (about 5 s; `WaitForLock`, internal init, is
+    the test hook, default `Thread.Sleep`), then the writer throws `TodoStoreBusyException` (`IOException`, not a
     `TodoStoreException`, message `todos.json is busy.`) having written nothing; `Migrate` returns `false` instead.
     Callers report it as a failed write (`DayEnd` `WriteFailed`, CLI `Can't write todos.json.`). The lock is advisory
     and dies with its process; `DataWatcher.IsRelevant` ignores it.
@@ -202,6 +227,17 @@ Read this before you change how notes, subpages, templates, attachments or todos
     days from `link.Day` (or today, when later) through `link.Day + MaxSearchDays` (100) and returns the earliest
     appointment with the Uid starting after both `link.Start` and `localNow` on the first day that has one, else `null`;
     `Missing(link, appointmentsOfDay)`. The Uid is never shown; an older build drops `meeting` on its next write.
+    **Status and priority** (job 657, `TodoPriority.cs`): `TodoItem.Active` (`bool`) is stored after `meeting` as the
+    optional `"status":"active"` (`ActiveStatus`) and `TodoItem.Priority` (`TodoPriority?`: `High`, `Low`; `null` is
+    normal) after it as `"priority":"high"` or `"low"` (`Stored()`; `Label()` gives `High`/`Low`), each only when set,
+    so a list without them has the same bytes as before; neither is part of `DerivedId`. A JSON `null` reads as absent;
+    any other `status` than `"active"` or `priority` than exactly `"high"`/`"low"` (`TryParseStored`; `"Active"`,
+    `"normal"`, `42`, `{}`) makes the file unreadable. `SetActive(id, active)` and `SetPriority(id, priority)` change
+    one open todo in one locked read and write and return it; an unknown or done id returns `null` and writes nothing,
+    and the same value returns the todo without a write. `MarkNotified`, `MoveDue`, `Tie`, `Migrate` and the archive
+    keep both; `Complete` keeps the priority and clears `Active` on the done todo, and the next of a recurring todo
+    keeps the priority and is not active. `TodoFocus.Order(entries)` sorts a list stably by rank: active, high, normal
+    (and note todos), low. An older build drops both on its next write.
     **Todos inside notes** (job 201, `NoteTodoParser.cs`, `NoteTodo.cs`): `NoteTodoParser.Parse(markdown)` gives a
     `ParsedNoteTodo(Line, Text, Due?, Raw, Now)` for each line outside fences (`TagParser.NumberedLinesOutsideFences`)
     that is optional spaces/tabs, `-`/`*`/`+`, one space, `GLATER` or `GNOW` (`NoteTodoParser.GlobalLater`/`GlobalNow`,
@@ -215,7 +251,16 @@ Read this before you change how notes, subpages, templates, attachments or todos
     carry-over). Done forms: `GDONE` (`ParseDone`) and `DONE`. `NoteTodoParser.MarkerStart(line, out length, markers)`
     finds a keyword after the bullet. Job 330: `- [>] text` (`NoteTodoParser.CarryBox`, no Logseq keyword) is a
     checkbox carried to the next meeting, read only by `ParseCarried(markdown)` (same rules), never by
-    `Parse`/`ParseCheckboxes`, so no todo view lists it. The editor (`schema.js` `list_item` attrs `kind`: `"global"`
+    `Parse`/`ParseCheckboxes`, so no todo view lists it. **Sub-bullets** (job 675): `Parse` (only it; `ParseCheckboxes`,
+    `ParseCarried`, `ParseDone` and `ParseLine` give none) fills `ParsedNoteTodo.Children` with `NoteTodoChild(Depth,
+    Text)` rows: the block is the lines after the todo, outside fences, up to the first non-blank line whose indent
+    width (tab = 4, space = 1) is not greater than the todo's, or a fence line; blank lines don't end it. A block line
+    that is `-`/`*`/`+`, one space, text is a child (text as written after the marker, keywords kept, trimmed,
+    collapsed, cut to `MaxTextLength`; an empty one is skipped); other lines are skipped. `Depth` is 1 + the number of
+    earlier children of the block with a smaller indent still open (a stack popping indents >= this one), capped at
+    `MaxChildDepth` (6); at most `MaxChildren` (50) per todo. A nested `- GLATER x` is a child (`GLATER x`) and its
+    own todo. `NoteTodo.Children` carries them; `NoteTodo` and `ParsedNoteTodo` compare `Children` element-wise in
+    `Equals`/`GetHashCode`. Only the desktop lists show them; the CLI and MCP don't. The editor (`schema.js` `list_item` attrs `kind`: `"global"`
     for `GLATER`/`GNOW`/`GDONE`, `"local"` for `LATER`/`NOW`/`DONE`, `"carry"` for `[>]`; `now` true for an open
     `NOW`/`GNOW` item, li class `now`, `editor.css` a half-filled box `li.task.now > .task-box::before`, box
     `aria-checked` `mixed`; an old box `[ ]`/`[x]`/`{ }`/`{x}` still parses and is saved as its keyword
@@ -349,7 +394,17 @@ Read this before you change how notes, subpages, templates, attachments or todos
     means no marker. `Unmarked(line)` gives a list line without its marker (any one-char box or Logseq keyword). `TodoMove.Find(text)` gives at
     most `MaxMoves` (20) `TodoMoveLine(Index, Raw, Moved, Target)` in line order, each with text before the marker;
     `Moved` is `- LATER <text>` or `- NOW <text>` (the keyword kept, marker removed, text trimmed). `Without(text, indexes)` drops lines with their own line
-    end; `Appended(text, line)` adds a missing final newline first. Names resolve only against `NoteStore.List()`
+    end; `Appended(text, line)` adds a missing final newline first.
+    Each line also has `Children` (job 685): the lines of its block, outdented, `\r` dropped, blank lines as empty
+    strings. The block (`NoteTodoParser.BlockLength(lines, at)`, the same end rule as job 675's `Children`) is the
+    lines after the todo up to (not including) the first non-blank line whose indent width (tab = 4, space = 1) is
+    not greater than the todo's, a fence line (```` ``` ```` after optional spaces or tabs), or the end; trailing
+    blank lines are not part of it. `NoteTodoParser.Outdented(line, prefix)` removes the todo line's leading
+    whitespace from a block line that starts with it and leaves any other line as written. `Indexes` is the todo's
+    line and its block's (for `Without`); `Appended(text, line, children)` adds the children after the line. A
+    marked todo inside the block of one `Find` already returned is skipped (nested markers: it travels inside its
+    parent's block, marker as written); under an unmarked parent it is found with its own block. A block of more
+    than `MaxChildLines` (200) lines is refused (`TooManyLinesText`). Names resolve only against `NoteStore.List()`
     (`FindPage`: exact, then ignoring case) and calendar titles, never as paths. Meetings: `TryOccurrence(name)`
     reads `Meetings/<part>/yyyy-MM-dd` (folder any case, a real date), `MeetingPart(name)` strips a leading
     `Meetings/` (empty for another `/`), and `Next(list, calendar, feedFor, part, from)` is the earliest instance

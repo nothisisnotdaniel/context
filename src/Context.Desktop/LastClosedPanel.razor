@@ -1,0 +1,64 @@
+@inherits StateComponent
+@* Job 683: the tasks closed most recently (DesktopState.LastClosed), newest first, under the todos. A click opens the
+   task: a note todo closed in this session opens its note at its line, every other entry the done log at the entry's
+   line. It reads only, reloads whenever the state changes (keeping the shown rows meanwhile) and shows nothing while
+   it loads or when nothing was closed. *@
+@if (view is { } shown && (shown.Unreadable || shown.Tasks.Count > 0))
+{
+    <section class="last-closed" aria-label="Last closed tasks">
+        <h3>Last closed tasks</h3>
+        @if (shown.Unreadable)
+        {
+            <p class="red closed-unreadable">Can't read the done log.</p>
+        }
+        else
+        {
+            <ul class="closed-list">
+                @foreach (ClosedTask task in shown.Tasks)
+                {
+                    string text = DesktopText.OneLine(task.Text);
+                    string where = task.FromNote ? DesktopText.NoteName(task.Note) : "Done log";
+                    @* The title names where the row opens too, as a long text can cut the grey label off. *@
+                    <li class="closed-task">
+                        <button type="button" class="closed-open cut" title="@($"{text} — {where}")"
+                                @onclick="() => OnOpen.InvokeAsync((task.Note, task.Line))">@text<span class="grey closed-where">@where</span></button>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}
+
+@code {
+    private LastClosedView? view;
+    private int request;
+    private bool disposed;
+
+    /// <summary>Called with the note and its 1-based line when a task is clicked.</summary>
+    [Parameter]
+    public EventCallback<(string Note, int Line)> OnOpen { get; set; }
+
+    protected override Task OnInitializedAsync() => Load();
+
+    protected override async Task OnStateChangedAsync()
+    {
+        await Load();
+        if (!disposed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    protected override void OnDisposing() => disposed = true;
+
+    // Keeps the shown rows while it reloads; only the newest request's result is used.
+    private async Task Load()
+    {
+        int mine = ++request;
+        LastClosedView result = await State.LastClosed();
+        if (mine == request && !disposed)
+        {
+            view = result;
+        }
+    }
+}

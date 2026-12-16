@@ -46,7 +46,7 @@ lines are rewrapped to at most 120 characters and job references are dropped (fo
 | 545-552 | second: Rules (tests) | `docs/sensitive-notes.md` (Sensitive notes) |
 | 553-557 | second: Not covered | `docs/sensitive-notes.md` (Sensitive notes) |
 | 558-559 | second: Manual checks (no test can cover them) | `docs/sensitive-notes.md` (Sensitive notes) |
-| 560-580 | top: Suite Pro | `docs/suite-pro.md` (Suite Pro) |
+| 560-580 | top: Suite Pro | `docs/context-pro.md` (Context Pro) |
 | 581-633 | top: Note history | `docs/note-history.md` (Note history) |
 | 634-636 | top: How it runs | `CLAUDE.md` (How it runs) |
 | 637-886 | top: Storage (Core) | `docs/storage.md` (Storage) |

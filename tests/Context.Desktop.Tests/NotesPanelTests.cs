@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
@@ -117,7 +118,10 @@ public sealed class NotesPanelTests : IDisposable
         IElement[] order = cut.Find("section.notes").Children.ToArray();
         int navAt = Array.FindIndex(order, e => e.ClassList.Contains("saved-searches"));
         Assert.Equal(0, navAt);
-        Assert.True(order[1].ClassList.Contains("note-list"));
+        // 696: the Recent heading and its body (holding the note list) follow the saved searches.
+        Assert.True(order[1].ClassList.Contains("section-head"));
+        Assert.True(order[2].ClassList.Contains("recent-body"));
+        Assert.True(order[2].Children[0].ClassList.Contains("note-list"));
         IElement[] entries = nav.QuerySelectorAll("button.saved-search").ToArray();
         Assert.Equal(["Open job1234", "<b>Budget</b>"], entries.Select(b => b.TextContent).ToArray());
         Assert.Empty(nav.QuerySelectorAll("b"));
@@ -575,6 +579,134 @@ public sealed class NotesPanelTests : IDisposable
         });
     }
 
+    // 662 AC-9 / AC-11: the Import LogSeq graph button is a typed button; a cancelled folder picker shows nothing and
+    // clears earlier lines; a folder that is no graph is one red line and no dialog.
+    [Fact]
+    public async Task LogseqImport_CancelledOrNoGraph()
+    {
+        data.WriteNote("Plan", "text\n");
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        SortedDictionary<string, string> before = Files();
+        int builds = data.State.Builds;
+        IElement button = cut.Find(".notes button.import-logseq");
+        Assert.Equal("Import LogSeq graph", button.TextContent);
+        Assert.Equal("button", button.GetAttribute("type"));
+        string empty = data.Outside("empty");
+        Directory.CreateDirectory(empty);
+        data.Dialog.Folder = empty;
+
+        await StaleClick.ClickAsync(cut, "button.import-logseq");
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".import-result p")), Wait);
+        IElement line = cut.Find(".import-result p");
+        Assert.Equal(DesktopActions.LogseqNotGraphText, line.TextContent);
+        Assert.True(line.ClassList.Contains("red"));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+
+        data.Dialog.Folder = null;
+        await StaleClick.ClickAsync(cut, "button.import-logseq");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".import-result p")), Wait);
+        Assert.Equal(2, data.Dialog.FolderOpens);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(before, Files());
+        Assert.Equal(builds, data.State.Builds);
+    }
+
+    // 662 AC-6: the preview lists the counts, each note, the clashes and the skipped files; Cancel and Esc write
+    // nothing.
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("escape")]
+    public async Task LogseqImport_Preview_CancelWritesNothing(string how)
+    {
+        data.WriteNote("Plan", "mine\n");
+        string graph = Graph(("pages/plan.md", "graph\n"), ("pages/a___b.md", "b\n"), ("journals/2024_01_02.md", "- d\n"),
+            ("journals/oops.md", "x\n"));
+        data.Dialog.Folder = graph;
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        SortedDictionary<string, string> before = Files();
+        int builds = data.State.Builds;
+
+        await StaleClick.ClickAsync(cut, "button.import-logseq");
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Equal("Import the notes, daily notes and assets of the LogSeq graph " + graph + "?", cut.Find("[role=dialog] .question").TextContent);
+        Assert.Equal("2 notes, 1 daily notes, 0 assets", cut.Find(".logseq-counts").TextContent);
+        Assert.Equal(["2024-01-02", "a", "a/b"], cut.FindAll(".logseq-notes li").Select(l => l.TextContent).ToArray());
+        Assert.Equal(["Already in Context: plan"], cut.FindAll(".logseq-clashes li").Select(l => l.TextContent).ToArray());
+        Assert.Equal(["Not a journal date: journals/oops.md"], cut.FindAll(".logseq-skipped li").Select(l => l.TextContent).ToArray());
+        Assert.Equal("Import", cut.Find("[role=dialog] button.confirm").TextContent);
+        IElement preview = cut.Find(".logseq-preview");
+        Assert.Equal(("region", "Import preview", "0"),
+            (preview.GetAttribute("role"), preview.GetAttribute("aria-label"), preview.GetAttribute("tabindex")));
+
+        if (how == "cancel")
+        {
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+        }
+        else
+        {
+            await StaleClick.KeyDownAsync(cut, "[role=dialog]", new KeyboardEventArgs { Key = "Escape" });
+        }
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Empty(cut.FindAll(".import-result p"));
+        Assert.Equal(before, Files());
+        Assert.Equal(builds, data.State.Builds);
+    }
+
+    // 662 AC-7 / AC-10: Import creates the planned notes, shows the accent line naming the unchanged folder and a red
+    // line for a note that appeared after the preview, which keeps its text; the state refreshes once.
+    [Fact]
+    public async Task LogseqImport_Confirmed_AccentLineAndFailures()
+    {
+        string graph = Graph(("pages/Fresh.md", "graph fresh\n"), ("pages/Other.md", "other\n"),
+            ("journals/2024_01_02.md", "- d\n"));
+        data.Dialog.Folder = graph;
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        await StaleClick.ClickAsync(cut, "button.import-logseq");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog]")), Wait);
+        data.WriteNote("Fresh", "mine\n");
+        int builds = data.State.Builds;
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".import-result p").Count), Wait);
+        IReadOnlyList<IElement> lines = cut.FindAll(".import-result p");
+        Assert.Equal(
+            [
+                "Imported 1 notes and 1 daily notes, copied 0 of 0 assets. The graph folder is unchanged: " + graph,
+                "Not imported, already exists: Fresh",
+            ],
+            lines.Select(l => l.TextContent).ToArray());
+        Assert.Equal(["accent", "red"], lines.Select(l => l.ClassList.Contains("accent") ? "accent" : "red").ToArray());
+        Assert.True(lines[1].ClassList.Contains("red"));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal("mine\n", File.ReadAllText(Path.Combine(data.Root, "Fresh.md")));
+        Assert.Equal("# Other\nother\n", File.ReadAllText(Path.Combine(data.Root, "Other.md")));
+        Assert.Equal("# 2024-01-02\n- d\n", File.ReadAllText(Path.Combine(data.Root, "2024-01-02.md")));
+        await data.State.ReloadsSettled().WaitAsync(Wait);
+        Assert.Equal(builds + 1, data.State.Builds);
+    }
+
+    // A LogSeq graph folder outside the data folder with the given files (relative paths, UTF-8 text).
+    private string Graph(params (string Path, string Text)[] files)
+    {
+        string graph = data.Outside("graph-" + Guid.NewGuid().ToString("N"));
+        foreach ((string relative, string text) in files)
+        {
+            string path = Path.Combine(graph, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+        }
+
+        return graph;
+    }
+
     private string Source(string name, string text)
     {
         string path = data.Outside(name);
@@ -595,8 +727,9 @@ public sealed class NotesPanelTests : IDisposable
     }
 
     // A row's title: the button's own text, without the parent span.
+    // 696: the title sits in the button's span.row-label, after the row icon.
     private static string Title(IElement button) =>
-        string.Concat(button.ChildNodes.Where(n => n.NodeType == NodeType.Text).Select(n => n.TextContent));
+        string.Concat((button.QuerySelector("span.row-label") ?? button).ChildNodes.Where(n => n.NodeType == NodeType.Text).Select(n => n.TextContent));
 
     private static string[] Titles(IRenderedComponent<NotesPanel> cut) =>
         cut.FindAll("li.note .name").Select(Title).ToArray();
@@ -926,8 +1059,8 @@ public sealed class NotesPanelTests : IDisposable
         IElement recent = Assert.Single(cut.FindAll("ul.recent-notes > li"));
         Assert.Null(recent.GetAttribute("draggable"));
 
-        await PinnedRow(cut, "C").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
 
         WaitPinnedOrder(cut, "C", "A", "B");
         Assert.Equal(["C", "A", "B"], new PinnedNotesStore(data.Root).Read());
@@ -944,10 +1077,10 @@ public sealed class NotesPanelTests : IDisposable
         WaitPinnedOrder(cut, "A", "B");
         SortedDictionary<string, string> before = Files();
 
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
-        await PinnedRow(cut, "B").TriggerEventAsync("ondragend", new DragEventArgs());
-        await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragend", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
 
         Assert.Equal(["A", "B"], PinnedOrder(cut));
         Assert.Equal(before, Files());
@@ -967,11 +1100,11 @@ public sealed class NotesPanelTests : IDisposable
             cut.FindAll("ul.pinned-notes button.name"),
             b => Assert.Equal("Alt+ArrowUp Alt+ArrowDown", b.GetAttribute("aria-keyshortcuts")));
 
-        await PinnedName(cut, "A").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "A", "onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
         WaitPinnedOrder(cut, "B", "A", "C");
         Assert.Equal(["B", "A", "C"], new PinnedNotesStore(data.Root).Read());
 
-        await PinnedName(cut, "C").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "C", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
         WaitPinnedOrder(cut, "B", "C", "A");
         Assert.Equal(["B", "C", "A"], new PinnedNotesStore(data.Root).Read());
     }
@@ -988,9 +1121,9 @@ public sealed class NotesPanelTests : IDisposable
         WaitPinnedOrder(cut, "A", "B", "C");
         SortedDictionary<string, string> before = Files();
 
-        await PinnedName(cut, "A").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
-        await PinnedName(cut, "C").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
-        await PinnedName(cut, "A").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowDown" });
+        await FirePinnedAsync(cut, PinnedName, "A", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "C", "onkeydown", new KeyboardEventArgs { Key = "ArrowDown", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "A", "onkeydown", new KeyboardEventArgs { Key = "ArrowDown" });
 
         Assert.Equal(["A", "B", "C"], PinnedOrder(cut));
         Assert.Equal(before, Files());
@@ -1010,12 +1143,12 @@ public sealed class NotesPanelTests : IDisposable
 
         if (drop)
         {
-            await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
-            await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
         }
         else
         {
-            await PinnedName(cut, "B").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+            await FirePinnedAsync(cut, PinnedName, "B", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
         }
 
         WaitPinnedOrder(cut, "B", "A");
@@ -1040,12 +1173,12 @@ public sealed class NotesPanelTests : IDisposable
 
         if (drop)
         {
-            await PinnedRow(cut, "B").TriggerEventAsync("ondragstart", new DragEventArgs());
-            await PinnedRow(cut, "A").TriggerEventAsync("ondrop", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+            await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
         }
         else
         {
-            await PinnedName(cut, "B").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+            await FirePinnedAsync(cut, PinnedName, "B", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
         }
 
         Bar.WaitForAssertion(() => Assert.Equal("Can't write pinned.json.", data.StatusBar.Text), Wait);
@@ -1056,12 +1189,241 @@ public sealed class NotesPanelTests : IDisposable
         Assert.Equal(["A", "B"], data.State!.Pinned);
 
         Directory.Delete(file);
-        await PinnedName(cut, "B").TriggerEventAsync("onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
+        await FirePinnedAsync(cut, PinnedName, "B", "onkeydown", new KeyboardEventArgs { Key = "ArrowUp", AltKey = true });
 
         WaitPinnedOrder(cut, "B", "A");
         Bar.WaitForAssertion(() => Assert.Equal(string.Empty, data.StatusBar.Text), Wait);
         Assert.Empty(cut.FindAll("p.pinned-result"));
     }
+
+    // 664 AC-2: dragging C over A marks A drop-before (C moves up); dragging A over C marks C drop-after.
+    [Fact]
+    public async Task PinnedCue_DragOver_MarksBeforeOrAfter()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
+        Assert.Equal(["A drop-before"], DropMarks(cut));
+
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragend", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragenter", new DragEventArgs());
+        Assert.Equal(["C drop-after"], DropMarks(cut));
+    }
+
+    // 664 AC-3: entering B then C while A is dragged leaves only C marked.
+    [Fact]
+    public async Task PinnedCue_EnterNextRow_MovesTheMark()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragenter", new DragEventArgs());
+        Assert.Equal(["B drop-after"], DropMarks(cut));
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragenter", new DragEventArgs());
+
+        Assert.Equal(["C drop-after"], DropMarks(cut));
+    }
+
+    // 664 AC-4: entering the dragged row itself, or any row with no pinned drag started, marks nothing.
+    [Fact]
+    public async Task PinnedCue_SelfOrOutsideDrag_NoMark()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
+        Assert.Empty(DropMarks(cut));
+        Assert.False(PinnedList(cut).ClassList.Contains("dragging"));
+
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragenter", new DragEventArgs());
+        Assert.Empty(DropMarks(cut));
+    }
+
+    // 664 AC-5, AC-6: a dragleave on the marked row or a dragend clears the mark (and dragend clears dragging); a
+    // dragleave on another row keeps it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PinnedCue_LeaveOrEnd_ClearsMark(bool end)
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        Assert.True(PinnedList(cut).ClassList.Contains("dragging"));
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragleave", new DragEventArgs());
+        Assert.Equal(["A drop-before"], DropMarks(cut));
+
+        if (end)
+        {
+            await FirePinnedAsync(cut, PinnedRow, "C", "ondragend", new DragEventArgs());
+            Assert.False(PinnedList(cut).ClassList.Contains("dragging"));
+        }
+        else
+        {
+            await FirePinnedAsync(cut, PinnedRow, "A", "ondragleave", new DragEventArgs());
+            Assert.True(PinnedList(cut).ClassList.Contains("dragging"));
+        }
+
+        Assert.Empty(DropMarks(cut));
+    }
+
+    // 664 AC-5, AC-6: a drop clears the mark and dragging; the move to C, A, B still happens and is written.
+    [Fact]
+    public async Task PinnedCue_Drop_ClearsMarkAndMoves()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
+
+        WaitPinnedOrder(cut, "C", "A", "B");
+        Assert.Equal(["C", "A", "B"], new PinnedNotesStore(data.Root).Read());
+        Assert.Empty(DropMarks(cut));
+        Assert.False(PinnedList(cut).ClassList.Contains("dragging"));
+    }
+
+    // 664 AC-7: a drop whose write fails clears the mark and dragging too; the rows keep their order.
+    [Fact]
+    public async Task PinnedCue_DropFails_ClearsMark_OrderKept()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+        string file = Path.Combine(data.Root, PinnedNotesStore.FileName);
+        File.Delete(file);
+        Directory.CreateDirectory(file);
+
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondrop", new DragEventArgs());
+
+        Bar.WaitForAssertion(() => Assert.Equal("Can't write pinned.json.", data.StatusBar.Text), Wait);
+        Assert.True(Bar.Find(".main-status").ClassList.Contains("red"));
+        Assert.Equal(["A", "B", "C"], PinnedOrder(cut));
+        Assert.Empty(DropMarks(cut));
+        Assert.False(PinnedList(cut).ClassList.Contains("dragging"));
+    }
+
+    // 664 AC-8: recent rows never get a drop mark or draggable, even while a pinned note is dragged over them.
+    [Fact]
+    public async Task PinnedCue_RecentRows_NeverMarked()
+    {
+        data.WriteNote("R", "r");
+        data.WriteRecent("R");
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+
+        await FirePinnedAsync(cut, PinnedRow, "C", "ondragstart", new DragEventArgs());
+        await FirePinnedAsync(cut, PinnedRow, "A", "ondragenter", new DragEventArgs());
+
+        IElement recent = Assert.Single(cut.FindAll("ul.recent-notes > li"));
+        Assert.Equal(["note"], recent.ClassList.ToArray());
+        Assert.Null(recent.GetAttribute("draggable"));
+        Assert.Empty(cut.FindAll("ul.recent-notes .drop-before, ul.recent-notes .drop-after"));
+    }
+
+    // 673 AC-1, AC-2, AC-3, AC-4: no open-hand cursor anywhere; pinned rows grab while pressed or dragged; recent rows never.
+    [Fact]
+    public void PinnedCue_Css_GrabbingCursorWhilePressedOrDragged()
+    {
+        IReadOnlyList<(string Selector, string Body)> rules = CssRules();
+
+        Assert.DoesNotContain(rules, r => r.Body.Contains("cursor: grab;", StringComparison.Ordinal));
+        string[] pressed = ["ul.pinned-notes li.note:active", "ul.pinned-notes li.note:active .name"];
+        string[] dragged = ["ul.pinned-notes.dragging li.note", "ul.pinned-notes.dragging li.note .name"];
+        foreach (string selector in pressed.Concat(dragged))
+        {
+            Assert.Contains(
+                rules,
+                r => r.Body.Contains("cursor: grabbing;", StringComparison.Ordinal)
+                    && r.Selector.Split(',').Select(x => x.Trim()).Contains(selector));
+        }
+
+        Assert.DoesNotContain(
+            rules,
+            r => r.Body.Contains("cursor: grab", StringComparison.Ordinal)
+                && (r.Selector.Contains("recent-notes", StringComparison.Ordinal)
+                    || (r.Selector.Contains("note-list", StringComparison.Ordinal)
+                        && !r.Selector.Contains("pinned-notes", StringComparison.Ordinal))));
+    }
+
+    // 673 AC-3: the dragging class (which the grabbing rule hangs on) lasts from dragstart to dragend.
+    [Fact]
+    public async Task PinnedCue_DraggingClass_FromDragStartToDragEnd()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderPinnedAbc();
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragstart", new DragEventArgs());
+        cut.WaitForAssertion(() => Assert.Contains("dragging", cut.Find("ul.pinned-notes").ClassList), Wait);
+        await FirePinnedAsync(cut, PinnedRow, "B", "ondragend", new DragEventArgs());
+        cut.WaitForAssertion(() => Assert.DoesNotContain("dragging", cut.Find("ul.pinned-notes").ClassList), Wait);
+    }
+
+    // 664 AC-6, AC-8: children take no pointer events only while dragging; the marks use the theme's accent only.
+    [Fact]
+    public void PinnedCue_Css_DraggingAndMarks()
+    {
+        IReadOnlyList<(string Selector, string Body)> rules = CssRules();
+
+        Assert.Contains("pointer-events: none;", Rule(rules, "ul.pinned-notes.dragging li.note > *"), StringComparison.Ordinal);
+        string before = Rule(rules, "ul.pinned-notes li.note.drop-before");
+        string after = Rule(rules, "ul.pinned-notes li.note.drop-after");
+        Assert.Contains("box-shadow: inset 0 2px 0 var(--accent-strong);", before, StringComparison.Ordinal);
+        Assert.Contains("box-shadow: inset 0 -2px 0 var(--accent-strong);", after, StringComparison.Ordinal);
+        foreach (string body in new[] { before, after })
+        {
+            Assert.DoesNotContain("#", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("rgb", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("hsl", body, StringComparison.Ordinal);
+        }
+    }
+
+    private async Task<IRenderedComponent<NotesPanel>> RenderPinnedAbc()
+    {
+        data.WriteNote("A", "a");
+        data.WriteNote("B", "b");
+        data.WriteNote("C", "c");
+        data.WritePinned("A", "B", "C");
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        WaitPinnedOrder(cut, "A", "B", "C");
+        return cut;
+    }
+
+    // Each pinned row that has a drop mark, as "<name> <class>", in row order.
+    private static string[] DropMarks(IRenderedComponent<NotesPanel> cut) =>
+        cut.FindAll("ul.pinned-notes > li")
+            .SelectMany(li => li.ClassList
+                .Where(c => c is "drop-before" or "drop-after")
+                .Select(c => li.QuerySelector("button.name")!.GetAttribute("title") + " " + c))
+            .ToArray();
+
+    private static IElement PinnedList(IRenderedComponent<NotesPanel> cut) => cut.Find("ul.pinned-notes");
+
+    // app.css as (selector, body) pairs, comments removed; a rule inside @media keeps only its own selector.
+    private static IReadOnlyList<(string Selector, string Body)> CssRules()
+    {
+        string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"))
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+        css = Regex.Replace(css, @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+        List<(string, string)> rules = [];
+        foreach (string chunk in css.Split('}'))
+        {
+            int open = chunk.LastIndexOf('{');
+            if (open < 0)
+            {
+                continue;
+            }
+
+            string head = chunk[..open];
+            int outer = head.LastIndexOf('{');
+            rules.Add((head[(outer + 1)..].Trim(), chunk[(open + 1)..]));
+        }
+
+        return rules;
+    }
+
+    private static string Rule(IReadOnlyList<(string Selector, string Body)> rules, string selector) =>
+        Assert.Single(rules, r => r.Selector == selector).Body;
 
     private static string[] PinnedOrder(IRenderedComponent<NotesPanel> cut) =>
         cut.FindAll("ul.pinned-notes button.name").Select(b => b.GetAttribute("title")!).ToArray();
@@ -1074,4 +1436,280 @@ public sealed class NotesPanelTests : IDisposable
 
     private static IElement PinnedName(IRenderedComponent<NotesPanel> cut, string name) =>
         cut.Find($"ul.pinned-notes button.name[title='{name}']");
+
+    // Fires a drag or key event on a pinned row (or its name), finding it again when a later render (the sidebar folds
+    // load, a reload) replaced the handler the first lookup saw.
+    private static Task FirePinnedAsync(
+        IRenderedComponent<NotesPanel> cut,
+        Func<IRenderedComponent<NotesPanel>, string, IElement> find,
+        string name,
+        string eventName,
+        EventArgs args) =>
+        StaleClick.FireAsync(cut, () => find(cut, name), e => e.TriggerEventAsync(eventName, args));
+
+    // ---- 696: row icons and foldable sections ----
+
+    private static readonly string[] SectionIds = ["sidebar-saved-searches", "sidebar-pinned", "sidebar-recent"];
+
+    private string SettingsPath => Path.Combine(data.Root, SettingsStore.FileName);
+
+    private static string FoldSelector(string id) => $"button.section-fold[aria-controls='{id}']";
+
+    // The ids stored in settings.json's sidebarFolds, in file order.
+    private string[] StoredFolds() =>
+        System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(SettingsPath))!["sidebarFolds"]!.AsArray()
+            .Select(n => n!.GetValue<string>()).ToArray();
+
+    // Saved searches, a pinned plain note, a pinned sensitive note, and a plain and a sensitive recent note.
+    private async Task<IRenderedComponent<NotesPanel>> RenderAllSectionsAsync(string extraSettings = "")
+    {
+        data.WriteNote("Plan", "p");
+        data.WriteNote("Ideas", "i");
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteSensitive("Secret", "x");
+        data.WriteSensitive("Diary", "v");
+        data.WritePinned("Plan", "Secret");
+        data.WriteRecent("Ideas", "Diary");
+        data.WriteFile(
+            SettingsStore.FileName,
+            "{\"savedSearches\":[{\"name\":\"Work\",\"query\":\"#work\"}]" + extraSettings + "}");
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find("ul.recent-notes")), Wait);
+        return cut;
+    }
+
+    // Checks one row icon: an inline, hidden, uncolored-by-itself svg with no text, title or id, of the given shape.
+    private static void AssertRowIcon(IElement button, string shape)
+    {
+        IElement icon = button.FirstElementChild!;
+        Assert.Equal("svg", icon.LocalName);
+        Assert.True(icon.ClassList.Contains("row-icon"));
+        Assert.Single(button.QuerySelectorAll("svg.row-icon"));
+        Assert.Equal("true", icon.GetAttribute("aria-hidden"));
+        Assert.Equal("false", icon.GetAttribute("focusable"));
+        Assert.Equal("currentColor", icon.GetAttribute("stroke"));
+        Assert.Null(icon.GetAttribute("id"));
+        Assert.Empty(icon.QuerySelectorAll("title"));
+        Assert.Equal(string.Empty, icon.TextContent);
+        Assert.Empty(icon.QuerySelectorAll("[id]"));
+        string kind = icon.QuerySelector("circle") is not null ? "magnifier" : icon.QuerySelector("rect") is not null ? "lock" : "page";
+        Assert.Equal(shape, kind);
+    }
+
+    // 696 AC-1: every saved search and note row starts with one decorative icon: a magnifier, a page, a lock; the
+    // buttons' text, title, aria-current and the rows' children are unchanged.
+    [Fact]
+    public async Task Rows_StartWithIcon_TextUnchanged()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderAllSectionsAsync();
+
+        IElement search = cut.Find("button.saved-search");
+        AssertRowIcon(search, "magnifier");
+        Assert.Equal("Work", search.TextContent);
+        Assert.Equal("#work", search.GetAttribute("title"));
+
+        IElement[] pinned = cut.FindAll("ul.pinned-notes button.name").ToArray();
+        AssertRowIcon(pinned[0], "page");
+        AssertRowIcon(pinned[1], "lock");
+        Assert.Equal(["Plan", "Secret"], pinned.Select(b => b.TextContent).ToArray());
+        Assert.Equal(["Plan", "Secret"], pinned.Select(b => b.GetAttribute("title")!).ToArray());
+        Assert.Equal(
+            ["name", "pin-icon", "locked"],
+            cut.FindAll("ul.pinned-notes li.note")[1].Children.Select(c => c.ClassList.First()).ToArray());
+
+        IElement[] recent = cut.FindAll("ul.recent-notes button.name").ToArray();
+        AssertRowIcon(recent[0], "page");
+        AssertRowIcon(recent[1], "lock");
+        Assert.Equal(["Ideas", "Diary"], recent.Select(b => b.TextContent).ToArray());
+        Assert.Equal(["name"], cut.FindAll("ul.recent-notes li.note")[0].Children.Select(c => c.ClassList.First()).ToArray());
+        Assert.Equal(["name", "locked"], cut.FindAll("ul.recent-notes li.note")[1].Children.Select(c => c.ClassList.First()).ToArray());
+        Assert.All(pinned.Concat(recent), b => Assert.Null(b.GetAttribute("aria-current")));
+    }
+
+    // 696 AC-1: the open note's row keeps aria-current with its icon in front.
+    [Fact]
+    public async Task OpenRow_KeepsAriaCurrent_WithIcon()
+    {
+        data.WriteNote("Plan", "p");
+        data.WriteRecent("Plan");
+        await data.RefreshAsync();
+
+        IRenderedComponent<NotesPanel> cut = data.Bunit.Render<NotesPanel>(p => p.Add(n => n.OpenName, "Plan"));
+
+        IElement button = cut.Find("ul.recent-notes button.name");
+        Assert.Equal("page", button.GetAttribute("aria-current"));
+        AssertRowIcon(button, "page");
+        Assert.Equal("Plan", button.TextContent);
+    }
+
+    // 696 AC-2: each section with entries has a grey h2 whose only child is its fold button, open and pointing at its
+    // mounted body; the Recent body holds the list.
+    [Fact]
+    public async Task Sections_HaveFoldHeadings()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderAllSectionsAsync();
+
+        IElement[] heads = cut.FindAll("h2.section-head").ToArray();
+        Assert.Equal(3, heads.Length);
+        string[] labels = ["Saved searches", "Pinned", "Recent"];
+        for (int i = 0; i < heads.Length; i++)
+        {
+            IElement button = Assert.Single(heads[i].Children);
+            Assert.Equal("button", button.LocalName);
+            Assert.True(button.ClassList.Contains("section-fold"));
+            Assert.Equal("button", button.GetAttribute("type"));
+            Assert.Equal(labels[i], button.TextContent);
+            Assert.Equal("true", button.GetAttribute("aria-expanded"));
+            Assert.Equal(SectionIds[i], button.GetAttribute("aria-controls"));
+            IElement chevron = Assert.Single(button.QuerySelectorAll("svg"));
+            Assert.Equal("true", chevron.GetAttribute("aria-hidden"));
+            IElement body = cut.Find("#" + SectionIds[i]);
+            Assert.False(body.HasAttribute("hidden"));
+        }
+
+        Assert.Equal("ul", cut.Find("#sidebar-saved-searches").LocalName);
+        Assert.True(cut.Find("#sidebar-pinned").ClassList.Contains("pinned-notes"));
+        Assert.NotNull(cut.Find("#sidebar-recent").QuerySelector("ul.recent-notes"));
+    }
+
+    // 696 AC-2: no saved searches and no pinned rows: only Recent has a heading, and its body holds the empty line;
+    // with no notes at all there is no heading.
+    [Fact]
+    public async Task Sections_NothingToShow_NoHeading()
+    {
+        data.WriteNote("Plan", "p");
+
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+
+        Assert.Equal(["Recent"], cut.FindAll("button.section-fold").Select(b => b.TextContent).ToArray());
+        Assert.NotNull(cut.Find("#sidebar-recent").QuerySelector("p.recent-empty"));
+
+        using DesktopFixture empty = new();
+        IRenderedComponent<NotesPanel> none = await empty.RenderAsync<NotesPanel>();
+        Assert.Equal("No notes yet", none.Find("p.grey").TextContent);
+        Assert.Empty(none.FindAll("h2"));
+    }
+
+    // 696 AC-3, AC-4: a click folds only its section (hidden, still mounted) and saves the folded set with the other
+    // properties kept; a second click opens it again.
+    [Fact]
+    public async Task Fold_Click_HidesOnlyThatBody_SavesIt()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderAllSectionsAsync();
+
+        await StaleClick.ClickAsync(cut, FoldSelector("sidebar-pinned"));
+
+        cut.WaitForAssertion(() => Assert.Equal("false", cut.Find(FoldSelector("sidebar-pinned")).GetAttribute("aria-expanded")), Wait);
+        Assert.True(cut.Find("#sidebar-pinned").HasAttribute("hidden"));
+        Assert.Equal(2, cut.FindAll("#sidebar-pinned li.note").Count);
+        Assert.False(cut.Find("#sidebar-saved-searches").HasAttribute("hidden"));
+        Assert.False(cut.Find("#sidebar-recent").HasAttribute("hidden"));
+        Assert.Equal("true", cut.Find(FoldSelector("sidebar-recent")).GetAttribute("aria-expanded"));
+        Assert.Equal(["pinned"], StoredFolds());
+        Assert.Equal("Work", Assert.Single(new SettingsStore(data.Root).ReadSavedSearches()).Name);
+
+        await StaleClick.ClickAsync(cut, FoldSelector("sidebar-saved-searches"));
+        await StaleClick.ClickAsync(cut, FoldSelector("sidebar-recent"));
+
+        cut.WaitForAssertion(() => Assert.True(cut.Find("#sidebar-recent").HasAttribute("hidden")), Wait);
+        Assert.True(cut.Find("#sidebar-saved-searches").HasAttribute("hidden"));
+        Assert.NotNull(cut.Find("#sidebar-recent").QuerySelector("ul.recent-notes"));
+        Assert.Equal(["saved-searches", "pinned", "recent"], StoredFolds());
+
+        await StaleClick.ClickAsync(cut, FoldSelector("sidebar-pinned"));
+
+        cut.WaitForAssertion(() => Assert.False(cut.Find("#sidebar-pinned").HasAttribute("hidden")), Wait);
+        Assert.Equal("true", cut.Find(FoldSelector("sidebar-pinned")).GetAttribute("aria-expanded"));
+        Assert.Equal(["saved-searches", "recent"], StoredFolds());
+    }
+
+    // 696 AC-4: toggles made one right after another (the second while the first save may still run) end with the
+    // file holding the last state.
+    [Fact]
+    public async Task Fold_QuickToggles_FileEndsWithLastState()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderAllSectionsAsync();
+
+        Task first = StaleClick.ClickAsync(cut, FoldSelector("sidebar-pinned"));
+        Task second = StaleClick.ClickAsync(cut, FoldSelector("sidebar-recent"));
+        Task third = StaleClick.ClickAsync(cut, FoldSelector("sidebar-saved-searches"));
+        await Task.WhenAll(first, second, third).WaitAsync(Wait);
+
+        cut.WaitForAssertion(() => Assert.All(SectionIds, id => Assert.True(cut.Find("#" + id).HasAttribute("hidden"))), Wait);
+        Assert.Equal(["saved-searches", "pinned", "recent"], StoredFolds());
+    }
+
+    // 696 AC-5: a new panel shows the stored folds.
+    [Fact]
+    public async Task Fold_StoredFolds_RenderFolded()
+    {
+        IRenderedComponent<NotesPanel> cut = await RenderAllSectionsAsync(",\"sidebarFolds\":[\"pinned\"]");
+
+        cut.WaitForAssertion(() => Assert.Equal("false", cut.Find(FoldSelector("sidebar-pinned")).GetAttribute("aria-expanded")), Wait);
+        Assert.True(cut.Find("#sidebar-pinned").HasAttribute("hidden"));
+        Assert.Equal("true", cut.Find(FoldSelector("sidebar-saved-searches")).GetAttribute("aria-expanded"));
+        Assert.Equal("true", cut.Find(FoldSelector("sidebar-recent")).GetAttribute("aria-expanded"));
+
+        // Read once: a later change of the file and a refresh leave the panel's folds as they are.
+        data.WriteFile(SettingsStore.FileName, "{\"sidebarFolds\":[\"recent\"]}");
+        await data.State!.Refresh();
+        await data.State.ReloadsSettled().WaitAsync(Wait);
+        await cut.InvokeAsync(() => { });
+        Assert.Equal("false", cut.Find(FoldSelector("sidebar-pinned")).GetAttribute("aria-expanded"));
+        Assert.Equal("true", cut.Find(FoldSelector("sidebar-recent")).GetAttribute("aria-expanded"));
+    }
+
+    // 696 AC-5: a missing, broken or key-less settings.json leaves every section open.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not json")]
+    [InlineData("{\"sidebarFolds\":5}")]
+    [InlineData("{}")]
+    public async Task Fold_NoStoredFolds_AllOpen(string? settings)
+    {
+        data.WriteNote("Plan", "p");
+        data.WritePinned("Plan");
+        data.WriteNote("Ideas", "i");
+        data.WriteRecent("Ideas");
+        if (settings is not null)
+        {
+            data.WriteFile(SettingsStore.FileName, settings);
+        }
+
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find("ul.recent-notes")), Wait);
+        Assert.Equal(2, cut.FindAll("button.section-fold").Count);
+        Assert.All(cut.FindAll("button.section-fold"), b => Assert.Equal("true", b.GetAttribute("aria-expanded")));
+        Assert.All(cut.FindAll(".notes [hidden]"), e => Assert.Fail("hidden: " + e.Id));
+    }
+
+    // 696 AC-6: a failed save shows the red line and keeps the fold on screen; the next successful save clears it.
+    [Fact]
+    public async Task Fold_SaveFails_RedLine_KeepsFold_NextSaveClears()
+    {
+        data.WriteNote("Plan", "p");
+        data.WritePinned("Plan");
+        data.WriteNote("Ideas", "i");
+        data.WriteRecent("Ideas");
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5}");
+        byte[] before = File.ReadAllBytes(SettingsPath);
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+        _ = Bar;
+
+        await StaleClick.ClickAsync(cut, FoldSelector("sidebar-pinned"));
+
+        Bar.WaitForAssertion(() => Assert.Equal("Can't save the sidebar sections.", data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
+        Assert.True(Bar.Find(".main-status").ClassList.Contains("red"));
+        Assert.Equal("false", cut.Find(FoldSelector("sidebar-pinned")).GetAttribute("aria-expanded"));
+        Assert.True(cut.Find("#sidebar-pinned").HasAttribute("hidden"));
+        Assert.Equal(before, File.ReadAllBytes(SettingsPath));
+
+        data.WriteFile(SettingsStore.FileName, "{}");
+        await StaleClick.ClickAsync(cut, FoldSelector("sidebar-recent"));
+
+        Bar.WaitForAssertion(() => Assert.Equal(string.Empty, data.StatusBar.Text), Wait);
+        Assert.Equal(["pinned", "recent"], StoredFolds());
+    }
 }

@@ -9,6 +9,13 @@ Read this before you change a desktop page (settings, review, board, people, tod
 Today to open today's note.`, job 216) gets `hidden` while a page shows, but stays mounted so
 unsaved editor text survives. Each page's root has class `page` and an icon-only `button.close` (aria-label and title
 `Close`) last in `.panel-bar`; `TagPanel` keeps its text `Close`.
+Header (job 697): the page title (`.editor-bar .note-title, .panel-bar h2`) is 24px, bold, `letter-spacing: -0.02em`
+in `--accent-strong`, inside the unchanged 44px bar. A daily note (a top-level `yyyy-MM-dd` name), a meeting note
+(`DesktopState.MeetingNoteDay`) and the appointment page show their day as `p.page-subtitle` (`MonthGrid.DayLabel`,
+13px `--grey`, from the name or the `DateOnly` only) as the next sibling of the bar; it scrolls with the page, and no
+other page or note has one. The bar's buttons (`.panel-bar > button`, `.format-bar button`) are pills
+(`border-radius: 999px`, `nowrap`, `flex: none`) grouped at the right (the first one has `margin-left: auto`); the icon
+`.page .close` keeps its 32px rounded square.
 
 ## Settings
 
@@ -72,15 +79,24 @@ refresh) is Done with an empty text, else Refused/Failed with `SidebarsNotSavedT
 which `Main` shows red in the status bar (the layout stays for the session; the next Done clears only that message).
 `Main` reads it on its first render (after the theme) and calls `EditorInterop.SetSidebarsAsync(left, right)`
 (`ContextEditor.setSidebars`, `editor/src/sidebars.js`: sets `--left-width`/`--right-width` in px on the root
-element only for integers in bounds). `.layout` has six fixed columns (job 608: `48px var(--left-width,240px) 6px
+element only for integers in bounds). **Sidebar folds** (job 696): `NotesPanel`'s folded sections (Core
+`SidebarSection` `SavedSearches`/`Pinned`/`Recent`, stored ids `saved-searches`/`pinned`/`recent` through
+`SidebarSections`) are stored as `"sidebarFolds":["pinned",…]` (`SettingsStore.ReadSidebarFolds`: a missing file or
+key, or a value that isn't an array, folds nothing; unknown, non-string and repeated ids are skipped; throws only for
+an unreadable or non-object file. `SaveSidebarFolds(folded)` writes the ids in sidebar order, keeps every other
+property, else like `SaveSidebars`). `DesktopState.SidebarFolds()` never throws (none folded);
+`DesktopActions.SetSidebarFolds(folded)` (no refresh) is Done with an empty text, else Refused/Failed with
+`SidebarFoldsNotSavedText` `Can't save the sidebar sections.`, which `NotesPanel` shows red in the status bar (the fold
+stays on screen; the next Done clears that line). `.layout` has six fixed columns (job 608: `56px var(--left-width,240px) 6px
 minmax(0,1fr) 6px var(--right-width,280px)`, each region placed by its class: `.activity-strip`, `.notes-region`,
 `.left-resizer`, `.current-region`, `.right-resizer`, `.todos-region`) and the classes `left-collapsed` (the
 panel's column and its separator's are 0, only the strip stays), `right-collapsed` (a 32px rail, that separator not
 rendered, its column 0) and `resizing` (no text selection). Job 577: the layout is the frame
 (`--frame`, 8px padding on its top and right), the left sidebar lies flat on it, and the main and right regions are
 rounded cards with the frame between them (a collapsed right rail stays flat; see the theme paragraph in
-[desktop-editor.md](desktop-editor.md)). The icon-only `button.sidebar-toggle.left-toggle` is the first button of
-the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
+[desktop-editor.md](desktop-editor.md)). The icon-only `button.sidebar-toggle.left-toggle` (its icon is the Context logo as one inline SVG with fixed
+colours, open and collapsed alike; job 642; since job 687 the app icon's tilted book with the same eight paths in the same order and the icon's `rotate(-10 512 512)`: the `#FFFFFF` `.book-ring` (so it shows on dark frames), the `#111111` `.book-outer` edge, the white `.book-page` block, the `#222222` `.book-cover` and `.book-spine`, two `.book-lines` page lines and the pink `.book-mark` ribbon;
+no `id`, `<defs>`, `var(` or `currentColor`) is the first button of the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
 right aside's `div.sidebar-head` (both `Collapse/Expand left/right sidebar` as `aria-label` and `title`,
 `aria-expanded`, `aria-controls`). Each aside (`#left-sidebar`, `#right-sidebar`) holds `div.sidebar-panels`,
 `hidden` while collapsed (the panels stay mounted). Between the regions,
@@ -102,7 +118,19 @@ link leaves the DOM, and the component's `typed` copy is cleared on save and on 
 Refused and never removes the link; with a link stored or unreadable and no confirmation it is Refused
 `NotConfirmed` and the panel asks in a `ConfirmDialog`) and `Remove link`
 (`DesktopActions.RemoveCalendarLink(Confirmation)`); both go through `CalendarLinkView.Run`, delete the cached
-calendar copy and answer with fixed texts and the mask only. *Sensitive notes* shows `DesktopState.SensitiveKey()`
+calendar copy and answer with fixed texts and the mask only. *Graphs* (job 666, after *Repository folders*, see
+[graphs.md](graphs.md)) shows grey `Loading…` in `p.graph-state` until `DesktopState.GraphList()` has loaded (red
+`Can't read graphs.json.` when it can't be read), then `ul.graph-list` with one `li.graph-row` per graph (`default`
+first): `span.graph-name`, `span.graph-folder.cut` (cut by CSS, full path in `title`), `open` (`span.graph-open`) on the
+open graph, `saved` (`span.graph-saved`) on the saved one, `Switch and close` (`button.graph-switch`) on every graph but
+the open one, and `Remove` (`button.graph-remove`) only on a registered graph that is neither open nor saved. Below it,
+`input.graph-name-field` (text, `maxlength` 32), `Choose folder…` (`button.graph-choose`, `IFileDialog.OpenFolder`; the
+chosen folder shows in grey `p.graph-chosen`) and `Add graph` / Enter (`DesktopActions.RegisterGraph`; without a chosen
+folder red `Choose the graph's folder first.`), then the grey hint `p.graph-hint` `A graph's folder must be your own,
+and no one else may open it (on macOS and Linux: chmod 700).`. Each result is a status line (accent when done, red with the fixed
+refusal text otherwise); a done add empties the field and the chosen folder. `Remove` calls `UnregisterGraph` (`Removed
+graph <name>. Its folder was not touched.`). `Switch and close` calls `SwitchGraph` (`Context opens graph <name> next
+time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. *Sensitive notes* shows `DesktopState.SensitiveKey()`
 (`SensitiveKeyView`: `Unsupported`, `NotSetUp`, `Unreadable` or `Shown` with `KeyDetails`): rows `Name`,
 `Thumbprint` (whole, selectable) and `Expires` (`yyyy-MM-dd` in UTC or `Does not expire`); it never calls
 `Agree` and creates no key. Both reads run off the UI thread and never throw.
@@ -126,7 +154,8 @@ heading `Board #tag` and the icon-only ×, and shows `DesktopState.Board(tag)` (
 `BoardView.Build` under the index lock): one `section.board-column` per column (`aria-label` and `h3` its name, `No
 status` for cards without a token) with a `ul` of `li.board-card[draggable=true]`: the note's name as a
 `button.note-button` (`RequestOpen`), a todo card's text in `span.board-todo`, and `button.board-move` ← / →
-(`Move to <col>`, the columns on either side; a No status card only to the first). A drop on another column or a
+(`Move to <col>`, the columns on either side; a No status card only to the first). (Job 673: the card shows the normal
+pointer on hover and `cursor: grabbing` while pressed, children included; no open hand.) A drop on another column or a
 move button calls `DesktopActions.MoveBoardCard` (`BoardView.Move`): Done reloads; Changed, Missing, Failed and
 Busy show their red line in the status bar. Grey `No board for #tag. Add it under "boards" in settings.json.`,
 red `Can't read settings.json.`, red `Can't read the board.`, grey `No notes or todos have #tag.`. It reloads on
@@ -140,7 +169,9 @@ of `Snapshot.Notes` only (no index, no file read), sorted by `Title` ignoring ca
 `ul.people-list` (`aria-label="People"`): one `button.person-open.cut` per page, text `DesktopText.NoteName(Title)`,
 `title` through `OneLine`, opening it through `RequestOpen` (job 338: person pages are flat: never in the recent list,
 no grey parent in the pinned list, no Subpages section, no `New subpage`/`Move`); none: grey `p[role=status]` `No people yet. Mention
-someone as @[Name] and open the mention to add their page.`. Sensitive notes are not listed. Its × closes it.
+someone as @[Name] and open the mention to add their page.`. Sensitive notes are not listed. Job 694: a row whose
+title has a `People.SurnameFirst` name holds, inside its button after the name, a grey `span.surname-target`
+`→ <name>` with `title` `Mentions now go to <name>`. Its × closes it.
 
 ## Filters
 
@@ -196,6 +227,18 @@ rows meanwhile; a result for another note or an older request is dropped.
 `PersonView.AliasClashes` entry; it follows the same read-only, `indexGate`, reload and stale-result rules. A
 mention chip calls `OnPerson`; `Main` (asking first when dirty) calls `DesktopActions.OpenPerson` and opens the
 result, or shows its red refusal.
+Job 694: on a plain page titled `Surname, Firstname` (`People.SurnameFirst(Person)` non-null; no offer when `Main`'s
+`Sensitive` is true), `PersonPanel` shows above everything an accent `p.surname-move.cut` `Mentions of @[<title>] now go
+to <name>.` (full text in `title`) and one button: `button.surname-rename` `Rename to <name>`, or, when another person
+page of `Snapshot.Notes` has that name ignoring case (`People.PersonOf`, `PersonParser.Key`), `button.surname-merge`
+`Merge into <that page's title>`. A click asks `Main`'s `Guard` (`MergeHeld`: red `Save <page> first.` in the status
+bar when the open page is dirty, no dialog), then opens a `ConfirmDialog`: `DesktopActions.RenameQuestion(page,
+people/<name>, LinkUpdateCount)` with `Rename`, or `MergeQuestion(page, target, MergeLinkCount)` with `Merge`. Confirm
+calls `RenameNote(page, <name>)` or `MergeNotes(target, page)` (links updated, history kept as for any rename or
+merge); the result shows in the status bar (accent when done, red for a refusal or links left; the dialog closes and
+the page stays), and a done move calls `OnMoved` → `Main.Merged`, which opens the target (and, as after any merge of
+the open note, shows the similar notes). Mentions in note text are never rewritten; there is no bulk migration and
+no CLI command.
 `FindPanel` (job 157, `/find <attribute> <value>`: split at the first space, `NormalizeKey`, value collapsed;
 a bad one shows red `Type /find <attribute> <value>.`) sits after `TagPanel` with the heading `<key>:: <value>`
 and a Close button, and lists `DesktopState.Find(key, value)` as note buttons (through `OnOpen`); grey
@@ -225,13 +268,8 @@ Job 379: a text whose trim is `#<n>` (`SearchPanel.IsWorkItemQuery`) goes to `St
 the `TagFilter.IsTagFilter` check (`#project` stays a tag filter). After the input, `div.search-dates` holds
 `input[type=date].search-from`/`.search-to` (`aria-label` `From`/`To`); a change searches the shown text again (not
 the typed one), a cleared box removes that bound, a new request clears both; saved searches keep only the query, and `Save search` is not offered for `#<n>`. Red
-`The start date is after the end date.` for `InvalidRange`. Below the note hits (also with none, or under the red
-index error) `section.search-times` (`aria-label="Times bookings"`) lists at most `MaxRows` bookings (then `… <n>
-more`): grey `span.date` `yyyy-MM-dd`, `span.item` `#<n>` when there is one, `span.names` joined `, `, `span.total`
-`DayEnd.FormatDuration`, grey `span.open` ` (open)`, all through `OneLine`. The count line is `<n> notes found, <m>
-bookings found` (singular for 1) when Times' folder was read, else as before; `No notes contain …` only with neither
-kind of hit. Red `Can't read Times' folder.` (`Unlistable`) and `Skipped <k> unreadable Times day file(s).`; nothing
-for `NotSetUp`. The roving tab stop covers only the note results.
+`The start date is after the end date.` for `InvalidRange`. Only notes are listed (job 632), with the usual count
+line. The roving tab stop covers the note results.
 Keyboard (job 285): the result buttons are a roving tab stop (`tabindex` 0 on one, `-1` on the rest; ArrowDown in
 the input focuses the first, ArrowDown/ArrowUp move and stop at the last, ArrowUp on the first goes back to the
 input; Enter opens, and the click the browser sends after it is ignored until keyup). `OnOpen` carries `(Note,
@@ -331,6 +369,50 @@ destinations with `.attachments/<stored name>` (brackets dropped, title and ever
 the images stored by this import are deleted, the note keeps the source's bytes and the line ends in ` Couldn't copy
 its images.` (still Done). `ImageSources` also lists a source followed by a space (a title), so titled images show.
 
+## LogSeq import
+
+**LogSeq import (job 662):** `NotesPanel` has `Import LogSeq graph` (`type="button"`, next to `Import`): the folder
+comes only from `IFileDialog.OpenFolder()` (Photino `ShowOpenFolder`; `null` when cancelled or failed, which shows
+nothing and clears the previous lines). `DesktopActions.PreviewLogseqImport(path)` runs `LogseqImport.Scan` (Core,
+reads only, never refreshes); refusals are one red line in the import status region: `That folder is no LogSeq
+graph (no pages or journals folder).` (not fully qualified, or neither `pages/` nor `journals/` is a real folder;
+a link does not count), `Choose a graph outside the Context folder.` (the graph inside the root or the root inside
+the graph), `That graph has more than 5000 pages; Context imports at most 5000.` (more than 5000 top-level files of
+`pages/` and `journals/` together). Otherwise `LogseqImportDialog` wraps `ConfirmDialog` (`Import the notes, daily
+notes and assets of the LogSeq graph <folder>?`, confirm label `Import`) around a scrolled preview (a focusable
+region with a visible focus outline): `<n> notes, <d> daily notes, <a> assets` (accent),
+each note to create, the clashes in red (`Already in Context: <name>`, any case, sensitive notes too; `Same name as
+<file>: <name>` for a later page whose name an earlier one in ordinal file order already took), and the skipped
+files in grey (`Not a journal date`, `Not a Markdown page`, `Not a regular file`, `Not a valid note name: <file>
+(<ValidateTitle text>)`, `Not UTF-8 text`, `Over 5 MB`, `Its parent is a sensitive note`, `Can't read <file>.`).
+Cancel or Esc writes nothing. Every line goes through `DesktopText.OneLine`.
+
+Scan rules: only top-level files of `pages/` and `journals/` (no subfolders, dot files ignored, links and special
+files skipped). A page name is the first leading `title::` value, else the file stem (`.md` in any case) with `___`
+and `%2F` read as `/` and `%XX` decoded as UTF-8 (kept as written when that fails); each `/` segment is
+`NormalizeTitle`d and `ValidateTitle`d, and the full name is at most 400 characters. A journal named
+`yyyy_MM_dd.md` (ASCII digits, a real date) becomes the top-level daily note `yyyy-MM-dd`. A file is read through
+the `ReadImport` rules (5 MB; a BOM dropped; strict UTF-8; an empty file is an empty note); the note text is
+`# <leaf>\n` plus the file text with `TodoNotation.ToGlobal` applied, so LogSeq `TODO`/`LATER`/`DOING`/`NOW`/`DONE`
+blocks become global todos, `key:: value` lines stay at column 0 as attributes, and everything else (links, tags,
+block refs, queries, line endings) is kept byte for byte; a text over `MaxEditBytes` is `Over 5 MB`. Namespaces
+become subpages: a missing ancestor is planned as a heading-only note (counted in `<n>`), or from its own graph page,
+and an existing plain note is reused as the parent; a sensitive one skips its children. The plan keeps only names
+and paths, never page text.
+
+`DesktopActions.ImportLogseqGraph(plan, Confirmation)` (only from the dialog; without it Refused `NotConfirmed`)
+calls `LogseqImport.ImportGraph`, which re-reads each file and is create-only (`CreateWithText` at the top level,
+`CreateChild` below): a note that appeared after the preview is never touched and shows `Not imported, already
+exists: <name>`. Assets are `![..](dest)` and `[..](dest)` links (`ImportImages.Find(content, links: true)`, outside
+code) whose destination, resolved against the page's folder with string work, lies inside `<graph>/assets/`, with
+every folder segment a real folder (no link), a regular file of 1 byte to 10 MB whose extension `Sniff` knows;
+`NoteAttachments.Add` stores it after `ReadImportImage` and `Sniff`, and the destination becomes
+`.attachments/<stored name>` (`ReadForEdit` + `SaveIfUnchanged`). A failed asset step deletes that note's stored
+files and leaves its text as written (`Imported without its assets: <name>`). The answer is one accent line
+`Imported <n> notes and <d> daily notes, copied <a> of <m> assets. The graph folder is unchanged: <folder>` and a red
+line per failure (`Not imported, can't read its file: <name>`, `Not imported, can't save: <name>`); the state
+refreshes once. The graph folder is only read: names, bytes and times stay as they were.
+
 ## Share
 
 **Share (job 250):** `NoteHtml.Render(title, text, resolveImage, leaveOutPrivate)` (Core, pure, reads no file)
@@ -364,7 +446,7 @@ Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImag
 sidebar is expanded or collapsed: the left toggle, then `ActivityStrip.razor` with the icon buttons `triage-open`,
 `people-open`, `tags-open`, `todos-open` (job 331), `decisions-open` (job 488), `settings-open` (`aria-label` and
 `title` the page, one `aria-hidden` svg in `currentColor`; callbacks `OnTriage` … `OnSettings` to `Main`'s `Show*`),
-stacked vertically as 36px round buttons with 22px icons and a `2px solid var(--accent-strong)` focus ring. Only while
+stacked vertically as 42px rounded-square buttons (`border-radius: 8px`; the 24px sidebar toggles use `6px`) with 26px icons and a `2px solid var(--accent-strong)` focus ring. The strip column is 56px wide, the left toggle logo 30px. Only while
 the left sidebar is collapsed (`Collapsed`), `ul.strip-pinned` (`aria-label="Pinned notes"`) follows with one
 `button.strip-pin` per pinned row (`PinnedRows.Select`, the same rows as `NotesPanel`'s pinned list): `title` and
 `aria-label` the shown title (`DesktopText.NoteName`, ` (locked)` for a sensitive note), the visible text its first
@@ -372,23 +454,66 @@ text element upper-cased, `aria-current="page"` for the open note; a click opens
 (`Main.RequestOpen`) and the sidebar stays collapsed. While expanded the pinned notes show only in the panel. Search
 moved to the top bar in job 218 (`NotesPanel.OnSearch` stays for saved searches). `NotesPanel` has no bar, no logo
 and no visible "Notes" heading; the list `ul.note-list.recent-notes` carries `aria-label="Recent notes"` (job 240).
-Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, only with entries; `DesktopSnapshot.SavedSearches`) has per entry `button.saved-search` (name through `OneLine`, cut, `title` the query; `OnSearch(query)`) and `button.saved-search-remove` (`×`, `aria-label`/`title` `Remove <name>`; `Actions.RemoveSavedSearch`, result in grey/red `p.saved-search-result`); `SavedSearchesUnreadable` shows red `Can't read saved searches.` instead. **Placeholders:** a box's placeholder says only what it is for (`New todo`, `Capture to inbox`), never a `Return to …` hint; Return still submits and there are no submit buttons.
+Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, only with entries; `DesktopSnapshot.SavedSearches`) has per entry `button.saved-search` (name through `OneLine`, cut, `title` the query; `OnSearch(query)`) and `button.saved-search-remove` (`×`, `aria-label`/`title` `Remove <name>`; `Actions.RemoveSavedSearch`, result in grey/red `p.saved-search-result`); `SavedSearchesUnreadable` shows red `Can't read saved searches.` instead. Job 696: each section with something to show (Saved searches, Pinned, and Recent whenever there are notes; `No notes yet` has none) starts with `h2.section-head`, the small grey h2 label, whose only child is `button.section-fold` (`type="button"`, the label after an `aria-hidden` chevron svg that CSS turns while folded, `aria-expanded`, `aria-controls` its body: `ul#sidebar-saved-searches`, `ul#sidebar-pinned`, or `div#sidebar-recent` holding the list or `p.recent-empty`). A click (or Enter/Space on the native button) toggles that body's `hidden` (it stays mounted, so the strip's pinned icons don't change) and saves the full folded set through `Actions.SetSidebarFolds`; a toggle made while a save runs is saved right after it. A new `NotesPanel` reads `State.SidebarFolds()` once in `OnInitializedAsync`; until then every section is open, and a toggle made before it loads wins. Each `button.saved-search` and note `button.name` starts with one decorative `svg.row-icon` (`aria-hidden`, `focusable="false"`, `currentColor`, no title or id: a magnifier, a page, or a lock for a sensitive note), then the label in `span.row-label` (cut with an ellipsis); the rows are `display: flex` with the icon in `--grey`. **Placeholders:** a box's placeholder says only what it is for (`New todo`, `Capture to inbox`), never a `Return to …` hint; Return still submits and there are no submit buttons.
 
 ## Tidy layout
 
-**Tidy layout (job 192):** the Triage, People (job 239), Tags, Todos (job 331) and Settings buttons in `NotesPanel`'s bar are icon-only (inline `svg`, `aria-hidden`, `currentColor`; `aria-label` and `title` carry the name), note rows show no modified date, and `.top-bar` is a band (`--panel` background, `--line` bottom border).
+**Tidy layout (job 192):** the Triage, People (job 239), Tags, Todos (job 331) and Settings buttons in `NotesPanel`'s bar are icon-only (inline `svg`, `aria-hidden`, `currentColor`; `aria-label` and `title` carry the name), note rows show no modified date, and `.top-bar` is a band (job 695: on the frame, with the `--frame` background and no border).
 
 ## Top bar
 
-**Fixed top bar (job 607):** `.top-bar` is `position: sticky; top: 0` with the opaque `--panel` background and
-`z-index: 2` (above the sticky editor bar's 1, below the sidebar calendar's backdrop 4, the crash hint 5 and the dialog backdrop 10), so it stays at the top while the
-page scrolls. Its height is `--top-bar-height` (36px, set once on `.current-region`, `box-sizing: border-box`); the
-editor bar sticks at `top: var(--top-bar-height)` and `scroll-padding-top` is that plus `--editor-bar-height`, so
-jump targets land below both bars. The markup is unchanged.
+**Fixed top bar (job 607, job 695):** `.top-bar` is a row on the frame above the main and right cards, in every
+theme: `Main` renders it as a direct child of `.layout`, right before `main.current-region` (never inside it), and
+`.layout > .top-bar` takes `grid-column: 4 / 7; grid-row: 1`. `.layout` has two rows, `grid-template-rows:
+max(var(--top-bar-height), calc(var(--caption-height, 0px) - 8px)) minmax(0, 1fr)`; the icon strip, the left
+sidebar and its separator take `grid-row: 1 / 3`, the main region, the right separator and the right column
+`grid-row: 2`. The bar has the `--frame` background, no border or margin, `position: relative` (not sticky: the
+cards scroll below it, so it always stays) and `z-index: 2` (above the sticky editor bar's 1, below the sidebar
+calendar's backdrop 4, the crash hint 5 and the dialog backdrop 10), so its popovers lie above both cards. Its
+height is `--top-bar-height` (36px, set once on `.layout`, `box-sizing: border-box`). The main card pads 12px at
+its top, the editor bar sticks at `top: 0` and `scroll-padding-top` is `--editor-bar-height`, so jump targets land
+below the editor bar.
 
-**Top bar (job 198):** `TopBar` replaces the capture box as the first child of `Main`'s `main.current-region` (not with
-`Can't read the data folder.`): `.top-bar-start` (Back and Forward since job 582, below) and right-aligned `.top-bar-buttons` with icon buttons in the order Today, Search, Capture, Pick a day, More actions (job 241)
-`button.today-open` (`Today`), `button.search-open` (`Search`, job 218: the magnifying glass; a `.search-pop` popover
+**Windows title bar (job 583):** on Windows the page reaches into the title bar and only the system's caption
+buttons (minimise, maximise, close) stay, in Windows' tall title bar (48 DIPs) so their middle lines up with the
+top bar's buttons. `titlebar/titlebar.js` (`ContextTitleBar.start(inset, height)`, called once by `Main` when
+`ITitleBar.Active`) sets `--caption-inset` and `--caption-height` (the buttons' width and height in CSS px) on the
+root. The buttons sit on the window frame, never on a card: since job 695 they share the top bar's row, which is
+at least `--caption-height − 8px` tall (plus `.layout`'s 8px top padding), so both cards start below them, and
+`.top-bar` has one `padding-right: max(0px, calc(var(--caption-inset, 0px) - 8px))`, so its buttons end left of
+them (the bar ends at `.layout`'s 8px right padding). The script
+reports the top bar's rectangle, every control in it (`button`, `input`, `select`, `a`, `[role=button]`,
+`[tabindex]`, at most 200), the right column's separator and every open popover or dialog as holes, the viewport
+width, `devicePixelRatio` and the frame's colours (`.layout`'s background, the body's text), so the button glyphs
+are chosen for the frame in every theme. It reports again, coalesced per animation frame and only when the report
+changed, on resize, bar size changes, popovers opening or closing, theme changes (`data-theme`,
+`ContextEditor.setTheme`, `prefers-color-scheme`) and a new device pixel ratio. `CaptionLayout.Plan` turns a report
+into drag strips (the bar minus holes, and the frame strip right of the bar from the top edge down to the caption
+height minus holes; in physical pixels, rounded outward) and button colours; with no bar it drags one 32 px strip
+across the top. The page works unchanged when the script or the title bar is missing; macOS shows no change.
+
+**Search pill (job 695):** `.top-bar` is a grid `minmax(max-content, 1fr) auto minmax(max-content, 1fr)`:
+`.top-bar-start` at the start, `.top-bar-search` centred (`justify-self: center`, `min-width: 0`) and
+`.top-bar-buttons` at the end. The outer columns share the room on both sides of the pill equally, so it stays
+centred, and each is at least as wide as its buttons, so a narrow window shrinks the pill and its text is cut
+(`text-overflow: ellipsis`) while every button stays reachable. `.top-bar-search` holds only `button.search-open`,
+the pill: the magnifier svg, grey `span.search-open-text` `Search notes` and `kbd.search-open-key` with
+`TopBar.SearchKeyHint` (shown only when not empty; `Main` passes
+`keyBindings.Of(KeyAction.Search).Text(State.IsMac)`, so it shows `Cmd+Shift+U` on a Mac, `Ctrl+Shift+U`
+elsewhere and the new key after a change in Settings). The pill keeps `aria-label`/`title` `Search`,
+`aria-expanded` and the `searchButton` reference, so screen readers announce `Search` and Esc in the popover
+focuses it. Its rules are unscoped: `border-radius: 999px`, `background: var(--panel)`, `border: 1px solid
+var(--line)`, `color: var(--grey)`, `max-width: 480px`, and the accent `:focus-visible` ring; Cream's top-bar block
+gives it the frame's dark colours. `.search-pop` is centred under the bar (`left: 50%`, `transform:
+translateX(-50%)`).
+
+**Top bar (job 198):** `TopBar` replaced the capture box at the top of the main area (since job 695 it is the
+`.layout` child right before `main.current-region`, see above; not with `Can't read the data folder.`):
+`.top-bar-start` (Back and Forward since job 582, below), the search pill (job 695, above) and `.top-bar-buttons`
+with icon buttons in the order Today, Journal (job 703), Capture, Pick a day, More actions (job 241)
+`button.today-open` (`Today`), `button.journal-page-open` (`Journal`, job 703: stacked pages; `OnJournal`, which
+`Main` binds to `ShowJournal`, the palette's `/journal`; no CSS rule of its own),
+`button.search-open` (`Search`, job 218: the magnifying glass; a `.search-pop` popover
 with a `.search-pop-backdrop`, styled like `.capture-pop`, with one `input[type=text]` `aria-label="Search"`,
 placeholder `Search notes`, maxlength 200, empty and focused on each opening; Return calls `OnSearch(text)` once
 (`Main.ShowSearch`, empty text too) and closes, so the panel's input takes the focus; Esc closes and focuses
@@ -400,7 +525,7 @@ is no tag filter or work item query, `OnLiveSearch` (a public `LiveSearch` wrapp
 (`role=status`, full count), `ul.search-pop-hits` (`aria-label="Search results"`, at most `TopBar.MaxLiveHits` 8
 rows, each a `button` with `span.name` (`NoteName`, also `title`) and grey `span.line` from `SearchPanel.SnippetOf`
 with `<mark>`), then grey `Press Return to see all <n>.` over 8; grey `No notes contain <text>.` or red `Can't read
-the search index.` instead; no Times hits. Other text removes the list; a result overtaken by a newer pause or a
+the search index.` instead. Other text removes the list; a result overtaken by a newer pause or a
 close is dropped, and the previous list stays while the next call runs. A row (click, or ArrowDown from the input,
 arrows stopping at the last row, ArrowUp from the first back to the input, Enter) calls `OnOpenHit((note, query))`
 (`Main.OpenFromSearch`, so `Back to search` shows) and closes; Esc on a row closes and focuses
@@ -436,6 +561,19 @@ no-argument `OpenDailyNote()`/`DailyNoteName()` use the local clock's day), the 
 as it is; another dirty note is saved first (`KeptUnsaved`), and when that fails the day waits in
 `pendingPickedDay` behind the `Discard changes to <name>?` dialog. There is no read-only day view and no dashboard: `CurrentPanel` was
 removed in job 216.
+
+**Search shortcut (job 681):** the search key (default Ctrl/Cmd+Shift+U, see docs/key-bindings.md; `u` or `U`, no Alt) on
+`.layout` opens the Search popover through
+`TopBar.OpenSearch(text)`: like the icon it closes the other popovers and the menu and focuses the input, with `text`
+as its value, and a non-empty text starts the live-search pause as an `input` event would; when the popover is
+already open it keeps its typed text and only focuses the input again. `Main.SearchKey` asks the shown page editor
+for its selection (`NoteEditor.SelectedTextAsync`, empty when not mounted, disposed or `Sensitive`; the bundle's
+`selectedText` answers only while the editor has the focus) only when a note is open and no page is shown, and
+makes it one line with `SearchShortcut.Prefill` (C0/C1 controls and whitespace runs become one space, trimmed, cut to
+200 UTF-16 chars without splitting a surrogate pair); a page, no note or a sensitive note opens it empty. It does
+nothing while the palette, the quick switcher, the discard, delete, rename, mark, unseal, share or restore dialog is
+open, or while `running`. The default Ctrl/Cmd+Shift+F (see docs/key-bindings.md) stays with focus mode: every letter that hints at search is taken by the
+app, the editor, the web view or the OS, and U is in none of those lists (the reasons are in the job's spec).
 
 **Back and Forward (job 582):** `.top-bar-start` holds `button.note-back` and `button.note-forward` (icon-only arrows,
 `aria-label`/`title` `Back` and `Forward`, fixed texts only), `disabled` while `TopBar`'s `CanGoBack`/`CanGoForward`

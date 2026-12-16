@@ -10,7 +10,9 @@
         else if (snapshot.SavedSearches.Count > 0)
         {
             <nav class="saved-searches" aria-label="Saved searches">
-                <ul>
+                <h2 class="section-head"><button type="button" class="section-fold" aria-expanded="@Expanded(SidebarSection.SavedSearches)" aria-controls="@BodyId(SidebarSection.SavedSearches)"
+                        @onclick="() => ToggleFold(SidebarSection.SavedSearches)">@(Chevron)@SectionLabel(SidebarSection.SavedSearches)</button></h2>
+                <ul id="@BodyId(SidebarSection.SavedSearches)" hidden="@IsFolded(SidebarSection.SavedSearches)">
                     @foreach (SavedSearch search in snapshot.SavedSearches)
                     {
                         (string rawName, string rawQuery) = search;
@@ -18,7 +20,7 @@
                         string searchQuery = DesktopText.OneLine(rawQuery);
                         string removeLabel = "Remove " + searchName;
                         <li class="saved-search-row" @key="rawName">
-                            <button type="button" class="saved-search cut" title="@searchQuery" @onclick="() => OnSearch.InvokeAsync(rawQuery)">@searchName</button>
+                            <button type="button" class="saved-search cut" title="@searchQuery" @onclick="() => OnSearch.InvokeAsync(rawQuery)">@RowIcon(RowIconKind.Search)<span class="row-label">@searchName</span></button>
                             <button type="button" class="saved-search-remove" aria-label="@removeLabel" title="@removeLabel" disabled="@removing" @onclick="() => RemoveSearch(rawName)">×</button>
                         </li>
                     }
@@ -38,19 +40,28 @@
             List<(NoteInfo Note, bool Locked)> pinnedRows = PinnedRows.Select(snapshot, State.Pinned);
             @if (pinnedRows.Count > 0)
             {
-                <ul class="note-list pinned-notes" aria-label="Pinned notes">
-                    @foreach ((NoteInfo note, bool locked) in pinnedRows)
+                int draggedIndex = pinnedRows.FindIndex(r => string.Equals(r.Note.Name, dragged, StringComparison.Ordinal));
+                <h2 class="section-head"><button type="button" class="section-fold" aria-expanded="@Expanded(SidebarSection.Pinned)" aria-controls="@BodyId(SidebarSection.Pinned)"
+                        @onclick="() => ToggleFold(SidebarSection.Pinned)">@(Chevron)@SectionLabel(SidebarSection.Pinned)</button></h2>
+                <ul class="@(dragged is null ? "note-list pinned-notes" : "note-list pinned-notes dragging")" aria-label="Pinned notes"
+                    id="@BodyId(SidebarSection.Pinned)" hidden="@IsFolded(SidebarSection.Pinned)">
+                    @for (int i = 0; i < pinnedRows.Count; i++)
                     {
                         // 451: a pinned row can be dragged onto another pinned row, or moved with Alt+ArrowUp/Down
-                        // on its name; only rendered names are used, nothing is read from the DataTransfer.
+                        // on its name; only rendered names are used, nothing is read from the DataTransfer. 664: the
+                        // row under a dragged pinned note gets drop-before (the note moves up) or drop-after (down);
+                        // dragstart, dragend, drop and leaving that row clear it.
+                        (NoteInfo note, bool locked) = pinnedRows[i];
                         NoteInfo row = note;
                         string rowTitle = DesktopText.OneLine(row.Name);
-                        <li class="note" @key="row.Name" draggable="true"
-                            @ondragstart="() => dragged = row.Name" @ondragend="() => dragged = null"
+                        string rowClass = DropClass(row.Name, i, draggedIndex);
+                        <li class="@rowClass" @key="row.Name" draggable="true"
+                            @ondragstart="() => DragStarted(row.Name)" @ondragend="DragEnded"
+                            @ondragenter="() => DragEntered(row.Name)" @ondragleave="() => DragLeft(row.Name)"
                             @ondragover:preventDefault @ondrop:preventDefault @ondrop="() => Dropped(row.Name)">
                             <button type="button" class="name cut" title="@rowTitle" aria-current="@(IsOpen(row) ? "page" : null)"
                                     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" @onkeydown="e => PinnedKey(e, row.Name)"
-                                    @onclick="() => OnOpen.InvokeAsync(row.Name)">@NoteLabel(row)</button>
+                                    @onclick="() => OnOpen.InvokeAsync(row.Name)">@RowIcon(locked ? RowIconKind.Locked : RowIconKind.Note)<span class="row-label">@NoteLabel(row)</span></button>
                             <span class="pin-icon"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Pinned" focusable="false"><title>Pinned</title><path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.7l-1.8-.9a2 2 0 0 1-1.1-1.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></span>
                             @if (locked)
                             {
@@ -61,19 +72,23 @@
                 </ul>
             }
             List<(NoteInfo Note, bool Locked)> recentRows = RecentRows(snapshot);
-            @if (recentRows.Count > 0)
-            {
-                <ul class="note-list recent-notes" aria-label="Recent notes">
-                    @foreach ((NoteInfo note, bool locked) in recentRows)
-                    {
-                        @NoteRow(note, locked)
-                    }
-                </ul>
-            }
-            else
-            {
-                <p class="recent-empty grey">No recently opened notes.</p>
-            }
+            <h2 class="section-head"><button type="button" class="section-fold" aria-expanded="@Expanded(SidebarSection.Recent)" aria-controls="@BodyId(SidebarSection.Recent)"
+                    @onclick="() => ToggleFold(SidebarSection.Recent)">@(Chevron)@SectionLabel(SidebarSection.Recent)</button></h2>
+            <div class="recent-body" id="@BodyId(SidebarSection.Recent)" hidden="@IsFolded(SidebarSection.Recent)">
+                @if (recentRows.Count > 0)
+                {
+                    <ul class="note-list recent-notes" aria-label="Recent notes">
+                        @foreach ((NoteInfo note, bool locked) in recentRows)
+                        {
+                            @NoteRow(note, locked)
+                        }
+                    </ul>
+                }
+                else
+                {
+                    <p class="recent-empty grey">No recently opened notes.</p>
+                }
+            </div>
         }
         <div class="note-entry">
             <input type="text" class="note-new-title" value="@newTitle" maxlength="200" disabled="@creating"
@@ -81,6 +96,7 @@
         </div>
         <div class="note-import">
             <button type="button" class="import" disabled="@importing" @onclick="Import">Import</button>
+            <button type="button" class="import-logseq" disabled="@importing" @onclick="ImportLogseq">Import LogSeq graph</button>
         </div>
         <div class="import-result" role="status">
             @foreach (ImportLine line in importLines)
@@ -95,6 +111,12 @@
         {
             <ConfirmDialog Question="@question" ConfirmLabel="Replace" Busy="importing"
                            OnConfirm="ReplaceConfirmed" OnCancel="ReplaceCancelled" />
+        }
+        @if (logseqPreview is { Plan: { } logseqPlan } preview)
+        {
+            <LogseqImportDialog Folder="@logseqPlan.Graph" Counts="@preview.Result.Text" Notes="preview.Notes"
+                                Clashes="preview.Clashes" Skipped="preview.Skipped" Busy="importing"
+                                OnConfirm="LogseqConfirmed" OnCancel="LogseqCancelled" />
         }
         @if (snapshot.SensitiveSupported)
         {
@@ -176,14 +198,14 @@
         }
     }
 
-    // One row of the recent list (jobs 240, 278): the name button and the visible "locked" of a sensitive note. Pinned
-    // rows are drawn in the markup above (job 451) with the same label.
+    // One row of the recent list (jobs 240, 278): the name button (696: its icon, then the label) and the visible "locked"
+    // of a sensitive note. Pinned rows are drawn in the markup above (job 451) with the same label.
     private RenderFragment NoteRow(NoteInfo note, bool locked) => __builder =>
     {
         string name = DesktopText.OneLine(note.Name);
         <li class="note" @key="note.Name">
             <button type="button" class="name cut" title="@name" aria-current="@(IsOpen(note) ? "page" : null)"
-                    @onclick="() => OnOpen.InvokeAsync(note.Name)">@NoteLabel(note)</button>
+                    @onclick="() => OnOpen.InvokeAsync(note.Name)">@RowIcon(locked ? RowIconKind.Locked : RowIconKind.Note)<span class="row-label">@NoteLabel(note)</span></button>
             @if (locked)
             {
                 <span class="locked grey">locked</span>
@@ -200,14 +222,160 @@
         {<span class="note-parent">@parent</span>}
     };
 
+    // Job 696: the sidebar sections the user folded, kept in settings.json. Until the stored folds have loaded (and when
+    // they can't be read) every section is open; a toggle made before they load wins over them.
+    private readonly HashSet<SidebarSection> folded = [];
+    private bool foldsTouched;
+    private bool foldSaving;
+    private bool foldPending;
+    private long foldsId;
+    private bool disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        IReadOnlySet<SidebarSection> stored = await State.SidebarFolds();
+        if (!foldsTouched && !disposed)
+        {
+            folded.UnionWith(stored);
+        }
+    }
+
+    protected override void OnDisposing() => disposed = true;
+
+    private bool IsFolded(SidebarSection section) => folded.Contains(section);
+
+    private static string BodyId(SidebarSection section) => "sidebar-" + SidebarSections.Stored(section);
+
+    private static string SectionLabel(SidebarSection section) => section switch
+    {
+        SidebarSection.SavedSearches => "Saved searches",
+        SidebarSection.Pinned => "Pinned",
+        _ => "Recent",
+    };
+
+    private string Expanded(SidebarSection section) => IsFolded(section) ? "false" : "true";
+
+    // The chevron of a section heading's fold button; CSS turns it when the section is folded.
+    private static readonly RenderFragment Chevron = __builder =>
+    {
+        <svg class="fold-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+    };
+
+    // A fold button: the fold shows at once and the full folded set is saved; a toggle made while a save runs is saved
+    // right after it, so the file ends with the last state. A failed save shows red until the next one succeeds.
+    private async Task ToggleFold(SidebarSection section)
+    {
+        foldsTouched = true;
+        folded.SymmetricExceptWith([section]);
+
+        if (foldSaving)
+        {
+            foldPending = true;
+            return;
+        }
+
+        foldSaving = true;
+        ActionResult saved;
+        try
+        {
+            do
+            {
+                foldPending = false;
+                saved = await Actions.SetSidebarFolds(folded.ToArray());
+            }
+            while (foldPending);
+        }
+        finally
+        {
+            foldSaving = false;
+        }
+
+        if (disposed)
+        {
+            return;
+        }
+
+        foldsId = Bar.Update(foldsId, saved.Kind == ActionKind.Done ? string.Empty : DesktopActions.SidebarFoldsNotSavedText, "red");
+    }
+
+    private enum RowIconKind
+    {
+        Search,
+        Note,
+        Locked,
+    }
+
+    // Job 696: the small decorative icon before a row's label: a magnifier, a page, or a lock for a sensitive note.
+    private static RenderFragment RowIcon(RowIconKind kind) => __builder =>
+    {
+        <svg class="row-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">@switch (kind)
+        {
+            case RowIconKind.Search:
+                <circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>
+                break;
+            case RowIconKind.Locked:
+                <rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+                break;
+            default:
+                <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>
+                break;
+        }</svg>
+    };
+
     private bool IsOpen(NoteInfo note) => string.Equals(note.Name, OpenName, StringComparison.Ordinal);
 
     // The pinned row being dragged (451); only names of rendered rows, nothing is read from the DataTransfer.
     private string? dragged;
 
+    // The pinned row a pinned note is dragged over (664), or null; its li shows where the note lands.
+    private string? dropTarget;
+
+    private void DragStarted(string name)
+    {
+        dragged = name;
+        dropTarget = null;
+    }
+
+    private void DragEnded()
+    {
+        dragged = null;
+        dropTarget = null;
+    }
+
+    // Only a pinned drag that started in this list marks a row, and never the dragged row itself.
+    private void DragEntered(string target)
+    {
+        if (dragged is { } name && !string.Equals(name, target, StringComparison.Ordinal))
+        {
+            dropTarget = target;
+        }
+    }
+
+    // Leaving a row clears the mark only when that row holds it (the next row's enter may already have moved it).
+    private void DragLeft(string target)
+    {
+        if (string.Equals(dropTarget, target, StringComparison.Ordinal))
+        {
+            dropTarget = null;
+        }
+    }
+
+    // A pinned row's classes: drop-before when the dragged row is below it (it moves up and lands before), drop-after
+    // when the dragged row is above it, the same rule as PinnedNotes.Move.
+    private string DropClass(string name, int index, int draggedIndex)
+    {
+        if (draggedIndex < 0 || !string.Equals(dropTarget, name, StringComparison.Ordinal) || index == draggedIndex)
+        {
+            return "note";
+        }
+
+        return draggedIndex > index ? "note drop-before" : "note drop-after";
+    }
+
     // A drop on a pinned row: the dragged row takes its place. A drop with nothing dragged does nothing.
     private async Task Dropped(string target)
     {
+        dropTarget = null;
         if (dragged is not { } name)
         {
             return;
@@ -328,7 +496,7 @@
     // files and stores each as a note. A file that would replace a note is left for the question afterwards.
     internal async Task Import()
     {
-        if (importing || replaceQuestion is not null)
+        if (importing || replaceQuestion is not null || logseqPreview is not null)
         {
             return;
         }
@@ -393,6 +561,78 @@
         }
 
         StateHasChanged();
+    }
+
+    // Job 662: the LogSeq graph waiting for the preview dialog's answer.
+    private LogseqPreview? logseqPreview;
+
+    // The Import LogSeq graph button: asks the OS for the graph folder, then shows the preview (or the refusal as a red
+    // line). A cancelled picker shows nothing and clears the previous lines.
+    private async Task ImportLogseq()
+    {
+        if (importing || replaceQuestion is not null || logseqPreview is not null)
+        {
+            return;
+        }
+
+        string? folder = Dialog.OpenFolder();
+        importLines = [];
+        if (folder is null)
+        {
+            return;
+        }
+
+        importing = true;
+        LogseqPreview preview;
+        try
+        {
+            preview = await Actions.PreviewLogseqImport(folder);
+        }
+        finally
+        {
+            importing = false;
+        }
+
+        if (preview.Plan is null)
+        {
+            importLines = [new ImportLine { Text = DesktopText.OneLine(preview.Result.Text), Css = "red" }];
+            return;
+        }
+
+        logseqPreview = preview;
+    }
+
+    // Import in the preview dialog: creates the notes, then one accent line and a red line per page that failed.
+    private async Task LogseqConfirmed(Confirmation confirmed)
+    {
+        if (importing || logseqPreview?.Plan is not { } plan)
+        {
+            return;
+        }
+
+        importing = true;
+        try
+        {
+            LogseqImportReport report = await Actions.ImportLogseqGraph(plan, confirmed);
+            string css = report.Result.Kind == ActionKind.Done ? "accent" : "red";
+            List<ImportLine> lines = [new ImportLine { Text = DesktopText.OneLine(report.Result.Text), Css = css }];
+            lines.AddRange(report.Failures.Select(f => new ImportLine { Text = DesktopText.OneLine(f), Css = "red" }));
+            importLines = lines;
+        }
+        finally
+        {
+            importing = false;
+            logseqPreview = null;
+        }
+    }
+
+    // Cancel or Esc in the preview dialog: nothing is written.
+    private void LogseqCancelled()
+    {
+        if (!importing)
+        {
+            logseqPreview = null;
+        }
     }
 
     // Confirmed in the dialog: the waiting files replace their notes.

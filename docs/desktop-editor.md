@@ -12,7 +12,7 @@ empty span, none after a backtick or backslash, none over a chip or code text; t
 code block with that `params`. No text is ever escaped on save (`markdown.js` writes `node.text` as is; the parser
 keeps `\*` and `&amp;` as their source characters through `keep_escapes`, so they show raw and round-trip). The two toggles are also run by the `div.format-bar` toolbar (`EditorInterop.ToggleInlineCodeAsync` /
 `ToggleCodeBlockAsync`, shown only while mounted and not locked). Enter in a code block is a newline (also in a list
-item); Tab in a code block (job 447, `indentCode`/`outdentCode` before the list bindings, also inside a list item) adds two spaces at the caret or at the start of each touched line and Shift-Tab removes up to two spaces or one tab; Esc there lets the next Tab or Shift-Tab move focus on (`escapePlugin`; test hook `keySequenceMarkdown`); the block input rules carry `inCodeMark = false`. `src/highlight.js` (DOM-free; `lowlight` 3.3.0 MIT and
+item); Tab in a code block (job 447, `indentCode`/`outdentCode` before the list bindings, also inside a list item) adds two spaces at the caret or at the start of each touched line and Shift-Tab removes up to two spaces or one tab; Esc there lets the next Tab or Shift-Tab move focus on (`escapePlugin`; test hook `keySequenceMarkdown`).; the block input rules carry `inCodeMark = false`. `src/highlight.js` (DOM-free; `lowlight` 3.3.0 MIT and
 `highlight.js` 11.11.2 BSD-3, only the 11 languages of its `Languages` table, no auto-detection) gives `tokens(text,
 lang)`, drawn as class decorations by the `codeHighlight` plugin for the blocks `changedCodeBlocks` names (over
 20,000 chars stay plain). Long code lines wrap at the block's edge (job 438: `pre-wrap` +
@@ -52,6 +52,19 @@ Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` i
 `editorKeys`, then `baseKeymap`) and `typedAtMarkdown` (`⟦ ⟧` mark the selection, a lone `⟦` the caret),
 `changedCodeBlocksJson`, `tokensJson`, `languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a
 promise.
+
+Linkify is off in every markdown-it instance, but markdown-it's constructor still runs `new LinkifyIt()`, which used
+to build regexes of 13 to 19 KB while the bundle loaded: about 400 ms of a 1.9 s Jint load, and under heavy load a
+`RegexMatchTimeoutException` in the `EditorBundle` fixture. Since job 689, `build.mjs` aliases `linkify-it` to
+`src/linkify-off.js`, a stand-in whose methods find no link, so the load builds 5 small regexes instead of 27. Keep
+the alias while linkify stays off; turning linkify on needs the real package back.
+
+Tab and chips (job 644): outside a code block, and unless Esc was pressed there, Tab and Shift-Tab are always
+handled (`tabCommand`), so focus never leaves the editor or jumps to a chip. Tab sinks a list item; Shift-Tab lifts a
+nested one (`liftNestedItem`; on a top-level item it does nothing, where it used to turn the item into a paragraph);
+where nothing can move (the first item, a top-level item, a plain paragraph) the text stays. Chips are no tab stops
+(`chipDom`: `tabindex="-1"`); Enter with a chip node-selected opens it (`chipEnter`, the first of `pageKeymaps`, in
+front of the outline keys; test hooks `chipKeyJson`, `clickedChipJson`).
 
 ## Outline notes
 
@@ -110,7 +123,8 @@ replace the macOS Cmd+Up/Down jump to the document's start/end); outside a list 
 is no undo step; collapsing with the selection in the item's sub-items moves the caret to the end of its first
 paragraph. Enter at the end of a collapsed item's first paragraph (`collapsedEnter`, before `splitItem`) inserts the
 new empty sibling after the item, which stays collapsed. The toggle (job 606) is as tall as a text line
-(`height`/`line-height` 1.5em), 22px wide with a 1.2em arrow, left of the bullet. `editor.css`: a parent that isn't collapsed draws a 1px
+(`height`/`line-height` 1.25em of the 1.2em toggle font, which is 1.5em of the base), 22px wide with a 1.2em
+arrow, left of the bullet. `editor.css`: a parent that isn't collapsed draws a 1px
 thread line in `var(--line)` from under its bullet (`li.has-children:not(.collapsed)::after`); a collapsed item hides
 its nested lists and always shows its toggle (pointing right); no theme-scoped rule. `mount(…, outline, collapsed)`
 takes the stored paths (child indices from the doc down to the item joined by `.`, for example `0.1.1.0`; a path that
@@ -118,6 +132,37 @@ names no collapsible item is ignored) and, after every transaction that changes 
 once with the sorted JSON array. Jint test hooks: `collapseJson(markdown, collapsed, keys, outline)` (keys as
 `outlineKeySequenceMarkdown`, plus `toggle:<path>`; `{handled, markdown, collapsed, parents, caret, dirty, changes,
 reported}`) and `listItemViewTest`.
+
+Job 693: the selection never ends inside hidden sub-items (`collapsePlugin`'s `appendTransaction`, `collapseAppend`,
+which runs after a transaction that set the selection or changed the doc). `hiddenBy(state, pos)` is the outermost
+collapsed item whose nested list strictly holds `pos`. A selection-only move that lands there skips it: a head that
+moved forward goes to the first text position after the item that no collapsed item hides, else (or when there is
+none) to the end of the item's first block; a hidden anchor of a `TextSelection` goes to the same place, a visible
+one stays. A jump (`jumpTransaction(state, pos)`: caret, the `collapseRevealKey` meta, `scrollIntoView`; used by
+`scrollToHeading`, `scrollToLine` and `scrollToDecision`) or any doc change (an edit, undo, redo) that lands there
+expands every collapsed item hiding `from` or `to` instead, in one `{expand: [positions]}` meta transaction (no undo
+step, the note stays clean, one `OnCollapsed`). An `AllSelection` is left alone. `collapseJson` also takes
+`caret:<path>` and `caretEnd:<path>` (a selection-only move to the start / end of the textblock at path),
+`extend:<path>` (keeps the anchor, head to that textblock's start) and `reveal:<path>` (through `jumpTransaction`),
+each handled when its path names a textblock, and returns `hidden` (the selection's `from` or `to` is hidden).
+
+## Escape and focus mode
+
+Job 659: an Escape the editor uses itself stops at the editor (`event.stopPropagation()`), so the page's focus-mode
+Escape (`NoteEditor.OnEscape`) never sees it: the two completion lists (`decisionPicker`, `todoMovePicker`) when one
+is open and closes, and `escapePlugin` when the caret is in a code block (`escapeUsed(state, key, listOpen)`). Every
+other Escape bubbles on. Jint test hook: `escapeStoppedJson(markdown, typed)` (⟦ caret, `typed` through the input
+rules; `{stopped, listOpen, inCode}`, a list counting as open where the cursor ends a `#!d` text or a move marker).
+
+## Selected text
+
+Job 681: `selectedText(element)` returns the text of the view's selection (`doc.textBetween(from, to, " ")`, so
+block breaks become spaces; a text over 1000 chars has its whitespace runs made one space, leading whitespace
+dropped and is cut to 1000) while the view has the focus and the selection is not empty, else `""`; the search
+shortcut (default Ctrl/Cmd+Shift+U, see docs/key-bindings.md; `NoteEditor.SelectedTextAsync` through
+`EditorInterop.SelectedTextAsync`) prefills the
+Search popover with it. Jint test hook: `selectedTextFor(markdown)` (the same text over the ⟦ ⟧ selection, no focus
+check; a lone ⟦ gives `""`).
 
 ## Forward delete
 
@@ -128,3 +173,90 @@ last block, a code block, an empty paragraph in a list item, outline notes) is s
 
 A web or attachment link in a note shows the pointer cursor, and on hover turns to the text colour with a thicker
 underline (`.note-editor-body .link` and `:hover` in `editor.css`, job 610).
+
+A task item in a bullet list keeps the list's disc (job 643): `ul > li.task::before` draws it in the text colour at the
+place a plain item's disc has, in front of the toggle and checkbox. An ordered task item is unchanged, and the Markdown
+a TODO saves as is the same.
+
+## Jump to a line
+
+`scrollToLine(element, line)` (job 683) puts the cursor at the start of the first text block that starts on or
+after the 1-based file line `line` of the saved note (title line and attribute lines counted), scrolls it into
+view, focuses the editor and returns true; a line that is not a whole number above 0, or past the last block, or a
+document whose blocks don't match the Markdown's block tokens (`textblockLines` in `markdown.js`) gives false and
+changes nothing. `EditorInterop.ScrollToLineAsync`; the Jint hook `lineBlockText(markdown, line)` returns that
+block's text (or null) for `EditorBundleTests`.
+
+## Strikethrough
+
+Strikethrough (job 686): `~~text~~` is the mark `strikethrough` (`schema.js`, after `strong` and before `link`; drawn
+as a bare `<s>`, the browser's own line-through in the text colour, no attribute or style; `s`, `del` and `strike`
+parse to it). `markdown.js` enables markdown-it's own `strikethrough` rule on the `commonmark` instance (token `s`) and
+writes the mark back as `~~` (mixable, whitespace expelled), so struck text round-trips byte for byte; `~a~`,
+`~~ a ~~` and `a ~~~ b` stay text. A link's source signature counts `s_open`/`s_close`, so `[~~a~~](url)` keeps its
+source. Typing: a fifth `markRules()` rule makes `~~text~~` struck on the closing tilde under the same guards as bold
+and italic (no whitespace at either end, no tilde, chip or line break inside, no backslash or third tilde before the
+opening `~~`, never in code or a URL being typed). Ctrl/Cmd+Shift+X (`Shift-Mod-x` in `editorKeys`) toggles the mark
+on the selection, or the stored mark with an empty one. A DONE task with struck text keeps its DONE look. The command
+line, MCP and `NoteHtml` show the tildes as written. Tests: `StrikethroughBundleTests`.
+
+## Inline code copy
+
+Inline code copy (job 689, `view.js` `inlineCodeCopyPlugin`): every inline code span outside a code block gets one
+Copy button right after its last character. A span is one maximal run of adjacent text with the `code` mark in one
+textblock, whatever other marks it carries (`` `a`**`b`**`c` `` is one span `abc`); a chip or a line break ends it.
+Code blocks (Mermaid too) get none. The button is a widget decoration (`side: 1`, `ignoreSelection`, `stopEvent`), a
+`<button type="button">` with `contentEditable=false`, class `inline-code-copy`, `aria-label` `Copy code`, title and
+label `Copy`; a mousedown on it is prevented, so the caret and selection stay. A click, or Enter or Space while it
+has the focus, copies the span's current text without backticks through `copyText` (clipboard first,
+`execCommand("copy")` fallback); the label turns to `Copied` or `Can't copy` and back to `Copy` on mouse leave or
+blur. The button is at least `6ch` wide, so `Copied` takes the room `Copy` had and the text after it stays put.
+Nothing of it is in the document: `getMarkdown()`, the dirty flag, the undo history, a copied selection of the note
+and `NoteHtml` stay as they were.
+
+Tab with a collapsed caret strictly inside a span (code-marked text on both sides; `inlineCodeTab`, a keymap in
+`pageKeymaps` right after chip Enter, so in front of the outline keys and `editorKeys`) is handled, changes nothing
+and moves the focus to that span's button, in prose and outline notes and in list items (the item is not sunk). At a
+span's start or end, outside inline code, with a selection, and for Shift-Tab, the keys do what job 644 and job 447
+say. On the button, Tab, Shift-Tab and Escape give the focus back to the editor with its selection; Escape stops at
+the button, so focus mode's Escape does not run.
+
+`editor.css`: the button has `opacity: 0` (still in the layout, so the text does not jump) and shows when the pointer
+is over the span (the plugin's `mouseover` sets class `shown`) or the button (`:hover`), the caret is strictly inside
+the span (class `shown`) or the button has the focus (`:focus`); theme variables only, no theme-scoped rule, and a
+`:focus-visible` ring in `var(--accent-strong)`. Jint test hooks: `inlineCodeCopiesJson(markdown)` (one `{ text,
+offset, side, ignoreSelection, attrs }` per span in document order, `offset` the widget's index in its textblock's
+text) and `inlineCodeTabJson(markdown, key[, outline])` (`⟦` caret; `{ handled, span, markdown, docChanges,
+undoDepth }`, `span` the index of the span whose button takes the focus, else null). Tests:
+`InlineCodeCopyBundleTests`.
+
+## Table preview
+
+Table preview (job 692): a Markdown table in a note stays one paragraph of `| a | b |` lines in the document (the
+parser's `table` rule stays off), but while the cursor is elsewhere it is drawn as a real table. `src/table.js`
+(DOM-free) has `tableRows(text)`: the paragraph's source text (`blockText`: text as written, chips and images through
+`leafText`, line breaks as `\n`) is a table when it has 2 to 501 lines, line 1 (the header) and line 2 (the delimiter
+row, every cell `:?-+:?` after trimming) each hold a `|` and the same number of cells (1 to 50); cells are split on
+every `|` without a backslash before it, outer pipes dropped, trimmed, `\|` shown as `|`; body rows are padded with
+`""` or cut to the header's count. It returns `{ align, header, rows }` (`align` per column `left`, `center`, `right`
+or null) or null. Inline marks show as their plain text, chips as their raw text.
+The `tablePreview` plugin (`view.js`, in `mount`'s plugin list for prose and outline notes) keeps the table
+paragraphs as its state (found again only when the document changes; top level, in a list item or a blockquote,
+never in a code block) and, for each one that holds neither selection end (anchor or head strictly inside its
+content), draws a node decoration `class: "table-source-hidden"` and, at the paragraph's position, a widget
+(`side: -1`, `ignoreSelection`, its mouse events stopped): `div.table-preview > table > thead/tbody > tr > th/td`,
+built with `createElement` and `textContent` only (a cell `<b>x</b>` shows those characters),
+`contentEditable = "false"`, alignment as class `align-left`/`align-center`/`align-right`. A mousedown on it prevents
+the default, puts the caret at the start of the paragraph's content (its source shows) and focuses the view.
+Decorations only: the document, the saved Markdown, the dirty state and the undo history never change by it.
+`editorKeys` binds the arrow keys (`tableArrow`, after the existing keys, before `baseKeymap`): ArrowDown and
+ArrowRight at the end edge of the textblock right before a previewed table put the caret at the table paragraph's
+start, ArrowUp and ArrowLeft at the start edge of the textblock right after one at its end (`view.endOfTextblock` in
+the page, the caret at the textblock's end or start in the hooks). Anywhere else, with a selection, or where a
+completion list may be open at the caret (`pickerRange`, `moveRange`), the keys are not handled. `editor.css`:
+`.table-source-hidden` is `display: none`; the table has collapsed borders in `var(--line)`, padded cells, bold `th`,
+the header row on `var(--selected-row)` and scrolls sideways when too wide; unscoped rules only. Share HTML, the
+command line and MCP show tables as before. Jint test hooks: `tableRows`, `tablePreviewJson(markdown)` (⟦ ⟧ as in
+`typedAtMarkdown`; `{ tables: [{ text, shown: "table"|"source", align, header, rows }], markdown, dirty }`),
+`tableKeyJson(markdown, key)` (`{ handled, caretText, caretOffset, shown }`) and `tableWidgetTest(markdown, index)`
+(the index-th widget over a fake `document`, its mousedown sent once). Tests: `TablePreviewBundleTests`.

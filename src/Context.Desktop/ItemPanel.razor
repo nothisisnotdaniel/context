@@ -1,8 +1,8 @@
 @inherits StateComponent
 @* The work item page of the open note items/<n> (job 280, DesktopState.Item): the notes, todos, people and meetings
-   that mention #<n>, the hours booked on it in Times (per ISO week and in total) and the commits in the repository
-   folders set on the settings page whose message mentions it. Each section shows only with rows. It reads only (no
-   download, nothing written but context.db), and reloads whenever the state changes. *@
+   that mention #<n> and the commits in the repository folders set on the settings page whose message mentions it.
+   Each section shows only with rows. It reads only (no download, nothing written but context.db), and reloads
+   whenever the state changes. *@
 
 <section class="item-panel" aria-label="Work item">
     @if (shown is null)
@@ -103,35 +103,6 @@
                     </li>
                 }
             </ul>
-        }
-        @if (view.TimesKind == WorkItemTimesKind.NotSetUp)
-        {
-            <p class="grey item-hint" role="status">Times isn't set up, so no hours.</p>
-        }
-        else if (view.TimesKind == WorkItemTimesKind.Unlistable)
-        {
-            <p class="red" role="status">Can't read Times' folder.</p>
-        }
-        else if (view.Hours.Weeks.Count > 0)
-        {
-            <h2>Hours</h2>
-            <ul class="person-todos item-hours">
-                @foreach (WorkItemWeek week in view.Hours.Weeks)
-                {
-                    <li class="person-todo">
-                        <span class="date grey">@week.Week</span>
-                        <span class="text">@TimesNow.FormatLeft(week.Total)</span>
-                    </li>
-                }
-                <li class="person-todo item-total">
-                    <span class="date grey">Total</span>
-                    <span class="text">@TimesNow.FormatLeft(view.Hours.Total)</span>
-                </li>
-            </ul>
-        }
-        @if (view.Hours.SkippedFiles > 0)
-        {
-            <p class="red" role="status">Skipped @view.Hours.SkippedFiles.ToString(CultureInfo.InvariantCulture) unreadable Times day file(s).</p>
         }
         @if (shown.SettingsUnreadable)
         {

@@ -14,6 +14,8 @@ await build({
   minify: true,
   legalComments: "none",
   charset: "utf8",
+  // Job 689: markdown-it's linkify is off; src/linkify-off.js keeps linkify-it's large regexes out of the load.
+  alias: { "linkify-it": "./src/linkify-off.js" },
   outfile: new URL("editor.js", out).pathname,
 });
 
