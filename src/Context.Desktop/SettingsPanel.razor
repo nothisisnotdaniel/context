@@ -1632,7 +1632,7 @@
 
     /// <summary>The red line for a key that isn't Ctrl or Cmd (and Shift) with a letter; Cmd on a Mac.</summary>
     internal static string KeyNotAllowedText(bool mac) =>
-        $"Use {(mac ? "Cmd" : "Ctrl")} (and Shift if you like) with a letter.";
+        $"Use {(mac ? "Cmd" : "Ctrl or Cmd")} (and Shift if you like) with a letter.";
 
     /// <summary>The red line for a key <paramref name="other"/> already uses.</summary>
     internal static string KeyUsedText(string keyText, KeyAction other) =>

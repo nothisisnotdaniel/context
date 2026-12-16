@@ -55,12 +55,12 @@ shows the name, a `button.key` with the key text and a `button.reset` `Reset`, d
 
 A click on `.key` shows `Press keys…` and records the next key down on that button; while recording the key down
 doesn't reach `Main` (`stopPropagation`, `preventDefault`). A bare modifier is ignored, Escape cancels, a key that is not
-Ctrl or Cmd with a letter shows red `.key-binding-error` `Use Cmd (and Shift if you like) with a letter.` (`Ctrl`
-elsewhere) and keeps recording. A key another action holds shows `<text> is used by <name>. Choose another.`, a
+Ctrl or Cmd with a letter shows red `.key-binding-error` `Use Cmd (and Shift if you like) with a letter.` (`Ctrl or
+Cmd` elsewhere, as AC-7 words it) and keeps recording. A key another action holds shows `<text> is used by <name>. Choose another.`, a
 reserved key `<text> is reserved by the system or the editor. Choose another.`; nothing is saved and recording goes
 on. The same key ends recording without a save. An allowed key saves through `SetKeyBindings`; on `Done` the row shows
 it and `OnKeyBindingsChanged` hands the map to `Main` (a `BoundKeys`), which uses it at once and passes the save key to
-`NoteEditor` (a `BoundKey`). On a failed save the red line says `Can't save the key bindings.` and the old key stays.
+`NoteEditor` (a `BoundKey`). On a failed save the red line says `Can't save the key bindings.`, the old key stays and recording ends.
 `Reset` saves that action's default (blocked with the used-by text when another action now holds it) and `Reset all`
 saves the defaults. `BoundKeys` and `BoundKey` exist because component parameters are public and the Core types are
 internal.

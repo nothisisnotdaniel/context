@@ -2217,6 +2217,10 @@ ul.search-pop-hits .line {
     margin: 0 0 8px;
 }
 
+.reset-all {
+    margin-top: 8px;
+}
+
 /* Job 666: Settings' Graphs section, laid out like the repository folders. */
 .graph-list {
     list-style: none;

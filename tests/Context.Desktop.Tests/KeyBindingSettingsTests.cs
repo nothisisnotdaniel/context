@@ -109,7 +109,7 @@ public sealed class KeyBindingSettingsTests : IDisposable
     // AC-7: a key that isn't Ctrl/Cmd (+Shift) with a letter shows the red line and keeps recording.
     [Theory]
     [InlineData(false, "Use Cmd (and Shift if you like) with a letter.")]
-    [InlineData(true, "Use Ctrl (and Shift if you like) with a letter.")]
+    [InlineData(true, "Use Ctrl or Cmd (and Shift if you like) with a letter.")]
     public async Task Record_NotAllowed_RedLineKeepsRecording(bool notMac, string text)
     {
         data.IsMac = !notMac;
