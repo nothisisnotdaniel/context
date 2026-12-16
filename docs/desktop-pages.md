@@ -9,6 +9,13 @@ Read this before you change a desktop page (settings, review, board, people, tod
 Today to open today's note.`, job 216) gets `hidden` while a page shows, but stays mounted so
 unsaved editor text survives. Each page's root has class `page` and an icon-only `button.close` (aria-label and title
 `Close`) last in `.panel-bar`; `TagPanel` keeps its text `Close`.
+Header (job 697): the page title (`.editor-bar .note-title, .panel-bar h2`) is 24px, bold, `letter-spacing: -0.02em`
+in `--accent-strong`, inside the unchanged 44px bar. A daily note (a top-level `yyyy-MM-dd` name), a meeting note
+(`DesktopState.MeetingNoteDay`) and the appointment page show their day as `p.page-subtitle` (`MonthGrid.DayLabel`,
+13px `--grey`, from the name or the `DateOnly` only) as the next sibling of the bar; it scrolls with the page, and no
+other page or note has one. The bar's buttons (`.panel-bar > button`, `.format-bar button`) are pills
+(`border-radius: 999px`, `nowrap`, `flex: none`) grouped at the right (the first one has `margin-left: auto`); the icon
+`.page .close` keeps its 32px rounded square.
 
 ## Settings
 
@@ -72,7 +79,15 @@ refresh) is Done with an empty text, else Refused/Failed with `SidebarsNotSavedT
 which `Main` shows red in the status bar (the layout stays for the session; the next Done clears only that message).
 `Main` reads it on its first render (after the theme) and calls `EditorInterop.SetSidebarsAsync(left, right)`
 (`ContextEditor.setSidebars`, `editor/src/sidebars.js`: sets `--left-width`/`--right-width` in px on the root
-element only for integers in bounds). `.layout` has six fixed columns (job 608: `56px var(--left-width,240px) 6px
+element only for integers in bounds). **Sidebar folds** (job 696): `NotesPanel`'s folded sections (Core
+`SidebarSection` `SavedSearches`/`Pinned`/`Recent`, stored ids `saved-searches`/`pinned`/`recent` through
+`SidebarSections`) are stored as `"sidebarFolds":["pinned",…]` (`SettingsStore.ReadSidebarFolds`: a missing file or
+key, or a value that isn't an array, folds nothing; unknown, non-string and repeated ids are skipped; throws only for
+an unreadable or non-object file. `SaveSidebarFolds(folded)` writes the ids in sidebar order, keeps every other
+property, else like `SaveSidebars`). `DesktopState.SidebarFolds()` never throws (none folded);
+`DesktopActions.SetSidebarFolds(folded)` (no refresh) is Done with an empty text, else Refused/Failed with
+`SidebarFoldsNotSavedText` `Can't save the sidebar sections.`, which `NotesPanel` shows red in the status bar (the fold
+stays on screen; the next Done clears that line). `.layout` has six fixed columns (job 608: `56px var(--left-width,240px) 6px
 minmax(0,1fr) 6px var(--right-width,280px)`, each region placed by its class: `.activity-strip`, `.notes-region`,
 `.left-resizer`, `.current-region`, `.right-resizer`, `.todos-region`) and the classes `left-collapsed` (the
 panel's column and its separator's are 0, only the strip stays), `right-collapsed` (a 32px rail, that separator not
@@ -154,7 +169,9 @@ of `Snapshot.Notes` only (no index, no file read), sorted by `Title` ignoring ca
 `ul.people-list` (`aria-label="People"`): one `button.person-open.cut` per page, text `DesktopText.NoteName(Title)`,
 `title` through `OneLine`, opening it through `RequestOpen` (job 338: person pages are flat: never in the recent list,
 no grey parent in the pinned list, no Subpages section, no `New subpage`/`Move`); none: grey `p[role=status]` `No people yet. Mention
-someone as @[Name] and open the mention to add their page.`. Sensitive notes are not listed. Its × closes it.
+someone as @[Name] and open the mention to add their page.`. Sensitive notes are not listed. Job 694: a row whose
+title has a `People.SurnameFirst` name holds, inside its button after the name, a grey `span.surname-target`
+`→ <name>` with `title` `Mentions now go to <name>`. Its × closes it.
 
 ## Filters
 
@@ -210,6 +227,18 @@ rows meanwhile; a result for another note or an older request is dropped.
 `PersonView.AliasClashes` entry; it follows the same read-only, `indexGate`, reload and stale-result rules. A
 mention chip calls `OnPerson`; `Main` (asking first when dirty) calls `DesktopActions.OpenPerson` and opens the
 result, or shows its red refusal.
+Job 694: on a plain page titled `Surname, Firstname` (`People.SurnameFirst(Person)` non-null; no offer when `Main`'s
+`Sensitive` is true), `PersonPanel` shows above everything an accent `p.surname-move.cut` `Mentions of @[<title>] now go
+to <name>.` (full text in `title`) and one button: `button.surname-rename` `Rename to <name>`, or, when another person
+page of `Snapshot.Notes` has that name ignoring case (`People.PersonOf`, `PersonParser.Key`), `button.surname-merge`
+`Merge into <that page's title>`. A click asks `Main`'s `Guard` (`MergeHeld`: red `Save <page> first.` in the status
+bar when the open page is dirty, no dialog), then opens a `ConfirmDialog`: `DesktopActions.RenameQuestion(page,
+people/<name>, LinkUpdateCount)` with `Rename`, or `MergeQuestion(page, target, MergeLinkCount)` with `Merge`. Confirm
+calls `RenameNote(page, <name>)` or `MergeNotes(target, page)` (links updated, history kept as for any rename or
+merge); the result shows in the status bar (accent when done, red for a refusal or links left; the dialog closes and
+the page stays), and a done move calls `OnMoved` → `Main.Merged`, which opens the target (and, as after any merge of
+the open note, shows the similar notes). Mentions in note text are never rewritten; there is no bulk migration and
+no CLI command.
 `FindPanel` (job 157, `/find <attribute> <value>`: split at the first space, `NormalizeKey`, value collapsed;
 a bad one shows red `Type /find <attribute> <value>.`) sits after `TagPanel` with the heading `<key>:: <value>`
 and a Close button, and lists `DesktopState.Find(key, value)` as note buttons (through `OnOpen`); grey
@@ -425,28 +454,34 @@ text element upper-cased, `aria-current="page"` for the open note; a click opens
 (`Main.RequestOpen`) and the sidebar stays collapsed. While expanded the pinned notes show only in the panel. Search
 moved to the top bar in job 218 (`NotesPanel.OnSearch` stays for saved searches). `NotesPanel` has no bar, no logo
 and no visible "Notes" heading; the list `ul.note-list.recent-notes` carries `aria-label="Recent notes"` (job 240).
-Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, only with entries; `DesktopSnapshot.SavedSearches`) has per entry `button.saved-search` (name through `OneLine`, cut, `title` the query; `OnSearch(query)`) and `button.saved-search-remove` (`×`, `aria-label`/`title` `Remove <name>`; `Actions.RemoveSavedSearch`, result in grey/red `p.saved-search-result`); `SavedSearchesUnreadable` shows red `Can't read saved searches.` instead. **Placeholders:** a box's placeholder says only what it is for (`New todo`, `Capture to inbox`), never a `Return to …` hint; Return still submits and there are no submit buttons.
+Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, only with entries; `DesktopSnapshot.SavedSearches`) has per entry `button.saved-search` (name through `OneLine`, cut, `title` the query; `OnSearch(query)`) and `button.saved-search-remove` (`×`, `aria-label`/`title` `Remove <name>`; `Actions.RemoveSavedSearch`, result in grey/red `p.saved-search-result`); `SavedSearchesUnreadable` shows red `Can't read saved searches.` instead. Job 696: each section with something to show (Saved searches, Pinned, and Recent whenever there are notes; `No notes yet` has none) starts with `h2.section-head`, the small grey h2 label, whose only child is `button.section-fold` (`type="button"`, the label after an `aria-hidden` chevron svg that CSS turns while folded, `aria-expanded`, `aria-controls` its body: `ul#sidebar-saved-searches`, `ul#sidebar-pinned`, or `div#sidebar-recent` holding the list or `p.recent-empty`). A click (or Enter/Space on the native button) toggles that body's `hidden` (it stays mounted, so the strip's pinned icons don't change) and saves the full folded set through `Actions.SetSidebarFolds`; a toggle made while a save runs is saved right after it. A new `NotesPanel` reads `State.SidebarFolds()` once in `OnInitializedAsync`; until then every section is open, and a toggle made before it loads wins. Each `button.saved-search` and note `button.name` starts with one decorative `svg.row-icon` (`aria-hidden`, `focusable="false"`, `currentColor`, no title or id: a magnifier, a page, or a lock for a sensitive note), then the label in `span.row-label` (cut with an ellipsis); the rows are `display: flex` with the icon in `--grey`. **Placeholders:** a box's placeholder says only what it is for (`New todo`, `Capture to inbox`), never a `Return to …` hint; Return still submits and there are no submit buttons.
 
 ## Tidy layout
 
-**Tidy layout (job 192):** the Triage, People (job 239), Tags, Todos (job 331) and Settings buttons in `NotesPanel`'s bar are icon-only (inline `svg`, `aria-hidden`, `currentColor`; `aria-label` and `title` carry the name), note rows show no modified date, and `.top-bar` is a band (`--panel` background, `--line` bottom border).
+**Tidy layout (job 192):** the Triage, People (job 239), Tags, Todos (job 331) and Settings buttons in `NotesPanel`'s bar are icon-only (inline `svg`, `aria-hidden`, `currentColor`; `aria-label` and `title` carry the name), note rows show no modified date, and `.top-bar` is a band (job 695: on the frame, with the `--frame` background and no border).
 
 ## Top bar
 
-**Fixed top bar (job 607):** `.top-bar` is `position: sticky; top: 0` with the opaque `--panel` background and
-`z-index: 2` (above the sticky editor bar's 1, below the sidebar calendar's backdrop 4, the crash hint 5 and the dialog backdrop 10), so it stays at the top while the
-page scrolls. Its height is `--top-bar-height` (36px, set once on `.current-region`, `box-sizing: border-box`); the
-editor bar sticks at `top: var(--top-bar-height)` and `scroll-padding-top` is that plus `--editor-bar-height`, so
-jump targets land below both bars. The markup is unchanged.
+**Fixed top bar (job 607, job 695):** `.top-bar` is a row on the frame above the main and right cards, in every
+theme: `Main` renders it as a direct child of `.layout`, right before `main.current-region` (never inside it), and
+`.layout > .top-bar` takes `grid-column: 4 / 7; grid-row: 1`. `.layout` has two rows, `grid-template-rows:
+max(var(--top-bar-height), calc(var(--caption-height, 0px) - 8px)) minmax(0, 1fr)`; the icon strip, the left
+sidebar and its separator take `grid-row: 1 / 3`, the main region, the right separator and the right column
+`grid-row: 2`. The bar has the `--frame` background, no border or margin, `position: relative` (not sticky: the
+cards scroll below it, so it always stays) and `z-index: 2` (above the sticky editor bar's 1, below the sidebar
+calendar's backdrop 4, the crash hint 5 and the dialog backdrop 10), so its popovers lie above both cards. Its
+height is `--top-bar-height` (36px, set once on `.layout`, `box-sizing: border-box`). The main card pads 12px at
+its top, the editor bar sticks at `top: 0` and `scroll-padding-top` is `--editor-bar-height`, so jump targets land
+below the editor bar.
 
 **Windows title bar (job 583):** on Windows the page reaches into the title bar and only the system's caption
 buttons (minimise, maximise, close) stay, in Windows' tall title bar (48 DIPs) so their middle lines up with the
 top bar's buttons. `titlebar/titlebar.js` (`ContextTitleBar.start(inset, height)`, called once by `Main` when
 `ITitleBar.Active`) sets `--caption-inset` and `--caption-height` (the buttons' width and height in CSS px) on the
-root. The buttons sit on the window frame, never on a card: the right column (card or collapsed rail) starts below
-`--caption-height` (`margin-top` on `.layout > .todos-region`), and with the rail collapsed `.layout`'s right
-padding widens so rail and frame are the buttons' width and the main card ends where they begin. `.top-bar` pads
-by whatever the buttons need beyond that room (nothing with an open column, which is at least 200 px). The script
+root. The buttons sit on the window frame, never on a card: since job 695 they share the top bar's row, which is
+at least `--caption-height − 8px` tall (plus `.layout`'s 8px top padding), so both cards start below them, and
+`.top-bar` has one `padding-right: max(0px, calc(var(--caption-inset, 0px) - 8px))`, so its buttons end left of
+them (the bar ends at `.layout`'s 8px right padding). The script
 reports the top bar's rectangle, every control in it (`button`, `input`, `select`, `a`, `[role=button]`,
 `[tabindex]`, at most 200), the right column's separator and every open popover or dialog as holes, the viewport
 width, `devicePixelRatio` and the frame's colours (`.layout`'s background, the body's text), so the button glyphs
@@ -457,8 +492,25 @@ into drag strips (the bar minus holes, and the frame strip right of the bar from
 height minus holes; in physical pixels, rounded outward) and button colours; with no bar it drags one 32 px strip
 across the top. The page works unchanged when the script or the title bar is missing; macOS shows no change.
 
-**Top bar (job 198):** `TopBar` replaces the capture box as the first child of `Main`'s `main.current-region` (not with
-`Can't read the data folder.`): `.top-bar-start` (Back and Forward since job 582, below) and right-aligned `.top-bar-buttons` with icon buttons in the order Today, Search, Capture, Pick a day, More actions (job 241)
+**Search pill (job 695):** `.top-bar` is a grid `minmax(max-content, 1fr) auto minmax(max-content, 1fr)`:
+`.top-bar-start` at the start, `.top-bar-search` centred (`justify-self: center`, `min-width: 0`) and
+`.top-bar-buttons` at the end. The outer columns share the room on both sides of the pill equally, so it stays
+centred, and each is at least as wide as its buttons, so a narrow window shrinks the pill and its text is cut
+(`text-overflow: ellipsis`) while every button stays reachable. `.top-bar-search` holds only `button.search-open`,
+the pill: the magnifier svg, grey `span.search-open-text` `Search notes` and `kbd.search-open-key` with
+`TopBar.SearchKeyHint` (shown only when not empty; `Main` passes
+`keyBindings.Of(KeyAction.Search).Text(State.IsMac)`, so it shows `Cmd+Shift+U` on a Mac, `Ctrl+Shift+U`
+elsewhere and the new key after a change in Settings). The pill keeps `aria-label`/`title` `Search`,
+`aria-expanded` and the `searchButton` reference, so screen readers announce `Search` and Esc in the popover
+focuses it. Its rules are unscoped: `border-radius: 999px`, `background: var(--panel)`, `border: 1px solid
+var(--line)`, `color: var(--grey)`, `max-width: 480px`, and the accent `:focus-visible` ring; Cream's top-bar block
+gives it the frame's dark colours. `.search-pop` is centred under the bar (`left: 50%`, `transform:
+translateX(-50%)`).
+
+**Top bar (job 198):** `TopBar` replaced the capture box at the top of the main area (since job 695 it is the
+`.layout` child right before `main.current-region`, see above; not with `Can't read the data folder.`):
+`.top-bar-start` (Back and Forward since job 582, below), the search pill (job 695, above) and `.top-bar-buttons`
+with icon buttons in the order Today, Capture, Pick a day, More actions (job 241)
 `button.today-open` (`Today`), `button.search-open` (`Search`, job 218: the magnifying glass; a `.search-pop` popover
 with a `.search-pop-backdrop`, styled like `.capture-pop`, with one `input[type=text]` `aria-label="Search"`,
 placeholder `Search notes`, maxlength 200, empty and focused on each opening; Return calls `OnSearch(text)` once

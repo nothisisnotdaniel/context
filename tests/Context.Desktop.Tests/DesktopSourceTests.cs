@@ -366,17 +366,19 @@ public sealed class DesktopSourceTests
         Assert.Contains(".recovery-paths summary {\n    cursor: pointer;\n}", css.ReplaceLineEndings("\n"), StringComparison.Ordinal);
     }
 
-    // 192 AC-5: the capture bar is a band; the note time rule is gone.
+    // 192 AC-5: the capture bar is a band; the note time rule is gone. 695: the band is the frame, with no border.
     [Fact]
     public void AppCss_TopBarIsABand_NoNoteTimeRule()
     {
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
 
-        int at = css.IndexOf(".top-bar {", StringComparison.Ordinal);
-        Assert.True(at >= 0);
+        // 695: the rule that starts a line, not ".layout > .top-bar".
+        Match rule = Regex.Match(css, @"(?m)^\.top-bar \{");
+        Assert.True(rule.Success);
+        int at = rule.Index;
         string block = css[at..css.IndexOf('}', at)];
-        Assert.Contains("background: var(--panel)", block, StringComparison.Ordinal);
-        Assert.Contains("border-bottom: 1px solid var(--line)", block, StringComparison.Ordinal);
+        Assert.Contains("background: var(--frame)", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("border-bottom", block, StringComparison.Ordinal);
         Assert.DoesNotContain(".note .time", css, StringComparison.Ordinal);
     }
 
@@ -500,7 +502,7 @@ public sealed class DesktopSourceTests
         string own = Assert.Single(CssRules(css), r => r.Selector == ".editor-bar").Body;
         foreach (string declaration in new[]
         {
-            "position: sticky;", "top: var(--top-bar-height);", "z-index: 1;", "background: var(--background);",
+            "position: sticky;", "top: 0;", "z-index: 1;", "background: var(--background);",
             "height: var(--editor-bar-height);", "justify-content: flex-start;",
         })
         {
@@ -517,7 +519,7 @@ public sealed class DesktopSourceTests
     }
 
     // 489 AC-2: the middle column still scrolls, defines the bar height and pads jump targets below the bar; the
-    // editor bar is the only sticky rule and the top bar stays relative.
+    // editor bar is the only sticky rule (695: the top bar is on the frame, so it no longer sticks).
     [Fact]
     public void AppCss_CurrentRegion_ScrollPaddingForTheBar()
     {
@@ -525,31 +527,39 @@ public sealed class DesktopSourceTests
         string region = Assert.Single(CssRules(css), r => r.Selector == ".current-region").Body;
         Assert.Contains("overflow-y: auto;", region, StringComparison.Ordinal);
         Assert.Contains("--editor-bar-height: 44px;", region, StringComparison.Ordinal);
-        Assert.Contains(
-            "scroll-padding-top: calc(var(--top-bar-height) + var(--editor-bar-height));", region, StringComparison.Ordinal);
+        Assert.Contains("scroll-padding-top: var(--editor-bar-height);", region, StringComparison.Ordinal);
+        Assert.Contains("padding-top: 12px;", region, StringComparison.Ordinal);
 
         (string Selector, string Body)[] sticky = CssRules(css)
             .Where(r => System.Text.RegularExpressions.Regex.IsMatch(r.Body, @"position:\s*sticky"))
             .ToArray();
-        Assert.Equal([".editor-bar", ".top-bar"], sticky.Select(r => r.Selector).OrderBy(x => x, StringComparer.Ordinal).ToArray());
+        Assert.Equal([".editor-bar"], sticky.Select(r => r.Selector).ToArray());
     }
 
-    // 607 AC-1..3: the top bar sticks at the top with an opaque background, above the editor bar and below 10; its
-    // height is the one custom property the editor bar and the scroll padding use.
+    // 695 AC-2: the top bar is a row on the frame above both cards: columns 4 to 6 of row 1, the frame's colour, no
+    // border, not sticky, a z-index above the editor bar and below the crash hint and the sidebar calendar's backdrop;
+    // the regions take their rows, --top-bar-height is declared once (on .layout), the editor bar is the only sticky
+    // rule, at the card's top, and the right column no longer moves down for the caption buttons.
     [Fact]
-    public void AppCss_TopBar_IsFixedAtTheTop()
+    public void AppCss_TopBar_IsAFrameRowAboveTheCards()
     {
         string css = AppCss();
+        string placed = UnscopedRule(css, ".layout > .top-bar");
+        Assert.Contains("grid-column: 4 / 7;", placed, StringComparison.Ordinal);
+        Assert.Contains("grid-row: 1;", placed, StringComparison.Ordinal);
+
         string topBar = Assert.Single(CssRules(css), r => r.Selector == ".top-bar").Body;
         foreach (string declaration in new[]
         {
-            "position: sticky;", "top: 0;", "background: var(--panel);", "height: var(--top-bar-height);",
-            "box-sizing: border-box;",
+            "background: var(--frame);", "height: var(--top-bar-height);", "box-sizing: border-box;", "position: relative;",
+            "margin: 0;",
         })
         {
             Assert.Contains(declaration, topBar, StringComparison.Ordinal);
         }
 
+        Assert.DoesNotContain("border-bottom", topBar, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"position:\s*sticky", topBar);
         int z = int.Parse(System.Text.RegularExpressions.Regex.Match(topBar, @"z-index:\s*(\d+);").Groups[1].Value);
         Assert.InRange(z, 2, 9);
         foreach (string above in new[] { ".crash-hint", ".day-appointments .day-pick-backdrop" })
@@ -560,7 +570,48 @@ public sealed class DesktopSourceTests
                 above);
         }
 
+        string layout = UnscopedRule(css, ".layout");
+        Assert.Contains("--top-bar-height: 36px;", layout, StringComparison.Ordinal);
+        Assert.Contains(
+            "grid-template-rows: max(var(--top-bar-height), calc(var(--caption-height, 0px) - 8px)) minmax(0, 1fr);",
+            layout,
+            StringComparison.Ordinal);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(css, @"--top-bar-height:\s*\d+px;"));
+
+        (string Selector, string Body)[] sticky = CssRules(css)
+            .Where(r => System.Text.RegularExpressions.Regex.IsMatch(r.Body, @"position:\s*sticky"))
+            .ToArray();
+        (string Selector, string Body) bar = Assert.Single(sticky);
+        Assert.Equal(".editor-bar", bar.Selector);
+        Assert.Contains("top: 0;", bar.Body, StringComparison.Ordinal);
+
+        Assert.DoesNotContain(
+            CssRules(css),
+            r => r.Selector.Contains(".todos-region", StringComparison.Ordinal)
+                && System.Text.RegularExpressions.Regex.IsMatch(r.Body, @"margin-top:[^;]*--caption-height"));
+    }
+
+    // 695 AC-7: the search popover is centred under the bar; the bar pads right once by the caption inset beyond the
+    // 8px frame, and a collapsed right rail no longer widens the frame for the caption buttons.
+    [Fact]
+    public void AppCss_TopBar_CaptionPaddingAndCentredSearchPopover()
+    {
+        string css = AppCss();
+        string pop = Assert.Single(CssRules(css), r => r.Selector == ".search-pop").Body;
+        Assert.Contains("left: 50%;", pop, StringComparison.Ordinal);
+        Assert.Contains("transform: translateX(-50%);", pop, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"(?m)^\s*right\s*:", pop);
+
+        string[] paddings = CssRules(css)
+            .Where(r => r.Selector.Split(',').Any(sel => System.Text.RegularExpressions.Regex.IsMatch(sel.Trim(), @"\.top-bar$")))
+            .SelectMany(r => System.Text.RegularExpressions.Regex.Matches(r.Body, @"(?m)^\s*padding-right:\s*([^;]+);").Select(m => m.Groups[1].Value))
+            .ToArray();
+        Assert.Equal(["max(0px, calc(var(--caption-inset, 0px) - 8px))"], paddings);
+
+        Assert.DoesNotContain(
+            CssRules(css),
+            r => r.Selector.Split(',').Any(sel => sel.Trim().StartsWith(".layout.right-collapsed", StringComparison.Ordinal))
+                && System.Text.RegularExpressions.Regex.IsMatch(r.Body, @"padding-right:[^;]*--caption-inset"));
     }
 
     // 489 AC-3: the outline and both sidebars still scroll on their own; the layout keeps its height (job 490: the
@@ -682,13 +733,15 @@ public sealed class DesktopSourceTests
         const int ColourFieldRing = 1; // Job 579: the theme editor's colour pickers.
         const int LogoToggleRing = 1; // Job 642: the left toggle's logo.
         const int LogseqPreviewRing = 1; // Job 662: the scrolled LogSeq import preview.
+        const int SearchPillRing = 1; // Job 695: the top bar's search pill.
+        const int SectionFoldRing = 1; // Job 696: the notes sidebar's section fold buttons.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
 
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
-                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing,
+                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
@@ -3655,8 +3708,10 @@ public sealed class DesktopSourceTests
         // 608: the first rule that starts a line, not ".layout > .current-region".
         string region = css[Regex.Match(css, @"(?m)^\.current-region \{").Index..];
         region = region[..region.IndexOf('}')];
-        Assert.Contains("padding-top: 0;", region);
-        string bar = css[css.IndexOf(".top-bar {", StringComparison.Ordinal)..];
+        // 695: the top bar left the card, so the card keeps a 12px top padding above its content.
+        Assert.Contains("padding-top: 12px;", region);
+        // 695: the rule that starts a line, not ".layout > .top-bar".
+        string bar = css[Regex.Match(css, @"(?m)^\.top-bar \{").Index..];
         bar = bar[..bar.IndexOf('}')];
         Assert.Contains("padding: 0;", bar);
         Assert.DoesNotContain(".capture-box", css);
@@ -4539,12 +4594,17 @@ public sealed class DesktopSourceTests
         Assert.Contains("grid-template-columns: 56px 0 0 minmax(0, 1fr) 6px var(--right-width, 280px);", UnscopedRule(app, ".layout.left-collapsed"), StringComparison.Ordinal);
         Assert.Contains("grid-template-columns: 56px var(--left-width, 240px) 6px minmax(0, 1fr) 0 32px;", UnscopedRule(app, ".layout.right-collapsed"), StringComparison.Ordinal);
         Assert.Contains("grid-template-columns: 56px 0 0 minmax(0, 1fr) 0 32px;", UnscopedRule(app, ".layout.left-collapsed.right-collapsed"), StringComparison.Ordinal);
+        // 695: row 1 is the top bar's; the strip, the left sidebar and its separator take both rows, the rest row 2.
+        Assert.Contains(
+            "grid-template-rows: max(var(--top-bar-height), calc(var(--caption-height, 0px) - 8px)) minmax(0, 1fr);",
+            UnscopedRule(app, ".layout"),
+            StringComparison.Ordinal);
         string[] regions = [".activity-strip", ".notes-region", ".left-resizer", ".current-region", ".right-resizer", ".todos-region"];
         for (int i = 0; i < regions.Length; i++)
         {
             string body = UnscopedRule(app, ".layout > " + regions[i]);
             Assert.Contains($"grid-column: {i + 1};", body, StringComparison.Ordinal);
-            Assert.Contains("grid-row: 1;", body, StringComparison.Ordinal);
+            Assert.Contains(i < 3 ? "grid-row: 1 / 3;" : "grid-row: 2;", body, StringComparison.Ordinal);
         }
 
         Assert.DoesNotContain(UnscopedRules(app), r => r.Selector.StartsWith(".layout > ", StringComparison.Ordinal) && r.Selector.Contains("-child", StringComparison.Ordinal));
@@ -4577,6 +4637,55 @@ public sealed class DesktopSourceTests
             Assert.True(text >= 4.5, $"{name}: --text on --frame: {text:F2}");
             double accent = Contrast(Colour(block, "--accent-strong"), Colour(block, "--frame"));
             Assert.True(accent >= 3, $"{name}: --accent-strong on --frame: {accent:F2}");
+        }
+    }
+
+    // 695 AC-6: the search pill (unscoped, in no theme block) is a rounded field on the panel colour with a line
+    // border and grey text, at most 480px wide, cuts its text and shows the accent focus ring; its slot is centred, and
+    // in every colour block (the Cream top bar's too) --grey and --text read at 4.5:1 on --panel and --frame.
+    [Fact]
+    public void Css_TopBar_SearchPill()
+    {
+        string app = AppCss();
+        string pill = UnscopedRule(app, ".top-bar-search button.search-open");
+        foreach (string declaration in new[]
+        {
+            "border-radius: 999px;", "background: var(--panel);", "border: 1px solid var(--line);", "color: var(--grey);",
+        })
+        {
+            Assert.Contains(declaration, pill, StringComparison.Ordinal);
+        }
+
+        Match max = Regex.Match(pill, @"(?m)^\s*max-width: (\d+)px;");
+        Assert.True(max.Success);
+        Assert.InRange(int.Parse(max.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 1, 480);
+        Assert.Contains("text-overflow: ellipsis;", UnscopedRule(app, ".search-open-text"), StringComparison.Ordinal);
+        Assert.Contains(
+            "outline: 2px solid var(--accent-strong);",
+            UnscopedRule(app, ".top-bar-search button.search-open:focus-visible"),
+            StringComparison.Ordinal);
+        // The centred item stays inside its grid column (else it keeps its text's width and overlaps the buttons),
+        // and the pill clips what doesn't fit.
+        string search = UnscopedRule(app, ".top-bar-search");
+        Assert.Contains("justify-self: center;", search, StringComparison.Ordinal);
+        Assert.Contains("max-width: 100%;", search, StringComparison.Ordinal);
+        Assert.Contains("min-width: 0;", search, StringComparison.Ordinal);
+        Assert.Contains("overflow: hidden;", pill, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            CssRules(app),
+            r => r.Selector.Contains("data-theme", StringComparison.Ordinal)
+                && (r.Selector.Contains("search-open", StringComparison.Ordinal) || r.Selector.Contains("top-bar-search", StringComparison.Ordinal)));
+
+        foreach ((string name, string block) in ColourBlocks(app))
+        {
+            foreach (string text in new[] { "--grey", "--text" })
+            {
+                foreach (string background in new[] { "--panel", "--frame" })
+                {
+                    double ratio = Contrast(Colour(block, text), Colour(block, background));
+                    Assert.True(ratio >= 4.5, $"{name}: {text} on {background}: {ratio:F2}");
+                }
+            }
         }
     }
 
@@ -4773,6 +4882,133 @@ public sealed class DesktopSourceTests
         Match size = Regex.Match(h2, @"font-size: (\d+)px;");
         Assert.True(size.Success);
         Assert.True(int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) <= 13);
+    }
+
+    // 697 AC-1: the page title is 24px, bold and slightly tight, and keeps its colour and shrink; no theme rule sets a
+    // weight, spacing or radius (577 AC-9 checks every theme rule).
+    [Fact]
+    public void Css_PageHeader_Title()
+    {
+        string title = UnscopedRule(AppCss(), ".editor-bar .note-title, .panel-bar h2");
+        Assert.Contains("font-size: 24px;", title, StringComparison.Ordinal);
+        Assert.Contains("font-weight: 700;", title, StringComparison.Ordinal);
+        Assert.Matches(@"letter-spacing: -[0-9.]+(em|px);", title);
+        Assert.Contains("color: var(--accent-strong);", title, StringComparison.Ordinal);
+        Assert.Contains("min-width: 0;", title, StringComparison.Ordinal);
+        Assert.Contains("margin: 0;", title, StringComparison.Ordinal);
+        Assert.Contains("text-transform: none;", title, StringComparison.Ordinal);
+    }
+
+    // 697 AC-2: the subtitle is a small, unscoped grey line.
+    [Fact]
+    public void Css_PageHeader_Subtitle()
+    {
+        string subtitle = UnscopedRule(AppCss(), ".page-subtitle");
+        Assert.Contains("color: var(--grey);", subtitle, StringComparison.Ordinal);
+        Match size = Regex.Match(subtitle, @"font-size: (\d+)px;");
+        Assert.True(size.Success);
+        Assert.InRange(int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 12, 13);
+        Assert.DoesNotContain(CssRules(AppCss()), r => r.Selector.Contains("page-subtitle", StringComparison.Ordinal)
+            && (r.Selector.Contains("[data-theme=", StringComparison.Ordinal) || r.Selector.Contains(":root", StringComparison.Ordinal)));
+    }
+
+    // 697 AC-3: the bar's buttons are pills grouped at the right, the format bar's too; the icon close keeps its
+    // 32px rounded square; none of them drops its focus outline.
+    [Fact]
+    public void Css_PageHeader_PillActions()
+    {
+        string app = AppCss();
+        Assert.Contains("margin-left: auto;", UnscopedRule(app, ".panel-bar > button:first-of-type"), StringComparison.Ordinal);
+        foreach (string selector in new[] { ".panel-bar > button", ".format-bar button" })
+        {
+            string body = UnscopedRule(app, selector);
+            Assert.Contains("border-radius: 999px;", body, StringComparison.Ordinal);
+            Assert.Contains("white-space: nowrap;", body, StringComparison.Ordinal);
+            Assert.Contains("flex: none;", body, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("font-size: 13px;", UnscopedRule(app, ".format-bar button"), StringComparison.Ordinal);
+        string close = UnscopedRule(app, ".page .close");
+        Assert.Matches(@"(?m)^\s*width: 32px;", close);
+        Assert.Matches(@"(?m)^\s*height: 32px;", close);
+        Assert.Contains("border-radius: 6px;", close, StringComparison.Ordinal);
+        foreach ((string selector, string body) in CssRules(app))
+        {
+            if (selector.Split(',').Select(sel => sel.Trim()).Any(sel =>
+                sel.StartsWith(".panel-bar", StringComparison.Ordinal) || sel.StartsWith(".format-bar", StringComparison.Ordinal)
+                || sel.StartsWith(".page .close", StringComparison.Ordinal)))
+            {
+                Assert.DoesNotMatch(@"outline:\s*(none|0)\b", body);
+            }
+        }
+    }
+
+    // 697 AC-6: only the note editor and the appointment page render a subtitle.
+    [Fact]
+    public void PageSubtitle_OnlyInNoteEditorAndAppointmentPage()
+    {
+        string root = RepoFiles.Root();
+        string[] files = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains("page-subtitle", StringComparison.Ordinal))
+            .Select(f => Path.GetFileName(f))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(["AppointmentPanel.razor", "NoteEditor.razor"], files);
+    }
+
+    // 696 AC-8: the bodies of every unscoped rule whose selector list names exactly this selector, joined.
+    private static string UnscopedBodies(string app, string selector) =>
+        string.Join("\n", UnscopedRules(app).Where(r => r.Selector.Split(", ").Contains(selector)).Select(r => r.Body));
+
+    // 696 AC-8: the row icons are small, grey and fixed; the rows put icon and label side by side; the fold buttons
+    // look like the grey h2 label and keep a visible focus ring. None of it is theme scoped.
+    [Fact]
+    public void Css_SidebarIconRows_UnscopedRules()
+    {
+        string app = AppCss();
+        string icon = UnscopedBodies(app, ".row-icon");
+        Match width = Regex.Match(icon, @"(?m)^\s*width: (\d+)px;");
+        Match height = Regex.Match(icon, @"(?m)^\s*height: (\d+)px;");
+        Assert.True(width.Success && height.Success);
+        Assert.Equal(width.Groups[1].Value, height.Groups[1].Value);
+        Assert.InRange(int.Parse(width.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 14, 18);
+        Assert.Contains("flex: none;", icon, StringComparison.Ordinal);
+        Assert.Contains("color: var(--grey);", icon, StringComparison.Ordinal);
+
+        foreach (string row in new[] { ".note-list .note .name", ".saved-search-row .saved-search" })
+        {
+            string body = UnscopedBodies(app, row);
+            Assert.Contains("display: flex;", body, StringComparison.Ordinal);
+            Assert.Matches(@"(?m)^\s*gap: \d+px;", body);
+            Assert.Contains("align-items: center;", body, StringComparison.Ordinal);
+        }
+
+        string fold = UnscopedBodies(app, ".section-fold");
+        foreach (string declaration in new[] { "color: inherit;", "font: inherit;", "background: none;", "border: none;" })
+        {
+            Assert.Contains(declaration, fold, StringComparison.Ordinal);
+        }
+
+        Assert.Contains(
+            "outline: 2px solid var(--accent-strong);",
+            UnscopedBodies(app, ".section-fold:focus-visible"),
+            StringComparison.Ordinal);
+        foreach ((string selector, string body) in CssRules(app))
+        {
+            if (selector.Contains("section-fold", StringComparison.Ordinal))
+            {
+                Assert.DoesNotMatch(@"outline:\s*(none|0)\b", body);
+            }
+
+            Assert.False(
+                selector.Contains("[data-theme=", StringComparison.Ordinal)
+                    && (selector.Contains("row-icon", StringComparison.Ordinal) || selector.Contains("section-fold", StringComparison.Ordinal)),
+                selector);
+        }
+
+        string media = ThemeBlock(app, "@media (prefers-color-scheme: dark) {");
+        Assert.DoesNotContain("row-icon", media, StringComparison.Ordinal);
+        Assert.DoesNotContain("section-fold", media, StringComparison.Ordinal);
     }
 
     // 577 AC-8: the selected note row is a rounded fill without the accent bar.

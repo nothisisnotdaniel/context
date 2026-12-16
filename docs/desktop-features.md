@@ -77,7 +77,9 @@ with the same rows plus an inline svg `span.pin-icon` (`role="img"`, `aria-label
 `currentColor`) after the name (the pinned rows come from `PinnedRows.Select`, shared with the icon strip; while the
 left sidebar is collapsed the strip shows one `button.strip-pin` per row instead, job 608, see
 [desktop-pages.md](desktop-pages.md)); the recent list leaves pinned notes out (all pinned: grey `No recently opened
-notes.`). Core `PinnedNotes.cs` holds the pure steps (`Pin`, `Unpin`, `Renamed`, `Removed`, at most 20) and
+notes.`). Job 696: each pinned and recent row's name button starts with a grey decorative `svg.row-icon` (a page, or a
+lock for a sensitive note; see [desktop-pages.md](desktop-pages.md)), and the Pinned section can be folded. Core
+`PinnedNotes.cs` holds the pure steps (`Pin`, `Unpin`, `Renamed`, `Removed`, at most 20) and
 `PinnedNotesStore` (`<root>/pinned.json`, `{"pinned":[…]}`), sharing `NameListFile` (in `RecentNotes.cs`) with
 `RecentNotesStore`, so it has the same read and write rules. Rename/move apply `Renamed`, delete/merge `Removed`,
 writing the file only when the list changes (so tests that never pin never see it). `DataWatcher` ignores it; the
@@ -112,6 +114,8 @@ from `Snapshot.Notes` (no disk read; `Title` ignoring case, then ordinal), text 
 Below it the editor's `h2.note-title` shows only the page's own name (the last segment) and its `title` attribute
 holds the full name (job 235); the unreadable and editor-failed lines and the status lines keep the full name. Both
 go through `DesktopText.NoteName` (`OneLine`, then every bidi control U+202A-202E/U+2066-2069 becomes `�`).
+The title is 24px and bold (job 697); a daily or meeting note shows its day under the bar as `p.page-subtitle` (see
+**Pages** in [desktop-pages.md](desktop-pages.md)).
 The plain-note menu also has `New subpage` (field `Subpage title`, `Create subpage` /
 `Cancel`, Enter/Esc; Done opens the page and shows `Created <full name>`) and `Move` (field `New parent`, prefilled
 with the parent, empty = top level, `Move here` / `Cancel`; Done reopens the note and shows `Moved to <name>`);
@@ -178,9 +182,10 @@ serialize(doc))`, `isDirty` is also true when `attrs !== cleanAttrs`. `attribute
 `[{line,key,value}]`, `line` -1 for a new row; unchanged rows keep their bytes, changed/new ones `key:: value` with the
 block's line ending, control characters as spaces, malformed edits give `null`) and `setAttributes(element, json)`.
 .NET reads rows with `NoteAttribute.Parse` (all or nothing, at most 1000) and `NoteEditor` shows `details.note-attributes`
-(never `open`) right after `div.editor-bar`, re-read after every mount, `ReloadAsync` and `ShowSavedAsync`; edits
-(value `@onchange`, Remove, Add with `AttributeParser.NormalizeKey`, values `CollapseWhitespace`d) re-read the rows,
-set the dot from `isDirty` and restart the pause.
+(never `open`) right after `div.editor-bar` (after `p.page-subtitle` when there is one, job 697), re-read after
+every mount, `ReloadAsync` and `ShowSavedAsync`; edits (value `@onchange`, Remove, Add with
+`AttributeParser.NormalizeKey`, values `CollapseWhitespace`d) re-read the rows, set the dot from `isDirty` and restart
+the pause.
 **Add attribute** (job 656): a mounted, unlocked note with no rows (once the mount's loads are in) shows
 `div.attribute-first` in the box's place: a text-link `button.attribute-first-button` (`aria-expanded`;
 `--accent-strong` for contrast on light themes, the global `button:focus-visible` ring) that opens the box's add row

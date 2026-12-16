@@ -304,6 +304,7 @@ internal sealed class SettingsStore
     private const string AppearanceKey = "appearance";
     private const string ThemeKey = "theme";
     private const string SidebarsKey = "sidebars";
+    private const string SidebarFoldsKey = "sidebarFolds";
     private const string LeftKey = "left";
     private const string RightKey = "right";
     private const string WidthKey = "width";
@@ -497,6 +498,36 @@ internal sealed class SettingsStore
             [LeftKey] = new JsonObject { [WidthKey] = layout.LeftWidth, [CollapsedKey] = layout.LeftCollapsed },
             [RightKey] = new JsonObject { [WidthKey] = layout.RightWidth, [CollapsedKey] = layout.RightCollapsed },
         };
+        Write(document);
+    }
+
+    /// <summary>
+    /// The folded sections of the left notes sidebar (job 696): <c>"sidebarFolds":["pinned",…]</c>. A missing file or
+    /// key, or a value that isn't an array, gives none folded; unknown, non-string and repeated ids are skipped. Throws
+    /// <see cref="SettingsStoreException"/> only when the file itself can't be read or isn't a JSON object.
+    /// </summary>
+    public IReadOnlySet<SidebarSection> ReadSidebarFolds() => SidebarFoldsOf(ReadRoot());
+
+    /// <summary>
+    /// Writes <c>"sidebarFolds":[…]</c> with the stored id of each section in <paramref name="folded"/> (sidebar order,
+    /// once each), replacing whatever <c>sidebarFolds</c> held and keeping every other property; otherwise like
+    /// <see cref="SaveSidebars"/>.
+    /// </summary>
+    public void SaveSidebarFolds(IReadOnlyCollection<SidebarSection> folded)
+    {
+        ArgumentNullException.ThrowIfNull(folded);
+        JsonArray array = [];
+        foreach (SidebarSection section in SidebarSections.All)
+        {
+            if (folded.Contains(section))
+            {
+                array.Add(SidebarSections.Stored(section));
+            }
+        }
+
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        document[SidebarFoldsKey] = array;
         Write(document);
     }
 
@@ -966,6 +997,26 @@ internal sealed class SettingsStore
         }
 
         return layout;
+    }
+
+    // The stored folded sidebar sections; anything but an array folds none, and other items are skipped.
+    private static HashSet<SidebarSection> SidebarFoldsOf(JsonObject document)
+    {
+        HashSet<SidebarSection> folded = [];
+        if (!document.TryGetPropertyValue(SidebarFoldsKey, out JsonNode? node) || node is not JsonArray array)
+        {
+            return folded;
+        }
+
+        foreach (JsonNode? item in array)
+        {
+            if (SidebarSections.Parse(StringOf(item)) is { } section)
+            {
+                folded.Add(section);
+            }
+        }
+
+        return folded;
     }
 
     // The stored key bindings; every entry that isn't a known id with a well-formed, unreserved string is ignored.

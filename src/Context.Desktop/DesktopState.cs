@@ -1391,6 +1391,24 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// The folded sections of the left notes sidebar (job 696, <c>"sidebarFolds"</c> in <c>settings.json</c>), off the
+    /// calling thread. Never throws: a missing, broken or unreadable <c>settings.json</c> gives none folded.
+    /// </summary>
+    public Task<IReadOnlySet<SidebarSection>> SidebarFolds() => Task.Run(SidebarFoldsNow);
+
+    private IReadOnlySet<SidebarSection> SidebarFoldsNow()
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadSidebarFolds();
+        }
+        catch (Exception)
+        {
+            return new HashSet<SidebarSection>();
+        }
+    }
+
+    /// <summary>
     /// The saved key bindings (job 688, <c>"keyBindings"</c> in <c>settings.json</c>), off the calling thread. Never
     /// throws: a missing, broken or unreadable <c>settings.json</c> gives <see cref="KeyBindingMap.Default"/>.
     /// </summary>

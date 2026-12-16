@@ -33,14 +33,15 @@ public sealed class MainTests : IDisposable
         await cut.InvokeAsync(() => find().ClickAsync(new MouseEventArgs()));
     }
 
-    // AC-4 layout: notes on the left, the main region in the middle, todos on the right (job 490: a separator between each).
+    // AC-4 layout: notes on the left, the main region in the middle, todos on the right (job 490: a separator between each;
+    // 695: the top bar right before the main region, on the frame above the cards).
     [Fact]
     public async Task Render_ThreeRegions()
     {
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
         Assert.Equal(
-            ["activity-strip", "notes-region", "sidebar-resizer left-resizer", "current-region", "sidebar-resizer right-resizer", "todos-region"],
+            ["activity-strip", "notes-region", "sidebar-resizer left-resizer", "top-bar", "current-region", "sidebar-resizer right-resizer", "todos-region"],
             cut.Find(".layout").Children.Select(c => c.ClassName ?? string.Empty).ToArray());
     }
 
@@ -109,7 +110,7 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Contains("Buy milk", cut.Find(".todos-region").TextContent), Wait);
         Assert.Equal(
-            ["activity-strip", "notes-region", "sidebar-resizer left-resizer", "current-region", "sidebar-resizer right-resizer", "todos-region"],
+            ["activity-strip", "notes-region", "sidebar-resizer left-resizer", "top-bar", "current-region", "sidebar-resizer right-resizer", "todos-region"],
             cut.Find(".layout").Children.Select(c => c.ClassName ?? string.Empty).ToArray());
         // 240: the sidebar lists recently opened notes; Alpha was never opened.
         Assert.Contains("No recently opened notes.", cut.Find(".notes-region").TextContent);
@@ -890,8 +891,8 @@ public sealed class MainTests : IDisposable
             await StaleClick.ClickAsync(cut, "button.settings-open");
         }
 
-        Assert.Equal("top-bar", cut.Find("main.current-region").Children[0].ClassName);
-        IElement panel = cut.Find("main.current-region").Children[1];
+        // 695: the top bar left the main region, so the panel is its first child.
+        IElement panel = cut.Find("main.current-region").Children[0];
         Assert.True(panel.ClassList.Contains("settings-panel"));
         Assert.Equal("Settings", panel.QuerySelector("h2")!.TextContent);
         Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Graphs", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
@@ -1763,6 +1764,21 @@ public sealed class MainTests : IDisposable
         await TodayAndOpen(cut, js);
 
         Assert.Empty(cut.FindAll("nav.subpages"));
+    }
+
+    // 697 AC-4: today's daily note, opened through Main, shows the fixture's today as the subtitle after the bar.
+    [Fact]
+    public async Task DailyNote_ShowsTheDayAsSubtitle()
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await TodayAndOpen(cut, js);
+
+        IElement subtitle = Assert.Single(cut.FindAll("p.page-subtitle"));
+        Assert.Equal(MonthGrid.DayLabel(DesktopFixture.Today), subtitle.TextContent);
+        Assert.Equal("editor-bar", subtitle.PreviousElementSibling!.ClassName);
+        Assert.Equal("note-editor", subtitle.ParentElement!.ClassName);
     }
 
     // 238 AC-4: a subpage link opens the child; its title and the breadcrumb's last item show its own name.
@@ -2862,19 +2878,24 @@ public sealed class MainTests : IDisposable
         return ids;
     }
 
-    // 198 AC-1: the top bar is the first thing in the main region, whatever else is shown there.
+    // 198 AC-1, 695 AC-1: the layout has exactly one top bar, as its own child right before the main region (on the
+    // frame above the cards) and never inside it, whatever the main region shows, in focus mode too.
     [Fact]
     public async Task TopBar_AlwaysAtTheTopOfTheMainRegion()
     {
         data.WriteNote("Plan", "# Plan\n\n#work\n");
+        data.WriteNote("inbox", "# inbox\n- 2026-10-28 09:15 call Anna\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
         void AssertBox()
         {
-            IElement first = cut.Find("main.current-region").Children[0];
-            Assert.Equal("top-bar", first.ClassName);
-            Assert.Single(cut.FindAll(".top-bar"));
+            IElement bar = Assert.Single(cut.FindAll(".top-bar"));
+            Assert.Equal("layout", bar.ParentElement!.ClassList[0]);
+            IElement next = bar.NextElementSibling!;
+            Assert.Equal("main", next.TagName.ToLowerInvariant());
+            Assert.True(next.ClassList.Contains("current-region"));
+            Assert.Empty(cut.Find("main.current-region").QuerySelectorAll(".top-bar"));
             Assert.Empty(cut.FindAll(".capture-box"));
             Assert.Empty(cut.FindAll("input[aria-label=Capture]"));
         }
@@ -2889,9 +2910,55 @@ public sealed class MainTests : IDisposable
         await RunPalette(cut, "/tags work");
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".tag-panel")), Wait);
         AssertBox();
+        await RunPalette(cut, "/triage");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".triage-panel .triage-item")), Wait);
+        AssertBox();
         await Open(cut, js, "Plan");
         Assert.Single(cut.FindAll(".note-editor"));
         AssertBox();
+        await RunPalette(cut, "/focus");
+        cut.WaitForAssertion(() => Assert.True(cut.Find(".layout").ClassList.Contains("focus")), Wait);
+        AssertBox();
+    }
+
+    // 695 AC-4: the pill shows the bound search key, Cmd on a Mac and Ctrl elsewhere.
+    [Theory]
+    [InlineData(true, "Cmd+Shift+U")]
+    [InlineData(false, "Ctrl+Shift+U")]
+    public async Task TopBar_Pill_ShowsTheSearchKey(bool mac, string shown)
+    {
+        data.IsMac = mac;
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        IElement pill = cut.Find(".top-bar-search > button.search-open");
+        Assert.Equal("Search notes", pill.QuerySelector("span.search-open-text")!.TextContent);
+        Assert.Equal(shown, pill.QuerySelector("kbd.search-open-key")!.TextContent);
+    }
+
+    // 695 AC-4: with the search key saved as Mod+Shift+G in Settings, the pill shows the new key once the settings
+    // reload has rendered.
+    [Fact]
+    public async Task TopBar_Pill_ShowsTheReboundSearchKey()
+    {
+        const string SearchKey = ".key-binding[data-action=search] button.key";
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        Assert.Equal("Cmd+Shift+U", cut.Find("kbd.search-open-key").TextContent);
+        await StaleClick.ClickAsync(cut, "button.settings-open");
+        cut.WaitForAssertion(
+            () =>
+            {
+                Assert.Equal(KeyBindings.Actions.Count, cut.FindAll(".key-binding").Count);
+                Assert.DoesNotContain("Loading…", cut.Find(".settings-panel").TextContent, StringComparison.Ordinal);
+            },
+            Wait);
+
+        await StaleClick.ClickAsync(cut, SearchKey);
+        cut.WaitForAssertion(() => Assert.Equal(SettingsPanel.PressKeysText, cut.Find(SearchKey).TextContent), Wait);
+        await StaleClick.KeyDownAsync(cut, SearchKey, new KeyboardEventArgs { Key = "G", CtrlKey = true, ShiftKey = true });
+        cut.WaitForAssertion(() => Assert.Equal("Cmd+Shift+G", cut.Find(SearchKey).TextContent), Wait);
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+
+        cut.WaitForAssertion(() => Assert.Equal("Cmd+Shift+G", cut.Find("kbd.search-open-key").TextContent), Wait);
     }
 
     // 198 AC-1: no top bar when the data folder can't be read.
@@ -4119,8 +4186,8 @@ public sealed class MainTests : IDisposable
         await RunPalette(cut, line);
 
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".review-panel .review-range")), Wait);
-        Assert.Equal("top-bar", cut.Find("main.current-region").Children[0].ClassName);
-        Assert.True(cut.Find("main.current-region").Children[1].ClassList.Contains("review-panel"));
+        // 695: the top bar left the main region, so the panel is its first child.
+        Assert.True(cut.Find("main.current-region").Children[0].ClassList.Contains("review-panel"));
         Assert.Equal("Week review", cut.Find(".review-panel h2").TextContent);
         Assert.Empty(cut.FindAll(".palette"));
         Assert.Empty(cut.FindAll(".main-status.red"));
@@ -4194,14 +4261,16 @@ public sealed class MainTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal("Other", cut.Find(".note-title").TextContent), Wait);
     }
 
-    // 198 AC-2: both buttons sit in .top-bar-buttons after an empty .top-bar-start, each with an inline svg.
+    // 198 AC-2: both buttons sit in .top-bar-buttons after .top-bar-start, each with an inline svg. 695 AC-3: the
+    // search pill's slot sits between them.
     [Fact]
     public async Task TopBar_HasTodayAndPickADayButtons()
     {
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
         IElement bar = cut.Find(".top-bar");
-        Assert.Equal(["top-bar-start", "top-bar-buttons"], bar.Children.Select(c => c.ClassName ?? string.Empty).ToArray());
+        Assert.Equal(["top-bar-start", "top-bar-search", "top-bar-buttons"], bar.Children.Select(c => c.ClassName ?? string.Empty).ToArray());
+        Assert.Equal(["search-open"], cut.Find(".top-bar-search").Children.Select(c => c.ClassName ?? string.Empty).ToArray());
         // Job 582: the start holds only Back and Forward.
         Assert.Equal(
             ["note-back", "note-forward"],
@@ -5082,15 +5151,15 @@ public sealed class MainTests : IDisposable
         Assert.Equal(["rename", "delete", "history", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
     }
 
-    // 199 AC-1, 241: Today is the first icon button, then Search (218), Capture and Pick a day; no popover at first. (216: with no note
-    // open the menu has no items, so there is no … button.)
+    // 199 AC-1, 241: Today is the first icon button, then Capture and Pick a day; no popover at first (695: Search is the
+    // pill in the middle, not one of these). (216: with no note open the menu has no items, so there is no … button.)
     [Fact]
     public async Task TopBar_TodayButtonFirst_NoPopoverAtFirst()
     {
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
         Assert.Equal(
-            ["today-open", "search-open", "capture-open", "day-pick-open"],
+            ["today-open", "capture-open", "day-pick-open"],
             cut.FindAll(".top-bar-buttons > button").Select(b => b.ClassName ?? string.Empty).ToArray());
         IElement button = cut.Find("button.capture-open");
         Assert.Equal("Capture", button.GetAttribute("aria-label"));

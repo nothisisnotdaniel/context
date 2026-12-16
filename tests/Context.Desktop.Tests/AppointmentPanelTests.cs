@@ -147,6 +147,29 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.True(Before(heading, line));
     }
 
+    // 697 AC-6: the page shows the day as one grey subtitle right after its bar; the subtitle has no grey class, so
+    // the page's own grey lines stay what they were.
+    [Fact]
+    public async Task Subtitle_ShowsTheDayAfterTheBar()
+    {
+        WriteDay();
+        await data.RefreshAsync();
+
+        IRenderedComponent<AppointmentPanel> cut = data.Bunit.Render<AppointmentPanel>(p => p
+            .Add(c => c.Title, "Nothing")
+            .Add(c => c.Day, new DateOnly(2026, 10, 29)));
+        cut.WaitForAssertion(() =>
+            Assert.DoesNotContain("Loading…", cut.Find(".appointment-page").TextContent, StringComparison.Ordinal), Wait);
+
+        IElement subtitle = Assert.Single(cut.FindAll("p.page-subtitle"));
+        Assert.Equal(MonthGrid.DayLabel(new DateOnly(2026, 10, 29)), subtitle.TextContent);
+        Assert.Equal("Thursday, 29 October 2026", subtitle.TextContent);
+        Assert.Equal(["page-subtitle"], subtitle.ClassList.ToArray());
+        Assert.Equal("panel-bar", subtitle.PreviousElementSibling!.ClassName);
+        Assert.Equal("appointment-page", subtitle.ParentElement!.ClassList[1]);
+        Assert.DoesNotContain(cut.FindAll(".appointment-page > p.grey"), p => p.ClassList.Contains("page-subtitle"));
+    }
+
     // 219 AC-4: with an unreadable index, the heading shows before the red line.
     [Fact]
     public async Task CorruptIndex_NotesHeading_BeforeRedLine()

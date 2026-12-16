@@ -34,11 +34,11 @@
                      aria-controls="@LeftRegionId" aria-valuenow="@sidebars.LeftWidth" aria-valuemin="@SidebarLayout.LeftMin" aria-valuemax="@SidebarLayout.LeftMax"
                      @onpointerdown="e => StartResize(SidebarSide.Left, e)" @onkeydown="e => ResizerKey(SidebarSide.Left, e)"></div>
             }
+            <TopBar @ref="topBar" Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
+                    PageActionsDisabled="@(running || renaming || subpaging || moving)" OnPageAction="RunPageAction"
+                    CanGoBack="@(trail.BackTarget(NoteExists) is not null)" CanGoForward="@(trail.ForwardTarget(NoteExists) is not null)"
+                    OnBack="GoBack" OnForward="GoForward" SearchKeyHint="@keyBindings.Of(KeyAction.Search).Text(State.IsMac)" />
             <main class="current-region@(page == Page.Journal ? " journal-region" : null)">
-                <TopBar @ref="topBar" Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
-                        PageActionsDisabled="@(running || renaming || subpaging || moving)" OnPageAction="RunPageAction"
-                        CanGoBack="@(trail.BackTarget(NoteExists) is not null)" CanGoForward="@(trail.ForwardTarget(NoteExists) is not null)"
-                        OnBack="GoBack" OnForward="GoForward" />
                 @if (State.DecisionNumbersRanOut)
                 {
                     <p class="red decision-notice" role="alert">@DesktopActions.DecisionNumbersRanOutText</p>
@@ -212,7 +212,8 @@
                         }
                         @if (!focused && People.PersonOf(name) is { } person)
                         {
-                            <PersonPanel Person="@person" OnOpen="RequestOpen" OnPerson="OpenMention" />
+                            <PersonPanel Person="@person" Note="@name" Sensitive="@openSensitive" Guard="MergeHeld" OnMoved="Merged"
+                                         OnOpen="RequestOpen" OnPerson="OpenMention" />
                         }
                         @if (!focused && WorkItems.ItemOf(name) is { } item)
                         {
@@ -2848,8 +2849,8 @@ else
         return null;
     }
 
-    // After a merge: an open, clean target shows the merged text; an open source (now gone) gives way to the target,
-    // with the similar notes still shown.
+    // After a merge (or a person page's rename or merge, job 694): an open, clean target shows the merged text; an open
+    // source (now gone) gives way to the target, with the similar notes still shown.
     private async Task Merged((string Target, string Source) merge)
     {
         if (openName is not { } name || editor is null || openSensitive)

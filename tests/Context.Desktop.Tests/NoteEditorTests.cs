@@ -1629,6 +1629,77 @@ public sealed class NoteEditorTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(ElementRefs.Id<NoteEditor, NoteEditor>(cut, "firstButton"), LastFocusId()), Wait);
     }
 
+    // 697 AC-4: a daily note and a meeting note show their day as one grey subtitle right after the bar; the bar and
+    // the title stay as they were.
+    [Theory]
+    [InlineData("2026-10-29")]
+    [InlineData("Meetings/Standup/2026-10-29")]
+    public async Task Subtitle_DailyAndMeetingNote_ShowTheDayAfterTheBar(string name)
+    {
+        IRenderedComponent<NoteEditor> cut = await RenderNamed(name);
+
+        IElement subtitle = Assert.Single(cut.FindAll("p.page-subtitle"));
+        Assert.Equal("Thursday, 29 October 2026", subtitle.TextContent);
+        Assert.Equal(["page-subtitle"], subtitle.ClassList.ToArray());
+        Assert.Equal("editor-bar", subtitle.PreviousElementSibling!.ClassName);
+        Assert.Equal(
+            ["DIV.editor-bar", "P.page-subtitle", "DIV.attribute-first", "DIV.editor-host"],
+            cut.Find("section.note-editor").Children.Select(c => c.TagName + "." + c.ClassName).ToArray());
+        Assert.Equal(
+            ["H2.note-title cut", "DIV.format-bar"],
+            cut.Find(".editor-bar").Children.Select(c => c.TagName + "." + c.ClassName).ToArray());
+        IElement title = cut.Find("h2.note-title");
+        Assert.Equal("2026-10-29", title.TextContent);
+        Assert.Equal(DesktopText.NoteName(name), title.GetAttribute("title"));
+    }
+
+    // 697 AC-5: a plain note, a subpage named like a date and a name that is no date show no subtitle.
+    [Theory]
+    [InlineData("Plan")]
+    [InlineData("Work/2026-10-29")]
+    [InlineData("2026-13-40")]
+    public async Task Subtitle_OtherNotes_ShowNone(string name)
+    {
+        IRenderedComponent<NoteEditor> cut = await RenderNamed(name);
+
+        Assert.Empty(cut.FindAll(".page-subtitle"));
+        Assert.Equal(
+            ["DIV.editor-bar", "DIV.attribute-first", "DIV.editor-host"],
+            cut.Find("section.note-editor").Children.Select(c => c.TagName + "." + c.ClassName).ToArray());
+    }
+
+    // 697 AC-4: a dated note with attribute rows keeps the subtitle between the bar and the attribute box.
+    [Fact]
+    public async Task Subtitle_WithAttributes_SitsBeforeTheBox()
+    {
+        data.WriteNote("2026-10-29", "# 2026-10-29\n\naliases:: A, B\nRole::\n\nBody\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        js.SetAttributeRows(PersonRows);
+
+        IRenderedComponent<NoteEditor> cut = await RenderAttributes("2026-10-29");
+
+        Assert.Equal(
+            ["DIV.editor-bar", "P.page-subtitle", "DETAILS.note-attributes", "DIV.editor-host"],
+            cut.Find("section.note-editor").Children.Select(c => c.TagName + "." + c.ClassName).ToArray());
+    }
+
+    // A note with this name (its parents too) and no attribute rows, opened with its own loads drawn.
+    private async Task<IRenderedComponent<NoteEditor>> RenderNamed(string name)
+    {
+        string[] parts = name.Split('/');
+        for (int i = 1; i < parts.Length; i++)
+        {
+            data.WriteFile(Path.Combine(parts[..i]) + ".md", "# " + parts[i - 1] + "\n");
+        }
+
+        data.WriteFile(Path.Combine(parts) + ".md", "# " + parts[^1] + "\n\nBody\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<NoteEditor> cut = await Render(name);
+        cut.WaitForAssertion(() => Assert.NotEmpty(js.Calls("ContextEditor.headings")), Wait);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("button.attribute-first-button")), Wait);
+        return cut;
+    }
+
     // A plain note "Plan" without attribute rows, opened and with its own loads drawn (the button shown).
     private async Task<IRenderedComponent<NoteEditor>> RenderNoRows(EditorJs js)
     {

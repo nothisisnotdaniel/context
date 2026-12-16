@@ -206,6 +206,25 @@ internal static class People
     public static string PersonNote(string name) => FolderName + "/" + name;
 
     /// <summary>
+    /// The name a person page titled <c>Surname, Firstname</c> is mentioned by since job 609 (job 694): the
+    /// <see cref="PersonParser.Normalize"/> result of <paramref name="title"/> when that is a valid name whose
+    /// <see cref="PersonParser.Key"/> differs from the key of the whitespace-collapsed title, so <c>Schmidt, Anna</c>
+    /// gives <c>Anna Schmidt</c>. <c>null</c> for any other title (no comma, more than one, an empty part, or a swapped
+    /// name that is no valid title). Pure: reads no files.
+    /// </summary>
+    public static string? SurnameFirst(string title)
+    {
+        string? swapped = PersonParser.Normalize(title);
+        if (swapped is null)
+        {
+            return null;
+        }
+
+        string collapsed = TagParser.CollapseWhitespace(title);
+        return string.Equals(PersonParser.Key(swapped), PersonParser.Key(collapsed), StringComparison.Ordinal) ? null : swapped;
+    }
+
+    /// <summary>
     /// The person a note is the page of: its title when its parent is the top-level <c>people</c> note (ignoring case),
     /// else <c>null</c>. A subpage of a person page is no person page.
     /// </summary>
