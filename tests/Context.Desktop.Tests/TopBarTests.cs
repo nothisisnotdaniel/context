@@ -113,7 +113,7 @@ public sealed class TopBarTests : IDisposable
 
         IReadOnlyList<IElement> buttons = cut.FindAll(".top-bar-buttons > button");
         Assert.Equal(
-            ["today-open", "search-open", "capture-open", "day-pick-open", "page-menu-open"],
+            ["today-open", "capture-open", "day-pick-open", "page-menu-open"],
             buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
         IElement open = buttons[^1];
         Assert.Equal("button", open.GetAttribute("type"));
@@ -143,18 +143,25 @@ public sealed class TopBarTests : IDisposable
         Assert.Equal("false", cut.Find("button.page-menu-open").GetAttribute("aria-expanded"));
     }
 
-    // 241 AC-3: labels, titles and svgs stay, and no button sets a tabindex (DOM order is Tab order).
+    // 241 AC-3: labels, titles and svgs stay, and no button sets a tabindex (DOM order is Tab order). 695: the search
+    // pill sits in .top-bar-search and keeps its label, its one svg and no tabindex.
     [Fact]
     public void Render_ButtonsKeepLabelsAndNoTabindex()
     {
         IRenderedComponent<TopBar> cut = Render(Actions());
 
-        string[] expected = ["Today", "Search", "Capture", "Pick a day", "More actions"];
+        string[] expected = ["Today", "Capture", "Pick a day", "More actions"];
         IReadOnlyList<IElement> buttons = cut.FindAll(".top-bar-buttons > button");
         Assert.Equal(expected, buttons.Select(b => b.GetAttribute("aria-label") ?? string.Empty).ToArray());
         Assert.Equal(expected, buttons.Select(b => b.GetAttribute("title") ?? string.Empty).ToArray());
         Assert.All(buttons, b => Assert.Single(b.QuerySelectorAll("svg")));
         Assert.All(buttons, b => Assert.False(b.HasAttribute("tabindex")));
+
+        IElement pill = cut.Find(".top-bar-search > button.search-open");
+        Assert.Equal("Search", pill.GetAttribute("aria-label"));
+        Assert.Equal("Search", pill.GetAttribute("title"));
+        Assert.Single(pill.QuerySelectorAll("svg"));
+        Assert.False(pill.HasAttribute("tabindex"));
     }
 
     // AC-7: no actions, no … button.
@@ -165,7 +172,7 @@ public sealed class TopBarTests : IDisposable
 
         Assert.Empty(cut.FindAll("button.page-menu-open"));
         Assert.Equal(
-            ["today-open", "search-open", "capture-open", "day-pick-open"],
+            ["today-open", "capture-open", "day-pick-open"],
             cut.FindAll(".top-bar-buttons > button").Select(b => b.ClassName ?? string.Empty).ToArray());
     }
 
@@ -669,18 +676,21 @@ public sealed class TopBarTests : IDisposable
     private static void SearchKey(IRenderedComponent<TopBar> cut, string key) =>
         StaleClick.Fire(() => SearchField(cut), e => e.KeyDownAsync(new KeyboardEventArgs { Key = key }));
 
-    // 218 AC-1: Search sits after Capture: typed, named, closed, icon only, one safe decorative svg.
+    // 218 AC-1: Search is typed, named, closed, with one safe decorative svg. 695: it is the pill in .top-bar-search,
+    // with the grey text "Search notes" and the search key (none here, so no kbd).
     [Fact]
     public void Search_Button_IconOnly_WithSafeSvg()
     {
         IRenderedComponent<TopBar> cut = Render(Actions());
 
-        IElement button = cut.Find(".top-bar-buttons > button.search-open");
+        IElement button = cut.Find(".top-bar-search > button.search-open");
         Assert.Equal("button", button.GetAttribute("type"));
         Assert.Equal("Search", button.GetAttribute("aria-label"));
         Assert.Equal("Search", button.GetAttribute("title"));
         Assert.Equal("false", button.GetAttribute("aria-expanded"));
-        Assert.Equal(string.Empty, button.TextContent.Trim());
+        Assert.Equal("Search notes", button.TextContent.Trim());
+        Assert.Equal("Search notes", button.QuerySelector("span.search-open-text")?.TextContent);
+        Assert.Empty(button.QuerySelectorAll("kbd"));
         IElement svg = Assert.Single(button.QuerySelectorAll("svg"));
         Assert.Equal("true", svg.GetAttribute("aria-hidden"));
         string markup = svg.OuterHtml;
@@ -692,6 +702,50 @@ public sealed class TopBarTests : IDisposable
         Assert.Contains("currentColor", markup, StringComparison.Ordinal);
         Assert.Empty(cut.FindAll(".search-pop"));
         Assert.Empty(cut.FindAll(".search-pop-backdrop"));
+    }
+
+    // 695 AC-3, AC-4: the bar holds Back/Forward, the pill and the other buttons, in that order; the pill is the only
+    // child of its slot and shows the key hint it is given as a kbd after its text.
+    [Theory]
+    [InlineData("Cmd+Shift+U")]
+    [InlineData("Ctrl+Shift+U")]
+    public void Pill_ShowsTheSearchKeyHint(string hint)
+    {
+        IRenderedComponent<TopBar> cut = context.Render<TopBar>(p => p
+            .Add(c => c.PageActions, Actions())
+            .Add(c => c.SearchKeyHint, hint));
+
+        Assert.Equal(
+            ["top-bar-start", "top-bar-search", "top-bar-buttons"],
+            cut.Find(".top-bar").Children.Take(3).Select(c => c.ClassName ?? string.Empty).ToArray());
+        IElement slot = cut.Find(".top-bar-search");
+        IElement pill = Assert.Single(slot.Children);
+        Assert.Equal("button", pill.TagName.ToLowerInvariant());
+        Assert.Equal("search-open", pill.ClassName);
+        Assert.Equal(["svg", "span", "kbd"], pill.Children.Select(c => c.TagName.ToLowerInvariant()).ToArray());
+        Assert.Equal("true", pill.Children[0].GetAttribute("aria-hidden"));
+        Assert.Equal(hint, Assert.Single(pill.QuerySelectorAll("kbd.search-open-key")).TextContent);
+        Assert.Equal(["note-back", "note-forward"], cut.FindAll(".top-bar-start > button").Select(b => b.ClassName ?? string.Empty).ToArray());
+    }
+
+    // 695 AC-5: a click on the pill opens the popover with the input focused and empty; Esc closes it and gives the
+    // focus back to the pill (its searchButton reference).
+    [Fact]
+    public void Pill_Click_Esc_FocusesThePill()
+    {
+        IRenderedComponent<TopBar> cut = context.Render<TopBar>(p => p
+            .Add(c => c.PageActions, Actions())
+            .Add(c => c.SearchKeyHint, "Ctrl+Shift+U"));
+
+        StaleClick.Fire(() => cut.Find(".top-bar-search > button.search-open"), e => e.ClickAsync(new MouseEventArgs()));
+        Assert.Equal(string.Empty, SearchField(cut).GetAttribute("value") ?? string.Empty);
+        Assert.Equal(Ref(cut, "searchField"), LastFocusId());
+
+        SearchKey(cut, "Escape");
+
+        Assert.Empty(cut.FindAll(".search-pop"));
+        Assert.Equal("false", cut.Find(".top-bar-search > button.search-open").GetAttribute("aria-expanded"));
+        Assert.Equal(Ref(cut, "searchButton"), LastFocusId());
     }
 
     // 218 AC-3: a click opens the popover with one empty, named text field that takes the focus; a second click closes it.

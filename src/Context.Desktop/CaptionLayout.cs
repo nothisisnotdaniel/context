@@ -303,8 +303,9 @@ internal static partial class CaptionLayout
     /// The plan for <paramref name="layout"/> with the caption buttons <paramref name="insetDip"/> CSS pixels wide and
     /// <paramref name="captionHeightDip"/> tall. With a bar: its horizontal strips (full bar height) minus the x-range
     /// of every hole that overlaps the bar vertically, plus the frame strip right of the bar (from the top edge down
-    /// to the caption height, where the right column leaves the frame free for the caption buttons) minus the holes
-    /// that overlap that strip; without a bar: one <see cref="NoBarHeight"/> strip from x 0. Nothing reaches past
+    /// to the caption height; job 695: the bar spans the main and right columns, so it ends past the limit and the
+    /// strip stays empty) minus the holes that overlap that strip; without a bar: one <see cref="NoBarHeight"/> strip
+    /// from x 0. Nothing reaches past
     /// <c>viewport width − inset</c>; strips are scaled by <c>devicePixelRatio</c> and rounded outward to whole
     /// pixels, and empty ones are dropped. Colours come from <see cref="Colours"/>.
     /// </summary>
