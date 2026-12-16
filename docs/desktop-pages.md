@@ -99,7 +99,21 @@ colours, open and collapsed alike; job 642; since job 687 the app icon's tilted 
 no `id`, `<defs>`, `var(` or `currentColor`) is the first button of the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
 right aside's `div.sidebar-head` (both `Collapse/Expand left/right sidebar` as `aria-label` and `title`,
 `aria-expanded`, `aria-controls`). Each aside (`#left-sidebar`, `#right-sidebar`) holds `div.sidebar-panels`,
-`hidden` while collapsed (the panels stay mounted). Between the regions,
+`hidden` while collapsed (the panels stay mounted). Job 707 (story #694): the left one's first child is
+`SidebarPattern` (`svg.sidebar-pattern`, `aria-hidden="true"`, `focusable="false"`), a faint repeating pattern of
+small outline books behind the expanded left sidebar; it is hidden with its parents (collapsed, focus mode). One
+140x112 `pattern#sidebar-book-tile` (`patternUnits="userSpaceOnUse"`) holds four `g.tile-book`, each the icon's book
+as line art (`path.tile-cover` with the rounded spine side, `path.tile-spine`, `path.tile-mark`: the ribbon with the
+icon's V notch from the cover's top edge), turned between -15° and 9° in two rows shifted against each other, every
+book inside the tile so it repeats without seams; `fill="none"`, `stroke="currentColor"`, no colour literal, no
+`style` or `href`. A `rect` fills the SVG with `url(#sidebar-book-tile)` (a same-document fragment, no load; app.css
+still has no `url(`). The `.sidebar-pattern` rule colours it `color-mix(in srgb, var(--text) 6%, var(--frame))`, so
+every theme, preset and custom theme gets its own faint pattern; it is `position: absolute` over the aside's 16px
+padding with `z-index: -1` and `pointer-events: none`, and `.notes-region > .sidebar-panels` (`position: relative`,
+`min-height: 100%`, `isolation: isolate`) keeps it above the frame and below the rows, scrolling with the list. The
+left sidebar's grey (`--sidebar-grey` on `.notes-region`, `color-mix(in srgb, var(--text) 20%, var(--grey))`) is the
+`--grey` of its panels, so its headings, row icons and grey lines move toward `--text`: in every built-in theme and
+preset they keep at least today's contrast on the pattern colour (`SidebarPatternTests`). Between the regions,
 `div.sidebar-resizer.left-resizer`/`.right-resizer` (`role="separator"`, `aria-orientation="vertical"`, `Resize
 left/right sidebar`, `tabindex="0"`, `aria-valuenow/min/max`): a primary pointerdown starts a drag, `.layout`'s
 pointermove/up/cancel are bound only while dragging; a move sets the width from the drag's start and calls
