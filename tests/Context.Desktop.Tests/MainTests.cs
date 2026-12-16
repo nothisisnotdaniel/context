@@ -5151,15 +5151,16 @@ public sealed class MainTests : IDisposable
         Assert.Equal(["rename", "delete", "history", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
     }
 
-    // 199 AC-1, 241: Today is the first icon button, then Capture and Pick a day; no popover at first (695: Search is the
-    // pill in the middle, not one of these). (216: with no note open the menu has no items, so there is no … button.)
+    // 199 AC-1, 241: Today is the first icon button, then (703) Journal, Capture and Pick a day; no popover at first
+    // (695: Search is the pill in the middle, not one of these). (216: with no note open the menu has no items, so
+    // there is no … button.)
     [Fact]
     public async Task TopBar_TodayButtonFirst_NoPopoverAtFirst()
     {
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
         Assert.Equal(
-            ["today-open", "capture-open", "day-pick-open"],
+            ["today-open", "journal-page-open", "capture-open", "day-pick-open"],
             cut.FindAll(".top-bar-buttons > button").Select(b => b.ClassName ?? string.Empty).ToArray());
         IElement button = cut.Find("button.capture-open");
         Assert.Equal("Capture", button.GetAttribute("aria-label"));

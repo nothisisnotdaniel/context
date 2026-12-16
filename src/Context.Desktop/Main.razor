@@ -34,7 +34,7 @@
                      aria-controls="@LeftRegionId" aria-valuenow="@sidebars.LeftWidth" aria-valuemin="@SidebarLayout.LeftMin" aria-valuemax="@SidebarLayout.LeftMax"
                      @onpointerdown="e => StartResize(SidebarSide.Left, e)" @onkeydown="e => ResizerKey(SidebarSide.Left, e)"></div>
             }
-            <TopBar @ref="topBar" Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
+            <TopBar @ref="topBar" Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnJournal="ShowJournal" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
                     PageActionsDisabled="@(running || renaming || subpaging || moving)" OnPageAction="RunPageAction"
                     CanGoBack="@(trail.BackTarget(NoteExists) is not null)" CanGoForward="@(trail.ForwardTarget(NoteExists) is not null)"
                     OnBack="GoBack" OnForward="GoForward" SearchKeyHint="@keyBindings.Of(KeyAction.Search).Text(State.IsMac)" />

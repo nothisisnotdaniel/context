@@ -113,7 +113,7 @@ public sealed class TopBarTests : IDisposable
 
         IReadOnlyList<IElement> buttons = cut.FindAll(".top-bar-buttons > button");
         Assert.Equal(
-            ["today-open", "capture-open", "day-pick-open", "page-menu-open"],
+            ["today-open", "journal-page-open", "capture-open", "day-pick-open", "page-menu-open"],
             buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
         IElement open = buttons[^1];
         Assert.Equal("button", open.GetAttribute("type"));
@@ -150,7 +150,7 @@ public sealed class TopBarTests : IDisposable
     {
         IRenderedComponent<TopBar> cut = Render(Actions());
 
-        string[] expected = ["Today", "Capture", "Pick a day", "More actions"];
+        string[] expected = ["Today", "Journal", "Capture", "Pick a day", "More actions"];
         IReadOnlyList<IElement> buttons = cut.FindAll(".top-bar-buttons > button");
         Assert.Equal(expected, buttons.Select(b => b.GetAttribute("aria-label") ?? string.Empty).ToArray());
         Assert.Equal(expected, buttons.Select(b => b.GetAttribute("title") ?? string.Empty).ToArray());
@@ -164,6 +164,41 @@ public sealed class TopBarTests : IDisposable
         Assert.False(pill.HasAttribute("tabindex"));
     }
 
+    // 703 AC-2, AC-3: the Journal button sits right after Today with the stacked-pages icon, and a click calls
+    // OnJournal once (Main shows the journal, as /journal does).
+    [Fact]
+    public async Task Journal_AfterToday_StackedPagesIcon_ClickCallsOnJournal()
+    {
+        int journals = 0;
+        IRenderedComponent<TopBar> cut = context.Render<TopBar>(p => p
+            .Add(c => c.OnJournal, EventCallback.Factory.Create(this, () => journals++)));
+
+        IElement button = cut.Find(".top-bar-buttons > button.today-open + button.journal-page-open");
+        Assert.Equal("button", button.GetAttribute("type"));
+        Assert.Equal("Journal", button.GetAttribute("aria-label"));
+        Assert.Equal("Journal", button.GetAttribute("title"));
+        Assert.False(button.HasAttribute("tabindex"));
+        IElement svg = Assert.Single(button.QuerySelectorAll("svg"));
+        Assert.Equal(
+            ["0 0 24 24", "18", "18", "none", "currentColor", "2", "round", "round", "true", "false"],
+            new[] { "viewBox", "width", "height", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "aria-hidden", "focusable" }
+                .Select(a => svg.GetAttribute(a) ?? string.Empty).ToArray());
+        IElement rect = Assert.Single(svg.QuerySelectorAll("rect"));
+        Assert.Equal(
+            ["8", "3", "13", "15", "2"],
+            new[] { "x", "y", "width", "height", "rx" }.Select(a => rect.GetAttribute(a) ?? string.Empty).ToArray());
+        Assert.Equal(
+            ["M4 7v12a2 2 0 0 0 2 2h10", "M11.5 8h6M11.5 12h6"],
+            svg.QuerySelectorAll("path").Select(e => e.GetAttribute("d") ?? string.Empty).ToArray());
+        Assert.Equal(3, svg.Children.Length);
+        Assert.Empty(button.QuerySelectorAll("img"));
+
+        await cut.InvokeAsync(() => cut.Find("button.journal-page-open").ClickAsync(new MouseEventArgs()));
+
+        Assert.Equal(1, journals);
+        Assert.Empty(cut.FindAll(".capture-pop, .search-pop, .day-pick, .page-menu"));
+    }
+
     // AC-7: no actions, no … button.
     [Fact]
     public void Render_NoActions_NoMenuButton()
@@ -172,7 +207,7 @@ public sealed class TopBarTests : IDisposable
 
         Assert.Empty(cut.FindAll("button.page-menu-open"));
         Assert.Equal(
-            ["today-open", "capture-open", "day-pick-open"],
+            ["today-open", "journal-page-open", "capture-open", "day-pick-open"],
             cut.FindAll(".top-bar-buttons > button").Select(b => b.ClassName ?? string.Empty).ToArray());
     }
 
