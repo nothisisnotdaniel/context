@@ -18,6 +18,7 @@ import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHre
 import { Token, readEdits, applySet, hasFolderLine, withFolderLine, decisionReferences as decisionReferencesText, leadingMarker, label, parseReference, referenceAt, referenceMayStart, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs, isPrefix } from "./decisions.js";
 import { readGlossary, bucketTerms, matchTerms } from "./glossary.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText, readMoves } from "./todomove.js";
+import { tableRows } from "./table.js";
 
 const editors = new WeakMap();
 
@@ -1222,6 +1223,11 @@ function editorKeys() {
     // Job 587: collapse and expand the bullet holding the caret.
     "Mod-ArrowUp": collapseKeyCommand(true),
     "Mod-ArrowDown": collapseKeyCommand(false),
+    // Job 692: the arrow keys into a previewed table's hidden source.
+    "ArrowDown": tableArrow("down"),
+    "ArrowRight": tableArrow("right"),
+    "ArrowUp": tableArrow("up"),
+    "ArrowLeft": tableArrow("left"),
   };
 }
 
@@ -1884,6 +1890,246 @@ function listItemView(node, view, getPos, decorations) {
       return (box !== null && mutation.target === box) || (toggle !== null && mutation.target === toggle);
     },
   };
+}
+
+// ---- Job 692: table preview. A paragraph that holds a Markdown table (tableRows) is drawn as a table while neither
+// selection end is in it; its source comes back as soon as the cursor enters it. Decorations only: the document, the
+// saved Markdown, the dirty state and the undo history never change by it. ----
+
+const tablePreviewKey = new PluginKey("tablePreview");
+
+// Every paragraph of doc (top level, in a list item or a blockquote) whose text is a table, in document order, as
+// { pos, node, text, table }. Code blocks hold no paragraph, so a table in one is never found.
+function tableParagraphs(doc) {
+  const found = [];
+  doc.descendants((node, pos) => {
+    if (node.type === schema.nodes.paragraph) {
+      const text = blockText(node);
+      const table = text.indexOf("|") === -1 ? null : tableRows(text);
+      if (table !== null) {
+        found.push({ pos, node, text, table });
+      }
+      return false;
+    }
+    return !node.isTextblock;
+  });
+  return found;
+}
+
+// True when the paragraph at pos holds the selection's anchor or head (strictly inside its content).
+function holdsSelection(selection, pos, node) {
+  const inside = at => at >= pos + 1 && at <= pos + node.nodeSize - 1;
+  return inside(selection.anchor) || inside(selection.head);
+}
+
+// The tables of the state that are drawn as tables: the found ones that hold neither selection end.
+function previewedTables(state) {
+  const found = tablePreviewKey.getState(state);
+  return (found || []).filter(entry => !holdsSelection(state.selection, entry.pos, entry.node));
+}
+
+// The table widget's DOM: div.table-preview > table > thead/tbody > tr > th/td, built with createElement and
+// textContent only (cell text never becomes markup), not editable. A mouse down on it puts the caret at the start of
+// the table paragraph's content (the paragraph at the widget's position) and focuses the view.
+function tablePreviewDom(view, getPos, table) {
+  const dom = document.createElement("div");
+  dom.className = "table-preview";
+  dom.contentEditable = "false";
+  const grid = document.createElement("table");
+  const row = (cellsOf, tag) => {
+    const tr = document.createElement("tr");
+    cellsOf.forEach((text, i) => {
+      const cell = document.createElement(tag);
+      cell.textContent = text;
+      if (table.align[i] !== null) {
+        cell.className = "align-" + table.align[i];
+      }
+      tr.appendChild(cell);
+    });
+    return tr;
+  };
+  const head = document.createElement("thead");
+  head.appendChild(row(table.header, "th"));
+  grid.appendChild(head);
+  const body = document.createElement("tbody");
+  for (const cellsOf of table.rows) {
+    body.appendChild(row(cellsOf, "td"));
+  }
+  grid.appendChild(body);
+  dom.appendChild(grid);
+  dom.addEventListener("mousedown", event => {
+    event.preventDefault();
+    const pos = getPos();
+    const node = typeof pos === "number" ? view.state.doc.nodeAt(pos) : null;
+    if (node !== null && node.type === schema.nodes.paragraph) {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + 1)));
+    }
+    view.focus();
+  });
+  return dom;
+}
+
+// The preview's decorations: per previewed table a node decoration that hides its source and, at its position, the
+// table widget in front of it.
+function tablePreviewDecorations(state) {
+  const decorations = [];
+  for (const entry of previewedTables(state)) {
+    decorations.push(Decoration.widget(entry.pos, (view, getPos) => tablePreviewDom(view, getPos, entry.table), {
+      side: -1,
+      ignoreSelection: true,
+      key: "table-preview:" + entry.text,
+      stopEvent: event => /^(mouse|click|dblclick)/.test(event.type),
+    }));
+    decorations.push(Decoration.node(entry.pos, entry.pos + entry.node.nodeSize, { class: "table-source-hidden" },
+      { tablePreview: true }));
+  }
+  return DecorationSet.create(state.doc, decorations);
+}
+
+// The table preview plugin: its state is the table paragraphs of the document, found again only when it changes.
+function tablePreview() {
+  return new Plugin({
+    key: tablePreviewKey,
+    state: {
+      init: (config, state) => tableParagraphs(state.doc),
+      apply: (tr, found, before, after) => (tr.docChanged ? tableParagraphs(after.doc) : found),
+    },
+    props: {
+      decorations: tablePreviewDecorations,
+    },
+  });
+}
+
+// True when the caret is at the edge of its textblock in dir: view.endOfTextblock in the page; without a view (the
+// test hooks) at the textblock's end (down, right) or start (up, left).
+function atTextblockEdge(state, view, dir) {
+  if (view && typeof view.endOfTextblock === "function") {
+    return view.endOfTextblock(dir);
+  }
+  const $head = state.selection.$head;
+  return dir === "down" || dir === "right" ? $head.parentOffset === $head.parent.content.size : $head.parentOffset === 0;
+}
+
+// The arrow keys around a previewed table (its source is hidden, so the browser would skip it): at the end edge of the
+// textblock right before one, down and right put the caret at the table paragraph's start; at the start edge of the
+// textblock right after one, up and left put it at its end. Elsewhere not handled, and neither where a completion list
+// may be open at the caret (pickerRange, moveRange), so the list's own arrow keys (a plugin after the keymaps) still run.
+function tableArrow(dir) {
+  const forward = dir === "down" || dir === "right";
+  return (state, dispatch, view) => {
+    const selection = state.selection;
+    if (!(selection instanceof TextSelection) || !selection.empty || !selection.$head.parent.isTextblock) {
+      return false;
+    }
+    if (pickerRange(state) !== null || moveRange(state) !== null) {
+      return false;
+    }
+    const $head = selection.$head;
+    const $edge = state.doc.resolve(forward ? $head.after() : $head.before());
+    const next = Selection.findFrom($edge, forward ? 1 : -1, true);
+    if (next === null || next.$head.parent.type !== schema.nodes.paragraph) {
+      return false;
+    }
+    const pos = next.$head.before();
+    const table = tablePreviewKey.getState(state);
+    const entry = table ? table.find(item => item.pos === pos) : null;
+    if (!entry || !atTextblockEdge(state, view, dir)) {
+      return false;
+    }
+    if (dispatch) {
+      const at = forward ? pos + 1 : pos + entry.node.nodeSize - 1;
+      dispatch(state.tr.setSelection(TextSelection.create(state.doc, at)).scrollIntoView());
+    }
+    return true;
+  };
+}
+
+// The state of the table hooks: markdown with the ⟦ ⟧ selection, with the preview plugin.
+function tableState(markdown) {
+  const { state } = markedState(markdown);
+  return state.reconfigure({ plugins: [...state.plugins, tablePreview()] });
+}
+
+// Each table paragraph of state as the hooks report it, in document order.
+function tablesShown(state) {
+  const hidden = new Set();
+  tablePreviewDecorations(state).find().forEach(decoration => {
+    if (decoration.spec.tablePreview) {
+      hidden.add(decoration.from);
+    }
+  });
+  return tablePreviewKey.getState(state).map(entry => ({
+    text: entry.text,
+    shown: hidden.has(entry.pos) ? "table" : "source",
+    align: entry.table.align,
+    header: entry.table.header,
+    rows: entry.table.rows,
+  }));
+}
+
+// The text of the textblock holding the caret, and the caret's offset in it.
+function caretAt(state) {
+  const $head = state.selection.$head;
+  return { caretText: blockText($head.parent), caretOffset: $head.parentOffset };
+}
+
+/**
+ * Test hook (job 692): markdown with the ⟦ ⟧ selection (a lone ⟦ caret) opened with the table preview, as JSON:
+ * { tables: [{ text, shown: "table" | "source", align, header, rows }] in document order, markdown (serialize of the
+ * doc), dirty (the doc changed since it opened, after a selection transaction through the plugins) }. DOM-free.
+ */
+export function tablePreviewJson(markdown) {
+  let state = tableState(markdown);
+  const start = state.doc;
+  state = state.applyTransaction(state.tr.setSelection(state.selection)).state;
+  return JSON.stringify({ tables: tablesShown(state), markdown: serialize(state.doc), dirty: !state.doc.eq(start) });
+}
+
+/**
+ * Test hook (job 692): the key (as the page's keymaps: editorKeys, then baseKeymap) on markdown with the ⟦ caret and
+ * the table preview, as JSON { handled, caretText, caretOffset, shown (each table's shown after the key) }. DOM-free.
+ */
+export function tableKeyJson(markdown, key) {
+  let state = tableState(markdown);
+  const name = String(key);
+  const commands = [editorKeys()[name], baseKeymap[name]].filter(Boolean);
+  const handled = commands.length > 0 && chainCommands(...commands)(state, tr => { state = state.apply(tr); });
+  return JSON.stringify({ handled, ...caretAt(state), shown: tablesShown(state).map(table => table.shown) });
+}
+
+/**
+ * Test hook (job 692): builds the index-th table paragraph's widget (document order) against the test's fake
+ * document (elements with children and listeners arrays, as listItemViewTest's tests use), then sends its mousedown
+ * listeners one event. Returns JSON { dom (tag, className, contentEditable, textContent, listeners, children, as a
+ * tree), prevented (preventDefault calls), focused (view.focus calls), caretText, caretOffset, shown }.
+ */
+export function tableWidgetTest(markdown, index) {
+  let state = tableState(markdown);
+  const entry = tablePreviewKey.getState(state)[index];
+  let focused = 0;
+  const view = {
+    get state() { return state; },
+    dispatch(tr) { state = state.apply(tr); },
+    focus() { focused++; },
+  };
+  const dom = tablePreviewDom(view, () => entry.pos, entry.table);
+  const describe = element => ({
+    tag: element.tagName,
+    className: element.className,
+    contentEditable: element.contentEditable,
+    textContent: element.textContent,
+    listeners: (element.listeners || []).map(listener => listener.type),
+    children: (element.children || []).map(describe),
+  });
+  const tree = describe(dom);
+  const event = { prevented: 0, preventDefault() { this.prevented++; } };
+  for (const listener of dom.listeners || []) {
+    if (listener.type === "mousedown") {
+      listener.listener(event);
+    }
+  }
+  return JSON.stringify({ dom: tree, prevented: event.prevented, focused, ...caretAt(state),
+    shown: tablesShown(state).map(table => table.shown) });
 }
 
 // Decisions (jobs 343 and 349). A transaction that replays a save's marker edits: kept out of the undo history, and no
@@ -3133,6 +3379,8 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       decisionPicker(editor),
       glossaryPlugin(editor),
       collapsePlugin(collapsed),
+      // Job 692: tables drawn as tables while the cursor is elsewhere.
+      tablePreview(),
     ],
   });
   editor.collapsedJson = JSON.stringify(collapsedPaths(state));
