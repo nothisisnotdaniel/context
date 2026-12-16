@@ -586,8 +586,9 @@ ol {
     padding: 16px;
 }
 
-/* 707, 718: --sidebar-grey is the left sidebar's grey, moved a little toward --text so its grey text and icons read
-   better on the frame. The left sidebar never scrolls sideways; it scrolls down only when its content is longer. */
+/* 707, 718: --sidebar-grey is the left sidebar's grey, moved 20% toward --text so its grey headings, row icons and
+   lines have more contrast on the frame than the plain grey. The left sidebar never scrolls sideways; it scrolls
+   down only when its content is longer. */
 .notes-region {
     --sidebar-grey: color-mix(in srgb, var(--text) 20%, var(--grey));
     background: var(--frame);

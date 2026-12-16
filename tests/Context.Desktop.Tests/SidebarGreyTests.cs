@@ -175,7 +175,11 @@ public sealed class SidebarGreyTests : IDisposable
         string css = Regex.Replace(AppCss(), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
         string region = Rule(css, ".notes-region");
         Assert.Contains("overflow-x: hidden;", region, StringComparison.Ordinal);
-        Assert.Contains("overflow-y: auto;", Rule(css, ".notes-region,\n.todos-region"), StringComparison.Ordinal);
+        // overflow-y: auto may sit in any top-level rule whose selector list names .notes-region on its own.
+        Assert.Contains(
+            Regex.Matches(css, @"(?m)^([^{}@]+)\{([^{}]*)\}").Where(r =>
+                r.Groups[1].Value.Split(',').Any(s => s.Trim() == ".notes-region")),
+            r => r.Groups[2].Value.Contains("overflow-y: auto;", StringComparison.Ordinal));
         Assert.DoesNotMatch(@"(?<![-\w])overflow(-y)?:", region);
 
         int checkedRules = 0;
