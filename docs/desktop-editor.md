@@ -209,3 +209,34 @@ offset, side, ignoreSelection, attrs }` per span in document order, `offset` the
 text) and `inlineCodeTabJson(markdown, key[, outline])` (`⟦` caret; `{ handled, span, markdown, docChanges,
 undoDepth }`, `span` the index of the span whose button takes the focus, else null). Tests:
 `InlineCodeCopyBundleTests`.
+
+## Table preview
+
+Table preview (job 692): a Markdown table in a note stays one paragraph of `| a | b |` lines in the document (the
+parser's `table` rule stays off), but while the cursor is elsewhere it is drawn as a real table. `src/table.js`
+(DOM-free) has `tableRows(text)`: the paragraph's source text (`blockText`: text as written, chips and images through
+`leafText`, line breaks as `\n`) is a table when it has 2 to 501 lines, line 1 (the header) and line 2 (the delimiter
+row, every cell `:?-+:?` after trimming) each hold a `|` and the same number of cells (1 to 50); cells are split on
+every `|` without a backslash before it, outer pipes dropped, trimmed, `\|` shown as `|`; body rows are padded with
+`""` or cut to the header's count. It returns `{ align, header, rows }` (`align` per column `left`, `center`, `right`
+or null) or null. Inline marks show as their plain text, chips as their raw text.
+The `tablePreview` plugin (`view.js`, in `mount`'s plugin list for prose and outline notes) keeps the table
+paragraphs as its state (found again only when the document changes; top level, in a list item or a blockquote,
+never in a code block) and, for each one that holds neither selection end (anchor or head strictly inside its
+content), draws a node decoration `class: "table-source-hidden"` and, at the paragraph's position, a widget
+(`side: -1`, `ignoreSelection`, its mouse events stopped): `div.table-preview > table > thead/tbody > tr > th/td`,
+built with `createElement` and `textContent` only (a cell `<b>x</b>` shows those characters),
+`contentEditable = "false"`, alignment as class `align-left`/`align-center`/`align-right`. A mousedown on it prevents
+the default, puts the caret at the start of the paragraph's content (its source shows) and focuses the view.
+Decorations only: the document, the saved Markdown, the dirty state and the undo history never change by it.
+`editorKeys` binds the arrow keys (`tableArrow`, after the existing keys, before `baseKeymap`): ArrowDown and
+ArrowRight at the end edge of the textblock right before a previewed table put the caret at the table paragraph's
+start, ArrowUp and ArrowLeft at the start edge of the textblock right after one at its end (`view.endOfTextblock` in
+the page, the caret at the textblock's end or start in the hooks). Anywhere else, with a selection, or where a
+completion list may be open at the caret (`pickerRange`, `moveRange`), the keys are not handled. `editor.css`:
+`.table-source-hidden` is `display: none`; the table has collapsed borders in `var(--line)`, padded cells, bold `th`,
+the header row on `var(--selected-row)` and scrolls sideways when too wide; unscoped rules only. Share HTML, the
+command line and MCP show tables as before. Jint test hooks: `tableRows`, `tablePreviewJson(markdown)` (⟦ ⟧ as in
+`typedAtMarkdown`; `{ tables: [{ text, shown: "table"|"source", align, header, rows }], markdown, dirty }`),
+`tableKeyJson(markdown, key)` (`{ handled, caretText, caretOffset, shown }`) and `tableWidgetTest(markdown, index)`
+(the index-th widget over a fake `document`, its mousedown sent once). Tests: `TablePreviewBundleTests`.

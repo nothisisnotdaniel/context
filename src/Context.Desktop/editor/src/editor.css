@@ -534,3 +534,49 @@
   outline: 2px solid var(--accent-strong);
   outline-offset: 2px;
 }
+
+/* Job 692: a Markdown table paragraph is drawn as a table (a widget: it changes no text) while the cursor is
+   elsewhere; its source is hidden until the cursor enters it. Theme colours only, the same shape in every theme. */
+.note-editor-body .table-source-hidden {
+  display: none;
+}
+
+.note-editor-body .table-preview {
+  cursor: text;
+  margin: 0.5em 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.note-editor-body .table-preview table {
+  border-collapse: collapse;
+}
+
+.note-editor-body .table-preview th,
+.note-editor-body .table-preview td {
+  border: 1px solid var(--line);
+  padding: 4px 10px;
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+
+.note-editor-body .table-preview th {
+  font-weight: bold;
+}
+
+.note-editor-body .table-preview thead tr {
+  background: var(--selected-row);
+}
+
+.note-editor-body .table-preview .align-left {
+  text-align: left;
+}
+
+.note-editor-body .table-preview .align-center {
+  text-align: center;
+}
+
+.note-editor-body .table-preview .align-right {
+  text-align: right;
+}
