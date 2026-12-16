@@ -419,12 +419,22 @@ memory only (`DesktopState.HideMailSuggestion`); no mail text is written, logged
 **Smart paste** (job 244): `editor/src/paste.js` (DOM-free): `tableText` (CRLF/CR to `\n`, one trailing `\n`
 dropped, 2-500 lines, equal tabs 1-49, no `|` in a cell; trimmed cells, header, `---` row), `loneLink` (trimmed,
 one `http(s)` URL with a host, no whitespace, at most 2048), `smartPaste(state, text, plain)` (null for plain, a
-non-paragraph or code; a table replaces the selection as its own paragraph; a link goes in as unmarked text with
-meta `linkMeta`), `linkTitleTransaction` (only while the mapped range still holds exactly the unmarked URL and the
-block saves and parses back with the same link runs; `closeHistory`, one undo step), test hooks `pastedMarkdown`
-and `titledMarkdown` (`SmartPasteBundleTests`). Job 435: `pastedImages(files, text)` gives the PNG/JPEG/GIF/WebP files only when `text/plain` is empty after trimming, else null; `handlePaste` asks it first and, with a list, sets `dropPos` to `selection.from` and sends them through `sendDrop` to `OnPasteImages` (no transaction, Shift ignored); test hook `pastedImagesJson` (`PasteImageBundleTests`). `view.js` `handlePaste` treats a paste as plain while Shift is held
+non-paragraph or code; a table replaces the selection as its own paragraph; a link goes in as an unmarked placeholder
+with meta `linkMeta`, see job 690 below), `linkTitleTransaction` (only while the mapped range still holds exactly
+the unmarked pasted text and the block saves and parses back with the same link runs; `closeHistory`, one undo step),
+test hooks `pastedMarkdown` and `titledMarkdown` (`SmartPasteBundleTests`). Job 435: `pastedImages(files, text)` gives the PNG/JPEG/GIF/WebP files only when `text/plain` is empty after trimming, else null; `handlePaste` asks it first and, with a list, sets `dropPos` to `selection.from` and sends them through `sendDrop` to `OnPasteImages` (no transaction, Shift ignored); test hook `pastedImagesJson` (`PasteImageBundleTests`). `view.js` `handlePaste` treats a paste as plain while Shift is held
 (own keydown/keyup tracking, ProseMirror's rule incl. key 45), records each pasted link (`maxPendingLinks` 20,
 mapped on every transaction) and calls `OnPasteLink(url)`; `setLinkTitle(element, url, title)` applies a title.
+Job 690: a lone link goes in as the placeholder `[](<url>)` (`linkPlaceholder`: each `\`, `<` and `>` of the URL
+escaped by a backslash), unmarked, with the caret between the brackets, so a typed title makes `[title](<url>)`. When
+`!` or `\` stands right before the insert point (after the selection is removed), the bare URL goes in instead with the
+caret after it. The transaction carries `linkMeta` (the URL) and `linkTextMeta` (the inserted text); `handlePaste`
+records the range of that text, and `linkTitleTransaction(state, from, to, url, title, text)` applies a title only
+while the range still holds exactly that text unmarked, moving a caret that was inside it to right after the new
+link. With the setting off, a failed fetch, a page without a title or a sensitive note the placeholder stays. Test
+hooks `pastedTypedMarkdown(text, typed, start, cursor)` (paste, then type at the selection) and `titledCaret(url,
+title)` (the caret's text offset after the title replaced the placeholder); `titledMarkdown` starts from the pasted
+placeholder and has the edit `caret`.
 
 ## Web links
 
@@ -441,6 +451,9 @@ closing `)`, never in code, never after `!` or `\`; the outer marks carried over
 its source (`codeSource`). `toDOM` stays `span.link` with `title` = href (no live href); `editor.css` colours it
 `var(--accent-strong)` with the underline. Test hooks `clickedLinkJson(markdown, mod)`, `pastedDocJson(text, plain,
 start)`, `linkDomJson(markdown)`, `webHref` (`WebLinkBundleTests`, `RoundTrip/lossless/web-links.md`).
+An inline link with an empty label (`[](dest)`, such as an untouched paste placeholder) stays its source text (job
+690): `sourceRule` swaps its tokens for one text token holding the exact source, so it saves back byte for byte and is
+never read as an autolink; images (`![](…)`) and reference links are not affected.
 `markdown.js` escapes no text at all (job 290; `RoundTrip/lossless/table.md`, `escaped-pipe.md`). Core `PageTitle.cs`:
 `IPageTitleSource`, `PageTitleFetcher(handler, timeout)` (one GET, `Accept` HTML, 2xx, final URI http(s), media type
 absent/`text/html`/`application/xhtml+xml`, first `MaxBodyBytes` 256 KiB, declared charset else UTF-8, first

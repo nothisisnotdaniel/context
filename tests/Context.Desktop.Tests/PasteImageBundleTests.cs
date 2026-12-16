@@ -49,7 +49,7 @@ public sealed class PasteImageBundleTests : IClassFixture<EditorBundle>
             "{\"markdown\":\"| a | b |\\n| --- | --- |\\n| 1 | 2 |\",\"link\":null}",
             bundle.Json("JSON.parse(ContextEditor.pastedMarkdown('a\\tb\\n1\\t2', false, ''))"));
         Assert.Equal(
-            "{\"markdown\":\"https://example.com/a\",\"link\":\"https://example.com/a\"}",
+            "{\"markdown\":\"[](<https://example.com/a>)\",\"link\":\"https://example.com/a\"}",
             bundle.Json("JSON.parse(ContextEditor.pastedMarkdown('https://example.com/a', false, ''))"));
         Assert.Equal(
             "{\"markdown\":null,\"link\":null}",
