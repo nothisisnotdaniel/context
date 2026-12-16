@@ -1,7 +1,7 @@
 // Smart paste (job 244): tab-separated cells become a Markdown table in its own paragraph, and a lone web link goes in
-// as the plain-text placeholder [](<url>) (job 690) that .NET may later turn into [page title](url). Everything here is DOM-free, so the tests run it in
-// Jint; view.js wires it to the page's paste event. Job 329: lines that are all task items (- GLATER / - LATER, also
-// the old boxes - { } / - [ ]) go in as task items of their kind.
+// as the plain-text placeholder [](<url>) (job 690) that .NET may later turn into [page title](url). Everything here
+// is DOM-free, so the tests run it in Jint; view.js wires it to the page's paste event. Job 329: lines that are all
+// task items (- GLATER / - LATER, also the old boxes - { } / - [ ]) go in as task items of their kind.
 import { Fragment, Slice } from "prosemirror-model";
 import { EditorState, Selection, TextSelection } from "prosemirror-state";
 import { closeHistory } from "prosemirror-history";
