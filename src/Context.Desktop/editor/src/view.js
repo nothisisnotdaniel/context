@@ -1,7 +1,7 @@
 // The editor in the page: one ProseMirror view per host element. DOM is built only through ProseMirror's
 // renderer and document.createElement; tag, link, mention and attachment PDF clicks (and Enter on a focused chip) and
 // dropped files are reported to .NET, which decides what to open or store. A pasted lone link is reported too (job 244):
-// .NET may answer with its page title through setLinkTitle.
+// it goes in as the placeholder [](<url>) (job 690), and .NET may answer with its page title through setLinkTitle.
 import { EditorState, Selection, TextSelection, NodeSelection, Plugin, PluginKey } from "prosemirror-state";
 import { EditorView, Decoration, DecorationSet } from "prosemirror-view";
 import { Fragment, Slice, NodeRange } from "prosemirror-model";
@@ -11,7 +11,7 @@ import { baseKeymap, toggleMark, setBlockType, chainCommands, newlineInCode } fr
 import { splitListItem, liftListItem, sinkListItem } from "prosemirror-schema-list";
 import { inputRules, wrappingInputRule, textblockTypeInputRule, InputRule } from "prosemirror-inputrules";
 import { schema, taskClass } from "./schema.js";
-import { smartPaste, linkMeta, linkTitleTransaction, webLinkContent, pastedImages } from "./paste.js";
+import { smartPaste, linkMeta, linkTextMeta, linkTitleTransaction, webLinkContent, pastedImages } from "./paste.js";
 import { codeBlockView, mermaidEditing, isMermaidFence } from "./mermaid.js";
 import { tokens, firstWord, languageOptions, withLanguage } from "./highlight.js";
 import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite, textblockLines } from "./markdown.js";
@@ -3087,9 +3087,11 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       }
       view.dispatch(tr.setMeta("paste", true).setMeta("uiEvent", "paste"));
       const url = tr.getMeta(linkMeta);
-      if (typeof url === "string") {
-        const to = view.state.selection.from;
-        editor.links.push({ url, from: to - url.length, to });
+      const text = tr.getMeta(linkTextMeta);
+      if (typeof url === "string" && typeof text === "string") {
+        // The caret sits between the placeholder's brackets, or after a bare URL (job 690).
+        const from = view.state.selection.from - (text === url ? url.length : 1);
+        editor.links.push({ url, text, from, to: from + text.length });
         if (editor.links.length > maxPendingLinks) {
           editor.links.shift();
         }
@@ -3168,8 +3170,9 @@ export function insertAttachment(element, src, name, isImage, mime, base64) {
 
 /**
  * Gives the link pasted as url (the oldest such paste on this mount) its page title: in one transaction, its own undo
- * step, the URL text becomes title with a link mark to url, but only while the mapped range still holds exactly that URL
- * text without marks. Returns whether it did; the pending link is forgotten either way.
+ * step, the pasted text (the placeholder [](<url>), or a bare URL) becomes title with a link mark to url, but only while
+ * the mapped range still holds exactly that text without marks. Returns whether it did; the pending link is forgotten
+ * either way.
  */
 export function setLinkTitle(element, url, title) {
   const editor = editors.get(element);
@@ -3181,7 +3184,7 @@ export function setLinkTitle(element, url, title) {
     return false;
   }
   const [link] = editor.links.splice(index, 1);
-  const tr = linkTitleTransaction(editor.view.state, link.from, link.to, url, title);
+  const tr = linkTitleTransaction(editor.view.state, link.from, link.to, url, title, link.text);
   if (tr === null) {
     return false;
   }

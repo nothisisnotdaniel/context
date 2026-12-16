@@ -1,5 +1,5 @@
 // Smart paste (job 244): tab-separated cells become a Markdown table in its own paragraph, and a lone web link goes in
-// as plain text that .NET may later turn into [page title](url). Everything here is DOM-free, so the tests run it in
+// as the plain-text placeholder [](<url>) (job 690) that .NET may later turn into [page title](url). Everything here is DOM-free, so the tests run it in
 // Jint; view.js wires it to the page's paste event. Job 329: lines that are all task items (- GLATER / - LATER, also
 // the old boxes - { } / - [ ]) go in as task items of their kind.
 import { Fragment, Slice } from "prosemirror-model";
@@ -40,6 +40,17 @@ export function pastedImagesJson(filesJson, text) {
 
 // The meta a smartPaste transaction carries when it inserted a lone link: the URL.
 export const linkMeta = "contextPastedLink";
+
+// The meta beside linkMeta (job 690): the text the paste inserted, the placeholder or (after "!" or "\\") the URL.
+export const linkTextMeta = "contextPastedLinkText";
+
+/**
+ * The placeholder a lone link goes in as (job 690): [](<url>) with each "\\", "<" and ">" of url escaped by a
+ * backslash, so typing a title between the brackets makes a link whose destination is exactly url.
+ */
+export function linkPlaceholder(url) {
+  return "[](<" + url.replace(/[\\<>]/g, "\\$&") + ">)";
+}
 
 /**
  * The rows of the Markdown table tab-separated text makes, joined by "\n", or null when it is no table: after CRLF/CR
@@ -122,8 +133,10 @@ export function taskText(text) {
  * The transaction a paste of text makes, or null for the default paste: always null for a plain paste
  * (Ctrl/Cmd+Shift+V) and outside a paragraph or inside inline code. A table (tableText) replaces the selection and goes
  * in as its own paragraph between the text before and after the cursor; a lone link (loneLink) replaces the selection
- * as unmarked text and carries linkMeta; task lines (taskText) replace the selection as task items of their kind (an
- * empty paragraph is replaced whole).
+ * as the unmarked placeholder [](<url>) with the caret between the brackets (job 690; the bare URL with the caret after
+ * it when "!" or "\\" stands right before the insert point) and carries linkMeta (the URL) and linkTextMeta (the
+ * text); task lines (taskText) replace the selection as task items of their kind (an empty paragraph is replaced
+ * whole).
  */
 export function smartPaste(state, text, plain) {
   if (plain) {
@@ -139,8 +152,7 @@ export function smartPaste(state, text, plain) {
   }
   const url = loneLink(text);
   if (url !== null) {
-    const tr = state.tr.replaceSelectionWith(schema.text(url), false);
-    return tr.setMeta(linkMeta, url).scrollIntoView();
+    return linkTransaction(state, url);
   }
   const tasks = taskText(text);
   if (tasks !== null) {
@@ -203,6 +215,23 @@ export function linkedSlice(text) {
   return found ? new Slice(Fragment.from(paragraphs), 1, 1) : null;
 }
 
+// The lone link's transaction (job 690): the selection goes, then the placeholder (or, right after "!" or "\\", where
+// it would read as an image or an escape, the bare URL) goes in as unmarked text.
+function linkTransaction(state, url) {
+  const tr = state.tr;
+  if (!state.selection.empty) {
+    tr.deleteSelection();
+  }
+  const from = tr.selection.from;
+  const $from = tr.doc.resolve(from);
+  const before = $from.parentOffset > 0 ? tr.doc.textBetween(from - 1, from, "\n", "\ufffc") : "";
+  const bare = before === "!" || before === "\\";
+  const text = bare ? url : linkPlaceholder(url);
+  tr.insert(from, schema.text(text));
+  tr.setSelection(TextSelection.create(tr.doc, from + (bare ? text.length : 1)));
+  return tr.setMeta(linkMeta, url).setMeta(linkTextMeta, text).scrollIntoView();
+}
+
 function taskTransaction(state, markdown) {
   const content = parse(markdown).content;
   const { $from, empty } = state.selection;
@@ -240,9 +269,9 @@ function tableTransaction(state, table) {
   return tr.scrollIntoView();
 }
 
-// True when from..to holds exactly url as text without marks.
-function holdsUrl(doc, from, to, url) {
-  if (from < 0 || to > doc.content.size || from >= to || doc.textBetween(from, to, "\n", "￼") !== url) {
+// True when from..to holds exactly text without marks.
+function holdsText(doc, from, to, text) {
+  if (from < 0 || to > doc.content.size || from >= to || doc.textBetween(from, to, "\n", "￼") !== text) {
     return false;
   }
   let plainText = true;
@@ -256,18 +285,26 @@ function holdsUrl(doc, from, to, url) {
 }
 
 /**
- * The transaction that turns from..to (still exactly url as unmarked text) into title with a link mark to url, as its
- * own undo step; null when the range changed or the title is empty. The title is text only, never HTML.
+ * The transaction that turns from..to (still exactly the pasted text as unmarked text: the placeholder, or the URL
+ * when text is left out or was pasted bare) into title with a link mark to url, as its own undo step; null when the
+ * range changed or the title is empty. A caret inside the range ends right after the new link (job 690). The title is
+ * text only, never HTML.
  */
-export function linkTitleTransaction(state, from, to, url, title) {
+export function linkTitleTransaction(state, from, to, url, title, text) {
   if (typeof url !== "string" || typeof title !== "string" || title.trim().length === 0) {
     return null;
   }
-  if (!holdsUrl(state.doc, from, to, url)) {
+  const pasted = typeof text === "string" ? text : url;
+  if (!holdsText(state.doc, from, to, pasted)) {
     return null;
   }
-  const text = schema.text(title, [schema.marks.link.create({ href: url })]);
-  const tr = state.tr.replaceWith(from, to, text);
+  const { selection } = state;
+  const inside = selection.from > from && selection.to < to;
+  const linked = schema.text(title, [schema.marks.link.create({ href: url })]);
+  const tr = state.tr.replaceWith(from, to, linked);
+  if (inside) {
+    tr.setSelection(TextSelection.create(tr.doc, from + title.length));
+  }
   return savesAsLink(tr.doc.resolve(from).parent, url) ? closeHistory(tr) : null;
 }
 
@@ -350,22 +387,50 @@ export function pastedDocJson(text, plain, start) {
 }
 
 /**
- * Test hook, DOM-free: the Markdown of a paragraph holding only url once setLinkTitle gave it title, after edit (when
- * given) changed the text while the title was on its way: "before" / "after" types text next to the URL, "inside" types
- * into it, "bold" marks it, "delete" removes it. The pending range is mapped the way the page maps it.
+ * Test hook, DOM-free (job 690): pastes text like pastedMarkdown, then types typed at the resulting selection; the
+ * serialized document, or null for the default paste.
+ */
+export function pastedTypedMarkdown(text, typed, start, cursor) {
+  let state = startState(start);
+  const at = typeof cursor === "number" ? positionAt(state.doc, cursor) : Selection.atEnd(state.doc).from;
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, at)));
+  const tr = smartPaste(state, text, false);
+  if (tr === null) {
+    return null;
+  }
+  state = state.apply(tr);
+  state = state.apply(state.tr.insertText(String(typed)));
+  return serialize(state.doc);
+}
+
+// A paragraph holding only url as pasted (job 690: the placeholder, caret between the brackets) and the pasted range.
+function pastedLink(url) {
+  const doc = schema.topNodeType.create({ trailingNewline: false }, schema.nodes.paragraph.create());
+  let state = EditorState.create({ doc });
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 1)));
+  const tr = smartPaste(state, String(url), false);
+  const text = tr === null ? null : tr.getMeta(linkTextMeta);
+  if (typeof text !== "string") {
+    throw new Error("not a lone link");
+  }
+  return { state: state.apply(tr), from: 1, to: 1 + text.length, text };
+}
+
+/**
+ * Test hook, DOM-free: the Markdown of a paragraph holding only the pasted placeholder of url (job 690) once
+ * setLinkTitle gave it title, after edit (when given) changed the text while the title was on its way: "before" /
+ * "after" types text next to the placeholder, "inside" types between its brackets, "bold" marks it, "delete" removes
+ * it, "caret" puts the caret between its brackets. The pending range is mapped the way the page maps it.
  */
 export function titledMarkdown(url, title, edit) {
-  const text = String(url);
-  const doc = schema.topNodeType.create({ trailingNewline: false }, schema.nodes.paragraph.create(null, schema.text(text)));
-  let state = EditorState.create({ doc });
-  let from = 1;
-  let to = 1 + text.length;
+  let { state, from, to, text } = pastedLink(url);
   const edits = {
     before: tr => tr.insertText("x ", from),
     after: tr => tr.insertText(" y", to),
     inside: tr => tr.insertText("x", from + 1),
     bold: tr => tr.addMark(from, to, schema.marks.strong.create()),
     delete: tr => tr.delete(from, to),
+    caret: tr => tr.setSelection(TextSelection.create(tr.doc, from + 1)),
   };
   if (edits[edit]) {
     const tr = edits[edit](state.tr);
@@ -373,6 +438,21 @@ export function titledMarkdown(url, title, edit) {
     to = tr.mapping.map(to, -1);
     state = state.apply(tr);
   }
-  const tr = linkTitleTransaction(state, from, to, url, title);
+  const tr = linkTitleTransaction(state, from, to, url, title, text);
   return serialize((tr === null ? state : state.apply(tr)).doc);
+}
+
+/**
+ * Test hook, DOM-free (job 690): the caret's text offset once title replaced the pasted placeholder of url in an
+ * otherwise empty paragraph, the caret between its brackets; -1 when the title was not applied.
+ */
+export function titledCaret(url, title) {
+  let { state, from, to, text } = pastedLink(url);
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, from + 1)));
+  const tr = linkTitleTransaction(state, from, to, url, title, text);
+  if (tr === null) {
+    return -1;
+  }
+  state = state.apply(tr);
+  return state.doc.textBetween(0, state.selection.from, "\n", "\ufffc").length;
 }
