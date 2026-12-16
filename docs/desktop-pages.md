@@ -95,7 +95,7 @@ rendered, its column 0) and `resizing` (no text selection). Job 577: the layout 
 (`--frame`, 8px padding on its top and right), the left sidebar lies flat on it, and the main and right regions are
 rounded cards with the frame between them (a collapsed right rail stays flat; see the theme paragraph in
 [desktop-editor.md](desktop-editor.md)). The icon-only `button.sidebar-toggle.left-toggle` (its icon is the Context logo as one inline SVG with fixed
-colours, open and collapsed alike; job 642; since job 672 the app icon's closed book without the tile: the dark body (`.book-cover`, with a `#FFFFFF` outline ring so it shows on dark frames), the white `.book-page` strip with three `.book-lines` page lines, and the pink `.book-mark` ribbon;
+colours, open and collapsed alike; job 642; since job 687 the app icon's tilted book with the same eight paths in the same order and the icon's `rotate(-10 512 512)`: the `#FFFFFF` `.book-ring` (so it shows on dark frames), the `#111111` `.book-outer` edge, the white `.book-page` block, the `#222222` `.book-cover` and `.book-spine`, two `.book-lines` page lines and the pink `.book-mark` ribbon;
 no `id`, `<defs>`, `var(` or `currentColor`) is the first button of the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
 right aside's `div.sidebar-head` (both `Collapse/Expand left/right sidebar` as `aria-label` and `title`,
 `aria-expanded`, `aria-controls`). Each aside (`#left-sidebar`, `#right-sidebar`) holds `div.sidebar-panels`,
