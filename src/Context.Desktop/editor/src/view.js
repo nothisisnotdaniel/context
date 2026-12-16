@@ -2122,8 +2122,9 @@ function inlineCodeCopyWidget(view, getPos) {
 // The plugin state of doc: the spans and their widgets.
 function inlineCodeCopyState(doc) {
   const spans = inlineCodeSpans(doc);
-  const decorations = spans.map(span => Decoration.widget(span.to, inlineCodeCopyWidget,
-    { ...InlineCodeCopySpec, stopEvent: () => true, key: "inline-code-copy" }));
+  // A key per span (its index and text), so ProseMirror reuses a button only for the same span.
+  const decorations = spans.map((span, index) => Decoration.widget(span.to, inlineCodeCopyWidget,
+    { ...InlineCodeCopySpec, stopEvent: () => true, key: "inline-code-copy:" + index + ":" + span.text }));
   return { spans, set: DecorationSet.create(doc, decorations) };
 }
 
