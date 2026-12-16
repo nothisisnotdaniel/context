@@ -894,7 +894,7 @@ public sealed class MainTests : IDisposable
         IElement panel = cut.Find("main.current-region").Children[1];
         Assert.True(panel.ClassList.Contains("settings-panel"));
         Assert.Equal("Settings", panel.QuerySelector("h2")!.TextContent);
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Pasting", "Screenshots", "Command bar", "Repository folders", "Graphs", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Graphs", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
         Assert.Empty(cut.FindAll(".palette"));
 
         await StaleClick.ClickAsync(cut, ".settings-panel button.close");

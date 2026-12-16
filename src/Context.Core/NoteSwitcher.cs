@@ -1,8 +1,8 @@
 namespace Context;
 
 /// <summary>
-/// Finds notes by part of their name for the desktop quick switcher (Ctrl/Cmd+P, job 364). Pure: nothing is read
-/// from disk.
+/// Finds notes by part of their name for the desktop quick switcher (default Ctrl/Cmd+P, job 364). Pure: nothing is
+/// read from disk.
 /// </summary>
 internal static class NoteSwitcher
 {

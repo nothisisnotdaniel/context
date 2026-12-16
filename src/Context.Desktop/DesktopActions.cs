@@ -363,6 +363,9 @@ internal sealed class DesktopActions
 
     /// <summary>The red status text when the sidebar layout couldn't be saved (job 490).</summary>
     public const string SidebarsNotSavedText = "Can't save the sidebar layout.";
+
+    /// <summary>The red text when the key bindings couldn't be saved (job 688).</summary>
+    public const string KeyBindingsNotSavedText = "Can't save the key bindings.";
     public const string ThemeSystemText = "Theme: System.";
     public const string ThemeLightText = "Theme: Light.";
     public const string ThemeDarkText = "Theme: Dark.";
@@ -2749,6 +2752,40 @@ internal sealed class DesktopActions
         catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
         {
             return Failed(ActionReason.WriteFailed, SidebarsNotSavedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, string.Empty);
+    }
+
+    /// <summary>
+    /// Stores the key bindings (job 688, <c>"keyBindings"</c> in <c>settings.json</c>, only non-default entries, every
+    /// other property kept) without a refresh: no note or todo changes. Done with an empty text; a map with a reserved
+    /// key or a clash is Refused, a file that can't be read, would be too large or can't be written is not changed:
+    /// Refused or Failed, all with <see cref="KeyBindingsNotSavedText"/>.
+    /// </summary>
+    public Task<ActionResult> SetKeyBindings(KeyBindingMap map) => Run(() => SetKeyBindingsNow(map), refresh: false);
+
+    private ActionResult SetKeyBindingsNow(KeyBindingMap map)
+    {
+        try
+        {
+            settings.SaveKeyBindings(map);
+        }
+        catch (ArgumentException)
+        {
+            return Refused(ActionReason.Invalid, KeyBindingsNotSavedText);
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, KeyBindingsNotSavedText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, KeyBindingsNotSavedText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, KeyBindingsNotSavedText);
         }
 
         return new ActionResult(ActionKind.Done, ActionReason.None, string.Empty);

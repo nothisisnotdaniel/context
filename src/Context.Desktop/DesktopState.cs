@@ -1391,6 +1391,24 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// The saved key bindings (job 688, <c>"keyBindings"</c> in <c>settings.json</c>), off the calling thread. Never
+    /// throws: a missing, broken or unreadable <c>settings.json</c> gives <see cref="KeyBindingMap.Default"/>.
+    /// </summary>
+    public Task<KeyBindingMap> KeyBindingSetting() => Task.Run(KeyBindingsNow);
+
+    private KeyBindingMap KeyBindingsNow()
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadKeyBindings();
+        }
+        catch (Exception)
+        {
+            return KeyBindingMap.Default;
+        }
+    }
+
+    /// <summary>
     /// The page title for a link pasted into a plain note, or <c>null</c>. Asks the page-title source (once) only when
     /// the setting is on; with it off (or unreadable), without a source or once <paramref name="token"/> is cancelled,
     /// nothing is requested. Never throws.

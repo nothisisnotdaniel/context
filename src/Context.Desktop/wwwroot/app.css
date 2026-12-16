@@ -2181,6 +2181,42 @@ ul.search-pop-hits .line {
     min-width: 0;
 }
 
+/* Job 688: Settings' Key bindings section, one row per action: its name, the key (a button that records a new one)
+   and Reset; laid out like the repository folders. */
+.key-bindings {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+}
+
+.key-binding {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+    padding: 2px 0;
+}
+
+.key-binding .key-binding-name {
+    flex: 0 0 160px;
+    min-width: 0;
+}
+
+.key-binding .key {
+    flex: none;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    min-width: 128px;
+}
+
+.key-binding .reset {
+    flex: none;
+}
+
+.key-binding-error {
+    margin: 0 0 8px;
+}
+
 /* Job 666: Settings' Graphs section, laid out like the repository folders. */
 .graph-list {
     list-style: none;
