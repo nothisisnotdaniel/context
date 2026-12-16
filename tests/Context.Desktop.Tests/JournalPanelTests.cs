@@ -98,6 +98,33 @@ public sealed class JournalPanelTests : IDisposable
         }, Wait);
     }
 
+    // 703 AC-3: the top bar's Journal button shows the same journal page as /journal, over the shown page, and its
+    // Close returns to that page.
+    [Fact]
+    public async Task TopBarJournalButton_ShowsTheJournal_CloseReturnsToThePage()
+    {
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        await RunPalette(cut, "/tags");
+        cut.WaitForElement(".tags-panel", Wait);
+
+        await StaleClick.ClickAsync(cut, ".top-bar-buttons button.journal-page-open");
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal("Journal", cut.Find(".journal-panel h2").TextContent);
+            Assert.Contains("No journal entries.", cut.Find(".journal-panel").TextContent);
+            Assert.Empty(cut.FindAll(".tags-panel"));
+        }, Wait);
+        Assert.Contains("journal-region", cut.Find("main.current-region").ClassName);
+        await StaleClick.ClickAsync(cut, ".journal-panel .close");
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Empty(cut.FindAll(".journal-panel"));
+            Assert.Single(cut.FindAll(".tags-panel"));
+        }, Wait);
+    }
+
     private static Task Bottom(IRenderedComponent<Main> cut) =>
         cut.InvokeAsync(cut.FindComponent<JournalPanel>().Instance.Bridge.OnJournalBottom);
 

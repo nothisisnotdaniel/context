@@ -4,7 +4,8 @@ Read this before you change the journal page, `Journal` in Core or the journal's
 
 ## Journal
 
-**Journal (job 476, backlog #476):** palette `/journal` (argument ignored) shows `JournalPanel`
+**Journal (job 476, backlog #476):** palette `/journal` (argument ignored), or the top bar's Journal button
+(`button.journal-page-open`, job 703, the same `ShowJournal`), shows `JournalPanel`
 (`section.page.journal-panel`, `Page.Journal`, `main.current-region.journal-region`) over the current page;
 Close (and any other page, tag, find, decisions, similar or review) returns to the page it was opened over
 (`journalReturn`). It lists the days with content, newest first from today: per day an `h3` `yyyy-MM-dd`, the

@@ -510,8 +510,10 @@ translateX(-50%)`).
 **Top bar (job 198):** `TopBar` replaced the capture box at the top of the main area (since job 695 it is the
 `.layout` child right before `main.current-region`, see above; not with `Can't read the data folder.`):
 `.top-bar-start` (Back and Forward since job 582, below), the search pill (job 695, above) and `.top-bar-buttons`
-with icon buttons in the order Today, Capture, Pick a day, More actions (job 241)
-`button.today-open` (`Today`), `button.search-open` (`Search`, job 218: the magnifying glass; a `.search-pop` popover
+with icon buttons in the order Today, Journal (job 703), Capture, Pick a day, More actions (job 241)
+`button.today-open` (`Today`), `button.journal-page-open` (`Journal`, job 703: stacked pages; `OnJournal`, which
+`Main` binds to `ShowJournal`, the palette's `/journal`; no CSS rule of its own),
+`button.search-open` (`Search`, job 218: the magnifying glass; a `.search-pop` popover
 with a `.search-pop-backdrop`, styled like `.capture-pop`, with one `input[type=text]` `aria-label="Search"`,
 placeholder `Search notes`, maxlength 200, empty and focused on each opening; Return calls `OnSearch(text)` once
 (`Main.ShowSearch`, empty text too) and closes, so the panel's input takes the focus; Esc closes and focuses

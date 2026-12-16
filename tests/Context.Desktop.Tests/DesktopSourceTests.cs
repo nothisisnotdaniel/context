@@ -3774,10 +3774,10 @@ public sealed class DesktopSourceTests
         Assert.Contains("width: 18px;", svg);
         Assert.Contains("height: 18px;", svg);
         Assert.DoesNotContain("http", razor, StringComparison.Ordinal);
-        // Back and Forward (job 582), Capture, Search (job 218), Today, Pick a day, and (job 213) the calendar's
-        // Previous and Next month arrows, which job 289 moved into DayPicker.razor.
+        // Back and Forward (job 582), Capture, Search (job 218), Today, Journal (job 703), Pick a day, and (job 213)
+        // the calendar's Previous and Next month arrows, which job 289 moved into DayPicker.razor.
         string picker = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "DayPicker.razor"));
-        Assert.Equal(6, Regex.Matches(razor, "stroke=\"currentColor\"").Count);
+        Assert.Equal(7, Regex.Matches(razor, "stroke=\"currentColor\"").Count);
         Assert.Equal(2, Regex.Matches(picker, "stroke=\"currentColor\"").Count);
         Assert.DoesNotContain("http", picker, StringComparison.Ordinal);
     }
@@ -3813,6 +3813,8 @@ public sealed class DesktopSourceTests
         Assert.Contains("color: var(--text);", button);
         Assert.Contains(".top-bar-buttons button:hover {\n    color: var(--accent-strong);", css.ReplaceLineEndings("\n"), StringComparison.Ordinal);
         Assert.Contains(".top-bar-buttons button:focus-visible {", css, StringComparison.Ordinal);
+        // 703 AC-4: the Journal button has no rule of its own; the shared rules give its size, hover and focus ring.
+        Assert.DoesNotContain("journal-page-open", css, StringComparison.Ordinal);
 
         // 282: the second call is the command bar's capture line, in its runner RunFromBar.
         Assert.Equal(2, Regex.Matches(main, Regex.Escape("Actions.CaptureText(")).Count);
