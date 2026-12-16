@@ -2588,6 +2588,11 @@ ul.search-pop-hits .line {
     min-width: 0;
 }
 
+/* Job 694: the grey name a Surname, Firstname row's mentions now go to, after the name. */
+.person-open .surname-target {
+    margin-left: 6px;
+}
+
 /* A row's roles and affiliations, grey and on one cut line under the name. */
 .person-open .person-details {
     display: block;
@@ -2695,6 +2700,19 @@ ul.search-pop-hits .line {
 
 .person-panel h2 {
     margin-top: 0;
+}
+
+/* Job 694: on a page titled Surname, Firstname, one accent line on where its mentions now go, then the rename or merge
+   button; both cut on one line, the full text in title. */
+.person-panel .surname-move {
+    margin: 0 0 6px;
+}
+
+.person-panel .surname-rename,
+.person-panel .surname-merge {
+    display: block;
+    margin: 0 0 12px;
+    max-width: 100%;
 }
 
 .person-notes,

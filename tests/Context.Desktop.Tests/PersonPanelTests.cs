@@ -632,4 +632,226 @@ public sealed class PersonPanelTests : IDisposable
         IElement plain = cut.FindAll("ul.note-todos li.note-todo").Single(r => r.QuerySelector(".todo-note")!.TextContent == "Other");
         Assert.Empty(plain.QuerySelectorAll("ul.todo-children"));
     }
+
+    // 694 AC-2: a plain Surname, Firstname page with no Anna Schmidt page shows the accent line and the rename button
+    // above the other rows.
+    [Fact]
+    public async Task Move_SurnameFirstPage_ShowsRenameOffer()
+    {
+        WriteSurnamePage();
+        data.WriteNote("Plan", "@[Anna Schmidt]\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await OpenPersonAsync(cut, js, SurnamePage);
+
+        IElement line = cut.Find(".person-panel p.surname-move");
+        Assert.Equal("Mentions of @[Schmidt, Anna] now go to Anna Schmidt.", line.TextContent);
+        Assert.Equal(line.TextContent, line.GetAttribute("title"));
+        Assert.True(line.ClassList.Contains("accent"));
+        IElement button = cut.Find(".person-panel button.surname-rename");
+        Assert.Equal("button", button.GetAttribute("type"));
+        Assert.Equal("Rename to Anna Schmidt", button.TextContent);
+        Assert.Empty(cut.FindAll(".person-panel button.surname-merge"));
+        IElement[] children = cut.Find(".person-panel").Children.ToArray();
+        Assert.True(children[0].ClassList.Contains("surname-move"));
+        Assert.True(children[1].ClassList.Contains("surname-rename"));
+        Assert.Contains(cut.FindAll(".person-panel h2"), h => h.TextContent == "Mentioned in");
+    }
+
+    // 694 AC-2: no offer on people/Anna Schmidt or on people/A, B, C.
+    [Theory]
+    [InlineData("people/Anna Schmidt")]
+    [InlineData("people/A, B, C")]
+    public async Task Move_OtherTitles_NoOffer(string page)
+    {
+        data.WriteNote("people", "# people\n");
+        data.WriteFile(Path.Combine("people", page["people/".Length..] + ".md"), "text\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await OpenPersonAsync(cut, js, page);
+
+        Assert.Empty(cut.FindAll(".person-panel .surname-move"));
+        Assert.Empty(cut.FindAll(".person-panel .surname-rename"));
+        Assert.Empty(cut.FindAll(".person-panel .surname-merge"));
+    }
+
+    // 694 AC-2: a sensitive people/Schmidt, Anna gets no offer; the same page not sensitive does.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Move_Sensitive_NoOffer(bool sensitive)
+    {
+        WriteSurnamePage();
+        await data.RefreshAsync();
+
+        IRenderedComponent<PersonPanel> cut = data.Bunit.Render<PersonPanel>(p => p
+            .Add(c => c.Person, "Schmidt, Anna")
+            .Add(c => c.Note, SurnamePage)
+            .Add(c => c.Sensitive, sensitive));
+
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
+        Assert.Equal(sensitive ? 0 : 1, cut.FindAll("p.surname-move").Count);
+        Assert.Equal(sensitive ? 0 : 1, cut.FindAll("button.surname-rename").Count);
+    }
+
+    // 694 AC-3: Rename asks first with the rename question; Cancel writes nothing.
+    [Fact]
+    public async Task Move_Rename_AsksFirst_CancelWritesNothing()
+    {
+        WriteSurnamePage();
+        data.WriteNote("Plan", "see [[people/Schmidt, Anna]]\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await OpenPersonAsync(cut, js, SurnamePage);
+        int count = await data.State!.LinkUpdateCount(NoteReference.Stored(SurnamePage), "Anna Schmidt");
+        Assert.Equal(1, count);
+        SortedDictionary<string, string> before = Files();
+
+        await StaleClick.ClickAsync(cut, ".person-panel button.surname-rename");
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            DesktopActions.RenameQuestion(SurnamePage, "people/Anna Schmidt", count),
+            cut.Find(".person-panel [role=dialog] .question").TextContent), Wait);
+        Assert.Equal("Rename", cut.Find(".person-panel [role=dialog] button.confirm").TextContent);
+
+        await StaleClick.ClickAsync(cut, ".person-panel [role=dialog] button.cancel");
+
+        Assert.Empty(cut.FindAll(".person-panel [role=dialog]"));
+        Assert.Single(cut.FindAll(".person-panel p.surname-move"));
+        Assert.Equal(before, Files());
+    }
+
+    // 694 AC-3: Confirm renames the page, updates the link, shows the accent result and opens the renamed page, which
+    // has no offer.
+    [Fact]
+    public async Task Move_Rename_Confirm_RenamesAndOpens()
+    {
+        WriteSurnamePage();
+        data.WriteNote("Plan", "see [[people/Schmidt, Anna]]\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await OpenPersonAsync(cut, js, SurnamePage);
+
+        await StaleClick.ClickAsync(cut, ".person-panel button.surname-rename");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".person-panel [role=dialog]")), Wait);
+        await StaleClick.ClickAsync(cut, ".person-panel [role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("people/Anna Schmidt", cut.Find("h2.note-title").GetAttribute("title")), Wait);
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        cut.WaitForAssertion(
+            () => Assert.DoesNotContain("Loading…", cut.Find(".person-panel").TextContent, StringComparison.Ordinal), Wait);
+        Assert.Equal("old text\n", File.ReadAllText(Path.Combine(data.Root, "people", "Anna Schmidt.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "people", "Schmidt, Anna.md")));
+        Assert.Equal("see [[people/Anna Schmidt]]\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        IElement status = cut.Find(".main-status");
+        Assert.StartsWith("Renamed to ", status.TextContent, StringComparison.Ordinal);
+        Assert.True(status.ClassList.Contains("accent"));
+        Assert.Empty(cut.FindAll(".person-panel p.surname-move"));
+        Assert.Empty(cut.FindAll(".person-panel [role=dialog]"));
+    }
+
+    // 694 AC-4: with people/anna schmidt there the button merges into it: the merge question, then the merged text,
+    // the source gone and the target shown.
+    [Fact]
+    public async Task Move_Merge_AsksAndMergesIntoExistingPage()
+    {
+        WriteSurnamePage();
+        data.WriteFile(Path.Combine("people", "anna schmidt.md"), "target\n");
+        data.WriteNote("Plan", "see [[people/Schmidt, Anna]]\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await OpenPersonAsync(cut, js, SurnamePage);
+        int count = await data.State!.MergeLinkCount("people/anna schmidt", SurnamePage);
+        Assert.Equal(1, count);
+
+        IElement button = cut.Find(".person-panel button.surname-merge");
+        Assert.Equal("button", button.GetAttribute("type"));
+        Assert.Equal("Merge into anna schmidt", button.TextContent);
+        Assert.Empty(cut.FindAll(".person-panel button.surname-rename"));
+
+        await StaleClick.ClickAsync(cut, ".person-panel button.surname-merge");
+        cut.WaitForAssertion(() => Assert.Equal(
+            DesktopActions.MergeQuestion(SurnamePage, "people/anna schmidt", count),
+            cut.Find(".person-panel [role=dialog] .question").TextContent), Wait);
+        Assert.Equal("Merge", cut.Find(".person-panel [role=dialog] button.confirm").TextContent);
+        await StaleClick.ClickAsync(cut, ".person-panel [role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("people/anna schmidt", cut.Find("h2.note-title").GetAttribute("title")), Wait);
+        await data.State.ReloadsSettled().WaitAsync(Wait);
+        Assert.Equal("target\n\nold text\n", File.ReadAllText(Path.Combine(data.Root, "people", "anna schmidt.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "people", "Schmidt, Anna.md")));
+        Assert.True(cut.Find(".main-status").ClassList.Contains("accent"));
+    }
+
+    // 694 AC-5: unsaved changes on the open page show the red "Save … first." and no dialog; nothing is written.
+    [Fact]
+    public async Task Move_Unsaved_SaveFirst()
+    {
+        WriteSurnamePage();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await OpenPersonAsync(cut, js, SurnamePage);
+        js.Edit("changed\n");
+        SortedDictionary<string, string> before = Files();
+
+        await StaleClick.ClickAsync(cut, ".person-panel button.surname-rename");
+
+        cut.WaitForAssertion(() => Assert.Equal("Save people/Schmidt, Anna first.", cut.Find(".main-status").TextContent), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(before, Files());
+    }
+
+    // 694 AC-6: a refused merge (the source has a subpage) shows the red refusal, closes the dialog and changes nothing;
+    // the offer stays.
+    [Fact]
+    public async Task Move_MergeRefused_RedAndUnchanged()
+    {
+        WriteSurnamePage();
+        data.WriteFile(Path.Combine("people", "Anna Schmidt.md"), "target\n");
+        data.WriteFile(Path.Combine("people", "Schmidt, Anna", "old.md"), "sub\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await OpenPersonAsync(cut, js, SurnamePage);
+        SortedDictionary<string, string> before = Files();
+
+        await StaleClick.ClickAsync(cut, ".person-panel button.surname-merge");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".person-panel [role=dialog]")), Wait);
+        await StaleClick.ClickAsync(cut, ".person-panel [role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.True(cut.Find(".main-status").ClassList.Contains("red")), Wait);
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        Assert.Equal("people/Schmidt, Anna has subpages, so it can't be merged. Nothing was merged.", cut.Find(".main-status").TextContent);
+        Assert.Empty(cut.FindAll(".person-panel [role=dialog]"));
+        Assert.Equal(SurnamePage, cut.Find("h2.note-title").GetAttribute("title"));
+        Assert.Single(cut.FindAll(".person-panel p.surname-move"));
+        Assert.Equal(before, Files());
+    }
+
+    private const string SurnamePage = "people/Schmidt, Anna";
+
+    private void WriteSurnamePage()
+    {
+        data.WriteNote("people", "# people\n");
+        data.WriteFile(Path.Combine("people", "Schmidt, Anna.md"), "old text\n");
+    }
+
+    // Opens a person page in Main and waits until the editor is ready and the person and links panels have loaded.
+    private static async Task OpenPersonAsync(IRenderedComponent<Main> cut, EditorJs js, string name)
+    {
+        int mounts = js.Calls("ContextEditor.mount").Count;
+        await NoteOpener.OpenAsync(cut, name);
+        cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
+        cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(name, cut.Find("h2.note-title").GetAttribute("title"));
+            Assert.DoesNotContain("Loading…", cut.Find(".person-panel").TextContent, StringComparison.Ordinal);
+            Assert.DoesNotContain("Loading…", cut.Find(".links-panel").TextContent, StringComparison.Ordinal);
+        }, Wait);
+    }
+
+    private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 }

@@ -377,6 +377,38 @@ public sealed class PeoplePanelTests : IDisposable
         File.SetLastWriteTimeUtc(path, before.AddSeconds(5));
     }
 
+    // 694 AC-7: the row of a Surname, Firstname page holds the grey name its mentions now go to; another row has none;
+    // clicking the marked row still opens the page.
+    [Fact]
+    public async Task Render_SurnameFirstRow_GreyTarget_ClickOpens()
+    {
+        data.WriteNote("people", "# people\n");
+        data.WriteFile(Path.Combine("people", "Schmidt, Anna.md"), "old\n");
+        data.WriteFile(Path.Combine("people", "Anna Schmidt.md"), "new\n");
+        await data.RefreshAsync();
+        List<string> opened = [];
+
+        IRenderedComponent<PeoplePanel> cut = data.Bunit.Render<PeoplePanel>(p => p
+            .Add(c => c.OnOpen, (string name) => opened.Add(name)));
+
+        cut.WaitForAssertion(() => Assert.Equal(["Anna Schmidt", "Schmidt, Anna"], RowNames(cut)), Wait);
+        cut.WaitForState(() => cut.Instance.Loaded, Wait);
+        IElement marked = Row(cut, "Schmidt, Anna");
+        IElement target = Assert.Single(marked.QuerySelectorAll("span.surname-target"));
+        Assert.Equal("→ Anna Schmidt", target.TextContent);
+        Assert.Equal("Mentions now go to Anna Schmidt", target.GetAttribute("title"));
+        Assert.True(target.ClassList.Contains("grey"));
+        Assert.Empty(Row(cut, "Anna Schmidt").QuerySelectorAll("span.surname-target"));
+
+        await StaleClick.FireAsync(cut, () => Row(cut, "Schmidt, Anna"), e => e.ClickAsync(new MouseEventArgs()));
+
+        Assert.Equal(["people/Schmidt, Anna"], opened);
+    }
+
+    private static IElement Row(IRenderedComponent<PeoplePanel> cut, string name) =>
+        cut.FindAll("ul.people-list > li > button.person-open")
+            .Single(b => string.Concat(b.ChildNodes.Where(n => n.NodeType == NodeType.Text).Select(n => n.TextContent)) == name);
+
     private static (string Value, string Text)[] Options(IElement select) =>
         select.QuerySelectorAll("option").Select(o => (o.GetAttribute("value") ?? string.Empty, o.TextContent)).ToArray();
 

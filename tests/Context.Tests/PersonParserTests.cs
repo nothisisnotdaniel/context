@@ -242,6 +242,30 @@ public sealed class PersonParserTests
         Assert.Equal("people/Anna", People.PersonNote("Anna"));
     }
 
+    // 694 AC-1: a person page titled Surname, Firstname gives the name its mentions go to; any other title gives null.
+    [Theory]
+    [InlineData("Schmidt, Anna", "Anna Schmidt")]
+    [InlineData(" Schmidt ,Anna ", "Anna Schmidt")]
+    [InlineData("von Berg, Anna Maria", "Anna Maria von Berg")]
+    [InlineData("Anna Schmidt", null)]
+    [InlineData("A, B, C", null)]
+    [InlineData("Schmidt,", null)]
+    [InlineData(", Anna", null)]
+    public void SurnameFirst_Table(string title, string? expected)
+    {
+        Assert.Equal(expected, People.SurnameFirst(title));
+    }
+
+    // 694 AC-1: a name whose swapped form fails NoteStore.ValidateTitle (too long) gives null.
+    [Fact]
+    public void SurnameFirst_SwappedTooLong_Null()
+    {
+        string title = new string('s', 50) + "," + new string('f', 50);
+        Assert.NotNull(NoteStore.ValidateTitle(new string('f', 50) + " " + new string('s', 50)));
+
+        Assert.Null(People.SurnameFirst(title));
+    }
+
     // 163 AC-1: nested and mixed run lengths.
     [Theory]
     [InlineData("`` a ` @[X] `` @[Real]", "Real")]
