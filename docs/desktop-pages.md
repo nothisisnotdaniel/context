@@ -72,7 +72,15 @@ refresh) is Done with an empty text, else Refused/Failed with `SidebarsNotSavedT
 which `Main` shows red in the status bar (the layout stays for the session; the next Done clears only that message).
 `Main` reads it on its first render (after the theme) and calls `EditorInterop.SetSidebarsAsync(left, right)`
 (`ContextEditor.setSidebars`, `editor/src/sidebars.js`: sets `--left-width`/`--right-width` in px on the root
-element only for integers in bounds). `.layout` has six fixed columns (job 608: `56px var(--left-width,240px) 6px
+element only for integers in bounds). **Sidebar folds** (job 696): `NotesPanel`'s folded sections (Core
+`SidebarSection` `SavedSearches`/`Pinned`/`Recent`, stored ids `saved-searches`/`pinned`/`recent` through
+`SidebarSections`) are stored as `"sidebarFolds":["pinned",…]` (`SettingsStore.ReadSidebarFolds`: a missing file or
+key, or a value that isn't an array, folds nothing; unknown, non-string and repeated ids are skipped; throws only for
+an unreadable or non-object file. `SaveSidebarFolds(folded)` writes the ids in sidebar order, keeps every other
+property, else like `SaveSidebars`). `DesktopState.SidebarFolds()` never throws (none folded);
+`DesktopActions.SetSidebarFolds(folded)` (no refresh) is Done with an empty text, else Refused/Failed with
+`SidebarFoldsNotSavedText` `Can't save the sidebar sections.`, which `NotesPanel` shows red in the status bar (the fold
+stays on screen; the next Done clears that line). `.layout` has six fixed columns (job 608: `56px var(--left-width,240px) 6px
 minmax(0,1fr) 6px var(--right-width,280px)`, each region placed by its class: `.activity-strip`, `.notes-region`,
 `.left-resizer`, `.current-region`, `.right-resizer`, `.todos-region`) and the classes `left-collapsed` (the
 panel's column and its separator's are 0, only the strip stays), `right-collapsed` (a 32px rail, that separator not
@@ -439,7 +447,7 @@ text element upper-cased, `aria-current="page"` for the open note; a click opens
 (`Main.RequestOpen`) and the sidebar stays collapsed. While expanded the pinned notes show only in the panel. Search
 moved to the top bar in job 218 (`NotesPanel.OnSearch` stays for saved searches). `NotesPanel` has no bar, no logo
 and no visible "Notes" heading; the list `ul.note-list.recent-notes` carries `aria-label="Recent notes"` (job 240).
-Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, only with entries; `DesktopSnapshot.SavedSearches`) has per entry `button.saved-search` (name through `OneLine`, cut, `title` the query; `OnSearch(query)`) and `button.saved-search-remove` (`×`, `aria-label`/`title` `Remove <name>`; `Actions.RemoveSavedSearch`, result in grey/red `p.saved-search-result`); `SavedSearchesUnreadable` shows red `Can't read saved searches.` instead. **Placeholders:** a box's placeholder says only what it is for (`New todo`, `Capture to inbox`), never a `Return to …` hint; Return still submits and there are no submit buttons.
+Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, only with entries; `DesktopSnapshot.SavedSearches`) has per entry `button.saved-search` (name through `OneLine`, cut, `title` the query; `OnSearch(query)`) and `button.saved-search-remove` (`×`, `aria-label`/`title` `Remove <name>`; `Actions.RemoveSavedSearch`, result in grey/red `p.saved-search-result`); `SavedSearchesUnreadable` shows red `Can't read saved searches.` instead. Job 696: each section with something to show (Saved searches, Pinned, and Recent whenever there are notes; `No notes yet` has none) starts with `h2.section-head`, the small grey h2 label, whose only child is `button.section-fold` (`type="button"`, the label after an `aria-hidden` chevron svg that CSS turns while folded, `aria-expanded`, `aria-controls` its body: `ul#sidebar-saved-searches`, `ul#sidebar-pinned`, or `div#sidebar-recent` holding the list or `p.recent-empty`). A click (or Enter/Space on the native button) toggles that body's `hidden` (it stays mounted, so the strip's pinned icons don't change) and saves the full folded set through `Actions.SetSidebarFolds`; a toggle made while a save runs is saved right after it. A new `NotesPanel` reads `State.SidebarFolds()` once in `OnInitializedAsync`; until then every section is open, and a toggle made before it loads wins. Each `button.saved-search` and note `button.name` starts with one decorative `svg.row-icon` (`aria-hidden`, `focusable="false"`, `currentColor`, no title or id: a magnifier, a page, or a lock for a sensitive note), then the label in `span.row-label` (cut with an ellipsis); the rows are `display: flex` with the icon in `--grey`. **Placeholders:** a box's placeholder says only what it is for (`New todo`, `Capture to inbox`), never a `Return to …` hint; Return still submits and there are no submit buttons.
 
 ## Tidy layout
 

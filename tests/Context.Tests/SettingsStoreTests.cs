@@ -1264,4 +1264,101 @@ public sealed class SettingsStoreTests : IDisposable
         File.WriteAllText(FilePath, text);
         Assert.Throws<SettingsStoreException>(() => new SettingsStore(root).ReadKeyBindings());
     }
+
+    // 696 AC-7: a missing file or key, or a value that isn't an array, folds nothing.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("{\"sidebarFolds\":5}")]
+    [InlineData("{\"sidebarFolds\":\"pinned\"}")]
+    [InlineData("{\"sidebarFolds\":{\"pinned\":true}}")]
+    [InlineData("{\"sidebarFolds\":null}")]
+    public void ReadSidebarFolds_MissingOrNotArray_NoneFolded(string? text)
+    {
+        if (text is not null)
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(FilePath, text);
+        }
+
+        Assert.Empty(new SettingsStore(root).ReadSidebarFolds());
+    }
+
+    // 696 AC-7: unknown, non-string and repeated ids are skipped (exact case only).
+    [Fact]
+    public void ReadSidebarFolds_SkipsUnknownAndRepeated()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            FilePath,
+            "{\"sidebarFolds\":[\"recent\",\"Pinned\",\"folders\",1,null,[\"pinned\"],\"recent\",\"saved-searches\"]}");
+
+        IReadOnlySet<SidebarSection> folded = new SettingsStore(root).ReadSidebarFolds();
+
+        Assert.Equal(
+            [SidebarSection.SavedSearches, SidebarSection.Recent],
+            folded.Order().ToArray());
+    }
+
+    // 696 AC-7: a file that isn't a JSON object, or a folder in its place, throws.
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("[1]")]
+    public void ReadSidebarFolds_Broken_Throws(string text)
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, text);
+
+        Assert.Throws<SettingsStoreException>(() => new SettingsStore(root).ReadSidebarFolds());
+    }
+
+    // 696 AC-7: every subset round-trips, stored as the ids in sidebar order, and every other property is kept.
+    [Fact]
+    public void SaveSidebarFolds_RoundTripsEverySubset_KeepsOthers()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            FilePath,
+            "{\"appearance\":{\"theme\":\"dark\"},\"sidebars\":{\"left\":{\"width\":300,\"collapsed\":true},"
+            + "\"right\":{\"width\":216,\"collapsed\":false}},\"savedSearches\":[{\"name\":\"Work\",\"query\":\"#work\"}],"
+            + "\"sidebarFolds\":{\"old\":1}}");
+        System.Text.Json.Nodes.JsonNode before = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(FilePath))!;
+        SettingsStore store = new SettingsStore(root);
+        SidebarSection[] all = [SidebarSection.SavedSearches, SidebarSection.Pinned, SidebarSection.Recent];
+        string[] ids = ["saved-searches", "pinned", "recent"];
+
+        for (int mask = 0; mask < 8; mask++)
+        {
+            SidebarSection[] subset = all.Where((_, i) => (mask & (1 << i)) != 0).Reverse().ToArray();
+
+            store.SaveSidebarFolds(subset);
+
+            Assert.Equal(subset.Order().ToArray(), store.ReadSidebarFolds().Order().ToArray());
+            System.Text.Json.Nodes.JsonNode after = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(FilePath))!;
+            Assert.Equal(
+                ids.Where((_, i) => (mask & (1 << i)) != 0).ToArray(),
+                after["sidebarFolds"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+            foreach (string key in new[] { "appearance", "sidebars", "savedSearches" })
+            {
+                Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(before[key], after[key]), key);
+            }
+
+            Assert.Equal(4, after.AsObject().Count);
+        }
+    }
+
+    // 696 AC-7: a save creates the folder and the file when there are none; the ids match SidebarSections.
+    [Fact]
+    public void SaveSidebarFolds_CreatesTheFile_StoredIds()
+    {
+        SettingsStore store = new SettingsStore(root);
+
+        store.SaveSidebarFolds([SidebarSection.Pinned, SidebarSection.Pinned]);
+
+        Assert.Equal([SidebarSection.Pinned], store.ReadSidebarFolds().ToArray());
+        Assert.Equal("{\"sidebarFolds\":[\"pinned\"]}", System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(FilePath))!.ToJsonString());
+        Assert.Equal("saved-searches", SidebarSections.Stored(SidebarSection.SavedSearches));
+        Assert.Equal(SidebarSection.Recent, SidebarSections.Parse("recent"));
+        Assert.Null(SidebarSections.Parse("Recent"));
+    }
 }

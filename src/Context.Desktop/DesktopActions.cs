@@ -364,6 +364,9 @@ internal sealed class DesktopActions
     /// <summary>The red status text when the sidebar layout couldn't be saved (job 490).</summary>
     public const string SidebarsNotSavedText = "Can't save the sidebar layout.";
 
+    /// <summary>The red status text when the sidebar's folded sections couldn't be saved (job 696).</summary>
+    public const string SidebarFoldsNotSavedText = "Can't save the sidebar sections.";
+
     /// <summary>The red text when the key bindings couldn't be saved (job 688).</summary>
     public const string KeyBindingsNotSavedText = "Can't save the key bindings.";
     public const string ThemeSystemText = "Theme: System.";
@@ -2772,6 +2775,40 @@ internal sealed class DesktopActions
         catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
         {
             return Failed(ActionReason.WriteFailed, SidebarsNotSavedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, string.Empty);
+    }
+
+    /// <summary>
+    /// Stores the folded sections of the left notes sidebar (job 696, <c>"sidebarFolds"</c> in <c>settings.json</c>,
+    /// every other property kept) without a refresh. Done with an empty text; a file that can't be read, would be too
+    /// large or can't be written is not changed: Refused or Failed, all with <see cref="SidebarFoldsNotSavedText"/>.
+    /// </summary>
+    public Task<ActionResult> SetSidebarFolds(IReadOnlyCollection<SidebarSection> folded) =>
+        Run(() => SetSidebarFoldsNow(folded), refresh: false);
+
+    private ActionResult SetSidebarFoldsNow(IReadOnlyCollection<SidebarSection> folded)
+    {
+        try
+        {
+            settings.SaveSidebarFolds(folded);
+        }
+        catch (ArgumentException)
+        {
+            return Refused(ActionReason.Invalid, SidebarFoldsNotSavedText);
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SidebarFoldsNotSavedText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SidebarFoldsNotSavedText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SidebarFoldsNotSavedText);
         }
 
         return new ActionResult(ActionKind.Done, ActionReason.None, string.Empty);

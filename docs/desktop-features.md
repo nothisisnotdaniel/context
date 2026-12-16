@@ -77,7 +77,8 @@ with the same rows plus an inline svg `span.pin-icon` (`role="img"`, `aria-label
 `currentColor`) after the name (the pinned rows come from `PinnedRows.Select`, shared with the icon strip; while the
 left sidebar is collapsed the strip shows one `button.strip-pin` per row instead, job 608, see
 [desktop-pages.md](desktop-pages.md)); the recent list leaves pinned notes out (all pinned: grey `No recently opened
-notes.`). Core `PinnedNotes.cs` holds the pure steps (`Pin`, `Unpin`, `Renamed`, `Removed`, at most 20) and
+notes.`). Job 696: each pinned and recent row's name button starts with a grey decorative `svg.row-icon` (a page, or a
+lock for a sensitive note; see [desktop-pages.md](desktop-pages.md)), and the Pinned section can be folded. Core `PinnedNotes.cs` holds the pure steps (`Pin`, `Unpin`, `Renamed`, `Removed`, at most 20) and
 `PinnedNotesStore` (`<root>/pinned.json`, `{"pinned":[…]}`), sharing `NameListFile` (in `RecentNotes.cs`) with
 `RecentNotesStore`, so it has the same read and write rules. Rename/move apply `Renamed`, delete/merge `Removed`,
 writing the file only when the list changes (so tests that never pin never see it). `DataWatcher` ignores it; the

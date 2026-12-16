@@ -677,13 +677,14 @@ public sealed class DesktopSourceTests
         const int ColourFieldRing = 1; // Job 579: the theme editor's colour pickers.
         const int LogoToggleRing = 1; // Job 642: the left toggle's logo.
         const int LogseqPreviewRing = 1; // Job 662: the scrolled LogSeq import preview.
+        const int SectionFoldRing = 1; // Job 696: the notes sidebar's section fold buttons.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
 
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
-                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing,
+                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SectionFoldRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
@@ -4768,6 +4769,61 @@ public sealed class DesktopSourceTests
         Match size = Regex.Match(h2, @"font-size: (\d+)px;");
         Assert.True(size.Success);
         Assert.True(int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) <= 13);
+    }
+
+    // 696 AC-8: the bodies of every unscoped rule whose selector list names exactly this selector, joined.
+    private static string UnscopedBodies(string app, string selector) =>
+        string.Join("\n", UnscopedRules(app).Where(r => r.Selector.Split(", ").Contains(selector)).Select(r => r.Body));
+
+    // 696 AC-8: the row icons are small, grey and fixed; the rows put icon and label side by side; the fold buttons
+    // look like the grey h2 label and keep a visible focus ring. None of it is theme scoped.
+    [Fact]
+    public void Css_SidebarIconRows_UnscopedRules()
+    {
+        string app = AppCss();
+        string icon = UnscopedBodies(app, ".row-icon");
+        Match width = Regex.Match(icon, @"(?m)^\s*width: (\d+)px;");
+        Match height = Regex.Match(icon, @"(?m)^\s*height: (\d+)px;");
+        Assert.True(width.Success && height.Success);
+        Assert.Equal(width.Groups[1].Value, height.Groups[1].Value);
+        Assert.InRange(int.Parse(width.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 14, 18);
+        Assert.Contains("flex: none;", icon, StringComparison.Ordinal);
+        Assert.Contains("color: var(--grey);", icon, StringComparison.Ordinal);
+
+        foreach (string row in new[] { ".note-list .note .name", ".saved-search-row .saved-search" })
+        {
+            string body = UnscopedBodies(app, row);
+            Assert.Contains("display: flex;", body, StringComparison.Ordinal);
+            Assert.Matches(@"(?m)^\s*gap: \d+px;", body);
+            Assert.Contains("align-items: center;", body, StringComparison.Ordinal);
+        }
+
+        string fold = UnscopedBodies(app, ".section-fold");
+        foreach (string declaration in new[] { "color: inherit;", "font: inherit;", "background: none;", "border: none;" })
+        {
+            Assert.Contains(declaration, fold, StringComparison.Ordinal);
+        }
+
+        Assert.Contains(
+            "outline: 2px solid var(--accent-strong);",
+            UnscopedBodies(app, ".section-fold:focus-visible"),
+            StringComparison.Ordinal);
+        foreach ((string selector, string body) in CssRules(app))
+        {
+            if (selector.Contains("section-fold", StringComparison.Ordinal))
+            {
+                Assert.DoesNotMatch(@"outline:\s*(none|0)\b", body);
+            }
+
+            Assert.False(
+                selector.Contains("[data-theme=", StringComparison.Ordinal)
+                    && (selector.Contains("row-icon", StringComparison.Ordinal) || selector.Contains("section-fold", StringComparison.Ordinal)),
+                selector);
+        }
+
+        string media = ThemeBlock(app, "@media (prefers-color-scheme: dark) {");
+        Assert.DoesNotContain("row-icon", media, StringComparison.Ordinal);
+        Assert.DoesNotContain("section-fold", media, StringComparison.Ordinal);
     }
 
     // 577 AC-8: the selected note row is a rounded fill without the accent bar.
