@@ -254,6 +254,24 @@ public sealed class ActivityStripTests : IDisposable
             cut.FindAll(".notes-region ul.pinned-notes button.name").Select(b => b.GetAttribute("title")!).ToArray());
     }
 
+    // 696 AC-3: folding the panel's Pinned section leaves the collapsed strip's pinned icons as they are.
+    [Fact]
+    public async Task Collapsed_FoldingPinned_KeepsStripPins()
+    {
+        data.WriteNote("Alpha", "a");
+        data.WriteNote("beta", "b");
+        data.WritePinned("beta", "Alpha");
+
+        IRenderedComponent<Main> cut = await RenderMainAsync(true);
+        cut.WaitForAssertion(() => Assert.Equal(["beta", "Alpha"], PinLabels(cut)), Wait);
+
+        await StaleClick.ClickAsync(cut, ".notes-region button.section-fold[aria-controls='sidebar-pinned']");
+
+        cut.WaitForAssertion(() => Assert.True(cut.Find("#sidebar-pinned").HasAttribute("hidden")), Wait);
+        Assert.Equal(["beta", "Alpha"], PinLabels(cut));
+        Assert.Equal(["B", "A"], cut.FindAll(".strip-pin").Select(p => p.TextContent).ToArray());
+    }
+
     // AC-6: expanded, the strip has no pinned icons and the panel shows them; collapsed with no pins, no list either.
     [Fact]
     public async Task Expanded_NoPinnedIcons_PanelShowsThem()
