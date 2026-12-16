@@ -269,7 +269,8 @@ internal sealed class EditorInterop
 
     /// <summary>
     /// Turns the link pasted as <paramref name="url"/> into <paramref name="title"/> (plain text) with a link mark to the
-    /// URL, but only while its text is still exactly the unmarked URL on the same mount; <c>false</c> when it was not.
+    /// URL, but only while its text is still exactly the unmarked pasted text (the placeholder <c>[](&lt;url&gt;)</c>, or
+    /// a bare URL) on the same mount; <c>false</c> when it was not.
     /// </summary>
     public ValueTask<bool> SetLinkTitleAsync(ElementReference element, string url, string title) =>
         js.InvokeAsync<bool>("ContextEditor.setLinkTitle", element, url, title);

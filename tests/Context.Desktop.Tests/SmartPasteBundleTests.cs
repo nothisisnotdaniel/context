@@ -3,7 +3,8 @@ using System.Text.Json;
 namespace Context.Tests;
 
 // 244 AC-1 to AC-4, AC-6 (JS part) and AC-8: smart paste in the bundled editor.js, run in Jint through the DOM-free
-// pastedMarkdown and titledMarkdown hooks.
+// pastedMarkdown and titledMarkdown hooks. Job 690: a lone link goes in as the placeholder [](<url>) (pastedTypedMarkdown,
+// titledCaret, and the empty-label link kept as text by roundTrip and docJson).
 public sealed class SmartPasteBundleTests : IClassFixture<EditorBundle>
 {
     private const string NoPasteJson = "{\"markdown\":null,\"link\":null}";
@@ -126,23 +127,129 @@ public sealed class SmartPasteBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(NoPaste, Paste("https://e.x/a", start: start, cursor: cursor));
     }
 
-    // AC-4: a lone link goes in as unmarked text and is reported once.
+    // AC-4, 690 AC-1: a lone link goes in as the unmarked placeholder [](<url>) and is reported once.
     [Theory]
     [InlineData("https://e.x/a", "https://e.x/a")]
     [InlineData("  http://example.com:8080/p?q=1#f\n", "http://example.com:8080/p?q=1#f")]
     [InlineData("HTTPS://[::1]/x", "HTTPS://[::1]/x")]
     public void LoneLink_PlainText_Reported(string text, string url)
     {
-        Assert.Equal(Result(url, url), Paste(text));
-        Assert.Equal(Result("see " + url + " now", url), Paste(text, start: "see  now", cursor: 4));
-        Assert.Equal(Result("x" + url, url), Paste(text, start: "x"));
+        Assert.Equal(Result("[](<" + url + ">)", url), Paste(text));
+        Assert.Equal(Result("see [](<" + url + ">) now", url), Paste(text, start: "see  now", cursor: 4));
+        Assert.Equal(Result("x[](<" + url + ">)", url), Paste(text, start: "x"));
     }
 
-    // AC-4: a link pasted into bold text gets no mark.
+    // AC-4, 690 AC-1: a link pasted into bold text gets no mark.
     [Fact]
     public void LoneLink_InBold_StaysUnmarked()
     {
-        Assert.Equal(Result("**a**https://e.x/a**b**", "https://e.x/a"), Paste("https://e.x/a", start: "**ab**", cursor: 1));
+        Assert.Equal(Result("**a**[](<https://e.x/a>)**b**", "https://e.x/a"), Paste("https://e.x/a", start: "**ab**", cursor: 1));
+    }
+
+    // 690 AC-1: the placeholder replaces the selection.
+    [Fact]
+    public void Placeholder_ReplacesTheSelection()
+    {
+        Assert.Equal(
+            Result("see [](<https://e.x/a>) now", "https://e.x/a"),
+            Paste("https://e.x/a", start: "see old now", cursor: 4, end: 7));
+    }
+
+    // 690 AC-1: a backslash, "<" and ">" in the URL are escaped by a backslash.
+    [Fact]
+    public void Placeholder_EscapesBackslashAndAngles()
+    {
+        Assert.Equal(
+            Result("[](<https://e.x/a\\\\b\\<c\\>d>)", "https://e.x/a\\b<c>d"),
+            Paste("https://e.x/a\\b<c>d"));
+    }
+
+    // 690 AC-2: the caret is between the brackets; a typed title makes a link to exactly the URL.
+    [Theory]
+    [InlineData("https://e.x/a")]
+    [InlineData("https://e.x/a>b")]
+    [InlineData("https://e.x/a<b")]
+    [InlineData("https://e.x/a\\b")]
+    [InlineData("https://e.x/(x)")]
+    [InlineData("http://e.x:8080/p?q=1#f")]
+    [InlineData("HTTPS://[::1]/x")]
+    public void Placeholder_TypedTitle_ParsesBackAsLink(string url)
+    {
+        string escaped = url.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("<", "\\<", StringComparison.Ordinal)
+            .Replace(">", "\\>", StringComparison.Ordinal);
+        string markdown = TypedPaste(url, "My page", "see  now", 4);
+
+        Assert.Equal("see [My page](<" + escaped + ">) now", markdown);
+        using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", TypedPaste(url, "My page", "", null)));
+        JsonElement paragraph = Assert.Single(doc.RootElement.GetProperty("content").EnumerateArray());
+        JsonElement text = Assert.Single(paragraph.GetProperty("content").EnumerateArray());
+        Assert.Equal("My page", text.GetProperty("text").GetString());
+        JsonElement mark = Assert.Single(text.GetProperty("marks").EnumerateArray());
+        Assert.Equal("link", mark.GetProperty("type").GetString());
+        Assert.Equal(url, mark.GetProperty("attrs").GetProperty("href").GetString());
+    }
+
+    // 690 AC-3: right after "!" or "\\" the bare URL goes in, is still reported, and the caret ends after it.
+    [Theory]
+    [InlineData("Wow!")]
+    [InlineData("a\\")]
+    public void AfterBangOrBackslash_BareUrl(string start)
+    {
+        Assert.Equal(Result(start + "https://e.x/a", "https://e.x/a"), Paste("https://e.x/a", start: start));
+        Assert.Equal(start + "https://e.x/aZ", TypedPaste("https://e.x/a", "Z", start, null));
+    }
+
+    // 690 AC-4: an empty-label link stays its source text through a save and reopen; images and labelled links don't
+    // change.
+    [Theory]
+    [InlineData("see [](<https://e.x/a>) now")]
+    [InlineData("[](https://e.x/a)")]
+    [InlineData("[](<https://e.x/a\\>b>)")]
+    public void Placeholder_RoundTrips(string markdown)
+    {
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+    }
+
+    // 690 AC-4: the placeholder opens as one unmarked text node, no link and no autolink.
+    [Fact]
+    public void Placeholder_ParsesAsPlainText()
+    {
+        using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", "see [](<https://e.x/a>) now"));
+        JsonElement paragraph = Assert.Single(doc.RootElement.GetProperty("content").EnumerateArray());
+        JsonElement text = Assert.Single(paragraph.GetProperty("content").EnumerateArray());
+        Assert.Equal("see [](<https://e.x/a>) now", text.GetProperty("text").GetString());
+        Assert.False(text.TryGetProperty("marks", out _));
+    }
+
+    // 690 AC-4: an image with an empty alt and a link with a label parse as before.
+    [Fact]
+    public void ImageAndLabelledLink_Unchanged()
+    {
+        using JsonDocument image = JsonDocument.Parse(bundle.Call("docJson", "![](img/a.png)"));
+        JsonElement imageNode = Assert.Single(Assert.Single(image.RootElement.GetProperty("content").EnumerateArray())
+            .GetProperty("content").EnumerateArray());
+        Assert.Equal("image", imageNode.GetProperty("type").GetString());
+
+        using JsonDocument link = JsonDocument.Parse(bundle.Call("docJson", "[x](<https://e.x/a>)"));
+        JsonElement text = Assert.Single(Assert.Single(link.RootElement.GetProperty("content").EnumerateArray())
+            .GetProperty("content").EnumerateArray());
+        Assert.Equal("x", text.GetProperty("text").GetString());
+        JsonElement mark = Assert.Single(text.GetProperty("marks").EnumerateArray());
+        Assert.Equal("link", mark.GetProperty("type").GetString());
+        Assert.Equal("https://e.x/a", mark.GetProperty("attrs").GetProperty("href").GetString());
+    }
+
+    // 690 AC-6: a title that replaces the placeholder with the caret between the brackets leaves the caret after the
+    // new link.
+    [Theory]
+    [InlineData("T")]
+    [InlineData("My page")]
+    public void TitledCaret_AfterTheLink(string title)
+    {
+        Assert.Equal(
+            title.Length.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            bundle.Json($"ContextEditor.titledCaret('https://e.x/a', {JsonSerializer.Serialize(title)})"));
     }
 
     // AC-4: anything but one absolute http(s) URL with a host is no link: no transaction, no call.
@@ -166,7 +273,7 @@ public sealed class SmartPasteBundleTests : IClassFixture<EditorBundle>
     public void LongLink_Limit()
     {
         string url = "https://e.x/" + new string('a', 2048 - 12);
-        Assert.Equal(Result(url, url), Paste(url));
+        Assert.Equal(Result("[](<" + url + ">)", url), Paste(url));
         Assert.Equal(NoPaste, Paste(url + "a"));
     }
 
@@ -189,34 +296,35 @@ public sealed class SmartPasteBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("https://e.x/a", mark.GetProperty("attrs").GetProperty("href").GetString());
     }
 
-    // AC-6: an empty title, or one that would not open again as the same link (a tag, a note link, a link end, and
-    // since job 290 markup, as the text is no longer escaped), leaves the URL text alone.
+    // AC-6, 690 AC-5: an empty title, or one that would not open again as the same link (a tag, a note link, a link
+    // end, and since job 290 markup, as the text is no longer escaped), leaves the placeholder alone.
     [Theory]
     [InlineData("<b>*x*</b> & `y` _z_")]
     [InlineData("  ")]
     [InlineData("Read #later")]
     [InlineData("See [[Note]]")]
     [InlineData("a](b) [c")]
-    public void TitledMarkdown_EmptyOrUnsafeTitle_KeepsUrl(string title)
+    public void TitledMarkdown_EmptyOrUnsafeTitle_KeepsPlaceholder(string title)
     {
         Assert.Equal(
-            "\"https://e.x/a\"",
+            "\"[](<https://e.x/a>)\"",
             bundle.Json($"ContextEditor.titledMarkdown('https://e.x/a', {JsonSerializer.Serialize(title)})"));
     }
 
-    // AC-6: the pending range is mapped: text typed next to the URL keeps the title; a URL typed into, marked or
-    // removed is left alone.
+    // AC-6, 690 AC-5: the pending range is mapped: text typed next to the placeholder keeps the title (as its own undo
+    // step); a placeholder typed into, marked or removed is left alone.
     [Theory]
     [InlineData("before", "x [T](https://e.x/a)")]
     [InlineData("after", "[T](https://e.x/a) y")]
-    [InlineData("inside", "hxttps://e.x/a")]
-    [InlineData("bold", "**https://e.x/a**")]
+    [InlineData("inside", "[x](<https://e.x/a>)")]
+    [InlineData("bold", "**[](<https://e.x/a>)**")]
     [InlineData("delete", "")]
+    [InlineData("caret", "[T](https://e.x/a)")]
     public void TitledMarkdown_ChangedRange_LeftAlone(string edit, string expected)
     {
         Assert.Equal(
-            JsonSerializer.Serialize(expected),
-            bundle.Json($"ContextEditor.titledMarkdown('https://e.x/a', 'T', '{edit}')"));
+            expected,
+            JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.titledMarkdown('https://e.x/a', 'T', '{edit}')")));
     }
 
     // AC-4, AC-6, AC-8: the page wires it up: handlePaste runs smartPaste with ProseMirror's plain rule (Shift held, the
@@ -258,6 +366,17 @@ public sealed class SmartPasteBundleTests : IClassFixture<EditorBundle>
             cursor is int c ? c.ToString(System.Globalization.CultureInfo.InvariantCulture) : "undefined",
             end is int e ? e.ToString(System.Globalization.CultureInfo.InvariantCulture) : "undefined");
         return JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.pastedMarkdown({args})"))!;
+    }
+
+    private string TypedPaste(string text, string typed, string start, int? cursor)
+    {
+        string args = string.Join(
+            ", ",
+            JsonSerializer.Serialize(text),
+            JsonSerializer.Serialize(typed),
+            JsonSerializer.Serialize(start),
+            cursor is int c ? c.ToString(System.Globalization.CultureInfo.InvariantCulture) : "undefined");
+        return JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.pastedTypedMarkdown({args})"))!;
     }
 
     private static (string? Markdown, string? Link) Result(string markdown, string? link) => (markdown, link);

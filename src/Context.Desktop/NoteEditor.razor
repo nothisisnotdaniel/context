@@ -1615,7 +1615,7 @@
         LastTitleFetch = FetchTitleAsync(url, titleFetches.Token);
     });
 
-    // Hands a found title to the editor, which applies it only while the pasted URL text is still untouched.
+    // Hands a found title to the editor, which applies it only while the pasted placeholder is still untouched.
     private async Task FetchTitleAsync(string url, CancellationToken cancel)
     {
         string? title = await State.PageTitle(url, cancel);
@@ -1638,7 +1638,7 @@
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or ObjectDisposedException)
         {
-            // The page or the editor is gone; the URL stays as pasted.
+            // The page or the editor is gone; the placeholder stays.
         }
     }
 

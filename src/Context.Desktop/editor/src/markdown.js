@@ -257,9 +257,11 @@ function sourceRule(original, autolink) {
       return true;
     }
     let open = null;
+    let openIndex = -1;
     for (let i = count; i < state.tokens.length && open === null; i++) {
       if (state.tokens[i].type === "link_open") {
         open = state.tokens[i];
+        openIndex = i;
       }
     }
     if (open === null) {
@@ -276,6 +278,17 @@ function sourceRule(original, autolink) {
     }
     const labelEnd = state.md.helpers.parseLinkLabel(state, start, true);
     if (labelEnd < 0 || src[labelEnd + 1] !== "(") {
+      return true;
+    }
+    // Job 690: an inline link with an empty label ([](dest), such as a pasted link's placeholder [](<url>)) would
+    // become a link on no text and vanish on the next save. Its tokens give way to one text token holding the exact
+    // source, which the serializer writes back unchanged (it escapes no text) and which is never read again as an
+    // autolink. Text pending before the link was pushed ahead of link_open and stays.
+    if (labelEnd === start + 1) {
+      state.tokens.length = openIndex;
+      state.tokens_meta.length = openIndex;
+      const text = state.push("text", "", 0);
+      text.content = raw;
       return true;
     }
     let pos = labelEnd + 2;
