@@ -28,12 +28,6 @@ The five icon files are made from it and committed:
 `book-icon-reference.png` (job 687) is the user's Gemini picture the book was redrawn from, scaled to 512 px
 (`sips -Z 512`) and kept for the record. It is not content, not in the build output, and nothing reads it.
 
-`sidebar-pattern-light.jpg` and `sidebar-pattern-dark.jpg` (job 707, story #694) are the user's references for the
-faint book pattern behind the left sidebar (`SidebarPattern.razor`), scaled to 512 px (`sips -Z 512`) and kept for the
-record. The pattern is drawn as an inline SVG tile and follows the app icon's ribbon (from the cover's top edge), not
-the references' ribbon below the book. Like `book-icon-reference.png`, they are not content, not in the build output,
-and nothing reads them.
-
 `context-icon-dark.svg` is the dark variant. Since job 670 it is the same as the light file: without a tile, the book
 with its white ring works on light and dark backgrounds alike. Nothing picks the app icon by theme yet, so no icon file
 is made from it and it doesn't ship (like the light SVG, it stays out of the build output).

@@ -586,35 +586,19 @@ ol {
     padding: 16px;
 }
 
-/* 707: --sidebar-grey is the left sidebar's grey, moved a little toward --text so its grey text and icons stay at
-   least as readable on the book pattern below as on the bare frame. */
+/* 707, 718: --sidebar-grey is the left sidebar's grey, moved 20% toward --text so its grey headings, row icons and
+   lines have more contrast on the frame than the plain grey. The left sidebar never scrolls sideways; it scrolls
+   down only when its content is longer. */
 .notes-region {
     --sidebar-grey: color-mix(in srgb, var(--text) 20%, var(--grey));
     background: var(--frame);
     border-right: none;
+    overflow-x: hidden;
 }
 
-/* 707: the expanded left sidebar's panels draw every grey in the sidebar grey (headings, row icons, grey lines), and
-   hold the pattern: they grow at least to the sidebar's height and are their own stacking context, so the pattern
-   (z-index -1) sits above the frame and below the rows, and scrolls with the list. */
+/* 707: the expanded left sidebar's panels draw every grey in the sidebar grey (headings, row icons, grey lines). */
 .notes-region > .sidebar-panels {
     --grey: var(--sidebar-grey);
-    isolation: isolate;
-    min-height: 100%;
-    position: relative;
-}
-
-/* 707: the faint book pattern (SidebarPattern.razor): currentColor is a few percent of --text over --frame, so it
-   follows every theme. It covers the aside's 16px padding too and never takes a click. */
-.sidebar-pattern {
-    color: color-mix(in srgb, var(--text) 6%, var(--frame));
-    height: calc(100% + 32px);
-    left: -16px;
-    pointer-events: none;
-    position: absolute;
-    top: -16px;
-    width: calc(100% + 32px);
-    z-index: -1;
 }
 
 .notes-region h2,
