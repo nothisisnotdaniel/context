@@ -1766,6 +1766,21 @@ public sealed class MainTests : IDisposable
         Assert.Empty(cut.FindAll("nav.subpages"));
     }
 
+    // 697 AC-4: today's daily note, opened through Main, shows the fixture's today as the subtitle after the bar.
+    [Fact]
+    public async Task DailyNote_ShowsTheDayAsSubtitle()
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await TodayAndOpen(cut, js);
+
+        IElement subtitle = Assert.Single(cut.FindAll("p.page-subtitle"));
+        Assert.Equal(MonthGrid.DayLabel(DesktopFixture.Today), subtitle.TextContent);
+        Assert.Equal("editor-bar", subtitle.PreviousElementSibling!.ClassName);
+        Assert.Equal("note-editor", subtitle.ParentElement!.ClassName);
+    }
+
     // 238 AC-4: a subpage link opens the child; its title and the breadcrumb's last item show its own name.
     [Fact]
     public async Task Subpages_Click_OpensChild()
