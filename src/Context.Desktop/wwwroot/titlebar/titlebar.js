@@ -1,9 +1,10 @@
 // The Windows title bar's page side (job 583), hand-written, no packages. .NET calls
 // ContextTitleBar.start(inset, height, ref) once, and only when the window draws Context's .top-bar in place of the
 // system title bar. It sets --caption-inset and --caption-height (the caption buttons' width and height in CSS pixels)
-// on the root element, so the right column starts below the buttons and they sit on the window frame, then reports
-// the layout to ref.OnTitleBar as JSON: the .top-bar rect (null without one), the rects of its buttons and inputs, of
-// the right column's resize separator and of open popovers and dialogs, the viewport width, devicePixelRatio and the
+// on the root element, so the top bar's row on the frame is at least as tall as the buttons, which sit at its right
+// end (job 695; before, the right column started below them), then reports the layout to ref.OnTitleBar as JSON:
+// the .top-bar rect (null without one), the rects of its buttons and inputs, of the right column's resize separator
+// and of open popovers and dialogs, the viewport width, devicePixelRatio and the
 // frame's computed background and text colours, so the buttons read on the frame in every theme. .NET turns that
 // into the window's drag strips and caption button colours. It reports on start, on resize, when
 // devicePixelRatio changes, when .top-bar or one of its children changes size, when a popover or dialog opens or
@@ -15,7 +16,7 @@
     // What is clickable inside the bar: never part of a drag strip.
     var HOLES = '.top-bar button, .top-bar input, .top-bar select, .top-bar a, .top-bar [role="button"], '
         + '.top-bar [tabindex]';
-    // The right column's resize separator reaches into the frame strip beside the caption buttons: never a drag strip.
+    // The right column's resize separator: never a drag strip (job 695: it starts below the top bar's row now).
     var SEPARATOR = '.layout > .right-resizer';
     // Open popovers, their click-away backdrops and dialogs: while one is open a click must reach the page.
     var POPOVERS = '[class*="-backdrop"], [class*="-pop"], .page-menu, [role="dialog"], [role="menu"]';

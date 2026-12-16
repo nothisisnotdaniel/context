@@ -443,24 +443,30 @@ Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, on
 
 ## Tidy layout
 
-**Tidy layout (job 192):** the Triage, People (job 239), Tags, Todos (job 331) and Settings buttons in `NotesPanel`'s bar are icon-only (inline `svg`, `aria-hidden`, `currentColor`; `aria-label` and `title` carry the name), note rows show no modified date, and `.top-bar` is a band (`--panel` background, `--line` bottom border).
+**Tidy layout (job 192):** the Triage, People (job 239), Tags, Todos (job 331) and Settings buttons in `NotesPanel`'s bar are icon-only (inline `svg`, `aria-hidden`, `currentColor`; `aria-label` and `title` carry the name), note rows show no modified date, and `.top-bar` is a band (job 695: on the frame, with the `--frame` background and no border).
 
 ## Top bar
 
-**Fixed top bar (job 607):** `.top-bar` is `position: sticky; top: 0` with the opaque `--panel` background and
-`z-index: 2` (above the sticky editor bar's 1, below the sidebar calendar's backdrop 4, the crash hint 5 and the dialog backdrop 10), so it stays at the top while the
-page scrolls. Its height is `--top-bar-height` (36px, set once on `.current-region`, `box-sizing: border-box`); the
-editor bar sticks at `top: var(--top-bar-height)` and `scroll-padding-top` is that plus `--editor-bar-height`, so
-jump targets land below both bars. The markup is unchanged.
+**Fixed top bar (job 607, job 695):** `.top-bar` is a row on the frame above the main and right cards, in every
+theme: `Main` renders it as a direct child of `.layout`, right before `main.current-region` (never inside it), and
+`.layout > .top-bar` takes `grid-column: 4 / 7; grid-row: 1`. `.layout` has two rows, `grid-template-rows:
+max(var(--top-bar-height), calc(var(--caption-height, 0px) - 8px)) minmax(0, 1fr)`; the icon strip, the left
+sidebar and its separator take `grid-row: 1 / 3`, the main region, the right separator and the right column
+`grid-row: 2`. The bar has the `--frame` background, no border or margin, `position: relative` (not sticky: the
+cards scroll below it, so it always stays) and `z-index: 2` (above the sticky editor bar's 1, below the sidebar
+calendar's backdrop 4, the crash hint 5 and the dialog backdrop 10), so its popovers lie above both cards. Its
+height is `--top-bar-height` (36px, set once on `.layout`, `box-sizing: border-box`). The main card pads 12px at
+its top, the editor bar sticks at `top: 0` and `scroll-padding-top` is `--editor-bar-height`, so jump targets land
+below the editor bar.
 
 **Windows title bar (job 583):** on Windows the page reaches into the title bar and only the system's caption
 buttons (minimise, maximise, close) stay, in Windows' tall title bar (48 DIPs) so their middle lines up with the
 top bar's buttons. `titlebar/titlebar.js` (`ContextTitleBar.start(inset, height)`, called once by `Main` when
 `ITitleBar.Active`) sets `--caption-inset` and `--caption-height` (the buttons' width and height in CSS px) on the
-root. The buttons sit on the window frame, never on a card: the right column (card or collapsed rail) starts below
-`--caption-height` (`margin-top` on `.layout > .todos-region`), and with the rail collapsed `.layout`'s right
-padding widens so rail and frame are the buttons' width and the main card ends where they begin. `.top-bar` pads
-by whatever the buttons need beyond that room (nothing with an open column, which is at least 200 px). The script
+root. The buttons sit on the window frame, never on a card: since job 695 they share the top bar's row, which is
+at least `--caption-height − 8px` tall (plus `.layout`'s 8px top padding), so both cards start below them, and
+`.top-bar` has one `padding-right: max(0px, calc(var(--caption-inset, 0px) - 8px))`, so its buttons end left of
+them (the bar ends at `.layout`'s 8px right padding). The script
 reports the top bar's rectangle, every control in it (`button`, `input`, `select`, `a`, `[role=button]`,
 `[tabindex]`, at most 200), the right column's separator and every open popover or dialog as holes, the viewport
 width, `devicePixelRatio` and the frame's colours (`.layout`'s background, the body's text), so the button glyphs
@@ -471,8 +477,25 @@ into drag strips (the bar minus holes, and the frame strip right of the bar from
 height minus holes; in physical pixels, rounded outward) and button colours; with no bar it drags one 32 px strip
 across the top. The page works unchanged when the script or the title bar is missing; macOS shows no change.
 
-**Top bar (job 198):** `TopBar` replaces the capture box as the first child of `Main`'s `main.current-region` (not with
-`Can't read the data folder.`): `.top-bar-start` (Back and Forward since job 582, below) and right-aligned `.top-bar-buttons` with icon buttons in the order Today, Search, Capture, Pick a day, More actions (job 241)
+**Search pill (job 695):** `.top-bar` is a grid `minmax(max-content, 1fr) auto minmax(max-content, 1fr)`:
+`.top-bar-start` at the start, `.top-bar-search` centred (`justify-self: center`, `min-width: 0`) and
+`.top-bar-buttons` at the end. The outer columns share the room on both sides of the pill equally, so it stays
+centred, and each is at least as wide as its buttons, so a narrow window shrinks the pill and its text is cut
+(`text-overflow: ellipsis`) while every button stays reachable. `.top-bar-search` holds only `button.search-open`,
+the pill: the magnifier svg, grey `span.search-open-text` `Search notes` and `kbd.search-open-key` with
+`TopBar.SearchKeyHint` (shown only when not empty; `Main` passes
+`keyBindings.Of(KeyAction.Search).Text(State.IsMac)`, so it shows `Cmd+Shift+U` on a Mac, `Ctrl+Shift+U`
+elsewhere and the new key after a change in Settings). The pill keeps `aria-label`/`title` `Search`,
+`aria-expanded` and the `searchButton` reference, so screen readers announce `Search` and Esc in the popover
+focuses it. Its rules are unscoped: `border-radius: 999px`, `background: var(--panel)`, `border: 1px solid
+var(--line)`, `color: var(--grey)`, `max-width: 480px`, and the accent `:focus-visible` ring; Cream's top-bar block
+gives it the frame's dark colours. `.search-pop` is centred under the bar (`left: 50%`, `transform:
+translateX(-50%)`).
+
+**Top bar (job 198):** `TopBar` replaced the capture box at the top of the main area (since job 695 it is the
+`.layout` child right before `main.current-region`, see above; not with `Can't read the data folder.`):
+`.top-bar-start` (Back and Forward since job 582, below), the search pill (job 695, above) and `.top-bar-buttons`
+with icon buttons in the order Today, Capture, Pick a day, More actions (job 241)
 `button.today-open` (`Today`), `button.search-open` (`Search`, job 218: the magnifying glass; a `.search-pop` popover
 with a `.search-pop-backdrop`, styled like `.capture-pop`, with one `input[type=text]` `aria-label="Search"`,
 placeholder `Search notes`, maxlength 200, empty and focused on each opening; Return calls `OnSearch(text)` once
