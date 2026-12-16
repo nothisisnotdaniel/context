@@ -207,7 +207,7 @@ internal sealed partial class NoteHistory
     public IReadOnlyList<NoteVersion> Versions(NoteInfo note, NoteFileEdit? edit = null) =>
         ListVersions(note.Path, edit, KindOf(note.Path));
 
-    internal static IReadOnlyList<NoteVersion> BoundedPlainVersions(string path, NoteFileEdit edit)
+    internal static IReadOnlyList<NoteVersion> BoundedPlainVersions(string path, NoteFileEdit? edit)
     {
         IReadOnlyList<NoteVersion> versions = ListVersions(path, edit, PlainExtension);
         if (versions.Count > MaxVersionsPerNote || versions.Any(v => v.Length > MaxVersionBytes)

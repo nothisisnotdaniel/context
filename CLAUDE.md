@@ -84,8 +84,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   View records (and `DueTodo`, `LinkedNote`, `RelatedNote`) override `ToString()` to return only their type name, so
   their raw text never leaks through formatting; nobody formats a view directly.
 - **Desktop rules:** the Core writing calls (`Create`, `Save`, `SaveIfUnchanged`, `Add`, `Complete` (also
-  `NoteTodos.Complete`), `Set`, `Clear`, `Delete`, `Rename`, `CreateChild`, `Move`, `MoveWithNote`, `RemoveUnlinked`
-  (`NoteAttachments`), `ClearCache`, `Capture` (`Inbox.Capture`), `MarkNotified` (named only in `TodoStore.cs` and
+  `NoteTodos.Complete`), `Set`, `Clear`, `Delete`, `Rename`, `CreateChild`, `Move`, `MoveWithNote`, `RemoveUnlinked`,
+  `DeleteUnused` (`NoteAttachments`), `ClearCache`, `Capture` (`Inbox.Capture`), `MarkNotified` (named only in `TodoStore.cs` and
   `DesktopActions.cs`), `SetActive`, `SetPriority` (the todo's status and priority), `Snooze` (`InboxTriage.Snooze`;
   `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure`
   (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note history (`Keep`, `RemoveHistory`,

@@ -423,6 +423,31 @@ img.ProseMirror-separator {
   padding: 1px 8px;
 }
 
+/* 691: an attachment image with its "Delete image" button, shown over the image's top right corner only while the
+   image is selected; the button takes the app's button colours. */
+.note-editor-body .image {
+  display: inline-block;
+  max-width: 100%;
+  position: relative;
+}
+
+.note-editor-body .image.selected img {
+  outline: 2px solid var(--accent-strong);
+}
+
+.note-editor-body .image-delete {
+  display: none;
+  font-size: 12px;
+  padding: 1px 8px;
+  position: absolute;
+  right: 4px;
+  top: 4px;
+}
+
+.note-editor-body .image.selected .image-delete {
+  display: inline-block;
+}
+
 .note-editor-body .image-placeholder {
   color: var(--grey);
   font-style: italic;

@@ -343,7 +343,8 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     }
 
     // Job 384 AC-8: the image node view of a drawing with a URL is the img plus an "Open in Excalidraw" button whose
-    // click only asks .NET to open the source; without a URL it is the placeholder; another image is the plain img.
+    // click only asks .NET to open the source; without a URL it is the placeholder; an attachment image with a URL is
+    // the img with a "Delete image" button (job 691 AC-1).
     [Theory]
     [InlineData(".attachments/d.excalidraw", true)]
     [InlineData(".attachments/d.excalidraw", false)]
@@ -410,9 +411,14 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
 
         if (!src.EndsWith(".excalidraw", StringComparison.Ordinal))
         {
+            // Job 691: an attachment image is now the img inside span.image with its "Delete image" button.
+            Assert.Equal(("SPAN", "image"), (dom.GetProperty("tag").GetString(), dom.GetProperty("cls").GetString()));
+            JsonElement[] parts = root.GetProperty("children").EnumerateArray().ToArray();
             Assert.Equal(("IMG", "blob:drawing", "Sketch"),
-                (dom.GetProperty("tag").GetString(), dom.GetProperty("src").GetString(), dom.GetProperty("alt").GetString()));
-            Assert.Empty(root.GetProperty("children").EnumerateArray());
+                (parts[0].GetProperty("tag").GetString(), parts[0].GetProperty("src").GetString(), parts[0].GetProperty("alt").GetString()));
+            Assert.Equal(("BUTTON", "image-delete"), (parts[1].GetProperty("tag").GetString(), parts[1].GetProperty("cls").GetString()));
+            Assert.Equal(2, parts.Length);
+            Assert.Empty(root.GetProperty("calls").EnumerateArray());
             return;
         }
 
