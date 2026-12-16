@@ -53,6 +53,12 @@ Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` i
 `changedCodeBlocksJson`, `tokensJson`, `languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a
 promise.
 
+Linkify is off in every markdown-it instance, but markdown-it's constructor still runs `new LinkifyIt()`, which used
+to build regexes of 13 to 19 KB while the bundle loaded: about 400 ms of a 1.9 s Jint load, and under heavy load a
+`RegexMatchTimeoutException` in the `EditorBundle` fixture. Since job 689, `build.mjs` aliases `linkify-it` to
+`src/linkify-off.js`, a stand-in whose methods find no link, so the load builds 5 small regexes instead of 27. Keep
+the alias while linkify stays off; turning linkify on needs the real package back.
+
 Tab and chips (job 644): outside a code block, and unless Esc was pressed there, Tab and Shift-Tab are always
 handled (`tabCommand`), so focus never leaves the editor or jumps to a chip. Tab sinks a list item; Shift-Tab lifts a
 nested one (`liftNestedItem`; on a top-level item it does nothing, where it used to turn the item into a paragraph);
@@ -193,6 +199,36 @@ and italic (no whitespace at either end, no tilde, chip or line break inside, no
 opening `~~`, never in code or a URL being typed). Ctrl/Cmd+Shift+X (`Shift-Mod-x` in `editorKeys`) toggles the mark
 on the selection, or the stored mark with an empty one. A DONE task with struck text keeps its DONE look. The command
 line, MCP and `NoteHtml` show the tildes as written. Tests: `StrikethroughBundleTests`.
+
+## Inline code copy
+
+Inline code copy (job 689, `view.js` `inlineCodeCopyPlugin`): every inline code span outside a code block gets one
+Copy button right after its last character. A span is one maximal run of adjacent text with the `code` mark in one
+textblock, whatever other marks it carries (`` `a`**`b`**`c` `` is one span `abc`); a chip or a line break ends it.
+Code blocks (Mermaid too) get none. The button is a widget decoration (`side: 1`, `ignoreSelection`, `stopEvent`), a
+`<button type="button">` with `contentEditable=false`, class `inline-code-copy`, `aria-label` `Copy code`, title and
+label `Copy`; a mousedown on it is prevented, so the caret and selection stay. A click, or Enter or Space while it
+has the focus, copies the span's current text without backticks through `copyText` (clipboard first,
+`execCommand("copy")` fallback); the label turns to `Copied` or `Can't copy` and back to `Copy` on mouse leave or
+blur. The button is at least `6ch` wide, so `Copied` takes the room `Copy` had and the text after it stays put.
+Nothing of it is in the document: `getMarkdown()`, the dirty flag, the undo history, a copied selection of the note
+and `NoteHtml` stay as they were.
+
+Tab with a collapsed caret strictly inside a span (code-marked text on both sides; `inlineCodeTab`, a keymap in
+`pageKeymaps` right after chip Enter, so in front of the outline keys and `editorKeys`) is handled, changes nothing
+and moves the focus to that span's button, in prose and outline notes and in list items (the item is not sunk). At a
+span's start or end, outside inline code, with a selection, and for Shift-Tab, the keys do what job 644 and job 447
+say. On the button, Tab, Shift-Tab and Escape give the focus back to the editor with its selection; Escape stops at
+the button, so focus mode's Escape does not run.
+
+`editor.css`: the button has `opacity: 0` (still in the layout, so the text does not jump) and shows when the pointer
+is over the span (the plugin's `mouseover` sets class `shown`) or the button (`:hover`), the caret is strictly inside
+the span (class `shown`) or the button has the focus (`:focus`); theme variables only, no theme-scoped rule, and a
+`:focus-visible` ring in `var(--accent-strong)`. Jint test hooks: `inlineCodeCopiesJson(markdown)` (one `{ text,
+offset, side, ignoreSelection, attrs }` per span in document order, `offset` the widget's index in its textblock's
+text) and `inlineCodeTabJson(markdown, key[, outline])` (`⟦` caret; `{ handled, span, markdown, docChanges,
+undoDepth }`, `span` the index of the span whose button takes the focus, else null). Tests:
+`InlineCodeCopyBundleTests`.
 
 ## Table preview
 

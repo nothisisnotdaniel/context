@@ -503,6 +503,41 @@
   outline-offset: 2px;
 }
 
+/* Job 689: the Copy button after an inline code span (a widget: it changes no text). Hidden but kept in the layout,
+   so the text does not jump, until the pointer is over the span or the button, the caret is inside the span (class
+   shown, set by the editor) or the button has focus. Theme colours only. */
+.note-editor-body button.inline-code-copy {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-sizing: content-box;
+  color: var(--grey);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.75em;
+  margin: 0 2px;
+  /* The label's widest form, "Copied", fits, so switching from "Copy" moves no text. */
+  min-width: 6ch;
+  opacity: 0;
+  padding: 0 6px;
+  vertical-align: baseline;
+}
+
+.note-editor-body button.inline-code-copy.shown,
+.note-editor-body button.inline-code-copy:hover,
+.note-editor-body button.inline-code-copy:focus {
+  opacity: 1;
+}
+
+.note-editor-body button.inline-code-copy:hover {
+  color: var(--accent-strong);
+}
+
+.note-editor-body button.inline-code-copy:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
 /* Job 692: a Markdown table paragraph is drawn as a table (a widget: it changes no text) while the cursor is
    elsewhere; its source is hidden until the cursor enters it. Theme colours only, the same shape in every theme. */
 .note-editor-body .table-source-hidden {

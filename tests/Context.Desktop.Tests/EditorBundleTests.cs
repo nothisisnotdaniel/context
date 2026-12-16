@@ -763,7 +763,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     public void Sources_NeverSetLevelOne()
     {
         string folder = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor", "src");
-        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "schema.js", "sidebars.js", "table.js", "theme.js", "todomove.js", "view.js"];
+        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "linkify-off.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "schema.js", "sidebars.js", "table.js", "theme.js", "todomove.js", "view.js"];
         Assert.Equal(files, Directory.EnumerateFiles(folder, "*.js").Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal).ToArray());
 
         foreach (string file in files)
@@ -775,6 +775,22 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
 
         Assert.Contains("level: { default: 1 }", File.ReadAllText(Path.Combine(folder, "schema.js")), StringComparison.Ordinal);
         Assert.Contains("Math.max(m[1].length, 2)", File.ReadAllText(Path.Combine(folder, "view.js")), StringComparison.Ordinal);
+    }
+
+    // 689 rework: linkify-it stays out of the bundle (build.mjs aliases it to src/linkify-off.js), so loading the bundle
+    // builds none of its large regexes; a bare URL is still plain text, as with linkify off.
+    [Fact]
+    public void Bundle_HasNoLinkifyIt_UrlStaysText()
+    {
+        string editor = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor");
+        string js = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.js"));
+        Assert.Contains("alias: { \"linkify-it\": \"./src/linkify-off.js\" }", File.ReadAllText(Path.Combine(editor, "build.mjs")), StringComparison.Ordinal);
+        Assert.DoesNotContain("src_xn", js, StringComparison.Ordinal);
+        Assert.DoesNotContain("tpl_email_fuzzy", js, StringComparison.Ordinal);
+
+        string markdown = "See https://example.com/page and www.example.com today\n";
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+        Assert.DoesNotContain("\"link\"", bundle.Call("docJson", markdown), StringComparison.Ordinal);
     }
 
     // 236 AC-1: the leading block's rows (key as written, value trimmed), the body without it, later lines kept.

@@ -1,7 +1,7 @@
 // The bundle's entry: everything the page and the tests use hangs off globalThis.ContextEditor.
 import { roundTrip, isLossless, inlineNodes, docJson, webHref, splitTitle, outline, attributeRows, editAttributes, attributeSplit, isOutlineBody } from "./markdown.js";
 import { chipDom, headingDom } from "./schema.js";
-import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, scrollToLine, lineBlockText, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, isDrawingSrc, imageViewTest, imageKeyJson, removedImageJson, removeImage, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves, chipKeyJson, clickedChipJson, escapeStoppedJson, selectedText, selectedTextFor, tablePreviewJson, tableKeyJson, tableWidgetTest } from "./view.js";
+import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, scrollToLine, lineBlockText, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, isDrawingSrc, imageViewTest, imageKeyJson, removedImageJson, removeImage, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves, chipKeyJson, clickedChipJson, escapeStoppedJson, inlineCodeCopiesJson, inlineCodeTabJson, selectedText, selectedTextFor, tablePreviewJson, tableKeyJson, tableWidgetTest } from "./view.js";
 import { tableRows } from "./table.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText } from "./todomove.js";
 import { glossaryMatches } from "./glossary.js";
@@ -96,6 +96,9 @@ globalThis.ContextEditor = Object.freeze({
   clickedChipJson,
   // Job 659: whether an Escape stops at the editor (an open completion list, the caret in a code block).
   escapeStoppedJson,
+  // Job 689: the inline code Copy widgets of a document, and Tab inside an inline code span.
+  inlineCodeCopiesJson,
+  inlineCodeTabJson,
   // Job 681: the selected text for the search shortcut, over a ⟦ ⟧ selection.
   selectedTextFor,
   // Job 692: the table preview: the table rule, the preview over a ⟦ ⟧ selection, the arrow keys around a previewed
