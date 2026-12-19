@@ -217,6 +217,10 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/journal.md](docs/journal.md): the journal page (`/journal`), Core's `Journal`, its bound files and
     Outlook reads.
   - [docs/testing.md](docs/testing.md): the test projects, their helpers and the full wait rules.
+  - [docs/decisions/](docs/decisions/): one record per grilled backlog item with the lasting decisions from its
+    grill (`NNN-slug.md`); a spec builds on them, and the job that ships the item marks its record done.
+  - [docs/glossary.md](docs/glossary.md): terms the code, docs and backlog use with one meaning (not the app's
+    Glossary page, which is in docs/tags.md).
 
 ## Lessons
 - Guard async UI work against disposal: set a disposed flag in Dispose, check it before InvokeAsync or StateHasChanged, and catch exceptions in fire-and-forget tasks.
