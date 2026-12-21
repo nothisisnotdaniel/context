@@ -252,6 +252,8 @@ still shows grey `No note named <target>.`. `OutlinePanel` (`nav.outline-panel`,
 after `DayAppointmentsPanel` in `aside.todos-region`, before `TodoPanel` (job 210; `.todos-region .outline-panel`: own 40vh
 scroll, `--line` border), and shows one `button type="button"` (`outline-item level-<n>`, plain text) per heading from
 `OutlinePanel.MinHeadings` (3) on; a click calls `scrollToHeading` with its index and never takes focus by itself.
+A test (`ThemeContrastCssTests`, job 798) guards the outline links (`--accent-strong`) at 4.5:1 or more on
+`--panel` in Light, Dark and Cream.
 
 ## Sidebar appointments
 
