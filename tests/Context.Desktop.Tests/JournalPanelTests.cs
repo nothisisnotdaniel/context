@@ -1446,14 +1446,13 @@ public sealed class JournalPanelTests : IDisposable
         const int ViewportWidth = 160, ViewportHeight = 120, ScrollbarWidth = 16;
         string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         ICssStyleSheet sheet = new CssParser().ParseStyleSheet(css);
-        // AngleSharp parses the ::placeholder rule (799) without a Selector; skip such rules.
         // Model classic scrollbars without scrollbar-gutter. The rendered region's overflow-y
         // rule decides whether the scrollbar takes up space before the third row arrives.
         (int Width, int Height, int Offset) Layout()
         {
             IElement region = cut.Find(".current-region");
             SetRegion(ElementRefs.Id<JournalPanel, Main>(cut, "marker"));
-            string? overflow = sheet.Rules.OfType<ICssStyleRule>().Where(rule => rule.Selector is not null && rule.Selector.Match(region))
+            string? overflow = sheet.Rules.OfType<ICssStyleRule>().Where(rule => rule.Selector is not null /* 799: AngleSharp parses ::placeholder without a Selector */ && rule.Selector.Match(region))
                 .Select(rule => rule.Style.GetPropertyValue("overflow-y")).LastOrDefault(value => value.Length > 0);
             IElement[] rows = region.QuerySelectorAll(".journal-panel article").ToArray();
             int RowHeight(IElement row, int width)
