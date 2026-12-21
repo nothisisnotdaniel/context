@@ -68,6 +68,7 @@ public sealed class ThemeContrastCssTests
     [InlineData(":root[data-theme=\"cream\"] .dialog")]
     public void OutlineLink_HasContrastOnPanel(string themeSelector)
     {
+        // The Cream block `.dialog` is shared with `.todos-region` (app.css); keep it so if the rule is split.
         // Light has --panel and --accent-strong in :root; Dark and Cream set both in their own block.
         string body = Body(themeSelector);
         double ratio = Contrast(Var(body, "--accent-strong"), Var(body, "--panel"));
