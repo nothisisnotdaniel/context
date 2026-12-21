@@ -1452,7 +1452,7 @@ public sealed class JournalPanelTests : IDisposable
         {
             IElement region = cut.Find(".current-region");
             SetRegion(ElementRefs.Id<JournalPanel, Main>(cut, "marker"));
-            string? overflow = sheet.Rules.OfType<ICssStyleRule>().Where(rule => rule.Selector.Match(region))
+            string? overflow = sheet.Rules.OfType<ICssStyleRule>().Where(rule => rule.Selector is not null /* 799: AngleSharp parses ::placeholder without a Selector */ && rule.Selector.Match(region))
                 .Select(rule => rule.Style.GetPropertyValue("overflow-y")).LastOrDefault(value => value.Length > 0);
             IElement[] rows = region.QuerySelectorAll(".journal-panel article").ToArray();
             int RowHeight(IElement row, int width)

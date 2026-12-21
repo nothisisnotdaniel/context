@@ -1050,6 +1050,15 @@ input[type="password"] {
     padding: 4px 8px;
 }
 
+/* 799: the browser's default placeholder gray (#757575) is 3.69:1 on the dark field; --grey reaches 4.5:1 in every theme. */
+input[type="text"]::placeholder,
+input[type="date"]::placeholder,
+input[type="time"]::placeholder,
+input[type="search"]::placeholder,
+input[type="password"]::placeholder {
+    color: var(--grey);
+}
+
 input[type="text"]:focus-visible,
 input[type="date"]:focus-visible,
 input[type="time"]:focus-visible,

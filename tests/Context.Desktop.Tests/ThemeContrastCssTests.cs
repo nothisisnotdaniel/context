@@ -4,9 +4,9 @@ namespace Context.Tests;
 
 public sealed class ThemeContrastCssTests
 {
-    private static string Css() => File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+    internal static string Css() => File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
 
-    private static string Body(string selector)
+    internal static string Body(string selector)
     {
         Match m = Regex.Match(Css(), Regex.Escape(selector) + @"\s*\{([^}]*)\}");
         Assert.True(m.Success, selector);
@@ -33,14 +33,14 @@ public sealed class ThemeContrastCssTests
         Assert.Matches(@"(?<![-\w])color:\s*var\(--yellow\)\s*;", body);
     }
 
-    private static string Var(string body, string name)
+    internal static string Var(string body, string name)
     {
         Match m = Regex.Match(body, @"(?<![-\w])" + Regex.Escape(name) + @":\s*(#[0-9a-fA-F]{6})\s*;");
         Assert.True(m.Success, name);
         return m.Groups[1].Value;
     }
 
-    private static double Luminance(string hex)
+    internal static double Luminance(string hex)
     {
         double Channel(int at)
         {
@@ -50,7 +50,7 @@ public sealed class ThemeContrastCssTests
         return 0.2126 * Channel(1) + 0.7152 * Channel(3) + 0.0722 * Channel(5);
     }
 
-    private static double Contrast(string a, string b)
+    internal static double Contrast(string a, string b)
     {
         double x = Luminance(a), y = Luminance(b);
         return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);

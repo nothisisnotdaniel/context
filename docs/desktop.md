@@ -139,3 +139,5 @@ inactive and the window as before). `Program.cs` registers `WindowsTitleBar` on 
 `EditorInterop.StartTitleBarAsync` and the `[JSInvokable] OnTitleBar` link the page's `titlebar/titlebar.js` (see
 docs/desktop-pages.md, Top bar), and `Main` applies each changed plan once. Tests use `FakeTitleBar` (registered by
 `DesktopFixture`).
+
+- Placeholders (job 799): `app.css` sets `::placeholder { color: var(--grey) }` for the shared text, date, time, search and password fields, so the placeholder reaches 4.5:1 on `--background` in Light, Dark and Cream (`PlaceholderContrastCssTests`); textareas and the editor are not covered.
