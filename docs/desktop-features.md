@@ -238,7 +238,7 @@ the text nodes plus each chip's raw text, marks dropped, a line break as a space
 index)` puts the cursor at the start of the index-th heading, scrolls it into view and returns true (out of range:
 false, nothing changes). `EditorInterop.HeadingsAsync`/`ScrollToHeadingAsync`; .NET reads the list with
 `OutlineHeading.Parse` (all or nothing: a malformed entry, a level outside 1-6 or more than `MaxHeadings` (1000)
-gives none) and sends JS only an integer index. A clicked `[[Plan#Goals]]` resolves through
+gives none) and sends JS only an integer index. A test (`ThemeContrastCssTests`, job 798) guards the outline links (`--accent-strong`) at 4.5:1 or more on `--panel` in Light, Dark and Cream. A clicked `[[Plan#Goals]]` resolves through
 `DesktopState.ResolveLink`; another note goes to `NoteEditor.OnOpenHeading` -> `Main.RequestOpen(name, heading)`
 (saves first like any link; the new editor gets `Heading` and jumps once after its mount), while `[[#Goals]]` or a
 heading of the open note jumps in place (no remount, unsaved text kept). The jump picks the first heading whose
