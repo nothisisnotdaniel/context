@@ -260,3 +260,4 @@ command line and MCP show tables as before. Jint test hooks: `tableRows`, `table
 `typedAtMarkdown`; `{ tables: [{ text, shown: "table"|"source", align, header, rows }], markdown, dirty }`),
 `tableKeyJson(markdown, key)` (`{ handled, caretText, caretOffset, shown }`) and `tableWidgetTest(markdown, index)`
 (the index-th widget over a fake `document`, its mousedown sent once). Tests: `TablePreviewBundleTests`.
+- Right-click (job 801): the window `contextmenu` listener keeps the native menu only for an input, a text area or editable editor text; a non-editable node inside the editor (a #tag or [[note link]] chip) gets no browser menu.
