@@ -504,20 +504,49 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(1, prevented);
     }
 
-    // 224 AC-3: in an input or inside the ProseMirror editor the platform's text menu stays, and the selector is exact.
+    // 224 AC-3, 801 AC-2/AC-5: in an input, a text area or editable editor text the platform's text menu stays.
     [Theory]
-    [InlineData("{ tagName: 'INPUT' }")]
-    [InlineData("{ className: 'ProseMirror', contentEditable: 'true' }")]
-    public void ContextMenu_AllowedInTextEditing(string match)
+    [InlineData("input, textarea")]
+    [InlineData("[contenteditable=\"true\"]")]
+    public void ContextMenu_AllowedInTextEditing(string matching)
     {
         Engine engine = LoadWithRecordedListeners();
 
-        double prevented = engine.Evaluate(
-            ContextMenuCall("{ closest: function (s) { seen = s; return " + match + "; } }")).AsNumber();
+        double prevented = engine.Evaluate(ContextMenuCall(ClosestFake(matching))).AsNumber();
 
         Assert.Equal(0, prevented);
-        Assert.Equal("input, [contenteditable=\"true\"]", engine.Evaluate("seen").AsString());
     }
+
+    // 801 AC-5: a text area (the selector list names it) keeps the native menu.
+    [Fact]
+    public void ContextMenu_TextAreaSelectorIsAsked()
+    {
+        Engine engine = LoadWithRecordedListeners();
+
+        engine.Evaluate(ContextMenuCall("{ closest: function (s) { seen = s; return null; } }"));
+
+        Assert.Equal("[contenteditable=\"true\"]", engine.Evaluate("seen").AsString());
+        Assert.Equal(0, engine.Evaluate(ContextMenuCall(ClosestFake("input, textarea"))).AsNumber());
+    }
+
+    // 801 AC-1/AC-7: a tag or note-link chip (contenteditable=false inside the editor's contenteditable=true) is prevented.
+    [Theory]
+    [InlineData("tag")]
+    [InlineData("note-link")]
+    public void ContextMenu_PreventedOnNonEditableChip(string kind)
+    {
+        Engine engine = LoadWithRecordedListeners();
+
+        double prevented = engine.Evaluate(ContextMenuCall(
+            "{ className: '" + kind + "', closest: function (s) {"
+            + " return s === '[contenteditable=\"false\"]' || s === '[contenteditable=\"true\"]' ? { className: 'x' } : null; } }")).AsNumber();
+
+        Assert.Equal(1, prevented);
+    }
+
+    // Fake target whose closest answers only for the selector it is given.
+    private static string ClosestFake(string selector) =>
+        "{ closest: function (s) { return s === '" + selector.Replace("\"", "\\\"") + "' ? { x: 1 } : null; } }";
 
     // A fresh engine per test with a recording globalThis.addEventListener, then the committed bundle.
     private static Engine LoadWithRecordedListeners()
