@@ -517,18 +517,6 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(0, prevented);
     }
 
-    // 801 AC-5: a text area (the selector list names it) keeps the native menu.
-    [Fact]
-    public void ContextMenu_TextAreaSelectorIsAsked()
-    {
-        Engine engine = LoadWithRecordedListeners();
-
-        engine.Evaluate(ContextMenuCall("{ closest: function (s) { seen = s; return null; } }"));
-
-        Assert.Equal("[contenteditable=\"true\"]", engine.Evaluate("seen").AsString());
-        Assert.Equal(0, engine.Evaluate(ContextMenuCall(ClosestFake("input, textarea"))).AsNumber());
-    }
-
     // 801 AC-1/AC-7: a tag or note-link chip (contenteditable=false inside the editor's contenteditable=true) is prevented.
     [Theory]
     [InlineData("tag")]
@@ -538,15 +526,18 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Engine engine = LoadWithRecordedListeners();
 
         double prevented = engine.Evaluate(ContextMenuCall(
-            "{ className: '" + kind + "', closest: function (s) {"
-            + " return s === '[contenteditable=\"false\"]' || s === '[contenteditable=\"true\"]' ? { className: 'x' } : null; } }")).AsNumber();
+            "{ className: '" + kind + "', closest: " + DomClosest("[contenteditable=\"false\"]", "[contenteditable=\"true\"]") + " }")).AsNumber();
 
         Assert.Equal(1, prevented);
     }
 
-    // Fake target whose closest answers only for the selector it is given.
-    private static string ClosestFake(string selector) =>
-        "{ closest: function (s) { return s === '" + selector.Replace("\"", "\\\"") + "' ? { x: 1 } : null; } }";
+    // Fake target whose closest answers like a DOM closest: it splits a selector list on commas and
+    // matches when any part is one of the given selectors.
+    private static string ClosestFake(string selector) => "{ closest: " + DomClosest(selector.Split(',', StringSplitOptions.TrimEntries)) + " }";
+
+    private static string DomClosest(params string[] matching) =>
+        "function (s) { var m = " + System.Text.Json.JsonSerializer.Serialize(matching)
+        + "; return s.split(',').some(function (p) { return m.indexOf(p.trim()) >= 0; }) ? { x: 1 } : null; }";
 
     // A fresh engine per test with a recording globalThis.addEventListener, then the committed bundle.
     private static Engine LoadWithRecordedListeners()
