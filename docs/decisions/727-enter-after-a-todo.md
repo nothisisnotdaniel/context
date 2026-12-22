@@ -1,6 +1,6 @@
 # 727 Enter after a TODO starts a plain line
 
-Status: accepted, not built yet (backlog item #727)
+Status: done (backlog item #727, built by job 802)
 Date: 2026-12-19
 
 ## Context

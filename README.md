@@ -260,9 +260,10 @@ Todos use Logseq's keywords. Write an action item as a todo line anywhere in a n
 todo view lists it. In the editor a todo's line has a blue tint and a small dot after its box, a checkbox's line a grey
 one, and a NOW item a half-filled box; typing `- GLATER ` or `- LATER ` (or another keyword, or the old `- { } ` /
 `- [ ] `) at the start of a line makes that kind of item at once. Ticking writes `DONE`/`GDONE`, unticking
-`LATER`/`GLATER`, and Ctrl+Enter (Cmd+Enter on a Mac) cycles LATER, NOW, DONE. A `- [>]` checkbox is carried to the
-next meeting (see Meeting notes): right-click an open checkbox's box or press Ctrl+Alt+N (Cmd+Option+N on a Mac) to
-mark it, or type `- [>] `; ticking it makes it `- DONE`. An imported file's todo lines (`TODO`, `[ ]`, `DOING` and
+`LATER`/`GLATER`, and Ctrl+Enter (Cmd+Enter on a Mac) cycles LATER, NOW, DONE. Enter after a todo or checkbox starts a
+plain line; Alt+Enter (Option+Enter on a Mac) starts the next open one of the same kind instead. A `- [>]` checkbox
+is carried to the next meeting (see Meeting notes): right-click an open checkbox's box or press Ctrl+Alt+N
+(Cmd+Option+N on a Mac) to mark it, or type `- [>] `; ticking it makes it `- DONE`. An imported file's todo lines (`TODO`, `[ ]`, `DOING` and
 the others) all become global todos.
 The todo sidebar and `context todos` list it with the todos from `todos.json`, sorted by its due date (on the same
 date the `todos.json` todos first; todos without a date last), with the note's name; in the app the name opens the
