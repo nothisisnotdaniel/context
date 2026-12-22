@@ -326,6 +326,27 @@
         }
     }
 
+    /// <summary>
+    /// Gives the mounted editor the keyboard focus (job 803); text, selection and the dirty state stay as they are. Does
+    /// nothing before mount or after dispose.
+    /// </summary>
+    public async Task FocusAsync()
+    {
+        if (!mounted || disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            await Interop.FocusAsync(host);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The editor works; it only didn't take the focus.
+        }
+    }
+
     /// <summary>True when the text changed since it was opened or last saved.</summary>
     public async Task<bool> IsDirtyAsync() => mounted && !disposed && await Interop.IsDirtyAsync(host);
 

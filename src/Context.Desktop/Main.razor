@@ -415,6 +415,8 @@ else
     private IReadOnlySet<string> switcherLocked = new HashSet<string>(StringComparer.Ordinal);
     private ElementReference layout;
     private bool focusLayout;
+    // Job 803: a quick switcher pick of the note already open; its editor takes the focus once the switcher is gone.
+    private bool focusEditor;
     private bool running;
     // The id of Main's own latest message in the status bar (job 455), so clearing it never clears a panel's.
     private long statusId;
@@ -724,6 +726,15 @@ else
             await layout.FocusAsync();
         }
 
+        if (focusEditor && !switcherOpen)
+        {
+            focusEditor = false;
+            if (editor is not null)
+            {
+                await editor.FocusAsync();
+            }
+        }
+
         if (focusField && (subpaging || moving))
         {
             focusField = false;
@@ -802,9 +813,12 @@ else
     }
 
     // A picked row: the switcher closes, then the note opens like a click on its name in NotesPanel.
+    // Focus goes to the picked note's editor, not the layout (job 803): another note's editor takes it when it mounts,
+    // and the open note's gets it here (a pick the discard dialog defers is not the open note, so it asks first).
     private Task SwitchTo(string name)
     {
-        CloseSwitcher();
+        switcherOpen = false;
+        focusEditor = string.Equals(name, openName, StringComparison.Ordinal);
         return RequestOpen(name);
     }
 

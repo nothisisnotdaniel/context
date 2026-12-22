@@ -66,7 +66,9 @@ the palette's guards and never with the palette, which in turn doesn't open over
 pinned, then the rest with a one-run match first, then by name; at most `MaxRows` 50) over `Snapshot.Notes` plus
 `Snapshot.Sensitive` (a sensitive row shows `locked`); Enter or a click opens through `RequestOpen`, a query that
 matches nothing offers `Create "<query>"` (`Actions.CreateNote`, as `/new`), Esc or a backdrop click closes and
-focus returns to `.layout` (`tabindex="-1"`). The bundle swallows `Mod-p`/`Ctrl-p` and `index.js` prevents the
+focus returns to `.layout` (`tabindex="-1"`). After a pick (job 803) the picked note's editor has the focus, also
+when it is the note already open (`NoteEditor.FocusAsync`, nothing reloads); a pick that asks to discard first
+leaves the focus to that dialog. The bundle swallows `Mod-p`/`Ctrl-p` and `index.js` prevents the
 default of Ctrl/Cmd+P (no Alt/Shift) on `globalThis`, so the web view never prints.
 `/todo every <weekday|day|month> <text>` (job 168) adds a recurring todo (`TryParseRepeat`, then `AddTodo`), accent
 `Added: <text>`; a missing or bad unit or missing text is red `Type /todo every <weekday|day|month> <text>.`; a bad
