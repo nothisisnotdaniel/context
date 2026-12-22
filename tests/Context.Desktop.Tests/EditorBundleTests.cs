@@ -1538,7 +1538,9 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
     }
 
-    // 329 AC-5, 602 AC-10: Enter in a task item makes an unchecked LATER/GLATER item of the same kind.
+    // 329 AC-5, 602 AC-10, 727 AC-2, AC-3: Alt-Enter (Enter before job 727) at the end of a task item makes an
+    // unchecked LATER/GLATER item of the same kind. 727 AC-9: in the middle it splits the item into two tasks; the
+    // second half of a done task stays done, of an open task is open.
     [Theory]
     [InlineData("- GLATER a⟦", "- GLATER a\n- GLATER b")]
     [InlineData("- GDONE a⟦", "- GDONE a\n- GLATER b")]
@@ -1547,9 +1549,93 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     [InlineData("- DONE a⟦", "- DONE a\n- LATER b")]
     [InlineData("- NOW a⟦", "- NOW a\n- LATER b")]
     [InlineData("- a⟦", "- a\n- b")]
-    public void Enter_InTaskItem_SameKindUnchecked(string markdown, string expected)
+    [InlineData("- GLATER a⟦c", "- GLATER a\n- GLATER bc")]
+    [InlineData("- DONE a⟦c", "- DONE a\n- DONE bc")]
+    [InlineData("- GDONE a⟦c", "- GDONE a\n- GDONE bc")]
+    [InlineData("- NOW a⟦c", "- NOW a\n- LATER bc")]
+    [InlineData("- GNOW a⟦c", "- GNOW a\n- GLATER bc")]
+    [InlineData("- [>] a⟦c", "- [>] a\n- LATER bc")]
+    public void AltEnter_InTaskItem_SameKindUnchecked(string markdown, string expected)
+    {
+        string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Alt-Enter\", \"b\")");
+
+        Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
+    }
+
+    // 727 AC-1, AC-5, AC-8: Enter in a task item of any kind gives a plain item: at the end a new plain item, in the
+    // middle a split whose first half keeps its keyword and whose second half is plain; with the caret at the start of
+    // the text an empty task of the same keyword stays above and the text moves below as a plain item.
+    [Theory]
+    [InlineData("- LATER a⟦", "- LATER a\n- b")]
+    [InlineData("- NOW a⟦", "- NOW a\n- b")]
+    [InlineData("- DONE a⟦", "- DONE a\n- b")]
+    [InlineData("- GLATER a⟦", "- GLATER a\n- b")]
+    [InlineData("- GNOW a⟦", "- GNOW a\n- b")]
+    [InlineData("- GDONE a⟦", "- GDONE a\n- b")]
+    [InlineData("- [>] a⟦", "- [>] a\n- b")]
+    [InlineData("- LATER a⟦c", "- LATER a\n- bc")]
+    [InlineData("- NOW a⟦c", "- NOW a\n- bc")]
+    [InlineData("- DONE a⟦c", "- DONE a\n- bc")]
+    [InlineData("- GLATER a⟦c", "- GLATER a\n- bc")]
+    [InlineData("- GNOW a⟦c", "- GNOW a\n- bc")]
+    [InlineData("- GDONE a⟦c", "- GDONE a\n- bc")]
+    [InlineData("- [>] a⟦c", "- [>] a\n- bc")]
+    [InlineData("- x\n  - GLATER a⟦", "- x\n  - GLATER a\n  - b")]
+    [InlineData("- LATER ⟦a", "- LATER \n- ba")]
+    [InlineData("- GDONE ⟦a", "- GDONE \n- ba")]
+    public void Enter_InTaskItem_GivesPlainItem(string markdown, string expected)
     {
         string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Enter\", \"b\")");
+
+        Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
+    }
+
+    // 727 AC-1, AC-5: the second half of a mid-split is a plain item in the doc (no checked, kind or now state), the
+    // first half keeps its own.
+    [Fact]
+    public void Enter_MidSplitOfTask_SecondHalfHasNoTaskState()
+    {
+        string markdown = JsonSerializer.Deserialize<string>(
+            bundle.Json($"ContextEditor.commandMarkdown({Js("- GNOW a⟦c")}, \"Enter\")"))!;
+        using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", markdown));
+
+        List<JsonElement> items = Nodes(doc.RootElement).Where(n => Type(n) == "list_item").ToList();
+        Assert.Equal(("False", "global", "True"),
+            (Attr(items[0], "checked"), Attr(items[0], "kind"), Attr(items[0], "now")));
+        Assert.Equal(("null", "null", "False"),
+            (Attr(items[1], "checked"), Attr(items[1], "kind"), Attr(items[1], "now")));
+    }
+
+    // 727 AC-2, AC-6: on any line that is no task with text, Alt-Enter does exactly what Enter does: a plain item, a
+    // paragraph, a code block line, and an empty task (whose handling stays as before).
+    [Theory]
+    [InlineData("- a⟦", "- a\n- ")]
+    [InlineData("- a⟦b", "- a\n- b")]
+    [InlineData("a⟦b", "a\n\nb")]
+    [InlineData("```\nab⟦\n```", "```\nab\n\n```")]
+    [InlineData("- LATER a\n- LATER ⟦", "- LATER a")]
+    [InlineData("- a\n  - GLATER ⟦", "- a\n- ")]
+    public void AltEnter_OffATask_IsEnter(string markdown, string expected)
+    {
+        string enter = JsonSerializer.Deserialize<string>(
+            bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Enter\")"))!;
+        string alt = JsonSerializer.Deserialize<string>(
+            bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Alt-Enter\")"))!;
+
+        Assert.Equal(expected, alt);
+        Assert.Equal(enter, alt);
+    }
+
+    // 727 AC-4: Shift-Enter and Enter on an empty task behave as before job 727 (values recorded from the bundle before
+    // the change): Shift-Enter breaks the line in the item, Enter on an empty last task ends the list, a nested one
+    // moves out as a plain item.
+    [Theory]
+    [InlineData("- LATER a⟦b", "Shift-Enter", "- LATER a\\\n  b")]
+    [InlineData("- LATER a\n- LATER ⟦", "Enter", "- LATER a")]
+    [InlineData("- a\n  - GLATER ⟦", "Enter", "- a\n- ")]
+    public void ShiftEnterAndEmptyTaskEnter_AsBefore(string markdown, string key, string expected)
+    {
+        string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, {Js(key)})");
 
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
     }
@@ -1685,8 +1771,8 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
     }
 
-    // 330 AC-7, 602 AC-10: ticking a "[>]" item gives "DONE" (and unticking that "LATER"); Enter in it makes a "LATER"
-    // item.
+    // 330 AC-7, 602 AC-10, 727 AC-3: ticking a "[>]" item gives "DONE" (and unticking that "LATER"); Alt-Enter (Enter
+    // before job 727) in it makes a "LATER" item.
     [Fact]
     public void CarryItem_TickAndEnter()
     {
@@ -1694,7 +1780,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("- DONE a\n", ticked);
         Assert.Equal("- LATER a\n", JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.toggledMarkdown({Js(ticked)}, 0)")));
 
-        string json = bundle.Json($"ContextEditor.commandMarkdown({Js("- [>] a⟦")}, \"Enter\", \"b\")");
+        string json = bundle.Json($"ContextEditor.commandMarkdown({Js("- [>] a⟦")}, \"Alt-Enter\", \"b\")");
         Assert.Equal("- [>] a\n- LATER b", JsonSerializer.Deserialize<string>(json));
     }
 
@@ -2100,6 +2186,80 @@ public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposabl
 
         Assert.Equal([true], result.Handled);
         Assert.Equal(expected, result.Markdown);
+    }
+
+    // 727 AC-1, AC-5, AC-8: Enter on a task bullet of any kind gives a plain bullet: an empty plain sibling at the end, a
+    // plain second half in the middle (the first half keeps its keyword), and at the start of the text an empty task
+    // above with the text below as a plain bullet.
+    [Theory]
+    [InlineData("LATER")]
+    [InlineData("NOW")]
+    [InlineData("DONE")]
+    [InlineData("GLATER")]
+    [InlineData("GNOW")]
+    [InlineData("GDONE")]
+    [InlineData("[>]")]
+    public void Enter_OnTaskBullet_GivesPlainBullet(string keyword)
+    {
+        KeyResult end = Keys($"- {keyword} a⟦\n", "Enter");
+        Assert.Equal([true], end.Handled);
+        Assert.Equal($"- {keyword} a\n- \n", end.Markdown);
+
+        KeyResult middle = Keys($"- {keyword} a⟦c\n", "Enter");
+        Assert.Equal([true], middle.Handled);
+        Assert.Equal($"- {keyword} a\n- c\n", middle.Markdown);
+
+        KeyResult start = Keys($"- {keyword} ⟦a\n", "Enter");
+        Assert.Equal([true], start.Handled);
+        Assert.Equal($"- {keyword} \n- a\n", start.Markdown);
+    }
+
+    // 727 AC-2, AC-9: Alt-Enter on a task bullet gives an unchecked task of the same kind at the end (done to open,
+    // carried to local) and splits it into two tasks in the middle, where a done task's second half stays done.
+    [Theory]
+    [InlineData("- LATER a⟦\n", "- LATER a\n- LATER \n")]
+    [InlineData("- NOW a⟦\n", "- NOW a\n- LATER \n")]
+    [InlineData("- DONE a⟦\n", "- DONE a\n- LATER \n")]
+    [InlineData("- GLATER a⟦\n", "- GLATER a\n- GLATER \n")]
+    [InlineData("- GNOW a⟦\n", "- GNOW a\n- GLATER \n")]
+    [InlineData("- GDONE a⟦\n", "- GDONE a\n- GLATER \n")]
+    [InlineData("- [>] a⟦\n", "- [>] a\n- LATER \n")]
+    [InlineData("- GLATER a⟦c\n", "- GLATER a\n- GLATER c\n")]
+    [InlineData("- DONE a⟦c\n", "- DONE a\n- DONE c\n")]
+    [InlineData("- GDONE a⟦c\n", "- GDONE a\n- GDONE c\n")]
+    [InlineData("- NOW a⟦c\n", "- NOW a\n- LATER c\n")]
+    [InlineData("- [>] a⟦c\n", "- [>] a\n- LATER c\n")]
+    public void AltEnter_OnTaskBullet_GivesTask(string markdown, string expected)
+    {
+        KeyResult result = Keys(markdown, "Alt-Enter");
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+    }
+
+    // 727 AC-2, AC-4, AC-6: on a plain bullet, in a code block and on an empty task bullet Alt-Enter does what Enter
+    // does; Enter on an empty task bullet and Shift-Enter on a task keep their results from before job 727.
+    [Theory]
+    [InlineData("- a⟦\n", "- a\n- \n")]
+    [InlineData("- a⟦b\n", "- a\n- b\n")]
+    [InlineData("- a\n- ```js\n  x⟦\n  ```\n", "- a\n- ```js\n  x\n  \n  ```\n")]
+    [InlineData("- LATER a\n- LATER ⟦\n", "- LATER a\n- LATER \n")]
+    [InlineData("- a\n  - GLATER ⟦\n", "- a\n- GLATER \n")]
+    public void AltEnter_OffATaskBullet_IsEnter(string markdown, string expected)
+    {
+        KeyResult enter = Keys(markdown, "Enter");
+        KeyResult alt = Keys(markdown, "Alt-Enter");
+
+        Assert.Equal(expected, enter.Markdown);
+        Assert.Equal(enter.Markdown, alt.Markdown);
+        Assert.Equal(enter.Handled, alt.Handled);
+    }
+
+    // 727 AC-4: Shift-Enter on a task bullet still breaks the line inside it.
+    [Fact]
+    public void ShiftEnter_OnTaskBullet_AsBefore()
+    {
+        Assert.Equal("- LATER a\\\n  b\n", Keys("- LATER a⟦b\n", "Shift-Enter").Markdown);
     }
 
     // AC-6: Tab and Shift-Tab move the bullet with its children; at the edges nothing changes but the key is handled.

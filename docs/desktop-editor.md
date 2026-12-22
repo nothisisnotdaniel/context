@@ -75,7 +75,9 @@ list that round-trips losslessly. Any other body opens as prose; nothing is writ
 body opens as one empty bullet with the caret in it (`emptyOutline`) and saves back as the empty body
 (`serializeOutline`), so opening and leaving it changes nothing; the body gets class `outline-note`. In outline mode
 `outlinePlugin` (an `appendTransaction` that wraps any top-level block into the list) and `keymap(outlineKeys())` run
-in front of `editorKeys`: Enter at a bullet's end makes an empty sibling, in the middle splits it; Enter on an empty
+in front of `editorKeys`: Enter at a bullet's end makes an empty sibling, in the middle splits it (after a task with
+text the sibling or second half is a plain bullet; Alt-Enter makes it an unchecked task of the same kind, and a done
+task's second half stays done, job 727; elsewhere Alt-Enter is Enter); Enter on an empty
 indented bullet outdents it, on an empty top-level bullet it is handled and changes nothing (the list never ends);
 Shift-Enter is a hard break in the bullet; Tab / Shift-Tab sink / lift the bullet with its children (no previous
 sibling or top level: handled, no change; inside a code block the job 447 code indent runs first); Backspace at a
@@ -121,8 +123,9 @@ or `Expand (Cmd+Down)`, Ctrl off macOS); a mousedown on it toggles the item. `Mo
 without sub-items, or one already in that state, the key is handled and changes nothing (so inside a list they
 replace the macOS Cmd+Up/Down jump to the document's start/end); outside a list it is not handled. A toggle is a meta transaction with `addToHistory: false` and no doc change, so the note stays clean and it
 is no undo step; collapsing with the selection in the item's sub-items moves the caret to the end of its first
-paragraph. Enter at the end of a collapsed item's first paragraph (`collapsedEnter`, before `splitItem`) inserts the
-new empty sibling after the item, which stays collapsed. The toggle (job 606) is as tall as a text line
+paragraph. Enter at the end of a collapsed item's first paragraph (`collapsedEnter`, before `splitItemCommand`)
+inserts the new empty sibling after the item, which stays collapsed: a plain item after a task with text, an unchecked
+task of the same kind on Alt-Enter or after an empty first paragraph (job 727). The toggle (job 606) is as tall as a text line
 (`height`/`line-height` 1.25em of the 1.2em toggle font, which is 1.5em of the base), 22px wide with a 1.2em
 arrow, left of the bullet. `editor.css`: a parent that isn't collapsed draws a 1px
 thread line in `var(--line)` from under its bullet (`li.has-children:not(.collapsed)::after`); a collapsed item hides
