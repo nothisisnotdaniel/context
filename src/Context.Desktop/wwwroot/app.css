@@ -3740,7 +3740,6 @@ ul.search-pop-hits mark {
     max-width: none;
 }
 
-
 /* The open note's outline (OutlinePanel), in the right sidebar above the todos: one link-like button per heading,
    indented by level; a long heading is cut, the full text is in its title. It scrolls on its own past 40vh, so the
    todos below stay in reach; the sidebar keeps its fixed column at every window width. */
