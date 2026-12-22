@@ -287,7 +287,8 @@ Today, a day or any page opens, the Search page included.
 in `NotesPanel`'s bar between Todos and Settings, `OnDecisions`, job 488; both go through `Main.ShowDecisions`;
 job 804: a page of its own, `Page.Decisions` with the tag in `Main`'s `decisionsShown`, `section.page.decisions-panel`
 in place of the note area, which is `hidden` while it shows; both sidebars stay as they are) has the
-heading `Decisions` (with a tag `Decisions: #tag`) and `Close`, and lists `DesktopState.Decisions(tag)`
+heading `Decisions` (with a tag `Decisions: #tag`) and the icon-only `Close` x of every page (`aria-label` and `title`
+`Close`), and lists `DesktopState.Decisions(tag)`
 (`DecisionsView.Build` under `indexGate`, never throws): per decision a grey `span.date`, `span.decision-number`
 (a button `Decision 1234`, or `Decision ab12-1234` for another prefix or a clash alias, that opens the note at the
 decision through `OnOpenDecision`, or grey `unnumbered`), a

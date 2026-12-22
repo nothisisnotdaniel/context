@@ -5,12 +5,12 @@
    other notes that hold a copy (Also in); the full paragraph unfolds below. Clicking the label or the headline opens the
    note at the decision, the note button at the top. It reads only (Copy reference writes the clipboard), and reloads
    whenever the state changes. Job 804: Main shows it as a page of its own in place of the note area (Page.Decisions);
-   Close shows the note it was opened over again. *@
+   Close (the icon-only x of every page, as .page .close sizes it) shows the note it was opened over again. *@
 
 <section class="page decisions-panel" aria-label="Decisions">
     <div class="panel-bar">
         <h2 class="cut" title="@Heading">@Heading</h2>
-        <button type="button" class="close" @onclick="() => OnClose.InvokeAsync()">Close</button>
+        <button type="button" class="close" aria-label="Close" title="Close" @onclick="() => OnClose.InvokeAsync()"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
     </div>
     @if (!Valid)
     {
