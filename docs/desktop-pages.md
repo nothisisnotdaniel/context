@@ -482,6 +482,9 @@ Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, on
 
 ## Top bar
 
+**Split view (job 806):** `button.split-open` (`Split view`) sits after Pick a day and before More actions while a
+note is open, no page is shown and the view is not split; see [split-view.md](split-view.md).
+
 **Fixed top bar (job 607, job 695):** `.top-bar` is a row on the frame above the main and right cards, in every
 theme: `Main` renders it as a direct child of `.layout`, right before `main.current-region` (never inside it), and
 `.layout > .top-bar` takes `grid-column: 4 / 7; grid-row: 1`. `.layout` has two rows, `grid-template-rows:
@@ -594,6 +597,9 @@ makes it one line with `SearchShortcut.Prefill` (C0/C1 controls and whitespace r
 nothing while the palette, the quick switcher, the discard, delete, rename, mark, unseal, share or restore dialog is
 open, or while `running`. The default Ctrl/Cmd+Shift+F (see docs/key-bindings.md) stays with focus mode: every letter that hints at search is taken by the
 app, the editor, the web view or the OS, and U is in none of those lists (the reasons are in the job's spec).
+
+**Back and Forward while split (job 806):** each pane keeps its own `NoteTrail`; Back/Forward and `CanGoBack` use
+the active pane's trail (see [split-view.md](split-view.md)).
 
 **Back and Forward (job 582):** `.top-bar-start` holds `button.note-back` and `button.note-forward` (icon-only arrows,
 `aria-label`/`title` `Back` and `Forward`, fixed texts only), `disabled` while `TopBar`'s `CanGoBack`/`CanGoForward`

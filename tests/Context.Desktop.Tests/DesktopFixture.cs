@@ -189,6 +189,13 @@ internal sealed class DesktopFixture : IDisposable
     public IReadOnlyList<(int Left, int Right)> Sidebars() =>
         JsCalls("ContextEditor.setSidebars").Select(i => ((int)i.Arguments[0]!, (int)i.Arguments[1]!)).ToList();
 
+    /// <summary>Released once per <c>ContextEditor.setSplit</c> call (job 806), so a test awaits a call off the renderer.</summary>
+    public SemaphoreSlim SplitSet { get; } = new SemaphoreSlim(0);
+
+    /// <summary>The divider percents passed to <c>ContextEditor.setSplit</c> so far, in order.</summary>
+    public IReadOnlyList<int> Splits() =>
+        JsCalls("ContextEditor.setSplit").Select(i => (int)i.Arguments[0]!).ToList();
+
     private readonly object regionGate = new object();
     private readonly List<(double Top, TaskCompletionSource Done)> regionWaits = [];
 
@@ -401,6 +408,14 @@ internal sealed class DesktopFixture : IDisposable
             SidebarsSet.Release();
             return true;
         }).SetVoidResult();
+        // Job 806: the split view's divider, and the split note area's box (left 0, width 1000) for a drag.
+        Bunit.JSInterop.SetupVoid("ContextEditor.setSplit", _ =>
+        {
+            SplitSet.Release();
+            return true;
+        }).SetVoidResult();
+        Bunit.JSInterop.Setup<double[]>("ContextEditor.splitBox").SetResult([0, 1000]);
+
         // Job 804: Main reads and sets the middle column's scroll top around the Decisions view; the column is at 0
         // unless a test's EditorJs says otherwise, and each set completes the waits RegionScrolledTo handed out.
         Bunit.JSInterop.Setup<double>("ContextEditor.regionScrollTop", _ => true).SetResult(0);

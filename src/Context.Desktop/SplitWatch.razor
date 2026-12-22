@@ -1,0 +1,30 @@
+@* Job 806: renders nothing; after each render of its parent it calls OnChange once per Key while Changed is true (the
+   split shown differs from the one the last save settled), so the parent saves every change of the pair or the divider
+   from one place, whatever changed it. *@
+
+@code {
+    private string? asked;
+
+    /// <summary>True when the split shown differs from the one the last save settled.</summary>
+    [Parameter]
+    public bool Changed { get; set; }
+
+    /// <summary>Names the split shown and the settled one together; OnChange runs once for each key.</summary>
+    [Parameter]
+    public string Key { get; set; } = string.Empty;
+
+    /// <summary>Called after a render while <see cref="Changed"/> is true, once per <see cref="Key"/>.</summary>
+    [Parameter]
+    public EventCallback OnChange { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!Changed || string.Equals(asked, Key, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        asked = Key;
+        await OnChange.InvokeAsync();
+    }
+}
