@@ -2028,6 +2028,70 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("true", bundle.Json("ContextEditor.setSidebars(240, 280) === undefined"));
     }
 
+    // ---- 806: the split view's divider ----
+
+    // 806 AC-16: setSplit sets --split-left on the root element for an integer from 20 to 80 and ignores anything else.
+    [Theory]
+    [InlineData("50", "50%")]
+    [InlineData("20", "20%")]
+    [InlineData("80", "80%")]
+    [InlineData("19", null)]
+    [InlineData("81", null)]
+    [InlineData("50.5", null)]
+    [InlineData("\"50\"", null)]
+    [InlineData("null", null)]
+    [InlineData("", null)]
+    public void SetSplit_SetsValidPercentOnly(string arguments, string? left)
+    {
+        string json = bundle.Json($$"""
+            (() => {
+              const props = {};
+              const root = { style: { setProperty(name, value) { props[name] = String(value); } } };
+              globalThis.document = { documentElement: root };
+              try {
+                ContextEditor.setSplit({{arguments}});
+              } finally {
+                delete globalThis.document;
+              }
+              return [props["--split-left"] ?? null, Object.keys(props).length];
+            })()
+            """);
+
+        Assert.Equal("[" + (left is null ? "null" : Js(left)) + "," + (left is null ? 0 : 1) + "]", json);
+        Assert.Equal("\"undefined\"", bundle.Json("typeof document"));
+    }
+
+    // 806 AC-9: splitBox answers the split note area's left edge and width, or [0, 0] when there is none.
+    [Fact]
+    public void SplitBox_AnswersTheBox()
+    {
+        string json = bundle.Json("""
+            (() => {
+              const area = { getBoundingClientRect() { return { left: 120.5, width: 900, top: 3, height: 4 }; } };
+              globalThis.document = { querySelector(selector) { return selector === ".note-area.split" ? area : null; } };
+              try {
+                const found = ContextEditor.splitBox();
+                globalThis.document = { querySelector() { return null; } };
+                return [found, ContextEditor.splitBox()];
+              } finally {
+                delete globalThis.document;
+              }
+            })()
+            """);
+
+        Assert.Equal("[[120.5,900],[0,0]]", json);
+    }
+
+    // 806 AC-16: the committed bundle exports setSplit and splitBox; without a document they do nothing and don't throw.
+    [Fact]
+    public void Split_Exported_NoDocument_DoesNothing()
+    {
+        Assert.Equal("\"function\"", bundle.Json("typeof ContextEditor.setSplit"));
+        Assert.Equal("\"function\"", bundle.Json("typeof ContextEditor.splitBox"));
+        Assert.Equal("true", bundle.Json("ContextEditor.setSplit(50) === undefined"));
+        Assert.Equal("[0,0]", bundle.Json("ContextEditor.splitBox()"));
+    }
+
     // 341 AC-8: dark when data-theme is dark, or when there is none and the system prefers dark; otherwise default.
     [Theory]
     [InlineData("\"dark\"", "true", "dark")]

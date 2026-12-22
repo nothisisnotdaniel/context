@@ -410,6 +410,18 @@ internal sealed class EditorInterop
         js.InvokeVoidAsync("ContextEditor.setSidebars", left, right);
 
     /// <summary>
+    /// Applies the split view's divider to the page (job 806): <c>ContextEditor.setSplit</c> with the left pane's width
+    /// in percent, which the bundle checks again and sets as <c>--split-left</c>. Needs no mounted editor.
+    /// </summary>
+    public ValueTask SetSplitAsync(int percent) => js.InvokeVoidAsync("ContextEditor.setSplit", percent);
+
+    /// <summary>
+    /// The split note area's left edge and width in CSS pixels (job 806, <c>ContextEditor.splitBox</c>), for the
+    /// divider drag; <c>[0, 0]</c> when no split shows.
+    /// </summary>
+    public ValueTask<double[]> SplitBoxAsync() => js.InvokeAsync<double[]>("ContextEditor.splitBox");
+
+    /// <summary>
     /// Starts the page's title bar reports (job 583): <c>ContextTitleBar.start</c> with the caption buttons' width and
     /// height in CSS pixels and this object's reference, which the page calls <see cref="OnTitleBar"/> on. Needs no
     /// mounted editor.

@@ -1378,6 +1378,23 @@ internal sealed class DesktopState
     /// </summary>
     public Task<SidebarLayout> SidebarSetting() => Task.Run(SidebarsNow);
 
+    /// <summary>
+    /// The saved split view (job 806, <c>"split"</c> in <c>settings.json</c>), read on the calling thread so the window
+    /// can restore it before its first render. Never throws: a missing, broken or unreadable <c>settings.json</c> gives
+    /// null (no split).
+    /// </summary>
+    public SplitLayout? SplitSetting()
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadSplit();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     private SidebarLayout SidebarsNow()
     {
         try

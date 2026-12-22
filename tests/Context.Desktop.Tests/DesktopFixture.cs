@@ -189,6 +189,13 @@ internal sealed class DesktopFixture : IDisposable
     public IReadOnlyList<(int Left, int Right)> Sidebars() =>
         JsCalls("ContextEditor.setSidebars").Select(i => ((int)i.Arguments[0]!, (int)i.Arguments[1]!)).ToList();
 
+    /// <summary>Released once per <c>ContextEditor.setSplit</c> call (job 806), so a test awaits a call off the renderer.</summary>
+    public SemaphoreSlim SplitSet { get; } = new SemaphoreSlim(0);
+
+    /// <summary>The divider percents passed to <c>ContextEditor.setSplit</c> so far, in order.</summary>
+    public IReadOnlyList<int> Splits() =>
+        JsCalls("ContextEditor.setSplit").Select(i => (int)i.Arguments[0]!).ToList();
+
     public DesktopActions? Actions { get; private set; }
 
     /// <summary>The note store the state and the actions share (set by <see cref="CreateState"/>).</summary>
@@ -364,6 +371,13 @@ internal sealed class DesktopFixture : IDisposable
             SidebarsSet.Release();
             return true;
         }).SetVoidResult();
+        // Job 806: the split view's divider, and the split note area's box (left 0, width 1000) for a drag.
+        Bunit.JSInterop.SetupVoid("ContextEditor.setSplit", _ =>
+        {
+            SplitSet.Release();
+            return true;
+        }).SetVoidResult();
+        Bunit.JSInterop.Setup<double[]>("ContextEditor.splitBox").SetResult([0, 1000]);
         Bunit.Services.AddSingleton<IFileDialog>(Dialog);
         Bunit.Services.AddSingleton<IAppIcon>(AppIcon);
         Bunit.Services.AddSingleton<IAutoSavePause>(AutoSave);

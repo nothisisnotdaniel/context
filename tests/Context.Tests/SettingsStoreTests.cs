@@ -1361,4 +1361,74 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal(SidebarSection.Recent, SidebarSections.Parse("recent"));
         Assert.Null(SidebarSections.Parse("Recent"));
     }
+
+    // Job 806 AC-16: the split view round-trips, keeps every other property, and null removes it.
+    [Fact]
+    public void SaveSplit_RoundTrips_KeepsOthers_NullRemoves()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "{\"appearance\":{\"theme\":\"dark\"},\"other\":[1,2]}");
+        SettingsStore store = new SettingsStore(root);
+
+        store.SaveSplit(new SplitLayout("Plan/Child", "Notes", 35));
+
+        Assert.Equal(new SplitLayout("Plan/Child", "Notes", 35), store.ReadSplit());
+        Assert.Equal(AppTheme.Dark, store.ReadTheme());
+        Assert.Contains("\"split\":{\"left\":\"Plan/Child\",\"right\":\"Notes\",\"divider\":35}", File.ReadAllText(FilePath).Replace(" ", string.Empty).Replace("\n", string.Empty).Replace("\r", string.Empty), StringComparison.Ordinal);
+        Assert.Contains("\"other\"", File.ReadAllText(FilePath), StringComparison.Ordinal);
+
+        store.SaveSplit(null);
+
+        Assert.Null(store.ReadSplit());
+        Assert.DoesNotContain("\"split\"", File.ReadAllText(FilePath), StringComparison.Ordinal);
+        Assert.Equal(AppTheme.Dark, store.ReadTheme());
+    }
+
+    // Job 806 AC-16: no file, no split property, or a split that is not one gives no split; a divider out of bounds
+    // or not a whole number gives the default.
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("{}", null)]
+    [InlineData("{\"split\":null}", null)]
+    [InlineData("{\"split\":5}", null)]
+    [InlineData("{\"split\":[]}", null)]
+    [InlineData("{\"split\":{\"right\":\"B\",\"divider\":40}}", null)]
+    [InlineData("{\"split\":{\"left\":\"A\",\"divider\":40}}", null)]
+    [InlineData("{\"split\":{\"left\":1,\"right\":\"B\",\"divider\":40}}", null)]
+    [InlineData("{\"split\":{\"left\":\"\",\"right\":\"B\",\"divider\":40}}", null)]
+    [InlineData("{\"split\":{\"left\":\"A\",\"right\":\"a\",\"divider\":40}}", null)]
+    [InlineData("{\"split\":{\"left\":\"A\",\"right\":\"B\",\"divider\":40}}", 40)]
+    [InlineData("{\"split\":{\"left\":\"A\",\"right\":\"B\"}}", 50)]
+    [InlineData("{\"split\":{\"left\":\"A\",\"right\":\"B\",\"divider\":19}}", 50)]
+    [InlineData("{\"split\":{\"left\":\"A\",\"right\":\"B\",\"divider\":81}}", 50)]
+    [InlineData("{\"split\":{\"left\":\"A\",\"right\":\"B\",\"divider\":40.5}}", 50)]
+    [InlineData("{\"split\":{\"left\":\"A\",\"right\":\"B\",\"divider\":\"40\"}}", 50)]
+    public void ReadSplit_Shapes(string? text, int? divider)
+    {
+        if (text is not null)
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(FilePath, text);
+        }
+
+        SplitLayout? read = new SettingsStore(root).ReadSplit();
+
+        Assert.Equal(divider is int value ? new SplitLayout("A", "B", value) : null, read);
+    }
+
+    // Job 806 AC-16: an empty name or the same note twice (in any case) is refused and nothing is written.
+    [Theory]
+    [InlineData("", "B")]
+    [InlineData("A", "")]
+    [InlineData("A", "A")]
+    [InlineData("Plan", "plan")]
+    public void SaveSplit_BadPair_Throws_Unchanged(string left, string right)
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "{}");
+
+        Assert.Throws<ArgumentException>(() => new SettingsStore(root).SaveSplit(new SplitLayout(left, right, 50)));
+
+        Assert.Equal("{}", File.ReadAllText(FilePath));
+    }
 }

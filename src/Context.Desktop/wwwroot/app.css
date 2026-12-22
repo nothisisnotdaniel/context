@@ -3679,6 +3679,68 @@ ul.search-pop-hits mark {
     display: none;
 }
 
+/* Job 806: the split view. Two note panes side by side with a divider between them; the left pane's width comes from
+   --split-left (setSplit), 50% before it is set. The active pane has an accent top border. */
+.note-area.split {
+    display: grid;
+    grid-template-columns: minmax(0, calc(var(--split-left, 50%) - 4px)) 8px minmax(0, 1fr);
+    align-items: start;
+}
+
+.note-area.split[hidden] {
+    display: none;
+}
+
+.note-pane {
+    min-width: 0;
+    border-top: 2px solid transparent;
+}
+
+.note-pane.active {
+    border-top-color: var(--accent-strong);
+}
+
+.pane-head {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.pane-close {
+    background: none;
+    border: none;
+    color: var(--grey);
+    cursor: pointer;
+    padding: 2px 4px;
+}
+
+.pane-close:hover,
+.pane-close:focus-visible {
+    color: var(--accent-strong);
+}
+
+.pane-divider {
+    align-self: stretch;
+    background: transparent;
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.pane-divider:hover,
+.layout.resizing .pane-divider {
+    background: var(--line);
+}
+
+.pane-divider:focus-visible {
+    background: var(--accent-strong);
+    outline: none;
+}
+
+/* Focus mode while split keeps both panes: the note column is not capped at 72ch. */
+.layout.focus.split > .current-region {
+    max-width: none;
+}
+
+
 /* The open note's outline (OutlinePanel), in the right sidebar above the todos: one link-like button per heading,
    indented by level; a long heading is cut, the full text is in its title. It scrolls on its own past 40vh, so the
    todos below stay in reach; the sidebar keeps its fixed column at every window width. */

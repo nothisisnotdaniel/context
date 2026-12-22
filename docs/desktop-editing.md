@@ -98,6 +98,9 @@ create, red `briefings is sensitive, so no briefing can be written.` (`BriefingS
 
 ## Focus mode
 
+Job 806: focus mode while split keeps both panes (the strip and both sidebars hide as usual, and
+`.layout.focus.split > .current-region` is not capped at 72ch); see [split-view.md](split-view.md).
+
 Job 659 (story #478): `/focus` (hint `Hide everything but the editor, or show it again`), the focus key (default
 Ctrl/Cmd+Shift+F, see docs/key-bindings.md) on `.layout` (`f` or `F`, no Alt; never while the palette, the quick
 switcher or a confirm/share dialog is open) and the
