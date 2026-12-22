@@ -410,6 +410,20 @@ internal sealed class EditorInterop
         js.InvokeVoidAsync("ContextEditor.setSidebars", left, right);
 
     /// <summary>
+    /// Job 804: the scroll top of the middle column (<c>.current-region</c>) around <paramref name="element"/> (or the
+    /// column itself), in CSS pixels; 0 when there is none. Needs no mounted editor.
+    /// </summary>
+    public ValueTask<double> RegionScrollTopAsync(ElementReference element) =>
+        js.InvokeAsync<double>("ContextEditor.regionScrollTop", element);
+
+    /// <summary>
+    /// Job 804: scrolls the middle column around <paramref name="element"/> to <paramref name="top"/>; the bundle
+    /// ignores a non-finite or negative value. Needs no mounted editor.
+    /// </summary>
+    public ValueTask SetRegionScrollTopAsync(ElementReference element, double top) =>
+        js.InvokeVoidAsync("ContextEditor.setRegionScrollTop", element, top);
+
+    /// <summary>
     /// Starts the page's title bar reports (job 583): <c>ContextTitleBar.start</c> with the caption buttons' width and
     /// height in CSS pixels and this object's reference, which the page calls <see cref="OnTitleBar"/> on. Needs no
     /// mounted editor.

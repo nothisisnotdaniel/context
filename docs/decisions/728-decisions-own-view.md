@@ -1,6 +1,6 @@
 # 728 Decisions open as their own view in the middle column
 
-Status: accepted, not built yet (backlog item #728)
+Status: done (backlog item #728, built by job 804)
 Date: 2026-12-19
 
 ## Context

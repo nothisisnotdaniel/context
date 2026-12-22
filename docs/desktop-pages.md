@@ -285,8 +285,10 @@ with `Focus` = the note (that row, else the first, is the tab stop and gets the 
 Today, a day or any page opens, the Search page included.
 `DecisionsPanel` (job 180, job 343, `/decisions [tag]`, or with no tag the exclamation-mark icon `button.decisions-open`
 in `NotesPanel`'s bar between Todos and Settings, `OnDecisions`, job 488; both go through `Main.ShowDecisions`;
-`Main`'s `decisionsShown`, after `SearchPanel`) has the
-heading `Decisions` (with a tag `Decisions: #tag`) and `Close`, and lists `DesktopState.Decisions(tag)`
+job 804: a page of its own, `Page.Decisions` with the tag in `Main`'s `decisionsShown`, `section.page.decisions-panel`
+in place of the note area, which is `hidden` while it shows; both sidebars stay as they are) has the
+heading `Decisions` (with a tag `Decisions: #tag`) and the icon-only `Close` x of every page (`aria-label` and `title`
+`Close`), and lists `DesktopState.Decisions(tag)`
 (`DecisionsView.Build` under `indexGate`, never throws): per decision a grey `span.date`, `span.decision-number`
 (a button `Decision 1234`, or `Decision ab12-1234` for another prefix or a clash alias, that opens the note at the
 decision through `OnOpenDecision`, or grey `unnumbered`), a
@@ -299,7 +301,19 @@ text` / `Hide full text`) that shows `p.decision-full` (each line through `OneLi
 has grey `span.decision-places` `Also in: <notes>`; at
 most `MaxRows` (100), then grey `… <n> more`. Grey `Loading…`, grey `No decisions yet.` / `No decisions in notes
 tagged #<tag>.`, red `Can't read the decisions.`, red `Type /decisions [tag].` for an invalid tag (nothing read);
-same read-only (no `Actions.`), reload and stale-result rules. Opening a note or `Today` closes it. `Main`'s
+same read-only (no `Actions.`), reload and stale-result rules. Opening a note, `Today` or another page closes it; a
+new start always begins with it closed (nothing of it is saved). Job 804: on open, `Main` keeps the origin, the open
+note's trail entry (or none) and the column's scroll top (`EditorInterop.RegionScrollTopAsync` on
+`main.current-region`, the bundle's `regionScrollTop`; only when no other page was shown), and scrolls the column to 0
+(`setRegionScrollTop`, which ignores a non-finite or negative value); asked again while shown it only changes the tag.
+`Close` and Back (`GoBack`; Back is enabled while the view shows) show the origin note again: when it is still the open
+note the view just closes and the column goes back to the kept scroll top after the render, otherwise the open note is
+saved first (or the discard dialog asks, as for Back) and the origin opens as a Back step (the trail moves to its
+entry, so Forward reaches the note opened from the list), its new editor scrolling the column there once after its
+mount (`NoteEditor.ScrollTop`, only without `Heading`, `Decision` and `Line`); with no origin (none was open, or it
+was deleted) no note is open afterwards (`No note open.`). A note opened from the view (label, headline or note
+button) gets `decisionsBack`: Back from it shows the view again with the same tag and origin; any other open, a step,
+or a page ends it, and a rename or move of the note keeps it (`NoteTrail.RenamedName`). `Main`'s
 `RequestOpen(name, heading, decision)` keeps `pendingDecision` through the unsaved-changes dialog and gives the
 new editor `Decision` (the open note itself jumps through `JumpToDecisionAsync`).
 `SimilarPanel` (job 268, `/similar`; `Main`'s `similarShown`, after `DecisionsPanel`) has the heading `Similar notes`
@@ -450,7 +464,7 @@ Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImag
 **Sidebar icon strip (job 608, was the sidebar bar of job 197):** `Main`'s first child of `.layout` is
 `nav.activity-strip` (`aria-label="Sidebar"`, on `--frame`, like VS Code's activity bar), the same whether the left
 sidebar is expanded or collapsed: the left toggle, then `ActivityStrip.razor` with the icon buttons `triage-open`,
-`people-open`, `tags-open`, `todos-open` (job 331), `decisions-open` (job 488), `settings-open` (`aria-label` and
+`people-open`, `tags-open`, `todos-open` (job 331), `decisions-open` (job 488; a page since job 804), `settings-open` (`aria-label` and
 `title` the page, one `aria-hidden` svg in `currentColor`; callbacks `OnTriage` … `OnSettings` to `Main`'s `Show*`),
 stacked vertically as 42px rounded-square buttons (`border-radius: 8px`; the 24px sidebar toggles use `6px`) with 26px icons and a `2px solid var(--accent-strong)` focus ring. The strip column is 56px wide, the left toggle logo 30px. Only while
 the left sidebar is collapsed (`Collapsed`), `ul.strip-pinned` (`aria-label="Pinned notes"`) follows with one
@@ -592,7 +606,9 @@ open note (`record: false`; its subpages' entries take the new prefix). `BackTar
 give the nearest earlier/later entry that exists (in `Snapshot.Notes` or `Snapshot.Sensitive`) and is not the current
 one, else null (the button is disabled). A step runs like `RequestOpen`: `KeptUnsaved()` first, else the
 `Discard changes to <name>?` dialog with the step in `pendingStep` (Discard steps and moves the position, Keep editing
-clears it and the position stays). A step clears `Back to search` like any opening and opens the note at the top. The
+clears it and the position stays). A step clears `Back to search` like any opening and opens the note at the top.
+Job 804: Back also counts the Decisions view (see `DecisionsPanel`): while it shows, Back closes it to the note it
+was opened over, and from a note opened from it Back shows it again; `CanGoBack` is true then too. The
 layout div's `@onmouseup` maps `MouseEventArgs.Button` 3 to Back and 4 to Forward (other buttons render nothing);
 none of them acts while an action runs or the discard, delete or another dialog, the palette or the quick switcher is
 shown. Its `@onmouseup:preventDefault` is set for every button, since Blazor can't prevent per button; a mouse up

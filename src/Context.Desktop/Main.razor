@@ -36,9 +36,9 @@
             }
             <TopBar @ref="topBar" Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnJournal="ShowJournal" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
                     PageActionsDisabled="@(running || renaming || subpaging || moving)" OnPageAction="RunPageAction"
-                    CanGoBack="@(trail.BackTarget(NoteExists) is not null)" CanGoForward="@(trail.ForwardTarget(NoteExists) is not null)"
+                    CanGoBack="@CanGoBack" CanGoForward="@(trail.ForwardTarget(NoteExists) is not null)"
                     OnBack="GoBack" OnForward="GoForward" SearchKeyHint="@keyBindings.Of(KeyAction.Search).Text(State.IsMac)" />
-            <main class="current-region@(page == Page.Journal ? " journal-region" : null)">
+            <main class="current-region@(page == Page.Journal ? " journal-region" : null)" @ref="region">
                 @if (State.DecisionNumbersRanOut)
                 {
                     <p class="red decision-notice" role="alert">@DesktopActions.DecisionNumbersRanOutText</p>
@@ -111,9 +111,9 @@
                 {
                     <SearchPanel Text="@search" Request="@searchRequest" Focus="@searchFocus" OnOpen="OpenFromSearch" OnClose="CloseSearch" />
                 }
-                @if (page != Page.Journal && decisionsShown is { } decisionsTag)
+                @if (page == Page.Decisions && decisionsShown is { } decisionsTag)
                 {
-                    <DecisionsPanel Tag="@decisionsTag" OnOpen="RequestOpen" OnOpenDecision="OpenDecision" OnClose="CloseDecisions" />
+                    <DecisionsPanel Tag="@decisionsTag" OnOpen="OpenFromDecisions" OnOpenDecision="OpenDecisionFromDecisions" OnClose="CloseDecisions" />
                 }
                 @if (page != Page.Journal && similarShown)
                 {
@@ -179,7 +179,7 @@
                         }
                         int shownEditor = editorGeneration;
                         <NoteEditor @key="(name, openSensitive, journalNote)" @ref="editor" Name="@name" Sensitive="openSensitive" JournalLink="journalNote"
-                                    OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" Line="@openLine" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
+                                    OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" Line="@openLine" ScrollTop="@openScrollTop" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                     OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink"
                                     OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" />
                         @if (!focused)
@@ -369,13 +369,30 @@ else
     // The note names of the snapshot NoteExists last looked at.
     private DesktopSnapshot? existingFor;
     private HashSet<string> existing = new HashSet<string>(StringComparer.Ordinal);
+    // The Decisions view's tag (blank: every note) while Page.Decisions is shown.
     private string? decisionsShown;
+
+    // Job 804: the note the Decisions view was opened over (its trail entry; null: none) and the middle column's
+    // scroll top then (null: not known, the view was opened over another page). Close and Back show it again.
+    private (NoteTrail.Target? Note, double? Scroll) decisionsOrigin;
+    // The note last opened from the Decisions view, with the view's tag and origin: Back from it shows the view again.
+    // Any other open, a step or another page ends it.
+    private (string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? decisionsBack;
+    // A note opened from the Decisions view that waits for the unsaved-changes dialog.
+    private (string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? pendingDecisionsBack;
+    // Close or Back from the Decisions view waiting for the unsaved-changes dialog.
+    private bool pendingDecisionsReturn;
+    // The middle column's scroll top to give back after the next render (the origin note's editor stayed mounted).
+    private double? regionScroll;
+    // The scroll top a remounted origin note's editor gives back once, after its mount.
+    private double? openScrollTop;
+    private ElementReference region;
 
     // Job 380: the filter typed after /glossary, and a new number per /glossary so the panel resets its field.
     private string glossaryShown = string.Empty;
     private int glossaryRequest;
     private bool similarShown;
-    private enum Page { None, Triage, People, Tags, Settings, Appointment, Board, Search, MailDigest, Journal, Done, Todos, Glossary }
+    private enum Page { None, Triage, People, Tags, Settings, Appointment, Board, Search, MailDigest, Journal, Done, Todos, Glossary, Decisions }
 
     // The board's tag (normalized) while Page.Board is shown (job 242).
     private string? boardShown;
@@ -688,6 +705,13 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        // Job 804: the Decisions view closed over the note it was opened from, which shows again where it was.
+        if (regionScroll is double top)
+        {
+            regionScroll = null;
+            await SetRegionScroll(top);
+        }
+
         if (firstRender)
         {
             await ApplySavedTheme();
@@ -917,17 +941,156 @@ else
         ShowSearchPage(back.Text, back.Note);
     }
 
-    private void CloseDecisions() => decisionsShown = null;
-
     // The decisions overview: every note's decisions, or those of a tag's notes. The icon strip's Decisions button
-    // (job 488) and /decisions both come here so the two cannot drift.
-    private void ShowDecisions() => ShowDecisions(string.Empty);
+    // (job 488) and /decisions both come here so the two cannot drift. Job 804: it is a page of its own in place of the
+    // note area (Page.Decisions); it keeps the note it was opened over and the column's scroll top, and starts at the
+    // top. Asked again while shown, it only changes the tag.
+    private Task ShowDecisions() => ShowDecisions(string.Empty);
 
-    private void ShowDecisions(string tag)
+    private async Task ShowDecisions(string tag)
     {
         CloseJournal();
+        if (page != Page.Decisions)
+        {
+            NoteTrail.Target? note = openName is { } name ? TrailEntry(name) : null;
+            double? scroll = note is not null && page == Page.None ? await RegionScrollTop() : null;
+            if (disposed)
+            {
+                return;
+            }
+
+            OpenPage(Page.Decisions);
+            decisionsOrigin = (note, scroll);
+        }
+
         decisionsShown = tag;
         ShowStatus(string.Empty, string.Empty);
+        await SetRegionScroll(0);
+    }
+
+    // Job 804: Back from a note opened from the Decisions view shows the view again, with its tag and the note it was
+    // first opened over.
+    private async Task ReopenDecisions((string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin) back)
+    {
+        CloseJournal();
+        OpenPage(Page.Decisions);
+        decisionsShown = back.Tag;
+        decisionsOrigin = back.Origin;
+        ShowStatus(string.Empty, string.Empty);
+        await SetRegionScroll(0);
+    }
+
+    // Job 804: Close (and Back) on the Decisions view shows the note it was opened over at the scroll place it had.
+    // When that note is still the open one, its editor stays as it is; another open note is saved first, or the discard
+    // dialog asks, as for Back. With no such note (none was open, or it was deleted) no note is open afterwards.
+    private async Task CloseDecisions()
+    {
+        if (page != Page.Decisions || StepBlocked)
+        {
+            return;
+        }
+
+        string? origin = decisionsOrigin.Note is { } note && NoteExists(note.Name) ? note.Name : null;
+        if (string.Equals(origin, openName, StringComparison.Ordinal))
+        {
+            double? scroll = origin is null ? null : decisionsOrigin.Scroll;
+            page = Page.None;
+            decisionsShown = null;
+            decisionsOrigin = default;
+            regionScroll = scroll;
+            return;
+        }
+
+        if (await KeptUnsaved())
+        {
+            pendingNote = default;
+            pendingHeading = null;
+            pendingDecision = null;
+            pendingLine = null;
+            pendingPerson = null;
+            pendingLink = null;
+            pendingToday = false;
+            pendingPickedDay = null;
+            pendingBriefing = false;
+            pendingMeeting = null;
+            pendingAppointment = null;
+            pendingSearchBack = null;
+            pendingDecisionsBack = null;
+            pendingStep = null;
+            pendingDecisionsReturn = true;
+            discarding = true;
+            return;
+        }
+
+        ReturnFromDecisions();
+    }
+
+    // Shows the Decisions view's origin note as a Back step (the trail moves to its entry) at its scroll place, or no
+    // note when there is none.
+    private void ReturnFromDecisions()
+    {
+        (NoteTrail.Target? note, double? scroll) = decisionsOrigin;
+        if (note is null || !NoteExists(note.Name))
+        {
+            ShowNote(null);
+            return;
+        }
+
+        ShowStep(note);
+        openScrollTop = scroll;
+    }
+
+    // A note (label, headline or note button) opened from the Decisions view: Back from it shows the view again.
+    private Task OpenFromDecisions(string name) => OpenFromDecisions(name, null);
+
+    private Task OpenDecisionFromDecisions((string Name, string Decision) target) => OpenFromDecisions(target.Name, target.Decision);
+
+    private async Task OpenFromDecisions(string name, string? decision)
+    {
+        pendingDecisionsBack = (name, decisionsShown ?? string.Empty, decisionsOrigin);
+        await RequestOpen(name, null, decision);
+        if (!discarding)
+        {
+            pendingDecisionsBack = null;
+        }
+    }
+
+    // The trail entry of the open note: the current one when it is that note, else one no step can move to (ShowStep
+    // then adds the note as a new entry).
+    private NoteTrail.Target TrailEntry(string name) =>
+        trail.Current is { } current && string.Equals(current.Name, name, StringComparison.Ordinal)
+            ? current
+            : new NoteTrail.Target(-1, name);
+
+    // The middle column's scroll top, or null when the page could not tell.
+    private async Task<double?> RegionScrollTop()
+    {
+        try
+        {
+            return await ThemeInterop.RegionScrollTopAsync(region);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return null;
+        }
+    }
+
+    // Scrolls the middle column to top; a page that is gone stays where it is.
+    private async Task SetRegionScroll(double top)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            await ThemeInterop.SetRegionScrollTopAsync(region, top);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The column stays where it is.
+        }
     }
 
     private void CloseSimilar() => similarShown = false;
@@ -941,8 +1104,8 @@ else
         tagShown = null;
     }
 
-    // Triage, People, Tags, Settings and Search are pages: one at a time, in place of the note area. Any page, or
-    // going back to the note, ends Back to search.
+    // Triage, People, Tags, Settings, Search and Decisions (job 804) are pages: one at a time, in place of the note
+    // area. Any page, or going back to the note, ends Back to search and the Decisions view's Back (job 804).
     private void OpenPage(Page next)
     {
         CloseJournal();
@@ -957,7 +1120,14 @@ else
             searchFocus = null;
         }
 
+        if (page == Page.Decisions && next != Page.Decisions)
+        {
+            decisionsShown = null;
+            decisionsOrigin = default;
+        }
+
         searchBack = null;
+        decisionsBack = null;
         page = next;
     }
 
@@ -1701,6 +1871,13 @@ else
                 searchFocus = null;
             }
 
+            // Job 804: the Decisions view closes too; a click in it marks the note for its Back, any other open ends that.
+            decisionsShown = null;
+            decisionsOrigin = default;
+            decisionsBack = pendingDecisionsBack is { } fromDecisions && string.Equals(fromDecisions.Note, name, StringComparison.Ordinal)
+                ? fromDecisions
+                : null;
+            pendingDecisionsBack = null;
             page = Page.None;
             reviewShown = false;
             if (heading is not null && editor is not null)
@@ -1757,13 +1934,44 @@ else
 
     // Job 582: Back and Forward (the top bar's buttons, the mouse's side buttons) step through the notes opened in this
     // session, skipping notes that no longer exist; unsaved changes are saved first, or the discard dialog asks.
-    private Task GoBack() => Step(trail.BackTarget(NoteExists));
+    // Job 804: while the Decisions view is shown, Back closes it (back to the note it was opened over); from a note
+    // opened from the view, Back shows the view again.
+    private Task GoBack()
+    {
+        if (StepBlocked)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (page == Page.Decisions)
+        {
+            return CloseDecisions();
+        }
+
+        if (DecisionsBackShown is { } back)
+        {
+            return ReopenDecisions(back);
+        }
+
+        return Step(trail.BackTarget(NoteExists));
+    }
+
+    // Back is enabled while it does something: the Decisions view is shown, the open note came from it, or the trail
+    // has an earlier note.
+    private bool CanGoBack => page == Page.Decisions || DecisionsBackShown is not null || trail.BackTarget(NoteExists) is not null;
+
+    // The open note's Decisions view Back, while that note shows with no page over it.
+    private (string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin)? DecisionsBackShown =>
+        page == Page.None && decisionsBack is { } back && string.Equals(back.Note, openName, StringComparison.Ordinal) ? back : null;
+
+    // While a dialog asks, an action runs or the palette or switcher is open, Back and Forward do nothing.
+    private bool StepBlocked => running || discarding || deleting || marking || unsealing || sharing || paletteOpen || switcherOpen;
 
     private Task GoForward() => Step(trail.ForwardTarget(NoteExists));
 
     private async Task Step(NoteTrail.Target? target)
     {
-        if (target is null || running || discarding || deleting || marking || unsealing || sharing || paletteOpen || switcherOpen)
+        if (target is null || StepBlocked)
         {
             return;
         }
@@ -1782,6 +1990,8 @@ else
             pendingMeeting = null;
             pendingAppointment = null;
             pendingSearchBack = null;
+            pendingDecisionsBack = null;
+            pendingDecisionsReturn = false;
             pendingStep = target;
             discarding = true;
             return;
@@ -1802,6 +2012,17 @@ else
         {
             showingStep = null;
         }
+    }
+
+    // Job 804: the Decisions view's Back after the open note oldName was renamed or moved to newName: its note and
+    // origin follow, as the trail's entries do.
+    private static (string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin) RenamedBack(
+        (string Note, string Tag, (NoteTrail.Target? Note, double? Scroll) Origin) back, string oldName, string newName)
+    {
+        NoteTrail.Target? origin = back.Origin.Note is { } note
+            ? new NoteTrail.Target(note.Index, NoteTrail.RenamedName(note.Name, oldName, newName))
+            : null;
+        return (NoteTrail.RenamedName(back.Note, oldName, newName), back.Tag, (origin, back.Origin.Scroll));
     }
 
     // A mouse button released anywhere in the layout: button 3 (the side "back" button) is Back, 4 is Forward. Their
@@ -2067,6 +2288,13 @@ else
             return;
         }
 
+        if (pendingDecisionsReturn)
+        {
+            pendingDecisionsReturn = false;
+            ReturnFromDecisions();
+            return;
+        }
+
         if (pendingStep is { } step)
         {
             pendingStep = null;
@@ -2119,6 +2347,8 @@ else
         pendingMeeting = null;
         pendingAppointment = null;
         pendingSearchBack = null;
+        pendingDecisionsBack = null;
+        pendingDecisionsReturn = false;
         pendingStep = null;
     }
 
@@ -2182,6 +2412,7 @@ else
             if (!record && before.Name is { } oldName)
             {
                 trail.Renamed(oldName, name);
+                decisionsBack = decisionsBack is { } kept ? RenamedBack(kept, oldName, name) : null;
             }
             else if (showingStep is not { } step || !string.Equals(step.Name, name, StringComparison.Ordinal) || !trail.MoveTo(step))
             {
@@ -2227,7 +2458,18 @@ else
             ? fromSearch
             : null;
         pendingSearchBack = null;
+        // Job 804: a note opened from the Decisions view keeps its Back to the view (also across a rename or move);
+        // any other open, a step or no note ends it, and the view itself closes.
+        decisionsBack = pendingDecisionsBack is { } fromDecisions && string.Equals(fromDecisions.Note, name, StringComparison.Ordinal)
+            ? fromDecisions
+            : !record && name is not null && decisionsBack is { } renamed && string.Equals(renamed.Note, name, StringComparison.Ordinal)
+                ? renamed
+                : null;
+        pendingDecisionsBack = null;
+        pendingDecisionsReturn = false;
         decisionsShown = null;
+        decisionsOrigin = default;
+        openScrollTop = null;
         similarShown = false;
         renaming = false;
         subpaging = false;
@@ -2313,7 +2555,7 @@ else
             case "/decisions":
                 // Every note's #!d decisions, or those of the notes with a tag: /decisions #work. Read only;
                 // DecisionsPanel shows the usage line for an invalid tag.
-                ShowDecisions(rest);
+                await ShowDecisions(rest);
                 break;
             case "/similar":
                 // Pairs of notes that look like duplicates (job 268). Read only until a Keep button is confirmed.

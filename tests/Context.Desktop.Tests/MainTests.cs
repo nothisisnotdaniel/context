@@ -4165,6 +4165,277 @@ public sealed class MainTests : IDisposable
         Assert.Contains("!d keep it\n", File.ReadAllText(Path.Combine(data.Root, "inbox.md")), StringComparison.Ordinal);
     }
 
+    // ---- 804: the Decisions view is its own page in the middle column ----
+
+    private const string AnnaNote = "2026-11-10 Anna";
+
+    // Writes Plan (no decision), Other and Anna (tagged #work, numbered decision ab12-7) in a numbered folder.
+    private void WriteDecisionNotes()
+    {
+        data.WriteDecisionFolder();
+        data.WriteNote("Plan", "# Plan\n\nSome text\n");
+        data.WriteNote("Other", "# Other\n");
+        data.WriteNote(AnnaNote, $"# Anna\n#work\n{DesktopFixture.DecisionFolderLine}\n\n!d ab12-7 ship it\n");
+    }
+
+    // Clicks selector once the page's own reloads are settled.
+    private async Task ClickSettled(IRenderedComponent<Main> cut, string selector)
+    {
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        await StaleClick.ClickAsync(cut, selector);
+    }
+
+    // Waits until the Decisions view shows its rows under heading, in place of the note area.
+    private static void WaitForDecisionsView(IRenderedComponent<Main> cut, string heading)
+    {
+        cut.WaitForAssertion(() => Assert.Equal(heading, cut.Find(".decisions-panel h2").TextContent), Wait);
+        cut.WaitForAssertion(
+            () => Assert.DoesNotContain("Loading…", cut.Find(".decisions-panel").TextContent, StringComparison.Ordinal), Wait);
+        cut.WaitForAssertion(() => Assert.True(cut.Find(".note-area").HasAttribute("hidden")), Wait);
+    }
+
+    // Waits until name is the shown note (the editor mounted mountsAfter times in all, ready, its panels loaded) and no
+    // Decisions view is shown.
+    private static void WaitForShownNote(IRenderedComponent<Main> cut, EditorJs js, string name, int mountsAfter)
+    {
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".decisions-panel")), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(mountsAfter, js.Calls("ContextEditor.mount").Count), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(name, cut.Find(".note-title").GetAttribute("title")), Wait);
+        cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
+        cut.WaitForAssertion(
+            () =>
+            {
+                IReadOnlyList<IElement> links = cut.FindAll(".links-panel");
+                Assert.NotEmpty(links);
+                Assert.All(links, p => Assert.DoesNotContain("Loading…", p.TextContent, StringComparison.Ordinal));
+            },
+            Wait);
+        Assert.False(cut.Find(".note-area").HasAttribute("hidden"));
+    }
+
+    // 804 AC-1, AC-6: the Decisions icon opens the view in the middle column in place of the note area, at the top of
+    // the column; both sidebars stay as they were (the left one collapsed or not). /decisions #work opens the same view.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DecisionsView_Icon_FillsMiddleColumn_SidebarsStay(bool leftCollapsed)
+    {
+        WriteDecisionNotes();
+        data.WriteFile(SettingsStore.FileName, "{\"sidebars\":{\"left\":{\"width\":240,\"collapsed\":"
+            + (leftCollapsed ? "true" : "false") + "},\"right\":{\"width\":280,\"collapsed\":false}}}");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        cut.WaitForAssertion(() => Assert.Equal(leftCollapsed, cut.Find(".layout").ClassList.Contains("left-collapsed")), Wait);
+        await Open(cut, js, "Plan");
+        Task top = data.RegionScrolledTo(0);
+
+        await ClickSettled(cut, "button.decisions-open");
+
+        WaitForDecisionsView(cut, "Decisions");
+        await top.WaitAsync(Wait);
+        Assert.Single(cut.FindAll("main.current-region > section.page.decisions-panel"));
+        Assert.False(cut.Find("aside.notes-region").HasAttribute("hidden"));
+        Assert.False(cut.Find("aside.todos-region").HasAttribute("hidden"));
+        Assert.Equal(leftCollapsed, cut.Find("aside.notes-region .sidebar-panels").HasAttribute("hidden"));
+        Assert.Equal(leftCollapsed, cut.Find(".layout").ClassList.Contains("left-collapsed"));
+        Assert.False(cut.Find("aside.todos-region .sidebar-panels").HasAttribute("hidden"));
+        Assert.Equal("Plan", cut.Find(".note-title").GetAttribute("title"));
+
+        await RunPalette(cut, "/decisions #work");
+
+        WaitForDecisionsView(cut, "Decisions: #work");
+        Assert.Single(cut.FindAll(".decisions-panel"));
+    }
+
+    // 804 AC-2: a decision's label in the view opens its note at the decision paragraph and closes the view.
+    [Fact]
+    public async Task DecisionsView_DecisionClick_OpensNoteAtDecision_ClosesView()
+    {
+        WriteDecisionNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        js.HasDecision("ab12-7");
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        int mounts = js.Calls("ContextEditor.mount").Count;
+        await ClickSettled(cut, "button.decisions-open");
+        WaitForDecisionsView(cut, "Decisions");
+
+        await ClickSettled(cut, ".decisions-panel .decision-number button");
+
+        WaitForShownNote(cut, js, AnnaNote, mounts + 1);
+        cut.WaitForAssertion(() => Assert.Equal(["ab12-7"], js.DecisionJumps()), Wait);
+        Assert.Empty(cut.FindAll(".decisions-panel"));
+    }
+
+    // 804 AC-3, AC-7: Close (and Back) on the view shows the note it was opened over at its scroll place; the editor
+    // stays mounted. Back is enabled while the view is open, even with one note in the trail.
+    [Theory]
+    [InlineData(".decisions-panel button.close")]
+    [InlineData("button.note-back")]
+    public async Task DecisionsView_Close_RestoresNoteAtScrollPlace(string selector)
+    {
+        WriteDecisionNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        // After the render: the fixture plans regionScrollTop (0) when it builds the state, and the latest plan answers.
+        js.SetRegionScrollTop(420);
+        await Open(cut, js, "Plan");
+        int mounts = js.Calls("ContextEditor.mount").Count;
+        Assert.True(cut.Find("button.note-back").HasAttribute("disabled"));
+        await ClickSettled(cut, "button.decisions-open");
+        WaitForDecisionsView(cut, "Decisions");
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.note-back").HasAttribute("disabled")), Wait);
+        Task restored = data.RegionScrolledTo(420);
+
+        await ClickSettled(cut, selector);
+
+        await restored.WaitAsync(Wait);
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".decisions-panel")), Wait);
+        Assert.False(cut.Find(".note-area").HasAttribute("hidden"));
+        Assert.Equal("Plan", cut.Find(".note-title").GetAttribute("title"));
+        Assert.Equal(mounts, js.Calls("ContextEditor.mount").Count);
+        Assert.Equal(420, data.RegionScrolls()[^1]);
+        Assert.Equal(420, js.RegionScrolls()[^1]);
+    }
+
+    // 804 AC-4, AC-7: Back from a note opened from the view shows the view again with the same tag; Back from that list
+    // shows the note the view was opened over, mounted again at its scroll place, with the trail moved to it so Forward
+    // reaches the note opened from the list.
+    [Fact]
+    public async Task DecisionsView_Back_ListThenOriginNote_ForwardReachesOpened()
+    {
+        WriteDecisionNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        js.HasDecision("ab12-7");
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        // After the render: the fixture plans regionScrollTop (0) when it builds the state, and the latest plan answers.
+        js.SetRegionScrollTop(420);
+        await Open(cut, js, "Plan");
+        int mounts = js.Calls("ContextEditor.mount").Count;
+        await RunPalette(cut, "/decisions #work");
+        WaitForDecisionsView(cut, "Decisions: #work");
+        await ClickSettled(cut, ".decisions-panel .decision-number button");
+        WaitForShownNote(cut, js, AnnaNote, mounts + 1);
+
+        await ClickSettled(cut, "button.note-back");
+
+        WaitForDecisionsView(cut, "Decisions: #work");
+        Assert.Equal(AnnaNote, cut.Find(".note-title").GetAttribute("title"));
+        Assert.Equal(0, data.RegionScrolls()[^1]);
+        Task restored = data.RegionScrolledTo(420);
+
+        await ClickSettled(cut, "button.note-back");
+
+        WaitForShownNote(cut, js, "Plan", mounts + 2);
+        await restored.WaitAsync(Wait);
+        Assert.Equal(420, data.RegionScrolls()[^1]);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.note-forward").HasAttribute("disabled")), Wait);
+
+        await ClickSettled(cut, "button.note-forward");
+
+        WaitForShownNote(cut, js, AnnaNote, mounts + 3);
+    }
+
+    // 804 AC-7: the note button opens a note marked as opened from the view; opening a third note another way ends the
+    // mark, so Back then steps the trail (to that note) and never shows the view.
+    [Fact]
+    public async Task DecisionsView_OtherOpen_EndsBackToList()
+    {
+        WriteDecisionNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        int mounts = js.Calls("ContextEditor.mount").Count;
+        await ClickSettled(cut, "button.decisions-open");
+        WaitForDecisionsView(cut, "Decisions");
+        await ClickSettled(cut, ".decisions-panel .note-button");
+        WaitForShownNote(cut, js, AnnaNote, mounts + 1);
+
+        await Open(cut, js, "Other");
+        await ClickSettled(cut, "button.note-back");
+
+        WaitForShownNote(cut, js, AnnaNote, mounts + 3);
+        await ClickSettled(cut, "button.note-back");
+        WaitForShownNote(cut, js, "Plan", mounts + 4);
+        Assert.Empty(cut.FindAll(".decisions-panel"));
+    }
+
+    // 804 AC-5: every start begins with the view closed, also after a run that ended with it open.
+    [Fact]
+    public async Task DecisionsView_NewStart_BeginsClosed()
+    {
+        WriteDecisionNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await ClickSettled(cut, "button.decisions-open");
+        WaitForDecisionsView(cut, "Decisions");
+        await data.Bunit.DisposeComponentsAsync();
+
+        IRenderedComponent<Main> again = data.Bunit.Render<Main>();
+
+        again.WaitForAssertion(() => Assert.Single(again.FindAll(".layout")), Wait);
+        again.WaitForAssertion(() => Assert.DoesNotContain("Loading…", again.Find(".layout").TextContent, StringComparison.Ordinal), Wait);
+        Assert.Empty(again.FindAll(".decisions-panel"));
+        Assert.False(again.Find(".note-area").HasAttribute("hidden"));
+    }
+
+    // 804 AC-8: Back from the list to another note than the open one saves first; when that save fails the discard
+    // dialog asks, the view stays until it is confirmed, and Discard then shows the origin note.
+    [Fact]
+    public async Task DecisionsView_BackFromList_UnsavedChanges_AsksToDiscard()
+    {
+        WriteDecisionNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        int mounts = js.Calls("ContextEditor.mount").Count;
+        await ClickSettled(cut, "button.decisions-open");
+        WaitForDecisionsView(cut, "Decisions");
+        await ClickSettled(cut, ".decisions-panel .note-button");
+        WaitForShownNote(cut, js, AnnaNote, mounts + 1);
+        await ClickSettled(cut, "button.note-back");
+        WaitForDecisionsView(cut, "Decisions");
+        js.EditUnsavable("# Anna\n\nUnsaved\n");
+
+        await ClickSettled(cut, "button.note-back");
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            $"Discard changes to {AnnaNote}?", cut.Find("[role=dialog] .question").TextContent), Wait);
+        Assert.Single(cut.FindAll(".decisions-panel"));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        WaitForShownNote(cut, js, "Plan", mounts + 2);
+    }
+
+    // 804 AC-8: with no note open before, Close shows No note open., also after a note was opened from the view and Back
+    // showed the list again.
+    [Fact]
+    public async Task DecisionsView_NoNoteBefore_CloseShowsNoNote()
+    {
+        WriteDecisionNotes();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await ClickSettled(cut, "button.decisions-open");
+        WaitForDecisionsView(cut, "Decisions");
+
+        await ClickSettled(cut, ".decisions-panel button.close");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".decisions-panel")), Wait);
+        Assert.StartsWith("No note open.", cut.Find(".current-region p.no-note").TextContent, StringComparison.Ordinal);
+
+        await ClickSettled(cut, "button.decisions-open");
+        WaitForDecisionsView(cut, "Decisions");
+        await ClickSettled(cut, ".decisions-panel .note-button");
+        WaitForShownNote(cut, js, AnnaNote, 1);
+        await ClickSettled(cut, "button.note-back");
+        WaitForDecisionsView(cut, "Decisions");
+
+        await ClickSettled(cut, ".decisions-panel button.close");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".decisions-panel")), Wait);
+        Assert.StartsWith("No note open.", cut.Find(".current-region p.no-note").TextContent, StringComparison.Ordinal);
+    }
+
     // 169 AC-7: the palette lists /review with its description.
     [Fact]
     public void Palette_ListsReview()
