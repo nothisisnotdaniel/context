@@ -4,9 +4,10 @@
    first, each with its date, label (Decision 1234, Decision ab12-1234), note, people, headline, Copy reference and the
    other notes that hold a copy (Also in); the full paragraph unfolds below. Clicking the label or the headline opens the
    note at the decision, the note button at the top. It reads only (Copy reference writes the clipboard), and reloads
-   whenever the state changes. *@
+   whenever the state changes. Job 804: Main shows it as a page of its own in place of the note area (Page.Decisions);
+   Close shows the note it was opened over again. *@
 
-<section class="decisions-panel" aria-label="Decisions">
+<section class="page decisions-panel" aria-label="Decisions">
     <div class="panel-bar">
         <h2 class="cut" title="@Heading">@Heading</h2>
         <button type="button" class="close" @onclick="() => OnClose.InvokeAsync()">Close</button>

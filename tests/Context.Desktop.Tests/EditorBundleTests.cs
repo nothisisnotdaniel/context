@@ -783,7 +783,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     public void Sources_NeverSetLevelOne()
     {
         string folder = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor", "src");
-        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "linkify-off.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "schema.js", "sidebars.js", "table.js", "theme.js", "todomove.js", "view.js"];
+        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "linkify-off.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "region.js", "schema.js", "sidebars.js", "table.js", "theme.js", "todomove.js", "view.js"];
         Assert.Equal(files, Directory.EnumerateFiles(folder, "*.js").Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal).ToArray());
 
         foreach (string file in files)
@@ -2026,6 +2026,60 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     {
         Assert.Equal("\"function\"", bundle.Json("typeof ContextEditor.setSidebars"));
         Assert.Equal("true", bundle.Json("ContextEditor.setSidebars(240, 280) === undefined"));
+    }
+
+    // ---- 804: the middle column's scroll place ----
+
+    // 804 AC-9: setRegionScrollTop sets the scroll top of the .current-region around the element for a finite value of
+    // 0 or more and ignores NaN, Infinity, negative and non-number values.
+    [Theory]
+    [InlineData("420", "420")]
+    [InlineData("0", "0")]
+    [InlineData("12.5", "12.5")]
+    [InlineData("NaN", "7")]
+    [InlineData("Infinity", "7")]
+    [InlineData("-Infinity", "7")]
+    [InlineData("-1", "7")]
+    [InlineData("\"420\"", "7")]
+    [InlineData("undefined", "7")]
+    public void SetRegionScrollTop_SetsFiniteNonNegativeOnly(string top, string expected)
+    {
+        string json = bundle.Json($$"""
+            (() => {
+              const region = { scrollTop: 7 };
+              const inner = { closest: selector => selector === ".current-region" ? region : null };
+              ContextEditor.setRegionScrollTop(inner, {{top}});
+              return region.scrollTop;
+            })()
+            """);
+
+        Assert.Equal(expected, json);
+    }
+
+    // 804 AC-9: regionScrollTop reads the region around the element (or the element itself, as closest matches it) and
+    // returns 0 without a region, without closest, for no element and for a scroll top that is not a finite number.
+    [Theory]
+    [InlineData("{ closest: s => s === '.current-region' ? { scrollTop: 420 } : null }", "420")]
+    [InlineData("(() => { const self = { scrollTop: 33, closest: s => s === '.current-region' ? self : null }; return self; })()", "33")]
+    [InlineData("{ closest: () => null }", "0")]
+    [InlineData("{ scrollTop: 5 }", "0")]
+    [InlineData("null", "0")]
+    [InlineData("undefined", "0")]
+    [InlineData("{ closest: () => ({ scrollTop: NaN }) }", "0")]
+    [InlineData("{ closest: () => ({ scrollTop: -3 }) }", "0")]
+    public void RegionScrollTop_ZeroWithoutRegion(string element, string expected)
+    {
+        Assert.Equal(expected, bundle.Json($"ContextEditor.regionScrollTop({element})"));
+    }
+
+    // 804 AC-9: setRegionScrollTop without a region (no closest, no element) does nothing and doesn't throw.
+    [Fact]
+    public void SetRegionScrollTop_NoRegion_DoesNothing()
+    {
+        Assert.Equal("\"function\"", bundle.Json("typeof ContextEditor.setRegionScrollTop"));
+        Assert.Equal("true", bundle.Json("ContextEditor.setRegionScrollTop({ scrollTop: 1 }, 40) === undefined"));
+        Assert.Equal("true", bundle.Json("ContextEditor.setRegionScrollTop(null, 40) === undefined"));
+        Assert.Equal("true", bundle.Json("ContextEditor.setRegionScrollTop({ closest: () => null }, 40) === undefined"));
     }
 
     // 341 AC-8: dark when data-theme is dark, or when there is none and the system prefers dark; otherwise default.

@@ -67,19 +67,29 @@ internal sealed class NoteTrail
     /// </summary>
     public void Renamed(string oldName, string newName)
     {
-        string oldPrefix = oldName + "/";
         for (int i = 0; i < entries.Count; i++)
         {
-            if (string.Equals(entries[i], oldName, StringComparison.Ordinal))
-            {
-                entries[i] = newName;
-            }
-            else if (entries[i].StartsWith(oldPrefix, StringComparison.Ordinal))
-            {
-                entries[i] = newName + "/" + entries[i][oldPrefix.Length..];
-            }
+            entries[i] = RenamedName(entries[i], oldName, newName);
         }
     }
+
+    /// <summary>
+    /// <paramref name="name"/> after the note oldName was renamed or moved to newName: newName for oldName itself, the
+    /// new prefix for one of its subpages (<c>oldName/…</c>), else name as it is (job 804 shares it with the trail).
+    /// </summary>
+    internal static string RenamedName(string name, string oldName, string newName)
+    {
+        if (string.Equals(name, oldName, StringComparison.Ordinal))
+        {
+            return newName;
+        }
+
+        string oldPrefix = oldName + "/";
+        return name.StartsWith(oldPrefix, StringComparison.Ordinal) ? newName + "/" + name[oldPrefix.Length..] : name;
+    }
+
+    /// <summary>The current entry, or null while the trail is empty (job 804: the note the Decisions view opened over).</summary>
+    internal Target? Current => position < 0 ? null : new Target(position, entries[position]);
 
     private Target? Find(int step, Func<string, bool> exists)
     {

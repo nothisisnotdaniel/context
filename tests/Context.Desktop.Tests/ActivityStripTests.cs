@@ -224,8 +224,8 @@ public sealed class ActivityStripTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(page).TextContent, StringComparison.Ordinal), Wait);
         Assert.Single(cut.FindAll(page));
-        // The decisions overview shows above the note area (job 488); every other page replaces it.
-        Assert.Equal(button != "decisions-open", cut.Find(".note-area").HasAttribute("hidden"));
+        // Every page, the decisions view too (job 804), replaces the note area.
+        Assert.True(cut.Find(".note-area").HasAttribute("hidden"));
         Assert.Equal(collapsed, cut.Find(".layout").ClassList.Contains("left-collapsed"));
     }
 

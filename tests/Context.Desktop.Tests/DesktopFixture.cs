@@ -189,6 +189,43 @@ internal sealed class DesktopFixture : IDisposable
     public IReadOnlyList<(int Left, int Right)> Sidebars() =>
         JsCalls("ContextEditor.setSidebars").Select(i => ((int)i.Arguments[0]!, (int)i.Arguments[1]!)).ToList();
 
+    private readonly object regionGate = new object();
+    private readonly List<(double Top, TaskCompletionSource Done)> regionWaits = [];
+
+    /// <summary>
+    /// Job 804: completes at the next <c>ContextEditor.setRegionScrollTop</c> call with <paramref name="top"/> after this
+    /// call, so a test awaits a scroll Main or the editor makes off a render (await it with the class's Wait).
+    /// </summary>
+    public Task RegionScrolledTo(double top)
+    {
+        TaskCompletionSource done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (regionGate)
+        {
+            regionWaits.Add((top, done));
+        }
+
+        return done.Task;
+    }
+
+    /// <summary>The scroll tops passed to <c>ContextEditor.setRegionScrollTop</c> so far, in order (job 804).</summary>
+    public IReadOnlyList<double> RegionScrolls() =>
+        JsCalls("ContextEditor.setRegionScrollTop").Select(i => (double)i.Arguments[1]!).ToList();
+
+    private void RegionScrolled(double top)
+    {
+        List<TaskCompletionSource> done = [];
+        lock (regionGate)
+        {
+            done.AddRange(regionWaits.Where(w => w.Top == top).Select(w => w.Done));
+            regionWaits.RemoveAll(w => w.Top == top);
+        }
+
+        foreach (TaskCompletionSource wait in done)
+        {
+            wait.TrySetResult();
+        }
+    }
+
     public DesktopActions? Actions { get; private set; }
 
     /// <summary>The note store the state and the actions share (set by <see cref="CreateState"/>).</summary>
@@ -362,6 +399,14 @@ internal sealed class DesktopFixture : IDisposable
         Bunit.JSInterop.SetupVoid("ContextEditor.setSidebars", _ =>
         {
             SidebarsSet.Release();
+            return true;
+        }).SetVoidResult();
+        // Job 804: Main reads and sets the middle column's scroll top around the Decisions view; the column is at 0
+        // unless a test's EditorJs says otherwise, and each set completes the waits RegionScrolledTo handed out.
+        Bunit.JSInterop.Setup<double>("ContextEditor.regionScrollTop", _ => true).SetResult(0);
+        Bunit.JSInterop.SetupVoid("ContextEditor.setRegionScrollTop", i =>
+        {
+            RegionScrolled((double)i.Arguments[1]!);
             return true;
         }).SetVoidResult();
         Bunit.Services.AddSingleton<IFileDialog>(Dialog);
