@@ -30,8 +30,15 @@ if (typeof globalThis.addEventListener === "function") {
   });
   globalThis.addEventListener("contextmenu", event => {
     const target = event.target;
-    if (target && typeof target.closest === "function" && target.closest('input, [contenteditable="true"]') !== null) {
-      return;
+    if (target && typeof target.closest === "function") {
+      // Job 801: an input or text area, or editable editor text, keeps the native menu; a non-editable node
+      // inside the editor (a tag or note-link chip) does not.
+      if (target.closest("input, textarea") !== null) {
+        return;
+      }
+      if (target.closest('[contenteditable="false"]') === null && target.closest('[contenteditable="true"]') !== null) {
+        return;
+      }
     }
     event.preventDefault();
   });
