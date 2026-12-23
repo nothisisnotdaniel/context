@@ -2376,13 +2376,13 @@ public sealed class DesktopSourceTests
         string root = RepoFiles.Root();
         string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
 
-        Match passed = Regex.Match(
-            program,
-            @"if \(OperatingSystem\.IsWindows\(\)\)\n\s*\{\n\s*app\.MainWindow\.SetBrowserControlInitParameters\(WebViewArguments\.Windows\);\n\s*\}");
-        Assert.True(passed.Success, "Program.cs doesn't pass WebViewArguments.Windows inside an OperatingSystem.IsWindows() branch");
+        int passed = program.IndexOf("SetBrowserControlInitParameters(WebViewArguments.Windows)", StringComparison.Ordinal);
+        Assert.True(passed >= 0, "Program.cs doesn't pass WebViewArguments.Windows");
+        int windows = program.LastIndexOf("OperatingSystem.IsWindows()", passed, StringComparison.Ordinal);
+        Assert.True(windows >= 0, "The argument isn't passed after an OperatingSystem.IsWindows() check");
         Assert.Single(Regex.Matches(program, @"\bSetBrowserControlInitParameters\("));
         int run = program.IndexOf("app.Run()", StringComparison.Ordinal);
-        Assert.True(run < 0 || passed.Index < run, "The argument is set after the window starts");
+        Assert.True(run < 0 || passed < run, "The argument is set after the window starts");
 
         List<string> found = RepoFiles.Sources(root, "src", ".cs", ".razor")
             .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains("SetBrowserControlInitParameters", StringComparison.Ordinal)

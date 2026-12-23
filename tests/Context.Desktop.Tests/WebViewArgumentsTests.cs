@@ -9,8 +9,5 @@ public sealed class WebViewArgumentsTests
     public void Windows_TurnsOffOnlyTheSandboxedFrameProcess()
     {
         Assert.Equal("--disable-features=IsolateSandboxedIframes", WebViewArguments.Windows);
-        Assert.DoesNotContain("web-security", WebViewArguments.Windows, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("file-access", WebViewArguments.Windows, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("http", WebViewArguments.Windows, StringComparison.OrdinalIgnoreCase);
     }
 }
