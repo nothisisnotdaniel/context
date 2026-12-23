@@ -180,17 +180,25 @@ public sealed partial class PackageLockTests : IDisposable
     [Fact]
     public void ReleaseYml_PublishesTheExpectedRids()
     {
-        Assert.Equal(["osx-arm64", "osx-x64", "win-x64"], PublishedRids());
+        // Job 838: the desktop for macOS and Windows, the command-line tool for four Linux RIDs.
+        Assert.Equal(
+            ["linux-arm64", "linux-musl-arm64", "linux-musl-x64", "linux-x64", "osx-arm64", "osx-x64", "win-x64"],
+            PublishedRids());
+        Assert.Equal(["osx-arm64", "osx-x64", "win-x64"], PublishedRids("src/Context.Desktop"));
+        Assert.Equal(["linux-arm64", "linux-musl-arm64", "linux-musl-x64", "linux-x64"], PublishedRids("src/Context"));
     }
 
-    // AC-5
+    // AC-5; job 838 AC-8: each published project declares the RIDs release.yml publishes it for, and Core, which both
+    // reference, declares all of them (the desktop never gets a Linux RID).
     [Theory]
-    [InlineData("src/Context.Core/Context.Core.csproj")]
-    [InlineData("src/Context.Desktop/Context.Desktop.csproj")]
-    public void PublishedProjects_DeclareTheReleaseRids_AndLockThem(string relativePath)
+    [InlineData("src/Context.Core/Context.Core.csproj", null)]
+    [InlineData("src/Context.Desktop/Context.Desktop.csproj", "src/Context.Desktop")]
+    [InlineData("src/Context/Context.csproj", "src/Context")]
+    public void PublishedProjects_DeclareTheReleaseRids_AndLockThem(string relativePath, string? publishedProject)
     {
         string project = Path.Combine(RepoRoot(), relativePath);
-        string[] published = PublishedRids();
+        string[] published = PublishedRids(publishedProject);
+        Assert.NotEmpty(published);
 
         XElement element = Assert.Single(XDocument.Load(project).Descendants("RuntimeIdentifiers"));
         string[] declared = [.. element.Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -397,10 +405,11 @@ public sealed partial class PackageLockTests : IDisposable
             .Any(code => string.Equals(code, "NU1903", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// The RIDs of every <c>dotnet publish -r</c> in <c>release.yml</c>, sorted; <c>-r "$RID"</c> takes the list of the
-    /// enclosing <c>for RID in ...; do</c> loop (a <c>done</c> line ends it).
+    /// The RIDs of every <c>dotnet publish -r</c> in <c>release.yml</c> (only those of <paramref name="project"/>, the
+    /// path after <c>dotnet publish</c>, when given), sorted; <c>-r "$RID"</c> takes the list of the enclosing
+    /// <c>for RID in ...; do</c> loop (a <c>done</c> line ends it).
     /// </summary>
-    private static string[] PublishedRids()
+    private static string[] PublishedRids(string? project = null)
     {
         string[] lines = Workflow("release.yml").Split('\n');
         SortedSet<string> rids = new(StringComparer.Ordinal);
@@ -419,6 +428,13 @@ public sealed partial class PackageLockTests : IDisposable
             }
 
             if (!line.Contains("dotnet publish", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            Match target = PublishProject().Match(line);
+            Assert.True(target.Success, "dotnet publish without a project: " + line.Trim());
+            if (project is not null && target.Groups[1].Value != project)
             {
                 continue;
             }
@@ -481,6 +497,9 @@ public sealed partial class PackageLockTests : IDisposable
 
     [GeneratedRegex(@"\s-r\s+(""[^""]+""|\S+)")]
     private static partial Regex PublishRid();
+
+    [GeneratedRegex(@"dotnet publish (\S+)")]
+    private static partial Regex PublishProject();
 
     [GeneratedRegex(@"\bCI\s*:")]
     private static partial Regex CiEnvKey();

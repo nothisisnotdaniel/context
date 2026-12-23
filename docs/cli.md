@@ -140,3 +140,31 @@ Read this before you change a `context` command, its output, its exit codes or i
     it to open the page.` (exit 1, no page, no request, the desktop app not started).
     Under it every file the run writes gets the umask's mode, so on a machine with other local accounts they can read
     the notes and settings (a calendar feed URL too) unless the folder itself is closed, for example by a `0700` parent.
+
+## Running in a container
+
+- **Linux tool (job 838):** every release has `context-<version>-linux-x64.tar.gz`, `-linux-arm64`, `-linux-musl-x64`
+  and `-linux-musl-arm64` (see [release.md](release.md)), each holding one self-contained, single-file `context`
+  binary: no .NET in the image. The desktop app stays macOS and Windows only, so `item <n> --open` there is `Can't
+  start the desktop app.` (exit 1), and sealed `.ctxs` notes stay locked (`notes` lists them, no command reads them).
+  A short Dockerfile on the Debian-based .NET base image, which has the native libraries .NET needs:
+
+  ```dockerfile
+  FROM mcr.microsoft.com/dotnet/runtime-deps:10.0
+  RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+  ADD context-<version>-linux-x64.tar.gz /usr/local/bin/
+  ENTRYPOINT ["context"]
+  ```
+
+  Run it with the data folder mounted and `CONTEXT_HOME` pointing at it (see **App folder** above):
+
+  ```sh
+  docker run --rm -v "$HOME/context-data:/data" -e CONTEXT_HOME=/data context-cli notes
+  ```
+
+  History needs git in the image: `item <n>`'s `Commits` section (and the MCP item tool's) reads the repository
+  folders with `git log`, so without `git` it is `Can't run git.` (exit 1), and the repositories must be mounted
+  too. The single file unpacks its native SQLite
+  library on its first run under `$DOTNET_BUNDLE_EXTRACT_BASE_DIR` (default `$HOME/.net`), so that folder must be
+  writable for the container's user. On Alpine or another musl image use the `-linux-musl-x64` or `-linux-musl-arm64`
+  archive (and `apk add git`); use `-linux-arm64` on an ARM host such as an Apple silicon Mac.

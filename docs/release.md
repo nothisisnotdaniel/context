@@ -13,9 +13,14 @@ Read this before you change a workflow, a package or lock file, the strong-name 
 ## Package lock files
 
 - **Package lock files:** every project commits its `packages.lock.json` (`RestorePackagesWithLockFile` in
-  `Directory.Build.props`; direct and transitive packages with their `contentHash`; `Context.Core` and
-  `Context.Desktop` list `RuntimeIdentifiers` `osx-arm64;osx-x64;win-x64`, the RIDs `release.yml` publishes, so the
-  lock files hold those runtime sections too). On GitHub Actions (`CI=true`) every restore runs locked
+  `Directory.Build.props`; direct and transitive packages with their `contentHash`; each published project lists
+  the RIDs `release.yml` publishes it for as `RuntimeIdentifiers`, so the lock files hold those runtime sections
+  too: `Context.Desktop` `osx-arm64;osx-x64;win-x64`, `Context` (job 838) `linux-x64;linux-arm64;linux-musl-x64;
+  linux-musl-arm64`, and `Context.Core`, which both reference, all seven). `Context.csproj` sets its RIDs only for a
+  restore or a RID-specific build (`'$(MSBuildIsRestoring)' == 'true' Or '$(RuntimeIdentifier)' != ''`): with them
+  set, .NET 10 would pack RID-specific tool packages and leave the implementation out of `Context.<version>.nupkg`.
+  `Context` and `Context.Core` set `EnableSingleFileAnalyzer` to `false`: the Linux single-file publish would
+  otherwise add the SDK's ILLink package to the restore, which the lock files don't hold. On GitHub Actions (`CI=true`) every restore runs locked
   (`RestoreLockedMode`), so a lock file that doesn't match fails CI and the release; locally restores update them.
   A package change has to commit the updated lock files (run `dotnet restore`). `PackageLockTests.cs` checks them.
 - **Security pin (job 591):** NuGetAudit stays on at its default level and no advisory is suppressed
@@ -106,7 +111,8 @@ Read this before you change a workflow, a package or lock file, the strong-name 
   carriage return before anything is written to `$GITHUB_ENV`/`$GITHUB_OUTPUT`. The root `nuget.config` has
   `<clear />`, the one source `nuget.org` and a `packageSourceMapping` of `*` to it (a second source needs its own
   patterns). Steps of `release`: check out, set up .NET, Version, `dotnet test -c Release`,
-  `dotnet pack src/Context -c Release -p:Version="$VERSION"`, smoke check, create the GitHub release (notes start
+  `dotnet pack src/Context -c Release -p:Version="$VERSION"`, smoke check, `Publish Linux tools`, `Smoke check the
+  Linux tool` (job 838, see What ships), create the GitHub release (notes start
   with the output of `.github/scripts/release-notes.sh <macos>`, written to `$RUNNER_TEMP/release-notes.md`: how to
   open the desktop builds), created with `--draft`. Before the create, stale-draft deletion: the step lists the drafts
   of this exact tag (`gh api "repos/$GITHUB_REPOSITORY/releases" --paginate`, jq `select(.draft == true and .tag_name
@@ -117,7 +123,7 @@ Read this before you change a workflow, a package or lock file, the strong-name 
     out, the version re-check, `Publish GitHub release`, `Prune old prereleases`. The publish step reads the release
     once (`sh .github/scripts/gh-retry.sh release view "$TAG" --json isDraft,targetCommitish,assets`, counting only assets whose `state` is
     `uploaded`) and fails, publishing nothing, unless it is
-    a draft whose `targetCommitish` is the release's commit and that holds `Context.<version>.nupkg`, both macOS zips,
+    a draft whose `targetCommitish` is the release's commit and that holds `Context.<version>.nupkg`, the four Linux archives, both macOS zips,
     the Windows `Setup.exe`, this version's full `.nupkg` and `releases.<channel>.json`. Then the tag check: `git ls-remote` of `refs/tags/$TAG` (the token only through `gh auth
     git-credential` as the credential helper, never in argv); when the tag exists and its commit (the peeled `^{}` one
     when present) is not the draft's, it prints `Tag <tag> points at <sha>, not at <target>; nothing is published` and
@@ -148,15 +154,23 @@ Read this before you change a workflow, a package or lock file, the strong-name 
     tag starts no release. The version is checked against SemVer
     in the Version step and again by the `ValidateVersion` target in `Context.csproj` (`<Version>0.1.0</Version>` there
     is only the local default).
-  - **What ships:** on every release, three things. (1) The command-line tool as the .NET tool package
+  - **What ships:** on every release, four things. (1) The command-line tool as the .NET tool package
     `Context.<version>.nupkg` (`PackAsTool`, command `context`, written to the ignored `nupkg/` folder). The smoke
     check installs it from a throwaway nuget.config that knows only the local folder, requires
     `context --version` to print `Context <version>`, and runs `context tags` on a fresh data folder so a missing
-    SQLite native library fails the release. Nothing goes to nuget.org. (2) The desktop app for macOS:
+    SQLite native library fails the release. Nothing goes to nuget.org. (2, job 838) The command-line tool for Linux
+    containers: `context-<version>-linux-x64.tar.gz`, `-linux-arm64`, `-linux-musl-x64` and `-linux-musl-arm64`
+    (`.tar.gz`), each holding only `context`, a self-contained, single-file, untrimmed binary (`dotnet publish
+    src/Context ... --self-contained -r <rid> -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+    -p:PublishTrimmed=false`, the published `Context` renamed to `context`). `Smoke check the Linux tool` fails unless
+    each archive lists exactly `context`, then runs the linux-x64 one on the runner: `context --version` must print
+    `Context <version>`, and on a fresh `CONTEXT_HOME` (`mktemp -d` under `$RUNNER_TEMP`) `new Smoke`, `notes` (must
+    list `Smoke`) and `tags` must exit 0 and leave `context.db`, so a missing e_sqlite3 library fails the release. The
+    other three are only built. Running them in a container: [cli.md](cli.md). (3) The desktop app for macOS:
     `Context-<version>-osx-arm64.zip` and `Context-<version>-osx-x64.zip`, each a `Context.app` built by
     `.github/scripts/macos-app.sh <publish-dir> <version> <out-dir>` (Info.plist + all published files in
     `Contents/MacOS/` + `Contents/Resources/Context.icns`, refusing a publish folder without `Assets/Context.icns`; it neither signs nor zips), then either ad-hoc signed (`codesign -s -`) and zipped with
-    `ditto`, or signed with a Developer ID and notarized (see Signing); the asset names are the same either way. (3) The desktop app for Windows, packed by `vpk` (`--packId ContextDesktop`, `--mainExe
+    `ditto`, or signed with a Developer ID and notarized (see Signing); the asset names are the same either way. (4) The desktop app for Windows, packed by `vpk` (`--packId ContextDesktop`, `--mainExe
     Context.Desktop.exe`): `Setup.exe`, the portable zip, this version's full `.nupkg`, a delta `.nupkg` when an
     earlier published release of the channel came down, and the feed
     files (`releases.<channel>.json`, `assets.<channel>.json`, `RELEASES*`); never a package of an older version.

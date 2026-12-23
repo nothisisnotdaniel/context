@@ -336,6 +336,34 @@ public sealed class CliTests : IDisposable
         Assert.Contains("the removed secret option is a usage error in any position", text, StringComparison.Ordinal);
     }
 
+    // 838 AC-4: docs/cli.md's container section has a Dockerfile, a docker run line that mounts the data folder through
+    // CONTEXT_HOME, and says that history needs git in the image.
+    [Fact]
+    public void CliDocs_HaveAContainerSection()
+    {
+        DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Context.slnx")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(dir);
+        string text = File.ReadAllText(Path.Combine(dir.FullName, "docs", "cli.md")).ReplaceLineEndings("\n");
+        int start = text.IndexOf("\n## Running in a container\n", StringComparison.Ordinal);
+        Assert.True(start >= 0, "docs/cli.md has no ## Running in a container section");
+        int end = text.IndexOf("\n## ", start + 1, StringComparison.Ordinal);
+        string section = end < 0 ? text[start..] : text[start..end];
+        string[] lines = [.. section.Split('\n').Select(line => line.Trim())];
+
+        Assert.Contains(lines, line => line.StartsWith("FROM ", StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.StartsWith("RUN ", StringComparison.Ordinal) && line.Contains(" git", StringComparison.Ordinal));
+        string run = Assert.Single(lines, line => line.StartsWith("docker run ", StringComparison.Ordinal));
+        Assert.Matches(@"-v ""?[^ :]+:/data""? ", run);
+        Assert.Contains("-e CONTEXT_HOME=/data", run, StringComparison.Ordinal);
+        Assert.Contains("History needs git in the image", section, StringComparison.Ordinal);
+        Assert.Contains("-linux-x64.tar.gz", section, StringComparison.Ordinal);
+    }
+
     // 686 AC-8: struck text (~~a~~) is shown as written; the command line keeps the tildes.
     [Fact]
     public void NoteShow_StrikethroughText_KeepsTheTildes()
@@ -1585,6 +1613,35 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, result.Code);
         Assert.Equal(["alpha\tlocked", "Beta", "Gamma\tlocked"], result.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries));
         Assert.Equal(string.Empty, result.Err);
+    }
+
+    // 838 AC-9: notes lists a sealed note without reading it: a .ctxs file nobody may read (mode 0 off Windows) is
+    // still listed as locked, and nothing asks for a key.
+    [Fact]
+    public void Notes_ListsAnUnreadableSealedNoteAsLocked_WithoutReadingIt()
+    {
+        WriteSealed("Plan");
+        string sealedFile = Path.Combine(root, "Plan.ctxs");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(sealedFile, UnixFileMode.None);
+        }
+
+        try
+        {
+            Result result = Run("notes");
+
+            Assert.Equal(0, result.Code);
+            Assert.Equal(["Plan\tlocked"], result.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+            Assert.Equal(string.Empty, result.Err);
+        }
+        finally
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(sealedFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+        }
     }
 
     // 136 AC-9: no command prints, exports or follows a sensitive note; each ends with exit 1 and one line.
