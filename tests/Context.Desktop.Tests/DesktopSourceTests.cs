@@ -2368,6 +2368,29 @@ public sealed class DesktopSourceTests
             found.Order(StringComparer.Ordinal));
     }
 
+    // 840 AC-1, AC-6: Program.cs hands WebView2 the frame argument once, inside an OperatingSystem.IsWindows() branch,
+    // so the macOS window set-up stays as it was; no other source passes browser start-up arguments.
+    [Fact]
+    public void Program_PassesTheFrameArgumentOnWindowsOnly()
+    {
+        string root = RepoFiles.Root();
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
+
+        Match passed = Regex.Match(
+            program,
+            @"if \(OperatingSystem\.IsWindows\(\)\)\n\s*\{\n\s*app\.MainWindow\.SetBrowserControlInitParameters\(WebViewArguments\.Windows\);\n\s*\}");
+        Assert.True(passed.Success, "Program.cs doesn't pass WebViewArguments.Windows inside an OperatingSystem.IsWindows() branch");
+        Assert.Single(Regex.Matches(program, @"\bSetBrowserControlInitParameters\("));
+        int run = program.IndexOf("app.Run()", StringComparison.Ordinal);
+        Assert.True(run < 0 || passed.Index < run, "The argument is set after the window starts");
+
+        List<string> found = RepoFiles.Sources(root, "src", ".cs", ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains("SetBrowserControlInitParameters", StringComparison.Ordinal)
+                || File.ReadAllText(Path.Combine(root, f)).Contains("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(new[] { ProgramFile }, found);
+    }
+
     // 334 AC-8: no test constructs the session end watcher or calls into it (it would make a user32 window), and the
     // job adds no package.
     [Fact]
