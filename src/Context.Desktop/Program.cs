@@ -249,6 +249,12 @@ internal static class Program
             .SetSize(1100, 750)
             .SetGrantBrowserPermissions(false)
             .SetDevToolsEnabled(DevTools);
+        // Job 840: on Windows the sandboxed Mermaid frame stays in the page's WebView2 process, so the app itself
+        // answers its mermaid-frame.js request (WebViewArguments); the macOS window passes no browser arguments.
+        if (OperatingSystem.IsWindows())
+        {
+            app.MainWindow.SetBrowserControlInitParameters(WebViewArguments.Windows);
+        }
         // Job 836: once the window exists, its smallest client area is 480 x 360 (WindowMinimum); a failure keeps the
         // system's minimum and never stops start-up.
         app.MainWindow.RegisterWindowCreatedHandler((_, _) => SetMinimumSize(app.MainWindow));
