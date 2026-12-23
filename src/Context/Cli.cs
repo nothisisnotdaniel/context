@@ -9,8 +9,9 @@ namespace Context;
 /// else <c>default</c>) and returns. Output is plain text: results on stdout, one error line on stderr. Exit codes:
 /// 0 success, 1 error, 2 usage error. It never reads the standard input or the environment itself (<c>Program.cs</c>
 /// passes <c>CONTEXT_GRAPH</c> and, job 834, <c>CONTEXT_HOME</c> with the current directory in) and never prompts;
-/// job 668: <c>mcp</c> hands the resolved graph to <see cref="Mcp"/>, which serves the MCP protocol over the standard input and output. This class writes through the
-/// given <see cref="TextWriter"/>s only, so it needs no terminal library.
+/// job 668: <c>mcp</c> hands the resolved graph to <see cref="Mcp"/>, which serves the MCP protocol over the
+/// standard input and output. This class writes through the given <see cref="TextWriter"/>s only, so it needs no
+/// terminal library.
 /// </summary>
 internal sealed class Cli
 {
