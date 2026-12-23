@@ -6,9 +6,14 @@ namespace Context;
 /// The one place Context creates files and folders in its data folder (job 274). Off Windows a new file is mode
 /// <c>0600</c> and a new folder (and every missing parent) <c>0700</c>, so other local accounts can't read the user's
 /// notes; on Windows the plain calls are used. Umask can only remove bits, so these modes hold under any umask.
+/// Job 834: inside a <see cref="SkipModes"/> scope (the command line under <c>CONTEXT_HOME</c>) no mode is set or
+/// checked: new files and folders get the umask's modes and existing ones keep theirs.
 /// </summary>
 internal static class PrivateFile
 {
+    // Job 834: set for the calling flow only (and the tasks it starts), so parallel work and later runs keep the modes.
+    private static readonly AsyncLocal<bool> Skipping = new AsyncLocal<bool>();
+
     /// <summary>Owner read and write: <c>0600</c>.</summary>
     internal const UnixFileMode FileBits = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
@@ -18,6 +23,22 @@ internal static class PrivateFile
     internal const UnixFileMode GroupOrOther =
         UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
         | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+
+    /// <summary>True while a <see cref="SkipModes"/> scope is open in the calling flow.</summary>
+    internal static bool ModesSkipped => Skipping.Value;
+
+    /// <summary>
+    /// Job 834: until the returned scope is disposed, the calling flow (and the tasks it starts) sets and checks no
+    /// mode: <see cref="OpenNew(string, FileShare)"/>, <see cref="OpenLock"/> and <see cref="Rewrite"/> pass no create
+    /// mode and set none, <see cref="CreateFolder"/> uses the umask's modes and <see cref="Tighten"/> does nothing.
+    /// Only the command line opens it, and only under <c>CONTEXT_HOME</c>. Disposing restores the earlier value.
+    /// </summary>
+    internal static IDisposable SkipModes()
+    {
+        bool earlier = Skipping.Value;
+        Skipping.Value = true;
+        return new SkipScope(earlier);
+    }
 
     /// <summary>
     /// Opens a new file at <paramref name="path"/> for writing (<see cref="FileMode.CreateNew"/>, no
@@ -46,7 +67,7 @@ internal static class PrivateFile
             Access = access,
             Share = share,
         };
-        if (!OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsWindows() && !Skipping.Value)
         {
             options.UnixCreateMode = FileBits;
         }
@@ -81,13 +102,14 @@ internal static class PrivateFile
             Access = FileAccess.Write,
             Share = FileShare.None,
         };
-        if (!OperatingSystem.IsWindows())
+        bool setsModes = !Skipping.Value;
+        if (!OperatingSystem.IsWindows() && setsModes)
         {
             options.UnixCreateMode = FileBits;
         }
 
         using FileStream stream = new FileStream(path, options);
-        if (!OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsWindows() && setsModes)
         {
             File.SetUnixFileMode(stream.SafeFileHandle, FileBits);
         }
@@ -101,7 +123,7 @@ internal static class PrivateFile
     /// </summary>
     internal static DirectoryInfo CreateFolder(string path)
     {
-        if (OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows() || Skipping.Value)
         {
             return Directory.CreateDirectory(path);
         }
@@ -129,7 +151,7 @@ internal static class PrivateFile
     /// </summary>
     internal static void Tighten(string path)
     {
-        if (OperatingSystem.IsWindows() || !File.Exists(path))
+        if (OperatingSystem.IsWindows() || Skipping.Value || !File.Exists(path))
         {
             return;
         }
@@ -137,6 +159,29 @@ internal static class PrivateFile
         if ((File.GetUnixFileMode(path) & GroupOrOther) != 0)
         {
             File.SetUnixFileMode(path, FileBits);
+        }
+    }
+
+    // Puts back the value SkipModes found, once.
+    private sealed class SkipScope : IDisposable
+    {
+        private readonly bool earlier;
+        private bool disposed;
+
+        public SkipScope(bool earlier)
+        {
+            this.earlier = earlier;
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            disposed = true;
+            Skipping.Value = earlier;
         }
     }
 }
