@@ -138,3 +138,5 @@ Read this before you change a `context` command, its output, its exit codes or i
     (no `chmod 700` refusal), which suits a shared or synced mount. Without `CONTEXT_HOME` every check and the
     `0600`/`0700` modes stay as above. `item <n> --open` under it is `The desktop app doesn't use CONTEXT_HOME. Unset
     it to open the page.` (exit 1, no page, no request, the desktop app not started).
+    Under it every file the run writes gets the umask's mode, so on a machine with other local accounts they can read
+    the notes and settings (a calendar feed URL too) unless the folder itself is closed, for example by a `0700` parent.

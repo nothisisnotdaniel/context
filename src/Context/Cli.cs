@@ -8,8 +8,8 @@ namespace Context;
 /// the chosen graph's data folder (job 666: <c>--graph</c>, else <see cref="GraphVariable"/>, else the saved choice,
 /// else <c>default</c>) and returns. Output is plain text: results on stdout, one error line on stderr. Exit codes:
 /// 0 success, 1 error, 2 usage error. It never reads the standard input or the environment itself (<c>Program.cs</c>
-/// passes <c>CONTEXT_GRAPH</c> and, job 834, <c>CONTEXT_HOME</c> with the current directory in) and never prompts; job 668: <c>mcp</c> hands the resolved graph to
-/// <see cref="Mcp"/>, which serves the MCP protocol over the standard input and output. This class writes through the
+/// passes <c>CONTEXT_GRAPH</c> and, job 834, <c>CONTEXT_HOME</c> with the current directory in) and never prompts;
+/// job 668: <c>mcp</c> hands the resolved graph to <see cref="Mcp"/>, which serves the MCP protocol over the standard input and output. This class writes through the
 /// given <see cref="TextWriter"/>s only, so it needs no terminal library.
 /// </summary>
 internal sealed class Cli
@@ -169,7 +169,10 @@ internal sealed class Cli
     /// </summary>
     internal string? HomeVariable { get; init; }
 
-    /// <summary>The current directory (job 834), passed in by <c>Program.cs</c>; a relative <see cref="HomeVariable"/> is resolved from it.</summary>
+    /// <summary>
+    /// The current directory (job 834), passed in by <c>Program.cs</c>; a relative <see cref="HomeVariable"/> is
+    /// resolved from it.
+    /// </summary>
     internal string? WorkingFolder { get; init; }
 
     /// <summary>
