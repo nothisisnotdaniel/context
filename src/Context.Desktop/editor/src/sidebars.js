@@ -54,3 +54,42 @@ export function splitBox() {
   const box = area.getBoundingClientRect();
   return [box.left, box.width];
 }
+
+// The narrow view (job 836): watchWidth reports the window's width in CSS pixels (rounded) to .NET once at start and
+// after each resize, at most once per animation frame and only when it changed, through the given reference's
+// OnViewportWidth; .NET decides which sidebars the view collapses. Nothing on the page is changed here.
+
+/** Starts reporting the window's width to ref.OnViewportWidth; without a window or a reference it does nothing. */
+export function watchWidth(ref) {
+  const win = globalThis.window;
+  if (!win || typeof win.addEventListener !== "function" || !ref || typeof ref.invokeMethodAsync !== "function") {
+    return;
+  }
+  let last = null;
+  let pending = false;
+  const report = () => {
+    pending = false;
+    const width = Math.round(Number(win.innerWidth));
+    if (!Number.isFinite(width) || width === last) {
+      return;
+    }
+    last = width;
+    try {
+      Promise.resolve(ref.invokeMethodAsync("OnViewportWidth", width)).catch(() => {});
+    } catch {
+      // The page is closing; the next resize tries again.
+    }
+  };
+  report();
+  win.addEventListener("resize", () => {
+    if (pending) {
+      return;
+    }
+    pending = true;
+    if (typeof win.requestAnimationFrame === "function") {
+      win.requestAnimationFrame(report);
+    } else {
+      report();
+    }
+  });
+}

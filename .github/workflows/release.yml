@@ -1,6 +1,6 @@
-# Builds, tests and packs Context as a .NET tool, then attaches the .nupkg and the desktop builds to a GitHub
-# release. Four jobs: release creates the release as a draft, desktop-macos and desktop-windows upload into
-# the draft, and publish makes it public once every asset is there.
+# Builds, tests and packs Context as a .NET tool and as Linux binaries, then attaches the .nupkg, the Linux
+# archives and the desktop builds to a GitHub release. Four jobs: release creates the release as a draft,
+# desktop-macos and desktop-windows upload into the draft, and publish makes it public once every asset is there.
 # - A push to develop makes a prerelease X.Y.(Z+1)-develop.<run number>, one patch above the
 #   highest release tag (.github/scripts/develop-version.sh). A push whose changes are all in the root
 #   backlog.md and/or backlog/** (the user stories) is skipped (paths-ignore), so it makes no prerelease.
@@ -13,6 +13,9 @@
 #   prune only warns (continue-on-error), the release still counts.
 # - What ships, on every release (develop prerelease, release PR):
 #   - the command-line tool as the .NET tool package Context.<version>.nupkg (command context), from the release job;
+#   - the command-line tool for Linux (containers) as context-<version>-linux-x64.tar.gz, -linux-arm64.tar.gz,
+#     -linux-musl-x64.tar.gz and -linux-musl-arm64.tar.gz, each holding one self-contained, single-file, untrimmed
+#     context binary (no .NET needed), from the release job, which runs the linux-x64 one on a fresh data folder;
 #   - the desktop app for macOS as Context-<version>-osx-arm64.zip and Context-<version>-osx-x64.zip (a
 #     Context.app built by .github/scripts/macos-app.sh), from the desktop-macos job;
 #   - the desktop app for Windows, packed by vpk (Velopack), from the desktop-windows job: Setup.exe, the
@@ -23,8 +26,8 @@
 #   The uploads and the publish step's read run through .github/scripts/gh-retry.sh (up to 3 tries), so one
 #   failed GitHub API call (gh can report it as "release not found") does not leave the draft unpublished.
 # - The release is a draft until the publish job runs. publish needs all three other jobs, checks that the
-#   draft sits on the release's commit and holds the command-line tool package, both macOS zips and the Windows
-#   installer, full package and feed, and only then publishes it. A failed desktop job leaves an unpublished
+#   draft sits on the release's commit and holds the command-line tool package, the four Linux archives, both
+#   macOS zips and the Windows installer, full package and feed, and only then publishes it. A failed desktop job leaves an unpublished
 #   draft: users and the updater never see a half-filled release (re-run the failed job, publish then runs).
 #   This is what makes immutable releases work: GitHub refuses uploads into a published immutable release,
 #   so every asset is uploaded before the release is published. A draft has no git tag yet (develop and
@@ -249,6 +252,51 @@ jobs:
           SMOKE_CONFIG="$(mktemp -d "$RUNNER_TEMP/smoke-config.XXXXXX")"
           XDG_CONFIG_HOME="$SMOKE_CONFIG" context tags
 
+      # The command-line tool for Linux (containers): one self-contained, untrimmed single file per RID, with the
+      # SQLite native library inside, packed as context-<version>-<rid>.tar.gz holding only the binary context.
+      - name: Publish Linux tools
+        run: |
+          for RID in linux-x64 linux-arm64 linux-musl-x64 linux-musl-arm64; do
+            dotnet publish src/Context -c Release --self-contained -p:Version="$VERSION" -r "$RID" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishTrimmed=false -o "publish/$RID"
+            mkdir -p "dist/$RID"
+            # The assembly stays Context (InternalsVisibleTo names it); the command is context.
+            cp "publish/$RID/Context" "dist/$RID/context"
+            tar -czf "context-$VERSION-$RID.tar.gz" -C "dist/$RID" context
+          done
+
+      # Every archive holds exactly the one binary; the linux-x64 one runs on this ubuntu runner, against a fresh
+      # CONTEXT_HOME: a note is written and listed, and tags opens context.db through SQLite, so a missing
+      # e_sqlite3 native library fails the release. run: is bash -e: any failing command fails the step.
+      - name: Smoke check the Linux tool
+        run: |
+          for RID in linux-x64 linux-arm64 linux-musl-x64 linux-musl-arm64; do
+            ENTRIES="$(tar -tzf "context-$VERSION-$RID.tar.gz")"
+            if [ "$ENTRIES" != "context" ]; then
+              echo "context-$VERSION-$RID.tar.gz must hold exactly one entry, context" >&2
+              exit 1
+            fi
+          done
+          TOOL="$(mktemp -d "$RUNNER_TEMP/linux-tool.XXXXXX")"
+          tar -xzf "context-$VERSION-linux-x64.tar.gz" -C "$TOOL"
+          ACTUAL="$("$TOOL/context" --version)"
+          if [ "$ACTUAL" != "Context $VERSION" ]; then
+            echo "The Linux context --version printed '$ACTUAL', expected 'Context $VERSION'" >&2
+            exit 1
+          fi
+          CONTEXT_HOME="$(mktemp -d "$RUNNER_TEMP/linux-home.XXXXXX")"
+          export CONTEXT_HOME
+          "$TOOL/context" new Smoke
+          NOTES="$("$TOOL/context" notes)"
+          if ! grep -Fxq Smoke <<< "$NOTES"; then
+            echo "The Linux context notes did not list the note Smoke" >&2
+            exit 1
+          fi
+          "$TOOL/context" tags
+          if [ ! -f "$CONTEXT_HOME/context.db" ]; then
+            echo "The Linux context tags left no $CONTEXT_HOME/context.db" >&2
+            exit 1
+          fi
+
       # A draft: the desktop jobs upload into it and the publish job makes it public (see the header).
       - name: Create GitHub release
         env:
@@ -283,7 +331,7 @@ jobs:
               echo "Deleted stale draft $ID of $TAG"
             done <<< "$DRAFTS"
           fi
-          gh release create "$TAG" "nupkg/Context.$VERSION.nupkg" --title "Context $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes --target "$TARGET" --draft $PRERELEASE
+          gh release create "$TAG" "nupkg/Context.$VERSION.nupkg" "context-$VERSION-linux-x64.tar.gz" "context-$VERSION-linux-arm64.tar.gz" "context-$VERSION-linux-musl-x64.tar.gz" "context-$VERSION-linux-musl-arm64.tar.gz" --title "Context $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes --target "$TARGET" --draft $PRERELEASE
 
   # The desktop app for macOS: one Context.app per architecture, zipped and added to the release. Signed and
   # notarized when the repository variable MACOS_SIGNING is on, else only ad-hoc signed (see the header).
@@ -651,7 +699,7 @@ jobs:
             exit 1
           fi
           # What every release must hold before users or the updater can see it.
-          for ASSET in "Context.$VERSION.nupkg" "Context-$VERSION-osx-arm64.zip" "Context-$VERSION-osx-x64.zip" "ContextDesktop-$NAME-Setup.exe" "ContextDesktop-$VERSION$SUFFIX-full.nupkg" "releases.$NAME.json"; do
+          for ASSET in "Context.$VERSION.nupkg" "context-$VERSION-linux-x64.tar.gz" "context-$VERSION-linux-arm64.tar.gz" "context-$VERSION-linux-musl-x64.tar.gz" "context-$VERSION-linux-musl-arm64.tar.gz" "Context-$VERSION-osx-arm64.zip" "Context-$VERSION-osx-x64.zip" "ContextDesktop-$NAME-Setup.exe" "ContextDesktop-$VERSION$SUFFIX-full.nupkg" "releases.$NAME.json"; do
             if ! grep -Fxq -- "$ASSET" <<< "$ASSETS"; then
               echo "Release $TAG has no asset $ASSET; nothing is published" >&2
               exit 1

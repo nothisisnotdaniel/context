@@ -10,7 +10,7 @@ import { pastedMarkdown, pastedDocJson, titledMarkdown, pastedImagesJson, pasted
 import { isMermaidFence, mermaidResultJson, shouldRender } from "./mermaid.js";
 import { tokensJson, languageOptionsJson, withLanguage } from "./highlight.js";
 import { setTheme, themeCss, mermaidTheme } from "./theme.js";
-import { setSidebars, setSplit, splitBox } from "./sidebars.js";
+import { setSidebars, setSplit, splitBox, watchWidth } from "./sidebars.js";
 import { regionScrollTop, setRegionScrollTop } from "./region.js";
 
 // A file dropped anywhere in the window must never navigate the web view: the editor handles its own drops.
@@ -95,6 +95,8 @@ globalThis.ContextEditor = Object.freeze({
   mermaidTheme,
   // Sidebars (job 490): the two width variables on the root element, integers in bounds only.
   setSidebars,
+  // Job 836: the window's width, reported to .NET once at start and on each changed resize, for the narrow view.
+  watchWidth,
   // Split view (job 806): the left pane's width variable on the root element (integers in bounds only), and the split
   // note area's left edge and width for the divider drag.
   setSplit,

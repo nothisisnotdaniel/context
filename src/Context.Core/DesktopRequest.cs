@@ -19,7 +19,13 @@ internal static class DesktopRequest
     /// <summary>The lock file's name.</summary>
     public const string LockFileName = "running.lock";
 
-    /// <summary>The most bytes of a request that are read.</summary>
+    /// <summary>
+    /// The running copy's process id file (job 518, Windows only): <c>&lt;pid&gt;\n</c>, written once the copy holds the
+    /// lock, so a second copy can let it take the foreground.
+    /// </summary>
+    public const string PrimaryFileName = "primary.pid";
+
+    /// <summary>The most bytes of a request (or of <see cref="PrimaryFileName"/>) that are read.</summary>
     public const int MaxBytes = 64;
 
     private const string ItemPrefix = "item ";
@@ -34,6 +40,9 @@ internal static class DesktopRequest
 
     /// <summary>The lock file <c>&lt;root&gt;/.desktop/running.lock</c>.</summary>
     public static string LockPath(string root) => Path.Combine(Folder(root), LockFileName);
+
+    /// <summary>The running copy's process id file <c>&lt;root&gt;/.desktop/primary.pid</c> (job 518).</summary>
+    public static string PrimaryPath(string root) => Path.Combine(Folder(root), PrimaryFileName);
 
     /// <summary>The request's bytes for work item <paramref name="item"/>: <c>item &lt;n&gt;\n</c>.</summary>
     public static byte[] ItemRequest(int item) =>
@@ -55,15 +64,59 @@ internal static class DesktopRequest
     /// </summary>
     public static void WriteShow(string root) => Write(root, ShowRequest());
 
-    private static void Write(string root, byte[] bytes)
+    /// <summary>
+    /// Writes <paramref name="processId"/> as <c>&lt;pid&gt;\n</c> (ASCII) to <see cref="PrimaryPath"/> the same way
+    /// as <see cref="WriteItem"/> (job 518). Throws <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>.
+    /// </summary>
+    public static void WritePrimary(string root, int processId) =>
+        Write(root, PrimaryFileName, Encoding.ASCII.GetBytes(processId.ToString(CultureInfo.InvariantCulture) + "\n"));
+
+    /// <summary>
+    /// The running copy's process id from <see cref="PrimaryPath"/> (job 518): read through <see cref="BoundedFile"/>
+    /// (at most <see cref="MaxBytes"/> bytes); only a plain positive decimal <see cref="int"/> with an optional final
+    /// <c>\n</c> (or <c>\r\n</c>) gives a value. Anything else, a missing or unreadable file, gives <c>null</c>.
+    /// Never throws.
+    /// </summary>
+    public static int? ReadPrimary(string root)
+    {
+        byte[]? bytes;
+        try
+        {
+            string path = PrimaryPath(root);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            bytes = BoundedFile.Read(path, MaxBytes);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+
+        string? text = bytes is null ? null : Line(bytes);
+        if (string.IsNullOrEmpty(text) || text.Length > 10 || !text.All(c => c >= '0' && c <= '9') || text[0] == '0')
+        {
+            return null;
+        }
+
+        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int processId) && processId > 0
+            ? processId
+            : null;
+    }
+
+    private static void Write(string root, byte[] bytes) => Write(root, RequestFileName, bytes);
+
+    private static void Write(string root, string name, byte[] bytes)
     {
         string folder = Folder(root);
         PrivateFile.CreateFolder(folder);
-        string temp = Path.Combine(folder, RequestFileName + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        string temp = Path.Combine(folder, name + "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
             PrivateFile.Write(temp, bytes);
-            File.Move(temp, RequestPath(root), overwrite: true);
+            File.Move(temp, Path.Combine(folder, name), overwrite: true);
         }
         catch
         {

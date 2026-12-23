@@ -189,6 +189,18 @@ internal sealed class DesktopFixture : IDisposable
     public IReadOnlyList<(int Left, int Right)> Sidebars() =>
         JsCalls("ContextEditor.setSidebars").Select(i => ((int)i.Arguments[0]!, (int)i.Arguments[1]!)).ToList();
 
+    /// <summary>
+    /// Released once per <c>ContextEditor.watchWidth</c> call (job 836): from then on Main hears width reports.
+    /// </summary>
+    public SemaphoreSlim WidthWatched { get; } = new SemaphoreSlim(0);
+
+    /// <summary>
+    /// Reports the window's width to <paramref name="cut"/> on the renderer (job 836), as the bundle's
+    /// <c>watchWidth</c> does through <c>OnViewportWidth</c>.
+    /// </summary>
+    public static Task ReportWidthAsync(Bunit.IRenderedComponent<Main> cut, int width) =>
+        cut.InvokeAsync(() => cut.Instance.ThemeInterop.OnViewportWidth(width));
+
     /// <summary>Released once per <c>ContextEditor.setSplit</c> call (job 806), so a test awaits a call off the renderer.</summary>
     public SemaphoreSlim SplitSet { get; } = new SemaphoreSlim(0);
 
@@ -406,6 +418,12 @@ internal sealed class DesktopFixture : IDisposable
         Bunit.JSInterop.SetupVoid("ContextEditor.setSidebars", _ =>
         {
             SidebarsSet.Release();
+            return true;
+        }).SetVoidResult();
+        // Job 836: Main starts the page's width reports on its first render; a test raises one with ReportWidthAsync.
+        Bunit.JSInterop.SetupVoid("ContextEditor.watchWidth", _ =>
+        {
+            WidthWatched.Release();
             return true;
         }).SetVoidResult();
         // Job 806: the split view's divider, and the split note area's box (left 0, width 1000) for a drag.
