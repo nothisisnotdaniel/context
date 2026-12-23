@@ -53,7 +53,7 @@ internal sealed class LicenceActivationFile
     public void Write(Licence licence)
     {
         PrivateFile.CreateFolder(Folder);
-        if (!OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsWindows() && !PrivateFile.ModesSkipped)
         {
             // An existing folder keeps its mode in CreateFolder; this one holds only the licence, so it is set.
             File.SetUnixFileMode(Folder, PrivateFile.FolderBits);
