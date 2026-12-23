@@ -11,6 +11,9 @@ public sealed class DesktopStartupTests : IDisposable
 
     private readonly string root;
 
+    // 518: the pids the foreground hook was called with, in order.
+    private readonly List<int> allowed = [];
+
     public DesktopStartupTests()
     {
         root = Path.Combine(Path.GetTempPath(), "context-startup-" + Guid.NewGuid().ToString("N"));
@@ -28,6 +31,8 @@ public sealed class DesktopStartupTests : IDisposable
             Directory.Delete(root, recursive: true);
         }
     }
+
+    private void Allow(int processId) => allowed.Add(processId);
 
     private CrashLog CreateLog() => new CrashLog(root, () => FixedUtc, "1.2.3-test", "TestOS 1.0 Arm64", "/home/someone");
 
@@ -61,7 +66,7 @@ public sealed class DesktopStartupTests : IDisposable
         byte[] before = File.ReadAllBytes(SessionPath);
         using FileStream held = HoldLock();
 
-        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows);
+        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows, Allow);
 
         Assert.Null(start.Lock);
         Assert.Null(start.Hint);
@@ -79,7 +84,7 @@ public sealed class DesktopStartupTests : IDisposable
         using FileStream held = HoldLock();
         CrashLog crashLog = CreateLog();
 
-        DesktopStart start = DesktopStartup.Begin(root, crashLog, isWindows: false);
+        DesktopStart start = DesktopStartup.Begin(root, crashLog, isWindows: false, Allow);
         crashLog.End();
 
         Assert.False(start.HandOver);
@@ -94,7 +99,7 @@ public sealed class DesktopStartupTests : IDisposable
     {
         WriteRunningSession();
 
-        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: false);
+        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: false, Allow);
         using FileStream? taken = start.Lock;
 
         Assert.NotNull(taken);
@@ -112,7 +117,7 @@ public sealed class DesktopStartupTests : IDisposable
     [Fact]
     public void LockFree_LockHeldUntilDisposed()
     {
-        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: true);
+        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: true, Allow);
 
         Assert.NotNull(start.Lock);
         Assert.False(DesktopRequest.IsLockFree(root));
@@ -126,7 +131,7 @@ public sealed class DesktopStartupTests : IDisposable
     {
         using FileStream held = HoldLock();
 
-        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: true);
+        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: true, Allow);
 
         Assert.True(start.HandOver);
         Assert.Equal("show\n"u8.ToArray(), File.ReadAllBytes(DesktopRequest.RequestPath(root)));
@@ -137,7 +142,7 @@ public sealed class DesktopStartupTests : IDisposable
     {
         using FileStream held = HoldLock();
 
-        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: false);
+        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: false, Allow);
 
         Assert.False(start.HandOver);
         Assert.False(File.Exists(DesktopRequest.RequestPath(root)));
@@ -149,7 +154,7 @@ public sealed class DesktopStartupTests : IDisposable
     [InlineData(false)]
     public void LockFree_NoRequestNoHandOver(bool isWindows)
     {
-        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows);
+        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows, Allow);
         using FileStream? taken = start.Lock;
 
         Assert.False(start.HandOver);
@@ -163,11 +168,111 @@ public sealed class DesktopStartupTests : IDisposable
         File.WriteAllText(Path.Combine(root, DesktopRequest.FolderName), "not a folder");
         WriteRunningSession();
 
-        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: true);
+        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: true, Allow);
 
         Assert.Null(start.Lock);
         Assert.False(start.HandOver);
         Assert.NotNull(start.Hint);
         Assert.NotEqual("running " + Stamp(PreviousStart), File.ReadAllText(SessionPath));
+    }
+
+    // 518 AC-7: with the lock held on Windows the hook gets the pid in primary.pid once, before show\n is written.
+    [Fact]
+    public void LockHeld_Windows_AllowsPrimaryBeforeShow()
+    {
+        using FileStream held = HoldLock();
+        DesktopRequest.WritePrimary(root, 4242);
+        List<bool> showWritten = [];
+
+        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: true, pid =>
+        {
+            showWritten.Add(File.Exists(DesktopRequest.RequestPath(root)));
+            allowed.Add(pid);
+        });
+
+        Assert.Equal([4242], allowed);
+        Assert.Equal([false], showWritten);
+        Assert.True(start.HandOver);
+        Assert.Equal("show\n"u8.ToArray(), File.ReadAllBytes(DesktopRequest.RequestPath(root)));
+    }
+
+    // 518 AC-7: no, empty, oversized or non-numeric primary.pid calls no hook; the copy still hands over.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("abc\n")]
+    [InlineData("-5\n")]
+    [InlineData("12 34\n")]
+    [InlineData("1234                                                                 \n")]
+    public void LockHeld_Windows_BadPrimary_NoHook(string? content)
+    {
+        using FileStream held = HoldLock();
+        if (content is not null)
+        {
+            File.WriteAllText(DesktopRequest.PrimaryPath(root), content);
+        }
+
+        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: true, Allow);
+
+        Assert.Empty(allowed);
+        Assert.True(start.HandOver);
+        Assert.Equal("show\n"u8.ToArray(), File.ReadAllBytes(DesktopRequest.RequestPath(root)));
+    }
+
+    // 518 AC-7: a throwing hook still gives the hand-over and the show request, no hint, no log, the session untouched.
+    [Fact]
+    public void LockHeld_Windows_ThrowingHook_StillHandsOver()
+    {
+        WriteRunningSession();
+        byte[] before = File.ReadAllBytes(SessionPath);
+        using FileStream held = HoldLock();
+        DesktopRequest.WritePrimary(root, 4242);
+
+        DesktopStart start = DesktopStartup.Begin(
+            root, CreateLog(), isWindows: true, _ => throw new InvalidOperationException("refused"));
+
+        Assert.True(start.HandOver);
+        Assert.Null(start.Lock);
+        Assert.Null(start.Hint);
+        Assert.Equal("show\n"u8.ToArray(), File.ReadAllBytes(DesktopRequest.RequestPath(root)));
+        Assert.Empty(CrashLogs());
+        Assert.Equal(before, File.ReadAllBytes(SessionPath));
+        Assert.Equal(SessionWritten, File.GetLastWriteTimeUtc(SessionPath));
+    }
+
+    // 518 AC-8: on Windows the copy that takes the lock writes its own pid and \n to primary.pid (0600 where modes apply).
+    [Fact]
+    public void LockFree_Windows_WritesOwnPid()
+    {
+        DesktopStart start = DesktopStartup.Begin(root, CreateLog(), isWindows: true, Allow);
+        using FileStream? taken = start.Lock;
+
+        Assert.NotNull(taken);
+        Assert.Equal(
+            System.Text.Encoding.ASCII.GetBytes(Environment.ProcessId.ToString(CultureInfo.InvariantCulture) + "\n"),
+            File.ReadAllBytes(DesktopRequest.PrimaryPath(root)));
+        Assert.Empty(allowed);
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(DesktopRequest.PrimaryPath(root)));
+        }
+    }
+
+    // 518 AC-8: off Windows Begin never writes primary.pid and never calls the hook, lock free or held.
+    [Fact]
+    public void NotWindows_NoPrimaryNoHook()
+    {
+        DesktopStart first = DesktopStartup.Begin(root, CreateLog(), isWindows: false, Allow);
+        using FileStream? taken = first.Lock;
+        Assert.NotNull(taken);
+        Assert.False(File.Exists(DesktopRequest.PrimaryPath(root)));
+        taken.Dispose();
+
+        using FileStream held = HoldLock();
+        DesktopRequest.WritePrimary(root, 4242);
+        DesktopStart second = DesktopStartup.Begin(root, CreateLog(), isWindows: false, Allow);
+
+        Assert.False(second.HandOver);
+        Assert.Empty(allowed);
     }
 }

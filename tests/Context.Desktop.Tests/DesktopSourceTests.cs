@@ -62,6 +62,12 @@ public sealed class DesktopSourceTests
     private const string WindowFrameFile = "src/Context.Desktop/WindowFrame.cs";
     private const string RealWindowIconFile = "src/Context.Desktop/" + RealWindowIcon + ".cs";
 
+    // 518: the real front windows (Win32 and Photino), spelled in pieces: no test file may hold their names.
+    private const string RealWindowsFront = "Windows" + "FrontWindow";
+    private const string RealPhotinoFront = "Photino" + "FrontWindow";
+    private const string RealWindowsFrontFile = "src/Context.Desktop/" + RealWindowsFront + ".cs";
+    private const string RealPhotinoFrontFile = "src/Context.Desktop/" + RealPhotinoFront + ".cs";
+
     private const string CommandBarFolder = "src/Context.Desktop/wwwroot/commandbar/";
 
     // 136: SealedNote.cs makes P-256 keys in memory with .NET's ECDiffieHellman.Create; that writes no data.
@@ -2407,6 +2413,18 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain("crashLog.Begin()", program, StringComparison.Ordinal);
         Assert.DoesNotContain("PrivateFile.OpenLock", program, StringComparison.Ordinal);
         Assert.Contains("openRequests.ShowRequested +=", program, StringComparison.Ordinal);
+        // 518: the show request goes to FrontRaise on the Win32 window on Windows, else on Photino's calls.
+        Assert.Contains("openRequests.ShowRequested += () => FrontRaise.Bring(front);", program, StringComparison.Ordinal);
+        Assert.Contains("IFrontWindow front = FrontWindow(app.MainWindow);", program, StringComparison.Ordinal);
+        Assert.Matches(
+            @"if \(OperatingSystem\.IsWindows\(\)\)\s*\{\s*return new " + RealWindowsFront + @"\(shown\);\s*\}\s*return new "
+                + RealPhotinoFront + @"\(shown\);",
+            program);
+        Assert.Matches(
+            @"if \(OperatingSystem\.IsWindows\(\)\)\s*\{\s*allowForeground = " + RealWindowsFront + @"\.AllowForeground;\s*\}",
+            program);
+        Assert.Contains("crashLog, OperatingSystem.IsWindows(), allowForeground);", program, StringComparison.Ordinal);
+        Assert.DoesNotContain("BringToFront", program, StringComparison.Ordinal);
         Assert.Matches(@"if \(start\.HandOver\)\n\s*\{\n\s*return;\n\s*\}", program);
     }
 
@@ -2607,6 +2625,47 @@ public sealed class DesktopSourceTests
         }
     }
 
+    // 518 AC-9: no test names the real front windows (they would call Win32 or Photino); tests use FakeFrontWindow.
+    [Fact]
+    public void Tests_NeverReferenceTheRealFrontWindows()
+    {
+        string root = RepoFiles.Root();
+        List<string> found = [];
+        foreach (string folder in new[] { "tests/Context.Tests", "tests/Context.Desktop.Tests" })
+        {
+            found.AddRange(RepoFiles.Sources(root, folder, ".cs", ".csproj")
+                .Where(f =>
+                {
+                    string text = File.ReadAllText(Path.Combine(root, f));
+                    return text.Contains(RealWindowsFront, StringComparison.Ordinal)
+                        || text.Contains(RealPhotinoFront, StringComparison.Ordinal);
+                }));
+        }
+
+        Assert.True(found.Count == 0, "Tests name the real front windows: " + string.Join(", ", found));
+        Assert.Contains("tests/Context.Desktop.Tests/FakeFrontWindow.cs", RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
+    }
+
+    // 518 AC-10: off Windows the front window makes exactly job 315's Photino calls: SetMinimized(false) when
+    // Minimized, then SetTopMost(true) and SetTopMost(false); its raise always succeeds and it never flashes.
+    [Fact]
+    public void FrontWindowOffWindows_MakesTodaysPhotinoCalls()
+    {
+        string root = RepoFiles.Root();
+        string front = File.ReadAllText(Path.Combine(root, RealPhotinoFrontFile));
+
+        Assert.Equal(
+            ["Minimized", "Invoke", "SetMinimized", "SetTopMost", "SetTopMost"],
+            Regex.Matches(front, @"\bwindow\.(\w+)").Select(match => match.Groups[1].Value).ToArray());
+        Assert.Contains("public bool IsMinimized => window.Minimized;", front, StringComparison.Ordinal);
+        Assert.Contains("public void Restore() => window.SetMinimized(false);", front, StringComparison.Ordinal);
+        Assert.Matches(
+            @"public bool Raise\(\)\s*\{\s*window\.SetTopMost\(true\);\s*window\.SetTopMost\(false\);\s*return true;\s*\}",
+            front);
+        Assert.Matches(@"public void Flash\(\)\s*\{\s*//[^\n]*\s*\}", front);
+        Assert.DoesNotContain("DllImport", front, StringComparison.Ordinal);
+    }
+
     // 134 AC-9: no test touches the real launcher (it would open apps); tests use FakeNoteLauncher.
     [Fact]
     public void Tests_NeverReferenceTheRealLauncher()
@@ -2641,9 +2700,19 @@ public sealed class DesktopSourceTests
             new[]
             {
                 RealHotkeyFile, RealMacStoreFile, RealOutlookFile, RealSessionWatcherFile, RealMacProStoreFile,
-                RealWindowsProStoreFile, JournalFile, RealDockIconFile, WindowFrameFile,
+                RealWindowsProStoreFile, JournalFile, RealDockIconFile, WindowFrameFile, RealWindowsFrontFile,
             }.Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
+
+        // 518: the front window calls only user32's restore, raise, flash and foreground-grant entry points.
+        string front = File.ReadAllText(Path.Combine(root, RealWindowsFrontFile));
+        Assert.Equal(
+            ["AllowSetForegroundWindow", "FlashWindowEx", "GetForegroundWindow", "IsIconic", "SetForegroundWindow", "ShowWindow"],
+            Regex.Matches(front, @"EntryPoint = ""(\w+)""").Select(match => match.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Regex.Matches(front, @"\bextern\b").Count,
+            Regex.Matches(front, @"\[DllImport\(""user32\.dll"", ExactSpelling = true, EntryPoint = ""\w+""\)\]\s*(?:\[return: [^\]]+\]\s*)?private static extern").Count);
+        Assert.Contains("[SupportedOSPlatform(\"windows\")]", front, StringComparison.Ordinal);
 
         // 663: the Dock icon calls only the Objective-C runtime's class and selector lookups and objc_msgSend.
         string dock = File.ReadAllText(Path.Combine(root, RealDockIconFile));

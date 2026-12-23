@@ -155,7 +155,7 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     start) takes each request through `DesktopRequest.TryTake` (at most 64 bytes through `BoundedFile`, deleted, only
     exactly `item <n>` raises `ItemRequested`), then `DesktopActions.OpenRequestedItem` offers the page
     (`DesktopState.OfferItemPage`/`TakeItemPage`) and `Main` opens it through `RequestOpen` (unsaved text saved first,
-    else the discard dialog). **Second copy** (job 315): `DesktopStartup.Begin(root, crashLog, isWindows)` (called by
+    else the discard dialog). **Second copy** (job 315): `DesktopStartup.Begin(root, crashLog, isWindows, allowForeground)` (called by
     `Program.cs` right after the crash log is built, before anything else) takes the lock first and returns
     `DesktopStart(Lock, Hint, HandOver)`: taken, it calls `CrashLog.Begin()`; held by another holder (`IOException`), it
     never touches the session (no hint, no `unclean-exit` log), and on Windows writes the show request
@@ -163,8 +163,19 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     `End()`); elsewhere the copy runs as before; can't be made (folder or access), no lock and `Begin()` as before;
     never throws. The lock is held until `Main` exits. `DesktopRequest.IsShow` accepts exactly `show` (optional final
     `\n`/`\r\n`), `TryTake(root, out item, out show)` tells it apart, and the watcher raises `ShowRequested`, which
-    `Program.cs` turns into restore-and-raise of the main window on its thread (`SetMinimized(false)`, `SetTopMost`
-    on and off). Tests wait on the watcher's `Processed` count with a bounded `SpinWait`, after raising the event on a fake
+    `Program.cs` turns into `FrontRaise.Bring(front)` (job 518): inside one `Invoke` on the window's thread it calls
+    `Restore()` when `IsMinimized` is true at that request (read fresh every time), then `Raise()`, and `Flash()` when
+    the raise is refused; every exception is caught there, so none reaches the watcher's pool thread. `front` is an
+    `IFrontWindow`: on Windows `WindowsFrontWindow` (user32 `IsIconic`, `ShowWindow(SW_RESTORE)`,
+    `SetForegroundWindow`, true only when `GetForegroundWindow` is then this window, and `FlashWindowEx` with
+    `FLASHW_TRAY | FLASHW_TIMERNOFG`, which flashes the taskbar button until the window comes to the front), elsewhere
+    `PhotinoFrontWindow` (job 315's calls: `SetMinimized(false)` when `Minimized`, `SetTopMost` on and off; never
+    flashes). So that Windows lets the raise through, on Windows the copy that takes the lock writes its process id to
+    `<root>/.desktop/primary.pid` (`DesktopRequest.WritePrimary`: `<pid>\n` ASCII, same temp + move, `0600`; a failure
+    is ignored), and a second copy reads it (`DesktopRequest.ReadPrimary`: at most 64 bytes through `BoundedFile`, only
+    a plain positive decimal `int` with an optional final `\n`/`\r\n`, else null, never throws) and calls the hook
+    (`WindowsFrontWindow.AllowForeground`, `AllowSetForegroundWindow`) with it before it writes `show\n`; no valid pid,
+    no call, and a throwing hook still hands over. Off Windows neither the file nor the hook is used. Tests wait on the watcher's `Processed` count with a bounded `SpinWait`, after raising the event on a fake
     watch (job 570, see [Watcher tests](release.md#hang-timeout)).
   - **Attributes and page types:** (job 157) `AttributeParser.Parse` finds `key:: value` lines outside fences (key at
     column 0: a letter, then letters, digits, `-`, `_`, at most 50, lower-cased invariant, directly followed by `::`;
