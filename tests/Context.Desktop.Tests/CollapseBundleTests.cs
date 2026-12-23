@@ -128,6 +128,83 @@ public sealed class CollapseBundleTests : IClassFixture<EditorBundle>
         Assert.Empty(result.Reported);
     }
 
+    // 727 AC-1: Enter at the end of a collapsed task of any kind adds a plain sibling after the item, which stays
+    // collapsed; in the middle the second half is plain. 727 AC-8: at the start of the text the same split runs (an
+    // empty task above, the text below as a plain item). Prose and outline mode alike.
+    [Theory]
+    [InlineData("LATER", false)]
+    [InlineData("NOW", false)]
+    [InlineData("DONE", false)]
+    [InlineData("GLATER", false)]
+    [InlineData("GNOW", false)]
+    [InlineData("GDONE", false)]
+    [InlineData("[>]", false)]
+    [InlineData("LATER", true)]
+    [InlineData("GDONE", true)]
+    [InlineData("[>]", true)]
+    public void Enter_OnCollapsedTask_GivesPlainItem(string keyword, bool outline)
+    {
+        Result end = Run($"- {keyword} a⟦\n  - b\n- d\n", ["0.0"], ["Enter", "type:x"], outline);
+        Assert.Equal([true, true], end.Handled);
+        Assert.Equal($"- {keyword} a\n  - b\n- x\n- d\n", end.Markdown);
+        Assert.Equal(["0.0"], end.Collapsed);
+
+        Result middle = Run($"- {keyword} a⟦c\n  - b\n- d\n", ["0.0"], ["Enter"], outline);
+        Assert.Equal([true], middle.Handled);
+        Assert.Equal($"- {keyword} a\n- c\n  - b\n- d\n", middle.Markdown);
+
+        Result start = Run($"- {keyword} ⟦a\n  - b\n- d\n", ["0.0"], ["Enter"], outline);
+        Assert.Equal([true], start.Handled);
+        Assert.Equal($"- {keyword} \n- a\n  - b\n- d\n", start.Markdown);
+    }
+
+    // 727 AC-2, AC-9: Alt-Enter at the end of a collapsed task adds an unchecked task of the same kind after it (done
+    // to open, carried to local), the item staying collapsed; in the middle it splits into two tasks, a done one's
+    // second half staying done.
+    [Theory]
+    [InlineData("- DONE a⟦\n  - b\n- d\n", "- DONE a\n  - b\n- LATER x\n- d\n", false)]
+    [InlineData("- GNOW a⟦\n  - b\n- d\n", "- GNOW a\n  - b\n- GLATER x\n- d\n", false)]
+    [InlineData("- [>] a⟦\n  - b\n- d\n", "- [>] a\n  - b\n- LATER x\n- d\n", true)]
+    [InlineData("- GDONE a⟦\n  - b\n- d\n", "- GDONE a\n  - b\n- GLATER x\n- d\n", true)]
+    public void AltEnter_OnCollapsedTask_AddsTaskAfter(string markdown, string expected, bool outline)
+    {
+        Result result = Run(markdown, ["0.0"], ["Alt-Enter", "type:x"], outline);
+
+        Assert.Equal([true, true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+        Assert.Equal(["0.0"], result.Collapsed);
+    }
+
+    // 727 AC-2, AC-9: Alt-Enter in the middle of a collapsed task splits it into two tasks.
+    [Theory]
+    [InlineData("- GDONE a⟦c\n  - b\n- d\n", "- GDONE a\n- GDONE c\n  - b\n- d\n", false)]
+    [InlineData("- NOW a⟦c\n  - b\n- d\n", "- NOW a\n- LATER c\n  - b\n- d\n", true)]
+    public void AltEnter_InCollapsedTask_SplitsIntoTasks(string markdown, string expected, bool outline)
+    {
+        Result result = Run(markdown, ["0.0"], ["Alt-Enter"], outline);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+    }
+
+    // 727 AC-2, AC-4, AC-6: Enter on a collapsed task with an empty first paragraph adds a task after it, as before job
+    // 727 (recorded from the bundle before the change); Alt-Enter there does the same; on a collapsed plain item
+    // Alt-Enter is Enter.
+    [Theory]
+    [InlineData("- LATER ⟦\n  - b\n- d\n", "- LATER \n  - b\n- LATER x\n- d\n", false)]
+    [InlineData("- LATER ⟦\n  - b\n- d\n", "- LATER \n  - b\n- LATER x\n- d\n", true)]
+    [InlineData("- a⟦\n  - b\n- d\n", "- a\n  - b\n- x\n- d\n", false)]
+    [InlineData("- a⟦\n  - b\n- d\n", "- a\n  - b\n- x\n- d\n", true)]
+    public void EmptyOrPlainCollapsedItem_EnterAndAltEnter_AsBefore(string markdown, string expected, bool outline)
+    {
+        Result enter = Run(markdown, ["0.0"], ["Enter", "type:x"], outline);
+        Result alt = Run(markdown, ["0.0"], ["Alt-Enter", "type:x"], outline);
+
+        Assert.Equal(expected, enter.Markdown);
+        Assert.Equal(expected, alt.Markdown);
+        Assert.Equal(["0.0"], alt.Collapsed);
+    }
+
     // AC-6: typed text and items added above keep the same item collapsed (its path follows); an item that loses its
     // last sub-item, or is deleted, is no longer collapsed.
     [Theory]

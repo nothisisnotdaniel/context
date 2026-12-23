@@ -189,6 +189,62 @@ internal sealed class DesktopFixture : IDisposable
     public IReadOnlyList<(int Left, int Right)> Sidebars() =>
         JsCalls("ContextEditor.setSidebars").Select(i => ((int)i.Arguments[0]!, (int)i.Arguments[1]!)).ToList();
 
+    /// <summary>
+    /// Released once per <c>ContextEditor.watchWidth</c> call (job 836): from then on Main hears width reports.
+    /// </summary>
+    public SemaphoreSlim WidthWatched { get; } = new SemaphoreSlim(0);
+
+    /// <summary>
+    /// Reports the window's width to <paramref name="cut"/> on the renderer (job 836), as the bundle's
+    /// <c>watchWidth</c> does through <c>OnViewportWidth</c>.
+    /// </summary>
+    public static Task ReportWidthAsync(Bunit.IRenderedComponent<Main> cut, int width) =>
+        cut.InvokeAsync(() => cut.Instance.ThemeInterop.OnViewportWidth(width));
+
+    /// <summary>Released once per <c>ContextEditor.setSplit</c> call (job 806), so a test awaits a call off the renderer.</summary>
+    public SemaphoreSlim SplitSet { get; } = new SemaphoreSlim(0);
+
+    /// <summary>The divider percents passed to <c>ContextEditor.setSplit</c> so far, in order.</summary>
+    public IReadOnlyList<int> Splits() =>
+        JsCalls("ContextEditor.setSplit").Select(i => (int)i.Arguments[0]!).ToList();
+
+    private readonly object regionGate = new object();
+    private readonly List<(double Top, TaskCompletionSource Done)> regionWaits = [];
+
+    /// <summary>
+    /// Job 804: completes at the next <c>ContextEditor.setRegionScrollTop</c> call with <paramref name="top"/> after this
+    /// call, so a test awaits a scroll Main or the editor makes off a render (await it with the class's Wait).
+    /// </summary>
+    public Task RegionScrolledTo(double top)
+    {
+        TaskCompletionSource done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (regionGate)
+        {
+            regionWaits.Add((top, done));
+        }
+
+        return done.Task;
+    }
+
+    /// <summary>The scroll tops passed to <c>ContextEditor.setRegionScrollTop</c> so far, in order (job 804).</summary>
+    public IReadOnlyList<double> RegionScrolls() =>
+        JsCalls("ContextEditor.setRegionScrollTop").Select(i => (double)i.Arguments[1]!).ToList();
+
+    private void RegionScrolled(double top)
+    {
+        List<TaskCompletionSource> done = [];
+        lock (regionGate)
+        {
+            done.AddRange(regionWaits.Where(w => w.Top == top).Select(w => w.Done));
+            regionWaits.RemoveAll(w => w.Top == top);
+        }
+
+        foreach (TaskCompletionSource wait in done)
+        {
+            wait.TrySetResult();
+        }
+    }
+
     public DesktopActions? Actions { get; private set; }
 
     /// <summary>The note store the state and the actions share (set by <see cref="CreateState"/>).</summary>
@@ -362,6 +418,28 @@ internal sealed class DesktopFixture : IDisposable
         Bunit.JSInterop.SetupVoid("ContextEditor.setSidebars", _ =>
         {
             SidebarsSet.Release();
+            return true;
+        }).SetVoidResult();
+        // Job 836: Main starts the page's width reports on its first render; a test raises one with ReportWidthAsync.
+        Bunit.JSInterop.SetupVoid("ContextEditor.watchWidth", _ =>
+        {
+            WidthWatched.Release();
+            return true;
+        }).SetVoidResult();
+        // Job 806: the split view's divider, and the split note area's box (left 0, width 1000) for a drag.
+        Bunit.JSInterop.SetupVoid("ContextEditor.setSplit", _ =>
+        {
+            SplitSet.Release();
+            return true;
+        }).SetVoidResult();
+        Bunit.JSInterop.Setup<double[]>("ContextEditor.splitBox").SetResult([0, 1000]);
+
+        // Job 804: Main reads and sets the middle column's scroll top around the Decisions view; the column is at 0
+        // unless a test's EditorJs says otherwise, and each set completes the waits RegionScrolledTo handed out.
+        Bunit.JSInterop.Setup<double>("ContextEditor.regionScrollTop", _ => true).SetResult(0);
+        Bunit.JSInterop.SetupVoid("ContextEditor.setRegionScrollTop", i =>
+        {
+            RegionScrolled((double)i.Arguments[1]!);
             return true;
         }).SetVoidResult();
         Bunit.Services.AddSingleton<IFileDialog>(Dialog);

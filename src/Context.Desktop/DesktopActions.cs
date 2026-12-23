@@ -364,6 +364,9 @@ internal sealed class DesktopActions
     /// <summary>The red status text when the sidebar layout couldn't be saved (job 490).</summary>
     public const string SidebarsNotSavedText = "Can't save the sidebar layout.";
 
+    /// <summary>The red status text when the split view couldn't be saved (job 806).</summary>
+    public const string SplitNotSavedText = "Can't save the split view.";
+
     /// <summary>The red status text when the sidebar's folded sections couldn't be saved (job 696).</summary>
     public const string SidebarFoldsNotSavedText = "Can't save the sidebar sections.";
 
@@ -2775,6 +2778,40 @@ internal sealed class DesktopActions
         catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
         {
             return Failed(ActionReason.WriteFailed, SidebarsNotSavedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, string.Empty);
+    }
+
+    /// <summary>
+    /// Stores the split view (job 806, <c>"split"</c> in <c>settings.json</c>, every other property kept), or removes it
+    /// for null, without a refresh: no note or todo changes. Done with an empty text; an empty or equal pair of names
+    /// is Refused, a file that can't be read, would be too large or can't be written is not changed: Refused or Failed,
+    /// all with <see cref="SplitNotSavedText"/>.
+    /// </summary>
+    public Task<ActionResult> SetSplit(SplitLayout? layout) => Run(() => SetSplitNow(layout), refresh: false);
+
+    private ActionResult SetSplitNow(SplitLayout? layout)
+    {
+        try
+        {
+            settings.SaveSplit(layout);
+        }
+        catch (ArgumentException)
+        {
+            return Refused(ActionReason.Invalid, SplitNotSavedText);
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SplitNotSavedText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SplitNotSavedText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SplitNotSavedText);
         }
 
         return new ActionResult(ActionKind.Done, ActionReason.None, string.Empty);

@@ -125,3 +125,50 @@ Read this before you change a `context` command, its output, its exit codes or i
     `Can't read graphs.json.`, exit 1. It never creates the data folder. `item <n> --open` on a graph other than the
     saved one is `The desktop app opens graph <saved>. Switch graphs there first.` (exit 1, no request written); the
     request and the running lock stay in the app folder.
+    **App folder (job 834):** `CONTEXT_HOME` (empty = unset; the command line only, the desktop app ignores it) sets
+    the app folder, the folder of `graphs.json`, the settings and `default`, in place of `NoteStore.DefaultFolder()`.
+    `Program.cs` reads it and the current directory and passes them as the init properties `HomeVariable` and
+    `WorkingFolder`. A relative path is resolved from the current directory, and a missing folder is created (its
+    missing parents too). It is worked out after the arguments were checked and before a graph is resolved, so `help`,
+    `version` and usage errors never create it, and under it `context graphs` creates it and lists
+    `default\t<full CONTEXT_HOME path>`. A path that can't be used (a file is in the way, a NUL in it) is `Can't use
+    the CONTEXT_HOME folder.`, exit 1, nothing written. Under `CONTEXT_HOME` mode handling is off, with no owner-only
+    modes: the run takes `PrivateFile.SkipModes()`, so new files and folders get the umask's modes, existing ones keep
+    theirs (`context.db` is not tightened), and a registered graph's folder is not checked for group or other bits
+    (no `chmod 700` refusal), which suits a shared or synced mount. Without `CONTEXT_HOME` every check and the
+    `0600`/`0700` modes stay as above. `item <n> --open` under it is `The desktop app doesn't use CONTEXT_HOME. Unset
+    it to open the page.` (exit 1, no page, no request, the desktop app not started).
+    Under it every file the run writes gets the umask's mode, so on a machine with other local accounts they can read
+    the notes and settings (a calendar feed URL too) unless the folder itself is closed, for example by a `0700` parent.
+
+## Running in a container
+
+- **Linux tool (job 838):** every release has `context-<version>-linux-x64.tar.gz`, `-linux-arm64`, `-linux-musl-x64`
+  and `-linux-musl-arm64` (see [release.md](release.md)), each holding one self-contained, single-file `context`
+  binary: no .NET in the image. The desktop app stays macOS and Windows only, so `item <n> --open` there is `Can't
+  start the desktop app.` (exit 1), and sealed `.ctxs` notes stay locked (`notes` lists them, no command reads them).
+  A short Dockerfile on the Debian-based .NET base image, which has the native libraries .NET needs:
+
+  ```dockerfile
+  FROM mcr.microsoft.com/dotnet/runtime-deps:10.0
+  RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+  ADD context-<version>-linux-x64.tar.gz /usr/local/bin/
+  RUN useradd --create-home context
+  USER context
+  ENTRYPOINT ["context"]
+  ```
+
+  Run it with the data folder mounted and `CONTEXT_HOME` pointing at it (see **App folder** above):
+
+  ```sh
+  docker run --rm -v "$HOME/context-data:/data" -e CONTEXT_HOME=/data context-cli notes
+  ```
+
+  History needs git in the image: `item <n>`'s `Commits` section (and the MCP item tool's) reads the repository
+  folders with `git log`, so without `git` it is `Can't run git.` (exit 1), and the repositories must be mounted
+  too. The single file unpacks its native SQLite
+  library on its first run under `$DOTNET_BUNDLE_EXTRACT_BASE_DIR` (default `$HOME/.net`), so that folder must be
+  writable for the container's user, and only that user may write to it: .NET loads the extracted library from there
+  and reuses a file already in it. Run as a non-root `USER` (as above), so the files written to the mounted folder
+  are not root-owned. On Alpine or another musl image use the `-linux-musl-x64` or `-linux-musl-arm64`
+  archive (and `apk add git`); use `-linux-arm64` on an ARM host such as an Apple silicon Mac.

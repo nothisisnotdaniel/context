@@ -305,6 +305,8 @@ internal sealed class SettingsStore
     private const string ThemeKey = "theme";
     private const string SidebarsKey = "sidebars";
     private const string SidebarFoldsKey = "sidebarFolds";
+    private const string SplitKey = "split";
+    private const string DividerKey = "divider";
     private const string LeftKey = "left";
     private const string RightKey = "right";
     private const string WidthKey = "width";
@@ -528,6 +530,50 @@ internal sealed class SettingsStore
         JsonObject document = ReadRoot();
         SavedSearchesOf(document);
         document[SidebarFoldsKey] = array;
+        Write(document);
+    }
+
+    /// <summary>
+    /// The saved split view (job 806): <c>"split":{"left":"&lt;name&gt;","right":"&lt;name&gt;","divider":N}</c>. A
+    /// missing file or key, a value that isn't an object, or a missing, empty, non-string or equal pair of names gives
+    /// null; a <c>divider</c> that isn't an integer in bounds gives <see cref="SplitLayout.Default"/>. Throws
+    /// <see cref="SettingsStoreException"/> only when the file itself can't be read or isn't a JSON object.
+    /// </summary>
+    public SplitLayout? ReadSplit() => SplitOf(ReadRoot());
+
+    /// <summary>
+    /// Writes <c>"split":{"left":"&lt;name&gt;","right":"&lt;name&gt;","divider":N}</c>, or removes the key when
+    /// <paramref name="layout"/> is null, keeping every other property. Throws <see cref="ArgumentException"/>
+    /// (nothing read or written) for an empty or equal pair of names, otherwise like <see cref="SaveSidebars"/>.
+    /// </summary>
+    public void SaveSplit(SplitLayout? layout)
+    {
+        if (layout is not null && (layout.Left.Length == 0 || layout.Right.Length == 0))
+        {
+            throw new ArgumentException("A pane's note name is empty.", nameof(layout));
+        }
+
+        if (layout is not null && string.Equals(layout.Left, layout.Right, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Both panes show the same note.", nameof(layout));
+        }
+
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        if (layout is null)
+        {
+            document.Remove(SplitKey);
+        }
+        else
+        {
+            document[SplitKey] = new JsonObject
+            {
+                [LeftKey] = layout.Left,
+                [RightKey] = layout.Right,
+                [DividerKey] = layout.Divider,
+            };
+        }
+
         Write(document);
     }
 
@@ -1017,6 +1063,27 @@ internal sealed class SettingsStore
         }
 
         return folded;
+    }
+
+    // The stored split; null unless it is an object with two different non-empty string names. A divider that isn't an
+    // integer in bounds gets the default.
+    private static SplitLayout? SplitOf(JsonObject document)
+    {
+        if (!document.TryGetPropertyValue(SplitKey, out JsonNode? node) || node is not JsonObject section)
+        {
+            return null;
+        }
+
+        string? left = section.TryGetPropertyValue(LeftKey, out JsonNode? leftNode) ? StringOf(leftNode) : null;
+        string? right = section.TryGetPropertyValue(RightKey, out JsonNode? rightNode) ? StringOf(rightNode) : null;
+        if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(right)
+            || string.Equals(left, right, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        int divider = IntOf(section, DividerKey) is { } stored && SplitLayout.IsDivider(stored) ? stored : SplitLayout.Default;
+        return new SplitLayout(left, right, divider);
     }
 
     // The stored key bindings; every entry that isn't a known id with a well-formed, unreserved string is ignored.

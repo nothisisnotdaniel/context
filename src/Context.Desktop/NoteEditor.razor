@@ -215,6 +215,14 @@
     public int? Line { get; set; }
 
     /// <summary>
+    /// Job 804: the middle column's scroll top (CSS pixels) to give back once the note is mounted, for a note shown
+    /// again when the Decisions view closes; read on the first mount only, and only without <see cref="Heading"/>,
+    /// <see cref="Decision"/> or <see cref="Line"/>.
+    /// </summary>
+    [Parameter]
+    public double? ScrollTop { get; set; }
+
+    /// <summary>
     /// Called with the owner's name and the marker's token there when a reference to a decision in another note is
     /// clicked (jobs 343 and 349);
     /// the parent saves this note first. Without a delegate the owner is opened through <see cref="OnOpenNote"/>.
@@ -323,6 +331,27 @@
             }
 
             return DesktopState.MeetingNoteDay(Name) is { } meetingDay ? MonthGrid.DayLabel(meetingDay) : null;
+        }
+    }
+
+    /// <summary>
+    /// Gives the mounted editor the keyboard focus (job 803); text, selection and the dirty state stay as they are. Does
+    /// nothing before mount or after dispose.
+    /// </summary>
+    public async Task FocusAsync()
+    {
+        if (!mounted || disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            await Interop.FocusAsync(host);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The editor works; it only didn't take the focus.
         }
     }
 
@@ -781,6 +810,10 @@
             {
                 await JumpToLineAsync(line);
             }
+            else if (ScrollTop is double top)
+            {
+                await ScrollRegionAsync(top);
+            }
         }
 
         loadingAfterMount = false;
@@ -1114,6 +1147,24 @@
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
             // The page is gone; the editor stays where it is.
+        }
+    }
+
+    // Job 804: scrolls the middle column around the editor to top; a page that is gone stays where it is.
+    private async Task ScrollRegionAsync(double top)
+    {
+        if (!mounted || disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            await Interop.SetRegionScrollTopAsync(host, top);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The page is gone; the column stays where it is.
         }
     }
 

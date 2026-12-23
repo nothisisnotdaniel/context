@@ -57,7 +57,16 @@ public sealed class DesktopSourceTests
     private const string RealDockIcon = "Mac" + "DockIcon";
     private const string RealWindowIcon = "Window" + "AppIcon";
     private const string RealDockIconFile = "src/Context.Desktop/" + RealDockIcon + ".cs";
+
+    // 836: the window frame's read-only native calls (Windows and macOS), for the window's minimum size.
+    private const string WindowFrameFile = "src/Context.Desktop/WindowFrame.cs";
     private const string RealWindowIconFile = "src/Context.Desktop/" + RealWindowIcon + ".cs";
+
+    // 518: the real front windows (Win32 and Photino), spelled in pieces: no test file may hold their names.
+    private const string RealWindowsFront = "Windows" + "FrontWindow";
+    private const string RealPhotinoFront = "Photino" + "FrontWindow";
+    private const string RealWindowsFrontFile = "src/Context.Desktop/" + RealWindowsFront + ".cs";
+    private const string RealPhotinoFrontFile = "src/Context.Desktop/" + RealPhotinoFront + ".cs";
 
     private const string CommandBarFolder = "src/Context.Desktop/wwwroot/commandbar/";
 
@@ -194,6 +203,28 @@ public sealed class DesktopSourceTests
         }
 
         Assert.True(found.Count == 0, "Raw markup in Context.Desktop: " + string.Join(", ", found));
+    }
+
+    // 834 AC-5: the desktop app ignores CONTEXT_HOME: no desktop file names the variable, the command line's switch
+    // that turns modes off or its property, and NoteStore (the desktop's app folder) reads no environment variable.
+    [Fact]
+    public void Sources_IgnoreContextHome()
+    {
+        string root = RepoFiles.Root();
+        List<string> files = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor", ".csproj", ".html", ".js");
+        Assert.Contains("src/Context.Desktop/Program.cs", files);
+
+        string[] names = ["CONTEXT_HOME", "SkipModes", "HomeVariable"];
+        List<string> found = [];
+        foreach (string file in files)
+        {
+            string text = File.ReadAllText(Path.Combine(root, file));
+            found.AddRange(names.Where(n => text.Contains(n, StringComparison.Ordinal)).Select(n => $"{file}: {n}"));
+        }
+
+        Assert.True(found.Count == 0, "CONTEXT_HOME in Context.Desktop: " + string.Join(", ", found));
+        string noteStore = File.ReadAllText(Path.Combine(root, "src", "Context.Core", "NoteStore.cs"));
+        Assert.DoesNotContain("GetEnvironmentVariable", noteStore, StringComparison.Ordinal);
     }
 
     // AC-10: no inline styles, links, forms or scripts in the components.
@@ -1692,7 +1723,12 @@ public sealed class DesktopSourceTests
         // paths. 599: MoveTargets only reads through MoveTargetsSource (DesktopState.MoveTargets, List() only).
         // 583: OnTitleBar adds one; it only raises TitleBarChanged, and only for a layout TryParse accepts.
         // 691: OnDeleteImage adds one; it only raises ImageDeleteAsked.
-        Assert.Equal(18, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 836: OnViewportWidth adds one; it only raises ViewportWidthChanged, and only for 1 to 100000.
+        Assert.Equal(19, Regex.Matches(text, @"\[JSInvokable").Count);
+        Assert.Contains(
+            "public Task OnViewportWidth(int width) =>\n        width >= 1 && width <= 100000 ? ViewportWidthChanged?.Invoke(width) ?? Task.CompletedTask : Task.CompletedTask;",
+            text.Replace("\r\n", "\n", StringComparison.Ordinal),
+            StringComparison.Ordinal);
         Assert.Contains(
             "public Task OnDeleteImage(string src, int pos) => ImageDeleteAsked?.Invoke(src, pos) ?? Task.CompletedTask;",
             text,
@@ -1782,8 +1818,15 @@ public sealed class DesktopSourceTests
 
         Assert.Matches(@"handleDOMEvents:\s*\{\s*(?://[^\n]*\n\s*)*keydown\(", text);
         Assert.Contains("opensChip", text, StringComparison.Ordinal);
+        // 836: the bundle (sidebars.js, not view.js) reports the window's width through OnViewportWidth.
+        List<string> callbacks = ["DecisionPicks", "MoveTargets", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"];
+        if (file == "wwwroot/editor/editor.js")
+        {
+            callbacks.Add("OnViewportWidth");
+        }
+
         Assert.Equal(
-            ["DecisionPicks", "MoveTargets", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"],
+            callbacks.Order(StringComparer.Ordinal),
             Regex.Matches(text, @"invokeMethodAsync\(""(\w+)""").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
     }
 
@@ -2331,6 +2374,29 @@ public sealed class DesktopSourceTests
             found.Order(StringComparer.Ordinal));
     }
 
+    // 840 AC-1, AC-6: Program.cs hands WebView2 the frame argument once, inside an OperatingSystem.IsWindows() branch,
+    // so the macOS window set-up stays as it was; no other source passes browser start-up arguments.
+    [Fact]
+    public void Program_PassesTheFrameArgumentOnWindowsOnly()
+    {
+        string root = RepoFiles.Root();
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
+
+        int passed = program.IndexOf("SetBrowserControlInitParameters(WebViewArguments.Windows)", StringComparison.Ordinal);
+        Assert.True(passed >= 0, "Program.cs doesn't pass WebViewArguments.Windows");
+        int windows = program.LastIndexOf("OperatingSystem.IsWindows()", passed, StringComparison.Ordinal);
+        Assert.True(windows >= 0, "The argument isn't passed after an OperatingSystem.IsWindows() check");
+        Assert.Single(Regex.Matches(program, @"\bSetBrowserControlInitParameters\("));
+        int run = program.IndexOf("app.Run()", StringComparison.Ordinal);
+        Assert.True(run < 0 || passed < run, "The argument is set after the window starts");
+
+        List<string> found = RepoFiles.Sources(root, "src", ".cs", ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains("SetBrowserControlInitParameters", StringComparison.Ordinal)
+                || File.ReadAllText(Path.Combine(root, f)).Contains("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(new[] { ProgramFile }, found);
+    }
+
     // 334 AC-8: no test constructs the session end watcher or calls into it (it would make a user32 window), and the
     // job adds no package.
     [Fact]
@@ -2370,6 +2436,18 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain("crashLog.Begin()", program, StringComparison.Ordinal);
         Assert.DoesNotContain("PrivateFile.OpenLock", program, StringComparison.Ordinal);
         Assert.Contains("openRequests.ShowRequested +=", program, StringComparison.Ordinal);
+        // 518: the show request goes to FrontRaise on the Win32 window on Windows, else on Photino's calls.
+        Assert.Contains("openRequests.ShowRequested += () => FrontRaise.Bring(front);", program, StringComparison.Ordinal);
+        Assert.Contains("IFrontWindow front = FrontWindow(app.MainWindow);", program, StringComparison.Ordinal);
+        Assert.Matches(
+            @"if \(OperatingSystem\.IsWindows\(\)\)\s*\{\s*return new " + RealWindowsFront + @"\(shown\);\s*\}\s*return new "
+                + RealPhotinoFront + @"\(shown\);",
+            program);
+        Assert.Matches(
+            @"if \(OperatingSystem\.IsWindows\(\)\)\s*\{\s*allowForeground = " + RealWindowsFront + @"\.AllowForeground;\s*\}",
+            program);
+        Assert.Contains("crashLog, OperatingSystem.IsWindows(), allowForeground);", program, StringComparison.Ordinal);
+        Assert.DoesNotContain("BringToFront", program, StringComparison.Ordinal);
         Assert.Matches(@"if \(start\.HandOver\)\n\s*\{\n\s*return;\n\s*\}", program);
     }
 
@@ -2570,6 +2648,47 @@ public sealed class DesktopSourceTests
         }
     }
 
+    // 518 AC-9: no test names the real front windows (they would call Win32 or Photino); tests use FakeFrontWindow.
+    [Fact]
+    public void Tests_NeverReferenceTheRealFrontWindows()
+    {
+        string root = RepoFiles.Root();
+        List<string> found = [];
+        foreach (string folder in new[] { "tests/Context.Tests", "tests/Context.Desktop.Tests" })
+        {
+            found.AddRange(RepoFiles.Sources(root, folder, ".cs", ".csproj")
+                .Where(f =>
+                {
+                    string text = File.ReadAllText(Path.Combine(root, f));
+                    return text.Contains(RealWindowsFront, StringComparison.Ordinal)
+                        || text.Contains(RealPhotinoFront, StringComparison.Ordinal);
+                }));
+        }
+
+        Assert.True(found.Count == 0, "Tests name the real front windows: " + string.Join(", ", found));
+        Assert.Contains("tests/Context.Desktop.Tests/FakeFrontWindow.cs", RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
+    }
+
+    // 518 AC-10: off Windows the front window makes exactly job 315's Photino calls: SetMinimized(false) when
+    // Minimized, then SetTopMost(true) and SetTopMost(false); its raise always succeeds and it never flashes.
+    [Fact]
+    public void FrontWindowOffWindows_MakesTodaysPhotinoCalls()
+    {
+        string root = RepoFiles.Root();
+        string front = File.ReadAllText(Path.Combine(root, RealPhotinoFrontFile));
+
+        Assert.Equal(
+            ["Minimized", "Invoke", "SetMinimized", "SetTopMost", "SetTopMost"],
+            Regex.Matches(front, @"\bwindow\.(\w+)").Select(match => match.Groups[1].Value).ToArray());
+        Assert.Contains("public bool IsMinimized => window.Minimized;", front, StringComparison.Ordinal);
+        Assert.Contains("public void Restore() => window.SetMinimized(false);", front, StringComparison.Ordinal);
+        Assert.Matches(
+            @"public bool Raise\(\)\s*\{\s*window\.SetTopMost\(true\);\s*window\.SetTopMost\(false\);\s*return true;\s*\}",
+            front);
+        Assert.Matches(@"public void Flash\(\)\s*\{\s*//[^\n]*\s*\}", front);
+        Assert.DoesNotContain("DllImport", front, StringComparison.Ordinal);
+    }
+
     // 134 AC-9: no test touches the real launcher (it would open apps); tests use FakeNoteLauncher.
     [Fact]
     public void Tests_NeverReferenceTheRealLauncher()
@@ -2604,9 +2723,19 @@ public sealed class DesktopSourceTests
             new[]
             {
                 RealHotkeyFile, RealMacStoreFile, RealOutlookFile, RealSessionWatcherFile, RealMacProStoreFile,
-                RealWindowsProStoreFile, JournalFile, RealDockIconFile,
+                RealWindowsProStoreFile, JournalFile, RealDockIconFile, WindowFrameFile, RealWindowsFrontFile,
             }.Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
+
+        // 518: the front window calls only user32's restore, raise, flash and foreground-grant entry points.
+        string front = File.ReadAllText(Path.Combine(root, RealWindowsFrontFile));
+        Assert.Equal(
+            ["AllowSetForegroundWindow", "FlashWindowEx", "GetForegroundWindow", "IsIconic", "SetForegroundWindow", "ShowWindow"],
+            Regex.Matches(front, @"EntryPoint = ""(\w+)""").Select(match => match.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Regex.Matches(front, @"\bextern\b").Count,
+            Regex.Matches(front, @"\[DllImport\(""user32\.dll"", ExactSpelling = true, EntryPoint = ""\w+""\)\]\s*(?:\[return: [^\]]+\]\s*)?private static extern").Count);
+        Assert.Contains("[SupportedOSPlatform(\"windows\")]", front, StringComparison.Ordinal);
 
         // 663: the Dock icon calls only the Objective-C runtime's class and selector lookups and objc_msgSend.
         string dock = File.ReadAllText(Path.Combine(root, RealDockIconFile));
@@ -2617,6 +2746,17 @@ public sealed class DesktopSourceTests
             Regex.Matches(dock, @"\bextern\b").Count,
             Regex.Matches(dock, @"\[DllImport\(ObjC, EntryPoint = ""\w+""\)\]\s*private static extern").Count);
         Assert.Contains("private const string ObjC = \"/usr/lib/libobjc.A.dylib\";", dock, StringComparison.Ordinal);
+        // 836: the window frame reads only the window's rects and DPI, and asks AppKit one class method.
+        string frame = File.ReadAllText(Path.Combine(root, WindowFrameFile));
+        Assert.Equal(
+            ["GetClientRect", "GetDpiForWindow", "GetWindowRect", "objc_getClass", "objc_msgSend", "objc_msgSend_stret", "sel_registerName"],
+            Regex.Matches(frame, @"EntryPoint = ""(\w+)""").Select(match => match.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Regex.Matches(frame, @"\bextern\b").Count,
+            Regex.Matches(frame, @"\[DllImport\((?:ObjC|""user32\.dll"")[^\]]*EntryPoint = ""\w+""\)\]\s*(?:\[return: [^\]]+\]\s*)?private static extern").Count);
+        Assert.Equal(
+            ["frameRectForContentRect:styleMask:"],
+            Regex.Matches(frame, @"RegisterSelector\(""([^""]+)""\)").Select(match => match.Groups[1].Value).ToArray());
         string journal = File.ReadAllText(Path.Combine(root, JournalFile));
         Assert.Equal(["CreateDirectoryW", "CreateFileW", "FGetAttrList", "GetAttrListBulk", "GetDirectoryInformation", "GetFileInformationByHandleEx",
             "GetFileType", "GetFinalPathNameByHandleW", "LinuxRenameAt", "MacArmCreateAt", "MacRenameAt", "NtOpenFile",
@@ -5162,6 +5302,51 @@ public sealed class DesktopSourceTests
     {
         string block = ThemeBlock(css, start);
         return Regex.Replace(block[..block.IndexOf('{', StringComparison.Ordinal)], @"\s+", " ").Trim();
+    }
+
+    // 836 AC-1, AC-10: the narrow view's rules are scoped to .layout.narrow only, with no new @media (the one
+    // prefers-color-scheme query stays): the top bar fits its window (no max-content floor on the outer columns, the
+    // pill's column keeps its magnifier) and its buttons wrap, so Capture stays inside the window.
+    [Fact]
+    public void AppCss_NarrowRules_AreScopedAndFitTheTopBar()
+    {
+        string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"))
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        Assert.Single(Regex.Matches(css, @"@media"));
+        Assert.Single(Regex.Matches(css, @"@media \(prefers-color-scheme"));
+        string rules = Regex.Replace(css, @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+        List<(string Selector, string Body)> narrow = Regex.Matches(rules, @"(?m)^([^{}@/\n][^{}]*)\{([^{}]*)\}")
+            .Select(m => (Selector: m.Groups[1].Value.Trim(), Body: m.Groups[2].Value))
+            .Where(rule => rule.Selector.Contains("narrow", StringComparison.Ordinal))
+            .ToList();
+        Assert.NotEmpty(narrow);
+        foreach ((string selector, string _) in narrow)
+        {
+            foreach (string part in selector.Split(','))
+            {
+                Assert.StartsWith(".layout.narrow", part.Trim(), StringComparison.Ordinal);
+            }
+        }
+
+        Assert.Contains(
+            narrow,
+            rule => rule.Selector.EndsWith(".top-bar", StringComparison.Ordinal)
+                && rule.Body.Contains("grid-template-columns: auto minmax(min-content, 1fr) auto;", StringComparison.Ordinal));
+        Assert.Contains(
+            narrow,
+            rule => rule.Selector.EndsWith(".top-bar-buttons", StringComparison.Ordinal)
+                && rule.Body.Contains("flex-wrap: wrap;", StringComparison.Ordinal));
+    }
+
+    // 836 AC-4: the window gets its native minimum client size through Photino, from WindowMinimum.Outer.
+    [Fact]
+    public void Program_SetsTheNativeMinimumSize()
+    {
+        string program = File.ReadAllText(Path.Combine(RepoFiles.Root(), ProgramFile));
+
+        Assert.Contains("WindowMinimum.Outer(", program, StringComparison.Ordinal);
+        Assert.Contains(".SetMinSize(", program, StringComparison.Ordinal);
     }
 
     // The text of a const in theme.js built from single-quoted parts joined with +.

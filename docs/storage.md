@@ -267,7 +267,9 @@ Read this before you change how notes, subpages, templates, attachments or todos
     (always unchecked; li classes `task local carry`, box `aria-label` `Next meeting`, `editor.css` arrow
     `li.task.carry > .task-box::before`), null for a plain item;
     `markdown.js` `TaskRe`/`taskPrefix`; `view.js` `taskRules` (typed keywords or old boxes), `toggleTask` (ticks to
-    `DONE`/`GDONE`, unticks to `LATER`/`GLATER`), `splitItem` (a `LATER`/`GLATER` item) keep the kind; `cycleTask` on
+    `DONE`/`GDONE`, unticks to `LATER`/`GLATER`) and `splitItemCommand` on Alt-Enter (a `LATER`/`GLATER` item; in the
+    middle of a done task the second half stays `DONE`/`GDONE`) keep the kind; Enter on a task with text gives a plain
+    item, a mid-split a plain second half (job 727; an empty task's Enter is unchanged); `cycleTask` on
     `Mod-Enter` cycles LATER -> NOW -> DONE -> LATER, G-forms likewise, test hooks `cycledMarkdown(markdown, index,
     times)` and `taskClassesJson(markdown)`) gives the li the
     classes `task global`/`task local` (plus `done`), the box `aria-label` `Todo`/`Checkbox` and a global item a
@@ -276,7 +278,7 @@ Read this before you change how notes, subpages, templates, attachments or todos
     (`view.js`) turns an open local item `LATER` into `[>]` and back (null for any other item); a right click on the box
     (`contextmenu`, `preventDefault` only for such an item) or `Mod-Alt-n` (innermost task item; not handled elsewhere,
     so AltGr+N still types) runs it; every open local box has `aria-keyshortcuts` and a `title` naming both; ticking a
-    `[>]` gives `DONE`, Enter in it a `LATER` item; typing `- [>] ` works as the other boxes. Test hook
+    `[>]` gives `DONE`, Alt-Enter in it a `LATER` item (Enter a plain one); typing `- [>] ` works as the other boxes. Test hook
     `carriedMarkdown(markdown, index)`.
     **Todo marker conversion** (job 329, `TodoMarkerConversion.cs`): `Run(store, history, utcNow)` once per data
     folder rewrites, in every `NoteStore.List()` note (`.md` only; `.ctxs` is never opened), each line outside fences

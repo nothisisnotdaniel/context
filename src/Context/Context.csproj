@@ -3,6 +3,14 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
+    <!-- Job 838: the Linux RIDs release.yml publishes the tool for (self-contained single files), so a locked
+         restore has their runtime packages in packages.lock.json. Only a restore and a RID-specific build (the
+         publish) see them: with RuntimeIdentifiers set, .NET 10 would pack RID-specific tool packages and leave the
+         implementation out of Context.<version>.nupkg, which stays the one portable .NET tool package. -->
+    <RuntimeIdentifiers Condition="'$(MSBuildIsRestoring)' == 'true' Or '$(RuntimeIdentifier)' != ''">linux-x64;linux-arm64;linux-musl-x64;linux-musl-arm64</RuntimeIdentifiers>
+    <!-- Job 838: release.yml publishes this tool as single files; the single-file analyzer that turns on would add
+         the SDK's ILLink package to the restore, out of step with packages.lock.json (the locked restore fails). -->
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <!-- The local default; release builds pass -p:Version (see .github/workflows/release.yml). -->

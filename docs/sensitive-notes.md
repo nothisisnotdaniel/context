@@ -85,7 +85,8 @@ Read this before you touch sensitive (sealed) notes: the file format, the keys, 
     `ConfirmDialog` and need a saved note.
   - **Rules (tests):** no file in `src/Context.Core/` or `src/Context/` mentions `AesGcm`, `ECDiffieHellman`,
     `IKeyStore` or `SealedNote`; `DllImport`/`LibraryImport`/`extern ` appear only in `MacKeyStore.cs`,
-    `OutlookComSource.cs`, (job 260, 282) `MacGlobalHotkey.cs`, (job 334) `SessionEndWatcher.cs`, (job 367)
+    `OutlookComSource.cs`, (job 260, 282) `MacGlobalHotkey.cs`, (job 334) `SessionEndWatcher.cs`, (job 518)
+    `WindowsFrontWindow.cs` (user32's restore, raise, flash and `AllowSetForegroundWindow`), (job 367)
     `MacLicenceStore.cs` and `WindowsLicenceStore.cs`, and (PR #7) `JournalDirectory.cs` (the editor file layer's
     and the journal's handle calls: `ntdll`/`kernel32` on Windows, `libc` elsewhere); `X509Store`
     and `CngKey` only in `WindowsKeyStore.cs`; no test references `WindowsKeyStore`, `MacKeyStore` or

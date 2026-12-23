@@ -105,6 +105,35 @@ public sealed class TopBarTests : IDisposable
         return Assert.IsType<ElementReference>(calls[^1].Arguments[0]).Id;
     }
 
+    // Job 806 AC-6: Split view shows only when the page allows it, after Pick a day and before More actions; a click
+    // calls OnSplit.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SplitButton_ShowsOnlyWhenAllowed(bool canSplit)
+    {
+        int splits = 0;
+        IRenderedComponent<TopBar> cut = context.Render<TopBar>(p => p
+            .Add(c => c.PageActions, Actions())
+            .Add(c => c.CanSplit, canSplit)
+            .Add(c => c.OnSplit, EventCallback.Factory.Create(this, () => splits++)));
+
+        string[] classes = cut.FindAll(".top-bar-buttons > button").Select(b => b.ClassName ?? string.Empty).ToArray();
+        if (!canSplit)
+        {
+            Assert.Equal(["today-open", "journal-page-open", "capture-open", "day-pick-open", "page-menu-open"], classes);
+            return;
+        }
+
+        Assert.Equal(["today-open", "journal-page-open", "capture-open", "day-pick-open", "split-open", "page-menu-open"], classes);
+        IElement split = cut.Find("button.split-open");
+        Assert.Equal("button", split.GetAttribute("type"));
+        Assert.Equal("Split view", split.GetAttribute("aria-label"));
+        Assert.Equal("Split view", split.GetAttribute("title"));
+        StaleClick.Fire(() => cut.Find("button.split-open"), e => e.ClickAsync(new MouseEventArgs()));
+        Assert.Equal(1, splits);
+    }
+
     // AC-1: the … button is last, after Pick a day, closed; a click opens the menu.
     [Fact]
     public void Render_MenuButtonLast_ClickOpensMenu()

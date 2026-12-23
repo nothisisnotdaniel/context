@@ -19,6 +19,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   file `OpenOrCreate` with `FileShare.None`, `0600` off Windows). `PrivateFileSourceTests` fails on any other
   `Directory.CreateDirectory(`, `File.WriteAll` or writing `new FileStream(` in `src/`, apart from its allow-list
   (`NoteStore.WritePlainCopy`: a path the user picks). Existing files Context doesn't rewrite keep their mode.
+  All of this is off for a command-line run under `CONTEXT_HOME` (docs/cli.md).
 - **`SafeText.Clean`:** Text from disk or other outside sources (note text and names, OS exception messages, later
   email and calendar data) goes through `SafeText.Clean` before it is shown: it keeps `\n`, turns `\r\n` into `\n` and
   `\t` into 4 spaces, and replaces every other C0/DEL/C1 control with `�` (U+FFFD). One-line fields also turn `\n`
@@ -212,11 +213,17 @@ Every factory agent reads this file before working on Context. Keep it short and
     bar, capture, triage.
   - [docs/desktop-features.md](docs/desktop-features.md): editor extras, sidebar panels, Outlook, Mail digest, paste,
     screenshots, crash log, update.
+  - [docs/split-view.md](docs/split-view.md): the desktop split view: two note panes, the active pane, the divider
+    and the saved `split` setting.
   - [docs/key-bindings.md](docs/key-bindings.md): the changeable app shortcuts: registry, `settings.json`, matching,
     reserved keys, the Settings section.
   - [docs/journal.md](docs/journal.md): the journal page (`/journal`), Core's `Journal`, its bound files and
     Outlook reads.
   - [docs/testing.md](docs/testing.md): the test projects, their helpers and the full wait rules.
+  - [docs/decisions/](docs/decisions/): one record per grilled backlog item with the lasting decisions from its
+    grill (`NNN-slug.md`); a spec builds on them, and the job that ships the item marks its record done.
+  - [docs/glossary.md](docs/glossary.md): terms the code, docs and backlog use with one meaning (not the app's
+    Glossary page, which is in docs/tags.md).
 
 ## Lessons
 - Guard async UI work against disposal: set a disposed flag in Dispose, check it before InvokeAsync or StateHasChanged, and catch exceptions in fire-and-forget tasks.

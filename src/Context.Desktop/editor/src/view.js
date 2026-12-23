@@ -233,19 +233,41 @@ export function linkClick(doc, pos, mod) {
 // the keydown bubbles on to the page.
 const swallow = () => true;
 
-function splitItem(state, dispatch) {
-  const { $from } = state.selection;
-  for (let depth = $from.depth; depth > 0; depth--) {
-    const node = $from.node(depth);
-    if (node.type === schema.nodes.list_item) {
-      // A task item's new item is an unchecked task of the same kind (a todo stays a todo, a checkbox a checkbox); a
-      // carried item's new item is a plain checkbox (job 330); never in progress (job 602).
-      const kind = node.attrs.kind === "carry" ? "local" : node.attrs.kind;
-      const attrs = node.attrs.checked === null ? null : { checked: false, kind, now: false };
-      return splitListItem(schema.nodes.list_item, attrs)(state, dispatch);
+// The attrs of a plain list item: no task, no kind, not in progress.
+const plainItem = { checked: null, kind: null, now: false };
+
+// Enter (todo false) and Alt-Enter (todo true) in a list item: splits the innermost list item at the caret (job 727).
+// Enter on a task item makes the new item, or the second half of a split, a plain item; the first half keeps its
+// kind, checked and now state. Alt-Enter makes it an unchecked task of the same kind (a todo stays a todo, a checkbox a
+// checkbox; a carried item's is a plain checkbox, job 330; never in progress, job 602), except that the second half of
+// a done task split in the middle stays done. With the caret's paragraph empty both keys do what Enter did before job
+// 727 (the empty-item handling and an unchecked task of the same kind).
+function splitItemCommand(todo) {
+  return (state, dispatch) => {
+    const { $from, $to } = state.selection;
+    for (let depth = $from.depth; depth > 0; depth--) {
+      const node = $from.node(depth);
+      if (node.type === schema.nodes.list_item) {
+        if (node.attrs.checked === null || $from.parent.content.size === 0) {
+          return splitListItem(schema.nodes.list_item, siblingAttrs(node))(state, dispatch);
+        }
+        const middle = $to.pos !== $from.end();
+        const attrs = !todo ? plainItem
+          : middle && node.attrs.checked ? { checked: true, kind: node.attrs.kind, now: false } : siblingAttrs(node);
+        // A split in the middle copies the item's attrs, so the new item gets its attrs here (it starts two positions
+        // after the caret: the closing paragraph and list item tokens).
+        const at = $from.pos + 2;
+        return splitListItem(schema.nodes.list_item, attrs)(state, dispatch && (tr => {
+          const item = tr.doc.nodeAt(at);
+          if (item !== null && item.type === schema.nodes.list_item) {
+            tr.setNodeMarkup(at, null, attrs);
+          }
+          dispatch(tr);
+        }));
+      }
     }
-  }
-  return false;
+    return false;
+  };
 }
 
 function inCode(state, start) {
@@ -1194,7 +1216,9 @@ function deleteEmptyLine(state, dispatch) {
 }
 
 // The editor's own key bindings, in front of baseKeymap. Enter in a code block is a newline first, so a code block in
-// a list item never splits the item; Mod-Enter (baseKeymap's exitCode) still leaves the block.
+// a list item never splits the item; Mod-Enter (baseKeymap's exitCode) still leaves the block. Enter after a task with
+// text gives a plain item; Alt-Enter (job 727) gives the next task instead, and on any other line runs what Enter runs
+// there (baseKeymap's Enter included).
 function editorKeys() {
   return {
     "Mod-z": undo,
@@ -1208,7 +1232,9 @@ function editorKeys() {
     "Mod-Alt-c": toggleCodeBlock,
     "Mod-Alt-n": carryCommand,
     "Mod-Enter": cycleCommand,
-    "Enter": chainCommands(newlineInCode, enterFence, collapsedEnter, splitItem),
+    "Enter": chainCommands(newlineInCode, enterFence, collapsedEnterCommand(false), splitItemCommand(false)),
+    "Alt-Enter": chainCommands(newlineInCode, enterFence, collapsedEnterCommand(true), splitItemCommand(true),
+      baseKeymap["Enter"]),
     "Tab": tabCommand(indentCode, sinkListItem(schema.nodes.list_item)),
     "Shift-Tab": tabCommand(outdentCode, liftNestedItem),
     "Shift-Ctrl-0": setBlockType(schema.nodes.paragraph),
@@ -1249,8 +1275,8 @@ function emptyItem(item) {
   return item.childCount === 1 && item.firstChild.type === schema.nodes.paragraph && item.firstChild.content.size === 0;
 }
 
-// The attrs of a new sibling of item: an unchecked task of the same kind for a task item (a carried one: a plain
-// checkbox), like splitItem; null for a plain item.
+// The attrs of a new task sibling of item (Alt-Enter, or Enter with an empty first paragraph, job 727): an unchecked
+// task of the same kind for a task item (a carried one: a plain checkbox), as splitItemCommand; null for a plain item.
 function siblingAttrs(item) {
   if (item.attrs.checked === null) {
     return null;
@@ -1258,11 +1284,17 @@ function siblingAttrs(item) {
   return { checked: false, kind: item.attrs.kind === "carry" ? "local" : item.attrs.kind, now: false };
 }
 
-// Enter in outline mode. A fence line becomes a code block in its bullet (enterFence); in a code block the editor's
-// Enter adds a line. An empty nested bullet moves one level out; an empty top-level one stays (the list never ends).
-// At the end of a bullet's first block an empty sibling follows the bullet and its children; elsewhere the bullet is
-// split at the caret.
-function outlineEnter(state, dispatch) {
+// Enter (todo false) and Alt-Enter (todo true) in outline mode. A fence line becomes a code block in its bullet
+// (enterFence); in a code block the editor's Enter adds a line. An empty nested bullet moves one level out; an empty
+// top-level one stays (the list never ends). At the end of a bullet's first block an empty sibling follows the bullet
+// and its children: after a task with text a plain bullet on Enter and an unchecked task of the same kind on Alt-Enter
+// (job 727), after an empty first paragraph a task as before; elsewhere the bullet is split at the caret
+// (splitItemCommand).
+function outlineEnterCommand(todo) {
+  return (state, dispatch) => outlineEnter(state, dispatch, todo);
+}
+
+function outlineEnter(state, dispatch, todo) {
   if (state.selection.$from.parent.type.spec.code) {
     return false;
   }
@@ -1283,14 +1315,21 @@ function outlineEnter(state, dispatch) {
   if (empty && $from.depth === found.depth + 1 && $from.index(found.depth) === 0 && $from.parentOffset === $from.parent.content.size) {
     if (dispatch) {
       const after = $from.after(found.depth);
-      const sibling = schema.nodes.list_item.create(siblingAttrs(found.item), schema.nodes.paragraph.create());
+      const attrs = newSiblingAttrs(found.item, $from.parent, todo);
+      const sibling = schema.nodes.list_item.create(attrs, schema.nodes.paragraph.create());
       const tr = state.tr.insert(after, sibling);
       tr.setSelection(TextSelection.create(tr.doc, after + 2));
       dispatch(tr.scrollIntoView());
     }
     return true;
   }
-  return splitItem(state, dispatch) || true;
+  return splitItemCommand(todo)(state, dispatch) || true;
+}
+
+// The attrs of the sibling Enter (todo false) or Alt-Enter (todo true) adds after item whose first block is first: a
+// task (siblingAttrs) on Alt-Enter or when first is empty, as before job 727; else a plain item.
+function newSiblingAttrs(item, first, todo) {
+  return todo || first.content.size === 0 ? siblingAttrs(item) : plainItem;
 }
 
 // Tab and Shift-Tab in outline mode: in a code block (or after Esc there) the editor's own binding runs; otherwise the
@@ -1413,7 +1452,8 @@ function outlineMove(dir) {
 /** The keys of outline mode, in front of editorKeys. */
 function outlineKeys() {
   return {
-    "Enter": outlineEnter,
+    "Enter": outlineEnterCommand(false),
+    "Alt-Enter": outlineEnterCommand(true),
     "Tab": outlineTab,
     "Shift-Tab": outlineShiftTab,
     "Backspace": outlineBackspace,
@@ -1824,9 +1864,15 @@ function collapseKeyCommand(collapsed) {
   };
 }
 
-// Enter at the end of a collapsed item's first block (an empty selection): a new empty sibling follows the item, whose
-// sub-items stay inside it and stay hidden. Anything else is left to the next Enter binding.
-function collapsedEnter(state, dispatch) {
+// Enter (todo false) and Alt-Enter (todo true) at the end of a collapsed item's first block (an empty selection): a new
+// empty sibling follows the item, whose sub-items stay inside it and stay hidden. After a task with text it is a plain
+// item on Enter and an unchecked task of the same kind on Alt-Enter (job 727); after an empty first block a task, as
+// before. Anything else is left to the next binding.
+function collapsedEnterCommand(todo) {
+  return (state, dispatch) => collapsedEnter(state, dispatch, todo);
+}
+
+function collapsedEnter(state, dispatch, todo) {
   const { $from, empty } = state.selection;
   if (!empty || $from.parent.type.spec.code || !collapseKey.getState(state)) {
     return false;
@@ -1838,7 +1884,8 @@ function collapsedEnter(state, dispatch) {
   }
   if (dispatch) {
     const after = $from.after(found.depth);
-    const sibling = schema.nodes.list_item.create(siblingAttrs(found.item), schema.nodes.paragraph.create());
+    const attrs = newSiblingAttrs(found.item, $from.parent, todo);
+    const sibling = schema.nodes.list_item.create(attrs, schema.nodes.paragraph.create());
     const tr = state.tr.insert(after, sibling);
     tr.setSelection(TextSelection.create(tr.doc, after + 2));
     dispatch(tr.scrollIntoView());

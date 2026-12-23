@@ -46,6 +46,12 @@ public sealed class DecisionsPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(["2026-11-12", "meetings/2026-11-10 Weekly sync"], NoteNames(cut)), Wait);
         Assert.Equal("Decisions", cut.Find("h2").TextContent);
         Assert.Equal("Decisions", cut.Find("section.decisions-panel").GetAttribute("aria-label"));
+        // Job 804 round 2: the view is a .page, so Close is the icon-only x of every page (.page .close is 32px wide).
+        AngleSharp.Dom.IElement close = cut.Find("section.page.decisions-panel .panel-bar button.close");
+        Assert.Equal("Close", close.GetAttribute("aria-label"));
+        Assert.Equal("Close", close.GetAttribute("title"));
+        Assert.Equal(string.Empty, close.TextContent.Trim());
+        Assert.NotNull(close.QuerySelector("svg[aria-hidden=true]"));
         AngleSharp.Dom.IElement row = cut.FindAll(".decision-rows li")[1];
         AngleSharp.Dom.IElement date = row.QuerySelector(".date")!;
         Assert.Equal("2026-11-10", date.TextContent);

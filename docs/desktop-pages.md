@@ -79,7 +79,20 @@ refresh) is Done with an empty text, else Refused/Failed with `SidebarsNotSavedT
 which `Main` shows red in the status bar (the layout stays for the session; the next Done clears only that message).
 `Main` reads it on its first render (after the theme) and calls `EditorInterop.SetSidebarsAsync(left, right)`
 (`ContextEditor.setSidebars`, `editor/src/sidebars.js`: sets `--left-width`/`--right-width` in px on the root
-element only for integers in bounds). **Sidebar folds** (job 696): `NotesPanel`'s folded sections (Core
+element only for integers in bounds). **Narrow window** (job 836): after the first render `Main` calls
+`EditorInterop.WatchWidthAsync` (`ContextEditor.watchWidth`, `sidebars.js`: reports `Math.round(innerWidth)` once and
+then at most once per animation frame after a `resize`, only when it changed, through `[JSInvokable]
+OnViewportWidth`, which raises `ViewportWidthChanged` only for 1 to 100000). `SidebarLayout.Shown(width)` (Core) is
+the layout shown: the right side collapses below `56 + left + 6 + MainMin (360) + 6 + right + 8` (956 at the default
+widths, or with the left collapsed), then the left side below `56 + left + 6 + 360 + NarrowRail (32) + 8` (702);
+widening brings them back, a side saved collapsed stays collapsed, and a width of 0 or less changes nothing. This
+never saves: the toggles, `aria-expanded`, the resizers and the hidden panels follow the shown layout; a toggle on a
+side only the narrow view collapses opens it for the view (no save) until the width crosses that side's threshold,
+while a toggle on a side saved collapsed saves it open as before. While the window is narrower than
+`SidebarLayout.NarrowTopBarBelow` (956, the default layout's width with both sides open), whatever the saved layout,
+or the view collapses a side (`SidebarLayout.NarrowAt`), `.layout` gets `narrow`: `app.css`'s `.layout.narrow`
+rules let the top bar grow (`grid-template-columns: auto minmax(min-content, 1fr) auto`, height auto), hide the search pill's text and key and wrap `.top-bar-buttons`, so Capture and its popover stay
+in the window; the layout at 1084 px is unchanged. **Sidebar folds** (job 696): `NotesPanel`'s folded sections (Core
 `SidebarSection` `SavedSearches`/`Pinned`/`Recent`, stored ids `saved-searches`/`pinned`/`recent` through
 `SidebarSections`) are stored as `"sidebarFolds":["pinned",…]` (`SettingsStore.ReadSidebarFolds`: a missing file or
 key, or a value that isn't an array, folds nothing; unknown, non-string and repeated ids are skipped; throws only for
@@ -99,7 +112,13 @@ colours, open and collapsed alike; job 642; since job 687 the app icon's tilted 
 no `id`, `<defs>`, `var(` or `currentColor`) is the first button of the icon strip (see [Sidebar icon strip](#sidebar-icon-strip)), `button.sidebar-toggle.right-toggle` sits in the
 right aside's `div.sidebar-head` (both `Collapse/Expand left/right sidebar` as `aria-label` and `title`,
 `aria-expanded`, `aria-controls`). Each aside (`#left-sidebar`, `#right-sidebar`) holds `div.sidebar-panels`,
-`hidden` while collapsed (the panels stay mounted). Between the regions,
+`hidden` while collapsed (the panels stay mounted). The left sidebar's grey (job 707,
+`--sidebar-grey` on `.notes-region`, `color-mix(in srgb, var(--text) 20%, var(--grey))`) is the `--grey` of its
+panels (`.notes-region > .sidebar-panels`), so its headings, row icons and grey lines move toward `--text`: in every
+built-in theme and preset they keep at least 4.5:1 and the plain grey's contrast on the frame. Job 718 (story #721)
+removed job 707's book pattern; `.notes-region` has `overflow-x: hidden` and `overflow-y: auto`, so the left sidebar
+never scrolls sideways and shows a vertical scroll bar only when its content is longer than the panel
+(`SidebarGreyTests`). Between the regions,
 `div.sidebar-resizer.left-resizer`/`.right-resizer` (`role="separator"`, `aria-orientation="vertical"`, `Resize
 left/right sidebar`, `tabindex="0"`, `aria-valuenow/min/max`): a primary pointerdown starts a drag, `.layout`'s
 pointermove/up/cancel are bound only while dragging; a move sets the width from the drag's start and calls
@@ -279,8 +298,10 @@ with `Focus` = the note (that row, else the first, is the tab stop and gets the 
 Today, a day or any page opens, the Search page included.
 `DecisionsPanel` (job 180, job 343, `/decisions [tag]`, or with no tag the exclamation-mark icon `button.decisions-open`
 in `NotesPanel`'s bar between Todos and Settings, `OnDecisions`, job 488; both go through `Main.ShowDecisions`;
-`Main`'s `decisionsShown`, after `SearchPanel`) has the
-heading `Decisions` (with a tag `Decisions: #tag`) and `Close`, and lists `DesktopState.Decisions(tag)`
+job 804: a page of its own, `Page.Decisions` with the tag in `Main`'s `decisionsShown`, `section.page.decisions-panel`
+in place of the note area, which is `hidden` while it shows; both sidebars stay as they are) has the
+heading `Decisions` (with a tag `Decisions: #tag`) and the icon-only `Close` x of every page (`aria-label` and `title`
+`Close`), and lists `DesktopState.Decisions(tag)`
 (`DecisionsView.Build` under `indexGate`, never throws): per decision a grey `span.date`, `span.decision-number`
 (a button `Decision 1234`, or `Decision ab12-1234` for another prefix or a clash alias, that opens the note at the
 decision through `OnOpenDecision`, or grey `unnumbered`), a
@@ -293,7 +314,19 @@ text` / `Hide full text`) that shows `p.decision-full` (each line through `OneLi
 has grey `span.decision-places` `Also in: <notes>`; at
 most `MaxRows` (100), then grey `… <n> more`. Grey `Loading…`, grey `No decisions yet.` / `No decisions in notes
 tagged #<tag>.`, red `Can't read the decisions.`, red `Type /decisions [tag].` for an invalid tag (nothing read);
-same read-only (no `Actions.`), reload and stale-result rules. Opening a note or `Today` closes it. `Main`'s
+same read-only (no `Actions.`), reload and stale-result rules. Opening a note, `Today` or another page closes it; a
+new start always begins with it closed (nothing of it is saved). Job 804: on open, `Main` keeps the origin, the open
+note's trail entry (or none) and the column's scroll top (`EditorInterop.RegionScrollTopAsync` on
+`main.current-region`, the bundle's `regionScrollTop`; only when no other page was shown), and scrolls the column to 0
+(`setRegionScrollTop`, which ignores a non-finite or negative value); asked again while shown it only changes the tag.
+`Close` and Back (`GoBack`; Back is enabled while the view shows) show the origin note again: when it is still the open
+note the view just closes and the column goes back to the kept scroll top after the render, otherwise the open note is
+saved first (or the discard dialog asks, as for Back) and the origin opens as a Back step (the trail moves to its
+entry, so Forward reaches the note opened from the list), its new editor scrolling the column there once after its
+mount (`NoteEditor.ScrollTop`, only without `Heading`, `Decision` and `Line`); with no origin (none was open, or it
+was deleted) no note is open afterwards (`No note open.`). A note opened from the view (label, headline or note
+button) gets `decisionsBack`: Back from it shows the view again with the same tag and origin; any other open, a step,
+or a page ends it, and a rename or move of the note keeps it (`NoteTrail.RenamedName`). `Main`'s
 `RequestOpen(name, heading, decision)` keeps `pendingDecision` through the unsaved-changes dialog and gives the
 new editor `Decision` (the open note itself jumps through `JumpToDecisionAsync`).
 `SimilarPanel` (job 268, `/similar`; `Main`'s `similarShown`, after `DecisionsPanel`) has the heading `Similar notes`
@@ -444,7 +477,7 @@ Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImag
 **Sidebar icon strip (job 608, was the sidebar bar of job 197):** `Main`'s first child of `.layout` is
 `nav.activity-strip` (`aria-label="Sidebar"`, on `--frame`, like VS Code's activity bar), the same whether the left
 sidebar is expanded or collapsed: the left toggle, then `ActivityStrip.razor` with the icon buttons `triage-open`,
-`people-open`, `tags-open`, `todos-open` (job 331), `decisions-open` (job 488), `settings-open` (`aria-label` and
+`people-open`, `tags-open`, `todos-open` (job 331), `decisions-open` (job 488; a page since job 804), `settings-open` (`aria-label` and
 `title` the page, one `aria-hidden` svg in `currentColor`; callbacks `OnTriage` … `OnSettings` to `Main`'s `Show*`),
 stacked vertically as 42px rounded-square buttons (`border-radius: 8px`; the 24px sidebar toggles use `6px`) with 26px icons and a `2px solid var(--accent-strong)` focus ring. The strip column is 56px wide, the left toggle logo 30px. Only while
 the left sidebar is collapsed (`Collapsed`), `ul.strip-pinned` (`aria-label="Pinned notes"`) follows with one
@@ -461,6 +494,9 @@ Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, on
 **Tidy layout (job 192):** the Triage, People (job 239), Tags, Todos (job 331) and Settings buttons in `NotesPanel`'s bar are icon-only (inline `svg`, `aria-hidden`, `currentColor`; `aria-label` and `title` carry the name), note rows show no modified date, and `.top-bar` is a band (job 695: on the frame, with the `--frame` background and no border).
 
 ## Top bar
+
+**Split view (job 806):** `button.split-open` (`Split view`) sits after Pick a day and before More actions while a
+note is open, no page is shown and the view is not split; see [split-view.md](split-view.md).
 
 **Fixed top bar (job 607, job 695):** `.top-bar` is a row on the frame above the main and right cards, in every
 theme: `Main` renders it as a direct child of `.layout`, right before `main.current-region` (never inside it), and
@@ -575,6 +611,9 @@ nothing while the palette, the quick switcher, the discard, delete, rename, mark
 open, or while `running`. The default Ctrl/Cmd+Shift+F (see docs/key-bindings.md) stays with focus mode: every letter that hints at search is taken by the
 app, the editor, the web view or the OS, and U is in none of those lists (the reasons are in the job's spec).
 
+**Back and Forward while split (job 806):** each pane keeps its own `NoteTrail`; Back/Forward and `CanGoBack` use
+the active pane's trail (see [split-view.md](split-view.md)).
+
 **Back and Forward (job 582):** `.top-bar-start` holds `button.note-back` and `button.note-forward` (icon-only arrows,
 `aria-label`/`title` `Back` and `Forward`, fixed texts only), `disabled` while `TopBar`'s `CanGoBack`/`CanGoForward`
 is false; a click calls `OnBack`/`OnForward` (`Main.GoBack`/`GoForward`). `Main` keeps one `NoteTrail`
@@ -586,7 +625,9 @@ open note (`record: false`; its subpages' entries take the new prefix). `BackTar
 give the nearest earlier/later entry that exists (in `Snapshot.Notes` or `Snapshot.Sensitive`) and is not the current
 one, else null (the button is disabled). A step runs like `RequestOpen`: `KeptUnsaved()` first, else the
 `Discard changes to <name>?` dialog with the step in `pendingStep` (Discard steps and moves the position, Keep editing
-clears it and the position stays). A step clears `Back to search` like any opening and opens the note at the top. The
+clears it and the position stays). A step clears `Back to search` like any opening and opens the note at the top.
+Job 804: Back also counts the Decisions view (see `DecisionsPanel`): while it shows, Back closes it to the note it
+was opened over, and from a note opened from it Back shows it again; `CanGoBack` is true then too. The
 layout div's `@onmouseup` maps `MouseEventArgs.Button` 3 to Back and 4 to Forward (other buttons render nothing);
 none of them acts while an action runs or the discard, delete or another dialog, the palette or the quick switcher is
 shown. Its `@onmouseup:preventDefault` is set for every button, since Blazor can't prevent per button; a mouse up

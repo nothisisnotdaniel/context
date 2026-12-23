@@ -8,9 +8,10 @@ namespace Context;
 /// the chosen graph's data folder (job 666: <c>--graph</c>, else <see cref="GraphVariable"/>, else the saved choice,
 /// else <c>default</c>) and returns. Output is plain text: results on stdout, one error line on stderr. Exit codes:
 /// 0 success, 1 error, 2 usage error. It never reads the standard input or the environment itself (<c>Program.cs</c>
-/// passes <c>CONTEXT_GRAPH</c> in) and never prompts; job 668: <c>mcp</c> hands the resolved graph to
-/// <see cref="Mcp"/>, which serves the MCP protocol over the standard input and output. This class writes through the
-/// given <see cref="TextWriter"/>s only, so it needs no terminal library.
+/// passes <c>CONTEXT_GRAPH</c> and, job 834, <c>CONTEXT_HOME</c> with the current directory in) and never prompts;
+/// job 668: <c>mcp</c> hands the resolved graph to <see cref="Mcp"/>, which serves the MCP protocol over the
+/// standard input and output. This class writes through the given <see cref="TextWriter"/>s only, so it needs no
+/// terminal library.
 /// </summary>
 internal sealed class Cli
 {
@@ -27,6 +28,8 @@ internal sealed class Cli
     private const string HelpHint = "Run 'context help'.";
 
     private const string StandupForm = "Type: context standup.";
+    private const string HomeFailed = "Can't use the CONTEXT_HOME folder.";
+    private const string HomeOpenRefused = "The desktop app doesn't use CONTEXT_HOME. Unset it to open the page.";
     private const string TodosUnreadable = "Can't read todos.json.";
     private const string TodosUnwritable = "Can't write todos.json.";
     private const string ArchiveUnreadable = "Can't read todos-archive.json.";
@@ -161,6 +164,19 @@ internal sealed class Cli
     internal string? GraphVariable { get; init; }
 
     /// <summary>
+    /// The value of <c>CONTEXT_HOME</c> (job 834), passed in by <c>Program.cs</c>; null or empty counts as unset. When
+    /// set, it is the app folder instead of the constructor's folder: a relative path is resolved from
+    /// <see cref="WorkingFolder"/>, a missing folder is created, and the run sets and checks no owner-only mode.
+    /// </summary>
+    internal string? HomeVariable { get; init; }
+
+    /// <summary>
+    /// The current directory (job 834), passed in by <c>Program.cs</c>; a relative <see cref="HomeVariable"/> is
+    /// resolved from it.
+    /// </summary>
+    internal string? WorkingFolder { get; init; }
+
+    /// <summary>
     /// Serves the resolved graph for <c>mcp</c> (job 668), built by <c>Program.cs</c>; without one <c>mcp</c> is an
     /// error. The class itself never reads the standard input.
     /// </summary>
@@ -272,7 +288,7 @@ internal sealed class Cli
                 return Usage(GraphsForm);
             }
 
-            return Graphs(json);
+            return InAppFolder(appFolder => Graphs(json, appFolder));
         }
 
         Func<Session, int>? action = Parse(name, rest, out string? usage);
@@ -283,23 +299,69 @@ internal sealed class Cli
             return Usage(usage ?? $"Unknown command: {shown}.");
         }
 
-        // Job 666: the graph is resolved after the arguments were checked; any failure is one fixed error line and no
-        // other graph is used. Nothing is created before the command itself runs.
-        GraphResolution graph = new GraphRegistry(folder).Resolve(graphFlag, GraphVariable);
-        if (graph.Kind != GraphResolveKind.Opened || graph.Root is null)
+        return InAppFolder(appFolder =>
         {
-            return Error(OneLine(graph.ErrorText ?? GraphRegistry.UnknownText));
+            // Job 666: the graph is resolved after the arguments were checked; any failure is one fixed error line and
+            // no other graph is used. Nothing is created before the command itself runs.
+            GraphResolution graph = Registry(appFolder).Resolve(graphFlag, GraphVariable);
+            if (graph.Kind != GraphResolveKind.Opened || graph.Root is null)
+            {
+                return Error(OneLine(graph.ErrorText ?? GraphRegistry.UnknownText));
+            }
+
+            return action(new Session(this, json, graph, appFolder, HomeSet));
+        });
+    }
+
+    private bool HomeSet => !string.IsNullOrEmpty(HomeVariable);
+
+    // Job 834: runs a checked command against the app folder. Without CONTEXT_HOME that is the constructor's folder,
+    // exactly as before. With it, the folder is the variable's full path (a relative one from WorkingFolder), created
+    // when missing, and the whole command runs inside PrivateFile.SkipModes, so no owner-only mode is set or checked.
+    private int InAppFolder(Func<string, int> command)
+    {
+        if (!HomeSet)
+        {
+            return command(folder);
         }
 
-        return action(new Session(this, json, graph));
+        using IDisposable skip = PrivateFile.SkipModes();
+        string home;
+        try
+        {
+            string given = HomeVariable!;
+            home = Path.IsPathFullyQualified(given)
+                ? Path.GetFullPath(given)
+                : Path.GetFullPath(given, WorkingFolder ?? throw new ArgumentException("No working folder."));
+            PrivateFile.CreateFolder(home);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException)
+        {
+            return Error(HomeFailed);
+        }
+
+        return command(home);
+    }
+
+    // The run's registry: under CONTEXT_HOME (job 834) a registered graph's folder is not checked for owner-only modes.
+    private GraphRegistry Registry(string appFolder)
+    {
+        GraphRegistry registry = new GraphRegistry(appFolder);
+        if (HomeSet)
+        {
+            registry.Access = _ => GraphFolderAccess.Private;
+        }
+
+        return registry;
     }
 
     private static bool IsGraphFlag(string arg) => string.Equals(arg, GraphFlag, StringComparison.OrdinalIgnoreCase);
 
     // graphs: default first, then the registered graphs in registry order; the saved one gets a third column.
-    private int Graphs(bool json)
+    private int Graphs(bool json, string appFolder)
     {
-        GraphRegistry registry = new GraphRegistry(folder);
+        GraphRegistry registry = Registry(appFolder);
         GraphFile file = registry.Read();
         if (file.Kind == GraphFileKind.Unreadable)
         {
@@ -1973,6 +2035,12 @@ internal sealed class Cli
     // doesn't hold its lock.
     private int OpenItem(Session session, int item)
     {
+        // Job 834: the desktop app never reads CONTEXT_HOME, so it would not see a request written there.
+        if (session.HomeSet)
+        {
+            return Error(HomeOpenRefused);
+        }
+
         // Job 666: the desktop app opens only its saved graph, so a page of another graph is refused before anything
         // is written. The request and the lock stay in the app folder.
         if (!string.Equals(session.Graph, session.SavedGraph, StringComparison.OrdinalIgnoreCase))
@@ -2005,8 +2073,8 @@ internal sealed class Cli
         bool start;
         try
         {
-            DesktopRequest.WriteItem(folder, item);
-            start = DesktopRequest.IsLockFree(folder);
+            DesktopRequest.WriteItem(session.AppFolder, item);
+            start = DesktopRequest.IsLockFree(session.AppFolder);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -2267,12 +2335,14 @@ internal sealed class Cli
     // The stores of one run, built as in Program.cs.
     private sealed class Session
     {
-        public Session(Cli cli, bool json, GraphResolution graph)
+        public Session(Cli cli, bool json, GraphResolution graph, string appFolder, bool homeSet)
         {
             Json = json;
+            AppFolder = appFolder;
+            HomeSet = homeSet;
             Graph = graph.Name ?? GraphRegistry.DefaultName;
             SavedGraph = graph.Saved;
-            Root = graph.Root ?? cli.folder;
+            Root = graph.Root ?? appFolder;
             Notes = new NoteStore(Root);
             Todos = new TodoStore(Root, () => cli.now().ToUniversalTime()) { WaitForLock = cli.TodoLockWait };
             Index = new TagIndex(Root);
@@ -2281,6 +2351,12 @@ internal sealed class Cli
             Feed = new CalendarFeed(Root, link, cli.http, () => cli.now().ToUniversalTime());
             Settings = new SettingsStore(Root);
         }
+
+        /// <summary>The app folder of this run: the constructor's folder, or <c>CONTEXT_HOME</c>'s (job 834).</summary>
+        public string AppFolder { get; }
+
+        /// <summary>True when the run uses <c>CONTEXT_HOME</c> (job 834).</summary>
+        public bool HomeSet { get; }
 
         /// <summary>The chosen graph's data folder (job 666).</summary>
         public string Root { get; }

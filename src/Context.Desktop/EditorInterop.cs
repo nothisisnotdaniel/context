@@ -73,7 +73,7 @@ public sealed record InlineImage
 /// <see cref="LinkClicked"/>, <see cref="PersonClicked"/>, <see cref="DirtyChanged"/>, <see cref="FilesDropped"/>,
 /// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="ImageDeleteAsked"/>,
 /// <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/>, <see cref="CollapseChanged"/>,
-/// <see cref="Changed"/> and (job 583, from
+/// <see cref="Changed"/>, (job 836) <see cref="ViewportWidthChanged"/> and (job 583, from
 /// <c>wwwroot/titlebar/titlebar.js</c>) <see cref="TitleBarChanged"/>, and the component decides what to open, show or
 /// store.
 /// </summary>
@@ -408,6 +408,53 @@ internal sealed class EditorInterop
     /// </summary>
     public ValueTask SetSidebarsAsync(int left, int right) =>
         js.InvokeVoidAsync("ContextEditor.setSidebars", left, right);
+
+    /// <summary>
+    /// Raised with the window's width in CSS pixels (job 836) each time the page reports a changed one, checked by
+    /// <see cref="OnViewportWidth"/>; the component decides which sidebars the view collapses. Nothing is stored.
+    /// </summary>
+    public event Func<int, Task>? ViewportWidthChanged;
+
+    /// <summary>
+    /// Starts the page's width reports (job 836): <c>ContextEditor.watchWidth</c> with this object's reference, which
+    /// the page calls <see cref="OnViewportWidth"/> on once at start and after each changed resize. Needs no mounted
+    /// editor.
+    /// </summary>
+    public ValueTask WatchWidthAsync() => js.InvokeVoidAsync("ContextEditor.watchWidth", CallbackReference);
+
+    /// <summary>
+    /// Called by the bundle with the window's width in CSS pixels (job 836). A width from 1 to 100000 only raises
+    /// <see cref="ViewportWidthChanged"/>; anything else is ignored.
+    /// </summary>
+    [JSInvokable]
+    public Task OnViewportWidth(int width) =>
+        width >= 1 && width <= 100000 ? ViewportWidthChanged?.Invoke(width) ?? Task.CompletedTask : Task.CompletedTask;
+
+    /// <summary>
+    /// Applies the split view's divider to the page (job 806): <c>ContextEditor.setSplit</c> with the left pane's width
+    /// in percent, which the bundle checks again and sets as <c>--split-left</c>. Needs no mounted editor.
+    /// </summary>
+    public ValueTask SetSplitAsync(int percent) => js.InvokeVoidAsync("ContextEditor.setSplit", percent);
+
+    /// <summary>
+    /// The split note area's left edge and width in CSS pixels (job 806, <c>ContextEditor.splitBox</c>), for the
+    /// divider drag; <c>[0, 0]</c> when no split shows.
+    /// </summary>
+    public ValueTask<double[]> SplitBoxAsync() => js.InvokeAsync<double[]>("ContextEditor.splitBox");
+
+    /// <summary>
+    /// Job 804: the scroll top of the middle column (<c>.current-region</c>) around <paramref name="element"/> (or the
+    /// column itself), in CSS pixels; 0 when there is none. Needs no mounted editor.
+    /// </summary>
+    public ValueTask<double> RegionScrollTopAsync(ElementReference element) =>
+        js.InvokeAsync<double>("ContextEditor.regionScrollTop", element);
+
+    /// <summary>
+    /// Job 804: scrolls the middle column around <paramref name="element"/> to <paramref name="top"/>; the bundle
+    /// ignores a non-finite or negative value. Needs no mounted editor.
+    /// </summary>
+    public ValueTask SetRegionScrollTopAsync(ElementReference element, double top) =>
+        js.InvokeVoidAsync("ContextEditor.setRegionScrollTop", element, top);
 
     /// <summary>
     /// Starts the page's title bar reports (job 583): <c>ContextTitleBar.start</c> with the caption buttons' width and

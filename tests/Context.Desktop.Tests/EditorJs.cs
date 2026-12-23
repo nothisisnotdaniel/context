@@ -124,6 +124,17 @@ internal sealed class EditorJs
     public IReadOnlyList<string> Glossary() =>
         Calls("ContextEditor.setGlossary").Select(c => (string)c.Arguments[1]!).ToList();
 
+    /// <summary>
+    /// Job 804: makes every later <c>ContextEditor.regionScrollTop</c> call answer <paramref name="top"/> (the middle
+    /// column's scroll top); the fixture's own plan answers 0. Call it after the render, which plans the fixture's.
+    /// </summary>
+    public void SetRegionScrollTop(double top) =>
+        js.Setup<double>("ContextEditor.regionScrollTop", _ => true).SetResult(top);
+
+    /// <summary>The scroll tops passed to <c>ContextEditor.setRegionScrollTop</c> so far, in order (job 804).</summary>
+    public IReadOnlyList<double> RegionScrolls() =>
+        Calls("ContextEditor.setRegionScrollTop").Select(c => (double)c.Arguments[1]!).ToList();
+
     /// <summary>The tokens passed to <c>ContextEditor.scrollToDecision</c> so far.</summary>
     public IReadOnlyList<string> DecisionJumps() =>
         Calls("ContextEditor.scrollToDecision").Select(c => (string)c.Arguments[1]!).ToList();

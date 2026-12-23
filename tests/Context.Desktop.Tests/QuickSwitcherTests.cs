@@ -168,13 +168,65 @@ public sealed class QuickSwitcherTests : IDisposable
         IRenderedComponent<Main> cut = await OpenSwitcher();
         await StaleClick.InputAsync(cut, ".switcher-input", new ChangeEventArgs { Value = "oth" });
 
+        int focuses = js.Calls("ContextEditor.focus").Count;
+
         await Key(cut, "Enter");
 
         await WaitOpened(cut, js, "Other");
         Assert.Empty(cut.FindAll(".switcher"));
-        AssertFocused<Main>(cut, "layout");
+        cut.WaitForAssertion(() => Assert.True(js.Calls("ContextEditor.focus").Count > focuses), Wait);
         data.WaitForRecentWrites();
         Assert.Equal(["Other", "Plan"], new RecentNotesStore(data.Root).Read());
+    }
+
+    // Job 803: reselecting the open note (Enter or a click) focuses its editor, without a reload, save or dirty change.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reselect_OpenNote_FocusesEditor_NoReload(bool click)
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "p", CtrlKey = true });
+        Assert.Single(cut.FindAll(".dialog.switcher"));
+        int mounts = js.Calls("ContextEditor.mount").Count;
+        int saves = js.Calls("ContextEditor.markClean").Count;
+        int focuses = js.Calls("ContextEditor.focus").Count;
+
+        if (click)
+        {
+            await StaleClick.FireAsync(cut, () => cut.Find(".switcher-row .name[title='Plan']").ParentElement!, e => e.ClickAsync(new MouseEventArgs()));
+        }
+        else
+        {
+            await Key(cut, "Enter");
+        }
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".switcher")), Wait);
+        cut.WaitForAssertion(() => Assert.True(js.Calls("ContextEditor.focus").Count > focuses), Wait);
+        Assert.Equal(mounts, js.Calls("ContextEditor.mount").Count);
+        Assert.Equal(saves, js.Calls("ContextEditor.markClean").Count);
+        Assert.False(await cut.FindComponent<NoteEditor>().Instance.IsDirtyAsync());
+    }
+
+    // Job 803: Esc puts the focus back on the layout, and the editor is not focused.
+    [Fact]
+    public async Task Esc_FocusesLayout_NotEditor()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "p", CtrlKey = true });
+        int focuses = js.Calls("ContextEditor.focus").Count;
+
+        await Key(cut, "Escape");
+
+        Assert.Empty(cut.FindAll(".switcher"));
+        AssertFocused<Main>(cut, "layout");
+        Assert.Equal(focuses, js.Calls("ContextEditor.focus").Count);
     }
 
     // AC-6: a click on a row opens it; a dirty editor saves first.

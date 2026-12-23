@@ -10,7 +10,8 @@ import { pastedMarkdown, pastedDocJson, titledMarkdown, pastedImagesJson, pasted
 import { isMermaidFence, mermaidResultJson, shouldRender } from "./mermaid.js";
 import { tokensJson, languageOptionsJson, withLanguage } from "./highlight.js";
 import { setTheme, themeCss, mermaidTheme } from "./theme.js";
-import { setSidebars } from "./sidebars.js";
+import { setSidebars, setSplit, splitBox, watchWidth } from "./sidebars.js";
+import { regionScrollTop, setRegionScrollTop } from "./region.js";
 
 // A file dropped anywhere in the window must never navigate the web view: the editor handles its own drops.
 if (typeof globalThis.addEventListener === "function") {
@@ -30,8 +31,15 @@ if (typeof globalThis.addEventListener === "function") {
   });
   globalThis.addEventListener("contextmenu", event => {
     const target = event.target;
-    if (target && typeof target.closest === "function" && target.closest('input, [contenteditable="true"]') !== null) {
-      return;
+    if (target && typeof target.closest === "function") {
+      // Job 801: an input or text area, or editable editor text, keeps the native menu; a non-editable node
+      // inside the editor (a tag or note-link chip) does not.
+      if (target.closest("input, textarea") !== null) {
+        return;
+      }
+      if (target.closest('[contenteditable="false"]') === null && target.closest('[contenteditable="true"]') !== null) {
+        return;
+      }
     }
     event.preventDefault();
   });
@@ -87,6 +95,15 @@ globalThis.ContextEditor = Object.freeze({
   mermaidTheme,
   // Sidebars (job 490): the two width variables on the root element, integers in bounds only.
   setSidebars,
+  // Job 836: the window's width, reported to .NET once at start and on each changed resize, for the narrow view.
+  watchWidth,
+  // Split view (job 806): the left pane's width variable on the root element (integers in bounds only), and the split
+  // note area's left edge and width for the divider drag.
+  setSplit,
+  splitBox,
+  // Job 804: the middle column's scroll place, kept while the Decisions view is open.
+  regionScrollTop,
+  setRegionScrollTop,
   // Code (job 283): the selection-marked command and typing hooks, the changed-block rule, syntax tokens, the language
   // picker's options and params rule, and the copy fallback chain (given its clipboard functions).
   commandMarkdown,

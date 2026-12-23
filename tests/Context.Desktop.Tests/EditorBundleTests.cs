@@ -504,20 +504,40 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(1, prevented);
     }
 
-    // 224 AC-3: in an input or inside the ProseMirror editor the platform's text menu stays, and the selector is exact.
+    // 224 AC-3, 801 AC-2/AC-5: in an input, a text area or editable editor text the platform's text menu stays.
     [Theory]
-    [InlineData("{ tagName: 'INPUT' }")]
-    [InlineData("{ className: 'ProseMirror', contentEditable: 'true' }")]
-    public void ContextMenu_AllowedInTextEditing(string match)
+    [InlineData("input, textarea")]
+    [InlineData("[contenteditable=\"true\"]")]
+    public void ContextMenu_AllowedInTextEditing(string matching)
     {
         Engine engine = LoadWithRecordedListeners();
 
-        double prevented = engine.Evaluate(
-            ContextMenuCall("{ closest: function (s) { seen = s; return " + match + "; } }")).AsNumber();
+        double prevented = engine.Evaluate(ContextMenuCall(ClosestFake(matching))).AsNumber();
 
         Assert.Equal(0, prevented);
-        Assert.Equal("input, [contenteditable=\"true\"]", engine.Evaluate("seen").AsString());
     }
+
+    // 801 AC-1/AC-7: a tag or note-link chip (contenteditable=false inside the editor's contenteditable=true) is prevented.
+    [Theory]
+    [InlineData("tag")]
+    [InlineData("note-link")]
+    public void ContextMenu_PreventedOnNonEditableChip(string kind)
+    {
+        Engine engine = LoadWithRecordedListeners();
+
+        double prevented = engine.Evaluate(ContextMenuCall(
+            "{ className: '" + kind + "', closest: " + DomClosest("[contenteditable=\"false\"]", "[contenteditable=\"true\"]") + " }")).AsNumber();
+
+        Assert.Equal(1, prevented);
+    }
+
+    // Fake target whose closest answers like a DOM closest: it splits a selector list on commas and
+    // matches when any part is one of the given selectors.
+    private static string ClosestFake(string selector) => "{ closest: " + DomClosest(selector.Split(',', StringSplitOptions.TrimEntries)) + " }";
+
+    private static string DomClosest(params string[] matching) =>
+        "function (s) { var m = " + System.Text.Json.JsonSerializer.Serialize(matching)
+        + "; return s.split(',').some(function (p) { return m.indexOf(p.trim()) >= 0; }) ? { x: 1 } : null; }";
 
     // A fresh engine per test with a recording globalThis.addEventListener, then the committed bundle.
     private static Engine LoadWithRecordedListeners()
@@ -763,7 +783,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     public void Sources_NeverSetLevelOne()
     {
         string folder = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor", "src");
-        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "linkify-off.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "schema.js", "sidebars.js", "table.js", "theme.js", "todomove.js", "view.js"];
+        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "linkify-off.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "region.js", "schema.js", "sidebars.js", "table.js", "theme.js", "todomove.js", "view.js"];
         Assert.Equal(files, Directory.EnumerateFiles(folder, "*.js").Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal).ToArray());
 
         foreach (string file in files)
@@ -1518,7 +1538,9 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
     }
 
-    // 329 AC-5, 602 AC-10: Enter in a task item makes an unchecked LATER/GLATER item of the same kind.
+    // 329 AC-5, 602 AC-10, 727 AC-2, AC-3: Alt-Enter (Enter before job 727) at the end of a task item makes an
+    // unchecked LATER/GLATER item of the same kind. 727 AC-9: in the middle it splits the item into two tasks; the
+    // second half of a done task stays done, of an open task is open.
     [Theory]
     [InlineData("- GLATER a⟦", "- GLATER a\n- GLATER b")]
     [InlineData("- GDONE a⟦", "- GDONE a\n- GLATER b")]
@@ -1527,9 +1549,93 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     [InlineData("- DONE a⟦", "- DONE a\n- LATER b")]
     [InlineData("- NOW a⟦", "- NOW a\n- LATER b")]
     [InlineData("- a⟦", "- a\n- b")]
-    public void Enter_InTaskItem_SameKindUnchecked(string markdown, string expected)
+    [InlineData("- GLATER a⟦c", "- GLATER a\n- GLATER bc")]
+    [InlineData("- DONE a⟦c", "- DONE a\n- DONE bc")]
+    [InlineData("- GDONE a⟦c", "- GDONE a\n- GDONE bc")]
+    [InlineData("- NOW a⟦c", "- NOW a\n- LATER bc")]
+    [InlineData("- GNOW a⟦c", "- GNOW a\n- GLATER bc")]
+    [InlineData("- [>] a⟦c", "- [>] a\n- LATER bc")]
+    public void AltEnter_InTaskItem_SameKindUnchecked(string markdown, string expected)
+    {
+        string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Alt-Enter\", \"b\")");
+
+        Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
+    }
+
+    // 727 AC-1, AC-5, AC-8: Enter in a task item of any kind gives a plain item: at the end a new plain item, in the
+    // middle a split whose first half keeps its keyword and whose second half is plain; with the caret at the start of
+    // the text an empty task of the same keyword stays above and the text moves below as a plain item.
+    [Theory]
+    [InlineData("- LATER a⟦", "- LATER a\n- b")]
+    [InlineData("- NOW a⟦", "- NOW a\n- b")]
+    [InlineData("- DONE a⟦", "- DONE a\n- b")]
+    [InlineData("- GLATER a⟦", "- GLATER a\n- b")]
+    [InlineData("- GNOW a⟦", "- GNOW a\n- b")]
+    [InlineData("- GDONE a⟦", "- GDONE a\n- b")]
+    [InlineData("- [>] a⟦", "- [>] a\n- b")]
+    [InlineData("- LATER a⟦c", "- LATER a\n- bc")]
+    [InlineData("- NOW a⟦c", "- NOW a\n- bc")]
+    [InlineData("- DONE a⟦c", "- DONE a\n- bc")]
+    [InlineData("- GLATER a⟦c", "- GLATER a\n- bc")]
+    [InlineData("- GNOW a⟦c", "- GNOW a\n- bc")]
+    [InlineData("- GDONE a⟦c", "- GDONE a\n- bc")]
+    [InlineData("- [>] a⟦c", "- [>] a\n- bc")]
+    [InlineData("- x\n  - GLATER a⟦", "- x\n  - GLATER a\n  - b")]
+    [InlineData("- LATER ⟦a", "- LATER \n- ba")]
+    [InlineData("- GDONE ⟦a", "- GDONE \n- ba")]
+    public void Enter_InTaskItem_GivesPlainItem(string markdown, string expected)
     {
         string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Enter\", \"b\")");
+
+        Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
+    }
+
+    // 727 AC-1, AC-5: the second half of a mid-split is a plain item in the doc (no checked, kind or now state), the
+    // first half keeps its own.
+    [Fact]
+    public void Enter_MidSplitOfTask_SecondHalfHasNoTaskState()
+    {
+        string markdown = JsonSerializer.Deserialize<string>(
+            bundle.Json($"ContextEditor.commandMarkdown({Js("- GNOW a⟦c")}, \"Enter\")"))!;
+        using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", markdown));
+
+        List<JsonElement> items = Nodes(doc.RootElement).Where(n => Type(n) == "list_item").ToList();
+        Assert.Equal(("False", "global", "True"),
+            (Attr(items[0], "checked"), Attr(items[0], "kind"), Attr(items[0], "now")));
+        Assert.Equal(("null", "null", "False"),
+            (Attr(items[1], "checked"), Attr(items[1], "kind"), Attr(items[1], "now")));
+    }
+
+    // 727 AC-2, AC-6: on any line that is no task with text, Alt-Enter does exactly what Enter does: a plain item, a
+    // paragraph, a code block line, and an empty task (whose handling stays as before).
+    [Theory]
+    [InlineData("- a⟦", "- a\n- ")]
+    [InlineData("- a⟦b", "- a\n- b")]
+    [InlineData("a⟦b", "a\n\nb")]
+    [InlineData("```\nab⟦\n```", "```\nab\n\n```")]
+    [InlineData("- LATER a\n- LATER ⟦", "- LATER a")]
+    [InlineData("- a\n  - GLATER ⟦", "- a\n- ")]
+    public void AltEnter_OffATask_IsEnter(string markdown, string expected)
+    {
+        string enter = JsonSerializer.Deserialize<string>(
+            bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Enter\")"))!;
+        string alt = JsonSerializer.Deserialize<string>(
+            bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, \"Alt-Enter\")"))!;
+
+        Assert.Equal(expected, alt);
+        Assert.Equal(enter, alt);
+    }
+
+    // 727 AC-4: Shift-Enter and Enter on an empty task behave as before job 727 (values recorded from the bundle before
+    // the change): Shift-Enter breaks the line in the item, Enter on an empty last task ends the list, a nested one
+    // moves out as a plain item.
+    [Theory]
+    [InlineData("- LATER a⟦b", "Shift-Enter", "- LATER a\\\n  b")]
+    [InlineData("- LATER a\n- LATER ⟦", "Enter", "- LATER a")]
+    [InlineData("- a\n  - GLATER ⟦", "Enter", "- a\n- ")]
+    public void ShiftEnterAndEmptyTaskEnter_AsBefore(string markdown, string key, string expected)
+    {
+        string json = bundle.Json($"ContextEditor.commandMarkdown({Js(markdown)}, {Js(key)})");
 
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
     }
@@ -1665,8 +1771,8 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, JsonSerializer.Deserialize<string>(json));
     }
 
-    // 330 AC-7, 602 AC-10: ticking a "[>]" item gives "DONE" (and unticking that "LATER"); Enter in it makes a "LATER"
-    // item.
+    // 330 AC-7, 602 AC-10, 727 AC-3: ticking a "[>]" item gives "DONE" (and unticking that "LATER"); Alt-Enter (Enter
+    // before job 727) in it makes a "LATER" item.
     [Fact]
     public void CarryItem_TickAndEnter()
     {
@@ -1674,7 +1780,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("- DONE a\n", ticked);
         Assert.Equal("- LATER a\n", JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.toggledMarkdown({Js(ticked)}, 0)")));
 
-        string json = bundle.Json($"ContextEditor.commandMarkdown({Js("- [>] a⟦")}, \"Enter\", \"b\")");
+        string json = bundle.Json($"ContextEditor.commandMarkdown({Js("- [>] a⟦")}, \"Alt-Enter\", \"b\")");
         Assert.Equal("- [>] a\n- LATER b", JsonSerializer.Deserialize<string>(json));
     }
 
@@ -1922,6 +2028,193 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("true", bundle.Json("ContextEditor.setSidebars(240, 280) === undefined"));
     }
 
+    // ---- 836: the window's width for the narrow view ----
+
+    // 836 AC-11: watchWidth reports the rounded width once at start, then once per animation frame after a resize and
+    // only when the rounded value changed; it writes nothing on the page.
+    [Fact]
+    public void WatchWidth_ReportsOnceAtStartAndPerChangedResize()
+    {
+        string json = bundle.Json("""
+            (() => {
+              const calls = [];
+              const frames = [];
+              const listeners = {};
+              const ref = { invokeMethodAsync(name, width) { calls.push([name, width]); return Promise.resolve(); } };
+              globalThis.window = {
+                innerWidth: 1084.4,
+                addEventListener(type, handler) { (listeners[type] = listeners[type] || []).push(handler); },
+                requestAnimationFrame(callback) { frames.push(callback); return frames.length; },
+              };
+              const resize = () => listeners.resize.forEach(h => h());
+              const frame = () => frames.splice(0).forEach(f => f());
+              try {
+                ContextEditor.watchWidth(ref);
+                const atStart = calls.length;
+                window.innerWidth = 900;
+                resize();
+                resize();
+                const queued = frames.length;
+                const beforeFrame = calls.length;
+                frame();
+                window.innerWidth = 900.3;
+                resize();
+                frame();
+                window.innerWidth = 599.6;
+                resize();
+                frame();
+                return [atStart, queued, beforeFrame, Object.keys(listeners), calls];
+              } finally {
+                delete globalThis.window;
+              }
+            })()
+            """);
+
+        Assert.Equal(
+            "[1,1,1,[\"resize\"],[[\"OnViewportWidth\",1084],[\"OnViewportWidth\",900],[\"OnViewportWidth\",600]]]",
+            json);
+        Assert.Equal("\"undefined\"", bundle.Json("typeof window"));
+    }
+
+    // 836 AC-11: without a window or a usable reference, watchWidth does nothing and doesn't throw.
+    [Fact]
+    public void WatchWidth_Exported_NoWindowOrReference_DoesNothing()
+    {
+        Assert.Equal("\"function\"", bundle.Json("typeof ContextEditor.watchWidth"));
+        Assert.Equal("true", bundle.Json("ContextEditor.watchWidth({ invokeMethodAsync() { throw new Error('no'); } }) === undefined"));
+        Assert.Equal("true", bundle.Json("""
+            (() => {
+              let added = 0;
+              globalThis.window = { innerWidth: 500, addEventListener() { added++; } };
+              try {
+                ContextEditor.watchWidth(null);
+                ContextEditor.watchWidth({});
+                return added === 0;
+              } finally {
+                delete globalThis.window;
+              }
+            })()
+            """));
+    }
+
+    // ---- 806: the split view's divider ----
+
+    // 806 AC-16: setSplit sets --split-left on the root element for an integer from 20 to 80 and ignores anything else.
+    [Theory]
+    [InlineData("50", "50%")]
+    [InlineData("20", "20%")]
+    [InlineData("80", "80%")]
+    [InlineData("19", null)]
+    [InlineData("81", null)]
+    [InlineData("50.5", null)]
+    [InlineData("\"50\"", null)]
+    [InlineData("null", null)]
+    [InlineData("", null)]
+    public void SetSplit_SetsValidPercentOnly(string arguments, string? left)
+    {
+        string json = bundle.Json($$"""
+            (() => {
+              const props = {};
+              const root = { style: { setProperty(name, value) { props[name] = String(value); } } };
+              globalThis.document = { documentElement: root };
+              try {
+                ContextEditor.setSplit({{arguments}});
+              } finally {
+                delete globalThis.document;
+              }
+              return [props["--split-left"] ?? null, Object.keys(props).length];
+            })()
+            """);
+
+        Assert.Equal("[" + (left is null ? "null" : Js(left)) + "," + (left is null ? 0 : 1) + "]", json);
+        Assert.Equal("\"undefined\"", bundle.Json("typeof document"));
+    }
+
+    // 806 AC-9: splitBox answers the split note area's left edge and width, or [0, 0] when there is none.
+    [Fact]
+    public void SplitBox_AnswersTheBox()
+    {
+        string json = bundle.Json("""
+            (() => {
+              const area = { getBoundingClientRect() { return { left: 120.5, width: 900, top: 3, height: 4 }; } };
+              globalThis.document = { querySelector(selector) { return selector === ".note-area.split" ? area : null; } };
+              try {
+                const found = ContextEditor.splitBox();
+                globalThis.document = { querySelector() { return null; } };
+                return [found, ContextEditor.splitBox()];
+              } finally {
+                delete globalThis.document;
+              }
+            })()
+            """);
+
+        Assert.Equal("[[120.5,900],[0,0]]", json);
+    }
+
+    // 806 AC-16: the committed bundle exports setSplit and splitBox; without a document they do nothing and don't throw.
+    [Fact]
+    public void Split_Exported_NoDocument_DoesNothing()
+    {
+        Assert.Equal("\"function\"", bundle.Json("typeof ContextEditor.setSplit"));
+        Assert.Equal("\"function\"", bundle.Json("typeof ContextEditor.splitBox"));
+        Assert.Equal("true", bundle.Json("ContextEditor.setSplit(50) === undefined"));
+        Assert.Equal("[0,0]", bundle.Json("ContextEditor.splitBox()"));
+    }
+
+    // ---- 804: the middle column's scroll place ----
+
+    // 804 AC-9: setRegionScrollTop sets the scroll top of the .current-region around the element for a finite value of
+    // 0 or more and ignores NaN, Infinity, negative and non-number values.
+    [Theory]
+    [InlineData("420", "420")]
+    [InlineData("0", "0")]
+    [InlineData("12.5", "12.5")]
+    [InlineData("NaN", "7")]
+    [InlineData("Infinity", "7")]
+    [InlineData("-Infinity", "7")]
+    [InlineData("-1", "7")]
+    [InlineData("\"420\"", "7")]
+    [InlineData("undefined", "7")]
+    public void SetRegionScrollTop_SetsFiniteNonNegativeOnly(string top, string expected)
+    {
+        string json = bundle.Json($$"""
+            (() => {
+              const region = { scrollTop: 7 };
+              const inner = { closest: selector => selector === ".current-region" ? region : null };
+              ContextEditor.setRegionScrollTop(inner, {{top}});
+              return region.scrollTop;
+            })()
+            """);
+
+        Assert.Equal(expected, json);
+    }
+
+    // 804 AC-9: regionScrollTop reads the region around the element (or the element itself, as closest matches it) and
+    // returns 0 without a region, without closest, for no element and for a scroll top that is not a finite number.
+    [Theory]
+    [InlineData("{ closest: s => s === '.current-region' ? { scrollTop: 420 } : null }", "420")]
+    [InlineData("(() => { const self = { scrollTop: 33, closest: s => s === '.current-region' ? self : null }; return self; })()", "33")]
+    [InlineData("{ closest: () => null }", "0")]
+    [InlineData("{ scrollTop: 5 }", "0")]
+    [InlineData("null", "0")]
+    [InlineData("undefined", "0")]
+    [InlineData("{ closest: () => ({ scrollTop: NaN }) }", "0")]
+    [InlineData("{ closest: () => ({ scrollTop: -3 }) }", "0")]
+    public void RegionScrollTop_ZeroWithoutRegion(string element, string expected)
+    {
+        Assert.Equal(expected, bundle.Json($"ContextEditor.regionScrollTop({element})"));
+    }
+
+    // 804 AC-9: setRegionScrollTop without a region (no closest, no element) does nothing and doesn't throw.
+    [Fact]
+    public void SetRegionScrollTop_NoRegion_DoesNothing()
+    {
+        Assert.Equal("\"function\"", bundle.Json("typeof ContextEditor.setRegionScrollTop"));
+        Assert.Equal("true", bundle.Json("ContextEditor.setRegionScrollTop({ scrollTop: 1 }, 40) === undefined"));
+        Assert.Equal("true", bundle.Json("ContextEditor.setRegionScrollTop(null, 40) === undefined"));
+        Assert.Equal("true", bundle.Json("ContextEditor.setRegionScrollTop({ closest: () => null }, 40) === undefined"));
+    }
+
     // 341 AC-8: dark when data-theme is dark, or when there is none and the system prefers dark; otherwise default.
     [Theory]
     [InlineData("\"dark\"", "true", "dark")]
@@ -2080,6 +2373,80 @@ public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposabl
 
         Assert.Equal([true], result.Handled);
         Assert.Equal(expected, result.Markdown);
+    }
+
+    // 727 AC-1, AC-5, AC-8: Enter on a task bullet of any kind gives a plain bullet: an empty plain sibling at the end, a
+    // plain second half in the middle (the first half keeps its keyword), and at the start of the text an empty task
+    // above with the text below as a plain bullet.
+    [Theory]
+    [InlineData("LATER")]
+    [InlineData("NOW")]
+    [InlineData("DONE")]
+    [InlineData("GLATER")]
+    [InlineData("GNOW")]
+    [InlineData("GDONE")]
+    [InlineData("[>]")]
+    public void Enter_OnTaskBullet_GivesPlainBullet(string keyword)
+    {
+        KeyResult end = Keys($"- {keyword} a⟦\n", "Enter");
+        Assert.Equal([true], end.Handled);
+        Assert.Equal($"- {keyword} a\n- \n", end.Markdown);
+
+        KeyResult middle = Keys($"- {keyword} a⟦c\n", "Enter");
+        Assert.Equal([true], middle.Handled);
+        Assert.Equal($"- {keyword} a\n- c\n", middle.Markdown);
+
+        KeyResult start = Keys($"- {keyword} ⟦a\n", "Enter");
+        Assert.Equal([true], start.Handled);
+        Assert.Equal($"- {keyword} \n- a\n", start.Markdown);
+    }
+
+    // 727 AC-2, AC-9: Alt-Enter on a task bullet gives an unchecked task of the same kind at the end (done to open,
+    // carried to local) and splits it into two tasks in the middle, where a done task's second half stays done.
+    [Theory]
+    [InlineData("- LATER a⟦\n", "- LATER a\n- LATER \n")]
+    [InlineData("- NOW a⟦\n", "- NOW a\n- LATER \n")]
+    [InlineData("- DONE a⟦\n", "- DONE a\n- LATER \n")]
+    [InlineData("- GLATER a⟦\n", "- GLATER a\n- GLATER \n")]
+    [InlineData("- GNOW a⟦\n", "- GNOW a\n- GLATER \n")]
+    [InlineData("- GDONE a⟦\n", "- GDONE a\n- GLATER \n")]
+    [InlineData("- [>] a⟦\n", "- [>] a\n- LATER \n")]
+    [InlineData("- GLATER a⟦c\n", "- GLATER a\n- GLATER c\n")]
+    [InlineData("- DONE a⟦c\n", "- DONE a\n- DONE c\n")]
+    [InlineData("- GDONE a⟦c\n", "- GDONE a\n- GDONE c\n")]
+    [InlineData("- NOW a⟦c\n", "- NOW a\n- LATER c\n")]
+    [InlineData("- [>] a⟦c\n", "- [>] a\n- LATER c\n")]
+    public void AltEnter_OnTaskBullet_GivesTask(string markdown, string expected)
+    {
+        KeyResult result = Keys(markdown, "Alt-Enter");
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+    }
+
+    // 727 AC-2, AC-4, AC-6: on a plain bullet, in a code block and on an empty task bullet Alt-Enter does what Enter
+    // does; Enter on an empty task bullet and Shift-Enter on a task keep their results from before job 727.
+    [Theory]
+    [InlineData("- a⟦\n", "- a\n- \n")]
+    [InlineData("- a⟦b\n", "- a\n- b\n")]
+    [InlineData("- a\n- ```js\n  x⟦\n  ```\n", "- a\n- ```js\n  x\n  \n  ```\n")]
+    [InlineData("- LATER a\n- LATER ⟦\n", "- LATER a\n- LATER \n")]
+    [InlineData("- a\n  - GLATER ⟦\n", "- a\n- GLATER \n")]
+    public void AltEnter_OffATaskBullet_IsEnter(string markdown, string expected)
+    {
+        KeyResult enter = Keys(markdown, "Enter");
+        KeyResult alt = Keys(markdown, "Alt-Enter");
+
+        Assert.Equal(expected, enter.Markdown);
+        Assert.Equal(enter.Markdown, alt.Markdown);
+        Assert.Equal(enter.Handled, alt.Handled);
+    }
+
+    // 727 AC-4: Shift-Enter on a task bullet still breaks the line inside it.
+    [Fact]
+    public void ShiftEnter_OnTaskBullet_AsBefore()
+    {
+        Assert.Equal("- LATER a\\\n  b\n", Keys("- LATER a⟦b\n", "Shift-Enter").Markdown);
     }
 
     // AC-6: Tab and Shift-Tab move the bullet with its children; at the edges nothing changes but the key is handled.

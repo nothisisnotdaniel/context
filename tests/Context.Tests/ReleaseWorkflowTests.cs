@@ -13,7 +13,7 @@ namespace Context.Tests;
 /// <c>bash</c>, no network; the steps against stub <c>vpk</c>, <c>gh</c> and <c>git</c> commands), the tool packaging in <c>Context.csproj</c>, the Velopack
 /// version in <c>Context.Desktop.csproj</c> and the release entry in <c>docs/release.md</c>.
 /// </summary>
-public sealed class ReleaseWorkflowTests
+public sealed partial class ReleaseWorkflowTests
 {
     private const string SemVerGrep =
         "LC_ALL=C grep -Eq '^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$'";
@@ -28,7 +28,10 @@ public sealed class ReleaseWorkflowTests
     private const string TestCommand = "dotnet test -c Release";
     private const string PackCommand = "dotnet pack src/Context -c Release -p:Version=\"$VERSION\"";
     private const string ReleaseCommand =
-        "gh release create \"$TAG\" \"nupkg/Context.$VERSION.nupkg\" --title \"Context $VERSION\""
+        "gh release create \"$TAG\" \"nupkg/Context.$VERSION.nupkg\""
+        + " \"context-$VERSION-linux-x64.tar.gz\" \"context-$VERSION-linux-arm64.tar.gz\""
+        + " \"context-$VERSION-linux-musl-x64.tar.gz\" \"context-$VERSION-linux-musl-arm64.tar.gz\""
+        + " --title \"Context $VERSION\""
         + " --notes-file \"$RUNNER_TEMP/release-notes.md\" --generate-notes --target \"$TARGET\" --draft $PRERELEASE";
 
     private const string NotesCommand =
@@ -93,7 +96,7 @@ public sealed class ReleaseWorkflowTests
     private static readonly string[] StepNames =
     [
         "Check out", "Set up .NET", "Version", "Test", "Pack", "Smoke check the packed tool",
-        "Create GitHub release",
+        LinuxPublishStep, LinuxSmokeStep, "Create GitHub release",
     ];
 
     private static readonly string[] PublishStepNames =
@@ -464,6 +467,13 @@ public sealed class ReleaseWorkflowTests
         string[] expected =
         [
             "Context.<version>.nupkg",
+            // 838 AC-1: the four Linux archives of the command-line tool.
+            "context-<version>-linux-x64.tar.gz",
+            "-linux-arm64.tar.gz",
+            "-linux-musl-x64.tar.gz",
+            "-linux-musl-arm64.tar.gz",
+            "self-contained, single-file, untrimmed",
+            "the four Linux archives",
             "Context-<version>-osx-arm64.zip",
             "Context-<version>-osx-x64.zip",
             "Setup.exe",
@@ -579,12 +589,13 @@ public sealed class ReleaseWorkflowTests
     {
         List<string> scripts = RunScripts(ReadWorkflow());
 
-        Assert.Equal(5, scripts.Count);
+        // 838: the Linux publish and its smoke check are the release job's sixth and seventh run: scripts.
+        Assert.Equal(7, scripts.Count);
         Assert.All(scripts, script => Assert.DoesNotContain("${{", script, StringComparison.Ordinal));
 
         // 133 AC-1, 135 AC-4: the same for every run: script of the two desktop jobs and of publish.
         List<string> all = AllRunScripts(ReadWorkflow());
-        Assert.Equal(5 + 5 + 5 + 3, all.Count);
+        Assert.Equal(7 + 5 + 5 + 3, all.Count);
         Assert.All(all, script => Assert.DoesNotContain("${{", script, StringComparison.Ordinal));
         Assert.All(all, script => Assert.DoesNotContain("eval", script, StringComparison.Ordinal));
     }
@@ -1301,7 +1312,9 @@ public sealed class ReleaseWorkflowTests
             if (creates)
             {
                 expected.Add(
-                    "gh [token] release create " + tag + " nupkg/Context." + version + ".nupkg --title Context " + version
+                    "gh [token] release create " + tag + " nupkg/Context." + version + ".nupkg"
+                    + string.Concat(LinuxRids.Select(rid => " context-" + version + "-" + rid + ".tar.gz"))
+                    + " --title Context " + version
                     + " --notes-file " + Path.Combine(folder, "release-notes.md") + " --generate-notes --target "
                     + ReleaseTarget + " --draft" + (version.Contains('-', StringComparison.Ordinal) ? " --prerelease" : ""));
             }
@@ -1563,6 +1576,15 @@ public sealed class ReleaseWorkflowTests
     [InlineData("`state` is `uploaded`")]
     [InlineData("line feed or carriage return")]
     [InlineData("`nuget.config`")]
+    // 838 AC-1, AC-5, AC-6: the Linux archives, their publish and their smoke check.
+    [InlineData("on every release, four things")]
+    [InlineData("`context-<version>-linux-x64.tar.gz`")]
+    [InlineData("`-linux-arm64`")]
+    [InlineData("`-linux-musl-x64`")]
+    [InlineData("`-linux-musl-arm64`")]
+    [InlineData("`Publish Linux tools`")]
+    [InlineData("`Smoke check the Linux tool`")]
+    [InlineData("the four Linux archives")]
     public void ClaudeMd_DescribesTheReleaseFlow(string expected)
     {
         string release = File.ReadAllText(Path.Combine(RepoRoot, "docs", "release.md")).ReplaceLineEndings("\n");
@@ -2244,12 +2266,20 @@ public sealed class ReleaseWorkflowTests
     [InlineData("1.2.3", "asset 3")]
     [InlineData("1.2.3", "asset 4")]
     [InlineData("1.2.3", "asset 5")]
+    [InlineData("1.2.3", "asset 6")]
+    [InlineData("1.2.3", "asset 7")]
+    [InlineData("1.2.3", "asset 8")]
+    [InlineData("1.2.3", "asset 9")]
     [InlineData("1.2.4-develop.7", "asset 0")]
     [InlineData("1.2.4-develop.7", "asset 1")]
     [InlineData("1.2.4-develop.7", "asset 2")]
     [InlineData("1.2.4-develop.7", "asset 3")]
     [InlineData("1.2.4-develop.7", "asset 4")]
     [InlineData("1.2.4-develop.7", "asset 5")]
+    [InlineData("1.2.4-develop.7", "asset 6")]
+    [InlineData("1.2.4-develop.7", "asset 7")]
+    [InlineData("1.2.4-develop.7", "asset 8")]
+    [InlineData("1.2.4-develop.7", "asset 9")]
     [InlineData("1.2.3", "other channel")]
     [InlineData("1.2.4-develop.7", "other channel")]
     [InlineData("1.2.3", "other version")]
@@ -2293,10 +2323,12 @@ public sealed class ReleaseWorkflowTests
                     assets.Clear();
                     break;
                 case "other channel":
-                    assets = PublishAssets(version.Contains('-', StringComparison.Ordinal) ? "1.2.4" : "1.2.3-develop.1");
-                    assets[0] = "Context." + version + ".nupkg";
-                    assets[1] = "Context-" + version + "-osx-arm64.zip";
-                    assets[2] = "Context-" + version + "-osx-x64.zip";
+                    // This version's tool package, Linux archives and macOS zips, the other channel's Windows files.
+                    assets =
+                    [
+                        .. assets.Take(7),
+                        .. PublishAssets(version.Contains('-', StringComparison.Ordinal) ? "1.2.4" : "1.2.3-develop.1").Skip(7),
+                    ];
                     break;
                 case "other version":
                     assets = PublishAssets("1.2.2");
@@ -3711,10 +3743,13 @@ public sealed class ReleaseWorkflowTests
         Assert.Equal(["name", "run"], Sorted(steps[4].Keys));
         Assert.Equal(PackCommand, Scalar(steps[4]["run"]).Trim());
         Assert.Equal(["name", "run"], Sorted(steps[5].Keys));
+        // 838 AC-1, AC-6: the Linux publish and its smoke check have no env:, token or if:.
+        Assert.Equal(["name", "run"], Sorted(steps[6].Keys));
+        Assert.Equal(["name", "run"], Sorted(steps[7].Keys));
 
         // 135 AC-1: the release is created as a draft, by the last step of this job.
-        YamlMapping release = steps[6];
-        Assert.Equal(7, steps.Count);
+        YamlMapping release = steps[8];
+        Assert.Equal(9, steps.Count);
         Assert.Equal(["env", "name", "run"], Sorted(release.Keys));
         Assert.Equal(["GH_TOKEN=${{ github.token }}"], Pairs(release["env"]));
         Assert.Equal(CreateScriptLines, Lines(Scalar(release["run"])).Where(line => !line.StartsWith('#')));
@@ -4143,7 +4178,10 @@ public sealed class ReleaseWorkflowTests
         return File.Exists(path) ? [.. File.ReadAllLines(path)] : [];
     }
 
-    /// <summary>The six assets a release must hold before it is published (135 AC-5), in the spec's order.</summary>
+    /// <summary>
+    /// The ten assets a release must hold before it is published (135 AC-5; 838 AC-5 added the four Linux archives),
+    /// in the publish step's order: the tool package, the Linux archives, the macOS zips, then the Windows files.
+    /// </summary>
     private static List<string> PublishAssets(string version)
     {
         bool prerelease = version.Contains('-', StringComparison.Ordinal);
@@ -4152,6 +4190,10 @@ public sealed class ReleaseWorkflowTests
         return
         [
             "Context." + version + ".nupkg",
+            "context-" + version + "-linux-x64.tar.gz",
+            "context-" + version + "-linux-arm64.tar.gz",
+            "context-" + version + "-linux-musl-x64.tar.gz",
+            "context-" + version + "-linux-musl-arm64.tar.gz",
             "Context-" + version + "-osx-arm64.zip",
             "Context-" + version + "-osx-x64.zip",
             "ContextDesktop-" + name + "-Setup.exe",

@@ -140,11 +140,14 @@ selection is in the block (`mermaid-editing` decoration), and a click on the dia
 runs only in one lazily made hidden iframe per page, `wwwroot/mermaid/frame.html` (hand-written; its own CSP
 `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action
 'none'`; one script `mermaid-frame.js`), with `sandbox="allow-scripts"` only: never `allow-same-origin`, never loosen
-its `script-src`. Messages are checked by `event.source` both ways and posted with target `"*"` (the frame's origin
-is opaque); the page takes only `mermaidResult`-checked SVG strings (`<svg`, at most 5,000,000 chars) and sends
-only text that passes `shouldRender` (not blank, at most 50,000 chars), one request per block at a time. Mermaid
-is initialised with `securityLevel: "strict"` and no HTML labels; its error text never leaves the frame. The frame
-element's off-screen rule `.mermaid-frame` is in `app.css` (`editor.css` styles only `.note-editor-body`).
+its `script-src`. On Windows the app starts WebView2 with `--disable-features=IsolateSandboxedIframes` (job 840,
+`WebViewArguments`, Windows-only branch in `Program.cs`), so the sandboxed frame stays in the page's process and the
+app itself serves `mermaid-frame.js` from `wwwroot`; macOS passes no browser arguments. Messages are checked by
+`event.source` both ways and posted with target `"*"` (the frame's origin is opaque); the page takes only
+`mermaidResult`-checked SVG strings (`<svg`, at most 5,000,000 chars) and sends only text that passes `shouldRender`
+(not blank, at most 50,000 chars), one request per block at a time. Mermaid is initialised with
+`securityLevel: "strict"` and no HTML labels; its error text never leaves the frame. The frame element's off-screen
+rule `.mermaid-frame` is in `app.css` (`editor.css` styles only `.note-editor-body`).
 Share HTML, export and the CLI show Mermaid fences as code.
 Job 202: `NoteEditor` passes `Name` to `mount` (5th argument); `splitTitle(markdown, name)` keeps a
 first line `# <name>` (ignoring case and surrounding spaces, or the name's last segment) and the blank lines after
@@ -252,6 +255,8 @@ still shows grey `No note named <target>.`. `OutlinePanel` (`nav.outline-panel`,
 after `DayAppointmentsPanel` in `aside.todos-region`, before `TodoPanel` (job 210; `.todos-region .outline-panel`: own 40vh
 scroll, `--line` border), and shows one `button type="button"` (`outline-item level-<n>`, plain text) per heading from
 `OutlinePanel.MinHeadings` (3) on; a click calls `scrollToHeading` with its index and never takes focus by itself.
+A test (`ThemeContrastCssTests`, job 798) guards the outline links (`--accent-strong`) at 4.5:1 or more on
+`--panel` in Light, Dark and Cream.
 
 ## Sidebar appointments
 
@@ -585,7 +590,8 @@ architecture, `StartupUpdate.CurrentVersion`, the user profile), hooks `AppDomai
 and `TaskScheduler.UnobservedTaskException` (`unobserved-task`, then `SetObserved()`) and `AppDomain.ProcessExit`
 (`RecordExit(ExitReason.ProcessExit)`; job 334), calls `Begin()` only through
 `DesktopStartup.Begin` once it holds `<root>/.desktop/running.lock` (job 315: a second copy never reads or writes
-`session`), on Windows after the hand-over return starts `SessionEndWatcher` (job 334, user32 P/Invoke, no
+`session`; job 518: on Windows `Begin` also takes `WindowsFrontWindow.AllowForeground`, the hook that lets the
+running copy in `primary.pid` take the foreground, see [Second copy](tags.md)), on Windows after the hand-over return starts `SessionEndWatcher` (job 334, user32 P/Invoke, no
 package: a background thread with a hidden top-level window of its own class and a `GetMessage` loop;
 `WM_QUERYENDSESSION` answers TRUE and records nothing, `WM_ENDSESSION` records `FromEndSession`'s reason before it
 returns; never throws, a failed start leaves the app without it; no test loads it), registers the

@@ -4,8 +4,9 @@ Job 666: several data folders ("graphs"), one open at a time.
 
 ## Registry
 
-- The app folder is always `NoteStore.DefaultFolder()` (`<ApplicationData>/Context`). It is also the folder of the
-  built-in graph `default`, which is never written to `graphs.json`.
+- The app folder is `NoteStore.DefaultFolder()` (`<ApplicationData>/Context`), or `CONTEXT_HOME` for the CLI (job
+  834, see [cli.md](cli.md)). It is also the folder of the built-in graph `default`, which is never written to
+  `graphs.json`.
 - `src/Context.Core/GraphRegistry.cs` owns `<app>/graphs.json`:
   `{"version":1,"graphs":[{"name":"work","path":"/abs"}],"saved":"work"}`.
   - Reads go through `BoundedFile` with a 64 KiB cap (`MaxBytes`).
