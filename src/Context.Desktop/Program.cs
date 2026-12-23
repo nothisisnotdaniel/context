@@ -44,7 +44,14 @@ internal static class Program
         // A second copy (job 315): the running lock is taken before anything else, and only the copy that holds it
         // reads and writes the crash session, so a second start files no false unclean-exit log. On Windows a second
         // start leaves a show request for the open window and exits at once.
-        DesktopStart start = DesktopStartup.Begin(NoteStore.DefaultFolder(), crashLog, OperatingSystem.IsWindows());
+        // Job 518: on Windows the second copy lets the running one take the foreground before it hands over.
+        Action<int> allowForeground = _ => { };
+        if (OperatingSystem.IsWindows())
+        {
+            allowForeground = WindowsFrontWindow.AllowForeground;
+        }
+
+        DesktopStart start = DesktopStartup.Begin(NoteStore.DefaultFolder(), crashLog, OperatingSystem.IsWindows(), allowForeground);
         if (start.HandOver)
         {
             return;
@@ -140,35 +147,16 @@ internal static class Program
             return null;
         }
 
-        // Brings the window to the front (job 315): restored when minimized, then raised above the others for a moment.
-        // Runs on the window's thread; a Photino failure, also from Invoke while the window closes, leaves the window
-        // where it is and never reaches the watcher's pool thread.
-        static void BringToFront(PhotinoWindow shown)
+        // Brings the window to the front on a show request (job 315, job 518): through Win32 on Windows, where the
+        // second copy granted the foreground first (DesktopStartup), else exactly job 315's Photino calls.
+        static IFrontWindow FrontWindow(PhotinoWindow shown)
         {
-            try
+            if (OperatingSystem.IsWindows())
             {
-                shown.Invoke(() =>
-                {
-                    try
-                    {
-                        if (shown.Minimized)
-                        {
-                            shown.SetMinimized(false);
-                        }
+                return new WindowsFrontWindow(shown);
+            }
 
-                        shown.SetTopMost(true);
-                        shown.SetTopMost(false);
-                    }
-                    catch (Exception)
-                    {
-                        // The window stays where it is.
-                    }
-                });
-            }
-            catch (Exception)
-            {
-                // The window is closing or gone.
-            }
+            return new PhotinoFrontWindow(shown);
         }
 
         // The window's own title bar (job 583): the Windows App SDK's on the Windows build, else the system's.
@@ -384,10 +372,11 @@ internal static class Program
             // then opens the page). Job 666: the request lives in the app folder whatever graph is open; the command line
             // only leaves one for the saved graph. When the lock can't be taken the app runs without it; the command line
             // then starts the app again, which only brings it to the front on macOS. A show request from a second copy
-            // on Windows (job 315) brings this window to the front.
+            // on Windows (job 315) brings this window to the front (job 518: FrontRaise restores, raises or flashes it).
             OpenRequestWatcher openRequests = started.Own(new OpenRequestWatcher(appFolder));
             openRequests.ItemRequested += item => _ = actions.OpenRequestedItem(item);
-            openRequests.ShowRequested += () => BringToFront(app.MainWindow);
+            IFrontWindow front = FrontWindow(app.MainWindow);
+            openRequests.ShowRequested += () => FrontRaise.Bring(front);
             openRequests.Start();
 
             // Screenshots into the inbox (job 260): the watched folder from the settings page follows every state

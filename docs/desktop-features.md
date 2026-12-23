@@ -590,7 +590,8 @@ architecture, `StartupUpdate.CurrentVersion`, the user profile), hooks `AppDomai
 and `TaskScheduler.UnobservedTaskException` (`unobserved-task`, then `SetObserved()`) and `AppDomain.ProcessExit`
 (`RecordExit(ExitReason.ProcessExit)`; job 334), calls `Begin()` only through
 `DesktopStartup.Begin` once it holds `<root>/.desktop/running.lock` (job 315: a second copy never reads or writes
-`session`), on Windows after the hand-over return starts `SessionEndWatcher` (job 334, user32 P/Invoke, no
+`session`; job 518: on Windows `Begin` also takes `WindowsFrontWindow.AllowForeground`, the hook that lets the
+running copy in `primary.pid` take the foreground, see [Second copy](tags.md)), on Windows after the hand-over return starts `SessionEndWatcher` (job 334, user32 P/Invoke, no
 package: a background thread with a hidden top-level window of its own class and a `GetMessage` loop;
 `WM_QUERYENDSESSION` answers TRUE and records nothing, `WM_ENDSESSION` records `FromEndSession`'s reason before it
 returns; never throws, a failed start leaves the app without it; no test loads it), registers the

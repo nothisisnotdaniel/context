@@ -268,4 +268,54 @@ public sealed class OpenRequestWatcherTests : IDisposable
         Assert.Equal([3], requested.ToArray());
         Assert.Equal(0, Volatile.Read(ref shown));
     }
+
+    // 518: a watcher whose show requests go to FrontRaise.Bring, as Program.cs wires it.
+    private OpenRequestWatcher StartFront(FakeFrontWindow front)
+    {
+        OpenRequestWatcher watcher = new OpenRequestWatcher(root) { Watches = watches.Create };
+        watcher.ShowRequested += () => FrontRaise.Bring(front);
+        watcher.Start();
+        return watcher;
+    }
+
+    private void ShowArrived(OpenRequestWatcher watcher, int count)
+    {
+        Assert.True(SpinWait.SpinUntil(() => !File.Exists(DesktopRequest.RequestPath(root)), Wait), $"the request file was not deleted within {Wait}");
+        DesktopRequest.WriteShow(root);
+        Arrived();
+        WaitProcessed(watcher, count);
+    }
+
+    // 518 AC-2: each consumed show request reaches the window's thread and its raise; three in a row, the middle one
+    // with the window minimized, give three Invokes and one Restore.
+    [Fact]
+    public void ShowRequests_GoThroughFrontRaise()
+    {
+        FakeFrontWindow front = new FakeFrontWindow();
+        using OpenRequestWatcher watcher = StartFront(front);
+
+        ShowArrived(watcher, 1);
+        Assert.Equal(["Invoke", "Raise"], front.Calls);
+        front.Minimize();
+        ShowArrived(watcher, 2);
+        ShowArrived(watcher, 3);
+
+        Assert.Equal(["Invoke", "Raise", "Invoke", "Restore", "Raise", "Invoke", "Raise"], front.Calls);
+        Assert.Equal(3, front.Calls.Count(c => c == "Invoke"));
+        Assert.Single(front.Calls, "Restore");
+    }
+
+    // 518 AC-6: a window that throws on the first request still counts it, and the second request is handled.
+    [Fact]
+    public void ShowRequest_WindowThrows_NextStillHandled()
+    {
+        FakeFrontWindow front = new FakeFrontWindow { ThrowsFrom = "Invoke", ThrowCount = 1 };
+        using OpenRequestWatcher watcher = StartFront(front);
+
+        ShowArrived(watcher, 1);
+        ShowArrived(watcher, 2);
+
+        Assert.Equal(2, watcher.Processed);
+        Assert.Equal(["Invoke", "Invoke", "Raise"], front.Calls);
+    }
 }

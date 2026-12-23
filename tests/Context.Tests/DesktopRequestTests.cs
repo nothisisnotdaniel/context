@@ -153,4 +153,69 @@ public sealed class DesktopRequestTests : IDisposable
         Assert.Equal(3, item);
         Assert.False(show);
     }
+
+    // 518 AC-8: the running copy's pid is written as <pid>\n (ASCII) into .desktop/primary.pid, owner-only off Windows,
+    // through a temp file that is moved into place, and read back.
+    [Fact]
+    public void WritePrimary_ThenReadPrimary()
+    {
+        DesktopRequest.WritePrimary(root, 4242);
+        DesktopRequest.WritePrimary(root, 17);
+
+        Assert.Equal(Path.Combine(root, ".desktop", "primary.pid"), DesktopRequest.PrimaryPath(root));
+        Assert.Equal("17\n"u8.ToArray(), File.ReadAllBytes(DesktopRequest.PrimaryPath(root)));
+        Assert.Equal([DesktopRequest.PrimaryFileName], Directory.GetFiles(DesktopRequest.Folder(root)).Select(Path.GetFileName));
+        Assert.Equal(17, DesktopRequest.ReadPrimary(root));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(DesktopRequest.PrimaryPath(root)));
+        }
+    }
+
+    // 518 AC-7: only a plain positive decimal int with an optional final \n or \r\n gives a pid.
+    [Theory]
+    [InlineData("4242\n", 4242)]
+    [InlineData("4242", 4242)]
+    [InlineData("4242\r\n", 4242)]
+    [InlineData("2147483647\n", 2147483647)]
+    [InlineData("2147483648\n", null)]
+    [InlineData("99999999999\n", null)]
+    [InlineData("0\n", null)]
+    [InlineData("0042\n", null)]
+    [InlineData("-5\n", null)]
+    [InlineData("+5\n", null)]
+    [InlineData(" 5\n", null)]
+    [InlineData("5 \n", null)]
+    [InlineData("5\n\n", null)]
+    [InlineData("12 34\n", null)]
+    [InlineData("0x10\n", null)]
+    [InlineData("abc\n", null)]
+    [InlineData("\n", null)]
+    [InlineData("", null)]
+    public void ReadPrimary_OnlyPlainPositiveInt(string text, int? expected)
+    {
+        Directory.CreateDirectory(DesktopRequest.Folder(root));
+        File.WriteAllText(DesktopRequest.PrimaryPath(root), text);
+
+        Assert.Equal(expected, DesktopRequest.ReadPrimary(root));
+    }
+
+    // 518 AC-7: a missing, oversized, non-ASCII or unreadable (a folder) primary.pid gives null and never throws.
+    [Fact]
+    public void ReadPrimary_MissingOversizedOrUnreadable_IsNull()
+    {
+        Assert.Null(DesktopRequest.ReadPrimary(root));
+        Directory.CreateDirectory(DesktopRequest.Folder(root));
+        Assert.Null(DesktopRequest.ReadPrimary(root));
+
+        File.WriteAllText(DesktopRequest.PrimaryPath(root), "42" + new string(' ', DesktopRequest.MaxBytes) + "\n");
+        Assert.Null(DesktopRequest.ReadPrimary(root));
+
+        File.WriteAllBytes(DesktopRequest.PrimaryPath(root), Encoding.UTF8.GetBytes("\u0664\u0662\n"));
+        Assert.Null(DesktopRequest.ReadPrimary(root));
+
+        File.Delete(DesktopRequest.PrimaryPath(root));
+        Directory.CreateDirectory(DesktopRequest.PrimaryPath(root));
+        Assert.Null(DesktopRequest.ReadPrimary(root));
+    }
 }
