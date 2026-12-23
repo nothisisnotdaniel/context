@@ -2,8 +2,13 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <!-- The RIDs release.yml publishes, so a locked restore has their runtime packages in packages.lock.json. -->
-    <RuntimeIdentifiers>osx-arm64;osx-x64;win-x64</RuntimeIdentifiers>
+    <!-- The RIDs release.yml publishes for the desktop app and the command-line tool (both reference Core), so a
+         locked restore has their runtime packages in packages.lock.json. -->
+    <RuntimeIdentifiers>osx-arm64;osx-x64;win-x64;linux-x64;linux-arm64;linux-musl-x64;linux-musl-arm64</RuntimeIdentifiers>
+    <!-- Job 838: release.yml publishes the command-line tool as single files (-p:PublishSingleFile=true reaches
+         this project too), which would turn on the single-file analyzer and add the SDK's ILLink package to the
+         restore, out of step with packages.lock.json; the locked restore would then fail. -->
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
