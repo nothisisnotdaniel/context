@@ -140,11 +140,14 @@ selection is in the block (`mermaid-editing` decoration), and a click on the dia
 runs only in one lazily made hidden iframe per page, `wwwroot/mermaid/frame.html` (hand-written; its own CSP
 `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action
 'none'`; one script `mermaid-frame.js`), with `sandbox="allow-scripts"` only: never `allow-same-origin`, never loosen
-its `script-src`. Messages are checked by `event.source` both ways and posted with target `"*"` (the frame's origin
-is opaque); the page takes only `mermaidResult`-checked SVG strings (`<svg`, at most 5,000,000 chars) and sends
-only text that passes `shouldRender` (not blank, at most 50,000 chars), one request per block at a time. Mermaid
-is initialised with `securityLevel: "strict"` and no HTML labels; its error text never leaves the frame. The frame
-element's off-screen rule `.mermaid-frame` is in `app.css` (`editor.css` styles only `.note-editor-body`).
+its `script-src`. On Windows the app starts WebView2 with `--disable-features=IsolateSandboxedIframes` (job 840,
+`WebViewArguments`, Windows-only branch in `Program.cs`), so the sandboxed frame stays in the page's process and the
+app itself serves `mermaid-frame.js` from `wwwroot`; macOS passes no browser arguments. Messages are checked by
+`event.source` both ways and posted with target `"*"` (the frame's origin is opaque); the page takes only
+`mermaidResult`-checked SVG strings (`<svg`, at most 5,000,000 chars) and sends only text that passes `shouldRender`
+(not blank, at most 50,000 chars), one request per block at a time. Mermaid is initialised with
+`securityLevel: "strict"` and no HTML labels; its error text never leaves the frame. The frame element's off-screen
+rule `.mermaid-frame` is in `app.css` (`editor.css` styles only `.note-editor-body`).
 Share HTML, export and the CLI show Mermaid fences as code.
 Job 202: `NoteEditor` passes `Name` to `mount` (5th argument); `splitTitle(markdown, name)` keeps a
 first line `# <name>` (ignoring case and surrounding spaces, or the name's last segment) and the blank lines after
