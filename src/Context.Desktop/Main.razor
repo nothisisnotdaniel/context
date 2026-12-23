@@ -17,18 +17,18 @@
              @onpointercancel="@(resize is null ? DividerEnds : EventCallback.Factory.Create<PointerEventArgs>(this, EndResize))">
             <nav class="activity-strip" aria-label="Sidebar" hidden="@Focused">
                 <button type="button" class="sidebar-toggle left-toggle" @ref="leftToggle" aria-label="@ToggleText(SidebarSide.Left)" title="@ToggleText(SidebarSide.Left)"
-                        aria-expanded="@(sidebars.LeftCollapsed ? "false" : "true")" aria-controls="@LeftRegionId"
-                        @onclick="() => SaveSidebarsAsync(sidebars.Toggled(SidebarSide.Left))">
+                        aria-expanded="@(Shown.LeftCollapsed ? "false" : "true")" aria-controls="@LeftRegionId"
+                        @onclick="() => SaveSidebarsAsync(ToggledShown(SidebarSide.Left))">
                     <svg class="toggle-mark" viewBox="60 60 904 904" width="30" height="30" aria-hidden="true" focusable="false"><g transform="rotate(-10 512 512)" stroke-linejoin="round" stroke-linecap="round"><path class="book-ring" d="M 236 142 H 730 Q 742 142 742 154 V 166 H 794 Q 812 166 812 184 V 840 Q 812 858 794 858 H 742 V 870 Q 742 882 730 882 H 236 Q 212 882 212 858 V 166 Q 212 142 236 142 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="72"/><path class="book-outer" d="M 236 142 H 730 Q 742 142 742 154 V 166 H 794 Q 812 166 812 184 V 840 Q 812 858 794 858 H 742 V 870 Q 742 882 730 882 H 236 Q 212 882 212 858 V 166 Q 212 142 236 142 Z" fill="#111111" stroke="#111111" stroke-width="44"/><path class="book-page" d="M 742 166 H 794 Q 812 166 812 184 V 840 Q 812 858 794 858 H 742 Z" fill="#FFFFFF"/><path class="book-cover" d="M 236 142 H 730 Q 742 142 742 154 V 870 Q 742 882 730 882 H 236 Q 212 882 212 858 V 166 Q 212 142 236 142 Z" fill="#222222" stroke="#111111" stroke-width="16"/><path class="book-spine" d="M 236 142 H 248 Q 272 142 272 166 V 858 Q 272 882 248 882 H 236 Q 212 882 212 858 V 166 Q 212 142 236 142 Z" fill="#222222" stroke="#111111" stroke-width="16"/><g class="book-lines" fill="none" stroke="#111111" stroke-width="6"><path d="M 766 192 V 832"/><path d="M 788 192 V 832"/></g><path class="book-mark" d="M 560 142 H 676 V 392 L 618 336 L 560 392 Z" fill="#E6007E"/></g></svg>
                 </button>
-                <ActivityStrip Collapsed="@sidebars.LeftCollapsed" OpenName="@openName" OnOpen="RequestOpen" OnTriage="ShowTriage" OnPeople="ShowPeople" OnTags="ShowTags" OnTodos="ShowTodos" OnDecisions="ShowDecisions" OnSettings="ShowSettings" />
+                <ActivityStrip Collapsed="@Shown.LeftCollapsed" OpenName="@openName" OnOpen="RequestOpen" OnTriage="ShowTriage" OnPeople="ShowPeople" OnTags="ShowTags" OnTodos="ShowTodos" OnDecisions="ShowDecisions" OnSettings="ShowSettings" />
             </nav>
             <aside class="notes-region" id="@LeftRegionId" hidden="@Focused">
-                <div class="sidebar-panels" hidden="@sidebars.LeftCollapsed">
+                <div class="sidebar-panels" hidden="@Shown.LeftCollapsed">
                     <NotesPanel @ref="notesPanel" OpenName="@openName" OnOpen="RequestOpen" OnSearch="ShowSearch" />
                 </div>
             </aside>
-            @if (!sidebars.LeftCollapsed && !Focused)
+            @if (!Shown.LeftCollapsed && !Focused)
             {
                 <div class="sidebar-resizer left-resizer" role="separator" aria-orientation="vertical" aria-label="Resize left sidebar" tabindex="0"
                      aria-controls="@LeftRegionId" aria-valuenow="@sidebars.LeftWidth" aria-valuemin="@SidebarLayout.LeftMin" aria-valuemax="@SidebarLayout.LeftMax"
@@ -293,7 +293,7 @@
                     }
                 </div>
             </main>
-            @if (!sidebars.RightCollapsed && !Focused)
+            @if (!Shown.RightCollapsed && !Focused)
             {
                 <div class="sidebar-resizer right-resizer" role="separator" aria-orientation="vertical" aria-label="Resize right sidebar" tabindex="0"
                      aria-controls="@RightRegionId" aria-valuenow="@sidebars.RightWidth" aria-valuemin="@SidebarLayout.RightMin" aria-valuemax="@SidebarLayout.RightMax"
@@ -302,9 +302,9 @@
             <aside class="todos-region" id="@RightRegionId" hidden="@Focused">
                 <div class="sidebar-head">
                     <button type="button" class="sidebar-toggle right-toggle" @ref="rightToggle" aria-label="@ToggleText(SidebarSide.Right)" title="@ToggleText(SidebarSide.Right)"
-                            aria-expanded="@(sidebars.RightCollapsed ? "false" : "true")" aria-controls="@RightRegionId"
-                            @onclick="() => SaveSidebarsAsync(sidebars.Toggled(SidebarSide.Right))">
-                        @if (sidebars.RightCollapsed)
+                            aria-expanded="@(Shown.RightCollapsed ? "false" : "true")" aria-controls="@RightRegionId"
+                            @onclick="() => SaveSidebarsAsync(ToggledShown(SidebarSide.Right))">
+                        @if (Shown.RightCollapsed)
                         {
                             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="15 6 9 12 15 18"/></svg>
                         }
@@ -314,7 +314,7 @@
                         }
                     </button>
                 </div>
-                <div class="sidebar-panels" hidden="@sidebars.RightCollapsed">
+                <div class="sidebar-panels" hidden="@Shown.RightCollapsed">
                     <DayAppointmentsPanel OnOpen="OpenAppointment" />
                     @if (openName is not null && page == Page.None)
                     {
@@ -533,11 +533,17 @@ else
     private string moveText = string.Empty;
     private ElementReference moveField;
     private bool focusField;
-    // The sidebars (job 490): the layout shown, the drag in progress (null when none), the toggle to focus after the
-    // next render, the id of the sidebar save error in the status bar, and whether the running event skips its render.
+    // The sidebars (job 490): the saved layout (job 836: Shown is what a narrow window shows of it), the drag in
+    // progress (null when none), the toggle to focus after the next render, the id of the sidebar save error in the
+    // status bar, and whether the running event skips its render.
     private const string LeftRegionId = "left-sidebar";
     private const string RightRegionId = "right-sidebar";
     private SidebarLayout sidebars = SidebarLayout.Default;
+    // Job 836: the window's width in CSS pixels as the page last reported it (0: none yet), and whether a side the
+    // narrow view collapses was opened again by its toggle, for the view only, until the window next crosses its width.
+    private int viewportWidth;
+    private bool leftForced;
+    private bool rightForced;
 
     // Job 688: the key bindings in use (docs/key-bindings.md), and whether Settings changed them since the start.
     private KeyBindingMap keyBindings = KeyBindingMap.Default;
@@ -608,6 +614,7 @@ else
         otherLink?.Dispose();
         Guard.Detach();
         ThemeInterop.TitleBarChanged -= TitleBarChanged;
+        ThemeInterop.ViewportWidthChanged -= ViewportWidthChanged;
         if (barRunner is not null)
         {
             CommandBar.Unregister(barRunner);
@@ -785,6 +792,7 @@ else
             await ApplySavedTheme();
             await ApplySavedKeyBindings();
             await ApplySavedSidebars();
+            await StartWidthWatch();
             await StartTitleBar();
         }
 
@@ -1443,6 +1451,120 @@ else
         StateHasChanged();
     }
 
+    // Job 836: the page reports the window's width from the first render on; a page without the bundle keeps the
+    // saved layout as it is.
+    private async Task StartWidthWatch()
+    {
+        ThemeInterop.ViewportWidthChanged += ViewportWidthChanged;
+        try
+        {
+            await ThemeInterop.WatchWidthAsync();
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // No width reports: both sidebars show as saved.
+        }
+    }
+
+    // Job 836: a reported width changes only the view (never the saved layout): a side whose narrow collapse flips
+    // drops its toggle's view-only open, and the page renders again only when what it shows changed.
+    private async Task ViewportWidthChanged(int width)
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            await InvokeAsync(() =>
+            {
+                if (disposed || width == viewportWidth)
+                {
+                    return;
+                }
+
+                SidebarLayout before = Shown;
+                bool wasNarrow = Narrow;
+                SidebarLayout narrowBefore = sidebars.Shown(viewportWidth);
+                SidebarLayout narrowAfter = sidebars.Shown(width);
+                viewportWidth = width;
+                if (narrowBefore.LeftCollapsed != narrowAfter.LeftCollapsed)
+                {
+                    leftForced = false;
+                }
+
+                if (narrowBefore.RightCollapsed != narrowAfter.RightCollapsed)
+                {
+                    rightForced = false;
+                }
+
+                if (Shown != before || narrowBefore != narrowAfter || Narrow != wasNarrow)
+                {
+                    StateHasChanged();
+                }
+            });
+        }
+        catch (Exception)
+        {
+            // The page is gone; nothing to show.
+        }
+    }
+
+    // Job 836: the layout the window shows: the saved one, with the sides the narrow view collapses at the reported
+    // width, except a side its toggle opened again for the view. A side saved collapsed always shows collapsed.
+    private SidebarLayout Shown
+    {
+        get
+        {
+            SidebarLayout shown = sidebars.Shown(viewportWidth);
+            return shown with
+            {
+                LeftCollapsed = shown.LeftCollapsed && (sidebars.LeftCollapsed || !leftForced),
+                RightCollapsed = shown.RightCollapsed && (sidebars.RightCollapsed || !rightForced),
+            };
+        }
+    }
+
+    // Job 836: true while the window is narrower than the top bar's full form (SidebarLayout.NarrowTopBarBelow) or the
+    // narrow view collapses a side that is saved open, so the top bar fits also when both sides are saved collapsed.
+    private bool Narrow => sidebars.NarrowAt(viewportWidth);
+
+    // Job 836: what a toggle click saves. A side the narrow view collapses opens for the view only, and closes again,
+    // without a save (null: nothing is written); any other click toggles the saved layout, and a side expanded that
+    // way in a narrow window shows open too.
+    private SidebarLayout? ToggledShown(SidebarSide side)
+    {
+        bool savedCollapsed = sidebars.Collapsed(side);
+        if (!savedCollapsed && sidebars.Shown(viewportWidth).Collapsed(side))
+        {
+            SetForced(side, !Forced(side));
+            return null;
+        }
+
+        SidebarLayout next = sidebars.Toggled(side);
+        if (savedCollapsed && next.Shown(viewportWidth).Collapsed(side))
+        {
+            SetForced(side, true);
+        }
+
+        return next;
+    }
+
+    private bool Forced(SidebarSide side) => side == SidebarSide.Left ? leftForced : rightForced;
+
+    private void SetForced(SidebarSide side, bool forced)
+    {
+        if (side == SidebarSide.Left)
+        {
+            leftForced = forced;
+        }
+        else
+        {
+            rightForced = forced;
+        }
+    }
+
     // Job 688: the saved key bindings at first render; an unreadable settings.json gives the defaults, with no error.
     // A change from Settings that lands first wins over this read.
     private async Task ApplySavedKeyBindings()
@@ -1471,10 +1593,11 @@ else
     }
 
     private string LayoutClass =>
-        "layout" + (sidebars.LeftCollapsed ? " left-collapsed" : string.Empty)
-        + (sidebars.RightCollapsed ? " right-collapsed" : string.Empty)
+        "layout" + (Shown.LeftCollapsed ? " left-collapsed" : string.Empty)
+        + (Shown.RightCollapsed ? " right-collapsed" : string.Empty)
         + (resize is null && dividerDrag is null ? string.Empty : " resizing")
-        + (Focused ? " focus" : string.Empty) + (otherName is null ? string.Empty : " split");
+        + (Focused ? " focus" : string.Empty) + (otherName is null ? string.Empty : " split")
+        + (Narrow ? " narrow" : string.Empty);
 
     // Job 659: focus mode, for this session only (nothing is written, a restart starts without it): the icon strip,
     // both sidebars, the panels around the editor and the status bar (unless it shows a red line or a recovery
@@ -1558,11 +1681,17 @@ else
     }
 
     private string ToggleText(SidebarSide side) =>
-        (sidebars.Collapsed(side) ? "Expand " : "Collapse ") + (side == SidebarSide.Left ? "left" : "right") + " sidebar";
+        (Shown.Collapsed(side) ? "Expand " : "Collapse ") + (side == SidebarSide.Left ? "left" : "right") + " sidebar";
 
     // The one place the sidebar layout is saved (job 490): shown at once, kept for the session when the save fails.
-    private async Task SaveSidebarsAsync(SidebarLayout next)
+    // No layout (job 836: a toggle that only opens or closes a side for the view) saves nothing.
+    private async Task SaveSidebarsAsync(SidebarLayout? layout)
     {
+        if (layout is not { } next)
+        {
+            return;
+        }
+
         SidebarLayout before = sidebars;
         sidebars = next;
         if (next.LeftWidth != before.LeftWidth || next.RightWidth != before.RightWidth)
@@ -1608,7 +1737,7 @@ else
     // A primary-button press on a separator starts a drag; the moves and the release arrive on .layout.
     private void StartResize(SidebarSide side, PointerEventArgs e)
     {
-        if (e.Button != 0 || sidebars.Collapsed(side))
+        if (e.Button != 0 || Shown.Collapsed(side))
         {
             return;
         }
