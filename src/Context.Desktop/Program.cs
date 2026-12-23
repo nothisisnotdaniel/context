@@ -261,6 +261,9 @@ internal static class Program
             .SetSize(1100, 750)
             .SetGrantBrowserPermissions(false)
             .SetDevToolsEnabled(DevTools);
+        // Job 836: once the window exists, its smallest client area is 480 x 360 (WindowMinimum); a failure keeps the
+        // system's minimum and never stops start-up.
+        app.MainWindow.RegisterWindowCreatedHandler((_, _) => SetMinimumSize(app.MainWindow));
         // The window icon (job 284) comes only from the app's own folder; a missing file or a Photino failure keeps
         // the default icon and never stops start-up.
         string? iconFile = AppIcon.File(AppContext.BaseDirectory, OperatingSystem.IsWindows());
@@ -460,6 +463,34 @@ internal static class Program
         app.Run();
         crashLog.End();
         data?.Dispose();
+    }
+
+    // Job 836: the window's minimum outer size for a 480 x 360 client area, from its measured frame (Windows: device
+    // pixels at the window's DPI; macOS: points). Runs on the window's thread in Photino's WindowCreated event; any
+    // failure keeps the system's minimum.
+    private static void SetMinimumSize(PhotinoWindow window)
+    {
+        try
+        {
+            (int Width, int Height)? outer = null;
+            if (OperatingSystem.IsWindows() && WindowFrame.Windows(window.WindowHandle) is { } frame)
+            {
+                outer = WindowMinimum.Outer(frame.Width, frame.Height, frame.Scale);
+            }
+            else if (OperatingSystem.IsMacOS() && WindowFrame.Mac() is { } macFrame)
+            {
+                outer = WindowMinimum.Outer(macFrame.Width, macFrame.Height, 1.0);
+            }
+
+            if (outer is { } size)
+            {
+                window.SetMinSize(size.Width, size.Height);
+            }
+        }
+        catch (Exception)
+        {
+            // The system's minimum stays.
+        }
     }
 
     /// <summary>The open graph's state and actions and what its start owns (timers, watchers, hotkeys), disposed at exit.</summary>

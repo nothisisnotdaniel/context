@@ -57,6 +57,9 @@ public sealed class DesktopSourceTests
     private const string RealDockIcon = "Mac" + "DockIcon";
     private const string RealWindowIcon = "Window" + "AppIcon";
     private const string RealDockIconFile = "src/Context.Desktop/" + RealDockIcon + ".cs";
+
+    // 836: the window frame's read-only native calls (Windows and macOS), for the window's minimum size.
+    private const string WindowFrameFile = "src/Context.Desktop/WindowFrame.cs";
     private const string RealWindowIconFile = "src/Context.Desktop/" + RealWindowIcon + ".cs";
 
     private const string CommandBarFolder = "src/Context.Desktop/wwwroot/commandbar/";
@@ -1692,7 +1695,12 @@ public sealed class DesktopSourceTests
         // paths. 599: MoveTargets only reads through MoveTargetsSource (DesktopState.MoveTargets, List() only).
         // 583: OnTitleBar adds one; it only raises TitleBarChanged, and only for a layout TryParse accepts.
         // 691: OnDeleteImage adds one; it only raises ImageDeleteAsked.
-        Assert.Equal(18, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 836: OnViewportWidth adds one; it only raises ViewportWidthChanged, and only for 1 to 100000.
+        Assert.Equal(19, Regex.Matches(text, @"\[JSInvokable").Count);
+        Assert.Contains(
+            "public Task OnViewportWidth(int width) =>\n        width >= 1 && width <= 100000 ? ViewportWidthChanged?.Invoke(width) ?? Task.CompletedTask : Task.CompletedTask;",
+            text.Replace("\r\n", "\n", StringComparison.Ordinal),
+            StringComparison.Ordinal);
         Assert.Contains(
             "public Task OnDeleteImage(string src, int pos) => ImageDeleteAsked?.Invoke(src, pos) ?? Task.CompletedTask;",
             text,
@@ -1782,8 +1790,15 @@ public sealed class DesktopSourceTests
 
         Assert.Matches(@"handleDOMEvents:\s*\{\s*(?://[^\n]*\n\s*)*keydown\(", text);
         Assert.Contains("opensChip", text, StringComparison.Ordinal);
+        // 836: the bundle (sidebars.js, not view.js) reports the window's width through OnViewportWidth.
+        List<string> callbacks = ["DecisionPicks", "MoveTargets", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"];
+        if (file == "wwwroot/editor/editor.js")
+        {
+            callbacks.Add("OnViewportWidth");
+        }
+
         Assert.Equal(
-            ["DecisionPicks", "MoveTargets", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"],
+            callbacks.Order(StringComparer.Ordinal),
             Regex.Matches(text, @"invokeMethodAsync\(""(\w+)""").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
     }
 
@@ -2604,7 +2619,7 @@ public sealed class DesktopSourceTests
             new[]
             {
                 RealHotkeyFile, RealMacStoreFile, RealOutlookFile, RealSessionWatcherFile, RealMacProStoreFile,
-                RealWindowsProStoreFile, JournalFile, RealDockIconFile,
+                RealWindowsProStoreFile, JournalFile, RealDockIconFile, WindowFrameFile,
             }.Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
 
@@ -2617,6 +2632,17 @@ public sealed class DesktopSourceTests
             Regex.Matches(dock, @"\bextern\b").Count,
             Regex.Matches(dock, @"\[DllImport\(ObjC, EntryPoint = ""\w+""\)\]\s*private static extern").Count);
         Assert.Contains("private const string ObjC = \"/usr/lib/libobjc.A.dylib\";", dock, StringComparison.Ordinal);
+        // 836: the window frame reads only the window's rects and DPI, and asks AppKit one class method.
+        string frame = File.ReadAllText(Path.Combine(root, WindowFrameFile));
+        Assert.Equal(
+            ["GetClientRect", "GetDpiForWindow", "GetWindowRect", "objc_getClass", "objc_msgSend", "objc_msgSend_stret", "sel_registerName"],
+            Regex.Matches(frame, @"EntryPoint = ""(\w+)""").Select(match => match.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Regex.Matches(frame, @"\bextern\b").Count,
+            Regex.Matches(frame, @"\[DllImport\((?:ObjC|""user32\.dll"")[^\]]*EntryPoint = ""\w+""\)\]\s*(?:\[return: [^\]]+\]\s*)?private static extern").Count);
+        Assert.Equal(
+            ["frameRectForContentRect:styleMask:"],
+            Regex.Matches(frame, @"RegisterSelector\(""([^""]+)""\)").Select(match => match.Groups[1].Value).ToArray());
         string journal = File.ReadAllText(Path.Combine(root, JournalFile));
         Assert.Equal(["CreateDirectoryW", "CreateFileW", "FGetAttrList", "GetAttrListBulk", "GetDirectoryInformation", "GetFileInformationByHandleEx",
             "GetFileType", "GetFinalPathNameByHandleW", "LinuxRenameAt", "MacArmCreateAt", "MacRenameAt", "NtOpenFile",
@@ -5162,6 +5188,51 @@ public sealed class DesktopSourceTests
     {
         string block = ThemeBlock(css, start);
         return Regex.Replace(block[..block.IndexOf('{', StringComparison.Ordinal)], @"\s+", " ").Trim();
+    }
+
+    // 836 AC-1, AC-10: the narrow view's rules are scoped to .layout.narrow only, with no new @media (the one
+    // prefers-color-scheme query stays): the top bar fits its window (no max-content floor on the outer columns, the
+    // pill's column keeps its magnifier) and its buttons wrap, so Capture stays inside the window.
+    [Fact]
+    public void AppCss_NarrowRules_AreScopedAndFitTheTopBar()
+    {
+        string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"))
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        Assert.Single(Regex.Matches(css, @"@media"));
+        Assert.Single(Regex.Matches(css, @"@media \(prefers-color-scheme"));
+        string rules = Regex.Replace(css, @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+        List<(string Selector, string Body)> narrow = Regex.Matches(rules, @"(?m)^([^{}@/\n][^{}]*)\{([^{}]*)\}")
+            .Select(m => (Selector: m.Groups[1].Value.Trim(), Body: m.Groups[2].Value))
+            .Where(rule => rule.Selector.Contains("narrow", StringComparison.Ordinal))
+            .ToList();
+        Assert.NotEmpty(narrow);
+        foreach ((string selector, string _) in narrow)
+        {
+            foreach (string part in selector.Split(','))
+            {
+                Assert.StartsWith(".layout.narrow", part.Trim(), StringComparison.Ordinal);
+            }
+        }
+
+        Assert.Contains(
+            narrow,
+            rule => rule.Selector.EndsWith(".top-bar", StringComparison.Ordinal)
+                && rule.Body.Contains("grid-template-columns: auto minmax(min-content, 1fr) auto;", StringComparison.Ordinal));
+        Assert.Contains(
+            narrow,
+            rule => rule.Selector.EndsWith(".top-bar-buttons", StringComparison.Ordinal)
+                && rule.Body.Contains("flex-wrap: wrap;", StringComparison.Ordinal));
+    }
+
+    // 836 AC-4: the window gets its native minimum client size through Photino, from WindowMinimum.Outer.
+    [Fact]
+    public void Program_SetsTheNativeMinimumSize()
+    {
+        string program = File.ReadAllText(Path.Combine(RepoFiles.Root(), ProgramFile));
+
+        Assert.Contains("WindowMinimum.Outer(", program, StringComparison.Ordinal);
+        Assert.Contains(".SetMinSize(", program, StringComparison.Ordinal);
     }
 
     // The text of a const in theme.js built from single-quoted parts joined with +.

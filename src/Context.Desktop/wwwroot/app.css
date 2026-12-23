@@ -1693,6 +1693,40 @@ p.decision-clash button {
     font-size: 12px;
 }
 
+/* 836: the narrow view. While Main collapses a sidebar because the window is too narrow (.layout.narrow), the top bar
+   fits its window instead of keeping every column at its content's width: the search pill shrinks to its magnifier
+   (its column keeps at least that), the paddings tighten, and the right-hand buttons wrap onto another line in the
+   bar's row, which grows to hold it. No button is hidden, and Capture and its popover stay inside the window, also
+   beside the Windows caption buttons (--caption-inset). */
+.layout.narrow {
+    grid-template-rows: minmax(max(var(--top-bar-height), calc(var(--caption-height, 0px) - 8px)), auto) minmax(0, 1fr);
+}
+
+.layout.narrow > .top-bar {
+    grid-template-columns: auto minmax(min-content, 1fr) auto;
+    height: auto;
+    min-height: var(--top-bar-height);
+}
+
+.layout.narrow .top-bar-start {
+    padding: 2px;
+}
+
+.layout.narrow .top-bar-search {
+    padding: 2px 0;
+}
+
+.layout.narrow .search-open-text,
+.layout.narrow .search-open-key {
+    display: none;
+}
+
+.layout.narrow .top-bar-buttons {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 2px;
+}
+
 .day-pick-backdrop,
 .capture-pop-backdrop {
     background: transparent;

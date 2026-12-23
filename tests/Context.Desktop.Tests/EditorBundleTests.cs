@@ -2028,6 +2028,75 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("true", bundle.Json("ContextEditor.setSidebars(240, 280) === undefined"));
     }
 
+    // ---- 836: the window's width for the narrow view ----
+
+    // 836 AC-11: watchWidth reports the rounded width once at start, then once per animation frame after a resize and
+    // only when the rounded value changed; it writes nothing on the page.
+    [Fact]
+    public void WatchWidth_ReportsOnceAtStartAndPerChangedResize()
+    {
+        string json = bundle.Json("""
+            (() => {
+              const calls = [];
+              const frames = [];
+              const listeners = {};
+              const ref = { invokeMethodAsync(name, width) { calls.push([name, width]); return Promise.resolve(); } };
+              globalThis.window = {
+                innerWidth: 1084.4,
+                addEventListener(type, handler) { (listeners[type] = listeners[type] || []).push(handler); },
+                requestAnimationFrame(callback) { frames.push(callback); return frames.length; },
+              };
+              const resize = () => listeners.resize.forEach(h => h());
+              const frame = () => frames.splice(0).forEach(f => f());
+              try {
+                ContextEditor.watchWidth(ref);
+                const atStart = calls.length;
+                window.innerWidth = 900;
+                resize();
+                resize();
+                const queued = frames.length;
+                const beforeFrame = calls.length;
+                frame();
+                window.innerWidth = 900.3;
+                resize();
+                frame();
+                window.innerWidth = 599.6;
+                resize();
+                frame();
+                return [atStart, queued, beforeFrame, Object.keys(listeners), calls];
+              } finally {
+                delete globalThis.window;
+              }
+            })()
+            """);
+
+        Assert.Equal(
+            "[1,1,1,[\"resize\"],[[\"OnViewportWidth\",1084],[\"OnViewportWidth\",900],[\"OnViewportWidth\",600]]]",
+            json);
+        Assert.Equal("\"undefined\"", bundle.Json("typeof window"));
+    }
+
+    // 836 AC-11: without a window or a usable reference, watchWidth does nothing and doesn't throw.
+    [Fact]
+    public void WatchWidth_Exported_NoWindowOrReference_DoesNothing()
+    {
+        Assert.Equal("\"function\"", bundle.Json("typeof ContextEditor.watchWidth"));
+        Assert.Equal("true", bundle.Json("ContextEditor.watchWidth({ invokeMethodAsync() { throw new Error('no'); } }) === undefined"));
+        Assert.Equal("true", bundle.Json("""
+            (() => {
+              let added = 0;
+              globalThis.window = { innerWidth: 500, addEventListener() { added++; } };
+              try {
+                ContextEditor.watchWidth(null);
+                ContextEditor.watchWidth({});
+                return added === 0;
+              } finally {
+                delete globalThis.window;
+              }
+            })()
+            """));
+    }
+
     // ---- 806: the split view's divider ----
 
     // 806 AC-16: setSplit sets --split-left on the root element for an integer from 20 to 80 and ignores anything else.

@@ -79,7 +79,19 @@ refresh) is Done with an empty text, else Refused/Failed with `SidebarsNotSavedT
 which `Main` shows red in the status bar (the layout stays for the session; the next Done clears only that message).
 `Main` reads it on its first render (after the theme) and calls `EditorInterop.SetSidebarsAsync(left, right)`
 (`ContextEditor.setSidebars`, `editor/src/sidebars.js`: sets `--left-width`/`--right-width` in px on the root
-element only for integers in bounds). **Sidebar folds** (job 696): `NotesPanel`'s folded sections (Core
+element only for integers in bounds). **Narrow window** (job 836): after the first render `Main` calls
+`EditorInterop.WatchWidthAsync` (`ContextEditor.watchWidth`, `sidebars.js`: reports `Math.round(innerWidth)` once and
+then at most once per animation frame after a `resize`, only when it changed, through `[JSInvokable]
+OnViewportWidth`, which raises `ViewportWidthChanged` only for 1 to 100000). `SidebarLayout.Shown(width)` (Core) is
+the layout shown: the right side collapses below `56 + left + 6 + MainMin (360) + 6 + right + 8` (956 at the default
+widths, or with the left collapsed), then the left side below `56 + left + 6 + 360 + NarrowRail (32) + 8` (702);
+widening brings them back, a side saved collapsed stays collapsed, and a width of 0 or less changes nothing. This
+never saves: the toggles, `aria-expanded`, the resizers and the hidden panels follow the shown layout; a toggle on a
+side only the narrow view collapses opens it for the view (no save) until the width crosses that side's threshold,
+while a toggle on a side saved collapsed saves it open as before. While the view collapses a side, `.layout` gets
+`narrow`: `app.css`'s `.layout.narrow` rules let the top bar grow (`grid-template-columns: auto minmax(min-content, 1fr)
+auto`, height auto), hide the search pill's text and key and wrap `.top-bar-buttons`, so Capture and its popover stay
+in the window; the layout at 1084 px is unchanged. **Sidebar folds** (job 696): `NotesPanel`'s folded sections (Core
 `SidebarSection` `SavedSearches`/`Pinned`/`Recent`, stored ids `saved-searches`/`pinned`/`recent` through
 `SidebarSections`) are stored as `"sidebarFolds":["pinned",…]` (`SettingsStore.ReadSidebarFolds`: a missing file or
 key, or a value that isn't an array, folds nothing; unknown, non-string and repeated ids are skipped; throws only for
