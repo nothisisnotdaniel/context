@@ -153,6 +153,8 @@ Read this before you change a `context` command, its output, its exit codes or i
   FROM mcr.microsoft.com/dotnet/runtime-deps:10.0
   RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
   ADD context-<version>-linux-x64.tar.gz /usr/local/bin/
+  RUN useradd --create-home context
+  USER context
   ENTRYPOINT ["context"]
   ```
 
@@ -166,5 +168,7 @@ Read this before you change a `context` command, its output, its exit codes or i
   folders with `git log`, so without `git` it is `Can't run git.` (exit 1), and the repositories must be mounted
   too. The single file unpacks its native SQLite
   library on its first run under `$DOTNET_BUNDLE_EXTRACT_BASE_DIR` (default `$HOME/.net`), so that folder must be
-  writable for the container's user. On Alpine or another musl image use the `-linux-musl-x64` or `-linux-musl-arm64`
+  writable for the container's user, and only that user may write to it: .NET loads the extracted library from there
+  and reuses a file already in it. Run as a non-root `USER` (as above), so the files written to the mounted folder
+  are not root-owned. On Alpine or another musl image use the `-linux-musl-x64` or `-linux-musl-arm64`
   archive (and `apk add git`); use `-linux-arm64` on an ARM host such as an Apple silicon Mac.
