@@ -196,6 +196,28 @@ public sealed class DesktopSourceTests
         Assert.True(found.Count == 0, "Raw markup in Context.Desktop: " + string.Join(", ", found));
     }
 
+    // 834 AC-5: the desktop app ignores CONTEXT_HOME: no desktop file names the variable, the command line's switch
+    // that turns modes off or its property, and NoteStore (the desktop's app folder) reads no environment variable.
+    [Fact]
+    public void Sources_IgnoreContextHome()
+    {
+        string root = RepoFiles.Root();
+        List<string> files = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor", ".csproj", ".html", ".js");
+        Assert.Contains("src/Context.Desktop/Program.cs", files);
+
+        string[] names = ["CONTEXT_HOME", "SkipModes", "HomeVariable"];
+        List<string> found = [];
+        foreach (string file in files)
+        {
+            string text = File.ReadAllText(Path.Combine(root, file));
+            found.AddRange(names.Where(n => text.Contains(n, StringComparison.Ordinal)).Select(n => $"{file}: {n}"));
+        }
+
+        Assert.True(found.Count == 0, "CONTEXT_HOME in Context.Desktop: " + string.Join(", ", found));
+        string noteStore = File.ReadAllText(Path.Combine(root, "src", "Context.Core", "NoteStore.cs"));
+        Assert.DoesNotContain("GetEnvironmentVariable", noteStore, StringComparison.Ordinal);
+    }
+
     // AC-10: no inline styles, links, forms or scripts in the components.
     [Fact]
     public void Razor_HasNoRiskyElements()

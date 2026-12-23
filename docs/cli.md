@@ -125,3 +125,16 @@ Read this before you change a `context` command, its output, its exit codes or i
     `Can't read graphs.json.`, exit 1. It never creates the data folder. `item <n> --open` on a graph other than the
     saved one is `The desktop app opens graph <saved>. Switch graphs there first.` (exit 1, no request written); the
     request and the running lock stay in the app folder.
+    **App folder (job 834):** `CONTEXT_HOME` (empty = unset; the command line only, the desktop app ignores it) sets
+    the app folder, the folder of `graphs.json`, the settings and `default`, in place of `NoteStore.DefaultFolder()`.
+    `Program.cs` reads it and the current directory and passes them as the init properties `HomeVariable` and
+    `WorkingFolder`. A relative path is resolved from the current directory, and a missing folder is created (its
+    missing parents too). It is worked out after the arguments were checked and before a graph is resolved, so `help`,
+    `version` and usage errors never create it, and under it `context graphs` creates it and lists
+    `default\t<full CONTEXT_HOME path>`. A path that can't be used (a file is in the way, a NUL in it) is `Can't use
+    the CONTEXT_HOME folder.`, exit 1, nothing written. Under `CONTEXT_HOME` mode handling is off, with no owner-only
+    modes: the run takes `PrivateFile.SkipModes()`, so new files and folders get the umask's modes, existing ones keep
+    theirs (`context.db` is not tightened), and a registered graph's folder is not checked for group or other bits
+    (no `chmod 700` refusal), which suits a shared or synced mount. Without `CONTEXT_HOME` every check and the
+    `0600`/`0700` modes stay as above. `item <n> --open` under it is `The desktop app doesn't use CONTEXT_HOME. Unset
+    it to open the page.` (exit 1, no page, no request, the desktop app not started).

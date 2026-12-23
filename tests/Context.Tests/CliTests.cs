@@ -186,6 +186,51 @@ public sealed class CliTests : IDisposable
         Assert.DoesNotContain(RemovedFeature.Variable, source, StringComparison.OrdinalIgnoreCase);
     }
 
+    // 834 AC-7: only Program.cs reads the environment. No other file in src/Context/ or src/Context.Core/ uses the
+    // variable name "CONTEXT_HOME" as a string of its own (the fixed error lines name it inside their text), and no
+    // other file in src/Context/ calls GetEnvironmentVariable.
+    [Fact]
+    public void OnlyProgramReadsContextHome()
+    {
+        DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Context.slnx")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(dir);
+        string program = Path.Combine(dir.FullName, "src", "Context", "Program.cs");
+        Assert.Contains("GetEnvironmentVariable(\"CONTEXT_HOME\")", File.ReadAllText(program), StringComparison.Ordinal);
+        List<string> found = [];
+        foreach (string project in new[] { "Context", "Context.Core" })
+        {
+            string folder = Path.Combine(dir.FullName, "src", project);
+            foreach (string file in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories))
+            {
+                string[] segments = Path.GetRelativePath(folder, file).Split(
+                    Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (segments[0] is "bin" or "obj" || file == program)
+                {
+                    continue;
+                }
+
+                string text = File.ReadAllText(file);
+                if (text.Contains("\"CONTEXT_HOME\"", StringComparison.Ordinal))
+                {
+                    found.Add($"{file}: CONTEXT_HOME");
+                }
+
+                if (project == "Context" && text.Contains("GetEnvironmentVariable", StringComparison.Ordinal))
+                {
+                    found.Add($"{file}: GetEnvironmentVariable");
+                }
+            }
+        }
+
+        Assert.True(found.Count == 0, string.Join(", ", found));
+        Assert.DoesNotContain("Environment.", CliSource(), StringComparison.Ordinal);
+    }
+
     private const string OptionRemoved = "That option was removed. Run 'context help'.\n";
 
     // 132 AC-4: an unknown option is a usage error: exit 2, not echoed, folder untouched. 273 AC-4: the removed
