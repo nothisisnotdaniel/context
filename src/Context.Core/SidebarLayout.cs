@@ -124,6 +124,21 @@ internal sealed record SidebarLayout(int LeftWidth, bool LeftCollapsed, int Righ
         return shown;
     }
 
+    /// <summary>
+    /// The window width in CSS pixels below which the top bar takes its narrow form (job 836), whatever the saved
+    /// layout: the width the default layout needs with both sides open (956), so a window with both sides saved
+    /// collapsed fits its top bar from the same width as one with both open.
+    /// </summary>
+    public static int NarrowTopBarBelow => Default.Need(true, true);
+
+    /// <summary>
+    /// Whether the top bar takes its narrow form at <paramref name="viewportWidth"/> (job 836): the window is narrower
+    /// than <see cref="NarrowTopBarBelow"/>, or <see cref="Shown"/> collapses a side this layout keeps open. A width of
+    /// 0 or less (none reported yet) is never narrow.
+    /// </summary>
+    public bool NarrowAt(int viewportWidth) =>
+        viewportWidth > 0 && (viewportWidth < NarrowTopBarBelow || Shown(viewportWidth) != this);
+
     // The window width this layout needs with the main column at MainMin and each side open or collapsed.
     private int Need(bool leftOpen, bool rightOpen) =>
         Strip + (leftOpen ? LeftWidth + Separator : 0) + MainMin + (rightOpen ? Separator + RightWidth : NarrowRail)

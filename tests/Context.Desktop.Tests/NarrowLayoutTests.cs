@@ -93,8 +93,8 @@ public sealed class NarrowLayoutTests : IDisposable
         Assert.Equal([(240, 280)], data.Sidebars());
     }
 
-    // 836 AC-3: a side saved collapsed stays collapsed at every width, without the narrow class when nothing else
-    // collapses; nothing is saved.
+    // 836 AC-3: a side saved collapsed stays collapsed at every width; the narrow class follows the width (below 956)
+    // and is gone at 2000; nothing is saved.
     [Fact]
     public async Task SavedCollapsedSide_StaysCollapsed_NothingSaved()
     {
@@ -106,7 +106,7 @@ public sealed class NarrowLayoutTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal("layout right-collapsed", cut.Find(".layout").ClassName), Wait);
 
         await WidthAsync(cut, 701, "layout left-collapsed right-collapsed narrow");
-        await WidthAsync(cut, 702, "layout right-collapsed");
+        await WidthAsync(cut, 702, "layout right-collapsed narrow");
         await WidthAsync(cut, 2000, "layout right-collapsed");
 
         Assert.Equal(before, File.ReadAllBytes(SettingsPath));
@@ -128,6 +128,35 @@ public sealed class NarrowLayoutTests : IDisposable
 
         Assert.Equal(today, SidebarMarkup(cut));
         Assert.Equal(0, saves);
+    }
+
+    // 836 AC-1 (round 2): with both sides saved collapsed the narrow view collapses nothing, yet at 480 and 400 the
+    // top bar still takes its narrow form, and at 956 its full one again; Capture works there; nothing is saved.
+    [Fact]
+    public async Task BothSavedCollapsed_NarrowWindow_GetsTheNarrowTopBar()
+    {
+        data.WriteFile(
+            SettingsStore.FileName,
+            "{\"sidebars\":{\"left\":{\"width\":240,\"collapsed\":true},\"right\":{\"width\":280,\"collapsed\":true}}}");
+        byte[] before = File.ReadAllBytes(SettingsPath);
+        IRenderedComponent<Main> cut = await RenderSettledAsync();
+        cut.WaitForAssertion(
+            () => Assert.Equal("layout left-collapsed right-collapsed", cut.Find(".layout").ClassName),
+            Wait);
+
+        await WidthAsync(cut, 480, "layout left-collapsed right-collapsed narrow");
+        await WidthAsync(cut, 400, "layout left-collapsed right-collapsed narrow");
+        await StaleClick.ClickAsync(cut, "button.capture-open");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".capture-pop")), Wait);
+        await StaleClick.InputAsync(cut, ".capture-pop input", new ChangeEventArgs { Value = "buy milk" });
+        await StaleClick.KeyDownAsync(cut, ".capture-pop input", new KeyboardEventArgs { Key = "Enter" });
+        cut.WaitForAssertion(() => Assert.Equal("Captured.", cut.Find(".main-status").TextContent), Wait);
+        Assert.Equal("# inbox\n- 2026-10-29 10:05 buy milk\n", File.ReadAllText(Path.Combine(data.Root, "inbox.md")));
+
+        await WidthAsync(cut, 955, "layout left-collapsed right-collapsed narrow");
+        await WidthAsync(cut, 956, "layout left-collapsed right-collapsed");
+
+        Assert.Equal(before, File.ReadAllBytes(SettingsPath));
     }
 
     // 836 AC-11: a width of 0, below 0 or over 100000 is ignored: the view stays as the last good report left it.
@@ -227,7 +256,7 @@ public sealed class NarrowLayoutTests : IDisposable
             SettingsStore.FileName,
             "{\"sidebars\":{\"left\":{\"width\":240,\"collapsed\":false},\"right\":{\"width\":280,\"collapsed\":true}}}");
         IRenderedComponent<Main> cut = await RenderSettledAsync();
-        await WidthAsync(cut, 900, "layout right-collapsed");
+        await WidthAsync(cut, 900, "layout right-collapsed narrow");
 
         await StaleClick.ClickAsync(cut, ".right-toggle");
 

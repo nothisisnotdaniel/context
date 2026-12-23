@@ -1485,6 +1485,7 @@ else
                 }
 
                 SidebarLayout before = Shown;
+                bool wasNarrow = Narrow;
                 SidebarLayout narrowBefore = sidebars.Shown(viewportWidth);
                 SidebarLayout narrowAfter = sidebars.Shown(width);
                 viewportWidth = width;
@@ -1498,7 +1499,7 @@ else
                     rightForced = false;
                 }
 
-                if (Shown != before || narrowBefore != narrowAfter)
+                if (Shown != before || narrowBefore != narrowAfter || Narrow != wasNarrow)
                 {
                     StateHasChanged();
                 }
@@ -1525,8 +1526,9 @@ else
         }
     }
 
-    // Job 836: true while the narrow view collapses a side that is saved open.
-    private bool Narrow => sidebars.Shown(viewportWidth) != sidebars;
+    // Job 836: true while the window is narrower than the top bar's full form (SidebarLayout.NarrowTopBarBelow) or the
+    // narrow view collapses a side that is saved open, so the top bar fits also when both sides are saved collapsed.
+    private bool Narrow => sidebars.NarrowAt(viewportWidth);
 
     // Job 836: what a toggle click saves. A side the narrow view collapses opens for the view only, and closes again,
     // without a save (null: nothing is written); any other click toggles the saved layout, and a side expanded that

@@ -1693,11 +1693,12 @@ p.decision-clash button {
     font-size: 12px;
 }
 
-/* 836: the narrow view. While Main collapses a sidebar because the window is too narrow (.layout.narrow), the top bar
-   fits its window instead of keeping every column at its content's width: the search pill shrinks to its magnifier
-   (its column keeps at least that), the paddings tighten, and the right-hand buttons wrap onto another line in the
-   bar's row, which grows to hold it. No button is hidden, and Capture and its popover stay inside the window, also
-   beside the Windows caption buttons (--caption-inset). */
+/* 836: the narrow view. While the window is narrower than 956px or Main collapses a sidebar because it is too
+   narrow (.layout.narrow, also with both sidebars saved collapsed), the top bar fits its window instead of keeping
+   every column at its content's width: the search pill shrinks to its magnifier (its column keeps at least that),
+   the paddings tighten, and the right-hand buttons wrap onto another line in the bar's row, which grows to hold it.
+   No button is hidden, and Capture and its popover stay inside the window, also beside the Windows caption buttons
+   (--caption-inset). */
 .layout.narrow {
     grid-template-rows: minmax(max(var(--top-bar-height), calc(var(--caption-height, 0px) - 8px)), auto) minmax(0, 1fr);
 }

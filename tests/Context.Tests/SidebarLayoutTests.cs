@@ -119,4 +119,23 @@ public sealed class SidebarLayoutTests
         SidebarLayout left = new SidebarLayout(200, true, 300, false);
         Assert.Equal(left, left.Shown(width));
     }
+
+    // 836 AC-1 (round 2): the top bar is narrow below 956 whatever the saved layout, and wider too while Shown
+    // collapses a side kept open; no width is never narrow.
+    [Fact]
+    public void NarrowAt_FollowsTheWidth_WhateverIsSaved()
+    {
+        Assert.Equal(956, SidebarLayout.NarrowTopBarBelow);
+        SidebarLayout bothCollapsed = new SidebarLayout(240, true, 280, true);
+        Assert.True(bothCollapsed.NarrowAt(400));
+        Assert.True(bothCollapsed.NarrowAt(480));
+        Assert.True(bothCollapsed.NarrowAt(955));
+        Assert.False(bothCollapsed.NarrowAt(956));
+        Assert.False(bothCollapsed.NarrowAt(0));
+        Assert.False(SidebarLayout.Default.NarrowAt(956));
+        Assert.True(SidebarLayout.Default.NarrowAt(955));
+        SidebarLayout wide = new SidebarLayout(480, false, 520, false);
+        Assert.True(wide.NarrowAt(1400));
+        Assert.False(wide.NarrowAt(1436));
+    }
 }

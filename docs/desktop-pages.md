@@ -88,9 +88,10 @@ widths, or with the left collapsed), then the left side below `56 + left + 6 + 3
 widening brings them back, a side saved collapsed stays collapsed, and a width of 0 or less changes nothing. This
 never saves: the toggles, `aria-expanded`, the resizers and the hidden panels follow the shown layout; a toggle on a
 side only the narrow view collapses opens it for the view (no save) until the width crosses that side's threshold,
-while a toggle on a side saved collapsed saves it open as before. While the view collapses a side, `.layout` gets
-`narrow`: `app.css`'s `.layout.narrow` rules let the top bar grow (`grid-template-columns: auto minmax(min-content, 1fr)
-auto`, height auto), hide the search pill's text and key and wrap `.top-bar-buttons`, so Capture and its popover stay
+while a toggle on a side saved collapsed saves it open as before. While the window is narrower than
+`SidebarLayout.NarrowTopBarBelow` (956, the default layout's width with both sides open), whatever the saved layout,
+or the view collapses a side (`SidebarLayout.NarrowAt`), `.layout` gets `narrow`: `app.css`'s `.layout.narrow`
+rules let the top bar grow (`grid-template-columns: auto minmax(min-content, 1fr) auto`, height auto), hide the search pill's text and key and wrap `.top-bar-buttons`, so Capture and its popover stay
 in the window; the layout at 1084 px is unchanged. **Sidebar folds** (job 696): `NotesPanel`'s folded sections (Core
 `SidebarSection` `SavedSearches`/`Pinned`/`Recent`, stored ids `saved-searches`/`pinned`/`recent` through
 `SidebarSections`) are stored as `"sidebarFolds":["pinned",…]` (`SettingsStore.ReadSidebarFolds`: a missing file or
