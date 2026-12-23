@@ -236,7 +236,3 @@ Every factory agent reads this file before working on Context. Keep it short and
 - When a change alters what code does or how it looks, search for comments and doc comments that describe the old behaviour and update them.
 - In a spec, search the tests for every key, selector or rule you change, and list each existing test the change flips in Scope with its new expectation.
 - Insert new doc text only at a sentence or paragraph boundary, never inside a code span; reread the whole paragraph after the edit.
-
-## Docs
-- `docs/decisions/README.md`: the index of the decision records (`docs/decisions/NNN-<slug>.md`) that `/factory grill` writes; read the records whose item or topic your job touches.
-- `docs/glossary.md`: the terms of the project and what each one means.
