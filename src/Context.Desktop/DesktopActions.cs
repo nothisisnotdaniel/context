@@ -2199,8 +2199,8 @@ internal sealed class DesktopActions
     /// Makes this machine able to open the sensitive notes again from the recovery file <paramref name="path"/>:
     /// reads it (at most <see cref="RecoveryFile.MaxFileBytes"/>; the key stays in memory), creates the machine key
     /// and stores the recovery public key when missing, and adds a wrap for the machine key to every sensitive note
-    /// the recovery key unwraps. A wrong password or file changes nothing; an empty or all-whitespace password is
-    /// refused before the file is read.
+    /// the recovery key unwraps. A wrong password or file changes nothing. The password is tried exactly as typed,
+    /// blank included, so a file sealed earlier with a password of only spaces still opens.
     /// </summary>
     public Task<ActionResult> RestoreFromRecovery(string path, string password) =>
         Run(() => RestoreFromRecoveryNow(path, password));
@@ -6865,12 +6865,6 @@ internal sealed class DesktopActions
         if (!keys.Supported)
         {
             return Refused(ActionReason.NoKeys, UnsupportedText);
-        }
-
-        // Before the file is read; the password itself is used exactly as typed.
-        if (string.IsNullOrWhiteSpace(password))
-        {
-            return Refused(ActionReason.Invalid, PasswordBlankText);
         }
 
         System.Security.Cryptography.ECDiffieHellman recoveryKey;

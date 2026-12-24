@@ -103,8 +103,9 @@
             return;
         }
 
-        // A blank password is refused as typed (after the set-up checks above, so empty fields still say too short).
-        if (string.IsNullOrWhiteSpace(password))
+        // Set-up refuses a blank password as typed (after the checks above, so empty fields still say too short).
+        // Restore tries every password as typed, so a file sealed earlier with only spaces still opens.
+        if (!Restore && string.IsNullOrWhiteSpace(password))
         {
             error = DesktopActions.PasswordBlankText;
             return;

@@ -162,25 +162,18 @@ public sealed class SensitiveSetupTests : IDisposable
         Assert.Empty(done);
     }
 
-    // 887 AC-6: restore with an empty or blank password gets the blank text and opens no file dialog.
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   \t ")]
-    public async Task Restore_BlankPassword_RefusedBeforeTheFileDialog(string? typed)
+    // 887 AC-6: restore has no blank check; a blank password goes on to the file dialog as typed.
+    [Fact]
+    public async Task Restore_BlankPassword_GoesToTheFileDialog()
     {
-        data.Dialog.OpenPath = data.RecoveryPath;
+        data.Dialog.OpenPath = null;
         IRenderedComponent<SensitiveSetup> cut = await Render(restore: true);
-        if (typed is not null)
-        {
-            await StaleClick.InputAsync(cut, "input.recovery-password", new ChangeEventArgs { Value = typed });
-        }
+        await StaleClick.InputAsync(cut, "input.recovery-password", new ChangeEventArgs { Value = new string(' ', 12) });
 
         await StaleClick.ClickAsync(cut, "button.confirm");
 
-        Assert.Equal("Enter a recovery password. A password of only spaces can't be used.", cut.Find(".setup-status").TextContent);
-        Assert.Contains("red", cut.Find(".setup-status").ClassList);
-        Assert.Equal(0, data.Dialog.Opens);
+        cut.WaitForAssertion(() => Assert.Equal(1, data.Dialog.Opens), Wait);
+        Assert.DoesNotContain(cut.FindAll(".setup-status"), e => e.TextContent == DesktopActions.PasswordBlankText);
         Assert.Equal(0, data.Dialog.Saves);
         Assert.Empty(done);
     }
