@@ -361,7 +361,7 @@ public sealed class NoteHistoryTests : IDisposable
         Assert.IsType<string>(history.Keep(plain.Path, [9]));
         // Where case is ignored both spellings share one history folder; elsewhere each has its own. Either way
         // each note owns only its kind of versions.
-        Assert.Equal(NoteStore.FolderIgnoresCase(root) ? 1 : 2,
+        Assert.Equal(NoteStore.NameIgnoresCase(root, "plan.md") ? 1 : 2,
             Directory.GetDirectories(Path.Combine(root, NoteHistory.FolderName)).Length);
 
         if (deleteSealed)
@@ -439,6 +439,194 @@ public sealed class NoteHistoryTests : IDisposable
         Assert.False(File.Exists(sealedVersion));
         Assert.False(File.Exists(plainVersion));
         Assert.False(Directory.Exists(Path.Combine(root, NoteHistory.FolderName)));
+    }
+
+    // 876 AC-1 / AC-5: a notes folder whose case rule differs from its parent's (faked through the probe hook) decides
+    // by its own rule whether a name differing only in case owns the history folder, and the probe gets that folder and
+    // the case-variant name in it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CaseVariantName_OwnerFollowsTheNotesFolderRule(bool notesIgnoresCase)
+    {
+        string notes = Path.Combine(root, "notes");
+        Directory.CreateDirectory(notes);
+        File.WriteAllBytes(Path.Combine(notes, "plan.md"), [1]);
+        File.WriteAllBytes(Path.Combine(notes, "Plan" + NoteStore.SensitiveExtension), [2]);
+        List<(string Folder, string Name)> asked = [];
+        using IDisposable probe = NoteHistory.UseCaseProbe((folder, name) =>
+        {
+            asked.Add((folder, name));
+            return folder == notes ? notesIgnoresCase : !notesIgnoresCase;
+        });
+
+        Assert.Equal(notesIgnoresCase, NoteHistory.HasSameStemNote(Path.Combine(notes, "plan.md"), NoteStore.SensitiveExtension));
+        Assert.Equal([(notes, "Plan" + NoteStore.SensitiveExtension)], asked);
+
+        asked.Clear();
+        string sealedPath = Path.Combine(notes, "Plan" + NoteStore.SensitiveExtension);
+        if (notesIgnoresCase)
+        {
+            Assert.Throws<NoteHistoryException>(() => NoteHistory.RequirePlainOwner(sealedPath, null));
+        }
+        else
+        {
+            NoteHistory.RequirePlainOwner(sealedPath, null);
+        }
+
+        Assert.Equal([(notes, "plan.md")], asked);
+    }
+
+    // 876 AC-2: on Windows a real notes folder made case-sensitive with fsutil, under a parent that ignores case, is
+    // judged by its own rule. Elsewhere such a folder can't be made without root, so the test returns early.
+    [Fact]
+    public void CaseSensitiveNotesFolder_OnWindows_FollowsItsOwnRule()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string notes = Path.Combine(root, "notes");
+        Directory.CreateDirectory(notes);
+        System.Diagnostics.ProcessStartInfo start = new System.Diagnostics.ProcessStartInfo("fsutil")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        start.ArgumentList.Add("file");
+        start.ArgumentList.Add("setCaseSensitiveInfo");
+        start.ArgumentList.Add(notes);
+        start.ArgumentList.Add("enable");
+        using (System.Diagnostics.Process fsutil = System.Diagnostics.Process.Start(start)!)
+        {
+            string output = fsutil.StandardOutput.ReadToEnd() + fsutil.StandardError.ReadToEnd();
+            fsutil.WaitForExit();
+            Assert.True(fsutil.ExitCode == 0, "fsutil failed (" + fsutil.ExitCode + "): " + output);
+        }
+
+        File.WriteAllBytes(Path.Combine(notes, "plan.md"), [1]);
+        File.WriteAllBytes(Path.Combine(notes, "Plan" + NoteStore.SensitiveExtension), [2]);
+
+        Assert.True(NoteStore.FolderIgnoresCase(notes));
+        Assert.False(NoteStore.NameIgnoresCase(notes, "Plan" + NoteStore.SensitiveExtension));
+        Assert.False(NoteHistory.HasSameStemNote(Path.Combine(notes, "plan.md"), NoteStore.SensitiveExtension));
+    }
+
+    // 876 AC-3: RequirePlainOwner probes once for three case variants, whatever the answer.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RequirePlainOwner_ProbesAtMostOncePerCall(bool ignoresCase)
+    {
+        string notes = Path.Combine(root, "notes");
+        int calls = 0;
+        using IDisposable probe = NoteHistory.UseCaseProbe((_, _) =>
+        {
+            calls++;
+            return ignoresCase;
+        });
+        using ListingEdit edit = new ListingEdit(notes, ["Plan.md", "PLAN.md", "pLan.md"]);
+        string notePath = Path.Combine(notes, "plan" + NoteStore.SensitiveExtension);
+
+        if (ignoresCase)
+        {
+            Assert.Throws<NoteHistoryException>(() => NoteHistory.RequirePlainOwner(notePath, edit));
+        }
+        else
+        {
+            NoteHistory.RequirePlainOwner(notePath, edit);
+        }
+
+        Assert.Equal(1, calls);
+    }
+
+    // 876 AC-3 / AC-5: on disk HasSameStemNote probes at most once for the case variants the file system allows, and
+    // not at all when no name differs from the stem only in case.
+    [Fact]
+    public void HasSameStemNote_ProbesAtMostOncePerCall()
+    {
+        string notes = Path.Combine(root, "notes");
+        Directory.CreateDirectory(notes);
+        File.WriteAllBytes(Path.Combine(notes, "Plan" + NoteStore.SensitiveExtension), [1]);
+        int created = 0;
+        foreach (string variant in new[] { "plan.md", "PLAN.md", "pLan.md" })
+        {
+            try
+            {
+                using FileStream stream = new FileStream(Path.Combine(notes, variant), FileMode.CreateNew);
+                created++;
+            }
+            catch (IOException)
+            {
+                // The file system ignores case here, so this variant is the one already made.
+            }
+        }
+
+        int calls = 0;
+        using IDisposable probe = NoteHistory.UseCaseProbe((_, _) =>
+        {
+            calls++;
+            return false;
+        });
+
+        Assert.False(NoteHistory.HasSameStemNote(Path.Combine(notes, "Plan" + NoteStore.SensitiveExtension), ".md"));
+        Assert.True(created > 0);
+        Assert.Equal(1, calls);
+    }
+
+    // 876 AC-3 / AC-5: with no case variant of the stem in the folder the probe is never asked.
+    [Fact]
+    public void HasSameStemNote_NoCaseVariant_NeverProbes()
+    {
+        string notes = Path.Combine(root, "notes");
+        Directory.CreateDirectory(notes);
+        File.WriteAllBytes(Path.Combine(notes, "Plan" + NoteStore.SensitiveExtension), [1]);
+        File.WriteAllBytes(Path.Combine(notes, "Other.md"), [2]);
+        File.WriteAllBytes(Path.Combine(notes, "plan.txt"), [3]);
+        int calls = 0;
+        using IDisposable probe = NoteHistory.UseCaseProbe((_, _) =>
+        {
+            calls++;
+            return true;
+        });
+
+        Assert.False(NoteHistory.HasSameStemNote(Path.Combine(notes, "Plan" + NoteStore.SensitiveExtension), ".md"));
+        NoteHistory.RequirePlainOwner(Path.Combine(notes, "Other.md"), null);
+        Assert.Equal(0, calls);
+    }
+
+    // 876 AC-3: an edit that lists fixed file names in one folder; every other member throws.
+    private sealed class ListingEdit : NoteFileEdit
+    {
+        private readonly string listed;
+        private readonly string[] names;
+
+        public ListingEdit(string listed, string[] names)
+        {
+            this.listed = listed;
+            this.names = names;
+        }
+
+        public override IReadOnlyList<NoteFileEntry> List(string folder) =>
+            folder == listed ? names.Select(name => new NoteFileEntry(name, false, 1)).ToList() : throw new NotSupportedException();
+        public override void Expect(string path, bool directory = false) => throw new NotSupportedException();
+        public override byte[] Read(string path, long limit) => throw new NotSupportedException();
+        public override byte[] ReadOriginal(string path, long limit, string? ownerPath = null) => throw new NotSupportedException();
+        public override void RequireResolvedHistory(string folder) => throw new NotSupportedException();
+        public override void EnsureFolder(string path) => throw new NotSupportedException();
+        public override void WriteNew(string path, byte[] bytes) => throw new NotSupportedException();
+        public override void Reserve(string path) => throw new NotSupportedException();
+        public override void PublishNote(string from, string to, byte[]? rewritten) => throw new NotSupportedException();
+        public override void Relocate(string from, string to, bool directory = false) => throw new NotSupportedException();
+        public override void Discard(string path) => throw new NotSupportedException();
+        public override void Verify() => throw new NotSupportedException();
+        public override void Commit() => throw new NotSupportedException();
+        public override void RemoveEmpty(string folder) => throw new NotSupportedException();
+        public override void Dispose()
+        {
+        }
     }
 
     private string WritePlainVersion(string stem, string id)

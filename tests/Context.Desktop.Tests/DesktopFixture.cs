@@ -267,12 +267,44 @@ internal sealed class DesktopFixture : IDisposable
         lock (Actions is null ? new object() : RecentWriteGate(Actions))
         lock (State is null ? new object() : IndexGate(State))
         {
-            if (ownsFolder && Directory.Exists(parent))
+            if (ownsFolder)
             {
-                Directory.Delete(parent, recursive: true);
+                DeleteFolder(parent);
             }
         }
     }
+
+    /// <summary>
+    /// Deletes <paramref name="folder"/> (job 876): another writer outside the two gates can still add a file while the
+    /// recursive delete runs, so it throws "Directory not empty". It retries until the folder is gone, bounded by
+    /// <see cref="FolderDeleteWait"/>, then deletes once more so a folder that stays rethrows the real error.
+    /// </summary>
+    private static void DeleteFolder(string folder)
+    {
+        if (!SpinWait.SpinUntil(() => TryDelete(folder), FolderDeleteWait) && Directory.Exists(folder))
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static bool TryDelete(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static readonly TimeSpan FolderDeleteWait = TimeSpan.FromSeconds(5);
 
     /// <summary>The lock every index read of the state takes; a test holds it to keep a load waiting.</summary>
     public static object IndexGate(DesktopState state) =>
