@@ -187,14 +187,9 @@ internal static class Program
         };
 
         // Page titles for pasted links (job 244, only when the setting is on): a handler of its own, without cookies or
-        // credentials, so nothing of the calendar feed's is shared; each fetch is cut off after 3 s.
-        using SocketsHttpHandler titleHttp = new SocketsHttpHandler
-        {
-            UseCookies = false,
-            Credentials = null,
-            AllowAutoRedirect = true,
-            MaxAutomaticRedirections = 5,
-        };
+        // credentials, so nothing of the calendar feed's is shared; it never connects to a local or private address
+        // and ignores the system proxy (job 907), at most 3 fetches run at once and each is cut off after 3 s.
+        using SocketsHttpHandler titleHttp = PageTitleFetcher.CreateHandler();
         PageTitleFetcher pageTitles = new PageTitleFetcher(titleHttp, TimeSpan.FromSeconds(3));
         SensitiveSession session = new SensitiveSession(() => DateTime.UtcNow);
 
