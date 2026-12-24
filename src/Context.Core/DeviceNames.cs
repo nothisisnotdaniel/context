@@ -47,7 +47,7 @@ internal static class DeviceNames
             return false;
         }
 
-        bool dosDevice = IsSeparator(path[1]) && path[2] is '.' or '?';
+        bool dosDevice = IsSeparator(path[1]) && path[2] is ('.' or '?');
         bool ntObject = path[1] == '?' && path[2] == '?';
         return dosDevice || ntObject;
     }
