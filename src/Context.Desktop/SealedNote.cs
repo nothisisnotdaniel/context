@@ -170,6 +170,41 @@ internal static class SealedNote
     }
 
     /// <summary>
+    /// True when <paramref name="file"/> opens as the note <paramref name="name"/> with the key that
+    /// <paramref name="agree"/> holds, exactly as <see cref="Open"/> would (wrap, AAD, tag and UTF-8 checked); the
+    /// text is decrypted into a buffer that is zeroed afterwards and never becomes a string. False on any failure;
+    /// never throws.
+    /// </summary>
+    public static bool CanOpen(string name, byte[] file, byte[] publicKey, Func<byte[], byte[]> agree)
+    {
+        byte[]? noteKey = null;
+        byte[]? plain = null;
+        try
+        {
+            Parsed parsed = Read(file);
+            noteKey = Unwrap(parsed, publicKey, agree);
+            plain = new byte[parsed.Text.Length];
+            using (AesGcm aes = new AesGcm(noteKey, TagSize))
+            {
+                aes.Decrypt(parsed.Nonce, parsed.Text, parsed.Tag, plain, ContentData(name));
+            }
+
+            // Open decodes strictly; counting the characters checks the same without making a string.
+            Utf8.GetCharCount(plain);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        finally
+        {
+            Zero(noteKey);
+            Zero(plain);
+        }
+    }
+
+    /// <summary>
     /// True when <paramref name="file"/> is a readable sealed note that has a wrap for <paramref name="publicKey"/>
     /// (by id only; nothing is unwrapped). False for any other file.
     /// </summary>

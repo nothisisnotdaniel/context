@@ -307,6 +307,63 @@ public sealed class SealedNoteTests : IDisposable
         Assert.Throws<ArgumentException>(() => SealedNote.Seal("Plan", "text", []));
     }
 
+    // 883 AC-10: CanOpen is true for a note sealed for that key under that name, through either wrap.
+    [Fact]
+    public void CanOpen_SealedForTheKey_True()
+    {
+        byte[] file = SealedNote.Seal("Plan", Marker, Recipients());
+
+        Assert.True(SealedNote.CanOpen("Plan", file, MachineKey(), Agree));
+        Assert.Equal(1, agrees);
+        Assert.True(SealedNote.CanOpen("Plan", file, recovery.ExportSubjectPublicKeyInfo(), p => SealedNote.Agree(recovery, p)));
+    }
+
+    // 883 AC-10: another key, another name (the AAD), a tampered text and a file that is not sealed are false; nothing
+    // throws.
+    [Theory]
+    [InlineData("other key")]
+    [InlineData("other name")]
+    [InlineData("tampered text")]
+    [InlineData("not sealed")]
+    [InlineData("empty")]
+    [InlineData("agree throws")]
+    public void CanOpen_AnythingElse_FalseWithoutThrowing(string scenario)
+    {
+        byte[] file = SealedNote.Seal("Plan", Marker, Recipients());
+        string name = "Plan";
+        byte[] publicKey = MachineKey();
+        Func<byte[], byte[]> agree = Agree;
+        using ECDiffieHellman other = SealedNote.NewKey();
+        switch (scenario)
+        {
+            case "other key":
+                publicKey = other.ExportSubjectPublicKeyInfo();
+                agree = p => SealedNote.Agree(other, p);
+                break;
+            case "other name":
+                name = "Other";
+                break;
+            case "tampered text":
+                JsonObject root = Parse(file);
+                byte[] text = Bytes(root["text"]);
+                text[0] ^= 0x01;
+                root["text"] = Convert.ToBase64String(text);
+                file = Encoding.UTF8.GetBytes(root.ToJsonString());
+                break;
+            case "not sealed":
+                file = Encoding.UTF8.GetBytes("# Plan\n\n" + Marker + "\n");
+                break;
+            case "empty":
+                file = [];
+                break;
+            default:
+                agree = _ => throw new InvalidOperationException(Marker);
+                break;
+        }
+
+        Assert.False(SealedNote.CanOpen(name, file, publicKey, agree));
+    }
+
     private static JsonObject Parse(byte[] file) => JsonNode.Parse(Encoding.UTF8.GetString(file))!.AsObject();
 
     private static byte[] Bytes(JsonNode? node) => Convert.FromBase64String(node!.GetValue<string>());
