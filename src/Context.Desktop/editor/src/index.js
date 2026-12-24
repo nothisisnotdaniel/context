@@ -89,7 +89,8 @@ globalThis.ContextEditor = Object.freeze({
   isMermaidFence,
   mermaidResultJson,
   shouldRender,
-  // Job 912: the diagram's data: URL, and the Mermaid node view over a fake document.
+  // Job 912: the diagram's data: URL, and the Mermaid node view over a fake document. mermaidViewTest is a test hook
+  // only: it adds nothing an in-page script could not already do (it makes detached views that post to the app's own frame).
   svgDataUrl,
   mermaidViewTest,
   // Theme (job 341): the root's data-theme, and the pure Mermaid theme rule; job 579: a custom theme's sheet. Job 912:
