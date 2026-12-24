@@ -1436,11 +1436,41 @@ public sealed class JournalEditorIntegrityTests : IDisposable
     }
 
     // Job 878: a verified attachment that grows past its read limit after the check refuses the delete before anything is
-    // removed, so the undo moves the whole staged file back, never cut to the limit. Within the limit nothing changes.
-    [Theory]
-    [InlineData(0L)]
-    [InlineData(3L)]
-    public async Task VerifiedAttachmentGrownPastItsLimit_RefusesTheDeleteAndRestoresItWhole(long under)
+    // removed, so the undo moves the whole staged file back, never cut to the limit.
+    [Fact]
+    public async Task VerifiedAttachmentGrownPastItsLimit_RefusesTheDeleteAndRestoresItWhole()
+    {
+        (NoteInfo note, string id, string attachments, string photo, byte[] original, ActionResult result) =
+            await DeleteWithGrownAttachment(0);
+
+        Assert.Equal(ActionKind.Failed, result.Kind);
+        Assert.Equal(ActionReason.WriteFailed, result.Reason);
+        Assert.Equal($"Can't delete {Name}: an attachment changed while deleting. Nothing was removed.", result.Text);
+        Assert.Equal(DesktopActions.AttachmentChangedDeleteText(Name), result.Text);
+        Assert.Equal([.. original, 1, 2, 3], File.ReadAllBytes(photo));
+        Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
+        Assert.Empty(Directory.GetFiles(attachments, ".recovery-*"));
+        Assert.Empty(Directory.GetFiles(data.Root, ".recovery-*"));
+        Assert.Empty(Directory.GetFiles(NoteHistory.FolderFor(note.Path), ".recovery-*"));
+    }
+
+    // Job 878: within the limit the guard doesn't refuse: the removal goes ahead and the existing check after it finds the
+    // changed bytes, as before this job. The attachment still comes back with every byte, never cut.
+    [Fact]
+    public async Task VerifiedAttachmentGrownWithinItsLimit_KeepsTodaysFailureAndRestoresItWhole()
+    {
+        (NoteInfo note, string id, _, string photo, byte[] original, ActionResult result) = await DeleteWithGrownAttachment(3);
+
+        Assert.Equal(ActionKind.Failed, result.Kind);
+        Assert.NotEqual(DesktopActions.AttachmentChangedDeleteText(Name), result.Text);
+        Assert.Contains("Recovery is incomplete", result.Text);
+        Assert.Equal([.. original, 1, 2, 3], File.ReadAllBytes(photo));
+        Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
+    }
+
+    // Deletes a note whose verified attachment, `under` bytes below its limit, grows by 3 bytes before its length is read.
+    private async Task<(NoteInfo Note, string Id, string Attachments, string Photo, byte[] Original, ActionResult Result)>
+        DeleteWithGrownAttachment(long under)
     {
         (NoteInfo note, string id) = Prepare(data, Body, "Earlier", 6);
         string attachments = Path.Combine(data.Root, ".attachments");
@@ -1466,27 +1496,8 @@ public sealed class JournalEditorIntegrityTests : IDisposable
             new Confirmation()).WaitAsync(Wait);
 
         Assert.True(grown);
-        if (under > 0)
-        {
-            // Within the limit the guard doesn't refuse: the removal goes ahead and the existing check after it finds
-            // the changed bytes, as before this job. The attachment still comes back with every byte, never cut.
-            Assert.Equal(ActionKind.Failed, result.Kind);
-            Assert.NotEqual(DesktopActions.AttachmentChangedDeleteText(Name), result.Text);
-            Assert.Contains("Recovery is incomplete", result.Text);
-            Assert.Equal([.. original, 1, 2, 3], File.ReadAllBytes(photo));
-            Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
-            return;
-        }
-        Assert.Equal(ActionKind.Failed, result.Kind);
-        Assert.Equal(ActionReason.WriteFailed, result.Reason);
-        Assert.Equal($"Can't delete {Name}: an attachment changed while deleting. Nothing was removed.", result.Text);
-        Assert.Equal(DesktopActions.AttachmentChangedDeleteText(Name), result.Text);
-        Assert.Equal([.. original, 1, 2, 3], File.ReadAllBytes(photo));
         Assert.Equal(noteBytes, File.ReadAllBytes(note.Path));
-        Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
-        Assert.Empty(Directory.GetFiles(attachments, ".recovery-*"));
-        Assert.Empty(Directory.GetFiles(data.Root, ".recovery-*"));
-        Assert.Empty(Directory.GetFiles(NoteHistory.FolderFor(note.Path), ".recovery-*"));
+        return (note, id, attachments, photo, original, result);
     }
 
     // Job 878: a verified note grown past its read limit the same way is refused before it is removed, but never with the
@@ -1502,30 +1513,46 @@ public sealed class JournalEditorIntegrityTests : IDisposable
         byte[] image = File.ReadAllBytes(Path.Combine(data.Root, ".attachments", "photo.png"));
         await data.RefreshAsync().WaitAsync(Wait);
         using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root));
-        bool grown = false;
+        FileStream? held = null;
         directory.BeforeRemovedLength = path =>
         {
             if (path == note.Path)
             {
-                grown = true;
-                Append(data.Root, [1, 2, 3]);
+                // Kept open: a write through it after the delete shows in the note only if the staged file itself was
+                // moved back, not copied.
+                held = new(Assert.Single(Directory.GetFiles(data.Root, ".recovery-*")), FileMode.Open, FileAccess.Write,
+                    FileShare.ReadWrite | FileShare.Delete);
+                held.Seek(0, SeekOrigin.End);
+                held.Write([1, 2, 3]);
+                held.Flush();
             }
         };
         using BoundNote link = new(note, directory);
         Assert.True(await link.Bind().WaitAsync(Wait));
 
-        ActionResult result = await data.Actions!.DeleteNote(link.Target, new Confirmation()).WaitAsync(Wait);
+        try
+        {
+            ActionResult result = await data.Actions!.DeleteNote(link.Target, new Confirmation()).WaitAsync(Wait);
 
-        Assert.True(grown);
-        Assert.Equal(ActionKind.Failed, result.Kind);
-        Assert.Equal(ActionReason.WriteFailed, result.Reason);
-        Assert.NotEqual(DesktopActions.AttachmentChangedDeleteText(Name), result.Text);
-        Assert.Contains("Recovery is incomplete", result.Text);
-        Assert.Equal([.. noteBytes, 1, 2, 3], File.ReadAllBytes(note.Path));
-        string copy = Assert.Single(Directory.GetFiles(data.Root, ".recovery-*"));
-        Assert.Equal(noteBytes, File.ReadAllBytes(copy));
-        Assert.Equal(image, File.ReadAllBytes(Path.Combine(data.Root, ".attachments", "photo.png")));
-        Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
+            Assert.NotNull(held);
+            Assert.Equal(ActionKind.Failed, result.Kind);
+            Assert.Equal(ActionReason.WriteFailed, result.Reason);
+            Assert.NotEqual(DesktopActions.AttachmentChangedDeleteText(Name), result.Text);
+            Assert.Contains("Recovery is incomplete", result.Text);
+            Assert.Equal([.. noteBytes, 1, 2, 3], File.ReadAllBytes(note.Path));
+            string copy = Assert.Single(Directory.GetFiles(data.Root, ".recovery-*"));
+            Assert.Equal(noteBytes, File.ReadAllBytes(copy));
+            Assert.Equal(image, File.ReadAllBytes(Path.Combine(data.Root, ".attachments", "photo.png")));
+            Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
+            // Refused before removal, so the undo moved the very file the hook holds back into place.
+            held.Write([9]);
+            held.Flush();
+            Assert.Equal([.. noteBytes, 1, 2, 3, 9], File.ReadAllBytes(note.Path));
+        }
+        finally
+        {
+            held?.Dispose();
+        }
     }
 
     // PR #7 review: a version changed through a handle held elsewhere after the delete removed it comes back with what

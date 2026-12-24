@@ -1206,7 +1206,7 @@ internal sealed partial class JournalDirectory
         // An entry whose path inside the notes folder runs through an attachments folder.
         private bool IsAttachment(string key) =>
             Path.GetDirectoryName(Path.GetRelativePath(source.root, key))?.Split(Path.DirectorySeparatorChar)
-                .Contains(NoteAttachments.FolderName, StringComparer.Ordinal) == true;
+                .Contains(NoteAttachments.FolderName, StringComparer.OrdinalIgnoreCase) == true;
 
         internal sealed class RecoveryFailure : IOException
         {
