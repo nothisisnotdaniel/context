@@ -450,7 +450,8 @@ broadcast address (0.0.0.0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192
 `::`, `::1`, fe80::/10, fc00::/7, ff00::/8, IPv4-mapped forms checked as IPv4; `TitleAddress.IsRefused`), on the
 first hop and every redirect hop, checked on the resolved address it connects to; it ignores the system proxy, and at
 most 3 fetches run at once (`PageTitleFetcher.MaxConcurrent`; a wait for a slot counts in the 3 s). A refused or
-capped fetch looks like a timeout: the placeholder stays, with no message and nothing logged. Test
+capped fetch looks like a timeout: the placeholder stays, with no message and nothing logged. The check does not stop the
+name lookup: the host name is still sent to the DNS resolver before its addresses are checked. Test
 hooks `pastedTypedMarkdown(text, typed, start, cursor)` (paste, then type at the selection) and `titledCaret(url,
 title)` (the caret's text offset after the title replaced the placeholder); `titledMarkdown` starts from the pasted
 placeholder and has the edit `caret`.
