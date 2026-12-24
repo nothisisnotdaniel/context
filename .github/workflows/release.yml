@@ -65,12 +65,13 @@
 #     notarize it, staples the ticket and zips it (.github/scripts/macos-notarize.sh). Its secrets are
 #     MACOS_CERTIFICATE_P12 (the certificate and key as base64 of the .p12 file), MACOS_CERTIFICATE_PASSWORD
 #     (the .p12 password), NOTARY_KEY_P8 (the text of the App Store Connect API key file), NOTARY_KEY_ID and
-#     NOTARY_ISSUER_ID. They live in the GitHub environment macos-signing, which only the desktop-macos job
-#     names (environment: macos-signing), so a workflow that does not name it cannot read them once the
-#     repository-level copies are deleted (a branch push can still name it). Only that one step sees them, and it has no GitHub token. The certificate is imported
-#     into a throwaway keychain under $RUNNER_TEMP that is deleted when the step ends. It fails closed: a
-#     missing secret or a failed stage (import, sign, verify, notarize, staple, assess) fails the job, nothing
-#     is uploaded and nothing falls back to the ad-hoc signature, so the release stays an unpublished draft.
+#     NOTARY_ISSUER_ID. They live in the GitHub environment macos-signing, which only the desktop-macos job names
+#     (environment: macos-signing), so a workflow that does not name it cannot read them once the
+#     repository-level copies are deleted (a branch push can still name it). Only that one step sees them, and it
+#     has no GitHub token. The certificate is imported into a throwaway keychain under $RUNNER_TEMP that is
+#     deleted when the step ends. It fails closed: a missing secret or a failed stage (import, sign, verify,
+#     notarize, staple, assess) fails the job, nothing is uploaded and nothing falls back to the ad-hoc
+#     signature, so the release stays an unpublished draft.
 #   - The signed path calls its tools by absolute path, never by name from PATH, so an earlier step cannot shadow
 #     them: SECURITY (default /usr/bin/security) in that step, CODESIGN (/usr/bin/codesign) in macos-sign.sh,
 #     DITTO (/usr/bin/ditto), XCRUN (/usr/bin/xcrun) and SPCTL (/usr/sbin/spctl) in macos-notarize.sh. The
