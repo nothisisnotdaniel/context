@@ -128,6 +128,10 @@
                 <button type="button" class="sensitive-restore-open" @onclick="OpenRestore">Restore from recovery file</button>
             </div>
         }
+        else
+        {
+            <p class="sensitive-unsupported grey">@DesktopActions.UnsupportedText</p>
+        }
         @if (setupOpen)
         {
             <SensitiveSetup Restore="restoring" OnDone="SetupDone" OnCancel="CloseSetup" />

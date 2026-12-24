@@ -6602,7 +6602,8 @@ internal sealed class DesktopActions
     }
 
     // A sealed file is never moved (its name is part of what is sealed): the open text is sealed again under the new
-    // name, and only then the old file is removed. Runs inside RenameNoteNow's try.
+    // name, and only then the old file is removed. A case-only rename ("Plan" to "plan") is carried out too, in
+    // RenameSensitiveCaseOnly: the note itself is not a taken name. Runs inside RenameNoteNow's try.
     private ActionResult RenameSensitiveNow(NoteInfo source, string title)
     {
         if (string.Equals(source.Name, title, StringComparison.Ordinal))
@@ -6615,7 +6616,10 @@ internal sealed class DesktopActions
             return Refused(ActionReason.Locked, UnlockFirstText(source.Name));
         }
 
-        if (notes.TryFind(title, out _) || notes.TryFindSensitive(title, out _))
+        bool caseOnly = string.Equals(source.Name, title, StringComparison.OrdinalIgnoreCase);
+        if (notes.TryFind(title, out _)
+            || (notes.TryFindSensitive(title, out NoteInfo? taken)
+                && !(caseOnly && taken is not null && string.Equals(taken.Path, source.Path, StringComparison.Ordinal))))
         {
             return Refused(ActionReason.Exists, ExistsText(title));
         }
@@ -6623,6 +6627,11 @@ internal sealed class DesktopActions
         if (Recipients() is not { } recipients)
         {
             return Refused(ActionReason.NoKeys, NoRecoveryText);
+        }
+
+        if (caseOnly)
+        {
+            return RenameSensitiveCaseOnly(source, title, open, recipients);
         }
 
         if (!IsVersion(source.Path, SealedNote.MaxFileBytes, open.Version))
@@ -6665,6 +6674,78 @@ internal sealed class DesktopActions
         notes.DeleteSensitive(source.Reference);
         state.Session.Open(new EditableNote(title, target, text, EditableNote.Hash(file), open.HadCrlf, open.HadBom, open.LineCrlf));
         return new ActionResult(ActionKind.Done, ActionReason.None, title);
+    }
+
+    // The case-only rename of an open sensitive note. On a case-insensitive disk the old and the new name are the same
+    // file, so the old file is never removed by name (DeleteSensitive would find the new one): the open text is sealed
+    // under title into a private temp, the old file moves aside to a temp of its own (bytes kept), the sealed temp
+    // moves to <title>.ctxs (no overwrite), the history moves (caseOnly), and only then the old temp goes. When a step
+    // fails, the new file goes and the old file moves back to its own name; the history moves last, so a failed step
+    // leaves it where it was.
+    private ActionResult RenameSensitiveCaseOnly(NoteInfo source, string title, EditableNote open, SealedRecipient[] recipients)
+    {
+        string text = NoteTitleLine.Rewrite(open.Text, source.Name, title);
+        byte[] file = SealedNote.Seal(title, SensitiveSession.ToSealedText(open, text), recipients);
+        string folder = Path.GetDirectoryName(source.Path) ?? notes.Root;
+        string target = Path.Combine(folder, title + NoteStore.SensitiveExtension);
+        string sealedTemp = Path.Combine(folder, TempName(title, NoteStore.SensitiveExtension));
+        string oldTemp = Path.Combine(folder, TempName(source.Name, NoteStore.SensitiveExtension));
+        try
+        {
+            PrivateFile.Write(sealedTemp, file);
+            if (!IsVersion(source.Path, SealedNote.MaxFileBytes, open.Version))
+            {
+                return Refused(ActionReason.ChangedOnDisk, ChangedText(source.Name));
+            }
+
+            File.Move(source.Path, oldTemp, overwrite: false);
+            bool placed = false;
+            try
+            {
+                try
+                {
+                    File.Move(sealedTemp, target, overwrite: false);
+                }
+                catch (IOException) when (File.Exists(target))
+                {
+                    // A case-sensitive disk where another file took the new name after the check.
+                    PutBack(null, oldTemp, source.Path);
+                    return Refused(ActionReason.Exists, ExistsText(title));
+                }
+
+                placed = true;
+                if (!NoteHistory.MoveHistory(source.Path, target, caseOnly: true))
+                {
+                    PutBack(target, oldTemp, source.Path);
+                    return Refused(ActionReason.Exists, ExistsText(title));
+                }
+            }
+            catch (Exception)
+            {
+                PutBack(placed ? target : null, oldTemp, source.Path);
+                throw;
+            }
+        }
+        finally
+        {
+            Remove(sealedTemp);
+        }
+
+        Remove(oldTemp);
+        state.Session.Open(new EditableNote(title, target, text, EditableNote.Hash(file), open.HadCrlf, open.HadBom, open.LineCrlf));
+        return new ActionResult(ActionKind.Done, ActionReason.None, title);
+    }
+
+    // Undoes a case-only sensitive rename: the new file (when it was placed) goes, then the old file's bytes move back
+    // to its own name. The old file is never deleted here.
+    private static void PutBack(string? placed, string oldTemp, string oldPath)
+    {
+        if (placed is not null)
+        {
+            Remove(placed);
+        }
+
+        File.Move(oldTemp, oldPath, overwrite: false);
     }
 
     // Seals every plain version of source (the newest MaxVersionsPerNote, no key call) as <id>~<title>.ctxs next to

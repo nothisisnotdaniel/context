@@ -618,7 +618,6 @@ public sealed class SensitiveActionsTests : IDisposable
     [InlineData(false, "Project", nameof(ActionReason.Locked), "Unlock Plan first.")]
     [InlineData(true, "Other", nameof(ActionReason.Exists), "Note Other already exists.")]
     [InlineData(true, "SEALED", nameof(ActionReason.Exists), "Note SEALED already exists.")]
-    [InlineData(true, "plan", nameof(ActionReason.Exists), "Note plan already exists.")]
     public async Task RenameNote_Sensitive_Refused_NothingChanges(bool open, string title, string reason, string text)
     {
         await Sealed("Plan", "text\n");
@@ -638,6 +637,109 @@ public sealed class SensitiveActionsTests : IDisposable
         Assert.Equal(ActionKind.Refused, result.Kind);
         Assert.Equal(reason, result.Reason.ToString());
         Assert.Equal(text, result.Text);
+        Assert.Equal(before, Files());
+        Assert.Equal(agrees, data.Keys.Agrees);
+    }
+
+    // 903 AC-1 / AC-5: a case-only rename of an open sensitive note is carried out: the file is <new>.ctxs with that
+    // exact case, sealed under the new name, its history moved with it, still open, with no Agree.
+    [Fact]
+    public async Task RenameNote_Sensitive_CaseOnly_ReSealsAndKeepsTheHistory()
+    {
+        await Sealed("Plan", Marker + " first\n");
+        EditableNote first = (await data.State!.ReadSensitive("Plan"))!;
+        ActionResult saved = await data.Actions!.SaveNote(first, Marker + " second\n");
+        Assert.Equal(ActionKind.Done, saved.Kind);
+        HistoryView before = await data.State.History("Plan");
+        string id = Assert.Single(before.Versions).Id;
+        Assert.Equal(Marker + " second\n", (await data.State.ReadSensitive("Plan"))!.Text);
+        int agrees = data.Keys.Agrees;
+
+        ActionResult result = await data.Actions.RenameNote("Plan", "plan", null);
+
+        Assert.Equal((ActionKind.Done, "Renamed to plan.", "plan"), (result.Kind, result.Text, result.Name));
+        Assert.Equal(agrees, data.Keys.Agrees);
+        Assert.Equal(["plan.ctxs"], Directory.EnumerateFiles(data.Root).Select(f => Path.GetFileName(f))
+            .Where(n => !n.StartsWith(TagIndex.FileName, StringComparison.Ordinal) && !n.StartsWith(RecentNotesStore.FileName, StringComparison.Ordinal))
+            .ToArray());
+        Assert.Equal([".history/plan/" + id + "~Plan.ctxs", "plan.ctxs"], RootFiles());
+        Assert.Equal(["plan"], Directory.EnumerateDirectories(Path.Combine(data.Root, ".history")).Select(d => Path.GetFileName(d)).ToArray());
+        string path = Path.Combine(data.Root, "plan.ctxs");
+        AssertPrivate(path);
+        byte[] file = File.ReadAllBytes(path);
+        Assert.Equal(Marker + " second\n", SealedNote.Open("plan", file, data.Keys.MachinePublicKey()!, data.Keys.Agree));
+        Assert.Throws<SealedNoteException>(() => SealedNote.Open("Plan", file, data.Keys.MachinePublicKey()!, data.Keys.Agree));
+        Assert.Equal("plan", data.Session!.Note!.Name);
+        Assert.Equal(["plan"], data.State.Snapshot!.Sensitive.Select(n => n.Name).ToArray());
+        Assert.Empty(data.State.Snapshot.Notes);
+        AssertMarkerNowhere();
+
+        Assert.Equal(Marker + " first\n", await data.State.ReadVersion("plan", id));
+        HistoryView after = await data.State.History("plan");
+        Assert.Equal(("Plan", id), (Assert.Single(after.Versions).SealedTitle, after.Versions[0].Id));
+
+        // Still open under the new name: it reads and saves without another private-key call.
+        int opened = data.Keys.Agrees;
+        EditableNote renamed = (await data.State.ReadSensitive("plan"))!;
+        Assert.Equal(Marker + " second\n", renamed.Text);
+        ActionResult resaved = await data.Actions.SaveNote(renamed, "edited\n");
+        Assert.Equal(ActionKind.Done, resaved.Kind);
+        Assert.Equal(opened, data.Keys.Agrees);
+        AssertMarkerNowhere();
+    }
+
+    // 903 AC-6: a case-only rename of a locked sensitive note is still refused, and nothing changes.
+    [Fact]
+    public async Task RenameNote_Sensitive_CaseOnly_Locked_Refused()
+    {
+        await Sealed("Plan", "text\n");
+        SortedDictionary<string, string> before = Files();
+
+        ActionResult result = await data.Actions!.RenameNote("Plan", "plan", null);
+
+        Assert.Equal((ActionKind.Refused, ActionReason.Locked, "Unlock Plan first."), (result.Kind, result.Reason, result.Text));
+        Assert.Equal(before, Files());
+        Assert.Equal(0, data.Keys.Agrees);
+    }
+
+    // 903: when the history can't move, the case-only rename puts the old file back and nothing changes.
+    [Fact]
+    public async Task RenameNote_Sensitive_CaseOnly_HistoryCantMove_PutsTheOldFileBack()
+    {
+        await Sealed("Plan", "text\n");
+        await data.State!.ReadSensitive("Plan");
+        // A plain version in the history folder: MoveHistory refuses to move a folder that holds the other kind.
+        data.WriteFile(Path.Combine(".history", "Plan", "20261001T090000000Z.md"), "left over\n");
+        SortedDictionary<string, string> before = Files();
+
+        ActionResult result = await data.Actions!.RenameNote("Plan", "plan", null);
+
+        Assert.Equal((ActionKind.Refused, ActionReason.Exists), (result.Kind, result.Reason));
+        Assert.Equal(before, Files());
+        Assert.Equal("Plan", data.Session!.Note!.Name);
+        Assert.Equal(["Plan"], data.State.Snapshot!.Sensitive.Select(n => n.Name).ToArray());
+    }
+
+    // 903 AC-2: a name another note really has (plain or sensitive, any case) is still refused; nothing changes.
+    [Theory]
+    [InlineData("other")]
+    [InlineData("OTHER")]
+    [InlineData("sealed")]
+    [InlineData("Sealed")]
+    public async Task RenameNote_Sensitive_OtherNotesName_AnyCase_Refused(string title)
+    {
+        await Sealed("Plan", "text\n");
+        data.WriteNote("Other", "other\n");
+        data.WriteSensitive("Sealed", "sealed\n");
+        await data.RefreshAsync();
+        await data.State!.ReadSensitive("Plan");
+        SortedDictionary<string, string> before = Files();
+        int agrees = data.Keys.Agrees;
+
+        ActionResult result = await data.Actions!.RenameNote("Plan", title, null);
+
+        Assert.Equal((ActionKind.Refused, ActionReason.Exists), (result.Kind, result.Reason));
+        Assert.Equal($"Note {title} already exists.", result.Text);
         Assert.Equal(before, Files());
         Assert.Equal(agrees, data.Keys.Agrees);
     }
