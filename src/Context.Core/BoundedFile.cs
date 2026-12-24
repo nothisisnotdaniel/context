@@ -1,19 +1,28 @@
 namespace Context;
 
 /// <summary>
-/// Reads a file only when it is a seekable file of at most a given size, in managed code only. A file that reports
-/// length 0 is returned as empty without being opened: a FIFO always reports 0 when opening it could block (no writer),
-/// so a FIFO named like a note never hangs the reader. Anything opened that is not seekable is refused.
+/// Reads a file only when it is a seekable file of at most a given size, in managed code only. A path that names a
+/// Windows device (<see cref="DeviceNames.IsDevicePath"/>, on every OS) is refused before anything touches it. A file
+/// that reports length 0 is returned as empty without being opened: a FIFO always reports 0 when opening it could
+/// block (no writer), so a FIFO named like a note never hangs the reader. Anything opened that is not seekable is refused.
 /// </summary>
 internal static class BoundedFile
 {
     /// <summary>
-    /// The bytes of <paramref name="path"/>. Throws <see cref="FileNotFoundException"/> when it is missing,
-    /// <see cref="UnauthorizedAccessException"/> when access is denied, and <see cref="FileTooLargeException"/> when it
-    /// is larger than <paramref name="maxBytes"/>, and <see cref="IOException"/> when it is not seekable or can't be read. Exception messages are fixed texts.
+    /// The bytes of <paramref name="path"/>. Throws <see cref="IOException"/> <c>Not a regular file.</c> first, before
+    /// any file system call, when the path names a Windows device (<see cref="DeviceNames.IsDevicePath"/>), even when
+    /// it does not exist; then <see cref="FileNotFoundException"/> when it is missing,
+    /// <see cref="UnauthorizedAccessException"/> when access is denied, <see cref="FileTooLargeException"/> when it is
+    /// larger than <paramref name="maxBytes"/>, and <see cref="IOException"/> when it is not seekable or can't be read.
+    /// Exception messages are fixed texts.
     /// </summary>
     public static byte[] Read(string path, long maxBytes)
     {
+        if (DeviceNames.IsDevicePath(path))
+        {
+            throw new IOException("Not a regular file.");
+        }
+
         FileInfo info = new FileInfo(path);
         if (!info.Exists)
         {

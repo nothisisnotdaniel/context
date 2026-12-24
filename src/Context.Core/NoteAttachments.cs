@@ -445,7 +445,7 @@ internal sealed class NoteAttachments
             }
 
             FileInfo file = new FileInfo(path);
-            if (!file.Exists || NoteStore.IsLink(file)
+            if (DeviceNames.IsDevicePath(file.Name) || !file.Exists || NoteStore.IsLink(file)
                 || (file.Attributes & (FileAttributes.Directory | FileAttributes.Device)) != 0
                 || file.Length == 0 || file.Length > MaxBytes || !notes.Contains(path))
             {
@@ -1022,8 +1022,10 @@ internal sealed class NoteAttachments
 
     // Job 691: UnreferencedAtLevel's rule on the files themselves, for a note no edit is bound to. Reading follows the
     // file layer's own checks (BoundedFile: a file over the limit throws); any failure throws, so nothing is deleted.
+    // A file with a Windows device name is left out of the level (DeviceNames), as RecordEntry leaves it out for an edit.
     private static HashSet<string> UnreferencedOnDisk(NoteInfo note, IReadOnlyList<string> names) =>
-        Unreferenced(note, names, level => new DirectoryInfo(level).EnumerateFiles().Select(f => f.Name).ToList(),
+        Unreferenced(note, names, level => new DirectoryInfo(level).EnumerateFiles().Select(f => f.Name)
+                .Where(n => !DeviceNames.IsDevicePath(n)).ToList(),
             BoundedFile.Read, path => NoteHistory.BoundedPlainVersions(path, null));
 
     // The ones of names that no .md note in note's level (itself included) and none of their kept plain versions
@@ -1348,7 +1350,8 @@ internal sealed class NoteAttachments
             }
 
             FileInfo file = new FileInfo(Path.Combine(folder, name));
-            if (!file.Exists || NoteStore.IsLink(file) || (file.Attributes & (FileAttributes.Directory | FileAttributes.Device)) != 0)
+            if (DeviceNames.IsDevicePath(file.Name) || !file.Exists || NoteStore.IsLink(file)
+                || (file.Attributes & (FileAttributes.Directory | FileAttributes.Device)) != 0)
             {
                 return false;
             }

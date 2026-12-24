@@ -120,7 +120,7 @@ internal sealed partial class NoteHistory
             List<Entry> existing = ListFolder(folder, null, edit);
             Entry? newest = existing.Where(e => e.Extension == extension).OrderByDescending(e => e, ByAge).FirstOrDefault();
             if (newest is not null && newest.Version.Length == bytes.Length
-                && (edit?.Read(newest.Path, MaxVersionBytes) ?? BoundedFile.Read(newest.Path, MaxVersionBytes)).AsSpan().SequenceEqual(bytes))
+                && (edit?.Read(newest.Path, MaxVersionBytes) ?? ReadVersion(newest.Path)).AsSpan().SequenceEqual(bytes))
             {
                 return null;
             }
@@ -224,6 +224,12 @@ internal sealed partial class NoteHistory
 
     internal static IReadOnlyList<NoteVersion> ListVersions(string notePath, NoteFileEdit? edit, string? extension)
     {
+        // Job 895: a note with a Windows device name is no note anywhere (NoteStore.IsPlainFile), so it has no versions.
+        if (DeviceNames.IsDevicePath(notePath))
+        {
+            return [];
+        }
+
         try
         {
             if (extension == PlainExtension)
@@ -290,7 +296,7 @@ internal sealed partial class NoteHistory
                 return false;
             }
 
-            bytes = edit?.Read(match.Path, MaxVersionBytes) ?? BoundedFile.Read(match.Path, MaxVersionBytes);
+            bytes = edit?.Read(match.Path, MaxVersionBytes) ?? ReadVersion(match.Path);
             edit?.Verify();
             if (KindOf(note.Path) == PlainExtension)
             {
@@ -321,6 +327,20 @@ internal sealed partial class NoteHistory
         // Win32 normally strips a trailing space or dot on a directory component. Address the
         // exact stored stem so two different Markdown files can keep independent histories.
         return OperatingSystem.IsWindows() && (stem.EndsWith(' ') || stem.EndsWith('.')) ? ExtendedWindowsPath(folder) : folder;
+    }
+
+    // A version file found by ListFolder. FolderFor gives an extended path (\\?\, Windows only, a stem ending in a
+    // space or a dot), which BoundedFile.Read(path) refuses as a device prefix (job 895), so that path is opened here and
+    // read through the stream's checks; its name is a version id, never a device name.
+    private static byte[] ReadVersion(string path)
+    {
+        if (!path.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            return BoundedFile.Read(path, MaxVersionBytes);
+        }
+
+        using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        return BoundedFile.Read(stream, MaxVersionBytes);
     }
 
     internal static string ExtendedWindowsPath(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path
@@ -605,7 +625,8 @@ internal sealed partial class NoteHistory
     // A regular file with a valid version name (of one kind when extension is set), else null.
     private static Entry? Parse(FileInfo file, string? extension)
     {
-        if (NoteStore.IsLink(file) || (file.Attributes & (FileAttributes.Directory | FileAttributes.Device)) != 0)
+        if (DeviceNames.IsDevicePath(file.Name) || NoteStore.IsLink(file)
+            || (file.Attributes & (FileAttributes.Directory | FileAttributes.Device)) != 0)
         {
             return null;
         }

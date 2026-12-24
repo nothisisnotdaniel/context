@@ -1099,4 +1099,48 @@ public sealed class NoteAttachmentsTests : IDisposable
     private IEnumerable<string> HistoryFiles() =>
         Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .Where(f => f.Replace('\\', '/').Contains("/.history/", StringComparison.Ordinal));
+
+    // Job 895 AC-2, AC-6: an attachment with a Windows device name is missing for resolve and delete.
+    [Fact]
+    public void DeviceNamedAttachment_TreatedAsMissing()
+    {
+        store.Create("Note");
+        string folder = Directory.CreateDirectory(Path.Combine(root, NoteAttachments.FolderName)).FullName;
+        string device = Path.Combine(folder, "con.png");
+        try
+        {
+            File.WriteAllBytes(NotePath("Note"), Encoding.UTF8.GetBytes("# Note\n![c](.attachments/con.png)\n"));
+            DeviceFile.Write(device, "device-named");
+
+            Assert.Null(attachments.TryResolve("Note", ".attachments/con.png"));
+            Assert.Equal(AttachmentDeleteKind.Kept, attachments.DeleteUnused("Note", ".attachments/con.png"));
+            NoteInfo gone = new NoteInfo("Gone", DateTime.UnixEpoch, Path.Combine(root, "Gone.md"));
+            Assert.Equal(0, attachments.RemoveUnlinked(gone, ["con.png"]));
+            Assert.True(File.Exists(OperatingSystem.IsWindows() ? @"\\?\" + device : device));
+        }
+        finally
+        {
+            DeviceFile.Delete(device);
+        }
+    }
+
+    // Job 895 AC-2, AC-6: the attachment cleanup of a level never reads a device-named note there and does not fail.
+    [Fact]
+    public void DeleteUnused_DeviceNamedNoteInLevel_IgnoredAndDeletes()
+    {
+        store.Create("Note");
+        AttachmentAdd added = attachments.Add("Note", "pic.png", Png);
+        string device = Path.Combine(root, "con.md");
+        try
+        {
+            DeviceFile.Write(device, "# con\n" + added.Markdown + "\n");
+
+            Assert.Equal(AttachmentDeleteKind.Deleted, attachments.DeleteUnused("Note", added.Src!));
+            Assert.False(File.Exists(Path.Combine(root, NoteAttachments.FolderName, added.Name!)));
+        }
+        finally
+        {
+            DeviceFile.Delete(device);
+        }
+    }
 }
