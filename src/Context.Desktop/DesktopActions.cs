@@ -285,6 +285,12 @@ internal sealed class DesktopActions
     public const string RecoverySavedText = "Recovery file saved. Keep it and its password safe.";
     public const string RecoveryUnreadableText = "Can't read that recovery file.";
 
+    /// <summary>The red line when the recovery file's key is not the recovery key this machine already stores.</summary>
+    public const string DifferentRecoveryKeyText = "That recovery file belongs to a different recovery key. Nothing was restored.";
+
+    /// <summary>The red line when the recovery key opens none of the sensitive notes (or there are none).</summary>
+    public const string RecoveryOpensNoneText = "That recovery file opens none of your sensitive notes.";
+
     public const string AttachSensitiveText = "Attachments can't be added to a sensitive note.";
     public const string TooManyFilesText = "Drop at most 10 files.";
 
@@ -787,8 +793,13 @@ internal sealed class DesktopActions
     /// <summary>The red line when a note changed on disk before a change other than a save.</summary>
     public static string ChangedText(string name) => $"{name} changed on disk. Nothing was done.";
 
-    /// <summary>The line after a restore: how many of the sensitive notes this machine can now open.</summary>
-    public static string RestoredText(int restored, int total) => $"Restored {restored} of {total} notes.";
+    /// <summary>
+    /// The line after a restore: how many of the sensitive notes the recovery key opened and this machine can now
+    /// open, plus how many it can't when that is not all of them.
+    /// </summary>
+    public static string RestoredText(int restored, int total) =>
+        $"Restored {restored} of {total} notes."
+        + (restored < total ? $" {total - restored} can't be opened with this recovery file." : string.Empty);
 
     /// <summary>The line after the calendar link was saved; <paramref name="masked"/> is the link without its secret part.</summary>
     public static string CalendarLinkSavedText(string masked) => $"Calendar link saved ({masked}).";
@@ -6859,26 +6870,23 @@ internal sealed class DesktopActions
         using (recoveryKey)
         {
             byte[] recoveryPublic = recoveryKey.ExportSubjectPublicKeyInfo();
-            byte[] machine;
+
+            // The file must hold the recovery key this machine already knows; nothing is read or written otherwise.
+            byte[]? stored;
             try
             {
-                if (keys.MachinePublicKey() is null)
-                {
-                    keys.CreateMachineKey();
-                }
-
-                machine = keys.MachinePublicKey() ?? throw new KeyStoreException();
-                if (keys.RecoveryPublicKey() is null)
-                {
-                    keys.StoreRecoveryPublicKey(recoveryPublic);
-                }
+                stored = keys.RecoveryPublicKey();
             }
             catch (Exception)
             {
                 return Failed(ActionReason.WriteFailed, MachineKeyFailedText);
             }
 
-            SealedRecipient added = new SealedRecipient(SealedRecipient.Machine, machine);
+            if (stored is not null && !stored.AsSpan().SequenceEqual(recoveryPublic))
+            {
+                return Refused(ActionReason.Invalid, DifferentRecoveryKeyText);
+            }
+
             IReadOnlyList<NoteInfo> sealedNotes;
             try
             {
@@ -6889,33 +6897,100 @@ internal sealed class DesktopActions
                 return Failed(ActionReason.Unreadable, FailedText);
             }
 
-            int restored = sealedNotes.Count(n => Restore(n, recoveryKey, recoveryPublic, added));
+            // A read-only trial: which notes the recovery key really opens. No key is created or stored before one does.
+            List<RestoreTrial> opened = sealedNotes
+                .Select(n => Trial(n, recoveryKey, recoveryPublic))
+                .OfType<RestoreTrial>()
+                .ToList();
+            if (opened.Count == 0)
+            {
+                return Failed(ActionReason.Unreadable, RecoveryOpensNoneText);
+            }
+
+            byte[] machine;
+            try
+            {
+                if (keys.MachinePublicKey() is null)
+                {
+                    keys.CreateMachineKey();
+                }
+
+                machine = keys.MachinePublicKey() ?? throw new KeyStoreException();
+                if (stored is null)
+                {
+                    keys.StoreRecoveryPublicKey(recoveryPublic);
+                }
+            }
+            catch (Exception)
+            {
+                return Failed(ActionReason.WriteFailed, MachineKeyFailedText);
+            }
+
+            SealedRecipient added = new SealedRecipient(SealedRecipient.Machine, machine);
+            int restored = opened.Count(t => Restore(t, recoveryKey, recoveryPublic, added));
             return new ActionResult(ActionKind.Done, ActionReason.None, RestoredText(restored, sealedNotes.Count));
         }
     }
 
-    // True when the machine key can open the note afterwards: it already could, or its wrap was added with the
-    // recovery key (which stays in memory). A note the recovery key can't unwrap is left as it is.
-    private static bool Restore(
-        NoteInfo note, System.Security.Cryptography.ECDiffieHellman recoveryKey, byte[] recoveryPublic, SealedRecipient added)
+    // A note the recovery key opened in the trial: its bytes as read then, and their version for the write guard.
+    private sealed class RestoreTrial
+    {
+        public RestoreTrial(NoteInfo note, byte[] bytes, string version)
+        {
+            Note = note;
+            Bytes = bytes;
+            Version = version;
+        }
+
+        public NoteInfo Note { get; }
+
+        public byte[] Bytes { get; }
+
+        public string Version { get; }
+
+        public override string ToString() => nameof(RestoreTrial);
+    }
+
+    // Reads the note once and tries the recovery key on it (no text is kept); null when it can't be read or opened.
+    private static RestoreTrial? Trial(
+        NoteInfo note, System.Security.Cryptography.ECDiffieHellman recoveryKey, byte[] recoveryPublic)
     {
         try
         {
             byte[] file = BoundedFile.Read(note.Path, SealedNote.MaxFileBytes);
-            if (SealedNote.HasKey(file, added.PublicKey))
+            if (!SealedNote.CanOpen(note.Name, file, recoveryPublic, peer => SealedNote.Agree(recoveryKey, peer)))
+            {
+                return null;
+            }
+
+            return new RestoreTrial(note, file, EditableNote.Hash(file));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    // True when the machine key can open a note the recovery key opened in the trial: it already had a machine wrap
+    // (left as it is), or the wrap was added to the trial bytes and written while the note was still that version.
+    private static bool Restore(
+        RestoreTrial trial, System.Security.Cryptography.ECDiffieHellman recoveryKey, byte[] recoveryPublic, SealedRecipient added)
+    {
+        try
+        {
+            if (SealedNote.HasKey(trial.Bytes, added.PublicKey))
             {
                 return true;
             }
 
-            string version = EditableNote.Hash(file);
             byte[] rewrapped = SealedNote.AddRecipient(
-                note.Name, file, recoveryPublic, peer => SealedNote.Agree(recoveryKey, peer), added);
+                trial.Note.Name, trial.Bytes, recoveryPublic, peer => SealedNote.Agree(recoveryKey, peer), added);
             return WriteThroughTemp(
-                note.Path,
-                TempName(note.Name, NoteStore.SensitiveExtension),
+                trial.Note.Path,
+                TempName(trial.Note.Name, NoteStore.SensitiveExtension),
                 rewrapped,
                 overwrite: true,
-                () => IsVersion(note.Path, SealedNote.MaxFileBytes, version));
+                () => IsVersion(trial.Note.Path, SealedNote.MaxFileBytes, trial.Version));
         }
         catch (Exception)
         {

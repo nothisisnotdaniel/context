@@ -707,7 +707,7 @@ public sealed class SensitiveActionsTests : IDisposable
         ActionResult result = await data.Actions.RestoreFromRecovery(data.RecoveryPath, Password);
 
         Assert.Equal(ActionKind.Done, result.Kind);
-        Assert.Equal("Restored 2 of 4 notes.", result.Text);
+        Assert.Equal("Restored 2 of 4 notes. 2 can't be opened with this recovery file.", result.Text);
         Assert.Equal(2, data.Keys.MachineKeysCreated);
         Assert.Equal(recoveryPublic, data.Keys.RecoveryPublicKey());
         Assert.Equal(0, data.Keys.Agrees);
@@ -724,7 +724,7 @@ public sealed class SensitiveActionsTests : IDisposable
         // A second restore finds the wraps and rewrites nothing.
         SortedDictionary<string, string> before = Files();
         ActionResult again = await data.Actions.RestoreFromRecovery(data.RecoveryPath, Password);
-        Assert.Equal("Restored 2 of 4 notes.", again.Text);
+        Assert.Equal("Restored 2 of 4 notes. 2 can't be opened with this recovery file.", again.Text);
         Assert.Equal(before, Files());
         Assert.Equal(2, data.Keys.MachineKeysCreated);
     }
@@ -772,6 +772,182 @@ public sealed class SensitiveActionsTests : IDisposable
         Assert.Equal(1, data.Keys.MachineKeysCreated);
         Assert.Null(data.Keys.MachinePublicKey());
         Assert.DoesNotContain(password, result.ToString(), StringComparison.Ordinal);
+    }
+
+    // 883 AC-1 / AC-6 / AC-12: a recovery file of another recovery key is refused before anything is read or stored.
+    [Fact]
+    public async Task RestoreFromRecovery_DifferentRecoveryKey_RefusedAndChangesNothing()
+    {
+        data.WriteNote("Plan", "plan text\n");
+        data.WriteNote("Second", "second text\n");
+        await data.RefreshAsync();
+        Assert.Equal(ActionKind.Done, (await data.Actions!.SetUpSensitive(Password, data.RecoveryPath)).Kind);
+        await data.Actions.MarkSensitive("Plan", new Confirmation());
+        await data.Actions.MarkSensitive("Second", new Confirmation());
+        string other = Path.Combine(Parent(), "other.pfx");
+        File.WriteAllBytes(other, RecoveryFile.Create(Password, out byte[] otherPublic));
+        data.Keys.LoseMachineKey();
+        int created = data.Keys.MachineKeysCreated;
+        byte[] recoveryPublic = data.Keys.RecoveryPublicKey()!;
+        Assert.NotEqual(recoveryPublic, otherPublic);
+        SortedDictionary<string, string> before = Files();
+
+        ActionResult result = await data.Actions.RestoreFromRecovery(other, Password);
+
+        Assert.Equal(ActionKind.Refused, result.Kind);
+        Assert.Equal(ActionReason.Invalid, result.Reason);
+        Assert.Equal("That recovery file belongs to a different recovery key. Nothing was restored.", result.Text);
+        Assert.Equal(DesktopActions.DifferentRecoveryKeyText, result.Text);
+        Assert.Equal(before, Files());
+        Assert.Equal(recoveryPublic, data.Keys.RecoveryPublicKey());
+        Assert.Null(data.Keys.MachinePublicKey());
+        Assert.Equal(created, data.Keys.MachineKeysCreated);
+        Assert.Equal(0, data.Keys.Agrees);
+        Assert.DoesNotContain(Password, result.ToString(), StringComparison.Ordinal);
+    }
+
+    // 883 AC-2 / AC-3 / AC-6 / AC-12: on a fresh machine a recovery file that opens no note (or finds none) is a
+    // failure that creates no machine key and stores no recovery key.
+    [Theory]
+    [InlineData("foreign and broken")]
+    [InlineData("no notes")]
+    public async Task RestoreFromRecovery_FreshMachine_OpensNone_FailsAndStoresNoKey(string scenario)
+    {
+        File.WriteAllBytes(data.RecoveryPath, RecoveryFile.Create(Password, out _));
+        Directory.CreateDirectory(data.Root);
+        if (scenario == "foreign and broken")
+        {
+            WriteForeign("Foreign");
+            File.WriteAllText(Path.Combine(data.Root, "Broken.ctxs"), "not sealed");
+        }
+
+        data.WriteNote("Plain", "plain text\n");
+        await data.RefreshAsync();
+        data.Keys.LoseMachineKey();
+        data.Keys.LoseRecoveryKey();
+        SortedDictionary<string, string> before = Files();
+
+        ActionResult result = await data.Actions!.RestoreFromRecovery(data.RecoveryPath, Password);
+
+        Assert.Equal(ActionKind.Failed, result.Kind);
+        Assert.Equal(ActionReason.Unreadable, result.Reason);
+        Assert.Equal("That recovery file opens none of your sensitive notes.", result.Text);
+        Assert.Equal(DesktopActions.RecoveryOpensNoneText, result.Text);
+        Assert.Null(data.Keys.MachinePublicKey());
+        Assert.Null(data.Keys.RecoveryPublicKey());
+        Assert.Equal(0, data.Keys.MachineKeysCreated);
+        Assert.Equal(0, data.Keys.Agrees);
+        Assert.Equal(before, Files());
+        Assert.DoesNotContain(Password, result.ToString(), StringComparison.Ordinal);
+    }
+
+    // 883 AC-7: the stored recovery key matches, but the notes are only foreign and broken files: a failure that
+    // changes no file and creates no machine key.
+    [Fact]
+    public async Task RestoreFromRecovery_SameKey_OpensNone_FailsAndChangesNothing()
+    {
+        await data.RefreshAsync();
+        Assert.Equal(ActionKind.Done, (await data.Actions!.SetUpSensitive(Password, data.RecoveryPath)).Kind);
+        Directory.CreateDirectory(data.Root);
+        WriteForeign("Foreign");
+        File.WriteAllText(Path.Combine(data.Root, "Broken.ctxs"), "not sealed");
+        data.Keys.LoseMachineKey();
+        byte[] recoveryPublic = data.Keys.RecoveryPublicKey()!;
+        int created = data.Keys.MachineKeysCreated;
+        SortedDictionary<string, string> before = Files();
+
+        ActionResult result = await data.Actions.RestoreFromRecovery(data.RecoveryPath, Password);
+
+        Assert.Equal((ActionKind.Failed, DesktopActions.RecoveryOpensNoneText), (result.Kind, result.Text));
+        Assert.Equal(before, Files());
+        Assert.Equal(recoveryPublic, data.Keys.RecoveryPublicKey());
+        Assert.Null(data.Keys.MachinePublicKey());
+        Assert.Equal(created, data.Keys.MachineKeysCreated);
+        Assert.DoesNotContain(Password, result.ToString(), StringComparison.Ordinal);
+    }
+
+    // 883 AC-4 / AC-9 / AC-12: with the machine key kept, a note with a machine wrap counts only when the recovery key
+    // opens it, and neither note is rewritten; the machine's private key is never asked.
+    [Fact]
+    public async Task RestoreFromRecovery_MachineWrapCountsOnlyWhenTheRecoveryKeyOpens()
+    {
+        await data.RefreshAsync();
+        Assert.Equal(ActionKind.Done, (await data.Actions!.SetUpSensitive(Password, data.RecoveryPath)).Kind);
+        data.WriteSensitive("Plan", "plan text\n");
+        using (System.Security.Cryptography.ECDiffieHellman foreignRecovery = SealedNote.NewKey())
+        {
+            File.WriteAllBytes(
+                Path.Combine(data.Root, "Other.ctxs"),
+                SealedNote.Seal(
+                    "Other",
+                    "other text\n",
+                    [
+                        new SealedRecipient(SealedRecipient.Machine, data.Keys.MachinePublicKey()!),
+                        new SealedRecipient(SealedRecipient.Recovery, foreignRecovery.ExportSubjectPublicKeyInfo()),
+                    ]));
+        }
+
+        await data.RefreshAsync();
+        byte[] machine = data.Keys.MachinePublicKey()!;
+        SortedDictionary<string, string> before = Files();
+
+        ActionResult result = await data.Actions.RestoreFromRecovery(data.RecoveryPath, Password);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal("Restored 1 of 2 notes. 1 can't be opened with this recovery file.", result.Text);
+        Assert.Equal(before, Files());
+        Assert.Equal(0, data.Keys.Agrees);
+        Assert.Equal(1, data.Keys.MachineKeysCreated);
+        Assert.Equal(machine, data.Keys.MachinePublicKey());
+        Assert.DoesNotContain(Password, result.ToString(), StringComparison.Ordinal);
+    }
+
+    // 883 AC-8 / AC-3 / AC-12: on a fresh machine a restore that opens one of two notes creates the machine key,
+    // stores exactly the file's recovery key and reports the rest.
+    [Fact]
+    public async Task RestoreFromRecovery_FreshMachine_OpensOne_StoresTheFileKey()
+    {
+        data.WriteNote("Plan", "plan text\n");
+        await data.RefreshAsync();
+        Assert.Equal(ActionKind.Done, (await data.Actions!.SetUpSensitive(Password, data.RecoveryPath)).Kind);
+        await data.Actions.MarkSensitive("Plan", new Confirmation());
+        WriteForeign("Foreign");
+        byte[] foreignBytes = File.ReadAllBytes(Path.Combine(data.Root, "Foreign.ctxs"));
+        data.Keys.LoseMachineKey();
+        data.Keys.LoseRecoveryKey();
+
+        ActionResult result = await data.Actions.RestoreFromRecovery(data.RecoveryPath, Password);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal("Restored 1 of 2 notes. 1 can't be opened with this recovery file.", result.Text);
+        using (System.Security.Cryptography.ECDiffieHellman key = RecoveryFile.Read(File.ReadAllBytes(data.RecoveryPath), Password))
+        {
+            Assert.Equal(key.ExportSubjectPublicKeyInfo(), data.Keys.RecoveryPublicKey());
+        }
+
+        Assert.Equal(2, data.Keys.MachineKeysCreated);
+        Assert.True(SealedNote.HasKey(File.ReadAllBytes(Path.Combine(data.Root, "Plan.ctxs")), data.Keys.MachinePublicKey()!));
+        Assert.Equal(foreignBytes, File.ReadAllBytes(Path.Combine(data.Root, "Foreign.ctxs")));
+        Assert.Equal(0, data.Keys.Agrees);
+        Assert.Equal("plan text\n", (await data.State!.ReadSensitive("Plan"))!.Text);
+        Assert.DoesNotContain(Password, result.ToString(), StringComparison.Ordinal);
+    }
+
+    // 883 AC-3 / AC-8: the count text, whole and partial.
+    [Fact]
+    public void RestoredText_AddsTheRemainderOnlyWhenNotAll()
+    {
+        Assert.Equal("Restored 3 of 3 notes.", DesktopActions.RestoredText(3, 3));
+        Assert.Equal("Restored 2 of 4 notes. 2 can't be opened with this recovery file.", DesktopActions.RestoredText(2, 4));
+    }
+
+    // A note sealed only for a machine key of another store, which no recovery key here opens.
+    private void WriteForeign(string name)
+    {
+        using FakeKeyStore foreign = FakeKeyStore.Ready();
+        File.WriteAllBytes(
+            Path.Combine(data.Root, name + ".ctxs"),
+            SealedNote.Seal(name, "foreign", [new SealedRecipient(SealedRecipient.Machine, foreign.MachinePublicKey()!)]));
     }
 
     // AC-5: the watcher refreshes when a sealed note changes.

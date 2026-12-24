@@ -176,6 +176,32 @@ public sealed class SensitiveSetupTests : IDisposable
         Assert.Equal("plan\n", (await data.State!.ReadSensitive("Plan"))!.Text);
     }
 
+    // 883 AC-11 / AC-3: a recovery file of another recovery key shows the refusal in the red status line and does not
+    // close the dialog.
+    [Fact]
+    public async Task Restore_DifferentRecoveryKey_ShowsTheRefusal()
+    {
+        data.WriteNote("Plan", "plan\n");
+        await data.RefreshAsync();
+        await data.Actions!.SetUpSensitive(Password, data.RecoveryPath);
+        await data.Actions.MarkSensitive("Plan", new Confirmation());
+        data.Keys.LoseMachineKey();
+        string other = data.Outside("other.pfx");
+        File.WriteAllBytes(other, RecoveryFile.Create(Password, out _));
+        data.Dialog.OpenPath = other;
+        IRenderedComponent<SensitiveSetup> cut = data.Bunit.Render<SensitiveSetup>(Parameters(restore: true));
+
+        await StaleClick.InputAsync(cut, "input.recovery-password", new ChangeEventArgs { Value = Password });
+        await StaleClick.ClickAsync(cut, "button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            "That recovery file belongs to a different recovery key. Nothing was restored.",
+            cut.Find(".setup-status").TextContent), Wait);
+        Assert.Contains("red", cut.Find(".setup-status").ClassList);
+        Assert.Empty(done);
+        Assert.Null(data.Keys.MachinePublicKey());
+    }
+
     // The Cancel button and Esc close the dialog without doing anything.
     [Theory]
     [InlineData(true)]
