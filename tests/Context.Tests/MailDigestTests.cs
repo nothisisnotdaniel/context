@@ -170,6 +170,21 @@ public sealed class MailDigestTests
         Assert.Equal(title, MailDigest.TitleFor(subject));
     }
 
+    // Job 897 AC-2: the follow-up text and the meeting note title show each invisible character as the placeholder
+    // (a pair counts once); controls stay as before (removed from the text, a space in the title).
+    [Fact]
+    public void InvisibleCharacters_ShowPlaceholder()
+    {
+        MailSuggestion follow = Assert.Single(Suggest(Mail("what now?", "Bud\u202Eget\u0007", "B\u200Bob")));
+        Assert.Equal("Reply to B\uFFFDob: Bud\uFFFDget", follow.Text);
+        MailSuggestion todo = Assert.Single(Suggest(Mail("Please send\u2066 the\U000E0041 report.")));
+        Assert.Equal("Please send\uFFFD the\uFFFD report.", todo.Text);
+
+        Assert.Equal("Team\uFFFD sync\uFFFD", MailDigest.TitleFor("Team\u200B\u0007sync\uD800"));
+        Assert.Equal("a\uFFFDb", MailDigest.TitleFor("a\U000E0041b"));
+        Assert.Equal("\U0001F469\u200D\U0001F4BB", MailDigest.TitleFor("\U0001F469\u200D\U0001F4BB"));
+    }
+
     // AC-3: a long title is cut to 100 without a split surrogate pair, then trimmed of dots and spaces.
     [Fact]
     public void Title_CutTo100()

@@ -249,10 +249,10 @@ internal static class MeetingNote
     }
 
     /// <summary>
-    /// The title part of the name, one segment: the one-line cleaned title with each <c>/ \ : * ? " &lt; &gt; |</c> and
-    /// control character turned into a space, whitespace runs collapsed, trimmed, cut to <see cref="MaxTitlePart"/>
-    /// characters (never inside a surrogate pair), trailing <c>.md</c>, dots and spaces removed until none is left,
-    /// then leading dots and spaces removed. A part that still fails <see cref="NoteStore.ValidateTitle"/> (a
+    /// The title part of the name, one segment: the one-line cleaned title with each <c>/ \ : * ? " &lt; &gt; |</c>,
+    /// control and invisible character (<see cref="SafeText.IsInvisible"/>) turned into a space, whitespace runs
+    /// collapsed, trimmed, cut to <see cref="MaxTitlePart"/> characters (never inside a surrogate pair), trailing
+    /// <c>.md</c>, dots and spaces removed until none is left, then leading dots and spaces removed. A part that still fails <see cref="NoteStore.ValidateTitle"/> (a
     /// Windows-reserved stem) becomes <c>Meeting &lt;part&gt;</c>, cut and trimmed again; an empty one is
     /// <see cref="FallbackTitle"/>. The result always passes <see cref="NoteStore.ValidateTitle"/> and equals its own
     /// <see cref="NoteStore.NormalizeTitle"/>.
@@ -529,11 +529,13 @@ internal static class MeetingNote
             : $"{Date(start)} {from} to {Date(end)} {to}";
     }
 
-    // The title cleaned to one line of at most max chars with no path or control character and no trailing ".md",
-    // dot or space; may be empty.
+    // The title cleaned to one line of at most max chars with no path, control or invisible character and no trailing
+    // ".md", dot or space; may be empty. Each invisible character (SafeText.IsInvisible: every lone surrogate, every
+    // Format char but U+200D, U+2028/2029; a whole pair counts once) becomes a space before SafeText.Clean would show
+    // it as its placeholder, so the result keeps passing ValidateTitle.
     private static string Clean(string title, int max)
     {
-        string cleaned = SafeText.Clean(title);
+        string cleaned = SafeText.Clean(SpaceInvisible(title));
         StringBuilder spaced = new StringBuilder(cleaned.Length);
         foreach (char c in cleaned)
         {
@@ -541,6 +543,33 @@ internal static class MeetingNote
         }
 
         return TrimEnd(Cut(TagParser.CollapseWhitespace(spaced.ToString()), max));
+    }
+
+    private static string SpaceInvisible(string text)
+    {
+        if (!SafeText.HasInvisible(text))
+        {
+            return text;
+        }
+
+        StringBuilder spaced = new StringBuilder(text.Length);
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (!SafeText.IsInvisible(text, i))
+            {
+                spaced.Append(c);
+                continue;
+            }
+
+            spaced.Append(' ');
+            if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                i++;
+            }
+        }
+
+        return spaced.ToString();
     }
 
     // At most max chars, never ending in a lone high surrogate.

@@ -2065,6 +2065,73 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Equal("lower", File.ReadAllText(Path.Combine(root, "lower.md")));
     }
 
+    private const string InvisibleText = "A note title can't contain invisible characters.";
+
+    // Job 897 AC-1/AC-7: a new title with an invisible character is refused with its own message; a joined emoji stays.
+    [Fact]
+    public void ValidateTitle_InvisibleCharacter_IsRefused()
+    {
+        Assert.Equal(InvisibleText, NoteStore.ValidateTitle("Anna\u200BSchmidt"));
+        Assert.Equal(InvisibleText, NoteStore.ValidateTitle("abc\u202Etxt"));
+        Assert.Equal(InvisibleText, NoteStore.ValidateTitle("x\U000E0041"));
+        Assert.Equal(InvisibleText, NoteStore.ValidateTitle("x\uD800y"));
+        Assert.Null(NoteStore.ValidateTitle("\U0001F469\u200D\U0001F4BB Team"));
+        // The control-character check comes first.
+        Assert.Equal("A note title can't contain / \\ : or control characters.", NoteStore.ValidateTitle("a\u0007\u200B"));
+        // A stored name is only checked like before.
+        Assert.Null(NoteStore.ValidateStoredTitle("Anna\u200BSchmidt"));
+        Assert.NotNull(NoteStore.ValidateStoredTitle("a/b"));
+    }
+
+    // Job 897 AC-7: every create path refuses it; nothing is written.
+    [Fact]
+    public void Create_InvisibleTitle_Refused()
+    {
+        NoteStore store = new NoteStore(root);
+        store.Create("Parent");
+
+        Assert.Equal(InvisibleText, Assert.Throws<ArgumentException>(() => store.Create("Anna\u200BSchmidt")).Message.Split(" (")[0]);
+        Assert.Throws<ArgumentException>(() => store.CreateChild("Parent", "a\u202Eb"));
+        Assert.Throws<ArgumentException>(() => store.CreateWithText("a\u200Bb", "x"));
+        Assert.Throws<ArgumentException>(() => store.Save("a\u200Bb", [1]));
+        Assert.Throws<ArgumentException>(() => store.Rename("Parent", "Par\u200Bent"));
+        Assert.Equal(["Parent"], store.List().Select(n => n.Name).ToArray());
+    }
+
+    // Job 897 AC-8: notes named with an invisible character before the check still list, open, save, move and get
+    // subpages.
+    [Theory]
+    [InlineData("\u202E")]
+    [InlineData("\u200B")]
+    public void ExistingInvisibleNames_StillWork(string invisible)
+    {
+        string top = "Top" + invisible + "Note";
+        string sub = "Sub" + invisible + "Page";
+        WriteAt(top, "# top\n");
+        WriteAt("Parent", "# parent\n");
+        WriteAt("Parent/" + sub, "# sub\n");
+        NoteStore store = new NoteStore(root);
+
+        Assert.Equal(["Parent", "Parent/" + sub, top], store.List().Select(n => n.Name).ToArray());
+
+        // Opens and saves in place.
+        NoteInfo topNote = store.List().Single(n => n.Name == top);
+        EditableNote opened = store.ReadForEdit(topNote);
+        Assert.Equal("# top\n", opened.Text);
+        Assert.Equal(NoteSaveResult.Saved, store.SaveIfUnchanged(opened, "# top\nmore\n", out _));
+        (NoteInfo saved, bool replaced) = store.Save(top, "# top\nagain\n"u8.ToArray());
+        Assert.True(replaced);
+        Assert.Equal(top, saved.Name);
+        Assert.Equal("# top\nagain\n", File.ReadAllText(Path.Combine(root, top + ".md")));
+
+        // Gets a subpage, and the subpage moves to the top level and back under the top note.
+        NoteInfo child = store.CreateChild("Parent/" + sub, "Child");
+        Assert.Equal("Parent/" + sub + "/Child", child.Name);
+        Assert.Equal(sub, store.Move("Parent/" + sub, null)!.Name);
+        Assert.Equal(top + "/" + sub, store.Move(sub, top)!.Name);
+        Assert.Contains(top + "/" + sub + "/Child", store.List().Select(n => n.Name));
+    }
+
     // A folder next to the root, outside it.
     private string Outside()
     {

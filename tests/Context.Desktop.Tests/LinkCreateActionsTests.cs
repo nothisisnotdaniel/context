@@ -208,6 +208,48 @@ public sealed class LinkCreateActionsTests : IDisposable
         AssertNoKeyCalls();
     }
 
+    // Job 897 AC-8: a [[link]] to a note named with an invisible character before the check opens it as it is
+    // (Done/Unchanged, nothing written), also below such a parent; a new child under it is created.
+    [Fact]
+    public async Task CreateLinkedNote_ExistingInvisibleName_OpensIt()
+    {
+        data.WriteNote("Top\u202ENote", "# top\n");
+        Directory.CreateDirectory(Path.Combine(data.Root, "Top\u202ENote"));
+        data.WriteNote("Top\u202ENote/Sub\u200BPage", "# sub\n");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+
+        ActionResult top = await data.Actions!.CreateLinkedNote("Top\u202ENote");
+        ActionResult sub = await data.Actions.CreateLinkedNote("Top\u202ENote/Sub\u200BPage");
+
+        Assert.Equal((ActionKind.Done, ActionReason.Unchanged, "Top\u202ENote"), (top.Kind, top.Reason, top.Text));
+        Assert.Equal((ActionKind.Done, ActionReason.Unchanged, "Top\u202ENote/Sub\u200BPage"), (sub.Kind, sub.Reason, sub.Text));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+
+        ActionResult child = await data.Actions.CreateLinkedNote("Top\u202ENote/Child");
+        Assert.Equal((ActionKind.Done, "Top\u202ENote/Child"), (child.Kind, child.Text));
+        Assert.Equal("# Child\n", Read(Path.Combine("Top\u202ENote", "Child.md")));
+    }
+
+    // Job 897 AC-7: a missing note (or a missing segment under an existing note) with an invisible character is
+    // refused with the ValidateTitle text before anything is written.
+    [Theory]
+    [InlineData("Anna\u200BSchmidt")]
+    [InlineData("Plan/Sub\u202Epage")]
+    [InlineData("New\u200B/Child")]
+    public async Task CreateLinkedNote_MissingInvisibleName_Refused(string target)
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+
+        ActionResult result = await data.Actions!.CreateLinkedNote(target);
+
+        Assert.Equal((ActionKind.Refused, ActionReason.Invalid), (result.Kind, result.Reason));
+        Assert.Equal("A note title can't contain invisible characters.", result.Text);
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
     private void AssertNoKeyCalls()
     {
         Assert.Equal(0, data.Keys.Agrees);

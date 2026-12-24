@@ -385,6 +385,41 @@ public sealed class TriageActionsTests : IDisposable
         Assert.Equal("# inbox\n- first\n" + Line + " snooze:2026-11-05\n- last\n", File.ReadAllText(InboxPath));
     }
 
+    // Job 897 AC-4/AC-10: a line with a lone \r, \t and U+0007 writes spaces into the new note, the appended note and
+    // the snoozed line; the inbox stays byte for byte until the line is triaged.
+    private const string ControlLine = "- 2026-10-28 09:15 a\rb\tc\u0007d";
+    private const string ControlInbox = "# inbox\n- first\n" + ControlLine + "\n- last\n";
+
+    [Fact]
+    public async Task Triage_ControlCharacters_WrittenAsSpaces()
+    {
+        data.WriteNote("inbox", ControlInbox);
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        byte[] inbox = File.ReadAllBytes(InboxPath);
+        TriageView view = await data.State!.Triage();
+        InboxItem item = Assert.Single(view.Queue.Items, i => i.Line == ControlLine);
+        Assert.Equal(inbox, File.ReadAllBytes(InboxPath));
+
+        ActionResult created = await data.Actions!.TriageToNote(item, "Call");
+
+        Assert.Equal(ActionKind.Done, created.Kind);
+        Assert.Equal("# Call\n\na b c d\n", File.ReadAllText(Path.Combine(data.Root, "Call.md")));
+        Assert.Equal("# inbox\n- first\n- last\n", File.ReadAllText(InboxPath));
+
+        data.WriteNote("inbox", ControlInbox);
+        ActionResult appended = await data.Actions.TriageAppend(item, "Plan", null);
+
+        Assert.Equal(ActionKind.Done, appended.Kind);
+        Assert.Equal("# Plan\n- a b c d\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+
+        data.WriteNote("inbox", ControlInbox);
+        ActionResult snoozed = await data.Actions.TriageSnooze(item, new DateOnly(2026, 11, 5));
+
+        Assert.Equal(ActionKind.Done, snoozed.Kind);
+        Assert.Equal("# inbox\n- first\n- 2026-10-28 09:15 a b c d snooze:2026-11-05\n- last\n", File.ReadAllText(InboxPath));
+    }
+
     // AC-11: today or an earlier day is refused.
     [Theory]
     [InlineData(0)]

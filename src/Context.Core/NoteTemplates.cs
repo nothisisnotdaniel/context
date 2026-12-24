@@ -97,7 +97,7 @@ internal sealed class NoteTemplates
 
     /// <summary>
     /// The template names: the titles of the regular <c>*.md</c> files directly in <c>templates/</c> whose title
-    /// passes <see cref="NoteStore.ValidateTitle"/>, sorted ignoring case, then ordinal. Subfolders, other files,
+    /// passes <see cref="NoteStore.ValidateStoredTitle"/>, sorted ignoring case, then ordinal. Subfolders, other files,
     /// symlinks, reparse points and names starting with <c>.</c> are skipped. A missing folder, or one that is a
     /// link or can't be read, gives an empty list; nothing is created.
     /// </summary>
@@ -300,7 +300,7 @@ internal sealed class NoteTemplates
                     && !f.Name.StartsWith('.')
                     && !NoteStore.IsLink(f))
                 .Select(f => (Name: Path.GetFileNameWithoutExtension(f.Name), Path: f.FullName))
-                .Where(t => NoteStore.ValidateTitle(t.Name) is null)
+                .Where(t => NoteStore.ValidateStoredTitle(t.Name) is null)
                 .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(t => t.Name, StringComparer.Ordinal)
                 .ToList();

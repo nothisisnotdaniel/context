@@ -66,15 +66,16 @@ public sealed class TriagePanelTests : IDisposable
         Assert.All(cut.FindAll("button"), b => Assert.Equal("button", b.GetAttribute("type")));
     }
 
-    // AC-3: outside text is shown as one line.
+    // AC-3: outside text is shown as one line. Job 897: the item's text has the U+0007 as a space (InboxItem.Text),
+    // then OneLine shows the U+202E as the placeholder.
     [Fact]
     public async Task Render_ControlCharacters_OneLine()
     {
-        data.WriteNote("inbox", "# inbox\n- a\u0007b‮c\n");
+        data.WriteNote("inbox", "# inbox\n- a\u0007b\u202Ec\n");
 
         IRenderedComponent<TriagePanel> cut = await Render();
 
-        Assert.Equal(DesktopText.OneLine("a\u0007b‮c"), cut.Find(".triage-item .text").TextContent);
+        Assert.Equal("a b\uFFFDc", cut.Find(".triage-item .text").TextContent);
         Assert.Empty(cut.FindAll(".triage-item .stamp"));
     }
 
@@ -187,6 +188,21 @@ public sealed class TriagePanelTests : IDisposable
         await Key(cut, "Escape");
         Assert.Equal(1, closed);
         Assert.Equal(InboxText, File.ReadAllText(InboxPath));
+    }
+
+    // Job 897 AC-10: the todo prefill has spaces for a lone \r, \t and U+0007, and showing it writes nothing.
+    [Fact]
+    public async Task KeyT_ControlCharacters_PrefillHasSpaces()
+    {
+        data.WriteNote("inbox", "# inbox\n- a\rb\tc\u0007d\n");
+        byte[] before = File.ReadAllBytes(InboxPath);
+        IRenderedComponent<TriagePanel> cut = await Render();
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".triage-item .text")), Wait);
+
+        await Key(cut, "T");
+
+        Assert.Equal("a b c d", cut.Find("input.triage-todo-text").GetAttribute("value"));
+        Assert.Equal(before, File.ReadAllBytes(InboxPath));
     }
 
     // AC-4, AC-6: T opens the todo form; an empty date means today; a bad date is red and writes nothing.

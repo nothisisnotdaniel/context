@@ -114,14 +114,14 @@ public sealed class PeoplePanelTests : IDisposable
     }
 
     // AC-6: control characters can't reach a note title on disk (ValidateTitle), so the shown text and title rule
-    // the panel uses are checked directly.
+    // the panel uses are checked directly. Job 897: the title shows the U+202E as a placeholder too (OneLine).
     [Fact]
     public void ShownNameAndTitle_ControlCharacters_Replaced()
     {
         string raw = "An\u0001na\u0085‮";
 
         Assert.Equal("An" + SafeText.Placeholder + "na" + SafeText.Placeholder + SafeText.Placeholder, PeoplePanel.ShownName(raw));
-        Assert.Equal("An" + SafeText.Placeholder + "na" + SafeText.Placeholder + "‮", PeoplePanel.ShownTitle(raw));
+        Assert.Equal("An" + SafeText.Placeholder + "na" + SafeText.Placeholder + SafeText.Placeholder, PeoplePanel.ShownTitle(raw));
         Assert.DoesNotContain(PeoplePanel.ShownName(raw), char.IsControl);
         Assert.DoesNotContain(PeoplePanel.ShownTitle(raw), char.IsControl);
     }

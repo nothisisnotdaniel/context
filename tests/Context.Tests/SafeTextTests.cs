@@ -61,4 +61,47 @@ public class SafeTextTests
     {
         Assert.Equal('�', SafeText.Placeholder);
     }
+
+    // Job 897 AC-6: the one rule for invisible characters.
+    [Fact]
+    public void IsInvisible_FormatSeparatorsAndLoneSurrogates()
+    {
+        foreach (string text in new[] { "\u200B", "\u202E", "\u2066", "\uFEFF", "\u00AD", "\u2028", "\u2029", "\U000E0041",
+            "\uD800", "\uDC00" })
+        {
+            Assert.True(SafeText.IsInvisible(text, 0), $"U+{(int)text[0]:X4}");
+            Assert.True(SafeText.HasInvisible("a" + text + "b"), $"U+{(int)text[0]:X4}");
+        }
+
+        Assert.True(SafeText.IsInvisible("a\uD800", 1));
+        Assert.True(SafeText.IsInvisible("\uDC00\uD800", 0));
+        Assert.True(SafeText.IsInvisible("\uDC00\uD800", 1));
+    }
+
+    // Job 897 AC-6
+    [Fact]
+    public void IsInvisible_FalseForJoinerLettersAndPairs()
+    {
+        foreach (string text in new[] { "\u200D", "a", "\n", "\uFFFD" })
+        {
+            Assert.False(SafeText.IsInvisible(text, 0), $"U+{(int)text[0]:X4}");
+        }
+
+        string grin = "\U0001F600";
+        Assert.False(SafeText.IsInvisible(grin, 0));
+        Assert.False(SafeText.IsInvisible(grin, 1));
+        Assert.False(SafeText.HasInvisible("\U0001F469\u200D\U0001F4BB Team"));
+        Assert.False(SafeText.HasInvisible("plain"));
+    }
+
+    // Job 897 AC-2: Clean shows each invisible character as one placeholder (a pair counts once); controls as before.
+    [Fact]
+    public void Clean_InvisibleCharacters_ShowPlaceholder()
+    {
+        Assert.Equal("a\uFFFDb\uFFFDc", SafeText.Clean("a\u200Bb\u202Ec"));
+        Assert.Equal("a\uFFFDb", SafeText.Clean("a\U000E0041b"));
+        Assert.Equal("\uFFFD\uFFFD", SafeText.Clean("\uDC00\uD800"));
+        Assert.Equal("a\uFFFD\uFFFD\n", SafeText.Clean("a\u2028\u0007\r\n"));
+        Assert.Equal("\U0001F469\u200D\U0001F4BB", SafeText.Clean("\U0001F469\u200D\U0001F4BB"));
+    }
 }

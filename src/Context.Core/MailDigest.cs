@@ -108,7 +108,8 @@ internal static class MailDigest
 
     /// <summary>
     /// The meeting note's name for <paramref name="subject"/>: each <c>/ \ : * ? " &lt; &gt; |</c> and control
-    /// character as a space, whitespace runs collapsed, trimmed, cut to <see cref="MaxTitleLength"/> (never inside a
+    /// character as a space, each invisible character (<see cref="SafeText.IsInvisible"/>) as one
+    /// <see cref="SafeText.Placeholder"/>, whitespace runs collapsed, trimmed, cut to <see cref="MaxTitleLength"/> (never inside a
     /// surrogate pair), then leading and trailing dots and spaces (and a trailing <c>.md</c>) removed;
     /// <see cref="FallbackTitle"/> when nothing is left.
     /// </summary>
@@ -116,9 +117,17 @@ internal static class MailDigest
     {
         string raw = subject ?? string.Empty;
         StringBuilder spaced = new StringBuilder(raw.Length);
-        foreach (char c in raw)
+        for (int i = 0; i < raw.Length; i++)
         {
-            spaced.Append(char.IsControl(c) || PathChars.Contains(c, StringComparison.Ordinal) ? ' ' : c);
+            char c = raw[i];
+            if (char.IsControl(c) || PathChars.Contains(c, StringComparison.Ordinal))
+            {
+                spaced.Append(' ');
+            }
+            else
+            {
+                i = AppendShown(spaced, raw, i);
+            }
         }
 
         string title = Cut(TagParser.CollapseWhitespace(spaced.ToString()).Trim(), MaxTitleLength);
@@ -137,23 +146,42 @@ internal static class MailDigest
         return title.Length == 0 ? FallbackTitle : title;
     }
 
-    /// <summary>The follow-up text: <c>Reply to &lt;sender&gt;: &lt;subject&gt;</c>, cleaned and cut like a todo.</summary>
+    /// <summary>
+    /// The follow-up text: <c>Reply to &lt;sender&gt;: &lt;subject&gt;</c>, cleaned and cut like a todo (control
+    /// characters removed, each invisible character shown as <see cref="SafeText.Placeholder"/>).
+    /// </summary>
     public static string FollowUpText(MailMessage message) =>
         CleanText("Reply to " + message.Sender + ": " + message.Subject);
 
-    // Control characters removed, trimmed, cut to MaxTextLength (never inside a surrogate pair) and trimmed again.
+    // Control characters removed, each invisible character shown as SafeText.Placeholder, trimmed, cut to
+    // MaxTextLength (never inside a surrogate pair) and trimmed again.
     private static string CleanText(string text)
     {
         StringBuilder kept = new StringBuilder(text.Length);
-        foreach (char c in text)
+        for (int i = 0; i < text.Length; i++)
         {
-            if (!char.IsControl(c))
+            if (!char.IsControl(text[i]))
             {
-                kept.Append(c);
+                i = AppendShown(kept, text, i);
             }
         }
 
         return Cut(kept.ToString().Trim(), MaxTextLength).Trim();
+    }
+
+    // Appends text[i], or one SafeText.Placeholder when an invisible character starts there (a whole surrogate pair
+    // counts once); returns the index of the last char read.
+    private static int AppendShown(StringBuilder builder, string text, int i)
+    {
+        char c = text[i];
+        if (!SafeText.IsInvisible(text, i))
+        {
+            builder.Append(c);
+            return i;
+        }
+
+        builder.Append(SafeText.Placeholder);
+        return char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]) ? i + 1 : i;
     }
 
     private static IEnumerable<MailSuggestion> ForMessage(MailMessage message, DateOnly today)

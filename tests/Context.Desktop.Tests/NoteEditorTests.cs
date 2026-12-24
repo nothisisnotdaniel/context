@@ -1240,6 +1240,22 @@ public sealed class NoteEditorTests : IDisposable
         Assert.Equal("c d", cut.Find("input.attribute-value").GetAttribute("value"));
     }
 
+    // Job 897 AC-2: the value field shows an invisible character as the placeholder (NoteName); the file stays as it is.
+    [Fact]
+    public async Task Attributes_ValueInvisibleCharacter_ShowsPlaceholder()
+    {
+        data.WriteNote("Plan", "# Plan\n\nx:: a\u202Eb\n");
+        byte[] before = File.ReadAllBytes(PlanPath);
+        EditorJs js = new EditorJs(data.Bunit);
+        js.SetAttributeRows("[{\"key\":\"x\",\"value\":\"a\\u202Eb\"}]");
+
+        IRenderedComponent<NoteEditor> cut = await RenderAttributes("Plan");
+
+        Assert.Equal("a\uFFFDb", cut.Find("input.attribute-value").GetAttribute("value"));
+        Assert.DoesNotContain("\u202E", cut.Markup, StringComparison.Ordinal);
+        Assert.Equal(before, File.ReadAllBytes(PlanPath));
+    }
+
     // 236 AC-5: no rows, a malformed list or a failing read show no box; 656 AC-1: the Add attribute button instead.
     [Theory]
     [InlineData("[]")]

@@ -45,7 +45,7 @@
                     string key = DesktopText.OneLine(attributeRows[i].Key);
                     <li class="attribute-row">
                         <span class="attribute-key cut" title="@key">@key</span>
-                        <input type="text" class="attribute-value" maxlength="400" value="@DesktopText.OneLine(attributeRows[i].Value)"
+                        <input type="text" class="attribute-value" maxlength="400" value="@DesktopText.NoteName(attributeRows[i].Value)"
                                aria-label="@($"{key} value")" @onchange="e => ChangeAttribute(index, e)" />
                         <button type="button" class="attribute-remove" aria-label="@($"Remove {key}")" title="@($"Remove {key}")"
                                 @onclick="() => RemoveAttribute(index)">×</button>

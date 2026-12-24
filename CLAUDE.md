@@ -22,8 +22,10 @@ Every factory agent reads this file before working on Context. Keep it short and
   All of this is off for a command-line run under `CONTEXT_HOME` (docs/cli.md).
 - **`SafeText.Clean`:** Text from disk or other outside sources (note text and names, OS exception messages, later
   email and calendar data) goes through `SafeText.Clean` before it is shown: it keeps `\n`, turns `\r\n` into `\n` and
-  `\t` into 4 spaces, and replaces every other C0/DEL/C1 control with `�` (U+FFFD). One-line fields also turn `\n`
-  into a space (`Cli`'s `OneLine`, `DesktopText.OneLine`). Never write such text to the terminal or the page raw.
+  `\t` into 4 spaces, and replaces every other C0/DEL/C1 control with `�` (U+FFFD). Every invisible character
+  (`SafeText.IsInvisible`: a Format character other than U+200D, U+2028/U+2029 or a lone surrogate) becomes `�` too
+  (job 897). One-line fields also turn `\n` into a space (`Cli`'s `OneLine`, `DesktopText.OneLine`). Never write such
+  text to the terminal or the page raw.
 - **Parameterized SQL only:** `TagIndex` keeps the index in SQLite at `<root>/context.db` (`Microsoft.Data.Sqlite`,
   `Pooling=False`, parameterized SQL only); see [docs/tags.md](docs/tags.md).
 - **Calendar link:** The link is a **bearer secret**: `CalendarLink(root)` keeps it in `<root>/calendar-link.txt` (one
@@ -138,7 +140,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   **Web links:** `IUrlLauncher.Open(Uri)` is a launcher of its own, never `INoteLauncher`; `ShellUrlLauncher`
   (`Process.Start` with `UseShellExecute = true`, `FileName = uri.AbsoluteUri`, no arguments) is the last
   `DesktopActions` constructor argument from `Program.cs`, and only `DesktopActions.OpenWebLink(href)` calls it (never
-  writes or refreshes): `WebLink.TryParse` (1 to 2048 chars, no whitespace or control char, scheme `http`, `https` or
+  writes or refreshes): `WebLink.TryParse` (1 to 2048 chars, no whitespace, control or invisible char, scheme `http`, `https` or
   `mailto` (any case), http(s) with `//`, a host and no userinfo, `Uri.TryCreate` absolute) gives Done, else Refused
   `Can't open this link.` (Failed with the same text when the launcher throws); `Main.OpenWebLink` shows it as a red
   status line. It is the one file exempt from the calendar-link-text rule (it reads only the checked web link's

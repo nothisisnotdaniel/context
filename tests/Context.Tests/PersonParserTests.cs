@@ -53,6 +53,9 @@ public sealed class PersonParserTests
     [InlineData("@[a\"b]")]
     [InlineData("@[a*b]")]
     [InlineData("@[a\u0001b]")]
+    // Job 897 AC-7: an invisible character makes it no mention.
+    [InlineData("@[Anna\u200BSchmidt]")]
+    [InlineData("@[Anna\u202ESchmidt]")]
     [InlineData("@[[Anna]]")]
     [InlineData("@[Anna\n]")]
     [InlineData("@ [Anna]")]

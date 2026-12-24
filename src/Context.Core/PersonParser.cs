@@ -31,7 +31,8 @@ internal static class PersonParser
     /// start of a line or after whitespace, then text up to the first <c>]</c> on the same line, not directly followed
     /// by <c>(</c>. The name is that text trimmed with each whitespace run turned into one space, and
     /// <c>Surname, Firstname</c> turned into <c>Firstname Surname</c> (<see cref="Normalize"/>); a name that is empty,
-    /// fails <see cref="NoteStore.ValidateTitle"/> or holds one of <c>[ &lt; &gt; " | ? *</c> is no mention. Mentions are
+    /// fails <see cref="NoteStore.ValidateTitle"/> (an invisible character too) or holds one of <c>[ &lt; &gt; " | ? *</c>
+    /// is no mention. Mentions are
     /// distinct by <see cref="Key"/> (ignoring case); the first spelling is kept. Lines inside fenced code blocks and
     /// text inside inline backtick spans are skipped, as in <see cref="TagParser"/>. <c>#[tag]</c> and
     /// <c>[[link]]</c> are never mentions.
@@ -99,8 +100,8 @@ internal static class PersonParser
     /// <summary>
     /// Trims <paramref name="text"/> and turns each whitespace run into one space, then turns a
     /// <c>Surname, Firstname</c> name into <c>Firstname Surname</c> (<see cref="SwapSurname"/>). Returns <c>null</c>
-    /// when the result is empty, fails <see cref="NoteStore.ValidateTitle"/> or holds one of
-    /// <c>[ &lt; &gt; " | ? *</c>.
+    /// when the result is empty, fails <see cref="NoteStore.ValidateTitle"/> (which also refuses an invisible character,
+    /// <see cref="SafeText.IsInvisible"/>) or holds one of <c>[ &lt; &gt; " | ? *</c>.
     /// </summary>
     internal static string? Normalize(ReadOnlySpan<char> text)
     {
