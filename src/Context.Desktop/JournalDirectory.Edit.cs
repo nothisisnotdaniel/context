@@ -568,10 +568,10 @@ internal sealed partial class JournalDirectory
         {
             string oldName = Path.GetFileName(from), newName = Path.GetFileName(to);
             bool removed = false, restored = false;
-            // A removed file is copied back up to the length its retained handle had when it was removed: a read
-            // entry was just verified within its read bound, and an unread one (an attachment added by hand can
-            // exceed every kind limit) keeps all its bytes. A writer that grows it later cannot make the copy
-            // unbounded.
+            // A removed file is copied back up to the length its retained handle had when it was removed. A read
+            // entry is copied back at most up to its read limit, because a length past it refuses the removal before
+            // anything is removed. An unread entry (for example an attachment added by hand over every kind limit)
+            // has no recorded limit and is copied back up to the length its handle had at removal, with no bound.
             long removedLength = 0;
             changes.Add(new(Undo, () => { item.Dispose(); originalFolder.Dispose(); destination.Dispose(); },
                 discard ? Finish : null, FinishLast: discard && from == selected, VerifyRetired: discard ? VerifyOriginal : null,
@@ -593,7 +593,13 @@ internal sealed partial class JournalDirectory
                     throw Ineligible();
                 }
                 VerifyOriginal();
+                source.BeforeRemovedLength?.Invoke(from);
                 removedLength = RandomAccess.GetLength(item);
+                // A writer grew the verified file since the check: refuse, so the undo moves the whole file back.
+                if (expected.Hash is not null && removedLength > expected.Limit)
+                {
+                    throw IsAttachment(from) ? new AttachmentGrewException() : Ineligible();
+                }
                 RemoveAt(destination, newName, false, item, plainHistory);
                 removed = true;
                 entries.Remove(to);
@@ -1188,6 +1194,19 @@ internal sealed partial class JournalDirectory
                 throw new RecoveryFailure(readable.Count == 0 && RecoveryFolder is { } path ? [path] : readable, earlierHistory: true);
             }
         }
+
+        /// <summary>A verified attachment grew past its read limit while a delete was removing it; nothing was removed.</summary>
+        internal sealed class AttachmentGrewException : IOException
+        {
+            internal AttachmentGrewException() : base("An attachment changed while deleting.")
+            {
+            }
+        }
+
+        // An entry whose path inside the notes folder runs through an attachments folder.
+        private bool IsAttachment(string key) =>
+            Path.GetDirectoryName(Path.GetRelativePath(source.root, key))?.Split(Path.DirectorySeparatorChar)
+                .Contains(NoteAttachments.FolderName, StringComparer.Ordinal) == true;
 
         internal sealed class RecoveryFailure : IOException
         {
