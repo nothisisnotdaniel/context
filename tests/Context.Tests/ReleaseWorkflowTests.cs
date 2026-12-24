@@ -39,11 +39,23 @@ public sealed partial class ReleaseWorkflowTests
 
     private const string SigningVariable = "${{ vars.MACOS_SIGNING }}";
     private const string AdHocStep = "Bundle, ad-hoc sign and zip";
+    private const string SigningEnvironment = "macos-signing";
     private const string SigningStep = "Bundle, sign, notarize and zip";
 
     private static readonly string[] SigningSecrets =
     [
         "MACOS_CERTIFICATE_P12", "MACOS_CERTIFICATE_PASSWORD", "NOTARY_KEY_P8", "NOTARY_KEY_ID", "NOTARY_ISSUER_ID",
+    ];
+
+    // 885 AC-4: the five tools of the signed path and the absolute path each one's variable (the name in upper case)
+    // defaults to. spctl lives in /usr/sbin on macOS.
+    private static readonly (string Tool, string Path)[] MacSigningTools =
+    [
+        ("codesign", "/usr/bin/codesign"),
+        ("security", "/usr/bin/security"),
+        ("xcrun", "/usr/bin/xcrun"),
+        ("spctl", "/usr/sbin/spctl"),
+        ("ditto", "/usr/bin/ditto"),
     ];
 
     // 521 AC-5: the macOS upload, retried by gh-retry.sh.
@@ -191,6 +203,15 @@ public sealed partial class ReleaseWorkflowTests
                 .Select(entry => job + ": " + entry.Key + "=" + Scalar(entry.Value)))];
         Assert.Equal(
             ["release: MACOS_SIGNING=" + SigningVariable, "desktop-macos: MACOS_SIGNING=" + SigningVariable], jobEnv);
+
+        // 885 AC-1: macos-signing is the one environment: in the file, on desktop-macos; desktop-windows has none.
+        Assert.Equal(
+            ["desktop-macos: " + SigningEnvironment],
+            jobs.Keys
+                .Where(job => Map(jobs[job]).ContainsKey("environment"))
+                .Select(job => job + ": " + Scalar(Map(jobs[job])["environment"])));
+        Assert.False(Map(jobs["desktop-windows"]).ContainsKey("environment"));
+        Assert.Single(Regex.Matches(workflow, @"^\s*environment:", RegexOptions.Multiline));
 
         // The file text (comments included) names secrets., vars. and the token nowhere else.
         Assert.Equal(5, Regex.Matches(workflow, @"secrets\.").Count);
@@ -1585,6 +1606,14 @@ public sealed partial class ReleaseWorkflowTests
     [InlineData("`Publish Linux tools`")]
     [InlineData("`Smoke check the Linux tool`")]
     [InlineData("the four Linux archives")]
+    // 885 AC-3, AC-8: the macos-signing environment, its setup and the secrets' move.
+    [InlineData("`environment: macos-signing`")]
+    [InlineData("no required reviewer")]
+    [InlineData("no deployment-branch rule")]
+    [InlineData("delete the repository-level copies, because a repository secret stays readable by every workflow while it exists")]
+    [InlineData("falls back to the repository secrets of the same names")]
+    [InlineData("`MACOS_SIGNING` stays a repository variable")]
+    [InlineData("`SPCTL` (`/usr/sbin/spctl`")]
     public void ClaudeMd_DescribesTheReleaseFlow(string expected)
     {
         string release = File.ReadAllText(Path.Combine(RepoRoot, "docs", "release.md")).ReplaceLineEndings("\n");
@@ -3083,14 +3112,114 @@ public sealed partial class ReleaseWorkflowTests
         if (script == "macos-sign.sh")
         {
             // --deep only verifies; the three signing calls never have it.
-            Assert.Equal("codesign --verify --deep --strict \"$app\"", Assert.Single(
+            Assert.Equal("\"$CODESIGN\" --verify --deep --strict \"$app\"", Assert.Single(
                 Lines(source), line => line.Contains("--deep", StringComparison.Ordinal))
                 .Replace("if ! ", string.Empty, StringComparison.Ordinal)
                 .Replace("; then", string.Empty, StringComparison.Ordinal));
             Assert.Equal(
                 3,
                 Regex.Matches(code, Regex.Escape(
-                    "codesign --force --timestamp --options runtime --entitlements \"$entitlements\" -s \"$identity\"")).Count);
+                    "\"$CODESIGN\" --force --timestamp --options runtime --entitlements \"$entitlements\" -s \"$identity\"")).Count);
+        }
+    }
+
+    // 885 AC-2, AC-4: the signed path calls every tool through its variable. Each source has exactly one assignment
+    // per tool it uses, defaulting to the tool's absolute system path when unset or empty, and calls none of the five
+    // tools by bare name (comments, the -T /usr/bin/codesign argument and the assignments don't count).
+    [Theory]
+    [InlineData("macos-sign.sh", "codesign")]
+    [InlineData("macos-notarize.sh", "ditto,xcrun,spctl")]
+    [InlineData("step", "security")]
+    public void SignedPath_CallsEveryToolThroughItsVariable(string source, string tools)
+    {
+        string code = source == "step" ? CodeLines(JobScript("desktop-macos", SigningStep)) : CodeLines(ScriptSource(source));
+        string[] lines = code.Split('\n');
+
+        foreach (string tool in tools.Split(','))
+        {
+            string variable = tool.ToUpperInvariant();
+            string path = MacSigningTools.Single(entry => entry.Tool == tool).Path;
+            Assert.Equal(
+                variable + "=\"${" + variable + ":-" + path + "}\"",
+                Assert.Single(lines, line => line.TrimStart().StartsWith(variable + "=", StringComparison.Ordinal)).Trim());
+            Assert.Contains("\"$" + variable + "\" ", code, StringComparison.Ordinal);
+        }
+
+        // The other tools' variables are assigned in their own source only.
+        foreach ((string tool, _) in MacSigningTools.Where(entry => !tools.Split(',').Contains(entry.Tool)))
+        {
+            Assert.DoesNotContain(lines, line => line.TrimStart().StartsWith(tool.ToUpperInvariant() + "=", StringComparison.Ordinal));
+        }
+
+        // A bare name: not part of a path, a variable or a longer word, at a line start, after -exec, $(, !, && or ||.
+        Regex bare = new Regex(@"(?<![\w/$.""-])(codesign|security|xcrun|spctl|ditto)(?=[\s)]|$)");
+        Assert.All(lines, line => Assert.DoesNotMatch(bare, line));
+    }
+
+    // 885 AC-5, AC-7: with the variables at the stubs and shadowing tools of the same five names first on PATH (each
+    // logs "shadow <name>" and exits 1), the signing step and both scripts succeed and log exactly the calls of a run
+    // without the shadows, no shadow line, and no secret value in the output.
+    [Theory]
+    [InlineData("step 1.2.3")]
+    [InlineData("step 1.2.4-develop.7")]
+    [InlineData("sign")]
+    [InlineData("notarize")]
+    public async Task SignedPath_IgnoresShadowToolsOnPath(string run)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string plain = NewTempFolder();
+        string shadowed = NewTempFolder();
+        try
+        {
+            ScriptResult expected = await RunSignedPath(plain, run, shadow: false);
+            ScriptResult result = await RunSignedPath(shadowed, run, shadow: true);
+
+            Assert.True(expected.Code == 0, "exit " + expected.Code + ": " + expected.Err);
+            Assert.True(result.Code == 0, "exit " + result.Code + ": " + result.Err);
+            List<string> log = MacLog(shadowed);
+            Assert.NotEmpty(log);
+            Assert.Equal(MacLog(plain), log);
+            Assert.DoesNotContain(log, line => line.StartsWith("shadow", StringComparison.Ordinal));
+            Assert.Equal(expected.Out, result.Out);
+            AssertNoSecret(expected);
+            AssertNoSecret(result);
+        }
+        finally
+        {
+            Directory.Delete(plain, recursive: true);
+            Directory.Delete(shadowed, recursive: true);
+        }
+    }
+
+    // 885 AC-7: every RunMac run points all five variables at the stub files, so no test reaches a real signing tool.
+    [Fact]
+    public async Task RunMac_PointsEveryToolVariableAtItsStub()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            ScriptResult result = await RunMac(
+                folder, "printf '%s\\n' \"$CODESIGN\" \"$SECURITY\" \"$XCRUN\" \"$SPCTL\" \"$DITTO\"\n");
+
+            Assert.True(result.Code == 0, "exit " + result.Code + ": " + result.Err);
+            string bin = Path.Combine(folder, "stub-bin");
+            Assert.Equal(
+                string.Concat(MacSigningTools.Select(entry => Path.Combine(bin, entry.Tool) + "\n")), result.Out);
+            Assert.All(MacSigningTools, entry => Assert.True(File.Exists(Path.Combine(bin, entry.Tool)), entry.Tool));
+            Assert.Empty(StubLog(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
         }
     }
 
@@ -3566,6 +3695,57 @@ public sealed partial class ReleaseWorkflowTests
         return await RunMac(folder, prefix + JobScript("desktop-macos", step), set, identities);
     }
 
+    /// <summary>
+    /// Runs the signing step (<c>step &lt;version&gt;</c>), <c>macos-sign.sh</c> (<c>sign</c>) or
+    /// <c>macos-notarize.sh</c> (<c>notarize</c>) in <paramref name="folder"/> against the stubs. With
+    /// <paramref name="shadow"/>, a <c>shadow-bin</c> folder with a tool of each of the five names comes first on
+    /// <c>PATH</c>; each logs <c>shadow &lt;name&gt;</c> to the stub log and exits 1 (885 AC-5).
+    /// </summary>
+    private static async Task<ScriptResult> RunSignedPath(string folder, string run, bool shadow)
+    {
+        Dictionary<string, string> environment = [];
+        if (shadow)
+        {
+            string shadowBin = Path.Combine(folder, "shadow-bin");
+            Directory.CreateDirectory(shadowBin);
+            foreach ((string tool, _) in MacSigningTools)
+            {
+                string path = Path.Combine(shadowBin, tool);
+                File.WriteAllText(path, "#!/bin/sh\nprintf 'shadow %s\\n' \"$(basename \"$0\")\" >> \"$STUB_LOG\"\nexit 1\n");
+                if (!OperatingSystem.IsWindows())
+                {
+                    File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                }
+            }
+
+            environment["PATH"] = shadowBin + ":" + Path.Combine(folder, "stub-bin") + ":"
+                + Environment.GetEnvironmentVariable("PATH");
+        }
+
+        if (run.StartsWith("step ", StringComparison.Ordinal))
+        {
+            Dictionary<string, string?> step = [];
+            foreach (KeyValuePair<string, string> variable in environment)
+            {
+                step[variable.Key] = variable.Value;
+            }
+
+            return await RunSigningStep(folder, run["step ".Length..], step);
+        }
+
+        WriteApp(folder);
+        if (run == "sign")
+        {
+            return await RunMac(folder, SignCall("out/Context.app", SigningIdentity, "ent.plist"), environment);
+        }
+
+        File.WriteAllText(Path.Combine(folder, "key.p8"), NotaryKey);
+        return await RunMac(
+            folder,
+            NotarizeCall("out/Context.app", "zips/Context-1.2.3-osx-arm64.zip", "key.p8", NotaryKeyId, NotaryIssuer),
+            environment);
+    }
+
     /// <summary>Runs a step's script as the macOS runner does (<c>bash -e</c>) against the stub tools.</summary>
     private static async Task<ScriptResult> RunMac(
         string folder, string script, Dictionary<string, string>? environment = null, string? identities = null)
@@ -3577,7 +3757,9 @@ public sealed partial class ReleaseWorkflowTests
 
     /// <summary>
     /// Runs <c>bash</c> in <paramref name="folder"/> with stub <c>codesign</c>, <c>security</c>, <c>xcrun</c>,
-    /// <c>spctl</c> and <c>ditto</c> first on <c>PATH</c>: no real keychain, certificate, Apple account or network. Each
+    /// <c>spctl</c> and <c>ditto</c> first on <c>PATH</c> (for the ad-hoc step, which calls them by name) and in
+    /// <c>CODESIGN</c>, <c>SECURITY</c>, <c>XCRUN</c>, <c>SPCTL</c> and <c>DITTO</c> (for the signed path, which calls
+    /// them only through those variables): no real keychain, certificate, Apple account or network. Each
     /// stub logs its name and arguments to <c>stub.log</c>. A call that matches the glob <c>STUB_FAIL</c> exits 1
     /// (after <c>STUB_FAIL_SKIP</c> matching calls passed); the <c>STUB_INVALID_AT</c>-th <c>notarytool</c> call (from
     /// 0) answers <c>Invalid</c> with exit code 0. <c>security import</c> and <c>notarytool</c> also log the mode and
@@ -3620,7 +3802,7 @@ public sealed partial class ReleaseWorkflowTests
             + "    ;;\n"
             + "esac\n"
             + "exit 0\n";
-        foreach (string tool in new[] { "codesign", "security", "xcrun", "spctl", "ditto" })
+        foreach ((string tool, _) in MacSigningTools)
         {
             string path = Path.Combine(bin, tool);
             File.WriteAllText(path, stub);
@@ -3646,6 +3828,13 @@ public sealed partial class ReleaseWorkflowTests
             ["STUB_INVALID_AT"] = "-1",
             ["STUB_IDENTITIES"] = identityFile,
         };
+        // 885 AC-2, AC-7: the signed path calls its tools through these variables, never by name from PATH, so
+        // every run points all five at the stubs and no test reaches a real signing tool.
+        foreach ((string tool, _) in MacSigningTools)
+        {
+            all[tool.ToUpperInvariant()] = Path.Combine(bin, tool);
+        }
+
         foreach (KeyValuePair<string, string> variable in environment ?? [])
         {
             all[variable.Key] = variable.Value;
@@ -3877,10 +4066,20 @@ public sealed partial class ReleaseWorkflowTests
         YamlMapping job = Map(Map(Map(root)["jobs"])[name]);
         List<string> keys = Sorted(job.Keys);
         keys.Remove("defaults");
-        Assert.Equal(["env", "needs", "runs-on", "steps", "timeout-minutes"], keys);
+        bool mac = name == "desktop-macos";
+        // 885 AC-1: the macOS job runs in the macos-signing environment, which holds the signing secrets.
+        Assert.Equal(
+            mac
+                ? ["env", "environment", "needs", "runs-on", "steps", "timeout-minutes"]
+                : ["env", "needs", "runs-on", "steps", "timeout-minutes"],
+            keys);
+        if (mac)
+        {
+            Assert.Equal(SigningEnvironment, Scalar(job["environment"]));
+        }
+
         Assert.Equal("release", Scalar(job["needs"]));
         Assert.Equal(runner, Scalar(job["runs-on"]));
-        bool mac = name == "desktop-macos";
         Assert.Equal(
             mac
                 ? ["MACOS_SIGNING=" + SigningVariable, "TAG=" + TagOutput, "VERSION=" + VersionOutput]

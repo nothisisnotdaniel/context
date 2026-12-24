@@ -225,6 +225,23 @@ Read this before you change a workflow, a package or lock file, the strong-name 
     every `develop` push, as the release token is; setting the variable back to `off` (repository admins only)
     quietly ships ad-hoc builds again. Real signing, notarization and the first start under the hardened runtime
     cannot run in `dotnet test`: the first develop run with the switch `on` is the real check.
+    **Environment (job 885):** `desktop-macos` runs with `environment: macos-signing`, so the five secrets live in
+    that GitHub environment, not at repository level, where every workflow can read them. Setup (repository admin,
+    once): Settings, Environments, New environment `macos-signing`, with no required reviewer and no
+    deployment-branch rule (a release-PR run's ref is `refs/pull/<n>/merge`, which a branch rule would refuse). Add
+    the five secrets there under the same names, then delete the repository-level copies, because a repository
+    secret stays readable by every workflow while it exists. The environment keeps the secrets from workflows that
+    do not name it; a branch push can still name it, as it could already read repository secrets. Until they are
+    deleted the job falls back to the repository secrets of the same names, so the workflow works before, during and
+    after the move; a job that names an environment that does not exist yet makes GitHub create it with no rules.
+    `MACOS_SIGNING` stays a repository variable, never an environment variable, so `release` and `desktop-macos`
+    read the same value.
+    **Tool paths:** the signed path calls its tools by absolute path, never by name from `PATH`, so an earlier
+    step cannot shadow them: `SECURITY` (default `/usr/bin/security`) in the signing step, `CODESIGN`
+    (`/usr/bin/codesign`) in `macos-sign.sh`, and `DITTO` (`/usr/bin/ditto`), `XCRUN` (`/usr/bin/xcrun`) and
+    `SPCTL` (`/usr/sbin/spctl`, where macOS keeps it) in `macos-notarize.sh`. Each is `${X:-<path>}`, so it
+    defaults when unset or empty; the tests set all five to their stubs (and put shadowing tools first on `PATH`
+    to show they are not used). The ad-hoc step still calls `codesign` and `ditto` by name.
   - **Pruning:** after a proper release `vX.Y.Z` is published the `Prune old prereleases` step (`continue-on-error`;
     it runs in `publish`, after the publish step) deletes the
     `-develop` prereleases with core <= X.Y.Z and their tags (`.github/scripts/old-prereleases.sh`); proper releases

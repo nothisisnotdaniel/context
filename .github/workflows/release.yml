@@ -65,10 +65,17 @@
 #     notarize it, staples the ticket and zips it (.github/scripts/macos-notarize.sh). Its secrets are
 #     MACOS_CERTIFICATE_P12 (the certificate and key as base64 of the .p12 file), MACOS_CERTIFICATE_PASSWORD
 #     (the .p12 password), NOTARY_KEY_P8 (the text of the App Store Connect API key file), NOTARY_KEY_ID and
-#     NOTARY_ISSUER_ID. Only that one step sees them, and it has no GitHub token. The certificate is imported
-#     into a throwaway keychain under $RUNNER_TEMP that is deleted when the step ends. It fails closed: a
-#     missing secret or a failed stage (import, sign, verify, notarize, staple, assess) fails the job, nothing
-#     is uploaded and nothing falls back to the ad-hoc signature, so the release stays an unpublished draft.
+#     NOTARY_ISSUER_ID. They live in the GitHub environment macos-signing, which only the desktop-macos job names
+#     (environment: macos-signing), so a workflow that does not name it cannot read them once the
+#     repository-level copies are deleted (a branch push can still name it). Only that one step sees them, and it
+#     has no GitHub token. The certificate is imported into a throwaway keychain under $RUNNER_TEMP that is
+#     deleted when the step ends. It fails closed: a missing secret or a failed stage (import, sign, verify,
+#     notarize, staple, assess) fails the job, nothing is uploaded and nothing falls back to the ad-hoc
+#     signature, so the release stays an unpublished draft.
+#   - The signed path calls its tools by absolute path, never by name from PATH, so an earlier step cannot shadow
+#     them: SECURITY (default /usr/bin/security) in that step, CODESIGN (/usr/bin/codesign) in macos-sign.sh,
+#     DITTO (/usr/bin/ditto), XCRUN (/usr/bin/xcrun) and SPCTL (/usr/sbin/spctl) in macos-notarize.sh. The
+#     ad-hoc path is unchanged.
 #   - The asset names are the same either way, and the release notes header
 #     (.github/scripts/release-notes.sh) says which kind of macOS build it is.
 #   - github.token is the only credential every other step has. The updater checks no signature: an update
@@ -339,6 +346,8 @@ jobs:
     needs: release
     runs-on: macos-latest
     timeout-minutes: 60
+    # The signing secrets live in this environment, not at repository level (docs/release.md, Signing).
+    environment: macos-signing
     # The release job's outputs and the signing switch reach the scripts only as environment variables.
     env:
       VERSION: ${{ needs.release.outputs.version }}
@@ -416,6 +425,9 @@ jobs:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
+          # security by absolute path, never by name from PATH, so an earlier step cannot shadow it. The tests set
+          # SECURITY (and CODESIGN, XCRUN, SPCTL, DITTO for the two scripts) to their stubs.
+          SECURITY="${SECURITY:-/usr/bin/security}"
           # Every secret must be there before any tool is called. Only the name is printed, never a value.
           # ${!NAME-} is bash's indirect expansion: this step needs bash, the macOS runner's default shell.
           for NAME in MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD NOTARY_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER_ID; do
@@ -434,7 +446,7 @@ jobs:
           P12="$WORK/certificate.p12"
           P8="$WORK/notary-key.p8"
           cleanup() {
-            security delete-keychain "$KEYCHAIN" > /dev/null 2>&1 || true
+            "$SECURITY" delete-keychain "$KEYCHAIN" > /dev/null 2>&1 || true
             rm -rf "$WORK"
           }
           trap cleanup EXIT
@@ -452,13 +464,13 @@ jobs:
               [ "${#KEYCHAIN_PASSWORD}" -eq 48 ] &&
               printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$P12" &&
               printf '%s\n' "$NOTARY_KEY_P8" > "$P8" &&
-              security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN" &&
-              security set-keychain-settings -lut 21600 "$KEYCHAIN" &&
-              security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN" &&
-              security import "$P12" -k "$KEYCHAIN" -f pkcs12 -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign > /dev/null &&
-              security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null &&
-              security list-keychains -d user -s "$KEYCHAIN" &&
-              IDENTITIES="$(security find-identity -v -p codesigning "$KEYCHAIN")"
+              "$SECURITY" create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN" &&
+              "$SECURITY" set-keychain-settings -lut 21600 "$KEYCHAIN" &&
+              "$SECURITY" unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN" &&
+              "$SECURITY" import "$P12" -k "$KEYCHAIN" -f pkcs12 -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign > /dev/null &&
+              "$SECURITY" set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null &&
+              "$SECURITY" list-keychains -d user -s "$KEYCHAIN" &&
+              IDENTITIES="$("$SECURITY" find-identity -v -p codesigning "$KEYCHAIN")"
           }
           import_certificate || fail import
           # Exactly one Developer ID Application identity, named by its SHA-1 hash from here on.
