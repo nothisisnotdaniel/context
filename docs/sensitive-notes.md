@@ -32,8 +32,8 @@ Read this before you touch sensitive (sealed) notes: the file format, the keys, 
     that is zeroed afterwards, returns only true or false and never throws). Every other failure is one
     `SealedNoteException` without a text. Key bytes are zeroed with `CryptographicOperations.ZeroMemory` after use.
     The sealed text is the note as a plain file would hold it (a leading U+FEFF stands for a byte order mark, line
-    endings are kept); only valid UTF-8 notes can be marked. No
-    private key, password or plain text is ever written to the data folder.
+    endings are kept); only valid UTF-8 notes can be marked. No private key, password or plain text is ever written to the data
+    folder.
   - **Keys (`IKeyStore`):** `Supported`, `MachinePublicKey()`, `RecoveryPublicKey()` (SubjectPublicKeyInfo, `null`
     when absent; read from the OS store, never from the data folder, so a planted file can't add a recipient),
     `CreateMachineKey()`, `StoreRecoveryPublicKey(spki)`, `MachineKeyDetails()` (public data for the settings page:
@@ -73,8 +73,8 @@ Read this before you touch sensitive (sealed) notes: the file format, the keys, 
     creates the machine key and stores the file's recovery public key when missing, and adds a machine wrap to each
     opened note that has none, written from the trial bytes only while the note is still that version; an opened
     note that already has a machine wrap is counted and never rewritten. Done `Restored <n> of <m> notes.`, plus
-    ` <m-n> can't be opened with this recovery file.` when n < m; zero `Agree` calls). `SaveNote` on a sensitive note re-seals with a new note key (zero `Agree`
-    calls, same changed-on-disk check, never a `.md` or a plain temp file); `RenameNote` seals the open text under the
+    ` <m-n> can't be opened with this recovery file.` when n < m; zero `Agree` calls). `SaveNote` on a sensitive note re-seals with a new note key (zero
+    `Agree` calls, same changed-on-disk check, never a `.md` or a plain temp file); `RenameNote` seals the open text under the
     new name and then removes the old file through `DeleteSensitive` (only while the note is open, else `Unlock <name>
     first.`); `DeleteNote` removes a `.ctxs` through `DeleteSensitive` (locked or open, zero `Agree` calls);
     `OpenExternally` refuses a sensitive note. Results hold fixed texts only, never a key, a password or an exception
