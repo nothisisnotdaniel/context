@@ -273,6 +273,60 @@ public sealed class SensitiveActionsTests : IDisposable
         Assert.Equal(11, "elevenchars".Length);
     }
 
+    // 887 AC-1 / AC-5: an empty or all-blank password is refused first, even at 12 or more characters; nothing is written.
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\t\t")]
+    [InlineData("            ")]
+    [InlineData(" \t  \t \t\t   \t  ")]
+    public async Task SetUpSensitive_BlankPassword_RefusedAndWritesNothing(string password)
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = FileSnapshot.Take(Parent(), "Context/" + TagIndex.FileName);
+        byte[]? recovery = data.Keys.RecoveryPublicKey();
+
+        ActionResult result = await data.Actions!.SetUpSensitive(password, data.RecoveryPath);
+
+        Assert.Equal(ActionKind.Refused, result.Kind);
+        Assert.Equal(ActionReason.Invalid, result.Reason);
+        Assert.Equal("Enter a recovery password. A password of only spaces can't be used.", result.Text);
+        Assert.Equal(DesktopActions.PasswordBlankText, result.Text);
+        Assert.Equal(before, FileSnapshot.Take(Parent(), "Context/" + TagIndex.FileName));
+        Assert.False(File.Exists(data.RecoveryPath));
+        Assert.Equal(0, data.Keys.MachineKeysCreated);
+        Assert.Equal(recovery, data.Keys.RecoveryPublicKey());
+        if (password.Length > 1)
+        {
+            Assert.DoesNotContain(password, result.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    // 887 AC-3 / AC-7: spaces at the ends of a password are kept as typed, for the 12-character minimum too.
+    [Theory]
+    [InlineData("  long enough password\t", "long enough password")]
+    [InlineData("  elevenchars ", "elevenchars")]
+    public async Task SetUpThenRestore_PasswordWithSpacesAtItsEnds_Works(string password, string trimmed)
+    {
+        Assert.Equal(password.Trim(), trimmed);
+        data.WriteNote("Plan", "plan text\n");
+        await data.RefreshAsync();
+        ActionResult setup = await data.Actions!.SetUpSensitive(password, data.RecoveryPath);
+        Assert.Equal((ActionKind.Done, DesktopActions.RecoverySavedText), (setup.Kind, setup.Text));
+        await data.Actions.MarkSensitive("Plan", new Confirmation());
+        data.Keys.LoseMachineKey();
+
+        ActionResult wrong = await data.Actions.RestoreFromRecovery(data.RecoveryPath, trimmed);
+        Assert.Equal((ActionKind.Failed, "Can't read that recovery file."), (wrong.Kind, wrong.Text));
+        Assert.Null(data.Keys.MachinePublicKey());
+
+        ActionResult result = await data.Actions.RestoreFromRecovery(data.RecoveryPath, password);
+
+        Assert.Equal((ActionKind.Done, "Restored 1 of 1 notes."), (result.Kind, result.Text));
+        Assert.Equal("plan text\n", (await data.State!.ReadSensitive("Plan"))!.Text);
+    }
+
     // AC-4: when the key store fails, no recovery file is left behind that protects nothing.
     [Theory]
     [InlineData(true)]
@@ -772,6 +826,56 @@ public sealed class SensitiveActionsTests : IDisposable
         Assert.Equal(1, data.Keys.MachineKeysCreated);
         Assert.Null(data.Keys.MachinePublicKey());
         Assert.DoesNotContain(password, result.ToString(), StringComparison.Ordinal);
+    }
+
+    // 887 AC-2 / AC-5: a recovery file sealed earlier with 12 spaces (set-up allowed it before 887) still opens.
+    [Fact]
+    public async Task RestoreFromRecovery_BlankPasswordOfAnOldFile_Opens()
+    {
+        string blank = new string(' ', 12);
+        Directory.CreateDirectory(data.Root);
+        File.WriteAllBytes(data.RecoveryPath, RecoveryFile.Create(blank, out byte[] recoveryPublic));
+        SealedRecipient[] recipients = [new SealedRecipient(SealedRecipient.Recovery, recoveryPublic)];
+        File.WriteAllBytes(
+            Path.Combine(data.Root, "Plan" + NoteStore.SensitiveExtension), SealedNote.Seal("Plan", "plan text\n", recipients));
+        data.Keys.LoseMachineKey();
+        data.Keys.LoseRecoveryKey();
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.RestoreFromRecovery(data.RecoveryPath, blank);
+
+        Assert.Equal((ActionKind.Done, "Restored 1 of 1 notes."), (result.Kind, result.Text));
+        Assert.NotEqual(DesktopActions.PasswordBlankText, result.Text);
+        Assert.Equal("plan text\n", (await data.State!.ReadSensitive("Plan"))!.Text);
+        Assert.Equal(recoveryPublic, data.Keys.RecoveryPublicKey());
+        Assert.DoesNotContain(blank, result.ToString(), StringComparison.Ordinal);
+    }
+
+    // 887 AC-2 / AC-5: restore has no blank check; a blank password is tried as typed and fails on a file sealed
+    // with another password, changing nothing.
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("\t \t")]
+    public async Task RestoreFromRecovery_BlankPassword_TriedAsTyped(string password)
+    {
+        data.WriteNote("Plan", "plan text\n");
+        await data.RefreshAsync();
+        await data.Actions!.SetUpSensitive(Password, data.RecoveryPath);
+        await data.Actions.MarkSensitive("Plan", new Confirmation());
+        data.Keys.LoseMachineKey();
+        SortedDictionary<string, string> before = FileSnapshot.Take(Parent(), "Context/" + TagIndex.FileName);
+
+        ActionResult result = await data.Actions.RestoreFromRecovery(data.RecoveryPath, password);
+
+        Assert.Equal((ActionKind.Failed, "Can't read that recovery file."), (result.Kind, result.Text));
+        Assert.NotEqual(DesktopActions.PasswordBlankText, result.Text);
+        Assert.Equal(before, FileSnapshot.Take(Parent(), "Context/" + TagIndex.FileName));
+        Assert.Null(data.Keys.MachinePublicKey());
+        if (password.Length > 1)
+        {
+            Assert.DoesNotContain(password, result.ToString(), StringComparison.Ordinal);
+        }
     }
 
     // 883 AC-1 / AC-6 / AC-12: a recovery file of another recovery key is refused before anything is read or stored.
