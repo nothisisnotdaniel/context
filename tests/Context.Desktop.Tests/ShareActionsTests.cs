@@ -44,6 +44,65 @@ public sealed class ShareActionsTests : IDisposable
         Assert.Equal(builds, data.State.Builds);
     }
 
+    // 910 AC-3, AC-9: one 9 MiB image written three times: the third occurrence would go over the 25 MiB total, so it
+    // is left out and the Done line says so in the singular.
+    [Fact]
+    public async Task ShareNote_OneImageOverTotalCap_SaysOneLeftOut()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        AttachmentAdd added = new NoteAttachments(new NoteStore(data.Root)).Add("Plan", "big.png", NinePng(1));
+        File.AppendAllText(
+            Path.Combine(data.Root, "Plan.md"),
+            $"\n![a]({added.Src})\n\n![b]({added.Src})\n\n![c]({added.Src})\n");
+        string target = data.Outside("Plan.html");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ShareNote("plan", target, leaveOutPrivate: true);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal(DesktopActions.SharedText("Plan", target, 1), result.Text);
+        Assert.Equal($"Shared Plan as HTML: {target} (1 image left out: over 25 MB in total)", result.Text);
+        string html = File.ReadAllText(target, Encoding.UTF8);
+        Assert.Contains("<img alt=\"a\"", html, StringComparison.Ordinal);
+        Assert.Contains("<img alt=\"b\"", html, StringComparison.Ordinal);
+        Assert.Contains("[image: c]", html, StringComparison.Ordinal);
+    }
+
+    // 910 AC-3: two 9 MiB attachments plus the first twice more (four occurrences, 36 MiB): two are left out, and the
+    // Done line counts them in the plural; with none left out the line is the plain one.
+    [Fact]
+    public async Task ShareNote_TwoImagesOverTotalCap_SaysCount()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        NoteAttachments attachments = new NoteAttachments(new NoteStore(data.Root));
+        AttachmentAdd first = attachments.Add("Plan", "one.png", NinePng(1));
+        AttachmentAdd second = attachments.Add("Plan", "two.png", NinePng(2));
+        File.AppendAllText(
+            Path.Combine(data.Root, "Plan.md"),
+            $"\n![a]({first.Src})\n\n![b]({second.Src})\n\n![c]({first.Src})\n\n![d]({first.Src})\n");
+        string target = data.Outside("Plan.html");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ShareNote("plan", target, leaveOutPrivate: true);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal($"Shared Plan as HTML: {target} (2 images left out: over 25 MB in total)", result.Text);
+        Assert.Equal(DesktopActions.SharedText("Plan", target, 2), result.Text);
+        Assert.Equal($"Shared Plan as HTML: {target}", DesktopActions.SharedText("Plan", target, 0));
+        string html = File.ReadAllText(target, Encoding.UTF8);
+        Assert.Contains("[image: c]", html, StringComparison.Ordinal);
+        Assert.Contains("[image: d]", html, StringComparison.Ordinal);
+    }
+
+    // A 9 MiB PNG (signature first); marker makes two of them differ.
+    private static byte[] NinePng(byte marker)
+    {
+        byte[] bytes = new byte[9 * 1024 * 1024];
+        Png.AsSpan(0, 8).CopyTo(bytes);
+        bytes[8] = marker;
+        return bytes;
+    }
+
     // AC-8: without leaving out, the #private line is kept as text.
     [Fact]
     public async Task ShareNote_KeepPrivate_KeepsLine()
