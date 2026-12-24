@@ -554,6 +554,59 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Equal([parent], probed);
     }
 
+    // 876 AC-6: a name that is missing or has no ASCII letter can't be probed, so it answers true.
+    [Fact]
+    public void NameIgnoresCase_MissingOrNoLetter_IsTrue()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllBytes(Path.Combine(root, "123"), [1]);
+
+        Assert.True(NoteStore.NameIgnoresCase(root, "missing.md"));
+        Assert.True(NoteStore.NameIgnoresCase(root, "123"));
+    }
+
+    // 876 AC-6: when the check throws (no folder, an invalid or over-long name) it answers true.
+    [Fact]
+    public void NameIgnoresCase_CheckFails_IsTrue()
+    {
+        Directory.CreateDirectory(root);
+
+        Assert.True(NoteStore.NameIgnoresCase(null!, "plan.md"));
+        Assert.True(NoteStore.NameIgnoresCase(root, "pl\0an.md"));
+        Assert.True(NoteStore.NameIgnoresCase(root, new string('a', 5000) + ".md"));
+    }
+
+    // 876 AC-6: for an existing file and an existing folder the probe agrees with the file system in that folder.
+    [Fact]
+    public void NameIgnoresCase_FileAndFolder_AgreeWithFileSystem()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllBytes(Path.Combine(root, "plan.md"), [1]);
+        Directory.CreateDirectory(Path.Combine(root, "Work"));
+
+        Assert.Equal(File.Exists(Path.Combine(root, "Plan.md")), NoteStore.NameIgnoresCase(root, "plan.md"));
+        Assert.Equal(Directory.Exists(Path.Combine(root, "work")), NoteStore.NameIgnoresCase(root, "Work"));
+    }
+
+    // 876 AC-6: on a case-sensitive folder, plan.md alone and plan.md next to Plan.md both answer false. A temp disk
+    // that ignores case can't hold both, so the second half returns early there.
+    [Fact]
+    public void NameIgnoresCase_CaseSensitiveFolder_IsFalse()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllBytes(Path.Combine(root, "plan.md"), [1]);
+        if (NoteStore.NameIgnoresCase(root, "plan.md"))
+        {
+            Assert.True(File.Exists(Path.Combine(root, "Plan.md")));
+            return;
+        }
+
+        File.WriteAllBytes(Path.Combine(root, "Plan.md"), [2]);
+
+        Assert.False(NoteStore.NameIgnoresCase(root, "plan.md"));
+        Assert.False(NoteStore.NameIgnoresCase(root, "Plan.md"));
+    }
+
     // 298 AC-1 / AC-2: the temp name stays short for any valid title and keeps short titles whole.
     [Theory]
     [InlineData("Shopping list")]

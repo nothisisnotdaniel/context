@@ -1243,10 +1243,45 @@ internal sealed class NoteStore
 
     /// <summary>
     /// True when the file system holding <paramref name="path"/> ignores case, probed like <see cref="IgnoresCase"/>
-    /// without a store (any doubt answers true). <c>NoteHistory</c> uses it to treat a case variant of a note's stem
-    /// as the same history owner.
+    /// without a store (any doubt answers true). <c>GraphRegistry</c> uses it to compare graph roots; the note
+    /// history asks <see cref="NameIgnoresCase"/>, which probes inside the notes folder instead.
     /// </summary>
     internal static bool FolderIgnoresCase(string path) => ProbeIgnoresCase(path, DefaultSameEntry);
+
+    /// <summary>
+    /// Job 876: true when the folder <paramref name="folder"/> ignores case for its entry <paramref name="name"/>
+    /// (a file or a folder). It flips the case of the name's first ASCII letter (the extension's letters count) and
+    /// asks whether both spellings name one entry, so it tests the folder's own rule, not its parent's. Any doubt
+    /// answers true: no ASCII letter, <c>&lt;folder&gt;/&lt;name&gt;</c> missing, or an IO, access, argument,
+    /// not-supported or security error.
+    /// </summary>
+    internal static bool NameIgnoresCase(string folder, string name)
+    {
+        try
+        {
+            int at = name.AsSpan().IndexOfAny(AsciiLetters);
+            if (at < 0)
+            {
+                return true;
+            }
+
+            string original = Path.Combine(folder, name);
+            if (!File.Exists(original) && !Directory.Exists(original))
+            {
+                return true;
+            }
+
+            char letter = name[at];
+            char flippedLetter = char.IsAsciiLetterUpper(letter) ? char.ToLowerInvariant(letter) : char.ToUpperInvariant(letter);
+            string flipped = Path.Combine(folder, string.Concat(name.AsSpan(0, at), [flippedLetter], name.AsSpan(at + 1)));
+            return DefaultSameEntry(original, flipped);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            return true;
+        }
+    }
 
     // Flips the case of one ASCII letter in the deepest existing folder of the path (or the nearest folder above it
     // with a letter) and asks sameEntry whether both spellings name one entry. When it can't tell (no letter to flip,
@@ -1289,11 +1324,11 @@ internal sealed class NoteStore
     private static readonly System.Buffers.SearchValues<char> AsciiLetters =
         System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
 
-    // The flipped spelling names the same folder when it exists, resolves to the same real path (ignoring case) and
-    // the folder above does not list both spellings as separate entries.
+    // The flipped spelling names the same entry (a folder, or a file for NameIgnoresCase) when it exists, resolves to
+    // the same real path (ignoring case) and the folder above does not list both spellings as separate entries.
     private static bool DefaultSameEntry(string original, string flipped)
     {
-        if (!Directory.Exists(flipped))
+        if (!Directory.Exists(flipped) && !File.Exists(flipped))
         {
             return false;
         }
