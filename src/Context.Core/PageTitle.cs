@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -12,9 +13,63 @@ internal interface IPageTitleSource
 }
 
 /// <summary>
-/// Reads the <c>&lt;title&gt;</c> of a web page: one GET without cookies or credentials (the handler is the caller's,
-/// built without them), at most <see cref="MaxBodyBytes"/> of the body read, all within the timeout. The title is plain
-/// text: HTML-decoded, control characters and whitespace runs made one space, trimmed, cut to
+/// Which addresses a page-title fetch never connects to (job 907): loopback, link-local, private, CGNAT, unspecified,
+/// multicast and broadcast. An IPv4-mapped IPv6 address is checked as the IPv4 address it holds.
+/// </summary>
+internal static class TitleAddress
+{
+    /// <summary>
+    /// True for 0.0.0.0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.168/16, 224/4 and 255.255.255.255, and
+    /// for <c>::</c>, <c>::1</c>, fe80::/10, fc00::/7 and ff00::/8; false for every other address.
+    /// </summary>
+    public static bool IsRefused(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        byte[] b = address.GetAddressBytes();
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return b[0] == 0
+                || b[0] == 10
+                || (b[0] == 100 && (b[1] & 0xC0) == 64)
+                || b[0] == 127
+                || (b[0] == 169 && b[1] == 254)
+                || (b[0] == 172 && (b[1] & 0xF0) == 16)
+                || (b[0] == 192 && b[1] == 168)
+                || (b[0] & 0xF0) == 224
+                || (b[0] == 255 && b[1] == 255 && b[2] == 255 && b[3] == 255);
+        }
+
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            bool zeroHead = true;
+            for (int i = 0; i < 15; i++)
+            {
+                if (b[i] != 0)
+                {
+                    zeroHead = false;
+                    break;
+                }
+            }
+
+            return (zeroHead && (b[15] == 0 || b[15] == 1))
+                || (b[0] == 0xFE && (b[1] & 0xC0) == 0x80)
+                || (b[0] & 0xFE) == 0xFC
+                || b[0] == 0xFF;
+        }
+
+        return false;
+    }
+}
+
+/// <summary>
+/// Reads the <c>&lt;title&gt;</c> of a web page: one GET without cookies or credentials (the handler is the caller's;
+/// the app's comes from <see cref="CreateHandler()"/>), at most <see cref="MaxBodyBytes"/> of the body read, at most
+/// <see cref="MaxConcurrent"/> fetches at once, all within the timeout (a wait for a free slot counts in it). The title
+/// is plain text: HTML-decoded, control characters and whitespace runs made one space, trimmed, cut to
 /// <see cref="MaxTitleLength"/>. Every failure gives <c>null</c>; the URL is never logged.
 /// </summary>
 internal sealed class PageTitleFetcher : IPageTitleSource
@@ -27,6 +82,9 @@ internal sealed class PageTitleFetcher : IPageTitleSource
 
     /// <summary>The longest URL that is fetched.</summary>
     public const int MaxUrlLength = 2048;
+
+    /// <summary>The most fetches of one fetcher that run at once; a further one waits for a free slot.</summary>
+    public const int MaxConcurrent = 3;
 
     private static readonly Regex TitleTag = new(
         @"<title\b[^>]*>(.*?)</title\s*>",
@@ -42,6 +100,7 @@ internal sealed class PageTitleFetcher : IPageTitleSource
 
     private readonly HttpClient client;
     private readonly TimeSpan timeout;
+    private readonly SemaphoreSlim slots = new SemaphoreSlim(MaxConcurrent, MaxConcurrent);
 
     public PageTitleFetcher(HttpMessageHandler handler, TimeSpan timeout)
     {
@@ -50,10 +109,74 @@ internal sealed class PageTitleFetcher : IPageTitleSource
     }
 
     /// <summary>
+    /// The app's handler for title fetches (job 907): no cookies, no credentials, never the system proxy, at most 5
+    /// redirects, and a connect step that resolves the host itself and connects only to an address
+    /// <see cref="TitleAddress.IsRefused"/> allows. It runs for the first hop and every redirect hop, on the address
+    /// actually connected to, so DNS rebinding can't slip past it.
+    /// </summary>
+    public static SocketsHttpHandler CreateHandler() =>
+        CreateHandler(endPoint => TitleAddress.IsRefused(endPoint.Address));
+
+    /// <summary><see cref="CreateHandler()"/> with the check <paramref name="refused"/> (tests let one port through).</summary>
+    internal static SocketsHttpHandler CreateHandler(Func<IPEndPoint, bool> refused) =>
+        new SocketsHttpHandler
+        {
+            UseCookies = false,
+            Credentials = null,
+            UseProxy = false,
+            AllowAutoRedirect = true,
+            MaxAutomaticRedirections = 5,
+            ConnectCallback = (context, token) => Connect(context.DnsEndPoint, refused, token),
+        };
+
+    // Every resolved address the check allows, in order; the first that accepts gives the stream. The error texts name
+    // no host or URL.
+    private static async ValueTask<Stream> Connect(
+        DnsEndPoint target, Func<IPEndPoint, bool> refused, CancellationToken token)
+    {
+        string host = target.Host;
+        if (host.Length > 1 && host[0] == '[' && host[^1] == ']')
+        {
+            host = host[1..^1];
+        }
+
+        IPAddress[] addresses = IPAddress.TryParse(host, out IPAddress? literal)
+            ? [literal]
+            : await Dns.GetHostAddressesAsync(host, token).ConfigureAwait(false);
+        Exception? last = null;
+        foreach (IPAddress address in addresses)
+        {
+            IPEndPoint endPoint = new IPEndPoint(address, target.Port);
+            if (refused(endPoint))
+            {
+                continue;
+            }
+
+            Socket socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(endPoint, token).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (Exception error)
+            {
+                socket.Dispose();
+                last = error;
+                token.ThrowIfCancellationRequested();
+            }
+        }
+
+        throw last is null
+            ? new HttpRequestException("No allowed address for the page title.")
+            : new HttpRequestException("The page title's address could not be reached.");
+    }
+
+    /// <summary>
     /// The first <c>&lt;title&gt;</c> of the page at <paramref name="url"/>, or <c>null</c>: for a URL that is not an
     /// absolute http(s) address with a host and no user info, a timeout, cancellation, a network error, a non-2xx status,
-    /// a final address that is not http(s), a Content-Type other than HTML, or no non-empty title in the first
-    /// <see cref="MaxBodyBytes"/>. Never throws.
+    /// a final address that is not http(s), a Content-Type other than HTML, no non-empty title in the first
+    /// <see cref="MaxBodyBytes"/>, an address the handler refuses, or no free slot of the <see cref="MaxConcurrent"/>
+    /// before the timeout (the slot is held through the body read). Never throws.
     /// </summary>
     public async Task<string?> FetchAsync(string url, CancellationToken cancellationToken)
     {
@@ -63,10 +186,13 @@ internal sealed class PageTitleFetcher : IPageTitleSource
             return null;
         }
 
+        bool taken = false;
         try
         {
             using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limit.CancelAfter(timeout);
+            await slots.WaitAsync(limit.Token).ConfigureAwait(false);
+            taken = true;
             using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.Accept.ParseAdd("text/html");
             request.Headers.Accept.ParseAdd("application/xhtml+xml");
@@ -92,6 +218,13 @@ internal sealed class PageTitleFetcher : IPageTitleSource
         catch (Exception)
         {
             return null;
+        }
+        finally
+        {
+            if (taken)
+            {
+                slots.Release();
+            }
         }
     }
 
