@@ -50,12 +50,13 @@ internal static class RecentNotes
 
     /// <summary>
     /// True when <paramref name="name"/> could name a note: at most <see cref="NoteStore.MaxNameLength"/> characters and
-    /// every <c>/</c>-separated part a valid title (<see cref="NoteStore.ValidateTitle"/>).
+    /// every <c>/</c>-separated part a valid stored title (<see cref="NoteStore.ValidateStoredTitle"/>, so a note named
+    /// before the invisible-character check stays in the list).
     /// </summary>
     public static bool IsValidName(string name) =>
         name.Length > 0
         && name.Length <= NoteStore.MaxNameLength
-        && name.Split('/').All(part => NoteStore.ValidateTitle(part) is null);
+        && name.Split('/').All(part => NoteStore.ValidateStoredTitle(part) is null);
 
     /// <summary>True when <paramref name="name"/> is a subpage at any depth below <paramref name="ancestor"/> (ordinal).</summary>
     internal static bool IsBelow(string name, string ancestor) =>

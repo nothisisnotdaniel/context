@@ -136,6 +136,35 @@ public sealed class InboxTriageTests : IDisposable
         Assert.Equal(expected, InboxTriage.WithSnooze(line, new DateOnly(2026, 11, 5)));
     }
 
+    // Job 897 AC-4/AC-10: Text has every control character (a lone \r, \t, U+0007, DEL, C1) as a space; Line stays as
+    // stored, so the line is found again. Reading the inbox writes nothing.
+    [Fact]
+    public void Items_ControlCharacters_SpacesInText_LineAsStored()
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes("# inbox\n- 2026-10-28 10:00 a\rb\tc\u0007d\u007Fe\u0085f\n");
+        File.WriteAllBytes(InboxPath, bytes);
+
+        InboxItem item = Assert.Single(InboxTriage.Items(store.ReadForEdit(store.List().Single()).Text, Today).Items);
+
+        Assert.Equal("a b c d e f", item.Text);
+        Assert.Equal("- 2026-10-28 10:00 a\rb\tc\u0007d\u007Fe\u0085f", item.Line);
+        Assert.Equal(new DateTime(2026, 10, 28, 10, 0, 0), item.Captured);
+        Assert.Equal(bytes, File.ReadAllBytes(InboxPath));
+    }
+
+    // Job 897 AC-4/AC-10: the snoozed line is written with spaces for control characters, found by its stored text.
+    [Fact]
+    public void Snooze_ControlCharacters_WrittenAsSpaces()
+    {
+        Assert.Equal("- a b c snooze:2026-11-05", InboxTriage.WithSnooze("- a\rb\u0007c snooze:2026-10-01", new DateOnly(2026, 11, 5)));
+        File.WriteAllText(InboxPath, "# inbox\n- a\rb\tc\u0007d\n- next\n");
+
+        TriageResult result = InboxTriage.Snooze(store, "- a\rb\tc\u0007d", new DateOnly(2026, 11, 5));
+
+        Assert.Equal(TriageResult.Done, result);
+        Assert.Equal("# inbox\n- a b c d snooze:2026-11-05\n- next\n", File.ReadAllText(InboxPath));
+    }
+
     // AC-11 and AC-12: the line is rewritten in place; the other lines, CRLF and BOM stay byte-identical.
     [Fact]
     public void Snooze_RewritesInPlace_KeepsEverythingElse()

@@ -174,6 +174,36 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
     }
 
+    // Job 897 AC-7: a mention with an invisible character is no mention in the bundle (normalizePerson) as in
+    // PersonParser; a joined emoji name still is one.
+    [Theory]
+    [InlineData("@[Anna\u200BSchmidt]", false)]
+    [InlineData("@[Anna\u202ESchmidt]", false)]
+    [InlineData("@[Anna\uFEFFSchmidt]", false)]
+    [InlineData("@[Anna\U000E0041]", false)]
+    [InlineData("@[\U0001F469\u200D\U0001F4BB Team]", true)]
+    public void Mentions_InvisibleCharacters_LikeCore(string markdown, bool mention)
+    {
+        string[] core = PersonParser.Parse(markdown).ToArray();
+        using JsonDocument nodes = JsonDocument.Parse(bundle.Call("inlineNodes", markdown));
+        string[] editor = nodes.RootElement.GetProperty("mentions").EnumerateArray().Select(t => t.GetString()!).ToArray();
+
+        Assert.Equal(mention ? 1 : 0, core.Length);
+        Assert.Equal(core, editor);
+    }
+
+    // Job 897 AC-7: lone surrogates too (a fact, so no test name holds one).
+    [Fact]
+    public void Mentions_LoneSurrogate_NoMention()
+    {
+        foreach (string markdown in new[] { "@[An\uD800na]", "@[An\uDC00na]" })
+        {
+            using JsonDocument nodes = JsonDocument.Parse(bundle.Call("inlineNodes", markdown));
+            Assert.Empty(PersonParser.Parse(markdown));
+            Assert.Equal(0, nodes.RootElement.GetProperty("mentions").GetArrayLength());
+        }
+    }
+
     // 609 AC-7: Surname, Firstname mentions are the swapped person in the bundle as in PersonParser, the mention node
     // keeps the raw text, and the fixture round-trips byte for byte.
     [Fact]

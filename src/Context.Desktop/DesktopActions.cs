@@ -1365,9 +1365,10 @@ internal sealed class DesktopActions
     /// Creates the note a clicked <c>[[link]]</c> to a missing note names. The name is the note part of
     /// <paramref name="target"/> (<see cref="NoteLinkParser.Split"/>, so a heading is dropped), trimmed, with one
     /// trailing <c>.md</c> removed (ignoring case), split at <c>/</c> with each segment trimmed (and normalized like
-    /// <see cref="NoteStore.NormalizeTitle"/>). Every segment must pass <see cref="NoteStore.ValidateTitle"/> and the full
-    /// name be at most <see cref="NoteStore.MaxNameLength"/> characters, else Refused/<see cref="ActionReason.Invalid"/>
-    /// with that text; a top-level <c>calendar</c> parent is Refused/<see cref="ActionReason.Invalid"/> and a sensitive
+    /// <see cref="NoteStore.NormalizeTitle"/>). Every segment must pass <see cref="NoteStore.ValidateStoredTitle"/>, every
+    /// segment that names no note yet <see cref="NoteStore.ValidateTitle"/>, and the full name be at most
+    /// <see cref="NoteStore.MaxNameLength"/> characters, else Refused/<see cref="ActionReason.Invalid"/> with that text;
+    /// a top-level <c>calendar</c> parent is Refused/<see cref="ActionReason.Invalid"/> and a sensitive
     /// top-level parent Refused/<see cref="ActionReason.Locked"/>, both with <see cref="NoSubpagesText"/>. None of these
     /// writes anything or asks for a key. Otherwise each missing parent (<c># &lt;title&gt;\n</c>) and then the note
     /// (<c># &lt;title&gt;\n</c>) is created through <see cref="NoteStore.Create"/> and
@@ -5006,11 +5007,12 @@ internal sealed class DesktopActions
             typed = typed[..^3];
         }
 
-        // Each segment is checked on its own, so no "..", "\", ":" or leading "." ever reaches a path.
+        // Each segment is checked on its own, so no "..", "\", ":" or leading "." ever reaches a path. A name already
+        // on disk may hold an invisible character (made before that check); a missing one is checked below.
         string[] segments = typed.Split('/').Select(NoteStore.NormalizeTitle).ToArray();
         foreach (string segment in segments)
         {
-            string? invalid = NoteStore.ValidateTitle(segment);
+            string? invalid = NoteStore.ValidateStoredTitle(segment);
             if (invalid is not null)
             {
                 return Refused(ActionReason.Invalid, invalid);
@@ -5050,6 +5052,21 @@ internal sealed class DesktopActions
                 if (notes.TryFindSensitive(segments[0], out NoteInfo? sealedParent) && sealedParent is not null)
                 {
                     return Refused(ActionReason.Locked, NoSubpagesText(sealedParent.Name));
+                }
+            }
+
+            // Every segment from the first missing one on is a new name, so it must pass ValidateTitle before
+            // anything is written.
+            string? prefix = null;
+            bool missing = false;
+            foreach (string segment in segments)
+            {
+                prefix = prefix is null ? segment : prefix + "/" + segment;
+                missing = missing || !notes.TryFind(prefix, out NoteInfo? _);
+                string? invalid = missing ? NoteStore.ValidateTitle(segment) : null;
+                if (invalid is not null)
+                {
+                    return Refused(ActionReason.Invalid, invalid);
                 }
             }
 

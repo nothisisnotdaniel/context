@@ -174,9 +174,9 @@ marker, any other key (space too) types; blur or leaving the marker closes it. S
 ## Meeting note
 
 **Meeting note:** `MeetingNote` (Core) names the note `Meetings/<title part>/yyyy-MM-dd` (job 220; local start
-date, invariant). `TitlePartFor`: the one-line title with `/ \ : * ? " < > |` and control characters as spaces,
-collapsed, trimmed, cut to `MaxTitlePart` (100) without splitting a surrogate pair, trailing `.md`, dots and spaces
-stripped, then leading dots and spaces; a part `ValidateTitle` still refuses (a Windows-reserved stem) becomes
+date, invariant). `TitlePartFor`: the one-line title with `/ \ : * ? " < > |`, control and (job 897) invisible
+characters as spaces, collapsed, trimmed, cut to `MaxTitlePart` (100) without splitting a surrogate pair, trailing
+`.md`, dots and spaces stripped, then leading dots and spaces; a part `ValidateTitle` still refuses (a Windows-reserved stem) becomes
 `Meeting <part>` (cut and trimmed again), an empty one `Meeting`; always valid and equal to `NormalizeTitle`.
 `LegacyNameFor` keeps the old top-level `yyyy-MM-dd <title>` rule (89-character cut, leading dots kept);
 `IsNoteOf(appointment, name)` is true for either name, ignoring case (the desktop's unsaved-changes checks for

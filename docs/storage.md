@@ -12,6 +12,11 @@ Read this before you change how notes, subpages, templates, attachments or todos
     no leading `.`, at most 100 chars, no Windows reserved name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, also before a dot), no trailing `.` or space) after `NoteStore.NormalizeTitle` trims them and strips any trailing
     `.md` (ignoring case), so the title `x.md` creates `x.md`; typed note names (`note show`, `export`) are only matched against `List()` (as typed first, then with
     one `.md` stripped), never turned into a path. Note text is plain text to both front ends, never parsed as markup.
+    Job 897: `ValidateTitle` also refuses a title with an invisible character (`SafeText.HasInvisible`) with
+    `A note title can't contain invisible characters.`, so every new name (create, rename, a new subpage, a new
+    `[[link]]` note, a mention) is refused. Existing files keep working: listing, templates, attachments, recent
+    notes, moving and the subpage checks use `NoteStore.ValidateStoredTitle` (the same rule without that check), and
+    `Save` checks the invisible rule only when it creates the note.
     Listing (job 275, top level, every child level and `ListSensitive`) enumerates with `MatchCasing.CaseInsensitive`,
     so `Upper.MD`, `Parent/Child.Md` and `Secret.CTXS` are listed on every OS, and leaves out every entry that is a link
     (`NoteStore.IsLink`) or has the `Directory` or `Device` attribute, so a note symlink (for example to

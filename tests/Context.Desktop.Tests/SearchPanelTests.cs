@@ -589,11 +589,11 @@ public sealed class SearchPanelTests : IDisposable
         Assert.EndsWith("<script>x</script>", cut.Find(".search-hits .line").TextContent, StringComparison.Ordinal);
         Assert.DoesNotContain("\u0007", cut.Markup, StringComparison.Ordinal);
 
-        // The name shows bidi controls as placeholders (NoteName); in the type and the line they stay text inside their
-        // own span, which app.css isolates (unicode-bidi: isolate), so they can't reorder the rest of the row.
+        // Job 897: bidi controls are invisible characters, so OneLine shows them as placeholders in the name, the type
+        // and the line alike (each span is still isolated by app.css, unicode-bidi: isolate).
         Assert.Equal("<i>n<i>\uFFFD", cut.Find(".search-hits .note-button").TextContent);
-        Assert.Equal("<b>t</b>\u202E\uFFFD", cut.Find(".search-hits .type").TextContent);
-        Assert.Equal("<img src=x>\u202E", cut.Find(".search-hits .line").ChildNodes[0].TextContent);
+        Assert.Equal("<b>t</b>\uFFFD\uFFFD", cut.Find(".search-hits .type").TextContent);
+        Assert.Equal("<img src=x>\uFFFD", cut.Find(".search-hits .line").ChildNodes[0].TextContent);
     }
 
     // 285 AC-5: ArrowDown in the input focuses the first row; the arrows move the one tab stop, stopping at the last;

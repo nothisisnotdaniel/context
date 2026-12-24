@@ -11,8 +11,8 @@ internal static class WebLink
 
     /// <summary>
     /// True, with the parsed <paramref name="uri"/>, for an absolute <c>http:</c> or <c>https:</c> URL with a host and
-    /// no user info, or a <c>mailto:</c> URL; at most <see cref="MaxLength"/> chars, with no whitespace or control
-    /// character. False for anything else: a relative URL (an attachment link), <c>javascript:</c>, <c>file:</c>,
+    /// no user info, or a <c>mailto:</c> URL; at most <see cref="MaxLength"/> chars, with no whitespace, control or
+    /// invisible character (<see cref="SafeText.IsInvisible"/>). False for anything else: a relative URL (an attachment link), <c>javascript:</c>, <c>file:</c>,
     /// <c>data:</c>, <c>ftp:</c> and every other scheme.
     /// </summary>
     public static bool TryParse(string? href, out Uri uri)
@@ -29,6 +29,12 @@ internal static class WebLink
             {
                 return false;
             }
+        }
+
+        // Invisible characters (zero width, bidi controls, lone surrogates) could make a link look like another.
+        if (SafeText.HasInvisible(href))
+        {
+            return false;
         }
 
         int colon = href.IndexOf(':', StringComparison.Ordinal);

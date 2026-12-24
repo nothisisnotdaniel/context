@@ -147,11 +147,27 @@ public sealed class MeetingNoteTests : IDisposable
         Assert.True(part.Length <= NoteStore.MaxTitleLength);
     }
 
-    // 220 AC-1/AC-2: every name passes ValidateTitle segment by segment and equals its own NormalizeTitle.
+    // Job 897 AC-3/AC-9: every lone surrogate and Format char in the title becomes a space (not only one at the cut),
+    // in the new and the legacy name; a joined emoji stays.
+    [Fact]
+    public void NameFor_InvisibleCharacters_BecomeSpaces()
+    {
+        Assert.Equal("Team sync", MeetingNote.TitlePartFor(Meeting("Team\uD800sync")));
+        Assert.Equal("Team sync", MeetingNote.TitlePartFor(Meeting("Team\uDC00sync")));
+        Assert.Equal("a b c d", MeetingNote.TitlePartFor(Meeting("a\u200Bb\u202Ec\U000E0041d")));
+        Assert.Equal("Team", MeetingNote.TitlePartFor(Meeting("\uFEFFTeam\u00AD")));
+        Assert.Equal("\U0001F469\u200D\U0001F4BB sync", MeetingNote.TitlePartFor(Meeting("\U0001F469\u200D\U0001F4BB sync")));
+        Assert.Equal("2026-11-15 Team sync", MeetingNote.LegacyNameFor(Meeting("Team\uD800sync")));
+        Assert.Equal("2026-11-15 a b", MeetingNote.LegacyNameFor(Meeting("a\u2066b\uDC00")));
+        AssertValidName(MeetingNote.NameFor(Meeting("x\u200By\uD800")));
+    }
+
+    // 220 AC-1/AC-2: every name passes ValidateTitle segment by segment and equals its own NormalizeTitle. Job 897
+    // AC-9: also with U+200B and U+202E among the pieces.
     [Fact]
     public void NameFor_AlwaysValid()
     {
-        string[] pieces = [".", " ", ".md", ".MD", "/", "\\", ":", "*", "?", "\"", "<", ">", "|", "\0", "\u001F", "\u007F", "\n", "a", "CON", "nul", "\U0001F600", "\uD800", "\uDC00", "\t"];
+        string[] pieces = [".", " ", ".md", ".MD", "/", "\\", ":", "*", "?", "\"", "<", ">", "|", "\0", "\u001F", "\u007F", "\n", "a", "CON", "nul", "\U0001F600", "\uD800", "\uDC00", "\t", "\u200B", "\u202E"];
         Random random = new Random(167);
         for (int i = 0; i < 3000; i++)
         {

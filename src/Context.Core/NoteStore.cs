@@ -171,9 +171,20 @@ internal sealed class NoteStore
     /// <c>.</c> or a space, and the part before its first <c>.</c> (trailing spaces removed) must not
     /// be a name Windows reserves (<c>CON</c>, <c>PRN</c>, <c>AUX</c>, <c>NUL</c>, <c>COM1</c>-<c>COM9</c>,
     /// <c>LPT1</c>-<c>LPT9</c>, also with superscript digits), ignoring case. The checks run in that
-    /// order and the first failing one gives the message.
+    /// order and the first failing one gives the message. Right after the control-character check, a title with an
+    /// invisible character (<see cref="SafeText.IsInvisible"/>) is refused too, so a new name can't look like another.
     /// </summary>
-    public static string? ValidateTitle(string title)
+    public static string? ValidateTitle(string title) => CheckTitle(title, refuseInvisible: true);
+
+    /// <summary>
+    /// The checks of <see cref="ValidateTitle"/> without the invisible-character check: for a name that is
+    /// already on disk and is only read or kept (listings, an existing note that is saved, moved or gets subpages), so
+    /// notes made before that check still open. Every new name and every rename goes through
+    /// <see cref="ValidateTitle"/>.
+    /// </summary>
+    public static string? ValidateStoredTitle(string title) => CheckTitle(title, refuseInvisible: false);
+
+    private static string? CheckTitle(string title, bool refuseInvisible)
     {
         if (string.IsNullOrWhiteSpace(title))
         {
@@ -197,6 +208,11 @@ internal sealed class NoteStore
             {
                 return "A note title can't contain / \\ : or control characters.";
             }
+        }
+
+        if (refuseInvisible && SafeText.HasInvisible(title))
+        {
+            return "A note title can't contain invisible characters.";
         }
 
         if (title.EndsWith('.') || title.EndsWith(' '))
@@ -423,7 +439,7 @@ internal sealed class NoteStore
             }
 
             CheckCanHoldSubpages(owner);
-            string? error = ValidateTitle(source.Note.Title);
+            string? error = ValidateStoredTitle(source.Note.Title);
             if (error is not null)
             {
                 throw new ArgumentException(error, nameof(name));
@@ -714,7 +730,7 @@ internal sealed class NoteStore
     /// sorted by title ignoring case, then exactly. The subpages of a note are the <c>*.md</c> files in the folder next
     /// to it whose name equals its title (exact case first, then ignoring case). A folder that is a link or reparse
     /// point, starts with <c>.</c>, is the top-level <c>calendar</c> folder or has no matching note is never read; a
-    /// subpage whose title fails <see cref="ValidateTitle"/> or whose full name is over <see cref="MaxNameLength"/> is
+    /// subpage whose title fails <see cref="ValidateStoredTitle"/> or whose full name is over <see cref="MaxNameLength"/> is
     /// left out; at the top level a file whose name starts with <c>.</c> is left out too. A missing root lists as empty
     /// and is not created.
     /// </summary>
@@ -1035,8 +1051,9 @@ internal sealed class NoteStore
 
     /// <summary>
     /// Stores <paramref name="content"/> as the note <paramref name="title"/> (normalized and validated like
-    /// <see cref="Create"/>). An existing note with that name (ignoring case)
-    /// is replaced through a temp file and a move, keeping its file name; otherwise a new file is created.
+    /// <see cref="Create"/>; when it replaces an existing note only <see cref="ValidateStoredTitle"/> applies). An
+    /// existing note with that name (ignoring case) is replaced through a temp file and a move, keeping its file name;
+    /// otherwise a new file is created.
     /// Returns the note and whether it replaced one. Throws <see cref="ArgumentException"/> for an invalid title and
     /// <see cref="NoteExistsException"/> when a sensitive note has that name, also one that appeared just before the
     /// move. With <paramref name="createOnly"/> an existing plain note is never replaced: the move never overwrites
@@ -1046,7 +1063,7 @@ internal sealed class NoteStore
     public (NoteInfo Note, bool Replaced) Save(string title, byte[] content, bool createOnly = false)
     {
         title = NormalizeTitle(title);
-        string? error = ValidateTitle(title);
+        string? error = ValidateStoredTitle(title);
         if (error is not null)
         {
             throw new ArgumentException(error, nameof(title));
@@ -1061,6 +1078,14 @@ internal sealed class NoteStore
         if (createOnly && existing is not null)
         {
             throw new NoteTakenException(existing.Name);
+        }
+
+        // An existing note keeps its name (also one made before the invisible-character check); a new one needs a
+        // valid title.
+        error = existing is null ? ValidateTitle(title) : null;
+        if (error is not null)
+        {
+            throw new ArgumentException(error, nameof(title));
         }
 
         PrivateFile.CreateFolder(root);
@@ -1560,7 +1585,7 @@ internal sealed class NoteStore
             .Select(p => (Title: Path.GetFileNameWithoutExtension(p), Path: p))
             .Where(n => parent is null
                 ? !n.Title.StartsWith('.')
-                : (ValidateTitle(n.Title) is null && parent.Length + 1 + n.Title.Length <= MaxNameLength))
+                : (ValidateStoredTitle(n.Title) is null && parent.Length + 1 + n.Title.Length <= MaxNameLength))
             .OrderBy(n => n.Title, StringComparer.OrdinalIgnoreCase)
             .ThenBy(n => n.Title, StringComparer.Ordinal)
             .ToList();
@@ -1724,7 +1749,7 @@ internal sealed class NoteStore
             throw new ArgumentException("Notes in calendar can't have subpages.");
         }
 
-        if (ValidateTitle(owner.Note.Title) is not null)
+        if (ValidateStoredTitle(owner.Note.Title) is not null)
         {
             throw new ArgumentException($"{owner.Note.Name} can't have subpages.");
         }
