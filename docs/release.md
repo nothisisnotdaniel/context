@@ -230,7 +230,8 @@ Read this before you change a workflow, a package or lock file, the strong-name 
     once): Settings, Environments, New environment `macos-signing`, with no required reviewer and no
     deployment-branch rule (a release-PR run's ref is `refs/pull/<n>/merge`, which a branch rule would refuse). Add
     the five secrets there under the same names, then delete the repository-level copies, because a repository
-    secret stays readable by every workflow while it exists. Until they are deleted the job falls back to the
+    secret stays readable by every workflow while it exists. The environment keeps the secrets from workflows that
+    do not name it; a branch push can still name it, as it could already read repository secrets. Until they are deleted the job falls back to the
     repository secrets of the same names, so the workflow works before, during and after the move; a job that
     names an environment that does not exist yet makes GitHub create it with no rules. `MACOS_SIGNING` stays a
     repository variable, never an environment variable, so `release` and `desktop-macos` read the same value.
