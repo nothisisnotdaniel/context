@@ -185,19 +185,24 @@ public sealed class WebLinkBundleTests : IClassFixture<EditorBundle>
     // Job 897 AC-11: webHref refuses every BMP char .NET classes as Format except U+200D, the same rule as
     // SafeText.IsInvisible.
     [Fact]
-    public void WebHref_EveryBmpFormatChar_RefusedLikeSafeText()
+    public void WebHref_EveryFormatChar_RefusedLikeSafeText()
     {
         List<string> wrong = [];
-        for (int code = 0; code <= 0xFFFF; code++)
+        for (int code = 0; code <= 0x10FFFF; code++)
         {
-            char c = (char)code;
-            if (char.IsSurrogate(c) || char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format)
+            if (code is >= 0xD800 and <= 0xDFFF)
             {
                 continue;
             }
 
-            string expected = c == '\u200D' ? "true" : "false";
-            Assert.Equal(c != '\u200D', SafeText.IsInvisible(c.ToString(), 0));
+            string c = char.ConvertFromUtf32(code);
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(code) != System.Globalization.UnicodeCategory.Format)
+            {
+                continue;
+            }
+
+            string expected = code == 0x200D ? "true" : "false";
+            Assert.Equal(code != 0x200D, SafeText.IsInvisible(c, 0));
             if (bundle.Call("webHref", "https://a.b/x" + c) != expected)
             {
                 wrong.Add($"U+{code:X4}");

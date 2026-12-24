@@ -252,7 +252,8 @@ internal static class MeetingNote
     /// The title part of the name, one segment: the one-line cleaned title with each <c>/ \ : * ? " &lt; &gt; |</c>,
     /// control and invisible character (<see cref="SafeText.IsInvisible"/>) turned into a space, whitespace runs
     /// collapsed, trimmed, cut to <see cref="MaxTitlePart"/> characters (never inside a surrogate pair), trailing
-    /// <c>.md</c>, dots and spaces removed until none is left, then leading dots and spaces removed. A part that still fails <see cref="NoteStore.ValidateTitle"/> (a
+    /// <c>.md</c>, dots and spaces removed until none is left, then leading dots and spaces removed.
+    /// A part that still fails <see cref="NoteStore.ValidateTitle"/> (a
     /// Windows-reserved stem) becomes <c>Meeting &lt;part&gt;</c>, cut and trimmed again; an empty one is
     /// <see cref="FallbackTitle"/>. The result always passes <see cref="NoteStore.ValidateTitle"/> and equals its own
     /// <see cref="NoteStore.NormalizeTitle"/>.

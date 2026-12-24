@@ -1364,7 +1364,8 @@ internal sealed class DesktopActions
     /// trailing <c>.md</c> removed (ignoring case), split at <c>/</c> with each segment trimmed (and normalized like
     /// <see cref="NoteStore.NormalizeTitle"/>). Every segment must pass <see cref="NoteStore.ValidateStoredTitle"/>, every
     /// segment that names no note yet <see cref="NoteStore.ValidateTitle"/>, and the full name be at most
-    /// <see cref="NoteStore.MaxNameLength"/> characters, else Refused/<see cref="ActionReason.Invalid"/> with that text; a top-level <c>calendar</c> parent is Refused/<see cref="ActionReason.Invalid"/> and a sensitive
+    /// <see cref="NoteStore.MaxNameLength"/> characters, else Refused/<see cref="ActionReason.Invalid"/> with that text;
+    /// a top-level <c>calendar</c> parent is Refused/<see cref="ActionReason.Invalid"/> and a sensitive
     /// top-level parent Refused/<see cref="ActionReason.Locked"/>, both with <see cref="NoSubpagesText"/>. None of these
     /// writes anything or asks for a key. Otherwise each missing parent (<c># &lt;title&gt;\n</c>) and then the note
     /// (<c># &lt;title&gt;\n</c>) is created through <see cref="NoteStore.Create"/> and
