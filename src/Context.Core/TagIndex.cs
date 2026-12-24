@@ -336,8 +336,10 @@ internal sealed class TagIndex
     /// 23: todos in Logseq notation (job 602): note todos are <c>- GLATER</c> / <c>- GNOW</c> lines, done ones
     /// <c>- GDONE</c>; the old boxes are no longer read.
     /// 24: the sub-bullets under an open note todo (job 675, <c>note_todo_children</c>).
+    /// 25: a mention with an invisible character (<see cref="SafeText.IsInvisible"/>) is no mention (job 897,
+    /// <c>note_people</c>).
     /// </summary>
-    public const int ParserVersion = 24;
+    public const int ParserVersion = 25;
 
     /// <summary>
     /// How long opening <c>context.db</c> and starting <see cref="Sync"/>'s write transaction wait while another

@@ -120,5 +120,30 @@ public sealed class WebLinkActionsTests : IDisposable
         Assert.Equal("mailto", uri.Scheme);
     }
 
+    // Job 897 AC-5/AC-11: a link with an invisible character is refused (C# side), a joined emoji is still accepted.
+    [Fact]
+    public void TryParse_InvisibleCharacters_Refused()
+    {
+        Assert.False(WebLink.TryParse("https://exa\u200Bmple.com", out _));
+        Assert.False(WebLink.TryParse("https://a.b/\u202Ex", out _));
+        Assert.False(WebLink.TryParse("https://a.b/\uD800x", out _));
+        Assert.False(WebLink.TryParse("https://a.b/x\uDC00", out _));
+        Assert.False(WebLink.TryParse("https://a.b/\U000E0041", out _));
+        Assert.True(WebLink.TryParse("https://example.com/\U0001F469\u200D\U0001F4BB", out _));
+    }
+
+    // Job 897 AC-5: OpenWebLink refuses it with the fixed text and never launches.
+    [Fact]
+    public async Task OpenWebLink_InvisibleCharacter_RefusedNeverLaunched()
+    {
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.OpenWebLink("https://exa\u200Bmple.com");
+
+        Assert.Equal(ActionKind.Refused, result.Kind);
+        Assert.Equal("Can't open this link.", result.Text);
+        Assert.Empty(data.UrlLauncher.Opened);
+    }
+
     private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 }

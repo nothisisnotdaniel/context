@@ -9,15 +9,17 @@ internal static class DesktopText
     public const string DateFormat = "yyyy-MM-dd";
 
     /// <summary>
-    /// Outside text made safe for one line: <see cref="SafeText.Clean"/>, then every <c>\n</c> becomes a space.
-    /// Blazor still encodes the result when it renders it; this only removes control characters and line breaks.
+    /// Outside text made safe for one line: <see cref="SafeText.Clean"/> (each control and invisible character shows as
+    /// <see cref="SafeText.Placeholder"/>), then every <c>\n</c> becomes a space. Blazor still encodes the result when
+    /// it renders it; this only replaces control and invisible characters and line breaks.
     /// </summary>
     public static string OneLine(string raw) => SafeText.Clean(raw).Replace('\n', ' ');
 
     /// <summary>
-    /// A note's name for the note editor (job 235): <see cref="OneLine"/>, then every bidi embedding, override or
-    /// isolate control (U+202A to U+202E, U+2066 to U+2069) becomes one <see cref="SafeText.Placeholder"/>, so a name
-    /// can't reorder the text shown around it.
+    /// A note's name for the note editor (job 235): <see cref="OneLine"/>, which already shows every bidi embedding,
+    /// override or isolate control (U+202A to U+202E, U+2066 to U+2069, all Format characters) as one
+    /// <see cref="SafeText.Placeholder"/>; the bidi check here stays as a second guard, so a name can't reorder the text
+    /// shown around it.
     /// </summary>
     public static string NoteName(string raw)
     {

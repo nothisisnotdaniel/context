@@ -168,6 +168,50 @@ public sealed class WebLinkBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("false", bundle.Json($"ContextEditor.webHref({Js("https://" + new string('a', 2041))})"));
     }
 
+    // Job 897 AC-5/AC-11: webHref refuses a link with an invisible character (a zero width space, a bidi override, a
+    // lone surrogate) and still accepts a joined emoji. Passed through Jint's SetValue, so a lone surrogate stays one.
+    [Fact]
+    public void WebHref_InvisibleCharacters_Refused()
+    {
+        Assert.Equal("false", bundle.Call("webHref", "https://exa\u200Bmple.com"));
+        Assert.Equal("false", bundle.Call("webHref", "https://a.b/\u202Ex"));
+        Assert.Equal("false", bundle.Call("webHref", "https://a.b/\uD800x"));
+        Assert.Equal("false", bundle.Call("webHref", "https://a.b/x\uDC00"));
+        Assert.Equal("false", bundle.Call("webHref", "https://a.b/\U000E0041"));
+        Assert.Equal("false", bundle.Call("webHref", "https://a.b/\u2028"));
+        Assert.Equal("true", bundle.Call("webHref", "https://example.com/\U0001F469\u200D\U0001F4BB"));
+    }
+
+    // Job 897 AC-11: webHref refuses every BMP char .NET classes as Format except U+200D, the same rule as
+    // SafeText.IsInvisible.
+    [Fact]
+    public void WebHref_EveryFormatChar_RefusedLikeSafeText()
+    {
+        List<string> wrong = [];
+        for (int code = 0; code <= 0x10FFFF; code++)
+        {
+            if (code is >= 0xD800 and <= 0xDFFF)
+            {
+                continue;
+            }
+
+            string c = char.ConvertFromUtf32(code);
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(code) != System.Globalization.UnicodeCategory.Format)
+            {
+                continue;
+            }
+
+            string expected = code == 0x200D ? "true" : "false";
+            Assert.Equal(code != 0x200D, SafeText.IsInvisible(c, 0));
+            if (bundle.Call("webHref", "https://a.b/x" + c) != expected)
+            {
+                wrong.Add($"U+{code:X4}");
+            }
+        }
+
+        Assert.Empty(wrong);
+    }
+
     // AC-6: only the "web" kind makes the page call OnWebLink; everything else stays on OnAttachment.
     [Fact]
     public void Click_OnlyWebCallsOnWebLink()

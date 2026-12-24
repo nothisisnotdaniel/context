@@ -36,7 +36,11 @@ internal sealed record InboxItem
     /// <summary>The whole line as stored, without <c>\r</c> or <c>\n</c>; how the line is found again.</summary>
     public string Line { get; }
 
-    /// <summary>The line's text without <c>- </c>, the capture stamp and a final snooze token. Raw outside text.</summary>
+    /// <summary>
+    /// The line's text without <c>- </c>, the capture stamp and a final snooze token, with every control character
+    /// (<c>char.IsControl</c>: a lone <c>\r</c>, <c>\t</c>, other C0, DEL and C1) as a space, so triage never writes
+    /// one into a note or todo. Otherwise raw outside text.
+    /// </summary>
     public string Text { get; }
 
     /// <summary>The leading capture stamp (<c>yyyy-MM-dd HH:mm</c>), or <c>null</c>.</summary>
@@ -145,7 +149,7 @@ internal static class InboxTriage
             rest = rest[..at];
         }
 
-        return new InboxItem(line, rest, captured, snooze);
+        return new InboxItem(line, SpaceControls(rest), captured, snooze);
     }
 
     /// <summary>True when one line of <paramref name="text"/> (any line ends) is exactly <paramref name="line"/>.</summary>
@@ -153,11 +157,11 @@ internal static class InboxTriage
 
     /// <summary>
     /// <paramref name="line"/> with a final snooze token (if any) replaced by <c> snooze:yyyy-MM-dd</c> for
-    /// <paramref name="until"/>.
+    /// <paramref name="until"/>, and every control character (<c>char.IsControl</c>) as a space.
     /// </summary>
     public static string WithSnooze(string line, DateOnly until)
     {
-        string kept = SnoozeAt(line) is { } at ? line[..at] : line;
+        string kept = SpaceControls(SnoozeAt(line) is { } at ? line[..at] : line);
         return kept + SnoozePrefix + until.ToString(DayFormat, CultureInfo.InvariantCulture);
     }
 
@@ -266,6 +270,10 @@ internal static class InboxTriage
 
         return lines;
     }
+
+    // Every control character of text (a lone \r, \t, other C0, DEL and C1) as a space.
+    private static string SpaceControls(string text) =>
+        text.Any(char.IsControl) ? new string(text.Select(c => char.IsControl(c) ? ' ' : c).ToArray()) : text;
 
     // Where the final " snooze:yyyy-MM-dd" token of text starts (a valid day only), or null.
     private static int? SnoozeAt(string text)

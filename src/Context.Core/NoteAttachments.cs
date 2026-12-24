@@ -254,8 +254,8 @@ internal sealed class NoteAttachments
     /// <summary>
     /// True when <paramref name="name"/> has the shape <see cref="CleanName"/> and the clash rule make:
     /// <c>&lt;stem&gt;.&lt;ext&gt;</c>, the stem 1 to <see cref="MaxStemLength"/> characters of <c>[A-Za-z0-9_-]</c>
-    /// with no leading or trailing <c>-</c> and no <c>--</c>, accepted by <see cref="NoteStore.ValidateTitle"/>, and
-    /// the extension lower-case <c>[a-z0-9]+</c>.
+    /// with no leading or trailing <c>-</c> and no <c>--</c>, accepted by <see cref="NoteStore.ValidateStoredTitle"/>,
+    /// and the extension lower-case <c>[a-z0-9]+</c>.
     /// </summary>
     public static bool IsStoredName(string name)
     {
@@ -289,7 +289,7 @@ internal sealed class NoteAttachments
             }
         }
 
-        return NoteStore.ValidateTitle(stem) is null;
+        return NoteStore.ValidateStoredTitle(stem) is null;
     }
 
     /// <summary>

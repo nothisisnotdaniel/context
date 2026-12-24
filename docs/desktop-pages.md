@@ -682,6 +682,9 @@ are left out and counted, due snoozed lines come first by day, then file order),
 `Note (N)`, `Todo (T)`, `Delegate (W)` (job 243), `Add to note (A)`, `Drop (D)`, `Later (L)`; the keys n/t/w/a/d/l (any case, outside a text
 field, whose keys stop at the field) do the same, 1/2 pick Tomorrow/Next week in the Later form, Esc closes the
 form or the panel, Enter in a field submits, and after every Done the next line shows with the focus on the panel.
+Job 897: an item's text has every control character (a lone `\r`, `\t`, U+0007 and the like) as a space, so the
+shown line, the form prefills and the text a triage action writes (to a note, a todo, a delegated todo, an append,
+a snoozed line) hold spaces; the line in `inbox.md` stays as it is until an action rewrites it.
 Empty: grey `The inbox is empty.` plus ` <n> lines are snoozed.` (` 1 line is snoozed.`); a sensitive inbox: red
 `inbox is sensitive. Nothing to triage.` with no key-store call. The actions are `DesktopActions.TriageToNote`
 (title pre-filled, cut to 100; `# <Title>\n\n<text>\n` via `CreateWithText`), `TriageToTodo` (empty date: today),

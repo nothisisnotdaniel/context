@@ -258,6 +258,24 @@ public sealed class RenameLinkActionsTests : IDisposable
         Assert.Equal(before, Files());
     }
 
+    // Job 897 AC-7: the desktop rename refuses a title with an invisible character with the ValidateTitle text and
+    // writes nothing.
+    [Theory]
+    [InlineData("Anna\u200BSchmidt")]
+    [InlineData("Pro\u202Eject")]
+    public async Task RenameNote_InvisibleCharacter_RefusedAndNothingWritten(string title)
+    {
+        WriteLinkedNotes();
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = Files();
+
+        ActionResult result = await data.Actions!.RenameNote("Plan", title, new Confirmation());
+
+        Assert.Equal((ActionKind.Refused, ActionReason.Invalid), (result.Kind, result.Reason));
+        Assert.Equal("A note title can't contain invisible characters.", result.Text);
+        Assert.Equal(before, Files());
+    }
+
     // AC-6: a link with no change still lets a title with # rename.
     [Fact]
     public async Task RenameNote_HashTitle_NoLinks_Renames()

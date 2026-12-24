@@ -26,6 +26,40 @@ export function isNetWhite(c) { return c !== undefined && (c === "\u0085" || (c 
 // .NET's char.IsControl: U+0000-U+001F and U+007F-U+009F.
 function isControl(c) { const code = c.charCodeAt(0); return code <= 0x1f || (code >= 0x7f && code <= 0x9f); }
 
+// The code points .NET (CharUnicodeInfo.GetUnicodeCategory) classes as Format, as [first, last] ranges.
+const FormatRanges = [
+  [0xad, 0xad], [0x600, 0x605], [0x61c, 0x61c], [0x6dd, 0x6dd], [0x70f, 0x70f], [0x890, 0x891], [0x8e2, 0x8e2],
+  [0x180e, 0x180e], [0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x2064], [0x2066, 0x206f], [0xfeff, 0xfeff],
+  [0xfff9, 0xfffb], [0x110bd, 0x110bd], [0x110cd, 0x110cd], [0x13430, 0x1343f], [0x1bca0, 0x1bca3],
+  [0x1d173, 0x1d17a], [0xe0001, 0xe0001], [0xe0020, 0xe007f],
+];
+
+function isFormat(code) { return FormatRanges.some(([first, last]) => code >= first && code <= last); }
+
+// SafeText.HasInvisible: true when text holds a lone surrogate, U+2028, U+2029 or a Format code point other than
+// U+200D (a whole surrogate pair is one code point; its low half is never judged on its own).
+function hasInvisible(text) {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : -1;
+      if (next < 0xdc00 || next > 0xdfff) {
+        return true;
+      }
+      if (isFormat((code - 0xd800) * 0x400 + (next - 0xdc00) + 0x10000)) {
+        return true;
+      }
+      i++;
+      continue;
+    }
+    if ((code >= 0xdc00 && code <= 0xdfff) || code === 0x2028 || code === 0x2029
+      || (code !== 0x200d && isFormat(code))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // PersonParser.RefusedChars plus the characters NoteStore.ValidateTitle refuses on every OS.
 const PersonRefused = "[<>\"|?*/\\:";
 
@@ -48,8 +82,8 @@ function swapSurname(collapsed) {
 }
 
 // PersonParser.Normalize: trimmed, whitespace runs become one space, "Surname, Firstname" becomes "Firstname Surname";
-// null when it is empty, holds a refused or control character, is over 100 chars, starts with a dot, ends with a dot
-// or is a name Windows reserves.
+// null when it is empty, holds a refused, control or invisible character (hasInvisible), is over 100 chars, starts
+// with a dot, ends with a dot or is a name Windows reserves.
 export function normalizePerson(text) {
   let out = "";
   let pendingSpace = false;
@@ -72,7 +106,8 @@ export function normalizePerson(text) {
     }
   }
   out = swapSurname(out);
-  if (out.length === 0 || out.length > MaxTitleLength || out.startsWith(".") || out.endsWith(".")) {
+  if (out.length === 0 || out.length > MaxTitleLength || out.startsWith(".") || out.endsWith(".")
+    || hasInvisible(out)) {
     return null;
   }
   const dot = out.indexOf(".");
@@ -627,11 +662,11 @@ export function sourceLink(raw) {
 
 /**
  * Job 354: true when href is a web link a Cmd/Ctrl+click may open: http:, https: or mailto: (any case), at most 2048
- * chars, no whitespace or control character. .NET checks it again (WebLink.TryParse).
+ * chars, no whitespace, control or invisible character (hasInvisible). .NET checks it again (WebLink.TryParse).
  */
 export function webHref(href) {
   return typeof href === "string" && href.length > 0 && href.length <= 2048
-    && /^(?:https?|mailto):/i.test(href) && !/[\s\u0000-\u001f\u007f-\u009f]/.test(href);
+    && /^(?:https?|mailto):/i.test(href) && !/[\s\u0000-\u001f\u007f-\u009f]/.test(href) && !hasInvisible(href);
 }
 
 const parser = new MarkdownParser(schema, tokenizer, {

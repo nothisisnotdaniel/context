@@ -113,7 +113,9 @@ from `Snapshot.Notes` (no disk read; `Title` ignoring case, then ordinal), text 
 `New subpage` and `Move` (menu only; the actions themselves don't refuse). `people` and deeper pages keep both.
 Below it the editor's `h2.note-title` shows only the page's own name (the last segment) and its `title` attribute
 holds the full name (job 235); the unreadable and editor-failed lines and the status lines keep the full name. Both
-go through `DesktopText.NoteName` (`OneLine`, then every bidi control U+202A-202E/U+2066-2069 becomes `�`).
+go through `DesktopText.NoteName` (`OneLine`, then every bidi control U+202A-202E/U+2066-2069 becomes `�`); since
+job 897 `OneLine` already shows every invisible character as `�`, and an attribute value field shows its value
+through `NoteName` too.
 The title is 24px and bold (job 697); a daily or meeting note shows its day under the bar as `p.page-subtitle` (see
 **Pages** in [desktop-pages.md](desktop-pages.md)).
 The plain-note menu also has `New subpage` (field `Subpage title`, `Create subpage` /
@@ -405,7 +407,8 @@ a surrogate pair), strips leading/trailing dots and spaces and a trailing `.md`,
 gives up to 3 Todos for sentences (split after `.`/`!`/`?` before whitespace or the line end) starting with
 please/can you/could you/bitte/kannst du/könntest du (then a non-letter), controls removed, cut to 200, plus one
 FollowUp `Reply to <Sender>: <Subject>` (same cleaning, due today + 2) when a body line ends in `?`; deduped by
-kind and text, at most 50 (`MailDigestTests`). `OutlookComSource.RecentMail` reads the Inbox (6) only: `Restrict`
+kind and text, at most 50 (`MailDigestTests`). Job 897: an invisible character in a subject, sender or body
+becomes `�` in every suggestion text and title. `OutlookComSource.RecentMail` reads the Inbox (6) only: `Restrict`
 on `[ReceivedTime]` from the date alone, `Sort("[ReceivedTime]", true)`, `GetFirst`/`GetNext` up to 200; `ReadMail`
 reads `Sensitivity` first and skips private items, then only `Subject`, `SenderName`, `ReceivedTime`,
 `MessageClass` and `Body` cut to `MailDigest.MaxBodyLength` (4000). On = `SettingsStore.ReadMailDigest()`
@@ -453,7 +456,8 @@ placeholder and has the edit `caret`.
 of the link's content (`sig`); `href` is the destination unescaped but not percent-encoded. The serializer
 (`linkSources`) writes an unchanged link run as its `raw`, and a renamed one as `[<new text>](<dest as written>)`
 (`destination(href, title)` for a link without `dest`); reference links stay lossy. `webHref(href)` (1 to 2048 chars,
-`http:`, `https:` or `mailto:`, no whitespace or control char) gates the input rule `webLinkRule` in `view.js` (on the
+`http:`, `https:` or `mailto:`, no whitespace, control or invisible char (job 897: `hasInvisible`, a mirror of
+`SafeText.IsInvisible` with the same Format ranges)) gates the input rule `webLinkRule` in `view.js` (on the
 closing `)`, never in code, never after `!` or `\`; the outer marks carried over), the paste (`paste.js`
 `linkedSlice`: each inline `[text](url)` of a normal paste becomes a link, a plain paste stays text) and clicks
 (`linkClick(doc, pos, mod)`: an attachment PDF on any click `{kind:"attachment"}`, a `webHref` link only with Mod
