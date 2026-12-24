@@ -449,4 +449,27 @@ public sealed class LogseqImportTests : IDisposable
         Assert.Equal("LogseqFailure", new LogseqFailure(LogseqFailureKind.Exists, "n").ToString());
         Assert.Equal("LogseqPlannedNote", new LogseqPlannedNote(LogseqNoteKind.Page, "n", "n", null, null, "f", []).ToString());
     }
+
+    // Job 895 AC-2, AC-6: a graph page with a Windows device name is skipped as not regular; the rest imports.
+    [Fact]
+    public void Import_DeviceNamedPage_SkippedAsNotRegular()
+    {
+        string device = Path.Combine(graph, "pages", "con.md");
+        Write("pages/Fresh.md", "graph fresh\n");
+        try
+        {
+            DeviceFile.Write(device, "device-named\n");
+
+            (LogseqImportPlan plan, LogseqImportResult result) = Run();
+
+            LogseqSkip skip = Assert.Single(plan.Skipped);
+            Assert.Equal((LogseqSkipKind.NotRegular, "pages/con.md"), (skip.Kind, skip.File));
+            Assert.Equal(1, result.Pages);
+            Assert.Equal(["Fresh"], Notes().List().Select(n => n.Name));
+        }
+        finally
+        {
+            DeviceFile.Delete(device);
+        }
+    }
 }

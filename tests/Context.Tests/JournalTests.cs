@@ -562,4 +562,24 @@ public sealed class JournalTests : IDisposable
         Assert.Equal(Name, day.Daily);
         Assert.Equal(notes.ReadForEdit(editor).Text, day.Body);
     }
+
+    // Job 895 AC-2, AC-6: the journal's note listing leaves out a file with a Windows device name.
+    [Fact]
+    public void ListNotes_LeavesOutDeviceNames()
+    {
+        string device = Path.Combine(root, "con.md");
+        try
+        {
+            DeviceFile.Write(device, "device-named");
+            File.WriteAllText(Path.Combine(root, "a.md"), "plain");
+
+            using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(root));
+
+            Assert.Equal(["a"], directory.ListNotes().Select(n => n.Name));
+        }
+        finally
+        {
+            DeviceFile.Delete(device);
+        }
+    }
 }

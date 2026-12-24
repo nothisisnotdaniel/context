@@ -234,4 +234,24 @@ public sealed class JournalDirectoryTests : IDisposable
         Assert.Equal("Existing"u8.ToArray(), File.ReadAllBytes(path));
         Assert.Equal(["Copy.ctxs"], Directory.GetFileSystemEntries(root).Select(Path.GetFileName));
     }
+
+    // Job 895 AC-2, AC-6: the folder listing leaves out a calendar file with a Windows device name.
+    [Fact]
+    public void ReadCalendars_LeavesOutDeviceNames()
+    {
+        string device = Path.Combine(root, "con.ics");
+        try
+        {
+            DeviceFile.Write(device, "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
+            File.WriteAllText(Path.Combine(root, "a.ics"), "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
+
+            using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(root));
+
+            Assert.Equal(["a.ics"], directory.ReadCalendars().Select(c => c.Name));
+        }
+        finally
+        {
+            DeviceFile.Delete(device);
+        }
+    }
 }
