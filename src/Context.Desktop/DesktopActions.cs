@@ -859,8 +859,17 @@ internal sealed class DesktopActions
     /// <summary>The line after an export.</summary>
     public static string ExportedText(string name, string path) => $"Exported {name} to {path}";
 
-    /// <summary>The Done text of <see cref="ShareNote"/> (raw name and path).</summary>
-    public static string SharedText(string name, string path) => $"Shared {name} as HTML: {path}";
+    /// <summary>
+    /// The Done text of <see cref="ShareNote"/> (raw name and path). Job 910: when <paramref name="leftOut"/> images
+    /// were left out over <see cref="NoteHtml.MaxTotalImageBytes"/>, it ends with how many; with none it is the plain
+    /// line.
+    /// </summary>
+    public static string SharedText(string name, string path, int leftOut) => leftOut switch
+    {
+        0 => $"Shared {name} as HTML: {path}",
+        1 => $"Shared {name} as HTML: {path} (1 image left out: over 25 MB in total)",
+        _ => $"Shared {name} as HTML: {path} ({leftOut} images left out: over 25 MB in total)",
+    };
 
     /// <summary>The red line when the export target is already there.</summary>
     public static string ExportExistsText(string path) => $"That file already exists; choose a new name: {path}";
@@ -2270,7 +2279,8 @@ internal sealed class DesktopActions
     /// <summary>
     /// Writes the note <paramref name="name"/> as a self-contained HTML page (<see cref="NoteHtml.Render"/>) to the new
     /// file <paramref name="path"/>, with the path, existence and <see cref="NoteStore.WritePlainCopy"/> rules and texts
-    /// of <see cref="ExportNote"/>. A plain note's image attachments are embedded; with
+    /// of <see cref="ExportNote"/>. A plain note's image attachments are embedded up to
+    /// <see cref="NoteHtml.MaxTotalImageBytes"/> in total, and the Done text says how many were left out over it; with
     /// <paramref name="leaveOutPrivate"/> lines tagged <c>#private</c> are left out. A sensitive note is refused, locked or
     /// open, with <see cref="ExportSensitiveText"/> and without a private-key call: it is never written as plain text.
     /// Changes nothing in the data folder and never refreshes.
@@ -6241,13 +6251,13 @@ internal sealed class DesktopActions
             return Failed(ActionReason.Unreadable, CantReadText(reference.Name));
         }
 
-        string html;
+        SharedPage page;
         try
         {
             NoteInfo found = note;
             NoteReference selected = reference.Resolved(found);
             using NoteFileEdit? edit = selected.BeginEdit();
-            html = NoteHtml.Render(found.Title, ReadPlainCopy(selected, found, edit), src => attachments.TryResolve(selected, src, edit), leaveOutPrivate);
+            page = NoteHtml.Render(found.Title, ReadPlainCopy(selected, found, edit), src => attachments.TryResolve(selected, src, edit), leaveOutPrivate);
             edit?.Verify();
         }
         catch (Exception)
@@ -6255,7 +6265,7 @@ internal sealed class DesktopActions
             return Failed(ActionReason.Unreadable, CantReadText(note.Name));
         }
 
-        return WriteCopy(target, shown, html, SharedText(note.Name, shown));
+        return WriteCopy(target, shown, page.Html, SharedText(note.Name, shown, page.LeftOut));
     }
 
     // Only a regular .md file directly in the note folder: no link or reparse point, no folder, and seekable. A file

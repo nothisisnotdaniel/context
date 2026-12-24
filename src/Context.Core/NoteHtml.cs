@@ -5,14 +5,20 @@ namespace Context;
 /// <summary>
 /// One note as a self-contained HTML page to send to people who don't use Context (job 250). The Markdown is rendered
 /// (headings, paragraphs, lists, task items, quotes, code, emphasis, safe links); tags, <c>[[links]]</c> and
-/// <c>@[mentions]</c> become plain text; image attachments are embedded as <c>data:</c> URLs. Every piece of note
-/// text is HTML-encoded, the page has no script and its CSP allows only inline style and <c>data:</c> images, so it
+/// <c>@[mentions]</c> become plain text; image attachments are embedded as <c>data:</c> URLs, at most
+/// <see cref="MaxTotalImageBytes"/> raw bytes per page (job 910). Every piece of note text is HTML-encoded, the page has no script and its CSP allows only inline style and <c>data:</c> images, so it
 /// makes no request when opened. Never reads a file itself.
 /// </summary>
 internal static class NoteHtml
 {
     /// <summary>The page's Content-Security-Policy.</summary>
     public const string Csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
+
+    /// <summary>
+    /// Job 910: the most raw image bytes one page embeds, summed over every embedded occurrence in render order
+    /// (25 MiB, about 34 MB of base64).
+    /// </summary>
+    public const long MaxTotalImageBytes = 25L * 1024 * 1024;
 
     /// <summary>Deeper emphasis than this is shown as its literal markers, so the work per line stays linear.</summary>
     private const int MaxDepth = 8;
@@ -38,10 +44,13 @@ internal static class NoteHtml
     /// The whole page for the note <paramref name="title"/> with the Markdown <paramref name="text"/>. An image
     /// <c>![alt](.attachments/name)</c> among the first <see cref="NoteAttachments.MaxInlineImages"/>
     /// (<see cref="NoteAttachments.ImageSources"/>) is embedded when <paramref name="resolveImage"/> gives an image for
-    /// its source; any other image shows <c>[image: alt]</c>. With <paramref name="leaveOutPrivate"/> every line with
-    /// the tag <c>private</c> (outside code) is left out first.
+    /// its source and, checked in render order, it still fits within <see cref="MaxTotalImageBytes"/> with the images
+    /// embedded before it (every occurrence counts, a repeated source too); one that would go over the total shows
+    /// <c>[image: alt]</c> and is counted in <see cref="SharedPage.LeftOut"/>, and a later one that fits is still
+    /// embedded. Any other image shows <c>[image: alt]</c> without being counted. With
+    /// <paramref name="leaveOutPrivate"/> every line with the tag <c>private</c> (outside code) is left out first.
     /// </summary>
-    public static string Render(string title, string text, Func<string, ResolvedAttachment?> resolveImage, bool leaveOutPrivate)
+    public static SharedPage Render(string title, string text, Func<string, ResolvedAttachment?> resolveImage, bool leaveOutPrivate)
     {
         string kept = leaveOutPrivate ? LeaveOutPrivate(text) : text;
         Images images = new Images(NoteAttachments.ImageSources(kept), resolveImage);
@@ -54,7 +63,7 @@ internal static class NoteHtml
         html.Append("</title>\n<style>\n").Append(Style).Append("</style>\n</head>\n<body>\n<main>\n");
         new Blocks(Lines(kept), images, html).Render();
         html.Append("</main>\n</body>\n</html>\n");
-        return html.ToString();
+        return new SharedPage(html.ToString(), images.LeftOut);
     }
 
     /// <summary>Appends <paramref name="text"/> with <c>&amp; &lt; &gt; " '</c> encoded and NUL as U+FFFD, for text and attribute values.</summary>
@@ -119,12 +128,14 @@ internal static class NoteHtml
 
     private static bool IsFence(string line) => line.TrimStart().StartsWith(Fence, StringComparison.Ordinal);
 
-    // The resolved images, each source resolved at most once and only when it is one of the allowed ones.
+    // The resolved images, each source resolved at most once and only when it is one of the allowed ones, and the
+    // running total of embedded bytes: every embedded occurrence counts, in render order (job 910).
     private sealed class Images
     {
         private readonly HashSet<string> allowed;
         private readonly Func<string, ResolvedAttachment?> resolve;
         private readonly Dictionary<string, ResolvedAttachment?> cache = new(StringComparer.Ordinal);
+        private long total;
 
         public Images(IReadOnlyList<string> allowed, Func<string, ResolvedAttachment?> resolve)
         {
@@ -145,8 +156,23 @@ internal static class NoteHtml
                 cache[src] = found;
             }
 
-            return found is { IsImage: true } ? found : null;
+            if (found is not { IsImage: true })
+            {
+                return null;
+            }
+
+            if (total + found.Bytes.Length > MaxTotalImageBytes)
+            {
+                LeftOut++;
+                return null;
+            }
+
+            total += found.Bytes.Length;
+            return found;
         }
+
+        // The images that resolved but were left out because they would have gone over MaxTotalImageBytes.
+        public int LeftOut { get; private set; }
     }
 
     // A list being built: its kind, the indentation of its items and the items.
@@ -844,4 +870,26 @@ internal static class NoteHtml
             || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             || url.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase);
     }
+}
+
+/// <summary>Job 910: the page <see cref="NoteHtml.Render"/> built, and how many images it left out over the total cap.</summary>
+internal sealed record SharedPage
+{
+    public SharedPage(string html, int leftOut)
+    {
+        Html = html;
+        LeftOut = leftOut;
+    }
+
+    /// <summary>Returns only the type name, so the page text never leaks through formatting.</summary>
+    public override string ToString() => nameof(SharedPage);
+
+    /// <summary>The whole page.</summary>
+    public string Html { get; }
+
+    /// <summary>
+    /// How many image occurrences were left out because they would have gone over
+    /// <see cref="NoteHtml.MaxTotalImageBytes"/>; images left out for any other reason are not counted.
+    /// </summary>
+    public int LeftOut { get; }
 }
