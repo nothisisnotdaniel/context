@@ -7,7 +7,7 @@ import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText } from "./t
 import { glossaryMatches } from "./glossary.js";
 import { decisionsJson, decisionReferences, applyDecisionEditsText, withFolderLine, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs } from "./decisions.js";
 import { pastedMarkdown, pastedDocJson, titledMarkdown, pastedImagesJson, pastedTypedMarkdown, titledCaret } from "./paste.js";
-import { isMermaidFence, mermaidResultJson, shouldRender } from "./mermaid.js";
+import { isMermaidFence, mermaidResultJson, shouldRender, svgDataUrl, mermaidViewTest, redrawDiagrams } from "./mermaid.js";
 import { tokensJson, languageOptionsJson, withLanguage } from "./highlight.js";
 import { setTheme, themeCss, mermaidTheme } from "./theme.js";
 import { setSidebars, setSplit, splitBox, watchWidth } from "./sidebars.js";
@@ -89,8 +89,15 @@ globalThis.ContextEditor = Object.freeze({
   isMermaidFence,
   mermaidResultJson,
   shouldRender,
-  // Theme (job 341): the root's data-theme, and the pure Mermaid theme rule; job 579: a custom theme's sheet.
-  setTheme,
+  // Job 912: the diagram's data: URL, and the Mermaid node view over a fake document.
+  svgDataUrl,
+  mermaidViewTest,
+  // Theme (job 341): the root's data-theme, and the pure Mermaid theme rule; job 579: a custom theme's sheet. Job 912:
+  // a theme change redraws the drawn diagrams with the matching Mermaid theme.
+  setTheme: (name, overrides) => {
+    setTheme(name, overrides);
+    redrawDiagrams();
+  },
   themeCss,
   mermaidTheme,
   // Sidebars (job 490): the two width variables on the root element, integers in bounds only.

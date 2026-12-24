@@ -47,7 +47,14 @@ bar. `DesktopSourceTests` checks every variable, the 4.5:1 contrasts (3:1 for th
 `color-scheme: inherit`. Each Mermaid render message carries `theme` (`currentMermaidTheme()`:
 `mermaidTheme(dataTheme, prefersDark)`, a pure test hook: `dark` for `data-theme="dark"`, or no `data-theme` and a
 dark system, else `default`, so `cream`, whose diagrams sit on its light cards, too); the frame re-initializes
-Mermaid per render with it, anything but `dark` counting as `default`. Drawn diagrams are not redrawn on a change.
+Mermaid per render with it, anything but `dark` counting as `default`. Job 912: each block remembers the theme of
+its last request; `ContextEditor.setTheme` (after applying the theme) and a `change` of
+`matchMedia("(prefers-color-scheme: dark)")` (one listener, added when the frame is made) call `redrawDiagrams()`,
+which sends a new request for each live block whose text passes `shouldRender` and whose theme differs from
+`currentMermaidTheme()` (a block with a request in flight is redrawn when that reply comes back with an old theme). A
+redraw keeps the old picture and the `drawn` class until the new SVG arrives (no `Drawing diagram…` hint), and the
+swap keeps the `.current-region` scroll top. Light and cream both draw with `default`, so a switch between them sends
+nothing. Test hooks: `svgDataUrl` and `mermaidViewTest(node, view, getPos)` (`MermaidViewBundleTests`).
 Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` is typed first; the key runs
 `editorKeys`, then `baseKeymap`) and `typedAtMarkdown` (`⟦ ⟧` mark the selection, a lone `⟦` the caret),
 `changedCodeBlocksJson`, `tokensJson`, `languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a
