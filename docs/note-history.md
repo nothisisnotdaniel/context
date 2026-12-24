@@ -24,7 +24,9 @@ Read this before you change note versions, the history panel or `NoteHistory` an
   move `.history/<Title>/` along (never over an existing one; moved back when the note move fails); only `DeleteNote`
   passes `removeHistory: true` to `Delete`/`DeleteSensitive`. Each removes both kinds of versions in the shared
   folder unless a note of the other kind with the same stem owns them (a stem that differs only in case counts where
-  the file system ignores case, `NoteStore.FolderIgnoresCase`); a sensitive delete whose former plain
+  the notes folder ignores case, `NoteStore.NameIgnoresCase`: job 876, the probe flips a letter of that case-variant
+  name inside the notes folder, so the folder's own rule counts and not its parent's; it runs at most once per
+  check and answers "ignores case" when it can't tell); a sensitive delete whose former plain
   versions can't go returns Done/`PlainHistoryLeft` (`DeletedPlainHistoryLeftText`), never a plain Done.
   `List()` drops top-level dot-files. Sensitive: a save
   copies the old sealed file byte for byte (zero `Agree`); a rename seals the new file, moves the history (a clash

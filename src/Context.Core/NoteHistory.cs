@@ -72,6 +72,10 @@ internal sealed partial class NoteHistory
         return byTime != 0 ? byTime : a.Sequence.CompareTo(b.Sequence);
     });
 
+    // Job 876: the case probe a test put in place for the calling flow only (and the tasks it starts); null uses
+    // NoteStore.NameIgnoresCase.
+    private static readonly AsyncLocal<Func<string, string, bool>?> TestCaseProbe = new AsyncLocal<Func<string, string, bool>?>();
+
     private readonly NoteStore store;
     private readonly Func<DateTime> utcNow;
 
@@ -325,6 +329,7 @@ internal sealed partial class NoteHistory
     // See RemoveHistory.
     internal static void Remove(string notePath, string? extension)
     {
+        // Checked here and again right before the delete loop below; the second check is intended.
         if (extension != NoteStore.SensitiveExtension)
         {
             RequirePlainOwner(notePath, null);
@@ -418,15 +423,30 @@ internal sealed partial class NoteHistory
     {
         string level = Path.GetDirectoryName(notePath)!;
         string leaf = Path.GetFileName(notePath);
+        CaseRule rule = new CaseRule(level);
         return new DirectoryInfo(level).EnumerateFiles().Where(NoteStore.IsPlainFile)
-            .Any(file => IsOtherOwner(file.Name, leaf, extension, level));
+            .Any(file => IsOtherOwner(file.Name, leaf, extension, rule));
+    }
+
+    /// <summary>
+    /// Job 876 test seam: until the returned scope is disposed, the calling flow (and the tasks it starts) asks
+    /// <paramref name="probe"/> (the notes folder, then the name in it) instead of
+    /// <see cref="NoteStore.NameIgnoresCase"/> whether a name differing from a stem only in case shares its history
+    /// folder. Disposing restores the earlier probe.
+    /// </summary>
+    internal static IDisposable UseCaseProbe(Func<string, string, bool> probe)
+    {
+        Func<string, string, bool>? earlier = TestCaseProbe.Value;
+        TestCaseProbe.Value = probe;
+        return new CaseProbeScope(earlier);
     }
 
     // True when the entry name in level is another note with the extension (ignoring case) whose history folder is the
     // one of the note leaf: the exact stem, or (PR #7 review) one that differs only in case where the file system
     // ignores case, as both name the same .history/<stem> folder there. A name equal to leaf but for case is never
-    // another owner: it is that note itself where case is ignored, and has its own folder where it is not.
-    private static bool IsOtherOwner(string name, string leaf, string extension, string level)
+    // another owner: it is that note itself where case is ignored, and has its own folder where it is not. Job 876:
+    // whether case is ignored is probed inside the notes folder, on that name, once per rule.
+    private static bool IsOtherOwner(string name, string leaf, string extension, CaseRule rule)
     {
         string other = Path.GetFileNameWithoutExtension(name);
         string stem = Path.GetFileNameWithoutExtension(leaf);
@@ -441,7 +461,7 @@ internal sealed partial class NoteHistory
             return true;
         }
 
-        return !string.Equals(name, leaf, StringComparison.OrdinalIgnoreCase) && NoteStore.FolderIgnoresCase(level);
+        return !string.Equals(name, leaf, StringComparison.OrdinalIgnoreCase) && rule.IgnoresCase(name);
     }
 
     // The paths of the plain versions still in the history folder of the note at notePath, found like Versions.
@@ -467,9 +487,57 @@ internal sealed partial class NoteHistory
             ? new DirectoryInfo(level).EnumerateFiles().Where(NoteStore.IsPlainFile).Select(file => file.Name)
             : edit.List(level).Where(entry => !entry.Directory).Select(entry => entry.Name);
         string leaf = Path.GetFileName(notePath);
-        if (names.Any(name => IsOtherOwner(name, leaf, PlainExtension, level)))
+        CaseRule rule = new CaseRule(level);
+        if (names.Any(name => IsOtherOwner(name, leaf, PlainExtension, rule)))
         {
             throw new NoteHistoryException();
+        }
+    }
+
+    // Job 876: the case rule of one notes folder, probed lazily the first time a name needs it (with that name) and
+    // reused for the rest of one HasSameStemNote or RequirePlainOwner call.
+    private sealed class CaseRule
+    {
+        private readonly string level;
+        private bool? ignoresCase;
+
+        public CaseRule(string level)
+        {
+            this.level = level;
+        }
+
+        public bool IgnoresCase(string name)
+        {
+            if (ignoresCase is null)
+            {
+                Func<string, string, bool> probe = TestCaseProbe.Value ?? NoteStore.NameIgnoresCase;
+                ignoresCase = probe(level, name);
+            }
+
+            return ignoresCase.Value;
+        }
+    }
+
+    // Puts back the probe UseCaseProbe found, once.
+    private sealed class CaseProbeScope : IDisposable
+    {
+        private readonly Func<string, string, bool>? earlier;
+        private bool disposed;
+
+        public CaseProbeScope(Func<string, string, bool>? earlier)
+        {
+            this.earlier = earlier;
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            disposed = true;
+            TestCaseProbe.Value = earlier;
         }
     }
 
