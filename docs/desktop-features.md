@@ -444,7 +444,14 @@ escaped by a backslash), unmarked, with the caret between the brackets, so a typ
 caret after it. The transaction carries `linkMeta` (the URL) and `linkTextMeta` (the inserted text); `handlePaste`
 records the range of that text, and `linkTitleTransaction(state, from, to, url, title, text)` applies a title only
 while the range still holds exactly that text unmarked, moving a caret that was inside it to right after the new
-link. With the setting off, a failed fetch, a page without a title or a sensitive note the placeholder stays. Test
+link. With the setting off, a failed fetch, a page without a title or a sensitive note the placeholder stays.
+Job 907: the title fetch never connects to a loopback, link-local, private, CGNAT, unspecified, multicast or
+broadcast address (0.0.0.0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.168/16, 224/4, 255.255.255.255,
+`::`, `::1`, fe80::/10, fc00::/7, ff00::/8, IPv4-mapped forms checked as IPv4; `TitleAddress.IsRefused`), on the
+first hop and every redirect hop, checked on the resolved address it connects to; it ignores the system proxy, and at
+most 3 fetches run at once (`PageTitleFetcher.MaxConcurrent`; a wait for a slot counts in the 3 s). A refused or
+capped fetch looks like a timeout: the placeholder stays, with no message and nothing logged. The check does not stop the
+name lookup: the host name is still sent to the DNS resolver before its addresses are checked. Test
 hooks `pastedTypedMarkdown(text, typed, start, cursor)` (paste, then type at the selection) and `titledCaret(url,
 title)` (the caret's text offset after the title replaced the placeholder); `titledMarkdown` starts from the pasted
 placeholder and has the edit `caret`.
@@ -474,8 +481,9 @@ absent/`text/html`/`application/xhtml+xml`, first `MaxBodyBytes` 256 KiB, declar
 `<title>` HTML-decoded, bidi controls removed, control/whitespace runs one space, cut to 200; user info or a padded URL refused; never
 throws, never logs). `SettingsStore.ReadFetchTitles` (exactly `"paste":{"fetchTitles":true}`, a broken file
 throws) / `SaveFetchTitles` (other keys kept). `DesktopState.FetchTitlesSetting()` (false on error) and
-`PageTitle(url, token)` (null when off, cancelled or no source); `Program.cs` passes its own `SocketsHttpHandler`
-(`UseCookies = false`, no credentials, 5 redirects) with a 3 s timeout. `NoteEditor` handles `LinkPasted` only for a
+`PageTitle(url, token)` (null when off, cancelled or no source); `Program.cs` passes the handler from
+`PageTitleFetcher.CreateHandler()` (`UseCookies = false`, no credentials, `UseProxy = false`, 5 redirects, a
+`ConnectCallback` that drops every address `TitleAddress.IsRefused` refuses) with a 3 s timeout. `NoteEditor` handles `LinkPasted` only for a
 plain mounted note (`LastTitleFetch` for tests) and cancels pending fetches on reload, `ShowSavedAsync` and dispose.
 Settings `h3` `Pasting` (after Outlook): `input.fetch-titles` `Fetch page titles for pasted links`, grey hint;
 `DesktopActions.SetFetchTitles(on)`: accent `Page titles on.`/`Page titles off.`, else red `Can't save
