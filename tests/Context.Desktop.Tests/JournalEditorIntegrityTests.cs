@@ -1370,6 +1370,191 @@ public sealed class JournalEditorIntegrityTests : IDisposable
         Assert.Equal(large, File.ReadAllBytes(copy));
     }
 
+    // Job 878: a note delete reads no attachment, so this source reads each discarded attachment within its limit first,
+    // which marks it verified as an image delete or a move's cleanup does. Everything else goes to the ordinary edit.
+    private sealed class VerifiedAttachments : INoteFileSource
+    {
+        private readonly JournalDirectory directory;
+
+        public VerifiedAttachments(JournalDirectory directory)
+        {
+            this.directory = directory;
+        }
+
+        public FileStream OpenNote(NoteInfo note) => directory.OpenNote(note);
+        public NoteFileEdit BeginEdit(NoteInfo note) => new ReadingEdit(directory.BeginEdit(note));
+
+        private sealed class ReadingEdit : NoteFileEdit
+        {
+            private readonly NoteFileEdit files;
+
+            public ReadingEdit(NoteFileEdit files)
+            {
+                this.files = files;
+            }
+
+            public override IReadOnlyList<NoteFileEntry> List(string folder) => files.List(folder);
+            public override void Expect(string path, bool directory = false) => files.Expect(path, directory);
+            public override byte[] Read(string path, long limit) => files.Read(path, limit);
+            public override byte[] ReadOriginal(string path, long limit, string? ownerPath = null) => files.ReadOriginal(path, limit, ownerPath);
+            public override void RequireResolvedHistory(string folder) => files.RequireResolvedHistory(folder);
+            public override void EnsureFolder(string path) => files.EnsureFolder(path);
+            public override void WriteNew(string path, byte[] bytes) => files.WriteNew(path, bytes);
+            public override void Reserve(string path) => files.Reserve(path);
+            public override void PublishNote(string from, string to, byte[]? rewritten) => files.PublishNote(from, to, rewritten);
+            public override void Relocate(string from, string to, bool directory = false) => files.Relocate(from, to, directory);
+            public override void Discard(string path)
+            {
+                if (Path.GetFileName(Path.GetDirectoryName(path)) == NoteAttachments.FolderName)
+                {
+                    files.Expect(path);
+                    _ = files.Read(path, NoteAttachments.MaxBytes);
+                }
+                files.Discard(path);
+            }
+            public override void Verify() => files.Verify();
+            public override void Commit()
+            {
+                PrepareCommit();
+                files.AfterRetirement(VerifyFinalState);
+                files.OnRollback(VerifyOriginalHistory);
+                files.Commit();
+            }
+            public override void RemoveEmpty(string folder) => files.RemoveEmpty(folder);
+            public override void Dispose() => files.Dispose();
+        }
+    }
+
+    // Another process holds the staged file open and appends to it between the delete's check and its length read.
+    private static void Append(string folder, byte[] bytes)
+    {
+        using FileStream writer = new(Assert.Single(Directory.GetFiles(folder, ".recovery-*")), FileMode.Open, FileAccess.Write,
+            FileShare.ReadWrite | FileShare.Delete);
+        writer.Seek(0, SeekOrigin.End);
+        writer.Write(bytes);
+        writer.Flush();
+    }
+
+    // Job 878: a verified attachment that grows past its read limit after the check refuses the delete before anything is
+    // removed, so the undo moves the whole staged file back, never cut to the limit.
+    [Fact]
+    public async Task VerifiedAttachmentGrownPastItsLimit_RefusesTheDeleteAndRestoresItWhole()
+    {
+        (NoteInfo note, string id, string attachments, string photo, byte[] original, ActionResult result) =
+            await DeleteWithGrownAttachment(0);
+
+        Assert.Equal(ActionKind.Failed, result.Kind);
+        Assert.Equal(ActionReason.WriteFailed, result.Reason);
+        Assert.Equal($"Can't delete {Name}: an attachment changed while deleting. Nothing was removed.", result.Text);
+        Assert.Equal(DesktopActions.AttachmentChangedDeleteText(Name), result.Text);
+        Assert.Equal([.. original, 1, 2, 3], File.ReadAllBytes(photo));
+        Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
+        Assert.Empty(Directory.GetFiles(attachments, ".recovery-*"));
+        Assert.Empty(Directory.GetFiles(data.Root, ".recovery-*"));
+        Assert.Empty(Directory.GetFiles(NoteHistory.FolderFor(note.Path), ".recovery-*"));
+    }
+
+    // Job 878: within the limit the guard doesn't refuse: the removal goes ahead and the existing check after it finds the
+    // changed bytes, as before this job. The attachment still comes back with every byte, never cut.
+    [Fact]
+    public async Task VerifiedAttachmentGrownWithinItsLimit_KeepsTodaysFailureAndRestoresItWhole()
+    {
+        (NoteInfo note, string id, _, string photo, byte[] original, ActionResult result) = await DeleteWithGrownAttachment(3);
+
+        Assert.Equal(ActionKind.Failed, result.Kind);
+        Assert.NotEqual(DesktopActions.AttachmentChangedDeleteText(Name), result.Text);
+        Assert.Contains("Recovery is incomplete", result.Text);
+        Assert.Equal([.. original, 1, 2, 3], File.ReadAllBytes(photo));
+        Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
+    }
+
+    // Deletes a note whose verified attachment, `under` bytes below its limit, grows by 3 bytes before its length is read.
+    private async Task<(NoteInfo Note, string Id, string Attachments, string Photo, byte[] Original, ActionResult Result)>
+        DeleteWithGrownAttachment(long under)
+    {
+        (NoteInfo note, string id) = Prepare(data, Body, "Earlier", 6);
+        string attachments = Path.Combine(data.Root, ".attachments");
+        string photo = Path.Combine(attachments, "photo.png");
+        byte[] original = new byte[NoteAttachments.MaxBytes - under];
+        Image(6).CopyTo(original, 0);
+        original[^1] = 0x5a;
+        File.WriteAllBytes(photo, original);
+        byte[] noteBytes = File.ReadAllBytes(note.Path);
+        await data.RefreshAsync().WaitAsync(Wait);
+        using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root));
+        bool grown = false;
+        directory.BeforeRemovedLength = path =>
+        {
+            if (Path.GetFileName(path) == "photo.png")
+            {
+                grown = true;
+                Append(attachments, [1, 2, 3]);
+            }
+        };
+
+        ActionResult result = await data.Actions!.DeleteNote(NoteReference.Bound(note, new VerifiedAttachments(directory)),
+            new Confirmation()).WaitAsync(Wait);
+
+        Assert.True(grown);
+        Assert.Equal(noteBytes, File.ReadAllBytes(note.Path));
+        return (note, id, attachments, photo, original, result);
+    }
+
+    // Job 878: a verified note grown past its read limit the same way is refused before it is removed, but never with the
+    // attachment text. The note moves back whole, and since it no longer holds what the delete read, the rollback keeps
+    // the captured original as a recovery copy and reports it, as it does for any note changed during a delete.
+    [Fact]
+    public async Task VerifiedNoteGrownPastItsLimit_FailsTheDeleteAndRestoresIt()
+    {
+        string body = Body + new string('x', (int)(NoteStore.MaxEditBytes - 3 - Encoding.UTF8.GetByteCount(Body)));
+        (NoteInfo note, string id) = Prepare(data, body, "Earlier", 6);
+        byte[] noteBytes = File.ReadAllBytes(note.Path);
+        Assert.Equal(NoteStore.MaxEditBytes, noteBytes.Length);
+        byte[] image = File.ReadAllBytes(Path.Combine(data.Root, ".attachments", "photo.png"));
+        await data.RefreshAsync().WaitAsync(Wait);
+        using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root));
+        FileStream? held = null;
+        directory.BeforeRemovedLength = path =>
+        {
+            if (path == note.Path)
+            {
+                // Kept open: a write through it after the delete shows in the note only if the staged file itself was
+                // moved back, not copied.
+                held = new(Assert.Single(Directory.GetFiles(data.Root, ".recovery-*")), FileMode.Open, FileAccess.Write,
+                    FileShare.ReadWrite | FileShare.Delete);
+                held.Seek(0, SeekOrigin.End);
+                held.Write([1, 2, 3]);
+                held.Flush();
+            }
+        };
+        using BoundNote link = new(note, directory);
+        Assert.True(await link.Bind().WaitAsync(Wait));
+
+        try
+        {
+            ActionResult result = await data.Actions!.DeleteNote(link.Target, new Confirmation()).WaitAsync(Wait);
+
+            Assert.NotNull(held);
+            Assert.Equal(ActionKind.Failed, result.Kind);
+            Assert.Equal(ActionReason.WriteFailed, result.Reason);
+            Assert.NotEqual(DesktopActions.AttachmentChangedDeleteText(Name), result.Text);
+            Assert.Contains("Recovery is incomplete", result.Text);
+            Assert.Equal([.. noteBytes, 1, 2, 3], File.ReadAllBytes(note.Path));
+            string copy = Assert.Single(Directory.GetFiles(data.Root, ".recovery-*"));
+            Assert.Equal(noteBytes, File.ReadAllBytes(copy));
+            Assert.Equal(image, File.ReadAllBytes(Path.Combine(data.Root, ".attachments", "photo.png")));
+            Assert.Equal("Earlier", File.ReadAllText(VersionPath(note, id)));
+            // Refused before removal, so the undo moved the very file the hook holds back into place.
+            held.Write([9]);
+            held.Flush();
+            Assert.Equal([.. noteBytes, 1, 2, 3, 9], File.ReadAllBytes(note.Path));
+        }
+        finally
+        {
+            held?.Dispose();
+        }
+    }
+
     // PR #7 review: a version changed through a handle held elsewhere after the delete removed it comes back with what
     // it holds now; the recovery then counts as incomplete and names the restored file, so it isn't taken as the original,
     // and still keeps a recovery copy of the original bytes the delete read (round 7). With its restore refused, the

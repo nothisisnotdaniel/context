@@ -18,6 +18,8 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
     internal Action<SafeFileHandle>? FolderOpened { get; set; }
     internal Func<string, bool>? EntryAvailable { get; set; }
     internal Func<string, bool>? RemovalAvailable { get; set; }
+    // Runs in a delete's last removal step, after the staged file is verified and before its length is read.
+    internal Action<string>? BeforeRemovedLength { get; set; }
     internal Func<string, bool>? RecoveryAvailable { get; set; }
     internal Func<SafeFileHandle, long>? FileChangeTime { get; set; }
     internal Func<SafeFileHandle, long>? FolderChangeTime { get; set; }
@@ -86,6 +88,7 @@ internal sealed partial class JournalDirectory : INoteFileSource, IDisposable
             using FileStream file = OpenNote(note);
             retained.EntryAvailable = EntryAvailable;
             retained.RemovalAvailable = RemovalAvailable;
+            retained.BeforeRemovedLength = BeforeRemovedLength;
             retained.RecoveryAvailable = RecoveryAvailable;
             retained.FileChangeTime = FileChangeTime;
             retained.FolderChangeTime = FolderChangeTime;

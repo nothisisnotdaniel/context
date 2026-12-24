@@ -31,6 +31,8 @@ Read this before you change note versions, the history panel or `NoteHistory` an
   removes the new file: Refused `Exists`), then `DeleteSensitive`. `MarkSensitive` seals each plain version (up to
   50, public keys only) before the note. It verifies the sealed copies through plaintext removal. An incomplete
   rollback verifies the original data from the first staged write and keeps sealed copies needed for recovery.
+  A delete refuses a read file that grew past its read limit after its check, before anything is removed, and
+  shows `AttachmentChangedDeleteText` for an attachment; unread attachments stay unbounded on rollback.
   Save, Rename and Move check
   the published pages, kept versions and linked files through retirement, including those carried by a subpage.
   A recovery snapshot uses the exact note's history key in its filename. If a version or image directory is

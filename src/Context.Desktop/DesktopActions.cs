@@ -689,6 +689,9 @@ internal sealed class DesktopActions
     /// <summary>The red line when a delete fails.</summary>
     public static string DeleteFailedText(string name) => $"Can't delete {name}.";
 
+    /// <summary>The red line when a delete is refused because a read attachment grew while it was being removed.</summary>
+    public static string AttachmentChangedDeleteText(string name) => $"Can't delete {name}: an attachment changed while deleting. Nothing was removed.";
+
     /// <summary>The red line when a note can't be (or may not be) opened in another app.</summary>
     public static string OpenExternallyText(string name) => $"Can't open {name} in another app.";
 
@@ -5553,6 +5556,10 @@ internal sealed class DesktopActions
         catch (JournalDirectory.Edit.RecoveryFailure recovery)
         {
             return RecoveryFailed($"delete {reference.Name}", recovery);
+        }
+        catch (JournalDirectory.Edit.AttachmentGrewException)
+        {
+            return Failed(ActionReason.WriteFailed, AttachmentChangedDeleteText(reference.Name));
         }
         catch (NoteChangedException)
         {
