@@ -9,7 +9,14 @@
 # anything is created. The arguments are only ever passed on as data, never evaluated; the key is never printed.
 # Exit codes: 1 refused, 2 notarization failed, 3 stapling failed, 4 the Gatekeeper assessment failed,
 # 5 the final zip could not be written.
+# The tools are called by absolute path, never by name from PATH, so an earlier step cannot shadow them:
+# DITTO (default /usr/bin/ditto), XCRUN (default /usr/bin/xcrun) and SPCTL (default /usr/sbin/spctl, where macOS
+# keeps it). The tests set each one to its stub.
 set -eu
+
+DITTO="${DITTO:-/usr/bin/ditto}"
+XCRUN="${XCRUN:-/usr/bin/xcrun}"
+SPCTL="${SPCTL:-/usr/sbin/spctl}"
 
 refuse() {
   echo "$1" >&2
@@ -46,12 +53,12 @@ fi
 work="$(mktemp -d "$(dirname "$zip")/notarize.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-if ! ditto -c -k --keepParent "$app" "$work/submit.zip"; then
+if ! "$DITTO" -c -k --keepParent "$app" "$work/submit.zip"; then
   echo "macos-notarize.sh: zipping the app for the submission failed" >&2
   exit 2
 fi
 
-if ! result="$(xcrun notarytool submit "$work/submit.zip" --key "$key" --key-id "$key_id" --issuer "$issuer" --wait)"; then
+if ! result="$("$XCRUN" notarytool submit "$work/submit.zip" --key "$key" --key-id "$key_id" --issuer "$issuer" --wait)"; then
   printf '%s\n' "$result"
   echo "macos-notarize.sh: the submission failed" >&2
   exit 2
@@ -65,23 +72,23 @@ if [ "$status" != "Accepted" ]; then
   exit 2
 fi
 
-if ! xcrun stapler staple "$app"; then
+if ! "$XCRUN" stapler staple "$app"; then
   echo "macos-notarize.sh: stapling the ticket failed" >&2
   exit 3
 fi
 
-if ! xcrun stapler validate "$app"; then
+if ! "$XCRUN" stapler validate "$app"; then
   echo "macos-notarize.sh: the stapled ticket is not valid" >&2
   exit 3
 fi
 
-if ! spctl --assess --type execute "$app"; then
+if ! "$SPCTL" --assess --type execute "$app"; then
   echo "macos-notarize.sh: Gatekeeper does not accept the app" >&2
   exit 4
 fi
 
 # ditto keeps the modes and the signatures' extended attributes; the zip holds Context.app itself, now stapled.
-if ! ditto -c -k --keepParent "$app" "$work/final.zip" || ! mv "$work/final.zip" "$zip"; then
+if ! "$DITTO" -c -k --keepParent "$app" "$work/final.zip" || ! mv "$work/final.zip" "$zip"; then
   rm -f "$zip"
   echo "macos-notarize.sh: writing the final zip failed" >&2
   exit 5

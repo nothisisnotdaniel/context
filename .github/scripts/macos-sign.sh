@@ -7,8 +7,12 @@
 # The identity "-" (ad-hoc) and anything else that starts with "-" is refused. A wrong or missing argument, a
 # missing bundle or a missing entitlements file exits 1 before codesign is called. The arguments are only ever
 # passed on as data, never evaluated.
+# codesign is called by absolute path through CODESIGN (default /usr/bin/codesign), never by name from PATH, so
+# an earlier step cannot shadow it; the tests set CODESIGN to their stub.
 # Exit codes: 1 refused, 2 signing failed, 3 the verification failed.
 set -eu
+
+CODESIGN="${CODESIGN:-/usr/bin/codesign}"
 
 refuse() {
   echo "$1" >&2
@@ -43,22 +47,22 @@ fi
 
 # Inside out: the libraries and other files first. find exits non-zero when a codesign call failed.
 if ! find "$macos" -type f ! -samefile "$main" -exec \
-  codesign --force --timestamp --options runtime --entitlements "$entitlements" -s "$identity" {} +; then
+  "$CODESIGN" --force --timestamp --options runtime --entitlements "$entitlements" -s "$identity" {} +; then
   echo "macos-sign.sh: signing a file in Contents/MacOS failed" >&2
   exit 2
 fi
 
-if ! codesign --force --timestamp --options runtime --entitlements "$entitlements" -s "$identity" "$main"; then
+if ! "$CODESIGN" --force --timestamp --options runtime --entitlements "$entitlements" -s "$identity" "$main"; then
   echo "macos-sign.sh: signing the main executable failed" >&2
   exit 2
 fi
 
-if ! codesign --force --timestamp --options runtime --entitlements "$entitlements" -s "$identity" "$app"; then
+if ! "$CODESIGN" --force --timestamp --options runtime --entitlements "$entitlements" -s "$identity" "$app"; then
   echo "macos-sign.sh: signing the bundle failed" >&2
   exit 2
 fi
 
-if ! codesign --verify --deep --strict "$app"; then
+if ! "$CODESIGN" --verify --deep --strict "$app"; then
   echo "macos-sign.sh: the signature does not verify" >&2
   exit 3
 fi
