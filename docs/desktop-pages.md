@@ -458,9 +458,17 @@ encoded. Tags show as `TagParser.Format`, `[[Note]]`/`[[Note#Heading]]` as the t
 never as links (inside code as written); `[text](url)` is an `<a href>` only for http/https/mailto (any case),
 else just the text; `![alt](src)` is a `data:` image only among `NoteAttachments.ImageSources` (the 20-image cap)
 and when `resolveImage` gives an image, else `[image: alt]`. With `leaveOutPrivate` every line on which
-`TagParser.LineHasTag(line, "private")` (outside fences) is left out. `DesktopActions.ShareNote(name, path,
+`TagParser.LineHasTag(line, "private")` (outside fences) is left out. Job 910: the embedded images of one page
+total at most `NoteHtml.MaxTotalImageBytes` (25 MiB of raw bytes, about 34 MB of base64). Images are checked in
+render order and every embedded occurrence counts (a repeated source is resolved once but counted each time); an
+image that would push the total over the cap shows `[image: alt]` and is counted, and a later image that still fits
+is embedded. `Render` returns a `SharedPage` (`Html`, `LeftOut`; `ToString()` gives only `SharedPage`), and
+`LeftOut` counts only these: images past the 20-image cap, unresolved or not an image are not counted.
+`DesktopActions.ShareNote(name, path,
 leaveOutPrivate)` refuses like `ExportNote` (path, inside, missing, exists, `Can't read <name>.`, `Can't write
-<path>.`; same texts), writes with `WritePlainCopy` and says `Shared <name> as HTML: <path>`. A sensitive note is
+<path>.`; same texts), writes with `WritePlainCopy` and says `Shared <name> as HTML: <path>`
+(`DesktopActions.SharedText(name, path, leftOut)`); when images were left out over the total it adds
+` (1 image left out: over 25 MB in total)` or ` (<n> images left out: over 25 MB in total)`. A sensitive note is
 never shared: locked or open it is Refused/`Locked` with `<name> is sensitive. Make it plain to export it.`
 (`ExportSensitiveText`) without any `Agree`, and nothing is written. `IFileDialog.SaveShareFile(suggestedName)`
 adds `.html`. The More actions menu of a plain note has `Share` (a sensitive note has no item; `/share` shows the

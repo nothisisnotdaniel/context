@@ -15,7 +15,7 @@ public sealed class NoteHtmlTests
     [Fact]
     public void Render_CodeBlock_PreWraps()
     {
-        string html = NoteHtml.Render("Note", "```\n" + new string('x', 500) + "\n```\n", NoImages, leaveOutPrivate: true);
+        string html = NoteHtml.Render("Note", "```\n" + new string('x', 500) + "\n```\n", NoImages, leaveOutPrivate: true).Html;
 
         System.Text.RegularExpressions.Match pre = System.Text.RegularExpressions.Regex.Match(html, @"(?m)^pre \{([^}]*)\}");
         Assert.True(pre.Success);
@@ -29,7 +29,7 @@ public sealed class NoteHtmlTests
     [Fact]
     public void Render_Page_HasDoctypeCharsetCspTitleAndOneStyle()
     {
-        string html = NoteHtml.Render("Plan <b>&</b> \"x\"", "Text\n", NoImages, leaveOutPrivate: true);
+        string html = NoteHtml.Render("Plan <b>&</b> \"x\"", "Text\n", NoImages, leaveOutPrivate: true).Html;
 
         Assert.StartsWith("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n", html, StringComparison.Ordinal);
         Assert.Contains(
@@ -106,7 +106,7 @@ public sealed class NoteHtmlTests
 
         Assert.Contains("<ul>\n<li><blockquote><p>quote <strong>b</strong></p></blockquote></li>\n<li>plain</li>\n</ul>", body);
         Assert.Contains("<li><blockquote><p>&lt;x&gt;</p></blockquote></li>", Body("- > <x>\n"));
-        Assert.Contains("li > blockquote, li > blockquote > p { margin-bottom: 0; }", NoteHtml.Render("Note", "- > q\n", NoImages, true));
+        Assert.Contains("li > blockquote, li > blockquote > p { margin-bottom: 0; }", NoteHtml.Render("Note", "- > q\n", NoImages, true).Html);
     }
 
     // AC-2: a table, or anything else not listed, is a paragraph of its text.
@@ -233,13 +233,17 @@ public sealed class NoteHtmlTests
     public void Render_UnresolvedPdfAndRemoteImages_ShowAlt()
     {
         List<string> asked = [];
-        string body = Body("![gone](.attachments/gone.png)\n\n![doc](.attachments/doc.pdf)\n\n![far](https://example.com/x.png)\n", src =>
+        SharedPage page = Page("![gone](.attachments/gone.png)\n\n![doc](.attachments/doc.pdf)\n\n![far](https://example.com/x.png)\n", src =>
         {
             asked.Add(src);
             return src.EndsWith(".pdf", StringComparison.Ordinal)
                 ? new ResolvedAttachment("unused", AttachmentType.Pdf, Encoding.ASCII.GetBytes("%PDF-1.7"))
                 : null;
         });
+        string body = Body(page);
+
+        // 910 AC-7: images left out for these reasons are not counted against the total cap.
+        Assert.Equal(0, page.LeftOut);
 
         Assert.Equal("<p>[image: gone]</p>\n<p>[image: doc]</p>\n<p>[image: far]</p>\n", body);
         Assert.DoesNotContain("https://example.com/x.png", asked);
@@ -256,8 +260,11 @@ public sealed class NoteHtmlTests
             text.Append("![i").Append(i).Append("](.attachments/i").Append(i).Append(".png)\n\n");
         }
 
-        string body = Body(text.ToString(), _ => new ResolvedAttachment("unused", AttachmentType.Png, Png));
+        SharedPage page = Page(text.ToString(), _ => new ResolvedAttachment("unused", AttachmentType.Png, Png));
+        string body = Body(page);
 
+        // 910 AC-7: the 20-image cap is not the total cap, so nothing is counted as left out.
+        Assert.Equal(0, page.LeftOut);
         Assert.Equal(NoteAttachments.MaxInlineImages, Count(body, "<img "));
         Assert.Contains("[image: i21]", body, StringComparison.Ordinal);
         Assert.Contains("[image: i22]", body, StringComparison.Ordinal);
@@ -349,11 +356,101 @@ public sealed class NoteHtmlTests
         Assert.Equal(0, calls);
     }
 
+    // 910 AC-1, AC-6: in render order, the image that would go over the total cap is left out and counted; a later,
+    // smaller one that still fits (the total is then exactly the cap) is embedded.
+    [Fact]
+    public void Render_ImagesOverTotalCap_LeaveOutAndCount()
+    {
+        const long MiB = 1024 * 1024;
+        Dictionary<string, byte[]> images = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        StringBuilder text = new StringBuilder();
+        for (int i = 1; i <= 6; i++)
+        {
+            string src = $".attachments/i{i}.png";
+            images[src] = PngOf(i <= 5 ? 6 * MiB : MiB);
+            text.Append("![i").Append(i).Append("](").Append(src).Append(")\n\n");
+        }
+
+        SharedPage page = Page(text.ToString(), src => new ResolvedAttachment("unused", AttachmentType.Png, images[src]));
+        string body = Body(page);
+
+        string[] paragraphs = body.Split("</p>\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(6, paragraphs.Length);
+        for (int i = 0; i < 4; i++)
+        {
+            Assert.StartsWith($"<p><img alt=\"i{i + 1}\"", paragraphs[i], StringComparison.Ordinal);
+        }
+
+        Assert.Equal("<p>[image: i5]", paragraphs[4]);
+        Assert.StartsWith("<p><img alt=\"i6\"", paragraphs[5], StringComparison.Ordinal);
+        Assert.Equal(1, page.LeftOut);
+    }
+
+    // 910 AC-6: images that sum to exactly the total cap are all embedded and none is counted.
+    [Fact]
+    public void Render_ImagesExactlyAtTotalCap_AllEmbedded()
+    {
+        byte[] half = PngOf(NoteHtml.MaxTotalImageBytes / 2);
+        byte[] rest = PngOf(NoteHtml.MaxTotalImageBytes - half.Length);
+        SharedPage page = Page("![a](.attachments/a.png)\n\n![b](.attachments/b.png)\n", src =>
+            new ResolvedAttachment("unused", AttachmentType.Png, src.Contains("/a.", StringComparison.Ordinal) ? half : rest));
+        string body = Body(page);
+
+        Assert.Equal(2, Count(body, "<img "));
+        Assert.DoesNotContain("[image:", body, StringComparison.Ordinal);
+        Assert.Equal(0, page.LeftOut);
+    }
+
+    // 910 AC-2: one 9 MiB source written three times is resolved once, but each embedded occurrence counts: two fit,
+    // the third would go over.
+    [Fact]
+    public void Render_RepeatedImage_CountsEachOccurrence()
+    {
+        byte[] nine = PngOf(9L * 1024 * 1024);
+        int asked = 0;
+        SharedPage page = Page("![alt](.attachments/big.png)\n\n![alt](.attachments/big.png)\n\n![alt](.attachments/big.png)\n", _ =>
+        {
+            asked++;
+            return new ResolvedAttachment("unused", AttachmentType.Png, nine);
+        });
+        string body = Body(page);
+
+        Assert.Equal(1, asked);
+        Assert.Equal(2, Count(body, "<img "));
+        Assert.Equal(1, Count(body, "[image: alt]"));
+        Assert.EndsWith("<p>[image: alt]</p>\n", body, StringComparison.Ordinal);
+        Assert.Equal(1, page.LeftOut);
+    }
+
+    // 910 AC-8: the total cap, the unchanged per-note limits, and SharedPage never formats its page text.
+    [Fact]
+    public void Limits_AndSharedPageToString()
+    {
+        Assert.Equal(25L * 1024 * 1024, NoteHtml.MaxTotalImageBytes);
+        Assert.Equal(20, NoteAttachments.MaxInlineImages);
+        Assert.Equal(10L * 1024 * 1024, NoteAttachments.MaxBytes);
+        Assert.Equal("SharedPage", new SharedPage("<p>secret</p>", 3).ToString());
+    }
+
     private static string Body(string text) => Body(text, NoImages, leaveOutPrivate: true);
 
-    private static string Body(string text, Func<string, ResolvedAttachment?> resolve, bool leaveOutPrivate = true)
+    private static string Body(string text, Func<string, ResolvedAttachment?> resolve, bool leaveOutPrivate = true) =>
+        Body(Page(text, resolve, leaveOutPrivate));
+
+    private static SharedPage Page(string text, Func<string, ResolvedAttachment?> resolve, bool leaveOutPrivate = true) =>
+        NoteHtml.Render("Note", text, resolve, leaveOutPrivate);
+
+    // A PNG (its signature first) of exactly the given number of bytes.
+    private static byte[] PngOf(long length)
     {
-        string html = NoteHtml.Render("Note", text, resolve, leaveOutPrivate);
+        byte[] bytes = new byte[length];
+        Png.AsSpan(0, 8).CopyTo(bytes);
+        return bytes;
+    }
+
+    private static string Body(SharedPage page)
+    {
+        string html = page.Html;
         const string Open = "<main>\n";
         int start = html.IndexOf(Open, StringComparison.Ordinal) + Open.Length;
         int end = html.IndexOf("</main>", StringComparison.Ordinal);
