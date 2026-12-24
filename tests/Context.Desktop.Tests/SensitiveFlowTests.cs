@@ -557,6 +557,40 @@ public sealed class SensitiveFlowTests : IDisposable
         Assert.Empty(cut.FindAll("button.sensitive-restore-open"));
     }
 
+    // 903 AC-3: without key-store support the notes panel says so in one muted line where the buttons would be.
+    [Fact]
+    public async Task Unsupported_NotesPanelShowsOneMutedLine()
+    {
+        data.Keys.Supported = false;
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await OpenSettled(cut, js, "Plan");
+
+        IElement line = Assert.Single(cut.FindAll("p.sensitive-unsupported"));
+        Assert.Contains("grey", line.ClassList);
+        Assert.Equal(DesktopActions.UnsupportedText, line.TextContent);
+        Assert.Equal("Sensitive notes need macOS or Windows.", DesktopActions.UnsupportedText);
+        Assert.Empty(cut.FindAll("button.sensitive-setup-open"));
+        Assert.Empty(cut.FindAll("button.sensitive-restore-open"));
+    }
+
+    // 903 AC-3: with support (no recovery yet) the set-up and restore buttons show as before, and the muted line does not.
+    [Fact]
+    public async Task Supported_NotesPanelShowsTheButtons_NoUnsupportedLine()
+    {
+        data.Keys.Dispose();
+        data.Keys = new FakeKeyStore();
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await OpenSettled(cut, js, "Plan");
+
+        Assert.Equal("Set up sensitive notes", cut.Find("button.sensitive-setup-open").TextContent);
+        Assert.Equal("Restore from recovery file", cut.Find("button.sensitive-restore-open").TextContent);
+        Assert.Empty(cut.FindAll(".sensitive-unsupported"));
+    }
+
     // 139 AC-8 / AC-9: a sensitive note has no Export button, and /export refuses it without a dialog or a key call.
     [Fact]
     public async Task Export_Sensitive_NoButton_PaletteRefused()
@@ -679,6 +713,13 @@ public sealed class SensitiveFlowTests : IDisposable
     private string Unsealed(string name) => SealedNote.Open(
         name, File.ReadAllBytes(Path.Combine(data.Root, name + ".ctxs")), data.Keys.MachinePublicKey()!, data.Keys.Agree);
 
+
+    // Open, then wait until the links panel (loaded behind Task.Run on its own) shows no Loading….
+    private static async Task OpenSettled(IRenderedComponent<Main> cut, EditorJs js, string name)
+    {
+        await Open(cut, js, name);
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".links-panel").TextContent, StringComparison.Ordinal), Wait);
+    }
 
     private static async Task Open(IRenderedComponent<Main> cut, EditorJs js, string name)
     {

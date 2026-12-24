@@ -2192,11 +2192,16 @@ ul.search-pop-hits .line {
     margin: 4px 10px;
 }
 
-/* Sensitive notes: the setup and restore buttons under the notes list, and their dialog. */
+/* Sensitive notes: the setup and restore buttons under the notes list (or, on an OS without them, one muted line in
+   their place), and their dialog. */
 .sensitive-entry {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+    margin-top: 12px;
+}
+
+.sensitive-unsupported {
     margin-top: 12px;
 }
 

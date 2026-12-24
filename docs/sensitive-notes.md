@@ -76,7 +76,11 @@ Read this before you touch sensitive (sealed) notes: the file format, the keys, 
     ` <m-n> can't be opened with this recovery file.` when n < m; zero `Agree` calls). `SaveNote` on a sensitive note re-seals with a new note key (zero
     `Agree` calls, same changed-on-disk check, never a `.md` or a plain temp file); `RenameNote` seals the open text under the
     new name and then removes the old file through `DeleteSensitive` (only while the note is open, else `Unlock <name>
-    first.`); `DeleteNote` removes a `.ctxs` through `DeleteSensitive` (locked or open, zero `Agree` calls);
+    first.`). A case-only `RenameNote` ("Plan" to "plan", job 903) is carried out, not refused as a taken name: the
+    open text is sealed under the new name into a private temp, the old file moves aside to a temp (never removed by
+    name), the sealed temp moves to `<new>.ctxs` with that exact case, the history moves with it as for a plain
+    note's case-only rename (versions keep their old sealed titles), and a failed step puts the old file back;
+    `DeleteNote` removes a `.ctxs` through `DeleteSensitive` (locked or open, zero `Agree` calls);
     `OpenExternally` refuses a sensitive note. Results hold fixed texts only, never a key, a password or an exception
     message. `SetUpSensitive` first (after the unsupported-OS check) refuses an empty or all-whitespace password:
     Refused `Enter a recovery password. A password of only spaces can't be used.`, nothing written, while
@@ -91,7 +95,9 @@ Read this before you touch sensitive (sealed) notes: the file format, the keys, 
   - **UI:** `NotesPanel` lists sensitive notes with plain ones by name, with the visible word `locked`, and has
     `Set up sensitive notes` (until recovery is set up) and `Restore from recovery file`, which open `SensitiveSetup`
     (password fields without a value, the loss warning, the OS file dialog through `IFileDialog` /
-    `PhotinoFileDialog`; `The passwords don't match.`). The More actions menu of a plain note has `Mark sensitive`, of a
+    `PhotinoFileDialog`; `The passwords don't match.`). On an OS without a key store the panel shows the muted line
+    `Sensitive notes need macOS or Windows.` (`p.sensitive-unsupported grey`) in their place (job 903). The More
+    actions menu of a plain note has `Mark sensitive`, of a
     sensitive note `Make plain` and `Lock` instead of `Open in default editor`; both mark and make-plain ask in a
     `ConfirmDialog` and need a saved note.
   - **Rules (tests):** no file in `src/Context.Core/` or `src/Context/` mentions `AesGcm`, `ECDiffieHellman`,
