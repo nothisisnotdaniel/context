@@ -103,6 +103,13 @@
             return;
         }
 
+        // A blank password is refused as typed (after the set-up checks above, so empty fields still say too short).
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            error = DesktopActions.PasswordBlankText;
+            return;
+        }
+
         busy = true;
         ActionResult result;
         try

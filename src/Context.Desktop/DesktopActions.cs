@@ -276,6 +276,9 @@ internal sealed class DesktopActions
     public const string RecoveryExistsText = "Recovery is already set up. Nothing was done.";
     public const string PasswordTooShortText = "The password needs at least 12 characters.";
 
+    /// <summary>Shown when the recovery password is empty or only whitespace; such a password is never used.</summary>
+    public const string PasswordBlankText = "Enter a recovery password. A password of only spaces can't be used.";
+
     /// <summary>Shown when the recovery password holds text that has no Unicode normal form.</summary>
     public const string PasswordUnusableText = "That password can't be used.";
     public const string RecoveryPathText = "Choose a place outside the data folder for the recovery file.";
@@ -2188,7 +2191,7 @@ internal sealed class DesktopActions
     /// Sets up sensitive notes: creates this machine's key when there is none, makes the recovery key in memory,
     /// writes it to the new file <paramref name="path"/> (outside the data folder, never overwriting, owner-only off
     /// Windows) protected with <paramref name="password"/>, and only then stores the recovery public key. The
-    /// password and the private key are in no result.
+    /// password and the private key are in no result. An empty or all-whitespace password is refused first.
     /// </summary>
     public Task<ActionResult> SetUpSensitive(string password, string path) => Run(() => SetUpSensitiveNow(password, path));
 
@@ -2196,7 +2199,8 @@ internal sealed class DesktopActions
     /// Makes this machine able to open the sensitive notes again from the recovery file <paramref name="path"/>:
     /// reads it (at most <see cref="RecoveryFile.MaxFileBytes"/>; the key stays in memory), creates the machine key
     /// and stores the recovery public key when missing, and adds a wrap for the machine key to every sensitive note
-    /// the recovery key unwraps. A wrong password or file changes nothing.
+    /// the recovery key unwraps. A wrong password or file changes nothing; an empty or all-whitespace password is
+    /// refused before the file is read.
     /// </summary>
     public Task<ActionResult> RestoreFromRecovery(string path, string password) =>
         Run(() => RestoreFromRecoveryNow(path, password));
@@ -6767,6 +6771,12 @@ internal sealed class DesktopActions
             return Refused(ActionReason.NoKeys, UnsupportedText);
         }
 
+        // Only checked: the password is used exactly as typed, never trimmed.
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            return Refused(ActionReason.Invalid, PasswordBlankText);
+        }
+
         if (RecoveryFile.Normalized(password) is not { } normalized)
         {
             return Refused(ActionReason.Invalid, PasswordUnusableText);
@@ -6855,6 +6865,12 @@ internal sealed class DesktopActions
         if (!keys.Supported)
         {
             return Refused(ActionReason.NoKeys, UnsupportedText);
+        }
+
+        // Before the file is read; the password itself is used exactly as typed.
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            return Refused(ActionReason.Invalid, PasswordBlankText);
         }
 
         System.Security.Cryptography.ECDiffieHellman recoveryKey;

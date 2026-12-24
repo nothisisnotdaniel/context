@@ -144,6 +144,47 @@ public sealed class SensitiveSetupTests : IDisposable
         Assert.Empty(done);
     }
 
+    // 887 AC-6: a matching blank password of 12 or more characters gets the blank text before any dialog or file.
+    [Fact]
+    public async Task Setup_BlankPassword_RefusedBeforeTheFileDialog()
+    {
+        data.Dialog.SavePath = data.RecoveryPath;
+        IRenderedComponent<SensitiveSetup> cut = await Render(restore: false);
+        await Type(cut, new string(' ', 12), new string(' ', 12));
+
+        await StaleClick.ClickAsync(cut, "button.confirm");
+
+        Assert.Equal(DesktopActions.PasswordBlankText, cut.Find(".setup-status").TextContent);
+        Assert.Contains("red", cut.Find(".setup-status").ClassList);
+        Assert.Equal(0, data.Dialog.Saves);
+        Assert.False(File.Exists(data.RecoveryPath));
+        Assert.Equal(0, data.Keys.MachineKeysCreated);
+        Assert.Empty(done);
+    }
+
+    // 887 AC-6: restore with an empty or blank password gets the blank text and opens no file dialog.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   \t ")]
+    public async Task Restore_BlankPassword_RefusedBeforeTheFileDialog(string? typed)
+    {
+        data.Dialog.OpenPath = data.RecoveryPath;
+        IRenderedComponent<SensitiveSetup> cut = await Render(restore: true);
+        if (typed is not null)
+        {
+            await StaleClick.InputAsync(cut, "input.recovery-password", new ChangeEventArgs { Value = typed });
+        }
+
+        await StaleClick.ClickAsync(cut, "button.confirm");
+
+        Assert.Equal("Enter a recovery password. A password of only spaces can't be used.", cut.Find(".setup-status").TextContent);
+        Assert.Contains("red", cut.Find(".setup-status").ClassList);
+        Assert.Equal(0, data.Dialog.Opens);
+        Assert.Equal(0, data.Dialog.Saves);
+        Assert.Empty(done);
+    }
+
     // AC-8: restore has one password field, opens a file and reports how many notes it restored.
     [Fact]
     public async Task Restore_ReadsTheFile_AndReportsTheCount()
