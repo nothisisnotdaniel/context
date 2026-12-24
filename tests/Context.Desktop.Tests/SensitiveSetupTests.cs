@@ -144,6 +144,40 @@ public sealed class SensitiveSetupTests : IDisposable
         Assert.Empty(done);
     }
 
+    // 887 AC-6: a matching blank password of 12 or more characters gets the blank text before any dialog or file.
+    [Fact]
+    public async Task Setup_BlankPassword_RefusedBeforeTheFileDialog()
+    {
+        data.Dialog.SavePath = data.RecoveryPath;
+        IRenderedComponent<SensitiveSetup> cut = await Render(restore: false);
+        await Type(cut, new string(' ', 12), new string(' ', 12));
+
+        await StaleClick.ClickAsync(cut, "button.confirm");
+
+        Assert.Equal(DesktopActions.PasswordBlankText, cut.Find(".setup-status").TextContent);
+        Assert.Contains("red", cut.Find(".setup-status").ClassList);
+        Assert.Equal(0, data.Dialog.Saves);
+        Assert.False(File.Exists(data.RecoveryPath));
+        Assert.Equal(0, data.Keys.MachineKeysCreated);
+        Assert.Empty(done);
+    }
+
+    // 887 AC-6: restore has no blank check; a blank password goes on to the file dialog as typed.
+    [Fact]
+    public async Task Restore_BlankPassword_GoesToTheFileDialog()
+    {
+        data.Dialog.OpenPath = null;
+        IRenderedComponent<SensitiveSetup> cut = await Render(restore: true);
+        await StaleClick.InputAsync(cut, "input.recovery-password", new ChangeEventArgs { Value = new string(' ', 12) });
+
+        await StaleClick.ClickAsync(cut, "button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal(1, data.Dialog.Opens), Wait);
+        Assert.DoesNotContain(cut.FindAll(".setup-status"), e => e.TextContent == DesktopActions.PasswordBlankText);
+        Assert.Equal(0, data.Dialog.Saves);
+        Assert.Empty(done);
+    }
+
     // AC-8: restore has one password field, opens a file and reports how many notes it restored.
     [Fact]
     public async Task Restore_ReadsTheFile_AndReportsTheCount()

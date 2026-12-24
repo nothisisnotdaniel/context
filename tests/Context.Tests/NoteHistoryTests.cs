@@ -636,4 +636,24 @@ public sealed class NoteHistoryTests : IDisposable
         File.WriteAllBytes(path, [9]);
         return path;
     }
+
+    // Job 895 AC-2, AC-6: a note with a Windows device name lists no version, even with a valid version file.
+    [Fact]
+    public void Versions_DeviceNamedNote_ListsNone()
+    {
+        string device = Path.Combine(root, "con.md");
+        try
+        {
+            DeviceFile.Write(device, "# con\n");
+            string folder = Directory.CreateDirectory(Path.Combine(root, NoteHistory.FolderName, "con")).FullName;
+            File.WriteAllText(Path.Combine(folder, "20261029T090000000Z.md"), "earlier");
+
+            Assert.Empty(store.List());
+            Assert.Empty(History().Versions(new NoteInfo("con", Start, device)));
+        }
+        finally
+        {
+            DeviceFile.Delete(device);
+        }
+    }
 }

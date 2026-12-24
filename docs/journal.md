@@ -31,6 +31,9 @@ when they pause again, or to Close when the journal ends or fails first.
 `JournalDirectory` held for the journal's life) so every read comes from the directories the journal opened; a
 click opens the note through `JournalNoteLink` (bound again on open; `Can't read <name>.` in the journal when that
 fails), and the editor, history, links, rename, move and delete then use that link's `NoteReference`
-(`Main.StoredTarget`). Outlook in the journal needs consent read from the bound settings file
+(`Main.StoredTarget`).
+The folder listing (`JournalDirectory.Listing.RecordEntry`, also behind the `NoteFileEdit` listing) leaves out a file
+with a Windows device name such as `con.md` or `con.ics` (`DeviceNames.IsDevicePath`, job 895), as `NoteStore` does.
+Outlook in the journal needs consent read from the bound settings file
 (`JournalDirectory.ReadOutlook`, `SettingsStore.ReadOutlook(FileStream)`); turning Outlook off
 (`DesktopState.ForgetOutlook`) also stops an open journal's queued and later Outlook reads (`OutlookReadKind.Off`).

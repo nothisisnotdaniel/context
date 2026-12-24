@@ -2156,4 +2156,39 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Fail("No folder containing Context.slnx found above " + AppContext.BaseDirectory);
         return "";
     }
+
+    // Job 895 AC-2, AC-6: files with a Windows device name are left out of the note lists, top level and child level.
+    [Fact]
+    public void List_LeavesOutDeviceNames()
+    {
+        Directory.CreateDirectory(Path.Combine(root, "Child"));
+        string[] devices =
+        [
+            Path.Combine(root, "con.md"), Path.Combine(root, "NUL.txt.md"), Path.Combine(root, "Child", "lpt1.md"),
+            Path.Combine(root, "aux.ctxs"),
+        ];
+        try
+        {
+            foreach (string device in devices)
+            {
+                DeviceFile.Write(device, "device-named");
+            }
+
+            File.WriteAllText(Path.Combine(root, "a.md"), "plain");
+            File.WriteAllText(Path.Combine(root, "Child.md"), "parent");
+            File.WriteAllText(Path.Combine(root, "Child", "b.md"), "child");
+            File.WriteAllText(Path.Combine(root, "Plan.ctxs"), "sealed");
+            NoteStore store = new NoteStore(root);
+
+            Assert.Equal(["Child", "Child/b", "a"], store.List().Select(n => n.Name).Order(StringComparer.Ordinal));
+            Assert.Equal(["Plan"], store.ListSensitive().Select(n => n.Name));
+        }
+        finally
+        {
+            foreach (string device in devices)
+            {
+                DeviceFile.Delete(device);
+            }
+        }
+    }
 }

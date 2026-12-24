@@ -54,8 +54,10 @@ internal sealed partial class JournalDirectory
 
         public void RecordEntry(string name, FileAttributes attributes, DateTime modified, long length)
         {
+            // Job 895: a file with a Windows device name is left out, as NoteStore.IsPlainFile leaves it out.
             if (name is "" or "." or ".." || name != Path.GetFileName(name)
-                || (attributes & (FileAttributes.Device | FileAttributes.ReparsePoint)) != 0)
+                || (attributes & (FileAttributes.Device | FileAttributes.ReparsePoint)) != 0
+                || ((attributes & FileAttributes.Directory) == 0 && DeviceNames.IsDevicePath(name)))
             {
                 return;
             }

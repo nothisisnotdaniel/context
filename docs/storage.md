@@ -20,7 +20,15 @@ Read this before you change how notes, subpages, templates, attachments or todos
     Listing (job 275, top level, every child level and `ListSensitive`) enumerates with `MatchCasing.CaseInsensitive`,
     so `Upper.MD`, `Parent/Child.Md` and `Secret.CTXS` are listed on every OS, and leaves out every entry that is a link
     (`NoteStore.IsLink`) or has the `Directory` or `Device` attribute, so a note symlink (for example to
-    `~/.ssh/id_rsa`) is never listed, found or read; a FIFO `x.md` stays listed and reads as `""`. `Read(note)` is
+    `~/.ssh/id_rsa`) is never listed, found or read; a FIFO `x.md` stays listed and reads as `""`.
+    Device names (job 895): `BoundedFile.Read(path, maxBytes)` refuses, before it touches the file, a path that starts
+    with `\\.\` or `\\?\` (also `//./` and `\??\`, `\` and `/` in any mix) and a file whose name is CON, PRN, AUX,
+    NUL, COM1-9 or LPT1-9 (also the superscript forms `ValidateTitle` refuses), with any extension and in any case,
+    with the existing `Not a regular file.` error, even when the file does not exist. The note lists (`IsPlainFile`,
+    top level, child levels and `ListSensitive`), attachments, note history, the Logseq import (skipped as
+    `NotRegular`) and the journal's folder listing leave such files out. One pure rule decides
+    (`DeviceNames.IsDevicePath`, no file system), the same on every OS, so a `con.md` on macOS or Linux no longer
+    opens or lists either. `Read(note)` is
     `DecodeText(BoundedFile.Read(path, NoteStore.MaxNoteBytes))` (`MaxNoteBytes` = `MaxEditBytes`, 5 MB, the one note
     limit for the index, `PageTypes.Load`, `PersonAliases` and the CLI); over it, it throws `FileTooLargeException`, and
     `note show` / `export` print `Can't read <name>: it is over 5 MB.`

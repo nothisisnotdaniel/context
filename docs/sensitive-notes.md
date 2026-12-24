@@ -78,7 +78,10 @@ Read this before you touch sensitive (sealed) notes: the file format, the keys, 
     new name and then removes the old file through `DeleteSensitive` (only while the note is open, else `Unlock <name>
     first.`); `DeleteNote` removes a `.ctxs` through `DeleteSensitive` (locked or open, zero `Agree` calls);
     `OpenExternally` refuses a sensitive note. Results hold fixed texts only, never a key, a password or an exception
-    message.
+    message. `SetUpSensitive` first (after the unsupported-OS check) refuses an empty or all-whitespace password:
+    Refused `Enter a recovery password. A password of only spaces can't be used.`, nothing written, while
+    `RestoreFromRecovery` tries every password as typed, blank included, so recovery files sealed earlier with a
+    blank password still open; the password is never trimmed.
   - **Open and lock:** `DesktopState.ReadSensitive(name)` is the only caller of `IKeyStore.Agree` for opening (once
     per open); the text then lives only in `SensitiveSession` (one open note, no key) and in the page's editor.
     `NoteEditor` (`Sensitive`) shows red `Can't unlock <name>.` when that fails. The session locks through the `Lock`
