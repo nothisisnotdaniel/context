@@ -222,7 +222,7 @@ public sealed class PersonPanelTests : IDisposable
     private void CompleteTodo(string text, int day)
     {
         TodoItem todo = data.Todos!.List().Single(t => t.Text == text);
-        new TodoStore(data.Root, () => new DateTime(2026, 10, day, 12, 0, 0, DateTimeKind.Utc)).Complete(todo.Id);
+        new TodoStore(data.Root, () => new DateTime(2026, 10, day, 12, 0, 0, DateTimeKind.Utc)).Complete(todo);
     }
 
     private static string[] TodoRows(IRenderedComponent<PersonPanel> cut, string list) =>

@@ -22,6 +22,9 @@ public sealed class CliTests : IDisposable
     // 614: the wait between two tries to take todos.json's lock (null: the store's own sleep).
     private Action<TimeSpan>? todoLockWait;
 
+    // 940: runs in todo done after the pick, right before the todo is completed (null: nothing).
+    private Action? beforeTodoDone;
+
     public CliTests()
     {
         parent = Path.Combine(Path.GetTempPath(), "context-cli-" + Guid.NewGuid().ToString("N"));
@@ -54,6 +57,7 @@ public sealed class CliTests : IDisposable
             DecisionRandom = _ => prefix.Count > 0 ? prefix.Dequeue() : 0,
             DecisionGuid = () => DecisionFolderGuid,
             TodoLockWait = todoLockWait,
+            BeforeTodoDone = beforeTodoDone,
         };
         int code = cli.Run(args);
         return new Result(code, stdout.ToString(), stderr.ToString());
@@ -769,6 +773,31 @@ public sealed class CliTests : IDisposable
 
         Assert.Equal((0, "Done: Send report #work\n", string.Empty), (result.Code, result.Out, result.Err));
         Assert.Equal("# done\n- 2026-10-29 Send report #work (due 2026-10-28)\n", Read("done.md"));
+    }
+
+    // 940 AC-4: the picked todo's text was changed elsewhere (same id) between the pick and the completion: exit 1
+    // with the list-changed line, the todo stays open with its new text and no done-log line is written.
+    [Fact]
+    public void TodoDone_TextChangedAfterPick_RefusedTodoStays()
+    {
+        Run("todo", "add", "2026-10-28", "Send report");
+        string path = Path.Combine(root, TodoStore.FileName);
+        int calls = 0;
+        beforeTodoDone = () =>
+        {
+            calls++;
+            string json = File.ReadAllText(path);
+            Assert.Contains("\"Send report\"", json, StringComparison.Ordinal);
+            File.WriteAllText(path, json.Replace("\"Send report\"", "\"Send final report\"", StringComparison.Ordinal));
+        };
+
+        Result result = Run("todo", "done", "send report");
+
+        Assert.Equal(1, calls);
+        AssertError(result, 1, "The todo list changed. Nothing was done.");
+        TodoItem stored = Assert.Single(new TodoStore(root).List());
+        Assert.Equal(("Send final report", (DateTime?)null), (stored.Text, stored.Done));
+        Assert.False(File.Exists(Path.Combine(root, "done.md")));
     }
 
     // 293 AC-3: a note todo without due: appends a line with no due part.

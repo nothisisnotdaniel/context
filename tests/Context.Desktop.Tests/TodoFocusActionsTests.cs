@@ -42,7 +42,7 @@ public sealed class TodoFocusActionsTests : IDisposable
     public async Task Gone_RefusedChanged_WritesNothing()
     {
         TodoItem todo = await OneTodo();
-        new TodoStore(data.Root).Complete(todo.Id);
+        new TodoStore(data.Root).Complete(todo);
         byte[] bytes = File.ReadAllBytes(TodosPath);
 
         ActionResult active = await data.Actions!.SetTodoActive(todo, true);

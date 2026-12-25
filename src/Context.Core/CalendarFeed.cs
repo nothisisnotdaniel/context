@@ -81,19 +81,25 @@ internal sealed class CalendarFeed
     private readonly HttpClient client;
     private readonly Func<DateTime> utcNow;
     private readonly TimeSpan timeout;
+    private readonly Func<string, TimeZoneInfo>? findSystemZone;
 
     /// <param name="root">The folder the cache lives in.</param>
     /// <param name="link">Where the link comes from.</param>
     /// <param name="handler">Sends the request; the caller owns it (it isn't disposed here).</param>
     /// <param name="utcNow">The clock for the cache age and time stamp.</param>
     /// <param name="timeout">How long one download may take; <see cref="DefaultTimeout"/> if null.</param>
+    /// <param name="findSystemZone">
+    /// The raw zone lookup of the check parse; <see cref="TimeZoneInfo.FindSystemTimeZoneById"/> if null (a test seam).
+    /// </param>
     public CalendarFeed(
         string root,
         CalendarLink link,
         HttpMessageHandler handler,
         Func<DateTime> utcNow,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null,
+        Func<string, TimeZoneInfo>? findSystemZone = null)
     {
+        this.findSystemZone = findSystemZone;
         this.root = Path.GetFullPath(root);
         this.link = link;
         this.utcNow = utcNow;
@@ -135,8 +141,9 @@ internal sealed class CalendarFeed
     /// <summary>
     /// Returns the calendar text: <c>NotConfigured</c> without a link (no request), the cache when it is younger
     /// than <see cref="CacheLifetime"/> (no request), else one download (<c>Fresh</c>, and the cache is replaced).
-    /// When the download fails the old cache is returned untouched (<c>Stale</c>), or <c>Failed</c> without one.
-    /// Never throws.
+    /// When the download fails or the text can't be parsed (any parser error) the old cache is returned untouched
+    /// (<c>Stale</c>), or <c>Failed</c> without one. Never throws, except for a fatal error
+    /// (<see cref="ParserFailure.IsRecoverable"/>).
     /// </summary>
     public CalendarFeedResult Fetch()
     {
@@ -178,10 +185,12 @@ internal sealed class CalendarFeed
 
         try
         {
-            IcsParser.Parse(text, TimeZoneInfo.Utc);
+            IcsParser.Parse(text, TimeZoneInfo.Utc, findSystemZone);
         }
-        catch (FormatException)
+        catch (Exception e) when (ParserFailure.IsRecoverable(e))
         {
+            // Any parser error (no BEGIN:VCALENDAR, or anything else it throws) is "not a calendar"; only the
+            // fatal ones (out of memory and the like) propagate.
             return Fallback(NotCalendar);
         }
 

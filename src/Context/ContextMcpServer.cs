@@ -60,6 +60,7 @@ internal sealed class ContextMcpServer
     private readonly DateOnly today;
     private readonly TimeZoneInfo zone;
     private readonly ICommitLog commitLog;
+    private readonly Func<string, TimeZoneInfo>? findSystemZone;
 
     /// <param name="input">The client's messages (stdin in <c>context mcp</c>).</param>
     /// <param name="output">Where protocol messages go (stdout in <c>context mcp</c>); nothing else is written there.</param>
@@ -67,9 +68,20 @@ internal sealed class ContextMcpServer
     /// <param name="today">The day <c>today_calendar</c> shows.</param>
     /// <param name="zone">The calendar's zone.</param>
     /// <param name="commitLog">Reads the commits of <c>work_item</c>.</param>
+    /// <param name="findSystemZone">
+    /// The raw zone lookup for the feed cache parse in <c>today_calendar</c>;
+    /// <see cref="TimeZoneInfo.FindSystemTimeZoneById"/> if null (a test seam).
+    /// </param>
     public ContextMcpServer(
-        Stream input, Stream output, string root, DateOnly today, TimeZoneInfo zone, ICommitLog commitLog)
+        Stream input,
+        Stream output,
+        string root,
+        DateOnly today,
+        TimeZoneInfo zone,
+        ICommitLog commitLog,
+        Func<string, TimeZoneInfo>? findSystemZone = null)
     {
+        this.findSystemZone = findSystemZone;
         this.input = input;
         this.output = output;
         this.root = root;
@@ -344,20 +356,27 @@ internal sealed class ContextMcpServer
     {
         CalendarStore calendar = new CalendarStore(root, zone);
         IReadOnlyList<Appointment> feed = [];
+        bool feedUnreadable = false;
         if (CalendarStore.ReadText(Path.Combine(root, CalendarFeed.CacheFileName)) is { } cached)
         {
             try
             {
-                feed = IcsParser.Parse(cached, zone, today);
+                feed = IcsParser.Parse(cached, zone, today, findSystemZone);
             }
             catch (FormatException)
             {
                 // The feed only caches text that parsed; a cache changed by hand adds nothing.
             }
+            catch (Exception e) when (ParserFailure.IsRecoverable(e))
+            {
+                // Any other parser error: the calendar/ appointments still count, and the answer says one
+                // calendar can't be read (a fixed text, never the exception's message).
+                feedUnreadable = true;
+            }
         }
 
         CalendarDay day = calendar.Day(today, feed);
-        List<string> errors = day.Unreadable.Count > 0 ? [CalendarUnreadable] : [];
+        List<string> errors = day.Unreadable.Count > 0 || feedUnreadable ? [CalendarUnreadable] : [];
         return Result(w =>
         {
             w.WriteString("today", Date(today));

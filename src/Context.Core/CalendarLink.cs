@@ -99,7 +99,73 @@ internal sealed class CalendarLink
             }
         }
 
+        DeleteLeftoverTemps();
         return uri;
+    }
+
+    /// <summary>
+    /// Deletes temp files an earlier <see cref="Set"/> left behind (a crash between write and move): only regular
+    /// files directly in the root whose whole name is <c>.calendar-link.txt.</c> + 32 lowercase hex digits +
+    /// <c>.tmp</c>. Never recurses, skips folders, links and other reparse points, and ignores every error.
+    /// </summary>
+    private void DeleteLeftoverTemps()
+    {
+        try
+        {
+            foreach (string path in Directory.EnumerateFileSystemEntries(root))
+            {
+                if (!IsLeftoverTempName(Path.GetFileName(path)))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    FileAttributes attributes = File.GetAttributes(path);
+                    if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                    {
+                        continue;
+                    }
+
+                    // File.Delete removes a link itself, never its target, should one be swapped in meanwhile.
+                    File.Delete(path);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Left for the next save.
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The saved link is what counts; the cleanup is best effort.
+        }
+    }
+
+    /// <summary>
+    /// True for <c>.calendar-link.txt.</c> + 32 lowercase hex digits + <c>.tmp</c> (ordinal, the whole name).
+    /// </summary>
+    private static bool IsLeftoverTempName(string name)
+    {
+        const string Prefix = "." + FileName + ".";
+        const string Suffix = ".tmp";
+        if (name.Length != Prefix.Length + 32 + Suffix.Length
+            || !name.StartsWith(Prefix, StringComparison.Ordinal)
+            || !name.EndsWith(Suffix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        for (int i = Prefix.Length; i < Prefix.Length + 32; i++)
+        {
+            char c = name[i];
+            if (!char.IsAsciiDigit(c) && c is not (>= 'a' and <= 'f'))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Deletes the link file. Returns false if there was none.</summary>

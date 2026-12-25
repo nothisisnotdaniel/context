@@ -10,8 +10,8 @@ namespace Context;
 /// it is open), how it repeats (<c>null</c> for a todo that doesn't), its time of day (<c>null</c> for an untimed
 /// todo), when its reminder was shown (UTC, <c>null</c> until then), the meeting occurrence it is tied to
 /// (<c>null</c> for an untied todo), whether it is active (being worked on) and its priority (<c>null</c>: normal;
-/// job 657). The id is never shown; it is how a todo is addressed for <see cref="TodoStore.Complete(Guid)"/>, so a
-/// list that changed since it was shown can't make another todo done.
+/// job 657). The id is never shown; it is how a todo is addressed; <see cref="TodoStore.Complete(TodoItem)"/> also
+/// checks its text and due date, so a list that changed since it was shown can't make another or an edited todo done.
 /// </summary>
 internal sealed record TodoItem
 {
@@ -293,26 +293,32 @@ internal sealed class TodoStore
     }
 
     /// <summary>
-    /// Marks the open todo with <paramref name="id"/> done (<see cref="TodoItem.Done"/> from the clock) in one read
-    /// and write and returns it; it stays in the file. Returns <c>null</c> (and writes nothing) when no open todo has
-    /// that id, including one that is already done. Throws <see cref="TodoStoreException"/> if the file can't be
-    /// read; nothing is written then. A recurring todo still gets its next todo, with <see cref="DateOnly.MinValue"/>
-    /// as today (so the next due date follows only its due date); callers that know today use the other overload.
+    /// Marks the open todo that is still <paramref name="shown"/> done (<see cref="TodoItem.Done"/> from the clock) in
+    /// one read and write and returns it; it stays in the file. The stored todo must have the shown todo's id, text
+    /// (ordinal) and due date; its notified time, status, priority, time, repeat, meeting and created time may differ
+    /// (job 940). Returns <c>null</c> (and writes nothing, the archive step neither) when no open todo matches: none
+    /// has that id, it is already done, or its text or due date changed since it was shown. Throws
+    /// <see cref="TodoStoreException"/> if the file can't be read; nothing is written then. A recurring todo still
+    /// gets its next todo, with <see cref="DateOnly.MinValue"/> as today (so the next due date follows only its due
+    /// date); callers that know today use the other overload.
     /// </summary>
-    public TodoItem? Complete(Guid id) => Complete(id, DateOnly.MinValue, out _);
+    public TodoItem? Complete(TodoItem shown) => Complete(shown, DateOnly.MinValue, out _);
 
     /// <summary>
-    /// <see cref="Complete(Guid)"/>; when the todo repeats, the same write also appends one new open todo with the
+    /// <see cref="Complete(TodoItem)"/>; when the todo repeats, the same write also appends one new open todo with the
     /// same text, repeat, time and priority (not notified, not active), a new id, <see cref="TodoItem.Created"/> from
     /// the clock and the due date <see cref="TodoInput.NextDue"/> gives for <paramref name="today"/>, and returns it
     /// in <paramref name="next"/> (<c>null</c> for a todo that doesn't repeat, and whenever <c>null</c> is returned).
     /// </summary>
-    public TodoItem? Complete(Guid id, DateOnly today, out TodoItem? next)
+    public TodoItem? Complete(TodoItem shown, DateOnly today, out TodoItem? next)
     {
+        ArgumentNullException.ThrowIfNull(shown);
         next = null;
         using FileStream? held = LockIfRootExists();
         List<TodoItem> todos = Read();
-        int index = todos.FindIndex(t => t.Id == id && t.Done is null);
+        int index = todos.FindIndex(t =>
+            t.Id == shown.Id && t.Done is null && string.Equals(t.Text, shown.Text, StringComparison.Ordinal)
+            && t.Due == shown.Due);
         if (index < 0)
         {
             return null;

@@ -61,7 +61,7 @@ public sealed class CliItemTests : IDisposable
         TodoItem todo = new TodoStore(root, () => Now).Add(text, new DateOnly(2026, 11, dueDay));
         if (done)
         {
-            new TodoStore(root, () => Now.AddHours(1)).Complete(todo.Id);
+            new TodoStore(root, () => Now.AddHours(1)).Complete(todo);
         }
     }
 

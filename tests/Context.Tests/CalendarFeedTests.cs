@@ -36,7 +36,8 @@ public sealed class CalendarFeedTests : IDisposable
 
     private string CachePath => Path.Combine(root, CalendarFeed.CacheFileName);
 
-    private CalendarFeed Feed(FakeHttpHandler handler, bool withLink = true)
+    private CalendarFeed Feed(
+        FakeHttpHandler handler, bool withLink = true, Func<string, TimeZoneInfo>? findSystemZone = null)
     {
         CalendarLink link = new CalendarLink(root);
         if (withLink)
@@ -44,8 +45,13 @@ public sealed class CalendarFeedTests : IDisposable
             link.Set(FakeHttpHandler.Link);
         }
 
-        return new CalendarFeed(root, link, handler, () => Now, TimeoutFor(handler));
+        return new CalendarFeed(root, link, handler, () => Now, TimeoutFor(handler), findSystemZone);
     }
+
+    // A valid calendar whose parse looks up a zone, so a throwing seam fails the check parse.
+    private const string ZonedIcs =
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Standup\r\nDTSTART;TZID=Europe/Berlin:20261029T080000\r\n"
+        + "END:VEVENT\r\nEND:VCALENDAR\r\n";
 
     /// <summary>
     /// The download timeout for a test feed: short only for a handler that hangs (the "timed out" case), long
@@ -414,5 +420,60 @@ public sealed class CalendarFeedTests : IDisposable
 
         Assert.False(File.Exists(CachePath));
         Assert.Null(feed.CachedAtUtc());
+    }
+
+    // 942 AC-2, AC-9: a parser error other than FormatException is "not a calendar": Stale with the old cache,
+    // which stays byte for byte.
+    [Fact]
+    public void Fetch_ParserThrowsNonFormat_WithCache_StaleNotCalendar()
+    {
+        WriteCache(OldIcs, OldCacheTime);
+        byte[] before = File.ReadAllBytes(CachePath);
+
+        CalendarFeedResult result = Feed(
+            FakeHttpHandler.Ok(ZonedIcs), findSystemZone: _ => throw new InvalidOperationException("boom")).Fetch();
+
+        Assert.Equal(CalendarFeedStatus.Stale, result.Status);
+        Assert.Equal("not a calendar", result.Reason);
+        Assert.Equal(CalendarFeed.NotCalendar, result.Reason);
+        Assert.Equal(OldIcs, result.Text);
+        Assert.Equal(OldCacheTime, result.CachedAtUtc);
+        Assert.Equal(before, File.ReadAllBytes(CachePath));
+        Assert.Equal(OldCacheTime, File.GetLastWriteTimeUtc(CachePath));
+    }
+
+    // 942 AC-2, AC-9: without an older cache the same error is Failed, and no cache is written.
+    [Fact]
+    public void Fetch_ParserThrowsNonFormat_NoCache_FailedNotCalendar()
+    {
+        CalendarFeedResult result = Feed(
+            FakeHttpHandler.Ok(ZonedIcs),
+            findSystemZone: _ => throw new System.Security.SecurityException("boom")).Fetch();
+
+        Assert.Equal(CalendarFeedStatus.Failed, result.Status);
+        Assert.Equal(CalendarFeed.NotCalendar, result.Reason);
+        Assert.Null(result.Text);
+        Assert.False(File.Exists(CachePath));
+    }
+
+    // 942 AC-9: a fatal error from the parser is not swallowed.
+    [Fact]
+    public void Fetch_ParserThrowsOutOfMemory_Propagates()
+    {
+        WriteCache(OldIcs, OldCacheTime);
+        CalendarFeed feed = Feed(FakeHttpHandler.Ok(ZonedIcs), findSystemZone: _ => throw new OutOfMemoryException());
+
+        Assert.Throws<OutOfMemoryException>(() => feed.Fetch());
+        Assert.Equal(OldIcs, File.ReadAllText(CachePath));
+    }
+
+    // 942: the seam alone changes nothing for a calendar that parses: Fresh, cached.
+    [Fact]
+    public void Fetch_SeamReturnsZone_Fresh()
+    {
+        CalendarFeedResult result = Feed(FakeHttpHandler.Ok(ZonedIcs), findSystemZone: _ => TimeZoneInfo.Utc).Fetch();
+
+        Assert.Equal(CalendarFeedStatus.Fresh, result.Status);
+        Assert.Equal(ZonedIcs, File.ReadAllText(CachePath));
     }
 }
