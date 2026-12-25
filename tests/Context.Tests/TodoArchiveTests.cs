@@ -14,6 +14,9 @@ public sealed class TodoArchiveTests : IDisposable
     private static readonly Guid OpenId = new("00000000-0000-0000-0000-0000000000aa");
     private static readonly Guid NewId = new("00000000-0000-0000-0000-0000000000bb");
 
+    // The open todo as shown (job 940: Complete takes the shown todo, matched by id, text and due date).
+    private static readonly TodoItem OpenShown = new(OpenId, "open", new DateOnly(2026, 11, 20), Created);
+
     // The old done todo carries every optional field, so the archive must keep them all.
     private const string OldExtra =
         "\"repeat\":\"monday\",\"time\":\"09:30\",\"notified\":\"2026-10-01T09:30:00Z\","
@@ -88,7 +91,7 @@ public sealed class TodoArchiveTests : IDisposable
                 store.Add("new", new DateOnly(2026, 11, 25));
                 break;
             case "Complete":
-                Assert.NotNull(store.Complete(OpenId));
+                Assert.NotNull(store.Complete(OpenShown));
                 break;
             case "MarkNotified":
                 Assert.Single(store.MarkNotified([OpenId]));
@@ -150,7 +153,7 @@ public sealed class TodoArchiveTests : IDisposable
     {
         Seed();
 
-        Store().Complete(OpenId);
+        Store().Complete(OpenShown);
 
         byte[] bytes = File.ReadAllBytes(ArchivePath);
         Assert.False(bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF);
@@ -209,7 +212,7 @@ public sealed class TodoArchiveTests : IDisposable
         File.SetLastWriteTimeUtc(ArchivePath, stamp);
         byte[] before = File.ReadAllBytes(ArchivePath);
 
-        Store().Complete(OpenId);
+        Store().Complete(OpenShown);
 
         Assert.Equal(before, File.ReadAllBytes(ArchivePath));
         Assert.Equal(stamp, File.GetLastWriteTimeUtc(ArchivePath));
@@ -231,7 +234,7 @@ public sealed class TodoArchiveTests : IDisposable
             }
         });
 
-        TodoItem? done = store.Complete(OpenId);
+        TodoItem? done = store.Complete(OpenShown);
 
         Assert.NotNull(done);
         Assert.Equal(archive, File.ReadAllBytes(ArchivePath));
@@ -254,7 +257,7 @@ public sealed class TodoArchiveTests : IDisposable
             }
         });
 
-        Assert.Throws<IOException>(() => store.Complete(OpenId));
+        Assert.Throws<IOException>(() => store.Complete(OpenShown));
 
         Assert.Equal(todos, File.ReadAllBytes(FilePath));
         Assert.Equal([OldId], Ids(ArchivePath));
@@ -280,7 +283,7 @@ public sealed class TodoArchiveTests : IDisposable
         Assert.Equal("old", Assert.Single(both, t => t.Id == OldId).Text);
         Assert.Equal(4, both.Count);
 
-        Store().Complete(OpenId);
+        Store().Complete(OpenShown);
 
         IReadOnlyList<TodoItem> archived = ReadFile(parent, ArchivePath);
         Assert.Equal(Sorted(other, OldId), Ids(ArchivePath));
@@ -366,7 +369,7 @@ public sealed class TodoArchiveTests : IDisposable
         Assert.True(unreadable);
         Assert.Equal([RecentId, EdgeId, OldId], done.Select(t => t.Id));
 
-        Assert.NotNull(Store().Complete(OpenId));
+        Assert.NotNull(Store().Complete(OpenShown));
 
         if (before is null)
         {

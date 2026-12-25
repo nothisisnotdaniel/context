@@ -143,7 +143,7 @@ public sealed class DailyNoteTests : IDisposable
         todos.Add("overdue", new DateOnly(2026, 10, 1));
         todos.Add("tomorrow", Today.AddDays(1));
         TodoItem done = todos.Add("done one", Today);
-        todos.Complete(done.Id);
+        todos.Complete(done);
         WriteFile(Path.Combine(CalendarStore.FolderName, "work.ics"), Calendar(
             "BEGIN:VEVENT\r\nSUMMARY:Weekly\r\nDTSTART:20261001T090000\r\nDTEND:20261001T093000\r\n"
             + "RRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\n"));
