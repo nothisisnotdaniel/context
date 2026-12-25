@@ -75,7 +75,10 @@ handled (`tabCommand`), so focus never leaves the editor or jumps to a chip. Tab
 nested one (`liftNestedItem`; on a top-level item it does nothing, where it used to turn the item into a paragraph);
 where nothing can move (the first item, a top-level item, a plain paragraph) the text stays. Chips are no tab stops
 (`chipDom`: `tabindex="-1"`); Enter with a chip node-selected opens it (`chipEnter`, the first of `pageKeymaps`, in
-front of the outline keys; test hooks `chipKeyJson`, `clickedChipJson`).
+front of the outline keys; test hooks `chipKeyJson`, `clickedChipJson`). A held Enter's auto-repeats open
+nothing (job 937): on a focused chip `opensChip` is false for `event.repeat`, and on a node-selected chip `chipEnter`
+still handles the key but opens nothing while `editor.lastRepeat` (set by every keydown) is true; `chipKeyJson`'s
+optional fifth argument `repeat` stands in for it.
 
 ## Outline notes
 

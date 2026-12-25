@@ -118,6 +118,7 @@ public sealed class SensitiveFlowTests : IDisposable
             "The editor couldn't start. Plan was not changed.", Assert.Single(cut.FindAll(".editor-failed")).TextContent), Wait);
         Assert.Contains("red", cut.Find(".editor-failed").ClassList);
         Assert.Equal("alert", cut.Find(".editor-failed").GetAttribute("role"));
+        Assert.True(Assert.Single(cut.FindAll("div.editor-host")).HasAttribute("hidden"));
         Assert.Empty(cut.FindAll(".unreadable"));
         Assert.DoesNotContain("Can't unlock", cut.Markup, StringComparison.Ordinal);
         Assert.DoesNotContain("boom-143", cut.Markup, StringComparison.Ordinal);

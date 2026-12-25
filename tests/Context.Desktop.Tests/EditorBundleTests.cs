@@ -615,7 +615,7 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(raw, parts[2].GetString());
     }
 
-    // 142 AC-3: only a bare Enter opens a focused chip.
+    // 142 AC-3: only a bare Enter opens a focused chip; 937 AC-1: an auto-repeat of a held Enter does not.
     [Theory]
     [InlineData("{ key: 'Enter' }", true)]
     [InlineData("{ key: 'Enter', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }", true)]
@@ -628,6 +628,8 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     [InlineData("{ key: 'Enter', metaKey: true }", false)]
     [InlineData("{ key: 'Enter', altKey: true }", false)]
     [InlineData("{ key: 'Enter', shiftKey: true }", false)]
+    [InlineData("{ key: 'Enter', repeat: true }", false)]
+    [InlineData("{ key: 'Enter', repeat: false }", true)]
     public void OpensChip_OnlyForEnterWithoutModifiers(string keyEvent, bool expected)
     {
         Assert.Equal(expected ? "true" : "false", bundle.Json($"ContextEditor.opensChip({keyEvent})"));
@@ -2958,6 +2960,24 @@ public sealed class ChipTabBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), result.Markdown);
     }
 
+    // 937 AC-2, AC-4: when the last keydown was an auto-repeat of a held Enter, Enter on a node-selected chip is still
+    // handled (so it does not fall through to the next Enter binding) but opens nothing and changes no text.
+    [Theory]
+    [InlineData("x⟦ @[Ann] y", false)]
+    [InlineData("x⟦ #work y", false)]
+    [InlineData("x⟦ [[N]] y", false)]
+    [InlineData("- x⟦ @[Ann] y\n", true)]
+    [InlineData("- x⟦ #work y\n", true)]
+    [InlineData("- x⟦ [[N]] y\n", true)]
+    public void Enter_OnSelectedChip_WhenRepeat_OpensNothing(string markdown, bool outline)
+    {
+        ChipKey result = ChipKeys(markdown, "Enter", true, outline, repeat: true);
+
+        Assert.True(result.Handled);
+        Assert.Empty(result.Calls);
+        Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), result.Markdown);
+    }
+
     // AC-4: with a text selection (a caret in front of the chip), Enter does what it did before and opens nothing.
     [Fact]
     public void Enter_WithTextSelection_SplitsAsBefore()
@@ -3036,9 +3056,9 @@ public sealed class ChipTabBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(new string('z', 1000), bundle.Call("selectedTextFor", "\u27e6" + new string('z', 3000) + "\u27e7\n"));
     }
 
-    private ChipKey ChipKeys(string markdown, string key, bool nodeSelected, bool outline)
+    private ChipKey ChipKeys(string markdown, string key, bool nodeSelected, bool outline, bool repeat = false)
     {
-        string call = $"ContextEditor.chipKeyJson({Js(markdown)}, {Js(key)}, {Bool(nodeSelected)}, {Bool(outline)})";
+        string call = $"ContextEditor.chipKeyJson({Js(markdown)}, {Js(key)}, {Bool(nodeSelected)}, {Bool(outline)}, {Bool(repeat)})";
         using JsonDocument doc = JsonDocument.Parse(JsonSerializer.Deserialize<string>(bundle.Json(call))!);
         JsonElement result = doc.RootElement;
         return new ChipKey(result.GetProperty("handled").GetBoolean(), Calls(result), result.GetProperty("markdown").GetString()!);
