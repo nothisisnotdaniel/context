@@ -456,7 +456,8 @@ headings h1-h6, paragraphs, `-`/`*`/`1.` lists nested by indentation (tasks as â
 (`- > quote`, job 594) holds `<blockquote><p>â€¦</p></blockquote>` with the inline pass applied; everything else (tables too) is a paragraph, and all text is
 encoded. Tags show as `TagParser.Format`, `[[Note]]`/`[[Note#Heading]]` as the target and `@[Name]` as the name,
 never as links (inside code as written); `[text](url)` is an `<a href>` only for http/https/mailto (any case),
-else just the text; `![alt](src)` is a `data:` image only among `NoteAttachments.ImageSources` (the 20-image cap)
+else just the text, and a mailto href is `MailtoLink.Clean(url)` (job 918: only the `to`, `cc`, `bcc`, `subject` and
+`body` fields stay, no `#`; see the web links in desktop-features), http(s) hrefs as written; `![alt](src)` is a `data:` image only among `NoteAttachments.ImageSources` (the 20-image cap)
 and when `resolveImage` gives an image, else `[image: alt]`. With `leaveOutPrivate` every line on which
 `TagParser.LineHasTag(line, "private")` (outside fences) is left out. Job 910: the embedded images of one page
 total at most `NoteHtml.MaxTotalImageBytes` (25 MiB of raw bytes, about 34 MB of base64). Images are checked in

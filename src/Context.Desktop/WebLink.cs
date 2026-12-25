@@ -13,7 +13,9 @@ internal static class WebLink
     /// True, with the parsed <paramref name="uri"/>, for an absolute <c>http:</c> or <c>https:</c> URL with a host and
     /// no user info, or a <c>mailto:</c> URL; at most <see cref="MaxLength"/> chars, with no whitespace, control or
     /// invisible character (<see cref="SafeText.IsInvisible"/>). False for anything else: a relative URL (an attachment link), <c>javascript:</c>, <c>file:</c>,
-    /// <c>data:</c>, <c>ftp:</c> and every other scheme.
+    /// <c>data:</c>, <c>ftp:</c> and every other scheme. Job 918: the checks run on the href as given, but a
+    /// <c>mailto:</c> <paramref name="uri"/> is parsed from <see cref="MailtoLink.Clean"/>, so it keeps only the
+    /// <c>to</c>, <c>cc</c>, <c>bcc</c>, <c>subject</c> and <c>body</c> fields (no <c>attach</c>, no fragment).
     /// </summary>
     public static bool TryParse(string? href, out Uri uri)
     {
@@ -50,7 +52,8 @@ internal static class WebLink
             return false;
         }
 
-        if (!Uri.TryCreate(href, UriKind.Absolute, out Uri? parsed) || parsed.Scheme != scheme)
+        string opened = scheme == "mailto" ? MailtoLink.Clean(href) : href;
+        if (!Uri.TryCreate(opened, UriKind.Absolute, out Uri? parsed) || parsed.Scheme != scheme)
         {
             return false;
         }

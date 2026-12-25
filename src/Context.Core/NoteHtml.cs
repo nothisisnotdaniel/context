@@ -739,7 +739,7 @@ internal static class NoteHtml
                     if (live)
                     {
                         html.Append("<a href=\"");
-                        Encode(link.Url, html);
+                        Encode(MailtoLink.Clean(link.Url), html);
                         html.Append("\">");
                     }
 

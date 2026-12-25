@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using Jint;
 
 namespace Context.Tests;
 
@@ -236,6 +238,45 @@ public sealed class WebLinkBundleTests : IClassFixture<EditorBundle>
 
         Assert.Equal("[\"span\",{\"class\":\"link\",\"title\":" + JsonSerializer.Serialize(title) + "},0]", Normal(dom));
         Assert.DoesNotContain("\"href\"", dom, StringComparison.Ordinal);
+    }
+
+    // Job 918 AC-3/AC-8: with a URL parser, a non-ASCII http(s) host adds its xn-- form to the title; an ASCII host
+    // (even with a non-ASCII path), a mailto link and other hrefs keep the href alone.
+    [Theory]
+    [InlineData("[Name](https://exämple.com/a)", "https://exämple.com/a (host: xn--exmple-cua.com)")]
+    [InlineData("[Name](HTTP://exämple.com?q#f)", "HTTP://exämple.com?q#f (host: xn--exmple-cua.com)")]
+    [InlineData("[Name](https://example.com/a)", "https://example.com/a")]
+    [InlineData("[Name](https://x.com/ä?a=&amp;b)", "https://x.com/ä?a=&b")]
+    [InlineData("[Name](mailto:ä@b.c)", "mailto:ä@b.c")]
+    public void LinkDom_WithUrl_IdnHostInTitle(string markdown, string title)
+    {
+        Engine engine = UrlEngine();
+        engine.SetValue("input", markdown);
+        string dom = engine.Evaluate("ContextEditor.linkDomJson(input)").AsString();
+
+        Assert.Equal("[\"span\",{\"class\":\"link\",\"title\":" + JsonSerializer.Serialize(title) + "},0]", Normal(dom));
+    }
+
+    // Job 918 AC-8: the plain Jint engine has no URL, so the IDN link's title falls back to the href alone.
+    [Fact]
+    public void LinkDom_WithoutUrl_HrefAlone()
+    {
+        string dom = JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.linkDomJson({Js("[Name](https://exämple.com/a)")})"))!;
+
+        string title = JsonSerializer.Serialize("https://exämple.com/a");
+        Assert.Equal("[\"span\",{\"class\":\"link\",\"title\":" + title + "},0]", Normal(dom));
+    }
+
+    // Jint has no URL: this engine gets a test-only one whose hostname is .NET's punycode form of the written host.
+    private static Engine UrlEngine()
+    {
+        Engine engine = BundleEngine.Create();
+        engine.SetValue("idnHost", new Func<string, string>(host => new IdnMapping().GetAscii(host).ToLowerInvariant()));
+        engine.Execute(
+            "globalThis.URL = function (text) { this.hostname = idnHost(/^https?:\\/\\/([^/?#]*)/i.exec(String(text))[1]); };");
+        string path = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.js");
+        engine.Execute(File.ReadAllText(path));
+        return engine;
     }
 
     private static string Normal(string json) => JsonSerializer.Serialize(JsonDocument.Parse(json).RootElement);

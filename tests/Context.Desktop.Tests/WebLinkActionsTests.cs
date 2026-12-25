@@ -145,5 +145,39 @@ public sealed class WebLinkActionsTests : IDisposable
         Assert.Empty(data.UrlLauncher.Opened);
     }
 
+    // Job 918 AC-1/AC-7: a mailto link keeps only to, cc, bcc, subject and body as written; attach, Attachment,
+    // %61ttach, in-reply-to and unknown fields go, and with nothing kept the "?" goes too.
+    [Theory]
+    [InlineData(
+        "mailto:a@b.c?to=x@y.z&cc=c@d.e&bcc=f@g.h&subject=S&body=B&attach=/p&Attachment=/p&%61ttach=/p&in-reply-to=%3Cm%3E&x-foo=1",
+        "mailto:a@b.c?to=x@y.z&cc=c@d.e&bcc=f@g.h&subject=S&body=B")]
+    [InlineData("mailto:a@b.c?attach=/p", "mailto:a@b.c")]
+    [InlineData("mailto:a@b.c?Attachment=/p&in-reply-to=%3Cm%3E&x-foo=1", "mailto:a@b.c")]
+    [InlineData("mailto:a@b.c?subject=Hi%20there&body=a%26b", "mailto:a@b.c?subject=Hi%20there&body=a%26b")]
+    [InlineData("https://e.com/?attach=1", "https://e.com/?attach=1")]
+    public void TryParse_Mailto_KeepsOnlyTheMailFields(string href, string original)
+    {
+        Assert.True(WebLink.TryParse(href, out Uri uri));
+        Assert.Equal(original, uri.OriginalString);
+    }
+
+    // Job 918 AC-7: the launcher gets the cleaned mailto link once, Done with no message; https is opened unchanged.
+    [Theory]
+    [InlineData("mailto:a@b.c?attach=/etc/passwd&subject=Hi", "mailto:a@b.c?subject=Hi")]
+    [InlineData("https://e.com/?attach=1", "https://e.com/?attach=1")]
+    public async Task OpenWebLink_Mailto_OpensTheCleanedLink(string href, string opened)
+    {
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.OpenWebLink(href);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal(string.Empty, result.Text);
+        Uri launched = Assert.Single(data.UrlLauncher.Opened);
+        Assert.Equal(opened, launched.OriginalString);
+        Assert.Equal(new Uri(opened), launched);
+        Assert.Empty(data.Launcher.Launched);
+    }
+
     private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 }
