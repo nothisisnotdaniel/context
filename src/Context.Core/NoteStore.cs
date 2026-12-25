@@ -348,6 +348,8 @@ internal sealed class NoteStore
     /// <c>File.Move(..., overwrite: false)</c>, so its bytes (including the <c># Title</c> line) stay as they were, and
     /// its child folder moves with it, never over another folder (when that fails the file is moved back). Throws
     /// <see cref="ArgumentException"/> when a subpage's new full name would be over <see cref="MaxNameLength"/>.
+    /// With <see cref="BackupPaths"/> set, the note's Logseq-notation backup copies (its own and its subpages') move to
+    /// the new path afterwards (<see cref="MoveBackupCopies"/>).
     /// Returns the renamed note, the note itself when the title is exactly its name (nothing is written), or
     /// <c>null</c> when <paramref name="name"/> names no note.
     /// </summary>
@@ -387,6 +389,7 @@ internal sealed class NoteStore
         MoveTree(source, target, Path.Combine(folder, title), newName, caseOnly, edit);
         edit?.Commit();
         edit?.RemoveEmpty(NoteHistory.FolderFor(source.Note.Path));
+        MoveBackupCopies(source.Note.Path, target);
         return new NoteInfo(newName, edit is null ? File.GetLastWriteTime(target) : source.Note.Modified, target);
     }
 
@@ -398,11 +401,14 @@ internal sealed class NoteStore
     /// missing parent, a move under the note itself or one of its subpages, a move below the top-level
     /// <c>calendar</c> note and a full name over <see cref="MaxNameLength"/>, and <see cref="NoteExistsException"/>
     /// when a note at the new place has the same title (ignoring case; at the top level also a sensitive note).
+    /// With <see cref="BackupPaths"/> set, the note's Logseq-notation backup copies (its own and its subpages') move to
+    /// the new path afterwards (<see cref="MoveBackupCopies"/>).
     /// Returns the moved note, the note itself when it is already there (nothing is written), or <c>null</c> when
     /// <paramref name="name"/> names no note.
     /// </summary>
     public NoteInfo? Move(NoteReference name, NoteReference? newParent)
     {
+        string? from = BackupPaths is null ? null : FindEntry(ListEntries(), name)?.Note.Path;
         using NoteFileEdit? edit = name.BeginEdit();
         NoteInfo? result = Move(name, newParent, edit);
         if (result is not null)
@@ -413,6 +419,10 @@ internal sealed class NoteStore
                 edit!.RemoveEmpty(NoteHistory.FolderFor(original));
                 edit.RemoveEmpty(Path.GetDirectoryName(NoteHistory.FolderFor(original))!);
                 RemoveOldLevel(original, edit);
+            }
+            if (from is not null)
+            {
+                MoveBackupCopies(from, result.Path);
             }
         }
         return result;
@@ -506,7 +516,10 @@ internal sealed class NoteStore
     /// stay, and so does a child folder that still holds a <c>.history</c>. With <paramref name="removeAttachments"/>
     /// the <c>.attachments</c> folder inside every deleted child folder goes too (only a real folder, never through a
     /// link), so an emptied child folder is removed; the attachments of the note's own level are left to
-    /// <see cref="NoteAttachments.RemoveUnlinked"/>.
+    /// <see cref="NoteAttachments.RemoveUnlinked"/>. With <see cref="BackupPaths"/> set, the Logseq-notation backup
+    /// copy of every deleted note (<c>.migrations/todo-logseq-backup/&lt;relative path&gt;</c>, subpages included) goes
+    /// too once the note files are gone, with the backup folders that are then empty (<see cref="TodoBackupCopies"/>);
+    /// a copy that can't be removed never fails the delete.
     /// </summary>
     public bool Delete(NoteReference name, bool removeHistory = false, bool removeAttachments = false)
     {
@@ -515,8 +528,18 @@ internal sealed class NoteStore
     }
 
     internal bool Delete(NoteReference name, bool removeHistory, bool removeAttachments, NoteFileEdit? edit,
-        IReadOnlyList<string>? linked = null, IReadOnlyDictionary<string, IReadOnlyList<NoteVersion>>? confirmedHistories = null)
+        IReadOnlyList<string>? linked = null, IReadOnlyDictionary<string, IReadOnlyList<NoteVersion>>? confirmedHistories = null) =>
+        Delete(name, removeHistory, removeAttachments, edit, linked, confirmedHistories, out _);
+
+    /// <summary>
+    /// Deletes like <see cref="Delete(NoteReference, bool, bool)"/>; <paramref name="backupLeft"/> is true when a
+    /// deleted note's backup copy could not be removed (#602).
+    /// </summary>
+    internal bool Delete(NoteReference name, bool removeHistory, bool removeAttachments, NoteFileEdit? edit,
+        IReadOnlyList<string>? linked, IReadOnlyDictionary<string, IReadOnlyList<NoteVersion>>? confirmedHistories,
+        out bool backupLeft)
     {
+        backupLeft = false;
         List<Entry> entries = ListEntries();
         Entry? match = FindEntry(entries, name);
         if (match is null)
@@ -533,6 +556,7 @@ internal sealed class NoteStore
         if (edit is not null)
         {
             DeleteSelected(subtree, match.Note, removeHistory, removeAttachments, edit, linked ?? [], confirmedHistories);
+            backupLeft = RemoveBackupCopies(subtree.Select(e => e.Note.Path));
             return true;
         }
         if (removeHistory)
@@ -583,6 +607,7 @@ internal sealed class NoteStore
             RemoveIfEmpty(folder);
         }
 
+        backupLeft = RemoveBackupCopies(subtree.Select(e => e.Note.Path));
         return true;
     }
 
@@ -793,9 +818,20 @@ internal sealed class NoteStore
     /// same file stem owns them. <paramref name="plainHistoryLeft"/> lists the plain versions that could not be
     /// removed (the history folder itself when it can't be checked); it is empty when none are left.
     /// </summary>
-    public bool DeleteSensitive(NoteReference name, bool removeHistory, out IReadOnlyList<string> plainHistoryLeft)
+    public bool DeleteSensitive(NoteReference name, bool removeHistory, out IReadOnlyList<string> plainHistoryLeft) =>
+        DeleteSensitive(name, removeHistory, out plainHistoryLeft, out _);
+
+    /// <summary>
+    /// Deletes a sensitive note like <see cref="DeleteSensitive(NoteReference, bool, out IReadOnlyList{string})"/>.
+    /// With <see cref="BackupPaths"/> set, its Logseq-notation backup copy <c>&lt;stem&gt;.md</c> (from before it was
+    /// sealed) goes too, unless a plain note with that stem owns it (#602); <paramref name="backupLeft"/> is true when
+    /// that copy could not be removed.
+    /// </summary>
+    internal bool DeleteSensitive(NoteReference name, bool removeHistory, out IReadOnlyList<string> plainHistoryLeft,
+        out bool backupLeft)
     {
         plainHistoryLeft = [];
+        backupLeft = false;
         if (!TryFindSensitive(name, out NoteInfo? match) || match is null)
         {
             return false;
@@ -811,7 +847,33 @@ internal sealed class NoteStore
         {
             plainHistoryLeft = RemoveFormerPlainVersions(match.Path);
         }
+        backupLeft = RemoveSealedBackupCopy(match.Path);
         return true;
+    }
+
+    // Removes the backup copy <stem>.md of the deleted sensitive note at notePath unless a plain note with that stem owns
+    // it; true when it is left.
+    private bool RemoveSealedBackupCopy(string notePath)
+    {
+        if (BackupPaths is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (NoteHistory.HasSameStemNote(notePath, Extension))
+            {
+                return false;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The level can't be read, so a plain note may own the copy: it stays.
+            return false;
+        }
+
+        return RemoveBackupCopies([Path.ChangeExtension(notePath, Extension)]);
     }
 
     // The plain versions a deleted sensitive note kept from before it was sealed. A plain note with the same stem
@@ -1513,6 +1575,36 @@ internal sealed class NoteStore
         ListSensitive().Any(n => string.Equals(n.Name, title, StringComparison.OrdinalIgnoreCase));
 
     private const string NameTooLongText = "A note's full name can be at most 400 characters.";
+
+    /// <summary>
+    /// The real-path reader for the copies the Logseq-notation migration left in
+    /// <c>.migrations/todo-logseq-backup/</c> (#602, <see cref="TodoBackupCopies"/>): when set (the desktop sets its
+    /// native <c>JournalDirectory.RealPaths</c>), <see cref="Delete(NoteReference, bool, bool)"/> and
+    /// <see cref="DeleteSensitive(NoteReference, bool)"/> remove a deleted note's copies and
+    /// <see cref="Rename"/> and <see cref="Move(NoteReference, NoteReference?)"/> move them with the note. Null (the
+    /// command line, MCP and Core-only stores): the copies are never touched.
+    /// </summary>
+    internal RealPathReader? BackupPaths { get; set; }
+
+    // Removes the backup copies of the notes at notePaths (#602); true when one is left. False without BackupPaths.
+    private bool RemoveBackupCopies(IEnumerable<string> notePaths) =>
+        BackupPaths is { } reader
+        && !TodoBackupCopies.Remove(root, notePaths.Select(path => Path.GetRelativePath(root, path)).ToList(), reader);
+
+    /// <summary>
+    /// Moves the backup copies of the note at <paramref name="fromPath"/> and its sub pages to the note's new path
+    /// <paramref name="toPath"/> (#602), after its move committed. A copy that can't move stays at its old path and
+    /// never fails the move; nothing happens without <see cref="BackupPaths"/>.
+    /// </summary>
+    internal void MoveBackupCopies(string fromPath, string toPath)
+    {
+        if (BackupPaths is not { } reader || string.Equals(fromPath, toPath, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _ = TodoBackupCopies.Move(root, Path.GetRelativePath(root, fromPath), Path.GetRelativePath(root, toPath), reader);
+    }
 
     /// <summary>Test hook: runs just before a child folder is moved, so a test can make that move fail.</summary>
     internal Action? BeforeFolderMove { get; set; }

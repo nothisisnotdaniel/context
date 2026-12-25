@@ -906,6 +906,8 @@ internal sealed class NoteAttachments
         edit.RemoveEmpty(NoteHistory.FolderFor(source.Path));
         edit.RemoveEmpty(Path.GetDirectoryName(NoteHistory.FolderFor(source.Path))!);
         notes.RemoveOldLevel(source.Path, edit);
+        // #602: the note's Logseq-notation backup copies follow it (desktop only; never fails the move).
+        notes.MoveBackupCopies(source.Path, moved.Path);
         return moved;
 
         void BeginStep(string step)

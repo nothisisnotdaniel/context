@@ -1285,4 +1285,87 @@ public sealed class SensitiveActionsTests : IDisposable
             Assert.True(bytes.AsSpan().IndexOf(marker) < 0, "The marker is in " + file);
         }
     }
+
+    // #602 AC-1, AC-5: sealing a note removes its Logseq-notation backup copy, only once the sealed file exists; the
+    // backup folder and every other copy stay.
+    [Fact]
+    public async Task MarkSensitive_RemovesBackupCopy_AfterSealedFileExists()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteNote("A", "# A\n\ntext\n");
+        string copy = BackupCopy("A.md", "- [ ] old\n");
+        string other = BackupCopy("B.md", "- [ ] other\n");
+        await data.RefreshAsync();
+        bool copyAtSeal = false;
+        data.Actions!.AfterNoteSealed = () =>
+            copyAtSeal = File.Exists(Path.Combine(data.Root, "A.ctxs")) && File.Exists(copy);
+
+        ActionResult result = await data.Actions.MarkSensitive("A", new Confirmation());
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.False(result.BackupLeft);
+        Assert.True(copyAtSeal);
+        Assert.True(File.Exists(Path.Combine(data.Root, "A.ctxs")));
+        Assert.False(File.Exists(copy));
+        Assert.True(Directory.Exists(TodoNotationMigration.BackupPath(data.Root)));
+        Assert.Equal("- [ ] other\n", File.ReadAllText(other));
+    }
+
+    // #602 AC-1, AC-6: a copy that can't be removed (a folder holding a file in its place) never blocks the seal.
+    [Fact]
+    public async Task MarkSensitive_BackupCopyCantBeRemoved_StillSealed()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteNote("A", "# A\n");
+        BackupCopy(Path.Combine("A.md", "inside.md"), "x\n");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.MarkSensitive("A", new Confirmation());
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal(ActionReason.None, result.Reason);
+        Assert.True(result.BackupLeft);
+        Assert.True(File.Exists(Path.Combine(data.Root, "A.ctxs")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "A.md")));
+        Assert.True(File.Exists(Path.Combine(TodoNotationMigration.BackupPath(data.Root), "A.md", "inside.md")));
+    }
+
+    // #602 AC-9: with no backup folder the seal is as before and creates nothing under .migrations.
+    [Fact]
+    public async Task MarkSensitive_NoBackupFolder_NothingCreated()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteNote("A", "# A\n");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.MarkSensitive("A", new Confirmation());
+
+        Assert.Equal((ActionKind.Done, ActionReason.None, "A", false), (result.Kind, result.Reason, result.Text, result.BackupLeft));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, TodoMarkerConversion.FolderName)));
+    }
+
+    // #602 AC-5: deleting a sensitive note removes the plain copy it had before it was sealed.
+    [Fact]
+    public async Task DeleteSensitive_RemovesBackupCopy()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteSensitive("S", "secret\n");
+        string copy = BackupCopy("S.md", "- [ ] old\n");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.DeleteNote("S", new Confirmation());
+
+        Assert.Equal((ActionKind.Done, false), (result.Kind, result.BackupLeft));
+        Assert.False(File.Exists(Path.Combine(data.Root, "S.ctxs")));
+        Assert.False(File.Exists(copy));
+    }
+
+    // A copy like the migration's, below <root>/.migrations/todo-logseq-backup/.
+    private string BackupCopy(string relative, string text)
+    {
+        string path = Path.Combine(TodoNotationMigration.BackupPath(data.Root), relative);
+        PrivateFile.CreateFolder(Path.GetDirectoryName(path)!);
+        PrivateFile.Write(path, Encoding.UTF8.GetBytes(text));
+        return path;
+    }
 }

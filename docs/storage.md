@@ -337,6 +337,24 @@ Read this before you change how notes, subpages, templates, attachments or todos
     (`TodoMarkerConversionResult.BackupFailed`), the report is `TodoNotationMigration.BackupFailedText` (`Can't copy
     the notes to .migrations/todo-logseq-backup/, so no todo was changed to Logseq notation. Context tries again on
     the next start.`) and the next start retries. The note list skips dot folders, so the copies never show as notes.
+    **Copies follow their note** (#602, `TodoBackupCopies.cs`): when `NoteStore.BackupPaths` is set (the desktop sets
+    `JournalDirectory.RealPaths` in `Program.cs`; the command line, MCP and Core-only stores leave it null and never
+    touch a copy), `NoteStore.Delete` removes the copy of every note in the deleted subtree after the note files are
+    gone (the internal overload reports `backupLeft`), `DeleteSensitive` removes `<stem>.md` unless a plain note with
+    that stem exists, `MarkSensitiveNow` removes `<Title>.md` once the sealed file exists, and `Rename`, the public
+    `Move` and `NoteAttachments.MoveWithNote` move the copies of the note and its sub pages (`<rel>.md` and the
+    `<rel>/` folder) to the new relative path after the edit commits. Each copy goes through the backup's link walk
+    (`TodoMarkerConversion.HasLink`), is opened with `RegularFile.Open` (no link followed) and its handle's real path
+    must be `<real data folder>/.migrations/todo-logseq-backup/<rel>` (`RealPathReader.Same`); only then is it removed
+    by handle (`RealPathReader.RemoveCreated`). A move reads the bytes, creates the target new with
+    `PrivateFile.OpenNew` (never over a copy already there, `0600`), checks its real path the same way and then
+    removes the source by handle; on any failure the new file goes again and the copy stays at its old path, and the
+    rename or move is still done with no extra line. Then each emptied folder up to (not including) the backup folder
+    is removed, only a real folder with no link on the way. With no backup folder or no copy nothing is opened and
+    nothing under `.migrations` is created. A copy left on a delete or seal sets `ActionResult.BackupLeft`, and the
+    red status line becomes `Deleted <name>. ` / `Marked <name> sensitive. ` (or the plain-history-left line and a
+    space) followed by `DesktopActions.BackupLeftText`:
+    `The old plain copy in .migrations/todo-logseq-backup/ couldn't be removed.`
     **Restore**: quit Context, then copy the files in `.migrations/todo-logseq-backup/` back over the notes with the
     same relative path (e.g. `cp -R .migrations/todo-logseq-backup/. .` in the data folder); each note's history also
     keeps its old text. Delete the folder when it is no longer needed. Desktop `ConvertTodoMarkers` joins both reports

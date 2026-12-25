@@ -3872,7 +3872,14 @@ else
         if (deleted.Kind == ActionKind.Done && deleted.Reason == ActionReason.PlainHistoryLeft)
         {
             ShowNote(null);
-            ShowStatus(DesktopText.OneLine(DesktopActions.DeletedPlainHistoryLeftText(deleted)), "red", deleted);
+            ShowStatus(DesktopText.OneLine(DesktopActions.DeletedPlainHistoryLeftText(deleted)) + BackupLeftSuffix(deleted),
+                "red", deleted);
+        }
+        else if (deleted.Kind == ActionKind.Done && deleted.BackupLeft)
+        {
+            // #602: the note is gone, but its old plain copy from the Logseq-notation migration is still on disk.
+            ShowNote(null);
+            ShowStatus($"Deleted {DesktopText.OneLine(deleted.Text)}." + BackupLeftSuffix(deleted), "red");
         }
         else if (deleted.Kind == ActionKind.Done)
         {
@@ -4022,7 +4029,14 @@ else
         if (marked.Kind == ActionKind.Done && marked.Reason == ActionReason.PlainHistoryLeft)
         {
             ShowNote(null);
-            ShowStatus(DesktopText.OneLine(DesktopActions.PlainHistoryLeftText(marked)), "red", marked);
+            ShowStatus(DesktopText.OneLine(DesktopActions.PlainHistoryLeftText(marked)) + BackupLeftSuffix(marked), "red",
+                marked);
+        }
+        else if (marked.Kind == ActionKind.Done && marked.BackupLeft)
+        {
+            // #602: sealed, but the note's old plain copy from the Logseq-notation migration is still on disk.
+            ShowNote(null);
+            ShowStatus($"Marked {DesktopText.OneLine(marked.Text)} sensitive." + BackupLeftSuffix(marked), "red");
         }
         else if (marked.Kind == ActionKind.Done)
         {
@@ -5201,6 +5215,10 @@ else
 
     // Job 455: Main's messages go to the status bar; an empty text clears only Main's own latest message.
     // A result with recovery details (or plain history left behind) shows the wrapping recovery warning with its paths.
+    // " " + BackupLeftText when the action left the note's Logseq-notation backup copy behind (#602), else "".
+    private static string BackupLeftSuffix(ActionResult result) =>
+        result.BackupLeft ? " " + DesktopActions.BackupLeftText : string.Empty;
+
     private void ShowStatus(string text, string cssClass, ActionResult? result = null) =>
         statusId = result is { HasRecoveryDetails: true } or { Reason: ActionReason.PlainHistoryLeft }
             ? Bar.ShowRecovery(text, cssClass, result.RecoveryPaths)
