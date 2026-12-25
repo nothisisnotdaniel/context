@@ -37,7 +37,7 @@ note is open its actions are in the top bar's More actions menu (also when the n
 field (Enter or `Save name` renames and reopens the note under the new name; Esc or `Cancel` closes the form;
 a dirty editor is refused with red `Save <name> first.`), `Delete` asks `Delete <name>? This can't be undone.`
 (`ConfirmDialog`, confirm label `Delete`; on confirm the main region shows the `p.no-note` placeholder) and `Open in
-default editor` calls `OpenExternally` (red text on failure). Recently opened notes (job 240, replacing job 152's tree):
+default editor` calls `OpenExternally` (red text on failure; an empty note opens on every OS, job 939). Recently opened notes (job 240, replacing job 152's tree):
 `NotesPanel` draws only the notes opened most recently, one flat `ul.note-list.recent-notes` (no toggles, no nested
 lists): the entries of `State.Recent` that name an existing note (ordinal match against `Snapshot.Notes` or
 `Snapshot.Sensitive`), newest first, at most `RecentNotes.MaxCount` (10). Each `li.note` holds a `button.name.cut`
@@ -635,6 +635,9 @@ so a copy of the descriptor in a forked child never keeps it held; on Windows it
 Anything else (a FIFO, a device node, a socket, a link) throws `NotRegularFileException` (an `IOException`,
 `Can't use <path>: it is not a regular file.`) at once, never blocking: a FIFO or device as `session` reads as no
 session (no hint) and every session write is skipped silently, so `Begin`, `RecordExit` and `End` return as usual.
+The same type check, without a lock, is `RegularFile.IsRegularPath` (job 939): off Windows `Open in default editor`
+opens the note read-only with those flags, checks the type on the descriptor and closes it, so an empty note is
+launched while a FIFO, device, socket, folder or link is refused without blocking.
 `Program.cs` builds it right after `VelopackApp.Build().Run()` (`NoteStore.DefaultFolder()`, OS description +
 architecture, `StartupUpdate.CurrentVersion`, the user profile), hooks `AppDomain.UnhandledException` (`unhandled`)
 and `TaskScheduler.UnobservedTaskException` (`unobserved-task`, then `SetObserved()`) and `AppDomain.ProcessExit`
