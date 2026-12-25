@@ -320,4 +320,24 @@ public sealed class UpdateLogTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(LogPath));
         Assert.Equal(Encoding.UTF8.GetBytes(Stamp + " 1.2.3-develop.4 no newer version\n"), before);
     }
+
+    // Job 920 AC-1, AC-8: a FIFO as update.log is neither read nor written: Write returns at once without throwing and
+    // the path is still a FIFO.
+    [Fact]
+    public async Task Write_LogIsAFifo_SkipsReadAndWrite_DoesNotBlock()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(Logs);
+        SpecialFiles.MakeFifo(LogPath);
+        UpdateLog log = Create();
+
+        await Task.Run(() => log.Write(Outcome(UpdateResultKind.NoNewer))).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(SpecialFiles.IsFifo(LogPath));
+        Assert.Equal([LogPath], Directory.GetFileSystemEntries(Logs));
+    }
 }

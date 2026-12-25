@@ -440,4 +440,52 @@ public sealed class TodoStoreLockTests : IDisposable
 
         Assert.Equal(0, waits);
     }
+
+    // Job 920 AC-1, AC-2, AC-10: a FIFO or a symlink (to a regular file) as .todos.lock fails a write at once with the
+    // message, with no wait and no retry; todos.json is unchanged and Migrate returns false.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Add_LockNotARegularFile_FailsAtOnce_NothingWritten(bool fifo)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, Legacy);
+        string? before = FileText();
+        string target = Path.Combine(parent, "elsewhere.txt");
+        if (fifo)
+        {
+            SpecialFiles.MakeFifo(LockPath);
+        }
+        else
+        {
+            File.WriteAllText(target, "kept");
+            File.CreateSymbolicLink(LockPath, target);
+        }
+
+        List<TimeSpan> waits = [];
+        TodoStore store = Store(waits.Add);
+
+        Exception? ex = await Task.Run(() => Record.Exception(() => store.Add("x", Due))).WaitAsync(Wait);
+        bool migrated = await Task.Run(() => store.Migrate()).WaitAsync(Wait);
+
+        NotRegularFileException refused = Assert.IsType<NotRegularFileException>(ex);
+        Assert.Equal($"Can't use {LockPath}: it is not a regular file.", refused.Message);
+        Assert.False(migrated);
+        Assert.Empty(waits);
+        Assert.Equal(before, FileText());
+        if (fifo)
+        {
+            Assert.True(SpecialFiles.IsFifo(LockPath));
+        }
+        else
+        {
+            Assert.Equal(target, new FileInfo(LockPath).LinkTarget);
+            Assert.Equal("kept", File.ReadAllText(target));
+        }
+    }
 }

@@ -608,12 +608,23 @@ and returns that; then writes `running <now>`, where now is read after that
 write and is at least 1 ms after the newest log's name time (so a shown log never shows again on the next start).
 `End()` writes `clean <start>`. Nothing is written through a link: when `.logs` is a link, a reparse point or not a
 folder (`CrashLog.IsPlainFolder`), or `session` is a link, a folder or a reparse point, the write is skipped.
+**Regular files only** (job 920): `session` is read (`ReadSession`) and rewritten (`PrivateFile.Rewrite`) only
+through Core's `RegularFile.Open`, which off Windows opens with libc `open` and `O_NOFOLLOW | O_NONBLOCK | O_NOCTTY |
+O_CLOEXEC` (no `O_TRUNC`), checks on the open descriptor (`fstat` on macOS, `statx` on Linux) that it is a regular
+file, and only then takes .NET's share lock (`flock`, exclusive for `FileShare.None`), so a held file still fails as
+before; on Windows it opens through .NET and refuses a reparse point, a folder, a device or a stream that can't seek.
+Anything else (a FIFO, a device node, a socket, a link) throws `NotRegularFileException` (an `IOException`,
+`Can't use <path>: it is not a regular file.`) at once, never blocking: a FIFO or device as `session` reads as no
+session (no hint) and every session write is skipped silently, so `Begin`, `RecordExit` and `End` return as usual.
 `Program.cs` builds it right after `VelopackApp.Build().Run()` (`NoteStore.DefaultFolder()`, OS description +
 architecture, `StartupUpdate.CurrentVersion`, the user profile), hooks `AppDomain.UnhandledException` (`unhandled`)
 and `TaskScheduler.UnobservedTaskException` (`unobserved-task`, then `SetObserved()`) and `AppDomain.ProcessExit`
 (`RecordExit(ExitReason.ProcessExit)`; job 334), calls `Begin()` only through
 `DesktopStartup.Begin` once it holds `<root>/.desktop/running.lock` (job 315: a second copy never reads or writes
-`session`; job 518: on Windows `Begin` also takes `WindowsFrontWindow.AllowForeground`, the hook that lets the
+`session`; job 920: `PrivateFile.OpenLock` opens `running.lock` through `RegularFile.Open`, and a link, FIFO or
+device in its place (`NotRegularFileException`, caught before `IOException`) is no other copy: `Begin` goes on
+without a lock and calls `CrashLog.Begin()`, with no hand-over and no show request, and
+`DesktopRequest.IsLockFree` is true; job 518: on Windows `Begin` also takes `WindowsFrontWindow.AllowForeground`, the hook that lets the
 running copy in `primary.pid` take the foreground, see [Second copy](tags.md)), on Windows after the hand-over return starts `SessionEndWatcher` (job 334, user32 P/Invoke, no
 package: a background thread with a hidden top-level window of its own class and a `GetMessage` loop;
 `WM_QUERYENDSESSION` answers TRUE and records nothing, `WM_ENDSESSION` records `FromEndSession`'s reason before it
@@ -651,7 +662,9 @@ when `IsInstalled` threw), calls `record` (a throw swallowed) and then sets `Upd
 folder through `PrivateFile.CreateFolder` and `CrashLog.IsPlainFolder`, a linked or non-file `update.log` left
 alone, existing lines read as strict UTF-8 (oversized or unreadable: start over), the newest `MaxLines` 100 kept
 and the oldest dropped until under `CrashLog.MaxBytes`, written through `PrivateFile.Rewrite`/`OpenNew`; the crash
-log's rotation never touches it. `StartupUpdate.ShownVersion(v)` drops `+<commit>` (blank: `development build`).
+log's rotation never touches it. Job 920: the existing lines are read through `RegularFile.Open` (`Open`, `Read`,
+share `Read`, size cap kept) and `Rewrite` opens through it too, so a FIFO or device node as `update.log` reads as
+empty and its write is skipped, without blocking the update check. `StartupUpdate.ShownVersion(v)` drops `+<commit>` (blank: `development build`).
 Velopack may keep its own log under `%LOCALAPPDATA%\ContextDesktop`; Context never relies on it. `StartupUpdate.IncludePrereleases(version)`
 is true only for a SemVer version with a prerelease label (`StartupUpdate.CurrentVersion` is the assembly's
 informational version). `VelopackUpdateSource` is the one real source: Velopack's `UpdateManager` over

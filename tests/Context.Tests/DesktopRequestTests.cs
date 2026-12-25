@@ -218,4 +218,42 @@ public sealed class DesktopRequestTests : IDisposable
         Directory.CreateDirectory(DesktopRequest.PrimaryPath(root));
         Assert.Null(DesktopRequest.ReadPrimary(root));
     }
+
+    // Job 920 AC-1: a FIFO or a symlink as running.lock can't be held by any desktop app: the lock counts as free, at
+    // once, and the path is left as it was.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IsLockFree_LockNotARegularFile_True(bool fifo)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(DesktopRequest.Folder(root));
+        string lockPath = DesktopRequest.LockPath(root);
+        string target = Path.Combine(parent, "elsewhere.txt");
+        if (fifo)
+        {
+            SpecialFiles.MakeFifo(lockPath);
+        }
+        else
+        {
+            File.WriteAllText(target, "kept");
+            File.CreateSymbolicLink(lockPath, target);
+        }
+
+        Assert.True(await Task.Run(() => DesktopRequest.IsLockFree(root)).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        if (fifo)
+        {
+            Assert.True(SpecialFiles.IsFifo(lockPath));
+        }
+        else
+        {
+            Assert.Equal(target, new FileInfo(lockPath).LinkTarget);
+            Assert.Equal("kept", File.ReadAllText(target));
+        }
+    }
 }

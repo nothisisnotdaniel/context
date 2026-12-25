@@ -217,7 +217,8 @@ internal sealed class CrashLog
         try
         {
             // Never through a link: a linked .logs folder or session file (or anything but a regular file there) is
-            // left alone, so no other file is ever overwritten.
+            // left alone, so no other file is ever overwritten. Job 920: a FIFO or device there is refused by
+            // RegularFile inside Rewrite, without blocking, and the catch below skips the write.
             if (!EnsureFolder())
             {
                 return;
@@ -239,8 +240,8 @@ internal sealed class CrashLog
         }
     }
 
-    // (running, start, reason) of the previous session, or null when the file is missing, unreadable or malformed. A
-    // third word is allowed only after running; one that is none of the fixed codes counts as no reason.
+    // (running, start, reason) of the previous session, or null when the file is missing, unreadable, no regular file
+    // or malformed. A third word is allowed only after running; one that is none of the fixed codes counts as no reason.
     private (bool Running, DateTime Start, ExitReason? Reason)? ReadSession()
     {
         string text;
@@ -252,7 +253,15 @@ internal sealed class CrashLog
                 return null;
             }
 
-            text = File.ReadAllText(SessionPath).Trim();
+            // Job 920: only a regular file is read, so a FIFO or device in its place counts as none and never blocks.
+            using FileStream stream = RegularFile.Open(SessionPath, FileMode.Open, FileAccess.Read, FileShare.Read, null);
+            if (stream.Length > MaxSessionLength)
+            {
+                return null;
+            }
+
+            using StreamReader reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            text = reader.ReadToEnd().Trim();
         }
         catch (Exception)
         {

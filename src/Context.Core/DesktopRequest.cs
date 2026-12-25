@@ -127,7 +127,8 @@ internal static class DesktopRequest
 
     /// <summary>
     /// True when no desktop app holds the lock: the lock file could be opened (and was closed again at once). False
-    /// while another holder has it open. The folder is created when missing.
+    /// while another holder has it open. The folder is created when missing. Job 920: true also when the lock path is
+    /// a link, FIFO or device (<see cref="NotRegularFileException"/>), since no desktop app can hold it then.
     /// </summary>
     public static bool IsLockFree(string root)
     {
@@ -135,6 +136,10 @@ internal static class DesktopRequest
         try
         {
             using FileStream stream = PrivateFile.OpenLock(LockPath(root));
+            return true;
+        }
+        catch (NotRegularFileException)
+        {
             return true;
         }
         catch (IOException)

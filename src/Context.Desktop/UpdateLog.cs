@@ -8,7 +8,8 @@ namespace Context;
 /// <c>&lt;yyyy-MM-ddTHH:mm:ssZ&gt; &lt;shown version&gt; &lt;outcome text&gt;</c>, so a copy that never updates can be
 /// diagnosed afterwards. A line holds no note content, no stack trace, no query string and no home folder (shown as
 /// <c>~</c>). Only the newest <see cref="MaxLines"/> lines are kept, below <see cref="CrashLog.MaxBytes"/>. Like the
-/// crash log it never writes through a link and never throws.
+/// crash log it never writes through a link and never throws. Job 920: it reads and rewrites the file only through
+/// <see cref="RegularFile.Open"/>, so a FIFO or device node in its place is skipped and never blocks.
 /// </summary>
 internal sealed class UpdateLog
 {
@@ -83,7 +84,8 @@ internal sealed class UpdateLog
         }
     }
 
-    // The lines already there; an unreadable, oversized or non-UTF-8 file counts as empty and is replaced.
+    // The lines already there; an unreadable, oversized or non-UTF-8 file counts as empty and is replaced. Job 920: read
+    // through RegularFile, so a FIFO or device at the path reads as empty at once (and its Rewrite is refused).
     private static List<string> Existing(FileInfo file)
     {
         try
@@ -93,7 +95,15 @@ internal sealed class UpdateLog
                 return [];
             }
 
-            string text = StrictUtf8.GetString(File.ReadAllBytes(file.FullName));
+            using FileStream stream = RegularFile.Open(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, null);
+            if (stream.Length >= CrashLog.MaxBytes)
+            {
+                return [];
+            }
+
+            using MemoryStream bytes = new MemoryStream();
+            stream.CopyTo(bytes);
+            string text = StrictUtf8.GetString(bytes.ToArray());
             return [.. text.ReplaceLineEndings("\n").Split('\n').Where(l => l.Length > 0)];
         }
         catch (Exception)
