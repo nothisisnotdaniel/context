@@ -480,6 +480,90 @@ public sealed class RecentNotesActionsTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(path));
     }
 
+    // #366 AC-3: with recent.json as a folder, a rename, move or delete of a listed note is still done without a
+    // warning, and the recent list stays as it was: it is swapped only after a saved write.
+    [Theory]
+    [InlineData("rename")]
+    [InlineData("move")]
+    [InlineData("delete")]
+    public async Task Action_RecentWriteFails_ListKept_DoneSilently(string action)
+    {
+        data.WriteNote("A", "# A\n");
+        data.WriteNote("C", "# C\n");
+        data.WriteRecent("A", "C");
+        await data.RefreshAsync();
+        string file = Path.Combine(data.Root, RecentNotesStore.FileName);
+        File.Delete(file);
+        Directory.CreateDirectory(file);
+
+        (ActionResult result, string text) = action switch
+        {
+            "rename" => (await data.Actions!.RenameNote("A", "D", null).WaitAsync(Wait), DesktopActions.RenamedText("D")),
+            "move" => (await data.Actions!.MoveNote("A", "C").WaitAsync(Wait), "C/A"),
+            _ => (await data.Actions!.DeleteNote("A", new Confirmation()).WaitAsync(Wait), "A"),
+        };
+
+        Assert.Equal((ActionKind.Done, ActionReason.None, text), (result.Kind, result.Reason, result.Text));
+        Assert.False(result.PinnedNotSaved);
+        Assert.Equal(["A", "C"], data.State!.Recent);
+        Assert.True(Directory.Exists(file));
+    }
+
+    // #366 AC-3: through Main, a move whose recent.json write fails shows the plain success line, no warning.
+    [Fact]
+    public async Task Move_RecentWriteFails_MainShowsTheSuccessLine()
+    {
+        data.WriteNote("D", "# D\n");
+        data.WriteNote("C", "# C\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "D");
+        WaitListed(cut, "D");
+        data.WaitForRecentWrites();
+        string file = Path.Combine(data.Root, RecentNotesStore.FileName);
+        File.Delete(file);
+        Directory.CreateDirectory(file);
+
+        await MainTests.ChooseAsync(cut, "move");
+        await StaleClick.InputAsync(cut, ".move-parent", new ChangeEventArgs { Value = "C" });
+        await StaleClick.KeyDownAsync(cut, ".move-parent", new KeyboardEventArgs { Key = "Enter" });
+
+        cut.WaitForAssertion(() => Assert.Equal("Moved to C/D", cut.Find(".main-status").TextContent), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("accent"));
+        Assert.True(File.Exists(Path.Combine(data.Root, "C", "D.md")));
+    }
+
+    // #366 AC-6: while the rename's recent.json write is held, State.Recent still is the old list (the rename is done
+    // on disk); after the release it holds the renamed entry and recent.json matches it.
+    [Fact]
+    public async Task Rename_RecentWriteHeld_ListSwappedOnlyAfterTheWrite()
+    {
+        data.WriteNote("A", "# A\n");
+        data.WriteNote("C", "# C\n");
+        data.WriteRecent("A", "C");
+        await data.RefreshAsync();
+
+        Task<ActionResult> renaming;
+        using (HeldRecentWrites held = data.HoldRecentWrites())
+        {
+            renaming = data.Actions!.RenameNote("A", "D", null);
+            Assert.True(
+                SpinWait.SpinUntil(() => File.Exists(Path.Combine(data.Root, "D.md")) || renaming.IsCompleted, Wait),
+                "The rename did not reach the disk in time.");
+
+            Assert.False(renaming.IsCompleted);
+            Assert.Equal(["A", "C"], data.State!.Recent);
+            held.Release();
+        }
+
+        ActionResult result = await renaming.WaitAsync(Wait);
+        data.WaitForRecentWrites();
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal(["D", "C"], data.State.Recent);
+        Assert.Equal(data.State.Recent, new RecentNotesStore(data.Root).Read());
+    }
+
     private static void WaitListed<T>(IRenderedComponent<T> cut, params string[] names)
         where T : IComponent =>
         cut.WaitForAssertion(() => Assert.Equal(

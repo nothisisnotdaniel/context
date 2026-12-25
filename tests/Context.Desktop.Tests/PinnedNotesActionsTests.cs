@@ -245,6 +245,103 @@ public sealed class PinnedNotesActionsTests : IDisposable
         Assert.Equal(["B", "C", "A"], again.State!.Pinned);
     }
 
+    // #366 AC-1, AC-5: with pinned.json as a folder a rename or move of a pinned note is done on disk, the pin follows
+    // the note in memory and the result is the same as with a working pinned.json, plus PinnedNotSaved.
+    [Theory]
+    [InlineData("rename")]
+    [InlineData("move")]
+    public async Task RenameOrMove_PinnedWriteFails_PinFollows_DoneFlagged(string action)
+    {
+        ActionResult working = await RelocateAsync(data, action, failPinned: false);
+        Assert.False(working.PinnedNotSaved);
+
+        using DesktopFixture failing = new DesktopFixture();
+        ActionResult result = await RelocateAsync(failing, action, failPinned: true);
+
+        Assert.True(result.PinnedNotSaved);
+        Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
+        Assert.Equal((working.Kind, working.Reason, working.Text, working.Name), (result.Kind, result.Reason, result.Text, result.Name));
+        string moved = action == "rename" ? "D" : "C/A";
+        Assert.Equal([moved, "B"], failing.State!.Pinned);
+        Assert.True(File.Exists(Path.Combine(failing.Root, action == "rename" ? "D.md" : Path.Combine("C", "A.md"))));
+        Assert.False(File.Exists(Path.Combine(failing.Root, "A.md")));
+        Assert.True(Directory.Exists(Path.Combine(failing.Root, PinnedNotesStore.FileName)));
+    }
+
+    // #366 AC-2, AC-5: with pinned.json as a folder a delete (plain or sensitive) or merge of a pinned note is done on
+    // disk, the entry is gone from memory and the result is the same as with a working pinned.json, plus PinnedNotSaved.
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("delete-sensitive")]
+    [InlineData("merge")]
+    public async Task DeleteOrMerge_PinnedWriteFails_EntryGone_DoneFlagged(string action)
+    {
+        ActionResult working = await RemoveAsync(data, action, failPinned: false);
+        Assert.False(working.PinnedNotSaved);
+
+        using DesktopFixture failing = new DesktopFixture();
+        ActionResult result = await RemoveAsync(failing, action, failPinned: true);
+
+        Assert.True(result.PinnedNotSaved);
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal((working.Kind, working.Reason, working.Text, working.Name), (result.Kind, result.Reason, result.Text, result.Name));
+        Assert.Equal(["B"], failing.State!.Pinned);
+        Assert.False(File.Exists(Path.Combine(failing.Root, action == "delete-sensitive" ? "A.ctxs" : "A.md")));
+        Assert.True(Directory.Exists(Path.Combine(failing.Root, PinnedNotesStore.FileName)));
+    }
+
+    // Pins A and B, makes pinned.json a folder when asked, then renames A to D or moves it below C.
+    private static async Task<ActionResult> RelocateAsync(DesktopFixture fixture, string action, bool failPinned)
+    {
+        fixture.WriteNote("A", "# A\n");
+        fixture.WriteNote("B", "# B\n");
+        fixture.WriteNote("C", "# C\n");
+        fixture.WritePinned("A", "B");
+        await fixture.RefreshAsync();
+        if (failPinned)
+        {
+            FailPinned(fixture);
+        }
+
+        return action == "rename"
+            ? await fixture.Actions!.RenameNote("A", "D", null).WaitAsync(Wait)
+            : await fixture.Actions!.MoveNote("A", "C").WaitAsync(Wait);
+    }
+
+    // Pins A and B, makes pinned.json a folder when asked, then deletes A (plain or sensitive) or merges A into B.
+    private static async Task<ActionResult> RemoveAsync(DesktopFixture fixture, string action, bool failPinned)
+    {
+        if (action == "delete-sensitive")
+        {
+            fixture.Keys = FakeKeyStore.Ready();
+            fixture.WriteSensitive("A", "text\n");
+        }
+        else
+        {
+            fixture.WriteNote("A", "# A\n");
+        }
+
+        fixture.WriteNote("B", "# B\n");
+        fixture.WritePinned("A", "B");
+        await fixture.RefreshAsync();
+        if (failPinned)
+        {
+            FailPinned(fixture);
+        }
+
+        return action == "merge"
+            ? await fixture.Actions!.MergeNotes("B", "A", new Confirmation()).WaitAsync(Wait)
+            : await fixture.Actions!.DeleteNote("A", new Confirmation()).WaitAsync(Wait);
+    }
+
+    // A folder in pinned.json's place, so its write fails (as in MovePinned_WriteFails_Failed_OrderKept).
+    private static void FailPinned(DesktopFixture fixture)
+    {
+        string file = Path.Combine(fixture.Root, PinnedNotesStore.FileName);
+        File.Delete(file);
+        Directory.CreateDirectory(file);
+    }
+
     private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 
     private static void WaitPinned<T>(IRenderedComponent<T> cut, params string[] names)

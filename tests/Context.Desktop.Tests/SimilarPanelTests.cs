@@ -229,6 +229,32 @@ public sealed class SimilarPanelTests : IDisposable
         Assert.False(File.Exists(Path.Combine(data.Root, "Project plan.md")));
     }
 
+    // #366 AC-2, AC-5: with pinned.json as a folder the merge is still done, the source's pin is gone from memory and
+    // the status line is red and ends with the pinned-list sentence.
+    [Fact]
+    public async Task Keep_Merge_PinnedWriteFails_DoneWithRedPinnedLine()
+    {
+        data.WriteNote("Project plan", "a\n");
+        data.WriteNote("Project plans", "b\n");
+        data.WritePinned("Project plan", "Project plans");
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        string file = Path.Combine(data.Root, PinnedNotesStore.FileName);
+        File.Delete(file);
+        Directory.CreateDirectory(file);
+        await ShowAsync(cut);
+
+        await StaleClick.ClickAsync(cut, ".similar-rows button.keep-second");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".similar-panel [role=dialog]")), Wait);
+        await StaleClick.ClickAsync(cut, ".similar-panel [role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            "Merged Project plan into Project plans. Pinned list not saved.", cut.Find(".main-status").TextContent), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        Assert.Equal(["Project plans"], data.State!.Pinned);
+        Assert.False(File.Exists(Path.Combine(data.Root, "Project plan.md")));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".similar-rows li")), Wait);
+    }
+
     // AC-5: with either note open and unsaved the red "Save <name> first." shows and no dialog opens.
     [Theory]
     [InlineData("Project plan")]
