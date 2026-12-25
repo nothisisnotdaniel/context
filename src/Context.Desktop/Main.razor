@@ -5213,12 +5213,12 @@ else
     // Job 381: the red text for a digits-only /meeting argument that isn't a number of at least 1.
     internal const string MeetingUsageText = "Type /meeting [<number>|<H:mm>|<title>].";
 
-    // Job 455: Main's messages go to the status bar; an empty text clears only Main's own latest message.
-    // A result with recovery details (or plain history left behind) shows the wrapping recovery warning with its paths.
     // " " + BackupLeftText when the action left the note's Logseq-notation backup copy behind (#602), else "".
     private static string BackupLeftSuffix(ActionResult result) =>
         result.BackupLeft ? " " + DesktopActions.BackupLeftText : string.Empty;
 
+    // Job 455: Main's messages go to the status bar; an empty text clears only Main's own latest message.
+    // A result with recovery details (or plain history left behind) shows the wrapping recovery warning with its paths.
     private void ShowStatus(string text, string cssClass, ActionResult? result = null) =>
         statusId = result is { HasRecoveryDetails: true } or { Reason: ActionReason.PlainHistoryLeft }
             ? Bar.ShowRecovery(text, cssClass, result.RecoveryPaths)
