@@ -483,6 +483,19 @@ closing `)`, never in code, never after `!` or `\`; the outer marks carried over
 its source (`codeSource`). `toDOM` stays `span.link` with `title` = href (no live href); `editor.css` colours it
 `var(--accent-strong)` with the underline. Test hooks `clickedLinkJson(markdown, mod)`, `pastedDocJson(text, plain,
 start)`, `linkDomJson(markdown)`, `webHref` (`WebLinkBundleTests`, `RoundTrip/lossless/web-links.md`).
+Job 918 (with #426): the title is `linkTitle(href)` in `schema.js`: the href as written, plus ` (host: <xn--…>)` (from
+`new URL(href).hostname`) when the href starts with `http://` or `https://` (any case) and its written host (after
+`//`, up to the first `/`, `?` or `#`) has a char above U+007F, so a look-alike host shows its punycode form; an ASCII
+host, a mailto link and every other href keep the href alone, and so does any href when `URL` is missing or throws
+(the plain Jint engine has no `URL`; `WebLinkBundleTests` gives one engine a test-only `URL` built on .NET's
+`IdnMapping`). `WebLink.TryParse` runs every check on the href as given; for `mailto:` the `Uri` it returns is parsed
+from Core's `MailtoLink.Clean(href)`, which keeps the scheme and address as written and, of the query, only the pairs
+with a `=` whose name (after `Uri.UnescapeDataString`, any case) is `to`, `cc`, `bcc`, `subject` or `body`, in order
+and with their encoding; `attach`, `in-reply-to`, unknown fields, pairs without `=` and empty pairs go, the `?` goes
+when nothing is kept, and a `#` and everything after it are dropped (RFC 6068 defines no fragment). So a
+Cmd/Ctrl+click and the Sources box's `Open` hand the launcher the cleaned link; the link is never refused for a
+dropped field and no message says so. http and https links are opened unchanged (`MailtoLinkTests`,
+`WebLinkActionsTests`).
 An inline link with an empty label (`[](dest)`, such as an untouched paste placeholder) stays its source text (job
 690): `sourceRule` swaps its tokens for one text token holding the exact source, so it saves back byte for byte and is
 never read as an autolink; images (`![](…)`) and reference links are not affected.
