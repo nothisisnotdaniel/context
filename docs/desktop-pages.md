@@ -299,7 +299,11 @@ the typed one), a cleared box removes that bound, a new request clears both; sav
 line. The roving tab stop covers the note results.
 Keyboard (job 285): the result buttons are a roving tab stop (`tabindex` 0 on one, `-1` on the rest; ArrowDown in
 the input focuses the first, ArrowDown/ArrowUp move and stop at the last, ArrowUp on the first goes back to the
-input; Enter opens, and the click the browser sends after it is ignored until keyup). `OnOpen` carries `(Note,
+input; Enter opens, and the click the browser sends after it is ignored until keyup). Job 948: the status lines,
+result lists and `… N more` lines sit in one always-rendered `div.search-results` (no CSS; the input, the date boxes
+and the save bar stay outside it), and on the first render `EditorInterop.PreventKeys` (`wwwroot/keys.js`) prevents
+the browser default (page scrolling) for ArrowUp and ArrowDown on it only; Tab, Enter and typing keep theirs, and
+the release on dispose ignores every error. `OnOpen` carries `(Note,
 Text)`, the shown query; `Main.OpenFromSearch` opens the note through `RequestOpen` (save or discard flow) and
 then shows `button.search-back` (`Back to search`) above the breadcrumb; it shows the page again for that text
 with `Focus` = the note (that row, else the first, is the tab stop and gets the focus). It goes when another note,
@@ -618,7 +622,10 @@ disabled outside 1900-01-01..2100-12-31); `TopBar` parameters `Today` (`today`, 
 exactly `yyyy-MM-dd`, else null, job 216). Each opening
 starts on `Selected ?? Today` with that day as the one `tabindex="0"` day (roving tabindex) and focuses it; arrows
 move ±1/±7 days, PageUp/PageDown ±1 month (day clamped), never outside the range, the shown month follows; a click or
-Enter calls `OnPick` once and closes (a later event finds it closed). Date maths in `MonthGrid.cs`; styles only
+Enter calls `OnPick` once and closes (a later event finds it closed). Job 948: on its first render `DayPicker`
+prevents the browser default (page scrolling) on `table.day-pick-grid` for exactly the keys it moves by
+(ArrowLeft/Right/Up/Down, PageUp, PageDown) through `EditorInterop.PreventKeys` and `wwwroot/keys.js`, and releases
+it on dispose (Esc, a pick, the backdrop); Home, End, Tab, Enter and Escape keep theirs, and Esc still bubbles. Date maths in `MonthGrid.cs`; styles only
 theme variables, `.day.today.selected` keeps an inner ring). Job 289 moved the popover into `DayPicker.razor`
 (parameters `Today`, `Selected`, `OnPick`, `OnClose`, optional `OnToday`; rendered only while open, so each opening
 is a new instance; Esc inside `.day-pick` or the backdrop calls `OnClose`), shared with `DayAppointmentsPanel`; the

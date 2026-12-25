@@ -3,7 +3,9 @@
    renders it only while it is open, so every opening starts again from Selected (or Today). A roving tabindex keeps
    one day button as the tab stop: arrows move it by a day or a week, PageUp/PageDown by a month, never outside
    1900..2100. A click or Return picks a day once; Esc or the backdrop asks the parent to close. With OnToday set, a
-   Today button below the grid shows today. *@
+   Today button below the grid shows today. Job 948: while it is open, the grid prevents the browser's default (page
+   scrolling) for exactly the keys DayKey moves by, through EditorInterop (keys.js); every other key keeps it. *@
+@implements IAsyncDisposable
 
 <div class="day-pick-backdrop" @onclick="Close"></div>
 <div class="day-pick" @onkeydown="Key">
@@ -12,7 +14,7 @@
         <span class="day-pick-month">@MonthGrid.MonthLabel(shownMonth)</span>
         <button type="button" class="day-pick-next" aria-label="Next month" title="Next month" disabled="@(shownMonth >= MonthGrid.MonthOf(MonthGrid.Last))" @onclick="NextMonth"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg></button>
     </div>
-    <table class="day-pick-grid" role="grid" aria-label="@MonthGrid.MonthLabel(shownMonth)">
+    <table class="day-pick-grid" role="grid" @ref="grid" aria-label="@MonthGrid.MonthLabel(shownMonth)">
         <thead>
             <tr>
                 <th role="columnheader" class="week"></th>
@@ -56,7 +58,12 @@
 @code {
     private static readonly string[] DayNames = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
+    // Job 948: the keys DayKey moves by; the browser's default (page scrolling) is prevented for these only.
+    private static readonly string[] MoveKeys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown"];
+
     private readonly ElementReference[] dayButtons = new ElementReference[MonthGrid.Days];
+    private ElementReference grid;
+    private bool disposed;
     private bool focusDayPending = true;
     private bool done;
     private DateOnly shownMonth;
@@ -89,10 +96,19 @@
         shownMonth = MonthGrid.MonthOf(focusDay);
     }
 
+    [Inject]
+    internal EditorInterop Bridge { get; set; } = null!;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        // Job 948: the arrows and Page keys on the grid move the focus day only, never the page behind.
+        if (firstRender && !disposed)
+        {
+            await Bridge.PreventKeys(grid, MoveKeys);
+        }
+
         // The calendar just opened or a key moved the focus day: that day's button takes the focus.
-        if (focusDayPending && !done)
+        if (focusDayPending && !done && !disposed)
         {
             focusDayPending = false;
             int index = focusDay.DayNumber - MonthGrid.Start(shownMonth).DayNumber;
@@ -101,6 +117,13 @@
                 await dayButtons[index].FocusAsync();
             }
         }
+    }
+
+    // The parent closed the calendar (Esc, a pick, the backdrop): the grid's key listener goes with it.
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        await Bridge.ReleaseKeys(grid);
     }
 
     private string DayClass(DateOnly day, bool isToday, bool isSelected)

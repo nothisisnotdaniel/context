@@ -110,6 +110,26 @@ internal sealed class EditorInterop
         }
     }
 
+    /// <summary>
+    /// Job 948: the browser's default (scrolling the page) is prevented for exactly <paramref name="keys"/> on
+    /// <paramref name="element"/> (<c>wwwroot/keys.js</c>); every other key keeps it, and Blazor's handlers still run.
+    /// </summary>
+    public ValueTask PreventKeys(ElementReference element, IReadOnlyList<string> keys) =>
+        js.InvokeVoidAsync("ContextKeys.prevent", element, element.Id, keys);
+
+    /// <summary>Job 948: removes the listener <see cref="PreventKeys"/> put on <paramref name="element"/>.</summary>
+    public async ValueTask ReleaseKeys(ElementReference element)
+    {
+        try
+        {
+            await js.InvokeVoidAsync("ContextKeys.release", element.Id);
+        }
+        catch (Exception e) when (e is JSDisconnectedException or JSException or TaskCanceledException or InvalidOperationException)
+        {
+            // The window may already have closed.
+        }
+    }
+
     public EditorInterop(IJSRuntime js)
     {
         this.js = js;

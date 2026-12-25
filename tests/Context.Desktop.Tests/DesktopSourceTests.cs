@@ -248,8 +248,8 @@ public sealed class DesktopSourceTests
         Assert.True(found.Count == 0, "Forbidden markup in .razor files: " + string.Join(", ", found));
     }
 
-    // AC-6 / 094 AC-12: exactly the CSP meta tag, three external scripts (journal.js, the editor bundle and
-    // blazor.webview.js), no inline script or style.
+    // AC-6 / 094 AC-12: exactly the CSP meta tag, five external scripts (journal.js, keys.js (job 948), the editor
+    // bundle, titlebar.js and blazor.webview.js, in that order), no inline script or style.
     [Fact]
     public void IndexHtml_HasCspAndNoInlineCode()
     {
@@ -265,10 +265,10 @@ public sealed class DesktopSourceTests
         MatchCollection scripts = Regex.Matches(html, "<script\\b([^>]*)>(.*?)</script>", RegexOptions.IgnoreCase
             | RegexOptions.Singleline);
         Assert.Equal(
-            [" src=\"journal.js\"", " src=\"editor/editor.js\"", " src=\"titlebar/titlebar.js\"", " src=\"_framework/blazor.webview.js\""],
+            [" src=\"journal.js\"", " src=\"keys.js\"", " src=\"editor/editor.js\"", " src=\"titlebar/titlebar.js\"", " src=\"_framework/blazor.webview.js\""],
             scripts.Select(m => m.Groups[1].Value).ToArray());
         Assert.All(scripts, m => Assert.Equal(string.Empty, m.Groups[2].Value));
-        Assert.Equal(4, Regex.Matches(html, "<script", RegexOptions.IgnoreCase).Count);
+        Assert.Equal(5, Regex.Matches(html, "<script", RegexOptions.IgnoreCase).Count);
         Assert.Equal(
             ["app.css", "editor/editor.css"],
             Regex.Matches(html, "<link\\s+href=\"([^\"]*)\"\\s+rel=\"stylesheet\"").Select(m => m.Groups[1].Value).ToArray());
@@ -2042,6 +2042,17 @@ public sealed class DesktopSourceTests
         Assert.Contains("globalThis.ContextTitleBar = Object.freeze(", text, StringComparison.Ordinal);
         string[] found = [.. EditorForbidden.Where(m => text.Contains(m, StringComparison.Ordinal))];
         Assert.True(found.Length == 0, "titlebar.js uses: " + string.Join(", ", found));
+    }
+
+    // 948 AC-8: keys.js sets a frozen ContextKeys and builds no markup and runs no strings as code.
+    [Fact]
+    public void KeysScript_UsesNoHtmlStringsOrEval()
+    {
+        string text = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "keys.js"));
+
+        Assert.Contains("window.ContextKeys = Object.freeze({ prevent, release })", text, StringComparison.Ordinal);
+        string[] found = [.. EditorForbidden.Where(m => text.Contains(m, StringComparison.Ordinal))];
+        Assert.True(found.Length == 0, "keys.js uses: " + string.Join(", ", found));
     }
 
     // 934 AC-5, AC-6: titlebar.js follows theme changes through the editor's context-theme event, still listens for

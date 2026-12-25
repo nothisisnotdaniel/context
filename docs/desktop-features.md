@@ -271,7 +271,8 @@ icon-only `button.day-prev`/`day-next` (`Previous day`/`Next day`) step the day,
 snapshot). Job 289: the `h2` holds one `button.day-appointments-open` (`aria-haspopup="dialog"`, `aria-expanded`)
 that toggles a `DayPicker` (see Top bar) inside the section, on the shown day, with `button.day-pick-today`
 (`Today`); a pick or Today shows that day as the arrows do and closes it; Esc, the backdrop, a pick and Today give
-the focus back to the heading button (`DayAppointmentsPanel.OpenButtonReference` for tests). The bar always holds only
+the focus back to the heading button (`DayAppointmentsPanel.OpenButtonReference` for tests). Its arrows and Page
+keys move the focus day without scrolling the sidebar or page, as in the top bar (job 948, `wwwroot/keys.js`). The bar always holds only
 the arrows and the heading; off today the last child of the section, after the list and status lines, is
 `button.day-today` (`Today`, `title` `Back to today`), which shows today (job 603, so the
 arrows never move). CSS: the section is `position: relative`, its `.day-pick` centred under the bar (`max-width: 100%`, z-index above the top bar's icons). It lists `DesktopState.DayAppointments(day)` (calendar files plus the feed's cached copy through
@@ -698,5 +699,5 @@ itself.`, `This copy doesn't update itself (not installed by Setup.exe).`, else 
 develop|stable channel.`; grey `Update status unknown.` without an `UpdateStatus` service) and `p.update-last`
 (`role="status"`, grey `No update check yet.` or `Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when
 failed); it re-renders on `UpdateStatus.Changed` and has no button and no dialog.
-`wwwroot/index.html` (CSP meta tag, `img-src 'self' blob: data:` (`blob:` for attachment images, `data:` for Mermaid diagrams, job 912), `frame-src 'self'` for the Mermaid frame (job 263), only `journal.js`, `editor/editor.js` and `_framework/blazor.webview.js`), `wwwroot/app.css`
+`wwwroot/index.html` (CSP meta tag, `img-src 'self' blob: data:` (`blob:` for attachment images, `data:` for Mermaid diagrams, job 912), `frame-src 'self'` for the Mermaid frame (job 263), only `journal.js`, `keys.js` (job 948), `editor/editor.js`, `titlebar/titlebar.js` and `_framework/blazor.webview.js`, in that order), `wwwroot/app.css`
 and `wwwroot/editor/editor.css`.

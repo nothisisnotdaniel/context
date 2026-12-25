@@ -19,7 +19,9 @@ calls), `JournalDirectory.Listing.cs`, `JournalDirectory.Mutations.cs` (create, 
 locations), over Core's `NoteFileEdit.cs` and `NoteReference.cs`. The journal (job 476): `JournalPanel.razor`,
 `JournalFiles.cs` (the journal's bound directories), `JournalNoteLink.cs` (a listed note bound for the editor),
 `JournalOutlook.cs` (the journal's Outlook status and days), `wwwroot/journal.js`, and Core's `Journal.cs`
-(see [journal.md](journal.md)).
+(see [journal.md](journal.md)). `wwwroot/keys.js` (job 948, `ContextKeys.prevent/release` through
+`EditorInterop.PreventKeys`/`ReleaseKeys`) prevents the browser default for the keys a list handles itself on one
+element: the `DayPicker` grid and the search page's results.
 Graphs (job 666, see [graphs.md](graphs.md)): `Program.cs` builds `GraphRegistry` on the app folder
 (`NoteStore.DefaultFolder()`) and calls `GraphStart.TryOpen()` before any store is built. `StartData(GraphResolution)`
 builds the stores, `DesktopState` (with `Graphs` and `ActiveGraph`), `DesktopActions`, the migrations, timers,
