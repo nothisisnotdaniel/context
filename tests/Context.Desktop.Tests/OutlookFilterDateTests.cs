@@ -105,7 +105,8 @@ public sealed class OutlookFilterDateTests
         Assert.DoesNotContain("ToString(\"g\"", source);
         Assert.DoesNotContain("\"g\"", source);
         Assert.DoesNotContain("private static string Filter(", source);
-        Assert.Equal(4, Count(source, ".Restrict("));
+        // 1004: the flagged-mail read's filter is fixed text, no date.
+        Assert.Equal(5, Count(source, ".Restrict("));
         Assert.Equal(6, Count(source, "OutlookFilterDate.Format("));
 
         AssertIn(source, "Oldest",
@@ -116,6 +117,8 @@ public sealed class OutlookFilterDateTests
         AssertIn(source, "OpenMail",
             "string filter = \"[ReceivedTime] >= '\" + " + Format("minute") + " + \"' AND [ReceivedTime] < '\" + "
             + Format("minute.AddMinutes(1)") + " + \"'\";");
+        AssertIn(source, "FlaggedMail", "const string Filter = \"[FlagStatus] = 2\";");
+        AssertIn(source, "FlaggedMail", "items.Restrict(Filter)");
     }
 
     private static string Format(string date) => "OutlookFilterDate.Format(" + date + CurrentCulture;

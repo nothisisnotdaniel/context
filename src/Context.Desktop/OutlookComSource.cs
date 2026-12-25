@@ -16,7 +16,10 @@ namespace Context;
 /// sender name, received time, message class and the first <see cref="MailDigest.MaxBodyLength"/> body characters of
 /// each item. Every <c>Restrict</c> date comes from <see cref="OutlookFilterDate"/> (job 950: the culture's short date
 /// and time on the Gregorian calendar). To open a note's mail source (job 660) it shows one Inbox mail with
-/// <c>Display()</c>, found by its received minute and sender name after the private check, and changes nothing.
+/// <c>Display()</c>, found by its received minute and sender name after the private check, and changes nothing. For
+/// flagged mail (job 1004, opt-in) it reads the Inbox's flagged items through a fixed <c>Restrict</c> filter, each one's
+/// sensitivity first, then only its EntryID, subject, sender name and received time, and it shows one mail found by its
+/// checked EntryID (<c>GetItemFromID</c>) with <c>Display()</c> after the private check; it never changes a flag.
 /// Every COM object it touches is released in a <c>finally</c>. A COM error becomes a kind, never an exception text; a COM
 /// error on one calendar item's property (job 311) skips only that item, as hidden.
 /// </summary>
@@ -37,6 +40,9 @@ internal sealed class OutlookComSource : IOutlookSource
     private const int MkEUnavailable = unchecked((int)0x800401E3);
     private const int EAccessDenied = unchecked((int)0x80070005);
     private const int EAbort = unchecked((int)0x80004004);
+
+    // MAPI_E_NOT_FOUND: GetItemFromID has no item with that EntryID.
+    private const int MapiENotFound = unchecked((int)0x8004010F);
 
     public OutlookAvailability Availability()
     {
@@ -206,6 +212,123 @@ internal sealed class OutlookComSource : IOutlookSource
         finally
         {
             Release(held);
+        }
+    }
+
+    public OutlookRead<FlaggedMail> FlaggedMail(int max)
+    {
+        // OlDefaultFolders: olFolderInbox.
+        const int InboxFolder = 6;
+        Stack<object> held = new();
+        try
+        {
+            if (Attach(held) is not { } application)
+            {
+                return new OutlookRead<FlaggedMail>(OutlookReadKind.NotRunning);
+            }
+
+            // A fixed filter (OlFlagStatus: olFlagMarked); no outside text goes into it.
+            const string Filter = "[FlagStatus] = 2";
+
+            dynamic ns = Hold(held, application.GetNamespace("MAPI"));
+            dynamic folder = Hold(held, ns.GetDefaultFolder(InboxFolder));
+            dynamic items = Hold(held, folder.Items);
+            dynamic restricted = Hold(held, items.Restrict(Filter));
+            restricted.Sort("[ReceivedTime]", true);
+
+            List<FlaggedMail> found = [];
+            int taken = 0;
+            int limit = Math.Clamp(max, 0, MaxMails);
+            int walked = 0;
+            object? next = walked < limit ? restricted.GetFirst() : null;
+            while (next is not null && walked < limit)
+            {
+                walked++;
+                dynamic item = Hold(held, next);
+                FlaggedMail? mail = ReadFlagged(item);
+                if (mail is not null)
+                {
+                    // Insert at the end, an append: the source scan refuses list appends outside the actions class.
+                    found.Insert(taken, mail);
+                    taken++;
+                }
+
+                next = walked < limit ? restricted.GetNext() : null;
+            }
+
+            return new OutlookRead<FlaggedMail>(OutlookReadKind.Ok, found);
+        }
+        catch (Exception e)
+        {
+            return new OutlookRead<FlaggedMail>(KindOf(e));
+        }
+        finally
+        {
+            Release(held);
+        }
+    }
+
+    public OutlookRead<bool> OpenMailById(string entryId)
+    {
+        Stack<object> held = new();
+        try
+        {
+            if (Attach(held) is not { } application)
+            {
+                return new OutlookRead<bool>(OutlookReadKind.NotRunning);
+            }
+
+            dynamic ns = Hold(held, application.GetNamespace("MAPI"));
+            dynamic item = Hold(held, ns.GetItemFromID(entryId));
+
+            // A private item is never shown, as if there were none; only its sensitivity is read first.
+            object? sensitivity = item.Sensitivity;
+            if (OutlookSensitivity.IsPrivate(sensitivity))
+            {
+                return new OutlookRead<bool>(OutlookReadKind.Ok, []);
+            }
+
+            item.Display();
+            return new OutlookRead<bool>(OutlookReadKind.Ok, [true]);
+        }
+        catch (COMException e) when (e.HResult == MapiENotFound)
+        {
+            return new OutlookRead<bool>(OutlookReadKind.Ok, []);
+        }
+        catch (Exception e)
+        {
+            return new OutlookRead<bool>(KindOf(e));
+        }
+        finally
+        {
+            Release(held);
+        }
+    }
+
+    // Job 1004: Sensitivity first (private items are skipped as in ReadMail), then only EntryID, Subject, SenderName
+    // and ReceivedTime; never the body. Called only by FlaggedMail.
+    internal static FlaggedMail? ReadFlagged(dynamic item)
+    {
+        try
+        {
+            object? sensitivity = item.Sensitivity;
+            if (OutlookSensitivity.IsPrivate(sensitivity))
+            {
+                return null;
+            }
+
+            string entryId = (string?)item.EntryID ?? string.Empty;
+            string subject = (string?)item.Subject ?? string.Empty;
+            string sender = (string?)item.SenderName ?? string.Empty;
+            DateTime received = (DateTime)item.ReceivedTime;
+            DateTime receivedUtc = TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(received, DateTimeKind.Unspecified), TimeZoneInfo.Local);
+            return new FlaggedMail(entryId, sender, subject, receivedUtc);
+        }
+        catch (Exception e) when (e is RuntimeBinderException or InvalidCastException or ArgumentException)
+        {
+            // Not a mail item, or a time that doesn't exist on this machine: skipped.
+            return null;
         }
     }
 

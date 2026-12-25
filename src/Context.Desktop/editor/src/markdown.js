@@ -838,6 +838,18 @@ export function webHref(href) {
     && /^(?:https?|mailto):/i.test(href) && !/[\s\u0000-\u001f\u007f-\u009f]/.test(href) && !hasInvisible(href);
 }
 
+/**
+ * Job 1004: true when href is an inbox line's Open in Outlook link a Cmd/Ctrl+click may open: "outlook:" (any case)
+ * plus an EntryID of 2 to 512 hex digits, even length (.NET checks it again, FlaggedMailLine.TryParseLink).
+ */
+export function mailHref(href) {
+  if (typeof href !== "string" || !/^outlook:/i.test(href)) {
+    return false;
+  }
+  const id = href.slice("outlook:".length);
+  return id.length >= 2 && id.length <= 512 && id.length % 2 === 0 && /^[0-9A-Fa-f]+$/.test(id);
+}
+
 const tokenSpec = {
   blockquote: { block: "blockquote" },
   paragraph: { block: "paragraph" },
