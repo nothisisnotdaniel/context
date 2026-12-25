@@ -6343,10 +6343,11 @@ internal sealed class DesktopActions
         return WriteCopy(target, shown, page.Html, SharedText(note.Name, shown, page.LeftOut));
     }
 
-    // Only a regular .md file directly in the note folder: no link or reparse point, no folder, and seekable. A file
-    // that reports length 0 can't be told apart from a FIFO without opening it (which could block), so off Windows it
-    // is refused. Best effort: the file could still be swapped between this check and the launch, but only by someone who
-    // can already write to the data folder, and the OS picks the handler by the .md extension.
+    // Only a regular .md file directly in the note folder: no link or reparse point, no folder or device. Off Windows
+    // RegularFile.IsRegularPath checks the type on a non-blocking, no-follow open, so an empty note is launched and a
+    // FIFO, device or socket is refused without blocking (job 939); on Windows an empty file is launched and any other
+    // must be seekable. Best effort: the file could still be swapped between this check and the launch, but only by
+    // someone who can already write to the data folder, and the OS picks the handler by the .md extension.
     private bool IsLaunchable(string path)
     {
         if (!string.Equals(Path.GetExtension(path), ".md", StringComparison.OrdinalIgnoreCase) || !notes.Contains(path))
@@ -6362,9 +6363,14 @@ internal sealed class DesktopActions
             return false;
         }
 
+        if (!OperatingSystem.IsWindows())
+        {
+            return RegularFile.IsRegularPath(path);
+        }
+
         if (info.Length == 0)
         {
-            return OperatingSystem.IsWindows();
+            return true;
         }
 
         using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
