@@ -9,7 +9,7 @@ public sealed class OutlookFilterDateTests
     // Split so this file never names the real Outlook source (Tests_NeverReferenceTheRealOutlookSource).
     private const string ComSourceFile = "Outlook" + "ComSource.cs";
 
-    private static readonly DateTime Christmas = new DateTime(2026, 12, 25, 14, 5, 0);
+    private static readonly DateTime Christmas = new(2026, 12, 25, 14, 5, 0);
 
     // 950 AC-1, AC-2, AC-4, AC-6: the exact text under each culture; th-TH writes the Gregorian 2026, not 2569, and
     // a pattern that would print an apostrophe falls back to the invariant fixed text.
