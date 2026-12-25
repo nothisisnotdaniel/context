@@ -202,7 +202,9 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         Assert.Equal("Exchange calendar offline, showing the copy from 2026-10-29 08:30.", line.TextContent);
         Assert.True(line.ClassList.Contains("grey"));
         Assert.Equal(["15:00-16:00 Sync"], Items(cut));
-        Assert.Equal(line, cut.Find(".day-appointments").Children[^1]);
+        // 998: only the Vacation handover… button (job 998) follows the status lines on today.
+        Assert.Equal(cut.Find(".day-appointments button.handover-open"), line.NextElementSibling);
+        Assert.Equal(line.NextElementSibling, cut.Find(".day-appointments").Children[^1]);
 
         await StaleClick.ClickAsync(cut, ".day-appointments button.day-next");
         cut.WaitForAssertion(() => Assert.Equal("Friday, 30 Oct 2026", Heading(cut)), Wait);

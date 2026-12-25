@@ -54,6 +54,14 @@
                 {
                     <p class="decision-clash" role="status" @key="clash.Guid">@ClashText(clash)<button type="button" @onclick="() => DismissClash(clash)">Dismiss</button></p>
                 }
+                @if (callOffer is { } call)
+                {
+                    <div class="call-offer" role="status">
+                        <span class="call-offer-text accent" title="@CallOfferText(call)">@CallOfferText(call)</span>
+                        <button type="button" class="call-offer-open" disabled="@running" @onclick="OpenCallNote">Open meeting note</button>
+                        <button type="button" class="call-offer-dismiss" @onclick="DismissCall">Dismiss</button>
+                    </div>
+                }
                 @if (page == Page.Triage)
                 {
                     <TriagePanel Guard="TriageHeld" OnTriaged="Triaged" OnClose="CloseTriage" />
@@ -315,7 +323,7 @@
                     </button>
                 </div>
                 <div class="sidebar-panels" hidden="@Shown.RightCollapsed">
-                    <DayAppointmentsPanel OnOpen="OpenAppointment" />
+                    <DayAppointmentsPanel OnOpen="OpenAppointment" OnOpenNote="RequestOpen" />
                     @if (openName is not null && page == Page.None)
                     {
                         <OutlinePanel Headings="outline" OnJump="JumpToOutline" />
@@ -685,6 +693,7 @@ else
         }
 
         TakeConversion();
+        TakeCall();
 
         _ = TakeItemPage();
         if (State.DecisionClashesDue)
@@ -741,6 +750,70 @@ else
         return true;
     }
 
+    // Job 986: the Teams call the reminder tick offered; the newest offer replaces the shown one. Nothing opens by itself.
+    private Appointment? callOffer;
+
+    internal static string CallOfferText(Appointment call)
+    {
+        string title = DesktopText.OneLine(call.Title);
+        return "Teams call started: " + (string.IsNullOrWhiteSpace(title) ? "(no title)" : title);
+    }
+
+    // True when a new offer was taken.
+    private bool TakeCall()
+    {
+        if (State.TakeCall() is not { } call)
+        {
+            return false;
+        }
+
+        callOffer = call;
+        return true;
+    }
+
+    private void DismissCall() => callOffer = null;
+
+    // Job 986: Open meeting note on the offer runs the /meeting steps for the offered call: a dirty editor is saved
+    // first or asks, unless it shows this meeting's note; then OpenMeetingNote (MeetingNote.Ensure) and the note shows.
+    private async Task OpenCallNote()
+    {
+        if (callOffer is not { } call || running)
+        {
+            return;
+        }
+
+        callOffer = null;
+        if (editor is not null && openName is not null
+            && !MeetingNote.IsNoteOf(call, openName)
+            && await KeptUnsaved())
+        {
+            pendingNote = default;
+            pendingPerson = null;
+            pendingLink = null;
+            pendingToday = false;
+            pendingStandup = null;
+            pendingPickedDay = null;
+            pendingBriefing = false;
+            pendingAppointment = null;
+            pendingMeeting = call;
+            discarding = true;
+            return;
+        }
+
+        running = true;
+        ActionResult meetingNote;
+        try
+        {
+            meetingNote = await Actions.OpenMeetingNote(call);
+        }
+        finally
+        {
+            running = false;
+        }
+
+        ShowDaily(meetingNote);
+    }
+
     // The start-up todo marker conversion's result (job 329) shows in the status line like an action's: accent when
     // lines changed, red when only notes were skipped. True when one was shown.
     private bool TakeConversion()
@@ -792,6 +865,7 @@ else
         }
 
         bool started = TakeConversion();
+        started |= TakeCall();
         started |= TakeSplit();
         started |= ClosePanesGone();
         started |= TakeStartNote();

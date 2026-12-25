@@ -9,7 +9,9 @@ namespace Context;
 /// Reads the running classic Outlook through its COM interface, late-bound (<c>dynamic</c>, no interop assembly), with
 /// the profile that is already signed in. It only attaches to a running Outlook (<c>GetActiveObject</c>) and never
 /// starts it, never writes to it, and reads only the sensitivity, subject, location, start, end, all-day flag and
-/// (job 483) the organizer and attendee display names of the default Calendar's items; a private or confidential item (see <see cref="OutlookSensitivity"/>) is skipped. When the
+/// (job 483) the organizer and attendee display names of the default Calendar's items, and (job 986) whether the
+/// first <see cref="TeamsLink.MaxScan"/> characters of the item's text hold a Teams join link; a private or
+/// confidential item (see <see cref="OutlookSensitivity"/>) is skipped. When the
 /// Mail digest asks (job 286, opt-in), it also reads the Inbox, read-only: the sensitivity first, then only the subject,
 /// sender name, received time, message class and the first <see cref="MailDigest.MaxBodyLength"/> body characters of
 /// each item. Every <c>Restrict</c> date comes from <see cref="OutlookFilterDate"/> (job 950: the culture's short date
@@ -343,6 +345,9 @@ internal sealed class OutlookComSource : IOutlookSource
             DateTime end = (DateTime)item.End;
             bool allDay = (bool)item.AllDayEvent;
             string? uid = ReadUid(item);
+            // Job 986: only whether the location or the capped body holds a Teams join link; the body is read only
+            // when the location has none, and its text is dropped.
+            bool teamsCall = TeamsLink.Has(location) || HasTeamsLink(item);
             // Display names only (job 483), read after the private check; OutlookAttendees drops every entry holding
             // an address. The recipient collection, whose entries carry addresses, is never read.
             OutlookPeople people = OutlookAttendees.People(
@@ -358,7 +363,8 @@ internal sealed class OutlookComSource : IOutlookSource
                     people.Attendees,
                     people.Organizer,
                     people.OptionalAttendees,
-                    uid);
+                    uid,
+                    teamsCall);
             }
 
             return new Appointment(
@@ -370,7 +376,8 @@ internal sealed class OutlookComSource : IOutlookSource
                 people.Attendees,
                 people.Organizer,
                 people.OptionalAttendees,
-                uid);
+                uid,
+                teamsCall);
         }
         catch (Exception e) when (e is RuntimeBinderException or InvalidCastException or ArgumentException or COMException)
         {
@@ -392,6 +399,26 @@ internal sealed class OutlookComSource : IOutlookSource
         catch (Exception e) when (e is RuntimeBinderException or InvalidCastException or COMException)
         {
             return null;
+        }
+    }
+
+    // Job 986: whether the item's plain text, cut to TeamsLink.MaxScan, holds a Teams join link. Called only by
+    // ReadAppointment after its private check; only the bool is kept, and any failure counts as no link.
+    private static bool HasTeamsLink(dynamic item)
+    {
+        try
+        {
+            string text = (string?)item.Body ?? string.Empty;
+            if (text.Length > TeamsLink.MaxScan)
+            {
+                text = text[..TeamsLink.MaxScan];
+            }
+
+            return TeamsLink.Has(text);
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 

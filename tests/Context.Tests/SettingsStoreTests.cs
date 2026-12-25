@@ -1477,4 +1477,68 @@ public sealed class SettingsStoreTests : IDisposable
 
         Assert.Equal((false, (string?)null), new SettingsStore(root).ReadDevOps());
     }
+
+    // 986 AC-7: a missing file or section, or anything but exactly {"notify":true}, is off; nothing is created.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("{\"calls\":{\"notify\":false}}")]
+    [InlineData("{\"calls\":true}")]
+    [InlineData("{\"calls\":{\"notify\":\"true\"}}")]
+    [InlineData("{\"calls\":{\"notify\":true,\"x\":1}}")]
+    [InlineData("{\"paste\":{\"fetchTitles\":true}}")]
+    public void ReadCallNotify_MissingOrOther_IsOff(string? text)
+    {
+        if (text is not null)
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(FilePath, text);
+        }
+
+        Assert.False(new SettingsStore(root).ReadCallNotify());
+        Assert.Equal(text is not null, Directory.Exists(root));
+    }
+
+    // 986 AC-7: SaveCallNotify round-trips, writes exactly {"notify":<bool>} and keeps every other property.
+    [Fact]
+    public void SaveCallNotify_RoundTrip_KeepsOthers()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            FilePath,
+            "{\"theme\":\"dark\",\"savedSearches\":[{\"name\":\"Work\",\"query\":\"#work\"}],"
+            + "\"paste\":{\"fetchTitles\":true},\"outlook\":{\"enabled\":true},\"calls\":{\"old\":1}}");
+        SettingsStore store = new SettingsStore(root);
+        System.Text.Json.Nodes.JsonNode before = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(FilePath))!;
+
+        store.SaveCallNotify(true);
+
+        Assert.True(store.ReadCallNotify());
+        System.Text.Json.Nodes.JsonNode on = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(FilePath))!;
+        foreach (string key in new[] { "theme", "savedSearches", "paste", "outlook" })
+        {
+            Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(before[key], on[key]), key);
+        }
+
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(
+            System.Text.Json.Nodes.JsonNode.Parse("{\"notify\":true}"), on["calls"]));
+
+        store.SaveCallNotify(false);
+
+        Assert.False(store.ReadCallNotify());
+        Assert.True(store.ReadFetchTitles());
+    }
+
+    // 986 AC-7: a broken settings.json throws and is never overwritten by SaveCallNotify.
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{\"savedSearches\":5}")]
+    public void SaveCallNotify_Broken_Throws_Unchanged(string text)
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, text);
+
+        Assert.Throws<SettingsStoreException>(() => new SettingsStore(root).SaveCallNotify(true));
+        Assert.Equal(text, File.ReadAllText(FilePath));
+    }
 }

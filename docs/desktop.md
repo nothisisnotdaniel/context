@@ -58,7 +58,9 @@ hook `BeforeWrite`. `CompleteTodo(todo, confirmation)` completes `todo` through
 `TodoStore.Complete(todo, today, out next)` (today from the local clock; `ActionResult.NextDue` holds the next todo's
 due date for a recurring one); it is refused with `The todo list changed. Nothing was done.` when the stored todo is
 gone or its text or due date differ from `todo` (job 940).
-`AddTodo(text, due, repeat?, time?)`. **Reminders** (job 178): `AutoReminders()` (through `Run`, no refresh) reads
+`AddTodo(text, due, repeat?, time?)`. **Reminders** (job 178): `AutoReminders()` (through `Run`; job 986: after the
+todos it raises the Teams call notifications and refreshes once only when it offered a call, see
+docs/desktop-features.md#teams-calls) reads
 `DueReminders` with the injected local clock, calls `MarkNotified` once, then `INotifier.Show("Context",
 "<HH:mm> <one-line text>")` per marked todo, or one `Show("Context", "<n> todos are due.")` for more than
 `MaxSingleReminders` (3); a throwing `Show` is swallowed (the todo stays notified), a bad `todos.json` is Failed
