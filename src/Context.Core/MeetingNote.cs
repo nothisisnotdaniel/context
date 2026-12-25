@@ -435,7 +435,7 @@ internal static class MeetingNote
     /// The topics section of a new meeting note: <c>\n## Topics\n\n</c>, then one
     /// <c>- @[&lt;Person&gt;]: &lt;Text&gt; (from [[&lt;note&gt;]])</c> line per topic (plain <c>from &lt;note&gt;</c> for a
     /// name with <c>[</c>, <c>]</c>, <c>#</c> or a backtick), at most <see cref="MeetingCarryOver.MaxLines"/> lines, then
-    /// <c>- … and &lt;k&gt; more.</c>. The empty text for no topics.
+    /// a blank line and the italic paragraph <c>_… and &lt;k&gt; more._</c>. The empty text for no topics.
     /// </summary>
     internal static string TopicsSection(IReadOnlyList<NoteTopic>? topics)
     {
@@ -458,9 +458,9 @@ internal static class MeetingNote
 
         if (topics.Count > MeetingCarryOver.MaxLines)
         {
-            text.Append("- … and ")
+            text.Append("\n_… and ")
                 .Append((topics.Count - MeetingCarryOver.MaxLines).ToString(CultureInfo.InvariantCulture))
-                .Append(" more.\n");
+                .Append(" more._\n");
         }
 
         return text.ToString();
