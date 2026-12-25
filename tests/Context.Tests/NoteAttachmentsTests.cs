@@ -719,6 +719,63 @@ public sealed class NoteAttachmentsTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(root, ".attachments")));
     }
 
+    // 972 AC-7: on macOS a deleted note whose path is spelled in the other Unicode form from the root passes the
+    // notes.Contains guard, so its unlinked attachment goes. RemoveUnlinked is used because it checks the folder of a
+    // NoteInfo the caller passes; Add and TryResolve build their folder from the store's own root spelling.
+    [Theory]
+    [InlineData("Caf\u00e9", "Cafe\u0301")]
+    [InlineData("Cafe\u0301", "Caf\u00e9")]
+    public void RemoveUnlinked_OtherUnicodeForm_OnMacOS_Removes(string rootName, string otherName)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        (NoteAttachments accented, string sole, IReadOnlyList<string> linked) = DeletedWithAttachment(rootName, null);
+        NoteInfo spelled = new NoteInfo("Note", DateTime.Now, Path.Combine(parent, otherName, "Note.md"));
+
+        Assert.Equal(1, accented.RemoveUnlinked(spelled, linked));
+        Assert.False(File.Exists(sole));
+    }
+
+    // 972 AC-7: with IgnoresNormalization false the other form is outside: the guard refuses and nothing goes.
+    [Theory]
+    [InlineData("Caf\u00e9", "Cafe\u0301")]
+    [InlineData("Cafe\u0301", "Caf\u00e9")]
+    public void RemoveUnlinked_OtherUnicodeForm_KeepsNormalization_Refused(string rootName, string otherName)
+    {
+        (NoteAttachments accented, string sole, IReadOnlyList<string> linked) = DeletedWithAttachment(rootName, false);
+        NoteInfo spelled = new NoteInfo("Note", DateTime.Now, Path.Combine(parent, otherName, "Note.md"));
+
+        Assert.Equal(0, accented.RemoveUnlinked(spelled, linked));
+        Assert.True(File.Exists(sole));
+    }
+
+    // A store over <parent>/<rootName> whose note Note was deleted, leaving the attachment it alone linked.
+    private (NoteAttachments Attachments, string Sole, IReadOnlyList<string> Linked) DeletedWithAttachment(
+        string rootName, bool? ignoresNormalization)
+    {
+        string accentedRoot = Path.Combine(parent, rootName);
+        NoteStore notes = new NoteStore(accentedRoot);
+        if (ignoresNormalization is bool ignores)
+        {
+            notes.IgnoresNormalization = () => ignores;
+            notes.IgnoresCase = _ => false;
+        }
+
+        NoteAttachments accented = new NoteAttachments(notes);
+        notes.Create("Note");
+        AttachmentAdd added = accented.Add("Note", "sole.png", Png);
+        Assert.Equal(AttachmentAddKind.Added, added.Kind);
+        File.WriteAllText(Path.Combine(accentedRoot, "Note.md"), $"{added.Markdown}\n");
+        IReadOnlyList<string> linked = accented.LinkedNamesOf("Note");
+        notes.Delete("Note", removeHistory: true, removeAttachments: true);
+        string sole = Path.Combine(accentedRoot, ".attachments", "sole.png");
+        Assert.True(File.Exists(sole));
+        return (accented, sole, linked);
+    }
+
     // AC-15: Shot.png and shot.png: only the linked spelling goes, where the file system keeps both.
     [Fact]
     public void RemoveUnlinked_CaseVariants()

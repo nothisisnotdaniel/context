@@ -267,6 +267,47 @@ public sealed class NoteHistoryTests : IDisposable
         Assert.Throws<ArgumentException>(() => History().KeepSealedCopy(note.Path, "yesterday", "Plan", [6]));
     }
 
+    // 972 AC-6: on macOS a note path in the other Unicode form from the root passes the inside guard and writes a
+    // version, as the root's own spelling does.
+    [Theory]
+    [InlineData("Caf\u00e9", "Cafe\u0301")]
+    [InlineData("Cafe\u0301", "Caf\u00e9")]
+    public void Keep_OtherUnicodeForm_OnMacOS_WritesAVersion(string rootName, string otherName)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        string accented = Path.Combine(parent, rootName);
+        NoteStore notes = new NoteStore(accented);
+        NoteInfo note = notes.Create("Plan");
+        NoteHistory history = new NoteHistory(notes, () => now);
+
+        string? own = history.Keep(note.Path, "a"u8.ToArray());
+        now = now.AddMinutes(1);
+        string? other = history.Keep(Path.Combine(parent, otherName, "Plan.md"), "b"u8.ToArray());
+
+        Assert.NotNull(own);
+        Assert.NotNull(other);
+        Assert.Equal("b"u8.ToArray(), File.ReadAllBytes(Path.Combine(accented, ".history", "Plan", other + ".md")));
+    }
+
+    // 972 AC-6: with IgnoresNormalization false the other form is outside, so the inside guard refuses it, on every OS.
+    [Theory]
+    [InlineData("Caf\u00e9", "Cafe\u0301")]
+    [InlineData("Cafe\u0301", "Caf\u00e9")]
+    public void Keep_OtherUnicodeForm_KeepsNormalization_Throws(string rootName, string otherName)
+    {
+        string accented = Path.Combine(parent, rootName);
+        NoteStore notes = new NoteStore(accented) { IgnoresNormalization = () => false, IgnoresCase = _ => false };
+        notes.Create("Plan");
+        NoteHistory history = new NoteHistory(notes, () => now);
+
+        Assert.Throws<NoteHistoryException>(() => history.Keep(Path.Combine(parent, otherName, "Plan.md"), "a"u8.ToArray()));
+        Assert.False(Directory.Exists(Path.Combine(accented, ".history")));
+    }
+
     // AC-1: a path outside the data folder is refused.
     [Fact]
     public void Keep_OutsideTheDataFolder_Throws()

@@ -2,6 +2,10 @@ namespace Context.Tests;
 
 public sealed class NoteStoreTests : IDisposable
 {
+    // 972: one folder name in its two Unicode spellings, built from escapes (NFC é, and e + combining acute).
+    private const string Nfc = "Caf\u00e9";
+    private const string Nfd = "Cafe\u0301";
+
     private readonly string parent;
     private readonly string root;
 
@@ -499,6 +503,127 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Equal(ignoresCase, store.Contains(caseChanged));
         Assert.NotNull(seen);
         Assert.EndsWith("Context", seen, StringComparison.Ordinal);
+    }
+
+    // 972 AC-1: on macOS the real default treats the NFC and the NFD spelling of the root as one path, both ways.
+    [Theory]
+    [InlineData(Nfc, Nfd)]
+    [InlineData(Nfd, Nfc)]
+    public void Contains_OtherUnicodeForm_DefaultOnMacOS_IsInside(string rootName, string otherName)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        string accented = Path.Combine(parent, rootName);
+        Directory.CreateDirectory(accented);
+        NoteStore store = new NoteStore(accented);
+
+        Assert.True(store.Contains(Path.Combine(parent, otherName)));
+        Assert.True(store.Contains(Path.Combine(parent, otherName, "x.md")));
+    }
+
+    // 972 AC-1, AC-4: with IgnoresNormalization true the other spelling of the root and a path below it are inside, in
+    // both directions; a sibling and the parent stay outside.
+    [Theory]
+    [InlineData(Nfc, Nfd)]
+    [InlineData(Nfd, Nfc)]
+    public void Contains_OtherUnicodeForm_IgnoresNormalization_IsInside(string rootName, string otherName)
+    {
+        string accented = Path.Combine(parent, rootName);
+        Directory.CreateDirectory(accented);
+        NoteStore store = new NoteStore(accented) { IgnoresNormalization = () => true, IgnoresCase = _ => false };
+
+        Assert.True(store.Contains(Path.Combine(parent, otherName)));
+        Assert.True(store.Contains(Path.Combine(parent, otherName, "x.md")));
+        Assert.True(store.Contains(Path.Combine(parent, rootName, "x.md")));
+        Assert.False(store.Contains(Path.Combine(parent, otherName + "-other")));
+        Assert.False(store.Contains(Path.Combine(parent, otherName + "-other", "x.md")));
+        Assert.False(store.Contains(parent));
+        Assert.False(store.Contains(Path.Combine(parent, "x.md")));
+    }
+
+    // 972 AC-2: with IgnoresNormalization false (Windows and Linux) the two spellings stay different paths.
+    [Theory]
+    [InlineData(Nfc, Nfd)]
+    [InlineData(Nfd, Nfc)]
+    public void Contains_OtherUnicodeForm_KeepsNormalization_IsOutside(string rootName, string otherName)
+    {
+        string accented = Path.Combine(parent, rootName);
+        Directory.CreateDirectory(accented);
+        NoteStore store = new NoteStore(accented) { IgnoresNormalization = () => false, IgnoresCase = _ => true };
+
+        Assert.False(store.Contains(Path.Combine(parent, otherName)));
+        Assert.False(store.Contains(Path.Combine(parent, otherName, "x.md")));
+        Assert.True(store.Contains(Path.Combine(parent, rootName, "x.md")));
+    }
+
+    // 972 AC-2: on Windows and Linux the real default keeps the two spellings apart.
+    [Theory]
+    [InlineData(Nfc, Nfd)]
+    [InlineData(Nfd, Nfc)]
+    public void Contains_OtherUnicodeForm_DefaultOffMacOS_IsOutside(string rootName, string otherName)
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        string accented = Path.Combine(parent, rootName);
+        Directory.CreateDirectory(accented);
+        NoteStore store = new NoteStore(accented);
+
+        Assert.False(store.IgnoresNormalization());
+        Assert.False(store.Contains(Path.Combine(parent, otherName)));
+        Assert.False(store.Contains(Path.Combine(parent, otherName, "x.md")));
+    }
+
+    // 972 AC-4: a candidate that differs from the root in both form and case is inside only when IgnoresCase answers
+    // true, and IgnoresCase gets the resolved root as spelled.
+    [Theory]
+    [InlineData(Nfc, "CAFE\u0301", false)]
+    [InlineData(Nfc, "CAFE\u0301", true)]
+    [InlineData(Nfd, "CAF\u00c9", false)]
+    [InlineData(Nfd, "CAF\u00c9", true)]
+    public void Contains_OtherFormAndCase_FollowsIgnoresCase(string rootName, string otherName, bool ignoresCase)
+    {
+        string accented = Path.Combine(parent, rootName);
+        Directory.CreateDirectory(accented);
+        string? seen = null;
+        NoteStore store = new NoteStore(accented)
+        {
+            IgnoresNormalization = () => true,
+            IgnoresCase = folder =>
+            {
+                seen = folder;
+                return ignoresCase;
+            },
+        };
+
+        Assert.Equal(ignoresCase, store.Contains(Path.Combine(parent, otherName, "x.md")));
+        Assert.NotNull(seen);
+        Assert.EndsWith(rootName, seen, StringComparison.Ordinal);
+    }
+
+    // 972 AC-5: a candidate with a lone surrogate never throws and gets the same answer with and without the seam.
+    // The names are built in the test, not as theory data, so no runner has to serialise invalid UTF-16.
+    [Fact]
+    public void Contains_LoneSurrogate_SameAnswerEitherWay()
+    {
+        Directory.CreateDirectory(root);
+        NoteStore normalizing = new NoteStore(root) { IgnoresNormalization = () => true, IgnoresCase = _ => false };
+        NoteStore plain = new NoteStore(root) { IgnoresNormalization = () => false, IgnoresCase = _ => false };
+        foreach (string name in new[] { "a\ud800b", "Context\udc00" })
+        {
+            string outside = Path.Combine(parent, name);
+            string inside = Path.Combine(root, name);
+
+            Assert.Equal(plain.Contains(outside), normalizing.Contains(outside));
+            Assert.Equal(plain.Contains(inside), normalizing.Contains(inside));
+            Assert.False(normalizing.Contains(outside));
+            Assert.True(normalizing.Contains(inside));
+        }
     }
 
     // 298 AC-7: the default probe agrees with what the file system does in the same folder.
