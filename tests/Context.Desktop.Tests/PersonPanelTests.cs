@@ -752,6 +752,108 @@ public sealed class PersonPanelTests : IDisposable
         Assert.Empty(cut.FindAll(".person-panel [role=dialog]"));
     }
 
+    // Job 947 AC-3, AC-8: a note gains a link to the page between the rename question and Confirm: nothing is renamed,
+    // the red status line says why, a new question with the new count has the focus on Cancel and Main hears of no
+    // move; with again a second change asks once more, and confirming the latest question renames and updates every
+    // link.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Move_Rename_LinksChangedBeforeConfirm_AsksAgainThenRenames(bool again)
+    {
+        WriteSurnamePage();
+        data.WriteNote("Plan", "see [[people/Schmidt, Anna]]\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await OpenPersonAsync(cut, js, SurnamePage);
+        await StaleClick.ClickAsync(cut, ".person-panel button.surname-rename");
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                "Rename people/Schmidt, Anna to people/Anna Schmidt? Links in 1 note will be updated.",
+                cut.Find(".person-panel [role=dialog] .question").TextContent),
+            Wait);
+        string firstCancel = ElementRefs.Id<ConfirmDialog, Main>(cut, "cancelButton");
+
+        data.WriteNote("Other", "and [[people/Schmidt, Anna]]\n");
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+        await StaleClick.ClickAsync(cut, ".person-panel [role=dialog] button.confirm");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(DesktopActions.LinksChangedText, cut.Find(".main-status").TextContent), Wait);
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                "Rename people/Schmidt, Anna to people/Anna Schmidt? Links in 2 notes will be updated.",
+                cut.Find(".person-panel [role=dialog] .question").TextContent),
+            Wait);
+        Assert.Equal("The links changed since the question. Nothing was renamed.", cut.Find(".main-status").TextContent);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        string secondCancel = ElementRefs.Id<ConfirmDialog, Main>(cut, "cancelButton");
+        Assert.NotEqual(firstCancel, secondCancel);
+        AssertCancelFocused(cut, secondCancel);
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+        Assert.Equal(SurnamePage, cut.Find("h2.note-title").GetAttribute("title"));
+
+        int links = 2;
+        if (again)
+        {
+            data.WriteNote("Third", "also [[people/Schmidt, Anna]]\n");
+            await StaleClick.ClickAsync(cut, ".person-panel [role=dialog] button.confirm");
+            cut.WaitForAssertion(
+                () => Assert.Equal(
+                    "Rename people/Schmidt, Anna to people/Anna Schmidt? Links in 3 notes will be updated.",
+                    cut.Find(".person-panel [role=dialog] .question").TextContent),
+                Wait);
+            string thirdCancel = ElementRefs.Id<ConfirmDialog, Main>(cut, "cancelButton");
+            Assert.NotEqual(secondCancel, thirdCancel);
+            AssertCancelFocused(cut, thirdCancel);
+            Assert.True(File.Exists(Path.Combine(data.Root, "people", "Schmidt, Anna.md")));
+            links = 3;
+        }
+
+        await StaleClick.ClickAsync(cut, ".person-panel [role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("people/Anna Schmidt", cut.Find("h2.note-title").GetAttribute("title")), Wait);
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        Assert.Equal($"Renamed to people/Anna Schmidt. Updated links in {links} notes.", cut.Find(".main-status").TextContent);
+        Assert.Equal("see [[people/Anna Schmidt]]\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.Equal("and [[people/Anna Schmidt]]\n", File.ReadAllText(Path.Combine(data.Root, "Other.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "people", "Schmidt, Anna.md")));
+        Assert.Empty(cut.FindAll(".person-panel [role=dialog]"));
+    }
+
+    // Job 947 AC-8: Cancel on a rename question asked again writes nothing and keeps the page.
+    [Fact]
+    public async Task Move_Rename_LinksChanged_CancelReAsk_WritesNothing()
+    {
+        WriteSurnamePage();
+        data.WriteNote("Plan", "see [[people/Schmidt, Anna]]\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await OpenPersonAsync(cut, js, SurnamePage);
+        await StaleClick.ClickAsync(cut, ".person-panel button.surname-rename");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".person-panel [role=dialog]")), Wait);
+        data.WriteNote("Other", "and [[people/Schmidt, Anna]]\n");
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+        await StaleClick.ClickAsync(cut, ".person-panel [role=dialog] button.confirm");
+        cut.WaitForAssertion(
+            () => Assert.Contains("Links in 2 notes", cut.Find(".person-panel [role=dialog] .question").TextContent, StringComparison.Ordinal),
+            Wait);
+
+        await StaleClick.ClickAsync(cut, ".person-panel [role=dialog] button.cancel");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".person-panel [role=dialog]")), Wait);
+        Assert.Equal(SurnamePage, cut.Find("h2.note-title").GetAttribute("title"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // Waits until the element with the given ElementReference id was given the focus.
+    private void AssertCancelFocused(IRenderedComponent<Main> cut, string id) =>
+        cut.WaitForAssertion(
+            () => Assert.Contains(
+                data.JsCalls().Where(i => i.Identifier == "Blazor._internal.domWrapper.focus"),
+                i => i.Arguments[0] is ElementReference r && r.Id == id),
+            Wait);
+
     // 694 AC-4: with people/anna schmidt there the button merges into it: the merge question, then the merged text,
     // the source gone and the target shown.
     [Fact]

@@ -329,6 +329,129 @@ public sealed class RenameLinkActionsTests : IDisposable
             DesktopActions.LinksLeftText("P", ["a", "b", "c", "d"]));
     }
 
+    // Job 947 AC-10: the names are the plan's notes, the count is theirs, and nothing is written.
+    [Fact]
+    public async Task LinkUpdateNotes_NamesThePlanNotes_CountAgrees_WritesNothing()
+    {
+        WriteLinkedNotes();
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = AllFiles();
+
+        IReadOnlyList<string> names = await data.State!.LinkUpdateNotes("Plan", "Project");
+
+        Assert.Equal(["A", "B", "Plan"], names.Order(StringComparer.Ordinal));
+        Assert.Equal(names.Count, await data.State.LinkUpdateCount("Plan", "Project"));
+        Assert.Empty(await data.State.LinkUpdateNotes("Plan", "Plan"));
+        Assert.Empty(await data.State.LinkUpdateNotes("Missing", "Project"));
+        Assert.Equal(before, AllFiles());
+    }
+
+    // Job 947 AC-1, AC-4, AC-7: when the notes whose links change differ from the ones the question named (a note
+    // gained a link, lost one, or the same count of other notes), the confirmed rename is refused with the new names
+    // and the data folder, .history and recent/pinned/outline files included, stays byte for byte.
+    [Theory]
+    [InlineData("gained")]
+    [InlineData("lost")]
+    [InlineData("swapped")]
+    [InlineData("emptied")]
+    public async Task RenameNote_LinksChangedSinceQuestion_RefusedNothingWritten(string change)
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        data.WriteNote("A", "see [[Plan]]\n");
+        if (change == "lost")
+        {
+            data.WriteNote("B", "and [[Plan]]\n");
+        }
+
+        await data.RefreshAsync();
+        await data.Actions!.SetPinned("Plan", true);
+        await data.Actions.SetOutline("Plan", true);
+        IReadOnlyList<string> shown = await data.State!.LinkUpdateNotes("Plan", "Project");
+        switch (change)
+        {
+            case "gained":
+                data.WriteNote("B", "see [[Plan]]\n");
+                break;
+            case "lost":
+                data.WriteNote("B", "no link\n");
+                break;
+            case "swapped":
+                data.WriteNote("A", "no link\n");
+                data.WriteNote("B", "see [[Plan]]\n");
+                break;
+            default:
+                data.WriteNote("A", "no link\n");
+                break;
+        }
+
+        IReadOnlyList<string> now = await data.State.LinkUpdateNotes("Plan", "Project");
+        SortedDictionary<string, string> before = AllFiles();
+
+        ActionResult result = await data.Actions.RenameNote("Plan", "Project", new Confirmation(), shown);
+
+        Assert.Equal((ActionKind.Refused, ActionReason.LinksChanged), (result.Kind, result.Reason));
+        Assert.Equal(DesktopActions.LinksChangedText, result.Text);
+        Assert.Equal("The links changed since the question. Nothing was renamed.", result.Text);
+        Assert.NotNull(result.LinkNotes);
+        Assert.Equal(now.Order(StringComparer.Ordinal), result.LinkNotes.Order(StringComparer.Ordinal));
+        Assert.NotEqual(shown.Order(StringComparer.Ordinal), result.LinkNotes.Order(StringComparer.Ordinal));
+        Assert.Equal(before, AllFiles());
+        Assert.True(File.Exists(Path.Combine(data.Root, "Plan.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Project.md")));
+    }
+
+    // Job 947 AC-5: the same notes as the question named (in any order): renamed on the first Confirm, as before.
+    [Fact]
+    public async Task RenameNote_LinksUnchangedSinceQuestion_Renames()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        data.WriteNote("A", "see [[Plan]]\n");
+        data.WriteNote("B", "and [[Plan]]\n");
+        await data.RefreshAsync();
+        IReadOnlyList<string> shown = await data.State!.LinkUpdateNotes("Plan", "Project");
+
+        ActionResult result = await data.Actions!.RenameNote(
+            "Plan", "Project", new Confirmation(), [.. shown.Reverse()]);
+
+        Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
+        Assert.Equal("Renamed to Project. Updated links in 2 notes.", result.Text);
+        Assert.Null(result.LinkNotes);
+        Assert.Equal("see [[Project]]\n", Read("A.md"));
+        Assert.Equal("and [[Project]]\n", Read("B.md"));
+    }
+
+    // Job 947 AC-9: the set check comes after the read-back check and only with a confirmation: Invalid and
+    // NotConfirmed stay what they were, and a confirmation without shown notes renames as before.
+    [Fact]
+    public async Task RenameNote_ShownNotes_KeepInvalidNotConfirmedAndNoCheck()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        data.WriteNote("A", "see [[Plan]]\n");
+        await data.RefreshAsync();
+        string[] other = ["Elsewhere"];
+        SortedDictionary<string, string> before = AllFiles();
+
+        ActionResult invalid = await data.Actions!.RenameNote("Plan", "Pro#ject", new Confirmation(), other);
+        ActionResult unconfirmed = await data.Actions.RenameNote("Plan", "Project", null, other);
+
+        Assert.Equal((ActionKind.Refused, ActionReason.Invalid), (invalid.Kind, invalid.Reason));
+        Assert.Equal("Links to Plan can't be written with the name Pro#ject. Nothing was renamed.", invalid.Text);
+        Assert.Null(invalid.LinkNotes);
+        Assert.Equal((ActionKind.Refused, ActionReason.NotConfirmed), (unconfirmed.Kind, unconfirmed.Reason));
+        Assert.Equal(DesktopActions.NotConfirmedText, unconfirmed.Text);
+        Assert.Null(unconfirmed.LinkNotes);
+        Assert.Equal(before, AllFiles());
+
+        data.WriteNote("B", "and [[Plan]]\n");
+        ActionResult renamed = await data.Actions.RenameNote("Plan", "Project", new Confirmation());
+
+        Assert.Equal((ActionKind.Done, ActionReason.None), (renamed.Kind, renamed.Reason));
+        Assert.Equal("Renamed to Project. Updated links in 2 notes.", renamed.Text);
+    }
+
+    // Every file under the data folder but the tag index, which a read may sync.
+    private SortedDictionary<string, string> AllFiles() => FileSnapshot.Take(data.Root, TagIndex.FileName);
+
     // Plan with a self-link and a subpage; A and B link to it (B with CRLF, BOM, alias and spaces); C only in code;
     // Other links elsewhere.
     private void WriteLinkedNotes()

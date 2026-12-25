@@ -263,7 +263,10 @@ bar when the open page is dirty, no dialog), then opens a `ConfirmDialog`: `Desk
 people/<name>, LinkUpdateCount)` with `Rename`, or `MergeQuestion(page, target, MergeLinkCount)` with `Merge`. Confirm
 calls `RenameNote(page, <name>)` or `MergeNotes(target, page)` (links updated, history kept as for any rename or
 merge); the result shows in the status bar (accent when done, red for a refusal or links left; the dialog closes and
-the page stays), and a done move calls `OnMoved` → `Main.Merged`, which opens the target (and, as after any merge of
+the page stays). Job 947: the rename question keeps the names from `LinkUpdateNotes` and passes them as `shown`; on
+Refused/`LinksChanged` the red `LinksChangedText` shows in the status bar and the question is asked again as a new
+dialog (focus on Cancel) with `RenameQuestion(page, people/<name>, <new count>)`, without calling `OnMoved`, as often
+as the links change; the merge question is unchanged. A done move calls `OnMoved` → `Main.Merged`, which opens the target (and, as after any merge of
 the open note, shows the similar notes). Mentions in note text are never rewritten; there is no bulk migration and
 no CLI command.
 `FindPanel` (job 157, `/find <attribute> <value>`: split at the first space, `NormalizeKey`, value collapsed;
