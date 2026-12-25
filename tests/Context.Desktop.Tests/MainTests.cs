@@ -1101,7 +1101,7 @@ public sealed class MainTests : IDisposable
     }
 
     // 138 AC-1: the Settings button and /settings show the settings at the top of the main region (140: right under
-    // the capture box); Close hides them.
+    // the capture box); Close hides them. 986: Teams calls sits between Outlook and Pasting.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1125,7 +1125,7 @@ public sealed class MainTests : IDisposable
         IElement panel = cut.Find("main.current-region").Children[0];
         Assert.True(panel.ClassList.Contains("settings-panel"));
         Assert.Equal("Settings", panel.QuerySelector("h2")!.TextContent);
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Graphs", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Graphs", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
         Assert.Empty(cut.FindAll(".palette"));
 
         await StaleClick.ClickAsync(cut, ".settings-panel button.close");
