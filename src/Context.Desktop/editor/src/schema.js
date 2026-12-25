@@ -18,6 +18,24 @@ export function chipDom(kind, raw) {
 }
 
 /**
+ * Job 918 (folded in from #426): the title of a link span. It is the href as written; an http(s) href whose written
+ * host (after "//", up to the first "/", "?" or "#") has a char above U+007F gets " (host: <punycode host>)" from the
+ * URL parser, so a look-alike host shows its xn-- form. Without URL, or when it throws, the title is the href alone.
+ */
+export function linkTitle(href) {
+  const text = String(href);
+  const web = /^https?:\/\/([^/?#]*)/i.exec(text);
+  if (!web || !/[^\u0000-\u007f]/.test(web[1]) || typeof URL !== "function") {
+    return text;
+  }
+  try {
+    return text + " (host: " + new URL(text).hostname + ")";
+  } catch {
+    return text;
+  }
+}
+
+/**
  * The toDOM spec of a heading of that level: level 1 is drawn as h2, so the page title is the only level-1 heading,
  * with the class heading-level-1 so editor.css can draw it bigger than level 2.
  */
@@ -163,13 +181,14 @@ export const schema = new Schema({
       parseDOM: [{ tag: "s" }, { tag: "del" }, { tag: "strike" }],
       toDOM() { return ["s"]; },
     },
-    // Rendered without a live href: a span with the address in its title. Job 354: raw is the link's source as
-    // written ([text](dest) or <url>), dest what stood between its parentheses, sig and inner what its text looked like
-    // when parsed or typed; the serializer writes raw back while the text is unchanged (markdown.js).
+    // Rendered without a live href: a span with the address in its title (job 918: plus the punycode host of a
+    // non-ASCII http(s) host, linkTitle). Job 354: raw is the link's source as written ([text](dest) or <url>), dest
+    // what stood between its parentheses, sig and inner what its text looked like when parsed or typed; the serializer
+    // writes raw back while the text is unchanged (markdown.js).
     link: {
       attrs: { href: {}, title: { default: null }, raw: { default: null }, dest: { default: null }, sig: { default: null }, inner: { default: null } },
       inclusive: false,
-      toDOM(mark) { return ["span", { class: "link", title: mark.attrs.href }, 0]; },
+      toDOM(mark) { return ["span", { class: "link", title: linkTitle(mark.attrs.href) }, 0]; },
     },
     code: {
       code: true,

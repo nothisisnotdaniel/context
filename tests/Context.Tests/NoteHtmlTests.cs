@@ -191,6 +191,19 @@ public sealed class NoteHtmlTests
         Assert.Equal($"<p>go <a href=\"{href}\">there</a></p>\n", Body($"go [there]({url})\n"));
     }
 
+    // Job 918 AC-2: a shared mailto link keeps only to, cc, bcc, subject and body; an https link keeps its query.
+    [Theory]
+    [InlineData("mailto:a@b.c?subject=Hi&attach=/etc/passwd", "mailto:a@b.c?subject=Hi")]
+    [InlineData("mailto:a@b.c?attach=x", "mailto:a@b.c")]
+    [InlineData(
+        "mailto:a@b.c?to=x@y.z&cc=c@d.e&bcc=f@g.h&subject=S&body=B&Attachment=/p&%61ttach=/p&in-reply-to=%3Cm%3E&x-foo=1",
+        "mailto:a@b.c?to=x@y.z&amp;cc=c@d.e&amp;bcc=f@g.h&amp;subject=S&amp;body=B")]
+    [InlineData("https://e.com/?attach=1", "https://e.com/?attach=1")]
+    public void Render_MailtoLink_KeepsOnlyTheMailFields(string url, string href)
+    {
+        Assert.Equal($"<p>go <a href=\"{href}\">there</a></p>\n", Body($"go [there]({url})\n"));
+    }
+
     // AC-5: any other scheme, or no scheme, shows only the text.
     [Theory]
     [InlineData("javascript:alert(1)")]
