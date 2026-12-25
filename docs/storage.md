@@ -205,7 +205,10 @@ Read this before you change how notes, subpages, templates, attachments or todos
     path) is the test hook. `DataWatcher.IsRelevant` includes it.
     **Write lock** (job 614): every writer (`Add`, both `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `SetActive`,
     `SetPriority`, `Migrate`) holds `<root>/.todos.lock` (`LockFileName`, `LockPath`; `PrivateFile.OpenLock`,
-    `FileShare.None`, `0600` off Windows, never written or deleted) from its read through its last write, archive
+    `FileShare.None`, `0600` off Windows, never written or deleted; job 920: opened through `RegularFile.Open`
+    without following a link or blocking, so a link, FIFO or device as `.todos.lock` makes the writer throw
+    `NotRegularFileException` (an `IOException`, `Can't use <LockPath>: it is not a regular file.`) at once, with no
+    retry, no `WaitForLock` call and nothing written; `Migrate` returns `false`) from its read through its last write, archive
     included, and releases it in a `finally`, so writers in any process or store instance take turns, each on the
     latest list. `Add` creates the root first; the other writers lock only when the root exists (a missing root still
     lists empty and creates nothing). Reads (`List`, `ListDone`, `ListAllDone`, `DueReminders`) take no lock. A held

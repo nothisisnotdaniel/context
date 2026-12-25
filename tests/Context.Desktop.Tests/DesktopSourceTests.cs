@@ -81,6 +81,7 @@ public sealed class DesktopSourceTests
     // The only Desktop file allowed to call the writing methods.
     private const string ActionsFile = "src/Context.Desktop/DesktopActions.cs";
     private const string JournalFile = "src/Context.Desktop/JournalDirectory.cs";
+    private const string RegularFileFile = "src/Context.Core/RegularFile.cs";
 
     // 094: the only Desktop file that may use JavaScript interop (IJSRuntime, [JSInvokable]).
     private const string InteropFile = "src/Context.Desktop/EditorInterop.cs";
@@ -2724,8 +2725,18 @@ public sealed class DesktopSourceTests
             {
                 RealHotkeyFile, RealMacStoreFile, RealOutlookFile, RealSessionWatcherFile, RealMacProStoreFile,
                 RealWindowsProStoreFile, JournalFile, RealDockIconFile, WindowFrameFile, RealWindowsFrontFile,
+                RegularFileFile,
             }.Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
+
+        // 920: Core's regular-file open calls only libc's open, fstat (or statx on Linux) and flock.
+        string regular = File.ReadAllText(Path.Combine(root, RegularFileFile));
+        Assert.Equal(["flock", "fstat", "fstat$INODE64", "open", "statx"],
+            Regex.Matches(regular, @"\[DllImport\(""libc"", EntryPoint = ""([\w$]+)""").Select(match => match.Groups[1].Value).Distinct()
+                .Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Regex.Matches(regular, @"\bextern\b").Count,
+            Regex.Matches(regular, @"\[DllImport\(""libc"", EntryPoint = ""[\w$]+"", SetLastError = true\)\]\s*private static extern").Count);
 
         // 518: the front window calls only user32's restore, raise, flash and foreground-grant entry points.
         string front = File.ReadAllText(Path.Combine(root, RealWindowsFrontFile));

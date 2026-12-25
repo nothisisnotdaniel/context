@@ -275,4 +275,54 @@ public sealed class DesktopStartupTests : IDisposable
         Assert.False(second.HandOver);
         Assert.Empty(allowed);
     }
+
+    // Job 920 AC-1, AC-9: a FIFO or a symlink (to a regular file) as running.lock is refused at once: no held lock, the
+    // crash session is still begun (the unclean exit is found and a new session written), no hand-over, no show request.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task LockNotARegularFile_RunsWithoutLock_BeginsTheSession(bool isWindows, bool fifo)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        WriteRunningSession();
+        Directory.CreateDirectory(DesktopRequest.Folder(root));
+        string lockPath = DesktopRequest.LockPath(root);
+        string target = Path.Combine(root, "elsewhere.txt");
+        if (fifo)
+        {
+            SpecialFiles.MakeFifo(lockPath);
+        }
+        else
+        {
+            File.WriteAllText(target, "kept");
+            File.CreateSymbolicLink(lockPath, target);
+        }
+
+        DesktopStart start = await Task.Run(() => DesktopStartup.Begin(root, CreateLog(), isWindows, Allow))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Null(start.Lock);
+        Assert.False(start.HandOver);
+        Assert.NotNull(start.Hint);
+        Assert.Contains("Source: unclean-exit", File.ReadAllText(start.Hint.LogPath), StringComparison.Ordinal);
+        Assert.StartsWith("running ", File.ReadAllText(SessionPath), StringComparison.Ordinal);
+        Assert.NotEqual(SessionWritten, File.GetLastWriteTimeUtc(SessionPath));
+        Assert.False(File.Exists(DesktopRequest.RequestPath(root)));
+        Assert.Empty(allowed);
+        if (fifo)
+        {
+            Assert.True(SpecialFiles.IsFifo(lockPath));
+        }
+        else
+        {
+            Assert.Equal(target, new FileInfo(lockPath).LinkTarget);
+            Assert.Equal("kept", File.ReadAllText(target));
+        }
+    }
 }

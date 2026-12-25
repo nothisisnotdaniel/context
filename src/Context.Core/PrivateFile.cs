@@ -58,7 +58,7 @@ internal static class PrivateFile
         return new FileStream(file, FileAccess.Write);
     }
 
-    // The one unshared open behind OpenNew and OpenLock: a file this creates is 0600 off Windows.
+    // The one unshared open behind OpenNew: a file this creates is 0600 off Windows.
     private static FileStream OpenNew(string path, FileMode mode, FileAccess access, FileShare share = FileShare.None)
     {
         FileStreamOptions options = new FileStreamOptions
@@ -78,9 +78,12 @@ internal static class PrivateFile
     /// <summary>
     /// Opens (or creates, mode <c>0600</c> off Windows) the lock file <paramref name="path"/> with no sharing, so a
     /// second open of it, in this or another process, fails with <see cref="IOException"/> while the returned stream
-    /// is open (job 280: the desktop's <c>.desktop/running.lock</c>). Nothing is written to it.
+    /// is open (job 280: the desktop's <c>.desktop/running.lock</c>). Nothing is written to it. Job 920: it opens
+    /// through <see cref="RegularFile.Open"/>, so a link, FIFO, device or folder at <paramref name="path"/> throws
+    /// <see cref="NotRegularFileException"/> at once (never blocks); callers catch it before <see cref="IOException"/>.
     /// </summary>
-    internal static FileStream OpenLock(string path) => OpenNew(path, FileMode.OpenOrCreate, FileAccess.ReadWrite);
+    internal static FileStream OpenLock(string path) => RegularFile.Open(
+        path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, CreateMode());
 
     /// <summary>Creates <paramref name="path"/> (it must not exist) holding <paramref name="bytes"/>, like <see cref="OpenNew"/>.</summary>
     internal static void Write(string path, byte[] bytes)
@@ -92,23 +95,16 @@ internal static class PrivateFile
     /// <summary>
     /// Writes <paramref name="bytes"/> to <paramref name="path"/> in place, creating it when missing or truncating it
     /// (no temp file, no move). Off Windows a new file is <c>0600</c> and an existing one is set to <c>0600</c> before
-    /// any byte is written. The caller checks that the path is no link.
+    /// any byte is written. The caller checks that the path is no link. Job 920: it opens through
+    /// <see cref="RegularFile.Open"/> and truncates only the opened file, so a link, FIFO, device or folder at
+    /// <paramref name="path"/> throws (<see cref="NotRegularFileException"/> or another <see cref="IOException"/>)
+    /// before anything is written, and never blocks.
     /// </summary>
     internal static void Rewrite(string path, byte[] bytes)
     {
-        FileStreamOptions options = new FileStreamOptions
-        {
-            Mode = FileMode.Create,
-            Access = FileAccess.Write,
-            Share = FileShare.None,
-        };
         bool setsModes = !Skipping.Value;
-        if (!OperatingSystem.IsWindows() && setsModes)
-        {
-            options.UnixCreateMode = FileBits;
-        }
-
-        using FileStream stream = new FileStream(path, options);
+        using FileStream stream = RegularFile.Open(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, CreateMode());
+        stream.SetLength(0);
         if (!OperatingSystem.IsWindows() && setsModes)
         {
             File.SetUnixFileMode(stream.SafeFileHandle, FileBits);
@@ -116,6 +112,9 @@ internal static class PrivateFile
 
         stream.Write(bytes);
     }
+
+    // The mode a lock or rewritten file is created with: 0600, or the umask's inside SkipModes (and on Windows).
+    private static UnixFileMode? CreateMode() => OperatingSystem.IsWindows() || Skipping.Value ? null : FileBits;
 
     /// <summary>
     /// Creates the folder <paramref name="path"/> and any missing parents (mode <c>0700</c> off Windows). Folders that

@@ -586,8 +586,9 @@ internal sealed class TodoStore
     /// <summary>
     /// Opens <see cref="LockPath"/> unshared (<see cref="PrivateFile.OpenLock"/>), trying up to
     /// <see cref="LockAttempts"/> times with <see cref="WaitForLock"/> (<see cref="LockRetry"/>) between tries while
-    /// another writer holds it, then throws <see cref="TodoStoreBusyException"/>. The caller disposes the stream to
-    /// release the lock.
+    /// another writer holds it, then throws <see cref="TodoStoreBusyException"/>. Job 920: a link, FIFO or device as
+    /// the lock file throws <see cref="NotRegularFileException"/> at once (<c>Can't use &lt;path&gt;: it is not a regular
+    /// file.</c>), with no retry and no wait. The caller disposes the stream to release the lock.
     /// </summary>
     private FileStream TakeLock()
     {
@@ -596,6 +597,10 @@ internal sealed class TodoStore
             try
             {
                 return PrivateFile.OpenLock(LockPath);
+            }
+            catch (NotRegularFileException)
+            {
+                throw;
             }
             catch (IOException) when (attempt < LockAttempts)
             {

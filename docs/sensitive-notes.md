@@ -104,8 +104,9 @@ Read this before you touch sensitive (sealed) notes: the file format, the keys, 
     `IKeyStore` or `SealedNote`; `DllImport`/`LibraryImport`/`extern ` appear only in `MacKeyStore.cs`,
     `OutlookComSource.cs`, (job 260, 282) `MacGlobalHotkey.cs`, (job 334) `SessionEndWatcher.cs`, (job 518)
     `WindowsFrontWindow.cs` (user32's restore, raise, flash and `AllowSetForegroundWindow`), (job 367)
-    `MacLicenceStore.cs` and `WindowsLicenceStore.cs`, and (PR #7) `JournalDirectory.cs` (the editor file layer's
-    and the journal's handle calls: `ntdll`/`kernel32` on Windows, `libc` elsewhere); `X509Store`
+    `MacLicenceStore.cs` and `WindowsLicenceStore.cs`, (PR #7) `JournalDirectory.cs` (the editor file layer's
+    and the journal's handle calls: `ntdll`/`kernel32` on Windows, `libc` elsewhere), and (job 920) Core's
+    `RegularFile.cs` (libc `open`, `fstat`/`statx` and `flock` only, for the log and lock files); `X509Store`
     and `CngKey` only in `WindowsKeyStore.cs`; no test references `WindowsKeyStore`, `MacKeyStore` or
     `PhotinoFileDialog` (tests use `FakeKeyStore`, which counts `Agree` and can throw, and `FakeFileDialog`), so
     `dotnet test` never touches a real key store, Keychain or file dialog; no new NuGet package.

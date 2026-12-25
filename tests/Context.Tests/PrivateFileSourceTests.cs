@@ -12,7 +12,8 @@ public sealed partial class PrivateFileSourceTests
     private static readonly Dictionary<(string File, string Method), string> Allowed = new()
     {
         [("Context.Core/PrivateFile.cs", "OpenNew")] = "the helper itself opens the new 0600 file",
-        [("Context.Core/PrivateFile.cs", "Rewrite")] = "the helper itself rewrites a file in place as 0600",
+        [("Context.Core/RegularFile.cs", "OpenWindows")] =
+            "job 920: the regular-file open for log and lock files; PrivateFile passes it the 0600 create mode",
         [("Context.Core/PrivateFile.cs", "CreateFolder")] = "the helper itself creates the 0700 folder",
         [("Context.Core/NoteStore.cs", "WritePlainCopy")] =
             "export and share write to a path the user picks outside the data folder; the umask applies there",

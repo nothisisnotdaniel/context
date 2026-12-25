@@ -58,15 +58,19 @@ public sealed class CoreDependencyTests
         Assert.True(found.Count == 0, "Files in Context.Core mention Spectre: " + string.Join(", ", found));
     }
 
-    // 094 feedback: Context.Core is managed code only, with no P/Invoke into native libraries.
+    // 094 feedback: Context.Core is managed code only, with no P/Invoke into native libraries. Job 920: the one exempt
+    // file is RegularFile.cs, whose libc open, fstat/statx and flock open the log and lock files without following
+    // links or blocking.
     [Fact]
     public void CoreSources_HaveNoPInvoke()
     {
         string root = RepoRoot();
         string core = Path.Combine(root, "src/Context.Core");
+        Assert.True(File.Exists(Path.Combine(core, RegularFileName)), "RegularFile.cs not found");
         string[] found = Directory.EnumerateFiles(core, "*.cs", SearchOption.AllDirectories)
             .Where(f => !Path.GetRelativePath(core, f).StartsWith("bin", StringComparison.Ordinal)
-                && !Path.GetRelativePath(core, f).StartsWith("obj", StringComparison.Ordinal))
+                && !Path.GetRelativePath(core, f).StartsWith("obj", StringComparison.Ordinal)
+                && Path.GetRelativePath(core, f) != RegularFileName)
             .Where(f =>
             {
                 string text = File.ReadAllText(f);
@@ -81,11 +85,13 @@ public sealed class CoreDependencyTests
         Assert.True(File.Exists(Path.Combine(core, "BoundedFile.cs")), "BoundedFile.cs not found");
         Assert.True(found.Length == 0, "Context.Core has P/Invoke: " + string.Join(", ", found));
         Assert.DoesNotContain(
-            typeof(NoteStore).Assembly.GetTypes().SelectMany(t => t.GetMethods(
+            typeof(NoteStore).Assembly.GetTypes().Where(t => t != typeof(RegularFile)).SelectMany(t => t.GetMethods(
                 System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public
                 | System.Reflection.BindingFlags.DeclaredOnly)),
             m => (m.Attributes & System.Reflection.MethodAttributes.PinvokeImpl) != 0);
     }
+
+    private const string RegularFileName = "RegularFile.cs";
 
     private static readonly string[] AllProjects =
     [

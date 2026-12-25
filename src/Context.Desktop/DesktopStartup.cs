@@ -20,8 +20,9 @@ internal static class DesktopStartup
     /// <summary>
     /// Takes the running lock in <paramref name="root"/>, then: taken, calls <paramref name="crashLog"/>'s
     /// <see cref="CrashLog.Begin"/>; held by another holder, calls nothing, and on Windows writes the show request and
-    /// hands over; can't be made for another reason (the folder can't be made, access denied), calls
-    /// <see cref="CrashLog.Begin"/> with no lock, as before job 315. Job 518, Windows only: taken, it writes
+    /// hands over; can't be made for another reason (the folder can't be made, access denied, or job 920's
+    /// <see cref="NotRegularFileException"/> for a link, FIFO or device in its place), calls
+    /// <see cref="CrashLog.Begin"/> with no lock, as before job 315, and neither hands over nor writes a show request. Job 518, Windows only: taken, it writes
     /// <c>primary.pid</c> with this process's id (a failure is ignored); held, it calls
     /// <paramref name="allowForeground"/> with the id <see cref="DesktopRequest.ReadPrimary"/> gives (none, no call)
     /// before it writes the show request, and a throw from it is ignored. Never throws.
@@ -42,6 +43,11 @@ internal static class DesktopStartup
         try
         {
             held = PrivateFile.OpenLock(DesktopRequest.LockPath(root));
+        }
+        catch (NotRegularFileException)
+        {
+            // Job 920: a link, FIFO or device as running.lock is no other copy; this one runs without a lock.
+            return new DesktopStart(null, crashLog.Begin(), false);
         }
         catch (IOException)
         {
