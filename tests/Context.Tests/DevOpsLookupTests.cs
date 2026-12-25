@@ -18,10 +18,13 @@ public sealed class DevOpsLookupTests
 
     private static readonly Uri Base = new Uri("https://dev.azure.com/org/proj");
 
+    // The key store entry of Token saved for Base (round 3: a token is bound to its URL).
+    private static readonly string Entry = DevOpsTokenEntry.Format(Base, Token);
+
     private DateTime now = new DateTime(2026, 12, 25, 9, 0, 0, DateTimeKind.Utc);
 
     private DevOpsLookup Lookup(HttpMessageHandler handler, FakeLicenceStore? store = null, TimeSpan? timeout = null) =>
-        new DevOpsLookup(handler, store ?? new FakeLicenceStore(stored: Token), () => now, timeout ?? TimeSpan.FromSeconds(5));
+        new DevOpsLookup(handler, store ?? new FakeLicenceStore(stored: Entry), () => now, timeout ?? TimeSpan.FromSeconds(5));
 
     private static Task<DevOpsStatus> Get(DevOpsLookup lookup, int item = 1234) =>
         lookup.LookupAsync(Base, item, CancellationToken.None).WaitAsync(Wait);
@@ -97,7 +100,7 @@ public sealed class DevOpsLookupTests
     public async Task Lookup_Found_OneGetWithBasicAuth()
     {
         FakeHttpHandler http = FakeHttpHandler.Json(FoundJson);
-        FakeLicenceStore store = new FakeLicenceStore(stored: Token);
+        FakeLicenceStore store = new FakeLicenceStore(stored: Entry);
 
         DevOpsStatus status = await Get(Lookup(http, store));
 
@@ -126,8 +129,8 @@ public sealed class DevOpsLookupTests
     public async Task Lookup_VisualStudioHost_Path()
     {
         FakeHttpHandler http = FakeHttpHandler.Json(FoundJson);
-        DevOpsLookup lookup = Lookup(http);
         Assert.True(DevOpsUrl.TryParse("https://org.visualstudio.com", out Uri? url));
+        DevOpsLookup lookup = Lookup(http, new FakeLicenceStore(stored: DevOpsTokenEntry.Format(url, Token)));
 
         DevOpsStatus status = await lookup.LookupAsync(url, 7, CancellationToken.None).WaitAsync(Wait);
 
@@ -218,7 +221,7 @@ public sealed class DevOpsLookupTests
     public async Task Lookup_NoKeyStore_NoRequestNoRead()
     {
         FakeHttpHandler http = FakeHttpHandler.Json(FoundJson);
-        FakeLicenceStore store = new FakeLicenceStore(supported: false, stored: Token);
+        FakeLicenceStore store = new FakeLicenceStore(supported: false, stored: Entry);
 
         DevOpsStatus status = await Get(Lookup(http, store));
 
@@ -231,7 +234,7 @@ public sealed class DevOpsLookupTests
     public async Task Lookup_TokenUnreadable_NoRequest()
     {
         FakeHttpHandler http = FakeHttpHandler.Json(FoundJson);
-        FakeLicenceStore store = new FakeLicenceStore(stored: Token) { ReadThrows = true };
+        FakeLicenceStore store = new FakeLicenceStore(stored: Entry) { ReadThrows = true };
 
         DevOpsStatus status = await Get(Lookup(http, store));
 
@@ -250,6 +253,60 @@ public sealed class DevOpsLookupTests
 
         Assert.Equal(DevOpsStatusKind.NoToken, status.Kind);
         Assert.Equal(0, http.Requests);
+    }
+
+    // Round 3 (human feedback): a token saved for URL A is never sent when the lookup asks URL B (another organization
+    // or project, or a bare token without a URL): TokenOtherUrl, no request, not cached; saved again for B it is sent.
+    [Theory]
+    [InlineData("https://dev.azure.com/other/proj")]
+    [InlineData("https://dev.azure.com/org")]
+    [InlineData("https://org.visualstudio.com/proj")]
+    [InlineData(null)]
+    public async Task Lookup_TokenForOtherUrl_NoRequest_SavedAgainSends(string? savedFor)
+    {
+        FakeHttpHandler http = FakeHttpHandler.Json(FoundJson);
+        FakeLicenceStore store = new FakeLicenceStore(
+            stored: savedFor is null ? Token : DevOpsTokenEntry.Format(new Uri(savedFor), Token));
+        DevOpsLookup lookup = Lookup(http, store);
+
+        DevOpsStatus status = await Get(lookup);
+
+        Assert.Equal(DevOpsStatusKind.TokenOtherUrl, status.Kind);
+        Assert.Equal(0, http.Requests);
+        Assert.Empty(http.Authorizations);
+
+        store.Stored = Entry;
+        Assert.Equal(DevOpsStatusKind.Found, (await Get(lookup)).Kind);
+        Assert.Equal(
+            "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(":" + Token)),
+            Assert.Single(http.Authorizations));
+    }
+
+    // The entry: URL, one space, token; only an exact canonical URL match gives the token back.
+    [Theory]
+    [InlineData("https://dev.azure.com/org/proj patTok", "https://dev.azure.com/org/proj", "patTok")]
+    [InlineData("https://dev.azure.com/org/proj patTok", "https://dev.azure.com/org/proj/", "patTok")]
+    [InlineData("https://dev.azure.com/org/proj patTok", "https://dev.azure.com/org/proj2", null)]
+    [InlineData("https://dev.azure.com/org/proj patTok", "https://dev.azure.com/org", null)]
+    [InlineData("https://dev.azure.com/org/proj patTok", "https://evil.example.com/org/proj", null)]
+    [InlineData("https://evil.example.com/org/proj patTok", "https://dev.azure.com/org/proj", null)]
+    [InlineData("patTok", "https://dev.azure.com/org/proj", null)]
+    [InlineData("https://dev.azure.com/org/proj ", "https://dev.azure.com/org/proj", null)]
+    [InlineData(" patTok", "https://dev.azure.com/org/proj", null)]
+    [InlineData("https://dev.azure.com/org/proj pat Tok", "https://dev.azure.com/org/proj", null)]
+    [InlineData("", "https://dev.azure.com/org/proj", null)]
+    [InlineData(null, "https://dev.azure.com/org/proj", null)]
+    public void TokenEntry_TokenFor(string? stored, string url, string? expected)
+    {
+        Assert.Equal(expected, DevOpsTokenEntry.TokenFor(stored, new Uri(url)));
+    }
+
+    [Fact]
+    public void TokenEntry_Format_RoundTrips()
+    {
+        Assert.True(DevOpsUrl.TryParse("https://Org.VisualStudio.com/", out Uri url));
+        Assert.Equal("https://org.visualstudio.com/ " + Token, DevOpsTokenEntry.Format(url, Token));
+        Assert.Equal(Token, DevOpsTokenEntry.TokenFor(DevOpsTokenEntry.Format(url, Token), url));
     }
 
     // AC-2: a handler that never answers gives Timeout once the (short, test) timeout is up.
@@ -296,7 +353,7 @@ public sealed class DevOpsLookupTests
     public async Task Lookup_Cache_FiveMinutes()
     {
         FakeHttpHandler http = FakeHttpHandler.Json(FoundJson);
-        FakeLicenceStore store = new FakeLicenceStore(stored: Token);
+        FakeLicenceStore store = new FakeLicenceStore(stored: Entry);
         DevOpsLookup lookup = Lookup(http, store);
         DateTime start = now;
 
@@ -341,7 +398,7 @@ public sealed class DevOpsLookupTests
         DevOpsLookup lookup = Lookup(http, store);
 
         Assert.Equal(DevOpsStatusKind.NoToken, (await Get(lookup)).Kind);
-        store.Stored = Token;
+        store.Stored = Entry;
 
         Assert.Equal(DevOpsStatusKind.Found, (await Get(lookup)).Kind);
         Assert.Equal(1, http.Requests);

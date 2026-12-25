@@ -119,6 +119,8 @@ internal static class DesktopText
     public const string DevOpsLoadingText = "Loading Azure DevOps status…";
 
     public const string DevOpsNoTokenText = "Set an Azure DevOps token in Settings to see this item's status.";
+    public const string DevOpsTokenOtherUrlText =
+        "The Azure DevOps token in Settings was saved for another URL. Save the token again for this URL.";
     public const string DevOpsNoKeyStoreText = "No key store on this system for the Azure DevOps token.";
     public const string DevOpsTokenUnreadableText = "Can't read the Azure DevOps token from the key store.";
     public const string DevOpsTimeoutText = "Azure DevOps didn't answer within 5 seconds.";
@@ -138,6 +140,7 @@ internal static class DesktopText
     public static string? DevOpsFailureText(DevOpsStatusKind kind, int item) => kind switch
     {
         DevOpsStatusKind.NoToken => DevOpsNoTokenText,
+        DevOpsStatusKind.TokenOtherUrl => DevOpsTokenOtherUrlText,
         DevOpsStatusKind.NoKeyStore => DevOpsNoKeyStoreText,
         DevOpsStatusKind.TokenUnreadable => DevOpsTokenUnreadableText,
         DevOpsStatusKind.Timeout => DevOpsTimeoutText,

@@ -144,6 +144,12 @@ internal enum DevOpsStatusKind
     /// <summary>No token is stored.</summary>
     NoToken,
 
+    /// <summary>
+    /// The stored token was saved for another URL than the one in the setting: nothing was asked, so the token never
+    /// reaches an organization it was not saved for.
+    /// </summary>
+    TokenOtherUrl,
+
     /// <summary>This system has no key store for the token.</summary>
     NoKeyStore,
 
@@ -221,6 +227,48 @@ internal static class DevOpsTokenNames
 }
 
 /// <summary>
+/// The key store entry of the Azure DevOps token (job 992): the canonical URL it was saved for, one space, the token.
+/// Neither a <see cref="DevOpsUrl"/> address nor a stored token holds whitespace, so the first space splits them. A
+/// token is sent only to the URL it was saved with, so a graph folder whose <c>settings.json</c> names another
+/// organization never gets it.
+/// </summary>
+internal static class DevOpsTokenEntry
+{
+    /// <summary>The entry that binds <paramref name="token"/> to <paramref name="url"/> (a <see cref="DevOpsUrl"/> address).</summary>
+    public static string Format(Uri url, string token) => url.AbsoluteUri + " " + token;
+
+    /// <summary>
+    /// The token of <paramref name="stored"/> when it was saved for <paramref name="url"/> (compared as canonical
+    /// <see cref="DevOpsUrl"/> addresses, ordinal), otherwise <c>null</c>: another URL, a bare token without a URL, or
+    /// any other shape.
+    /// </summary>
+    public static string? TokenFor(string? stored, Uri url)
+    {
+        if (string.IsNullOrEmpty(stored))
+        {
+            return null;
+        }
+
+        int space = stored.IndexOf(' ', StringComparison.Ordinal);
+        if (space <= 0 || space == stored.Length - 1)
+        {
+            return null;
+        }
+
+        string token = stored[(space + 1)..];
+        if (token.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            || !DevOpsUrl.TryParse(stored[..space], out Uri saved)
+            || !DevOpsUrl.TryParse(url.OriginalString, out Uri asked)
+            || !string.Equals(saved.AbsoluteUri, asked.AbsoluteUri, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return token;
+    }
+}
+
+/// <summary>
 /// Reads one Azure DevOps work item's title, state and assignee (job 992): one GET of the work item API with the
 /// personal access token from the key store as Basic auth, read at lookup time only. Nothing is ever written to Azure
 /// DevOps. At most <see cref="MaxBodyBytes"/> of the body are read, every lookup ends within the timeout, and found
@@ -290,7 +338,8 @@ internal sealed class DevOpsLookup
     /// The status of work item <paramref name="item"/> at <paramref name="baseUrl"/> (a <see cref="DevOpsUrl"/>
     /// address): a kept found item younger than <see cref="CacheTime"/>, else the key store is read
     /// (<see cref="DevOpsStatusKind.NoKeyStore"/>, <see cref="DevOpsStatusKind.TokenUnreadable"/>,
-    /// <see cref="DevOpsStatusKind.NoToken"/>) and one GET is sent. Never throws.
+    /// <see cref="DevOpsStatusKind.NoToken"/>, and <see cref="DevOpsStatusKind.TokenOtherUrl"/> when the stored token was
+    /// saved for another URL, see <see cref="DevOpsTokenEntry"/>) and one GET is sent. Never throws.
     /// </summary>
     public async Task<DevOpsStatus> LookupAsync(Uri baseUrl, int item, CancellationToken cancellationToken)
     {
@@ -383,6 +432,13 @@ internal sealed class DevOpsLookup
         if (string.IsNullOrEmpty(pat))
         {
             return new DevOpsStatus(DevOpsStatusKind.NoToken, item);
+        }
+
+        // The token goes only to the URL it was saved with.
+        pat = DevOpsTokenEntry.TokenFor(pat, baseUrl);
+        if (pat is null)
+        {
+            return new DevOpsStatus(DevOpsStatusKind.TokenOtherUrl, item);
         }
 
         using CancellationTokenSource limit = new CancellationTokenSource(timeout);

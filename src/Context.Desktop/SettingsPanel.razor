@@ -346,14 +346,14 @@
     </div>
     @if (devOpsSetting is { } devOpsTokenShown)
     {
-        <p class="devops-token-state @(devOpsTokenShown.Token is DevOpsTokenState.Stored or DevOpsTokenState.None ? "grey" : "red")">@DevOpsTokenStateText(devOpsTokenShown.Token)</p>
+        <p class="devops-token-state @(devOpsTokenShown.Token is DevOpsTokenState.Stored or DevOpsTokenState.None or DevOpsTokenState.OtherUrl ? "grey" : "red")">@DevOpsTokenStateText(devOpsTokenShown.Token)</p>
     }
     <div class="devops-token-entry">
         <input type="password" class="devops-token" @key="@("devops-token-" + devOpsTokenKey)" maxlength="@DesktopActions.MaxDevOpsTokenLength"
                autocomplete="off" spellcheck="false" disabled="@busy" aria-label="Azure DevOps token"
                placeholder="Personal access token" @oninput="DevOpsTokenTyped" @onkeydown="e => SubmitDevOpsToken(e)" />
         <button type="button" class="devops-token-save" disabled="@busy" @onclick="() => SubmitDevOpsToken(null)">Save token</button>
-        @if (devOpsSetting is { Token: DevOpsTokenState.Stored })
+        @if (devOpsSetting is { Token: DevOpsTokenState.Stored or DevOpsTokenState.OtherUrl })
         {
             <button type="button" class="devops-token-remove" disabled="@busy" @onclick="AskRemoveDevOpsToken">Remove token</button>
         }
@@ -546,6 +546,7 @@
     public const string DevOpsNoUrlText = "No Azure DevOps URL set.";
     public const string DevOpsTokenStoredText = "A token is stored.";
     public const string DevOpsNoTokenStoredText = "No token is stored.";
+    public const string DevOpsTokenOtherUrlText = "The stored token was saved for another URL. Save it again for this URL.";
     public const string DevOpsRemoveQuestion = "Remove the Azure DevOps token?";
 
     // Job 688: the Key bindings section.
@@ -794,6 +795,7 @@
     private static string DevOpsTokenStateText(DevOpsTokenState token) => token switch
     {
         DevOpsTokenState.Stored => DevOpsTokenStoredText,
+        DevOpsTokenState.OtherUrl => DevOpsTokenOtherUrlText,
         DevOpsTokenState.NoKeyStore => DesktopText.DevOpsNoKeyStoreText,
         DevOpsTokenState.Unreadable => DesktopText.DevOpsTokenUnreadableText,
         _ => DevOpsNoTokenStoredText,

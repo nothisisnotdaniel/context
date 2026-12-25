@@ -15,6 +15,9 @@ public sealed class DevOpsStatusTests : IDisposable
 
     private const string Url = "https://dev.azure.com/org/proj";
 
+    // The key store entry of a token saved for Url (round 3: a token is bound to its URL).
+    private static readonly string Entry = Bound(Url, Token);
+
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
     private readonly DesktopFixture data = new();
@@ -33,7 +36,7 @@ public sealed class DevOpsStatusTests : IDisposable
     {
         Assert.Null(data.State);
         data.DevOpsHttp = handler;
-        data.DevOpsToken.Stored = token;
+        data.DevOpsToken.Stored = token is null ? null : Bound(Url, token);
         Settings.SaveDevOpsUrl(Url);
         Settings.SaveDevOpsEnabled(on);
         data.CreateState();
@@ -128,6 +131,7 @@ public sealed class DevOpsStatusTests : IDisposable
     // AC-2, AC-3: each failure is exactly one grey p.devops-status with its fixed text, no server or exception text.
     [Theory]
     [InlineData("NoToken")]
+    [InlineData("TokenOtherUrl")]
     [InlineData("NoKeyStore")]
     [InlineData("TokenUnreadable")]
     [InlineData("Timeout")]
@@ -155,6 +159,8 @@ public sealed class DevOpsStatusTests : IDisposable
         string expected = kind switch
         {
             "NoToken" => "Set an Azure DevOps token in Settings to see this item's status.",
+            "TokenOtherUrl" =>
+                "The Azure DevOps token in Settings was saved for another URL. Save the token again for this URL.",
             "NoKeyStore" => "No key store on this system for the Azure DevOps token.",
             "TokenUnreadable" => "Can't read the Azure DevOps token from the key store.",
             "Timeout" => "Azure DevOps didn't answer within 5 seconds.",
@@ -171,6 +177,11 @@ public sealed class DevOpsStatusTests : IDisposable
         }
 
         Arrange(http, token: kind == "NoToken" ? null : Token);
+        if (kind == "TokenOtherUrl")
+        {
+            Settings.SaveDevOpsUrl("https://dev.azure.com/other");
+        }
+
         if (kind == "BadUrl")
         {
             // Settings refuses such a URL, so it is a hand-edited settings.json.
@@ -192,7 +203,7 @@ public sealed class DevOpsStatusTests : IDisposable
         Assert.DoesNotContain("boom", cut.Markup, StringComparison.Ordinal);
         Assert.DoesNotContain(Token, cut.Markup, StringComparison.Ordinal);
         Assert.DoesNotContain(Token, AllFiles(), StringComparison.Ordinal);
-        bool sends = kind is not ("NoToken" or "NoKeyStore" or "TokenUnreadable" or "BadUrl");
+        bool sends = kind is not ("NoToken" or "TokenOtherUrl" or "NoKeyStore" or "TokenUnreadable" or "BadUrl");
         Assert.Equal(sends ? 1 : 0, http.Requests);
         if (kind is "BadUrl" or "NoKeyStore")
         {
@@ -330,6 +341,9 @@ public sealed class DevOpsStatusTests : IDisposable
         Assert.Equal(2, http.Requests);
 
         Assert.Equal(ActionKind.Done, (await data.Actions.SetDevOpsUrl("https://dev.azure.com/org/other")).Kind);
+        Assert.Equal(DevOpsStatusKind.TokenOtherUrl, (await Status()).Kind);
+        Assert.Equal(2, http.Requests);
+        Assert.Equal(ActionKind.Done, (await data.Actions.SaveDevOpsToken("other-token-1")).Kind);
         await Status();
         Assert.Equal(3, http.Requests);
         Assert.Equal("/org/other/_apis/wit/workitems/1234", http.Uris[^1]!.AbsolutePath);
@@ -353,13 +367,13 @@ public sealed class DevOpsStatusTests : IDisposable
         List<ActionResult> results = [];
 
         results.Add(await data.Actions!.SaveDevOpsToken(Token));
-        Assert.Equal(Token, data.DevOpsToken.Stored);
+        Assert.Equal(Entry, data.DevOpsToken.Stored);
         Assert.Equal(DevOpsStatusKind.Found, (await Status()).Kind);
 
         string replaced = Token + "2";
         results.Add(await data.Actions.SaveDevOpsToken(replaced));
-        Assert.Equal(replaced, data.DevOpsToken.Stored);
-        Assert.Equal([Token, replaced], data.DevOpsToken.Writes);
+        Assert.Equal(Bound(Url, replaced), data.DevOpsToken.Stored);
+        Assert.Equal([Entry, Bound(Url, replaced)], data.DevOpsToken.Writes);
 
         results.Add(await data.Actions.RemoveDevOpsToken(new Confirmation()));
         Assert.Null(data.DevOpsToken.Stored);
@@ -415,7 +429,7 @@ public sealed class DevOpsStatusTests : IDisposable
             },
             result.Text);
         Assert.DoesNotContain(Token, result.Text, StringComparison.Ordinal);
-        Assert.Equal("kept", data.DevOpsToken.Stored);
+        Assert.Equal(Bound(Url, "kept"), data.DevOpsToken.Stored);
         Assert.Equal(kind == "writefails" ? 1 : 0, data.DevOpsToken.Writes.Count);
     }
 
@@ -431,7 +445,7 @@ public sealed class DevOpsStatusTests : IDisposable
         data.DevOpsToken.DeleteThrows = true;
         ActionResult failed = await data.Actions.RemoveDevOpsToken(new Confirmation());
         Assert.Equal(DesktopActions.DevOpsTokenNotRemovedText, failed.Text);
-        Assert.Equal(Token, data.DevOpsToken.Stored);
+        Assert.Equal(Entry, data.DevOpsToken.Stored);
     }
 
     // AC-10: SetDevOpsUrl refuses a rejected URL and writes nothing; an accepted one is stored without a slash.
@@ -509,7 +523,7 @@ public sealed class DevOpsStatusTests : IDisposable
         Assert.DoesNotContain(Token, cut.Markup, StringComparison.Ordinal);
         await StaleClick.ClickAsync(cut, "button.devops-token-save");
         cut.WaitForAssertion(() => Assert.Equal("A token is stored.", cut.Find("p.devops-token-state").TextContent), Wait);
-        Assert.Equal(Token, data.DevOpsToken.Stored);
+        Assert.Equal(Entry, data.DevOpsToken.Stored);
         Assert.Equal(DesktopActions.DevOpsTokenSavedText, data.StatusBar.Text);
         Assert.False(cut.Find("input.devops-token").HasAttribute("value"));
         Assert.DoesNotContain(Token, cut.Markup, StringComparison.Ordinal);
@@ -578,6 +592,66 @@ public sealed class DevOpsStatusTests : IDisposable
         Assert.Contains("dev.azure.com", section, StringComparison.Ordinal);
     }
 
+    // Round 3 (human feedback): a token saved for URL A is not sent when the graph's setting is URL B (as a graph folder
+    // someone else made or synced may say): the page shows the grey "saved for another URL" line, no request is sent,
+    // Settings says so; saving the token again for B makes it work, and the token then goes only to B.
+    [Fact]
+    public async Task Token_SavedForA_NotSentToB_SavedAgainWorks()
+    {
+        string other = "https://other-org.visualstudio.com";
+        FakeHttpHandler http = FakeHttpHandler.Json(Json());
+        data.DevOpsHttp = http;
+        data.DevOpsToken.Stored = Entry;
+        Settings.SaveDevOpsUrl(other);
+        Settings.SaveDevOpsEnabled(true);
+        data.CreateState();
+
+        IRenderedComponent<ItemPanel> cut = Open();
+        IElement line = WaitStatus(cut);
+        Assert.Equal("P", line.TagName);
+        Assert.Contains("grey", line.ClassList);
+        Assert.Equal(DesktopText.DevOpsTokenOtherUrlText, line.TextContent);
+        Assert.Equal(0, http.Requests);
+        Assert.Empty(http.Authorizations);
+        Assert.Equal(DevOpsStatusKind.TokenOtherUrl, (await Status()).Kind);
+        Assert.Equal(0, http.Requests);
+
+        IRenderedComponent<SettingsPanel> settings = await Show();
+        settings.WaitForAssertion(() => Assert.Equal(SettingsPanel.DevOpsTokenOtherUrlText, settings.Find("p.devops-token-state").TextContent), Wait);
+        Assert.Contains("grey", settings.Find("p.devops-token-state").ClassList);
+        Assert.Single(settings.FindAll("button.devops-token-remove"));
+        Assert.DoesNotContain(Url, settings.Markup, StringComparison.Ordinal);
+
+        Assert.Equal(ActionKind.Done, (await data.Actions!.SaveDevOpsToken(Token)).Kind);
+        Assert.Equal(Bound(other, Token), data.DevOpsToken.Stored);
+        DevOpsStatus found = await Status();
+        Assert.Equal(DevOpsStatusKind.Found, found.Kind);
+        Assert.Equal("other-org.visualstudio.com", Assert.Single(http.Uris)!.Host);
+        Assert.Equal(
+            "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(":" + Token)),
+            Assert.Single(http.Authorizations));
+
+        // And back: the token now bound to B is not sent to A.
+        Assert.Equal(ActionKind.Done, (await data.Actions.SetDevOpsUrl(Url)).Kind);
+        Assert.Equal(DevOpsStatusKind.TokenOtherUrl, (await Status()).Kind);
+        Assert.Equal(1, http.Requests);
+    }
+
+    // Round 3: with no valid URL saved, a token is refused (it would be bound to nothing) and nothing is written.
+    [Fact]
+    public async Task Token_Save_NoUrl_Refused()
+    {
+        data.DevOpsHttp = FakeHttpHandler.Json(Json());
+        data.CreateState();
+
+        ActionResult result = await data.Actions!.SaveDevOpsToken(Token);
+
+        Assert.Equal(ActionKind.Refused, result.Kind);
+        Assert.Equal(DesktopActions.DevOpsTokenNoUrlText, result.Text);
+        Assert.Null(data.DevOpsToken.Stored);
+        Assert.Empty(data.DevOpsToken.Writes);
+    }
+
     // AC-8 (round 2): the Settings URL and token rows are laid out like the Context Pro row: a wrapping flex row, a
     // growing field, accent-filled save buttons; the Settings state lines don't share the item page's devops-state.
     [Fact]
@@ -598,6 +672,13 @@ public sealed class DevOpsStatusTests : IDisposable
         cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
         await Task.CompletedTask;
         return cut;
+    }
+
+    // The key store entry of token saved for url.
+    private static string Bound(string url, string token)
+    {
+        Assert.True(DevOpsUrl.TryParse(url, out Uri address));
+        return DevOpsTokenEntry.Format(address, token);
     }
 
     // The component's own copy of the typed token.

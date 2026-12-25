@@ -562,12 +562,20 @@ whitespace or control) lives only in the key store, through `ILicenceStore` and 
 `DesktopActions.SaveDevOpsToken` / `RemoveDevOpsToken(Confirmation)` are its only writers, with fixed texts that never
 echo it (a store's `WriteRefusal`: `The token is stored only when Context runs as its own app, not through dotnet.`).
 Every action clears the lookup's cache.
+The token is bound to the URL it was saved with (round 3, human feedback): the key store entry is
+`DevOpsTokenEntry.Format(<canonical URL>, <token>)` (URL, one space, token), `SaveDevOpsToken` takes the URL now in
+`settings.json` and refuses with `Save the Azure DevOps URL first, then the token.` when there is no valid one. A
+lookup sends the token only when `DevOpsTokenEntry.TokenFor` finds it saved for the setting's URL; otherwise (another
+URL, for example from a graph folder someone else made or synced, or a bare token) nothing is sent and the page shows
+the grey `The Azure DevOps token in Settings was saved for another URL. Save the token again for this URL.`
+(`DevOpsStatusKind.TokenOtherUrl`, never cached), and Settings says `The stored token was saved for another URL. Save
+it again for this URL.` (grey, `Remove token` still shown). Saving the token again binds it to the new URL.
 On page open (`ItemPanel`, an item change in `OnParametersSetAsync`, never on a state change) and only while the
 setting is on, the page starts a load it does not await (own `CancellationTokenSource`, cancelled on dispose; a
 newer open or a closed page drops the result): grey `Loading Azure DevOps status…`, then at the top of the page
 `div.devops-status` with the title (`span.devops-title.cut`, full text in `title`), the state and the assignee (grey,
 `Unassigned` when none), all through `DesktopText.OneLine`; or one grey `p.devops-status` saying why, with no
-`role=status` (`DesktopText.DevOpsFailureText`: no token, no key store, unreadable token, 5 s timeout, 401/403
+`role=status` (`DesktopText.DevOpsFailureText`: no token, a token for another URL, no key store, unreadable token, 5 s timeout, 401/403
 refused, 404 `Azure DevOps has no work item #<n>.`, a bad stored URL, anything else `Can't read the status from
 Azure DevOps.`); with the setting off nothing shows, no key store is read and nothing is sent.
 `DesktopState.DevOpsStatus(item, token)` (also for #790's hover) reads the setting first, then

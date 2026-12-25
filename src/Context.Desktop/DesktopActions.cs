@@ -407,6 +407,8 @@ internal sealed class DesktopActions
         "Not an Azure DevOps address. Use https://dev.azure.com/<organization>[/<project>] or "
         + "https://<organization>.visualstudio.com[/<project>].";
     public const string DevOpsTokenSavedText = "Azure DevOps token saved.";
+    public const string DevOpsTokenNoUrlText = "Save the Azure DevOps URL first, then the token.";
+    public const string DevOpsTokenSettingsUnreadableText = "Can't read settings.json. Nothing was saved.";
     public const string DevOpsTokenRefusedText = "A token is 1 to 256 characters without spaces. Type it again.";
     public const string DevOpsNoKeyStoreText = "No key store on this system for the Azure DevOps token.";
     public const string DevOpsSharedHostText =
@@ -2707,8 +2709,10 @@ internal sealed class DesktopActions
     }
 
     /// <summary>
-    /// Stores the Azure DevOps token in the key store (job 992, replacing an earlier one) and clears the lookup's
-    /// cache. A token of 0 or more than <see cref="MaxDevOpsTokenLength"/> characters, or with whitespace or a control
+    /// Stores the Azure DevOps token in the key store (job 992, replacing an earlier one), bound to the URL now in the
+    /// setting (<see cref="DevOpsTokenEntry"/>, so it is never sent to another organization), and clears the lookup's
+    /// cache. No valid URL in the setting is Refused with <see cref="DevOpsTokenNoUrlText"/>, an unreadable
+    /// <c>settings.json</c> with <see cref="DevOpsTokenSettingsUnreadableText"/>; nothing is written then. A token of 0 or more than <see cref="MaxDevOpsTokenLength"/> characters, or with whitespace or a control
     /// character, is Refused with <see cref="DevOpsTokenRefusedText"/> (never echoing it); no store gives
     /// <see cref="DevOpsNoKeyStoreText"/>, a store that refuses writes in this run <see cref="DevOpsSharedHostText"/>, a
     /// failed write <see cref="DevOpsTokenNotSavedText"/>. The token is never written to a file or a log.
@@ -2726,6 +2730,21 @@ internal sealed class DesktopActions
                 return Refused(ActionReason.Invalid, DevOpsTokenRefusedText);
             }
 
+            string? url;
+            try
+            {
+                url = settings.ReadDevOps().Url;
+            }
+            catch (Exception)
+            {
+                return Failed(ActionReason.Unreadable, DevOpsTokenSettingsUnreadableText);
+            }
+
+            if (!DevOpsUrl.TryParse(url, out Uri address))
+            {
+                return Refused(ActionReason.Invalid, DevOpsTokenNoUrlText);
+            }
+
             if (state.DevOpsToken is not { IsSupported: true } store)
             {
                 return Refused(ActionReason.NoKeys, DevOpsNoKeyStoreText);
@@ -2738,7 +2757,7 @@ internal sealed class DesktopActions
 
             try
             {
-                store.Write(token);
+                store.Write(DevOpsTokenEntry.Format(address, token));
             }
             catch (Exception)
             {

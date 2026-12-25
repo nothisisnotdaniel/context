@@ -2869,7 +2869,9 @@ internal sealed class DesktopState
 
     /// <summary>
     /// The Azure DevOps section of Settings (job 992), off the calling thread, since reading a Keychain item may show the
-    /// macOS prompt: the enabled flag, the stored URL and whether a token is stored (never the token). Never throws.
+    /// macOS prompt: the enabled flag, the stored URL and whether a token is stored for that URL (never the token;
+    /// <see cref="DevOpsTokenState.OtherUrl"/> when the stored one was saved for another URL or no URL is valid). Never
+    /// throws.
     /// </summary>
     public Task<DevOpsSettingView> DevOpsSettings() => Task.Run(() =>
     {
@@ -2887,9 +2889,19 @@ internal sealed class DesktopState
         DevOpsTokenState tokenState;
         try
         {
-            tokenState = DevOpsToken is not { IsSupported: true } store
-                ? DevOpsTokenState.NoKeyStore
-                : string.IsNullOrEmpty(store.Read()) ? DevOpsTokenState.None : DevOpsTokenState.Stored;
+            if (DevOpsToken is not { IsSupported: true } store)
+            {
+                tokenState = DevOpsTokenState.NoKeyStore;
+            }
+            else
+            {
+                string? stored = store.Read();
+                tokenState = string.IsNullOrEmpty(stored)
+                    ? DevOpsTokenState.None
+                    : DevOpsUrl.TryParse(setting.Url, out Uri url) && DevOpsTokenEntry.TokenFor(stored, url) is not null
+                        ? DevOpsTokenState.Stored
+                        : DevOpsTokenState.OtherUrl;
+            }
         }
         catch (Exception)
         {
@@ -3230,11 +3242,15 @@ internal sealed class DesktopState
     }
 }
 
-/// <summary>Whether the Azure DevOps token is stored (job 992); the token itself is never part of a view.</summary>
+/// <summary>
+/// Whether the Azure DevOps token is stored (job 992): <see cref="Stored"/> for the URL in the setting,
+/// <see cref="OtherUrl"/> for another one (it is not sent); the token itself is never part of a view.
+/// </summary>
 internal enum DevOpsTokenState
 {
     None,
     Stored,
+    OtherUrl,
     NoKeyStore,
     Unreadable,
 }
