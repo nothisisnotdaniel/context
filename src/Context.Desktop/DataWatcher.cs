@@ -24,11 +24,13 @@ internal sealed class DataWatcher : IDisposable
     private bool scheduled;
     private bool firing;
     private Task? refresh;
+    private int fired;
 
     public DataWatcher(string root, DesktopState state)
     {
         this.root = Path.GetFullPath(root);
         this.state = state;
+        Refreshes = () => this.state.Refresh();
         debounce = new Timer(_ => Fire(), null, Timeout.Infinite, Timeout.Infinite);
         ticker = new Timer(_ => OnTick(), null, Timeout.Infinite, Timeout.Infinite);
     }
@@ -37,6 +39,27 @@ internal sealed class DataWatcher : IDisposable
     /// Where the events come from (job 570): <see cref="FolderWatch.Real"/> in the app, a fake in the tests.
     /// </summary>
     internal Func<FolderWatchSpec, IFolderWatch> Watches { get; init; } = FolderWatch.Real;
+
+    /// <summary>
+    /// The refresh each debounced event starts (job 978): <see cref="DesktopState.Refresh"/> in the app; the tests
+    /// replace it with one that throws or never completes.
+    /// </summary>
+    internal Func<Task> Refreshes { get; init; }
+
+    /// <summary>The refresh task the watcher keeps for <see cref="Quiet"/>, or null (job 978, for the tests).</summary>
+    internal Task? LastRefresh
+    {
+        get
+        {
+            lock (gate)
+            {
+                return refresh;
+            }
+        }
+    }
+
+    /// <summary>How many debounced refresh starts have finished, whether the refresh threw or not (job 978).</summary>
+    internal int Fired => Volatile.Read(ref fired);
 
     /// <summary>
     /// True when no debounce is pending and the refresh the watcher started last (with its coalesced extra run) has
@@ -157,9 +180,10 @@ internal sealed class DataWatcher : IDisposable
                 return false;
             }
 
+            IFolderWatch? created = null;
             try
             {
-                IFolderWatch created = Watches(new FolderWatchSpec(
+                created = Watches(new FolderWatchSpec(
                     root,
                     includeSubdirectories: true,
                     NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
@@ -176,7 +200,9 @@ internal sealed class DataWatcher : IDisposable
             catch (Exception e) when (e is IOException || e is ArgumentException || e is UnauthorizedAccessException
                 || e is PlatformNotSupportedException)
             {
-                // Watching is best effort: the tick timer still refreshes every few minutes.
+                // Watching is best effort: the tick timer still refreshes every few minutes. A watch that was made but
+                // could not start is disposed, not kept (job 978).
+                created?.Dispose();
                 return false;
             }
         }
@@ -237,19 +263,27 @@ internal sealed class DataWatcher : IDisposable
             firing = true;
         }
 
-        // Refresh runs outside the gate, as before job 570; only the task it returns is kept, for Quiet.
+        // Refresh runs outside the gate, as before job 570; only the task it returns is kept, for Quiet. A refresh that
+        // throws keeps no task (job 978), so Quiet never waits on an older one, and it is caught: an exception on this
+        // timer thread would end the app. The next relevant event or the tick refreshes again.
         Task? started = null;
         try
         {
-            started = state.Refresh();
+            started = Refreshes();
+        }
+        catch (Exception)
+        {
+            started = null;
         }
         finally
         {
             lock (gate)
             {
-                refresh = started ?? refresh;
+                refresh = started;
                 firing = false;
             }
+
+            Interlocked.Increment(ref fired);
         }
     }
 

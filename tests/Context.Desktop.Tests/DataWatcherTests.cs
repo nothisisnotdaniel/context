@@ -303,6 +303,73 @@ public sealed class DataWatcherTests : IDisposable
             SpinWait.SpinUntil(() => watcher.Quiet, Wait),
             $"waited {Wait} for the watcher to be quiet (no debounce pending, no refresh running)");
 
+    // 978 AC-2, AC-9: a refresh that throws is caught and keeps no task, so Quiet no longer waits on the earlier
+    // refresh that never completes, and the next relevant event refreshes again.
+    [Fact]
+    public void Fire_RefreshThrows_KeepsNoOldTask()
+    {
+        Directory.CreateDirectory(data.Root);
+        TaskCompletionSource never = new TaskCompletionSource();
+        int calls = 0;
+        using DataWatcher watcher = new DataWatcher(data.Root, data.CreateState())
+        {
+            Watches = watches.Create,
+            Refreshes = () =>
+            {
+                int call = Interlocked.Increment(ref calls);
+                if (call == 2)
+                {
+                    throw new InvalidOperationException("the refresh failed");
+                }
+
+                return call == 1 ? never.Task : Task.CompletedTask;
+            },
+        };
+        watcher.Start();
+
+        watches.Last.RaiseChanged(TodoStore.FileName);
+        WaitFired(watcher, 1);
+        Assert.Same(never.Task, watcher.LastRefresh);
+        Assert.False(watcher.Quiet);
+
+        watches.Last.RaiseChanged(TodoStore.FileName);
+        WaitFired(watcher, 2);
+        Assert.Null(watcher.LastRefresh);
+        Assert.True(watcher.Quiet);
+
+        watches.Last.RaiseChanged(TodoStore.FileName);
+        WaitFired(watcher, 3);
+        Assert.Equal(3, Volatile.Read(ref calls));
+        Assert.NotNull(watcher.LastRefresh);
+        Assert.True(watcher.LastRefresh!.IsCompleted);
+        WaitQuiet(watcher);
+    }
+
+    // 978 AC-10: a watch whose Start throws is disposed and not kept; Start does not throw and the next try makes a
+    // new one.
+    [Fact]
+    public void WatchStartThrows_DisposedNotKept()
+    {
+        Directory.CreateDirectory(data.Root);
+        watches.ThrowOnStart = new IOException("no watch");
+        using DataWatcher watcher = new DataWatcher(data.Root, data.CreateState()) { Watches = watches.Create };
+
+        watcher.Start();
+
+        FakeFolderWatch failed = Assert.Single(watches.Made);
+        Assert.True(failed.Disposed);
+        watches.ThrowOnStart = null;
+        watcher.Start();
+        Assert.Equal(2, watches.Made.Length);
+        Assert.True(watches.Last.Started);
+        Assert.False(watches.Last.Disposed);
+    }
+
+    private static void WaitFired(DataWatcher watcher, int count) =>
+        Assert.True(
+            SpinWait.SpinUntil(() => watcher.Fired >= count, Wait),
+            $"waited {Wait} for {count} finished refresh start(s), got {watcher.Fired}");
+
     // A missing folder is not created by the watcher.
     [Fact]
     public void Start_MissingFolder_NotCreated()

@@ -47,9 +47,20 @@ internal interface IFolderWatch : IDisposable
 internal sealed class FolderWatch : IFolderWatch
 {
     private readonly FileSystemWatcher watcher;
+    private readonly Action<FileSystemWatcher> start;
 
     private FolderWatch(FolderWatchSpec spec)
+        : this(spec, w => w.EnableRaisingEvents = true)
     {
+    }
+
+    /// <summary>
+    /// The test seam of <see cref="Start"/> (job 978): <paramref name="start"/> is the step that starts the
+    /// <see cref="FileSystemWatcher"/>; <see cref="Real"/> passes <c>w =&gt; w.EnableRaisingEvents = true</c>.
+    /// </summary>
+    internal FolderWatch(FolderWatchSpec spec, Action<FileSystemWatcher> start)
+    {
+        this.start = start;
         watcher = new FileSystemWatcher(spec.Path)
         {
             IncludeSubdirectories = spec.IncludeSubdirectories,
@@ -78,7 +89,22 @@ internal sealed class FolderWatch : IFolderWatch
     /// </summary>
     public static IFolderWatch Real(FolderWatchSpec spec) => new FolderWatch(spec);
 
-    public void Start() => watcher.EnableRaisingEvents = true;
+    /// <summary>
+    /// Starts the <see cref="FileSystemWatcher"/>. When that throws, the watcher is disposed and the exception rethrown
+    /// (job 978), so a failed start keeps no OS watch.
+    /// </summary>
+    public void Start()
+    {
+        try
+        {
+            start(watcher);
+        }
+        catch
+        {
+            watcher.Dispose();
+            throw;
+        }
+    }
 
     public void Dispose() => watcher.Dispose();
 }
