@@ -55,6 +55,31 @@ internal sealed record SimilarPair
     public double? ContentScore { get; }
 }
 
+/// <summary>A title key whose notes <see cref="SimilarNotes.Pairs"/> compares only in part.</summary>
+internal sealed record CappedTitle
+{
+    public CappedTitle(string key, string title, int count)
+    {
+        Key = key;
+        Title = title;
+        Count = count;
+    }
+
+    /// <summary>
+    /// Returns only the type name: the contents are raw outside text, so formatting this record must never print them.
+    /// </summary>
+    public override string ToString() => nameof(CappedTitle);
+
+    /// <summary>The title key (<see cref="SimilarNotes.TitleKey"/>; raw).</summary>
+    public string Key { get; }
+
+    /// <summary>The last <c>/</c> segment of the first compared note's full name (ordinal order; raw).</summary>
+    public string Title { get; }
+
+    /// <summary>How many notes share the key, all of them, not only the compared ones.</summary>
+    public int Count { get; }
+}
+
 /// <summary>
 /// The pure matching rules of the similar-notes view: title keys, a banded edit distance and text shingles.
 /// </summary>
@@ -68,6 +93,11 @@ internal static class SimilarNotes
 
     /// <summary>A shingle found in more notes than this is boilerplate and finds no candidate pair.</summary>
     public const int MaxShingleNotes = 50;
+    /// <summary>
+    /// A title key compares at most its first this many notes (full names in <see cref="StringComparer.Ordinal"/>
+    /// order), for equal keys and for fuzzy neighbours alike; <see cref="CappedTitles"/> lists the keys with more.
+    /// </summary>
+    public const int MaxTitleKeyNotes = 50;
 
     /// <summary>The shortest key (of the two) that may match by a small edit.</summary>
     public const int MinFuzzyKeyLength = 5;
@@ -235,8 +265,10 @@ internal static class SimilarNotes
     }
 
     /// <summary>
-    /// Every similar pair among the given notes (names with their whole texts): pairs by title and, through an
-    /// inverted shingle index that skips shingles in more than <see cref="MaxShingleNotes"/> notes, by content.
+    /// Every similar pair among the given notes (names with their whole texts): pairs by title among the first
+    /// <see cref="MaxTitleKeyNotes"/> notes of each title key and, through an inverted shingle index that skips shingles
+    /// in more than <see cref="MaxShingleNotes"/> notes, by content (a content pair outside the compared title notes
+    /// keeps <see cref="TitleMatchKind.None"/>).
     /// Unsorted; each unordered pair once with <see cref="SimilarPair.First"/> before <see cref="SimilarPair.Second"/>.
     /// </summary>
     public static List<SimilarPair> Pairs(IReadOnlyList<(string Name, string Text)> notes)
@@ -250,7 +282,7 @@ internal static class SimilarNotes
             shingles[i] = Shingles(notes[i].Text);
         }
 
-        Dictionary<long, TitleMatchKind> titles = TitlePairs(keys);
+        Dictionary<long, TitleMatchKind> titles = TitlePairs(notes, keys);
         HashSet<long> candidates = ContentCandidates(shingles);
         foreach (long pair in titles.Keys)
         {
@@ -282,17 +314,33 @@ internal static class SimilarNotes
         return pairs;
     }
 
-    // The key with every digit removed and the remaining tokens joined by one space again.
-    private static string WithoutDigits(string key) =>
-        string.Join(' ', key.Split(' ').Select(t => new string(t.Where(c => !char.IsDigit(c)).ToArray())).Where(t => t.Length > 0));
-
-    private static long PairKey(int a, int b) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
-
-    // Keys bucketed by length; each key is compared only with keys at most two characters longer.
-    private static Dictionary<long, TitleMatchKind> TitlePairs(string[] keys)
+    /// <summary>
+    /// Every title key (with a letter) shared by more than <see cref="MaxTitleKeyNotes"/> of the given notes, ordered by
+    /// key (ordinal), with the last segment of its first compared note's full name and the key's full note count.
+    /// </summary>
+    public static List<CappedTitle> CappedTitles(IReadOnlyList<(string Name, string Text)> notes)
     {
-        Dictionary<long, TitleMatchKind> pairs = [];
-        Dictionary<int, List<int>> byLength = [];
+        string[] keys = notes.Select(n => TitleKey(n.Name)).ToArray();
+        List<CappedTitle> capped = [];
+        foreach ((string key, List<int> group) in KeyGroups(notes, keys))
+        {
+            if (group.Count <= MaxTitleKeyNotes)
+            {
+                continue;
+            }
+
+            string name = notes[group[0]].Name;
+            int slash = name.LastIndexOf('/');
+            capped.Add(new CappedTitle(key, slash < 0 ? name : name[(slash + 1)..], group.Count));
+        }
+
+        return capped.OrderBy(c => c.Key, StringComparer.Ordinal).ToList();
+    }
+
+    // The indices of the notes whose key has a letter, grouped by key, each group in full-name ordinal order.
+    private static Dictionary<string, List<int>> KeyGroups(IReadOnlyList<(string Name, string Text)> notes, string[] keys)
+    {
+        Dictionary<string, List<int>> groups = new(StringComparer.Ordinal);
         for (int i = 0; i < keys.Length; i++)
         {
             if (!keys[i].Any(char.IsLetter))
@@ -300,13 +348,44 @@ internal static class SimilarNotes
                 continue;
             }
 
-            if (!byLength.TryGetValue(keys[i].Length, out List<int>? bucket))
+            if (!groups.TryGetValue(keys[i], out List<int>? group))
             {
-                bucket = [];
-                byLength[keys[i].Length] = bucket;
+                group = [];
+                groups[keys[i]] = group;
             }
 
-            bucket.Add(i);
+            group.Add(i);
+        }
+
+        foreach (List<int> group in groups.Values)
+        {
+            group.Sort((a, b) => StringComparer.Ordinal.Compare(notes[a].Name, notes[b].Name));
+        }
+
+        return groups;
+    }
+
+    // The key with every digit removed and the remaining tokens joined by one space again.
+    private static string WithoutDigits(string key) =>
+        string.Join(' ', key.Split(' ').Select(t => new string(t.Where(c => !char.IsDigit(c)).ToArray())).Where(t => t.Length > 0));
+
+    private static long PairKey(int a, int b) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+
+    // The first MaxTitleKeyNotes notes of each key, bucketed by key length; each key is compared only with keys at most
+    // two characters longer.
+    private static Dictionary<long, TitleMatchKind> TitlePairs(IReadOnlyList<(string Name, string Text)> notes, string[] keys)
+    {
+        Dictionary<long, TitleMatchKind> pairs = [];
+        Dictionary<int, List<int>> byLength = [];
+        foreach ((string key, List<int> group) in KeyGroups(notes, keys))
+        {
+            if (!byLength.TryGetValue(key.Length, out List<int>? bucket))
+            {
+                bucket = [];
+                byLength[key.Length] = bucket;
+            }
+
+            bucket.AddRange(group.Take(MaxTitleKeyNotes));
         }
 
         foreach ((int length, List<int> bucket) in byLength)
@@ -386,9 +465,15 @@ internal static class SimilarNotes
 internal sealed record SimilarNotesView
 {
     public SimilarNotesView(SimilarNotesKind kind, IReadOnlyList<SimilarPair> pairs)
+        : this(kind, pairs, [])
+    {
+    }
+
+    public SimilarNotesView(SimilarNotesKind kind, IReadOnlyList<SimilarPair> pairs, IReadOnlyList<CappedTitle> capped)
     {
         Kind = kind;
         Pairs = pairs;
+        Capped = capped;
     }
 
     /// <summary>
@@ -405,6 +490,12 @@ internal sealed record SimilarNotesView
     /// else empty.
     /// </summary>
     public IReadOnlyList<SimilarPair> Pairs { get; }
+
+    /// <summary>
+    /// For <c>Found</c>: the title keys shared by more than <see cref="SimilarNotes.MaxTitleKeyNotes"/> notes
+    /// (<see cref="SimilarNotes.CappedTitles"/>); else empty.
+    /// </summary>
+    public IReadOnlyList<CappedTitle> Capped { get; }
 
     /// <summary>
     /// Syncs the index and pairs the plain notes listed by <see cref="NoteStore.List"/> that have a text row in
@@ -439,7 +530,9 @@ internal sealed record SimilarNotesView
                 .ThenBy(p => p.Second, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(p => p.Second, StringComparer.Ordinal)
                 .ToList();
-            return new SimilarNotesView(pairs.Count == 0 ? SimilarNotesKind.NoSimilar : SimilarNotesKind.Found, pairs);
+            return pairs.Count == 0
+                ? new SimilarNotesView(SimilarNotesKind.NoSimilar, pairs)
+                : new SimilarNotesView(SimilarNotesKind.Found, pairs, SimilarNotes.CappedTitles(notes));
         }
         catch (TagIndexException)
         {

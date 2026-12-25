@@ -24,7 +24,7 @@ internal sealed class EditorJs
     {
         this.context = context;
         js = context.JSInterop;
-        js.SetupVoid("ContextEditor.mount", _ => true).SetVoidResult();
+        js.SetupVoid("ContextEditor.mount", _ => Mounted()).SetVoidResult();
         js.SetupVoid("ContextEditor.focus", _ => true).SetVoidResult();
         js.SetupVoid("ContextEditor.toggleInlineCode", _ => true).SetVoidResult();
         js.SetupVoid("ContextEditor.toggleCodeBlock", _ => true).SetVoidResult();
@@ -233,6 +233,12 @@ internal sealed class EditorJs
 
     public bool Dirty { get; private set; }
 
+    /// <summary>
+    /// Job 958: when true, every later <c>ContextEditor.mount</c> starts clean (isDirty false), as a new editor does,
+    /// so an edit made in the note left behind doesn't carry over to the next one; false (the default) keeps it.
+    /// </summary>
+    public bool CleanOnMount { get; set; }
+
     public string Markdown { get; private set; }
 
     /// <summary>Makes the editor report <paramref name="markdown"/> as an edit (isDirty true).</summary>
@@ -283,6 +289,17 @@ internal sealed class EditorJs
         {
             js.SetupVoid(identifier, _ => true).SetException(exception);
         }
+    }
+
+    // Job 958: with CleanOnMount, a mount is a new editor with no edits (isDirty false).
+    private bool Mounted()
+    {
+        if (CleanOnMount)
+        {
+            Dirty = false;
+        }
+
+        return true;
     }
 
     private bool MarkClean()

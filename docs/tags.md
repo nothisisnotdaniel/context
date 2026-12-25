@@ -342,6 +342,14 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     readable notes up to `MaxEditBytes` take part. `SimilarNotesView.Build(index, store)` (`Found`, `NoSimilar`,
     `IndexUnreadable`): `Sync`, one `NoteTexts()`, only `store.List()` names; each pair once with `First` before `Second`
     ignoring case, then ordinal; pairs with both reasons first, then score descending, then names. Desktop only.
+    Job 963 caps the title pairs: each title key (with a letter) compares at most its first `MaxTitleKeyNotes` (50,
+    declared right after `MaxShingleNotes`) notes, full names in `StringComparer.Ordinal` order, for equal keys and
+    for the fuzzy neighbours (keys 1 or 2 characters longer) alike, so 200 `Meeting` notes give 1225 pairs, not
+    19900; a merge removes a compared note and the next one moves into the 50 on the next load. A content pair of
+    notes outside the compared ones keeps `TitleMatch` `None`. `SimilarNotes.CappedTitles(notes)` lists every key
+    with more than 50 notes as `CappedTitle` (`Key`, `Title` the last `/` segment of the first compared note's full
+    name, raw, `Count` all notes of the key; `ToString()` is the type name), ordered by key; `SimilarNotesView.Capped`
+    holds them for `Found` and is empty otherwise.
   - **Tag board** (job 242, `BoardView.cs`): boards are set by hand in `settings.json` as
     `"boards":[{"tag":"launch","columns":["todo","doing","done"]}]` (`SettingsStore.ReadBoards`, `BoardSetting`; at most
     `MaxBoards` 50 boards and `MaxColumns` 12 columns; a column is ASCII letters, digits, `-` and `_`, a letter first, at

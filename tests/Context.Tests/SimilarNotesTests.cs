@@ -247,6 +247,162 @@ public sealed class SimilarNotesTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(DbPath));
     }
 
+    // 963 AC-1, AC-6: 200 notes with one title key compare only the first 50 full names (ordinal): 1225 Same pairs.
+    [Fact]
+    public void Pairs_TitleKey_CappedAt50()
+    {
+        List<(string Name, string Text)> notes = Enumerable.Range(0, 200)
+            .Select(i => ("f" + Letters(i * 7 % 200) + "/Meeting", string.Empty))
+            .ToList();
+        HashSet<string> firstFifty = notes.Select(n => n.Name).Order(StringComparer.Ordinal).Take(50)
+            .ToHashSet(StringComparer.Ordinal);
+
+        List<SimilarPair> pairs = SimilarNotes.Pairs(notes);
+
+        Assert.Equal(1225, pairs.Count);
+        Assert.Equal(1225, pairs.Count(p => p.TitleMatch == TitleMatchKind.Same));
+        Assert.All(pairs, p =>
+        {
+            Assert.Contains(p.First, firstFifty);
+            Assert.Contains(p.Second, firstFifty);
+        });
+    }
+
+    // 963 AC-2: the fuzzy neighbours (keys of length +1 and +2) pair only the capped notes of each key.
+    [Fact]
+    public void Pairs_FuzzyNeighbours_UseCappedNotes()
+    {
+        string[] titles = ["Weekly sync", "Weekly syncs", "Weekly syncup"];
+        List<(string Name, string Text)> notes = [];
+        Dictionary<string, HashSet<string>> firstFifty = new(StringComparer.Ordinal);
+        foreach (string title in titles)
+        {
+            List<string> names = Enumerable.Range(0, 200).Select(i => "f" + Letters(i * 7 % 200) + "/" + title).ToList();
+            notes.AddRange(names.Select(n => (n, string.Empty)));
+            firstFifty[SimilarNotes.TitleKey(title)] = names.Order(StringComparer.Ordinal).Take(50)
+                .ToHashSet(StringComparer.Ordinal);
+        }
+
+        List<SimilarPair> pairs = SimilarNotes.Pairs(notes);
+
+        Assert.Equal(11175, pairs.Count);
+        Assert.Equal(3 * 1225, pairs.Count(p => p.TitleMatch == TitleMatchKind.Same));
+        Assert.Equal(3 * 2500, pairs.Count(p => p.TitleMatch == TitleMatchKind.Similar));
+        Assert.All(pairs, p =>
+        {
+            Assert.Contains(p.First, firstFifty[SimilarNotes.TitleKey(p.First)]);
+            Assert.Contains(p.Second, firstFifty[SimilarNotes.TitleKey(p.Second)]);
+        });
+    }
+
+    // 963 AC-7: the cap is 50 and declared on the line right after MaxShingleNotes.
+    [Fact]
+    public void MaxTitleKeyNotes_Is50_NextToMaxShingleNotes()
+    {
+        Assert.Equal(50, SimilarNotes.MaxTitleKeyNotes);
+        string[] lines = File.ReadAllLines(Path.Combine(RepoRoot(), "src", "Context.Core", "SimilarNotes.cs"));
+        int shingle = Array.FindIndex(lines, l => l.Contains("public const int MaxShingleNotes", StringComparison.Ordinal));
+        Assert.True(shingle >= 0);
+        int next = shingle + 1;
+        while (next < lines.Length && (lines[next].Trim().Length == 0 || lines[next].TrimStart().StartsWith("///", StringComparison.Ordinal)))
+        {
+            next++;
+        }
+
+        Assert.Contains("public const int MaxTitleKeyNotes = 50;", lines[next], StringComparison.Ordinal);
+    }
+
+    // 963 AC-8: a key with 50 notes is not capped, one with 51 is, with its full count; ordered by key.
+    [Fact]
+    public void CappedTitles_50Not_51Listed()
+    {
+        List<(string Name, string Text)> notes = [];
+        notes.AddRange(Enumerable.Range(0, 50).Select(i => ("f" + Letters(i) + "/Plan", string.Empty)));
+        notes.AddRange(Enumerable.Range(0, 51).Select(i => ("g" + Letters(i) + "/Weekly", string.Empty)));
+        notes.AddRange(Enumerable.Range(0, 51).Select(i => ("h" + Letters(50 - i) + "/Agenda", string.Empty)));
+        notes.AddRange(Enumerable.Range(0, 60).Select(i => ("n" + Letters(i) + "/2024", string.Empty)));
+
+        List<CappedTitle> capped = SimilarNotes.CappedTitles(notes);
+
+        Assert.Equal(
+            ["agenda|Agenda|51", "weekly|Weekly|51"],
+            capped.Select(c => $"{c.Key}|{c.Title}|{c.Count}"));
+        Assert.Empty(SimilarNotes.CappedTitles(notes.Take(50).ToList()));
+    }
+
+    // 963 AC-3, AC-8: Build carries the capped key, title and count; 50 notes give an empty Capped.
+    [Fact]
+    public void Build_CappedKey_InView()
+    {
+        for (int i = 0; i < 200; i++)
+        {
+            Write("f" + Letters(i), "parent");
+            Write("f" + Letters(i) + "/Meeting", "one two");
+        }
+
+        SimilarNotesView view = SimilarNotesView.Build(index, store);
+
+        Assert.Equal(SimilarNotesKind.Found, view.Kind);
+        CappedTitle capped = Assert.Single(view.Capped);
+        Assert.Equal("meeting", capped.Key);
+        Assert.Equal("Meeting", capped.Title);
+        Assert.Equal(200, capped.Count);
+        Assert.Equal(1225, view.Pairs.Count);
+    }
+
+    // 963 AC-8: exactly 50 notes of one key are not capped; NoSimilar and IndexUnreadable carry no capped titles.
+    [Fact]
+    public void Build_50Notes_NoSimilar_Unreadable_EmptyCapped()
+    {
+        for (int i = 0; i < 50; i++)
+        {
+            Write("f" + Letters(i), "parent");
+            Write("f" + Letters(i) + "/Meeting", "one two");
+        }
+
+        SimilarNotesView fifty = SimilarNotesView.Build(index, store);
+        Assert.Equal(SimilarNotesKind.Found, fifty.Kind);
+        Assert.Equal(1225, fifty.Pairs.Count);
+        Assert.Empty(fifty.Capped);
+
+        File.WriteAllText(DbPath, "this is not a database, just some text that fills the header....");
+        SimilarNotesView unreadable = SimilarNotesView.Build(index, store);
+        Assert.Equal(SimilarNotesKind.IndexUnreadable, unreadable.Kind);
+        Assert.Empty(unreadable.Capped);
+
+        Assert.Empty(new SimilarNotesView(SimilarNotesKind.NoSimilar, []).Capped);
+    }
+
+    // 963 AC-8: a single note is NoSimilar with an empty Capped.
+    [Fact]
+    public void Build_NoSimilar_EmptyCapped()
+    {
+        Write("Only", "only");
+
+        SimilarNotesView view = SimilarNotesView.Build(index, store);
+
+        Assert.Equal(SimilarNotesKind.NoSimilar, view.Kind);
+        Assert.Empty(view.Capped);
+    }
+
+    // 963 AC-8: CappedTitle prints only its type name.
+    [Fact]
+    public void CappedTitle_ToString_IsTypeName()
+    {
+        Assert.Equal("CappedTitle", new CappedTitle("meeting", "Meeting", 200).ToString());
+    }
+
+    private static string RepoRoot()
+    {
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "src", "Context.Core", "SimilarNotes.cs")))
+        {
+            dir = dir.Parent;
+        }
+
+        return dir?.FullName ?? throw new InvalidOperationException("repository root not found");
+    }
+
     [Fact]
     public void ToString_IsTypeName()
     {

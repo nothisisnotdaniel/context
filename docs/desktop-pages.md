@@ -348,7 +348,9 @@ new editor `Decision` (the open note itself jumps through `JumpToDecisionAsync`)
 and `Close`, and lists `DesktopState.Similar()` (under `indexGate`, never throws): per pair two `note-button`s
 (`OnOpen`), the grey `span.reason` (`same title`, `similar title`, `<n>% same text` rounded down, joined by `, `) and
 `button.keep-first`/`keep-second` `Keep <name>`; at most `MaxRows` (100), then grey `… <n> more`; grey `Loading…`,
-grey `No similar notes.`, red `Can't read the notes index.`. A Keep button asks `Main.MergeHeld` (either note open
+grey `No similar notes.`, red `Can't read the notes index.`. Above the rows, one grey `p.capped` line (no `role`) per
+`SimilarNotesView.Capped` entry (job 963): `<Count> notes share the title <Title>; only 50 are compared.` (numbers
+invariant, the title through `DesktopText.OneLine` and default encoding, so markup in it shows as text). A Keep button asks `Main.MergeHeld` (either note open
 and dirty: red `Save <name> first.`), then `DesktopState.MergeLinkCount` (`LinkRenamePlan.ForMerge`, read-only) and
 the `ConfirmDialog` `Merge <source> into <target>? Its text is added to <target>, links in <n> notes are updated and
 <source> stays in its history.` (`Merge`); confirm calls `DesktopActions.MergeNotes(target, source, confirmation)`:

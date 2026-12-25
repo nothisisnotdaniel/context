@@ -117,4 +117,43 @@ public sealed class StandupActionsTests : IDisposable
             (result.Kind, result.Reason, result.Text));
         Assert.Equal(big, File.ReadAllText(NotePath));
     }
+
+    // 958 AC-4, AC-8: a calendar whose parse throws something other than a FormatException: the standup is written
+    // with the calendar line in place of the appointment lines, the usual grey text, and no exception text anywhere.
+    [Fact]
+    public async Task WriteStandup_CalendarThrows_WritesLine()
+    {
+        const string Marker = "SECRET-MARKER /x/y";
+        AddTodos();
+        data.WriteNote("2026-10-29", "# 2026-10-29\n\nmy notes\n");
+        data.WriteCalendar(
+            "work.ics",
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Sync\r\nDTSTART:20261029T090000\r\n"
+            + "DTEND:20261029T091500\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        await data.RefreshAsync();
+        CalendarStore calendar = new CalendarStore(data.Root, DesktopFixture.Zone)
+        {
+            BeforeParse = () => throw new InvalidOperationException(Marker),
+        };
+        DesktopActions actions = new DesktopActions(
+            data.Notes!, data.Todos!, data.State!, data.Launcher, null, null, () => data.LocalNow, calendar);
+
+        ActionResult result = await actions.WriteStandup(DesktopFixture.Today);
+
+        Assert.Equal(
+            (ActionKind.Done, ActionReason.None, "Standup written to 2026-10-29."),
+            (result.Kind, result.Reason, result.Text));
+        string text = File.ReadAllText(NotePath);
+        Assert.Equal(
+            "# 2026-10-29\n\nmy notes\n\n## Standup\n\nYesterday (2026-10-28)\n- Nothing logged.\n\nToday\n"
+            + "- Can't read the calendar.\n- call Anna\n\nBlocked\n- Ben: slides (follow up 2026-11-03)\n",
+            text);
+        foreach (string shown in new[] { text, result.Text })
+        {
+            Assert.DoesNotContain("SECRET", shown, StringComparison.Ordinal);
+            Assert.DoesNotContain("/x/y", shown, StringComparison.Ordinal);
+            Assert.DoesNotContain(nameof(InvalidOperationException), shown, StringComparison.Ordinal);
+            Assert.DoesNotContain("work.ics", shown, StringComparison.Ordinal);
+        }
+    }
 }

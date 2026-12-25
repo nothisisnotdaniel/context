@@ -109,6 +109,50 @@ public sealed class SimilarPanelTests : IDisposable
         Assert.True(cut.Find(".similar-panel p.more").ClassList.Contains("grey"));
     }
 
+    // 963 AC-3: a title shared by 200 notes shows one grey line above the rows; only its first 50 notes are paired.
+    [Fact]
+    public async Task Similar_CappedTitle_GreyLine()
+    {
+        for (int i = 0; i < 200; i++)
+        {
+            WriteSubpage("f" + Letters(i), "Meeting");
+        }
+
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await ShowAsync(cut);
+
+        AngleSharp.Dom.IElement line = Assert.Single(cut.FindAll(".similar-panel p.capped"));
+        Assert.True(line.ClassList.Contains("grey"));
+        Assert.Equal("200 notes share the title Meeting; only 50 are compared.", line.TextContent);
+        Assert.Null(line.GetAttribute("role"));
+        Assert.Equal(SimilarPanel.MaxRows, cut.FindAll(".similar-rows li").Count);
+        Assert.Equal("… 1125 more", cut.Find(".similar-panel p.more").TextContent);
+    }
+
+    // 963 AC-9: markup in a capped title is shown as plain text, never as an element.
+    [Fact]
+    public async Task Similar_CappedTitle_PlainText()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        for (int i = 0; i < 51; i++)
+        {
+            WriteSubpage("f" + Letters(i), "<b>Meeting<b>");
+        }
+
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await ShowAsync(cut);
+
+        AngleSharp.Dom.IElement line = Assert.Single(cut.FindAll(".similar-panel p.capped"));
+        Assert.Equal("51 notes share the title <b>Meeting<b>; only 50 are compared.", line.TextContent);
+        Assert.Empty(cut.FindAll(".similar-panel p.capped b"));
+    }
+
     // AC-4: no pair shows the grey line; a bad context.db the red one and is left alone.
     [Fact]
     public async Task Similar_NoneOrBadIndex_StatusLines()
@@ -294,6 +338,14 @@ public sealed class SimilarPanelTests : IDisposable
         }
         while (number > 0);
         return text;
+    }
+
+    // Writes the note <folder> and its subpage <folder>/<title>, each with a short text that finds no content pair.
+    private void WriteSubpage(string folder, string title)
+    {
+        data.WriteNote(folder, "parent\n");
+        Directory.CreateDirectory(Path.Combine(data.Root, folder));
+        data.WriteNote(folder + "/" + title, "one\n");
     }
 
     // The FocusAsync calls so far (ConfirmDialog focuses its Cancel button when it opens).

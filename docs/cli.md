@@ -64,7 +64,9 @@ Read this before you change a `context` command, its output, its exit codes or i
   second argument, or `--json`, is a usage error before the folder is read; never reads or writes `settings.json`),
   `standup` (job 265, see Standup: prints `Standup.Compose` for today and exits 0 after the usual migrate; a bad
   `todos.json` still prints the text with its `- Can't read todos.json.` lines, writes `Can't read todos.json.` to
-  stderr and exits 1; any argument, `--json` too, is the usage error `Type: context standup.` before the folder is
+  stderr and exits 1; a calendar that throws while it is read (job 958) prints the text with `- Can't read the
+  calendar.` in place of the appointment lines, writes `Can't read the calendar.` to stderr (after the todos line when
+  both apply) and exits 1, never with the exception's text; any argument, `--json` too, is the usage error `Type: context standup.` before the folder is
   read; writes nothing apart from the migrate),
   `meeting [<n>|<H:mm>|<title...>]` (job 167, see Meeting note: prints the note like `note show`,
   creating it first; `MeetingNote.Select` picks: no argument (or a blank one) the running timed appointment, else the

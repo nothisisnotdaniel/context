@@ -3,8 +3,9 @@
 @* Pairs of plain notes that look like near-duplicates (DesktopState.Similar, job 268): nearly the same title or largely
    the same text. Clicking a note opens it; a Keep button merges the other note into the kept one after a confirmation
    (DesktopActions.MergeNotes). Main can hold a merge back (Guard: either note is open with unsaved changes) and hears
-   which notes were merged (OnMerged). Apart from the Keep buttons' bound handlers it reads only, and reloads whenever
-   the state changes. *@
+   which notes were merged (OnMerged). Above the rows, one grey line per title shared by more notes than
+   SimilarNotes.MaxTitleKeyNotes says that only that many are compared (job 963). Apart from the Keep buttons' bound
+   handlers it reads only, and reloads whenever the state changes. *@
 
 <section class="similar-panel" aria-label="Similar notes">
     <div class="panel-bar">
@@ -26,6 +27,10 @@
     else
     {
         bool busy = running || asking is not null;
+        @foreach (CappedTitle capped in view.Capped)
+        {
+            <p class="grey capped">@Capped(capped)</p>
+        }
         <ul class="similar-rows">
             @foreach (SimilarPair pair in view.Pairs.Take(MaxRows))
             {
@@ -101,6 +106,11 @@
             : null;
         return string.Join(", ", new[] { title, text }.OfType<string>());
     }
+
+    // The grey line of a title key compared only in part.
+    private static string Capped(CappedTitle capped) =>
+        $"{capped.Count.ToString(CultureInfo.InvariantCulture)} notes share the title {DesktopText.OneLine(capped.Title)}; "
+        + $"only {SimilarNotes.MaxTitleKeyNotes.ToString(CultureInfo.InvariantCulture)} are compared.";
 
     private static string More(int count) =>
         $"{CurrentView.Outside} {(count - MaxRows).ToString(CultureInfo.InvariantCulture)} more";
