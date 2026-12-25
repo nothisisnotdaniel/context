@@ -269,7 +269,9 @@ public sealed class MergeNotesActionsTests : IDisposable
         ActionResult result = await data.Actions.MergeNotes("New", "Old", new Confirmation());
 
         Assert.Equal((ActionKind.Failed, ActionReason.SourceKept), (result.Kind, result.Reason));
-        Assert.Equal("Merged Old into New, but can't keep the history of Old, so Old was not removed.", result.Text);
+        Assert.Equal(
+            "Merged Old into New, but can't keep the history of Old, so Old was not removed. New already contains the merged text; you can remove Old by hand.",
+            result.Text);
         Assert.Equal("New", result.Name);
         Assert.Equal("edited\n", Read("Old.md"));
         Assert.Equal("n\n\no\n", Read("New.md"));
@@ -291,31 +293,72 @@ public sealed class MergeNotesActionsTests : IDisposable
         ActionResult result = await data.Actions.MergeNotes("New", "Old", new Confirmation());
 
         Assert.Equal((ActionKind.Failed, ActionReason.SourceKept), (result.Kind, result.Reason));
-        Assert.Equal("Merged Old into New, but can't keep the history of Old, so Old was not removed.", result.Text);
+        Assert.Equal(
+            "Merged Old into New, but can't keep the history of Old, so Old was not removed. New already contains the merged text; you can remove Old by hand.",
+            result.Text);
         Assert.Equal("New", result.Name);
         Assert.Equal("n\n\no\n", Read("New.md"));
     }
 
-    // 615 AC-3: a source edited during the merge whose second Keep works is merged as before, with both versions kept.
+    // 956 AC-2, AC-5: a source edited after the target was saved stays with its edit (both versions kept); the target
+    // holds the merged text and no other note's links change.
     [Fact]
-    public async Task MergeNotes_SourceEditedDuringMerge_KeepsBothVersions()
+    public async Task MergeNotes_SourceEditedDuringMerge_SourceKept()
     {
         data.WriteNote("New", "n\n");
         data.WriteNote("Old", "o\n");
+        data.WriteNote("Top", "[[Old]]\n");
         await data.RefreshAsync();
         data.Actions!.AfterMergeTargetSaved = () => File.WriteAllText(Path.Combine(data.Root, "Old.md"), "edited\n");
 
         ActionResult result = await data.Actions.MergeNotes("New", "Old", new Confirmation());
 
-        Assert.Equal((ActionKind.Done, ActionReason.None, "Merged Old into New."), (result.Kind, result.Reason, result.Text));
-        Assert.False(File.Exists(Path.Combine(data.Root, "Old.md")));
+        Assert.Equal((ActionKind.Failed, ActionReason.SourceKept), (result.Kind, result.Reason));
+        Assert.Equal(
+            "Old changed during the merge, so it was not removed. New already contains the merged text; you can remove Old by hand.",
+            result.Text);
+        Assert.Equal("New", result.Name);
+        Assert.Equal("edited\n", Read("Old.md"));
         Assert.Equal("n\n\no\n", Read("New.md"));
+        Assert.Equal("[[Old]]\n", Read("Top.md"));
         Assert.Equal("o\n", Read(".history/Old/" + Id + ".md"));
         Assert.Equal("edited\n", Read(".history/Old/" + Id + "-1.md"));
         Assert.Equal(2, Directory.GetFiles(Path.Combine(data.Root, ".history", "Old")).Length);
     }
 
-    // AC-5, AC-6, AC-7: the texts (615 AC-5: the SourceKept text).
+    // 956 AC-1, AC-5: a subpage created after the target was saved keeps the source and the subpage; the target holds
+    // the merged text, no other note's links change and the source stays recent and pinned.
+    [Fact]
+    public async Task MergeNotes_SubpageCreatedDuringMerge_SourceKept()
+    {
+        data.WriteNote("New", "n\n");
+        data.WriteNote("Old", "o\n");
+        data.WriteNote("Top", "[[Old]]\n");
+        await data.RefreshAsync();
+        await data.Actions!.RecordOpened("Old");
+        await data.Actions.SetPinned("Old", true);
+        data.Actions.AfterMergeTargetSaved = () =>
+        {
+            Directory.CreateDirectory(Path.Combine(data.Root, "Old"));
+            File.WriteAllText(Path.Combine(data.Root, "Old", "Child.md"), "c\n");
+        };
+
+        ActionResult result = await data.Actions.MergeNotes("New", "Old", new Confirmation());
+
+        Assert.Equal((ActionKind.Failed, ActionReason.SourceKept), (result.Kind, result.Reason));
+        Assert.Equal(
+            "Old got a subpage during the merge, so it was not removed. New already contains the merged text; you can remove Old by hand.",
+            result.Text);
+        Assert.Equal("New", result.Name);
+        Assert.Equal("o\n", Read("Old.md"));
+        Assert.Equal("c\n", Read("Old/Child.md"));
+        Assert.Equal("n\n\no\n", Read("New.md"));
+        Assert.Equal("[[Old]]\n", Read("Top.md"));
+        Assert.Contains("Old", data.State!.Recent);
+        Assert.Contains("Old", data.State.Pinned);
+    }
+
+    // AC-5, AC-6, AC-7: the texts (615 AC-5: the SourceKept text; 956 AC-1 to AC-3: the shared tail).
     [Fact]
     public void Texts()
     {
@@ -331,8 +374,14 @@ public sealed class MergeNotesActionsTests : IDisposable
             "Merged S into T, but links in 3 notes couldn't be updated: a, b, c.",
             DesktopActions.MergeLinksLeftText("S", "T", ["a", "b", "c"]));
         Assert.Equal(
-            "Merged S into T, but can't keep the history of S, so S was not removed.",
+            "Merged S into T, but can't keep the history of S, so S was not removed. T already contains the merged text; you can remove S by hand.",
             DesktopActions.MergeSourceKeptText("S", "T"));
+        Assert.Equal(
+            "S changed during the merge, so it was not removed. T already contains the merged text; you can remove S by hand.",
+            DesktopActions.MergeSourceChangedText("S", "T"));
+        Assert.Equal(
+            "S got a subpage during the merge, so it was not removed. T already contains the merged text; you can remove S by hand.",
+            DesktopActions.MergeSourceSubpageText("S", "T"));
     }
 
     // Plan (BOM, CRLF, trailing blank lines, a link to Plan old) and Plan old (BOM, self-link); A links to Plan old
