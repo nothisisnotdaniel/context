@@ -1,0 +1,46 @@
+@inherits StateComponent
+@* The On this day page (job 1005), opened from the banner's "and N more": every match of DesktopSnapshot.OnThisDay,
+   newest first, each row built like a banner row (the name and a grey "… ago"). A row hands its note to Main
+   (OnOpen), which opens it through RequestOpen; Close returns to no page. It reads only the snapshot and writes
+   nothing. *@
+
+<section class="page on-this-day-panel" aria-label="On this day">
+    <div class="panel-bar">
+        <h2>On this day</h2>
+        <button type="button" class="close" aria-label="Close" title="Close" @onclick="() => OnClose.InvokeAsync()"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
+    </div>
+    @if (Snapshot is not { } shown)
+    {
+        <p class="grey" role="status">Loading…</p>
+    }
+    else if (shown.OnThisDay.Unreadable)
+    {
+        <p class="red" role="status">Can't read the notes.</p>
+    }
+    else if (shown.OnThisDay.Notes.Count == 0)
+    {
+        <p class="grey" role="status">No notes from this day.</p>
+    }
+    else
+    {
+        <ul class="on-this-day-all">
+            @foreach (OnThisDayNote note in shown.OnThisDay.Notes)
+            {
+                string name = DesktopText.OneLine(note.Name);
+                <li @key="note.Name">
+                    <button type="button" class="on-this-day-row" title="@name" @onclick="() => OnOpen.InvokeAsync(note.Name)"><span class="name cut">@name</span><span class="ago grey">@OnThisDayBanner.AgoText(note.Ago)</span></button>
+                </li>
+            }
+        </ul>
+    }
+</section>
+
+@code {
+    /// <summary>Called with a row's full note name (raw).</summary>
+    [Parameter]
+    public EventCallback<string> OnOpen { get; set; }
+
+    /// <summary>Called when Close is clicked.</summary>
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+}

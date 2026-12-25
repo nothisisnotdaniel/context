@@ -107,6 +107,39 @@ public sealed class TopBarTests : IDisposable
         return Assert.IsType<ElementReference>(calls[^1].Arguments[0]).Id;
     }
 
+    // Job 1005 AC-4, AC-10: On this day shows only when there are matches, right after Journal, as an icon button with
+    // an inline svg; a click calls OnOnThisDay.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OnThisDayButton_ShowsOnlyWithMatches(bool hasMatches)
+    {
+        int opens = 0;
+        IRenderedComponent<TopBar> cut = context.Render<TopBar>(p => p
+            .Add(c => c.PageActions, Actions())
+            .Add(c => c.HasOnThisDay, hasMatches)
+            .Add(c => c.OnOnThisDay, EventCallback.Factory.Create(this, () => opens++)));
+
+        string[] classes = cut.FindAll(".top-bar-buttons > button").Select(b => b.ClassName ?? string.Empty).ToArray();
+        if (!hasMatches)
+        {
+            Assert.Equal(["today-open", "journal-page-open", "capture-open", "day-pick-open", "page-menu-open"], classes);
+            Assert.Empty(cut.FindAll("button.on-this-day-open"));
+            return;
+        }
+
+        Assert.Equal(
+            ["today-open", "journal-page-open", "on-this-day-open", "capture-open", "day-pick-open", "page-menu-open"], classes);
+        IElement button = cut.Find("button.on-this-day-open");
+        Assert.Equal("button", button.GetAttribute("type"));
+        Assert.Equal("On this day", button.GetAttribute("aria-label"));
+        Assert.Equal("On this day", button.GetAttribute("title"));
+        Assert.NotNull(button.QuerySelector("svg"));
+        Assert.Equal(string.Empty, button.TextContent.Trim());
+        StaleClick.Fire(() => cut.Find("button.on-this-day-open"), e => e.ClickAsync(new MouseEventArgs()));
+        Assert.Equal(1, opens);
+    }
+
     // Job 806 AC-6: Split view shows only when the page allows it, after Pick a day and before More actions; a click
     // calls OnSplit.
     [Theory]

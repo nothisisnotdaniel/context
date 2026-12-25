@@ -24,7 +24,8 @@ internal sealed record DesktopSnapshot
         bool savedSearchesUnreadable = false,
         IReadOnlyList<NoteReview>? reviews = null,
         bool reviewsUnreadable = false,
-        IReadOnlySet<Guid>? meetingHints = null)
+        IReadOnlySet<Guid>? meetingHints = null,
+        OnThisDayView? onThisDay = null)
     {
         Failed = failed;
         Today = today;
@@ -44,6 +45,7 @@ internal sealed record DesktopSnapshot
         Reviews = reviews ?? [];
         ReviewsUnreadable = reviewsUnreadable;
         MeetingHints = meetingHints ?? new HashSet<Guid>();
+        OnThisDay = onThisDay ?? OnThisDayView.Empty;
     }
 
     /// <summary>Returns only the type name, so formatting a snapshot never prints its raw text.</summary>
@@ -109,6 +111,12 @@ internal sealed record DesktopSnapshot
     /// "Meeting cancelled or moved" for them.
     /// </summary>
     public IReadOnlySet<Guid> MeetingHints { get; }
+
+    /// <summary>
+    /// The notes from <see cref="Today"/> in earlier months and years (job 1005, <see cref="Context.OnThisDay.Find(NoteStore, IReadOnlyList{NoteInfo}, DateOnly)"/>
+    /// over <see cref="Notes"/>): plain, non-private notes only, newest date first. Empty when <see cref="Failed"/>.
+    /// </summary>
+    public OnThisDayView OnThisDay { get; }
 
     /// <summary>The snapshot shown when building one threw.</summary>
     public static DesktopSnapshot ForFailure(string folder, DateOnly today) =>

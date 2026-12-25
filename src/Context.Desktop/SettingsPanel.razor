@@ -4,7 +4,8 @@
    OnThemeChanged), the Exchange calendar link (set, replace, remove), whether Context reads classic Outlook (Windows
    only; DesktopState.OutlookSetting), whether a pasted link's page title may be downloaded
    (DesktopState.FetchTitlesSetting, off by default), whether a Teams call's start notifies (job 986,
-   DesktopState.CallNotifySetting, off by default), the watched screenshot folder and the screenshot hotkey (job 260,
+   DesktopState.CallNotifySetting, off by default), how often the On this day banner shows at start (job 1005,
+   DesktopState.OnThisDaySetting: Off, Once a day or Every start), the watched screenshot folder and the screenshot hotkey (job 260,
    DesktopState.ScreenshotFolderSetting) and the key that opens sensitive notes. The link
    is a bearer secret: it is typed into a password field that has no value (autocomplete="new-password"), kept in
    one field of this component until it is saved, refused, a Replace is cancelled or the panel closes (Close or
@@ -219,6 +220,22 @@
             @CallNotifyLabel
         </label>
         <p class="call-notify-hint grey">@CallNotifyHintText</p>
+    }
+    <h3 id="on-this-day-heading">On this day</h3>
+    @if (onThisDay is not OnThisDaySetting onThisDayNow)
+    {
+        <p class="on-this-day-state grey">Loading…</p>
+    }
+    else
+    {
+        <div class="on-this-day-choice" role="group" aria-labelledby="on-this-day-heading">
+            @foreach (OnThisDayBannerChoice option in OnThisDayOptions)
+            {
+                <button type="button" class="on-this-day-@SettingsStore.BannerName(option)" aria-pressed="@(option == onThisDayNow.Banner ? "true" : "false")"
+                        disabled="@busy" @onclick="() => ChooseOnThisDay(option)">@DesktopActions.OnThisDayBannerLabel(option)</button>
+            }
+        </div>
+        <p class="on-this-day-hint grey">@OnThisDayHintText</p>
     }
     <h3>Pasting</h3>
     @if (fetchTitles is not bool fetchOn)
@@ -494,6 +511,8 @@
     public const string CallNotifyLabel = "Notify when a Teams call starts";
     public const string CallNotifyHintText =
         "Uses the start time of appointments with a Teams link. Context doesn't watch Teams.";
+    public const string OnThisDayHintText =
+        "At start, shows notes named with this date 1, 3 and 6 months ago and in earlier years.";
     public const string FetchTitlesLabel = "Fetch page titles for pasted links";
     public const string FetchTitlesHintText = "When on, Context downloads a pasted link's page to read its title.";
     public const string ScreenshotHotkeyText = "Press Control+Option+Shift+S to add a screen area to the inbox.";
@@ -565,6 +584,13 @@
     private bool? callNotify;
     private int callNotifyKey;
     private long callNotifyResultId;
+
+    // Job 1005: the On this day banner choice and its latest status bar line.
+    private static readonly OnThisDayBannerChoice[] OnThisDayOptions =
+        [OnThisDayBannerChoice.Off, OnThisDayBannerChoice.Daily, OnThisDayBannerChoice.Always];
+
+    private OnThisDaySetting? onThisDay;
+    private long onThisDayResultId;
     private int request;
     private ScreenshotFolderView? screenshots;
     private RepositoryFoldersView? repositories;
@@ -880,6 +906,7 @@
         OutlookSettingView outlookNow = await State.OutlookSetting();
         bool fetchTitlesNow = await State.FetchTitlesSetting();
         bool callNotifyNow = await State.CallNotifySetting();
+        OnThisDaySetting onThisDayNow = await State.OnThisDaySetting();
         ScreenshotFolderView screenshotsNow = await State.ScreenshotFolderSetting();
         RepositoryFoldersView repositoriesNow = await State.RepositoryFolders();
         GraphsView graphsNow = await State.GraphList();
@@ -895,6 +922,7 @@
             outlook = outlookNow;
             fetchTitles = fetchTitlesNow;
             callNotify = callNotifyNow;
+            onThisDay = onThisDayNow;
             chosenTheme = themeNow;
             customThemes = themesNow;
             key = keyNow;
@@ -1403,6 +1431,34 @@
             IReadOnlyDictionary<string, string> overrides = ThemeColours.Checked(colours);
             return ThemeColours.DerivedKeys.ToDictionary(k => k, k => !overrides.ContainsKey(k), StringComparer.Ordinal);
         }
+    }
+
+    // The On this day choice (job 1005): stores the new value, then shows what is stored (the old one after a failure).
+    private async Task ChooseOnThisDay(OnThisDayBannerChoice chosen)
+    {
+        if (busy || onThisDay is not OnThisDaySetting current || chosen == current.Banner)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SaveOnThisDayBanner(chosen);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            onThisDay = new OnThisDaySetting(chosen, current.LastShown);
+        }
+
+        onThisDayResultId = Bar.Update(onThisDayResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
+        await Load();
     }
 
     // The Teams calls checkbox (job 986): stores the new value, then shows what is stored (the old one after a failure).

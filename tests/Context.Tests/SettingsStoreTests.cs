@@ -1495,4 +1495,92 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Throws<SettingsStoreException>(() => new SettingsStore(root).SaveCallNotify(true));
         Assert.Equal(text, File.ReadAllText(FilePath));
     }
+
+    // 1005 AC-2: no file, no section or values that aren't one of the three names or a real date read as Daily, never
+    // shown; reading creates nothing.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("{\"onThisDay\":5}")]
+    [InlineData("{\"onThisDay\":{\"banner\":\"sometimes\",\"lastShown\":\"2026-02-30\"}}")]
+    [InlineData("{\"onThisDay\":{\"banner\":1,\"lastShown\":20261029}}")]
+    [InlineData("{\"onThisDay\":{\"banner\":\"Off\",\"lastShown\":\"29.10.2026\"}}")]
+    public void ReadOnThisDay_MissingOrOther_IsDailyNeverShown(string? text)
+    {
+        if (text is not null)
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(FilePath, text);
+        }
+
+        Assert.Equal(new OnThisDaySetting(OnThisDayBannerChoice.Daily, null), new SettingsStore(root).ReadOnThisDay());
+        Assert.Equal(text is not null, Directory.Exists(root));
+    }
+
+    // 1005 AC-2: each choice and the last-shown date round-trip, the section keeps its other values and every other
+    // property stays as it was.
+    [Fact]
+    public void SaveOnThisDay_RoundTrip_KeepsOthers()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            FilePath,
+            "{\"theme\":\"dark\",\"savedSearches\":[{\"name\":\"Work\",\"query\":\"#work\"}],"
+            + "\"calls\":{\"notify\":true},\"onThisDay\":{\"old\":1}}");
+        SettingsStore store = new SettingsStore(root);
+        JsonNode before = JsonNode.Parse(File.ReadAllText(FilePath))!;
+
+        foreach (OnThisDayBannerChoice choice in new[] { OnThisDayBannerChoice.Off, OnThisDayBannerChoice.Always, OnThisDayBannerChoice.Daily })
+        {
+            store.SaveOnThisDayBanner(choice);
+            Assert.Equal(new OnThisDaySetting(choice, null), store.ReadOnThisDay());
+        }
+
+        store.MarkOnThisDayShown(new DateOnly(2026, 10, 29));
+        store.SaveOnThisDayBanner(OnThisDayBannerChoice.Always);
+
+        Assert.Equal(new OnThisDaySetting(OnThisDayBannerChoice.Always, new DateOnly(2026, 10, 29)), store.ReadOnThisDay());
+        JsonNode after = JsonNode.Parse(File.ReadAllText(FilePath))!;
+        foreach (string key in new[] { "theme", "savedSearches", "calls" })
+        {
+            Assert.True(JsonNode.DeepEquals(before[key], after[key]), key);
+        }
+
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse("{\"old\":1,\"banner\":\"always\",\"lastShown\":\"2026-10-29\"}"), after["onThisDay"]));
+        Assert.True(store.ReadCallNotify());
+    }
+
+    // 1005 AC-2: a write with no file creates it with only the section.
+    [Fact]
+    public void MarkOnThisDayShown_NoFile_CreatesIt()
+    {
+        SettingsStore store = new SettingsStore(root);
+
+        store.MarkOnThisDayShown(new DateOnly(2026, 1, 5));
+
+        Assert.Equal(new OnThisDaySetting(OnThisDayBannerChoice.Daily, new DateOnly(2026, 1, 5)), store.ReadOnThisDay());
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse("{\"onThisDay\":{\"lastShown\":\"2026-01-05\"}}"), JsonNode.Parse(File.ReadAllText(FilePath))));
+    }
+
+    // 1005 AC-2: a broken settings.json throws on both writes (and on read when it isn't JSON) and is never overwritten.
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{\"savedSearches\":5}")]
+    public void OnThisDay_Broken_Throws_Unchanged(string text)
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, text);
+        SettingsStore store = new SettingsStore(root);
+
+        if (text == "not json")
+        {
+            Assert.Throws<SettingsStoreException>(() => store.ReadOnThisDay());
+        }
+
+        Assert.Throws<SettingsStoreException>(() => store.SaveOnThisDayBanner(OnThisDayBannerChoice.Off));
+        Assert.Throws<SettingsStoreException>(() => store.MarkOnThisDayShown(new DateOnly(2026, 10, 29)));
+        Assert.Equal(text, File.ReadAllText(FilePath));
+    }
 }

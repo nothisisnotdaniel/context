@@ -53,7 +53,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal("Close", close.GetAttribute("aria-label"));
         Assert.Equal("Close", close.GetAttribute("title"));
         Assert.NotNull(close.QuerySelector("svg"));
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Graphs", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Graphs", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
         IElement line = cut.Find(".calendar-link-state");
         Assert.Equal("No calendar link set.", line.TextContent);
         Assert.True(line.ClassList.Contains("grey"));
@@ -854,6 +854,80 @@ public sealed class SettingsPanelTests : IDisposable
 
         Bar.WaitForAssertion(() => Assert.Equal("Can't read settings.json. Nothing was saved.", data.StatusBar.Text), Wait);
         cut.WaitForAssertion(() => Assert.False(cut.Find("input.call-notify").HasAttribute("checked")), Wait);
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(data.Root, SettingsStore.FileName)));
+    }
+
+    // 1005 AC-5, AC-11: the On this day section has three aria-pressed buttons (Off, Once a day, Every start), the
+    // stored choice pressed (Once a day by default and for a file that can't be read), and the grey hint; showing it
+    // writes nothing.
+    [Theory]
+    [InlineData(null, "on-this-day-daily")]
+    [InlineData("{\"onThisDay\":{\"banner\":\"off\"}}", "on-this-day-off")]
+    [InlineData("{\"onThisDay\":{\"banner\":\"always\"}}", "on-this-day-always")]
+    [InlineData("not json", "on-this-day-daily")]
+    public async Task OnThisDay_ShowsTheStoredChoice(string? settings, string pressed)
+    {
+        if (settings is not null)
+        {
+            data.WriteFile(SettingsStore.FileName, settings);
+        }
+
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        IReadOnlyList<IElement> buttons = cut.FindAll(".on-this-day-choice[role=group] button");
+        Assert.Equal(["Off", "Once a day", "Every start"], buttons.Select(b => b.TextContent).ToArray());
+        Assert.Equal(["on-this-day-off", "on-this-day-daily", "on-this-day-always"], buttons.Select(b => b.ClassName ?? string.Empty).ToArray());
+        Assert.Equal(
+            buttons.Select(b => b.ClassName == pressed ? "true" : "false").ToArray(),
+            buttons.Select(b => b.GetAttribute("aria-pressed")).ToArray());
+        Assert.All(buttons, b => Assert.Equal("button", b.GetAttribute("type")));
+        IElement hint = cut.Find(".on-this-day-hint");
+        Assert.Equal(SettingsPanel.OnThisDayHintText, hint.TextContent);
+        Assert.Contains("grey", hint.ClassList);
+        Assert.Equal(before, FileSnapshot.Take(data.Root));
+    }
+
+    // 1005 AC-11: a click saves through SaveOnThisDayBanner (lastShown and other properties kept), moves the pressed
+    // state and shows "On this day banner: <choice>." in the accent colour.
+    [Fact]
+    public async Task OnThisDay_Click_SavesAndMovesPressed()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"theme\":\"dark\",\"onThisDay\":{\"lastShown\":\"2026-10-29\"}}");
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await StaleClick.ClickAsync(cut, "button.on-this-day-always");
+
+        Bar.WaitForAssertion(() => Assert.Equal("On this day banner: Every start.", data.StatusBar.Text), Wait);
+        Assert.Equal("accent", data.StatusBar.Css);
+        cut.WaitForAssertion(() => Assert.Equal("true", cut.Find("button.on-this-day-always").GetAttribute("aria-pressed")), Wait);
+        Assert.Equal("false", cut.Find("button.on-this-day-daily").GetAttribute("aria-pressed"));
+        Assert.Equal(
+            new OnThisDaySetting(OnThisDayBannerChoice.Always, new DateOnly(2026, 10, 29)),
+            new SettingsStore(data.Root).ReadOnThisDay());
+        Assert.Contains("\"theme\": \"dark\"", File.ReadAllText(Path.Combine(data.Root, SettingsStore.FileName)), StringComparison.Ordinal);
+
+        await StaleClick.ClickAsync(cut, "button.on-this-day-off");
+
+        Bar.WaitForAssertion(() => Assert.Equal("On this day banner: Off.", data.StatusBar.Text), Wait);
+        cut.WaitForAssertion(() => Assert.Equal("true", cut.Find("button.on-this-day-off").GetAttribute("aria-pressed")), Wait);
+        Assert.Equal(OnThisDayBannerChoice.Off, new SettingsStore(data.Root).ReadOnThisDay().Banner);
+    }
+
+    // 1005 AC-11: a broken file is not changed, the status bar shows the red text and the pressed state stays.
+    [Fact]
+    public async Task OnThisDay_Click_BrokenSettings_RedUnchanged()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5}");
+        byte[] before = File.ReadAllBytes(Path.Combine(data.Root, SettingsStore.FileName));
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await StaleClick.ClickAsync(cut, "button.on-this-day-off");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Can't read settings.json. Nothing was saved.", data.StatusBar.Text), Wait);
+        Assert.Equal("red", data.StatusBar.Css);
+        cut.WaitForAssertion(() => Assert.Equal("true", cut.Find("button.on-this-day-daily").GetAttribute("aria-pressed")), Wait);
+        Assert.Equal("false", cut.Find("button.on-this-day-off").GetAttribute("aria-pressed"));
         Assert.Equal(before, File.ReadAllBytes(Path.Combine(data.Root, SettingsStore.FileName)));
     }
 
