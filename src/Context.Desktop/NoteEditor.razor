@@ -98,7 +98,7 @@
     {
         <p class="red editor-failed" role="alert">The editor couldn't start. @DisplayName was not changed.</p>
     }
-    <div class="editor-host" @ref="host"></div>
+    <div class="editor-host" @ref="host" hidden="@editorFailed"></div>
 </section>
 
 @code {
@@ -778,6 +778,7 @@
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
             // The note was read; only the page's editor didn't start. Nothing is open, so nothing can be saved.
+            // The host stays in the DOM but is hidden, so no half-built editor is left to type into.
             editorFailed = true;
         }
 
