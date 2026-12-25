@@ -436,4 +436,118 @@ public sealed class IcsParserTests
         Assert.Equal(["Bob"], moved.OptionalAttendees);
         AssertNoAddress(moved);
     }
+
+    // 942 AC-5: with two STATUS lines the first one wins, in both Parse overloads.
+    [Fact]
+    public void Parse_TwoStatusLines_FirstWins()
+    {
+        string cancelledFirst = Event(
+            "SUMMARY:x", "STATUS:CANCELLED", "STATUS:CONFIRMED", "DTSTART:20261029T100000", "DTEND:20261029T110000");
+        string confirmedFirst = Event(
+            "SUMMARY:x", "STATUS:CONFIRMED", "STATUS:CANCELLED", "DTSTART:20261029T100000", "DTEND:20261029T110000");
+        DateOnly day = new DateOnly(2026, 10, 29);
+
+        Assert.Empty(IcsParser.Parse(cancelledFirst, Zone));
+        Assert.Empty(IcsParser.Parse(cancelledFirst, Zone, day));
+        Assert.Equal("x", Assert.Single(IcsParser.Parse(confirmedFirst, Zone)).Title);
+        Assert.Equal("x", Assert.Single(IcsParser.Parse(confirmedFirst, Zone, day)).Title);
+    }
+
+    // A raw zone lookup that counts its calls and answers with a fixed zone, or throws "not found" for null.
+    private sealed class CountingLookup
+    {
+        private readonly TimeZoneInfo? zone;
+
+        public CountingLookup(TimeZoneInfo? zone)
+        {
+            this.zone = zone;
+        }
+
+        public int Calls { get; private set; }
+
+        public TimeZoneInfo Find(string id)
+        {
+            Calls++;
+            return zone ?? throw new TimeZoneNotFoundException(id);
+        }
+    }
+
+    private static string ManyZoned(string zoneId, int count)
+    {
+        List<string> lines = [];
+        for (int i = 0; i < count; i++)
+        {
+            lines.AddRange(
+            [
+                "BEGIN:VEVENT", $"SUMMARY:e{i}", $"DTSTART;TZID={zoneId}:20261029T100000",
+                $"DTEND;TZID= {zoneId} :20261029T110000", "END:VEVENT",
+            ]);
+        }
+
+        return Calendar([.. lines]);
+    }
+
+    // 942 AC-1, AC-8: many lines with the same unknown TZID look it up once per parse, the events still parse in
+    // local time, and a second parse looks it up again (no cache across calls); both Parse overloads.
+    [Fact]
+    public void Parse_UnknownTzid_LookedUpOncePerCall()
+    {
+        string text = ManyZoned("Nowhere/Zone", 500);
+        CountingLookup lookup = new CountingLookup(null);
+
+        IReadOnlyList<Appointment> all = IcsParser.Parse(text, Zone, lookup.Find);
+
+        Assert.Equal(1, lookup.Calls);
+        Assert.Equal(500, all.Count);
+        Assert.All(all, a => Assert.Equal(new DateTime(2026, 10, 29, 10, 0, 0), a.Start));
+        Assert.All(all, a => Assert.Equal(new DateTime(2026, 10, 29, 11, 0, 0), a.End));
+
+        IReadOnlyList<Appointment> again = IcsParser.Parse(text, Zone, lookup.Find);
+        Assert.Equal(2, lookup.Calls);
+        Assert.Equal(500, again.Count);
+
+        CountingLookup daily = new CountingLookup(null);
+        IReadOnlyList<Appointment> day = IcsParser.Parse(text, Zone, new DateOnly(2026, 10, 29), daily.Find);
+        Assert.Equal(1, daily.Calls);
+        Assert.Equal(500, day.Count);
+        Assert.All(day, a => Assert.Equal(new DateTime(2026, 10, 29, 10, 0, 0), a.Start));
+        IcsParser.Parse(text, Zone, new DateOnly(2026, 10, 29), daily.Find);
+        Assert.Equal(2, daily.Calls);
+    }
+
+    // 942 AC-8: a known zone used on many lines is looked up once per call too.
+    [Fact]
+    public void Parse_KnownTzid_LookedUpOncePerCall()
+    {
+        string text = ManyZoned("Some/Zone", 500);
+        CountingLookup lookup = new CountingLookup(TimeZoneInfo.Utc);
+
+        IReadOnlyList<Appointment> all = IcsParser.Parse(text, Zone, lookup.Find);
+
+        Assert.Equal(1, lookup.Calls);
+        Assert.Equal(500, all.Count);
+        // 10:00 UTC is 11:00 in Zone (UTC+1).
+        Assert.All(all, a => Assert.Equal(new DateTime(2026, 10, 29, 11, 0, 0), a.Start));
+
+        IcsParser.Parse(text, Zone, lookup.Find);
+        Assert.Equal(2, lookup.Calls);
+
+        CountingLookup daily = new CountingLookup(TimeZoneInfo.Utc);
+        Assert.Equal(500, IcsParser.Parse(text, Zone, new DateOnly(2026, 10, 29), daily.Find).Count);
+        Assert.Equal(1, daily.Calls);
+    }
+
+    // 942: any exception from the raw lookup other than the three "no such zone" ones leaves Parse.
+    [Fact]
+    public void Parse_LookupThrowsOther_LeavesParse()
+    {
+        string text = ManyZoned("Some/Zone", 2);
+
+        Assert.Throws<InvalidOperationException>(
+            () => IcsParser.Parse(text, Zone, _ => throw new InvalidOperationException()));
+        Assert.All(
+            IcsParser.Parse(text, Zone, _ => throw new InvalidTimeZoneException()),
+            a => Assert.Equal(new DateTime(2026, 10, 29, 10, 0, 0), a.Start));
+        Assert.Equal(2, IcsParser.Parse(text, Zone, _ => throw new ArgumentException("x")).Count);
+    }
 }

@@ -53,7 +53,11 @@ goes into `errors` (`Can't read context.db.`, `Can't read todos.json.`, `Can't r
 list instead of being `null`.
 
 Calendar: `calendar/*.ics` plus the feed's cache file (`calendar-link.ics`) as it is on disk; the server never
-downloads the feed. `today_calendar` uses the day the server started on.
+downloads the feed. `today_calendar` uses the day the server started on. A feed cache without `BEGIN:VCALENDAR`
+(changed by hand) adds nothing and no error; a cache the parser fails on for any other reason (job 942: any
+exception except a fatal one, `ParserFailure.IsRecoverable`) adds nothing either, keeps the `calendar/*.ics`
+appointments and puts `Can't read a calendar file.` into `errors` once. `ContextMcpServer`'s optional last
+constructor parameter is the parser's zone-lookup seam for that parse (tests only).
 
 ## Privacy
 

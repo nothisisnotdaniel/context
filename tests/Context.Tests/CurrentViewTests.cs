@@ -134,8 +134,20 @@ public sealed class CurrentViewTests : IDisposable
         Assert.Equal("…-06:00", CurrentView.Time(new Appointment("x", null, At(28, 22), At(29, 6), false), from, to));
         Assert.Equal("23:00-…", CurrentView.Time(new Appointment("x", null, At(29, 23), At(30, 1), false), from, to));
         Assert.Equal(
-            "22:00-00:00", CurrentView.Time(new Appointment("x", null, At(29, 22), At(30, 0), false), from, to));
+            "22:00-…", CurrentView.Time(new Appointment("x", null, At(29, 22), At(30, 0), false), from, to));
         Assert.Equal("…-…", CurrentView.Time(new Appointment("x", null, At(28, 9), At(30, 9), false), from, to));
+    }
+
+    // 942 AC-6: an event that ends exactly at the next midnight runs past the day, so its end is shown as "…".
+    [Fact]
+    public void Time_EndAtNextMidnight_ShowsEllipsis()
+    {
+        DateTime from = At(29, 0);
+        DateTime to = At(30, 0);
+
+        Assert.Equal("23:00-…", CurrentView.Time(new Appointment("x", null, At(29, 23), At(30, 0), false), from, to));
+        Assert.Equal(
+            "23:00-23:59", CurrentView.Time(new Appointment("x", null, At(29, 23), At(29, 23, 59), false), from, to));
     }
 
     // 144 AC-7: the due todos come in sidebar order (TodoStore.List()) and carry no number.
@@ -380,7 +392,7 @@ public sealed class CurrentViewTests : IDisposable
         Assert.Equal(
             ["all day", "…-06:00", "07:30-08:00", "08:15-09:00"],
             view.Appointments.Take(4).Select(view.TimeText));
-        Assert.Equal(["22:00-00:00", "23:00-…"], view.Appointments.Skip(20).Select(view.TimeText));
+        Assert.Equal(["22:00-…", "23:00-…"], view.Appointments.Skip(20).Select(view.TimeText));
         Assert.Equal(Path.Combine(root, CalendarStore.FolderName), view.Folder);
         Assert.Equal(["broken [x].ics"], view.UnreadableCalendarFiles);
         Assert.Equal(CalendarFeedStatus.NotConfigured, view.Status);

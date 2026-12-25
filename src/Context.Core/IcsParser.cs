@@ -107,7 +107,8 @@ internal sealed record Appointment
 /// <see cref="RecurrenceRule"/>, <c>RDATE</c>, <c>EXDATE</c>, <c>RECURRENCE-ID</c>). Everything else, including
 /// nested components such as <c>VALARM</c> and <c>VTIMEZONE</c>, is ignored. The input is untrusted: it is scanned
 /// once, line by line, with no regexes, and rule expansion is bounded (<see cref="RecurrenceRule.MaxPeriodsPerEvent"/>,
-/// <see cref="RecurrenceBudget.StepsPerParse"/>).
+/// <see cref="RecurrenceBudget.StepsPerParse"/>). The first line of each property wins (<c>STATUS</c> too), and
+/// each distinct <c>TZID</c> is looked up once per call; an unknown one counts as local time.
 /// </summary>
 internal static class IcsParser
 {
@@ -122,10 +123,19 @@ internal static class IcsParser
     /// </summary>
     /// <remarks>Recurrence is not expanded: each <c>VEVENT</c> gives at most one appointment, its <c>DTSTART</c>.</remarks>
     /// <exception cref="FormatException">The text has no <c>BEGIN:VCALENDAR</c> line.</exception>
-    public static IReadOnlyList<Appointment> Parse(string text, TimeZoneInfo local)
+    public static IReadOnlyList<Appointment> Parse(string text, TimeZoneInfo local) =>
+        Parse(text, local, findSystemZone: null);
+
+    /// <summary>
+    /// <see cref="Parse(string, TimeZoneInfo)"/> with <paramref name="findSystemZone"/> as the raw zone lookup
+    /// (<see cref="TimeZoneInfo.FindSystemTimeZoneById"/> when <c>null</c>); each <c>TZID</c> is looked up at most
+    /// once per call.
+    /// </summary>
+    internal static IReadOnlyList<Appointment> Parse(
+        string text, TimeZoneInfo local, Func<string, TimeZoneInfo>? findSystemZone)
     {
         List<Appointment> result = [];
-        foreach (EventBuilder builder in Scan(text))
+        foreach (EventBuilder builder in Scan(text, new ZoneCache(findSystemZone)))
         {
             Appointment? appointment = builder.Build(local);
             if (appointment is not null)
@@ -148,9 +158,18 @@ internal static class IcsParser
     /// overrides; a cancelled or private override only removes the occurrence it replaces.
     /// </summary>
     /// <exception cref="FormatException">The text has no <c>BEGIN:VCALENDAR</c> line.</exception>
-    public static IReadOnlyList<Appointment> Parse(string text, TimeZoneInfo local, DateOnly day)
+    public static IReadOnlyList<Appointment> Parse(string text, TimeZoneInfo local, DateOnly day) =>
+        Parse(text, local, day, findSystemZone: null);
+
+    /// <summary>
+    /// <see cref="Parse(string, TimeZoneInfo, DateOnly)"/> with <paramref name="findSystemZone"/> as the raw zone
+    /// lookup (<see cref="TimeZoneInfo.FindSystemTimeZoneById"/> when <c>null</c>); each <c>TZID</c> is looked up at
+    /// most once per call.
+    /// </summary>
+    internal static IReadOnlyList<Appointment> Parse(
+        string text, TimeZoneInfo local, DateOnly day, Func<string, TimeZoneInfo>? findSystemZone)
     {
-        List<EventBuilder> events = Scan(text);
+        List<EventBuilder> events = Scan(text, new ZoneCache(findSystemZone));
         DateTime from = day.ToDateTime(TimeOnly.MinValue);
         DateTime to = day == DateOnly.MaxValue ? DateTime.MaxValue : from.AddDays(1);
 
@@ -301,7 +320,7 @@ internal static class IcsParser
 
     internal static IReadOnlyList<Appointment> HistoryStarts(string text, TimeZoneInfo local, DateOnly through, Action<DateOnly> incomplete)
     {
-        List<EventBuilder> events = Scan(text);
+        List<EventBuilder> events = Scan(text, new ZoneCache(null));
         (Dictionary<string, Exclusions> replaced, HashSet<string> hidden) = Replacements(events, local);
         RecurrenceBudget budget = new RecurrenceBudget();
         List<Appointment> result = [];
@@ -411,10 +430,11 @@ internal static class IcsParser
     }
 
     /// <summary>
-    /// Reads the <c>VEVENT</c>s, in file order, with their properties. Nested components are skipped.
+    /// Reads the <c>VEVENT</c>s, in file order, with their properties. Nested components are skipped. Every line
+    /// resolves its <c>TZID</c> through <paramref name="zones"/>, the one cache of this parse.
     /// </summary>
     /// <exception cref="FormatException">The text has no <c>BEGIN:VCALENDAR</c> line.</exception>
-    private static List<EventBuilder> Scan(string text)
+    private static List<EventBuilder> Scan(string text, ZoneCache zones)
     {
         List<string> lines = Unfold(text);
         bool calendar = false;
@@ -423,7 +443,7 @@ internal static class IcsParser
         int nested = 0;
         foreach (string line in lines)
         {
-            ContentLine? content = ContentLine.Read(line);
+            ContentLine? content = ContentLine.Read(line, zones);
             if (content is null)
             {
                 continue;
@@ -753,10 +773,13 @@ internal static class IcsParser
 
     private static DateTime Unspecified(DateTime time) => DateTime.SpecifyKind(time, DateTimeKind.Unspecified);
 
-    /// <summary>The zone with <paramref name="id"/>, or <c>null</c> (treated as local) when there is none.</summary>
-    private static TimeZoneInfo? FindZone(string id)
+    /// <summary>
+    /// The zone with the trimmed <paramref name="id"/>, or <c>null</c> (treated as local) when there is none. Only
+    /// the not-found, invalid-zone and argument errors of <paramref name="findSystemZone"/> are caught; any other
+    /// exception leaves the parse.
+    /// </summary>
+    private static TimeZoneInfo? FindZone(string trimmed, Func<string, TimeZoneInfo> findSystemZone)
     {
-        string trimmed = id.Trim();
         if (trimmed.Length == 0)
         {
             return null;
@@ -764,7 +787,7 @@ internal static class IcsParser
 
         try
         {
-            return TimeZoneInfo.FindSystemTimeZoneById(trimmed);
+            return findSystemZone(trimmed);
         }
         catch (TimeZoneNotFoundException)
         {
@@ -780,14 +803,45 @@ internal static class IcsParser
         }
     }
 
-    /// <summary>Collects the properties of one <c>VEVENT</c>; the first of each kind wins.</summary>
+    /// <summary>
+    /// The zone lookups of one parse call, keyed by the trimmed <c>TZID</c> (ordinal), misses stored as
+    /// <c>null</c>, so each distinct <c>TZID</c> costs one lookup (and at most one caught exception) per call. A new
+    /// cache is made for every call and never kept.
+    /// </summary>
+    private sealed class ZoneCache
+    {
+        private readonly Dictionary<string, TimeZoneInfo?> zones = new(StringComparer.Ordinal);
+        private readonly Func<string, TimeZoneInfo> findSystemZone;
+
+        public ZoneCache(Func<string, TimeZoneInfo>? findSystemZone)
+        {
+            this.findSystemZone = findSystemZone ?? TimeZoneInfo.FindSystemTimeZoneById;
+        }
+
+        public TimeZoneInfo? Find(string id)
+        {
+            string trimmed = id.Trim();
+            if (!zones.TryGetValue(trimmed, out TimeZoneInfo? zone))
+            {
+                zone = FindZone(trimmed, findSystemZone);
+                zones[trimmed] = zone;
+            }
+
+            return zone;
+        }
+    }
+
+    /// <summary>
+    /// Collects the properties of one <c>VEVENT</c>; the first of each kind wins (<c>STATUS</c> too). <c>CLASS</c>
+    /// is the exception: any private one hides the event.
+    /// </summary>
     private sealed class EventBuilder
     {
         private string? summary;
         private string? location;
         private ContentLine? start;
         private ContentLine? end;
-        private bool cancelled;
+        private bool? cancelled;
         private bool isPrivate;
         private string? organizer;
         private readonly List<string> attendees = [];
@@ -805,8 +859,8 @@ internal static class IcsParser
         /// <summary>The first <c>RECURRENCE-ID</c> line, or <c>null</c> for a series or single event.</summary>
         public ContentLine? RecurrenceId { get; private set; }
 
-        /// <summary>True for <c>STATUS:CANCELLED</c>.</summary>
-        public bool Cancelled => cancelled;
+        /// <summary>True when the first <c>STATUS</c> line is <c>CANCELLED</c> (trimmed, ignoring case).</summary>
+        public bool Cancelled => cancelled == true;
 
         /// <summary>True when any <c>CLASS</c> line is <c>PRIVATE</c> or <c>CONFIDENTIAL</c> (trimmed, ignoring case).</summary>
         public bool Private => isPrivate;
@@ -898,7 +952,8 @@ internal static class IcsParser
             }
             else if (content.Is("STATUS"))
             {
-                cancelled = content.Value.Trim().Equals("CANCELLED", StringComparison.OrdinalIgnoreCase);
+                // The first STATUS line wins, like SUMMARY and LOCATION.
+                cancelled ??= content.Value.Trim().Equals("CANCELLED", StringComparison.OrdinalIgnoreCase);
             }
             else if (content.Is("CLASS"))
             {
@@ -930,7 +985,7 @@ internal static class IcsParser
         /// </summary>
         public Appointment? Build(TimeZoneInfo local)
         {
-            if (cancelled || isPrivate || start is null)
+            if (Cancelled || isPrivate || start is null)
             {
                 return null;
             }
@@ -977,13 +1032,15 @@ internal static class IcsParser
     {
         private readonly string name;
         private readonly List<KeyValuePair<string, string>> parameters;
+        private readonly ZoneCache zones;
         private bool zoneRead;
         private TimeZoneInfo? zone;
 
-        private ContentLine(string name, List<KeyValuePair<string, string>> parameters, string value)
+        private ContentLine(string name, List<KeyValuePair<string, string>> parameters, string value, ZoneCache zones)
         {
             this.name = name;
             this.parameters = parameters;
+            this.zones = zones;
             Value = value;
         }
 
@@ -991,14 +1048,15 @@ internal static class IcsParser
 
         /// <summary>
         /// The zone named by the <c>TZID</c> parameter, or <c>null</c> (local) when there is none or it is unknown.
-        /// Looked up once per line, so a list property with many values resolves its zone only once.
+        /// Read once per line, through the parse's <see cref="ZoneCache"/>, so each distinct <c>TZID</c> is looked
+        /// up once per parse.
         /// </summary>
         public TimeZoneInfo? Zone()
         {
             if (!zoneRead)
             {
                 string? zoneId = Parameter("TZID");
-                zone = zoneId is null ? null : FindZone(zoneId);
+                zone = zoneId is null ? null : zones.Find(zoneId);
                 zoneRead = true;
             }
 
@@ -1024,7 +1082,7 @@ internal static class IcsParser
         /// Splits <paramref name="line"/> in one pass. <c>:</c> and <c>;</c> inside double-quoted parameter
         /// values don't count. Returns <c>null</c> when there is no value separator.
         /// </summary>
-        public static ContentLine? Read(string line)
+        public static ContentLine? Read(string line, ZoneCache zones)
         {
             int nameEnd = 0;
             while (nameEnd < line.Length && line[nameEnd] != ';' && line[nameEnd] != ':')
@@ -1079,7 +1137,7 @@ internal static class IcsParser
                 return null;
             }
 
-            return new ContentLine(name, parameters, line[(i + 1)..]);
+            return new ContentLine(name, parameters, line[(i + 1)..], zones);
         }
     }
 }

@@ -202,4 +202,106 @@ public sealed class CalendarLinkTests : IDisposable
 
         Assert.Equal("Can't read calendar-link.txt.", e.Message);
     }
+
+    private const string Saved = "https://example.com/x.ics";
+
+    private static readonly string Hex32 = new string('a', 16) + "0123456789abcdef";
+
+    // 942 AC-4, AC-10: saving the link deletes leftover temp files whose whole name matches
+    // .calendar-link.txt.<32 lowercase hex>.tmp and nothing else.
+    [Fact]
+    public void Set_DeletesOnlyMatchingLeftoverTempFiles()
+    {
+        Directory.CreateDirectory(root);
+        string leftover = Path.Combine(root, $".calendar-link.txt.{Guid.NewGuid():N}.tmp");
+        string leftoverHex = Path.Combine(root, $".calendar-link.txt.{Hex32}.tmp");
+        string[] kept =
+        [
+            $".calendar-link.txt.{Hex32[1..]}.tmp",
+            $".calendar-link.txt.{Hex32}0.tmp",
+            $".calendar-link.txt.{Hex32[1..]}g.tmp",
+            $".calendar-link.txt.{Hex32[1..]}A.tmp",
+            $"x.calendar-link.txt.{Hex32}.tmp",
+            $".calendar-link.txt.{Hex32}.tmp.bak",
+            $".calendar-link.txt.{Hex32}.tmpx",
+            $"calendar-link.txt.{Hex32}.tmp",
+            $".calendar-link.ics.{Hex32}.tmp",
+        ];
+        File.WriteAllText(leftover, "old");
+        File.WriteAllText(leftoverHex, "old");
+        foreach (string name in kept)
+        {
+            File.WriteAllText(Path.Combine(root, name), "keep");
+        }
+
+        string folder = Path.Combine(root, $".calendar-link.txt.{new string('b', 32)}.tmp");
+        Directory.CreateDirectory(folder);
+        string inside = Path.Combine(folder, $".calendar-link.txt.{new string('c', 32)}.tmp");
+        File.WriteAllText(inside, "inside");
+        string sub = Path.Combine(root, "sub");
+        Directory.CreateDirectory(sub);
+        string nested = Path.Combine(sub, $".calendar-link.txt.{new string('d', 32)}.tmp");
+        File.WriteAllText(nested, "nested");
+
+        CalendarLink link = new CalendarLink(root);
+        Assert.Equal(new Uri(Saved), link.Set(Saved));
+
+        Assert.False(File.Exists(leftover));
+        Assert.False(File.Exists(leftoverHex));
+        foreach (string name in kept)
+        {
+            Assert.True(File.Exists(Path.Combine(root, name)), name);
+        }
+
+        Assert.True(Directory.Exists(folder));
+        Assert.Equal("inside", File.ReadAllText(inside));
+        Assert.Equal("nested", File.ReadAllText(nested));
+        Assert.Equal(Saved + "\n", File.ReadAllText(link.FilePath));
+        Assert.Equal(new Uri(Saved), link.Get());
+    }
+
+    // 942 AC-11: a symbolic link with a matching name is left in place and its target keeps its content.
+    [Fact]
+    public void Set_LeavesMatchingSymbolicLink()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(root);
+        string target = Path.Combine(parent, "outside.txt");
+        File.WriteAllText(target, "target");
+        string linkPath = Path.Combine(root, $".calendar-link.txt.{Hex32}.tmp");
+        File.CreateSymbolicLink(linkPath, target);
+
+        new CalendarLink(root).Set(Saved);
+
+        Assert.NotNull(new FileInfo(linkPath).LinkTarget);
+        Assert.Equal("target", File.ReadAllText(target));
+    }
+
+    // 942 AC-12: a leftover that can't be deleted is ignored; Set still saves and returns the link.
+    [Fact]
+    public void Set_IgnoresCleanupErrors()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            // No portable undeletable file elsewhere; the code reviewer checks the catches there.
+            return;
+        }
+
+        Directory.CreateDirectory(root);
+        string leftover = Path.Combine(root, $".calendar-link.txt.{Hex32}.tmp");
+        File.WriteAllText(leftover, "old");
+        using (FileStream held = new FileStream(leftover, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            CalendarLink link = new CalendarLink(root);
+
+            Assert.Equal(new Uri(Saved), link.Set(Saved));
+            Assert.Equal(new Uri(Saved), link.Get());
+        }
+
+        Assert.True(File.Exists(leftover));
+    }
 }
