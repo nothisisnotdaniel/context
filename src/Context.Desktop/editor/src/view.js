@@ -2001,8 +2001,8 @@ function listItemView(node, view, getPos, decorations) {
     box = document.createElement("span");
     box.className = "task-box";
     box.setAttribute("role", "checkbox");
-    // Job 329: the kind is named, not only coloured: a global todo also shows its marker. Job 330: a carried box is
-    // named too, not only shown by its arrow.
+    // Job 329: the kind is named, not only coloured (job 730: a global todo's bullet is the accent colour, with no
+    // marker of its own). Job 330: a carried box is named too, not only shown by its arrow.
     box.setAttribute("aria-label", global ? "Todo" : node.attrs.kind === "carry" ? "Next meeting" : "Checkbox");
     box.contentEditable = "false";
     box.addEventListener("mousedown", event => {
@@ -2026,13 +2026,6 @@ function listItemView(node, view, getPos, decorations) {
       }
     });
     dom.appendChild(box);
-    if (global) {
-      const marker = document.createElement("span");
-      marker.className = "task-marker";
-      marker.setAttribute("aria-hidden", "true");
-      marker.contentEditable = "false";
-      dom.appendChild(marker);
-    }
     content.className = "task-body";
   }
   dom.appendChild(content);

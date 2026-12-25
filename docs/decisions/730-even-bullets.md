@@ -1,6 +1,6 @@
 # 730 Even bullet points in the note editor
 
-Status: accepted, not built yet (backlog item #730)
+Status: done (backlog item #730, job 984)
 Date: 2026-12-19
 
 ## Context

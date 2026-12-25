@@ -236,9 +236,27 @@ last block, a code block, an empty paragraph in a list item, outline notes) is s
 A web or attachment link in a note shows the pointer cursor, and on hover turns to the text colour with a thicker
 underline (`.note-editor-body .link` and `:hover` in `editor.css`, job 610).
 
-A task item in a bullet list keeps the list's disc (job 643): `ul > li.task::before` draws it in the text colour at the
-place a plain item's disc has, in front of the toggle and checkbox. An ordered task item is unchanged, and the Markdown
-a TODO saves as is the same.
+## Bullets
+
+Job 730 (folds in job 643): the editor draws one bullet for every item of a bullet list, plain items and TODOs alike,
+in prose and outline notes. `.note-editor-body ul` has `list-style: none`, and the one rule
+`.note-editor-body ul > li::before` draws a round dot in the text colour (`currentColor`), `0.4em` wide and high
+(about 6px at the body size), at `left: -15px` (where the browser's disc was) and `top: calc(0.75em - 0.2em)`, the
+middle of the item's first 1.5 line; `ul > li` is `position: relative`. A TODO's bullet sits in front of its toggle
+and checkbox; a task item in a bullet list is not pulled left (`ul > li.task` keeps `margin-left: 0`). A global todo
+(`- GLATER`) differs only in colour: `ul > li.task.global::before` sets just `background: var(--accent-strong)`, with
+no second dot; its box still names the kind (`aria-label` `Todo`, a note checkbox `Checkbox`). No TODO line has a
+tint or background: the checkbox marks a TODO and the accent bullet a global one.
+
+When an item starts with a heading (`li:has(> div > h2:first-child)`, the plain content `div` and `div.task-body`
+alike), its bullet grows with the heading: the `::before` gets the heading's `font-size` (`h2.heading-level-1` 2em,
+`h2` 1.6em, `h3` 1.3em), so the same `em` size and `top` centre it on the heading's first line. Such a heading has
+`margin-top: 0` in the item (`li > div > h2:first-child`, the same for `h3`), so its first line starts at the item's top.
+Ordered items keep their numbers (an ordered task item keeps `margin-left: -20px` and no bullet), and the smaller todo
+bullets outside the editor (sidebar, All todos, person pages, board cards, `app.css` `.todo-children`) are unchanged.
+The Markdown a note saves is the same. `DesktopSourceTests` (`EditorCss_OneBulletRule`,
+`EditorCss_GlobalTodo_AccentBulletOnly_NoTint`, `EditorCss_HeadingItemBullet_ScalesAndCentres`) and
+`TaskBulletBundleTests` check it.
 
 ## Jump to a line
 

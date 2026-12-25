@@ -34,8 +34,9 @@
   font-size: 1.3em;
 }
 
+/* 730: a bullet list draws no browser disc; ul > li::before below draws every item's bullet. */
 .note-editor-body ul {
-  list-style: disc;
+  list-style: none;
   margin: 0 0 10px;
   padding-left: 24px;
 }
@@ -74,10 +75,6 @@
   visibility: hidden;
 }
 
-.note-editor-body li.task > .bullet-toggle {
-  left: -42px;
-}
-
 .note-editor-body .bullet-toggle::before {
   content: "\25BE";
 }
@@ -114,23 +111,51 @@
   margin-left: -20px;
 }
 
-/* 643: a task item in a bullet list keeps the list's disc. This overrides the margin-left of the li.task rule above:
-   the item is not pulled left any more, so the disc stays where a plain item's is. It is drawn in the text colour in
-   front of the toggle and checkbox; an ordered task item is as before. */
-.note-editor-body ul > li.task {
-  margin-left: 0;
+/* 730 (folds in 643): one bullet for every item of a bullet list, plain or task, prose or outline note: a round dot in
+   the text colour, 0.4em (about 6px at the body size) at the browser disc's old place, centred on the first 1.5 line.
+   A task item in a bullet list is not pulled left (this overrides the margin-left of the li.task rule above), so its
+   bullet sits where a plain item's does, in front of the toggle and checkbox; an ordered task item is as before. */
+.note-editor-body ul > li {
   position: relative;
 }
 
-.note-editor-body ul > li.task::before {
+.note-editor-body ul > li::before {
   background: currentColor;
   border-radius: 50%;
   content: "";
-  height: 6px;
+  height: 0.4em;
   left: -15px;
   position: absolute;
-  top: calc(0.75em - 3px);
-  width: 6px;
+  top: calc(0.75em - 0.2em);
+  width: 0.4em;
+}
+
+.note-editor-body ul > li.task {
+  margin-left: 0;
+}
+
+/* 730: a global todo (- GLATER) differs only in its bullet's colour; its box names the kind (aria-label). */
+.note-editor-body ul > li.task.global::before {
+  background: var(--accent-strong);
+}
+
+/* 730: an item that starts with a heading gets a bullet at the heading's size, so the em size and top above centre it
+   on the heading's first line; that heading has no top margin, so its first line starts at the item's top. */
+.note-editor-body ul > li:has(> div > h3:first-child)::before {
+  font-size: 1.3em;
+}
+
+.note-editor-body ul > li:has(> div > h2:first-child)::before {
+  font-size: 1.6em;
+}
+
+.note-editor-body ul > li:has(> div > h2.heading-level-1:first-child)::before {
+  font-size: 2em;
+}
+
+.note-editor-body li > div > h2:first-child,
+.note-editor-body li > div > h3:first-child {
+  margin-top: 0;
 }
 
 .note-editor-body .task-body {
@@ -152,7 +177,7 @@
   content: "\2611";
 }
 
-/* 330: an open checkbox carried to the next meeting (- [>]) shows an arrow in its box; its line keeps the local tint. */
+/* 330: an open checkbox carried to the next meeting (- [>]) shows an arrow in its box. */
 .note-editor-body li.task.carry > .task-box::before {
   content: "\21E5";
 }
@@ -166,29 +191,6 @@
 .note-editor-body li.task.done > .task-body {
   color: var(--grey);
   text-decoration: line-through;
-}
-
-/* 329: the whole line of a task item is tinted by its kind: a global todo (- GLATER) that the todo views list, or a
-   checkbox that stays in its note (- LATER). Colour is not the only cue: a todo also shows its marker and the box names
-   its kind (aria-label). */
-.note-editor-body li.task.local {
-  background: var(--task-local-bg);
-  border-radius: 4px;
-}
-
-.note-editor-body li.task.global {
-  background: var(--task-global-bg);
-  border-radius: 4px;
-}
-
-.note-editor-body .task-marker {
-  align-self: center;
-  background: var(--accent-strong);
-  border-radius: 50%;
-  flex: none;
-  height: 6px;
-  user-select: none;
-  width: 6px;
 }
 
 .note-editor-body blockquote {
