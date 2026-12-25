@@ -271,9 +271,11 @@ function splitItemCommand(todo) {
   };
 }
 
+// True in a code block, in inline code or (job 977) in a link definition, whose text stays plain: no chip, no link.
 function inCode(state, start) {
   const $start = state.doc.resolve(start);
-  return $start.parent.type.spec.code || $start.marks().some(m => m.type.spec.code);
+  return $start.parent.type.spec.code || $start.parent.type === schema.nodes.link_definition
+    || $start.marks().some(m => m.type.spec.code);
 }
 
 // True when pos starts its textblock, follows a hard break (a line break in the markdown) or follows whitespace.
@@ -578,6 +580,10 @@ const carryKeyAria = onMac ? "Meta+Alt+N" : "Control+Alt+N";
 function inlineCodeRule() {
   const rule = new InputRule(/(^|[^`\\])`([^`\ufffc]+)`$/, (state, match, start, end) => {
     const from = start + match[1].length;
+    // Job 977: a link definition takes no marks, so its backticks stay text.
+    if (!state.doc.resolve(from).parent.type.allowsMarkType(schema.marks.code)) {
+      return null;
+    }
     let plain = true;
     state.doc.nodesBetween(from, end, node => {
       if (node.isInline && !node.isText) {
@@ -1995,8 +2001,8 @@ function listItemView(node, view, getPos, decorations) {
     box = document.createElement("span");
     box.className = "task-box";
     box.setAttribute("role", "checkbox");
-    // Job 329: the kind is named, not only coloured: a global todo also shows its marker. Job 330: a carried box is
-    // named too, not only shown by its arrow.
+    // Job 329: the kind is named, not only coloured (job 730: a global todo's bullet is the accent colour, with no
+    // marker of its own). Job 330: a carried box is named too, not only shown by its arrow.
     box.setAttribute("aria-label", global ? "Todo" : node.attrs.kind === "carry" ? "Next meeting" : "Checkbox");
     box.contentEditable = "false";
     box.addEventListener("mousedown", event => {
@@ -2020,13 +2026,6 @@ function listItemView(node, view, getPos, decorations) {
       }
     });
     dom.appendChild(box);
-    if (global) {
-      const marker = document.createElement("span");
-      marker.className = "task-marker";
-      marker.setAttribute("aria-hidden", "true");
-      marker.contentEditable = "false";
-      dom.appendChild(marker);
-    }
     content.className = "task-body";
   }
   dom.appendChild(content);

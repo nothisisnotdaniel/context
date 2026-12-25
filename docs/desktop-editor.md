@@ -236,9 +236,27 @@ last block, a code block, an empty paragraph in a list item, outline notes) is s
 A web or attachment link in a note shows the pointer cursor, and on hover turns to the text colour with a thicker
 underline (`.note-editor-body .link` and `:hover` in `editor.css`, job 610).
 
-A task item in a bullet list keeps the list's disc (job 643): `ul > li.task::before` draws it in the text colour at the
-place a plain item's disc has, in front of the toggle and checkbox. An ordered task item is unchanged, and the Markdown
-a TODO saves as is the same.
+## Bullets
+
+Job 730 (folds in job 643): the editor draws one bullet for every item of a bullet list, plain items and TODOs alike,
+in prose and outline notes. `.note-editor-body ul` has `list-style: none`, and the one rule
+`.note-editor-body ul > li::before` draws a round dot in the text colour (`currentColor`), `0.4em` wide and high
+(about 6px at the body size), at `left: -15px` (where the browser's disc was) and `top: calc(0.75em - 0.2em)`, the
+middle of the item's first 1.5 line; `ul > li` is `position: relative`. A TODO's bullet sits in front of its toggle
+and checkbox; a task item in a bullet list is not pulled left (`ul > li.task` keeps `margin-left: 0`). A global todo
+(`- GLATER`) differs only in colour: `ul > li.task.global::before` sets just `background: var(--accent-strong)`, with
+no second dot; its box still names the kind (`aria-label` `Todo`, a note checkbox `Checkbox`). No TODO line has a
+tint or background: the checkbox marks a TODO and the accent bullet a global one.
+
+When an item starts with a heading (`li:has(> div > h2:first-child)`, the plain content `div` and `div.task-body`
+alike), its bullet grows with the heading: the `::before` gets the heading's `font-size` (`h2.heading-level-1` 2em,
+`h2` 1.6em, `h3` 1.3em), so the same `em` size and `top` centre it on the heading's first line. Such a heading has
+`margin-top: 0` in the item (`li > div > h2:first-child`, the same for `h3`), so its first line starts at the item's top.
+Ordered items keep their numbers (an ordered task item keeps `margin-left: -20px` and no bullet), and the smaller todo
+bullets outside the editor (sidebar, All todos, person pages, board cards, `app.css` `.todo-children`) are unchanged.
+The Markdown a note saves is the same. `DesktopSourceTests` (`EditorCss_OneBulletRule`,
+`EditorCss_GlobalTodo_AccentBulletOnly_NoTint`, `EditorCss_HeadingItemBullet_ScalesAndCentres`) and
+`TaskBulletBundleTests` check it.
 
 ## Jump to a line
 
@@ -261,6 +279,27 @@ and italic (no whitespace at either end, no tilde, chip or line break inside, no
 opening `~~`, never in code or a URL being typed). Ctrl/Cmd+Shift+X (`Shift-Mod-x` in `editorKeys`) toggles the mark
 on the selection, or the stored mark with an empty one. A DONE task with struck text keeps its DONE look. The command
 line, MCP and `NoteHtml` show the tildes as written. Tests: `StrikethroughBundleTests`.
+
+## Reference links
+
+Reference links and their definitions are kept as typed (job 977): a note with `[a][ref]`, `[a][]` or `[a]` and a
+definition `[ref]: url "title"` saves byte for byte as written. `markdown.js` wraps markdown-it's block `reference`
+rule (`definitionRule`): it still reads the definition into `env.references` (with the destination as written, never
+percent-encoded or decoded, as an inline link's href), and it also pushes a `link_definition` token holding the
+definition's exact source lines without their container prefix. That becomes the `link_definition` node (`schema.js`,
+`text*` with no marks, drawn as `p.link-definition`), so a definition shows as plain, editable text with no link mark
+and no tag, note-link or mention chips (`inCode` in `view.js` treats it like code for the chip and link input rules,
+and inline code is not typed in it). The serializer writes its text as is; `tight` (no blank line after it in the
+file) writes the next block straight on the next line, so a run of definitions stays one block. A title on the next
+line, a duplicate label and a definition in a list item or a quote are kept too. An edited definition is saved as
+edited, and its new URL is read when the note is opened again. `sourceRule` gives a reference link `raw` (its exact
+source) and `ref` (the label it refers to as written), so an unchanged link is written back as `raw`; a renamed one
+keeps its reference, `[New][ref]`, and `[a][]` or `[a]` becomes `[New][a]`, with no `\` added. A reference link with
+no definition (`[x][nope]`, `[y][]`, `[z]`) is plain text and saved as the same text; one with empty text (`[][ref]`)
+stays its source text, as an empty inline link does (job 690). Reference-style images (`![r][id]`) are still
+rewritten as `![r](src)`. `textblockLines` counts a definition as a text block. Jint test hook:
+`renamedLinkMarkdown(markdown, text)` (the first link's text replaced). Tests: `ReferenceLinkBundleTests`,
+`RoundTrip/lossless/reference-links.md`.
 
 ## Inline code copy
 

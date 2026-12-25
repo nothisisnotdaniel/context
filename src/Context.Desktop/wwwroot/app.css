@@ -28,9 +28,6 @@
     --code-built-in: #953800;
     --code-literal: #0550ae;
     --code-attr: #116329;
-    /* 329: the line backgrounds of a note checkbox (- [ ]) and a global todo (- { }) in the editor (editor.css). */
-    --task-local-bg: #f2f2f4;
-    --task-global-bg: #e8f3ff;
     /* 577: the frame the cards float on (body, layout, left sidebar), the selected note row and the tag chips. */
     --frame: #f2f2f4;
     --selected-row: #e4e4e8;
@@ -61,8 +58,6 @@
         --code-built-in: #ffa657;
         --code-literal: #79c0ff;
         --code-attr: #7ee787;
-        --task-local-bg: #262628;
-        --task-global-bg: #1a2a3c;
         --frame: #111113;
         --selected-row: #2c2c2e;
         --tag-bg: #1a2a3c;
@@ -98,8 +93,6 @@
     --code-built-in: #ffa657;
     --code-literal: #79c0ff;
     --code-attr: #7ee787;
-    --task-local-bg: #262628;
-    --task-global-bg: #1a2a3c;
     --frame: #111113;
     --selected-row: #2c2c2e;
     --tag-bg: #1a2a3c;
@@ -135,8 +128,6 @@
     --code-built-in: #ffa657;
     --code-literal: #79c0ff;
     --code-attr: #7ee787;
-    --task-local-bg: #262628;
-    --task-global-bg: #1a2a3c;
     --frame: #0d0d0f;
     --selected-row: #2a2a2c;
     --tag-bg: #1a2a3c;
@@ -171,8 +162,6 @@
     --code-built-in: #8a3600;
     --code-literal: #0550ae;
     --code-attr: #116329;
-    --task-local-bg: #f0eee9;
-    --task-global-bg: #e6eefa;
     /* Nothing inside a card is drawn on the frame (the collapsed rail takes the frame block back, below); this light
        value only keeps the card text readable should a rule use it. */
     --frame: #f0efec;
@@ -4431,8 +4420,6 @@ ul.search-pop-hits mark {
     --code-built-in: #ffa657;
     --code-literal: #79c0ff;
     --code-attr: #7ee787;
-    --task-local-bg: #262628;
-    --task-global-bg: #1a2a3c;
     --frame: #0d0d0f;
     --selected-row: #2a2a2c;
     --tag-bg: #1a2a3c;

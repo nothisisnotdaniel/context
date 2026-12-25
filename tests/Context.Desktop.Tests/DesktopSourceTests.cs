@@ -921,7 +921,8 @@ public sealed class DesktopSourceTests
             Assert.True(size.Success && double.Parse(size.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture) > 1);
             Assert.Matches(@"position\s*:\s*absolute", toggle);
             Assert.Matches(@"left\s*:\s*-\d+px", toggle);
-            Assert.Matches(@"left\s*:\s*-\d+px", Rule(".note-editor-body li.task > .bullet-toggle"));
+            // 730 AC-5: the toggle of a task item takes the base rule; no rule of its own repeats its place.
+            Assert.DoesNotContain(all, r => r.Selector.Split(',').Select(x => x.Trim()).Contains(".note-editor-body li.task > .bullet-toggle"));
             Assert.Matches(@"visibility\s*:\s*visible", Rule(".note-editor-body li.has-children:hover > .bullet-toggle"));
         }
         Assert.DoesNotContain(rules, r => (r.Selector.Contains("bullet-toggle", StringComparison.Ordinal)
@@ -4371,52 +4372,30 @@ public sealed class DesktopSourceTests
 
     // ---- 329: global todos and note checkboxes ----
 
-    // 329 AC-7: both line backgrounds are defined in app.css's light and dark blocks, and in each theme the text and
-    // the grey (done) text have a contrast of at least 4.5:1 on each of them.
-    [Fact]
-    public void TaskLineColours_BothThemes_Readable()
-    {
-        string app = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
-        string light = ThemeBlock(app, ":root {");
-        string dark = ThemeBlock(app, "@media (prefers-color-scheme: dark) {");
-        string chosenDark = ThemeBlock(app, ":root[data-theme=\"dark\"] {");
-
-        foreach (string theme in new[] { light, dark, chosenDark })
-        {
-            foreach (string background in new[] { "--task-local-bg", "--task-global-bg" })
-            {
-                foreach (string text in new[] { "--text", "--grey" })
-                {
-                    double ratio = Contrast(Colour(theme, text), Colour(theme, background));
-                    Assert.True(ratio >= 4.5, $"{text} on {background}: {ratio:F2}");
-                }
-            }
-        }
-
-        Assert.NotEqual(Colour(light, "--task-local-bg"), Colour(light, "--task-global-bg"));
-        Assert.NotEqual(Colour(dark, "--task-local-bg"), Colour(dark, "--task-global-bg"));
-    }
-
-    // 643 AC-1, 2, 4: a task item of a bullet list keeps a disc at its plain sibling's place (not pulled left), drawn in
-    // the text colour; an ordered task item keeps its old rule; the committed css has it too.
+    // 643 AC-1, 2, 4 as changed by 730: a task item of a bullet list is not pulled left, so its bullet is drawn by the
+    // one ul > li::before rule at its plain sibling's place, in the text colour; it has no bullet rule of its own; an
+    // ordered task item keeps its old rule; the committed css has it too.
     [Fact]
     public void TaskItem_InBulletList_KeepsDisc()
     {
         string desktop = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder);
         string editorCss = File.ReadAllText(Path.Combine(desktop, "editor", "src", "editor.css"));
         string builtCss = File.ReadAllText(Path.Combine(desktop, "wwwroot", "editor", "editor.css"));
-        Assert.Matches(@"\.note-editor-body ul > li\.task \{[^}]*margin-left: 0;[^}]*position: relative;", editorCss);
+        Assert.Matches(@"\.note-editor-body ul > li\.task \{[^}]*margin-left: 0;", editorCss);
         Assert.Matches(
-            @"\.note-editor-body ul > li\.task::before \{[^}]*background: currentColor;[^}]*border-radius: 50%;[^}]*content: """";[^}]*position: absolute;",
+            @"\.note-editor-body ul > li::before \{[^}]*background: currentColor;[^}]*border-radius: 50%;[^}]*content: """";[^}]*position: absolute;",
             editorCss);
         Assert.Matches(@"\.note-editor-body li\.task \{[^}]*margin-left: -20px;", editorCss);
         Assert.DoesNotMatch(@"\.note-editor-body ol > li\.task::before", editorCss);
-        Assert.Matches(@"li\.task > \.bullet-toggle \{[^}]*left: -42px;", editorCss);
-        Assert.Contains("ul > li.task::before", builtCss, StringComparison.Ordinal);
+        foreach (string css in new[] { editorCss, builtCss })
+        {
+            Assert.Contains("ul > li::before", css, StringComparison.Ordinal);
+            Assert.DoesNotContain("ul > li.task::before", css, StringComparison.Ordinal);
+        }
     }
 
-    // 329 AC-7: editor.css paints the whole li line by its kind and draws the todo marker; view.js names each box's
-    // kind and adds the marker (aria-hidden) to a global item only; the committed bundle has both.
+    // 329 AC-7 as changed by 730: the li gets its kind's classes and the box names the kind; editor.css tints no line
+    // and draws no todo marker, and view.js adds none; the committed bundle and stylesheet match.
     [Fact]
     public void TaskItems_ClassesLabelsAndMarker()
     {
@@ -4427,18 +4406,215 @@ public sealed class DesktopSourceTests
         string bundle = File.ReadAllText(Path.Combine(desktop, "wwwroot", "editor", "editor.js"));
         string builtCss = File.ReadAllText(Path.Combine(desktop, "wwwroot", "editor", "editor.css"));
 
-        Assert.Matches(@"\.note-editor-body li\.task\.local \{[^}]*background: var\(--task-local-bg\)", editorCss);
-        Assert.Matches(@"\.note-editor-body li\.task\.global \{[^}]*background: var\(--task-global-bg\)", editorCss);
-        Assert.Matches(@"\.note-editor-body \.task-marker \{[^}]*background: var\(--accent-strong\)", editorCss);
+        // 730 AC-2, AC-3, AC-9: no line tint and no marker any more; the box still names the kind.
+        foreach (string css in new[] { editorCss, builtCss })
+        {
+            Assert.DoesNotContain("--task-local-bg", css, StringComparison.Ordinal);
+            Assert.DoesNotContain("--task-global-bg", css, StringComparison.Ordinal);
+            Assert.DoesNotContain(".task-marker", css, StringComparison.Ordinal);
+        }
+
         Assert.Contains(editorCss, builtCss, StringComparison.Ordinal);
         Assert.Contains("\"task \" + kind + (node.attrs.checked ? \" done\" : \"\")", schema, StringComparison.Ordinal);
         Assert.Contains("box.setAttribute(\"aria-label\", global ? \"Todo\" : node.attrs.kind === \"carry\" ? \"Next meeting\" : \"Checkbox\");", view, StringComparison.Ordinal);
-        Assert.Matches(
-            @"if \(global\) \{\s*const marker = document\.createElement\(""span""\);\s*marker\.className = ""task-marker"";\s*marker\.setAttribute\(""aria-hidden"", ""true""\);",
-            view);
-        foreach (string needle in new[] { "task-marker", "\"Todo\"", "\"Checkbox\"", "toggledMarkdown" })
+        Assert.DoesNotContain("task-marker", view, StringComparison.Ordinal);
+        Assert.DoesNotContain("task-marker", bundle, StringComparison.Ordinal);
+        foreach (string needle in new[] { "\"Todo\"", "\"Checkbox\"", "toggledMarkdown" })
         {
             Assert.Contains(needle, bundle, StringComparison.Ordinal);
+        }
+    }
+
+    // ---- 730: even bullet points in the note editor ----
+
+    private static readonly string[] BulletShape = ["width", "height", "border-radius", "font-weight", "list-style"];
+
+    // The selectors of a rule, one by one, with runs of whitespace made one space.
+    private static string[] SelectorsOf(string selectorList) =>
+        selectorList.Split(',').Select(s => Regex.Replace(s.Trim(), @"\s+", " ")).ToArray();
+
+    // The value of a declaration in a rule body, or null; "(^|[;\s])" keeps "width" from matching "border-width".
+    private static string? CssValue(string body, string property)
+    {
+        Match m = Regex.Match(body, @"(^|[;\s])" + Regex.Escape(property) + @"\s*:\s*([^;]+);");
+        return m.Success ? m.Groups[2].Value.Trim() : null;
+    }
+
+    private static bool IsBulletPseudo(string selector) =>
+        selector.EndsWith("::before", StringComparison.Ordinal) || selector.EndsWith("::marker", StringComparison.Ordinal);
+
+    // 730 AC-1, AC-7: in source and built editor.css, ul draws no browser disc and one rule, ul > li::before, draws
+    // every bullet item's bullet (plain, TODO, global; prose and outline): a round dot in the text colour with equal em
+    // width and height. No other ::before/::marker rule naming a task kind or the outline note sets a bullet's shape,
+    // no rule names .outline-note with li, and no bullet rule is scoped to a theme.
+    [Theory]
+    [InlineData("editor/src/editor.css")]
+    [InlineData("wwwroot/editor/editor.css")]
+    public void EditorCss_OneBulletRule(string file)
+    {
+        string css = EditorFile(file);
+        List<(string Selector, string Body)> rules = CssRules(css).ToList();
+
+        string ul = Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(".note-editor-body ul")).Body;
+        Assert.Equal("none", CssValue(ul, "list-style"));
+
+        string bullet = Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(".note-editor-body ul > li::before")).Body;
+        Assert.Equal("\"\"", CssValue(bullet, "content"));
+        Assert.Equal("absolute", CssValue(bullet, "position"));
+        Assert.Equal("50%", CssValue(bullet, "border-radius"));
+        Assert.Equal("currentColor", CssValue(bullet, "background"));
+        string? width = CssValue(bullet, "width");
+        Assert.NotNull(width);
+        Assert.Matches(@"^[\d.]+em$", width);
+        Assert.Equal(width, CssValue(bullet, "height"));
+        Assert.Matches(@"^-\d+px$", CssValue(bullet, "left") ?? "");
+        string li = Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(".note-editor-body ul > li")).Body;
+        Assert.Equal("relative", CssValue(li, "position"));
+
+        // Exactly one rule sets a bullet's shape on a ul > li…::before/::marker selector.
+        Assert.Single(rules, r => SelectorsOf(r.Selector).Any(s => s.Contains("ul > li", StringComparison.Ordinal) && IsBulletPseudo(s))
+            && (CssValue(r.Body, "width") is not null || CssValue(r.Body, "height") is not null || CssValue(r.Body, "border-radius") is not null));
+        foreach ((string selector, string body) in rules)
+        {
+            foreach (string sel in SelectorsOf(selector))
+            {
+                bool kind = sel.Contains("li.task", StringComparison.Ordinal) || sel.Contains(".global", StringComparison.Ordinal)
+                    || sel.Contains(".local", StringComparison.Ordinal) || sel.Contains(".outline-note", StringComparison.Ordinal);
+                if (kind && IsBulletPseudo(sel) && !sel.Contains("task-box", StringComparison.Ordinal))
+                {
+                    Assert.All(BulletShape, p => Assert.Null(CssValue(body, p)));
+                }
+
+                Assert.False(sel.Contains(".outline-note", StringComparison.Ordinal) && Regex.IsMatch(sel, @"\bli\b"), sel);
+            }
+        }
+
+        Assert.DoesNotContain("ul > li.task::before", css, StringComparison.Ordinal);
+        string unscoped = Regex.Replace(css.ReplaceLineEndings("\n"), @"/\*.*?\*/", " ", RegexOptions.Singleline);
+        Assert.DoesNotContain("data-theme", unscoped, StringComparison.Ordinal);
+        Assert.DoesNotContain(":root", unscoped, StringComparison.Ordinal);
+        Assert.DoesNotContain("prefers-color-scheme", unscoped, StringComparison.Ordinal);
+    }
+
+    // 730 AC-2, AC-3: a global todo's bullet differs only in colour (its ::before rule sets only the accent background),
+    // no rule draws an extra accent dot (.task-marker), and no rule naming li.task sets a background other than that.
+    [Theory]
+    [InlineData("editor/src/editor.css")]
+    [InlineData("wwwroot/editor/editor.css")]
+    public void EditorCss_GlobalTodo_AccentBulletOnly_NoTint(string file)
+    {
+        List<(string Selector, string Body)> rules = CssRules(EditorFile(file)).ToList();
+        const string GlobalBullet = ".note-editor-body ul > li.task.global::before";
+        string body = Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(GlobalBullet)).Body;
+        Assert.Equal("background: var(--accent-strong);", Regex.Replace(body.Trim(), @"\s+", " "));
+        Assert.DoesNotContain(rules, r => r.Selector.Contains("task-marker", StringComparison.Ordinal));
+        foreach ((string selector, string ruleBody) in rules.Where(r => r.Selector.Contains("li.task", StringComparison.Ordinal)))
+        {
+            if (SelectorsOf(selector).SequenceEqual([GlobalBullet]))
+            {
+                continue;
+            }
+
+            Assert.Null(CssValue(ruleBody, "background"));
+            Assert.Null(CssValue(ruleBody, "background-color"));
+        }
+    }
+
+    // 730 AC-4: a bullet item whose first block is a heading gets a bullet at the heading's size: one ::before rule per
+    // drawn heading size sets only font-size (so the base rule's em size and top, 0.75em less half the size, the centre
+    // of a 1.5 line, apply at the heading's size), and that heading has no top margin, so its first line starts at the
+    // item's top. The body keeps line-height 1.5 and the headings their sizes, which the centring relies on.
+    [Theory]
+    [InlineData("editor/src/editor.css")]
+    [InlineData("wwwroot/editor/editor.css")]
+    public void EditorCss_HeadingItemBullet_ScalesAndCentres(string file)
+    {
+        List<(string Selector, string Body)> rules = CssRules(EditorFile(file)).ToList();
+        string Rule(string selector) => Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(selector)).Body;
+
+        string body = Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(".note-editor-body")
+            && CssValue(r.Body, "line-height") is not null).Body;
+        Assert.Equal("1.5", CssValue(body, "line-height"));
+        string bullet = Rule(".note-editor-body ul > li::before");
+        string size = CssValue(bullet, "width")!;
+        Match half = Regex.Match(CssValue(bullet, "top") ?? "", @"^calc\(0\.75em - ([\d.]+)em\)$");
+        Assert.True(half.Success, "top is not calc(0.75em - <half>em)");
+        Assert.Equal(
+            decimal.Parse(size.TrimEnd('m', 'e'), System.Globalization.CultureInfo.InvariantCulture),
+            2 * decimal.Parse(half.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+
+        foreach ((string heading, string em) in new[] { ("h2.heading-level-1", "2em"), ("h2", "1.6em"), ("h3", "1.3em") })
+        {
+            string sized = Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(".note-editor-body " + heading)
+                && CssValue(r.Body, "font-size") is not null).Body;
+            Assert.Equal(em, CssValue(sized, "font-size"));
+            string scaled = Rule(".note-editor-body ul > li:has(> div > " + heading + ":first-child)::before");
+            Assert.Equal(em, CssValue(scaled, "font-size"));
+            foreach (string property in new[] { "width", "height", "top" })
+            {
+                Assert.Null(CssValue(scaled, property));
+            }
+        }
+
+        foreach (string heading in new[] { "h2", "h3" })
+        {
+            string first = Rule(".note-editor-body li > div > " + heading + ":first-child");
+            Assert.Equal("0", CssValue(first, "margin-top"));
+        }
+    }
+
+    // 730 AC-6: docs/desktop-editor.md has a Bullets section on how bullets look.
+    [Fact]
+    public void Docs_DescribeBullets()
+    {
+        string doc = File.ReadAllText(Path.Combine(RepoFiles.Root(), "docs", "desktop-editor.md")).ReplaceLineEndings("\n");
+        int at = doc.IndexOf("\n## Bullets\n", StringComparison.Ordinal);
+        Assert.True(at >= 0, "docs/desktop-editor.md has no ## Bullets section");
+        int end = doc.IndexOf("\n## ", at + 1, StringComparison.Ordinal);
+        string section = end < 0 ? doc[at..] : doc[at..end];
+        foreach (string word in new[] { "one bullet", "accent", "tint", "heading" })
+        {
+            Assert.Contains(word, section, StringComparison.Ordinal);
+        }
+    }
+
+    // 730 AC-8: the todo views' sub-bullets stay small discs (app.css .todo-children), and every editor.css rule is
+    // scoped to .note-editor-body (keyframe steps aside), so the editor's bullets reach nothing outside it.
+    [Fact]
+    public void EditorCss_ScopedToEditor_TodoChildrenUnchanged()
+    {
+        string todoChildren = Assert.Single(CssRules(AppCss()), r => r.Selector == ".todo-children").Body;
+        Assert.Equal("disc", CssValue(todoChildren, "list-style"));
+        Assert.Equal("12px", CssValue(todoChildren, "font-size"));
+        foreach ((string selector, string _) in CssRules(EditorFile("editor/src/editor.css")))
+        {
+            foreach (string sel in SelectorsOf(selector))
+            {
+                if (Regex.IsMatch(sel, @"^(from|to|\d+(\.\d+)?%)$"))
+                {
+                    continue;
+                }
+
+                Assert.StartsWith(".note-editor-body", sel, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    // 730 AC-10: the TODO line tints are gone from every theme and nothing under src/ names them.
+    [Fact]
+    public void TaskTintVariables_Removed()
+    {
+        string root = RepoFiles.Root();
+        List<string> files = RepoFiles.Sources(root, "src", ".css", ".js", ".razor", ".cs")
+            .Where(f => !f.Contains("/node_modules/", StringComparison.Ordinal) && !f.Contains("/bin/", StringComparison.Ordinal)
+                && !f.Contains("/obj/", StringComparison.Ordinal))
+            .ToList();
+        Assert.Contains(files, f => f.EndsWith("wwwroot/app.css", StringComparison.Ordinal));
+        foreach (string file in files)
+        {
+            string text = File.ReadAllText(Path.Combine(root, file));
+            Assert.False(text.Contains("--task-local-bg", StringComparison.Ordinal), file + " names --task-local-bg");
+            Assert.False(text.Contains("--task-global-bg", StringComparison.Ordinal), file + " names --task-global-bg");
         }
     }
 
@@ -4699,12 +4875,6 @@ public sealed class DesktopSourceTests
             foreach (string name in Variables(theme).Keys.Where(k => k.StartsWith("--code-", StringComparison.Ordinal) && k != "--code-bg"))
             {
                 AtLeast(theme, name, "--code-bg");
-            }
-
-            foreach (string background in new[] { "--task-local-bg", "--task-global-bg" })
-            {
-                AtLeast(theme, "--text", background);
-                AtLeast(theme, "--grey", background);
             }
         }
 

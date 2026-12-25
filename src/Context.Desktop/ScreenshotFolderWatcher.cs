@@ -196,9 +196,10 @@ internal sealed class ScreenshotFolderWatcher : IDisposable
 
     private IFolderWatch? TryWatch(string path)
     {
+        IFolderWatch? created = null;
         try
         {
-            IFolderWatch created = Watches(new FolderWatchSpec(
+            created = Watches(new FolderWatchSpec(
                 path, includeSubdirectories: false, NotifyFilters.FileName | NotifyFilters.DirectoryName));
             created.Created += OnCreated;
             created.Renamed += OnRenamed;
@@ -209,7 +210,9 @@ internal sealed class ScreenshotFolderWatcher : IDisposable
         catch (Exception e) when (e is IOException || e is ArgumentException || e is UnauthorizedAccessException
             || e is PlatformNotSupportedException)
         {
-            // Not watched; the next state change tries again.
+            // Not watched; the next state change tries again. A watch that was made but could not start is disposed,
+            // not kept (job 978).
+            created?.Dispose();
             return null;
         }
     }

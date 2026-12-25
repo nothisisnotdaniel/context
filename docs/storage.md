@@ -296,9 +296,9 @@ Read this before you change how notes, subpages, templates, attachments or todos
     item, a mid-split a plain second half (job 727; an empty task's Enter is unchanged); `cycleTask` on
     `Mod-Enter` cycles LATER -> NOW -> DONE -> LATER, G-forms likewise, test hooks `cycledMarkdown(markdown, index,
     times)` and `taskClassesJson(markdown)`) gives the li the
-    classes `task global`/`task local` (plus `done`), the box `aria-label` `Todo`/`Checkbox` and a global item a
-    `span.task-marker` (`aria-hidden`); `editor.css` tints the line with `--task-global-bg`/`--task-local-bg` (`app.css`,
-    both themes, text and grey at least 4.5:1). Test hook `toggledMarkdown(markdown, index)`. Job 330: `toggleCarry`
+    classes `task global`/`task local` (plus `done`) and the box `aria-label` `Todo`/`Checkbox`; no line is tinted and
+    there is no extra marker: a global item's bullet is drawn in the accent colour (job 730, see Bullets in
+    docs/desktop-editor.md). Test hook `toggledMarkdown(markdown, index)`. Job 330: `toggleCarry`
     (`view.js`) turns an open local item `LATER` into `[>]` and back (null for any other item); a right click on the box
     (`contextmenu`, `preventDefault` only for such an item) or `Mod-Alt-n` (innermost task item; not handled elsewhere,
     so AltGr+N still types) runs it; every open local box has `aria-keyshortcuts` and a `title` naming both; ticking a

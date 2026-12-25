@@ -10,6 +10,13 @@ namespace Context;
 /// ignored; the content never becomes a path. Requests are handled one at a time. A show request that comes less than
 /// <see cref="ShowQuietTime"/> after the last handled show is still read, deleted and counted, but raises nothing
 /// (job 973), so another program can't keep bringing the window forward; item requests are never throttled.
+/// The OS watch can go live seconds after it started (macOS FSEvents under load, job 570) and drops the writes made
+/// before that, so after its first scan the watcher writes the empty live probe <see cref="DesktopRequest.ProbeFileName"/>
+/// (job 978) and writes it again every <see cref="ProbeInterval"/> until an event names it: that event marks the watch
+/// <see cref="Live"/>, deletes the probe and scans the folder once more, so a request written in the gap is handled.
+/// When no probe event comes, the tick after <see cref="ProbeTries"/> writes scans once more anyway and stops probing.
+/// A request is handled at most once: every scan takes it under one lock through
+/// <see cref="DesktopRequest.TryTake(string, out int?, out bool)"/>, which deletes it.
 /// </summary>
 internal sealed class OpenRequestWatcher : IDisposable
 {
@@ -19,6 +26,11 @@ internal sealed class OpenRequestWatcher : IDisposable
     private bool disposed;
     private int processed;
     private TimeSpan? lastShow;
+    private Timer? probeTimer;
+    private bool probing;
+    private bool live;
+    private int probeTries;
+    private int probesWritten;
 
     public OpenRequestWatcher(string root)
     {
@@ -43,6 +55,32 @@ internal sealed class OpenRequestWatcher : IDisposable
     internal Func<FolderWatchSpec, IFolderWatch> Watches { get; init; } = FolderWatch.Real;
 
     /// <summary>
+    /// How many probes are written at most (job 978) before the watcher scans once more without a probe event.
+    /// </summary>
+    internal const int ProbeTries = 15;
+
+    /// <summary>
+    /// How often the live probe is written again while no event named it (job 978); the tests set
+    /// <see cref="Timeout.InfiniteTimeSpan"/> and call <see cref="ProbeTick"/> themselves.
+    /// </summary>
+    internal TimeSpan ProbeInterval { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>True once an event named the live probe (job 978): the OS watch is running.</summary>
+    internal bool Live
+    {
+        get
+        {
+            lock (gate)
+            {
+                return live;
+            }
+        }
+    }
+
+    /// <summary>How many live probes were written so far, the first one included (job 978, for the tests).</summary>
+    internal int ProbesWritten => Volatile.Read(ref probesWritten);
+
+    /// <summary>
     /// The quiet time after a handled show request (job 973): a show request less than this after it is dropped.
     /// </summary>
     internal static readonly TimeSpan ShowQuietTime = TimeSpan.FromSeconds(1);
@@ -54,8 +92,9 @@ internal sealed class OpenRequestWatcher : IDisposable
     internal Func<TimeSpan> Clock { get; init; } = () => TimeSpan.FromMilliseconds(Environment.TickCount64);
 
     /// <summary>
-    /// Creates <c>.desktop</c> when missing (<see cref="PrivateFile.CreateFolder"/>), starts watching it and handles a
-    /// request that is already there. Never throws: a folder that can't be made or watched is left alone.
+    /// Creates <c>.desktop</c> when missing (<see cref="PrivateFile.CreateFolder"/>), starts watching it, handles a
+    /// request that is already there and then starts the live probe (job 978). Never throws: a folder that can't be
+    /// made or watched is left alone, and a watch that was made but could not start is disposed.
     /// </summary>
     public void Start()
     {
@@ -67,10 +106,11 @@ internal sealed class OpenRequestWatcher : IDisposable
                 return;
             }
 
+            IFolderWatch? made = null;
             try
             {
                 PrivateFile.CreateFolder(folder);
-                IFolderWatch made = Watches(new FolderWatchSpec(
+                made = Watches(new FolderWatchSpec(
                     folder,
                     includeSubdirectories: false,
                     NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size));
@@ -84,8 +124,36 @@ internal sealed class OpenRequestWatcher : IDisposable
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
                 or PlatformNotSupportedException)
             {
+                made?.Dispose();
                 return;
             }
+        }
+
+        Drain();
+        BeginProbe();
+    }
+
+    /// <summary>
+    /// The probe timer's callback (job 978): while the watch is not live, writes the probe again; the tick after
+    /// <see cref="ProbeTries"/> writes scans the folder once more, deletes the probe and stops the timer. After that,
+    /// or after <see cref="Dispose"/>, it does nothing.
+    /// </summary>
+    internal void ProbeTick()
+    {
+        lock (gate)
+        {
+            if (disposed || !probing)
+            {
+                return;
+            }
+
+            if (probeTries < ProbeTries)
+            {
+                WriteProbe();
+                return;
+            }
+
+            StopProbe();
         }
 
         Drain();
@@ -99,6 +167,7 @@ internal sealed class OpenRequestWatcher : IDisposable
             disposed = true;
             old = watcher;
             watcher = null;
+            StopProbe();
         }
 
         old?.Dispose();
@@ -109,6 +178,72 @@ internal sealed class OpenRequestWatcher : IDisposable
         if (string.Equals(e.Name, DesktopRequest.RequestFileName, StringComparison.Ordinal))
         {
             Drain();
+        }
+        else if (string.Equals(e.Name, DesktopRequest.ProbeFileName, StringComparison.Ordinal))
+        {
+            OnProbe();
+        }
+    }
+
+    // The first event that names the probe: the watch is live, so a request written before now that had no event of
+    // its own is still in the folder. Scan once more; later probe events do nothing.
+    private void OnProbe()
+    {
+        lock (gate)
+        {
+            if (disposed || live)
+            {
+                return;
+            }
+
+            live = true;
+            StopProbe();
+        }
+
+        Drain();
+    }
+
+    // After the first scan: write the probe and start the timer that writes it again until the watch is live.
+    private void BeginProbe()
+    {
+        lock (gate)
+        {
+            if (disposed || watcher is null || live || probing)
+            {
+                return;
+            }
+
+            probing = true;
+            WriteProbe();
+            probeTimer = new Timer(_ => ProbeTick(), null, ProbeInterval, ProbeInterval);
+        }
+    }
+
+    // Under the gate. A probe that can't be written (the name is taken by a folder, no access) is ignored: the bounded
+    // tries still end in a scan.
+    private void WriteProbe()
+    {
+        probeTries++;
+        try
+        {
+            DesktopRequest.WriteProbe(root);
+            Interlocked.Increment(ref probesWritten);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Not written; the next tick tries again.
+        }
+    }
+
+    // Under the gate: stop the timer and remove the probe this watcher wrote.
+    private void StopProbe()
+    {
+        probing = false;
+        probeTimer?.Dispose();
+        probeTimer = null;
+        if (probeTries > 0)
+        {
+            DesktopRequest.DeleteProbe(root);
         }
     }
 

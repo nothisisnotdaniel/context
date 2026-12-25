@@ -12,6 +12,12 @@ internal sealed class FakeFolderWatches
 {
     private readonly ConcurrentQueue<FakeFolderWatch> made = new();
 
+    /// <summary>
+    /// 978: the exception every watch made from now on throws from <see cref="FakeFolderWatch.Start"/> (null: none). Set
+    /// on the source, since a test holds no watch before the watcher asks for it.
+    /// </summary>
+    public Exception? ThrowOnStart { get; set; }
+
     /// <summary>Every watch made so far, oldest first.</summary>
     public FakeFolderWatch[] Made => made.ToArray();
 
@@ -34,7 +40,7 @@ internal sealed class FakeFolderWatches
             throw new ArgumentException("The directory name is invalid.", nameof(spec));
         }
 
-        FakeFolderWatch watch = new FakeFolderWatch(spec);
+        FakeFolderWatch watch = new FakeFolderWatch(spec) { ThrowOnStart = ThrowOnStart };
         made.Enqueue(watch);
         return watch;
     }
@@ -67,7 +73,18 @@ internal sealed class FakeFolderWatch : IFolderWatch
 
     public bool Disposed { get; private set; }
 
-    public void Start() => Started = true;
+    /// <summary>978: an exception <see cref="Start"/> throws instead of starting (null: it starts).</summary>
+    public Exception? ThrowOnStart { get; set; }
+
+    public void Start()
+    {
+        if (ThrowOnStart is not null)
+        {
+            throw ThrowOnStart;
+        }
+
+        Started = true;
+    }
 
     public void Dispose() => Disposed = true;
 

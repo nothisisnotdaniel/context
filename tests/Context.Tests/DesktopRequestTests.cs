@@ -154,6 +154,50 @@ public sealed class DesktopRequestTests : IDisposable
         Assert.False(show);
     }
 
+    // 978: the live probe is an empty live-probe in .desktop, written through the same temp + move, owner-only off
+    // Windows (folder 0700); TryTake never reads it, and DeleteProbe removes it.
+    [Fact]
+    public void WriteProbe_EmptyOwnerOnly_NoRequest()
+    {
+        DesktopRequest.WriteProbe(root);
+        DesktopRequest.WriteProbe(root);
+
+        Assert.Equal("live-probe", DesktopRequest.ProbeFileName);
+        Assert.Equal(Path.Combine(root, ".desktop", "live-probe"), DesktopRequest.ProbePath(root));
+        Assert.Empty(File.ReadAllBytes(DesktopRequest.ProbePath(root)));
+        Assert.Equal([DesktopRequest.ProbeFileName], Directory.GetFiles(DesktopRequest.Folder(root)).Select(Path.GetFileName));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(DesktopRequest.ProbePath(root)));
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                File.GetUnixFileMode(DesktopRequest.Folder(root)));
+        }
+
+        Assert.False(DesktopRequest.TryTake(root, out int? item, out bool show));
+        Assert.Null(item);
+        Assert.False(show);
+        Assert.True(File.Exists(DesktopRequest.ProbePath(root)));
+
+        DesktopRequest.DeleteProbe(root);
+        Assert.False(File.Exists(DesktopRequest.ProbePath(root)));
+        DesktopRequest.DeleteProbe(root);
+    }
+
+    // 978: a probe that can't be written (its name is a folder) throws IOException or UnauthorizedAccessException and
+    // leaves no temp file; DeleteProbe on it does not throw.
+    [Fact]
+    public void WriteProbe_NameIsAFolder_ThrowsLeavesNoTemp()
+    {
+        Directory.CreateDirectory(DesktopRequest.ProbePath(root));
+
+        Exception thrown = Assert.ThrowsAny<Exception>(() => DesktopRequest.WriteProbe(root));
+
+        Assert.True(thrown is IOException or UnauthorizedAccessException, thrown.GetType().Name);
+        Assert.Empty(Directory.GetFiles(DesktopRequest.Folder(root)));
+        DesktopRequest.DeleteProbe(root);
+        Assert.True(Directory.Exists(DesktopRequest.ProbePath(root)));
+    }
+
     // 518 AC-8: the running copy's pid is written as <pid>\n (ASCII) into .desktop/primary.pid, owner-only off Windows,
     // through a temp file that is moved into place, and read back.
     [Fact]
