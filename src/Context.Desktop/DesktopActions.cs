@@ -6137,7 +6137,14 @@ internal sealed class DesktopActions
     {
         try
         {
-            AttachmentAdd added = attachments.Add(note, attachment.FileName, attachment.Bytes);
+            // The stored name and its link hide any address in the mail's file name, as the note's text does; the
+            // extension is kept apart so that the address scan cannot take it as part of a domain.
+            string fileName = attachment.FileName;
+            int dot = fileName.LastIndexOf('.');
+            string name = dot < 0
+                ? MailNote.HideAddresses(fileName)
+                : MailNote.HideAddresses(fileName[..dot]) + fileName[dot..];
+            AttachmentAdd added = attachments.Add(note, name, attachment.Bytes);
             return added.Kind == AttachmentAddKind.Added ? added.Markdown : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)

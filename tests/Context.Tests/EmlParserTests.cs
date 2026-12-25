@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 
 namespace Context.Tests;
@@ -299,5 +300,28 @@ public sealed class EmlParserTests
 
         Assert.Equal("Hi", Parse(bytes).Body);
         Assert.Equal(copy, bytes);
+    }
+
+    // Round 2 (review-security 1): a header folded over millions of lines, in the mail and in a part, is joined in
+    // linear time, so a crafted mail within the 10 MiB limit cannot hang the import.
+    [Fact]
+    public void HugeFoldedHeaders_Complete()
+    {
+        const int Lines = 1_700_000;
+        StringBuilder mail = new StringBuilder("From: A <a@example.com>\r\nSubject: s\r\n");
+        mail.Insert(mail.Length, "\t\r\n", Lines);
+        mail.Append("Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nX-Long: v\r\n");
+        mail.Insert(mail.Length, "\t\r\n", Lines);
+        mail.Append("Content-Type: text/plain\r\n\r\nHello\r\n--b--\r\n");
+        byte[] bytes = Encoding.UTF8.GetBytes(mail.ToString());
+        Assert.InRange(bytes.Length, 9_000_000, 10 * 1024 * 1024);
+
+        Stopwatch watch = Stopwatch.StartNew();
+        MailContent content = Parse(bytes);
+        watch.Stop();
+
+        Assert.StartsWith("s", content.Subject);
+        Assert.Equal("Hello", content.Body.Trim());
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"Took {watch.Elapsed}.");
     }
 }

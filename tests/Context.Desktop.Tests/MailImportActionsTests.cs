@@ -120,8 +120,14 @@ public sealed class MailImportActionsTests : IDisposable
         await data.RefreshAsync();
         SortedDictionary<string, string> before = Files();
 
-        await data.Actions!.ImportMail(Drop(Eml(SampleMail("Re: from anna@example.com"))));
+        byte[] mail = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(SampleMail("Re: from anna@example.com"))
+            .Replace("filename=\"plan.pdf\"", "filename=\"anna@example.com.pdf\"", StringComparison.Ordinal));
+        await data.Actions!.ImportMail(Drop(Eml(mail)));
 
+        // Round 2: a kept attachment's stored name (and so its link) hides the address in its file name too.
+        string[] added = [.. Files().Keys.Where(k => !before.ContainsKey(k))];
+        Assert.Contains(added, k => k.EndsWith(".pdf", StringComparison.Ordinal));
+        Assert.DoesNotContain(added, k => k.Contains("example", StringComparison.OrdinalIgnoreCase));
         foreach ((string path, string _) in Files().Where(f => !before.ContainsKey(f.Key) && f.Key.EndsWith(".md", StringComparison.Ordinal)))
         {
             string text = File.ReadAllText(Path.Combine(data.Root, path));

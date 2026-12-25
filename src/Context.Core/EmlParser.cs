@@ -567,6 +567,9 @@ internal static class EmlParser
     private static List<KeyValuePair<string, string>>? ReadHeaders(byte[] bytes, int start, int end, bool mail, out int bodyStart)
     {
         List<KeyValuePair<string, string>> headers = [];
+        // The header being read: its folded lines are joined here once, so a long fold costs linear work.
+        string? currentName = null;
+        StringBuilder current = new StringBuilder();
         int pos = start;
         bodyStart = end;
         bool first = true;
@@ -579,30 +582,33 @@ internal static class EmlParser
             if (contentEnd == pos)
             {
                 bodyStart = next;
+                FlushHeader(headers, ref currentName, current);
                 return headers;
             }
 
             string line = HeaderText(bytes, pos, contentEnd - pos);
-            if (line[0] is ' ' or '\t' && headers.Count > 0)
+            if (line[0] is ' ' or '\t' && currentName is not null)
             {
-                KeyValuePair<string, string> last = headers[^1];
-                headers[^1] = new KeyValuePair<string, string>(last.Key, last.Value + line);
+                current.Append(line);
             }
             else if (FieldName(line) is { } name)
             {
-                headers.Add(new KeyValuePair<string, string>(name, line[(name.Length + 1)..].TrimStart()));
+                FlushHeader(headers, ref currentName, current);
+                currentName = name;
+                current.Append(line.AsSpan(name.Length + 1).TrimStart());
             }
             else if (mail && first && line.StartsWith("From ", StringComparison.Ordinal))
             {
                 // An mbox separator line before the headers.
             }
-            else if (mail && headers.Count == 0)
+            else if (mail && currentName is null)
             {
                 return null;
             }
             else
             {
                 bodyStart = pos;
+                FlushHeader(headers, ref currentName, current);
                 return headers;
             }
 
@@ -610,7 +616,19 @@ internal static class EmlParser
             pos = next;
         }
 
+        FlushHeader(headers, ref currentName, current);
         return mail && headers.Count == 0 ? null : headers;
+    }
+
+    // Adds the header being read (if any) to the list and starts the next one empty.
+    private static void FlushHeader(List<KeyValuePair<string, string>> headers, ref string? currentName, StringBuilder current)
+    {
+        if (currentName is not null)
+        {
+            headers.Add(new KeyValuePair<string, string>(currentName, current.ToString()));
+            currentName = null;
+            current.Clear();
+        }
     }
 
     // A header line's text: UTF-8 when the bytes are valid UTF-8, else latin1 (one char per byte).

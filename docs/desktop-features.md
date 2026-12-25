@@ -609,7 +609,7 @@ Tests: `NoteSourcesTests`, `SourcesPanelTests`, `MainTests.Source*`, the `.Displ
 **Mail files** (job 1002, note editor only): dropping one `.eml` on the editor makes a note of its own. Core, pure:
 `EmlParser.Parse(bytes)` gives a `MailContent` (subject, sender, To, Cc with display names only, never an address;
 the date; the body, `text/plain` before `text/html`; the attachments) or `null` for bytes with no mail header block.
-It unfolds headers, decodes RFC 2047 words, RFC 2231 file names, quoted-printable and base64 bodies and any charset
+It unfolds headers (each value joined once, so the work stays linear in the size), decodes RFC 2047 words, RFC 2231 file names, quoted-printable and base64 bodies and any charset
 of the code pages (else UTF-8), and walks multipart parts to depth `MaxDepth` 10 and at most `MaxParts` 100; a
 `message/rfc822` part is an attachment `<subject>.eml`, a broken base64 part is skipped. `MailHtmlText.ToText(html)`
 is a linear HTML-to-text pass (scripts, styles, `head`, `iframe`, `svg` and the like dropped with their content, no
@@ -628,7 +628,7 @@ Nothing was imported.`), a file over 10 MB (`That mail is over 10 MB. Nothing wa
 (`Can't read that mail. Nothing was imported.`) and a sensitive top-level `mail` note (`The mail note is sensitive.
 Nothing was imported.`, no key asked for), each writing nothing. Otherwise it creates the missing `mail` note
 (`# mail\n`), the child `mail/<title>` (numbered 2..99 on a clash), stores at most `MaxKept` 20 attachments in
-`mail/.attachments/` through `NoteAttachments.Add` (the rest, and every unsupported type, listed under `- Not kept:`),
+`mail/.attachments/` through `NoteAttachments.Add` (an address in a file name's stem becomes `(address)` first; the rest, and every unsupported type, listed under `- Not kept:`),
 saves the text and creates the missing people pages the way `OpenPerson` does (an existing page or alias is reused; a
 sensitive `people` note leaves the mentions and makes no page). The dropped bytes are only read. In `Main.razor`
 `AttachDropped` sends any drop that holds an `.eml` to `ImportMail` and every other drop to `AttachFiles` as before;
