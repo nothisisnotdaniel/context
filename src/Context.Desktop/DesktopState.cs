@@ -142,8 +142,9 @@ internal sealed class DesktopState
 
     /// <summary>
     /// The index paths of the bullets of <paramref name="name"/> (a full name) that open collapsed (job 587), as read
-    /// from <c>collapsed-bullets.json</c> at start and set through the app's SetCollapsed action since; empty
-    /// when it has none. Never touches the disk.
+    /// from <c>collapsed-bullets.json</c> at start and changed since by the app's SetCollapsed action and by a rename,
+    /// move, merge or delete (job 926: then it is set to what the file holds); empty when it has none. Never touches
+    /// the disk.
     /// </summary>
     public IReadOnlyList<string> CollapsedOf(string name)
     {
@@ -165,6 +166,23 @@ internal sealed class DesktopState
             else
             {
                 collapsed[name] = paths;
+            }
+        }
+    }
+
+    /// <summary>Replaces every collapsed entry in memory with <paramref name="entries"/> (nothing is written).</summary>
+    internal void ReplaceCollapsed(IReadOnlyDictionary<string, IReadOnlyList<string>> entries)
+    {
+        lock (collapsedGate)
+        {
+            foreach (string name in collapsed.Keys.Where(n => !entries.ContainsKey(n)).ToList())
+            {
+                collapsed.Remove(name);
+            }
+
+            foreach (KeyValuePair<string, IReadOnlyList<string>> entry in entries)
+            {
+                collapsed[entry.Key] = entry.Value;
             }
         }
     }

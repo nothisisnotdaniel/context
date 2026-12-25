@@ -473,9 +473,14 @@ Read this before you change how notes, subpages, templates, attachments or todos
     and index paths only, never note text, and never changes a note's file. Read through `BoundedFile` (1 MiB);
     written through `PrivateFile` (0600, temp file + move). As `outline-notes.json`, a broken, foreign-shaped or
     oversized file reads as empty (every note opens expanded) and is never overwritten: `Set` throws an `IOException`
-    and leaves its bytes. `Set(name, paths)` writes only when the note's sorted list changes (an empty list removes
-    its entry). The desktop loads it once into `DesktopState` (`CollapsedOf`) and stores the editor's `OnCollapsed`
-    reports through `DesktopActions.SetCollapsed` (outside the busy gate, like `RecordOpened`; refused for a sensitive
-    or missing note). Entries are not carried on rename or move and not dropped on delete; a stale path is ignored.
-    No count of notes is capped and stale entries stay, so a file that grows past 1 MiB reads as broken and later
-    writes refuse (collapse state is then no longer saved; deleting the file starts it again).
+    and leaves its bytes; `Renamed` and `Removed` refuse it the same way. `Set(name, paths, existing)` first drops
+    every entry whose name is not in `existing` (the full names of the notes that exist; the note's own entry is
+    always kept or set) and writes only when that or the note's sorted list changes the entries (an empty list
+    removes its entry). The desktop loads it once into `DesktopState` (`CollapsedOf`) and stores the editor's
+    `OnCollapsed` reports through `DesktopActions.SetCollapsed` (outside the busy gate, like `RecordOpened`; refused
+    for a sensitive or missing note; `existing` is the names of `notes.List()`). Entries follow their notes (job
+    926): a rename or move carries the note's entry and its subpages' entries (`Renamed(oldName, newName)`), a
+    delete (plain or sensitive) or merge drops them for the deleted or merged-away note (`Removed(name)`), each
+    written only when the entries change, and `CollapsedOf` is then set to what the file holds. A stale path is
+    ignored. No count of notes is capped. A file that is already over 1 MiB or broken is left as it is and refused,
+    as before (collapse state is then not saved; deleting the file starts it again).

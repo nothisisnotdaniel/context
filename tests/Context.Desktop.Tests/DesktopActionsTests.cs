@@ -509,6 +509,89 @@ public sealed class DesktopActionsTests : IDisposable
         Assert.Empty(Directory.GetFiles(data.Root, ".collapsed-bullets.json.*"));
     }
 
+    // Job 926 AC-1, AC-7: rename and move carry the collapsed entries (subpages too) and CollapsedOf follows; delete
+    // (plain and sensitive) and merge drop them.
+    [Fact]
+    public async Task RenameMoveDeleteMergeSensitive_CarryOrDropCollapsed()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        foreach (string name in new[] { "A", "C", "Gone", "Target", "Source" })
+        {
+            data.WriteNote(name, "# " + name + "\n- a\n  - b\n");
+        }
+
+        data.WriteFile(Path.Combine("A", "Sub.md"), "# Sub\n- a\n  - b\n");
+        data.WriteSensitive("Secret", "# Secret\n- a\n  - b\n");
+        File.WriteAllText(
+            CollapsedPath,
+            "{\"notes\":{\"A\":[\"0.1\"],\"A/Sub\":[\"0.2\"],\"Gone\":[\"0.3\"],\"Secret\":[\"0.6\"],"
+                + "\"Source\":[\"0.4\"],\"Target\":[\"0.5\"]}}\n");
+        await data.RefreshAsync();
+
+        Assert.Equal(ActionKind.Done, (await data.Actions!.RenameNote("A", "D", null).WaitAsync(Wait)).Kind);
+        Assert.Equal(
+            "{\"notes\":{\"D\":[\"0.1\"],\"D/Sub\":[\"0.2\"],\"Gone\":[\"0.3\"],\"Secret\":[\"0.6\"],"
+                + "\"Source\":[\"0.4\"],\"Target\":[\"0.5\"]}}\n",
+            File.ReadAllText(CollapsedPath));
+        Assert.Equal(["0.1"], data.State!.CollapsedOf("D"));
+        Assert.Empty(data.State.CollapsedOf("A"));
+
+        Assert.Equal(ActionKind.Done, (await data.Actions.MoveNote("D", "C").WaitAsync(Wait)).Kind);
+        Assert.Equal(["0.1"], data.State.CollapsedOf("C/D"));
+        Assert.Equal(["0.2"], data.State.CollapsedOf("C/D/Sub"));
+        Assert.Empty(data.State.CollapsedOf("D"));
+
+        Assert.Equal(ActionKind.Done, (await data.Actions.DeleteNote("Gone", new Confirmation()).WaitAsync(Wait)).Kind);
+        Assert.Equal(
+            ActionKind.Done,
+            (await data.Actions.MergeNotes("Target", "Source", new Confirmation()).WaitAsync(Wait)).Kind);
+        Assert.Equal(
+            "{\"notes\":{\"C/D\":[\"0.1\"],\"C/D/Sub\":[\"0.2\"],\"Secret\":[\"0.6\"],\"Target\":[\"0.5\"]}}\n",
+            File.ReadAllText(CollapsedPath));
+
+        Assert.Equal(ActionKind.Done, (await data.Actions.DeleteNote("Secret", new Confirmation()).WaitAsync(Wait)).Kind);
+
+        Assert.Equal(
+            "{\"notes\":{\"C/D\":[\"0.1\"],\"C/D/Sub\":[\"0.2\"],\"Target\":[\"0.5\"]}}\n",
+            File.ReadAllText(CollapsedPath));
+        Assert.Equal(["0.1"], data.State.CollapsedOf("C/D"));
+        Assert.Equal(["0.2"], data.State.CollapsedOf("C/D/Sub"));
+        Assert.Equal(["0.5"], data.State.CollapsedOf("Target"));
+        foreach (string gone in new[] { "Gone", "Source", "Secret" })
+        {
+            Assert.Empty(data.State.CollapsedOf(gone));
+        }
+
+        Assert.Empty(Directory.GetFiles(data.Root, ".collapsed-bullets.json.*"));
+    }
+
+    // Job 926 AC-8: with a broken collapsed-bullets.json a rename, move, delete and merge still succeed, the file's
+    // bytes stay as they were and no temp file is left.
+    [Fact]
+    public async Task RenameMoveDeleteMerge_BrokenCollapsedFile_SucceedAndKeepBytes()
+    {
+        foreach (string name in new[] { "A", "C", "Gone", "Target", "Source" })
+        {
+            data.WriteNote(name, "# " + name + "\n");
+        }
+
+        File.WriteAllText(CollapsedPath, "{ broken");
+        await data.RefreshAsync();
+
+        Assert.Equal(ActionKind.Done, (await data.Actions!.RenameNote("A", "D", null).WaitAsync(Wait)).Kind);
+        Assert.Equal(ActionKind.Done, (await data.Actions.MoveNote("D", "C").WaitAsync(Wait)).Kind);
+        Assert.Equal(ActionKind.Done, (await data.Actions.DeleteNote("Gone", new Confirmation()).WaitAsync(Wait)).Kind);
+        Assert.Equal(
+            ActionKind.Done,
+            (await data.Actions.MergeNotes("Target", "Source", new Confirmation()).WaitAsync(Wait)).Kind);
+
+        Assert.Equal("{ broken", File.ReadAllText(CollapsedPath));
+        Assert.Empty(Directory.GetFiles(data.Root, ".collapsed-bullets.json.*"));
+        Assert.True(File.Exists(Path.Combine(data.Root, "C", "D.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Gone.md")));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Source.md")));
+    }
+
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
 
     private string CollapsedPath => Path.Combine(data.Root, CollapsedBulletsStore.FileName);
