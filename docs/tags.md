@@ -194,7 +194,10 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     a plain positive decimal `int` with an optional final `\n`/`\r\n`, else null, never throws) and calls the hook
     (`WindowsFrontWindow.AllowForeground`, `AllowSetForegroundWindow`) with it before it writes `show\n`; no valid pid,
     no call, and a throwing hook still hands over. Off Windows neither the file nor the hook is used. Tests wait on the watcher's `Processed` count with a bounded `SpinWait`, after raising the event on a fake
-    watch (job 570, see [Watcher tests](release.md#hang-timeout)).
+    watch (job 570, see [Watcher tests](release.md#hang-timeout)). A show request that comes less than 1 s
+    (`OpenRequestWatcher.ShowQuietTime`, measured on the monotonic `Environment.TickCount64`) after the last handled
+    show is still deleted and counted but dropped, raising no `ShowRequested`, and it does not restart the quiet time
+    (job 973); item requests are not throttled.
   - **Attributes and page types:** (job 157) `AttributeParser.Parse` finds `key:: value` lines outside fences (key at
     column 0: a letter, then letters, digits, `-`, `_`, at most 50, lower-cased invariant, directly followed by `::`;
     value trimmed, whitespace runs one space, 1 to 400 chars, so `role::` is no attribute); a key may repeat, pairs

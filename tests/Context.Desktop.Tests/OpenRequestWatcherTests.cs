@@ -15,6 +15,9 @@ public sealed class OpenRequestWatcherTests : IDisposable
     private readonly FakeFolderWatches watches = new FakeFolderWatches();
     private int shown;
 
+    // 973: the fake monotonic clock of the show quiet time; it only moves when a test sets it.
+    private long nowTicks;
+
     public OpenRequestWatcherTests()
     {
         Directory.CreateDirectory(root);
@@ -30,12 +33,19 @@ public sealed class OpenRequestWatcherTests : IDisposable
 
     private OpenRequestWatcher Start()
     {
-        OpenRequestWatcher watcher = new OpenRequestWatcher(root) { Watches = watches.Create };
+        OpenRequestWatcher watcher = new OpenRequestWatcher(root) { Watches = watches.Create, Clock = ReadClock };
         watcher.ItemRequested += requested.Enqueue;
         watcher.ShowRequested += () => Interlocked.Increment(ref shown);
         watcher.Start();
         return watcher;
     }
+
+    private TimeSpan ReadClock() => TimeSpan.FromTicks(Volatile.Read(ref nowTicks));
+
+    private void SetClock(TimeSpan now) => Volatile.Write(ref nowTicks, now.Ticks);
+
+    // 973: past the quiet time of the last show, so the next show is handled.
+    private void PastQuietTime() => SetClock(ReadClock() + OpenRequestWatcher.ShowQuietTime + TimeSpan.FromMilliseconds(1));
 
     // The request files are written to a temp name and moved into place: the OS reports a rename.
     private void Arrived() =>
@@ -183,6 +193,7 @@ public sealed class OpenRequestWatcherTests : IDisposable
         Assert.False(watch.Spec.IncludeSubdirectories);
         Assert.Equal(NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size, watch.Spec.Filter);
         Assert.Equal(FolderWatch.Real, new OpenRequestWatcher(root).Watches);
+        Assert.NotNull(new OpenRequestWatcher(root).Clock);
     }
 
     // 315 AC-7: a show request (with or without \r\n) raises ShowRequested once, no item, and is deleted and counted.
@@ -272,7 +283,7 @@ public sealed class OpenRequestWatcherTests : IDisposable
     // 518: a watcher whose show requests go to FrontRaise.Bring, as Program.cs wires it.
     private OpenRequestWatcher StartFront(FakeFrontWindow front)
     {
-        OpenRequestWatcher watcher = new OpenRequestWatcher(root) { Watches = watches.Create };
+        OpenRequestWatcher watcher = new OpenRequestWatcher(root) { Watches = watches.Create, Clock = ReadClock };
         watcher.ShowRequested += () => FrontRaise.Bring(front);
         watcher.Start();
         return watcher;
@@ -297,7 +308,9 @@ public sealed class OpenRequestWatcherTests : IDisposable
         ShowArrived(watcher, 1);
         Assert.Equal(["Invoke", "Raise"], front.Calls);
         front.Minimize();
+        PastQuietTime();
         ShowArrived(watcher, 2);
+        PastQuietTime();
         ShowArrived(watcher, 3);
 
         Assert.Equal(["Invoke", "Raise", "Invoke", "Restore", "Raise", "Invoke", "Raise"], front.Calls);
@@ -313,9 +326,145 @@ public sealed class OpenRequestWatcherTests : IDisposable
         using OpenRequestWatcher watcher = StartFront(front);
 
         ShowArrived(watcher, 1);
+        PastQuietTime();
         ShowArrived(watcher, 2);
 
         Assert.Equal(2, watcher.Processed);
         Assert.Equal(["Invoke", "Invoke", "Raise"], front.Calls);
+    }
+
+    // 973 AC-1: two show requests within one second bring the window forward once.
+    [Fact]
+    public void TwoShowsWithinASecond_BringForwardOnce()
+    {
+        FakeFrontWindow front = new FakeFrontWindow();
+        using OpenRequestWatcher watcher = StartFront(front);
+
+        ShowArrived(watcher, 1);
+        SetClock(TimeSpan.FromSeconds(0.5));
+        ShowArrived(watcher, 2);
+
+        Assert.Single(front.Calls, "Invoke");
+        Assert.Equal(2, watcher.Processed);
+    }
+
+    // 973 AC-2: a show request more than one second after the last one brings the window forward again.
+    [Fact]
+    public void ShowAfterMoreThanASecond_BringsForwardAgain()
+    {
+        FakeFrontWindow front = new FakeFrontWindow();
+        using OpenRequestWatcher watcher = StartFront(front);
+
+        ShowArrived(watcher, 1);
+        SetClock(TimeSpan.FromSeconds(1.5));
+        ShowArrived(watcher, 2);
+
+        Assert.Equal(2, front.Calls.Count(c => c == "Invoke"));
+        Assert.Equal(2, watcher.Processed);
+    }
+
+    // 973 AC-3: a dropped show is deleted and counted, and does not restart the quiet time: shows at 0 s, 0.6 s
+    // (dropped) and 1.1 s bring the window forward at 0 s and at 1.1 s.
+    [Fact]
+    public void DroppedShow_DeletedCounted_DoesNotRestartQuietTime()
+    {
+        FakeFrontWindow front = new FakeFrontWindow();
+        using OpenRequestWatcher watcher = StartFront(front);
+
+        ShowArrived(watcher, 1);
+        Assert.Single(front.Calls, "Invoke");
+        SetClock(TimeSpan.FromSeconds(0.6));
+        ShowArrived(watcher, 2);
+        Assert.Single(front.Calls, "Invoke");
+        SetClock(TimeSpan.FromSeconds(1.1));
+        ShowArrived(watcher, 3);
+
+        Assert.Equal(2, front.Calls.Count(c => c == "Invoke"));
+        Assert.Equal(3, watcher.Processed);
+        Assert.True(SpinWait.SpinUntil(() => !File.Exists(DesktopRequest.RequestPath(root)), Wait), $"the request file was not deleted within {Wait}");
+    }
+
+    // 973 AC-3: a dropped show raises no ShowRequested and no item.
+    [Fact]
+    public void DroppedShow_RaisesNoShowRequested()
+    {
+        using OpenRequestWatcher watcher = Start();
+
+        DesktopRequest.WriteShow(root);
+        Arrived();
+        WaitProcessed(watcher, 1);
+        Assert.True(SpinWait.SpinUntil(() => !File.Exists(DesktopRequest.RequestPath(root)), Wait), $"the request file was not deleted within {Wait}");
+        DesktopRequest.WriteShow(root);
+        Arrived();
+        WaitProcessed(watcher, 2);
+
+        Assert.Equal(1, Volatile.Read(ref shown));
+        Assert.Empty(requested);
+        Assert.True(SpinWait.SpinUntil(() => !File.Exists(DesktopRequest.RequestPath(root)), Wait), $"the request file was not deleted within {Wait}");
+    }
+
+    // 973 AC-4: a show exactly ShowQuietTime after the last handled show is handled.
+    [Fact]
+    public void ShowExactlyAtQuietTime_Handled()
+    {
+        FakeFrontWindow front = new FakeFrontWindow();
+        using OpenRequestWatcher watcher = StartFront(front);
+
+        ShowArrived(watcher, 1);
+        SetClock(TimeSpan.FromSeconds(1));
+        Assert.Equal(OpenRequestWatcher.ShowQuietTime, ReadClock());
+        ShowArrived(watcher, 2);
+
+        Assert.Equal(2, front.Calls.Count(c => c == "Invoke"));
+    }
+
+    // 973 AC-5: item requests right after a show are not throttled.
+    [Fact]
+    public void ItemsAfterShow_NotThrottled()
+    {
+        using OpenRequestWatcher watcher = Start();
+
+        DesktopRequest.WriteShow(root);
+        Arrived();
+        WaitProcessed(watcher, 1);
+        Assert.True(SpinWait.SpinUntil(() => !File.Exists(DesktopRequest.RequestPath(root)), Wait), $"the request file was not deleted within {Wait}");
+        DesktopRequest.WriteItem(root, 7);
+        Arrived();
+        WaitProcessed(watcher, 2);
+        Assert.True(SpinWait.SpinUntil(() => !File.Exists(DesktopRequest.RequestPath(root)), Wait), $"the request file was not deleted within {Wait}");
+        DesktopRequest.WriteItem(root, 8);
+        Arrived();
+        WaitProcessed(watcher, 3);
+
+        Assert.Equal(1, Volatile.Read(ref shown));
+        Assert.Equal([7, 8], requested.ToArray());
+    }
+
+    // 973 AC-5: an item request does not start the quiet time; a show right after it is handled.
+    [Fact]
+    public void ShowAfterItem_Handled()
+    {
+        using OpenRequestWatcher watcher = Start();
+
+        DesktopRequest.WriteItem(root, 3);
+        Arrived();
+        WaitProcessed(watcher, 1);
+        Assert.True(SpinWait.SpinUntil(() => !File.Exists(DesktopRequest.RequestPath(root)), Wait), $"the request file was not deleted within {Wait}");
+        DesktopRequest.WriteShow(root);
+        Arrived();
+        WaitProcessed(watcher, 2);
+
+        Assert.Equal(1, Volatile.Read(ref shown));
+        Assert.Equal([3], requested.ToArray());
+    }
+
+    // 973 AC-7: the watcher's clock names no Stopwatch (the launcher rule's System.Diagnostics guard covers the rest).
+    [Fact]
+    public void Source_UsesNoStopwatch()
+    {
+        string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), "src", "Context.Desktop", "OpenRequestWatcher.cs"));
+
+        Assert.DoesNotContain("Stopwatch", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("System.Diagnostics", source, StringComparison.Ordinal);
     }
 }
