@@ -191,7 +191,9 @@ block's line ending, control characters as spaces, malformed edits give `null`) 
 (never `open`) right after `div.editor-bar` (after `p.page-subtitle` when there is one, job 697), re-read after
 every mount, `ReloadAsync` and `ShowSavedAsync`; edits (value `@onchange`, Remove, Add with
 `AttributeParser.NormalizeKey`, values `CollapseWhitespace`d) re-read the rows, set the dot from `isDirty` and restart
-the pause.
+the pause. A value edit whose result equals the shown value (`DesktopText.NoteName` of the raw value, after
+`CollapseWhitespace` and the cap) keeps the row's raw value, and an edit that leaves every row unchanged sends nothing
+(job 952).
 **Add attribute** (job 656): a mounted, unlocked note with no rows (once the mount's loads are in) shows
 `div.attribute-first` in the box's place: a text-link `button.attribute-first-button` (`aria-expanded`;
 `--accent-strong` for contrast on light themes, the global `button:focus-visible` ring) that opens the box's add row

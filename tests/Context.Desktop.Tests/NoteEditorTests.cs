@@ -1397,6 +1397,75 @@ public sealed class NoteEditorTests : IDisposable
         Assert.DoesNotContain(new string('v', 401), edits, StringComparison.Ordinal);
     }
 
+    // Job 952 AC-1, AC-5: a value holding a control character, typed back as its shown form, keeps the raw value, so
+    // every row is unchanged and nothing is sent: no dot, no pending save, the file stays byte-equal.
+    [Theory]
+    [InlineData("a\uFFFDb")]
+    [InlineData("  a\uFFFDb  ")]
+    public async Task Attributes_ControlCharacterValueUnchanged_SendsNothing(string typed)
+    {
+        data.WriteNote("Plan", "# Plan\n\nx:: a\u0001b\n");
+        await AssertUnchangedValueSendsNothing("[{\"key\":\"x\",\"value\":\"a\\u0001b\"}]", typed);
+    }
+
+    // Job 952 AC-1, AC-6: the same for a value holding the bidi control U+202E.
+    [Fact]
+    public async Task Attributes_BidiValueUnchanged_SendsNothing()
+    {
+        data.WriteNote("Plan", "# Plan\n\nx:: a\u202Eb\n");
+        await AssertUnchangedValueSendsNothing("[{\"key\":\"x\",\"value\":\"a\\u202Eb\"}]", "a\uFFFDb");
+    }
+
+    // Job 952 AC-7: changing another row sends the control-character row with its raw value, not the placeholder.
+    [Fact]
+    public async Task Attributes_ChangeOtherRow_KeepsRawControlValue()
+    {
+        data.WriteNote("Plan", "# Plan\n\nx:: a\u0001b\nRole::\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        js.SetAttributeRows("[{\"key\":\"x\",\"value\":\"a\\u0001b\"},{\"key\":\"Role\",\"value\":\"\"}]");
+        IRenderedComponent<NoteEditor> cut = await RenderAttributes("Plan");
+
+        await StaleClick.FireAsync(cut, () => cut.FindAll("input.attribute-value")[1], e => e.ChangeAsync(new ChangeEventArgs { Value = " lead " }));
+
+        Assert.Equal(
+            ["[{\"line\":0,\"key\":\"x\",\"value\":\"a\\u0001b\"},{\"line\":1,\"key\":\"Role\",\"value\":\"lead\"}]"],
+            js.AttributeEdits());
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("span.dirty-dot")), Wait);
+    }
+
+    // Job 952 AC-2, AC-8: a control-character value the user really changed is sent collapsed, as before.
+    [Fact]
+    public async Task Attributes_ControlCharacterValueChanged_Sends()
+    {
+        data.WriteNote("Plan", "# Plan\n\nx:: a\u0001b\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        js.SetAttributeRows("[{\"key\":\"x\",\"value\":\"a\\u0001b\"}]");
+        IRenderedComponent<NoteEditor> cut = await RenderAttributes("Plan");
+
+        await StaleClick.FireAsync(cut, () => cut.FindAll("input.attribute-value")[0], e => e.ChangeAsync(new ChangeEventArgs { Value = "  new \t value " }));
+
+        Assert.Equal(["[{\"line\":0,\"key\":\"x\",\"value\":\"new value\"}]"], js.AttributeEdits());
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("span.dirty-dot")), Wait);
+        Assert.Equal(1, data.AutoSave.Pending);
+    }
+
+    private async Task AssertUnchangedValueSendsNothing(string rows, string typed)
+    {
+        byte[] before = File.ReadAllBytes(PlanPath);
+        EditorJs js = new EditorJs(data.Bunit);
+        js.SetAttributeRows(rows);
+        IRenderedComponent<NoteEditor> cut = await RenderAttributes("Plan");
+        Assert.Equal("a\uFFFDb", cut.Find("input.attribute-value").GetAttribute("value"));
+
+        await StaleClick.FireAsync(cut, () => cut.FindAll("input.attribute-value")[0], e => e.ChangeAsync(new ChangeEventArgs { Value = typed }));
+
+        Assert.Empty(js.AttributeEdits());
+        Assert.Empty(js.Calls("ContextEditor.setAttributes"));
+        Assert.Empty(cut.FindAll("span.dirty-dot"));
+        Assert.Equal(0, data.AutoSave.Pending);
+        Assert.Equal(before, File.ReadAllBytes(PlanPath));
+    }
+
     // 236 AC-6: Remove sends every other row as it is.
     [Fact]
     public async Task Attributes_Remove_SendsTheOtherRows()
