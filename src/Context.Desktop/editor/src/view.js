@@ -820,18 +820,28 @@ function codeBlocks(doc) {
 }
 
 /**
- * The indexes (document order, in newDoc) of the code blocks whose text or params differ from the block at the same
- * index of oldDoc, or that oldDoc has no block for. DOM-free.
+ * The indexes (document order, in newDoc) of the code blocks a transaction changed, found by scanning from both
+ * ends: the blocks at the start and at the end that are the same node object in oldDoc and newDoc are unchanged
+ * (prefix and suffix never overlap), and every block of newDoc between them is reported. So inserting or deleting a
+ * block early in the note no longer marks every later block; a moved or copied block counts as changed. DOM-free.
  */
 export function changedCodeBlocks(oldDoc, newDoc) {
   const before = codeBlocks(oldDoc);
+  const after = codeBlocks(newDoc);
+  const shorter = Math.min(before.length, after.length);
+  let prefix = 0;
+  while (prefix < shorter && after[prefix].node === before[prefix].node) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (prefix + suffix < shorter
+    && after[after.length - 1 - suffix].node === before[before.length - 1 - suffix].node) {
+    suffix++;
+  }
   const changed = [];
-  codeBlocks(newDoc).forEach(({ node }, index) => {
-    const old = before[index];
-    if (!old || (old.node !== node && (old.node.attrs.params !== node.attrs.params || old.node.textContent !== node.textContent))) {
-      changed.push(index);
-    }
-  });
+  for (let index = prefix; index < after.length - suffix; index++) {
+    changed.push(index);
+  }
   return changed;
 }
 
@@ -3997,6 +4007,28 @@ export function changedCodeBlocksJson(markdown, text) {
   const marked = markedState(markdown);
   const after = typeText(marked.state, marked.plugin, text);
   return JSON.stringify(changedCodeBlocks(marked.state.doc, after.doc));
+}
+
+/**
+ * Test hook: changedCodeBlocks before and after one transaction that replaces deleteCount top-level children of
+ * markdown, starting at child index, with the top-level children of insert (empty or whitespace-only inserts
+ * nothing), as JSON. DOM-free.
+ */
+export function changedCodeBlocksSpliceJson(markdown, index, deleteCount, insert) {
+  const state = EditorState.create({ doc: parse(String(markdown)) });
+  const doc = state.doc;
+  let from = 0;
+  for (let i = 0; i < index; i++) {
+    from += doc.child(i).nodeSize;
+  }
+  let to = from;
+  for (let i = index; i < index + deleteCount; i++) {
+    to += doc.child(i).nodeSize;
+  }
+  const text = String(insert);
+  const content = text.trim() === "" ? Fragment.empty : parse(text).content;
+  const after = state.apply(state.tr.replaceWith(from, to, content));
+  return JSON.stringify(changedCodeBlocks(doc, after.doc));
 }
 
 /**
