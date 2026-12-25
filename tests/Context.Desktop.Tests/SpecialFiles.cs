@@ -3,8 +3,7 @@ using System.Runtime.InteropServices;
 namespace Context.Tests;
 
 // Job 920: FIFOs for the tests that put one in place of a log or lock file (off Windows only). The FIFO is made with
-// libc's mkfifo in this process, never by starting a process: a fork in a parallel test briefly shares every open
-// descriptor, and with it the flock of a lock file another test has just closed.
+// libc's mkfifo in this process, so these tests start no process.
 internal static class SpecialFiles
 {
     /// <summary>Makes a FIFO (mode 0600) at <paramref name="path"/>; fails the test when it can't.</summary>

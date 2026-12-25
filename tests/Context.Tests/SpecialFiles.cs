@@ -3,8 +3,7 @@ using System.Runtime.InteropServices;
 namespace Context.Tests;
 
 // Job 920: FIFOs for the tests that put one in place of a log or lock file (off Windows only). The FIFO is made with
-// libc's mkfifo in this process, never by starting a process: a fork in a parallel test briefly shares every open
-// descriptor, and with it the flock of a lock file another test has just closed.
+// libc's mkfifo in this process, so these tests start no process.
 internal static class SpecialFiles
 {
     /// <summary>Makes a FIFO (mode 0600) at <paramref name="path"/>; fails the test when it can't.</summary>
@@ -36,6 +35,20 @@ internal static class SpecialFiles
             return true;
         }
     }
+
+    /// <summary>
+    /// A second descriptor for the open file behind <paramref name="stream"/> (libc <c>dup</c>), as a forked child holds
+    /// one until it execs; it shares the file's <c>flock</c>. Dispose the result to close it.
+    /// </summary>
+    public static IDisposable Duplicate(FileStream stream)
+    {
+        int copy = Dup(stream.SafeFileHandle.DangerousGetHandle().ToInt32());
+        Assert.True(copy >= 0, "dup failed: " + Marshal.GetLastPInvokeError());
+        return new Microsoft.Win32.SafeHandles.SafeFileHandle(copy, ownsHandle: true);
+    }
+
+    [DllImport("libc", EntryPoint = "dup", SetLastError = true)]
+    private static extern int Dup(int fd);
 
     [DllImport("libc", EntryPoint = "mkfifo", SetLastError = true)]
     private static extern int Mkfifo([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint mode);

@@ -14,8 +14,6 @@ public sealed partial class PrivateFileSourceTests
         [("Context.Core/PrivateFile.cs", "OpenNew")] = "the helper itself opens the new 0600 file",
         [("Context.Core/RegularFile.cs", "OpenWindows")] =
             "job 920: the regular-file open for log and lock files; PrivateFile passes it the 0600 create mode",
-        [("Context.Core/RegularFile.cs", "Wrap")] =
-            "job 920: wraps the descriptor RegularFile opened (O_NOFOLLOW, checked regular) for PrivateFile's lock and rewrite",
         [("Context.Core/PrivateFile.cs", "CreateFolder")] = "the helper itself creates the 0700 folder",
         [("Context.Core/NoteStore.cs", "WritePlainCopy")] =
             "export and share write to a path the user picks outside the data folder; the umask applies there",

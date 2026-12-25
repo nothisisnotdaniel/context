@@ -612,7 +612,8 @@ folder (`CrashLog.IsPlainFolder`), or `session` is a link, a folder or a reparse
 through Core's `RegularFile.Open`, which off Windows opens with libc `open` and `O_NOFOLLOW | O_NONBLOCK | O_NOCTTY |
 O_CLOEXEC` (no `O_TRUNC`), checks on the open descriptor (`fstat` on macOS, `statx` on Linux) that it is a regular
 file, and only then takes .NET's share lock (`flock`, exclusive for `FileShare.None`), so a held file still fails as
-before; on Windows it opens through .NET and refuses a reparse point, a folder, a device or a stream that can't seek.
+before; like .NET's handle, its stream lifts that lock (`flock(LOCK_UN)`) after the last flush and before the close,
+so a copy of the descriptor in a forked child never keeps it held; on Windows it opens through .NET and refuses a reparse point, a folder, a device or a stream that can't seek.
 Anything else (a FIFO, a device node, a socket, a link) throws `NotRegularFileException` (an `IOException`,
 `Can't use <path>: it is not a regular file.`) at once, never blocking: a FIFO or device as `session` reads as no
 session (no hint) and every session write is skipped silently, so `Begin`, `RecordExit` and `End` return as usual.

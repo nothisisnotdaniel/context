@@ -205,6 +205,58 @@ public sealed class RegularFileTests : IDisposable
         Assert.True(again.CanWrite);
     }
 
+    // Round 2: the lock is lifted when the stream is disposed, even while a copy of the descriptor is still open
+    // (a forked child before its exec), as .NET's own handle lifts it; a close alone would leave it held.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Dispose_WhileADescriptorCopyIsOpen_LiftsTheLock(bool dotNet, bool async)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string path = Path.Combine(folder, ".todos.lock");
+        FileStream held = dotNet
+            ? new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
+            : PrivateFile.OpenLock(path);
+        held.Write("x"u8);
+        using IDisposable copy = SpecialFiles.Duplicate(held);
+        if (async)
+        {
+            await held.DisposeAsync();
+        }
+        else
+        {
+            held.Dispose();
+        }
+
+        using FileStream again = PrivateFile.OpenLock(path);
+        Assert.Equal(1, again.Length);
+    }
+
+    // Round 2: a shared read lock (UpdateLog, the crash session) is lifted the same way, so a rewrite gets in after it.
+    [Fact]
+    public void Dispose_ReadWhileADescriptorCopyIsOpen_LiftsTheSharedLock()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string path = Path.Combine(folder, "session");
+        File.WriteAllText(path, "before");
+        FileStream read = RegularFile.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read, null);
+        using IDisposable copy = SpecialFiles.Duplicate(read);
+        read.Dispose();
+
+        PrivateFile.Rewrite(path, "after"u8.ToArray());
+        Assert.Equal("after", File.ReadAllText(path));
+    }
+
     // AC-7: a held lock also keeps a rewrite out, as .NET's unshared open did.
     [Fact]
     public void Rewrite_WhileLockHeld_ThrowsPlainIOException_FileUnchanged()

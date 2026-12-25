@@ -37,6 +37,7 @@ internal static class RegularFile
     private const int LockShared = 1;
     private const int LockExclusive = 2;
     private const int LockNoWait = 4;
+    private const int LockUnlock = 8;
 
     /// <summary>
     /// Opens <paramref name="path"/> with <paramref name="mode"/> (<see cref="FileMode.Open"/> or
@@ -124,8 +125,8 @@ internal static class RegularFile
                 throw new NotRegularFileException(path);
             }
 
-            Lock(handle, path, access, share, flags);
-            return Wrap(handle, access);
+            bool locked = Lock(handle, path, access, share, flags);
+            return new LockedFile(handle, access, locked);
         }
         catch
         {
@@ -134,8 +135,74 @@ internal static class RegularFile
         }
     }
 
-    // The open file as a stream; the stream owns the descriptor and its lock from here on.
-    private static FileStream Wrap(SafeFileHandle handle, FileAccess access) => new FileStream(handle, access);
+    /// <summary>
+    /// The open file as a stream; it owns the descriptor and its lock from here on. Like .NET's own handle, it lifts
+    /// the lock (<c>flock(LOCK_UN)</c>) after the last flush and before the descriptor closes: a lock belongs to the
+    /// open file, which a copy of the descriptor (a fork that has not exec'd yet, a <c>dup</c>) shares, so a close
+    /// alone would leave the lock held until that copy is gone.
+    /// </summary>
+    private sealed class LockedFile : FileStream
+    {
+        private readonly SafeFileHandle handle;
+        private readonly bool locked;
+
+        public LockedFile(SafeFileHandle handle, FileAccess access, bool locked)
+            : base(handle, access)
+        {
+            this.handle = handle;
+            this.locked = locked;
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            try
+            {
+                if (CanWrite)
+                {
+                    await FlushAsync().ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                Unlock();
+                await base.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            try
+            {
+                if (disposing && CanWrite)
+                {
+                    Flush();
+                }
+            }
+            finally
+            {
+                Unlock();
+                base.Dispose(disposing);
+            }
+        }
+
+        // Lifts the lock once; nothing to do when none was taken or the descriptor is already closed.
+        private void Unlock()
+        {
+            if (!locked || handle.IsClosed)
+            {
+                return;
+            }
+
+            try
+            {
+                FileLock(handle, LockUnlock);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Closed by another dispose in the meantime: the close lifted the lock with it.
+            }
+        }
+    }
 
     // What .NET's open would throw for the same errno; a link, folder, FIFO or socket is refused as no regular file.
     private static Exception OpenError(string path, FileMode mode, int error, Flags flags)
@@ -167,7 +234,8 @@ internal static class RegularFile
     }
 
     // The share lock .NET takes on Unix: exclusive for FileShare.None, shared for a read; a held one fails at once.
-    private static void Lock(SafeFileHandle handle, string path, FileAccess access, FileShare share, Flags flags)
+    // True when a lock was taken, which LockedFile then lifts before the close.
+    private static bool Lock(SafeFileHandle handle, string path, FileAccess access, FileShare share, Flags flags)
     {
         int operation;
         if (share == FileShare.None)
@@ -180,7 +248,7 @@ internal static class RegularFile
         }
         else
         {
-            return;
+            return false;
         }
 
         int result;
@@ -197,6 +265,8 @@ internal static class RegularFile
         {
             throw new IOException($"The process cannot access the file '{path}' because it is being used by another process.");
         }
+
+        return result == 0;
     }
 
     // The file type of the open descriptor: fstat on macOS, statx on Linux (as JournalDirectory reads it).
