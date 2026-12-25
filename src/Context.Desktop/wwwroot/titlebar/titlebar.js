@@ -8,8 +8,8 @@
 // frame's computed background and text colours, so the buttons read on the frame in every theme. .NET turns that
 // into the window's drag strips and caption button colours. It reports on start, on resize, when
 // devicePixelRatio changes, when .top-bar or one of its children changes size, when a popover or dialog opens or
-// closes, after ContextEditor.setTheme and when the OS colour scheme changes; at most once per frame, and only when
-// the layout changed. It reads geometry and colours only and never writes markup.
+// closes, after the editor's context-theme event and when the OS colour scheme changes; at most once per frame, and
+// only when the layout changed. It reads geometry and colours only and never writes markup.
 (function () {
     'use strict';
 
@@ -165,22 +165,6 @@
         schedule();
     }
 
-    // ContextEditor is frozen; the page gets a frozen copy whose setTheme reports after the theme is applied.
-    function followSetTheme() {
-        var editor = globalThis.ContextEditor;
-        if (!editor || typeof editor.setTheme !== 'function') {
-            return;
-        }
-        var setTheme = editor.setTheme;
-        globalThis.ContextEditor = Object.freeze(Object.assign({}, editor, {
-            setTheme: function (name, overrides) {
-                var result = setTheme(name, overrides);
-                schedule();
-                return result;
-            }
-        }));
-    }
-
     function start(inset, height, dotNetRef) {
         if (ref || !dotNetRef || typeof dotNetRef.invokeMethodAsync !== 'function') {
             return;
@@ -193,6 +177,7 @@
         window.addEventListener('resize', schedule);
         watchRatio();
         window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', schedule);
+        document.addEventListener('context-theme', schedule);
         resizeObserver = new ResizeObserver(schedule);
         new MutationObserver(function (records) {
             if (relevant(records)) {
@@ -203,7 +188,6 @@
             attributes: true,
             attributeFilter: ['data-theme']
         });
-        followSetTheme();
         schedule();
     }
 

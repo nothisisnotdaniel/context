@@ -554,7 +554,7 @@ reports the top bar's rectangle, every control in it (`button`, `input`, `select
 width, `devicePixelRatio` and the frame's colours (`.layout`'s background, the body's text), so the button glyphs
 are chosen for the frame in every theme. It reports again, coalesced per animation frame and only when the report
 changed, on resize, bar size changes, popovers opening or closing, theme changes (`data-theme`,
-`ContextEditor.setTheme`, `prefers-color-scheme`) and a new device pixel ratio. `CaptionLayout.Plan` turns a report
+the editor's `context-theme` event, `prefers-color-scheme`) and a new device pixel ratio. `CaptionLayout.Plan` turns a report
 into drag strips (the bar minus holes, and the frame strip right of the bar from the top edge down to the caption
 height minus holes; in physical pixels, rounded outward) and button colours; with no bar it drags one 32 px strip
 across the top. The page works unchanged when the script or the title bar is missing; macOS shows no change.

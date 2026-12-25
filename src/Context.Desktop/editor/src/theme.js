@@ -4,6 +4,9 @@
 // Job 579: a custom theme passes its overrides too, { colours: {…}, cardColours: {…} }. They become one constructed
 // stylesheet (adoptedStyleSheets, after app.css) keyed on the base theme's selectors; only the fixed keys with a
 // #rrggbb value are kept, so no CSS can be injected. A call without overrides removes that stylesheet.
+// Job 934: after both are applied, every call dispatches a "context-theme" CustomEvent on document, with detail
+// { name } (the name as passed, no overrides), also when only the overrides change; the title bar script listens
+// for it. A host without document.dispatchEvent or CustomEvent gets no event.
 
 /** The colour keys a custom theme can set (the CSS variable without "--"). */
 export const THEME_KEYS = [
@@ -97,7 +100,8 @@ function applySheet(doc, css) {
 
 /**
  * Sets or removes data-theme on the document's root element; only "light", "dark" and "cream" are kept. Then applies
- * the overrides of a custom theme as an adopted stylesheet, or removes it when there are none.
+ * the overrides of a custom theme as an adopted stylesheet, or removes it when there are none. Last, it dispatches the
+ * "context-theme" event on document (detail { name }) when the host can.
  */
 export function setTheme(name, overrides) {
   const doc = globalThis.document;
@@ -111,6 +115,15 @@ export function setTheme(name, overrides) {
     root.removeAttribute("data-theme");
   }
   applySheet(doc, themeCss(name, overrides));
+  dispatchTheme(doc, name);
+}
+
+// Tells listeners (the title bar script) that the theme was applied; skipped where the host has no events.
+function dispatchTheme(doc, name) {
+  if (typeof doc.dispatchEvent !== "function" || typeof globalThis.CustomEvent !== "function") {
+    return;
+  }
+  doc.dispatchEvent(new globalThis.CustomEvent("context-theme", { detail: { name } }));
 }
 
 /**

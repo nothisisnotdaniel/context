@@ -94,7 +94,8 @@ globalThis.ContextEditor = Object.freeze({
   svgDataUrl,
   mermaidViewTest,
   // Theme (job 341): the root's data-theme, and the pure Mermaid theme rule; job 579: a custom theme's sheet. Job 912:
-  // a theme change redraws the drawn diagrams with the matching Mermaid theme.
+  // a theme change redraws the drawn diagrams with the matching Mermaid theme. Job 934: setTheme dispatches the
+  // "context-theme" event on document (detail { name }) once the theme is applied, which the title bar listens for.
   setTheme: (name, overrides) => {
     setTheme(name, overrides);
     redrawDiagrams();

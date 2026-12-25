@@ -54,7 +54,11 @@ which sends a new request for each live block whose text passes `shouldRender` a
 `currentMermaidTheme()` (a block with a request in flight is redrawn when that reply comes back with an old theme). A
 redraw keeps the old picture and the `drawn` class until the new SVG arrives (no `Drawing diagram…` hint), and the
 swap keeps the `.current-region` scroll top. Light and cream both draw with `default`, so a switch between them sends
-nothing. Test hooks: `svgDataUrl` and `mermaidViewTest(node, view, getPos)` (`MermaidViewBundleTests`).
+nothing. Job 934: once `data-theme` and a custom theme's adopted sheet are applied (before that redraw), every
+`setTheme(name, overrides)` call, also one that changes only the overrides, dispatches
+`new CustomEvent("context-theme", { detail: { name } })` on `document`, with `name` as passed and no overrides; a host
+without `document.dispatchEvent` or `CustomEvent` gets no event and nothing throws. The Windows title bar script
+listens for it (docs/desktop-pages.md). Test hooks: `svgDataUrl` and `mermaidViewTest(node, view, getPos)` (`MermaidViewBundleTests`).
 Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` is typed first; the key runs
 `editorKeys`, then `baseKeymap`) and `typedAtMarkdown` (`⟦ ⟧` mark the selection, a lone `⟦` the caret),
 `changedCodeBlocksJson`, `tokensJson`, `languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a
