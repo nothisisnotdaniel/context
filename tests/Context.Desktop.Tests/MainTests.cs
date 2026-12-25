@@ -5897,10 +5897,11 @@ public sealed class MainTests : IDisposable
         Assert.True(File.Exists(Path.Combine(data.Root, "items", "12.md")));
     }
 
-    // 660 AC-7: with no source that has an Open button, the grey status line says so.
+    // 660 AC-7: with no source that has an Open button, the grey status line says so (932 AC-7: also with only a
+    // text source).
     [Theory]
     [InlineData("# Plan\n")]
-    [InlineData("# Plan\n\nsource:: see ticket\nsource:: mail: Anna, 2026-11-02 09:15\n")]
+    [InlineData("# Plan\n\nsource:: see ticket\n")]
     public async Task SourceKey_NoOpenableSource_GreyLine(string text)
     {
         data.WriteNote("Plan", text);
@@ -5913,6 +5914,62 @@ public sealed class MainTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal("This note has no source to open.", cut.Find(".main-status").TextContent), Wait);
         Assert.True(cut.Find(".main-status").ClassList.Contains("grey"));
         Assert.Empty(data.UrlLauncher.Opened);
+        Assert.Empty(data.Outlook.OpenCalls);
+    }
+
+    // 932 AC-2, AC-6: with Outlook off, a note whose only openable-kind source is a mail gives the grey
+    // Outlook-off line, and nothing opens.
+    [Theory]
+    [InlineData("# Plan\n\nsource:: mail: Anna, 2026-11-02 09:15\n")]
+    [InlineData("# Plan\n\nsource:: see ticket\nsource:: mail: Anna, 2026-11-02 09:15\n")]
+    public async Task SourceKey_MailOnly_OutlookOff_OutlookOffLine(string text)
+    {
+        data.WriteNote("Plan", text);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "o", CtrlKey = true, ShiftKey = true });
+
+        cut.WaitForAssertion(
+            () => Assert.Equal("Turn on Outlook in Settings to open mail.", cut.Find(".main-status").TextContent),
+            Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("grey"));
+        Assert.Empty(data.Outlook.OpenCalls);
+        Assert.Empty(data.UrlLauncher.Opened);
+    }
+
+    // 932 AC-2, AC-7: with Outlook on, the key opens the mail as before and never shows the Outlook-off line.
+    [Fact]
+    public async Task SourceKey_MailOnly_OutlookOn_OpensMail()
+    {
+        data.WriteNote("Plan", "# Plan\n\nsource:: mail: Anna, 2026-11-02 09:15\n");
+        new SettingsStore(data.Root).SaveOutlook(true);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "o", CtrlKey = true, ShiftKey = true });
+
+        Assert.Single(data.Outlook.OpenCalls);
+        Assert.DoesNotContain(
+            cut.FindAll(".main-status"),
+            s => s.TextContent.Contains("Turn on Outlook in Settings to open mail.", StringComparison.Ordinal));
+    }
+
+    // 932 AC-7: with Outlook off, a note with a mail and a link still opens the link.
+    [Fact]
+    public async Task SourceKey_MailAndLink_OutlookOff_OpensLink()
+    {
+        data.WriteNote("Plan", "# Plan\n\nsource:: mail: Anna, 2026-11-02 09:15\nsource:: https://ex.com/a\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "o", CtrlKey = true, ShiftKey = true });
+
+        Uri uri = Assert.Single(data.UrlLauncher.Opened);
+        Assert.Equal("https://ex.com/a", uri.OriginalString);
         Assert.Empty(data.Outlook.OpenCalls);
     }
 

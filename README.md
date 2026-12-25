@@ -339,9 +339,11 @@ On Windows with classic Outlook, the desktop app can show the day's Outlook appo
 `calendar/*.ics` and the Exchange calendar. Turn it on in Settings, under *Outlook*: `Read calendar from Outlook`. It
 is off by default and stored as `"outlook":{"enabled":true}` in `settings.json`. Context reads the Outlook that is
 already running, with the profile you are signed in with: no app registration, no token, and it never starts Outlook,
-never changes anything in it and stores nothing from it on disk. For appointments it reads only the default Calendar
-(title, location, start, end, all day), at most every five minutes. Outlook may ask whether Context may access it; if you deny it, the
-appointments panel shows `Can't read Outlook (access denied).`. With Outlook closed it shows `Outlook isn't running.
+never changes anything in it and stores nothing from it on disk, except today's appointments in the morning briefing
+(`briefings/<day>.md`). For appointments it reads only the default Calendar (title, location, start, end, all day),
+at most every five minutes. Outlook may ask whether Context may access it. The morning briefing saves today's
+appointments in a file in the briefings folder. If you deny Outlook access, the appointments panel shows `Can't read
+Outlook (access denied).`. With Outlook closed it shows `Outlook isn't running.
 Start it to see its appointments.`. The new Outlook and other systems can't be read; the section says so, and a
 calendar link works instead. The command-line tool doesn't read Outlook.
 

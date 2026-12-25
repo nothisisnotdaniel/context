@@ -308,3 +308,5 @@ action queue up to 10 s once per day), and passes `OutlookStatusLine.Text(status
 Start it to see its appointments.`, `- Can't read Outlook (timed out).`. Outlook off (no setting, `NotInstalled`,
 `Unsupported`) asks nothing and writes the same page as before. So with Outlook on, its appointment titles,
 locations and times are stored on disk in `briefings/<day>.md`. The daily note and the standup pass no Outlook data.
+The Settings hint under the Outlook checkbox says so (job 932): `The morning briefing saves today's appointments in a
+file in the briefings folder.`

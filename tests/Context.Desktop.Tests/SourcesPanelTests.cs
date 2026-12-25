@@ -104,6 +104,39 @@ public sealed class SourcesPanelTests : IDisposable
         Assert.Empty(cut.FindAll(".source-row"));
     }
 
+    // 932 AC-8: the unreadable view has no mail, and a sensitive or missing note never asks to turn on Outlook.
+    [Fact]
+    public async Task MailNeedsOutlook_SensitiveOrUnreadable_False()
+    {
+        Assert.False(SourcesView.Unreadable.HasMail);
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteSensitive("Secret", "# Secret\n\nsource:: mail: Anna, 2026-11-02 09:15\n");
+
+        IRenderedComponent<SourcesPanel> secret = await Render("Secret", sensitive: true);
+        IRenderedComponent<SourcesPanel> gone = await Render("Gone");
+
+        Assert.False(secret.Instance.MailNeedsOutlook);
+        Assert.False(gone.Instance.MailNeedsOutlook);
+    }
+
+    // 932 AC-6, AC-7: a mail with Outlook off needs Outlook; with Outlook on, or without a mail, it doesn't.
+    [Theory]
+    [InlineData("# Plan\n\nsource:: mail: Anna, 2026-11-02 09:15\n", false, true)]
+    [InlineData("# Plan\n\nsource:: mail: Anna, 2026-11-02 09:15\n", true, false)]
+    [InlineData("# Plan\n\nsource:: see ticket\n", false, false)]
+    public async Task MailNeedsOutlook_FollowsMailAndOutlook(string text, bool outlookOn, bool expected)
+    {
+        data.WriteNote("Plan", text);
+        if (outlookOn)
+        {
+            OutlookOn();
+        }
+
+        IRenderedComponent<SourcesPanel> cut = await Render("Plan");
+
+        Assert.Equal(expected, cut.Instance.MailNeedsOutlook);
+    }
+
     // Scope: at most 20 rows, then a grey "+N more".
     [Fact]
     public async Task Render_ManySources_TwentyRowsAndMore()
