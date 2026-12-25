@@ -236,6 +236,126 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
             bundle.Call("inlineNodes", "`#x [[y]] @[w]`\n\n```\n#z @[v]\n```\n"));
     }
 
+    // 943 AC-3: lowerInvariant gives C#'s char.ToLowerInvariant for every BMP code point (lone surrogates as
+    // themselves), U+0130 included, in one Jint call.
+    [Fact]
+    public void LowerInvariant_EveryBmpCodePoint_MatchesCSharp()
+    {
+        string json = bundle.Json(
+            "(function () { var r = []; for (var c = 0; c < 0x10000; c++) { var l = ContextEditor.lowerInvariant("
+                + "String.fromCharCode(c)); r.push(l.length === 1 ? l.charCodeAt(0) : -1); } return r; })()");
+        int[] editor = JsonSerializer.Deserialize<int[]>(json)!;
+
+        Assert.Equal(0x10000, editor.Length);
+        List<string> differ = [];
+        for (int c = 0; c < 0x10000; c++)
+        {
+            int expected = char.ToLowerInvariant((char)c);
+            if (editor[c] != expected)
+            {
+                differ.Add($"U+{c:X4}: {editor[c]:X4} != {expected:X4}");
+            }
+        }
+
+        Assert.Empty(differ);
+        Assert.Equal(0x130, editor[0x130]);
+    }
+
+    // 943 AC-11: an astral letter is lowered as C#'s string.ToLowerInvariant does (U+10400 gives U+10428), and the
+    // editor's tag for #\u0130stanbul and #[\u0130stanbul x] equals TagParser.Parse's, U+0130 kept.
+    [Fact]
+    public void LowerInvariant_AstralAndDottedI_MatchCSharp()
+    {
+        const string Text = "\U00010400X\u0130\u03A3";
+        Assert.Equal(Text.ToLowerInvariant(), JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.lowerInvariant({Js(Text)})")));
+        Assert.Equal("\U00010428", JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.lowerInvariant({Js("\U00010400")})")));
+
+        const string Markdown = "#\u0130STANBUL #[\u0130stanbul X]";
+        using JsonDocument nodes = JsonDocument.Parse(bundle.Call("inlineNodes", Markdown));
+        string[] tags = nodes.RootElement.GetProperty("tags").EnumerateArray().Select(t => t.GetString()!).ToArray();
+        Assert.Equal(TagParser.Parse(Markdown).ToArray(), tags);
+        Assert.Equal(["\u0130stanbul", "\u0130stanbul x"], tags);
+    }
+
+    // 943 AC-4: mentions that differ only in casing, U+0130 too, are one entry in the editor as in PersonParser.
+    [Theory]
+    [InlineData("@[\u0130X] @[\u0130x]")]
+    [InlineData("@[ann] @[ANN]")]
+    [InlineData("@[Anna Schmidt] @[anna schmidt]")]
+    public void Mentions_CasingPairs_OneSpellingLikeCore(string markdown)
+    {
+        using JsonDocument nodes = JsonDocument.Parse(bundle.Call("inlineNodes", markdown));
+        string[] editor = nodes.RootElement.GetProperty("mentions").EnumerateArray().Select(t => t.GetString()!).ToArray();
+
+        Assert.Single(editor);
+        Assert.Equal(PersonParser.Parse(markdown).ToArray(), editor);
+    }
+
+    // 943 AC-5, AC-10: a [[..]], @[..] or #[..] that runs into a matched code span is no node in the editor and nothing
+    // in Core; with a lone backtick the link and the mention keep it as text, in both.
+    [Theory]
+    [InlineData("[[a `b]] c`", false)]
+    [InlineData("@[a `b] c`", false)]
+    [InlineData("#[a `b] c`", false)]
+    [InlineData("x [[a `b]] @[c] d` [[e]]", false)]
+    [InlineData("[[a `b]]", true)]
+    [InlineData("@[a `b]", true)]
+    public void InlineNodes_RunIntoCode_LikeCore(string markdown, bool lone)
+    {
+        using JsonDocument nodes = JsonDocument.Parse(bundle.Call("inlineNodes", markdown));
+        JsonElement root = nodes.RootElement;
+
+        Assert.Equal(TagParser.Parse(markdown).ToArray(), root.GetProperty("tags").EnumerateArray().Select(t => t.GetString()!).ToArray());
+        Assert.Equal(NoteLinkParser.Parse(markdown).ToArray(), root.GetProperty("links").EnumerateArray().Select(t => t.GetString()!).ToArray());
+        Assert.Equal(PersonParser.Parse(markdown).ToArray(), root.GetProperty("mentions").EnumerateArray().Select(t => t.GetString()!).ToArray());
+        using JsonDocument doc = JsonDocument.Parse(bundle.Call("docJson", markdown));
+        List<JsonElement> chips = Nodes(doc.RootElement).Where(n => Type(n) is "tag" or "noteLink" or "mention").ToList();
+        if (lone)
+        {
+            Assert.Single(chips);
+        }
+        else
+        {
+            Assert.DoesNotContain(chips, n => Type(n) is "tag" || n.GetProperty("attrs").ToString().Contains('`', StringComparison.Ordinal));
+            Assert.Equal(markdown.StartsWith('x') ? 1 : 0, chips.Count);
+        }
+    }
+
+    // 943 AC-8: the fence rule for both characters, unclosed fences included: the editor and the Core parsers agree.
+    [Theory]
+    [InlineData("#a\n\n~~~\n#in @[In] [[In]]\n```\n#in2\n~~~\n\n#out @[Out] [[Out]]\n")]
+    [InlineData("#a\n\n````\n#in @[In] [[In]]\n```\n#in2\n````\n\n#out @[Out] [[Out]]\n")]
+    [InlineData("#a\n\n~~~~\n#in\n~~~\n#in2\n~~~~~\n\n#out @[Out] [[Out]]\n")]
+    [InlineData("#a\n\n~~~js\n#in\n~~~js\n#in2\n~~~\n\n#out [[Out]]\n")]
+    [InlineData("#a\n\n```\n#in\n```js\n#in2\n```\n\n#out [[Out]]\n")]
+    [InlineData("#a\n\n~~~\n#in @[In] [[In]]\n```\n#in2\n")]
+    [InlineData("#a\n\n````\n#in\n```\n#in2 [[In]]\n")]
+    [InlineData("#a\n\n~~~~\n#in\n~~~\n@[In]\n")]
+    public void InlineNodes_FenceRule_LikeCore(string markdown)
+    {
+        using JsonDocument nodes = JsonDocument.Parse(bundle.Call("inlineNodes", markdown));
+        JsonElement root = nodes.RootElement;
+        string[] tags = root.GetProperty("tags").EnumerateArray().Select(t => t.GetString()!).ToArray();
+
+        Assert.Equal(TagParser.Parse(markdown).ToArray(), tags);
+        Assert.Equal(NoteLinkParser.Parse(markdown).ToArray(), root.GetProperty("links").EnumerateArray().Select(t => t.GetString()!).ToArray());
+        Assert.Equal(PersonParser.Parse(markdown).ToArray(), root.GetProperty("mentions").EnumerateArray().Select(t => t.GetString()!).ToArray());
+        Assert.DoesNotContain(tags, t => t.StartsWith("in", StringComparison.Ordinal));
+        Assert.Contains("a", tags);
+    }
+
+    // 943: the code-in-inline fixture holds every case above, so InlineNodes_MatchCoreParsers compares them; Core finds
+    // only the text outside the blocks and spans.
+    [Fact]
+    public void CodeInInline_Fixture_FindsOnlyTheTextOutsideCode()
+    {
+        string markdown = Read("lossless/code-in-inline.md");
+
+        Assert.Equal(["before", "\u0130stanbul", "\u0130stanbul x", "after"], TagParser.Parse(markdown));
+        Assert.Equal(["A", "x `y", "\u0130", "i"], NoteLinkParser.Parse(markdown));
+        Assert.Equal(["Ann", "x `y", "\u0130X"], PersonParser.Parse(markdown));
+    }
+
     // AC-3: raw HTML is parsed as literal text, never as an html node, and round-trips unchanged.
     [Theory]
     [InlineData("<script>alert(1)</script>\n")]

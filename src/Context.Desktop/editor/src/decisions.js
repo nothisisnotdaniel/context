@@ -58,21 +58,29 @@ function lines(markdown) {
 }
 
 // TagParser.IndexedLinesOutsideFences: split on "\n", every trailing "\r" dropped, fence lines and their insides left out.
+// Job 943: a fence opens on 3 or more "`" or "~" after leading whitespace and closes only on a line whose trimmed text
+// is a run of that character at least as long; an unclosed fence runs to the end.
 function linesOutsideFences(markdown) {
   const found = [];
-  let inFence = false;
+  let fence = "";
   let start = 0;
   for (const raw of markdown.split("\n")) {
     const lineStart = start;
     start += raw.length + 1;
     const line = raw.replace(/\r+$/, "");
-    if (isFence(line)) {
-      inFence = !inFence;
+    if (fence !== "") {
+      const trimmed = netTrimEnd(netTrimStart(line));
+      if (trimmed.length >= fence.length && [...trimmed].every(c => c === fence[0])) {
+        fence = "";
+      }
       continue;
     }
-    if (!inFence) {
-      found.push({ start: lineStart, line });
+    const opener = /^(`{3,}|~{3,})/.exec(netTrimStart(line));
+    if (opener !== null) {
+      fence = opener[1];
+      continue;
     }
+    found.push({ start: lineStart, line });
   }
   return found;
 }

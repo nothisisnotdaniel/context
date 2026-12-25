@@ -46,6 +46,16 @@ public sealed class TodoNotationTests
         Assert.Equal(after, TodoNotation.ToGlobal(before));
     }
 
+    // 943 AC-9: a "- [ ] fenced" line inside ~~~ is left as written, and a ``` line inside does not close the block.
+    [Fact]
+    public void ToGlobal_TildeFence_Kept()
+    {
+        string before = "- [ ] a\n~~~\n- [ ] fenced\n```\n- [ ] still\n~~~\n- [ ] b";
+        string after = "- GLATER a\n~~~\n- [ ] fenced\n```\n- [ ] still\n~~~\n- GLATER b";
+
+        Assert.Equal(after, TodoNotation.ToGlobal(before));
+    }
+
     // The bytes: a BOM stays; a file that is not strict UTF-8 comes back as it is.
     [Fact]
     public void ToGlobal_Bytes_BomKept_InvalidUnchanged()

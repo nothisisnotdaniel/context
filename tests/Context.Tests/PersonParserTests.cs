@@ -84,6 +84,44 @@ public sealed class PersonParserTests
         Assert.Equal(["Bob"], PersonParser.Parse("```\n@[Anna]\n```\n  ```js\n@[Carl]\n```\n@[Bob]\n"));
     }
 
+    // 943 AC-1, AC-8: a ~~~ block is skipped too, closed only by a ~~~ line at least as long; a ``` line inside is text.
+    [Theory]
+    [InlineData("~~~\n@[Anna]\n```\n@[Carl]\n~~~\n@[Bob]\n")]
+    [InlineData("~~~~\n@[Anna]\n~~~\n@[Carl]\n~~~~\n@[Bob]\n")]
+    [InlineData("````\n@[Anna]\n```\n@[Carl]\n````\n@[Bob]\n")]
+    [InlineData("~~~\n@[Anna]\n~~~js\n@[Carl]\n~~~\n@[Bob]\n")]
+    public void Parse_SkipsTildeFences(string markdown)
+    {
+        Assert.Equal(["Bob"], PersonParser.Parse(markdown));
+    }
+
+    // 943 AC-5: an @[..] that runs into a matched code span is no mention; the span is code, and a mention after it counts.
+    [Theory]
+    [InlineData("@[a `b] c`", new string[0])]
+    [InlineData("@[a `b] c` @[Bob]", new[] { "Bob" })]
+    [InlineData("@[a `b] @[Carl] c` @[Bob]", new[] { "Bob" })]
+    [InlineData("@[a ``b] c`` @[Bob]", new[] { "Bob" })]
+    public void Parse_MentionRunsIntoCode_NoMention(string markdown, string[] expected)
+    {
+        Assert.Equal(expected, PersonParser.Parse(markdown));
+        Assert.Equal(expected.Length, PersonParser.Segments(markdown).Count(s => s.IsMention));
+    }
+
+    // 943 AC-10: a backtick with no matching run is plain text: "@[a `b]" alone is the mention "a `b".
+    [Fact]
+    public void Parse_UnmatchedBacktick_IsPartOfTheName()
+    {
+        Assert.Equal(["a `b"], PersonParser.Parse("@[a `b]"));
+    }
+
+    // 943 AC-4: names that differ only in casing are one mention, U+0130 included; the first spelling is kept.
+    [Fact]
+    public void Parse_DottedCapitalI_DistinctIgnoringCase()
+    {
+        Assert.Equal(["\u0130X", "ann"], PersonParser.Parse("@[\u0130X] @[\u0130x] @[ann] @[ANN]"));
+        Assert.Equal("\u0130x", PersonParser.Key("\u0130X"));
+    }
+
     // 156 AC-1: distinct ignoring case, the first spelling kept.
     [Fact]
     public void Parse_DistinctIgnoringCase_FirstSpellingKept()

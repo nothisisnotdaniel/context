@@ -68,6 +68,62 @@ public sealed class TagParserTests
         Assert.Equal(["a"], TagParser.Parse("#a\n```\n#b\n#c"));
     }
 
+    // 943 AC-1, AC-8: ~~~ fences too; a fence closes only on a line that is a run of its own character at least as long
+    // as the opener, so a shorter run, the other character or an info string is fenced text; unclosed runs to the end.
+    [Theory]
+    [InlineData("#a\n~~~\n#in\n~~~\n#out")]
+    [InlineData("#a\n~~~\n#in\n```\n#in2\n~~~\n#out")]
+    [InlineData("#a\n~~~~\n#in\n~~~\n#in2\n~~~~\n#out")]
+    [InlineData("#a\n~~~\n#in\n~~~~~\n#out")]
+    [InlineData("#a\n````\n#in\n```\n#in2\n````\n#out")]
+    [InlineData("#a\n```\n#in\n`````\n#out")]
+    [InlineData("#a\n~~~\n#in\n~~~js\n#in2\n~~~\n#out")]
+    [InlineData("#a\n```\n#in\n```js\n#in2\n```\n#out")]
+    [InlineData("#a\n  ~~~ text\n#in\n  ~~~  \n#out")]
+    [InlineData("#a\r\n~~~\r\n#in\r\n~~~\r\n#out")]
+    [InlineData("#a\n~~\n#out")]
+    public void Parse_FenceRule_BothCharacters(string markdown)
+    {
+        Assert.Equal(["a", "out"], TagParser.Parse(markdown));
+    }
+
+    // 943 AC-8: text after an unclosed ~~~ or ```` fence stays fenced to the end.
+    [Theory]
+    [InlineData("#a\n~~~\n#in\n```\n#in2")]
+    [InlineData("#a\n~~~~\n#in\n~~~\n#in2")]
+    [InlineData("#a\n````\n#in\n```\n#in2")]
+    public void Parse_UnclosedFence_BothCharacters(string markdown)
+    {
+        Assert.Equal(["a"], TagParser.Parse(markdown));
+    }
+
+    // 943 AC-8: the line numbers of the lines outside fences still count every line.
+    [Fact]
+    public void NumberedLinesOutsideFences_TildeFence_KeepsNumbers()
+    {
+        Assert.Equal(
+            [(1, "a"), (6, "b")],
+            TagParser.NumberedLinesOutsideFences("a\n~~~\nx\n```\n~~~\nb").ToList());
+    }
+
+    // 943 AC-5: a #[..] that runs into a matched code span is no tag, and that span is code (its text no tag); the tags
+    // after it still count.
+    [Theory]
+    [InlineData("#[a `b] c` #real")]
+    [InlineData("#[a `b] #x c` #real")]
+    [InlineData("#[a ``b] c`` #[real]")]
+    public void Parse_BracketTagRunsIntoCode_NoTag(string markdown)
+    {
+        Assert.Equal(["real"], TagParser.Parse(markdown));
+    }
+
+    // 943 AC-11: a tag keeps U+0130 (C#'s invariant lower case of it is itself) and lower-cases the rest.
+    [Fact]
+    public void Parse_DottedCapitalI_Kept()
+    {
+        Assert.Equal(["\u0130stanbul", "\u0130stanbul x"], TagParser.Parse("#\u0130STANBUL #[\u0130stanbul X]"));
+    }
+
     // AC-2
     [Theory]
     [InlineData("see `#code` and #real", "real")]

@@ -338,8 +338,11 @@ internal sealed class TagIndex
     /// 24: the sub-bullets under an open note todo (job 675, <c>note_todo_children</c>).
     /// 25: a mention with an invisible character (<see cref="SafeText.IsInvisible"/>) is no mention (job 897,
     /// <c>note_people</c>).
+    /// 26: <c>~~~</c> fences, closed only by a run of the same character at least as long as the opener, are skipped by
+    /// every parser on <see cref="TagParser.LinesOutsideFences"/>, and a <c>@[..]</c> mention or <c>#[..]</c> tag that
+    /// runs into a code span is none (job 943, <c>note_tags</c>, <c>note_people</c>, <c>note_links</c> and the rest).
     /// </summary>
-    public const int ParserVersion = 25;
+    public const int ParserVersion = 26;
 
     /// <summary>
     /// How long opening <c>context.db</c> and starting <see cref="Sync"/>'s write transaction wait while another

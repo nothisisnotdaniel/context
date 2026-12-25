@@ -98,7 +98,7 @@ public sealed class BoardViewTests : IDisposable
     public void TagParser_IsUnchanged()
     {
         Assert.Equal(["status"], TagParser.Parse("#status/doing"));
-        Assert.Equal(25, TagIndex.ParserVersion);
+        Assert.Equal(26, TagIndex.ParserVersion);
     }
 
     // AC-3: a note card's column is its first token outside fences, code spans and open todo lines.
@@ -114,6 +114,18 @@ public sealed class BoardViewTests : IDisposable
         Assert.Null(card.Todo);
         Assert.Equal(Columns, card.Columns);
         Assert.Equal(nameof(BoardCard), card.ToString());
+    }
+
+    // 943 AC-9: a column line inside a ~~~ block is skipped too; the first one after it counts.
+    [Fact]
+    public void Build_NoteCard_SkipsTildeFences()
+    {
+        Write("Plan", "# Plan #launch\n~~~\n#status/done\n```\n#status/todo\n~~~\nend #status/doing\n");
+
+        BoardCard card = Card("Plan");
+
+        Assert.Equal("doing", card.Column);
+        Assert.Equal(7, card.StatusLine);
     }
 
     // AC-3: an open todo whose text has the tag is a card, its column from its own text; a todo without the tag is not.

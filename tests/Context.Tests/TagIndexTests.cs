@@ -389,7 +389,7 @@ public sealed class TagIndexTests : IDisposable
         index.Sync(store);
 
         Assert.Equal(TagIndex.ParserVersion, UserVersion());
-        Assert.Equal(25, TagIndex.ParserVersion);
+        Assert.Equal(26, TagIndex.ParserVersion);
     }
 
     // 024 AC-6
@@ -438,13 +438,66 @@ public sealed class TagIndexTests : IDisposable
         using (SqliteConnection connection = Open())
         {
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "PRAGMA user_version = 25";
+            command.CommandText = "PRAGMA user_version = 27";
             command.ExecuteNonQuery();
         }
 
         index.Sync(store);
 
+        Assert.Equal(27, UserVersion());
+    }
+
+    // 943 AC-1: nothing inside a ~~~ block is indexed: no tag, person or link row; a ``` line inside does not close it,
+    // and the text after the closing ~~~ counts.
+    [Fact]
+    public void Sync_TildeFence_IndexesNothingInside()
+    {
+        WriteNote("A", "~~~\n#t @[Ann] [[B]]\n```\n#t2 @[Bo] [[C]]\n~~~\n#after");
+        WriteNote("B", "b");
+        WriteNote("C", "c");
+        index.Sync(store);
+
+        Assert.Equal([("A", "after")], Rows());
+        Assert.Empty(PeopleRows());
+        Assert.Empty(LinkRows());
+    }
+
+    // 943 AC-4: mentions that differ only in casing, U+0130 too, are one note_people key with the first spelling.
+    [Fact]
+    public void Sync_MentionCasing_OneKey()
+    {
+        WriteNote("A", "@[\u0130X] @[\u0130x] @[ann] @[ANN]");
+        index.Sync(store);
+
+        Assert.Equal([("A", "ann", "ann"), ("A", "\u0130x", "\u0130X")], PeopleRows());
+    }
+
+    // 943 AC-6: the parser version is 26, and an index at 25 holding rows from a ~~~ block and an "@[a `b] c`" mention
+    // re-parses the unchanged note on the next Sync, which drops them.
+    [Fact]
+    public void Sync_Version25Database_ReparsesFencesAndSpans()
+    {
+        Assert.Equal(26, TagIndex.ParserVersion);
+        WriteNoteAt("A", "~~~\n#inside\n~~~\n@[a `b] c` #after\n", Day1);
+        index.Sync(store);
+        Assert.Equal([("A", "after")], Rows());
+        Assert.Empty(PeopleRows());
+        using (SqliteConnection connection = Open())
+        {
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO note_tags(note, tag) VALUES('A', 'inside'); "
+                + "INSERT INTO note_people(note, person, spelling) VALUES('A', 'a `b', 'a `b'); "
+                + "PRAGMA user_version = 25;";
+            command.ExecuteNonQuery();
+        }
+
         Assert.Equal(25, UserVersion());
+
+        index.Sync(store);
+
+        Assert.Equal(26, UserVersion());
+        Assert.Equal([("A", "after")], Rows());
+        Assert.Empty(PeopleRows());
     }
 
     // 048 AC-4: the old constructor means a tag link only.
@@ -847,7 +900,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(25, TagIndex.ParserVersion);
+        Assert.Equal(26, TagIndex.ParserVersion);
         Assert.Equal(TagIndex.ParserVersion, UserVersion());
         Assert.Equal(["A", "Beta"], NoteRows());
         Assert.Equal([("A", "work"), ("Beta", "home")], Rows());
@@ -972,7 +1025,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(25, UserVersion());
+        Assert.Equal(26, UserVersion());
         Assert.Equal([("A", "anna schmidt", "Anna Schmidt"), ("B", "anna schmidt", "Anna Schmidt")], PeopleRows());
         Assert.Equal(["A", "B"], index.NotesMentioning("Schmidt, Anna"));
         Assert.Equal(["Anna Schmidt|2"], index.People().Select(Describe));
@@ -1109,7 +1162,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(25, UserVersion());
+        Assert.Equal(26, UserVersion());
         Assert.Equal([("Anna", "[[ACME]]"), ("Anna", "Beta GmbH")], index.AttributeValues("affiliation"));
     }
 
@@ -1326,7 +1379,7 @@ public sealed class TagIndexTests : IDisposable
         Assert.Equal(["Anna|1", "AS|1"], index.People().Select(Describe));
         Assert.Empty(index.NotesMentioning("Anna Schmidt"));
         Assert.Equal(TagIndex.ParserVersion, UserVersion());
-        Assert.Equal(25, TagIndex.ParserVersion);
+        Assert.Equal(26, TagIndex.ParserVersion);
     }
 
     // 170 ----------------------------------------------------------------------------------------
@@ -1595,7 +1648,7 @@ public sealed class TagIndexTests : IDisposable
     [Fact]
     public void Sync_Version17Database_AddsPrefix_Reparses()
     {
-        Assert.Equal(25, TagIndex.ParserVersion);
+        Assert.Equal(26, TagIndex.ParserVersion);
         WriteDecisionFolder();
         WriteNoteAt("Plan", "!d ab12-5 new", Day1);
         index.Sync(store);
@@ -2065,7 +2118,7 @@ public sealed class TagIndexTests : IDisposable
         index.Sync(store);
 
         Assert.Equal(["Plan|2|-|b|- GLATER b"], index.NoteTodos().Select(Describe));
-        Assert.Equal(25, UserVersion());
+        Assert.Equal(26, UserVersion());
     }
 
     // 253 AC-3: a sensitive .ctxs note never has topic rows.
@@ -2140,7 +2193,7 @@ public sealed class TagIndexTests : IDisposable
         index.Sync(store);
 
         Assert.Equal(["Plan|1|2026-12-01|review:2026-12-01"], ReviewRows(index));
-        Assert.Equal(25, UserVersion());
+        Assert.Equal(26, UserVersion());
     }
 
     // 256 AC-2, AC-9: a sensitive .ctxs note never has a review row.
@@ -2667,7 +2720,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(25, UserVersion());
+        Assert.Equal(26, UserVersion());
         (List<(long Row, string Note)> text, List<(long Row, string Note)> map) = TextRowIds();
         Assert.Equal(["A", "B"], text.Select(r => r.Note).Order(StringComparer.Ordinal));
         Assert.Equal(text, map);
@@ -2718,11 +2771,11 @@ public sealed class TagIndexTests : IDisposable
         Assert.Equal(0, Count("SELECT COUNT(*) FROM note_glossary WHERE note IN ('A', 'Secret')"));
     }
 
-    // 380 AC-2: an index at version 18 (no note_glossary rows yet) re-parses every unchanged note once and ends at the current version (25 since job 897).
+    // 380 AC-2: an index at version 18 (no note_glossary rows yet) re-parses every unchanged note once and ends at the current version (26 since job 943).
     [Fact]
     public void Glossary_Version18Database_ReparsesOnce_EndsAtCurrentVersion()
     {
-        Assert.Equal(25, TagIndex.ParserVersion);
+        Assert.Equal(26, TagIndex.ParserVersion);
         WriteNoteAt("A", "API:: first\n", Day1);
         index.Sync(store);
         using (SqliteConnection connection = Open())
@@ -2734,7 +2787,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(25, UserVersion());
+        Assert.Equal(26, UserVersion());
         Assert.Equal(["A|0|API|API|first"], GlossaryRows());
         using (SqliteConnection connection = Open())
         {
@@ -2768,7 +2821,7 @@ public sealed class TagIndexTests : IDisposable
     [Fact]
     public void DoneTodos_Version20Database_ReparsesOnce_RowsFollowTheNote()
     {
-        Assert.Equal(25, TagIndex.ParserVersion);
+        Assert.Equal(26, TagIndex.ParserVersion);
         WriteNoteAt("A", "- GDONE sent due:2026-12-01\n- GLATER open\n", Day1);
         WriteNoteAt("B", "- GDONE other\n", Day1);
         index.Sync(store);
@@ -2781,7 +2834,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(25, UserVersion());
+        Assert.Equal(26, UserVersion());
         Assert.Equal(["A|1|sent", "B|1|other"], DoneTodoRows());
 
         WriteNoteAt("A", "- GLATER sent due:2026-12-01\n- GLATER open\n", Day2);
@@ -2840,12 +2893,12 @@ public sealed class TagIndexTests : IDisposable
         Assert.Equal(["A:1:a|1=c"], TodosWithChildren());
     }
 
-    // 675 AC-5: the parser version is 25 (since job 897), and an index at 23 (made before children) is re-parsed
+    // 675 AC-5: the parser version is 26 (since job 943), and an index at 23 (made before children) is re-parsed
     // once, so an unchanged note's todo gains its children.
     [Fact]
     public void NoteTodoChildren_Version23Database_ReparsesOnce()
     {
-        Assert.Equal(25, TagIndex.ParserVersion);
+        Assert.Equal(26, TagIndex.ParserVersion);
         WriteNoteAt("A", "- GLATER a\n  - b\n", Day1);
         index.Sync(store);
         using (SqliteConnection connection = Open())
@@ -2857,7 +2910,7 @@ public sealed class TagIndexTests : IDisposable
 
         index.Sync(store);
 
-        Assert.Equal(25, UserVersion());
+        Assert.Equal(26, UserVersion());
         Assert.Equal(["A:1:a|1=b"], TodosWithChildren());
     }
 

@@ -69,6 +69,20 @@ public sealed class EditorDecisionBundleTests : IClassFixture<EditorBundle>
             bundle.Call("decisionReferences", markdown));
     }
 
+    // 943 AC-8: decisions.js's linesOutsideFences follows the shared fence rule (~~~, at least as long), so its
+    // references stay DecisionParser.References.
+    [Theory]
+    [InlineData("#!d1 ~~~\n~~~\n#!d2\n```\n#!d3\n~~~\n#!d4")]
+    [InlineData("#!d1\n````\n#!d2\n```\n#!d3\n````\n#!d4")]
+    [InlineData("#!d1\n~~~~\n#!d2\n~~~\n#!d3")]
+    public void References_TildeFences_MatchCoreParser(string markdown)
+    {
+        Assert.Equal(
+            JsonSerializer.Serialize(DecisionParser.References(markdown).Select(r => r.Text)),
+            bundle.Call("decisionReferences", markdown));
+        Assert.DoesNotContain("2", DecisionParser.References(markdown).Select(r => r.Text));
+    }
+
     // AC-3, AC-4: applyDecisionEditsText replays DecisionNumbers.Apply's edits (tokens and the folder line) onto the
     // same text exactly.
     [Theory]
