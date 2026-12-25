@@ -2712,8 +2712,8 @@ internal sealed class DesktopActions
     /// Stores the Azure DevOps token in the key store (job 992, replacing an earlier one), bound to the URL now in the
     /// setting (<see cref="DevOpsTokenEntry"/>, so it is never sent to another organization), and clears the lookup's
     /// cache. No valid URL in the setting is Refused with <see cref="DevOpsTokenNoUrlText"/>, an unreadable
-    /// <c>settings.json</c> with <see cref="DevOpsTokenSettingsUnreadableText"/>; nothing is written then. A token of 0 or more than <see cref="MaxDevOpsTokenLength"/> characters, or with whitespace or a control
-    /// character, is Refused with <see cref="DevOpsTokenRefusedText"/> (never echoing it); no store gives
+    /// <c>settings.json</c> with <see cref="DevOpsTokenSettingsUnreadableText"/>; nothing is written then. A token of 0
+    /// or more than <see cref="MaxDevOpsTokenLength"/> characters, or with whitespace or a control character, is Refused with <see cref="DevOpsTokenRefusedText"/> (never echoing it); no store gives
     /// <see cref="DevOpsNoKeyStoreText"/>, a store that refuses writes in this run <see cref="DevOpsSharedHostText"/>, a
     /// failed write <see cref="DevOpsTokenNotSavedText"/>. The token is never written to a file or a log.
     /// </summary>

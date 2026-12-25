@@ -575,8 +575,9 @@ setting is on, the page starts a load it does not await (own `CancellationTokenS
 newer open or a closed page drops the result): grey `Loading Azure DevOps status…`, then at the top of the page
 `div.devops-status` with the title (`span.devops-title.cut`, full text in `title`), the state and the assignee (grey,
 `Unassigned` when none), all through `DesktopText.OneLine`; or one grey `p.devops-status` saying why, with no
-`role=status` (`DesktopText.DevOpsFailureText`: no token, a token for another URL, no key store, unreadable token, 5 s timeout, 401/403
-refused, 404 `Azure DevOps has no work item #<n>.`, a bad stored URL, anything else `Can't read the status from
+`role=status` (`DesktopText.DevOpsFailureText`: no token, a token for another URL,
+no key store, unreadable token, 5 s
+timeout, 401/403 refused, 404 `Azure DevOps has no work item #<n>.`, a bad stored URL, anything else `Can't read the status from
 Azure DevOps.`); with the setting off nothing shows, no key store is read and nothing is sent.
 `DesktopState.DevOpsStatus(item, token)` (also for #790's hover) reads the setting first, then
 `DevOpsLookup.LookupAsync`: a found item kept 5 minutes per (URL, item) on the clock (failures never kept), lookups
