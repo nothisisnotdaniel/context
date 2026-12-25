@@ -578,6 +578,36 @@ public sealed class DevOpsStatusTests : IDisposable
         Assert.Contains("dev.azure.com", section, StringComparison.Ordinal);
     }
 
+    // AC-8 (round 2): the Settings URL and token rows are laid out like the Context Pro row: a wrapping flex row, a
+    // growing field, accent-filled save buttons; the Settings state lines don't share the item page's devops-state.
+    [Fact]
+    public async Task Settings_Rows_StyledLikeTheProRow()
+    {
+        string css = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+        string Rule(string selector)
+        {
+            int at = css.IndexOf(selector + " {", StringComparison.Ordinal);
+            Assert.True(at >= 0, selector);
+            return css[at..css.IndexOf('}', at)];
+        }
+
+        Assert.Contains("display: flex;", Rule(".devops-token-entry"), StringComparison.Ordinal);
+        Assert.Contains("flex-wrap: wrap;", Rule(".devops-token-entry"), StringComparison.Ordinal);
+        Assert.Contains(".devops-url-entry,", css, StringComparison.Ordinal);
+        Assert.Contains("flex: 1 1 240px;", Rule(".devops-token-entry .devops-token"), StringComparison.Ordinal);
+        Assert.Contains(".devops-url-entry .devops-url,", css, StringComparison.Ordinal);
+        Assert.Contains("var(--accent-strong)", Rule(".devops-token-entry .devops-token-save"), StringComparison.Ordinal);
+        Assert.Contains(".devops-url-entry .devops-url-save,", css, StringComparison.Ordinal);
+        Assert.Contains("flex: none;", Rule(".devops-token-entry .devops-token-remove"), StringComparison.Ordinal);
+
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        Assert.Single(cut.FindAll("div.devops-url-entry input.devops-url"));
+        Assert.Single(cut.FindAll("div.devops-url-entry button.devops-url-save"));
+        Assert.Single(cut.FindAll("div.devops-token-entry input.devops-token"));
+        Assert.Single(cut.FindAll("div.devops-token-entry button.devops-token-save"));
+        Assert.Empty(cut.FindAll(".devops-state"));
+    }
+
     private async Task<IRenderedComponent<SettingsPanel>> Show()
     {
         data.CreateState();

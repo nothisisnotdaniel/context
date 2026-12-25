@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -28,9 +27,11 @@ internal static class DevOpsUrl
     /// segment, and with at most one trailing <c>/</c>. <paramref name="url"/> is then the address without the trailing
     /// <c>/</c> and with the host in lower case; otherwise it is <c>null</c>.
     /// </summary>
-    public static bool TryParse(string? text, [NotNullWhen(true)] out Uri? url)
+    public static bool TryParse(string? text, out Uri url)
     {
-        url = null;
+        // Null on every false path; a true return always sets it (no nullable attribute, so Core names no
+        // diagnostics namespace, as CLAUDE.md's Launcher rule asks).
+        url = null!;
         if (string.IsNullOrEmpty(text)
             || text.Length > MaxLength
             || !text.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase)

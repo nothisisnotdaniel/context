@@ -4326,6 +4326,33 @@ ul.search-pop-hits mark {
     flex: none;
 }
 
+/* Job 992: Settings' Azure DevOps URL and token rows, laid out like the Context Pro and repository rows: the field
+   grows, Save URL and Save token are filled with the accent, Remove token keeps its size. */
+.devops-url-entry,
+.devops-token-entry {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.devops-url-entry .devops-url,
+.devops-token-entry .devops-token {
+    flex: 1 1 240px;
+    min-width: 0;
+}
+
+.devops-url-entry .devops-url-save,
+.devops-token-entry .devops-token-save {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    flex: none;
+}
+
+.devops-token-entry .devops-token-remove {
+    flex: none;
+}
+
 .pro-locked-hint {
     display: flex;
     gap: 8px;

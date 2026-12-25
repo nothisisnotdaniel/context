@@ -320,13 +320,13 @@
     <h3>Azure DevOps</h3>
     @if (devOpsSetting is not { } devOpsShown)
     {
-        <p class="devops-state grey">Loading…</p>
+        <p class="devops-setting-state grey">Loading…</p>
     }
     else
     {
         @if (devOpsShown.SettingsUnreadable)
         {
-            <p class="devops-state red">Can't read settings.json.</p>
+            <p class="devops-setting-state red">Can't read settings.json.</p>
         }
         <label class="devops-line" @key="@("devops-enabled-" + devOpsKey)">
             <input type="checkbox" class="devops-enabled" checked="@devOpsShown.Enabled" disabled="@busy"
