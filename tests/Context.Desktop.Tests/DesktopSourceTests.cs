@@ -2044,6 +2044,23 @@ public sealed class DesktopSourceTests
         Assert.True(found.Length == 0, "titlebar.js uses: " + string.Join(", ", found));
     }
 
+    // 934 AC-5, AC-6: titlebar.js follows theme changes through the editor's context-theme event, still listens for
+    // the OS colour scheme and data-theme, and never names ContextEditor, so it neither replaces nor wraps it.
+    [Fact]
+    public void TitleBarScript_FollowsTheThemeEventAndLeavesContextEditorAlone()
+    {
+        string text = File.ReadAllText(
+            Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "titlebar", "titlebar.js"));
+
+        Assert.Contains("document.addEventListener('context-theme', schedule)", text, StringComparison.Ordinal);
+        Assert.Contains("addEventListener('context-theme'", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("ContextEditor", text, StringComparison.Ordinal);
+        Assert.Contains(
+            "window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', schedule)", text,
+            StringComparison.Ordinal);
+        Assert.Contains("attributeFilter: ['data-theme']", text, StringComparison.Ordinal);
+    }
+
     // 583: Main starts the title bar only through EditorInterop, and Program registers the Windows one only on Windows.
     [Fact]
     public void Program_RegistersTheWindowsTitleBarOnlyOnWindows()

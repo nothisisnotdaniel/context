@@ -1966,6 +1966,120 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("\"undefined\"", bundle.Json("typeof CSSStyleSheet"));
     }
 
+    // 934 AC-1, AC-2, AC-3: every setTheme call dispatches one "context-theme" event on document, detail { name } with
+    // no overrides, after data-theme and the adopted sheet are applied; also when only the overrides change.
+    [Fact]
+    public void SetTheme_DispatchesContextThemeEvent_AfterTheThemeIsApplied()
+    {
+        string json = bundle.Json("""
+            (() => {
+              const attrs = {};
+              const root = {
+                setAttribute(name, value) { attrs[name] = String(value); },
+                removeAttribute(name) { delete attrs[name]; },
+              };
+              class FakeSheet {
+                constructor() { this.text = null; }
+                replaceSync(text) { this.text = text; }
+              }
+              class FakeEvent {
+                constructor(type, init) { this.type = type; this.detail = init ? init.detail : undefined; }
+              }
+              const events = [];
+              const doc = {
+                documentElement: root,
+                adoptedStyleSheets: [],
+                dispatchEvent(event) {
+                  events.push({
+                    type: event.type,
+                    detail: event.detail,
+                    keys: Object.keys(event.detail),
+                    theme: Object.prototype.hasOwnProperty.call(attrs, "data-theme") ? attrs["data-theme"] : null,
+                    sheets: doc.adoptedStyleSheets.map((sheet) => sheet.text),
+                  });
+                  return true;
+                },
+              };
+              globalThis.document = doc;
+              globalThis.CSSStyleSheet = FakeSheet;
+              globalThis.CustomEvent = FakeEvent;
+              try {
+                const results = [];
+                results.push(ContextEditor.setTheme("light"));
+                results.push(ContextEditor.setTheme("dark", { colours: { accent: "#010203" } }));
+                results.push(ContextEditor.setTheme("dark", { colours: { accent: "#040506" } }));
+                results.push(ContextEditor.setTheme("system"));
+                return { events, undefinedResults: results.every((r) => r === undefined) };
+              } finally {
+                delete globalThis.document;
+                delete globalThis.CSSStyleSheet;
+                delete globalThis.CustomEvent;
+              }
+            })()
+            """);
+
+        using JsonDocument result = JsonDocument.Parse(json);
+        JsonElement[] events = result.RootElement.GetProperty("events").EnumerateArray().ToArray();
+        Assert.Equal(4, events.Length);
+        string[] names = ["light", "dark", "dark", "system"];
+        string?[] themes = ["light", "dark", "dark", null];
+        string[][] sheets =
+        [
+            [],
+            [":root[data-theme=\"dark\"] { --accent: #010203; }\n"],
+            [":root[data-theme=\"dark\"] { --accent: #040506; }\n"],
+            [],
+        ];
+        for (int i = 0; i < events.Length; i++)
+        {
+            Assert.Equal("context-theme", events[i].GetProperty("type").GetString());
+            Assert.Equal(names[i], events[i].GetProperty("detail").GetProperty("name").GetString());
+            Assert.Equal(["name"], events[i].GetProperty("keys").EnumerateArray().Select(e => e.GetString()!).ToArray());
+            JsonElement theme = events[i].GetProperty("theme");
+            Assert.Equal(themes[i], theme.ValueKind == JsonValueKind.Null ? null : theme.GetString());
+            Assert.Equal(sheets[i], events[i].GetProperty("sheets").EnumerateArray().Select(e => e.GetString()!).ToArray());
+        }
+
+        Assert.True(result.RootElement.GetProperty("undefinedResults").GetBoolean());
+        Assert.Equal("\"undefined\"", bundle.Json("typeof CustomEvent"));
+    }
+
+    // 934 AC-1, AC-4: setTheme returns undefined, doesn't throw and dispatches nothing in a document without
+    // dispatchEvent, a host without CustomEvent (dispatchEvent present) and a host without document.
+    [Fact]
+    public void SetTheme_HostWithoutEvents_DispatchesNothingAndDoesNotThrow()
+    {
+        string json = bundle.Json("""
+            (() => {
+              const root = { setAttribute() {}, removeAttribute() {} };
+              let made = 0;
+              class FakeEvent {
+                constructor() { made += 1; }
+              }
+              const dispatched = [];
+              const results = [];
+              try {
+                globalThis.document = { documentElement: root };
+                globalThis.CustomEvent = FakeEvent;
+                results.push(ContextEditor.setTheme("dark"));
+                delete globalThis.CustomEvent;
+                globalThis.document = { documentElement: root, dispatchEvent(event) { dispatched.push(event); return true; } };
+                results.push(ContextEditor.setTheme("dark"));
+                delete globalThis.document;
+                globalThis.CustomEvent = FakeEvent;
+                results.push(ContextEditor.setTheme("dark"));
+              } finally {
+                delete globalThis.document;
+                delete globalThis.CustomEvent;
+              }
+              return { results: results.map((r) => r === undefined), made, dispatched: dispatched.length };
+            })()
+            """);
+
+        Assert.Equal("{\"results\":[true,true,true],\"made\":0,\"dispatched\":0}", json);
+        Assert.Equal("\"undefined\"", bundle.Json("typeof document"));
+    }
+
     // 579 AC-10: themeCss gives System's overrides on :root:not([data-theme]) and nothing for a missing set.
     [Theory]
     [InlineData("\"system\", { colours: { panel: \"#0f0f0f\" } }", ":root:not([data-theme]) { --panel: #0f0f0f; }\n")]
