@@ -6,7 +6,7 @@ namespace Context.Tests;
 public sealed class DesktopSourceTests
 {
     private const string Csp =
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; "
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; "
         + "connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'";
 
     // 263 AC-7: the Mermaid renderer frame's own CSP: no network, its one script from its own folder, and the inline
