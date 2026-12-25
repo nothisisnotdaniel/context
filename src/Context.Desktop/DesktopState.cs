@@ -41,13 +41,18 @@ internal sealed class DesktopState
     private string? offeredItemPage;
     private ActionResult? offeredConversion;
 
-    // Guards the Outlook cache: one call per day (appointments), each with its start time.
+    // Guards the Outlook cache: one call per day (appointments), each with its start time, and the in-flight tracker.
     private readonly object outlookGate = new();
     private readonly object journalDayGate = new();
-    private OutlookCall<Appointment>? lastJournalDay;
     private int outlookOptOuts;
     private (DateOnly Day, OutlookCall<DateOnly> Call)? outlookHistory;
     private Dictionary<DateOnly, OutlookCall<Appointment>> outlookDays = new();
+    // Job 949: the last finished read of a day while a newer read of that day runs (shown by Build until it ends).
+    private Dictionary<DateOnly, OutlookCall<Appointment>> outlookShown = new();
+    // Job 949: the token of the one tracked Outlook read that runs (a day, journal-history or mail read), null when
+    // none runs; cleared inside the read's own task body. The follow-up refresh of the latest tracked read.
+    private object? outlookInFlight;
+    private Task outlookFollowUp = Task.CompletedTask;
 
     // The mail suggestions accepted or dismissed in this session (job 286); never written to disk.
     private readonly object mailGate = new();
@@ -272,6 +277,47 @@ internal sealed class DesktopState
 
     internal TaskScheduler OutlookScheduler { get; set; } = TaskScheduler.Default;
 
+    /// <summary>
+    /// Whether the one tracked Outlook read (a day, journal-history or Mail digest read, job 949) still runs, also
+    /// after its caller timed out. Cleared inside the read before its result is visible; <see cref="OpenMail"/> never
+    /// sets it.
+    /// </summary>
+    internal bool OutlookBusy
+    {
+        get
+        {
+            lock (outlookGate)
+            {
+                return outlookInFlight is not null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Completes once no tracked Outlook read runs and the follow-up refresh of the last one has finished (job 949);
+    /// tests await it, bounded, before they count calls or compare a snapshot. Never completes while a read hangs.
+    /// </summary>
+    internal async Task OutlookSettled()
+    {
+        while (true)
+        {
+            Task followUp;
+            lock (outlookGate)
+            {
+                followUp = outlookFollowUp;
+            }
+
+            await followUp.ConfigureAwait(false);
+            lock (outlookGate)
+            {
+                if (ReferenceEquals(followUp, outlookFollowUp) && outlookInFlight is null)
+                {
+                    return;
+                }
+            }
+        }
+    }
+
     /// <summary>The kept versions of the notes, with the same clock as this state.</summary>
     public NoteHistory HistoryStore { get; }
 
@@ -378,7 +424,9 @@ internal sealed class DesktopState
 
     /// <summary>
     /// Rebuilds the snapshot off the calling thread. While a refresh runs, another call returns the same task and
-    /// makes it build once more when done, so a burst of requests costs at most one extra run.
+    /// makes it build once more when done, so a burst of requests costs at most one extra run. The build never waits
+    /// for Outlook (job 949): it uses the day's last finished Outlook read and may start a missing one, whose end
+    /// calls this once more.
     /// </summary>
     public Task<DesktopSnapshot> Refresh()
     {
@@ -819,7 +867,8 @@ internal sealed class DesktopState
     /// <paramref name="receivedUtc"/> (job 660, <see cref="IOutlookSource.OpenMail"/>), on the calling thread, bounded by
     /// <see cref="OutlookTimeout"/>. Off and nothing asked when Outlook is off, also when it was turned off while the call
     /// waited; Found is true only when a mail was shown. A call that timed out keeps running, so a slow Outlook may still
-    /// show the mail later. Never cached and never throws.
+    /// show the mail later. Never cached and never throws. Outside the in-flight tracker (job 949): the user asked for
+    /// it, so it runs even while a tracked read hangs and never sets <see cref="OutlookBusy"/>.
     /// </summary>
     internal (OutlookStatus Status, bool Found) OpenMail(string sender, DateTime receivedUtc)
     {
@@ -1240,25 +1289,28 @@ internal sealed class DesktopState
         OutlookCall<DateOnly> call;
         lock (outlookGate)
         {
-            if (outlookHistory is { } pending && !pending.Call.Read.IsCompleted)
+            if (outlookHistory is { } pending && !pending.Call.Read.IsCompleted && pending.Day == day)
             {
-                // An earlier day's unfinished search cannot answer a new date or start another Outlook thread.
-                if (pending.Day != day)
-                {
-                    return (OutlookStatus.TimedOut, []);
-                }
                 call = pending.Call;
             }
             else
             {
-                call = Start(utcNow(), () => outlook.Oldest(day, calendar.Zone), consent);
+                // Job 949: any other running tracked read (an earlier day's search too) means TimedOut, no new thread.
+                OutlookCall<DateOnly>? started = StartTracked(utcNow(), () => outlook.Oldest(day, calendar.Zone), consent);
+                if (started is null)
+                {
+                    return (OutlookStatus.TimedOut, []);
+                }
+
+                call = started;
                 outlookHistory = (day, call);
             }
         }
         return Finish(call, consent);
     }
 
-    // A later journal, even on a different date, shares the outstanding-call limit until Outlook returns.
+    // A journal's day reads run one at a time and share the one in-flight tracker (job 949) with every other tracked
+    // read: while another read runs, a different day gives TimedOut until Outlook returns.
     private (OutlookStatus Status, IReadOnlyList<Appointment> Items) JournalOutlookDay(DateOnly day, Func<bool> consent)
     {
         lock (journalDayGate)
@@ -1282,8 +1334,9 @@ internal sealed class DesktopState
     }
 
     /// <summary>
-    /// Forgets every cached Outlook read, so the next read asks the source again. Called when the Outlook setting
-    /// changes.
+    /// Forgets every cached Outlook read (also the last finished ones <see cref="Refresh"/> shows), so the next read
+    /// asks the source again. Called when the Outlook setting changes. A tracked read that still runs stays tracked
+    /// (job 949): <see cref="OutlookBusy"/> stays true and no new read starts until it ends.
     /// </summary>
     public void ForgetOutlook(bool disabled)
     {
@@ -1294,6 +1347,7 @@ internal sealed class DesktopState
                 Interlocked.Increment(ref outlookOptOuts);
             }
             outlookDays = new Dictionary<DateOnly, OutlookCall<Appointment>>();
+            outlookShown = new Dictionary<DateOnly, OutlookCall<Appointment>>();
         }
     }
 
@@ -1543,7 +1597,9 @@ internal sealed class DesktopState
     /// <summary>
     /// Reads the Inbox mail of the last <see cref="MailDigestDays"/> days (at most <see cref="MailDigestMax"/>),
     /// bounded by <see cref="OutlookTimeout"/>, and returns its suggestions without those accepted or dismissed in
-    /// this session. With the digest off, nothing is asked. Off the calling thread, never cached, never throws.
+    /// this session. With the digest off, nothing is asked. Off the calling thread, never cached, never throws. A
+    /// tracked read (job 949): while another tracked read runs it gives TimedOut at once and asks nothing, and a read
+    /// that timed out keeps <see cref="OutlookBusy"/> true until the call ends.
     /// </summary>
     public Task<MailDigestView> MailDigest() => Task.Run(() =>
     {
@@ -1556,8 +1612,18 @@ internal sealed class DesktopState
 
             DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
             DateTime sinceUtc = nowUtc.AddDays(-MailDigestDays);
-            (OutlookStatus status, IReadOnlyList<MailMessage> mails) =
-                Finish(Start(nowUtc, () => outlook.RecentMail(sinceUtc, MailDigestMax)));
+            OutlookCall<MailMessage>? call;
+            lock (outlookGate)
+            {
+                call = StartTracked(nowUtc, () => outlook.RecentMail(sinceUtc, MailDigestMax), null);
+            }
+
+            if (call is null)
+            {
+                return new MailDigestView(OutlookStatus.TimedOut, []);
+            }
+
+            (OutlookStatus status, IReadOnlyList<MailMessage> mails) = Finish(call);
             if (status != OutlookStatus.Ok)
             {
                 return new MailDigestView(status, []);
@@ -1621,7 +1687,9 @@ internal sealed class DesktopState
     /// </summary>
     internal (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookForBriefing(DateOnly day) => OutlookDay(day);
 
-    // Outlook's appointments of the day, through the cache; Off and nothing asked when Outlook is off. Never throws.
+    // Outlook's appointments of the day, through the cache, waiting at most OutlookTimeout; Off and nothing asked when
+    // Outlook is off. A running read of the same day is joined; while any other tracked read runs (job 949), a day
+    // with no usable entry gives TimedOut at once, with no source call and no new thread. Never throws.
     private (OutlookStatus Status, IReadOnlyList<Appointment> Items) OutlookDay(DateOnly day, Func<bool>? journalConsent = null)
     {
         try
@@ -1629,10 +1697,6 @@ internal sealed class DesktopState
             if (!OutlookOn(journalConsent))
             {
                 return (OutlookStatus.Off, []);
-            }
-            if (journalConsent is not null && lastJournalDay?.Read.IsCompleted == false)
-            {
-                return (OutlookStatus.TimedOut, []);
             }
 
             DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
@@ -1642,17 +1706,16 @@ internal sealed class DesktopState
             {
                 if (!outlookDays.TryGetValue(day, out OutlookCall<Appointment>? cached) || !cached.Usable(nowUtc))
                 {
-                    cached = Start(nowUtc, () => outlook.Appointments(day, zone), journalConsent);
-                    outlookDays[day] = cached;
+                    cached = StartDay(day, nowUtc, zone, journalConsent);
+                    if (cached is null)
+                    {
+                        return (OutlookStatus.TimedOut, []);
+                    }
                 }
 
                 call = cached;
             }
 
-            if (journalConsent is not null)
-            {
-                lastJournalDay = call;
-            }
             return Finish(call, journalConsent);
         }
         catch (Exception)
@@ -1661,9 +1724,116 @@ internal sealed class DesktopState
         }
     }
 
+    // Job 949: the cache-only lookup of Build and MeetingHints, which never waits for Outlook. It gives the last
+    // finished read of the day (also one older than OutlookCacheAge while a newer read runs), or TimedOut with no
+    // items when none has finished. When the day has no usable entry and no tracked read runs, it starts that read
+    // without waiting; the read's end refreshes. Off and nothing asked when Outlook is off. Never throws.
+    private (OutlookStatus Status, IReadOnlyList<Appointment> Items) CachedOutlookDay(DateOnly day)
+    {
+        try
+        {
+            if (!OutlookOn())
+            {
+                return (OutlookStatus.Off, []);
+            }
+
+            DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
+            TimeZoneInfo zone = calendar.Zone;
+            OutlookCall<Appointment>? shown;
+            lock (outlookGate)
+            {
+                if (!outlookDays.TryGetValue(day, out OutlookCall<Appointment>? latest) || !latest.Usable(nowUtc))
+                {
+                    _ = StartDay(day, nowUtc, zone, null);
+                }
+
+                shown = outlookDays.TryGetValue(day, out OutlookCall<Appointment>? current) && current.Read.IsCompleted
+                    ? current
+                    : outlookShown.GetValueOrDefault(day);
+            }
+
+            return shown is null ? (OutlookStatus.TimedOut, []) : Answer(shown.Read.Result);
+        }
+        catch (Exception)
+        {
+            return (OutlookStatus.Failed, []);
+        }
+    }
+
+    // Under outlookGate: starts the day's read as the tracked read and caches it, keeping the day's last finished read
+    // for CachedOutlookDay while the new one runs; null (nothing started) while another tracked read runs.
+    private OutlookCall<Appointment>? StartDay(DateOnly day, DateTime nowUtc, TimeZoneInfo zone, Func<bool>? journalConsent)
+    {
+        OutlookCall<Appointment>? started = StartTracked(nowUtc, () => outlook.Appointments(day, zone), journalConsent);
+        if (started is null)
+        {
+            return null;
+        }
+
+        if (outlookDays.TryGetValue(day, out OutlookCall<Appointment>? earlier) && earlier.Read.IsCompleted)
+        {
+            outlookShown[day] = earlier;
+        }
+
+        outlookDays[day] = started;
+        return started;
+    }
+
+    // Job 949, under outlookGate: starts read as the one tracked Outlook read, or returns null (no source call, no
+    // thread) while another tracked read runs. The read clears the tracker in its own body, before its result is
+    // visible, and its end calls Refresh once, so the panels and the snapshot pick up the answer.
+    private OutlookCall<T>? StartTracked<T>(DateTime startedUtc, Func<OutlookRead<T>> read, Func<bool>? journalConsent)
+    {
+        if (outlookInFlight is not null)
+        {
+            return null;
+        }
+
+        object token = new();
+        outlookInFlight = token;
+        OutlookCall<T> call;
+        try
+        {
+            call = Start(startedUtc, read, journalConsent, token);
+        }
+        catch
+        {
+            outlookInFlight = null;
+            throw;
+        }
+
+        outlookFollowUp = call.Read.ContinueWith(
+            _ => RefreshAfterOutlook(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+        return call;
+    }
+
+    // The follow-up refresh of a tracked read that ended; never throws. Before the first refresh there is no snapshot to
+    // update (and that first refresh reads the cache), so nothing is built then.
+    private Task RefreshAfterOutlook()
+    {
+        try
+        {
+            lock (gate)
+            {
+                if (snapshot is null && running is null)
+                {
+                    return Task.CompletedTask;
+                }
+            }
+
+            return Refresh();
+        }
+        catch (Exception)
+        {
+            return Task.CompletedTask;
+        }
+    }
+
     // One source call on its own thread (it may block on Outlook or its security prompt for long, so it neither waits
-    // for nor holds a pool thread); a call that throws reads as Failed.
-    private OutlookCall<T> Start<T>(DateTime startedUtc, Func<OutlookRead<T>> read, Func<bool>? journalConsent = null) =>
+    // for nor holds a pool thread); a call that throws reads as Failed. A tracked call (job 949) clears its token from
+    // the tracker before it returns.
+    private OutlookCall<T> Start<T>(
+        DateTime startedUtc, Func<OutlookRead<T>> read, Func<bool>? journalConsent = null, object? tracked = null) =>
         new(startedUtc, Task.Factory.StartNew(
             () =>
             {
@@ -1676,12 +1846,26 @@ internal sealed class DesktopState
                 {
                     return new OutlookRead<T>(OutlookReadKind.Failed);
                 }
+                finally
+                {
+                    if (tracked is not null)
+                    {
+                        lock (outlookGate)
+                        {
+                            if (ReferenceEquals(outlookInFlight, tracked))
+                            {
+                                outlookInFlight = null;
+                            }
+                        }
+                    }
+                }
             },
             CancellationToken.None,
             TaskCreationOptions.LongRunning,
             OutlookScheduler));
 
-    // Waits for the call at most OutlookTimeout; the call itself keeps running and stays cached while it does.
+    // Waits for the call at most OutlookTimeout; the call itself keeps running and stays cached while it does. A tracked
+    // call that timed out keeps OutlookBusy true until it ends (job 949), and its end refreshes.
     private (OutlookStatus Status, IReadOnlyList<T> Items) Finish<T>(OutlookCall<T> call, Func<bool>? journalConsent = null)
     {
         bool completed = call.Read.Wait(OutlookTimeout);
@@ -1695,8 +1879,12 @@ internal sealed class DesktopState
             return (OutlookStatus.TimedOut, []);
         }
 
-        OutlookRead<T> read = call.Read.Result;
-        return read.Kind switch
+        return Answer(call.Read.Result);
+    }
+
+    // A finished read as its status and items.
+    private static (OutlookStatus Status, IReadOnlyList<T> Items) Answer<T>(OutlookRead<T> read) =>
+        read.Kind switch
         {
             OutlookReadKind.Off => (OutlookStatus.Off, []),
             OutlookReadKind.Ok => (OutlookStatus.Ok, read.Items),
@@ -1704,7 +1892,6 @@ internal sealed class DesktopState
             OutlookReadKind.Denied => (OutlookStatus.Denied, []),
             _ => (OutlookStatus.Failed, []),
         };
-    }
 
     // One suggestion as the session remembers it: its kind and text and the mail it came from.
     private sealed record MailSuggestionKey(
@@ -2724,7 +2911,8 @@ internal sealed class DesktopState
     }
 
     // The open tied todos whose day is today through MaxSearchDays on and whose occurrence is Missing from a source that
-    // was read (job 287): an outlook: Uid from an Ok Outlook read of the day; any other from the calendar files plus the
+    // was read (job 287): an outlook: Uid from an Ok Outlook read of the day (the last finished one, never waiting for
+    // Outlook, job 949); any other from the calendar files plus the
     // feed's cached copy, when no file is unreadable and, without a cache, only for a Uid the files have. Never
     // downloads and never throws: none on a failure.
     private HashSet<Guid> MeetingHints(IReadOnlyList<TodoItem> todoList, DateOnly today)
@@ -2740,7 +2928,7 @@ internal sealed class DesktopState
             {
                 if (link.Uid.StartsWith(MeetingLink.OutlookUidPrefix, StringComparison.Ordinal))
                 {
-                    (OutlookStatus status, IReadOnlyList<Appointment> items) = OutlookDay(link.Day);
+                    (OutlookStatus status, IReadOnlyList<Appointment> items) = CachedOutlookDay(link.Day);
                     return status == OutlookStatus.Ok && MeetingLink.Missing(link, items);
                 }
 
@@ -2823,8 +3011,9 @@ internal sealed class DesktopState
                 todosUnreadable = true;
             }
 
-            // Outlook's appointments of the day go into the current view with the feed's, outside the index lock.
-            IReadOnlyList<Appointment> fromOutlook = OutlookDay(day).Items;
+            // Outlook's appointments of the day go into the current view with the feed's, outside the index lock: the
+            // last finished read of the day, never waiting for Outlook (job 949).
+            IReadOnlyList<Appointment> fromOutlook = CachedOutlookDay(day).Items;
 
             CurrentView current;
             IReadOnlyList<NoteTodo> noteTodos;

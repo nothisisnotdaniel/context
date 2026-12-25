@@ -312,6 +312,42 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         Assert.Equal(["08:30-09:30 Standup", "11:00-12:00 Plan"], Items(cut));
     }
 
+    // 949 AC-1, AC-4: while today's read hangs, the panel stepped to the next day shows the timed-out status and asks
+    // Outlook nothing; once the call ends, the state's follow-up refresh reloads the panel and reads that day.
+    [Fact]
+    public async Task Outlook_Hanging_NextDay_TimedOut_ThenReadOnceTheCallEnds()
+    {
+        WriteDays();
+        new SettingsStore(data.Root).SaveOutlook(true);
+        DateOnly friday = new DateOnly(2026, 10, 30);
+        data.Outlook.Days[friday] =
+        [
+            new Appointment("Friday Outlook", null, new DateTime(2026, 10, 30, 14, 0, 0), new DateTime(2026, 10, 30, 15, 0, 0), false),
+        ];
+        data.OutlookTimeout = TimeSpan.FromMilliseconds(100);
+        data.Outlook.BlockAppointments();
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await data.Outlook.AppointmentsEntered.Task.WaitAsync(Wait);
+        cut.WaitForAssertion(
+            () => Assert.Equal("Can't read Outlook (timed out).", cut.Find(".day-appointments p.outlook-status").TextContent),
+            Wait);
+
+        await StaleClick.ClickAsync(cut, ".day-appointments button.day-next");
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal("Friday, 30 Oct 2026", Heading(cut));
+            Assert.Equal(["10:00-11:00 Retro"], Items(cut));
+            Assert.Equal("Can't read Outlook (timed out).", cut.Find(".day-appointments p.outlook-status").TextContent);
+        }, Wait);
+        Assert.Equal(0, data.Outlook.AppointmentArguments.Count(a => a.Day == friday));
+        Assert.Equal(1, data.Outlook.AppointmentCalls);
+
+        data.Outlook.Release();
+        cut.WaitForAssertion(() => Assert.Equal(["10:00-11:00 Retro", "14:00-15:00 Friday Outlook"], Items(cut)), Wait);
+        Assert.Empty(cut.FindAll(".day-appointments p.outlook-status"));
+        Assert.Equal(1, data.Outlook.AppointmentArguments.Count(a => a.Day == friday));
+    }
+
     private static string Heading(IRenderedComponent<Main> cut) => cut.Find(".day-appointments h2.day-appointments-day").TextContent;
 
     private static string[] Items(IRenderedComponent<Main> cut) =>
