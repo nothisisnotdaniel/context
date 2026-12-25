@@ -1,6 +1,7 @@
 @inherits StateComponent
 @* Every tag with its note count (DesktopState.Tags), in the index's order; clicking one shows its notes. It reads
-   only, and reloads whenever the state changes. *@
+   only, and reloads whenever the state changes. The last line is hidden and tells a screen reader how many tags are
+   shown. *@
 
 <section class="page tags-panel" aria-label="Tags">
     <div class="panel-bar">
@@ -39,6 +40,7 @@
     {
         <p class="grey tags-skipped">@SkippedText(shownView.Skipped)</p>
     }
+    <p class="visually-hidden row-count" role="status" aria-live="polite">@RowCountText()</p>
 </section>
 
 @code {
@@ -64,7 +66,19 @@
     protected override async Task OnStateChangedAsync()
     {
         await Load();
-        StateHasChanged();
+        RenderLoaded();
+    }
+
+    // The hidden polite line's text (job 936): the number of shown tags, or nothing while no tag row is shown.
+    private string RowCountText()
+    {
+        if (view is null || view.Kind == TagsViewKind.IndexUnreadable || view.Tags.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        int count = view.Tags.Count;
+        return count == 1 ? "1 tag" : $"{count.ToString(CultureInfo.InvariantCulture)} tags";
     }
 
     // The grey line naming the notes the index left out because they are over 5 MB (NoteStore.MaxNoteBytes).

@@ -47,7 +47,8 @@ public sealed class LinksPanelTests : IDisposable
                         + string.Join(" ", r.QuerySelectorAll(".link-tags button").Select(b => b.TextContent))),
                 StringComparer.Ordinal));
         Assert.All(cut.FindAll(".link-kind"), k => Assert.True(k.ClassList.Contains("grey")));
-        Assert.Empty(cut.FindAll("p[role=status]"));
+        Assert.Empty(cut.FindAll("p[role=status]:not(.row-count)"));
+        Assert.Equal("5 linked notes", RowCount(cut).TextContent);
     }
 
     // AC-5: an existing note's name is a typed button that reports the note; a missing target is grey text; a
@@ -96,6 +97,7 @@ public sealed class LinksPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(name + " has no linked notes.", cut.Find("p[role=status]").TextContent), Wait);
         Assert.True(cut.Find("p[role=status]").ClassList.Contains("grey"));
         Assert.Empty(cut.FindAll(".link-rows"));
+        Assert.Equal(string.Empty, RowCount(cut).TextContent);
     }
 
     // AC-6: a context.db that is not a database shows the fixed red line and is left alone.
@@ -112,6 +114,7 @@ public sealed class LinksPanelTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Equal("Can't read the links.", cut.Find("p[role=status]").TextContent), Wait);
         Assert.True(cut.Find("p[role=status]").ClassList.Contains("red"));
+        Assert.Equal(string.Empty, RowCount(cut).TextContent);
         Assert.Equal(before, FileSnapshot.Take(data.Root));
     }
 
@@ -131,6 +134,7 @@ public sealed class LinksPanelTests : IDisposable
             cut = Render("Plan");
             Assert.Equal("Loading…", cut.Find("p[role=status]").TextContent);
             Assert.True(cut.Find("p[role=status]").ClassList.Contains("grey"));
+            Assert.Equal(string.Empty, RowCount(cut).TextContent);
         }
         finally
         {
@@ -146,7 +150,8 @@ public sealed class LinksPanelTests : IDisposable
             typeof(DesktopState).GetMethod("RaiseChanged", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(data.State, null);
             cut.WaitForAssertion(() => Assert.True(cut.RenderCount > renders), Wait);
             Assert.Equal(["Other"], Names(cut));
-            Assert.Empty(cut.FindAll("p[role=status]"));
+            Assert.Empty(cut.FindAll("p[role=status]:not(.row-count)"));
+            Assert.Equal("1 linked note", RowCount(cut).TextContent);
         }
         finally
         {
@@ -166,14 +171,21 @@ public sealed class LinksPanelTests : IDisposable
         data.WriteNote("Other", "#work [[Secret]]\n");
         data.WriteFile(TagIndex.FileName, NotADatabase);
         await data.RefreshAsync();
+        int calls = data.State!.LinksCalls;
 
         IRenderedComponent<LinksPanel> cut = data.Bunit.Render<LinksPanel>(p => p
             .Add(l => l.Name, "Secret")
             .Add(l => l.Sensitive, true));
-        await data.State!.Refresh();
+        Assert.Equal(calls, data.State.LinksCalls);
+        await data.State.Refresh();
+        await data.State.ReloadsSettled().WaitAsync(Wait);
         cut.WaitForAssertion(() => Assert.True(cut.RenderCount >= 2), Wait);
 
-        IElement line = Assert.Single(cut.FindAll("p"));
+        // 228 AC-1: neither the first load nor the reload asked the index.
+        Assert.Equal(calls, data.State.LinksCalls);
+
+        IElement line = Assert.Single(cut.FindAll("p:not(.row-count)"));
+        Assert.Equal(string.Empty, RowCount(cut).TextContent);
         Assert.Equal("Sensitive notes have no links.", line.TextContent);
         Assert.True(line.ClassList.Contains("grey"));
         Assert.Equal("status", line.GetAttribute("role"));
@@ -217,6 +229,7 @@ public sealed class LinksPanelTests : IDisposable
         data.WriteNote("Two", "x\n");
         await data.RefreshAsync();
         object gate = DesktopFixture.IndexGate(data.State!);
+        int calls = data.State!.LinksCalls;
         IRenderedComponent<LinksPanel> cut;
 
         Monitor.Enter(gate);
@@ -226,6 +239,9 @@ public sealed class LinksPanelTests : IDisposable
             cut = Render("Plan");
             cut.Render(p => p.Add(l => l.Name, "Project"));
             Assert.Equal("Loading…", cut.Find("p[role=status]").TextContent);
+
+            // 228 AC-1: both notes were asked for; the rows below show that Plan's answer was dropped.
+            Assert.Equal(calls + 2, data.State.LinksCalls);
         }
         finally
         {
@@ -304,6 +320,67 @@ public sealed class LinksPanelTests : IDisposable
         Assert.Empty(cut.FindAll("b"));
     }
 
+    // 228 AC-4: the panel's last child is a polite, visually hidden status line with the number of shown rows.
+    [Fact]
+    public async Task RowCount_LastChild_PoliteHiddenStatus()
+    {
+        data.WriteNote("Plan", "[[Other]]\n");
+        data.WriteNote("Other", "x\n");
+        await data.RefreshAsync();
+
+        IRenderedComponent<LinksPanel> cut = Render("Plan");
+
+        cut.WaitForAssertion(() => Assert.Equal("1 linked note", RowCount(cut).TextContent), Wait);
+        IElement count = RowCount(cut);
+        Assert.True(cut.Find(".links-panel").LastElementChild!.ClassList.Contains("row-count"));
+        Assert.Equal("P", count.TagName);
+        Assert.Equal("status", count.GetAttribute("role"));
+        Assert.Equal("polite", count.GetAttribute("aria-live"));
+        Assert.True(count.ClassList.Contains("visually-hidden"));
+    }
+
+    // 228 AC-3: a rename keeps the shown rows: the reload for the old name finds no note, the rows stay until the new
+    // name's result arrives, and no render ever shows "<name> has no linked notes." or Loading….
+    [Fact]
+    public async Task Rename_KeepsTheRows_NeverTheEmptyLine()
+    {
+        data.WriteNote("Plan", "[[Other]]\n");
+        data.WriteNote("Other", "x\n");
+        await data.RefreshAsync();
+        List<string> markups = [];
+        IRenderedComponent<LinksPanel> cut = Render("Plan");
+        cut.WaitForAssertion(() => Assert.Equal(["Other"], Names(cut)), Wait);
+        cut.OnMarkupUpdated += (_, _) =>
+        {
+            lock (markups)
+            {
+                markups.Add(cut.Markup);
+            }
+        };
+
+        // The rename moves the file and rewrites its text in the same action (job 353).
+        File.Move(Path.Combine(data.Root, "Plan.md"), Path.Combine(data.Root, "Project.md"));
+        data.WriteNote("Project", "[[Other]] [[Third]]\n");
+        await data.State!.Refresh();
+        await data.State.ReloadsSettled().WaitAsync(Wait);
+        await cut.InvokeAsync(() => { });
+        Assert.Equal(["Other"], Names(cut));
+
+        cut.Render(p => p.Add(l => l.Name, "Project"));
+        cut.WaitForAssertion(() => Assert.Equal(["Other", "Third"], Names(cut).Order(StringComparer.Ordinal).ToArray()), Wait);
+
+        lock (markups)
+        {
+            Assert.NotEmpty(markups);
+            Assert.All(markups, m =>
+            {
+                Assert.DoesNotContain("Plan has no linked notes.", m, StringComparison.Ordinal);
+                Assert.DoesNotContain("Project has no linked notes.", m, StringComparison.Ordinal);
+                Assert.DoesNotContain("Loading…", m, StringComparison.Ordinal);
+            });
+        }
+    }
+
     // Plan links to Target (shared #work), Mutual (both ways, shared #[big project]) and the missing Ghost; Back
     // links to it; Tagged only shares both tags.
     private void WriteLinkedNotes()
@@ -318,6 +395,8 @@ public sealed class LinksPanelTests : IDisposable
 
     private IRenderedComponent<LinksPanel> Render(string name) =>
         data.Bunit.Render<LinksPanel>(p => p.Add(l => l.Name, name));
+
+    private static IElement RowCount(IRenderedComponent<LinksPanel> cut) => cut.Find(".links-panel > p.row-count");
 
     private static string[] Names(IRenderedComponent<LinksPanel> cut) =>
         cut.FindAll(".link-row .name").Select(n => n.TextContent).ToArray();

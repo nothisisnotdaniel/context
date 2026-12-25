@@ -767,6 +767,19 @@ ol {
     white-space: nowrap;
 }
 
+/* 936: a line only a screen reader reads (the panels' row counts): 1px, clipped and out of the flow. */
+.visually-hidden {
+    border: 0;
+    clip: rect(0 0 0 0);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+}
+
 .note,
 .todo {
     display: flex;

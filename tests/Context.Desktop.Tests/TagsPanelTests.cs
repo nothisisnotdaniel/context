@@ -91,6 +91,7 @@ public sealed class TagsPanelTests : IDisposable
             Assert.Equal("Loading…", line.TextContent);
             Assert.True(line.ClassList.Contains("grey"));
             Assert.Empty(cut.FindAll(".tag-list"));
+            Assert.Equal(string.Empty, RowCount(cut).TextContent);
         }
         finally
         {
@@ -98,7 +99,8 @@ public sealed class TagsPanelTests : IDisposable
         }
 
         cut.WaitForAssertion(() => Assert.Equal(["#work"], cut.FindAll(".tag-list button").Select(b => b.TextContent).ToArray()), Wait);
-        Assert.Empty(cut.FindAll("p[role=status]"));
+        Assert.Empty(cut.FindAll("p[role=status]:not(.row-count)"));
+        Assert.Equal("1 tag", RowCount(cut).TextContent);
     }
 
     // AC-3: no tag (also with no data folder at all) shows the grey hint.
@@ -119,6 +121,7 @@ public sealed class TagsPanelTests : IDisposable
             "No tags yet. Add #tag to a note to link it.", cut.Find("p[role=status]").TextContent), Wait);
         Assert.True(cut.Find("p[role=status]").ClassList.Contains("grey"));
         Assert.Empty(cut.FindAll(".tag-list"));
+        Assert.Equal(string.Empty, RowCount(cut).TextContent);
     }
 
     // AC-3: a context.db that is not a database shows the fixed red line and is left alone.
@@ -135,6 +138,7 @@ public sealed class TagsPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal("Can't read the tags.", cut.Find("p[role=status]").TextContent), Wait);
         Assert.True(cut.Find("p[role=status]").ClassList.Contains("red"));
         Assert.Empty(cut.FindAll(".tag-list"));
+        Assert.Equal(string.Empty, RowCount(cut).TextContent);
         Assert.Equal(before, FileSnapshot.Take(data.Root));
         Assert.Equal(NotADatabase, File.ReadAllText(Path.Combine(data.Root, TagIndex.FileName)));
     }
@@ -152,7 +156,8 @@ public sealed class TagsPanelTests : IDisposable
         await data.State!.Refresh();
 
         cut.WaitForAssertion(() => Assert.Equal(["#play 1", "#work 2"], Rows(cut).Order(StringComparer.Ordinal).ToArray()), Wait);
-        Assert.Empty(cut.FindAll("p[role=status]"));
+        Assert.Empty(cut.FindAll("p[role=status]:not(.row-count)"));
+        Assert.Equal("2 tags", RowCount(cut).TextContent);
     }
 
     // AC-9: showing the tags changes no user data, and the component never names the actions.
@@ -201,6 +206,29 @@ public sealed class TagsPanelTests : IDisposable
         Assert.Contains("max-height:", css[css.IndexOf(".tag-list {", StringComparison.Ordinal)..], StringComparison.Ordinal);
         Assert.Contains(".link-row {", css, StringComparison.Ordinal);
     }
+
+    // 228 AC-4: the panel's last child is a polite, visually hidden status line with the number of shown tags; it
+    // stays last below the skipped line.
+    [Fact]
+    public async Task RowCount_LastChild_PoliteHiddenStatus()
+    {
+        data.WriteNote("Plan", "#work\n");
+        WriteTooBig("Huge");
+        await data.RefreshAsync();
+
+        IRenderedComponent<TagsPanel> cut = data.Bunit.Render<TagsPanel>();
+
+        cut.WaitForAssertion(() => Assert.Equal("1 tag", RowCount(cut).TextContent), Wait);
+        IElement count = RowCount(cut);
+        Assert.True(cut.Find(".tags-panel").LastElementChild!.ClassList.Contains("row-count"));
+        Assert.NotNull(cut.Find("p.tags-skipped"));
+        Assert.Equal("P", count.TagName);
+        Assert.Equal("status", count.GetAttribute("role"));
+        Assert.Equal("polite", count.GetAttribute("aria-live"));
+        Assert.True(count.ClassList.Contains("visually-hidden"));
+    }
+
+    private static IElement RowCount(IRenderedComponent<TagsPanel> cut) => cut.Find(".tags-panel > p.row-count");
 
     private static string[] Rows(IRenderedComponent<TagsPanel> cut) =>
         cut.FindAll(".tag-row")
