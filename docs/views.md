@@ -74,6 +74,12 @@ Read this before you change the review view, the done log, the current view, the
     names ignoring case, unescapes `\n \N \, \; \\`, reads `SUMMARY`, `LOCATION`, `DTSTART`, `DTEND`, `STATUS`, `CLASS`, the `ORGANIZER`
     `CN` and the `ATTENDEE` `CN`/`ROLE` (job 483) of each `VEVENT` (nested components like `VALARM` ignored). Date-times: `…Z` (UTC), `;TZID=` (unknown id = local),
     floating (local), `;VALUE=DATE` (all-day, `DTEND` exclusive). No `DTEND`: ends at start (all-day: one day).
+    Each property's first line wins, `STATUS` too (job 942: a later `STATUS` line no longer overrides the first).
+    Zone lookups (job 942): every `Parse(text, zone)`, `Parse(text, zone, day)` and `HistoryStarts` call has its
+    own cache keyed by the trimmed `TZID` (ordinal; unknown ids stored as misses), so each distinct `TZID` is looked
+    up, and an unknown one throws and is caught, once per call; nothing is cached across calls. Internal overloads
+    take the raw lookup (`Func<string, TimeZoneInfo>`, default `TimeZoneInfo.FindSystemTimeZoneById`) as a test
+    seam; only its not-found, invalid-zone and argument errors mean local time, any other exception leaves `Parse`.
     Skips `STATUS:CANCELLED`, private events (job 227: `PRIVATE` or `CONFIDENTIAL`, trimmed, ignoring case, on any
     `CLASS` line; always on, no setting, so they never reach the sidebar, `/meeting`, `context current`, review or
     person pages; `calendar-link.ics` stays as received), missing/invalid `DTSTART`, end before start. No `BEGIN:VCALENDAR` throws
@@ -96,22 +102,28 @@ Read this before you change the review view, the done log, the current view, the
     at `HostileSlowdownLimit` (4) times a plain file of the same size, best of 3 each and interleaved, not at a fixed
     wall-clock time (job 535). Not supported: `VTIMEZONE`, `EXRULE`, `RANGE=THISANDFUTURE`, occurrences on
     person pages. The current view shows each appointment with its time
-    text (`CurrentView.TimeText`: `all day` or `HH:mm-HH:mm`, `…` for a side outside today, a midnight end shows
-    as `00:00`), its one-line summary or `(no title)` and its one-line location; with none, `No appointments
-    today. Put .ics files in <root>/calendar …`; then `Can't read calendar/<file>` per unreadable file
-    (`calendar/` alone if the folder can't be listed; on the command line these lines go to stderr).
+    text (`CurrentView.TimeText`: `all day` or `HH:mm-HH:mm`, `…` for a side outside today, `[d 00:00, d+1 00:00)`,
+    so an end at the next midnight shows as `…` too, job 942), its one-line summary or `(no title)` and its
+    one-line location; with none, `No appointments today. Put .ics files in <root>/calendar …`; then
+    `Can't read calendar/<file>` per unreadable file (`calendar/` alone if the folder can't be listed; on the command line these lines go to stderr).
   - **Exchange link:** the desktop's settings page (see Settings) saves a published Outlook/Exchange ICS link,
     shows it masked with the last download time and removes it together with the cache; the command line has no
     command for it. `CalendarLinkView.Run(link, feed, argument)` in Core acts (a link saves it, a blank argument
     shows it, `off` removes the link and the cache) and returns a kind plus the masked link only.
     The link is a **bearer secret**: `CalendarLink(root)` keeps it in `<root>/calendar-link.txt`
-    (one line, temp file + move, mode `0600` off Windows) and it is only ever shown as `CalendarLink.Mask`
+    (one line, temp file `.calendar-link.txt.<32 hex>.tmp` + move, mode `0600` off Windows; after a successful
+    save `Set` deletes temp files a crash left behind, job 942: only regular files directly in the root whose whole
+    name is `.calendar-link.txt.` + 32 lowercase hex digits + `.tmp`, ordinal; folders, links and other reparse
+    points are skipped, nothing recurses, and every enumerate or delete error is ignored; nothing is cleaned at
+    start-up or on `Clear`) and it is only ever shown as `CalendarLink.Mask`
     (`https://<host>/…`); never echo it, put it in another file or render an exception message that could hold
     it. `CalendarLink.Validate`: absolute `https` or `webcal` (stored as `https`), a host, no user-info (not even
-    `@`), no whitespace. `CalendarFeed(root, link, HttpMessageHandler, utcNow, timeout?)` `Fetch()` never throws:
+    `@`), no whitespace. `CalendarFeed(root, link, HttpMessageHandler, utcNow, timeout?,
+    findSystemZone?)` (the last one is the parser's zone-lookup seam, for tests) `Fetch()` never throws:
     `NotConfigured` (no request), the cache `<root>/calendar-link.ics` when younger than 5 min (no request), else
     one GET (10 s timeout, final URI must be `https`, 2xx, at most `CalendarStore.MaxFileBytes` by
-    `Content-Length` and streamed bytes, must parse with `IcsParser`) that replaces the cache atomically and
+    `Content-Length` and streamed bytes, must parse with `IcsParser`: any parser error except a fatal one,
+    `ParserFailure.IsRecoverable`, is `not a calendar`, job 942) that replaces the cache atomically and
     stamps its last-write time with `utcNow` (`Fresh`). Failures keep the cache untouched: `Stale` with it, or
     `Failed`; the reason is a fixed text (`timed out`, `network error`, `HTTP <code>`, `not HTTPS`, `over 5 MB`,
     `not a calendar`, `can't read calendar-link.txt`). The current view merges the feed's events through

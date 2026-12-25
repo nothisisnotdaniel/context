@@ -63,12 +63,19 @@ public sealed class McpServerTests : IDisposable
         }
     }
 
-    private async Task<Connection> ConnectAsync(string? graphRoot = null)
+    private async Task<Connection> ConnectAsync(
+        string? graphRoot = null, Func<string, TimeZoneInfo>? findSystemZone = null)
     {
         Pipe toServer = new Pipe();
         Pipe toClient = new Pipe();
         ContextMcpServer server = new ContextMcpServer(
-            toServer.Reader.AsStream(), toClient.Writer.AsStream(), graphRoot ?? root, Today, Zone, log);
+            toServer.Reader.AsStream(),
+            toClient.Writer.AsStream(),
+            graphRoot ?? root,
+            Today,
+            Zone,
+            log,
+            findSystemZone);
         Task<int> run = server.RunAsync(CancellationToken.None);
         McpClient client = await McpClient
             .CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()))
@@ -343,6 +350,37 @@ public sealed class McpServerTests : IDisposable
         Assert.False(standup.GetProperty("allDay").GetBoolean());
         Assert.Equal("Room 1", standup.GetProperty("location").GetString());
         Assert.Equal(JsonValueKind.Null, appointments[1].GetProperty("location").ValueKind);
+        Assert.Empty(answer.GetProperty("errors").EnumerateArray());
+    }
+
+    // 942 AC-3, AC-13: a feed cache whose parse throws something other than FormatException makes today_calendar
+    // a normal answer with the calendar/ appointments and one fixed error, not a tool error.
+    [Fact]
+    public async Task TodayCalendar_FeedCacheParserError_ReportsUnreadable()
+    {
+        WriteCalendar("a.ics", Calendar(Event("Standup", ":20261110T090000")));
+        WriteFeedCache(Calendar(Event("From the feed", ";TZID=Europe/Berlin:20261110T140000")));
+        await using Connection connection = await ConnectAsync(
+            findSystemZone: _ => throw new InvalidOperationException("secret detail"));
+
+        JsonElement answer = await JsonAsync(connection, "today_calendar");
+
+        Assert.Equal(["Standup"], Field(answer.GetProperty("appointments"), "title"));
+        Assert.Equal(["Can't read a calendar file."], Strings(answer.GetProperty("errors")));
+        Assert.DoesNotContain("secret detail", answer.GetRawText(), StringComparison.Ordinal);
+    }
+
+    // 942 AC-13: a feed cache without BEGIN:VCALENDAR (changed by hand) still adds no error.
+    [Fact]
+    public async Task TodayCalendar_FeedCacheNotCalendar_NoError()
+    {
+        WriteCalendar("a.ics", Calendar(Event("Standup", ":20261110T090000")));
+        WriteFeedCache("BEGIN:VEVENT\r\nSUMMARY:x\r\nDTSTART:20261110T140000\r\nEND:VEVENT\r\n");
+        await using Connection connection = await ConnectAsync();
+
+        JsonElement answer = await JsonAsync(connection, "today_calendar");
+
+        Assert.Equal(["Standup"], Field(answer.GetProperty("appointments"), "title"));
         Assert.Empty(answer.GetProperty("errors").EnumerateArray());
     }
 

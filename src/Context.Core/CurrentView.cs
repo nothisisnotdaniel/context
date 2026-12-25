@@ -292,7 +292,10 @@ internal sealed record CurrentView
         return Time(appointment, from, from.AddDays(1));
     }
 
-    /// <summary><c>all day</c>, or <c>HH:mm-HH:mm</c> with <c>…</c> for a side outside <c>[from, to]</c>.</summary>
+    /// <summary>
+    /// <c>all day</c>, or <c>HH:mm-HH:mm</c> with <c>…</c> for a side outside <c>[from, to)</c>: a start before
+    /// <paramref name="from"/> or an end at or after <paramref name="to"/> (an end at the next midnight too).
+    /// </summary>
     internal static string Time(Appointment appointment, DateTime from, DateTime to)
     {
         if (appointment.AllDay)
@@ -303,7 +306,7 @@ internal sealed record CurrentView
         string start = appointment.Start < from
             ? Outside
             : appointment.Start.ToString(TimeFormat, CultureInfo.InvariantCulture);
-        string end = appointment.End > to
+        string end = appointment.End >= to
             ? Outside
             : appointment.End.ToString(TimeFormat, CultureInfo.InvariantCulture);
         return $"{start}-{end}";
