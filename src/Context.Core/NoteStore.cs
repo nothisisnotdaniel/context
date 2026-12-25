@@ -96,7 +96,8 @@ internal sealed class NoteChangedException : IOException
 }
 
 /// <summary>
-/// Thrown by <see cref="NoteStore.ReadImport"/> when the source is empty or not a regular file (a FIFO, a device).
+/// Thrown by <see cref="NoteStore.ReadImport"/> when the source is empty or not a regular file (a FIFO, a device, a link
+/// (job 927)).
 /// Not an <see cref="IOException"/>, so it is never taken for an ordinary read error. The message is fixed.
 /// </summary>
 internal sealed class SpecialImportFileException : Exception
@@ -1477,28 +1478,145 @@ internal sealed class NoteStore
         Path.GetFileName(path).EndsWith(Extension, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Reads the file to import, at most <see cref="MaxImportBytes"/>, without changing it, through
-    /// <see cref="BoundedFile"/>. A file that reports length 0 (an empty file, a FIFO, a device such as
-    /// <c>/dev/null</c>) is never opened, so a FIFO never blocks: it throws <see cref="SpecialImportFileException"/>,
-    /// as does a file that turns out empty when read. Throws <see cref="FileNotFoundException"/> when it is missing or
-    /// a directory, <see cref="InvalidDataException"/> when it is too large, and <see cref="IOException"/> (also when
-    /// it can't seek) or <see cref="UnauthorizedAccessException"/> when it can't be read.
+    /// Reads the file to import, at most <see cref="MaxImportBytes"/>, without changing it. A path that names a Windows
+    /// device (<see cref="DeviceNames.IsDevicePath"/>) throws <see cref="IOException"/> before anything touches it. A
+    /// file that reports length 0 (an empty file, a FIFO, a device such as <c>/dev/null</c>) is never opened, so a FIFO
+    /// never blocks: it throws <see cref="SpecialImportFileException"/>, as does a file that turns out empty when read.
+    /// Throws <see cref="FileNotFoundException"/> when it is missing or a directory, <see cref="InvalidDataException"/>
+    /// when it is too large, and <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> when it can't be
+    /// read. Job 927: it opens through <see cref="RegularFile.Open"/> (no-follow, checked on the handle), so a path whose
+    /// last part is a link, or anything but a regular file by the time it is opened, throws
+    /// <see cref="SpecialImportFileException"/> too; it reads at most the length the open handle reports.
     /// </summary>
-    public static byte[] ReadImport(string path) => ReadImportBounded(path, MaxImportBytes);
+    public static byte[] ReadImport(string path) => ReadImportBounded(path, MaxImportBytes, null);
 
     /// <summary>
     /// Reads one image an imported file references (job 597), at most <see cref="NoteAttachments.MaxBytes"/>, without
     /// changing it, by the <see cref="ReadImport"/> rules: a missing file or a directory throws
     /// <see cref="FileNotFoundException"/>; a file that reports length 0 (empty, a FIFO, a device) is never opened and
-    /// throws <see cref="SpecialImportFileException"/>; a larger one throws <see cref="InvalidDataException"/>; one
-    /// that can't be read throws <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>.
+    /// throws <see cref="SpecialImportFileException"/>, as does a link or another file that is not regular when opened
+    /// (job 927); a larger one throws <see cref="InvalidDataException"/>; one that can't be read throws
+    /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>.
     /// </summary>
-    public static byte[] ReadImportImage(string path) => ReadImportBounded(path, NoteAttachments.MaxBytes);
+    public static byte[] ReadImportImage(string path) => ReadImportBounded(path, NoteAttachments.MaxBytes, null);
 
-    // The shared read of ReadImport and ReadImportImage, with their cap.
-    private static byte[] ReadImportBounded(string path, long maxBytes)
+    /// <summary>
+    /// Like <see cref="ReadImportImage(string)"/>, and the file's length is taken from <paramref name="budget"/> before
+    /// it is read (job 927): when it doesn't fit, it throws <see cref="ImportOverTotalException"/> and nothing is read.
+    /// A file that is read counts in full, even when a later check rejects its bytes.
+    /// </summary>
+    public static byte[] ReadImportImage(string path, ImportBudget budget) =>
+        ReadImportBounded(path, NoteAttachments.MaxBytes, budget);
+
+    /// <summary>The most bytes of images and assets one import reads in total (job 927): 200 MiB.</summary>
+    public const long MaxImportTotalBytes = 200L * 1024 * 1024;
+
+    /// <summary>The most links <see cref="ResolveImportImagePath"/> follows for one path.</summary>
+    private const int MaxImportLinks = 40;
+
+    /// <summary>
+    /// Job 927: <paramref name="full"/> (an import image path <see cref="ImportImages.ResolvePath"/> allowed) with every
+    /// folder link on it resolved, walking from the root. A link is found only by reading it
+    /// (<see cref="FileSystemInfo.LinkTarget"/>), never by a call that follows it, and its target, taken relative to
+    /// the link's folder and made full, has to pass <see cref="ImportImages.IsAllowedPath"/> against
+    /// <paramref name="folder"/> before the walk touches it, so a local link onto a network mount never reaches it.
+    /// <c>null</c> when a target is not allowed, after <see cref="MaxImportLinks"/> links, or when a read fails. The
+    /// last part is never resolved (the read opens it no-follow).
+    /// </summary>
+    public static string? ResolveImportImagePath(string full, string folder)
     {
+        try
+        {
+            bool windows = OperatingSystem.IsWindows();
+            string? root = Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root))
+            {
+                return null;
+            }
+
+            string current = root;
+            List<string> rest = Parts(full, root);
+            if (rest.Count == 0)
+            {
+                return null;
+            }
+
+            int links = 0;
+            while (rest.Count > 1)
+            {
+                string part = rest[0];
+                rest.RemoveAt(0);
+                string next = Path.Combine(current, part);
+                string? target = new DirectoryInfo(next).LinkTarget;
+                if (target is null)
+                {
+                    current = next;
+                    continue;
+                }
+
+                links++;
+                string resolved = Path.GetFullPath(target, current);
+                if (links > MaxImportLinks || !ImportImages.IsAllowedPath(resolved, folder, windows))
+                {
+                    return null;
+                }
+
+                // The target may hold links of its own: walk it again from its root.
+                string? targetRoot = Path.GetPathRoot(resolved);
+                if (string.IsNullOrEmpty(targetRoot))
+                {
+                    return null;
+                }
+
+                List<string> parts = Parts(resolved, targetRoot);
+                parts.AddRange(rest);
+                rest = parts;
+                current = targetRoot;
+            }
+
+            string result = Path.Combine(current, rest[0]);
+            return ImportImages.IsAllowedPath(result, folder, windows) ? result : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    // The parts of a full path below its root.
+    private static List<string> Parts(string full, string root) =>
+        full[root.Length..]
+            .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries)
+            .ToList();
+
+    // The shared read of ReadImport and ReadImportImage, with their cap and (for images) the import's budget: the
+    // checks by path first, then the no-follow open and the same checks on the handle.
+    private static byte[] ReadImportBounded(string path, long maxBytes, ImportBudget? budget)
+    {
+        if (DeviceNames.IsDevicePath(path))
+        {
+            throw new IOException("Not a regular file.");
+        }
+
+        // A link on the last part is found by reading it only (readlink), before any FileInfo property: those stat a
+        // link's target, which could reach a network mount the checks never approved. One that can't be read goes on
+        // to the checks below, which then find no entry.
         FileInfo info = new FileInfo(path);
+        string? linkTarget;
+        try
+        {
+            linkTarget = info.LinkTarget;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            linkTarget = null;
+        }
+
+        if (linkTarget is not null)
+        {
+            throw new SpecialImportFileException();
+        }
+
         if (!info.Exists)
         {
             throw new FileNotFoundException("No such file.");
@@ -1514,13 +1632,54 @@ internal sealed class NoteStore
             throw new InvalidDataException("Too large.");
         }
 
-        byte[] content = BoundedFile.Read(path, maxBytes);
-        if (content.Length == 0)
+        FileStream stream;
+        try
+        {
+            stream = RegularFile.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, null);
+        }
+        catch (NotRegularFileException)
         {
             throw new SpecialImportFileException();
         }
 
-        return content;
+        using (stream)
+        {
+            long length = stream.Length;
+            if (length == 0)
+            {
+                throw new SpecialImportFileException();
+            }
+
+            if (length > maxBytes)
+            {
+                throw new InvalidDataException("Too large.");
+            }
+
+            if (budget is not null && !budget.TryTake(length))
+            {
+                throw new ImportOverTotalException();
+            }
+
+            byte[] content = new byte[length];
+            int read = 0;
+            while (read < content.Length)
+            {
+                int n = stream.Read(content, read, content.Length - read);
+                if (n == 0)
+                {
+                    break;
+                }
+
+                read += n;
+            }
+
+            if (read == 0)
+            {
+                throw new SpecialImportFileException();
+            }
+
+            return read == content.Length ? content : content[..read];
+        }
     }
 
     // Resolves symbolic links in the part of the path that exists, from the top down; the rest is kept as is.
@@ -1760,11 +1919,12 @@ internal sealed class NoteStore
     }
 
     // True for a symbolic link, a junction or any other reparse point; one that can't be checked counts as a link.
+    // The link is read first (readlink, job 927): Attributes stats a link's target when it is not cached yet.
     internal static bool IsLink(FileSystemInfo info)
     {
         try
         {
-            return (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LinkTarget is not null;
+            return info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

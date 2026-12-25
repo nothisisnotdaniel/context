@@ -3388,12 +3388,14 @@ public sealed class DesktopSourceTests
         Assert.Equal(new[] { ActionsFile, ProgramFile }.Order(StringComparer.Ordinal), naming.Order(StringComparer.Ordinal));
     }
 
-    // 139 AC-10, 597 AC-9: the Core calls that read an import source (and its images) and write an export copy are named
-    // only in DesktopActions.cs.
+    // 139 AC-10, 597 AC-9, 927 AC-13: the Core calls that read an import source (and its images, resolved and within
+    // the import's total) and write an export copy are named only in DesktopActions.cs.
     [Theory]
     [InlineData("WritePlainCopy")]
     [InlineData("ReadImport")]
     [InlineData("ReadImportImage")]
+    [InlineData("ResolveImportImagePath")]
+    [InlineData("MaxImportTotalBytes")]
     public void Sources_NameTheTransferCallsOnlyInDesktopActions(string call)
     {
         string root = RepoFiles.Root();

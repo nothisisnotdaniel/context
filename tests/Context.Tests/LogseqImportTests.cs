@@ -472,4 +472,72 @@ public sealed class LogseqImportTests : IDisposable
             DeviceFile.Delete(device);
         }
     }
+
+    // 927 AC-1, AC-5: an asset that was a regular file at the scan and is a link to a PNG outside the graph by the
+    // import is refused: nothing is stored and the note keeps its link.
+    [Fact]
+    public void Assets_SwappedForALinkAfterTheScan_Refused()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        WriteBytes("assets/pic.png", Png);
+        string outside = Path.Combine(parent, "outside.png");
+        File.WriteAllBytes(outside, Png);
+        Write("pages/L.md", "![a](../assets/pic.png)\n");
+        NoteStore notes = Notes();
+        LogseqImportPlan plan = LogseqImport.Scan(graph, notes);
+        Assert.Equal(1, plan.AssetCount);
+
+        string asset = Path.Combine(graph, "assets", "pic.png");
+        File.Delete(asset);
+        File.CreateSymbolicLink(asset, outside);
+        LogseqImportResult result = LogseqImport.ImportGraph(plan, notes, new NoteAttachments(notes));
+
+        Assert.Equal(0, result.Copied);
+        Assert.Equal("# L\n![a](../assets/pic.png)\n", Text("L"));
+        Assert.False(Directory.Exists(Path.Combine(root, NoteAttachments.FolderName)));
+    }
+
+    // 927 AC-1, AC-9, AC-11: one graph import reads at most 200 MiB of assets, in order, over its pages. The 10 MiB
+    // asset that would go over is skipped unread with one OverTotal line, its link stays, and the asset after it that
+    // fits is still stored; the asset step is no failure.
+    [Fact]
+    public void Assets_OverTheTotal_SkippedNamedLaterAssetsKept()
+    {
+        StringBuilder first = new StringBuilder();
+        for (int k = 1; k <= 20; k++)
+        {
+            Padded($"assets/p{k}.png", NoteAttachments.MaxBytes - 1024);
+            first.Append($"![](../assets/p{k}.png)\n");
+        }
+
+        Padded("assets/big.png", NoteAttachments.MaxBytes);
+        Padded("assets/last.png", 20 * 1024);
+        Write("pages/A.md", first.ToString());
+        Write("pages/B.md", "![](../assets/big.png)\n![](../assets/last.png)\n");
+
+        (LogseqImportPlan plan, LogseqImportResult result) = Run();
+
+        Assert.Equal(22, plan.AssetCount);
+        Assert.Equal(21, result.Copied);
+        Assert.Equal(22, result.Assets);
+        LogseqFailure failure = Assert.Single(result.Failures);
+        Assert.Equal(LogseqFailureKind.OverTotal, failure.Kind);
+        Assert.Equal("assets/big.png", failure.Name);
+        Assert.Equal("# B\n![](../assets/big.png)\n![](.attachments/last.png)\n", Text("B"));
+        string folder = Path.Combine(root, NoteAttachments.FolderName);
+        Assert.Equal(21, Directory.GetFiles(folder).Length);
+        Assert.False(File.Exists(Path.Combine(folder, "big.png")));
+    }
+
+    // A PNG header padded with zeros to the given length (sparse where the file system allows it).
+    private void Padded(string relative, long length)
+    {
+        WriteBytes(relative, Png);
+        using FileStream stream = new FileStream(Path.Combine(graph, relative), FileMode.Open, FileAccess.Write);
+        stream.SetLength(length);
+    }
 }

@@ -782,6 +782,66 @@ public sealed class NoteStoreTests : IDisposable
         await Assert.ThrowsAsync<SpecialImportFileException>(() => read);
     }
 
+    // 927 AC-5: off Windows a path whose last part is a symbolic link to a regular file is refused by both import
+    // reads (no-follow open); the file itself still reads with its exact bytes.
+    [Fact]
+    public void ReadImport_AndReadImportImage_OnAFileLink_AreRefusedAsSpecial()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        byte[] bytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2];
+        string real = Path.Combine(parent, "real.png");
+        File.WriteAllBytes(real, bytes);
+        string link = Path.Combine(parent, "link.png");
+        string mdLink = Path.Combine(parent, "link.md");
+        File.CreateSymbolicLink(link, real);
+        File.CreateSymbolicLink(mdLink, real);
+
+        Assert.Throws<SpecialImportFileException>(() => NoteStore.ReadImport(mdLink));
+        Assert.Throws<SpecialImportFileException>(() => NoteStore.ReadImportImage(link));
+        Assert.Throws<SpecialImportFileException>(() => NoteStore.ReadImportImage(link, new ImportBudget(NoteStore.MaxImportTotalBytes)));
+        Assert.Equal(bytes, NoteStore.ReadImport(real));
+        Assert.Equal(bytes, NoteStore.ReadImportImage(real));
+    }
+
+    // 927 AC-5: ReadImportImage keeps what it throws today for a missing file, a folder, an empty file, /dev/null, a
+    // file over its cap and a FIFO (without blocking).
+    [Fact]
+    public async Task ReadImportImage_FifoEmptyFolderDeviceAndBig_AsBefore()
+    {
+        string empty = Path.Combine(parent, "empty.png");
+        File.WriteAllBytes(empty, []);
+        string folder = Path.Combine(parent, "folder.png");
+        Directory.CreateDirectory(folder);
+        string big = Path.Combine(parent, "big.png");
+        File.WriteAllBytes(big, new byte[NoteAttachments.MaxBytes + 1]);
+
+        Assert.Throws<SpecialImportFileException>(() => NoteStore.ReadImportImage(empty));
+        Assert.Throws<FileNotFoundException>(() => NoteStore.ReadImportImage(folder));
+        Assert.Throws<FileNotFoundException>(() => NoteStore.ReadImportImage(Path.Combine(parent, "none.png")));
+        Assert.Throws<InvalidDataException>(() => NoteStore.ReadImportImage(big));
+
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Assert.Throws<SpecialImportFileException>(() => NoteStore.ReadImportImage("/dev/null"));
+
+        string fifo = Path.Combine(parent, "pipe.png");
+        using (System.Diagnostics.Process mkfifo = System.Diagnostics.Process.Start("mkfifo", fifo))
+        {
+            mkfifo.WaitForExit();
+        }
+
+        Task<byte[]> read = Task.Run(() => NoteStore.ReadImportImage(fifo));
+        Assert.Same(read, await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(5))));
+        await Assert.ThrowsAsync<SpecialImportFileException>(() => read);
+    }
+
     // 385 AC-3: the .md rule both front ends share, ignoring case.
     [Theory]
     [InlineData("notes.txt", false)]

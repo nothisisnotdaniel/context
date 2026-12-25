@@ -1556,6 +1556,26 @@ public sealed class CliTests : IDisposable
         Assert.Equal(["Plan.md"], Directory.GetFiles(root, "*.md").Select(Path.GetFileName));
     }
 
+    // 927 AC-6: a .md source that is a symbolic link (to a regular file) is refused as special; no note is written.
+    [Fact]
+    public void Import_SourceIsAFileLink_IsRefusedAsSpecial()
+    {
+        string real = Path.Combine(outside, "real.md");
+        File.WriteAllText(real, "# Real\n");
+        string link = Path.Combine(outside, "Plan.md");
+        try
+        {
+            File.CreateSymbolicLink(link, real);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return; // Symlinks can't be made here (Windows without the privilege).
+        }
+
+        AssertError(Run("import", link), 1, "Can't import an empty or special file: " + link);
+        Assert.False(Directory.Exists(root) && Directory.GetFiles(root, "*.md").Length > 0);
+    }
+
     // 385 AC-3: a source that doesn't end in .md (ignoring case) is refused before it is read.
     [Theory]
     [InlineData("notes.txt")]
