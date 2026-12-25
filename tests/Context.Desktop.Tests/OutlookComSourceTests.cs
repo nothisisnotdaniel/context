@@ -5,8 +5,8 @@ using System.Runtime.Versioning;
 namespace Context.Tests;
 
 // 311: one Outlook item whose property throws a COMException is skipped as hidden; the rest of the read goes on.
-// Only ReadAppointment, ReadStart and KindOf are called (Tests_NeverReferenceTheRealOutlookSource); none touches COM,
-// so these run on every OS.
+// Only ReadAppointment, ReadStart, ReadFlagged (job 1004) and KindOf are called (Tests_NeverReferenceTheRealOutlookSource);
+// none touches COM, so these run on every OS.
 [SupportedOSPlatform("windows")]
 public sealed class OutlookComSourceTests
 {
@@ -201,6 +201,64 @@ public sealed class OutlookComSourceTests
         }
 
         return new FakeOutlookItem(values, throws, hresult);
+    }
+
+    // 1004 AC-9: a readable flagged mail gives its EntryID, sender, subject and received time (in UTC), reading
+    // Sensitivity first and then only EntryID, Subject, SenderName and ReceivedTime.
+    [Fact]
+    public void ReadFlagged_ReadableMail_GivesTheFourFieldsOnly()
+    {
+        DateTime received = new(2026, 3, 10, 9, 30, 0, DateTimeKind.Unspecified);
+        FakeOutlookItem item = Flagged(0, received);
+
+        FlaggedMail? mail = OutlookComSource.ReadFlagged(item);
+
+        Assert.NotNull(mail);
+        Assert.Equal("00AB12", mail.EntryId);
+        Assert.Equal("Ada Lovelace", mail.Sender);
+        Assert.Equal("Budget review", mail.Subject);
+        Assert.Equal(TimeZoneInfo.ConvertTimeToUtc(received, TimeZoneInfo.Local), mail.ReceivedUtc);
+        Assert.Equal(["Sensitivity", "EntryID", "Subject", "SenderName", "ReceivedTime"], item.Reads);
+    }
+
+    // 1004 AC-2: a private flagged mail (Sensitivity 2, and 3) is skipped; nothing but its Sensitivity is read.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void ReadFlagged_PrivateMail_SkipsAndReadsNothingElse(int sensitivity)
+    {
+        FakeOutlookItem item = Flagged(sensitivity, new DateTime(2026, 3, 10, 9, 30, 0, DateTimeKind.Unspecified));
+
+        Assert.Null(OutlookComSource.ReadFlagged(item));
+        Assert.Equal(["Sensitivity"], item.Reads);
+    }
+
+    // 1004: an item that is no mail (no ReceivedTime) is skipped, not thrown.
+    [Fact]
+    public void ReadFlagged_NoMailItem_IsSkipped()
+    {
+        Dictionary<string, object?> values = new()
+        {
+            ["Sensitivity"] = 0,
+            ["EntryID"] = "00AB12",
+            ["Subject"] = "Task",
+            ["SenderName"] = "Ada Lovelace",
+        };
+
+        Assert.Null(OutlookComSource.ReadFlagged(new FakeOutlookItem(values, null, 0)));
+    }
+
+    private static FakeOutlookItem Flagged(int sensitivity, DateTime received)
+    {
+        Dictionary<string, object?> values = new()
+        {
+            ["Sensitivity"] = sensitivity,
+            ["EntryID"] = "00AB12",
+            ["Subject"] = "Budget review",
+            ["SenderName"] = "Ada Lovelace",
+            ["ReceivedTime"] = received,
+        };
+        return new FakeOutlookItem(values, null, unchecked((int)0x80004005));
     }
 
     // A late-bound item: gets return the given values (an unknown name fails as the binder does), the named one

@@ -94,7 +94,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note history (`Keep`, `RemoveHistory`,
   `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText`
   (`CreateNoteFromTemplate`), `ImportGraph`
-  (`LogseqImport`), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
+  (`LogseqImport`), `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
   notes `Seal`, `AddRecipient`,
   `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`, and for graphs (job 666) `GraphRegistry`'s `Register`,
   `Unregister` and `SaveChoice`) appear only in `DesktopActions.cs` (exemptions: `GraphStart.cs`'s one
@@ -112,7 +112,9 @@ Every factory agent reads this file before working on Context. Keep it short and
   `DesktopActions.AutoBriefing()` (nothing ends the day by itself), `DesktopActions.AutoReminders()` runs once at start before `AutoWrites`
   and on its own timer every `ReminderInterval` (30 s, first after half of it, so it doesn't collide with the briefing
   timer), and `DesktopActions.AutoOpenToday()` runs once at start after the first `AutoReminders()` and before the
-  first `AutoWrites` (it creates today's daily note when missing); these are the only methods `Program.cs` calls on
+  first `AutoWrites` (it creates today's daily note when missing), and `DesktopActions.AutoFlaggedMail()` (job 1004,
+  flagged Outlook mail to the inbox) runs once at start after the first `AutoWrites` and on its own timer every
+  `FlaggedMailInterval` (5 min); these are the only methods `Program.cs` calls on
   the actions and named by no other `.cs` or `.razor` file, so the automatic writes (the morning briefing and
   today's note at start) still write only through `DesktopActions.cs`; `Briefing.Ensure`,
   `DesktopState.OfferBriefing` and `DesktopState.OfferStartNote` are called only there.
@@ -143,7 +145,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   `DesktopActions` constructor argument from `Program.cs`, and only `DesktopActions.OpenWebLink(href)` calls it (never
   writes or refreshes): `WebLink.TryParse` (1 to 2048 chars, no whitespace, control or invisible char, scheme `http`, `https` or
   `mailto` (any case), http(s) with `//`, a host and no userinfo, `Uri.TryCreate` absolute) gives Done, else Refused
-  `Can't open this link.` (Failed with the same text when the launcher throws); `Main.OpenWebLink` shows it as a red
+  `Can't open this link.` (Failed with the same text when the launcher throws); an `outlook:<EntryID>` href
+  (`FlaggedMailLine.TryParseLink`, job 1004) goes to `DesktopState.OpenMailById`, never the launcher; `Main.OpenWebLink` shows it as a red
   status line. It is the one file exempt from the calendar-link-text rule (it reads only the checked web link's
   `AbsoluteUri`); no test references `ShellUrlLauncher` (tests use `FakeUrlLauncher`, which records `Uri`s and can
   throw).

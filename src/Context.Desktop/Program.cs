@@ -355,14 +355,18 @@ internal static class Program
             // whose time passed while the app was closed shows at start), then on their own timer, half an interval after
             // the briefing timer so the two rarely meet (a call refused as busy is retried on the next tick). Between
             // them, once at start only, today's daily note is made sure of (created when missing) and offered to Main,
-            // which opens it while nothing else is shown.
+            // which opens it while nothing else is shown. Job 1004: flagged Inbox mail (opt-in) is added to the inbox
+            // last at start, then on its own timer (it does nothing while the setting or Outlook is off).
             _ = actions.AutoReminders()
                 .ContinueWith(_ => actions.AutoOpenToday(), TaskScheduler.Default).Unwrap()
-                .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap();
+                .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap()
+                .ContinueWith(_ => actions.AutoFlaggedMail(), TaskScheduler.Default).Unwrap();
             _ = started.Own(new Timer(
                 _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval));
             _ = started.Own(new Timer(
                 _ => _ = actions.AutoReminders(), null, DesktopActions.ReminderInterval / 2, DesktopActions.ReminderInterval));
+            _ = started.Own(new Timer(
+                _ => _ = actions.AutoFlaggedMail(), null, DesktopActions.FlaggedMailInterval, DesktopActions.FlaggedMailInterval));
 
             DataWatcher watcher = started.Own(new DataWatcher(folder, state));
             watcher.Start();

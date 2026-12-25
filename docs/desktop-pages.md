@@ -758,7 +758,9 @@ done.`); the line is removed (`InboxTriage.Remove`, first equal line, other byte
 the target was written, and when that fails the result is Failed/`LineKept` `Saved to <target>, but the line is
 still in the inbox.` (test hook `BeforeTriageRemove`). `Main.TriageHeld` (the panel's `Guard`) refuses with `Save
 <name> first.` while the open inbox or the open target has unsaved changes; `Main.Triaged` reloads an open clean
-inbox or target (a sensitive one through `ShowSavedAsync`).
+inbox or target (a sensitive one through `ShowSavedAsync`). Job 1004: flagged Outlook mail arrives as ordinary inbox lines
+(`Mail from <sender>: <subject> (received <date>) [Open in Outlook](outlook:<EntryID>)`, see docs/desktop-features.md
+"Flagged mail") and is triaged like any other line; a removed line is not added again while the mail stays flagged.
 
 ## Waiting for
 

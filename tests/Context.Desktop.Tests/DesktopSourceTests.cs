@@ -24,11 +24,12 @@ public sealed class DesktopSourceTests
     // 179: InboxTriage.Snooze; InboxTriage.Remove is checked on its own (Sources_CallInboxTriageWritesOnlyInDesktopActions),
     // since components remove from their own lists. 201: NoteTodos.Complete (matched by Complete). 217: SettingsStore.SaveOutlook.
     // 286: SettingsStore.SaveMailDigest. 287: TodoStore.Tie. 657: TodoStore.SetActive, TodoStore.SetPriority.
-    // 662: LogseqImport.ImportGraph. 691: NoteAttachments.DeleteUnused.
+    // 662: LogseqImport.ImportGraph. 691: NoteAttachments.DeleteUnused. 1004: SettingsStore.SaveFlaggedMail
+    // (FlaggedMailIds.Save is matched by Save).
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*RestoreVersion\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -2268,7 +2269,7 @@ public sealed class DesktopSourceTests
     // 172 AC-10 and 632 AC-7: the timer runs only the automatic briefing: Program.cs calls exactly AutoBriefing as a
     // method on the actions (in AutoWrites, which runs once at start and in the timer; the constructor and
     // DesktopActions.DayEndInterval are allowed), never an automatic day end, and no other .cs or .razor file calls
-    // it.
+    // it. 1004 AC-8: AutoFlaggedMail runs once at start, last in the start chain, then on its own 5-minute timer.
     [Fact]
     public void Program_CallsOnlyTheAutomaticWritesOnTheActions()
     {
@@ -2281,7 +2282,7 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             // 634: MovePro runs once at start, before ConvertTodoMarkers. 329: ConvertTodoMarkers runs once at start,
             // before todos.Migrate(); 349: MigrateDecisions right after.
-            ["MovePro", "ConvertTodoMarkers", "MigrateDecisions", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoReminders", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
+            ["MovePro", "ConvertTodoMarkers", "MigrateDecisions", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoFlaggedMail", "AutoReminders", "AutoFlaggedMail", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
             calls);
         Assert.Contains(
             "static Task AutoWrites(DesktopActions actions) => actions.AutoBriefing();\n",
@@ -2294,9 +2295,17 @@ public sealed class DesktopSourceTests
         Assert.Contains(
             "            _ = actions.AutoReminders()\n"
             + "                .ContinueWith(_ => actions.AutoOpenToday(), TaskScheduler.Default).Unwrap()\n"
-            + "                .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap();\n",
+            + "                .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap()\n"
+            + "                .ContinueWith(_ => actions.AutoFlaggedMail(), TaskScheduler.Default).Unwrap();\n",
             program,
             StringComparison.Ordinal);
+        Assert.Contains(
+            "_ = started.Own(new Timer(\n                _ => _ = actions.AutoFlaggedMail(), null, "
+            + "DesktopActions.FlaggedMailInterval, DesktopActions.FlaggedMailInterval));",
+            program,
+            StringComparison.Ordinal);
+        Assert.Equal(
+            2, Regex.Matches(program, @"\bDesktopActions\s*\.\s*FlaggedMailInterval\b").Count);
         Assert.Single(Regex.Matches(program, @"\bAutoOpenToday\b"));
         Assert.Contains(
             "_ = started.Own(new Timer(\n                _ => _ = actions.AutoReminders(), null, "
@@ -2313,9 +2322,9 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             2, Regex.Matches(program, @"\bDesktopActions\s*\.\s*DayEndInterval\b").Count);
         Assert.DoesNotMatch(@"\bAutoDayEnd\b|\bAutoClose\b", program);
-        Assert.DoesNotMatch(@"\bDesktopActions\s*\.\s*(EndDay|AutoBriefing|OpenBriefing|AutoReminders|AutoOpenToday)\b", program);
+        Assert.DoesNotMatch(@"\bDesktopActions\s*\.\s*(EndDay|AutoBriefing|OpenBriefing|AutoReminders|AutoOpenToday|AutoFlaggedMail)\b", program);
 
-        foreach (string name in new[] { "AutoBriefing", "AutoReminders", "AutoOpenToday" })
+        foreach (string name in new[] { "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoFlaggedMail" })
         {
             List<string> others = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
                 .Where(f => f != ProgramFile && f != ActionsFile)
@@ -3003,7 +3012,7 @@ public sealed class DesktopSourceTests
 
     // 217 AC-8: no test touches the real Outlook source (it would talk to COM); tests use FakeOutlookSource.
     // 311: the one exception is the real source's own test file, which names only ReadAppointment, ReadStart and
-    // KindOf (they touch no COM), never the constructor or a read that attaches.
+    // KindOf (they touch no COM), never the constructor or a read that attaches. 1004: and ReadFlagged.
     [Fact]
     public void Tests_NeverReferenceTheRealOutlookSource()
     {
@@ -3024,14 +3033,15 @@ public sealed class DesktopSourceTests
             .Distinct()
             .Order(StringComparer.Ordinal)
             .ToArray();
-        Assert.Equal(["KindOf", "ReadAppointment", "ReadStart"], members);
+        Assert.Equal(["KindOf", "ReadAppointment", "ReadFlagged", "ReadStart"], members);
         Assert.Contains(
             "tests/Context.Desktop.Tests/FakeOutlookSource.cs",
             RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
     }
 
     // 217 AC-8: the Outlook source only attaches to a running Outlook (GetActiveObject) and never starts one or
-    // writes to it. 660: Display( is allowed once, in OpenMail (OutlookSource_DisplaysOnlyAFoundMailInOpenMail).
+    // writes to it. 660: Display( is allowed once, in OpenMail (OutlookSource_DisplaysOnlyAFoundMailInOpenMail); 1004:
+    // once more, in OpenMailById.
     [Theory]
     [InlineData("Activator.CreateInstance")]
     [InlineData("CoCreateInstance")]
@@ -3069,7 +3079,8 @@ public sealed class DesktopSourceTests
 
     // 223 AC-3, 286 AC-11: the Outlook source reads no sender, no received time and no Inbox folder outside the
     // Mail digest's two mail methods (comments aside), and those read only the listed fields. 660: OpenMail and its
-    // IsSender sit between RecentMail and Attach, so they count as mail methods here.
+    // IsSender sit between RecentMail and Attach, so they count as mail methods here. 1004: so do FlaggedMail,
+    // OpenMailById and ReadFlagged.
     [Theory]
     [InlineData("SenderName")]
     [InlineData("ReceivedTime")]
@@ -3149,18 +3160,25 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain(forbidden, source, StringComparison.Ordinal);
     }
 
-    // 660: a note's mail source is shown with Display(), once in the source and only in OpenMail, after IsSender
-    // matched; IsSender reads each item's Sensitivity first, skips private items, then reads only SenderName; the
-    // Restrict filter holds only times, never the sender.
+    // 660: a note's mail source is shown with Display(), once in OpenMail, after IsSender matched; IsSender reads each
+    // item's Sensitivity first, skips private items, then reads only SenderName; the Restrict filter holds only times,
+    // never the sender. 1004 AC-9: the one other Display() is in OpenMailById, after its private check, on the item
+    // GetItemFromID found.
     [Fact]
     public void OutlookSource_DisplaysOnlyAFoundMailInOpenMail()
     {
         string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RealOutlookFile)).ReplaceLineEndings("\n");
         string open = Between(source, "public OutlookRead<bool> OpenMail(", "// Sensitivity first");
         string match = Between(source, "private static bool IsSender(", "// The running Outlook");
+        string byId = Between(source, "public OutlookRead<bool> OpenMailById(", "internal static FlaggedMail? ReadFlagged(");
 
-        Assert.Single(Regex.Matches(source, @"\.Display\("));
+        Assert.Equal(2, Regex.Matches(source, @"\.Display\(").Count);
         Assert.Single(Regex.Matches(open, @"\.Display\("));
+        Assert.Single(Regex.Matches(byId, @"\.Display\("));
+        int found = byId.IndexOf("ns.GetItemFromID(entryId)", StringComparison.Ordinal);
+        int byIdPrivate = byId.IndexOf("OutlookSensitivity.IsPrivate(", StringComparison.Ordinal);
+        Assert.True(found >= 0 && byIdPrivate > found && byId.IndexOf("item.Display()", StringComparison.Ordinal) > byIdPrivate);
+        Assert.Equal(["Sensitivity", "Display"], [.. Regex.Matches(byId, @"\bitem\.(\w+)").Select(m => m.Groups[1].Value).Distinct()]);
         int check = open.IndexOf("IsSender(item, wanted)", StringComparison.Ordinal);
         Assert.True(check >= 0 && open.IndexOf("item.Display()", StringComparison.Ordinal) > check);
         Assert.Contains("restricted.GetFirst()", open, StringComparison.Ordinal);
@@ -3174,6 +3192,37 @@ public sealed class DesktopSourceTests
         int sensitivity = match.IndexOf("item.Sensitivity", StringComparison.Ordinal);
         int isPrivate = match.IndexOf("OutlookSensitivity.IsPrivate(", StringComparison.Ordinal);
         Assert.True(sensitivity >= 0 && isPrivate > sensitivity && match.IndexOf("item.SenderName", StringComparison.Ordinal) > isPrivate);
+    }
+
+    // 1004 AC-9: the flagged read asks each item for exactly these properties, Sensitivity first and checked before
+    // the rest; FlaggedMail reads only the Inbox through the fixed Restrict filter; nothing changes a flag.
+    [Fact]
+    public void OutlookSource_ReadFlagged_ReadsOnlyTheListedFieldsSensitivityFirst()
+    {
+        string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RealOutlookFile)).ReplaceLineEndings("\n");
+        string read = Between(source, "internal static FlaggedMail? ReadFlagged(", "public OutlookRead<bool> OpenMail(");
+        string flagged = Between(source, "public OutlookRead<FlaggedMail> FlaggedMail(", "public OutlookRead<bool> OpenMailById(");
+
+        string[] names = [.. Regex.Matches(read, @"\bitem\.(\w+)").Select(m => m.Groups[1].Value).Distinct()];
+        Assert.Equal(["Sensitivity", "EntryID", "Subject", "SenderName", "ReceivedTime"], names);
+        int sensitivity = read.IndexOf("item.Sensitivity", StringComparison.Ordinal);
+        int check = read.IndexOf("OutlookSensitivity.IsPrivate(", StringComparison.Ordinal);
+        Assert.True(sensitivity >= 0 && check > sensitivity && read.IndexOf("item.EntryID", StringComparison.Ordinal) > check);
+        Assert.Equal(sensitivity, read.IndexOf("item.", StringComparison.Ordinal));
+        Assert.DoesNotMatch(@"\bBody\b", read + flagged);
+        Match only = Assert.Single(Regex.Matches(read, @"\bcatch\b[^\n]*"));
+        Assert.DoesNotContain("COMException", only.Value, StringComparison.Ordinal);
+
+        Assert.Contains("const string Filter = \"[FlagStatus] = 2\";", flagged, StringComparison.Ordinal);
+        Assert.Contains("items.Restrict(Filter)", flagged, StringComparison.Ordinal);
+        Assert.Contains("const int InboxFolder = 6;", flagged, StringComparison.Ordinal);
+        Assert.Contains("Math.Clamp(max, 0, MaxMails)", flagged, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(flagged, @"\bReadFlagged\("));
+        Assert.Equal(2, Regex.Matches(source, @"\bReadFlagged\(").Count);
+        Assert.DoesNotContain("ClearTaskFlag", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("MarkAsTask", source, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\bFlagStatus\s*=[^=]", Regex.Replace(source, "\"[^\"\n]*\"", "\"\""));
+        Assert.DoesNotMatch(@"\.FlagStatus\b", source);
     }
 
     // 286 AC-11: the mail read, too, reads each item's Sensitivity and skips private ones before anything else.
@@ -3316,20 +3365,40 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain(forbidden, css, StringComparison.Ordinal);
     }
 
-    // 223 AC-5, 286: the settings page mentions mail only for the Mail digest's checkbox.
+    // 223 AC-5, 286: the settings page mentions mail only for the Mail digest's checkbox. 1004: and for the flagged-mail
+    // checkbox, its hint and its handler.
     [Fact]
     public void SettingsPanel_MentionsMailOnlyForTheDigest()
     {
         string text = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "SettingsPanel.razor"));
         string rest = Regex.Replace(
-            text.Replace("Suggest todos from Outlook mail", string.Empty, StringComparison.Ordinal),
-            "mail-?digest",
+            text.Replace("Suggest todos from Outlook mail", string.Empty, StringComparison.Ordinal)
+                .Replace("Add flagged mail to the inbox", string.Empty, StringComparison.Ordinal)
+                .Replace("each flagged Inbox mail once", string.Empty, StringComparison.Ordinal),
+            "mail-?digest|flagged-?mail",
             string.Empty,
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         Assert.DoesNotContain("mail", rest, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Read calendar from Outlook", text, StringComparison.Ordinal);
         Assert.Contains("Suggest todos from Outlook mail", text, StringComparison.Ordinal);
+        Assert.Contains("Add flagged mail to the inbox", text, StringComparison.Ordinal);
+    }
+
+    // 1004 AC-5, AC-8: the feature doc describes the flagged-mail setting and its checkbox, and CLAUDE.md lists the
+    // new automatic write.
+    [Fact]
+    public void Docs_DescribeFlaggedMail()
+    {
+        string root = RepoFiles.Root();
+        string features = File.ReadAllText(Path.Combine(root, "docs", "desktop-features.md")).ReplaceLineEndings("\n");
+        string rules = File.ReadAllText(Path.Combine(root, "CLAUDE.md"));
+
+        Assert.Contains("\n## Flagged mail\n", features, StringComparison.Ordinal);
+        Assert.Contains("\"flaggedMail\":{\"enabled\":true}", features, StringComparison.Ordinal);
+        Assert.Contains("input.flagged-mail-enabled", features, StringComparison.Ordinal);
+        Assert.Contains("`DesktopActions.AutoFlaggedMail()`", rules, StringComparison.Ordinal);
+        Assert.Contains("`FlaggedMailIds.Save`", rules, StringComparison.Ordinal);
     }
 
     // 223 AC-8: README's Outlook section mentions no mail or Inbox.
@@ -3368,7 +3437,7 @@ public sealed class DesktopSourceTests
         string mail = File.ReadAllText(Path.Combine(root, "docs", "desktop-features.md"));
 
         Assert.DoesNotContain("never reads the Inbox", text, StringComparison.Ordinal);
-        Assert.Contains("The Mail digest's read is the only Inbox read", mail, StringComparison.Ordinal);
+        Assert.Contains("The Mail digest's read and the flagged-mail read are the only Inbox reads", mail, StringComparison.Ordinal);
     }
 
     // 136 AC-10: the certificate store and CNG are used only in the Windows key store.

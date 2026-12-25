@@ -213,5 +213,41 @@ public sealed class OutlookSettingsActionsTests : IDisposable
         cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
 
         Assert.Empty(cut.FindAll("input.mail-digest-enabled"));
+        Assert.Empty(cut.FindAll("input.flagged-mail-enabled"));
+    }
+
+    // 1004 AC-5: the flagged-mail checkbox under the Mail digest one is off by default, says what it does, and a click
+    // saves "flaggedMail":{"enabled":true} without asking Outlook for mail.
+    [Fact]
+    public async Task SettingsPanel_FlaggedMailCheckbox_OffByDefaultAndToggles()
+    {
+        new SettingsStore(data.Root).SaveOutlook(true);
+        data.CreateState();
+        IRenderedComponent<SettingsPanel> cut = data.Bunit.Render<SettingsPanel>();
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
+
+        IElement box = cut.Find("label.flagged-mail-line input.flagged-mail-enabled");
+        Assert.Equal("checkbox", box.GetAttribute("type"));
+        Assert.False(box.HasAttribute("checked"));
+        Assert.Equal("Add flagged mail to the inbox", cut.Find("label.flagged-mail-line").TextContent.Trim());
+        Assert.Equal("mail-digest-line", box.ParentElement!.PreviousElementSibling!.ClassName);
+        Assert.Equal(
+            "Adds sender, subject and date of each flagged Inbox mail once. Nothing is changed in Outlook.",
+            cut.Find("p.flagged-mail-hint").TextContent.Trim());
+
+        await StaleClick.ChangeAsync(cut, "input.flagged-mail-enabled", new ChangeEventArgs { Value = true });
+
+        Bar.WaitForAssertion(() =>
+        {
+            Assert.Equal("Flagged mail on.", data.StatusBar.Text);
+        }, Wait);
+        cut.WaitForAssertion(() =>
+        {
+            Assert.True(cut.Find("input.flagged-mail-enabled").HasAttribute("checked"));
+        }, Wait);
+        Assert.True(new SettingsStore(data.Root).ReadFlaggedMail());
+        Assert.Matches(@"""flaggedMail""\s*:\s*\{\s*""enabled""\s*:\s*true\s*\}", File.ReadAllText(SettingsPath));
+        Assert.False(new SettingsStore(data.Root).ReadMailDigest());
+        Assert.Equal(0, data.Outlook.FlaggedCalls);
     }
 }

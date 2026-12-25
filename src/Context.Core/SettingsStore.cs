@@ -293,6 +293,7 @@ internal sealed class SettingsStore
     private const string OutlookKey = "outlook";
     private const string EnabledKey = "enabled";
     private const string MailDigestKey = "mailDigest";
+    private const string FlaggedMailKey = "flaggedMail";
     private const string PasteKey = "paste";
     private const string FetchTitlesKey = "fetchTitles";
     private const string CallsKey = "calls";
@@ -413,6 +414,26 @@ internal sealed class SettingsStore
         JsonObject document = ReadRoot();
         SavedSearchesOf(document);
         document[MailDigestKey] = new JsonObject { [EnabledKey] = enabled };
+        Write(document);
+    }
+
+    /// <summary>
+    /// True when <c>flaggedMail</c> is exactly <c>{"enabled":true}</c> (job 1004: flagged Inbox mail is added to the
+    /// inbox). A missing file or section, or any other value, counts as off. Throws
+    /// <see cref="SettingsStoreException"/> only when the file itself can't be read or isn't a JSON object; every caller
+    /// reads that as off too.
+    /// </summary>
+    public bool ReadFlaggedMail() => FlagOf(ReadRoot(), FlaggedMailKey, EnabledKey) ?? false;
+
+    /// <summary>
+    /// Writes <c>"flaggedMail":{"enabled":<paramref name="enabled"/>}</c>, replacing whatever <c>flaggedMail</c> held
+    /// and keeping every other property, creating the root folder if needed. Throws like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveFlaggedMail(bool enabled)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        document[FlaggedMailKey] = new JsonObject { [EnabledKey] = enabled };
         Write(document);
     }
 

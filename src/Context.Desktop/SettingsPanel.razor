@@ -205,6 +205,12 @@
                    @onchange="ToggleMailDigest" />
             Suggest todos from Outlook mail
         </label>
+        <label class="flagged-mail-line">
+            <input type="checkbox" class="flagged-mail-enabled" checked="@outlook.FlaggedMailEnabled" disabled="@busy"
+                   @onchange="ToggleFlaggedMail" />
+            Add flagged mail to the inbox
+        </label>
+        <p class="flagged-mail-hint grey">@FlaggedMailHintText</p>
     }
     <h3>Teams calls</h3>
     @if (callNotify is not bool callOn)
@@ -491,6 +497,8 @@
     public const string OutlookHintText =
         "Outlook may ask whether Context may access it. "
         + "The morning briefing saves today's appointments in a file in the briefings folder.";
+    public const string FlaggedMailHintText =
+        "Adds sender, subject and date of each flagged Inbox mail once. Nothing is changed in Outlook.";
     public const string CallNotifyLabel = "Notify when a Teams call starts";
     public const string CallNotifyHintText =
         "Uses the start time of appointments with a Teams link. Context doesn't watch Teams.";
@@ -1005,6 +1013,30 @@
         try
         {
             result = await Actions.SetMailDigestEnabled(on);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        outlookResultId = Bar.Update(outlookResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
+        await Load();
+    }
+
+    // The flagged-mail checkbox (job 1004): stores the new value, then shows what is stored.
+    private async Task ToggleFlaggedMail(ChangeEventArgs e)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        bool on = e.Value is bool value ? value : string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetFlaggedMailEnabled(on);
         }
         finally
         {

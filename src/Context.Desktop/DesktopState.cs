@@ -279,9 +279,9 @@ internal sealed class DesktopState
     internal TaskScheduler OutlookScheduler { get; set; } = TaskScheduler.Default;
 
     /// <summary>
-    /// Whether the one tracked Outlook read (a day, journal-history or Mail digest read, job 949) still runs, also
-    /// after its caller timed out. Cleared inside the read before its result is visible; <see cref="OpenMail"/> never
-    /// sets it.
+    /// Whether the one tracked Outlook read (a day, journal-history, Mail digest or (job 1004) flagged-mail read, job
+    /// 949) still runs, also after its caller timed out. Cleared inside the read before its result is visible;
+    /// <see cref="OpenMail"/> and <see cref="OpenMailById"/> never set it.
     /// </summary>
     internal bool OutlookBusy
     {
@@ -914,6 +914,33 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// Asks Outlook to show the mail whose EntryID is <paramref name="entryId"/> (job 1004, an inbox line's Open in
+    /// Outlook link, <see cref="IOutlookSource.OpenMailById"/>) like <see cref="OpenMail"/>: on the calling thread,
+    /// bounded by <see cref="OutlookTimeout"/>, Off and nothing asked when Outlook is off (also when it was turned off
+    /// while the call waited), outside the in-flight tracker. Found is true only when a mail was shown. Never throws.
+    /// </summary>
+    internal (OutlookStatus Status, bool Found) OpenMailById(string entryId)
+    {
+        try
+        {
+            if (!OutlookOn())
+            {
+                return (OutlookStatus.Off, false);
+            }
+
+            Func<bool> consent = () => new SettingsStore(notes.Root).ReadOutlook();
+            DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
+            (OutlookStatus status, IReadOnlyList<bool> shown) =
+                Finish(Start(nowUtc, () => outlook.OpenMailById(entryId), consent), consent);
+            return (status, status == OutlookStatus.Ok && shown.Contains(true));
+        }
+        catch (Exception)
+        {
+            return (OutlookStatus.Failed, false);
+        }
+    }
+
+    /// <summary>
     /// The person page of <paramref name="name"/> (<see cref="PersonView.Build"/>): the notes that mention the person,
     /// their appointments from the calendar files and the cached published calendar, their open and done todos and the
     /// open note todos that mention them (job 487), after syncing the index, off
@@ -1402,6 +1429,7 @@ internal sealed class DesktopState
             return new OutlookSettingView(availability, settings.ReadOutlook(), false)
             {
                 MailDigestEnabled = settings.ReadMailDigest(),
+                FlaggedMailEnabled = settings.ReadFlaggedMail(),
             };
         }
         catch (Exception)
@@ -1689,6 +1717,62 @@ internal sealed class DesktopState
             return new MailDigestView(OutlookStatus.Failed, []);
         }
     });
+
+    /// <summary>The most flagged Inbox mails one <see cref="FlaggedMail"/> read asks for.</summary>
+    public const int FlaggedMailMax = 200;
+
+    /// <summary>
+    /// Whether flagged mail may be read (job 1004): the <c>flaggedMail</c> setting and the Outlook setting are on and
+    /// Outlook can be read here. Off the calling thread; never throws (an unreadable <c>settings.json</c> is off).
+    /// </summary>
+    public Task<bool> FlaggedMailOn() => Task.Run(FlaggedOn);
+
+    /// <summary>
+    /// Reads the flagged Inbox mails (at most <see cref="FlaggedMailMax"/>, <see cref="IOutlookSource.FlaggedMail"/>),
+    /// bounded by <see cref="OutlookTimeout"/>. With flagged mail off nothing is asked (Off). Off the calling thread,
+    /// never cached, never throws. A tracked read (job 949): while another tracked read runs it gives TimedOut at once
+    /// and asks nothing, and a read that timed out keeps <see cref="OutlookBusy"/> true until the call ends.
+    /// </summary>
+    public Task<(OutlookStatus Status, IReadOnlyList<FlaggedMail> Mails)> FlaggedMail() => Task.Run(() =>
+    {
+        try
+        {
+            if (!FlaggedOn())
+            {
+                return (OutlookStatus.Off, (IReadOnlyList<FlaggedMail>)[]);
+            }
+
+            DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
+            OutlookCall<FlaggedMail>? call;
+            lock (outlookGate)
+            {
+                call = StartTracked(nowUtc, () => outlook.FlaggedMail(FlaggedMailMax), null);
+            }
+
+            if (call is null)
+            {
+                return (OutlookStatus.TimedOut, (IReadOnlyList<FlaggedMail>)[]);
+            }
+
+            return Finish(call);
+        }
+        catch (Exception)
+        {
+            return (OutlookStatus.Failed, (IReadOnlyList<FlaggedMail>)[]);
+        }
+    });
+
+    private bool FlaggedOn()
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadFlaggedMail() && OutlookOn();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Leaves <paramref name="suggestion"/> out of every later <see cref="MailDigest"/> in this session.</summary>
     public void HideMailSuggestion(MailSuggestion suggestion)

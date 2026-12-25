@@ -3458,7 +3458,8 @@ ul.search-pop-hits mark {
     color: var(--on-accent);
 }
 
-.settings-panel .mail-digest-line {
+.settings-panel .mail-digest-line,
+.settings-panel .flagged-mail-line {
     margin-top: 8px;
 }
 
@@ -4026,6 +4027,7 @@ ul.search-pop-hits mark {
 /* The settings page's Outlook and Pasting checkbox lines. */
 .settings-panel .outlook-line,
 .settings-panel .mail-digest-line,
+.settings-panel .flagged-mail-line,
 .settings-panel .fetch-titles-line {
     align-items: center;
     display: flex;
