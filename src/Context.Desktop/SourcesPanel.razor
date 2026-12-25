@@ -74,6 +74,14 @@
             ? shown.Sources.Take(MaxRows).FirstOrDefault(s => Openable(s, shown))
             : null;
 
+    /// <summary>
+    /// True when a shown source is a mail that can't be opened because Outlook is off (the setting is off or Outlook
+    /// can't be read here, job 932), so the source key says to turn on Outlook; false for a sensitive or unreadable note.
+    /// </summary>
+    internal bool MailNeedsOutlook =>
+        !Sensitive && !disposed && view is { Kind: SourcesViewKind.Found, HasMail: true, MailOpenable: false } shown
+            && shown.Sources.Take(MaxRows).Any(s => s.Kind == NoteSourceKind.Mail);
+
     /// <summary>True while an Open of this panel runs.</summary>
     internal bool Opening => opening;
 

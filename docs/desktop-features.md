@@ -391,7 +391,8 @@ appointments.`, red `Can't read Outlook (access denied).`/`(error).`/`(timed out
 `aside.todos-region` (the Mail panel was removed in job 223). Settings: `h3` `Outlook` between the calendar and the key (grey `Outlook is only
 available on Windows.` / `Classic Outlook isn't installed. The new Outlook can't be read; use a calendar link
 instead.`, else the checkbox `input.outlook-enabled` `Read calendar from Outlook` and grey `Outlook may ask
-whether Context may access it.`); `DesktopActions.SetOutlookEnabled(on)` (`SaveOutlook`, then `ForgetOutlook`; Done
+whether Context may access it. The morning briefing saves today's appointments in a file in the briefings folder.`,
+job 932); `DesktopActions.SetOutlookEnabled(on)` (`SaveOutlook`, then `ForgetOutlook`; Done
 `Outlook on.`/`Outlook off.`, Refused when turning on without `Available`, Failed `Can't read settings.json. Nothing
 was saved.` for a broken file). Nothing from Outlook is stored on disk except in the morning briefing (job 605:
 when the page is created with Outlook on, its appointments of the day, titles, locations and times, go into
@@ -524,8 +525,9 @@ clock in the note's zone) a mail; `https://` (any case, at most 2048 chars, no w
 a host, no user info) a link; anything else text. `NoteSource(Kind, Text, Item, Url, Sender, ReceivedLocal)` keeps
 the raw value and prints only its type name. `NoteSources.MailValue(sender, local)` is the value a new mail note
 writes: `DesktopActions.CreateMailNoteNow` adds `source:: mail: <sender>, <time>` after the title (left out for a
-blank or over-long sender). `DesktopState.Sources(name)` gives `SourcesView(Kind, Sources, MailOpenable)` (Found or
-Unreadable; never for a sensitive note), `MailOpenable` = a mail source and Outlook on. `SourcesPanel.razor` sits
+blank or over-long sender). `DesktopState.Sources(name)` gives `SourcesView(Kind, Sources, MailOpenable, HasMail)` (Found or
+Unreadable; never for a sensitive note), `MailOpenable` = a mail source and Outlook on, `HasMail` = a mail source
+(job 932, from the note text only; false for Unreadable). `SourcesPanel.razor` sits
 right after the editor in `Main`: `section.sources-panel` `aria-label="Sources"` with `h2` `Sources`, hidden while
 loading, for a sensitive note and for a note without sources; up to 20 `li.source-row` (grey kind, `.source-text.cut`
 with the line in `title`, a mail as `Sender · yyyy-MM-dd HH:mm`, all through `DesktopText.OneLine`), then a grey `+N
@@ -540,7 +542,9 @@ failures are the panel's red line (`Can't find this mail in Outlook.`, `Outlook 
 mail.`, `Turn on Outlook in Settings to open mail.`, `Can't open this mail in Outlook.`, `This source can't be
 opened.`). The source key (default Ctrl/Cmd+Shift+O, see docs/key-bindings.md; no Alt)
 opens the first openable source when a note is open and no page, dialog,
-palette, switcher or action is in the way; without one the status bar says grey `This note has no source to open.`
+palette, switcher or action is in the way; without one the status bar says grey `Turn on Outlook in Settings to open mail.` when one of the shown sources is a mail
+and Outlook is off (the setting off or Outlook not `Available`, `SourcesPanel.MailNeedsOutlook`, job 932), else grey
+`This note has no source to open.`
 Tests: `NoteSourcesTests`, `SourcesPanelTests`, `MainTests.Source*`, the `.Display(` scan in `DesktopSourceTests`.
 
 ## Screenshots into the inbox

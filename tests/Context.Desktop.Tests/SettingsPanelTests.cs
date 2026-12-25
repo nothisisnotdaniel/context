@@ -591,7 +591,10 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal(expected, box.HasAttribute("checked"));
         Assert.Equal("Read calendar from Outlook", cut.Find("label.outlook-line").TextContent.Trim());
         IElement hint = cut.Find(".outlook-hint");
-        Assert.Equal("Outlook may ask whether Context may access it.", hint.TextContent);
+        Assert.Equal(
+            "Outlook may ask whether Context may access it. "
+            + "The morning briefing saves today's appointments in a file in the briefings folder.",
+            hint.TextContent);
         Assert.Contains("grey", hint.ClassList);
         Assert.Empty(cut.FindAll(".outlook-state"));
         Assert.Equal(0, data.Outlook.AppointmentCalls);

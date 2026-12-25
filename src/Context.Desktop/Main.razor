@@ -853,8 +853,9 @@ else
     // (job 364), never while a dialog asks or the other one is open. The focus key (default Ctrl/Cmd+Shift+F) toggles
     // focus mode (job 659). The search key (default Ctrl/Cmd+Shift+U, job 681) opens the top bar's search with the
     // editor's selected text. The source key (default Ctrl/Cmd+Shift+O, job 660) opens the open note's first source
-    // that has an Open button, as that button does; not in focus mode, which hides the sources. Job 688: every key
-    // comes from keyBindings (docs/key-bindings.md).
+    // that has an Open button, as that button does; not in focus mode, which hides the sources. With none, the grey
+    // line says to turn on Outlook when a shown mail could open with Outlook on (job 932), else that there is no
+    // source. Job 688: every key comes from keyBindings (docs/key-bindings.md).
     private async Task LayoutKey(KeyboardEventArgs e)
     {
         bool sourceKey = keyBindings.Matches(KeyAction.OpenSource, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key);
@@ -871,7 +872,7 @@ else
 
         if (panel.FirstOpenable is not { } source)
         {
-            ShowStatus(NoSourceText, "grey");
+            ShowStatus(panel.MailNeedsOutlook ? DesktopActions.MailOutlookOffText : NoSourceText, "grey");
             return;
         }
 

@@ -770,8 +770,9 @@ internal sealed class DesktopState
 
     /// <summary>
     /// The <c>source::</c> lines of the plain note <paramref name="name"/> (job 660, <see cref="NoteSources.Parse"/>)
-    /// from its saved text, and whether a mail source can be opened (the Outlook setting is on and Outlook is
-    /// <see cref="OutlookAvailability.Available"/>), off the calling thread. Reads only and never throws: a missing,
+    /// from its saved text, whether one of them is a mail (job 932, from the text only) and whether a mail source can be
+    /// opened (the Outlook setting is on and Outlook is <see cref="OutlookAvailability.Available"/>, asked only when
+    /// there is a mail), off the calling thread. Reads only and never throws: a missing,
     /// sensitive or unreadable note gives <see cref="SourcesView.Unreadable"/>.
     /// </summary>
     public Task<SourcesView> Sources(NoteReference name) => Task.Run(() =>
@@ -785,8 +786,9 @@ internal sealed class DesktopState
 
             string text = NoteStore.ReadSelectedForEdit(plain, name.Resolved(plain)).Text;
             IReadOnlyList<NoteSource> sources = NoteSources.Parse(text);
-            bool mail = sources.Any(s => s.Kind == NoteSourceKind.Mail) && OutlookOn();
-            return new SourcesView(SourcesViewKind.Found, sources, mail);
+            bool hasMail = sources.Any(s => s.Kind == NoteSourceKind.Mail);
+            bool mail = hasMail && OutlookOn();
+            return new SourcesView(SourcesViewKind.Found, sources, mail, hasMail);
         }
         catch (Exception)
         {
