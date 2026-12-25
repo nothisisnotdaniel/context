@@ -120,6 +120,37 @@ public sealed class NoteEditorTests : IDisposable
         Assert.DoesNotContain("boom-143", cut.Markup, StringComparison.Ordinal);
     }
 
+    // 938 AC-1, AC-4: after a failed mount the editor host stays in the DOM, once, but is hidden, and the error line
+    // shows as before.
+    [Fact]
+    public async Task Open_MountThrows_HidesEditorHost()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        js.Fail("ContextEditor.mount", new JSException("boom-938"));
+
+        IRenderedComponent<NoteEditor> cut = await RenderFailed("Plan");
+
+        IElement host = Assert.Single(cut.FindAll("div.editor-host"));
+        Assert.True(host.HasAttribute("hidden"));
+        AssertFailedLine(cut, "Plan");
+    }
+
+    // 938 AC-2: a normal mount leaves the editor host visible.
+    [Fact]
+    public async Task Open_Mounted_EditorHostNotHidden()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+
+        IRenderedComponent<NoteEditor> cut = await Render("Plan");
+
+        Assert.Single(js.Calls("ContextEditor.mount"));
+        IElement host = Assert.Single(cut.FindAll("div.editor-host"));
+        Assert.False(host.HasAttribute("hidden"));
+        Assert.Empty(cut.FindAll(".editor-failed"));
+    }
+
     // 143 AC-1: the name in the line is the one-line form of the note's name.
     [Fact]
     public async Task Open_MountThrows_LineNamesTheNoteOnOneLine()
