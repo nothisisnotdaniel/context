@@ -15,7 +15,11 @@ keeps `\*` and `&amp;` as their source characters through `keep_escapes`, so the
 item); Tab in a code block (job 447, `indentCode`/`outdentCode` before the list bindings, also inside a list item) adds two spaces at the caret or at the start of each touched line and Shift-Tab removes up to two spaces or one tab; Esc there lets the next Tab or Shift-Tab move focus on (`escapePlugin`; test hook `keySequenceMarkdown`).; the block input rules carry `inCodeMark = false`. `src/highlight.js` (DOM-free; `lowlight` 3.3.0 MIT and
 `highlight.js` 11.11.2 BSD-3, only the 11 languages of its `Languages` table, no auto-detection) gives `tokens(text,
 lang)`, drawn as class decorations by the `codeHighlight` plugin for the blocks `changedCodeBlocks` names (over
-20,000 chars stay plain). Long code lines wrap at the block's edge (job 438: `pre-wrap` +
+20,000 chars stay plain). `changedCodeBlocks(oldDoc, newDoc)` scans from both ends (job 969): the code blocks at
+the start and at the end that are the same node object before and after the transaction are skipped (the two runs
+never overlap), and only the new-doc blocks between them are re-tokenized, so inserting or deleting a block early in
+a note no longer re-colours every later block; a moved or pasted copy of a block counts as changed.
+Long code lines wrap at the block's edge (job 438: `pre-wrap` +
 `overflow-wrap: anywhere`, also in `NoteHtml`; display only, text, Markdown and Copy unchanged). The non-Mermaid code-block view has a header with `select.code-language` (replaces the first
 params word, one undo step) and `button.code-copy` (`copyText`: clipboard, else `execCommand("copy")`). Colours are
 the `--code-*` variables in the theme blocks of `app.css`. Theme (job 341, `src/theme.js`): `setTheme(name)` sets
@@ -61,7 +65,9 @@ without `document.dispatchEvent` or `CustomEvent` gets no event and nothing thro
 listens for it (docs/desktop-pages.md). Test hooks: `svgDataUrl` and `mermaidViewTest(node, view, getPos)` (`MermaidViewBundleTests`).
 Jint test hooks: `commandMarkdown(markdown, key[, typed[, before]])` (`before` is typed first; the key runs
 `editorKeys`, then `baseKeymap`) and `typedAtMarkdown` (`⟦ ⟧` mark the selection, a lone `⟦` the caret),
-`changedCodeBlocksJson`, `tokensJson`, `languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a
+`changedCodeBlocksJson`, `changedCodeBlocksSpliceJson(markdown, index, deleteCount, insert)` (one transaction
+replaces `deleteCount` top-level children from `index` with those of `insert`), `tokensJson`,
+`languageOptionsJson`, `withLanguage`; `EditorBundle.Settled` waits for a
 promise.
 
 Linkify is off in every markdown-it instance, but markdown-it's constructor still runs `new LinkifyIt()`, which used
