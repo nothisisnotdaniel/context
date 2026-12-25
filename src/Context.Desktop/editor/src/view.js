@@ -3153,9 +3153,12 @@ function reportDirty(editor) {
   }
 }
 
-/** True for the one key that opens a focused chip: Enter without Ctrl, Meta, Alt or Shift. */
+/**
+ * True for the one key that opens a focused chip: Enter without Ctrl, Meta, Alt or Shift, and not an auto-repeat of a
+ * held Enter (job 937), so a held Enter opens the chip once.
+ */
 export function opensChip(event) {
-  return event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+  return event.key === "Enter" && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
 }
 
 // Tells .NET to open a tag, note link or mention chip; true when node is one. Clicks and Enter share it.
@@ -3177,13 +3180,15 @@ function openChip(node, dotnet) {
 
 // Job 644: Enter while a tag, note link or mention chip is node-selected (arrowed onto) opens it, as a click does. Any
 // other selection is left to the next Enter binding. Runs in front of every other keymap, the outline keys included.
-function chipEnter(dotnet) {
+// Job 937: repeated (when given) tells whether the last keydown was an auto-repeat of a held Enter; such a repeat is
+// still handled on a node-selected chip but opens nothing, so a held Enter opens the chip once.
+function chipEnter(dotnet, repeated) {
   return (state, dispatch) => {
     const selection = state.selection;
     if (!(selection instanceof NodeSelection) || !isChip(selection.node)) {
       return false;
     }
-    if (dispatch) {
+    if (dispatch && !(repeated && repeated())) {
       openChip(selection.node, dotnet);
     }
     return true;
@@ -3192,8 +3197,9 @@ function chipEnter(dotnet) {
 
 // The page's key bindings, first to last (mount and the chipKeyJson hook share this order): chip Enter (and Delete on
 // an image), Tab inside inline code (job 689), the outline keys in outline mode, the editor's own keys, baseKeymap.
-function pageKeymaps(dotnet, outlined, images) {
-  return [{ "Enter": chipEnter(dotnet), "Delete": imageDeleteKey(dotnet, images) }, { "Tab": inlineCodeTab },
+// repeated (optional) tells chip Enter whether the last keydown was an auto-repeat (job 937).
+function pageKeymaps(dotnet, outlined, images, repeated) {
+  return [{ "Enter": chipEnter(dotnet, repeated), "Delete": imageDeleteKey(dotnet, images) }, { "Tab": inlineCodeTab },
     ...(outlined ? [outlineKeys()] : []), editorKeys(), baseKeymap];
 }
 
@@ -3466,16 +3472,17 @@ export function removedImageJson(markdown, src, pos) {
  * Test hook (job 644): key pressed on markdown with the ⟦ caret, through the page's keymaps in mount's order
  * (pageKeymaps: chip Enter, the outline keys when outline, editorKeys, baseKeymap). With nodeSelected the first chip
  * at or after the caret is node-selected first, as arrowing onto a chip does. Returns { handled, calls: [[method, raw]] (what .NET was told to
- * open), markdown } (markdown as an outline note is written when outline). DOM-free.
+ * open), markdown } (markdown as an outline note is written when outline). With repeat (job 937) the key counts as an
+ * auto-repeat of a held key, as mount's lastRepeat records it. DOM-free.
  */
-export function chipKeyJson(markdown, key, nodeSelected, outline) {
+export function chipKeyJson(markdown, key, nodeSelected, outline, repeat) {
   let state = markedState(markdown, !!outline).state;
   if (nodeSelected) {
     state = state.apply(state.tr.setSelection(NodeSelection.create(state.doc, chipFrom(state.doc, state.selection.from))));
   }
   const dotnet = recordingDotnet();
   const name = String(key);
-  const commands = pageKeymaps(dotnet, !!outline).map(bindings => bindings[name]).filter(Boolean);
+  const commands = pageKeymaps(dotnet, !!outline, undefined, () => repeat === true).map(bindings => bindings[name]).filter(Boolean);
   const dispatch = tr => { state = outline ? state.applyTransaction(tr).state : state.apply(tr); };
   const handled = commands.length > 0 && chainCommands(...commands)(state, dispatch);
   const text = outline ? serializeOutline(state.doc) : serialize(state.doc);
@@ -3792,6 +3799,7 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
   const { head, attrs, doc, outline: outlined } = openedDoc(markdown, name, outline);
   const editor = {
     view: null, head, attrs, cleanAttrs: attrs, clean: doc, dirty: false, dotnet, images: new Map(), dropPos: null, links: [], shift: false, lastKey: 0,
+    lastRepeat: false,
     decisionTitles: new Map(), decisionPrefixes: null, name: typeof name === "string" ? name : "", glossary: null, outline: outlined,
     collapsedJson: "[]",
   };
@@ -3811,7 +3819,7 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       codeHighlight(),
       escapePlugin(),
       ...(outlined ? [outlinePlugin()] : []),
-      ...pageKeymaps(dotnet, outlined, editor.images).map(bindings => keymap(bindings)),
+      ...pageKeymaps(dotnet, outlined, editor.images, () => editor.lastRepeat).map(bindings => keymap(bindings)),
       decisionPlugin(editor),
       inlineCodeCopyPlugin(),
       decisionPicker(editor),
@@ -3909,12 +3917,14 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       return true;
     },
     handleDOMEvents: {
-      // Every keydown notes whether Shift is held (a paste then is a plain one, as ProseMirror tells it). A keydown on
-      // a focused chip never reaches the keymaps: Enter opens the chip like a click, every other key keeps its browser
-      // default (Tab moves on) and changes no text.
+      // Every keydown notes whether Shift is held (a paste then is a plain one, as ProseMirror tells it) and whether
+      // it is an auto-repeat of a held key (chip Enter on a node-selected chip reads it, job 937). A keydown on a
+      // focused chip never reaches the keymaps: a first Enter opens the chip like a click (its repeats open nothing),
+      // every other key keeps its browser default (Tab moves on) and changes no text.
       keydown(view, event) {
         editor.shift = event.keyCode === 16 || event.shiftKey;
         editor.lastKey = event.keyCode;
+        editor.lastRepeat = event.repeat === true;
         const node = chipNode(view, event.target);
         if (!node) {
           return false;

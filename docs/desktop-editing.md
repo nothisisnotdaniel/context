@@ -51,7 +51,8 @@ it is display only (every decision still asks `IsDirtyAsync`). Tag, note-link an
 (job 644; `chipDom` in `schema.js`: `tabindex="-1"`, role `button` / `link`, a `:focus-visible` ring in
 `editor.css`); Enter with a chip node-selected (arrowed onto) opens it, and a bare Enter on a chip focused by a click
 (`opensChip` in `view.js`) calls the same `OnTag` / `OnLink` / `OnPerson` as a click; every other key on a focused
-chip reaches no keymap. The Tab rule is in [desktop-editor.md](desktop-editor.md). Open and save both stop at
+chip reaches no keymap. A held Enter opens the chip once (job 937): its auto-repeats (`event.repeat`) open
+nothing, on a focused and on a node-selected chip. The Tab rule is in [desktop-editor.md](desktop-editor.md). Open and save both stop at
 `NoteStore.MaxEditBytes` (5 MB of plain file bytes, read through `BoundedFile`): a bigger or non-seekable note can't
 be opened (`Can't read <name>.`), a save that would be bigger is refused, and a file that grew past it counts as
 changed on disk. New components are styled
