@@ -82,7 +82,9 @@ Read this before you change a `context` command, its output, its exit codes or i
   `item <n> [--json] [--open]` (job 280, see Work items),
   `import <path>` (job 602: every todo line outside fences saved as a global `GLATER`/`GNOW`/`GDONE` todo, see
   Logseq notation in [storage.md](storage.md); a file that grows past 5 MB by that rewrite is refused, exit 1,
-  `Can't import a file over 5 MB with its todos as global todos: <path>`), `export <note> <path>` (paths relative to the current directory, no
+  `Can't import a file over 5 MB with its todos as global todos: <path>`; job 927: the source is opened no-follow, so a
+  path whose last part is a symbolic link is a special file, `Can't import an empty or special file: <path>`, exit 1),
+  `export <note> <path>` (paths relative to the current directory, no
   `~`). When `Migrate(out n)`
   replaced bad todo ids, `todos`, `todo add`, `todo done`, `current` and `review` first write one extra stderr line,
   `Fixed a bad todo id in todos.json.` or `Fixed <n> bad todo ids in todos.json.` (fixed text, the bad value is never

@@ -340,6 +340,7 @@ internal sealed class DesktopActions
         LogseqFailureKind.Exists => $"Not imported, already exists: {failure.Name}",
         LogseqFailureKind.Unreadable => $"Not imported, can't read its file: {failure.Name}",
         LogseqFailureKind.AssetsFailed => $"Imported without its assets: {failure.Name}",
+        LogseqFailureKind.OverTotal => $"Over 200 MB in total: {failure.Name}",
         _ => $"Not imported, can't save: {failure.Name}",
     };
 
@@ -809,12 +810,22 @@ internal sealed class DesktopActions
 
     /// <summary>
     /// The line after an import; <paramref name="replaced"/> when it took an existing note's place. With
-    /// <paramref name="images"/> local image references (job 597) it adds how many of them were copied, or
-    /// <see cref="ImportImagesFailedText"/> when <paramref name="imagesFailed"/>.
+    /// <paramref name="images"/> local image references (job 597) it adds how many of them were copied, then (job 927)
+    /// <see cref="ImportImagesOverTotalText"/> when <paramref name="overTotal"/> names images left out over the total,
+    /// or <see cref="ImportImagesFailedText"/> when <paramref name="imagesFailed"/>.
     /// </summary>
-    public static string ImportedText(string name, string path, bool replaced, int copied = 0, int images = 0, bool imagesFailed = false) =>
+    public static string ImportedText(string name, string path, bool replaced, int copied = 0, int images = 0, bool imagesFailed = false,
+        IReadOnlyList<string>? overTotal = null) =>
         $"{(replaced ? "Replaced" : "Imported")} {name}. The source is unchanged; delete it if you don't need the plain copy: {path}"
-        + (imagesFailed ? ImportImagesFailedText : images > 0 ? ImportImagesCopiedText(copied, images) : string.Empty);
+        + (imagesFailed ? ImportImagesFailedText
+            : images > 0 ? ImportImagesCopiedText(copied, images) + ImportImagesOverTotalText(overTotal ?? []) : string.Empty);
+
+    /// <summary>
+    /// Job 927: the end of the import line naming, in order, the leaf names of the images not copied because they would
+    /// take the import over <see cref="NoteStore.MaxImportTotalBytes"/>; empty when there are none.
+    /// </summary>
+    public static string ImportImagesOverTotalText(IReadOnlyList<string> names) =>
+        names.Count == 0 ? string.Empty : $" Over 200 MB in total, not copied: {string.Join(", ", names)}.";
 
     /// <summary>The end of the import line when its images were copied: <paramref name="copied"/> of <paramref name="images"/>.</summary>
     public static string ImportImagesCopiedText(int copied, int images) => $" Copied {copied} of {images} images.";
@@ -6010,9 +6021,12 @@ internal sealed class DesktopActions
             // create-only, so a note that appears after any check is never replaced either.
             (NoteInfo note, bool replaced) = notes.Save(title, content, createOnly: confirmed is null);
             NumberWritten(note.Name);
-            (int copied, int images, bool imagesFailed) = CopyImportImages(note, source, content);
+            List<string> overTotal = [];
+            (int copied, int images, bool imagesFailed) = CopyImportImages(note, source, content, overTotal);
             return new ActionResult(
-                ActionKind.Done, ActionReason.None, ImportedText(note.Name, shown, replaced, copied, images, imagesFailed));
+                ActionKind.Done,
+                ActionReason.None,
+                ImportedText(note.Name, shown, replaced, copied, images, imagesFailed, overTotal));
         }
         catch (NoteTakenException e)
         {
@@ -6034,8 +6048,12 @@ internal sealed class DesktopActions
     // distinct files tried, only PNG/JPEG/GIF/WebP that Sniff accepts) into the note's .attachments through Add, then
     // saves the text with only those destinations rewritten (Save writes no history version). Returns how many
     // distinct files were copied of how many local destinations; when an Add or the rewrite throws, the images stored
-    // here are deleted again, the note keeps the source bytes and imagesFailed is true. Never throws.
-    private (int Copied, int Images, bool Failed) CopyImportImages(NoteInfo note, string source, byte[] content)
+    // here are deleted again, the note keeps the source bytes and imagesFailed is true. Never throws. Job 927: each
+    // path goes through NoteStore.ResolveImportImagePath first (null: skipped, never read), the resolved path is read
+    // no-follow, and the call reads at most NoteStore.MaxImportTotalBytes in all: the leaf names of the files left out
+    // over it are added to overTotal, in order, and their destinations stay as written.
+    private (int Copied, int Images, bool Failed) CopyImportImages(NoteInfo note, string source, byte[] content,
+        List<string> overTotal)
     {
         IReadOnlyList<ImportImageReference> references = ImportImages.Find(content);
         if (references.Count == 0)
@@ -6063,6 +6081,7 @@ internal sealed class DesktopActions
 
         Dictionary<ImportImageReference, string> map = [];
         List<string> stored = [];
+        ImportBudget budget = new ImportBudget(NoteStore.MaxImportTotalBytes);
         try
         {
             foreach (string file in order.Take(NoteAttachments.MaxLinkedNames))
@@ -6072,10 +6091,22 @@ internal sealed class DesktopActions
                     continue;
                 }
 
+                // Every folder link on the path is resolved and checked against the allow-list before it is touched.
+                string? resolved = NoteStore.ResolveImportImagePath(file, folder);
+                if (resolved is null)
+                {
+                    continue;
+                }
+
                 byte[] bytes;
                 try
                 {
-                    bytes = NoteStore.ReadImportImage(file);
+                    bytes = NoteStore.ReadImportImage(resolved, budget);
+                }
+                catch (ImportOverTotalException)
+                {
+                    overTotal.Add(Path.GetFileName(file));
+                    continue;
                 }
                 catch (Exception)
                 {

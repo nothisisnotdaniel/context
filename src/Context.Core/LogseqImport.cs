@@ -79,6 +79,13 @@ internal enum LogseqFailureKind
 
     /// <summary>The note was created, but storing its assets failed; it keeps the graph's links.</summary>
     AssetsFailed,
+
+    /// <summary>
+    /// Job 927: one asset of a created note was not read, as it would take the import over
+    /// <see cref="NoteStore.MaxImportTotalBytes"/>; <see cref="LogseqFailure.Name"/> is the asset's path relative to
+    /// the graph with <c>/</c> (<c>assets/x.png</c>), and the note keeps that link as written.
+    /// </summary>
+    OverTotal,
 }
 
 /// <summary>One note the import will create. Raw names and paths: the front end cleans them.</summary>
@@ -377,7 +384,9 @@ internal static class LogseqImport
     /// <summary>
     /// Creates the notes of <paramref name="plan"/> in order, each with a create-only call, and stores the asset files
     /// each one references through <paramref name="attachments"/>. A note that exists by now is not touched. Never
-    /// writes in the graph folder; never throws for one note's failure.
+    /// writes in the graph folder; never throws for one note's failure. Job 927: the call reads at most
+    /// <see cref="NoteStore.MaxImportTotalBytes"/> of assets, in order; an asset that would go over it is not read and
+    /// gives one <see cref="LogseqFailureKind.OverTotal"/> per note, and later assets that fit are still stored.
     /// </summary>
     public static LogseqImportResult ImportGraph(LogseqImportPlan plan, NoteStore notes, NoteAttachments attachments)
     {
@@ -385,6 +394,7 @@ internal static class LogseqImport
         int journals = 0;
         int copied = 0;
         List<LogseqFailure> failures = [];
+        ImportBudget budget = new ImportBudget(NoteStore.MaxImportTotalBytes);
         if (plan.Refusal != LogseqRefusal.None)
         {
             return new LogseqImportResult(0, 0, 0, 0, failures);
@@ -439,7 +449,8 @@ internal static class LogseqImport
 
             if (planned.Source is { } from && body.Length > 0)
             {
-                int stored = CopyAssets(plan.Graph, from, created, planned.Title, body, notes, attachments);
+                List<string> overTotal = [];
+                int stored = CopyAssets(plan.Graph, from, created, planned.Title, body, notes, attachments, budget, overTotal);
                 if (stored < 0)
                 {
                     failures.Add(new LogseqFailure(LogseqFailureKind.AssetsFailed, created.Name));
@@ -447,6 +458,11 @@ internal static class LogseqImport
                 else
                 {
                     copied += stored;
+                    foreach (string skipped in overTotal)
+                    {
+                        string name = Path.GetRelativePath(plan.Graph, skipped).Replace(Path.DirectorySeparatorChar, '/');
+                        failures.Add(new LogseqFailure(LogseqFailureKind.OverTotal, name));
+                    }
                 }
             }
         }
@@ -752,9 +768,10 @@ internal static class LogseqImport
 
     // Stores each asset the created note references (checked again right before its read) and saves the text with only
     // those destinations rewritten. Returns how many files were stored, or -1 when storing or the save failed (the files
-    // stored here are deleted again and the note keeps the graph's links).
+    // stored here are deleted again and the note keeps the graph's links). Each file is read within budget; the paths
+    // of the files that would go over it (job 927) are added to overTotal, once each, and keep their links.
     private static int CopyAssets(string graph, string source, NoteInfo created, string title, string body, NoteStore notes,
-        NoteAttachments attachments)
+        NoteAttachments attachments, ImportBudget budget, List<string> overTotal)
     {
         List<(ImportImageReference Reference, string Path)> found = FindAssets(graph, source, body);
         if (found.Count == 0)
@@ -770,8 +787,12 @@ internal static class LogseqImport
             {
                 if (!stored.TryGetValue(path, out string? src))
                 {
-                    src = StoreAsset(created, path, attachments);
+                    src = StoreAsset(created, path, attachments, budget, out bool over);
                     stored[path] = src;
+                    if (over)
+                    {
+                        overTotal.Add(path);
+                    }
                 }
 
                 if (src is not null)
@@ -818,13 +839,21 @@ internal static class LogseqImport
         }
     }
 
-    // Reads one asset (bounded), sniffs it and stores it with the note; its src, or null when it is not taken.
-    private static string? StoreAsset(NoteInfo created, string path, NoteAttachments attachments)
+    // Reads one asset (bounded, no-follow, within the import's budget), sniffs it and stores it with the note; its src,
+    // or null when it is not taken (over is true when it was not read because of the budget).
+    private static string? StoreAsset(NoteInfo created, string path, NoteAttachments attachments, ImportBudget budget,
+        out bool over)
     {
+        over = false;
         byte[] bytes;
         try
         {
-            bytes = NoteStore.ReadImportImage(path);
+            bytes = NoteStore.ReadImportImage(path, budget);
+        }
+        catch (ImportOverTotalException)
+        {
+            over = true;
+            return null;
         }
         catch (Exception)
         {

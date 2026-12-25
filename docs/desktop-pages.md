@@ -360,7 +360,8 @@ qualified: `Can't read <path>.`; `NoteStore.Contains`: `That file is already in 
 changed.`; `<ValidateTitle text> Rename the file and import it again.`; `<name> is sensitive. Nothing was
 imported.`; a name without `.md`: `Can't import a file that isn't .md: <path>` (Invalid, before any read);
 `NoteStore.ReadImport`: `No such file: <path>`, `Can't import a file over 5 MB: <path>`, `Can't import an empty
-or special file: <path>` (Invalid), `Can't read <path>.`; job 602: `Can't import a file over 5 MB with its todos as
+or special file: <path>` (Invalid; job 927: also a source whose last part is a symbolic link, as the read opens
+no-follow), `Can't read <path>.`; job 602: `Can't import a file over 5 MB with its todos as
 global todos: <path>` (Invalid) when the global-todo rewrite grows the file past 5 MB; without a confirmation the save is create-only, so an
 existing plain note, also one that appears after the checks (`NoteTakenException`), is Refused `NotConfirmed`
 with the note's name as text; with one, `NoteStore.Save` replaces; then `Imported|Replaced <name>. The source is unchanged; delete it if you don't need the
@@ -392,13 +393,25 @@ a local path (Windows `C:\…`/`C:/…`; elsewhere one leading `/`, not under `/
 `/System/Volumes/Data/`, where macOS autofs mounts the named host), or a file on the same share or autofs host as the
 source itself. UNC, `//host`, `\\?\`, `\\.\`, `\??\` and every other form (beyond that same share) are never
 touched. Distinct full paths are tried in order, at most `MaxLinkedNames` (100). A file is
-read only when its name has an image extension (`png`, `jpg`, `jpeg`, `gif`, `webp`), through
-`NoteStore.ReadImportImage` (the `ReadImport` rules with the 10 MB `NoteAttachments.MaxBytes`: missing, a directory,
-length 0 (empty, FIFO, device) never opened, larger refused) and only when `Sniff` gives an image; then
-`NoteAttachments.Add` stores it (`CleanName`, clash `-2`..). `ImportImages.Rewrite` replaces only those
+read only when its name has an image extension (`png`, `jpg`, `jpeg`, `gif`, `webp`). Job 927: its path first goes
+through `NoteStore.ResolveImportImagePath(full, folder)`, which walks it from the root and resolves every folder link
+on it. It finds a link only by reading it (`FileSystemInfo.LinkTarget`, never `Exists`, `Attributes` or another call
+that follows a link), and a link's target, taken relative to the link's folder and made full, has to pass
+`IsAllowedPath` against the source's folder as written before the walk touches it; so a local link onto `/net/<host>`
+or another share never reaches it. After 40 links, for a target that is not allowed or when a read fails it gives
+`null`, and the image is skipped unread (it still counts in `<m>`). The last part is never resolved. The resolved
+path is read through `NoteStore.ReadImportImage` (the `ReadImport` rules with the 10 MB `NoteAttachments.MaxBytes`:
+missing, a directory, length 0 (empty, FIFO, device) never opened, larger refused; opened through `RegularFile.Open`,
+no-follow with the handle checked, so a file link or a file swapped for anything but a regular file after the checks
+is refused) and only when `Sniff` gives an image; then `NoteAttachments.Add` stores it (`CleanName`, clash `-2`..).
+One import (one `ImportNote` call) reads at most `NoteStore.MaxImportTotalBytes` (200 MiB) of images, in order
+(`ImportBudget`): a file whose length would take the total over it is skipped without being read, later files that
+fit are still copied, and a file that is read counts in full even when `Sniff` or `Add` then rejects it. `ImportImages.Rewrite` replaces only those
 destinations with `.attachments/<stored name>` (brackets dropped, title and every other byte kept) and
 `NoteStore.Save` writes the note again (no `.history` version). The line then ends in ` Copied <n> of <m> images.`
-(`m` = distinct local destinations; nothing is added when there are none). When an `Add` or the second save throws,
+(`m` = distinct local destinations; nothing is added when there are none), followed by ` Over 200 MB in total, not
+copied: <leaf>, <leaf>.` when images were skipped over the total (their leaf names in order; their destinations stay
+as written). When an `Add` or the second save throws,
 the images stored by this import are deleted, the note keeps the source's bytes and the line ends in ` Couldn't copy
 its images.` (still Done). `ImageSources` also lists a source followed by a space (a title), so titled images show.
 
@@ -440,7 +453,13 @@ exists: <name>`. Assets are `![..](dest)` and `[..](dest)` links (`ImportImages.
 code) whose destination, resolved against the page's folder with string work, lies inside `<graph>/assets/`, with
 every folder segment a real folder (no link), a regular file of 1 byte to 10 MB whose extension `Sniff` knows;
 `NoteAttachments.Add` stores it after `ReadImportImage` and `Sniff`, and the destination becomes
-`.attachments/<stored name>` (`ReadForEdit` + `SaveIfUnchanged`). A failed asset step deletes that note's stored
+`.attachments/<stored name>` (`ReadForEdit` + `SaveIfUnchanged`). Job 927: the read opens no-follow and checks the
+handle (`RegularFile.Open`), so an asset swapped for a link after the scan is refused and keeps its link. One
+`ImportGraph` call reads at most `NoteStore.MaxImportTotalBytes` (200 MiB) of assets in total, in order over its
+pages: an asset whose length would go over it is not read, its link stays as written, the report has one red line
+`Over 200 MB in total: <assets/…>` (its path relative to the graph with `/`) per skipped file and note, `<a>` does not
+count it, and the asset step is no failure; later assets that fit are still stored. The preview is unchanged (counts
+only). A failed asset step deletes that note's stored
 files and leaves its text as written (`Imported without its assets: <name>`). The answer is one accent line
 `Imported <n> notes and <d> daily notes, copied <a> of <m> assets. The graph folder is unchanged: <folder>` and a red
 line per failure (`Not imported, can't read its file: <name>`, `Not imported, can't save: <name>`); the state
@@ -479,8 +498,8 @@ first.`; else `ShareDialog` (wraps `ConfirmDialog` through its `ChildContent`; t
 passed on, `OnChoose` carries only whether to leave out `#private` lines): the checkbox `Leave out lines tagged
 #private` (checked), `Choose file…` / `Cancel`, Esc cancels. Choose file calls `SaveShareFile("<leaf>.html")`; a cancelled
 save dialog shows nothing, else `ShareNote`'s text in the main status line (accent Done, red otherwise).
-Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport` and `ReadImportImage` are named in
-`Context.Desktop` only in `DesktopActions.cs`, and no `.razor` file matches `\b(File|Directory|Path)\.`.
+Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport`, `ReadImportImage`, `ResolveImportImagePath` and
+`MaxImportTotalBytes` are named in `Context.Desktop` only in `DesktopActions.cs`, and no `.razor` file matches `\b(File|Directory|Path)\.`.
 
 ## Sidebar icon strip
 
