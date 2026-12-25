@@ -31,6 +31,9 @@ internal sealed class Cli
     private const string HomeFailed = "Can't use the CONTEXT_HOME folder.";
     private const string HomeOpenRefused = "The desktop app doesn't use CONTEXT_HOME. Unset it to open the page.";
     private const string TodosUnreadable = "Can't read todos.json.";
+
+    // Job 958: a calendar that threw while the standup was composed.
+    private const string CalendarUnreadable = "Can't read the calendar.";
     private const string TodosUnwritable = "Can't write todos.json.";
     private const string ArchiveUnreadable = "Can't read todos-archive.json.";
     private const string DoneLogFailed = "Couldn't add it to the done log.";
@@ -162,6 +165,12 @@ internal sealed class Cli
     /// completed, so a test can change the todo list in between; <c>null</c> in production.
     /// </summary>
     internal Action? BeforeTodoDone { get; init; }
+
+    /// <summary>
+    /// Test hook (job 958): passed to the run's <see cref="CalendarStore"/> as <see cref="CalendarStore.BeforeParse"/>,
+    /// so a test can make a calendar file's parse throw; <c>null</c> in production.
+    /// </summary>
+    internal Action? BeforeCalendarParse { get; init; }
 
     /// <summary>
     /// The value of <c>CONTEXT_GRAPH</c> (job 666), passed in by <c>Program.cs</c>; null or empty counts as unset. The
@@ -1067,13 +1076,25 @@ internal sealed class Cli
     }
 
     // Prints today's standup (job 265). Writes nothing apart from Migrate; never opens context.db or settings.json.
+    // An unreadable todos.json and a calendar that threw (job 958) each add their line to stderr and exit 1.
     private int Standup(Session session)
     {
         MigrateTodos(session);
         string text = Context.Standup.Compose(
-            session.Todos, session.Calendar, session.Feed, today(), zone, out bool todosUnreadable);
+            session.Todos, session.Calendar, session.Feed, today(), zone, out bool todosUnreadable,
+            out bool calendarUnreadable);
         stdout.Write(text);
-        return todosUnreadable ? Error(TodosUnreadable) : ExitOk;
+        if (todosUnreadable)
+        {
+            Err(TodosUnreadable);
+        }
+
+        if (calendarUnreadable)
+        {
+            Err(CalendarUnreadable);
+        }
+
+        return todosUnreadable || calendarUnreadable ? ExitError : ExitOk;
     }
 
     // meeting [<n>|<H:mm>|<title...>]: a single digits-only argument must be a number of at least 1 (job 167).
@@ -2353,7 +2374,7 @@ internal sealed class Cli
             Notes = new NoteStore(Root);
             Todos = new TodoStore(Root, () => cli.now().ToUniversalTime()) { WaitForLock = cli.TodoLockWait };
             Index = new TagIndex(Root);
-            Calendar = new CalendarStore(Root, cli.zone);
+            Calendar = new CalendarStore(Root, cli.zone) { BeforeParse = cli.BeforeCalendarParse };
             CalendarLink link = new CalendarLink(Root);
             Feed = new CalendarFeed(Root, link, cli.http, () => cli.now().ToUniversalTime());
             Settings = new SettingsStore(Root);

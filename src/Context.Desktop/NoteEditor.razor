@@ -108,6 +108,8 @@
     private bool mounted;
     // True from the mount until what it loads (attributes, outline, decisions, glossary) is in and drawn.
     private bool loadingAfterMount;
+    // True once the first load after the mount ended (loaded, unreadable or the editor failed) and OnLoaded was raised.
+    private bool loadEnded;
     private bool unreadable;
     private bool editorFailed;
     // The sensitive session locked: the editor is about to go, so the toolbar goes at once.
@@ -291,6 +293,13 @@
     [Parameter]
     public EventCallback OnLocked { get; set; }
 
+    /// <summary>
+    /// Called once when the first load after the mount ended (job 958): the note is loaded and drawn, it was
+    /// unreadable, or the editor didn't start. The page runs a waiting <c>/standup</c> from here.
+    /// </summary>
+    [Parameter]
+    public EventCallback OnLoaded { get; set; }
+
     /// <summary>Called on an Escape keydown the editor bundle let through (job 659: the page ends focus mode).</summary>
     [Parameter]
     public EventCallback OnEscape { get; set; }
@@ -385,6 +394,9 @@
     /// pending: the window close asks this from its own thread.
     /// </summary>
     internal bool HasUnsaved => mounted && !disposed && (dirty || saving || pause is not null);
+
+    /// <summary>True once the first load after the mount ended and <see cref="OnLoaded"/> was raised (job 958).</summary>
+    internal bool LoadEnded => loadEnded;
 
     /// <summary>True when a note is open in the mounted editor and no save runs: a save can start at once.</summary>
     internal bool IsReady => opened is not null && mounted && !saving && !loadingAfterMount;
@@ -744,6 +756,7 @@
         {
             unreadable = true;
             StateHasChanged();
+            await EndFirstLoadAsync();
             return;
         }
 
@@ -819,6 +832,19 @@
 
         loadingAfterMount = false;
         StateHasChanged();
+        await EndFirstLoadAsync();
+    }
+
+    // Raises OnLoaded once, after the first load after the mount ended; never for a disposed editor.
+    private async Task EndFirstLoadAsync()
+    {
+        if (loadEnded || disposed)
+        {
+            return;
+        }
+
+        loadEnded = true;
+        await OnLoaded.InvokeAsync();
     }
 
     // Reads the mounted editor's headings for the outline; a page that is gone or a malformed list shows none.

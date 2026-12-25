@@ -126,12 +126,15 @@ internal sealed class DayEnd
 
     /// <summary>
     /// Writes the <c>## Standup</c> section of <paramref name="day"/>'s daily note: <c>## Standup</c>, a blank line and
-    /// <see cref="Standup.Compose(TodoStore, CalendarStore, CalendarFeed?, string?, DateOnly, TimeZoneInfo)"/>'s text
+    /// <see cref="Standup.Compose(TodoStore, CalendarStore, CalendarFeed?, DateOnly, TimeZoneInfo)"/>'s text
     /// for that day in <paramref name="zone"/>. The note is created first (<see cref="DailyNote.Ensure"/>) when it is
     /// missing; an existing section (the line that is exactly <c>## Standup</c>, up to the next <c>## </c> line) is
     /// replaced, else one is appended after a blank line; the rest of the note is unchanged. A sensitive note gives
     /// <see cref="DayEndKind.Sensitive"/> with nothing read. An unreadable <c>todos.json</c> is a line of the text,
-    /// not an error. Never reads or writes <c>settings.json</c> or <c>todos.json</c>. Never throws. On a
+    /// not an error, and so is a calendar that throws while the standup is composed (<c>- Can't read the
+    /// calendar.</c>, job 958). Never reads or writes <c>settings.json</c> or <c>todos.json</c>. Never throws: any
+    /// other exception (for example the calendar throwing while a missing note is composed) gives
+    /// <see cref="DayEndKind.WriteFailed"/> with the day's note name and <c>Changed</c> false. On a
     /// bullet-form note (<see cref="DailyForm"/>) the section is the bullet <c>- ## Standup</c> with each block's label
     /// as <c>  - &lt;label&gt;</c> and its <c>- </c> lines as <c>    - &lt;text&gt;</c>, blank lines dropped.
     /// </summary>
@@ -144,13 +147,21 @@ internal sealed class DayEnd
             return new DayEndResult(DayEndKind.Sensitive, name, [], to, false);
         }
 
-        string standup = Standup.Compose(todos, calendar, feed, day, zone);
-        string section = StandupHeading + "\n\n" + standup;
-        string bullet = "- " + StandupHeading + "\n" + NestedStandup(standup);
-        NoteEdit edit = Edit(day, text => DailyForm(text) == DailyNoteForm.Bullet
-            ? ReplaceBullet(text, "- " + StandupHeading, bullet)
-            : ReplaceSection(text, StandupHeading, section));
-        return new DayEndResult(edit.Kind, name, [], to, edit.Changed);
+        try
+        {
+            string standup = Standup.Compose(todos, calendar, feed, day, zone);
+            string section = StandupHeading + "\n\n" + standup;
+            string bullet = "- " + StandupHeading + "\n" + NestedStandup(standup);
+            NoteEdit edit = Edit(day, text => DailyForm(text) == DailyNoteForm.Bullet
+                ? ReplaceBullet(text, "- " + StandupHeading, bullet)
+                : ReplaceSection(text, StandupHeading, section));
+            return new DayEndResult(edit.Kind, name, [], to, edit.Changed);
+        }
+        catch (Exception)
+        {
+            // Last resort (job 958): the promise above holds on its own; the exception is dropped unread.
+            return new DayEndResult(DayEndKind.WriteFailed, name, [], to, false);
+        }
     }
 
     /// <summary>
