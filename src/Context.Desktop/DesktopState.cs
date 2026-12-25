@@ -65,6 +65,7 @@ internal sealed class DesktopState
     private int builds;
     private volatile DesktopSnapshot? snapshot;
     private string? offeredBriefing;
+    private Appointment? offeredCall;
     private string? offeredStartNote;
 
     // The recently opened notes (job 240): read once from recent.json at start, then changed only through ChangeRecent.
@@ -344,6 +345,16 @@ internal sealed class DesktopState
 
     /// <summary>The offered briefing's name once, then <c>null</c> until the next offer.</summary>
     public string? TakeBriefing() => Interlocked.Exchange(ref offeredBriefing, null);
+
+    /// <summary>
+    /// Offers the Teams call <paramref name="appointment"/> that just started (job 986), for <c>Main</c> to show its
+    /// open-the-note offer. An in-memory value only: nothing is written, and a newer offer replaces it. Called only by
+    /// the reminder tick of the actions.
+    /// </summary>
+    public void OfferCall(Appointment appointment) => Interlocked.Exchange(ref offeredCall, appointment);
+
+    /// <summary>The offered call once, then <c>null</c> until the next offer.</summary>
+    public Appointment? TakeCall() => Interlocked.Exchange(ref offeredCall, null);
 
     /// <summary>
     /// Offers today's daily note <paramref name="name"/>, made sure of at start, for <c>Main</c> to open while nothing
@@ -1345,6 +1356,23 @@ internal sealed class DesktopState
         }
     }
 
+    /// <summary>
+    /// The appointments of <paramref name="day"/> for the Teams call check of the reminder tick (job 986): the calendar
+    /// files, the feed's cached copy and Outlook's last finished read (<see cref="CachedOutlookDay"/>), on the calling
+    /// thread. Never downloads, never waits for Outlook, writes nothing and never throws (nothing on an error).
+    /// </summary>
+    internal IReadOnlyList<Appointment> CallDay(DateOnly day)
+    {
+        try
+        {
+            return ReadDay(day, CachedOutlookDay(day).Items).Appointments;
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
     // The day's appointments from the calendar files, the feed's cached copy and Outlook's; never downloads.
     private CalendarDay ReadDay(DateOnly day, IReadOnlyList<Appointment> fromOutlook) =>
         ReadDay(day, fromOutlook, feed?.ReadCache());
@@ -1424,6 +1452,22 @@ internal sealed class DesktopState
     /// calling thread. Never throws: a missing or unreadable <c>settings.json</c> reads as off.
     /// </summary>
     public Task<bool> FetchTitlesSetting() => Task.Run(FetchTitlesOn);
+
+    /// <summary>
+    /// Whether a Teams call's start raises a notification (job 986, <c>"calls":{"notify":true}</c>), off the calling
+    /// thread. Never throws: a missing or unreadable <c>settings.json</c> reads as off.
+    /// </summary>
+    public Task<bool> CallNotifySetting() => Task.Run(() =>
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadCallNotify();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    });
 
     /// <summary>
     /// The saved theme (job 341, <c>"appearance":{"theme":…}</c>), off the calling thread. Never throws: a missing,

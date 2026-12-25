@@ -275,7 +275,7 @@ internal sealed record BoardSetting
 }
 
 /// <summary>
-/// <c>&lt;root&gt;/settings.json</c>: <c>{"savedSearches":[{"name":"…","query":"…"}]</c>, <c>"outlook":{"enabled":true|false}</c>, <c>"mailDigest":{"enabled":true|false}</c>, <c>"paste":{"fetchTitles":true|false}</c> and
+/// <c>&lt;root&gt;/settings.json</c>: <c>{"savedSearches":[{"name":"…","query":"…"}]</c>, <c>"outlook":{"enabled":true|false}</c>, <c>"mailDigest":{"enabled":true|false}</c>, <c>"paste":{"fetchTitles":true|false}</c>, <c>"calls":{"notify":true|false}</c> and
 /// <c>"boards":[{"tag":"…","columns":["…"]}]</c> (read only, see <see cref="ReadBoards"/>). Read through <see cref="BoundedFile"/>; written as UTF-8 without BOM through a temp file and a move,
 /// keeping every other property (an older <c>dayEnd</c> property is never read and stays as it is).
 /// </summary>
@@ -295,6 +295,8 @@ internal sealed class SettingsStore
     private const string MailDigestKey = "mailDigest";
     private const string PasteKey = "paste";
     private const string FetchTitlesKey = "fetchTitles";
+    private const string CallsKey = "calls";
+    private const string NotifyKey = "notify";
     private const string BoardsKey = "boards";
     private const string TagKey = "tag";
     private const string ColumnsKey = "columns";
@@ -430,6 +432,25 @@ internal sealed class SettingsStore
         JsonObject document = ReadRoot();
         SavedSearchesOf(document);
         document[PasteKey] = new JsonObject { [FetchTitlesKey] = enabled };
+        Write(document);
+    }
+
+    /// <summary>
+    /// True when <c>calls</c> is exactly <c>{"notify":true}</c> (job 986): a Teams call's start raises a
+    /// notification. A missing file or section, or any other value, counts as off. Throws
+    /// <see cref="SettingsStoreException"/> only when the file itself can't be read or isn't a JSON object.
+    /// </summary>
+    public bool ReadCallNotify() => FlagOf(ReadRoot(), CallsKey, NotifyKey) ?? false;
+
+    /// <summary>
+    /// Writes <c>"calls":{"notify":<paramref name="enabled"/>}</c>, replacing whatever <c>calls</c> held and
+    /// keeping every other property, creating the root folder if needed. Throws like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveCallNotify(bool enabled)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        document[CallsKey] = new JsonObject { [NotifyKey] = enabled };
         Write(document);
     }
 

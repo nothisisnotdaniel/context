@@ -3100,20 +3100,37 @@ public sealed class DesktopSourceTests
         Assert.Equal(["Sensitivity", "Subject", "SenderName", "ReceivedTime", "MessageClass", "Body"], names);
     }
 
-    // 286 AC-11: the plain Body is read once, in the mail read, and cut to MailDigest.MaxBodyLength right after.
+    // 286 AC-11: the plain Body is read in the mail read and cut to MailDigest.MaxBodyLength right after. 986: it is
+    // read once more, in HasTeamsLink, cut to TeamsLink.MaxScan right after, keeping only a bool; HasTeamsLink is
+    // called only in ReadAppointment, after its private check. Nowhere else names Body.
     [Fact]
     public void OutlookSource_ReadsBodyOnlyCapped()
     {
         string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RealOutlookFile)).ReplaceLineEndings("\n");
         string read = Between(source, "private static MailMessage? ReadMail(", "// A wall-clock time");
+        string teams = Between(source, "private static bool HasTeamsLink(", "private static MailMessage? ReadMail(");
+        string appointment = Between(source, "internal static Appointment? ReadAppointment(", "private static string? ReadUid(");
 
-        Assert.Single(Regex.Matches(source, @"\bBody\b"));
+        Assert.Equal(2, Regex.Matches(source, @"\bBody\b").Count);
         Assert.Single(Regex.Matches(read, @"\bBody\b"));
         int body = read.IndexOf("item.Body", StringComparison.Ordinal);
         int cap = read.IndexOf("body.Length > MailDigest.MaxBodyLength", StringComparison.Ordinal);
         int cut = read.IndexOf("body = body[..keep]", StringComparison.Ordinal);
         Assert.True(body >= 0 && cap > body && cut > cap);
         Assert.Equal(4000, MailDigest.MaxBodyLength);
+
+        Assert.Single(Regex.Matches(teams, @"\bBody\b"));
+        int teamsBody = teams.IndexOf("item.Body", StringComparison.Ordinal);
+        int teamsCap = teams.IndexOf("text.Length > TeamsLink.MaxScan", StringComparison.Ordinal);
+        int teamsCut = teams.IndexOf("text = text[..TeamsLink.MaxScan]", StringComparison.Ordinal);
+        int answer = teams.IndexOf("return TeamsLink.Has(text);", StringComparison.Ordinal);
+        Assert.True(teamsBody >= 0 && teamsCap > teamsBody && teamsCut > teamsCap && answer > teamsCut);
+        Assert.Equal(65536, TeamsLink.MaxScan);
+
+        Assert.Equal(2, Regex.Matches(source, @"\bHasTeamsLink\(").Count);
+        Assert.Single(Regex.Matches(appointment, @"\bHasTeamsLink\("));
+        int isPrivate = appointment.IndexOf("OutlookSensitivity.IsPrivate(", StringComparison.Ordinal);
+        Assert.True(isPrivate >= 0 && appointment.IndexOf("HasTeamsLink(item)", StringComparison.Ordinal) > isPrivate);
     }
 
     // 286 AC-11: the mail read never writes, sends, deletes, moves or shows an item. 660: only OpenMail shows one

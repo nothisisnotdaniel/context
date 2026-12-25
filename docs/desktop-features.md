@@ -434,7 +434,7 @@ Gregorian calendar or the text would hold a `'`, the invariant `MM/dd/yyyy HH:mm
 `OutlookFilterDateTests`), walks `GetFirst`/`GetNext` (never `Count`; 500 items), converts machine time to the
 calendar zone and `FinalReleaseComObject`s every COM object; it writes nothing (no `.Save(`/`.Send(`/`.Delete(`/
 `.Move(`/`.Display(`) and reads no `HTMLBody`/`Recipients`/`SenderEmailAddress` (and `Body` only
-in the Mail digest's capped read), and has no exemption from any other source scan. Private items (job 227, always on, no setting): `ReadAppointment` reads
+in the Mail digest's capped read and, job 986, in `HasTeamsLink`, below), and has no exemption from any other source scan. Private items (job 227, always on, no setting): `ReadAppointment` reads
 `Sensitivity` first and skips the item, before reading anything else of it, unless `OutlookSensitivity.IsPrivate`
 sees a number equal to 0 (Normal) or 1 (Personal); Private (2), Confidential (3), any other or unreadable value is
 hidden (fails closed; `OutlookSensitivity.cs`, `OutlookSensitivityTests`). An item whose `Sensitivity` or any
@@ -468,6 +468,34 @@ job 932); `DesktopActions.SetOutlookEnabled(on)` (`SaveOutlook`, then `ForgetOut
 was saved.` for a broken file). Nothing from Outlook is stored on disk except in the morning briefing (job 605:
 when the page is created with Outlook on, its appointments of the day, titles, locations and times, go into
 `briefings/<day>.md`, see docs/desktop-editing.md); the CLI, `review`, the daily note and the standup don't read it.
+
+## Teams calls
+
+**Teams call notifications** (job 986, off by default): Context tells that a Teams call starts from the start time
+of a timed appointment that has a Teams join link; it watches no window or process of Teams or any other app and
+needs no new macOS permission. `TeamsLink.Has(text)` (Core, `TeamsLinkTests`) looks in the first
+`TeamsLink.MaxScan` (65536) characters for `https://teams.microsoft.com/l/meetup-join/`,
+`https://teams.microsoft.com/meet/` or `https://teams.live.com/meet/` (ordinal, ignoring case). `Appointment.TeamsCall`
+(not part of `Equals`) is set by `IcsParser` from `LOCATION` or the first `DESCRIPTION` (unescaped, folded lines
+joined), copied to every occurrence of a series, and by `OutlookComSource.ReadAppointment` from `Location` or, only
+when that has none and after the private check, from `HasTeamsLink(item)`: `Body` read once, cut to `MaxScan`,
+only the bool kept, a throwing `Body` counts as no link. Neither the description nor the body is stored or shown.
+On = `SettingsStore.ReadCallNotify()` (exactly `"calls":{"notify":true}`; anything else or a broken file is off).
+Each reminder tick (`DesktopActions.AutoReminders`, the todo reminders first, their result kept) runs `CallsNow`:
+for each of today's appointments (`DesktopState.CallDay`: the feed and `CachedOutlookDay`, never waiting for
+Outlook, merged like the sidebar, so a call in both is one) that has `TeamsCall`, is not all-day and whose start is
+at most `CallWindow` (5 min) ago and not after its end, it raises one `INotifier.Show("Context", "Teams call
+<HH:mm> <one-line title>. Open its note in Context.")` (`DesktopActions.CallText`) and offers the call in the app
+(`DesktopState.OfferCall`, then one refresh). The calls already raised are kept in memory by title and start (a
+throwing `Show` still marks the call; a restart within the window can raise it once more); nothing is written.
+The system notification can't report a click, so `Main` shows the offer `div.call-offer` (`role="status"`, accent
+`Teams call started: <title>`, buttons `Open meeting note` and `Dismiss`); it never opens, focuses or raises
+anything by itself. `Open meeting note` runs the `/meeting` steps for that call (a dirty editor is saved or asks
+first): `OpenMeetingNote` opens the meeting note, creating it with `MeetingNote.Ensure` when there is none
+(`CallOfferTests`, `CallNotifyActionsTests`). Settings: `h3` `Teams calls` between Outlook and Pasting with the
+checkbox `input.call-notify` `Notify when a Teams call starts` and grey `Uses the start time of appointments with a
+Teams link. Context doesn't watch Teams.`; `DesktopActions.SetCallNotify(on)` (`SaveCallNotify`; Done `Teams call
+notifications on.`/`off.`, Failed `Can't read settings.json. Nothing was saved.` for a broken file).
 
 ## Mail digest
 

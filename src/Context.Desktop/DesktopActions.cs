@@ -374,9 +374,9 @@ internal sealed class DesktopActions
 
     public const string ExportInsideText = "Export to a path outside the Context folder. Nothing was written.";
 
-    public const string CalendarLinkInvalidText = "The calendar link must be an https:// or webcal:// address.";
+    public const string CalendarLinkInvalidText = "The calendar link must be an https:// or webcal:// address. Type the link again.";
     public const string CalendarLinkNotSavedText =
-        "Can't save the calendar link. Check that the Context folder is writable.";
+        "Can't save the calendar link. Check that the Context folder is writable. Type the link again.";
     public const string CalendarLinkNotRemovedText =
         "Can't remove the calendar link. Check that the Context folder is writable.";
     public const string CalendarLinkRemovedText = "Calendar link removed.";
@@ -397,6 +397,8 @@ internal sealed class DesktopActions
     public const string MailDigestOffText = "Mail suggestions off.";
     public const string FetchTitlesOnText = "Page titles on.";
     public const string FetchTitlesOffText = "Page titles off.";
+    public const string CallNotifyOnText = "Teams call notifications on.";
+    public const string CallNotifyOffText = "Teams call notifications off.";
     public const string SettingsNotSavedText = "Can't save settings.json.";
 
     /// <summary>The red status text when the sidebar layout couldn't be saved (job 490).</summary>
@@ -512,6 +514,11 @@ internal sealed class DesktopActions
     // The day whose briefing AutoBriefing created or found, so later ticks that day read nothing.
     private DateOnly? briefedDay;
 
+    // Job 986: the Teams calls (title and start) already notified while Context runs, in memory only; touched only by
+    // CallsNow, which Run lets run one at a time. Set to 1 when a tick offered a call, so AutoReminders refreshes once.
+    private readonly HashSet<(string Title, DateTime Start)> notifiedCalls = [];
+    private int callOffered;
+
     public DesktopActions(
         NoteStore notes,
         TodoStore todos,
@@ -564,6 +571,20 @@ internal sealed class DesktopActions
     /// <summary>The body of a reminder: the todo's time and its one-line text.</summary>
     public static string ReminderText(TodoItem todo) =>
         $"{(todo.Time ?? TimeOnly.MinValue).ToString(TodoStore.StoredTimeFormat, CultureInfo.InvariantCulture)} {DesktopText.OneLine(todo.Text)}";
+
+    /// <summary>
+    /// How long after a Teams call's start <see cref="AutoReminders"/> still notifies about it (job 986), so a tick
+    /// that comes late or a start inside the call still gets it.
+    /// </summary>
+    public static readonly TimeSpan CallWindow = TimeSpan.FromMinutes(5);
+
+    /// <summary>The body of a Teams call notification (job 986): its start time and one-line title, on one line.</summary>
+    public static string CallText(Appointment appointment)
+    {
+        string title = DesktopText.OneLine(appointment.Title);
+        return $"Teams call {appointment.Start.ToString("HH:mm", CultureInfo.InvariantCulture)} "
+            + $"{(string.IsNullOrWhiteSpace(title) ? "(no title)" : title)}. Open its note in Context.";
+    }
 
     /// <summary>The one notification's body when more than <see cref="MaxSingleReminders"/> todos are due at once.</summary>
     public static string RemindersDueText(int count) =>
@@ -1756,9 +1777,31 @@ internal sealed class DesktopActions
     /// <see cref="RemindersDueText"/> when more than <see cref="MaxSingleReminders"/> are due. Marked before shown, so
     /// a todo reminds at most once, also when a notification fails (that failure is swallowed). Nothing due, or an
     /// unreadable <c>todos.json</c>, writes and shows nothing. Refused while another action runs (the next call tries
-    /// again). Never refreshes, never throws and never asks anything.
+    /// again). Never throws and never asks anything.
+    /// Then (job 986), whatever the todo part gave and without changing its result, while <c>"calls":{"notify":true}</c>
+    /// is set: each timed Teams call of today (<see cref="Appointment.TeamsCall"/>) whose start is at most
+    /// <see cref="CallWindow"/> ago and that is not over yet raises one notification (<see cref="ReminderTitle"/>,
+    /// <see cref="CallText"/>), once per title and start while Context runs, and is offered through
+    /// <see cref="DesktopState.OfferCall"/>. Writes no file; the state is refreshed once only when a call was offered,
+    /// so <c>Main</c> shows the offer; otherwise it never refreshes.
     /// </summary>
-    public Task<ActionResult> AutoReminders() => Run(AutoRemindersNow, refresh: false);
+    public async Task<ActionResult> AutoReminders()
+    {
+        ActionResult result = await Run(AutoRemindersNow, refresh: false);
+        if (Interlocked.Exchange(ref callOffered, 0) == 1)
+        {
+            try
+            {
+                await state.Refresh();
+            }
+            catch (Exception)
+            {
+                // The offer stays; the next refresh shows it.
+            }
+        }
+
+        return result;
+    }
 
     /// <summary>
     /// The one-off todo marker conversion (job 329), called only by <c>Program.cs</c>, once at start before the todo
@@ -2626,6 +2669,37 @@ internal sealed class DesktopActions
         }
 
         return new ActionResult(ActionKind.Done, ActionReason.None, on ? OutlookOnText : OutlookOffText);
+    }
+
+    /// <summary>
+    /// Stores whether a Teams call's start raises a notification (job 986, <c>"calls":{"notify":…}</c> in
+    /// <c>settings.json</c>, every other property kept). Done with <see cref="CallNotifyOnText"/> or
+    /// <see cref="CallNotifyOffText"/>; a file that can't be read is not changed: Failed with
+    /// <see cref="SearchesUnreadableText"/> (too large: Refused with <see cref="SearchesTooLargeText"/>; a failed write:
+    /// Failed with <see cref="SearchesWriteFailedText"/>).
+    /// </summary>
+    public Task<ActionResult> SetCallNotify(bool on) => Run(() => SetCallNotifyNow(on));
+
+    private ActionResult SetCallNotifyNow(bool on)
+    {
+        try
+        {
+            settings.SaveCallNotify(on);
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SearchesTooLargeText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SearchesUnreadableText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SearchesWriteFailedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, on ? CallNotifyOnText : CallNotifyOffText);
     }
 
     /// <summary>
@@ -4562,7 +4636,57 @@ internal sealed class DesktopActions
         return result;
     }
 
+    // The todo reminders, then the Teams calls (job 986), which never change the todo part's result.
     private ActionResult AutoRemindersNow()
+    {
+        ActionResult result;
+        try
+        {
+            result = TodoRemindersNow();
+        }
+        finally
+        {
+            CallsNow();
+        }
+
+        return result;
+    }
+
+    // Job 986: notifies and offers each Teams call that started within CallWindow and isn't over; writes nothing and
+    // never throws. A call is marked before it is shown, so a failing notifier never makes it notify again.
+    private void CallsNow()
+    {
+        try
+        {
+            if (!settings.ReadCallNotify())
+            {
+                return;
+            }
+
+            DateTime now = localNow();
+            notifiedCalls.RemoveWhere(k => k.Start + CallWindow <= now);
+            foreach (Appointment appointment in state.CallDay(DateOnly.FromDateTime(now)))
+            {
+                if (!appointment.TeamsCall || appointment.AllDay
+                    || now < appointment.Start || now >= appointment.Start + CallWindow
+                    || (appointment.End > appointment.Start && now >= appointment.End)
+                    || !notifiedCalls.Add((appointment.Title, appointment.Start)))
+                {
+                    continue;
+                }
+
+                Notify(CallText(appointment));
+                state.OfferCall(appointment);
+                Volatile.Write(ref callOffered, 1);
+            }
+        }
+        catch (Exception)
+        {
+            // An unreadable settings.json or calendar raises nothing; the next tick tries again.
+        }
+    }
+
+    private ActionResult TodoRemindersNow()
     {
         IReadOnlyList<TodoItem> marked;
         try

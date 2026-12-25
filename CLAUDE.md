@@ -214,8 +214,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/desktop-editing.md](docs/desktop-editing.md): editor, auto save, meeting and daily notes, day end, briefing.
   - [docs/desktop-pages.md](docs/desktop-pages.md): desktop pages, import/export/share, LogSeq import, sidebar, top
     bar, capture, triage.
-  - [docs/desktop-features.md](docs/desktop-features.md): editor extras, sidebar panels, Outlook, Mail digest, paste,
-    screenshots, crash log, update.
+  - [docs/desktop-features.md](docs/desktop-features.md): editor extras, sidebar panels, Outlook, Teams calls, Mail digest,
+    paste, screenshots, crash log, update.
   - [docs/split-view.md](docs/split-view.md): the desktop split view: two note panes, the active pane, the divider
     and the saved `split` setting.
   - [docs/key-bindings.md](docs/key-bindings.md): the changeable app shortcuts: registry, `settings.json`, matching,
