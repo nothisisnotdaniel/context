@@ -2330,7 +2330,8 @@ internal sealed class DesktopActions
     /// <see cref="MailSuggestionKind.FollowUp"/> due on its date, both like <see cref="AddTodo"/>;
     /// a <see cref="MailSuggestionKind.MeetingNote"/> creates the top-level note <see cref="MailSuggestion.Title"/>
     /// with <c># &lt;Title&gt;</c>, (job 660) a <c>source:: mail: &lt;sender&gt;, &lt;yyyy-MM-dd HH:mm&gt;</c> line when the
-    /// sender fits one, and a line naming the sender and the mail's date. An invalid title is
+    /// sender fits one, and a line naming the sender and the mail's date; the sender is made
+    /// <see cref="MailDigest.Inert"/> (job 916) in both lines. An invalid title is
     /// Refused/<see cref="ActionReason.Invalid"/> with the <see cref="NoteStore.ValidateTitle"/> text, a taken name
     /// Refused/<see cref="ActionReason.Exists"/> with <see cref="ExistsText"/>. A Done suggestion is left out of the
     /// session's later digests.
@@ -2365,7 +2366,8 @@ internal sealed class DesktopActions
 
         DateTime received = TimeZoneInfo.ConvertTimeFromUtc(
             DateTime.SpecifyKind(suggestion.Source.Received, DateTimeKind.Utc), state.Zone);
-        string sender = DesktopText.OneLine(suggestion.Source.Sender);
+        // Job 916: the sender made inert once, for both lines; the title is already inert from TitleFor.
+        string sender = MailDigest.Inert(DesktopText.OneLine(suggestion.Source.Sender));
         // Job 660: the mail as the note's source, when its sender fits a source line.
         string source = sender.Trim().Length == 0 || sender.Length > NoteSources.MaxSenderLength
             ? string.Empty

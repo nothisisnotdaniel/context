@@ -257,4 +257,77 @@ public sealed class MailDigestTests
         Assert.Equal(nameof(MailMessage), mail.ToString());
         Assert.Equal(nameof(MailSuggestion), Suggest(mail)[0].ToString());
     }
+
+    // 916 AC-6: Inert swaps only the triggers of a tag, a note link or a mention, one char for one.
+    [Theory]
+    [InlineData("#tag x", "\uFF03tag x")]
+    [InlineData("a #[x y]", "a \uFF03[x y]")]
+    [InlineData("[[Link]]", "\uFF3B[Link]]")]
+    [InlineData("[[[x]]", "\uFF3B\uFF3B[x]]")]
+    [InlineData("@[Name]", "\uFF20[Name]")]
+    [InlineData("x@[y]", "x\uFF20[y]")]
+    [InlineData("C# notes", "C# notes")]
+    [InlineData("a#b", "a#b")]
+    [InlineData("# 1", "# 1")]
+    [InlineData("#1", "#1")]
+    [InlineData("[x]", "[x]")]
+    [InlineData("a@b.c", "a@b.c")]
+    [InlineData("@Name", "@Name")]
+    [InlineData("Status", "Status")]
+    [InlineData("", "")]
+    public void Inert_SwapsOnlyTriggers(string text, string expected)
+    {
+        string inert = MailDigest.Inert(text);
+
+        Assert.Equal(expected, inert);
+        Assert.Equal(text.Length, inert.Length);
+    }
+
+    // 916 AC-9: the helper runs after the invisible handling: a '#' after the placeholder is no tag start and stays.
+    [Fact]
+    public void Inert_AfterPlaceholder_KeepsHash()
+    {
+        string title = MailDigest.TitleFor("\u200B#tag");
+
+        Assert.StartsWith("\uFFFD#tag", title, StringComparison.Ordinal);
+    }
+
+    // 916 AC-2: "C# notes" and a plain subject keep their meeting note title.
+    [Theory]
+    [InlineData("C# notes")]
+    [InlineData("Weekly sync")]
+    public void TitleFor_PlainSubject_Unchanged(string subject)
+    {
+        Assert.Equal(subject, MailDigest.TitleFor(subject));
+    }
+
+    // 916 AC-7: a meeting request's title and text are inert.
+    [Fact]
+    public void MeetingNote_Title_Inert()
+    {
+        MailSuggestion note = Assert.Single(Suggest(Mail(string.Empty, "#tag [[Link]] @[Name]", messageClass: MeetingClass)));
+
+        Assert.Equal("\uFF03tag \uFF3B[Link]] \uFF20[Name]", note.Title);
+        Assert.Equal("\uFF03tag \uFF3B[Link]] \uFF20[Name]", note.Text);
+    }
+
+    // 916 AC-3, AC-8: the todo sentence and the follow-up text are inert.
+    [Fact]
+    public void TodoAndFollowUp_Inert()
+    {
+        IReadOnlyList<MailSuggestion> found =
+            Suggest(Mail("Please ask @[Name] about #tag and [[Link]].\nOk?", "#tag [[Link]]", "@[Name]"));
+
+        Assert.Equal(2, found.Count);
+        Assert.Equal(MailSuggestionKind.Todo, found[0].Kind);
+        Assert.Equal("Please ask \uFF20[Name] about \uFF03tag and \uFF3B[Link]].", found[0].Text);
+        Assert.Equal(MailSuggestionKind.FollowUp, found[1].Kind);
+        Assert.Equal("Reply to \uFF20[Name]: \uFF03tag \uFF3B[Link]]", found[1].Text);
+        Assert.All(found, s =>
+        {
+            Assert.Empty(TagParser.Parse(s.Text));
+            Assert.Empty(NoteLinkParser.Parse(s.Text));
+            Assert.Empty(PersonParser.Parse(s.Text));
+        });
+    }
 }
