@@ -298,7 +298,8 @@ internal static class Program
         GraphData StartData(GraphResolution graph)
         {
             string folder = graph.Root ?? appFolder;
-            NoteStore notes = new NoteStore(folder);
+            // #602: deletes, seals, renames and moves remove or move the note's Logseq-notation backup copies.
+            NoteStore notes = new NoteStore(folder) { BackupPaths = JournalDirectory.RealPaths };
             TagIndex index = new TagIndex(folder);
             TodoStore todos = new TodoStore(folder);
             CalendarStore calendar = new CalendarStore(folder, TimeZoneInfo.Local);

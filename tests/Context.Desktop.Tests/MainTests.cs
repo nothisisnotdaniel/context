@@ -705,6 +705,54 @@ public sealed class MainTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(data.Root, NoteHistory.FolderName)));
     }
 
+    // #602 AC-1, AC-6: when the note's Logseq-notation backup copy can't be removed (a folder holding a file in its
+    // place), the delete is still done and the red status line adds the backup sentence.
+    [Fact]
+    public async Task Delete_BackupCopyLeft_ShowsRedBackupLine()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        string stuck = Path.Combine(TodoNotationMigration.BackupPath(data.Root), "Plan.md");
+        Directory.CreateDirectory(stuck);
+        File.WriteAllText(Path.Combine(stuck, "inside.md"), "x\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await ChooseAsync(cut, "delete");
+        cut.WaitForAssertion(() => Assert.Equal("Delete Plan? This can't be undone.", cut.Find("[role=dialog] .question").TextContent), Wait);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            "Deleted Plan. The old plain copy in .migrations/todo-logseq-backup/ couldn't be removed.",
+            cut.Find(".main-status").TextContent), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        Assert.False(File.Exists(Path.Combine(data.Root, "Plan.md")));
+    }
+
+    // #602 AC-1, AC-6: when the copy can't be removed, the seal is still done and the red line adds the sentence.
+    [Fact]
+    public async Task MarkSensitive_BackupCopyLeft_ShowsRedBackupLine()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteNote("Plan", "# Plan\n");
+        string stuck = Path.Combine(TodoNotationMigration.BackupPath(data.Root), "Plan.md");
+        Directory.CreateDirectory(stuck);
+        File.WriteAllText(Path.Combine(stuck, "inside.md"), "x\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await ChooseAsync(cut, "mark-sensitive");
+        cut.WaitForAssertion(() => Assert.StartsWith("Mark Plan sensitive?", cut.Find("[role=dialog] .question").TextContent), Wait);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            "Marked Plan sensitive. The old plain copy in .migrations/todo-logseq-backup/ couldn't be removed.",
+            cut.Find(".main-status").TextContent), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        Assert.True(File.Exists(Path.Combine(data.Root, "Plan.ctxs")));
+    }
+
     // 134 AC-8: Open in default editor launches the note's path; a failure shows the red text.
     [Fact]
     public async Task OpenInDefaultEditor_LaunchesOrShowsRedText()

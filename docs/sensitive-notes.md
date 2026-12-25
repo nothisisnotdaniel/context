@@ -117,8 +117,13 @@ Read this before you touch sensitive (sealed) notes: the file format, the keys, 
     on the first machine.
   - **Logseq-notation backup** (job 602): the one-off todo migration (run by the desktop app only, never by the
     command line) copies every note it changes, as plain text, to `.migrations/todo-logseq-backup/` in the data folder
-    (files `0600`, see [storage.md](storage.md)). Marking such a note sensitive later, or deleting it, does not touch
-    its old plain copy there: its earlier text stays readable on disk until that folder is deleted. Delete
+    (files `0600`, see [storage.md](storage.md)). Since #602 the desktop removes a note's old plain copy there once
+    the note is marked sensitive (after `<Title>.ctxs` is written; a note with sub pages is never sealed, so only
+    `<Title>.md` goes) or deleted (sub pages' copies included; a sensitive note's `<stem>.md` unless a plain note with
+    that stem exists), and moves it with the note on a rename or move. A copy under a link (the copy, a folder on the
+    way or `.migrations` itself), at another real path or that can't be removed stays; the seal or delete is still
+    done and its red status line adds `The old plain copy in .migrations/todo-logseq-backup/ couldn't be removed.`
+    Copies of notes sealed before #602 stay, and the command line never touches the folder. Delete
     `.migrations/todo-logseq-backup/` once you are happy with the migration.
   - **Manual checks (no test can cover them):** on macOS and on Windows run setup, mark, open (the OS prompt
     appears), lock, restart, restore from the `.pfx`.

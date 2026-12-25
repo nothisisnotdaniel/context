@@ -406,7 +406,8 @@ internal static class TodoMarkerConversion
     // is written, the open copy's real path, read from its handle by realPaths (the desktop's native reader; only the
     // desktop runs a backup), must be the expected one below the data folder's real path, so a folder on the way
     // swapped for a link (and maybe back) around the open fails the backup, and the empty file it made there is
-    // removed again by handle.
+    // removed again by handle. A copy lives only as long as its note: TodoBackupCopies removes it when the desktop
+    // deletes or seals the note and moves it with a rename or move (#602).
     private static bool Backup(
         string root, string backupName, IReadOnlyList<Pending> pending, RealPathReader realPaths,
         Action<string>? beforeOpen, Action<string>? afterOpen)
@@ -470,8 +471,9 @@ internal static class TodoMarkerConversion
         }
     }
 
-    // True when path or a folder between root and it is a link (also a dangling one).
-    private static bool HasLink(string root, string path)
+    // True when path or a folder between root and it is a link (also a dangling one). Also the link walk of
+    // TodoBackupCopies, which removes or moves these copies (#602).
+    internal static bool HasLink(string root, string path)
     {
         string current = path;
         while (current.Length > root.Length)
