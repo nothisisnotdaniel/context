@@ -403,6 +403,28 @@ internal sealed class DesktopActions
     public const string CallNotifyOffText = "Teams call notifications off.";
     public const string SettingsNotSavedText = "Can't save settings.json.";
 
+    // Job 992: the Azure DevOps status texts; none of them ever holds the token, the URL or a store message.
+    public const string DevOpsOnText = "Azure DevOps status on.";
+    public const string DevOpsOffText = "Azure DevOps status off.";
+    public const string DevOpsUrlSavedText = "Azure DevOps URL saved.";
+    public const string DevOpsUrlRefusedText =
+        "Not an Azure DevOps address. Use https://dev.azure.com/<organization>[/<project>] or "
+        + "https://<organization>.visualstudio.com[/<project>].";
+    public const string DevOpsTokenSavedText = "Azure DevOps token saved.";
+    public const string DevOpsTokenNoUrlText = "Save the Azure DevOps URL first, then the token.";
+    public const string DevOpsTokenSettingsUnreadableText = "Can't read settings.json. Nothing was saved.";
+    public const string DevOpsTokenRefusedText = "A token is 1 to 256 characters without spaces. Type it again.";
+    public const string DevOpsNoKeyStoreText = "No key store on this system for the Azure DevOps token.";
+    public const string DevOpsSharedHostText =
+        "The token is stored only when Context runs as its own app, not through dotnet.";
+    public const string DevOpsTokenNotSavedText = "Can't save the token in the key store.";
+    public const string DevOpsTokenRemovedText = "Azure DevOps token removed.";
+    public const string DevOpsNoTokenText = "No Azure DevOps token was stored.";
+    public const string DevOpsTokenNotRemovedText = "Can't remove the token from the key store.";
+
+    /// <summary>The longest Azure DevOps token that is stored (job 992).</summary>
+    public const int MaxDevOpsTokenLength = 256;
+
     /// <summary>The red status text when the sidebar layout couldn't be saved (job 490).</summary>
     public const string SidebarsNotSavedText = "Can't save the sidebar layout.";
 
@@ -646,6 +668,12 @@ internal sealed class DesktopActions
 
     /// <summary>The red line when a briefing can't be written.</summary>
     public static string BriefingFailedText(string name) => $"Can't write {name}.";
+
+    /// <summary>The red line when the top-level <c>handover</c> note is sensitive (job 998).</summary>
+    public const string HandoverSensitiveText = Handover.FolderName + " is sensitive, so no handover note can be written.";
+
+    /// <summary>The red line when a handover note can't be written (job 998).</summary>
+    public static string HandoverFailedText(string name) => $"Can't write {name}.";
 
     /// <summary>The red line when a note with that name exists (ignoring case).</summary>
     public static string ExistsText(string name) => $"Note {name} already exists.";
@@ -1748,6 +1776,16 @@ internal sealed class DesktopActions
     /// <see cref="BriefingFailedText"/>. The result's text is the page's name when done.
     /// </summary>
     public Task<ActionResult> OpenBriefing() => Run(OpenBriefingNow);
+
+    /// <summary>
+    /// Makes sure the vacation handover note <c>handover/&lt;from&gt;-&lt;to&gt;</c> exists (job 998,
+    /// <see cref="Handover.Ensure"/>), its text from <see cref="DesktopState.HandoverFor"/> (the calendar, the feed's
+    /// cache and Outlook are only read; nothing is sent, opened or shown). A range <see cref="Handover.Check"/> refuses
+    /// is Refused with its text and nothing is written; an existing note is Done/<see cref="ActionReason.Unchanged"/>
+    /// and never changed; a sensitive <c>handover</c> is Refused with <see cref="HandoverSensitiveText"/>; a failed
+    /// write is Failed with <see cref="HandoverFailedText"/>. The result's text is the page's name when done.
+    /// </summary>
+    public Task<ActionResult> CreateHandover(DateOnly from, DateOnly to) => Run(() => CreateHandoverNow(from, to));
 
     /// <summary>
     /// The automatic briefing, called only by <c>Program.cs</c> (at start and on its timer, every
@@ -2881,6 +2919,180 @@ internal sealed class DesktopActions
         }
 
         return new ActionResult(ActionKind.Done, ActionReason.None, on ? FetchTitlesOnText : FetchTitlesOffText);
+    }
+
+    /// <summary>
+    /// Turns the Azure DevOps status on or off (job 992, <c>devOps.enabled</c> in <c>settings.json</c>, the URL and every
+    /// other property kept) and clears the lookup's cache. Done with <see cref="DevOpsOnText"/> or
+    /// <see cref="DevOpsOffText"/>; settings errors as in <see cref="SetFetchTitles"/>.
+    /// </summary>
+    public Task<ActionResult> SetDevOps(bool on) => Run(() => SetDevOpsNow(on));
+
+    private ActionResult SetDevOpsNow(bool on)
+    {
+        try
+        {
+            return SaveSetting(() => settings.SaveDevOpsEnabled(on), on ? DevOpsOnText : DevOpsOffText);
+        }
+        finally
+        {
+            state.DevOps?.ClearCache();
+        }
+    }
+
+    /// <summary>
+    /// Stores the Azure DevOps URL (job 992, <c>devOps.url</c>, as <see cref="DevOpsUrl.TryParse"/> gives it for the
+    /// trimmed <paramref name="url"/>) and clears the lookup's cache. A URL it rejects is Refused with
+    /// <see cref="DevOpsUrlRefusedText"/> and nothing is written; settings errors as in <see cref="SetFetchTitles"/>.
+    /// </summary>
+    public Task<ActionResult> SetDevOpsUrl(string url) => Run(() => SetDevOpsUrlNow(url));
+
+    private ActionResult SetDevOpsUrlNow(string url)
+    {
+        try
+        {
+            string trimmed = url.Trim();
+            if (!DevOpsUrl.TryParse(trimmed, out _))
+            {
+                return Refused(ActionReason.Invalid, DevOpsUrlRefusedText);
+            }
+
+            return SaveSetting(() => settings.SaveDevOpsUrl(trimmed), DevOpsUrlSavedText);
+        }
+        finally
+        {
+            state.DevOps?.ClearCache();
+        }
+    }
+
+    /// <summary>
+    /// Stores the Azure DevOps token in the key store (job 992, replacing an earlier one), bound to the URL now in the
+    /// setting (<see cref="DevOpsTokenEntry"/>, so it is never sent to another organization), and clears the lookup's
+    /// cache. No valid URL in the setting is Refused with <see cref="DevOpsTokenNoUrlText"/>, an unreadable
+    /// <c>settings.json</c> with <see cref="DevOpsTokenSettingsUnreadableText"/>; nothing is written then. A token of 0
+    /// or more than <see cref="MaxDevOpsTokenLength"/> characters, or with whitespace or a control character, is Refused with <see cref="DevOpsTokenRefusedText"/> (never echoing it); no store gives
+    /// <see cref="DevOpsNoKeyStoreText"/>, a store that refuses writes in this run <see cref="DevOpsSharedHostText"/>, a
+    /// failed write <see cref="DevOpsTokenNotSavedText"/>. The token is never written to a file or a log.
+    /// </summary>
+    public Task<ActionResult> SaveDevOpsToken(string token) => Run(() => SaveDevOpsTokenNow(token), refresh: false);
+
+    private ActionResult SaveDevOpsTokenNow(string token)
+    {
+        try
+        {
+            if (token.Length == 0
+                || token.Length > MaxDevOpsTokenLength
+                || token.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+            {
+                return Refused(ActionReason.Invalid, DevOpsTokenRefusedText);
+            }
+
+            string? url;
+            try
+            {
+                url = settings.ReadDevOps().Url;
+            }
+            catch (Exception)
+            {
+                return Failed(ActionReason.Unreadable, DevOpsTokenSettingsUnreadableText);
+            }
+
+            if (!DevOpsUrl.TryParse(url, out Uri address))
+            {
+                return Refused(ActionReason.Invalid, DevOpsTokenNoUrlText);
+            }
+
+            if (state.DevOpsToken is not { IsSupported: true } store)
+            {
+                return Refused(ActionReason.NoKeys, DevOpsNoKeyStoreText);
+            }
+
+            if (store.WriteRefusal is not null)
+            {
+                return Refused(ActionReason.NoKeys, DevOpsSharedHostText);
+            }
+
+            try
+            {
+                store.Write(DevOpsTokenEntry.Format(address, token));
+            }
+            catch (Exception)
+            {
+                return Failed(ActionReason.WriteFailed, DevOpsTokenNotSavedText);
+            }
+
+            return new ActionResult(ActionKind.Done, ActionReason.None, DevOpsTokenSavedText);
+        }
+        finally
+        {
+            state.DevOps?.ClearCache();
+        }
+    }
+
+    /// <summary>
+    /// Removes the Azure DevOps token from the key store (job 992) once <paramref name="confirmed"/>, and clears the
+    /// lookup's cache. Done with <see cref="DevOpsTokenRemovedText"/>, or Done/Unchanged with
+    /// <see cref="DevOpsNoTokenText"/> when none was stored; no store gives <see cref="DevOpsNoKeyStoreText"/>, a failed
+    /// delete <see cref="DevOpsTokenNotRemovedText"/>.
+    /// </summary>
+    public Task<ActionResult> RemoveDevOpsToken(Confirmation? confirmed) =>
+        Run(() => RemoveDevOpsTokenNow(confirmed), refresh: false);
+
+    private ActionResult RemoveDevOpsTokenNow(Confirmation? confirmed)
+    {
+        try
+        {
+            if (confirmed is null)
+            {
+                return Refused(ActionReason.NotConfirmed, NotConfirmedText);
+            }
+
+            if (state.DevOpsToken is not { IsSupported: true } store)
+            {
+                return Refused(ActionReason.NoKeys, DevOpsNoKeyStoreText);
+            }
+
+            bool removed;
+            try
+            {
+                removed = store.Delete();
+            }
+            catch (Exception)
+            {
+                return Failed(ActionReason.WriteFailed, DevOpsTokenNotRemovedText);
+            }
+
+            return removed
+                ? new ActionResult(ActionKind.Done, ActionReason.None, DevOpsTokenRemovedText)
+                : new ActionResult(ActionKind.Done, ActionReason.Unchanged, DevOpsNoTokenText);
+        }
+        finally
+        {
+            state.DevOps?.ClearCache();
+        }
+    }
+
+    // One settings.json write: Done with doneText, or the settings errors of SetFetchTitles.
+    private static ActionResult SaveSetting(Action save, string doneText)
+    {
+        try
+        {
+            save();
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SettingsNotSavedText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SettingsNotSavedText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SettingsNotSavedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, doneText);
     }
 
     /// <summary>
@@ -4706,6 +4918,30 @@ internal sealed class DesktopActions
         catch (Exception)
         {
             return Failed(ActionReason.WriteFailed, BriefingFailedText(Briefing.NameFor(day)));
+        }
+    }
+
+    private ActionResult CreateHandoverNow(DateOnly from, DateOnly to)
+    {
+        if (Handover.Check(from, to) is { } refusal)
+        {
+            return Refused(ActionReason.Invalid, refusal);
+        }
+
+        try
+        {
+            HandoverResult result = Handover.Ensure(
+                notes, from, to, () => Handover.Compose(state.HandoverFor(from, to), from, to));
+            return result.Kind switch
+            {
+                HandoverKind.Created => new ActionResult(ActionKind.Done, ActionReason.None, result.Name),
+                HandoverKind.Existing => new ActionResult(ActionKind.Done, ActionReason.Unchanged, result.Name),
+                _ => Refused(ActionReason.Locked, HandoverSensitiveText),
+            };
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, HandoverFailedText(Handover.NameFor(from, to)));
         }
     }
 

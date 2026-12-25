@@ -18,7 +18,10 @@
    re-rendered whenever it changes; plain text only, never a dialog. Job 580: the read-only presets of ThemePresets
    follow the built-in theme buttons and New theme… bases. Job 688: Key bindings (after Command bar) lists every
    in-window shortcut from KeyBindings, records a new key on a click and hands the saved map to the page through
-   OnKeyBindingsChanged (docs/key-bindings.md). *@
+   OnKeyBindingsChanged (docs/key-bindings.md). Job 992: Azure DevOps (after Repository folders) turns the work item
+   status on or off, stores the one URL and keeps the token in the key store: typed into a password field with no
+   value that is built anew after a save, never rendered back (DesktopState.DevOpsSettings shows only whether one is
+   stored), loaded on its own like Context Pro. *@
 
 <section class="page settings-panel" aria-label="Settings">
     <div class="panel-bar">
@@ -338,6 +341,52 @@
                @oninput="RepositoryTyped" @onkeydown="e => AddRepository(e)" />
         <button type="button" class="repository-add" disabled="@busy" @onclick="() => AddRepository(null)">Add</button>
     </div>
+    <h3>Azure DevOps</h3>
+    @if (devOpsSetting is not { } devOpsShown)
+    {
+        <p class="devops-setting-state grey">Loading…</p>
+    }
+    else
+    {
+        @if (devOpsShown.SettingsUnreadable)
+        {
+            <p class="devops-setting-state red">Can't read settings.json.</p>
+        }
+        <label class="devops-line" @key="@("devops-enabled-" + devOpsKey)">
+            <input type="checkbox" class="devops-enabled" checked="@devOpsShown.Enabled" disabled="@busy"
+                   @onchange="ToggleDevOps" />
+            @DevOpsLabel
+        </label>
+        <p class="devops-hint grey">@DevOpsHintText</p>
+        string devOpsUrlShown = DesktopText.OneLine(devOpsShown.Url ?? string.Empty);
+        <p class="devops-url-state grey cut" title="@devOpsUrlShown">@(devOpsUrlShown.Length == 0 ? DevOpsNoUrlText : "URL: " + devOpsUrlShown)</p>
+    }
+    <div class="devops-url-entry">
+        <input type="text" class="devops-url" @key="@("devops-url-" + devOpsUrlKey)" maxlength="@DevOpsUrl.MaxLength" autocomplete="off"
+               spellcheck="false" disabled="@busy" aria-label="Azure DevOps URL"
+               placeholder="https://dev.azure.com/organization/project"
+               @oninput="DevOpsUrlTyped" @onkeydown="e => SubmitDevOpsUrl(e)" />
+        <button type="button" class="devops-url-save" disabled="@busy" @onclick="() => SubmitDevOpsUrl(null)">Save URL</button>
+    </div>
+    @if (devOpsSetting is { } devOpsTokenShown)
+    {
+        <p class="devops-token-state @(devOpsTokenShown.Token is DevOpsTokenState.Stored or DevOpsTokenState.None or DevOpsTokenState.OtherUrl ? "grey" : "red")">@DevOpsTokenStateText(devOpsTokenShown.Token)</p>
+    }
+    <div class="devops-token-entry">
+        <input type="password" class="devops-token" @key="@("devops-token-" + devOpsTokenKey)" maxlength="@DesktopActions.MaxDevOpsTokenLength"
+               autocomplete="off" spellcheck="false" disabled="@busy" aria-label="Azure DevOps token"
+               placeholder="Personal access token" @oninput="DevOpsTokenTyped" @onkeydown="e => SubmitDevOpsToken(e)" />
+        <button type="button" class="devops-token-save" disabled="@busy" @onclick="() => SubmitDevOpsToken(null)">Save token</button>
+        @if (devOpsSetting is { Token: DevOpsTokenState.Stored or DevOpsTokenState.OtherUrl })
+        {
+            <button type="button" class="devops-token-remove" disabled="@busy" @onclick="AskRemoveDevOpsToken">Remove token</button>
+        }
+    </div>
+    @if (removingDevOpsToken)
+    {
+        <ConfirmDialog Question="@DevOpsRemoveQuestion" ConfirmLabel="Remove" Busy="busy"
+                       OnConfirm="RemoveDevOpsTokenConfirmed" OnCancel="CancelDialog" />
+    }
     <h3>Graphs</h3>
     @if (graphList is null)
     {
@@ -519,6 +568,16 @@
     public const string GraphHintText = "A graph's folder must be your own, and no one else may open it (on macOS and Linux: chmod 700).";
     public const string RemoveQuestion = "Remove the calendar link? The downloaded calendar copy is deleted too.";
 
+    // Job 992: the Azure DevOps section.
+    public const string DevOpsLabel = "Show Azure DevOps status on work item pages";
+    public const string DevOpsHintText =
+        "When on, opening a work item page asks Azure DevOps for the item's title, state and assignee, read-only.";
+    public const string DevOpsNoUrlText = "No Azure DevOps URL set.";
+    public const string DevOpsTokenStoredText = "A token is stored.";
+    public const string DevOpsNoTokenStoredText = "No token is stored.";
+    public const string DevOpsTokenOtherUrlText = "The stored token was saved for another URL. Save it again for this URL.";
+    public const string DevOpsRemoveQuestion = "Remove the Azure DevOps token?";
+
     // Job 688: the Key bindings section.
     public const string PressKeysText = "Press keys…";
     public const string ResetAllText = "Reset all to defaults";
@@ -619,6 +678,18 @@
     private int proFocusSeen;
     private bool proFocusPending;
 
+    // Job 992: the Azure DevOps section (null while loading), the typed URL and the typed token. The token is never
+    // rendered, dropped once it is saved and when the panel closes; its field is built anew after a save.
+    private DevOpsSettingView? devOpsSetting;
+    private int devOpsRequest;
+    private int devOpsKey;
+    private string typedDevOpsUrl = string.Empty;
+    private int devOpsUrlKey;
+    private string typedDevOpsToken = string.Empty;
+    private int devOpsTokenKey;
+    private bool removingDevOpsToken;
+    private long devOpsResultId;
+
     // Job 688: the key bindings as saved (null while loading), the action whose key is being recorded and the red line.
     private KeyBindingMap? keyBindings;
     private KeyAction? recordingKey;
@@ -692,6 +763,7 @@
 
     protected override void OnDisposing()
     {
+        typedDevOpsToken = string.Empty;
         typed = string.Empty;
         if (updates is not null)
         {
@@ -719,8 +791,10 @@
 
     protected override Task OnInitializedAsync()
     {
-        // Not awaited here, so the other sections show while a Keychain prompt holds the licence read.
+        // Not awaited here, so the other sections show while a Keychain prompt holds the licence read (or, job 992,
+        // the Azure DevOps token's).
         _ = LoadPro();
+        _ = LoadDevOpsSetting();
         return Load();
     }
 
@@ -755,7 +829,159 @@
     {
         await Load();
         await LoadPro();
+        await LoadDevOpsSetting();
         StateHasChanged();
+    }
+
+    // Job 992: only the newest request's result is shown; the read changes nothing and never throws.
+    private async Task LoadDevOpsSetting()
+    {
+        int mine = ++devOpsRequest;
+        DevOpsSettingView now = await State.DevOpsSettings();
+        if (mine == devOpsRequest && !Disposed)
+        {
+            devOpsSetting = now;
+            StateHasChanged();
+        }
+    }
+
+    private static string DevOpsTokenStateText(DevOpsTokenState token) => token switch
+    {
+        DevOpsTokenState.Stored => DevOpsTokenStoredText,
+        DevOpsTokenState.OtherUrl => DevOpsTokenOtherUrlText,
+        DevOpsTokenState.NoKeyStore => DesktopText.DevOpsNoKeyStoreText,
+        DevOpsTokenState.Unreadable => DesktopText.DevOpsTokenUnreadableText,
+        _ => DevOpsNoTokenStoredText,
+    };
+
+    // The Azure DevOps checkbox: stores the new value, then shows what is stored (the old value when the save failed).
+    private async Task ToggleDevOps(ChangeEventArgs e)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        bool on = e.Value is bool value ? value : string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetDevOps(on);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        devOpsKey++;
+        await DevOpsDone(result);
+    }
+
+    private void DevOpsUrlTyped(ChangeEventArgs e)
+    {
+        typedDevOpsUrl = e.Value?.ToString() ?? string.Empty;
+        devOpsResultId = Bar.Update(devOpsResultId, string.Empty, string.Empty);
+    }
+
+    // Enter in the URL field or Save URL; a saved URL empties the field.
+    private async Task SubmitDevOpsUrl(KeyboardEventArgs? pressed)
+    {
+        if ((pressed is not null && pressed.Key != "Enter") || busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetDevOpsUrl(typedDevOpsUrl);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            typedDevOpsUrl = string.Empty;
+            devOpsUrlKey++;
+        }
+
+        await DevOpsDone(result);
+    }
+
+    private void DevOpsTokenTyped(ChangeEventArgs e)
+    {
+        typedDevOpsToken = e.Value?.ToString() ?? string.Empty;
+        devOpsResultId = Bar.Update(devOpsResultId, string.Empty, string.Empty);
+    }
+
+    // Enter in the token field or Save token. The typed token is dropped and the field rebuilt once it is stored.
+    private async Task SubmitDevOpsToken(KeyboardEventArgs? pressed)
+    {
+        if ((pressed is not null && pressed.Key != "Enter") || busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SaveDevOpsToken(typedDevOpsToken);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            typedDevOpsToken = string.Empty;
+            devOpsTokenKey++;
+        }
+
+        await DevOpsDone(result);
+    }
+
+    private void AskRemoveDevOpsToken()
+    {
+        if (!busy)
+        {
+            devOpsResultId = Bar.Update(devOpsResultId, string.Empty, string.Empty);
+            removingDevOpsToken = true;
+        }
+    }
+
+    private async Task RemoveDevOpsTokenConfirmed(Confirmation confirmed)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.RemoveDevOpsToken(confirmed);
+        }
+        finally
+        {
+            busy = false;
+            removingDevOpsToken = false;
+        }
+
+        await DevOpsDone(result);
+    }
+
+    private async Task DevOpsDone(ActionResult result)
+    {
+        devOpsResultId = Bar.Update(devOpsResultId, DesktopText.OneLine(result.Text), result.Kind != ActionKind.Done ? "red"
+            : result.Reason == ActionReason.Unchanged ? "grey" : "accent");
+        await LoadDevOpsSetting();
     }
 
     // Only the newest request's result is shown; the read changes nothing and never throws.
@@ -1923,6 +2149,7 @@
             replacing = false;
             removing = false;
             removingPro = false;
+            removingDevOpsToken = false;
             deletingTheme = null;
         }
     }
@@ -1955,6 +2182,7 @@
 
         typed = string.Empty;
         typedKey = string.Empty;
+        typedDevOpsToken = string.Empty;
         return OnClose.InvokeAsync();
     }
 

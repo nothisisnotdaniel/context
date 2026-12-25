@@ -338,6 +338,51 @@ those appointments moved to `d`. The distinct candidate days are read newest fir
 appointment with a series Uid (ordinal) whose meeting note it is. Ordered by day descending, then name ignoring case;
 `SeriesNote(Name, Day)` is raw and its `ToString()` is only the type name. Uids are never shown.
 
+## Vacation handover
+
+**Vacation handover** (job 998): in the Sidebar appointments section, after the list and status lines and before
+`button.day-today`, `button.handover-open` (`Vacation handover…`, `aria-expanded`) opens or closes
+`div.handover-form` (`role="group"`, `aria-label="Vacation handover"`): two date boxes `input.handover-from` (`From`)
+and `input.handover-to` (`To`), both on the panel's shown day each time the form opens (`@onchange`, no `@bind`),
+`button.handover-create` (`Create`) and `button.handover-cancel` (`Cancel`, closes it with nothing written). Create
+calls `DesktopActions.CreateHandover(from, to)`; an emptied date box gives the red `Pick a From and a To date.` with
+nothing called. Done (created, or an existing note) closes the form and `OnOpenNote` (`Main.RequestOpen`, so a dirty
+editor asks first) opens the note; a refusal or failure shows its fixed text as `p.red.handover-status` and keeps the
+form open. CSS classes in `app.css` (`.handover-*`).
+
+`CreateHandover` first runs Core's pure `Handover.Check`: From after To is Refused `From must be on or before To.`,
+more than 42 days (`Handover.MaxDays`, each day is one Outlook read) Refused `Pick at most 42 days.`, nothing written.
+Then `Handover.Ensure(notes, from, to, compose)` (the `Briefing.Ensure` pattern): a sensitive top-level `handover` is
+Refused `handover is sensitive, so no handover note can be written.`; an existing `handover/<from>-<to>`
+(`Handover.NameFor`, `yyyy-MM-dd-yyyy-MM-dd`, invariant) is Done/`Unchanged` without composing and is never changed;
+otherwise a missing `handover` is created (`# handover\n`) and the page through `CreateChild`. A write failure is
+Failed `Can't write handover/<from>-<to>.`, never an exception message. Nothing is sent, shared, launched or
+notified, and the calendar, the feed and Outlook are only read.
+
+The text comes from `DesktopState.HandoverFor(from, to)`, which runs Core's `Handover.Read` (a plain `HandoverData`
+record whose `ToString()` is the type name; never throws, an unreadable source is a flag) under `indexGate` with the
+state's clock in the calendar zone, each day read as `ReadDay(d, OutlookDay(d).Items, cached)` (files, the feed's
+cached copy, Outlook when on; never downloads), and `Handover.Compose`, which only formats:
+`# <from>-<to>`, `Handover for <from> to <to>.`, then, each after a blank line:
+
+- `## Open todos`: the open entries of `NoteTodos.Merge(todos.json, note todos)` that are not waiting-for, as
+  `- <text> (due <date>)`; a note todo adds `, in [[<note>]]` inside the brackets, an undated one shows only
+  `(in [[<note>]])`.
+- `## Waiting for`: the open entries `WaitingFor.TryParse` accepts, as `- <Person>: <rest> (follow up <date>)`, a
+  note todo with its note the same way.
+- `## Meetings`: every appointment that is not all-day and overlaps a day of the range, once each (ordinal title,
+  start and end), by start, as `- yyyy-MM-dd HH:mm–HH:mm <title or (no title)>`.
+- `## Work items`: `- [[items/<n>]]` by number for each `n` mentioned by a note changed in the 14 days up to now
+  (`Handover.RecentDays`, the file's last-write time); a changed `items/<n>` page counts for `n` itself.
+
+An empty section says `- None.`; an unreadable source is one fixed line (`- Can't read todos.json.`,
+`- Can't read the notes.`, `- Can't read the calendar.`). Outside text is cleaned to one line (`SafeText.Clean`,
+`\n` to a space) and note links go through `NoteLinkText.Format`. Nothing private gets in (`WorkItemView`'s
+`leaveOutPrivate` rules): a todo with a `#private` line, a note todo of a private note or of a note under one
+(`PrivateText.IsPrivateName` over `NotesWithTag("private")`), a private note's work items, work items on private
+lines (blanked first) and a private `items/<n>` page are left out, and each `[[link]]` to a private note becomes
+`[[private note]]` (every link when the notes can't be read). The note is a snapshot written once and never updated.
+
 ## Meeting todos
 
 **Meeting todos** (job 287; the desktop has no `/current`, so the appointment page stands in for it and for the
@@ -619,6 +664,52 @@ Settings `h3` `Pasting` (after Outlook): `input.fetch-titles` `Fetch page titles
 `DesktopActions.SetFetchTitles(on)`: accent `Page titles on.`/`Page titles off.`, else red `Can't save
 settings.json.` with the box back. Tests use `FakePageTitles` and `FakeHttpHandler` (`RedirectTo`). Manual check:
 Cmd+Shift+V in WKWebView (README).
+
+## Azure DevOps status
+
+**Azure DevOps status** (job 992, #97): off by default. Settings `h3` `Azure DevOps` (after Repository folders) has
+the checkbox `input.devops-enabled` `Show Azure DevOps status on work item pages` (grey hint), the URL field
+`input.devops-url` with `Save URL` (Enter saves too) and the token field `input[type=password].devops-token` with
+`Save token`: no value, never rendered back, the typed token dropped after a save, on close and on dispose, the field
+built anew. A grey line says `A token is stored.` or `No token is stored.` (red for no key store or an unreadable
+one), and `Remove token` asks `Remove the Azure DevOps token?` (`ConfirmDialog`). The one URL is
+`"devOps":{"enabled":bool,"url":"..."}` in `settings.json` (`SettingsStore.ReadDevOps`, `SaveDevOpsEnabled`,
+`SaveDevOpsUrl`; other keys kept); the token is never a key there. Core `DevOpsUrl.TryParse` accepts only
+`https://dev.azure.com/<organization>[/<project>]` and `https://<organization>.visualstudio.com[/<project>]` (at most
+400 printable ASCII chars, no userinfo, port, query, fragment, dot segment or second trailing `/`); `SetDevOpsUrl`
+refuses anything else with `Not an Azure DevOps address. ...` and writes nothing. The token (1 to 256 chars, no
+whitespace or control) lives only in the key store, through `ILicenceStore` and the real licence store classes with
+`DevOpsTokenNames` (Keychain service `Context Azure DevOps token`, Windows target `Context/AzureDevOpsToken`);
+`DesktopActions.SaveDevOpsToken` / `RemoveDevOpsToken(Confirmation)` are its only writers, with fixed texts that never
+echo it (a store's `WriteRefusal`: `The token is stored only when Context runs as its own app, not through dotnet.`).
+Every action clears the lookup's cache.
+The token is bound to the URL it was saved with (round 3, human feedback): the key store entry is
+`DevOpsTokenEntry.Format(<canonical URL>, <token>)` (URL, one space, token), `SaveDevOpsToken` takes the URL now in
+`settings.json` and refuses with `Save the Azure DevOps URL first, then the token.` when there is no valid one. A
+lookup sends the token only when `DevOpsTokenEntry.TokenFor` finds it saved for the setting's URL; otherwise (another
+URL, for example from a graph folder someone else made or synced, or a bare token) nothing is sent and the page shows
+the grey `The Azure DevOps token in Settings was saved for another URL. Save the token again for this URL.`
+(`DevOpsStatusKind.TokenOtherUrl`, never cached), and Settings says `The stored token was saved for another URL. Save
+it again for this URL.` (grey, `Remove token` still shown). Saving the token again binds it to the new URL.
+On page open (`ItemPanel`, an item change in `OnParametersSetAsync`, never on a state change) and only while the
+setting is on, the page starts a load it does not await (own `CancellationTokenSource`, cancelled on dispose; a
+newer open or a closed page drops the result): grey `Loading Azure DevOps status…`, then at the top of the page
+`div.devops-status` with the title (`span.devops-title.cut`, full text in `title`), the state and the assignee (grey,
+`Unassigned` when none), all through `DesktopText.OneLine`; or one grey `p.devops-status` saying why, with no
+`role=status` (`DesktopText.DevOpsFailureText`: no token, a token for another URL,
+no key store, unreadable token, 5 s
+timeout, 401/403 refused, 404 `Azure DevOps has no work item #<n>.`, a bad stored URL, anything else `Can't read the status from
+Azure DevOps.`); with the setting off nothing shows, no key store is read and nothing is sent.
+`DesktopState.DevOpsStatus(item, token)` (also for #790's hover) reads the setting first, then
+`DevOpsLookup.LookupAsync`: a found item kept 5 minutes per (URL, item) on the clock (failures never kept), lookups
+of one item at once share one request, then the key store is read (the token never kept), then one `GET
+<url>/_apis/wit/workitems/<n>?fields=System.Title,System.State,System.AssignedTo&api-version=7.1` with `Authorization:
+Basic base64(":" + token)` and `Accept: application/json`; only a 200 `application/json` of at most 64 KiB counts,
+each field cut to 500 chars. `Program.cs` gives it `DevOpsLookup.CreateHandler()` (no cookies, credentials, proxy,
+pre-authentication or redirects, so a 3xx is `Failed` and the header never follows one; `PageTitleFetcher`'s
+connect step refuses every address `TitleAddress.IsRefused` refuses) and a 5 s timeout. Read-only: nothing is ever
+written to Azure DevOps, and no text from the server or an exception is shown or logged. Tests: `DevOpsLookupTests`,
+`DevOpsStatusTests` (`FakeHttpHandler.Json`/`Found`, `FakeLicenceStore`).
 
 ## Sources
 
