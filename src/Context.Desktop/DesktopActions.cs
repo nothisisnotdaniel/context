@@ -1360,9 +1360,9 @@ internal sealed class DesktopActions
     /// <paramref name="confirmed"/> and <paramref name="shown"/> (the notes the question counted) are both given and
     /// the notes whose links would change now are another set (ordinal), Refused/<see cref="ActionReason.LinksChanged"/>
     /// <see cref="LinksChangedText"/> with those notes in <see cref="ActionResult.LinkNotes"/> (job 947); all three
-    /// write nothing. Without <paramref name="shown"/> no set is checked. Otherwise the note is renamed first (a refused or failed rename touches no other note), then every
-    /// affected note is read, rewritten and saved through <see cref="NoteStore.SaveIfUnchanged"/> with the history (its
-    /// previous bytes kept as a version), up to <see cref="LinkUpdateTries"/> tries when it changed on disk. Done
+    /// write nothing. Without <paramref name="shown"/> no set is checked. Otherwise the note is renamed first (a refused
+    /// or failed rename touches no other note), then every affected note is read, rewritten and saved through
+    /// <see cref="NoteStore.SaveIfUnchanged"/> with the history (its previous bytes kept as a version), up to <see cref="LinkUpdateTries"/> tries when it changed on disk. Done
     /// texts: <see cref="RenamedText"/>, <see cref="RenamedLinksText"/>, or <see cref="ActionReason.LinksLeft"/> with
     /// <see cref="LinksLeftText"/>. The result's <see cref="ActionResult.Name"/> is the new full name when done.
     /// Job 353: a first line <c># &lt;old name&gt;</c> (<see cref="NoteTitleLine.Rewrite"/>) is rewritten to the new

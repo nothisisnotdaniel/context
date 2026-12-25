@@ -329,8 +329,6 @@ public sealed class RenameLinkActionsTests : IDisposable
             DesktopActions.LinksLeftText("P", ["a", "b", "c", "d"]));
     }
 
-    // Plan with a self-link and a subpage; A and B link to it (B with CRLF, BOM, alias and spaces); C only in code;
-    // Other links elsewhere.
     // Job 947 AC-10: the names are the plan's notes, the count is theirs, and nothing is written.
     [Fact]
     public async Task LinkUpdateNotes_NamesThePlanNotes_CountAgrees_WritesNothing()
@@ -437,6 +435,7 @@ public sealed class RenameLinkActionsTests : IDisposable
         ActionResult unconfirmed = await data.Actions.RenameNote("Plan", "Project", null, other);
 
         Assert.Equal((ActionKind.Refused, ActionReason.Invalid), (invalid.Kind, invalid.Reason));
+        Assert.Equal("Links to Plan can't be written with the name Pro#ject. Nothing was renamed.", invalid.Text);
         Assert.Null(invalid.LinkNotes);
         Assert.Equal((ActionKind.Refused, ActionReason.NotConfirmed), (unconfirmed.Kind, unconfirmed.Reason));
         Assert.Equal(DesktopActions.NotConfirmedText, unconfirmed.Text);
@@ -453,6 +452,8 @@ public sealed class RenameLinkActionsTests : IDisposable
     // Every file under the data folder but the tag index, which a read may sync.
     private SortedDictionary<string, string> AllFiles() => FileSnapshot.Take(data.Root, TagIndex.FileName);
 
+    // Plan with a self-link and a subpage; A and B link to it (B with CRLF, BOM, alias and spaces); C only in code;
+    // Other links elsewhere.
     private void WriteLinkedNotes()
     {
         data.WriteNote("Plan", "# Plan\nsee [[Plan#Next steps]]\n");
