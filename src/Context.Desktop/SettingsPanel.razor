@@ -3,7 +3,8 @@
    editor, whose colour changes Main shows through OnThemePreview; Main applies the saved theme through
    OnThemeChanged), the Exchange calendar link (set, replace, remove), whether Context reads classic Outlook (Windows
    only; DesktopState.OutlookSetting), whether a pasted link's page title may be downloaded
-   (DesktopState.FetchTitlesSetting, off by default), the watched screenshot folder and the screenshot hotkey (job 260,
+   (DesktopState.FetchTitlesSetting, off by default), whether a Teams call's start notifies (job 986,
+   DesktopState.CallNotifySetting, off by default), the watched screenshot folder and the screenshot hotkey (job 260,
    DesktopState.ScreenshotFolderSetting) and the key that opens sensitive notes. The link
    is a bearer secret: it is typed into a password field that has no value (autocomplete="new-password"), kept in
    one field of this component until it is saved, refused, a Replace is cancelled or the panel closes (Close or
@@ -204,6 +205,20 @@
                    @onchange="ToggleMailDigest" />
             Suggest todos from Outlook mail
         </label>
+    }
+    <h3>Teams calls</h3>
+    @if (callNotify is not bool callOn)
+    {
+        <p class="call-notify-state grey">Loading…</p>
+    }
+    else
+    {
+        <label class="call-notify-line" @key="(nameof(callNotifyKey), callNotifyKey)">
+            <input type="checkbox" class="call-notify" checked="@callOn" disabled="@busy"
+                   @onchange="ToggleCallNotify" />
+            @CallNotifyLabel
+        </label>
+        <p class="call-notify-hint grey">@CallNotifyHintText</p>
     }
     <h3>Pasting</h3>
     @if (fetchTitles is not bool fetchOn)
@@ -476,6 +491,9 @@
     public const string OutlookHintText =
         "Outlook may ask whether Context may access it. "
         + "The morning briefing saves today's appointments in a file in the briefings folder.";
+    public const string CallNotifyLabel = "Notify when a Teams call starts";
+    public const string CallNotifyHintText =
+        "Uses the start time of appointments with a Teams link. Context doesn't watch Teams.";
     public const string FetchTitlesLabel = "Fetch page titles for pasted links";
     public const string FetchTitlesHintText = "When on, Context downloads a pasted link's page to read its title.";
     public const string ScreenshotHotkeyText = "Press Control+Option+Shift+S to add a screen area to the inbox.";
@@ -541,6 +559,12 @@
 
     // Changes after every toggle, so the checkbox is built anew and shows what is stored, also after a failed save.
     private int fetchTitlesKey;
+
+    // Job 986: the Teams calls checkbox, its key (built anew after every toggle, paired with its name so it never
+    // equals the Pasting label's key beside it) and its latest status bar line.
+    private bool? callNotify;
+    private int callNotifyKey;
+    private long callNotifyResultId;
     private int request;
     private ScreenshotFolderView? screenshots;
     private RepositoryFoldersView? repositories;
@@ -855,6 +879,7 @@
         CalendarLinkView linkNow = await State.CalendarLinkSetting();
         OutlookSettingView outlookNow = await State.OutlookSetting();
         bool fetchTitlesNow = await State.FetchTitlesSetting();
+        bool callNotifyNow = await State.CallNotifySetting();
         ScreenshotFolderView screenshotsNow = await State.ScreenshotFolderSetting();
         RepositoryFoldersView repositoriesNow = await State.RepositoryFolders();
         GraphsView graphsNow = await State.GraphList();
@@ -869,6 +894,7 @@
             link = linkNow;
             outlook = outlookNow;
             fetchTitles = fetchTitlesNow;
+            callNotify = callNotifyNow;
             chosenTheme = themeNow;
             customThemes = themesNow;
             key = keyNow;
@@ -1377,6 +1403,31 @@
             IReadOnlyDictionary<string, string> overrides = ThemeColours.Checked(colours);
             return ThemeColours.DerivedKeys.ToDictionary(k => k, k => !overrides.ContainsKey(k), StringComparer.Ordinal);
         }
+    }
+
+    // The Teams calls checkbox (job 986): stores the new value, then shows what is stored (the old one after a failure).
+    private async Task ToggleCallNotify(ChangeEventArgs e)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        bool on = e.Value is bool value ? value : string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetCallNotify(on);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        callNotifyResultId = Bar.Update(callNotifyResultId, DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red");
+        callNotifyKey++;
+        await Load();
     }
 
     // The pasting checkbox: stores the new value, then shows what is stored (the old value when the save failed).
