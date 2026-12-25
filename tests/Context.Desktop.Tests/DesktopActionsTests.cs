@@ -71,7 +71,7 @@ public sealed class DesktopActionsTests : IDisposable
         data.AddTodo("First", DesktopFixture.Today);
         data.AddTodo("Second", DesktopFixture.Today.AddDays(1));
         DesktopSnapshot before = await data.RefreshAsync();
-        data.Todos!.Complete(before.Todos[1].Id);
+        data.Todos!.Complete(before.Todos[1]);
         SortedDictionary<string, string> files = Files();
         int builds = data.State!.Builds;
 
@@ -84,6 +84,29 @@ public sealed class DesktopActionsTests : IDisposable
         Assert.Equal(files, Files());
         Assert.Equal(builds, data.State.Builds);
         Assert.Equal(["First"], data.Todos.List().Select(t => t.Text).ToArray());
+    }
+
+    // 940 AC-3: the shown todo's text or due date was changed elsewhere (same id) since render: refused with
+    // TodosChangedText, both todo files byte for byte unchanged, the edited todo still listed.
+    [Theory]
+    [InlineData("\"Second\"", "\"Second edited\"", "Second edited")]
+    [InlineData("\"2026-10-30\"", "\"2026-11-05\"", "Second")]
+    public async Task CompleteTodo_EditedSinceRender_RefusedUnchanged(string from, string to, string listed)
+    {
+        data.AddTodo("First", DesktopFixture.Today);
+        data.AddTodo("Second", DesktopFixture.Today.AddDays(1));
+        DesktopSnapshot before = await data.RefreshAsync();
+        string path = Path.Combine(data.Root, TodoStore.FileName);
+        string json = File.ReadAllText(path);
+        Assert.Contains(from, json);
+        File.WriteAllText(path, json.Replace(from, to));
+        SortedDictionary<string, string> files = Files();
+
+        ActionResult result = await data.Actions!.CompleteTodo(before.Todos[1], new Confirmation());
+
+        AssertRefused(result, ActionReason.Changed, DesktopActions.TodosChangedText);
+        Assert.Equal(files, Files());
+        Assert.Equal(["First", listed], data.Todos!.List().Select(t => t.Text).ToArray());
     }
 
     // AC-2: the list changed since render (a sooner todo now sits where the shown one was); the shown todo, found
@@ -297,7 +320,7 @@ public sealed class DesktopActionsTests : IDisposable
         TodoStore store = MeetingCalendar.Store(data);
         TodoItem done = store.Add("Done", DesktopFixture.Today);
         TodoItem open = store.Add("Open", DesktopFixture.Today);
-        store.Complete(done.Id);
+        store.Complete(done);
         await data.RefreshAsync();
         string path = Path.Combine(data.Root, "todos.json");
         byte[] before = File.ReadAllBytes(path);

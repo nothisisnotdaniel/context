@@ -61,7 +61,7 @@ public sealed class DayEndTests : IDisposable
         TodoItem due = todos.Add("Due", Day);
         TodoItem later = todos.Add("Later", new DateOnly(2026, 11, 16));
         TodoItem done = todos.Add("Done", Day);
-        todos.Complete(done.Id);
+        todos.Complete(done);
         WriteNote("2026-11-14", "# 2026-11-14\n\n## Worked\n- Absent (sick).\n\n## Notes\nkeep\n");
 
         DayEndResult result = Make().MoveTodos(Day);

@@ -140,7 +140,7 @@ public sealed class TodoStoreLockTests : IDisposable
         Task<TodoItem>? bTask = null;
         TodoStore a = Store(beforeWrite: StartBWhileHeld(gate, () => b.Add("from B", Due), t => bTask = t));
 
-        TodoItem? done = a.Complete(open.Id);
+        TodoItem? done = a.Complete(open);
         gate.AFinished.Set();
         TodoItem fromB = await bTask!.WaitAsync(Wait);
 
@@ -227,15 +227,16 @@ public sealed class TodoStoreLockTests : IDisposable
     public static TheoryData<string> Writers =>
         new() { "Add", "Complete", "MarkNotified", "MoveDue", "Tie", "SetActive", "SetPriority" };
 
-    private static void Call(TodoStore store, string writer, Guid id)
+    private static void Call(TodoStore store, string writer, TodoItem todo)
     {
+        Guid id = todo.Id;
         switch (writer)
         {
             case "Add":
                 store.Add("new", Due);
                 break;
             case "Complete":
-                store.Complete(id);
+                store.Complete(todo);
                 break;
             case "MarkNotified":
                 store.MarkNotified([id]);
@@ -262,7 +263,7 @@ public sealed class TodoStoreLockTests : IDisposable
     {
         TodoStore setup = Store();
         TodoItem old = setup.Add("old", new DateOnly(2026, 9, 1));
-        setup.Complete(old.Id);
+        setup.Complete(old);
         TodoItem todo = setup.Add("timed", new DateOnly(2026, 10, 1), null, new TimeOnly(8, 0));
         File.WriteAllText(ArchivePath, "[]\n");
         byte[] file = File.ReadAllBytes(FilePath);
@@ -272,7 +273,7 @@ public sealed class TodoStoreLockTests : IDisposable
 
         using (FileStream held = PrivateFile.OpenLock(store.LockPath))
         {
-            Exception ex = Assert.ThrowsAny<Exception>(() => Call(store, writer, todo.Id));
+            Exception ex = Assert.ThrowsAny<Exception>(() => Call(store, writer, todo));
             AssertBusy(ex);
         }
 
@@ -358,10 +359,10 @@ public sealed class TodoStoreLockTests : IDisposable
         TodoStore failing = Store(beforeWrite: _ => throw new IOException("disk full"));
         Assert.Throws<IOException>(() => failing.Add("second", Due));
         AssertLockFree();
-        Assert.Throws<IOException>(() => failing.Complete(todo.Id));
+        Assert.Throws<IOException>(() => failing.Complete(todo));
         AssertLockFree();
 
-        Assert.Null(Store().Complete(Guid.NewGuid()));
+        Assert.Null(Store().Complete(new TodoItem(Guid.NewGuid(), "unknown", Due, DateTime.UnixEpoch)));
         AssertLockFree();
         Assert.Null(Store().Tie(Guid.NewGuid(), Weekly));
         Assert.Empty(Store().MarkNotified([Guid.NewGuid()]));
@@ -398,7 +399,7 @@ public sealed class TodoStoreLockTests : IDisposable
     {
         TodoStore store = Store();
 
-        Assert.Null(store.Complete(Guid.NewGuid()));
+        Assert.Null(store.Complete(new TodoItem(Guid.NewGuid(), "unknown", Due, DateTime.UnixEpoch)));
         Assert.Empty(store.MarkNotified([Guid.NewGuid()]));
         Assert.Empty(store.MoveDue(Due, Due.AddDays(1)));
         Assert.Null(store.Tie(Guid.NewGuid(), Weekly));

@@ -188,9 +188,12 @@ Read this before you change how notes, subpages, templates, attachments or todos
     writes nothing; a missing or unreadable file is never written and `Migrate` never throws. `Migrate(out int badIds)`
     (used by the CLI; `Migrate()` calls it) also gives the number of bad ids it replaced, 0 whenever nothing was
     written. Derivation on read stays the fallback for a file changed while the app runs, and an older build that
-    drops the ids gets the same ids written again on the next start. `Complete(Guid id)`
-    sets `Done` from the clock on that open todo in one read and write and returns it, or returns `null` and writes
-    nothing (unknown id or already done). Done todos are never shown, reopened or pruned anywhere but the person page.
+    drops the ids gets the same ids written again on the next start. `Complete(TodoItem shown)`
+    sets `Done` from the clock on the open todo with the shown todo's id, text (ordinal) and due date in one read and
+    write and returns it, or returns `null` and writes nothing, the archive step neither (unknown id, already done, or
+    its text or due date changed since it was shown; job 940). Notified, status, priority, time, repeat, meeting and
+    created are not compared; there is no `Complete` that takes a bare id. Done todos are never shown, reopened or
+    pruned anywhere but the person page.
     **Archive** (job 361): every write (`Add`, `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `SetActive`,
     `SetPriority`, `Migrate` when it writes) moves each todo with `Done < utcNow - ArchiveAfter` (30 days, strictly)
     into `<root>/todos-archive.json` (`ArchiveFileName`, `ArchivePath`; same JSON format; an id already there is
@@ -227,10 +230,11 @@ Read this before you change how notes, subpages, templates, attachments or todos
     repeat, out firstDue)` takes `day`, `month` (anchored on today's day of month) or an English weekday name, any case;
     first due is today, or the first date on or after today on that weekday. `TodoInput.NextDue(repeat, due, today)` is
     the first date after both `due` and `today` that fits (a month without day N uses its last day).
-    `Complete(id, today, out next)` marks the todo done and, for a recurring one, appends the next open todo (same text
-    and repeat, new id, `created` from the clock, `NextDue` as due) in the same write; `Complete(id)` delegates with
-    `DateOnly.MinValue`. An older build ignores `repeat` and drops it on its next write. `TodoPicker.NoTodosText` and
-    `NoPickText(pick, shown)` are the picker's red lines for `context todo done` and `/done`.
+    `Complete(item, today, out next)` marks the todo done and, for a recurring one, appends the next open todo (same
+    text and repeat, new id, `created` from the clock, `NextDue` as due) in the same write (a refused completion gives
+    `next = null`); `Complete(item)` delegates with `DateOnly.MinValue`. An older build ignores `repeat` and drops it
+    on its next write. `TodoPicker.NoTodosText` and `NoPickText(pick, shown)` are the picker's red lines for
+    `context todo done` and `/done`.
     **Meeting todos** (job 287, `MeetingLink.cs`): `TodoItem.Meeting` (`MeetingLink(Uid, Start, Title)`: the event's
     Uid, the occurrence's local start to the minute, its one-line title cut to 200) is stored after `notified`, only when
     set, as `"meeting":{"uid":"…","start":"yyyy-MM-ddTHH:mm","title":"…"}` (not in `DerivedId`, so a list without
@@ -413,10 +417,11 @@ Read this before you change how notes, subpages, templates, attachments or todos
     containing it (0, or 2 and more); a digit is text like any other. `todo done` checks in this order: no text (a
     usage error, `todos.json` not read), an empty list (`There are no todos to mark done.`), `No todo
     matches "<query>".`, `<n> todos match "<query>". Type more of the todo's text.` (query cleaned;
-    nothing removed), then `Complete(id)`: `Done: <text>`, or `The todo list changed. Nothing was done.` when
-    the todo went away in between. Job 201: it picks over the merged list (`PickEntry`; a bad `context.db` is
-    `Can't read context.db.`, exit 1, before any pick); a picked note todo goes through `NoteTodos.Complete`
-    (`Done: <text>`, else the `NoteTodos` texts on stderr, exit 1).
+    nothing removed), then `Complete(item)` with the listed todo: `Done: <text>`, or `The todo list changed. Nothing
+    was done.` (exit 1) when the todo went away or its text or due date changed in between (the internal test hook
+    `Cli.BeforeTodoDone` runs right before that call). Job 201: it picks over the merged list (`PickEntry`; a bad
+    `context.db` is `Can't read context.db.`, exit 1, before any pick); a picked note todo goes through
+    `NoteTodos.Complete` (`Done: <text>`, else the `NoteTodos` texts on stderr, exit 1).
     `today` is injected as `Func<DateOnly>` (and `TodoStore` takes an optional UTC clock), so tests never
     use the real clock.
   - **Move markers** (job 599, `TodoMoveMarker.cs`, `TodoMove.cs`): an open local checkbox (`- LATER text` or `- NOW text`

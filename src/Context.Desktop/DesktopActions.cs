@@ -1183,10 +1183,11 @@ internal sealed class DesktopActions
     public Task<ActionResult> TriageSnooze(InboxItem item, DateOnly until) => Run(() => TriageSnoozeNow(item, until));
 
     /// <summary>
-    /// Marks <paramref name="todo"/> done, which removes the stored todo with the same id through
-    /// <see cref="TodoStore.Complete(Guid, DateOnly, out TodoItem?)"/> in one read and write, but only when the user
-    /// <paramref name="confirmed"/> it. A recurring todo is added again in the same write; its due date comes back in
-    /// <see cref="ActionResult.NextDue"/>. A todo that is no longer stored is refused as <see cref="ActionReason.Changed"/>.
+    /// Marks <paramref name="todo"/> done, which removes the stored todo with the same id, text and due date
+    /// through <see cref="TodoStore.Complete(TodoItem, DateOnly, out TodoItem?)"/> in one read and write, but only
+    /// when the user <paramref name="confirmed"/> it. A recurring todo is added again in the same write; its due date
+    /// comes back in <see cref="ActionResult.NextDue"/>. A todo that is no longer stored, or whose text or due date
+    /// changed since it was shown, is refused as <see cref="ActionReason.Changed"/>.
     /// After a completion the line is appended to the done log (<see cref="DoneLog.Append(NoteStore, DateOnly, string, DateOnly?)"/>,
     /// today from the local clock, the todo's due date); when that fails the result is still Done, with
     /// <see cref="ActionReason.DoneLogLeft"/>.
@@ -3452,7 +3453,7 @@ internal sealed class DesktopActions
         try
         {
             DateOnly day = DateOnly.FromDateTime(localNow());
-            TodoItem? done = todos.Complete(todo.Id, day, out TodoItem? next);
+            TodoItem? done = todos.Complete(todo, day, out TodoItem? next);
             if (done is null)
             {
                 return Refused(ActionReason.Changed, TodosChangedText);

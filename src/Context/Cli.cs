@@ -158,6 +158,12 @@ internal sealed class Cli
     internal Action<TimeSpan>? TodoLockWait { get; init; }
 
     /// <summary>
+    /// Test hook (job 940): called once in <c>todo done</c> after a stored todo was picked and right before it is
+    /// completed, so a test can change the todo list in between; <c>null</c> in production.
+    /// </summary>
+    internal Action? BeforeTodoDone { get; init; }
+
+    /// <summary>
     /// The value of <c>CONTEXT_GRAPH</c> (job 666), passed in by <c>Program.cs</c>; null or empty counts as unset. The
     /// class itself reads no environment.
     /// </summary>
@@ -913,9 +919,10 @@ internal sealed class Cli
                 return DoneNoteTodo(session, noteTodo);
             }
 
-            // The text only picks the todo; it is removed by its id, so a list that changed in between can't
-            // make another todo go away.
-            done = session.Todos.Complete(pick.Entry.Stored!.Id, today(), out next);
+            // The text only picks the todo; it is done only while the stored todo is still the listed one (same id,
+            // text and due date), so a list that changed in between can't make another or an edited todo go away.
+            BeforeTodoDone?.Invoke();
+            done = session.Todos.Complete(pick.Entry.Stored!, today(), out next);
         }
         catch (TodoStoreException)
         {

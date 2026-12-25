@@ -37,6 +37,16 @@ public sealed class TodoStoreTests : IDisposable
     // Each call moves the clock on by a minute, so Created is increasing but never the real time.
     private TodoStore Store() => new(root, () => now = now.AddMinutes(1));
 
+    // Job 940: Complete takes the shown todo. The stored todo (open or done) with that id, else one that was never
+    // stored.
+    private TodoItem Shown(Guid id)
+    {
+        TodoStore store = new(root);
+        return store.List().Concat(store.ListDone()).FirstOrDefault(t => t.Id == id) ?? Unknown(id);
+    }
+
+    private static TodoItem Unknown(Guid id) => new(id, "unknown", DateOnly.MinValue, DateTime.UnixEpoch);
+
     // A store whose clock never moves, so todos only differ by the order they were added.
     private TodoStore FrozenStore() => new(root, () => Start);
 
@@ -65,7 +75,7 @@ public sealed class TodoStoreTests : IDisposable
         TodoStore store = Store();
         store.Add("a", new DateOnly(2026, 11, 3));
         store.Add("b", new DateOnly(2026, 11, 4));
-        store.Complete(store.List()[0].Id);
+        store.Complete(store.List()[0]);
 
         Assert.Equal([FilePath], DataFiles());
     }
@@ -128,7 +138,7 @@ public sealed class TodoStoreTests : IDisposable
         store.Add("a", new DateOnly(2026, 11, 3));
         TodoItem b = store.Add("b", new DateOnly(2026, 11, 4));
 
-        TodoItem? done = store.Complete(b.Id);
+        TodoItem? done = store.Complete(b);
 
         AssertDoneOf(b, done);
         Assert.Equal(["a", "c"], new TodoStore(root).List().Select(t => t.Text));
@@ -153,13 +163,13 @@ public sealed class TodoStoreTests : IDisposable
         TodoStore store = Store();
         store.Add("a", new DateOnly(2026, 11, 3));
         TodoItem b = store.Add("b", new DateOnly(2026, 11, 4));
-        store.Complete(b.Id);
+        store.Complete(b);
         byte[] before = File.ReadAllBytes(FilePath);
         DateTime written = File.GetLastWriteTimeUtc(FilePath);
 
-        Assert.Null(store.Complete(b.Id));
-        Assert.Null(store.Complete(Guid.NewGuid()));
-        Assert.Null(store.Complete(Guid.Empty));
+        Assert.Null(store.Complete(b));
+        Assert.Null(store.Complete(Unknown(Guid.NewGuid())));
+        Assert.Null(store.Complete(Unknown(Guid.Empty)));
         Assert.Equal(before, File.ReadAllBytes(FilePath));
         Assert.Equal(written, File.GetLastWriteTimeUtc(FilePath));
     }
@@ -168,12 +178,12 @@ public sealed class TodoStoreTests : IDisposable
     [Fact]
     public void Complete_NoFile_ReturnsNull_CreatesNothing()
     {
-        Assert.Null(Store().Complete(Guid.NewGuid()));
+        Assert.Null(Store().Complete(Unknown(Guid.NewGuid())));
         Assert.False(Directory.Exists(root));
     }
 
     // 080: the list changed after it was read (a sooner todo was added), so the old position now holds another
-    // todo; completing by id still removes the one that was meant.
+    // todo; completing the shown todo (found by its id) still removes the one that was meant.
     [Fact]
     public void Complete_ListChangedSinceRead_RemovesTheMeantTodo()
     {
@@ -182,10 +192,88 @@ public sealed class TodoStoreTests : IDisposable
         TodoItem shown = store.List()[0];
         new TodoStore(root, () => Start).Add("sooner", new DateOnly(2026, 11, 1));
 
-        TodoItem? done = store.Complete(shown.Id);
+        TodoItem? done = store.Complete(shown);
 
         AssertDoneOf(later, done);
         Assert.Equal(["sooner"], store.List().Select(t => t.Text));
+    }
+
+    // Rewrites todos.json as an edit elsewhere would (same id), replacing one quoted value.
+    private void EditStored(string from, string to)
+    {
+        string json = File.ReadAllText(FilePath);
+        Assert.Contains(from, json);
+        File.WriteAllText(FilePath, json.Replace(from, to));
+    }
+
+    // 940 AC-1: the stored todo's text or due date changed after it was listed: both overloads return null, nothing
+    // is done and the edited todo stays open.
+    [Theory]
+    [InlineData("\"b\"", "\"b edited\"", "b edited", "2026-11-04")]
+    [InlineData("\"2026-11-04\"", "\"2026-11-09\"", "b", "2026-11-09")]
+    public void Complete_TextOrDueChangedSinceListed_ReturnsNull_TodoStays(
+        string from, string to, string text, string due)
+    {
+        TodoStore store = Store();
+        store.Add("a", new DateOnly(2026, 11, 3));
+        store.Add("b", new DateOnly(2026, 11, 4));
+        TodoItem shown = store.List()[1];
+        EditStored(from, to);
+        byte[] before = File.ReadAllBytes(FilePath);
+
+        Assert.Null(store.Complete(shown));
+        Assert.Null(store.Complete(shown, new DateOnly(2026, 11, 4), out TodoItem? next));
+
+        Assert.Null(next);
+        Assert.Equal(before, File.ReadAllBytes(FilePath));
+        TodoItem stored = store.List()[1];
+        DateOnly dueNow = DateOnly.ParseExact(due, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal((shown.Id, text, dueNow, (DateTime?)null), (stored.Id, stored.Text, stored.Due, stored.Done));
+        Assert.Empty(store.ListDone());
+    }
+
+    // 940 AC-2: a change to notified, status or priority after the todo was listed doesn't stop the completion.
+    [Fact]
+    public void Complete_OnlyNotifiedActiveOrPriorityChanged_StillCompletes()
+    {
+        TodoStore store = Store();
+        store.Add("a", new DateOnly(2026, 11, 3));
+        store.Add("b", new DateOnly(2026, 11, 4), null, new TimeOnly(9, 0));
+        TodoItem shown = store.List()[1];
+        Assert.Single(store.MarkNotified([shown.Id]));
+        Assert.NotNull(store.SetActive(shown.Id, true));
+        Assert.NotNull(store.SetPriority(shown.Id, TodoPriority.High));
+
+        TodoItem? done = store.Complete(shown);
+
+        Assert.NotNull(done);
+        Assert.Equal((shown.Id, "b"), (done.Id, done.Text));
+        Assert.NotNull(done.Done);
+        Assert.Equal(["a"], store.List().Select(t => t.Text));
+    }
+
+    // 940 AC-6: a repeating todo whose due date changed (with an old done todo the archive step would move): the
+    // refused completion leaves todos.json byte for byte as it was, creates no archive and gives no next todo.
+    [Fact]
+    public void Complete_RecurringDueChanged_FilesUnchanged_NoNext()
+    {
+        DateTime clock = Start;
+        TodoStore store = new(root, () => clock);
+        TodoItem old = store.Add("old", new DateOnly(2026, 10, 28));
+        Assert.NotNull(store.Complete(old));
+        store.Add("Stretch", new DateOnly(2026, 11, 4), TodoRepeat.Daily);
+        TodoItem shown = store.List().Single();
+        clock = Start.AddDays(40);
+        EditStored("\"2026-11-04\"", "\"2026-11-06\"");
+        byte[] before = File.ReadAllBytes(FilePath);
+
+        TodoItem? done = store.Complete(shown, new DateOnly(2026, 12, 7), out TodoItem? next);
+
+        Assert.Null(done);
+        Assert.Null(next);
+        Assert.Equal(before, File.ReadAllBytes(FilePath));
+        Assert.False(File.Exists(Path.Combine(root, TodoStore.ArchiveFileName)));
+        Assert.Equal(new DateOnly(2026, 11, 6), Assert.Single(store.List()).Due);
     }
 
     // 080: each new todo gets a new, non-empty id that is written to the file and read back.
@@ -251,7 +339,7 @@ public sealed class TodoStoreTests : IDisposable
         TodoStore store = new TodoStore(root);
         IReadOnlyList<TodoItem> before = store.List();
 
-        AssertDoneOf(before[1], store.Complete(before[1].Id));
+        AssertDoneOf(before[1], store.Complete(before[1]));
 
         Assert.Equal([before[0], before[2]], store.List());
         Assert.Contains($"\"id\": \"{before[0].Id}\"", File.ReadAllText(FilePath));
@@ -398,7 +486,7 @@ public sealed class TodoStoreTests : IDisposable
 
         Assert.Throws<TodoStoreException>(() => store.List());
         Assert.Throws<TodoStoreException>(() => store.Add("x", new DateOnly(2026, 11, 3)));
-        Assert.Throws<TodoStoreException>(() => store.Complete(Guid.NewGuid()));
+        Assert.Throws<TodoStoreException>(() => store.Complete(Unknown(Guid.NewGuid())));
         Assert.Equal(original, File.ReadAllBytes(FilePath));
         Assert.Single(DataFiles());
     }
@@ -721,7 +809,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.True(store.Migrate(out _));
         TodoItem c = before.Single(t => t.Text == "c");
 
-        AssertDoneOf(c, store.Complete(c.Id));
+        AssertDoneOf(c, store.Complete(c));
 
         Assert.Equal(before.Where(t => t.Text != "c"), store.List());
     }
@@ -811,7 +899,7 @@ public sealed class TodoStoreTests : IDisposable
         new TodoStore(root, () => Start, () => IdB).Add("Call", new DateOnly(2026, 11, 1));
         TodoStore store = new TodoStore(root, () => DoneAt);
 
-        TodoItem? done = store.Complete(IdA);
+        TodoItem? done = store.Complete(Shown(IdA));
 
         Assert.Equal(new TodoItem(IdA, "Buy milk", new DateOnly(2026, 11, 3), Start, DoneAt), done);
         Assert.Equal(DateTimeKind.Utc, done!.Done!.Value.Kind);
@@ -832,8 +920,8 @@ public sealed class TodoStoreTests : IDisposable
         new TodoStore(root, () => Start, () => IdA).Add("a", new DateOnly(2026, 11, 3));
         new TodoStore(root, () => Start.AddMinutes(1), () => IdB).Add("b", new DateOnly(2026, 11, 4));
 
-        new TodoStore(root, () => DoneAt).Complete(IdB);
-        new TodoStore(root, () => DoneAt.AddHours(1)).Complete(IdA);
+        new TodoStore(root, () => DoneAt).Complete(Shown(IdB));
+        new TodoStore(root, () => DoneAt.AddHours(1)).Complete(Shown(IdA));
 
         TodoStore store = new TodoStore(root, () => Now);
         Assert.Empty(store.List());
@@ -861,11 +949,11 @@ public sealed class TodoStoreTests : IDisposable
     public void Complete_AlreadyDone_ReturnsNull_WritesNothing()
     {
         new TodoStore(root, () => Start, () => IdA).Add("a", new DateOnly(2026, 11, 3));
-        new TodoStore(root, () => DoneAt).Complete(IdA);
+        new TodoStore(root, () => DoneAt).Complete(Shown(IdA));
         byte[] before = File.ReadAllBytes(FilePath);
         DateTime written = File.GetLastWriteTimeUtc(FilePath);
 
-        Assert.Null(new TodoStore(root, () => DoneAt.AddDays(1)).Complete(IdA));
+        Assert.Null(new TodoStore(root, () => DoneAt.AddDays(1)).Complete(Shown(IdA)));
 
         Assert.Equal(before, File.ReadAllBytes(FilePath));
         Assert.Equal(written, File.GetLastWriteTimeUtc(FilePath));
@@ -877,14 +965,14 @@ public sealed class TodoStoreTests : IDisposable
     public void DoneTodo_SurvivesAddCompleteAndMigrate()
     {
         new TodoStore(root, () => Start, () => IdA).Add("a", new DateOnly(2026, 11, 3));
-        new TodoStore(root, () => DoneAt).Complete(IdA);
+        new TodoStore(root, () => DoneAt).Complete(Shown(IdA));
         TodoItem doneA = Assert.Single(new TodoStore(root, () => Now).ListDone());
 
         TodoItem b = new TodoStore(root, () => Start, () => IdB).Add("b", new DateOnly(2026, 11, 4));
         Assert.Equal([doneA], new TodoStore(root, () => Now).ListDone());
 
         TodoItem c = new TodoStore(root, () => Start).Add("c", new DateOnly(2026, 11, 5));
-        new TodoStore(root, () => DoneAt.AddHours(2)).Complete(b.Id);
+        new TodoStore(root, () => DoneAt.AddHours(2)).Complete(b);
         Assert.Equal([b.Id, IdA], new TodoStore(root, () => Now).ListDone().Select(t => t.Id));
 
         // An older build dropped c's id: Migrate writes it again and keeps both done markers.
@@ -923,7 +1011,7 @@ public sealed class TodoStoreTests : IDisposable
     public void Add_IdOfDoneTodo_NeverReused()
     {
         new TodoStore(root, () => Start, () => IdA).Add("a", new DateOnly(2026, 11, 3));
-        new TodoStore(root, () => DoneAt).Complete(IdA);
+        new TodoStore(root, () => DoneAt).Complete(Shown(IdA));
 
         TodoItem added = new TodoStore(root, () => Start, () => IdA).Add("b", new DateOnly(2026, 11, 3));
 
@@ -971,7 +1059,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.Equal("Can't read todos.json.", error.Message);
         Assert.Throws<TodoStoreException>(() => store.ListDone());
         Assert.Throws<TodoStoreException>(() => store.Add("x", new DateOnly(2026, 11, 3)));
-        Assert.Throws<TodoStoreException>(() => store.Complete(IdA));
+        Assert.Throws<TodoStoreException>(() => store.Complete(Unknown(IdA)));
         Assert.False(store.Migrate());
         Assert.Equal(original, File.ReadAllBytes(FilePath));
         Assert.Single(DataFiles());
@@ -1008,7 +1096,7 @@ public sealed class TodoStoreTests : IDisposable
 
         Assert.Null(Assert.Single(store.List()).Done);
         Assert.Empty(store.ListDone());
-        Assert.NotNull(store.Complete(IdA));
+        Assert.NotNull(store.Complete(Shown(IdA)));
         Assert.Equal(DoneAt, Assert.Single(store.ListDone()).Done);
     }
 
@@ -1024,7 +1112,7 @@ public sealed class TodoStoreTests : IDisposable
         new TodoStore(root, () => Start, () => IdB).Add("Call", new DateOnly(2026, 11, 1));
         TodoStore store = new TodoStore(root, () => DoneAt, () => IdC);
 
-        TodoItem done = store.Complete(IdA, RepeatToday, out TodoItem? next)!;
+        TodoItem done = store.Complete(Shown(IdA), RepeatToday, out TodoItem? next)!;
 
         Assert.Equal(
             new TodoItem(IdA, "Water plants", new DateOnly(2026, 11, 9), Start, DoneAt, TodoRepeat.Weekly(DayOfWeek.Monday)), done);
@@ -1048,7 +1136,7 @@ public sealed class TodoStoreTests : IDisposable
         new TodoStore(root, () => Start, () => IdA).Add("Stretch", new DateOnly(2026, 11, 1), TodoRepeat.Daily);
         TodoStore store = new TodoStore(root, () => DoneAt, () => IdC);
 
-        store.Complete(IdA, RepeatToday, out TodoItem? next);
+        store.Complete(Shown(IdA), RepeatToday, out TodoItem? next);
 
         Assert.Equal(new DateOnly(2026, 11, 15), next!.Due);
         Assert.Equal(TodoRepeat.Daily, next.Repeat);
@@ -1063,7 +1151,7 @@ public sealed class TodoStoreTests : IDisposable
         new TodoStore(root, () => Start, () => IdB).Add("Call", new DateOnly(2026, 11, 1));
         TodoStore store = new TodoStore(root, () => DoneAt, () => IdC);
 
-        TodoItem? done = store.Complete(IdA, RepeatToday, out TodoItem? next);
+        TodoItem? done = store.Complete(Shown(IdA), RepeatToday, out TodoItem? next);
 
         Assert.NotNull(done);
         Assert.Null(next);
@@ -1081,13 +1169,13 @@ public sealed class TodoStoreTests : IDisposable
         TodoStore store = new TodoStore(root, () => DoneAt, () => IdC);
         byte[] before = File.ReadAllBytes(FilePath);
 
-        Assert.Null(store.Complete(IdB, RepeatToday, out TodoItem? unknown));
+        Assert.Null(store.Complete(Shown(IdB), RepeatToday, out TodoItem? unknown));
         Assert.Null(unknown);
         Assert.Equal(before, File.ReadAllBytes(FilePath));
 
-        Assert.NotNull(store.Complete(IdA, RepeatToday, out _));
+        Assert.NotNull(store.Complete(Shown(IdA), RepeatToday, out _));
         byte[] afterFirst = File.ReadAllBytes(FilePath);
-        Assert.Null(store.Complete(IdA, RepeatToday, out TodoItem? again));
+        Assert.Null(store.Complete(Shown(IdA), RepeatToday, out TodoItem? again));
         Assert.Null(again);
         Assert.Equal(afterFirst, File.ReadAllBytes(FilePath));
         Assert.Single(store.List());
@@ -1160,7 +1248,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.Equal("Can't read todos.json.", error.Message);
         Assert.Throws<TodoStoreException>(() => store.ListDone());
         Assert.Throws<TodoStoreException>(() => store.Add("x", new DateOnly(2026, 11, 3)));
-        Assert.Throws<TodoStoreException>(() => store.Complete(IdA, RepeatToday, out _));
+        Assert.Throws<TodoStoreException>(() => store.Complete(Unknown(IdA), RepeatToday, out _));
         Assert.False(store.Migrate());
         Assert.Equal(original, File.ReadAllBytes(FilePath));
         Assert.Single(DataFiles());
@@ -1203,7 +1291,7 @@ public sealed class TodoStoreTests : IDisposable
         TodoItem due = store.Add("Due", new DateOnly(2026, 11, 14), TodoRepeat.Weekly(DayOfWeek.Saturday));
         TodoItem later = store.Add("Later", new DateOnly(2026, 11, 15));
         TodoItem done = store.Add("Done", new DateOnly(2026, 11, 12));
-        store.Complete(done.Id);
+        store.Complete(done);
         string doneLine = File.ReadAllText(FilePath);
 
         IReadOnlyList<TodoItem> moved = store.MoveDue(new DateOnly(2026, 11, 14), new DateOnly(2026, 11, 15));
@@ -1386,7 +1474,7 @@ public sealed class TodoStoreTests : IDisposable
         store.Add("done", day, null, new TimeOnly(8, 0));
         store.Add("notified", day, null, new TimeOnly(9, 0));
         store.Add("tomorrow", day.AddDays(1), null, new TimeOnly(0, 0));
-        store.Complete(ids[4]);
+        store.Complete(Shown(ids[4]));
         store.MarkNotified([ids[5]]);
         byte[] before = File.ReadAllBytes(FilePath);
 
@@ -1416,7 +1504,7 @@ public sealed class TodoStoreTests : IDisposable
         new TodoStore(root, () => Start, () => IdA).Add("a", new DateOnly(2026, 11, 16), null, new TimeOnly(14, 0));
         new TodoStore(root, () => Start, () => IdB).Add("b", new DateOnly(2026, 11, 16), null, new TimeOnly(9, 0));
         new TodoStore(root, () => Start, () => IdC).Add("c", new DateOnly(2026, 11, 16), null, new TimeOnly(10, 0));
-        new TodoStore(root, () => DoneAt).Complete(IdC);
+        new TodoStore(root, () => DoneAt).Complete(Shown(IdC));
         TodoStore store = new TodoStore(root, () => NotifiedAt);
 
         IReadOnlyList<TodoItem> marked = store.MarkNotified([IdA, IdB, IdC, Guid.NewGuid()]);
@@ -1462,7 +1550,7 @@ public sealed class TodoStoreTests : IDisposable
         new TodoStore(root, () => NotifiedAt).MarkNotified([IdA]);
         TodoStore store = new TodoStore(root, () => DoneAt, () => IdB);
 
-        TodoItem done = store.Complete(IdA, new DateOnly(2026, 11, 16), out TodoItem? next)!;
+        TodoItem done = store.Complete(Shown(IdA), new DateOnly(2026, 11, 16), out TodoItem? next)!;
 
         Assert.Equal(
             new TodoItem(IdA, "Standup", new DateOnly(2026, 11, 16), Start, DoneAt, TodoRepeat.Daily, new TimeOnly(9, 30), NotifiedAt),
@@ -1578,7 +1666,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.Equal(JsonList(a, JsonTodo(IdB, "b", "2026-11-05", "2026-11-14T08:30:00Z")), File.ReadAllText(FilePath));
 
         File.WriteAllText(FilePath, JsonList(a, b));
-        store.Complete(IdA);
+        store.Complete(Shown(IdA));
         Assert.Equal(
             JsonList(JsonTodo(IdA, "a", "2026-11-03", "2026-10-28T09:00:00Z", done: "2026-11-14T08:30:00Z"), b),
             File.ReadAllText(FilePath));
@@ -1660,7 +1748,7 @@ public sealed class TodoStoreTests : IDisposable
         Assert.Throws<TodoStoreException>(() => store.List());
         Assert.Throws<TodoStoreException>(() => store.Add("b", new DateOnly(2026, 11, 16)));
         Assert.Throws<TodoStoreException>(() => store.Tie(IdA, Weekly));
-        Assert.Throws<TodoStoreException>(() => store.Complete(IdA));
+        Assert.Throws<TodoStoreException>(() => store.Complete(Unknown(IdA)));
         Assert.False(store.Migrate());
         Assert.Equal(text, File.ReadAllText(FilePath));
     }
@@ -1696,7 +1784,7 @@ public sealed class TodoStoreTests : IDisposable
     {
         TodoStore store = new TodoStore(root, () => DoneAt, () => IdA);
         store.Add("a", new DateOnly(2026, 11, 16));
-        store.Complete(IdA);
+        store.Complete(Shown(IdA));
         byte[] bytes = File.ReadAllBytes(FilePath);
         DateTime written = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
         File.SetLastWriteTimeUtc(FilePath, written);
@@ -1718,7 +1806,7 @@ public sealed class TodoStoreTests : IDisposable
         store.Add("weekly", Weekly.Day, TodoRepeat.Weekly(DayOfWeek.Friday), null, Weekly);
         store.Add("moved", new DateOnly(2026, 11, 10), null, null, Weekly);
 
-        TodoItem? done = store.Complete(IdA, new DateOnly(2026, 11, 20), out TodoItem? again);
+        TodoItem? done = store.Complete(Shown(IdA), new DateOnly(2026, 11, 20), out TodoItem? again);
         IReadOnlyList<TodoItem> moved = store.MoveDue(new DateOnly(2026, 11, 10), new DateOnly(2026, 11, 11));
 
         Assert.Equal(Weekly, done!.Meeting);
@@ -1889,7 +1977,7 @@ public sealed class TodoStoreTests : IDisposable
     {
         TodoStore store = FocusStore();
         store.Add("a", new DateOnly(2026, 11, 16));
-        store.Complete(IdA);
+        store.Complete(Shown(IdA));
         byte[] bytes = File.ReadAllBytes(FilePath);
         DateTime written = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
         File.SetLastWriteTimeUtc(FilePath, written);
@@ -1983,7 +2071,7 @@ public sealed class TodoStoreTests : IDisposable
         store.SetActive(IdA, true);
         store.SetPriority(IdA, TodoPriority.High);
 
-        TodoItem? done = store.Complete(IdA, new DateOnly(2026, 11, 14), out TodoItem? next);
+        TodoItem? done = store.Complete(Shown(IdA), new DateOnly(2026, 11, 14), out TodoItem? next);
 
         Assert.False(done!.Active);
         Assert.Equal(TodoPriority.High, done.Priority);

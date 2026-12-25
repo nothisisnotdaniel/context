@@ -52,7 +52,7 @@ public sealed class StandupTests : IDisposable
         TodoStore todos = Todos();
         TodoItem item = todos.Add(text, Today.AddDays(-10));
         clock = utc;
-        todos.Complete(item.Id);
+        todos.Complete(item);
         clock = new DateTime(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc);
     }
 

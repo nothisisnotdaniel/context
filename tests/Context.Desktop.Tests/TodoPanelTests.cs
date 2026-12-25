@@ -201,7 +201,7 @@ public sealed class TodoPanelTests : IDisposable
     public async Task Tick_TodoGone_RedFixedText()
     {
         IRenderedComponent<TodoPanel> cut = await ThreeTodos();
-        new TodoStore(data.Root).Complete(data.Todos!.List()[1].Id);
+        new TodoStore(data.Root).Complete(data.Todos!.List()[1]);
         SortedDictionary<string, string> files = Files();
 
         StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
@@ -214,6 +214,31 @@ public sealed class TodoPanelTests : IDisposable
             Assert.True(result.ClassList.Contains("red"));
         }, Wait);
         Assert.Equal(files, Files());
+    }
+
+    // 940 AC-3 through the panel: a todo whose text was changed elsewhere (same id) since render shows the fixed red
+    // text, writes nothing and the edited todo stays.
+    [Fact]
+    public async Task Tick_TodoEditedSinceRender_RedFixedText()
+    {
+        IRenderedComponent<TodoPanel> cut = await ThreeTodos();
+        string path = Path.Combine(data.Root, TodoStore.FileName);
+        string json = File.ReadAllText(path);
+        Assert.Contains("\"Second todo\"", json, StringComparison.Ordinal);
+        File.WriteAllText(path, json.Replace("\"Second todo\"", "\"Second todo, edited\"", StringComparison.Ordinal));
+        SortedDictionary<string, string> files = Files();
+
+        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        Bar.WaitForAssertion(() =>
+        {
+            IElement result = Bar.Find(".main-status");
+            Assert.Equal(DesktopActions.TodosChangedText, result.TextContent);
+            Assert.True(result.ClassList.Contains("red"));
+        }, Wait);
+        Assert.Equal(files, Files());
+        Assert.Contains("Second todo, edited", data.Todos!.List().Select(t => t.Text));
     }
 
     // 159 AC-8: each mention is a typed button showing the raw text, between plain-text spans; the text still reads
@@ -288,7 +313,7 @@ public sealed class TodoPanelTests : IDisposable
         data.AddTodo("Open @[Anna]", DesktopFixture.Today);
         data.AddTodo("Done @[Anna]", DesktopFixture.Today);
         TodoStore store = new TodoStore(data.Root);
-        store.Complete(store.List().Single(t => t.Text == "Done @[Anna]").Id);
+        store.Complete(store.List().Single(t => t.Text == "Done @[Anna]"));
 
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
 
@@ -944,7 +969,7 @@ public sealed class TodoPanelTests : IDisposable
     public async Task StartOrPriority_TodoGone_RedChangedText_NoWrite()
     {
         IRenderedComponent<TodoPanel> cut = await ThreeTodos();
-        new TodoStore(data.Root).Complete(IdOf("Second todo"));
+        new TodoStore(data.Root).Complete(new TodoStore(data.Root).List().Single(t => t.Text == "Second todo"));
         SortedDictionary<string, string> files = Files();
 
         await StaleClick.FireAsync(cut, () => StartOf(cut, "Second todo"), e => e.ClickAsync(new MouseEventArgs()));
