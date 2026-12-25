@@ -84,6 +84,8 @@ internal sealed class DesktopState
     // Counts the Changed handlers' reloads that are still running (StateComponent), for tests to wait on.
     private readonly object reloadGate = new();
     private int reloads;
+    private int tagsCalls;
+    private int linksCalls;
 
     // 1 while the last numbering found no decision numbers left (job 343).
     private int decisionNumbersRanOut;
@@ -323,6 +325,12 @@ internal sealed class DesktopState
 
     /// <summary>The offered conversion result once, then <c>null</c> until the next offer.</summary>
     public ActionResult? TakeConversion() => Interlocked.Exchange(ref offeredConversion, null);
+
+    /// <summary>How often <see cref="Tags"/> was called (job 936); tests check that a load asked the index.</summary>
+    internal int TagsCalls => Volatile.Read(ref tagsCalls);
+
+    /// <summary>How often <see cref="Links"/> was called (job 936); tests check that a sensitive note asks nothing.</summary>
+    internal int LinksCalls => Volatile.Read(ref linksCalls);
 
     /// <summary>Counts one more running reload; called before a <see cref="Changed"/> handler dispatches it.</summary>
     internal void BeginReload() => Interlocked.Increment(ref reloads);
@@ -711,22 +719,27 @@ internal sealed class DesktopState
 
     /// <summary>
     /// Every tag with its note count (<see cref="TagsView.Build"/> without an argument) after syncing the index, off
-    /// the calling thread. Never throws: any failure gives the <see cref="TagsViewKind.IndexUnreadable"/> view.
+    /// the calling thread. Never throws: any failure gives the <see cref="TagsViewKind.IndexUnreadable"/> view. Each
+    /// call adds 1 to <see cref="TagsCalls"/> before it starts.
     /// </summary>
-    public Task<TagsView> Tags() => Task.Run(() =>
+    public Task<TagsView> Tags()
     {
-        try
+        Interlocked.Increment(ref tagsCalls);
+        return Task.Run(() =>
         {
-            lock (indexGate)
+            try
             {
-                return TagsView.Build(index, notes, string.Empty);
+                lock (indexGate)
+                {
+                    return TagsView.Build(index, notes, string.Empty);
+                }
             }
-        }
-        catch (Exception)
-        {
-            return new TagsView(TagsViewKind.IndexUnreadable, string.Empty, [], []);
-        }
-    });
+            catch (Exception)
+            {
+                return new TagsView(TagsViewKind.IndexUnreadable, string.Empty, [], []);
+            }
+        });
+    }
 
     /// <summary>
     /// The <c>affiliation::</c> and <c>role::</c> values of the person pages (<see cref="Context.PeopleAttributes.Build"/>)
@@ -751,22 +764,27 @@ internal sealed class DesktopState
     /// <summary>
     /// The notes linked to the note called <paramref name="name"/> by shared tags or <c>[[note links]]</c>
     /// (<see cref="LinksView.Build"/>) after syncing the index, off the calling thread. Never throws: any failure
-    /// gives the <see cref="LinksViewKind.IndexUnreadable"/> view.
+    /// gives the <see cref="LinksViewKind.IndexUnreadable"/> view. Each call adds 1 to <see cref="LinksCalls"/> before
+    /// it starts.
     /// </summary>
-    public Task<LinksView> Links(NoteReference name) => Task.Run(() =>
+    public Task<LinksView> Links(NoteReference name)
     {
-        try
+        Interlocked.Increment(ref linksCalls);
+        return Task.Run(() =>
         {
-            lock (indexGate)
+            try
             {
-                return LinksView.Build(index, notes, name);
+                lock (indexGate)
+                {
+                    return LinksView.Build(index, notes, name);
+                }
             }
-        }
-        catch (Exception)
-        {
-            return new LinksView(LinksViewKind.IndexUnreadable, string.Empty, null, []);
-        }
-    });
+            catch (Exception)
+            {
+                return new LinksView(LinksViewKind.IndexUnreadable, string.Empty, null, []);
+            }
+        });
+    }
 
     /// <summary>
     /// The <c>source::</c> lines of the plain note <paramref name="name"/> (job 660, <see cref="NoteSources.Parse"/>)

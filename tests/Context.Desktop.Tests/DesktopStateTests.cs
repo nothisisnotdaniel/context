@@ -12,6 +12,26 @@ public sealed class DesktopStateTests : IDisposable
 
     public void Dispose() => data.Dispose();
 
+    // 228 AC-9: each Tags() and Links() call adds exactly 1 to its own counter, also for a name that is no note.
+    [Fact]
+    public async Task TagsAndLinksCalls_CountEachCall()
+    {
+        data.WriteNote("Plan", "#work [[Other]]\n");
+        await data.RefreshAsync();
+        DesktopState state = data.State!;
+        Assert.Equal(0, state.TagsCalls);
+        Assert.Equal(0, state.LinksCalls);
+
+        await state.Tags();
+        Assert.Equal(1, state.TagsCalls);
+        Assert.Equal(0, state.LinksCalls);
+
+        await state.Links("Plan");
+        await state.Links("Nowhere");
+        Assert.Equal(1, state.TagsCalls);
+        Assert.Equal(2, state.LinksCalls);
+    }
+
     // The data is read (the feed is asked, the index is built).
     [Fact]
     public async Task Refresh_Plain_ReadsEverything()

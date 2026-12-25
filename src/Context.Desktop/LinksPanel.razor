@@ -1,7 +1,8 @@
 @inherits StateComponent
 @* The notes linked to the open note (DesktopState.Links): the ones it links to, the ones that link to it and the
    ones that share a tag, in the index's order. It reads only, and reloads whenever the state changes. A sensitive
-   note is never looked up: its text is in no index. *@
+   note is never looked up: its text is in no index. A rename keeps the shown rows until the new name's result
+   arrives (job 936). The last line is hidden and tells a screen reader how many rows are shown. *@
 
 <section class="links-panel" aria-label="Linked notes">
     <h2>Linked notes</h2>
@@ -9,7 +10,7 @@
     {
         <p class="grey" role="status">Sensitive notes have no links.</p>
     }
-    else if (view is null)
+    else if (view is null || (view.Links.Count == 0 && !ShownForName))
     {
         <p class="grey" role="status">Loading…</p>
     }
@@ -49,10 +50,13 @@
             }
         </ul>
     }
+    <p class="visually-hidden row-count" role="status" aria-live="polite">@RowCountText()</p>
 </section>
 
 @code {
     private LinksView? view;
+    private string? viewFor;
+    private bool renamed;
     private string? loaded;
     private bool loadedSensitive;
     private JournalNoteLink? loadedLink;
@@ -85,18 +89,41 @@
             return Task.CompletedTask;
         }
 
-        // Another note: its rows are not known yet, so the old ones go.
+        // The open note was renamed (a reload for its old name found no note while its rows were shown): the rows
+        // stay until the new name's result arrives. Another note: its rows are not known yet, so the old ones go.
+        bool keep = renamed && loadedSensitive == Sensitive && loadedLink == JournalLink;
         loaded = Name;
         loadedSensitive = Sensitive;
         loadedLink = JournalLink;
-        view = null;
+        renamed = false;
+        if (!keep)
+        {
+            view = null;
+            viewFor = null;
+        }
+
         return Load();
     }
 
     protected override async Task OnStateChangedAsync()
     {
         await Load();
-        StateHasChanged();
+        RenderLoaded();
+    }
+
+    // True when the shown view is a finished result for the current Name; otherwise only held rows are shown.
+    private bool ShownForName => string.Equals(viewFor, Name, StringComparison.Ordinal);
+
+    // The hidden polite line's text (job 936): the number of shown rows, or nothing while no row is shown.
+    private string RowCountText()
+    {
+        if (Sensitive || view is null || view.Links.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        int count = view.Links.Count;
+        return count == 1 ? "1 linked note" : $"{count.ToString(CultureInfo.InvariantCulture)} linked notes";
     }
 
     // The same fixed texts as the console's Link column.
@@ -117,7 +144,8 @@
     }
 
     // Keeps the shown rows while it reloads. A result for a note that is no longer the open one, or an older
-    // request's result, is dropped.
+    // request's result, is dropped. A reload for the shown note that finds no such note keeps its rows: the note was
+    // renamed or moved, and the new name follows.
     private async Task Load()
     {
         int mine = ++request;
@@ -128,9 +156,19 @@
 
         string name = Name;
         LinksView result = await State.Links(JournalLink?.Target ?? NoteReference.Stored(name));
-        if (mine == request && !Sensitive && string.Equals(name, Name, StringComparison.Ordinal))
+        if (mine != request || Sensitive || !string.Equals(name, Name, StringComparison.Ordinal))
         {
-            view = result;
+            return;
         }
+
+        if (result.Kind == LinksViewKind.NoSuchNote && view is { Links.Count: > 0 } && ShownForName)
+        {
+            renamed = true;
+            return;
+        }
+
+        view = result;
+        viewFor = name;
+        renamed = false;
     }
 }

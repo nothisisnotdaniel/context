@@ -236,7 +236,15 @@ through `RequestOpen`; a missing target is grey text), the link text (see Note l
 (`TagPanel`); grey `<name> has no linked notes.`, red `Can't read the links.`, and for a sensitive note only grey
 `Sensitive notes have no links.` with no lookup. Both read only (no `Actions.`), run under `indexGate`, never
 throw, and reload in `StateComponent.OnStateChangedAsync` (called after every `State.Changed`) keeping the shown
-rows meanwhile; a result for another note or an older request is dropped.
+rows meanwhile; a result for another note or an older request is dropped. Job 936: a reload for the shown note
+that gives `NoSuchNote` while rows are shown (the note was renamed or moved away) keeps those rows, and so does the
+`Name` change that follows, until the new name's result arrives; while the shown view is no finished result for the
+current `Name` the panel shows `Loading…`, never the empty line, and opening a different note still clears to
+`Loading…`. Each panel's last child is a visually hidden `p.visually-hidden.row-count` (`role=status`,
+`aria-live=polite`), always rendered and holding the count only while rows are shown (`1 tag` / `<n> tags`,
+`1 linked note` / `<n> linked notes`, invariant digits), empty otherwise. `TagPanel`'s heading `Notes with #tag` is
+`h2.cut` with the shown tag in `title`, so a long tag ends in an ellipsis inside the pane while `Board` and `Close`
+keep their size (`.panel-bar h2` `min-width: 0`, the bar's buttons `flex: none`).
 `PersonPanel` (job 156) sits above `LinksPanel` on a person page (`People.PersonOf(name)`) and lists
 `DesktopState.Person(name)` (`PersonView.Build`): `Mentioned in` note buttons (through `RequestOpen`) and
 `Appointments` (date, time text, one-line title and location), then (job 159) `Open todos` and `Done todos`, between them (job 487)

@@ -376,6 +376,51 @@ public sealed class MainTests : IDisposable
             cut.FindAll(".notes-region button.name"), b => b.TextContent == "Plan"), Wait);
     }
 
+    // 228 AC-3: renaming a note with a link never shows "<name> has no linked notes." in the links panel; it ends
+    // with the renamed note's rows.
+    [Fact]
+    public async Task Rename_NoteWithALink_LinksPanelNeverShowsTheEmptyLine()
+    {
+        data.WriteNote("Plan", "# Plan\n\nsee [[Other]]\n");
+        data.WriteNote("Other", "x\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        cut.WaitForAssertion(() => Assert.Equal(["Other"], cut.FindAll(".links-panel .link-row .name").Select(n => n.TextContent).ToArray()), Wait);
+        List<string> panels = [];
+        cut.OnMarkupUpdated += (_, _) =>
+        {
+            string[] shown = cut.FindAll(".links-panel").Select(p => p.TextContent).ToArray();
+            lock (panels)
+            {
+                panels.AddRange(shown);
+            }
+        };
+
+        await ChooseAsync(cut, "rename");
+        await StaleClick.InputAsync(cut, ".rename-title", new ChangeEventArgs { Value = "Project" });
+        await StaleClick.KeyDownAsync(cut, ".rename-title", new KeyboardEventArgs { Key = "Enter" });
+
+        cut.WaitForAssertion(() => Assert.Equal("Project", cut.Find(".note-title").TextContent), Wait);
+        cut.WaitForAssertion(
+            () =>
+            {
+                IElement links = cut.Find(".links-panel");
+                Assert.DoesNotContain("Loading…", links.TextContent, StringComparison.Ordinal);
+                Assert.Equal(["Other"], links.QuerySelectorAll(".link-row .name").Select(n => n.TextContent).ToArray());
+            },
+            Wait);
+        lock (panels)
+        {
+            Assert.NotEmpty(panels);
+            Assert.All(panels, t =>
+            {
+                Assert.DoesNotContain("Plan has no linked notes.", t, StringComparison.Ordinal);
+                Assert.DoesNotContain("Project has no linked notes.", t, StringComparison.Ordinal);
+            });
+        }
+    }
+
     // 134 AC-8: Esc or Cancel restores the toolbar and renames nothing.
     [Theory]
     [InlineData(true)]

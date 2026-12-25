@@ -3,7 +3,7 @@
 
 <section class="tag-panel" aria-label="Notes with this tag">
     <div class="panel-bar">
-        <h2>Notes with <span class="accent">@DesktopText.OneLine(TagParser.Format(Tag))</span></h2>
+        <h2 class="cut" title="@ShownTag">Notes with <span class="accent">@ShownTag</span></h2>
         <button type="button" class="board-open" @onclick="() => OnBoard.InvokeAsync(Tag)">Board</button>
         <button type="button" class="close" @onclick="() => OnClose.InvokeAsync()">Close</button>
     </div>
@@ -35,6 +35,9 @@
 
 @code {
     private IReadOnlyList<string>? names;
+
+    // The tag as the heading shows it; a long one is cut by CSS with the full text in the title (job 936).
+    private string ShownTag => DesktopText.OneLine(TagParser.Format(Tag));
     private bool loading = true;
     private string? loaded;
 
