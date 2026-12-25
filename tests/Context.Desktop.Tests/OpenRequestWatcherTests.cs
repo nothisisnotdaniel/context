@@ -33,7 +33,12 @@ public sealed class OpenRequestWatcherTests : IDisposable
 
     private OpenRequestWatcher Start()
     {
-        OpenRequestWatcher watcher = new OpenRequestWatcher(root) { Watches = watches.Create, Clock = ReadClock };
+        OpenRequestWatcher watcher = new OpenRequestWatcher(root)
+        {
+            Watches = watches.Create,
+            Clock = ReadClock,
+            ProbeInterval = Timeout.InfiniteTimeSpan,
+        };
         watcher.ItemRequested += requested.Enqueue;
         watcher.ShowRequested += () => Interlocked.Increment(ref shown);
         watcher.Start();
@@ -283,7 +288,12 @@ public sealed class OpenRequestWatcherTests : IDisposable
     // 518: a watcher whose show requests go to FrontRaise.Bring, as Program.cs wires it.
     private OpenRequestWatcher StartFront(FakeFrontWindow front)
     {
-        OpenRequestWatcher watcher = new OpenRequestWatcher(root) { Watches = watches.Create, Clock = ReadClock };
+        OpenRequestWatcher watcher = new OpenRequestWatcher(root)
+        {
+            Watches = watches.Create,
+            Clock = ReadClock,
+            ProbeInterval = Timeout.InfiniteTimeSpan,
+        };
         watcher.ShowRequested += () => FrontRaise.Bring(front);
         watcher.Start();
         return watcher;
@@ -456,6 +466,212 @@ public sealed class OpenRequestWatcherTests : IDisposable
 
         Assert.Equal(1, Volatile.Read(ref shown));
         Assert.Equal([3], requested.ToArray());
+    }
+
+    // 978: the live probe's path, and its event as the OS reports the temp file moved into place.
+    private string ProbePath => DesktopRequest.ProbePath(root);
+
+    private void ProbeArrived() =>
+        watches.Last.RaiseRenamed(DesktopRequest.ProbeFileName, DesktopRequest.ProbeFileName + ".raw.tmp");
+
+    // 978 AC-1: a request written after the first scan but before the watch is live (its own event lost) is handled
+    // once, by the scan the live probe's event starts.
+    [Fact]
+    public void GapRequest_HandledOnceWhenLive()
+    {
+        using OpenRequestWatcher watcher = Start();
+        DesktopRequest.WriteItem(root, 7);
+        Assert.Equal(0, watcher.Processed);
+
+        ProbeArrived();
+        WaitProcessed(watcher, 1);
+
+        Assert.Equal([7], requested.ToArray());
+        Assert.False(File.Exists(DesktopRequest.RequestPath(root)));
+        Assert.False(File.Exists(ProbePath));
+        ProbeArrived();
+        Assert.Equal(1, watcher.Processed);
+    }
+
+    // 978 AC-4: Start leaves the probe in .desktop; only an event that names it marks the watch live.
+    [Fact]
+    public void Start_WritesProbe_OnlyItsEventMarksLive()
+    {
+        using OpenRequestWatcher watcher = Start();
+
+        Assert.True(File.Exists(ProbePath));
+        Assert.Empty(File.ReadAllBytes(ProbePath));
+        Assert.False(watcher.Live);
+        Assert.Equal(1, watcher.ProbesWritten);
+        watches.Last.RaiseCreated("raw.tmp");
+        watches.Last.RaiseChanged(DesktopRequest.LockFileName);
+        Assert.False(watcher.Live);
+
+        watches.Last.RaiseChanged(DesktopRequest.ProbeFileName);
+
+        Assert.True(watcher.Live);
+        Assert.False(File.Exists(ProbePath));
+        watcher.ProbeTick();
+        Assert.Equal(1, watcher.ProbesWritten);
+        Assert.False(File.Exists(ProbePath));
+    }
+
+    // 978 AC-4: a Created event of the probe marks the watch live too, and a later one starts no further scan.
+    [Fact]
+    public void ProbeCreated_MarksLive_LaterProbeEventsScanNothing()
+    {
+        using OpenRequestWatcher watcher = Start();
+        watches.Last.RaiseCreated(DesktopRequest.ProbeFileName);
+        Assert.True(watcher.Live);
+
+        DesktopRequest.WriteItem(root, 4);
+        watches.Last.RaiseCreated(DesktopRequest.ProbeFileName);
+        ProbeArrived();
+
+        Assert.Equal(0, watcher.Processed);
+        Assert.True(File.Exists(DesktopRequest.RequestPath(root)));
+    }
+
+    // 978 AC-5: with no probe event, each tick writes the probe again; the tick after write 15 scans once more.
+    [Fact]
+    public void NoProbeEvent_TickAfterLastTryScans()
+    {
+        using OpenRequestWatcher watcher = Start();
+        DesktopRequest.WriteItem(root, 11);
+
+        for (int i = 0; i < OpenRequestWatcher.ProbeTries - 1; i++)
+        {
+            watcher.ProbeTick();
+        }
+
+        Assert.Equal(OpenRequestWatcher.ProbeTries, watcher.ProbesWritten);
+        Assert.Equal(0, watcher.Processed);
+        Assert.True(File.Exists(ProbePath));
+
+        watcher.ProbeTick();
+
+        WaitProcessed(watcher, 1);
+        Assert.Equal([11], requested.ToArray());
+        Assert.False(File.Exists(ProbePath));
+        Assert.False(watcher.Live);
+        watcher.ProbeTick();
+        Assert.Equal(OpenRequestWatcher.ProbeTries, watcher.ProbesWritten);
+        Assert.False(File.Exists(ProbePath));
+    }
+
+    // 978 AC-6: when the live scan and the request's own event both see it, it is handled once, in either order.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ScanAndEventBothSeeRequest_HandledOnce(bool probeFirst)
+    {
+        using OpenRequestWatcher watcher = Start();
+
+        DesktopRequest.WriteItem(root, 21);
+        BothEvents(probeFirst);
+        WaitProcessed(watcher, 1);
+
+        Assert.Equal(1, watcher.Processed);
+        Assert.Equal([21], requested.ToArray());
+        Assert.False(File.Exists(DesktopRequest.RequestPath(root)));
+    }
+
+    // 978 AC-6: the same for a show request: one ShowRequested.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ScanAndEventBothSeeShow_ShownOnce(bool probeFirst)
+    {
+        using OpenRequestWatcher watcher = Start();
+
+        DesktopRequest.WriteShow(root);
+        BothEvents(probeFirst);
+        WaitProcessed(watcher, 1);
+
+        Assert.Equal(1, watcher.Processed);
+        Assert.Equal(1, Volatile.Read(ref shown));
+        Assert.Empty(requested);
+    }
+
+    private void BothEvents(bool probeFirst)
+    {
+        if (probeFirst)
+        {
+            ProbeArrived();
+            Arrived();
+        }
+        else
+        {
+            Arrived();
+            ProbeArrived();
+        }
+    }
+
+    // 978 AC-7: Dispose stops the probe and deletes it; after it a probe event or a tick writes and handles nothing.
+    [Fact]
+    public void Dispose_StopsAndDeletesProbe()
+    {
+        OpenRequestWatcher watcher = Start();
+        Assert.True(File.Exists(ProbePath));
+        DesktopRequest.WriteItem(root, 5);
+
+        watcher.Dispose();
+
+        Assert.False(File.Exists(ProbePath));
+        ProbeArrived();
+        watcher.ProbeTick();
+        Assert.Equal(0, watcher.Processed);
+        Assert.Equal(1, watcher.ProbesWritten);
+        Assert.False(watcher.Live);
+        Assert.False(File.Exists(ProbePath));
+        Assert.True(File.Exists(DesktopRequest.RequestPath(root)));
+    }
+
+    // 978 AC-8: a probe that can't be written (its name is a folder) is ignored: Start does not throw, and a request
+    // event is still handled.
+    [Fact]
+    public void ProbeNotWritable_Ignored()
+    {
+        Directory.CreateDirectory(ProbePath);
+
+        using OpenRequestWatcher watcher = Start();
+
+        Assert.Equal(0, watcher.ProbesWritten);
+        Assert.True(Directory.Exists(ProbePath));
+        DesktopRequest.WriteItem(root, 6);
+        Arrived();
+        WaitProcessed(watcher, 1);
+        Assert.Equal([6], requested.ToArray());
+        watcher.ProbeTick();
+        Assert.Equal(0, watcher.ProbesWritten);
+    }
+
+    // 978 AC-10: a watch whose Start throws is disposed and not kept; the next Start makes a new one.
+    [Fact]
+    public void WatchStartThrows_DisposedNotKept()
+    {
+        watches.ThrowOnStart = new IOException("no watch");
+        using OpenRequestWatcher watcher = Start();
+
+        FakeFolderWatch failed = Assert.Single(watches.Made);
+        Assert.True(failed.Disposed);
+        Assert.False(File.Exists(ProbePath));
+
+        watches.ThrowOnStart = null;
+        watcher.Start();
+
+        Assert.Equal(2, watches.Made.Length);
+        Assert.True(watches.Last.Started);
+        Assert.False(watches.Last.Disposed);
+        Assert.True(File.Exists(ProbePath));
+    }
+
+    // 978: the probe's timer runs every 2 s in the app.
+    [Fact]
+    public void ProbeInterval_DefaultsToTwoSeconds()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(2), new OpenRequestWatcher(root).ProbeInterval);
+        Assert.Equal(15, OpenRequestWatcher.ProbeTries);
     }
 
     // 973 AC-7: the watcher's clock names no Stopwatch (the launcher rule's System.Diagnostics guard covers the rest).

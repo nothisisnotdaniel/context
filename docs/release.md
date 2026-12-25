@@ -55,7 +55,13 @@ Read this before you change a workflow, a package or lock file, the strong-name 
   tests were dropped (not reliable under load); each class checks that `Watches` defaults to `FolderWatch.Real` and
   which folder spec it asks for. A negative check waits for `DataWatcher.Quiet`. The burst test retries a try in
   which raising the events took longer than the debounce, at most `ScaledTiming.Runs` times.
-  `WatcherTestSourceTests` keeps `Task.Delay`, `Thread.Sleep` and `DateTime.Now`/`UtcNow` out of the three files.
+  Job 978: the `OpenRequestWatcher` tests set `ProbeInterval = Timeout.InfiniteTimeSpan` and call `ProbeTick()`
+  themselves, so no test waits for the live probe's timer; they raise the probe's event like any other.
+  `FakeFolderWatches.ThrowOnStart` (copied into each `FakeFolderWatch` it makes) makes a watch's `Start()` throw, and
+  `DataWatcher.Refreshes` replaces the refresh with one that throws or never completes (waits on `Fired`).
+  `FolderWatchTests` drives `FolderWatch`'s internal start-step constructor and starts no watcher that waits for events.
+  `WatcherTestSourceTests` keeps `Task.Delay`, `Thread.Sleep` and `DateTime.Now`/`UtcNow` out of these four files
+  (`FolderWatchTests.cs` too).
 - **Hang timeout (job 491):** both test `.csproj` files set `VSTestBlameHang` `true`, `VSTestBlameHangTimeout` `60s`
   and `VSTestBlameHangDumpType` `none`, so plain `dotnet test` (locally and in CI, `ci.yml` unchanged) aborts a run
   in which a test runs 60 s and prints that test's name; no dump is written. Desktop tests and fakes never block a

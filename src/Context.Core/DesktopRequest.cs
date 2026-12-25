@@ -25,6 +25,13 @@ internal static class DesktopRequest
     /// </summary>
     public const string PrimaryFileName = "primary.pid";
 
+    /// <summary>
+    /// The live probe's name (job 978): an empty file the desktop's watcher writes after it starts, so that its event
+    /// tells the watcher it is live. Its content is never read, and <see cref="TryTake(string, out int?, out bool)"/>
+    /// never looks at it.
+    /// </summary>
+    public const string ProbeFileName = "live-probe";
+
     /// <summary>The most bytes of a request (or of <see cref="PrimaryFileName"/>) that are read.</summary>
     public const int MaxBytes = 64;
 
@@ -43,6 +50,9 @@ internal static class DesktopRequest
 
     /// <summary>The running copy's process id file <c>&lt;root&gt;/.desktop/primary.pid</c> (job 518).</summary>
     public static string PrimaryPath(string root) => Path.Combine(Folder(root), PrimaryFileName);
+
+    /// <summary>The live probe <c>&lt;root&gt;/.desktop/live-probe</c> (job 978).</summary>
+    public static string ProbePath(string root) => Path.Combine(Folder(root), ProbeFileName);
 
     /// <summary>The request's bytes for work item <paramref name="item"/>: <c>item &lt;n&gt;\n</c>.</summary>
     public static byte[] ItemRequest(int item) =>
@@ -70,6 +80,15 @@ internal static class DesktopRequest
     /// </summary>
     public static void WritePrimary(string root, int processId) =>
         Write(root, PrimaryFileName, Encoding.ASCII.GetBytes(processId.ToString(CultureInfo.InvariantCulture) + "\n"));
+
+    /// <summary>
+    /// Writes the empty live probe (<see cref="ProbeFileName"/>, job 978) the same way as <see cref="WriteItem"/>
+    /// (<c>0600</c>, folder <c>0700</c>). Throws <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>.
+    /// </summary>
+    public static void WriteProbe(string root) => Write(root, ProbeFileName, []);
+
+    /// <summary>Deletes the live probe (job 978) when it is there; a probe that can't be deleted is left. Never throws.</summary>
+    public static void DeleteProbe(string root) => TryDelete(ProbePath(root));
 
     /// <summary>
     /// The running copy's process id from <see cref="PrimaryPath"/> (job 518): read through <see cref="BoundedFile"/>
@@ -241,7 +260,7 @@ internal static class DesktopRequest
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Left behind: a temp file is never read as a request.
+            // Left behind: a temp file or the probe is never read as a request.
         }
     }
 }
