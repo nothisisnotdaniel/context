@@ -192,6 +192,7 @@ internal static class RegularFile
         }
         while (result == -1 && error == flags.Interrupted);
 
+        // Any other flock error (ENOTSUP, ENOLCK on a network share) goes on without a lock, as .NET does.
         if (result == -1 && error == flags.WouldBlock)
         {
             throw new IOException($"The process cannot access the file '{path}' because it is being used by another process.");
