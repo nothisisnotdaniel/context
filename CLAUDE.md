@@ -131,8 +131,9 @@ Every factory agent reads this file before working on Context. Keep it short and
   `SystemNotifier.cs` and `MacScreenCapture.cs`, each named only in itself and in `Program.cs`, and outside the
   desktop only in Core's `GitCommitLog.cs` and the command line's `ProcessDesktopLauncher.cs` (all `ArgumentList` only, never a shell; `WorkItemSourceTests`); no test names
   `ProcessDesktopLauncher`; no test names `MacScreenCapture` or `MacGlobalHotkey` (tests use `FakeScreenCapture` and
-  `FakeGlobalHotkey`); no test names `SystemNotifier` (tests use `FakeNotifier`, which records `(title, body)` and can
-  throw), and the notifier passes the text only as arguments or environment values. The only path `ShellNoteLauncher`
+  `FakeGlobalHotkey`); only `SystemNotifierTests` names `SystemNotifier`, through its fake runner (`FakeHelperRunner`,
+  never a real process; other tests use `FakeNotifier`, which records `(title, body)` and can throw), and the notifier
+  passes the text only as arguments or environment values. The only path `ShellNoteLauncher`
   ever gets is a checked note or attachment path (a note from `List()`, or an attachment PDF
   `NoteAttachments.TryResolve` accepted), and the only folder it gets is the fixed crash folder `<root>/.logs`
   (`CrashHint.Folder`); no user text becomes a path or an argument; no test references `ShellNoteLauncher` (tests use

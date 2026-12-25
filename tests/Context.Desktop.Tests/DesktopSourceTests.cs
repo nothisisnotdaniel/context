@@ -2491,10 +2491,42 @@ public sealed class DesktopSourceTests
             .ToList();
 
         Assert.Equal([ProgramFile, RealNotifierFile], found);
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
         Assert.Contains(
-            "            new " + RealNotifier + "(), ScreenCapture(folder), new " + RealUrlLauncher + "());",
-            File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n"),
+            "            notifier, ScreenCapture(folder), new " + RealUrlLauncher + "());",
+            program,
             StringComparison.Ordinal);
+
+        // 945 AC-10: one notifier per app run, built once outside StartData on the app folder's notify log.
+        Assert.Single(Regex.Matches(program, @"new " + RealNotifier + @"\("));
+        Assert.Contains("new " + RealNotifier + "(notifyLog.Write);", program, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(program, @"new NotifyLog\("));
+        Assert.Single(Regex.Matches(program, @"new NotifyLog\(NoteStore\.DefaultFolder\(\),"));
+        Assert.True(
+            program.IndexOf("new " + RealNotifier + "(", StringComparison.Ordinal)
+                < program.IndexOf("GraphData StartData(", StringComparison.Ordinal));
+    }
+
+    // 945 AC-10: the notifier kills a hung helper with its tree and never blocks on its wait; NotifyLog writes only
+    // through PrivateFile and the crash log's no-link rule and names no process.
+    [Fact]
+    public void Notifier_KillsTree_NeverBlocks_NotifyLogWritesOnlyThroughPrivateFile()
+    {
+        string root = RepoFiles.Root();
+        string notifier = File.ReadAllText(Path.Combine(root, RealNotifierFile));
+        Assert.Contains("Kill(entireProcessTree: true)", notifier, StringComparison.Ordinal);
+        Assert.Contains("TimeSpan HelperTimeout = TimeSpan.FromSeconds(10);", notifier, StringComparison.Ordinal);
+        Assert.DoesNotContain(".Wait(", notifier, StringComparison.Ordinal);
+        Assert.DoesNotContain(".Result", notifier, StringComparison.Ordinal);
+        Assert.DoesNotContain("GetAwaiter().GetResult()", notifier, StringComparison.Ordinal);
+
+        string log = File.ReadAllText(Path.Combine(root, "src/Context.Desktop/NotifyLog.cs"));
+        Assert.DoesNotMatch(@"\bProcess\b|System\.Diagnostics|\bNoteStore\b|\bDesktopActions\b|\bDesktopState\b", log);
+        Assert.DoesNotMatch(@"\bConsole\.|\.Move\(|\.Delete\(|File\.Replace\(|File\.WriteAll|File\.AppendAll", log);
+        Assert.Contains("PrivateFile.CreateFolder(", log, StringComparison.Ordinal);
+        Assert.Contains("PrivateFile.OpenNew(", log, StringComparison.Ordinal);
+        Assert.Contains("PrivateFile.Rewrite(", log, StringComparison.Ordinal);
+        Assert.Contains("CrashLog.IsPlainFolder(", log, StringComparison.Ordinal);
     }
 
     // 178 AC-11: the title and body reach the fixed scripts only as separate arguments or environment values, the
@@ -2520,13 +2552,14 @@ public sealed class DesktopSourceTests
         Assert.Contains("CreateTextNode(", source, StringComparison.Ordinal);
         Assert.Single(Regex.Matches(source, @"Process\.Start\("));
 
-        // title and body appear only in Show, Start's parameters and the two arguments or environment values.
+        // title and body appear only in Show, the runner's Start (interface and real one) and the two arguments or
+        // environment values.
         string code = Regex.Replace(
             string.Join("\n", source.Split('\n').Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal))),
             @"""[^""\n]*""",
             "\"\"");
-        Assert.Equal(5, Regex.Matches(code, @"\btitle\b").Count);
-        Assert.Equal(5, Regex.Matches(code, @"\bbody\b").Count);
+        Assert.Equal(6, Regex.Matches(code, @"\btitle\b").Count);
+        Assert.Equal(6, Regex.Matches(code, @"\bbody\b").Count);
         Assert.DoesNotContain("Arguments =", source, StringComparison.Ordinal);
         Assert.DoesNotContain("$\"", source, StringComparison.Ordinal);
         Assert.DoesNotContain("string.Format", source, StringComparison.Ordinal);
@@ -2534,7 +2567,9 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain("string.Join", source, StringComparison.Ordinal);
     }
 
-    // 178 AC-11: no test touches the real notifier (it would show notifications); tests use FakeNotifier.
+    // 178 AC-11, 945 (Decision 4): no test touches the real notifier (it would show notifications) except
+    // its own test class (RealNotifier + "Tests"), which builds it only over its FakeHelperRunner; the others use
+    // FakeNotifier.
     [Fact]
     public void Tests_NeverReferenceTheRealNotifier()
     {
@@ -2546,7 +2581,11 @@ public sealed class DesktopSourceTests
                 .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(RealNotifier, StringComparison.Ordinal)));
         }
 
-        Assert.True(found.Count == 0, "Tests name the real notifier: " + string.Join(", ", found));
+        string ownTests = "tests/Context.Desktop.Tests/" + RealNotifier + "Tests.cs";
+        Assert.Equal([ownTests], found);
+        string tests = File.ReadAllText(Path.Combine(root, ownTests));
+        Assert.DoesNotContain("ProcessHelperRunner", tests, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"new " + RealNotifier + @"\((?!runner, )", tests);
         Assert.Contains(
             "tests/Context.Desktop.Tests/FakeNotifier.cs",
             RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));

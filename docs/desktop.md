@@ -33,8 +33,9 @@ has no window for a native message box before `app.Run()` and exits when its fir
 skip `Changed` once disposed and catch a failed fire-and-forget render), a `Task.Run` waits for
 `GraphStart.Ask`, then `Quit` closes the window or `Open default` runs `StartData`, sets the title and starts the
 hotkeys on the window's thread and opens `Main`; an exception there goes to the crash log as `graph-start`. The crash
-log, the `DesktopStartup` lock, `OpenRequestWatcher` and `UpdateLog` stay on the app folder. The title is
-`GraphStart.Title(name)`. `CloseGuard.Close()` saves unsaved edits (like the window's close) and then closes.
+log, the `DesktopStartup` lock, `OpenRequestWatcher`, `UpdateLog` and `NotifyLog` (job 945) stay on the app folder.
+The title is `GraphStart.Title(name)`.
+`CloseGuard.Close()` saves unsaved edits (like the window's close) and then closes.
 On Windows (job 619) `RenameNew` opens the entry under the source folder handle with DELETE access, checks its
 identity and renames that handle with `NtSetInformationFile` (`FileRenameInformation`, target folder handle as
 `RootDirectory`, no replace), never a path; tests hook `[ThreadStatic] BeforeRenameStep` (leaf, `"open"` or
@@ -66,7 +67,14 @@ constructor argument; `Program.cs` passes `SystemNotifier` (macOS: `/usr/bin/osa
 script, title and body as argv; Windows: `powershell.exe` under `Environment.SystemDirectory`, `-NoProfile
 -NonInteractive -EncodedCommand` of a fixed script that reads the text from `CONTEXT_NOTIFY_TITLE`/`BODY` and builds
 the toast through XML text nodes; no shell, no window; text one line, at most 200 chars, never starting with `-`;
-every failure swallowed). `TodoPanel`'s entry row has `<input type="time" class="todo-time" aria-label="Due
+every failure swallowed). Job 945 (#221): `Show` returns right after the start; a background `Watch` (never awaited)
+waits at most `SystemNotifier.HelperTimeout` (10 s, a constant, not a setting) for the helper, kills a hung one with
+`Kill(entireProcessTree: true)` (a throwing kill swallowed) and disposes it in every case; a failed start, wait or
+kill and a timeout call the injected log at most once per notifier with one fixed line (`SystemNotifier.LogLine`, no
+todo text), and the todo stays notified (no retry, no second `Show`). The seam is `IHelperRunner`/`IHelperProcess`
+in `SystemNotifier.cs` (the real `ProcessHelperRunner` there too); `Program.cs` builds one
+`new SystemNotifier(notifyLog.Write)` per app run, outside `StartData`, on `NotifyLog` in the app folder
+(`docs/desktop-features.md`). `TodoPanel`'s entry row has `<input type="time" class="todo-time" aria-label="Due
 time">` (empty, cleared after a Done add) and a timed row a grey `span.time` after the date; `/todo <date> [HH:mm]
 <text>` in the palette (a bad time or no text: red `Type /todo <yyyy-MM-dd|today|tomorrow> [HH:mm] <text>.`).
 Note actions: `CreateNote(title)` (`NoteStore.Create`; invalid: Refused/`Invalid` with the `ValidateTitle` text;
