@@ -201,7 +201,8 @@ focuses the button. A new block (`attrs` was empty) is `key:: value\n\n`: LF, pl
 own paragraph; existing blocks keep their bytes and line ending.
 A note that was read (or unlocked) but whose page editor didn't start (`mount` threw) shows red
 `The editor couldn't start. <name> was not changed.` (`p.editor-failed`, never together with `.unreadable`) and
-can't be saved, while a failed `focus` after a mount shows nothing.
+can't be saved; while the line shows, the editor host (`div.editor-host`) stays in the DOM but carries the `hidden`
+attribute (job 938), so no half-built editor is left to type into. A failed `focus` after a mount shows nothing.
 
 ## Decisions in the editor
 
