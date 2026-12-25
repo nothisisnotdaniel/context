@@ -491,6 +491,178 @@ public sealed class McpServerTests : IDisposable
         Assert.DoesNotContain("Schmidt", answer.GetRawText(), StringComparison.Ordinal);
     }
 
+    // Job 933 AC-1, AC-2, AC-7, AC-8: a subpage of a private note and a [[link]] to it never give its name to any tool;
+    // the link is replaced and the rest of each line, and its number, stay.
+    [Fact]
+    public async Task PrivateSubpagesAndLinks_NeverLeaveAnyTool()
+    {
+        WriteNote("Hidden", "# Hidden\n#private\n");
+        WriteNote("Hidden/Child", "# Child\nzebra childline #42 with @[Anna]\n- GLATER childtodo due:2026-11-10\n");
+        WriteNote("Public", "# Public\nsee [[Hidden]] for zebra #42\n");
+        AddTodo("call [[Hidden]] #42", 10);
+        WriteCalendar("a.ics", Calendar(Event("Daily", ":20261110T090000")));
+        await using Connection connection = await ConnectAsync();
+
+        List<string> outputs = [];
+        JsonElement search = await JsonAsync(connection, "search_notes", Args(("query", "zebra")));
+        outputs.Add(search.GetRawText());
+        JsonElement itemSearch = await JsonAsync(connection, "search_notes", Args(("query", "#42")));
+        outputs.Add(itemSearch.GetRawText());
+        // The answer echoes the client's own query, so only its results are checked.
+        JsonElement nameSearch = await JsonAsync(connection, "search_notes", Args(("query", "Hidden")));
+        outputs.Add(nameSearch.GetProperty("results").GetRawText());
+        JsonElement read = await JsonAsync(connection, "read_note", Args(("name", "Public")));
+        outputs.Add(read.GetRawText());
+        outputs.Add(await ErrorAsync(connection, "read_note", Args(("name", "Hidden"))));
+        outputs.Add(await ErrorAsync(connection, "read_note", Args(("name", "Hidden/Child"))));
+        JsonElement todos = await JsonAsync(connection, "list_todos");
+        outputs.Add(todos.GetRawText());
+        outputs.Add((await JsonAsync(connection, "today_calendar")).GetRawText());
+        JsonElement item = await JsonAsync(connection, "work_item", Args(("number", 42)));
+        outputs.Add(item.GetRawText());
+
+        foreach (string output in outputs)
+        {
+            foreach (string marker in new[] { "Hidden", "Child", "childline", "childtodo", "Anna" })
+            {
+                Assert.DoesNotContain(marker, output, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        Assert.Equal("# Public\nsee [[private note]] for zebra #42\n", read.GetProperty("text").GetString());
+        JsonElement hit = Assert.Single(search.GetProperty("results").EnumerateArray());
+        Assert.Equal("Public", hit.GetProperty("note").GetString());
+        Assert.Equal(2, hit.GetProperty("line").GetInt32());
+        Assert.Equal("see [[private note]] for zebra #42", hit.GetProperty("text").GetString());
+        Assert.Equal(["Public"], Field(itemSearch.GetProperty("results"), "note"));
+        Assert.Empty(nameSearch.GetProperty("results").EnumerateArray());
+        Assert.Equal(["call [[private note]] #42"], Field(todos.GetProperty("todos"), "text"));
+        Assert.Equal(["Public"], Strings(item.GetProperty("notes")));
+        Assert.Equal(["call [[private note]] #42"], Field(item.GetProperty("todos"), "text"));
+    }
+
+    // Job 933 AC-3: a link to a public note and a link to no note come back as written; only the private one changes.
+    [Fact]
+    public async Task Links_ToPublicAndMissingNotes_StayAsWritten()
+    {
+        WriteNote("Hidden", "# Hidden\n#private\n");
+        WriteNote("Open", "# Open\n");
+        WriteNote("Public", "# Public\n[[Open]] and [[Nowhere]] and [[Hidden]]\n");
+        await using Connection connection = await ConnectAsync();
+
+        JsonElement read = await JsonAsync(connection, "read_note", Args(("name", "Public")));
+        JsonElement search = await JsonAsync(connection, "search_notes", Args(("query", "Nowhere")));
+
+        Assert.Equal(
+            "# Public\n[[Open]] and [[Nowhere]] and [[private note]]\n", read.GetProperty("text").GetString());
+        Assert.Equal(
+            ["[[Open]] and [[Nowhere]] and [[private note]]"], Field(search.GetProperty("results"), "text"));
+    }
+
+    // Job 933 AC-5: a subpage at any depth under a private note is private for every tool; a note whose name only
+    // starts the same, and a subpage of a public note, stay public.
+    [Fact]
+    public async Task Subpages_AtAnyDepth_ArePrivate()
+    {
+        WriteNote("Hidden", "# Hidden\n#private\n");
+        WriteNote("Hidden/Child", "# Child\nzebra one #42 @[Anna]\n- GLATER childtodo due:2026-11-10\n");
+        WriteNote("Hidden/Child/Grand", "# Grand\nzebra two #42 @[Bea]\n- GLATER grandtodo due:2026-11-10\n");
+        WriteNote("Hiddenness", "# Hiddenness\nzebra three #42 @[Carl]\n- GLATER nesstodo due:2026-11-10\n");
+        WriteNote("Open", "# Open\n");
+        WriteNote("Open/Child", "# Child\nzebra four #42 @[Dora]\n- GLATER opentodo due:2026-11-10\n");
+        await using Connection connection = await ConnectAsync();
+
+        JsonElement search = await JsonAsync(connection, "search_notes", Args(("query", "zebra")));
+        JsonElement itemSearch = await JsonAsync(connection, "search_notes", Args(("query", "#42")));
+        JsonElement todos = await JsonAsync(connection, "list_todos");
+        JsonElement item = await JsonAsync(connection, "work_item", Args(("number", 42)));
+
+        Assert.Equal(["Hiddenness", "Open/Child"], Field(search.GetProperty("results"), "note"));
+        Assert.Equal(["Hiddenness", "Open/Child"], Field(itemSearch.GetProperty("results"), "note"));
+        Assert.Equal("No such note.", await ErrorAsync(connection, "read_note", Args(("name", "Hidden/Child"))));
+        Assert.Equal(
+            "No such note.", await ErrorAsync(connection, "read_note", Args(("name", "Hidden/Child/Grand"))));
+        Assert.Equal(
+            "Hiddenness", (await JsonAsync(connection, "read_note", Args(("name", "Hiddenness")))).GetProperty("name").GetString());
+        Assert.Equal(
+            "Open/Child", (await JsonAsync(connection, "read_note", Args(("name", "Open/Child")))).GetProperty("name").GetString());
+        string[] todoTexts = Field(todos.GetProperty("todos"), "text");
+        Assert.Equal(2, todoTexts.Length);
+        Assert.Contains(todoTexts, t => t.Contains("nesstodo", StringComparison.Ordinal));
+        Assert.Contains(todoTexts, t => t.Contains("opentodo", StringComparison.Ordinal));
+        Assert.Equal(["Hiddenness", "Open/Child"], Strings(item.GetProperty("notes")));
+        Assert.Equal(["Carl", "Dora"], Field(item.GetProperty("people"), "name"));
+        foreach (string output in new[] { search.GetRawText(), todos.GetRawText(), item.GetRawText() })
+        {
+            foreach (string marker in new[] { "Hidden/", "childtodo", "grandtodo", "Anna", "Bea" })
+            {
+                Assert.DoesNotContain(marker, output, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    // Job 933 AC-7: a stored todo and a note todo holding [[Hidden]] keep their text, with the link replaced.
+    [Fact]
+    public async Task Todos_WithPrivateLinks_AreReplaced()
+    {
+        WriteNote("Hidden", "# Hidden\n#private\n");
+        WriteNote("Public", "# Public\n- GLATER ask [[Hidden]] about #42 due:2026-11-10\n");
+        AddTodo("call [[Hidden|Label]] #42 soon", 10);
+        await using Connection connection = await ConnectAsync();
+
+        JsonElement todos = await JsonAsync(connection, "list_todos");
+        JsonElement item = await JsonAsync(connection, "work_item", Args(("number", 42)));
+
+        string[] texts = Field(todos.GetProperty("todos"), "text");
+        Assert.Equal(2, texts.Length);
+        Assert.Contains("call [[private note]] #42 soon", texts);
+        Assert.Contains(texts, t => t.StartsWith("ask [[private note]] about #42", StringComparison.Ordinal));
+        Assert.Equal(["call [[private note]] #42 soon"], Field(item.GetProperty("todos"), "text"));
+        Assert.DoesNotContain("Hidden", todos.GetRawText() + item.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Job 933 AC-8: the name of a private note found only in a link and in private notes gives no search result.
+    [Fact]
+    public async Task Search_PrivateNameOnlyInLinks_FindsNothing()
+    {
+        WriteNote("Hidden", "# Hidden\n#private\nHidden text\n");
+        WriteNote("Hidden/Child", "# Child\nmore about Hidden\n");
+        WriteNote("Public", "# Public\nsee [[Hidden]] and [[Hidden#Intro]]\n");
+        await using Connection connection = await ConnectAsync();
+
+        JsonElement search = await JsonAsync(connection, "search_notes", Args(("query", "Hidden")));
+
+        Assert.Empty(search.GetProperty("results").EnumerateArray());
+    }
+
+    // Job 933 AC-9: a person page under a private note gives no name: its mention is shown as written.
+    [Fact]
+    public async Task WorkItem_PersonPageUnderPrivateNote_KeepsTheSpelling()
+    {
+        WriteNote("people", "# people\n#private\n");
+        WriteNote("people/Anna Schmidt", "# Anna Schmidt\naliases:: AS\n");
+        WriteNote("Alpha", "#1234 with @[AS]");
+        await using Connection connection = await ConnectAsync();
+
+        JsonElement answer = await JsonAsync(connection, "work_item", Args(("number", 1234)));
+
+        Assert.Equal(["AS"], Field(answer.GetProperty("people"), "name"));
+        Assert.DoesNotContain("Schmidt", answer.GetRawText(), StringComparison.Ordinal);
+    }
+
+    // Job 933 AC-11: calendar titles stay as written, a [[link]] to a private note too.
+    [Fact]
+    public async Task Calendar_LinkToPrivateNote_StaysAsWritten()
+    {
+        WriteNote("Hidden", "# Hidden\n#private\n");
+        WriteCalendar("a.ics", Calendar(Event("Meet [[Hidden]]", ":20261110T090000")));
+        await using Connection connection = await ConnectAsync();
+
+        JsonElement calendar = await JsonAsync(connection, "today_calendar");
+
+        Assert.Equal(["Meet [[Hidden]]"], Field(calendar.GetProperty("appointments"), "title"));
+    }
+
     // AC-6: an appointment with #private in its title or location is left out of the calendar and the meetings.
     [Fact]
     public async Task Calendar_PrivateAppointments_LeftOut()

@@ -66,9 +66,20 @@ downloads the feed. `today_calendar` uses the day the server started on.
   mentions don't count for `work_item`. A private fence line becomes a bare fence, so the other fences stay paired.
 - The line rule hides only the tagged line itself: in an outline, the indented bullets under a `- ... #private`
   bullet still go to the client. Tag each line, or the note, to hide a whole block.
-- A subpage of a private note is not private by itself: its name (`Hidden/Child`) holds the parent's name, and a
-  `[[Hidden]]` link on a line of another note is returned as written. Tag the subpage too, and keep such links on
-  `#private` lines.
+- A subpage of a private note is private too, at any depth (job 933): `Hidden/Child` and `Hidden/Child/Grand` are
+  private when `Hidden` is, untagged, because the note or one of the notes above it (each part of the name before a
+  `/`) is private. A note whose name only starts the same (`Hiddenness`) and a subpage of a public note stay public.
+  A person page under a private note (`people/Anna Schmidt` under a `#private` `people`) gives no name either.
+- A `[[link]]` to a private note in returned note text (`read_note`, search lines, todo texts of `list_todos` and
+  `work_item`) becomes `[[private note]]`, heading and label parts included; every other character and every line
+  stays, so line numbers don't change. A link's note is found like `/open` (`NameLookup.ResolveLink`: as written,
+  ignoring case, with a trailing `.md`, with a `#heading`), then by the text before its first `|`. Fenced lines are
+  replaced too; a link to no note or to a public note, a plain mention of the name, a tag and a link inside an inline
+  code span stay as written. Appointment titles in `today_calendar` and `work_item` meetings stay as written.
+- `read_note` checks the notes above it and the notes its links name from their own text, so it needs no
+  `context.db`; a note that can't be read counts as private. The other tools take the private notes from the index
+  (`NotesWithTag("private")`); when `context.db` can't be read, `work_item` replaces every link in its todo texts and
+  `list_todos` reads the notes' text instead.
 - An appointment whose title or location holds `#private` is left out of `today_calendar` and `work_item` meetings.
 - A private person page (`people/<Name>` with `#private`) gives no name: a mention or alias of it is shown as written,
   never as the page's title. When `context.db` can't be read, no mention resolves to a person page.

@@ -468,4 +468,51 @@ public sealed class SearchViewTests : IDisposable
         Assert.Equal(SearchViewKind.IndexUnreadable, broken.Kind);
         Assert.Empty(broken.Hits);
     }
+
+    private SearchView BuildPrivate(string text, bool leaveOutPrivate) =>
+        SearchView.Build(index, store, text, null, null, Zone, leaveOutPrivate);
+
+    // Job 933 AC-5: with leaveOutPrivate a subpage of a private note at any depth gives no hit (text or #<n> query);
+    // Hiddenness and a subpage of a public note still do.
+    [Fact]
+    public void Build_LeaveOutPrivate_SubpagesOfPrivateNotesGiveNoHit()
+    {
+        Write("Hidden", "# Hidden\n#private\n");
+        Write("Hidden/Child", "# Child\nzebra one #42\n");
+        Write("Hidden/Child/Grand", "# Grand\nzebra two #42\n");
+        Write("Hiddenness", "# Hiddenness\nzebra three #42\n");
+        Write("Open", "# Open\n");
+        Write("Open/Child", "# Child\nzebra four #42\n");
+
+        Assert.Equal(["Hiddenness", "Open/Child"], BuildPrivate("zebra", true).Hits.Select(h => h.Note));
+        Assert.Equal(["Hiddenness", "Open/Child"], BuildPrivate("#42", true).Hits.Select(h => h.Note));
+    }
+
+    // Job 933 AC-2: with leaveOutPrivate the hit line comes from the text with each private link replaced.
+    [Fact]
+    public void Build_LeaveOutPrivate_ReplacesPrivateLinksInTheHitLine()
+    {
+        Write("Hidden", "# Hidden\n#private\n");
+        Write("Public", "# Public\r\n\r\nsee [[Hidden]] for zebra #42\r\n");
+
+        SearchHit hit = Assert.Single(BuildPrivate("zebra", true).Hits);
+
+        Assert.Equal(3, hit.LineNumber);
+        Assert.Equal("see [[private note]] for zebra #42", hit.Line);
+        Assert.Empty(BuildPrivate("Hidden", true).Hits);
+    }
+
+    // Job 933 AC-10: without leaveOutPrivate (CLI, desktop) the link stays as written and the subpage is a hit.
+    [Fact]
+    public void Build_WithoutLeaveOutPrivate_KeepsLinksAndSubpages()
+    {
+        Write("Hidden", "# Hidden\n#private\n");
+        Write("Hidden/Child", "# Child\nzebra child\n");
+        Write("Public", "# Public\nsee [[Hidden]] for zebra\n");
+
+        SearchView view = BuildPrivate("zebra", false);
+
+        Assert.Equal(["Hidden/Child", "Public"], view.Hits.Select(h => h.Note));
+        Assert.Equal("see [[Hidden]] for zebra", view.Hits[1].Line);
+    }
 }
