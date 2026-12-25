@@ -15,6 +15,7 @@ internal sealed record Appointment
     /// <param name="organizer">The <c>CN</c> name of the <c>ORGANIZER</c>; <c>null</c> when left out.</param>
     /// <param name="optionalAttendees">The optional ones of <paramref name="attendees"/>; none when left out.</param>
     /// <param name="uid">The event's <c>UID</c> (or Outlook's <c>outlook:</c> id); <c>null</c> without one.</param>
+    /// <param name="teamsCall">True when the event's location or description holds a Teams join link.</param>
     public Appointment(
         string title,
         string? location,
@@ -24,7 +25,8 @@ internal sealed record Appointment
         IReadOnlyList<string>? attendees = null,
         string? organizer = null,
         IReadOnlyList<string>? optionalAttendees = null,
-        string? uid = null)
+        string? uid = null,
+        bool teamsCall = false)
     {
         Title = title;
         Location = location;
@@ -35,6 +37,7 @@ internal sealed record Appointment
         Organizer = organizer;
         OptionalAttendees = optionalAttendees ?? [];
         Uid = uid;
+        TeamsCall = teamsCall;
     }
 
     /// <summary><c>SUMMARY</c>, or an empty string when it is missing.</summary>
@@ -78,11 +81,18 @@ internal sealed record Appointment
     /// </summary>
     public string? Uid { get; }
 
+    /// <summary>
+    /// True when the event's location or description (Outlook: its location or body) holds a Teams join link
+    /// (<see cref="TeamsLink.Has"/>, job 986). Only this answer is kept, never the link or the description. Not part
+    /// of <see cref="Equals(Appointment?)"/> or <see cref="GetHashCode"/>.
+    /// </summary>
+    public bool TeamsCall { get; }
+
     /// <summary>Only the type name, so the Uid and the calendar text never leak through formatting.</summary>
     public override string ToString() => nameof(Appointment);
 
     /// <summary>
-    /// Equal when every field but <see cref="Uid"/> is, with <see cref="Attendees"/> and
+    /// Equal when every field but <see cref="Uid"/> and <see cref="TeamsCall"/> is, with <see cref="Attendees"/> and
     /// <see cref="OptionalAttendees"/> compared name by name (ordinal).
     /// </summary>
     public bool Equals(Appointment? other) =>
@@ -102,7 +112,8 @@ internal sealed record Appointment
 /// <summary>
 /// Reads the part of iCalendar (RFC 5545) that <c>/current</c> and the person pages need: the <c>SUMMARY</c>,
 /// <c>LOCATION</c>, <c>DTSTART</c>, <c>DTEND</c>, <c>STATUS</c>, <c>CLASS</c>, <c>ORGANIZER</c> name and
-/// <c>ATTENDEE</c> names and roles of each <c>VEVENT</c>, and
+/// <c>ATTENDEE</c> names and roles of each <c>VEVENT</c>, whether its first <c>DESCRIPTION</c> holds a Teams join
+/// link (the text itself is dropped), and
 /// for <see cref="Parse(string, TimeZoneInfo, DateOnly)"/> its recurrence (<c>UID</c>, <c>RRULE</c> through
 /// <see cref="RecurrenceRule"/>, <c>RDATE</c>, <c>EXDATE</c>, <c>RECURRENCE-ID</c>). Everything else, including
 /// nested components such as <c>VALARM</c> and <c>VTIMEZONE</c>, is ignored. The input is untrusted: it is scanned
@@ -283,7 +294,7 @@ internal static class IcsParser
                 continue;
             }
 
-            result.Add(new Appointment(first.Title, first.Location, start, start + duration, first.AllDay, first.Attendees, first.Organizer, first.OptionalAttendees, first.Uid));
+            result.Add(new Appointment(first.Title, first.Location, start, start + duration, first.AllDay, first.Attendees, first.Organizer, first.OptionalAttendees, first.Uid, first.TeamsCall));
         }
 
         return result;
@@ -842,6 +853,8 @@ internal static class IcsParser
     {
         private string? summary;
         private string? location;
+        private bool descriptionRead;
+        private bool teamsInDescription;
         private ContentLine? start;
         private ContentLine? end;
         private bool? cancelled;
@@ -921,6 +934,15 @@ internal static class IcsParser
             else if (content.Is("LOCATION"))
             {
                 location ??= Unescape(content.Value);
+            }
+            else if (content.Is("DESCRIPTION"))
+            {
+                // Only whether the first DESCRIPTION holds a Teams join link; its text is dropped.
+                if (!descriptionRead)
+                {
+                    descriptionRead = true;
+                    teamsInDescription = TeamsLink.Has(Unescape(content.Value));
+                }
             }
             else if (content.Is("DTSTART"))
             {
@@ -1026,7 +1048,8 @@ internal static class IcsParser
                 return null;
             }
 
-            return new Appointment(summary ?? string.Empty, location, startTime, endTime, allDay, attendees, organizer, optionalAttendees, Uid);
+            bool teamsCall = TeamsLink.Has(location) || teamsInDescription;
+            return new Appointment(summary ?? string.Empty, location, startTime, endTime, allDay, attendees, organizer, optionalAttendees, Uid, teamsCall);
         }
     }
 

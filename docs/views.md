@@ -72,7 +72,7 @@ Read this before you change the review view, the done log, the current view, the
     (ordinal ignoring case), and the names of unreadable files (IO/access error, `FormatException`, too large).
     `IcsParser.Parse(text, zone)` scans linearly (no regexes): unfolds lines starting with space/tab, matches
     names ignoring case, unescapes `\n \N \, \; \\`, reads `SUMMARY`, `LOCATION`, `DTSTART`, `DTEND`, `STATUS`, `CLASS`, the `ORGANIZER`
-    `CN` and the `ATTENDEE` `CN`/`ROLE` (job 483) of each `VEVENT` (nested components like `VALARM` ignored). Date-times: `…Z` (UTC), `;TZID=` (unknown id = local),
+    `CN` and the `ATTENDEE` `CN`/`ROLE` (job 483), and (job 986) the first `DESCRIPTION` only for `TeamsCall`, of each `VEVENT` (nested components like `VALARM` ignored). Date-times: `…Z` (UTC), `;TZID=` (unknown id = local),
     floating (local), `;VALUE=DATE` (all-day, `DTEND` exclusive). No `DTEND`: ends at start (all-day: one day).
     Each property's first line wins, `STATUS` too (job 942: a later `STATUS` line no longer overrides the first).
     Zone lookups (job 942): every `Parse(text, zone)`, `Parse(text, zone, day)` and `HistoryStarts` call has its

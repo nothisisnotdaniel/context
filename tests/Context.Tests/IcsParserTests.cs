@@ -550,4 +550,43 @@ public sealed class IcsParserTests
             a => Assert.Equal(new DateTime(2026, 10, 29, 10, 0, 0), a.Start));
         Assert.Equal(2, IcsParser.Parse(text, Zone, _ => throw new ArgumentException("x")).Count);
     }
+
+    // 986 AC-1: a Teams join link in LOCATION, or in the first DESCRIPTION (escaped and folded), sets TeamsCall; an
+    // event with neither, or a link only in a later DESCRIPTION, does not; the flag is not part of Equals.
+    [Fact]
+    public void Parse_TeamsLink_InLocationOrDescription()
+    {
+        Appointment inLocation = Single(Event(
+            "SUMMARY:Sync", "LOCATION:https://teams.microsoft.com/l/meetup-join/abc", "DTSTART:20261029T100000"));
+        Appointment inDescription = Single(Event(
+            "SUMMARY:Sync", "DTSTART:20261029T100000",
+            "DESCRIPTION:Join the meeting\\nhttps://teams.microsoft.com/l/mee",
+            " tup-join/19%3ameeting_x%40thread.v2/0"));
+        Appointment neither = Single(Event(
+            "SUMMARY:Sync", "LOCATION:Room 1", "DTSTART:20261029T100000", "DESCRIPTION:Agenda\\, notes"));
+        Appointment later = Single(Event(
+            "SUMMARY:Sync", "DTSTART:20261029T100000", "DESCRIPTION:Agenda",
+            "DESCRIPTION:https://teams.live.com/meet/1"));
+
+        Assert.True(inLocation.TeamsCall);
+        Assert.True(inDescription.TeamsCall);
+        Assert.False(neither.TeamsCall);
+        Assert.False(later.TeamsCall);
+        Assert.Null(inDescription.Location);
+        Assert.Equal(neither, new Appointment("Sync", "Room 1", neither.Start, neither.End, false, teamsCall: true));
+    }
+
+    // 986: every occurrence of a series keeps the flag.
+    [Fact]
+    public void Parse_TeamsLink_RecurrenceKeepsTheFlag()
+    {
+        string text = Event(
+            "UID:s1", "SUMMARY:Daily", "DTSTART:20261026T090000", "DTEND:20261026T091500", "RRULE:FREQ=DAILY",
+            "DESCRIPTION:https://teams.microsoft.com/meet/42");
+
+        Appointment occurrence = Assert.Single(IcsParser.Parse(text, Zone, new DateOnly(2026, 10, 29)));
+
+        Assert.Equal(new DateTime(2026, 10, 29, 9, 0, 0), occurrence.Start);
+        Assert.True(occurrence.TeamsCall);
+    }
 }

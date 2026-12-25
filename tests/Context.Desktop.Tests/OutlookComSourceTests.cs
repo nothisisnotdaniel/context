@@ -116,6 +116,50 @@ public sealed class OutlookComSourceTests
         Assert.Equal(new DateOnly(2026, 3, 10), OutlookComSource.ReadStart(Good("Next"), Zone));
     }
 
+    // 986 AC-1: a Teams join link in Location or in the body sets TeamsCall; none, or a body that throws, leaves it
+    // false and the item is still read; the body is asked for only when the location has no link.
+    [Theory]
+    [InlineData("https://teams.microsoft.com/l/meetup-join/abc", null, true, false)]
+    [InlineData("Microsoft Teams Meeting", "Join: https://teams.microsoft.com/meet/123?p=x", true, true)]
+    [InlineData("Room 1", "Agenda only", false, true)]
+    [InlineData("Room 1", null, false, true)]
+    public void ReadAppointment_TeamsLink_LocationOrBody(string location, string? body, bool teams, bool bodyRead)
+    {
+        FakeOutlookItem item = Good("Sync", location: location, body: body);
+
+        Appointment? appointment = OutlookComSource.ReadAppointment(item, Zone);
+
+        Assert.NotNull(appointment);
+        Assert.Equal(teams, appointment.TeamsCall);
+        Assert.Equal(bodyRead, item.Reads.Contains("Body"));
+    }
+
+    // 986 AC-1: a body that throws a COM error counts as no link; the appointment is kept.
+    [Fact]
+    public void ReadAppointment_BodyThrows_KeptWithoutTeamsCall()
+    {
+        FakeOutlookItem item = Good("Sync", throws: "Body", body: "https://teams.live.com/meet/1");
+
+        Appointment? appointment = OutlookComSource.ReadAppointment(item, Zone);
+
+        Assert.NotNull(appointment);
+        Assert.Equal("Sync", appointment.Title);
+        Assert.False(appointment.TeamsCall);
+        Assert.Contains("Body", item.Reads);
+    }
+
+    // 986 AC-1: a private item is skipped before its body is read; a body past TeamsLink.MaxScan isn't scanned there.
+    [Fact]
+    public void ReadAppointment_PrivateOrLongBody_NoBodyLink()
+    {
+        FakeOutlookItem secret = Good("Secret", body: "https://teams.live.com/meet/1", sensitivity: 2);
+        FakeOutlookItem padded = Good("Long", body: new string('x', TeamsLink.MaxScan) + "https://teams.live.com/meet/1");
+
+        Assert.Null(OutlookComSource.ReadAppointment(secret, Zone));
+        Assert.DoesNotContain("Body", secret.Reads);
+        Assert.False(OutlookComSource.ReadAppointment(padded, Zone)!.TeamsCall);
+    }
+
     // AC-3: read-level failures map as before.
     [Fact]
     public void KindOf_MapsReadLevelFailures()
@@ -129,23 +173,35 @@ public sealed class OutlookComSourceTests
     }
 
     // A readable Normal appointment, optionally with one property whose get throws a COMException.
-    private static FakeOutlookItem Good(string subject, string? throws = null, int hresult = unchecked((int)0x80004005)) =>
-        new(
-            new Dictionary<string, object?>
-            {
-                ["Sensitivity"] = 0,
-                ["Subject"] = subject,
-                ["Location"] = "Room 1",
-                ["Start"] = Start,
-                ["End"] = End,
-                ["AllDayEvent"] = false,
-                ["GlobalAppointmentID"] = null,
-                ["Organizer"] = "Ada Lovelace",
-                ["RequiredAttendees"] = "Alan Turing",
-                ["OptionalAttendees"] = "Grace Hopper",
-            },
-            throws,
-            hresult);
+    // Job 986: a body only when one is given (without one, asking for it fails as the binder does).
+    private static FakeOutlookItem Good(
+        string subject,
+        string? throws = null,
+        int hresult = unchecked((int)0x80004005),
+        string location = "Room 1",
+        string? body = null,
+        int sensitivity = 0)
+    {
+        Dictionary<string, object?> values = new()
+        {
+            ["Sensitivity"] = sensitivity,
+            ["Subject"] = subject,
+            ["Location"] = location,
+            ["Start"] = Start,
+            ["End"] = End,
+            ["AllDayEvent"] = false,
+            ["GlobalAppointmentID"] = null,
+            ["Organizer"] = "Ada Lovelace",
+            ["RequiredAttendees"] = "Alan Turing",
+            ["OptionalAttendees"] = "Grace Hopper",
+        };
+        if (body is not null)
+        {
+            values["Body"] = body;
+        }
+
+        return new FakeOutlookItem(values, throws, hresult);
+    }
 
     // A late-bound item: gets return the given values (an unknown name fails as the binder does), the named one
     // throws, and every member asked for is recorded in order.

@@ -37,7 +37,7 @@ public sealed class SettingsPanelTests : IDisposable
     private string CachePath => Path.Combine(data.Root, CalendarFeed.CacheFileName);
 
     // AC-1, AC-2, AC-3: heading, both sections, the grey empty line and the masked field; rendering changes no file
-    // and sends no request.
+    // and sends no request. 986: the Teams calls section sits between Outlook and Pasting.
     [Fact]
     public async Task Render_NoLink_HeadingSectionsGreyLineAndField()
     {
@@ -53,7 +53,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal("Close", close.GetAttribute("aria-label"));
         Assert.Equal("Close", close.GetAttribute("title"));
         Assert.NotNull(close.QuerySelector("svg"));
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Graphs", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Graphs", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
         IElement line = cut.Find(".calendar-link-state");
         Assert.Equal("No calendar link set.", line.TextContent);
         Assert.True(line.ClassList.Contains("grey"));
@@ -680,6 +680,73 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal(0, data.PageTitles.Calls);
     }
 
+    // 986 AC-4: the Teams calls section: the checkbox shows the stored value (unchecked by default and for an unreadable
+    // file), with its label and the grey hint; showing it writes nothing.
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("{\"calls\":{\"notify\":false}}", false)]
+    [InlineData("{\"calls\":{\"notify\":true}}", true)]
+    [InlineData("not json", false)]
+    public async Task TeamsCalls_CheckboxShowsTheStoredValue(string? settings, bool expected)
+    {
+        if (settings is not null)
+        {
+            data.WriteFile(SettingsStore.FileName, settings);
+        }
+
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        IElement box = cut.Find("label.call-notify-line input.call-notify");
+        Assert.Equal("checkbox", box.GetAttribute("type"));
+        Assert.Equal(expected, box.HasAttribute("checked"));
+        Assert.Equal("Notify when a Teams call starts", cut.Find("label.call-notify-line").TextContent.Trim());
+        IElement hint = cut.Find(".call-notify-hint");
+        Assert.Equal("Uses the start time of appointments with a Teams link. Context doesn't watch Teams.", hint.TextContent);
+        Assert.Contains("grey", hint.ClassList);
+        Assert.Contains(cut.FindAll(".settings-panel h3"), h => h.TextContent == "Teams calls");
+        Assert.Equal(before, FileSnapshot.Take(data.Root));
+    }
+
+    // 986 AC-4: toggling saves "calls":{"notify":...} through SetCallNotify (other properties kept); the status bar
+    // says so and the box follows; a broken file is not changed and the box stays unchecked.
+    [Fact]
+    public async Task TeamsCalls_Toggle_OnThenOff_KeepsOthers()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"theme\":\"dark\",\"paste\":{\"fetchTitles\":true}}");
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await StaleClick.ChangeAsync(cut, "input.call-notify", new ChangeEventArgs { Value = true });
+
+        Bar.WaitForAssertion(() => Assert.Equal(DesktopActions.CallNotifyOnText, data.StatusBar.Text), Wait);
+        cut.WaitForAssertion(() => Assert.True(cut.Find("input.call-notify").HasAttribute("checked")), Wait);
+        SettingsStore store = new SettingsStore(data.Root);
+        Assert.True(store.ReadCallNotify());
+        Assert.True(store.ReadFetchTitles());
+        Assert.Contains("\"theme\": \"dark\"", File.ReadAllText(Path.Combine(data.Root, SettingsStore.FileName)), StringComparison.Ordinal);
+
+        await StaleClick.ChangeAsync(cut, "input.call-notify", new ChangeEventArgs { Value = false });
+
+        Bar.WaitForAssertion(() => Assert.Equal(DesktopActions.CallNotifyOffText, data.StatusBar.Text), Wait);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("input.call-notify").HasAttribute("checked")), Wait);
+        Assert.False(store.ReadCallNotify());
+        Assert.True(store.ReadFetchTitles());
+    }
+
+    [Fact]
+    public async Task TeamsCalls_Toggle_BrokenSettings_Unchanged_BoxBack()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"savedSearches\":5}");
+        byte[] before = File.ReadAllBytes(Path.Combine(data.Root, SettingsStore.FileName));
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await StaleClick.ChangeAsync(cut, "input.call-notify", new ChangeEventArgs { Value = true });
+
+        Bar.WaitForAssertion(() => Assert.Equal("Can't read settings.json. Nothing was saved.", data.StatusBar.Text), Wait);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("input.call-notify").HasAttribute("checked")), Wait);
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(data.Root, SettingsStore.FileName)));
+    }
+
     // 244 AC-9: toggling saves through SetFetchTitles (other properties kept); Done shows Page titles on./off. in the
     // accent colour and the box follows.
     [Fact]
@@ -834,7 +901,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal(string.Empty, result.TextContent);
         Assert.Empty(group.QuerySelectorAll("input"));
         Assert.Equal(
-            ["calendar-link-field", "fetch-titles", "screenshot-folder-field", "repository-field", "graph-name-field", "pro-key"],
+            ["calendar-link-field", "call-notify", "fetch-titles", "screenshot-folder-field", "repository-field", "graph-name-field", "pro-key"],
             cut.FindAll("input").Select(i => i.ClassName!.Split(' ')[0]).ToArray());
     }
 
