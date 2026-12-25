@@ -315,7 +315,7 @@
                     </button>
                 </div>
                 <div class="sidebar-panels" hidden="@Shown.RightCollapsed">
-                    <DayAppointmentsPanel OnOpen="OpenAppointment" />
+                    <DayAppointmentsPanel OnOpen="OpenAppointment" OnOpenNote="RequestOpen" />
                     @if (openName is not null && page == Page.None)
                     {
                         <OutlinePanel Headings="outline" OnJump="JumpToOutline" />

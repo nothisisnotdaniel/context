@@ -338,6 +338,51 @@ those appointments moved to `d`. The distinct candidate days are read newest fir
 appointment with a series Uid (ordinal) whose meeting note it is. Ordered by day descending, then name ignoring case;
 `SeriesNote(Name, Day)` is raw and its `ToString()` is only the type name. Uids are never shown.
 
+## Vacation handover
+
+**Vacation handover** (job 998): in the Sidebar appointments section, after the list and status lines and before
+`button.day-today`, `button.handover-open` (`Vacation handover…`, `aria-expanded`) opens or closes
+`div.handover-form` (`role="group"`, `aria-label="Vacation handover"`): two date boxes `input.handover-from` (`From`)
+and `input.handover-to` (`To`), both on the panel's shown day each time the form opens (`@onchange`, no `@bind`),
+`button.handover-create` (`Create`) and `button.handover-cancel` (`Cancel`, closes it with nothing written). Create
+calls `DesktopActions.CreateHandover(from, to)`; an emptied date box gives the red `Pick a From and a To date.` with
+nothing called. Done (created, or an existing note) closes the form and `OnOpenNote` (`Main.RequestOpen`, so a dirty
+editor asks first) opens the note; a refusal or failure shows its fixed text as `p.red.handover-status` and keeps the
+form open. CSS classes in `app.css` (`.handover-*`).
+
+`CreateHandover` first runs Core's pure `Handover.Check`: From after To is Refused `From must be on or before To.`,
+more than 42 days (`Handover.MaxDays`, each day is one Outlook read) Refused `Pick at most 42 days.`, nothing written.
+Then `Handover.Ensure(notes, from, to, compose)` (the `Briefing.Ensure` pattern): a sensitive top-level `handover` is
+Refused `handover is sensitive, so no handover note can be written.`; an existing `handover/<from>-<to>`
+(`Handover.NameFor`, `yyyy-MM-dd-yyyy-MM-dd`, invariant) is Done/`Unchanged` without composing and is never changed;
+otherwise a missing `handover` is created (`# handover\n`) and the page through `CreateChild`. A write failure is
+Failed `Can't write handover/<from>-<to>.`, never an exception message. Nothing is sent, shared, launched or
+notified, and the calendar, the feed and Outlook are only read.
+
+The text comes from `DesktopState.HandoverFor(from, to)`, which runs Core's `Handover.Read` (a plain `HandoverData`
+record whose `ToString()` is the type name; never throws, an unreadable source is a flag) under `indexGate` with the
+state's clock in the calendar zone, each day read as `ReadDay(d, OutlookDay(d).Items, cached)` (files, the feed's
+cached copy, Outlook when on; never downloads), and `Handover.Compose`, which only formats:
+`# <from>-<to>`, `Handover for <from> to <to>.`, then, each after a blank line:
+
+- `## Open todos`: the open entries of `NoteTodos.Merge(todos.json, note todos)` that are not waiting-for, as
+  `- <text> (due <date>)`; a note todo adds `, in [[<note>]]` inside the brackets, an undated one shows only
+  `(in [[<note>]])`.
+- `## Waiting for`: the open entries `WaitingFor.TryParse` accepts, as `- <Person>: <rest> (follow up <date>)`, a
+  note todo with its note the same way.
+- `## Meetings`: every appointment that is not all-day and overlaps a day of the range, once each (ordinal title,
+  start and end), by start, as `- yyyy-MM-dd HH:mm–HH:mm <title or (no title)>`.
+- `## Work items`: `- [[items/<n>]]` by number for each `n` mentioned by a note changed in the 14 days up to now
+  (`Handover.RecentDays`, the file's last-write time); a changed `items/<n>` page counts for `n` itself.
+
+An empty section says `- None.`; an unreadable source is one fixed line (`- Can't read todos.json.`,
+`- Can't read the notes.`, `- Can't read the calendar.`). Outside text is cleaned to one line (`SafeText.Clean`,
+`\n` to a space) and note links go through `NoteLinkText.Format`. Nothing private gets in (`WorkItemView`'s
+`leaveOutPrivate` rules): a todo with a `#private` line, a note todo of a private note or of a note under one
+(`PrivateText.IsPrivateName` over `NotesWithTag("private")`), a private note's work items, work items on private
+lines (blanked first) and a private `items/<n>` page are left out, and each `[[link]]` to a private note becomes
+`[[private note]]` (every link when the notes can't be read). The note is a snapshot written once and never updated.
+
 ## Meeting todos
 
 **Meeting todos** (job 287; the desktop has no `/current`, so the appointment page stands in for it and for the

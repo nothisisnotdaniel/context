@@ -1229,6 +1229,23 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// The data of the handover note for <paramref name="from"/> to <paramref name="to"/> (job 998,
+    /// <see cref="Handover.Read"/>) under the index lock, on the calling thread. Each day comes from the calendar
+    /// files, the feed's cached copy and Outlook when it is on (reads only, never downloads); the clock is the
+    /// state's, in the calendar's zone. Never throws.
+    /// </summary>
+    internal HandoverData HandoverFor(DateOnly from, DateOnly to)
+    {
+        DateTime localNow = LocalNow();
+        string? cached = feed?.ReadCache();
+        lock (indexGate)
+        {
+            return Handover.Read(
+                index, notes, todos, d => ReadDay(d, OutlookDay(d).Items, cached).Appointments, from, to, localNow);
+        }
+    }
+
+    /// <summary>
     /// Every review date of the plain notes (<see cref="TagIndex.Reviews"/>, unsorted) after syncing the index under its
     /// lock, on the calling thread, for the morning briefing (job 256). None without a notes folder; <c>null</c> when the
     /// index can't be read. Never throws.
