@@ -253,7 +253,7 @@
                                                 Heading="@(active ? openHeading : null)" Decision="@(active ? openDecision : null)" Line="@(active ? openLine : null)" ScrollTop="@(active ? openScrollTop : null)"
                                                 OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                                 OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink"
-                                                OnOutline="OutlineReport(paneGeneration)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" />
+                                                OnOutline="OutlineReport(paneGeneration)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded" />
                                     }
                                     else
                                     {
@@ -261,7 +261,7 @@
                                                 Heading="@(active ? openHeading : null)" Decision="@(active ? openDecision : null)" Line="@(active ? openLine : null)" ScrollTop="@(active ? openScrollTop : null)"
                                                 OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                                 OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink"
-                                                OnOutline="OutlineReport(paneGeneration)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" />
+                                                OnOutline="OutlineReport(paneGeneration)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded" />
                                     }
                                     @if (active)
                                     {
@@ -283,7 +283,7 @@
                             <NoteEditor @key="(name, openSensitive, journalNote)" @ref="editor" Name="@name" Sensitive="openSensitive" JournalLink="journalNote"
                                         OnTag="ShowTag" OnOpenNote="RequestOpen" OnOpenHeading="OpenHeading" OnCreateNote="CreateLinked" Heading="@openHeading" Decision="@openDecision" Line="@openLine" ScrollTop="@openScrollTop" OnOpenDecision="OpenDecision" OnPerson="OpenMention" OnIdle="LockOpen" OnLocked="Locked"
                                         OnAttach="AttachDropped" OnPasteImages="AttachPasted" OnOpenAttachment="OpenAttachment" OnDeleteImage="AskDeleteImage" OnOpenWebLink="OpenWebLink"
-                                        OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" />
+                                        OnOutline="OutlineReport(shownEditor)" OnCollapse="SaveCollapsed" OnEscape="LeaveFocus" SaveKey="saveKey" OnLoaded="EditorLoaded" />
                             @below
                         }
                     }
@@ -485,6 +485,8 @@ else
     private string? pendingPerson;
     private string? pendingLink;
     private bool pendingToday;
+    // Job 958: today's note name while /standup waits for it to open and load; then the Standup item runs.
+    private string? pendingStandup;
     // A day picked in the top bar whose daily note opens once the unsaved-changes dialog is confirmed.
     private DateOnly? pendingPickedDay;
     private bool pendingBriefing;
@@ -1113,6 +1115,7 @@ else
             pendingPerson = null;
             pendingLink = null;
             pendingToday = false;
+            pendingStandup = null;
             pendingPickedDay = null;
             pendingBriefing = false;
             pendingMeeting = null;
@@ -1889,6 +1892,7 @@ else
             pendingPerson = null;
             pendingLink = null;
             pendingToday = false;
+            pendingStandup = null;
             pendingPickedDay = null;
             pendingBriefing = false;
             pendingMeeting = null;
@@ -1938,6 +1942,7 @@ else
             pendingPerson = null;
             pendingLink = null;
             pendingToday = false;
+            pendingStandup = null;
             pendingPickedDay = null;
             pendingBriefing = false;
             pendingAppointment = null;
@@ -2038,6 +2043,7 @@ else
             pendingPerson = null;
             pendingLink = null;
             pendingToday = false;
+            pendingStandup = null;
             pendingPickedDay = day;
             pendingBriefing = false;
             pendingMeeting = null;
@@ -2216,6 +2222,7 @@ else
             pendingPerson = null;
             pendingLink = null;
             pendingToday = false;
+            pendingStandup = null;
             pendingPickedDay = null;
             pendingBriefing = false;
             pendingMeeting = null;
@@ -2443,6 +2450,7 @@ else
             pendingToday = false;
             if (running)
             {
+                pendingStandup = null;
                 return;
             }
 
@@ -2458,6 +2466,11 @@ else
             }
 
             ShowDaily(daily);
+            if (TakePendingStandup())
+            {
+                await RunPageAction("standup");
+            }
+
             return;
         }
 
@@ -2596,6 +2609,7 @@ else
         pendingPerson = null;
         pendingLink = null;
         pendingToday = false;
+        pendingStandup = null;
         pendingBriefing = false;
         pendingMeeting = null;
         pendingAppointment = null;
@@ -2625,6 +2639,8 @@ else
     {
         if (daily.Kind != ActionKind.Done)
         {
+            // Job 958: a waiting /standup never runs after an open that failed.
+            pendingStandup = null;
             ShowStatus(DesktopText.OneLine(daily.Text), "red");
             return;
         }
@@ -2720,6 +2736,12 @@ else
         pendingPerson = null;
         pendingLink = null;
         pendingToday = false;
+        if (!string.Equals(name, pendingStandup, StringComparison.Ordinal))
+        {
+            // Job 958: a waiting /standup survives only the open of the note it waits for.
+            pendingStandup = null;
+        }
+
         pendingPickedDay = null;
         pendingBriefing = false;
         pendingMeeting = null;
@@ -2968,6 +2990,7 @@ else
                     pendingPerson = null;
                     pendingLink = null;
                     pendingToday = false;
+                    pendingStandup = null;
                     pendingPickedDay = null;
                     pendingMeeting = null;
                     pendingAppointment = null;
@@ -3000,8 +3023,10 @@ else
             case "/standup":
             {
                 // The argument is ignored. With today's note open it runs the Standup item (unsaved text saved first);
-                // otherwise the standup is written first (creating the note when missing) and today's note then opens
-                // like /today, so its new editor loads the written section instead of racing the write.
+                // otherwise today's note opens first like /today (another dirty note saved first, or the discard
+                // dialog asks) and the Standup item runs once its new editor has loaded (job 958), so the section is
+                // written only through the item that saves, writes and reloads the editor. A cancelled or failed open
+                // writes nothing.
                 string todayName = Actions.DailyNoteName();
                 if (page == Page.None && string.Equals(openName, todayName, StringComparison.Ordinal)
                     && Snapshot is { } shown && string.Equals(todayName, DailyNote.NameFor(shown.Today), StringComparison.Ordinal))
@@ -3018,24 +3043,18 @@ else
                     break;
                 }
 
-                if (running || Snapshot is not { } current)
+                if (running || Snapshot is null)
                 {
                     break;
                 }
 
-                running = true;
-                ActionResult standup;
-                try
+                pendingStandup = todayName;
+                await ShowToday();
+                if (TakePendingStandup())
                 {
-                    standup = await Actions.WriteStandup(current.Today);
-                }
-                finally
-                {
-                    running = false;
+                    await RunPageAction("standup");
                 }
 
-                await ShowToday();
-                ShowStandup(standup);
                 break;
             }
             case "/meeting":
@@ -3064,6 +3083,7 @@ else
                     pendingPerson = null;
                     pendingLink = null;
                     pendingToday = false;
+                    pendingStandup = null;
                     pendingPickedDay = null;
                     pendingBriefing = false;
                     pendingAppointment = null;
@@ -5084,6 +5104,44 @@ else
                 break;
             }
         }
+    }
+
+    // Job 958: a note editor ended its first load; a /standup waiting for today's note runs its Standup item now.
+    private async Task EditorLoaded()
+    {
+        if (TakePendingStandup())
+        {
+            await RunPageAction("standup");
+        }
+    }
+
+    // Job 958: true (and the wait cleared) once the note a /standup waits for is open with no page over it and its
+    // editor ended its first load. An open that went elsewhere or did not happen clears the wait, unless the discard
+    // dialog still asks; an editor still loading keeps it.
+    private bool TakePendingStandup()
+    {
+        if (pendingStandup is not { } waited)
+        {
+            return false;
+        }
+
+        if (page == Page.None && string.Equals(openName, waited, StringComparison.Ordinal))
+        {
+            if (editor is not { } loaded || !string.Equals(loaded.Name, waited, StringComparison.Ordinal) || !loaded.LoadEnded)
+            {
+                return false;
+            }
+
+            pendingStandup = null;
+            return true;
+        }
+
+        if (!discarding)
+        {
+            pendingStandup = null;
+        }
+
+        return false;
     }
 
     // The standup's answer in the main status line: grey when written, else red.

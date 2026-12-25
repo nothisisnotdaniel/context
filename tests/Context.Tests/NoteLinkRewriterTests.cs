@@ -127,8 +127,6 @@ public sealed class NoteLinkRewriterTests
     [Theory]
     [InlineData("Pro#ject")]
     [InlineData("Pro|ject")]
-    [InlineData("Pro[ject")]
-    [InlineData("Pro]ject")]
     [InlineData("Pro`ject")]
     public void TryRewrite_UnsafeTitle_Fails(string newName)
     {
@@ -138,6 +136,47 @@ public sealed class NoteLinkRewriterTests
         Assert.False(NoteLinkRewriter.TryRewrite(
             text, before, NoteLinkRewriter.Renamed(Names, "Plan", newName), "Plan", newName, out string rewritten));
         Assert.Same(text, rewritten);
+    }
+
+    // 957 AC-3: "[" and "]" in a new title are written escaped, so the rewrite succeeds.
+    [Theory]
+    [InlineData("Pro[ject", @"see [[Pro\[ject]]")]
+    [InlineData("Pro]ject", @"see [[Pro\]ject]]")]
+    public void TryRewrite_BracketTitle_Escaped(string newName, string expected)
+    {
+        Assert.True(NoteLinkRewriter.TryRewrite(
+            "see [[Plan]]", new NameLookup(Names), NoteLinkRewriter.Renamed(Names, "Plan", newName), "Plan", newName,
+            out string rewritten));
+        Assert.Equal(expected, rewritten);
+    }
+
+    // 957 AC-3: renaming "Plan" to "Plan [draft]" writes the escaped name; heading, alias, .md and spaces stay.
+    [Theory]
+    [InlineData("[[Plan]]", @"[[Plan \[draft\]]]")]
+    [InlineData("[[ Plan#Next | the plan ]]", @"[[ Plan \[draft\]#Next | the plan ]]")]
+    [InlineData("[[plan.md]] [[Plan/Child]]", @"[[Plan \[draft\].md]] [[Plan \[draft\]/Child]]")]
+    public void TryRewrite_ToBracketName_Escaped(string text, string expected)
+    {
+        Assert.True(NoteLinkRewriter.TryRewrite(
+            text, new NameLookup(Names), NoteLinkRewriter.Renamed(Names, "Plan", "Plan [draft]"), "Plan", "Plan [draft]",
+            out string rewritten));
+        Assert.Equal(expected, rewritten);
+    }
+
+    // 957 AC-3: links to "Plan [draft]" written escaped are found and renamed; an unescaped "[[Plan [draft]]]" is no
+    // link and stays.
+    [Theory]
+    [InlineData(@"[[Plan \[draft\]]]", "[[Plan]]")]
+    [InlineData(@"[[plan \[DRAFT\]#Next|x]]", "[[Plan#Next|x]]")]
+    [InlineData(@"[[Plan \[draft\]/Child]]", "[[Plan/Child]]")]
+    [InlineData("[[Plan [draft]]]", "[[Plan [draft]]]")]
+    public void TryRewrite_FromBracketName(string text, string expected)
+    {
+        string[] names = ["Plan [draft]", "Plan [draft]/Child", "Other"];
+        Assert.True(NoteLinkRewriter.TryRewrite(
+            text, new NameLookup(names), NoteLinkRewriter.Renamed(names, "Plan [draft]", "Plan"), "Plan [draft]", "Plan",
+            out string rewritten));
+        Assert.Equal(expected, rewritten);
     }
 
     // AC-6: a rewritten target over 403 characters is no link any more, so it fails.
@@ -203,9 +242,11 @@ public sealed class NoteLinkRewriterTests
             foreach (NoteLinkSpan span in spans)
             {
                 Assert.Equal(span.Target, markdown.Substring(span.Offset, span.Target.Length));
-                if (seen.Add(span.Target))
+                // 957: spans keep the written target; Parse gives the decoded one.
+                string decoded = NoteLinkText.Unescape(span.Target);
+                if (seen.Add(decoded))
                 {
-                    distinct.Add(span.Target);
+                    distinct.Add(decoded);
                 }
             }
 

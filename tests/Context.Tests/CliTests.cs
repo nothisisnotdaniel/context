@@ -25,6 +25,9 @@ public sealed class CliTests : IDisposable
     // 940: runs in todo done after the pick, right before the todo is completed (null: nothing).
     private Action? beforeTodoDone;
 
+    // 958: runs before each calendar file's parse (null: nothing).
+    private Action? beforeCalendarParse;
+
     public CliTests()
     {
         parent = Path.Combine(Path.GetTempPath(), "context-cli-" + Guid.NewGuid().ToString("N"));
@@ -58,6 +61,7 @@ public sealed class CliTests : IDisposable
             DecisionGuid = () => DecisionFolderGuid,
             TodoLockWait = todoLockWait,
             BeforeTodoDone = beforeTodoDone,
+            BeforeCalendarParse = beforeCalendarParse,
         };
         int code = cli.Run(args);
         return new Result(code, stdout.ToString(), stderr.ToString());
@@ -3520,6 +3524,67 @@ public sealed class CliTests : IDisposable
             + "- Can't read todos.json.\n\nBlocked\n- Can't read todos.json.\n",
             result.Out);
         Assert.Equal("not json", Read(TodoStore.FileName));
+    }
+
+    // 958: a calendar file whose parse throws something other than a FormatException, with a marker message.
+    private const string CalendarMarker = "SECRET-MARKER /x/y";
+
+    private void ThrowingCalendar()
+    {
+        Directory.CreateDirectory(Path.Combine(root, CalendarStore.FolderName));
+        File.WriteAllText(
+            Path.Combine(root, CalendarStore.FolderName, "work.ics"),
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Sync\r\nDTSTART:20261029T090000Z\r\n"
+            + "DTEND:20261029T091500Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        beforeCalendarParse = () => throw new InvalidOperationException(CalendarMarker);
+    }
+
+    private static void AssertNoMarker(Result result)
+    {
+        foreach (string text in new[] { result.Out, result.Err })
+        {
+            Assert.DoesNotContain("SECRET", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("/x/y", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(nameof(InvalidOperationException), text, StringComparison.Ordinal);
+            Assert.DoesNotContain("work.ics", text, StringComparison.Ordinal);
+        }
+    }
+
+    // 958 AC-3, AC-8: a calendar that throws: the text prints with the calendar line, stderr says so, exit 1.
+    [Fact]
+    public void Standup_CalendarThrows_PrintsLine_Exit1()
+    {
+        Run("todo", "add", "today", "call Anna");
+        ThrowingCalendar();
+
+        Result result = Run("standup");
+
+        Assert.Equal(Cli.ExitError, result.Code);
+        Assert.Equal("Can't read the calendar.\n", result.Err);
+        Assert.Equal(
+            "Yesterday (2026-10-28)\n- Nothing logged.\n\nToday\n- Can't read the calendar.\n- call Anna\n\nBlocked\n"
+            + "- Nothing blocked.\n",
+            result.Out);
+        AssertNoMarker(result);
+    }
+
+    // 958 AC-9, AC-8: todos.json unreadable and the calendar throwing: both lines in the text, both on stderr (todos
+    // first), exit 1.
+    [Fact]
+    public void Standup_TodosAndCalendarUnreadable_BothLines_Exit1()
+    {
+        WriteTodosJson("not json");
+        ThrowingCalendar();
+
+        Result result = Run("standup");
+
+        Assert.Equal(Cli.ExitError, result.Code);
+        Assert.Equal("Can't read todos.json.\nCan't read the calendar.\n", result.Err);
+        Assert.Equal(
+            "Yesterday (2026-10-28)\n- Can't read todos.json.\n\nToday\n- Can't read the calendar.\n"
+            + "- Can't read todos.json.\n\nBlocked\n- Can't read todos.json.\n",
+            result.Out);
+        AssertNoMarker(result);
     }
 
     // 265 AC-7: any argument, --json too, is the usage error before the folder is read.

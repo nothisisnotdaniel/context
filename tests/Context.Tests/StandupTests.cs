@@ -291,4 +291,89 @@ public sealed class StandupTests : IDisposable
             Compose(),
             StringComparison.Ordinal);
     }
+
+    // 958: the test exception's message, asserted absent from every output.
+    private const string Marker = "SECRET-MARKER /x/y";
+
+    private const string WorkIcs =
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Standup\r\nDTSTART:20261116T093000\r\n"
+        + "DTEND:20261116T094500\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    // A calendar store whose parse throws something other than a FormatException.
+    private CalendarStore ThrowingCalendar() =>
+        new(root, Zone) { BeforeParse = () => throw new InvalidOperationException(Marker) };
+
+    // 958 AC-1, AC-10: a calendar parse that throws a non-FormatException gives the calendar line in place of the
+    // appointment lines; the due todos and the other blocks are unchanged.
+    [Fact]
+    public void Compose_CalendarThrows_LineInPlace_TodosKept()
+    {
+        TodoStore todos = Todos();
+        todos.Add("call Anna", Today);
+        todos.Add("waiting: @[Ben]", Today.AddDays(2));
+        Done("shipped", new DateTime(2026, 11, 13, 9, 0, 0, DateTimeKind.Utc));
+        WriteFile(Path.Combine(CalendarStore.FolderName, "work.ics"), WorkIcs);
+
+        string text = Standup.Compose(
+            Todos(), ThrowingCalendar(), null, Today, Zone, out bool todosUnreadable, out bool calendarUnreadable);
+
+        Assert.Equal(
+            "Yesterday (2026-11-13)\n- Done: shipped\n\nToday\n- Can't read the calendar.\n- call Anna\n\nBlocked\n"
+            + "- Ben (follow up 2026-11-18)\n",
+            text);
+        Assert.False(todosUnreadable);
+        Assert.True(calendarUnreadable);
+        Assert.DoesNotContain("SECRET", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("/x/y", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(nameof(InvalidOperationException), text, StringComparison.Ordinal);
+        Assert.DoesNotContain("work.ics", text, StringComparison.Ordinal);
+    }
+
+    // 958: a readable calendar sets no calendar flag.
+    [Fact]
+    public void Compose_CalendarReadable_FlagFalse()
+    {
+        WriteFile(Path.Combine(CalendarStore.FolderName, "work.ics"), WorkIcs);
+
+        string text = Standup.Compose(Todos(), Calendar(), null, Today, Zone, out _, out bool calendarUnreadable);
+
+        Assert.False(calendarUnreadable);
+        Assert.Contains("\nToday\n- 09:30-09:45 Standup\n", text, StringComparison.Ordinal);
+    }
+
+    // 958 AC-2: a callee that throws something unexpected gives a result kind, never an exception; the note stays.
+    [Fact]
+    public void RefreshStandup_ThrowingCallee_WriteFailed()
+    {
+        WriteFile("2026-11-16.md", "# 2026-11-16\n\nnotes\n");
+        DayEnd dayEnd = new DayEnd(new NoteStore(root), Todos(), Calendar(), null)
+        {
+            BeforeNoteSave = () => throw new InvalidOperationException(Marker),
+        };
+
+        DayEndResult result = dayEnd.RefreshStandup(Today, Zone);
+
+        Assert.Equal(DayEndKind.WriteFailed, result.Kind);
+        Assert.Equal("2026-11-16", result.Name);
+        Assert.False(result.Changed);
+        Assert.Equal("# 2026-11-16\n\nnotes\n", File.ReadAllText(Path.Combine(root, "2026-11-16.md")));
+    }
+
+    // 958 AC-1, AC-2: with a throwing calendar the section is still written into the existing note, holding the line.
+    [Fact]
+    public void RefreshStandup_CalendarThrows_WritesLine()
+    {
+        WriteFile("2026-11-16.md", "# 2026-11-16\n\nnotes\n");
+        WriteFile(Path.Combine(CalendarStore.FolderName, "work.ics"), WorkIcs);
+        DayEnd dayEnd = new DayEnd(new NoteStore(root), Todos(), ThrowingCalendar(), null);
+
+        DayEndResult result = dayEnd.RefreshStandup(Today, Zone);
+
+        Assert.Equal(DayEndKind.Done, result.Kind);
+        Assert.True(result.Changed);
+        string text = File.ReadAllText(Path.Combine(root, "2026-11-16.md"));
+        Assert.Contains("## Standup\n\nYesterday (2026-11-13)\n- Nothing logged.\n\nToday\n- Can't read the calendar.\n",
+            text, StringComparison.Ordinal);
+        Assert.DoesNotContain("SECRET", text, StringComparison.Ordinal);
+    }
 }

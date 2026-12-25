@@ -220,6 +220,17 @@ public sealed class BriefingTests : IDisposable
         Assert.DoesNotContain("later", text, StringComparison.Ordinal);
     }
 
+    // 957 AC-2, AC-7: a due note named "Plan [draft]" is linked in the escaped form, which parses back to that name;
+    // a name without brackets is written as before.
+    [Fact]
+    public void Compose_ToReview_BracketNameEscaped()
+    {
+        string text = Compose(reviews: [new("Plan [draft]", 1, Today, "review:2026-11-13"), new("Plan", 1, Today, "x")]);
+
+        Assert.Contains("\n## To review\n- [[Plan]]\n- [[Plan \\[draft\\]]]\n", text, StringComparison.Ordinal);
+        Assert.Contains("Plan [draft]", NoteLinkParser.Parse(text));
+    }
+
     // 256 AC-6: nothing due, and an index that can't be read.
     [Fact]
     public void Compose_ToReview_NoneAndUnreadable()

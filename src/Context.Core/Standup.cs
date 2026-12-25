@@ -14,7 +14,13 @@ internal static class Standup
     public const string TodosUnreadableLine = "- Can't read todos.json.\n";
 
     /// <summary>
-    /// The standup for <paramref name="today"/>; see <see cref="Compose(TodoStore, CalendarStore, CalendarFeed?, DateOnly, TimeZoneInfo, out bool)"/>.
+    /// The line in place of the appointment lines when reading the calendar files or the feed threw (job 958).
+    /// </summary>
+    public const string CalendarUnreadableLine = "- Can't read the calendar.\n";
+
+    /// <summary>
+    /// The standup for <paramref name="today"/>; see
+    /// <see cref="Compose(TodoStore, CalendarStore, CalendarFeed?, DateOnly, TimeZoneInfo, out bool, out bool)"/>.
     /// </summary>
     public static string Compose(
         TodoStore todos,
@@ -22,13 +28,11 @@ internal static class Standup
         CalendarFeed? feed,
         DateOnly today,
         TimeZoneInfo zone) =>
-        Compose(todos, calendar, feed, today, zone, out _);
+        Compose(todos, calendar, feed, today, zone, out _, out _);
 
     /// <summary>
-    /// The standup for <paramref name="today"/>: the blocks <c>Yesterday (yyyy-MM-dd)</c>, <c>Today</c> and
-    /// <c>Blocked</c>, each a label line and <c>- </c> lines, with a blank line between blocks. Done times are read in
-    /// <paramref name="zone"/>. Every inserted text is cleaned to one line. <c>\n</c> line ends, ending in <c>\n</c>.
-    /// <paramref name="todosUnreadable"/> is true when <c>todos.json</c> can't be read (its lines then say so).
+    /// The standup for <paramref name="today"/>; see
+    /// <see cref="Compose(TodoStore, CalendarStore, CalendarFeed?, DateOnly, TimeZoneInfo, out bool, out bool)"/>.
     /// </summary>
     public static string Compose(
         TodoStore todos,
@@ -36,7 +40,27 @@ internal static class Standup
         CalendarFeed? feed,
         DateOnly today,
         TimeZoneInfo zone,
-        out bool todosUnreadable)
+        out bool todosUnreadable) =>
+        Compose(todos, calendar, feed, today, zone, out todosUnreadable, out _);
+
+    /// <summary>
+    /// The standup for <paramref name="today"/>: the blocks <c>Yesterday (yyyy-MM-dd)</c>, <c>Today</c> and
+    /// <c>Blocked</c>, each a label line and <c>- </c> lines, with a blank line between blocks. Done times are read in
+    /// <paramref name="zone"/>. Every inserted text is cleaned to one line. <c>\n</c> line ends, ending in <c>\n</c>.
+    /// <paramref name="todosUnreadable"/> is true when <c>todos.json</c> can't be read (its lines then say so).
+    /// <paramref name="calendarUnreadable"/> is true when reading the calendar files or the feed threw (job 958): the
+    /// appointment lines are then the one line <see cref="CalendarUnreadableLine"/>, the due todos follow as usual, and
+    /// the exception is dropped unread. A calendar file that is not iCalendar is its own line as before
+    /// (<c>- Can't read calendar/&lt;file&gt;.</c>) and sets no flag. Never throws for the calendar.
+    /// </summary>
+    public static string Compose(
+        TodoStore todos,
+        CalendarStore calendar,
+        CalendarFeed? feed,
+        DateOnly today,
+        TimeZoneInfo zone,
+        out bool todosUnreadable,
+        out bool calendarUnreadable)
     {
         IReadOnlyList<TodoItem> open = [];
         IReadOnlyList<TodoItem> done = [];
@@ -54,7 +78,7 @@ internal static class Standup
         StringBuilder text = new StringBuilder();
         AppendYesterday(text, today, zone, todosUnreadable, done);
         text.Append('\n');
-        AppendToday(text, calendar, feed, today, todosUnreadable, open);
+        calendarUnreadable = !AppendToday(text, calendar, feed, today, todosUnreadable, open);
         text.Append('\n');
         AppendBlocked(text, todosUnreadable, open);
         return text.ToString();
@@ -108,8 +132,9 @@ internal static class Standup
     }
 
     // Today: the daily note's appointment lines (without "- No appointments."), then the open todos due on or before
-    // today that are not waiting-for todos.
-    private static void AppendToday(
+    // today that are not waiting-for todos. The appointment lines are built apart: when reading the calendar throws,
+    // they are dropped (the exception unread) and CalendarUnreadableLine stands in their place. False then.
+    private static bool AppendToday(
         StringBuilder text,
         CalendarStore calendar,
         CalendarFeed? feed,
@@ -119,9 +144,23 @@ internal static class Standup
     {
         text.Append("Today\n");
         int start = text.Length;
-        CalendarFeedResult result = CurrentView.Fetch(feed);
-        CalendarDay day = calendar.Day(today, CurrentView.FeedEvents(result, calendar.Zone, today));
-        DailyNote.AppendAppointmentLines(text, today, day.Appointments, day.Unreadable, result.Status, result.Reason);
+        bool calendarRead = true;
+        StringBuilder appointments = new StringBuilder();
+        try
+        {
+            CalendarFeedResult result = CurrentView.Fetch(feed);
+            CalendarDay day = calendar.Day(today, CurrentView.FeedEvents(result, calendar.Zone, today));
+            DailyNote.AppendAppointmentLines(
+                appointments, today, day.Appointments, day.Unreadable, result.Status, result.Reason);
+        }
+        catch (Exception)
+        {
+            // Last resort for a parse or feed failure that is not a FormatException: never shown, never read.
+            calendarRead = false;
+            appointments.Clear().Append(CalendarUnreadableLine);
+        }
+
+        text.Append(appointments);
         if (todosUnreadable)
         {
             text.Append(TodosUnreadableLine);
@@ -139,6 +178,8 @@ internal static class Standup
         {
             text.Append("- Nothing planned.\n");
         }
+
+        return calendarRead;
     }
 
     // Blocked: every open waiting-for todo, whatever its due date, in List() order, with its follow-up date.
