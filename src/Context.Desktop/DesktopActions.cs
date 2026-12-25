@@ -1967,8 +1967,10 @@ internal sealed class DesktopActions
 
     /// <summary>
     /// Stores the index paths of the collapsed bullets of the note <paramref name="name"/> (a full name) in
-    /// <c>collapsed-bullets.json</c> (job 587); an empty list removes its entry. The note's file is never written. Done
-    /// with the name; Done/<see cref="ActionReason.Unchanged"/> when the file already held them, nothing written.
+    /// <c>collapsed-bullets.json</c> (job 587); an empty list removes its entry, and the entries of notes that are not in
+    /// the note list are dropped (job 926). The note's file is never written. Done with the name;
+    /// Done/<see cref="ActionReason.Unchanged"/> when the file already held them and nothing was dropped, nothing
+    /// written.
     /// Refused with <see cref="CollapsedMissingText"/> for a note that is not a plain note (a sensitive or missing one)
     /// and with <see cref="CollapsedInvalidText"/> for paths that are not valid; Failed with
     /// <see cref="CollapsedWriteFailedText"/> when the file can't be written or is broken (its bytes are kept). Updates
@@ -2031,7 +2033,8 @@ internal sealed class DesktopActions
             bool changed;
             try
             {
-                changed = collapsedStore.Set(name, normalized);
+                HashSet<string> existing = notes.List().Select(n => n.Name).ToHashSet(StringComparer.Ordinal);
+                changed = collapsedStore.Set(name, normalized, existing);
             }
             catch (Exception)
             {
@@ -2068,6 +2071,24 @@ internal sealed class DesktopActions
             catch (Exception)
             {
                 state.SetOutline(outlineStore.Read());
+            }
+        }
+    }
+
+    // Changes collapsed-bullets.json after a rename, move, merge or delete (on the action's worker thread; job 926); the
+    // in-memory collapse state then follows the file. Never throws; a failed or refused write (a broken file) changes
+    // nothing on disk.
+    private void ChangeCollapsed(Func<CollapsedBulletsStore, IReadOnlyDictionary<string, IReadOnlyList<string>>> step)
+    {
+        lock (collapsedWriteGate)
+        {
+            try
+            {
+                state.ReplaceCollapsed(step(collapsedStore));
+            }
+            catch (Exception)
+            {
+                state.ReplaceCollapsed(collapsedStore.Read());
             }
         }
     }
@@ -4618,6 +4639,7 @@ internal sealed class DesktopActions
                 ChangeRecent(list => RecentNotes.Renamed(list, oldName, renamedName));
                 ChangePinned(list => PinnedNotes.Renamed(list, oldName, renamedName));
                 ChangeOutline(list => OutlineNotes.Renamed(list, oldName, renamedName));
+                ChangeCollapsed(store => store.Renamed(oldName, renamedName));
                 state.MoveDecisionOwners(oldName, renamedName);
             }
 
@@ -4853,6 +4875,7 @@ internal sealed class DesktopActions
             ChangeRecent(list => RecentNotes.Removed(list, mergedName));
             ChangePinned(list => PinnedNotes.Removed(list, mergedName));
             ChangeOutline(list => OutlineNotes.Removed(list, mergedName));
+            ChangeCollapsed(store => store.Removed(mergedName));
             // Job 349: with the source gone its numbers pass to the kept note; new !d markers get numbers.
             NumberWritten(kept.Name);
             return UpdateMergeLinks(plan, merged.Name, kept.Name);
@@ -5515,6 +5538,7 @@ internal sealed class DesktopActions
                 ChangeRecent(list => RecentNotes.Renamed(list, oldName, moved.Name));
                 ChangePinned(list => PinnedNotes.Renamed(list, oldName, moved.Name));
                 ChangeOutline(list => OutlineNotes.Renamed(list, oldName, moved.Name));
+                ChangeCollapsed(store => store.Renamed(oldName, moved.Name));
                 state.MoveDecisionOwners(oldName, moved.Name);
             }
 
@@ -5582,6 +5606,7 @@ internal sealed class DesktopActions
                 ChangeRecent(list => RecentNotes.Removed(list, plain.Name));
                 ChangePinned(list => PinnedNotes.Removed(list, plain.Name));
                 ChangeOutline(list => OutlineNotes.Removed(list, plain.Name));
+                ChangeCollapsed(store => store.Removed(plain.Name));
 
                 return new ActionResult(ActionKind.Done, ActionReason.None, reference.Name);
             }
@@ -5594,6 +5619,7 @@ internal sealed class DesktopActions
                 ChangeRecent(list => RecentNotes.Removed(list, locked.Name));
                 ChangePinned(list => PinnedNotes.Removed(list, locked.Name));
                 ChangeOutline(list => OutlineNotes.Removed(list, locked.Name));
+                ChangeCollapsed(store => store.Removed(locked.Name));
                 if (plainLeft.Count > 0)
                 {
                     // Readable versions from before the note was sealed are still on disk: never a plain Done.
