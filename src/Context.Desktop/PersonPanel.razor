@@ -8,7 +8,8 @@
    Surname, Firstname (People.SurnameFirst) a line above the rows says where its mentions now go, with a button that
    renames the page to Firstname Surname, or merges it into that person's page when one exists (from the snapshot's
    note list, ignoring case); Main can hold it back (Guard: the page has unsaved changes), the user confirms first
-   (DesktopActions.RenameNote or MergeNotes) and Main hears which page it moved to (OnMoved). Apart from the topic
+   (DesktopActions.RenameNote or MergeNotes) and Main hears which page it moved to (OnMoved). Job 947: when the notes
+   a rename's links change in differ from the ones it asked about, it asks again with the new count. Apart from the topic
    and move dialogs' bound handlers it reads only (no download), and reloads whenever the state changes. *@
 
 <section class="person-panel" aria-label="Person">
@@ -175,7 +176,7 @@
     }
     @if (asking is { } move)
     {
-        <ConfirmDialog Question="@(move.Merge ? DesktopActions.MergeQuestion(move.Source, move.Target, move.Count) : DesktopActions.RenameQuestion(move.Source, move.Target, move.Count))"
+        <ConfirmDialog @key="moveAsks" Question="@(move.Merge ? DesktopActions.MergeQuestion(move.Source, move.Target, move.Count) : DesktopActions.RenameQuestion(move.Source, move.Target, move.Count))"
                        ConfirmLabel="@(move.Merge ? "Merge" : "Rename")"
                        Busy="running" OnConfirm="MoveAsked" OnCancel="CloseMoveDialog" />
     }
@@ -192,12 +193,17 @@
     // Job 694: the asked move (rename or merge into Target, the full names) and the id of its line in the status bar.
     private MoveAsk? asking;
     private long moveId;
+    // Counts the move questions shown; the dialog's @key, so a rename asked again is a new dialog with the focus on
+    // Cancel (job 947).
+    private int moveAsks;
 
     // The offer of a Surname, Firstname page: the name its mentions go to, and that person's page when it exists.
     private sealed record MoveOffer(string Name, NoteInfo? Target);
 
-    // A move waiting for its confirmation: Merge into an existing page, else Rename; Count notes' links change.
-    private sealed record MoveAsk(bool Merge, string Target, string Source, string Title, int Count);
+    // A move waiting for its confirmation: Merge into an existing page, else Rename; Count notes' links change. For a
+    // rename, Notes holds those notes' names, which the confirmation passes back (job 947); null for a merge.
+    private sealed record MoveAsk(bool Merge, string Target, string Source, string Title, int Count,
+        IReadOnlyList<string>? Notes);
 
     /// <summary>The person's name: the title of the open person page.</summary>
     [Parameter]
@@ -355,10 +361,12 @@
             }
 
             bool merge = offer.Target is not null;
-            int count = merge
-                ? await State.MergeLinkCount(target, source)
-                : await State.LinkUpdateCount(NoteReference.Stored(source), offer.Name);
-            asking = new MoveAsk(merge, target, source, offer.Name, count);
+            IReadOnlyList<string>? linked = merge
+                ? null
+                : await State.LinkUpdateNotes(NoteReference.Stored(source), offer.Name);
+            int count = linked?.Count ?? await State.MergeLinkCount(target, source);
+            moveAsks++;
+            asking = new MoveAsk(merge, target, source, offer.Name, count, linked);
         }
         finally
         {
@@ -387,12 +395,20 @@
         {
             moved = move.Merge
                 ? await Actions.MergeNotes(move.Target, move.Source, confirmed)
-                : await Actions.RenameNote(NoteReference.Stored(move.Source), move.Title, confirmed);
+                : await Actions.RenameNote(NoteReference.Stored(move.Source), move.Title, confirmed, move.Notes);
         }
         finally
         {
             running = false;
             asking = null;
+        }
+
+        if (!move.Merge && moved is { Reason: ActionReason.LinksChanged, LinkNotes: { } now })
+        {
+            moveAsks++;
+            asking = move with { Count = now.Count, Notes = now };
+            ShowMove(DesktopActions.LinksChangedText, "red");
+            return;
         }
 
         bool done = moved.Kind == ActionKind.Done;

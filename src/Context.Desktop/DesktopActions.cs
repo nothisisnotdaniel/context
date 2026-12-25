@@ -69,6 +69,12 @@ internal enum ActionReason
     /// A merge saved the target, but the source's last version could not be kept, so the source was not removed.
     /// </summary>
     SourceKept,
+
+    /// <summary>
+    /// A confirmed rename's links would change in other notes than the question named (job 947); nothing was written,
+    /// and <see cref="ActionResult.LinkNotes"/> holds the notes it would change now.
+    /// </summary>
+    LinksChanged,
 }
 
 /// <summary>
@@ -137,6 +143,12 @@ internal sealed record ActionResult
 
     /// <summary>When a recurring todo was marked done: the due date of the new todo; <c>null</c> otherwise.</summary>
     public DateOnly? NextDue { get; }
+
+    /// <summary>
+    /// For <see cref="DesktopActions.RenameNote"/> refused with <see cref="ActionReason.LinksChanged"/>: the raw names of
+    /// the notes whose links the rename would change now (the new question's count is their count); else <c>null</c>.
+    /// </summary>
+    public IReadOnlyList<string>? LinkNotes { get; init; }
 
     /// <summary>
     /// For a done <see cref="DesktopActions.DeleteNote"/> or <see cref="DesktopActions.MarkSensitive"/> (#602): the note's
@@ -1059,6 +1071,11 @@ internal sealed class DesktopActions
         return $"Merge {from} into {into}? Its text is added to {into}, links in {NotesText(count)} are updated and {from} stays in its history.";
     }
 
+    /// <summary>
+    /// The text of <see cref="ActionReason.LinksChanged"/>: the links changed between the rename question and Confirm.
+    /// </summary>
+    public const string LinksChangedText = "The links changed since the question. Nothing was renamed.";
+
     /// <summary>The rename question when links in <paramref name="count"/> notes will change.</summary>
     public static string RenameQuestion(string oldName, string newName, int count) =>
         $"Rename {DesktopText.OneLine(oldName)} to {DesktopText.OneLine(newName)}? Links in {NotesText(count)} will be updated.";
@@ -1339,8 +1356,11 @@ internal sealed class DesktopActions
     /// plain notes (<see cref="LinkRenamePlan"/>, <see cref="NoteLinkRewriter"/>). The same name gives
     /// <see cref="ActionReason.Unchanged"/> (done, nothing written, no refresh). When a rewritten link would not read
     /// back, Refused/<see cref="ActionReason.Invalid"/> <see cref="LinksInvalidText"/>; when links in other notes would
-    /// change and <paramref name="confirmed"/> is null, Refused/<see cref="ActionReason.NotConfirmed"/>; both write
-    /// nothing. Otherwise the note is renamed first (a refused or failed rename touches no other note), then every
+    /// change and <paramref name="confirmed"/> is null, Refused/<see cref="ActionReason.NotConfirmed"/>; when
+    /// <paramref name="confirmed"/> and <paramref name="shown"/> (the notes the question counted) are both given and
+    /// the notes whose links would change now are another set (ordinal), Refused/<see cref="ActionReason.LinksChanged"/>
+    /// <see cref="LinksChangedText"/> with those notes in <see cref="ActionResult.LinkNotes"/> (job 947); all three
+    /// write nothing. Without <paramref name="shown"/> no set is checked. Otherwise the note is renamed first (a refused or failed rename touches no other note), then every
     /// affected note is read, rewritten and saved through <see cref="NoteStore.SaveIfUnchanged"/> with the history (its
     /// previous bytes kept as a version), up to <see cref="LinkUpdateTries"/> tries when it changed on disk. Done
     /// texts: <see cref="RenamedText"/>, <see cref="RenamedLinksText"/>, or <see cref="ActionReason.LinksLeft"/> with
@@ -1349,8 +1369,9 @@ internal sealed class DesktopActions
     /// name, a plain note in the same history save as its own links (never counted as a link update), a sensitive one
     /// in memory before it is sealed.
     /// </summary>
-    public Task<ActionResult> RenameNote(NoteReference name, string newTitle, Confirmation? confirmed) =>
-        Run(() => RenameNoteNow(name, newTitle, confirmed));
+    public Task<ActionResult> RenameNote(
+        NoteReference name, string newTitle, Confirmation? confirmed, IReadOnlyCollection<string>? shown = null) =>
+        Run(() => RenameNoteNow(name, newTitle, confirmed, shown));
 
     /// <summary>
     /// Merges the plain note <paramref name="source"/> into the plain note <paramref name="target"/> (job 268): the
@@ -4587,7 +4608,8 @@ internal sealed class DesktopActions
         }
     }
 
-    private ActionResult RenameNoteNow(NoteReference reference, string newTitle, Confirmation? confirmed)
+    private ActionResult RenameNoteNow(
+        NoteReference reference, string newTitle, Confirmation? confirmed, IReadOnlyCollection<string>? shown)
     {
         string title = NoteStore.NormalizeTitle(newTitle);
         string? invalid = NoteStore.ValidateTitle(title);
@@ -4616,6 +4638,12 @@ internal sealed class DesktopActions
             if (plan.Invalid)
             {
                 return Refused(ActionReason.Invalid, LinksInvalidText(plan.OldName, plan.NewName));
+            }
+
+            if (confirmed is not null && shown is not null
+                && !new HashSet<string>(shown, StringComparer.Ordinal).SetEquals(plan.Notes))
+            {
+                return Refused(ActionReason.LinksChanged, LinksChangedText) with { LinkNotes = plan.Notes };
             }
 
             if (plan.Notes.Count > 0 && confirmed is null)
