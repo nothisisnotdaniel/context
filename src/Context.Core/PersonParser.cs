@@ -33,8 +33,10 @@ internal static class PersonParser
     /// <c>Surname, Firstname</c> turned into <c>Firstname Surname</c> (<see cref="Normalize"/>); a name that is empty,
     /// fails <see cref="NoteStore.ValidateTitle"/> (an invisible character too) or holds one of <c>[ &lt; &gt; " | ? *</c>
     /// is no mention. Mentions are
-    /// distinct by <see cref="Key"/> (ignoring case); the first spelling is kept. Lines inside fenced code blocks and
-    /// text inside inline backtick spans are skipped, as in <see cref="TagParser"/>. <c>#[tag]</c> and
+    /// distinct by <see cref="Key"/> (ignoring case); the first spelling is kept. Lines inside fenced code blocks
+    /// (<c>```</c> or <c>~~~</c>) and text inside inline backtick spans are skipped, as in <see cref="TagParser"/>; a
+    /// backtick run that opens a matched code span between <c>@[</c> and that <c>]</c> means no mention (a backtick
+    /// with no match is plain text in the name), as in <see cref="NoteLinkParser"/>. <c>#[tag]</c> and
     /// <c>[[link]]</c> are never mentions.
     /// </summary>
     public static IReadOnlyList<string> Parse(string markdown)
@@ -154,6 +156,9 @@ internal static class PersonParser
         CodeSpans? spans = CodeSpans.For(line);
         int i = 0;
         int nextClose = -1;
+
+        // The first run opening a matched code span at or after the bracket text, found the same way as nextClose.
+        int nextSpan = -1;
         while (i < line.Length)
         {
             char c = line[i];
@@ -178,6 +183,18 @@ internal static class PersonParser
                 {
                     nextClose = line.Length;
                 }
+            }
+
+            if (nextSpan < i + 2)
+            {
+                nextSpan = spans?.NextSpanStart(i + 2, line.Length) ?? line.Length;
+            }
+
+            if (nextClose < line.Length && nextSpan < nextClose)
+            {
+                // A code span opens inside the brackets: no mention; carry on at that span, so it is skipped.
+                i = nextSpan;
+                continue;
             }
 
             if (nextClose < line.Length && (nextClose + 1 >= line.Length || line[nextClose + 1] != '('))

@@ -325,6 +325,18 @@ public sealed class NoteHtmlTests
         Assert.Equal("<p>keep\n<code>#private</code> in code</p>\n<pre><code>#private</code></pre>\n", body);
     }
 
+    // 943 AC-12: shared HTML is unchanged by the ~~~ fence rule: a ~~~ block is drawn as text, so its #private line is
+    // still left out, and after ```` ... ``` (RenderFence closes at ```) a #private line is drawn outside <pre> and left
+    // out too.
+    [Fact]
+    public void Render_LeaveOutPrivate_FollowsRenderFence()
+    {
+        Assert.Equal("<p>keep\n~~~\n~~~</p>\n", Body("keep\n~~~\nsecret #private\n~~~\n"));
+        Assert.Equal(
+            "<pre><code>code</code></pre>\n<p>after</p>\n",
+            Body("````\ncode\n```\nsecret #private\nafter\n"));
+    }
+
     // AC-7: without it the lines stay, with the tag as plain text.
     [Fact]
     public void Render_KeepPrivate_ShowsTagAsText()

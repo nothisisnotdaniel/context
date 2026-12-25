@@ -23,6 +23,8 @@ public sealed class NoteLinkRewriterTests
     [InlineData("[[Plan]] and [[Other]] and [[Plan]]", "[[Project]] and [[Other]] and [[Project]]")]
     [InlineData("`code` [[Plan]] `more`", "`code` [[Project]] `more`")]
     [InlineData("```\n[[Plan]]\n```\n[[Plan]]\n", "```\n[[Plan]]\n```\n[[Project]]\n")]
+    [InlineData("~~~\n[[Plan]]\n~~~\n[[Plan]]\n", "~~~\n[[Plan]]\n~~~\n[[Project]]\n")]
+    [InlineData("~~~~\n[[Plan]]\n~~~\n[[Plan]]\n```\n~~~~\n[[Plan]]\n", "~~~~\n[[Plan]]\n~~~\n[[Plan]]\n```\n~~~~\n[[Project]]\n")]
     public void Rewrite_RenamedNote(string text, string expected)
     {
         Assert.Equal(expected, NoteLinkRewriter.Rewrite(text, new NameLookup(Names), "Plan", "Project"));

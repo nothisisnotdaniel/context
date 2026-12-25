@@ -58,7 +58,7 @@ downloads the feed. `today_calendar` uses the day the server started on.
 ## Privacy
 
 - A note is private when `TagParser.Parse` of its text holds `private` (so one `#private` outside a code block
-  makes the whole note private). Nothing of a private note leaves: no search hit, no `read_note` (it answers
+  (```` ``` ```` or `~~~`) makes the whole note private). Nothing of a private note leaves: no search hit, no `read_note` (it answers
   `No such note.`, the same as an unknown name), no note todo, no `work_item` note or person.
 - A line is private when `TagParser.LineHasTag(line, "private")` holds, inside a fenced code block too (which
   `TagParser.Parse` skips). Such a line is left out of `read_note`, never a search hit (a note whose only hits are

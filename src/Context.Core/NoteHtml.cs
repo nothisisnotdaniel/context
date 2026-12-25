@@ -105,15 +105,26 @@ internal static class NoteHtml
 
     private static List<string> Lines(string text) => text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
 
-    // Drops every line outside a fence on which TagParser finds #private; fence lines and fenced lines stay.
+    // Drops every line outside a fence on which TagParser finds #private; fence lines and fenced lines stay. The fences
+    // are this file's own (IsFence, a toggle on every ``` line), so the lines kept as fenced are exactly the ones
+    // RenderFence draws in <pre>, never the shared rule of TagParser.LinesOutsideFences (~~~ blocks, longer closers):
+    // a ~~~ block is drawn as plain text here, so its #private lines must go.
     private static string LeaveOutPrivate(string text)
     {
         HashSet<int> dropped = [];
-        foreach ((int number, string line) in TagParser.NumberedLinesOutsideFences(text))
+        bool inFence = false;
+        List<string> lines = Lines(text);
+        for (int i = 0; i < lines.Count; i++)
         {
-            if (TagParser.LineHasTag(line, PrivateTag))
+            if (IsFence(lines[i]))
             {
-                dropped.Add(number);
+                inFence = !inFence;
+                continue;
+            }
+
+            if (!inFence && TagParser.LineHasTag(lines[i], PrivateTag))
+            {
+                dropped.Add(i + 1);
             }
         }
 
@@ -122,8 +133,8 @@ internal static class NoteHtml
             return text;
         }
 
-        string[] lines = text.Split('\n');
-        return string.Join('\n', lines.Where((_, i) => !dropped.Contains(i + 1)));
+        string[] rawLines = text.Split('\n');
+        return string.Join('\n', rawLines.Where((_, i) => !dropped.Contains(i + 1)));
     }
 
     private static bool IsFence(string line) => line.TrimStart().StartsWith(Fence, StringComparison.Ordinal);

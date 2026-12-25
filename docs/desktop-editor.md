@@ -80,6 +80,25 @@ nothing (job 937): on a focused chip `opensChip` is false for `event.repeat`, an
 still handles the key but opens nothing while `editor.lastRepeat` (set by every keydown) is true; `chipKeyJson`'s
 optional fifth argument `repeat` stands in for it.
 
+## Casing and code spans in tags, links and mentions
+
+Job 943: `markdown.js`'s `lowerInvariant(text)` (also on `ContextEditor` for the Jint tests) lower-cases the way C#'s
+`ToLowerInvariant` does: each code point on its own, `String.fromCodePoint(cp).toLowerCase()` when that gives exactly
+one code point, else the code point unchanged (so U+0130 stays U+0130, and U+10400 gives U+10428). `normalizeBracket`,
+`tagRule`, the typed-tag input rule in `view.js` and `inlineNodes`' link and mention dedupe use it, so the editor keeps
+the same tag and the same spelling of a person as the index. `EditorBundleTests` checks it against
+`char.ToLowerInvariant` for every BMP code point; a web view with newer Unicode data than .NET (Node's ICU differs at
+U+A7DD, U+A7E2, U+AB6C, U+AB6D) can still differ for those few letters.
+
+`codeSpans(line)` mirrors Core's `CodeSpans`: the start of every backtick run that has a later run of the same length
+on the line (an unmatched run is plain text). `noteLinkRule`, `mentionRule` and the `#[..]` branch of `tagRule` find
+the current line of `state.src` and give no chip when such a run starts inside the brackets, as `NoteLinkParser`,
+`PersonParser` and `TagParser` do: ``[[a `b]] c` ``, ``@[a `b] c` `` and ``#[a `b] c` `` are code, while
+``[[a `b]]`` and ``@[a `b]`` alone keep the backtick in the target or name. Fences need no editor code: markdown-it's
+CommonMark fences already skip `~~~` blocks and close only on a run at least as long, as Core does since job 943;
+`decisions.js`'s `linesOutsideFences` (the mirror of `TagParser.IndexedLinesOutsideFences` for references and the
+folder line) follows the same rule. The fixture `RoundTrip/lossless/code-in-inline.md` holds these cases for `InlineNodes_MatchCoreParsers`.
+
 ## Outline notes
 
 Outline notes (job 584): `mount(element, markdown, dotnet, images, name, outline)` opens a note in outline mode when

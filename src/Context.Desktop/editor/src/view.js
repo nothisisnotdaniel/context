@@ -14,7 +14,7 @@ import { schema, taskClass } from "./schema.js";
 import { smartPaste, linkMeta, linkTextMeta, linkTitleTransaction, webLinkContent, pastedImages } from "./paste.js";
 import { codeBlockView, mermaidEditing, isMermaidFence } from "./mermaid.js";
 import { tokens, firstWord, languageOptions, withLanguage } from "./highlight.js";
-import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite, textblockLines } from "./markdown.js";
+import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite, textblockLines, lowerInvariant } from "./markdown.js";
 import { Token, readEdits, applySet, hasFolderLine, withFolderLine, decisionReferences as decisionReferencesText, leadingMarker, label, parseReference, referenceAt, referenceMayStart, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs, isPrefix } from "./decisions.js";
 import { readGlossary, bucketTerms, matchTerms } from "./glossary.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText, readMoves } from "./todomove.js";
@@ -337,7 +337,7 @@ function rules(outline = false) {
     if (inCode(state, from) || raw.length - 1 > 50) {
       return null;
     }
-    const node = schema.nodes.tag.create({ raw, tag: raw.slice(1).toLowerCase() });
+    const node = schema.nodes.tag.create({ raw, tag: lowerInvariant(raw.slice(1)) });
     return state.tr.replaceWith(from, end, [node, schema.text(match[3])]);
   });
   const linkRule = new InputRule(/\[\[([^\[\]\n]+)\]\]$/, (state, match, start, end) => {

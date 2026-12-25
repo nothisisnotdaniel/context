@@ -1,5 +1,5 @@
 // The bundle's entry: everything the page and the tests use hangs off globalThis.ContextEditor.
-import { roundTrip, isLossless, inlineNodes, docJson, webHref, splitTitle, outline, attributeRows, editAttributes, attributeSplit, isOutlineBody } from "./markdown.js";
+import { roundTrip, isLossless, inlineNodes, docJson, lowerInvariant, webHref, splitTitle, outline, attributeRows, editAttributes, attributeSplit, isOutlineBody } from "./markdown.js";
 import { chipDom, headingDom } from "./schema.js";
 import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, scrollToLine, lineBlockText, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, isDrawingSrc, imageViewTest, imageKeyJson, removedImageJson, removeImage, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves, chipKeyJson, clickedChipJson, escapeStoppedJson, inlineCodeCopiesJson, inlineCodeTabJson, selectedText, selectedTextFor, tablePreviewJson, tableKeyJson, tableWidgetTest } from "./view.js";
 import { tableRows } from "./table.js";
@@ -53,6 +53,8 @@ globalThis.ContextEditor = Object.freeze({
   isLossless,
   inlineNodes,
   docJson,
+  // Job 943: C#'s ToLowerInvariant per code point, used for tags, links and mentions.
+  lowerInvariant,
   splitTitle,
   outline,
   attributeRows,

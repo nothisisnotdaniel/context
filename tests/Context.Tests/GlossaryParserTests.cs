@@ -55,6 +55,15 @@ public sealed class GlossaryParserTests
         Assert.Equal((3, "Sdk", "kit"), (line.Line, line.Term, line.Meaning));
     }
 
+    // 943 AC-9: a ~~~ block hides glossary lines too; the line after it keeps its own line number.
+    [Fact]
+    public void Parse_SkipsTildeFences()
+    {
+        GlossaryLine line = Assert.Single(GlossaryParser.Parse("~~~\nAPI:: in code\n```\n~~~\nSdk:: kit\n"));
+
+        Assert.Equal((4, "Sdk", "kit"), (line.Line, line.Term, line.Meaning));
+    }
+
     // 380 AC-1: within a note, lines are distinct by term and meaning, both ignoring case; the first spelling stays.
     [Fact]
     public void Parse_DistinctByTermAndMeaning_IgnoringCase_FirstKept()

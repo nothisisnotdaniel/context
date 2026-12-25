@@ -41,6 +41,13 @@ public sealed class AttributeParserTests
         Assert.Equal("role=a | kind=b", Describe(AttributeParser.Parse(text)));
     }
 
+    // 943 AC-9: a ~~~ block hides attributes too; a ``` line inside does not close it.
+    [Fact]
+    public void Parse_SkipsTildeFences()
+    {
+        Assert.Equal("kind=b", Describe(AttributeParser.Parse("~~~\nx:: y\n```\nz:: w\n~~~\nkind:: b\n")));
+    }
+
     // AC-1: the key is at most 50 chars, the value 1-400 chars after collapsing.
     [Fact]
     public void Parse_Lengths()

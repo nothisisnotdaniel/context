@@ -86,6 +86,25 @@ public sealed class NoteLinkParserTests
         Assert.Equal(["a"], NoteLinkParser.Parse("` [[a]]"));
     }
 
+    // 943 AC-1, AC-8: a ~~~ block hides links too, closed only by a ~~~ line at least as long; FindSpans agrees.
+    [Theory]
+    [InlineData("~~~\n[[in]]\n```\n[[in2]]\n~~~\n[[out]]")]
+    [InlineData("~~~~\n[[in]]\n~~~\n[[in2]]\n~~~~\n[[out]]")]
+    [InlineData("````\n[[in]]\n```js\n[[in2]]\n````\n[[out]]")]
+    public void Parse_SkipsTildeFences(string markdown)
+    {
+        Assert.Equal(["out"], NoteLinkParser.Parse(markdown));
+        Assert.Equal([6], NoteLinkParser.FindSpans(markdown).Select(s => s.Line));
+    }
+
+    // 943 AC-5, AC-10: [[a `b]] c` is no link (job 163); "[[a `b]]" alone is the link "a `b".
+    [Fact]
+    public void Parse_LinkRunsIntoCode_NoLink_UnmatchedIsText()
+    {
+        Assert.Empty(NoteLinkParser.Parse("[[a `b]] c`"));
+        Assert.Equal(["a `b"], NoteLinkParser.Parse("[[a `b]]"));
+    }
+
     // AC-2: links and tags never mix.
     [Fact]
     public void Parse_TagsAndLinksStaySeparate()

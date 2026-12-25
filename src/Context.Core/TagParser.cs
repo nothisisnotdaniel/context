@@ -6,16 +6,16 @@ internal static class TagParser
     /// <summary>The longest tag name (without the <c>#</c>). A longer run is not a tag at all.</summary>
     public const int MaxTagLength = 50;
 
-    private const string Fence = "```";
-
     /// <summary>
     /// The distinct tags in <paramref name="markdown"/>, lower-cased (invariant), in order of first
     /// appearance. A tag is <c>#</c> at the start of a line or after whitespace, then a letter
     /// (<see cref="char.IsLetter(char)"/>), then letters, digits, <c>-</c> or <c>_</c>; it ends at the
     /// first other character. Names longer than <see cref="MaxTagLength"/> are not tags. Lines inside
-    /// fenced code blocks (between <c>```</c> lines) and text inside inline backtick spans are skipped.
-    /// A bracket tag is <c>#[</c> at the start of a line or after whitespace, then text up to the first
-    /// <c>]</c> on the same line (not directly followed by <c>(</c>); see <see cref="NormalizeBracket"/>.
+    /// fenced code blocks (<c>```</c> or <c>~~~</c>, see <see cref="IndexedLinesOutsideFences"/>) and text inside inline
+    /// backtick spans are skipped. A bracket tag is <c>#[</c> at the start of a line or after whitespace, then text up
+    /// to the first <c>]</c> on the same line (not directly followed by <c>(</c>); see <see cref="NormalizeBracket"/>.
+    /// A backtick run that opens a matched code span between <c>#[</c> and that <c>]</c> means no bracket tag (a
+    /// backtick with no match is plain text), as in <see cref="NoteLinkParser"/>.
     /// Both forms give the same tag: <c>#work</c> and <c>#[Work]</c> are one tag.
     /// </summary>
     public static IReadOnlyList<string> Parse(string markdown)
@@ -32,7 +32,8 @@ internal static class TagParser
 
     /// <summary>
     /// The lines of <paramref name="markdown"/> (split on <c>\n</c>, trailing <c>\r</c> removed) that are not
-    /// inside a fenced code block. The <c>```</c> fence lines themselves are left out too. Shared with
+    /// inside a fenced code block (see <see cref="IndexedLinesOutsideFences"/>). The fence lines themselves are left out
+    /// too. Shared with
     /// <see cref="NoteLinkParser"/>.
     /// </summary>
     internal static IEnumerable<string> LinesOutsideFences(string markdown) =>
@@ -48,10 +49,15 @@ internal static class TagParser
     /// <summary>
     /// The lines of <see cref="NumberedLinesOutsideFences"/>, each also with the index in <paramref name="markdown"/> of
     /// its first character, so a position in the line maps back to the text. Used by <see cref="NoteLinkParser.FindSpans"/>.
+    /// A fence opens on a line whose start, after leading whitespace, is a run of 3 or more <c>`</c> or 3 or more
+    /// <c>~</c> (an info string may follow), and closes only on a line whose trimmed text is a run of that same
+    /// character at least as long as the opener: <c>````</c> is not closed by <c>```</c>, and <c>```</c> or
+    /// <c>```js</c> inside a <c>~~~</c> block is fenced text. A fence that is never closed runs to the end.
     /// </summary>
     internal static IEnumerable<(int Number, int Start, string Line)> IndexedLinesOutsideFences(string markdown)
     {
-        bool inFence = false;
+        char fence = '\0';
+        int fenceLength = 0;
         int number = 0;
         int start = 0;
         foreach (string rawLine in markdown.Split('\n'))
@@ -60,19 +66,56 @@ internal static class TagParser
             int lineStart = start;
             start += rawLine.Length + 1;
             string line = rawLine.TrimEnd('\r');
-            if (line.TrimStart().StartsWith(Fence, StringComparison.Ordinal))
+            if (fenceLength > 0)
             {
-                inFence = !inFence;
+                if (IsFenceClose(line, fence, fenceLength))
+                {
+                    fenceLength = 0;
+                }
+
                 continue;
             }
 
-            if (inFence)
+            if (FenceOpen(line, out fence, out fenceLength))
             {
                 continue;
             }
 
             yield return (number, lineStart, line);
         }
+    }
+
+    // True when the line, after leading whitespace, starts with 3 or more '`' or 3 or more '~': the character and the
+    // run's length.
+    private static bool FenceOpen(string line, out char fence, out int length)
+    {
+        string trimmed = line.TrimStart();
+        fence = trimmed.Length > 0 ? trimmed[0] : '\0';
+        length = 0;
+        if (fence is not ('`' or '~'))
+        {
+            return false;
+        }
+
+        while (length < trimmed.Length && trimmed[length] == fence)
+        {
+            length++;
+        }
+
+        if (length < 3)
+        {
+            length = 0;
+            return false;
+        }
+
+        return true;
+    }
+
+    // True when the trimmed line is only the fence character, a run at least as long as the opener.
+    private static bool IsFenceClose(string line, char fence, int length)
+    {
+        string trimmed = line.Trim();
+        return trimmed.Length >= length && trimmed.All(c => c == fence);
     }
 
     private static void ParseLine(string line, List<string> tags, HashSet<string> seen) =>
@@ -99,6 +142,9 @@ internal static class TagParser
         CodeSpans? spans = CodeSpans.For(line);
         int i = 0;
         int nextClose = -1;
+
+        // The first run opening a matched code span at or after the bracket text, found the same way as nextClose.
+        int nextSpan = -1;
         while (i < line.Length)
         {
             char c = line[i];
@@ -119,6 +165,18 @@ internal static class TagParser
                     {
                         nextClose = line.Length;
                     }
+                }
+
+                if (nextSpan < i + 2)
+                {
+                    nextSpan = spans?.NextSpanStart(i + 2, line.Length) ?? line.Length;
+                }
+
+                if (nextClose < line.Length && nextSpan < nextClose)
+                {
+                    // A code span opens inside the brackets: no tag; carry on at that span, so it is skipped.
+                    i = nextSpan;
+                    continue;
                 }
 
                 if (nextClose < line.Length && (nextClose + 1 >= line.Length || line[nextClose + 1] != '('))

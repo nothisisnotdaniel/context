@@ -1,5 +1,7 @@
 // Markdown <-> document. markdown-it in CommonMark mode with raw HTML off and ~~strikethrough~~ on, plus three inline
-// rules that mirror the C# TagParser, NoteLinkParser and PersonParser. The serializer writes the house style (- bullets,
+// rules that mirror the C# TagParser, NoteLinkParser and PersonParser: a [[..]], @[..] or #[..] whose text runs into a
+// matched code span on its line (codeSpans, as Core's CodeSpans) is none, and tags, links and mentions are lower-cased
+// with lowerInvariant, as C#'s ToLowerInvariant (job 943). The serializer writes the house style (- bullets,
 // * emphasis, ** strong, ~~ strikethrough, ``` fences)
 // and never escapes text (job 290): what the user typed is what the file gets. The parser keeps a backslash escape
 // (\*) and an entity (&amp;) as their source characters in the text, so a note that holds them comes back byte for byte.
@@ -115,6 +117,65 @@ export function normalizePerson(text) {
   return ReservedNames.has(stem.toUpperCase()) ? null : out;
 }
 
+// C#'s string.ToLowerInvariant: each code point lower-cased on its own (no context such as a final sigma), and kept
+// as it is when the engine's mapping gives more or fewer than one code point (U+0130 gives "i" plus a dot in JS, but
+// stays U+0130 in .NET). Astral letters map as in .NET (U+10400 gives U+10428).
+export function lowerInvariant(text) {
+  if (/^[\x00-\x7f]*$/.test(text)) {
+    return text.toLowerCase();
+  }
+  let out = "";
+  for (const c of text) {
+    const lower = c.toLowerCase();
+    const one = lower.length === (lower.codePointAt(0) > 0xffff ? 2 : 1);
+    out += one ? lower : c;
+  }
+  return out;
+}
+
+// Core's CodeSpans for one line: the start of every backtick run that has a later run of the same length on the line,
+// in order (a run with no such match is plain text). The last line asked for is kept, so a line full of "[[" is
+// scanned once.
+let spanCache = { line: null, starts: [] };
+export function codeSpans(line) {
+  if (spanCache.line === line) {
+    return spanCache.starts;
+  }
+  const runs = [];
+  const lastOfLength = new Map();
+  let i = line.indexOf("`");
+  while (i >= 0) {
+    let end = i;
+    while (end < line.length && line[end] === "`") {
+      end++;
+    }
+    const run = { start: i, matched: false };
+    const previous = lastOfLength.get(end - i);
+    if (previous !== undefined) {
+      previous.matched = true;
+    }
+    lastOfLength.set(end - i, run);
+    runs.push(run);
+    i = end < line.length ? line.indexOf("`", end) : -1;
+  }
+  const starts = runs.filter(r => r.matched).map(r => r.start);
+  spanCache = { line, starts };
+  return starts;
+}
+
+// True when a run opening a matched code span starts in src[from..to), on the line of state.src that holds from: the
+// bracket text runs into code, so it is no link, mention or bracket tag (NoteLinkParser since job 163, job 943).
+function runsIntoCode(src, from, to) {
+  const tick = src.indexOf("`", from);
+  if (tick < 0 || tick >= to) {
+    return false;
+  }
+  const lineStart = src.lastIndexOf("\n", from - 1) + 1;
+  const newline = src.indexOf("\n", from);
+  const line = src.slice(lineStart, newline < 0 ? src.length : newline);
+  return codeSpans(line).some(s => s + lineStart >= from && s + lineStart < to);
+}
+
 // TagParser.NormalizeBracket: trimmed, whitespace runs become one space, a letter first, then tag chars or spaces,
 // at most 50 chars, lower-cased; null when it is not a tag.
 export function normalizeBracket(text) {
@@ -137,7 +198,7 @@ export function normalizeBracket(text) {
       return null;
     }
   }
-  return out.length === 0 ? null : out.toLowerCase();
+  return out.length === 0 ? null : lowerInvariant(out);
 }
 
 // #tag and #[tag with spaces], as in TagParser: '#' at the start of a line or after whitespace.
@@ -156,7 +217,7 @@ function tagRule(state, silent) {
     while (close < max && src[close] !== "]" && src[close] !== "\n") {
       close++;
     }
-    if (close >= max || src[close] !== "]" || src[close + 1] === "(") {
+    if (close >= max || src[close] !== "]" || src[close + 1] === "(" || runsIntoCode(src, pos + 2, close)) {
       return false;
     }
     const name = normalizeBracket(src.slice(pos + 2, close));
@@ -184,14 +245,14 @@ function tagRule(state, silent) {
   if (!silent) {
     const token = state.push("tag", "", 0);
     token.content = src.slice(pos, end);
-    token.meta = { tag: src.slice(pos + 1, end).toLowerCase() };
+    token.meta = { tag: lowerInvariant(src.slice(pos + 1, end)) };
   }
   state.pos = end;
   return true;
 }
 
 // @[Person name], as in PersonParser: '@' at the start of a line or after whitespace, then '[', text up to the first
-// ']' on the line, not followed by '('.
+// ']' on the line, not followed by '(' and not running into a code span.
 function mentionRule(state, silent) {
   const src = state.src;
   const pos = state.pos;
@@ -206,7 +267,7 @@ function mentionRule(state, silent) {
   while (close < max && src[close] !== "]" && src[close] !== "\n") {
     close++;
   }
-  if (close >= max || src[close] !== "]" || src[close + 1] === "(") {
+  if (close >= max || src[close] !== "]" || src[close + 1] === "(" || runsIntoCode(src, pos + 2, close)) {
     return false;
   }
   const name = normalizePerson(src.slice(pos + 2, close));
@@ -222,7 +283,8 @@ function mentionRule(state, silent) {
   return true;
 }
 
-// [[Note]], as in NoteLinkParser: text with no '[' up to the first ']' on the line, then "]]"; never after '#' or '@'.
+// [[Note]], as in NoteLinkParser: text with no '[' up to the first ']' on the line, then "]]", not running into a code
+// span; never after '#' or '@'.
 function noteLinkRule(state, silent) {
   const src = state.src;
   const pos = state.pos;
@@ -234,7 +296,7 @@ function noteLinkRule(state, silent) {
   while (close < max && src[close] !== "]" && src[close] !== "[" && src[close] !== "\n") {
     close++;
   }
-  if (close + 1 >= max || src[close] !== "]" || src[close + 1] !== "]") {
+  if (close + 1 >= max || src[close] !== "]" || src[close + 1] !== "]" || runsIntoCode(src, pos + 2, close)) {
     return false;
   }
   const target = src.slice(pos + 2, close).trim();
@@ -1070,11 +1132,11 @@ export function inlineNodes(markdown) {
   parse(markdown).descendants(node => {
     if (node.type.name === "tag" && !tags.includes(node.attrs.tag)) {
       tags.push(node.attrs.tag);
-    } else if (node.type.name === "noteLink" && !seenLinks.has(node.attrs.target.toLowerCase())) {
-      seenLinks.add(node.attrs.target.toLowerCase());
+    } else if (node.type.name === "noteLink" && !seenLinks.has(lowerInvariant(node.attrs.target))) {
+      seenLinks.add(lowerInvariant(node.attrs.target));
       links.push(node.attrs.target);
-    } else if (node.type.name === "mention" && !seenMentions.has(node.attrs.name.toLowerCase())) {
-      seenMentions.add(node.attrs.name.toLowerCase());
+    } else if (node.type.name === "mention" && !seenMentions.has(lowerInvariant(node.attrs.name))) {
+      seenMentions.add(lowerInvariant(node.attrs.name));
       mentions.push(node.attrs.name);
     }
     return true;
