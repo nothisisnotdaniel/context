@@ -19,7 +19,9 @@ internal sealed class NotRegularFileException : IOException
 /// <summary>
 /// The one open for the log and lock files (job 920): <c>.logs/update.log</c>, the crash <c>session</c> file,
 /// <c>.desktop/running.lock</c> and <c>.todos.lock</c>, and for the import reads (job 927): the source file, its images
-/// and the LogSeq pages and assets (<c>NoteStore.ReadImport</c>, <c>NoteStore.ReadImportImage</c>). Off Windows it
+/// and the LogSeq pages and assets (<c>NoteStore.ReadImport</c>, <c>NoteStore.ReadImportImage</c>). Its type check
+/// alone (<see cref="IsRegularPath"/>, job 939) is how the desktop's <c>Open in default editor</c> tells a regular
+/// note, empty ones too, from a FIFO or device off Windows. Off Windows it
 /// opens with libc <c>open</c> and <c>O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC</c> (never <c>O_TRUNC</c>), so a
 /// link is refused and a FIFO or device never blocks, then checks on that open descriptor that it is a regular file
 /// and refuses anything else with <see cref="NotRegularFileException"/> (the descriptor is closed first). It then takes
@@ -58,6 +60,46 @@ internal static class RegularFile
         return OperatingSystem.IsWindows()
             ? OpenWindows(path, mode, access, share)
             : OpenUnix(path, mode, access, share, createMode ?? DefaultCreateMode);
+    }
+
+    /// <summary>
+    /// True when <paramref name="path"/> is a regular file (job 939), false for a FIFO, a device node, a socket, a
+    /// folder or a link. Off Windows it opens the path read-only with the same no-follow, non-blocking open as
+    /// <see cref="Open"/> (no create, no truncate), checks the type on that descriptor and closes it again; it takes
+    /// no lock. Any other open error throws what <see cref="Open"/> throws for <see cref="FileMode.Open"/>, such as
+    /// <see cref="FileNotFoundException"/>. Throws <see cref="PlatformNotSupportedException"/> on Windows.
+    /// </summary>
+    internal static bool IsRegularPath(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            throw new PlatformNotSupportedException();
+        }
+
+        Flags flags = Flags.Current();
+        int open = flags.NoFollow | flags.NonBlock | flags.NoTerminal | flags.CloseOnExec;
+        int fd;
+        int error;
+        do
+        {
+            fd = OpenPath(path, open, 0);
+            error = fd == -1 ? Marshal.GetLastPInvokeError() : 0;
+        }
+        while (fd == -1 && error == flags.Interrupted);
+
+        if (fd == -1)
+        {
+            Exception failure = OpenError(path, FileMode.Open, error, flags);
+            if (failure is NotRegularFileException)
+            {
+                return false;
+            }
+
+            throw failure;
+        }
+
+        using SafeFileHandle handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+        return IsRegular(handle);
     }
 
     // Windows: .NET's open, with the path checked for a reparse point before and the handle checked after.

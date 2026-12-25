@@ -294,4 +294,103 @@ public sealed class RegularFileTests : IDisposable
             Assert.Equal(PrivateFile.FileBits, File.GetUnixFileMode(path));
         }
     }
+
+    // Job 939: IsRegularPath on a worker, bounded by Wait (a FIFO or device must never block it).
+    private static async Task<bool> Checking(string path) =>
+        await Task.Run(() => RegularFile.IsRegularPath(path)).WaitAsync(Wait);
+
+    // Job 939 AC-6: after the check no descriptor or lock is left; an exclusive open succeeds at once.
+    private static void AssertFree(string path)
+    {
+        using FileStream stream = RegularFile.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, null);
+    }
+
+    // Job 939 AC-6: an empty and a non-empty regular file are regular.
+    [Theory]
+    [InlineData("")]
+    [InlineData("text")]
+    public async Task IsRegularPath_RegularFile_TrueAndLeavesItFree(string text)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string path = Path.Combine(folder, "note.md");
+        File.WriteAllText(path, text);
+
+        Assert.True(await Checking(path));
+
+        AssertFree(path);
+        Assert.Equal(text, File.ReadAllText(path));
+    }
+
+    // Job 939 AC-6: a FIFO is no regular file, the check returns without blocking and the FIFO stays a FIFO.
+    [Fact]
+    public async Task IsRegularPath_Fifo_FalseWithoutBlocking()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string fifo = Path.Combine(folder, "pipe.md");
+        SpecialFiles.MakeFifo(fifo);
+
+        Assert.False(await Checking(fifo));
+
+        Assert.True(SpecialFiles.IsFifo(fifo));
+        Assert.Single(Directory.GetFileSystemEntries(folder));
+    }
+
+    // Job 939 AC-6: a link to a regular file is never followed.
+    [Fact]
+    public async Task IsRegularPath_SymlinkToRegularFile_False()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string target = Path.Combine(folder, "target.md");
+        File.WriteAllText(target, "kept");
+        string link = Path.Combine(folder, "link.md");
+        File.CreateSymbolicLink(link, target);
+
+        Assert.False(await Checking(link));
+
+        Assert.Equal("kept", File.ReadAllText(target));
+        AssertFree(target);
+    }
+
+    // Job 939 AC-6: a folder and a device node are no regular files.
+    [Fact]
+    public async Task IsRegularPath_FolderAndDevice_False()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string sub = Path.Combine(folder, "sub.md");
+        Directory.CreateDirectory(sub);
+
+        Assert.False(await Checking(sub));
+        Assert.False(await Checking("/dev/null"));
+    }
+
+    // Job 939 AC-6: a missing path throws what Open throws for FileMode.Open, and nothing is created.
+    [Fact]
+    public async Task IsRegularPath_Missing_ThrowsFileNotFound()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string path = Path.Combine(folder, "missing.md");
+
+        await Assert.ThrowsAsync<FileNotFoundException>(() => Checking(path));
+        Assert.False(File.Exists(path));
+    }
 }
