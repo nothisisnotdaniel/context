@@ -197,6 +197,31 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(expected, bundle.Json($"JSON.parse(ContextEditor.changedCodeBlocksJson({Js(markdown)}, {Js(typed)}))"));
     }
 
+    // 969: a note with three top-level code blocks for the splice cases below.
+    private const string ThreeBlocks = "```\na\n```\n\n```\nb\n```\n\n```\nc\n```";
+
+    // 969 AC-1, AC-2, AC-5, AC-6: inserting or deleting a block early in the note re-highlights only the blocks
+    // between the unchanged ones at the start and the end, not every later block.
+    [Theory]
+    [InlineData(0, 0, "```js\nx\n```", "[0]")]
+    [InlineData(0, 1, "", "[]")]
+    [InlineData(0, 0, "```\na\n```", "[0]")]
+    [InlineData(2, 0, "```js\nx\n```", "[2]")]
+    [InlineData(1, 1, "```js\nx\n```", "[1]")]
+    [InlineData(2, 1, "", "[]")]
+    [InlineData(0, 0, "p", "[]")]
+    public void ChangedCodeBlocks_SpliceInThreeBlocks_OnlyTheNewOnes(int index, int deleteCount, string insert, string expected)
+    {
+        Assert.Equal(expected, Splice(ThreeBlocks, index, deleteCount, insert));
+    }
+
+    // 969 AC-7: a copy appended after the only block is reported; the prefix and suffix never overlap.
+    [Fact]
+    public void ChangedCodeBlocks_AppendedCopyOfTheOnlyBlock_IsChanged()
+    {
+        Assert.Equal("[1]", Splice("```\na\n```", 1, 0, "```\na\n```"));
+    }
+
     // AC-7: the language fixture comes back byte for byte (highlighting never touches the document).
     [Fact]
     public void CodeLanguagesFixture_RoundTrips()
@@ -756,6 +781,11 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
             Assert.True(from >= end && to > from && to <= length, $"{from}-{to} after {end}");
             end = to;
         }
+    }
+
+    private string Splice(string markdown, int index, int deleteCount, string insert)
+    {
+        return bundle.Json($"JSON.parse(ContextEditor.changedCodeBlocksSpliceJson({Js(markdown)}, {index}, {deleteCount}, {Js(insert)}))");
     }
 
     private static string Js(string text) => JsonSerializer.Serialize(text);
