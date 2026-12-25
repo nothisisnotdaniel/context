@@ -54,6 +54,13 @@ internal sealed class CalendarStore
     public TimeZoneInfo Zone => local;
 
     /// <summary>
+    /// Test hook (job 958): runs in <see cref="Read"/> before each file's parse, outside its
+    /// <see cref="FormatException"/> catch, so a test can make the parse throw something else; <c>null</c> in
+    /// production.
+    /// </summary>
+    internal Action? BeforeParse { get; init; }
+
+    /// <summary>
     /// Returns the events whose local span overlaps <paramref name="day"/> (<c>[day 00:00, day+1 00:00)</c>),
     /// plus zero-length events that start on it, and the names of the files that couldn't be read
     /// (I/O or access errors, not iCalendar, or over <see cref="MaxFileBytes"/>).
@@ -124,6 +131,7 @@ internal sealed class CalendarStore
                 continue;
             }
 
+            BeforeParse?.Invoke();
             try
             {
                 foreach (Appointment appointment in parse(text))

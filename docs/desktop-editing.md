@@ -240,14 +240,21 @@ note" rule now holds per form. Notes written before job 584 stay prose and are n
 **Day's end** (job 171, Core `DayEnd.cs`; job 632 dropped the time tracking part): `DayEnd(notes, todos, calendar,
 feed)` never writes a `## Worked` section; one that a note already has stays as it is.
 `RefreshStandup(D, zone)` (job 265) replaces or adds D's `## Standup` section (`## Standup\n\n` + `Standup.Compose`)
-(creating the daily note through `DailyNote.Ensure`; never for a sensitive D). **Standup:**
-`Standup.Compose(todos, calendar, feed, today, zone[, out todosUnreadable])` (Core, read only) gives `Yesterday (<last
+(creating the daily note through `DailyNote.Ensure`; never for a sensitive D). It never throws: a last-resort catch
+gives `WriteFailed` (D's name, not changed), for example when the calendar throws while a missing note is composed
+(job 958). **Standup:**
+`Standup.Compose(todos, calendar, feed, today, zone[, out todosUnreadable[, out calendarUnreadable]])` (Core, read
+only) gives `Yesterday (<last
 workday>)` (`Standup.LastWorkday`: the latest Monday to Friday before today; `- Done: <text>` for todos done (local
 date in zone) from that day to yesterday, oldest first; else `- Nothing logged.`), `Today` (the daily
 note's appointment lines via `DailyNote.AppendAppointmentLines` without `- No appointments.`, then the due
 non-waiting todos as in `## Todos`; else `- Nothing planned.`) and `Blocked` (every open waiting-for todo, `- Person:
 Rest (follow up yyyy-MM-dd)`, `- Person (follow up …)` when there is no rest; else `- Nothing blocked.`), blank lines
-between blocks; a bad `todos.json` puts `- Can't read todos.json.` in place of each block's todo lines.
+between blocks; a bad `todos.json` puts `- Can't read todos.json.` in place of each block's todo lines. The
+appointment lines are built apart (job 958): when reading the calendar files or the feed throws anything (beyond the
+`FormatException` that makes a file its own `- Can't read calendar/<file>.` line), they are dropped, the one line
+`- Can't read the calendar.` (`Standup.CalendarUnreadableLine`) stands in their place, the due todos follow as usual
+and `calendarUnreadable` is true; the exception is never read, so no message, type or path reaches the text.
 `MoveTodos(D)` calls `TodoStore.MoveDue(D, D+1)` (open todos due on or before D get due D+1, id/created/repeat
 kept, one write, none when nothing is due) and appends `- <text>` lines to `## Moved to tomorrow` in D's note and
 `## Moved from <D>` in D+1's (created after the move; in a prose note the moved section still goes after an existing
@@ -280,9 +287,13 @@ first (a failed save is red `Save <name> first.` and nothing is written), calls
 Moved <n> todo(s) to <D+1>.`, else red) and then reloads the editor (`NoteEditor.ReloadAsync`) so the new
 `## Moved to tomorrow` section shows and a later save is not refused as changed on disk; Standup
 (`standup`, job 265) is the next item on today's note and works the same way through
-`DesktopActions.WriteStandup(Snapshot.Today)` (grey `Standup written to <D>.`, red `<D> is sensitive, so no standup
-can be written.` or `Can't write <name>.`); `/standup` (hint `Write today's standup`, argument ignored) runs it
-on today's note, opening it first (from another note it writes, then opens today's note); `Program.cs` calls only `DesktopActions.AutoBriefing()`
+`DesktopActions.WriteStandup(Snapshot.Today)` (grey `Standup written to <D>.`, also when the calendar line stands in
+for the appointments, red `<D> is sensitive, so no standup can be written.` or `Can't write <name>.`); `/standup`
+(hint `Write today's standup`, argument ignored) runs it on today's note. From another note or no note it opens
+today's note first, like `/today` (another note's unsaved text saved first, or the discard dialog asks), and runs the
+Standup item only when today's new editor raises `NoteEditor.OnLoaded` (once, when its first load after the mount
+ended), so the section is written only through the item that saves, writes and reloads the editor (job 958); a
+cancelled discard dialog, a failed open or another open in between writes nothing. `Program.cs` calls only `DesktopActions.AutoBriefing()`
 at start and every `DayEndInterval` (30 s) from its `briefing` timer (Busy: Refused, skipped).
 
 ## Morning briefing

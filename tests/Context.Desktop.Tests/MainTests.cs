@@ -5356,7 +5356,8 @@ public sealed class MainTests : IDisposable
     }
 
     // 265 AC-10: /standup (an argument ignored) with another note open opens today's note, writes the section, shows
-    // the grey line and the editor shows ## Standup.
+    // the grey line and the editor shows ## Standup. 958 AC-5, AC-7: today's note opens first (its first mount has no
+    // ## Standup), then the Standup item writes and reloads (the next mount shows it, equal to the file).
     [Theory]
     [InlineData("/standup")]
     [InlineData("/standup extra words")]
@@ -5366,15 +5367,82 @@ public sealed class MainTests : IDisposable
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
+        int mounts = js.Calls("ContextEditor.mount").Count;
 
         await RunPalette(cut, command);
 
         cut.WaitForAssertion(() => Assert.Equal("Standup written to 2026-10-29.", cut.Find("p.main-status").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.Contains("## Standup", js.MountedText(), StringComparison.Ordinal), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(mounts + 2, js.Calls("ContextEditor.mount").Count), Wait);
         Assert.Equal("2026-10-29", cut.Find(".note-title").TextContent);
         Assert.True(cut.Find("p.main-status").ClassList.Contains("grey"));
         Assert.Equal(File.ReadAllText(Path.Combine(data.Root, "2026-10-29.md")), js.MountedText());
         Assert.Equal("# Plan\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        AssertStandupMountOrder(js, mounts);
+    }
+
+    // 958 AC-7: the first mount after `before` is today's note without ## Standup, the next (the Standup item's
+    // reload) is today's note with it, equal to the file on disk.
+    private void AssertStandupMountOrder(EditorJs js, int before)
+    {
+        IReadOnlyList<JSRuntimeInvocation> calls = js.Calls("ContextEditor.mount");
+        Assert.Equal("2026-10-29", (string)calls[before].Arguments[4]!);
+        Assert.DoesNotContain("## Standup", (string)calls[before].Arguments[1]!, StringComparison.Ordinal);
+        Assert.Equal("2026-10-29", (string)calls[before + 1].Arguments[4]!);
+        Assert.Contains("## Standup", (string)calls[before + 1].Arguments[1]!, StringComparison.Ordinal);
+        Assert.Equal(File.ReadAllText(Path.Combine(data.Root, "2026-10-29.md")), (string)calls[before + 1].Arguments[1]!);
+    }
+
+    // 958 AC-5, AC-7: /standup with no note open opens today's note first, then writes the section.
+    [Fact]
+    public async Task PaletteStandup_FromNoNote_OpensThenWrites()
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("p.no-note")), Wait);
+        int mounts = js.Calls("ContextEditor.mount").Count;
+
+        await RunPalette(cut, "/standup");
+
+        cut.WaitForAssertion(() => Assert.Equal("Standup written to 2026-10-29.", cut.Find("p.main-status").TextContent), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(mounts + 2, js.Calls("ContextEditor.mount").Count), Wait);
+        Assert.Equal("2026-10-29", cut.Find(".note-title").TextContent);
+        AssertStandupMountOrder(js, mounts);
+    }
+
+    // 958 AC-5: another note's unsaved text that can't be saved asks first; Cancel opens nothing and writes nothing,
+    // Discard on a second try opens today's note and then writes the section.
+    [Fact]
+    public async Task PaletteStandup_DirtyEditor_CancelWritesNothing()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        int mounts = js.Calls("ContextEditor.mount").Count;
+        js.EditUnsavable("# Plan\n\nUnsaved\n");
+        string today = Path.Combine(data.Root, "2026-10-29.md");
+
+        await RunPalette(cut, "/standup");
+
+        cut.WaitForAssertion(() => Assert.Equal("Discard changes to Plan?", cut.Find("[role=dialog] .question").TextContent), Wait);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal("Plan", cut.Find(".note-title").TextContent);
+        Assert.False(File.Exists(today));
+        Assert.Equal(mounts, js.Calls("ContextEditor.mount").Count);
+
+        await RunPalette(cut, "/standup");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog]")), Wait);
+        // Today's note mounts as a new editor, without Plan's discarded edit.
+        js.CleanOnMount = true;
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("Standup written to 2026-10-29.", cut.Find("p.main-status").TextContent), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(mounts + 2, js.Calls("ContextEditor.mount").Count), Wait);
+        Assert.Equal("2026-10-29", cut.Find(".note-title").TextContent);
+        Assert.Equal("# Plan\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        AssertStandupMountOrder(js, mounts);
     }
 
     // 265 AC-10: /standup with today's note already open writes into it and reloads the editor.
