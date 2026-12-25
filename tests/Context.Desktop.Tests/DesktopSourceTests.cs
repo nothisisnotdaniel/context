@@ -782,13 +782,14 @@ public sealed class DesktopSourceTests
         const int LogseqPreviewRing = 1; // Job 662: the scrolled LogSeq import preview.
         const int SearchPillRing = 1; // Job 695: the top bar's search pill.
         const int SectionFoldRing = 1; // Job 696: the notes sidebar's section fold buttons.
+        const int HandoverRing = 1; // Job 998: the Vacation handover… button and its form's buttons.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
 
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
-                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing,
+                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing + HandoverRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",

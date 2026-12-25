@@ -6,7 +6,10 @@
    today so the arrows never move, comes back to today; a click on an appointment asks Main to show its
    appointment page. Below the list, on every day, how reading Outlook went and the
    Exchange feed's status from the snapshot's current view (offline or failed; the link is never shown). It reads
-   only, and reloads whenever the state changes, keeping the shown rows. *@
+   only, and reloads whenever the state changes, keeping the shown rows. Job 998: Vacation handover… opens a small
+   form with From and To (both on the shown day) that creates the note handover/<from>-<to>
+   (DesktopActions.CreateHandover) and asks Main to open it; a refusal or a failure is a red line and the form stays
+   open. *@
 
 <section class="day-appointments" aria-label="Appointments">
     <div class="day-appointments-bar">
@@ -72,6 +75,22 @@
             }
         }
     }
+    <button type="button" class="handover-open" aria-expanded="@(handoverOpen ? "true" : "false")" @onclick="ToggleHandover">Vacation handover…</button>
+    @if (handoverOpen)
+    {
+        <div class="handover-form" role="group" aria-label="Vacation handover">
+            <label class="handover-field">From <input type="date" class="handover-from" value="@DateValue(handoverFrom)" @onchange="HandoverFromChanged" /></label>
+            <label class="handover-field">To <input type="date" class="handover-to" value="@DateValue(handoverTo)" @onchange="HandoverToChanged" /></label>
+            <div class="handover-buttons">
+                <button type="button" class="handover-create" disabled="@creatingHandover" @onclick="CreateHandoverNote">Create</button>
+                <button type="button" class="handover-cancel" @onclick="CloseHandover">Cancel</button>
+            </div>
+            @if (handoverError is { } error)
+            {
+                <p class="red handover-status" role="status">@error</p>
+            }
+        </div>
+    }
     @if (Shown != Today)
     {
         <button type="button" class="day-today" title="Back to today" @onclick="BackToToday">Today</button>
@@ -98,6 +117,19 @@
 
     /// <summary>The heading button, which takes the focus back when the calendar closes (for tests).</summary>
     internal ElementReference OpenButtonReference => openButton;
+
+    /// <summary>The red line when a date box of the handover form is empty.</summary>
+    internal const string HandoverDatesText = "Pick a From and a To date.";
+
+    private bool handoverOpen;
+    private bool creatingHandover;
+    private DateOnly? handoverFrom;
+    private DateOnly? handoverTo;
+    private string? handoverError;
+
+    /// <summary>Called with a note's full name when the handover form created or found it (job 998).</summary>
+    [Parameter]
+    public EventCallback<string> OnOpenNote { get; set; }
 
     /// <summary>Called with an appointment's raw title and the shown day when it is clicked.</summary>
     [Parameter]
@@ -213,6 +245,82 @@
         view = null;
         return Load();
     }
+
+    // Vacation handover… opens the form with both dates on the shown day, or closes it.
+    private void ToggleHandover()
+    {
+        if (handoverOpen)
+        {
+            CloseHandover();
+            return;
+        }
+
+        handoverOpen = true;
+        handoverFrom = Shown;
+        handoverTo = Shown;
+        handoverError = null;
+    }
+
+    private void CloseHandover()
+    {
+        handoverOpen = false;
+        handoverError = null;
+    }
+
+    private void HandoverFromChanged(ChangeEventArgs e) => handoverFrom = ParseDate(e.Value);
+
+    private void HandoverToChanged(ChangeEventArgs e) => handoverTo = ParseDate(e.Value);
+
+    // Creates (or finds) the handover note and asks Main to open it; the form closes. A refusal or a failure shows
+    // its fixed text and keeps the form open.
+    private async Task CreateHandoverNote()
+    {
+        if (creatingHandover)
+        {
+            return;
+        }
+
+        if (handoverFrom is not { } from || handoverTo is not { } to)
+        {
+            handoverError = HandoverDatesText;
+            return;
+        }
+
+        creatingHandover = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.CreateHandover(from, to);
+        }
+        finally
+        {
+            creatingHandover = false;
+        }
+
+        if (Disposed)
+        {
+            return;
+        }
+
+        if (result.Kind != ActionKind.Done)
+        {
+            handoverError = result.Text;
+            return;
+        }
+
+        handoverOpen = false;
+        handoverError = null;
+        await OnOpenNote.InvokeAsync(result.Text);
+    }
+
+    private static string DateValue(DateOnly? day) =>
+        day?.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private static DateOnly? ParseDate(object? value) =>
+        DateOnly.TryParseExact(
+            value?.ToString(), DesktopText.DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly day)
+            ? day
+            : null;
 
     // The time of the feed's cached copy in the calendar's zone.
     private static string CacheTime(CurrentView current, DateTime cachedAtUtc)

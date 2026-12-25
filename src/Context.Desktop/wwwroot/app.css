@@ -3947,6 +3947,63 @@ ul.search-pop-hits mark {
     outline-offset: 1px;
 }
 
+/* Job 998: Vacation handover… and its small form (From, To, Create, Cancel and a red status line), above Today. */
+.day-appointments .handover-open,
+.day-appointments .handover-create,
+.day-appointments .handover-cancel {
+    background: none;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--text);
+    font-size: 0.85em;
+    padding: 1px 6px;
+}
+
+.day-appointments .handover-open {
+    display: block;
+    margin: 6px auto 0;
+}
+
+.day-appointments .handover-open:hover,
+.day-appointments .handover-create:hover:not(:disabled),
+.day-appointments .handover-cancel:hover {
+    background: var(--background);
+    color: var(--accent-strong);
+}
+
+.day-appointments .handover-open:focus-visible,
+.day-appointments .handover-create:focus-visible,
+.day-appointments .handover-cancel:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 1px;
+}
+
+.day-appointments .handover-form {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 6px 0 0;
+}
+
+.day-appointments .handover-field {
+    align-items: center;
+    display: flex;
+    font-size: 0.85em;
+    gap: 6px;
+    justify-content: space-between;
+}
+
+.day-appointments .handover-buttons {
+    display: flex;
+    gap: 6px;
+    justify-content: flex-end;
+}
+
+.day-appointments .handover-status {
+    font-size: 0.85em;
+    margin: 0;
+}
+
 /* The sidebar's calendar: anchored under the bar and centred in the panel, never wider than the sidebar, so the
    scrolling sidebar gets no horizontal scrollbar. */
 .todos-region .day-appointments {

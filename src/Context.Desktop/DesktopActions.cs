@@ -642,6 +642,12 @@ internal sealed class DesktopActions
     /// <summary>The red line when a briefing can't be written.</summary>
     public static string BriefingFailedText(string name) => $"Can't write {name}.";
 
+    /// <summary>The red line when the top-level <c>handover</c> note is sensitive (job 998).</summary>
+    public const string HandoverSensitiveText = Handover.FolderName + " is sensitive, so no handover note can be written.";
+
+    /// <summary>The red line when a handover note can't be written (job 998).</summary>
+    public static string HandoverFailedText(string name) => $"Can't write {name}.";
+
     /// <summary>The red line when a note with that name exists (ignoring case).</summary>
     public static string ExistsText(string name) => $"Note {name} already exists.";
 
@@ -1743,6 +1749,16 @@ internal sealed class DesktopActions
     /// <see cref="BriefingFailedText"/>. The result's text is the page's name when done.
     /// </summary>
     public Task<ActionResult> OpenBriefing() => Run(OpenBriefingNow);
+
+    /// <summary>
+    /// Makes sure the vacation handover note <c>handover/&lt;from&gt;-&lt;to&gt;</c> exists (job 998,
+    /// <see cref="Handover.Ensure"/>), its text from <see cref="DesktopState.HandoverFor"/> (the calendar, the feed's
+    /// cache and Outlook are only read; nothing is sent, opened or shown). A range <see cref="Handover.Check"/> refuses
+    /// is Refused with its text and nothing is written; an existing note is Done/<see cref="ActionReason.Unchanged"/>
+    /// and never changed; a sensitive <c>handover</c> is Refused with <see cref="HandoverSensitiveText"/>; a failed
+    /// write is Failed with <see cref="HandoverFailedText"/>. The result's text is the page's name when done.
+    /// </summary>
+    public Task<ActionResult> CreateHandover(DateOnly from, DateOnly to) => Run(() => CreateHandoverNow(from, to));
 
     /// <summary>
     /// The automatic briefing, called only by <c>Program.cs</c> (at start and on its timer, every
@@ -4539,6 +4555,30 @@ internal sealed class DesktopActions
         catch (Exception)
         {
             return Failed(ActionReason.WriteFailed, BriefingFailedText(Briefing.NameFor(day)));
+        }
+    }
+
+    private ActionResult CreateHandoverNow(DateOnly from, DateOnly to)
+    {
+        if (Handover.Check(from, to) is { } refusal)
+        {
+            return Refused(ActionReason.Invalid, refusal);
+        }
+
+        try
+        {
+            HandoverResult result = Handover.Ensure(
+                notes, from, to, () => Handover.Compose(state.HandoverFor(from, to), from, to));
+            return result.Kind switch
+            {
+                HandoverKind.Created => new ActionResult(ActionKind.Done, ActionReason.None, result.Name),
+                HandoverKind.Existing => new ActionResult(ActionKind.Done, ActionReason.Unchanged, result.Name),
+                _ => Refused(ActionReason.Locked, HandoverSensitiveText),
+            };
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, HandoverFailedText(Handover.NameFor(from, to)));
         }
     }
 
