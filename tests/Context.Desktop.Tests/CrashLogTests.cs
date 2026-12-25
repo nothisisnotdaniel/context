@@ -668,4 +668,27 @@ public sealed class CrashLogTests : IDisposable
             [Path.GetFileName(path)!, CrashLog.SessionFileName],
             Directory.GetFiles(Logs).Select(p => Path.GetFileName(p)!).Order(StringComparer.Ordinal).ToArray());
     }
+
+    // Job 920 AC-1, AC-8: a FIFO as the session file is neither read nor written: Begin returns no hint, RecordExit and
+    // End return, nothing blocks, and the path is still a FIFO.
+    [Fact]
+    public async Task Session_IsAFifo_SkipsReadAndWrite_DoesNotBlock()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(Logs);
+        SpecialFiles.MakeFifo(SessionPath);
+        CrashLog log = Create();
+
+        CrashHint? hint = await Task.Run(log.Begin).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.Run(() => log.RecordExit(ExitReason.ProcessExit)).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.Run(log.End).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Null(hint);
+        Assert.True(SpecialFiles.IsFifo(SessionPath));
+        Assert.Equal([SessionPath], Directory.GetFileSystemEntries(Logs));
+    }
 }

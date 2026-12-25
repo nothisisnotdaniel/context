@@ -7,7 +7,7 @@ Read this before you add a test class or a test helper, or a test that waits on 
   - `tests/Context.Tests/`: references both projects; test files use the file-scoped `namespace Context.Tests;`;
     one test class per production class (Core and `Cli` alike), `CiWorkflowTests.cs`, `CiChangesScriptTests.cs`, `ReleaseWorkflowTests.cs` and
     `CoreDependencyTests.cs` and `StrongNameTests.cs` (the workflows and their four jobs, the release scripts and the tool packaging, with
-    `WorkflowYaml.cs` and its `WorkflowYamlTests.cs`; the architecture test: no P/Invoke and no sealing code in Core,
+    `WorkflowYaml.cs` and its `WorkflowYamlTests.cs`; the architecture test: no P/Invoke (job 920: apart from `RegularFile.cs`) and no sealing code in Core,
     and no terminal UI assembly, package or source mention in any project; the strong-name test: the `Context.snk` key on
     Core, `Context` and the tests, keyed `InternalsVisibleTo`, a name-only `Context.Desktop` dynamic assembly refused, no
     tracked private key), plus shared helpers such as
