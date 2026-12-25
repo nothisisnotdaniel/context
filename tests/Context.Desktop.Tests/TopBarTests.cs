@@ -28,6 +28,8 @@ public sealed class TopBarTests : IDisposable
     {
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddSingleton<ISearchPause>(pause);
+        // Job 948: the calendar's DayPicker prevents its move keys' default through EditorInterop.
+        context.Services.AddTransient<EditorInterop>();
     }
 
     public void Dispose() => context.Dispose();
@@ -643,6 +645,56 @@ public sealed class TopBarTests : IDisposable
         Assert.Empty(cut.FindAll(".day-pick"));
         Assert.Empty(picked);
     }
+
+    // 948 AC-6: each opening of the calendar prevents the default of exactly DayKey's move keys on its grid, once;
+    // closing it (Esc, a pick, the backdrop) releases that grid.
+    [Theory]
+    [InlineData("escape")]
+    [InlineData("pick")]
+    [InlineData("backdrop")]
+    public void Calendar_Opens_PreventsDayKeysOnGrid_ReleasesOnClose(string close)
+    {
+        IRenderedComponent<TopBar> cut = OpenCalendar(RenderCalendar(new DateOnly(2026, 11, 18), null));
+        string grid = ElementRefs.Id<DayPicker, TopBar>(cut, "grid");
+        JSRuntimeInvocation prevent = Assert.Single(KeyCalls("ContextKeys.prevent"));
+        Assert.Equal(grid, Assert.IsType<ElementReference>(prevent.Arguments[0]).Id);
+        Assert.Equal(grid, prevent.Arguments[1]);
+        Assert.Equal(
+            ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown"],
+            Assert.IsAssignableFrom<IEnumerable<string>>(prevent.Arguments[2]));
+        Assert.Contains("day-pick-grid", cut.Find(".day-pick table[role=grid]").ClassList);
+        Assert.Empty(KeyCalls("ContextKeys.release"));
+
+        switch (close)
+        {
+            case "escape":
+                StaleClick.Fire(() => cut.Find(".day-pick"), e => e.KeyDownAsync(new KeyboardEventArgs { Key = "Escape" }));
+                break;
+            case "pick":
+                StaleClick.Fire(() => Day(cut, new DateOnly(2026, 11, 20)), e => e.ClickAsync(new MouseEventArgs()));
+                break;
+            default:
+                StaleClick.Fire(() => cut.Find(".day-pick-backdrop"), e => e.ClickAsync(new MouseEventArgs()));
+                break;
+        }
+
+        Assert.Empty(cut.FindAll(".day-pick"));
+        cut.WaitForAssertion(
+            () => Assert.Equal(grid, Assert.Single(KeyCalls("ContextKeys.release")).Arguments[0]), Wait);
+
+        OpenCalendar(cut);
+        Assert.Equal(2, KeyCalls("ContextKeys.prevent").Count);
+        Assert.Single(KeyCalls("ContextKeys.release"));
+    }
+
+    // The ContextKeys calls so far, read on the renderer's dispatcher, where they are recorded (job 491).
+    private IReadOnlyList<JSRuntimeInvocation> KeyCalls(string identifier) =>
+        BoundedWait.Result(
+            context.Renderer.Dispatcher.InvokeAsync(() => context.JSInterop.Invocations
+                .Where(i => i.Identifier == identifier)
+                .ToList()),
+            BoundedWait.Dispatcher,
+            $"TopBarTests.KeyCalls(\"{identifier}\") on the renderer's dispatcher");
 
     // 213 AC-11: every colour in the calendar rules is a theme variable, and today stays visible on the selected day.
     [Fact]
