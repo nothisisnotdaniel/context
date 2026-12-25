@@ -58,7 +58,27 @@ internal sealed class EditorJs
         js.Setup<string>("ContextEditor.copyToClipboard", _ => true).SetResult("Copied");
         js.Setup<bool>("ContextEditor.setGlossary", _ => true).SetResult(true);
         Selected = string.Empty;
+        EscapeCleanup = NothingToClean;
     }
+
+    /// <summary>Job 970: the bundle's oldEscapeCleanupJson answer for a note with nothing to clean.</summary>
+    public const string NothingToClean = "{\"text\":\"\",\"removed\":0,\"lines\":[],\"capped\":false}";
+
+    /// <summary>
+    /// Job 970: what every later <c>ContextEditor.oldEscapeCleanupJson</c> call returns (the escape cleanup's JSON
+    /// answer); <see cref="NothingToClean"/> at first.
+    /// </summary>
+    public string EscapeCleanup
+    {
+        get => escapeCleanup;
+        set
+        {
+            escapeCleanup = value;
+            js.Setup<string>("ContextEditor.oldEscapeCleanupJson", _ => true).SetResult(value);
+        }
+    }
+
+    private string escapeCleanup = string.Empty;
 
     /// <summary>
     /// Job 681: what every later <c>ContextEditor.selectedText</c> call returns (the editor's selected text); empty at
@@ -273,7 +293,7 @@ internal sealed class EditorJs
     }
 
     /// <summary>Makes every later <paramref name="identifier"/> call (<c>ContextEditor.mount</c>, <c>focus</c>,
-    /// <c>headings</c>, <c>scrollToHeading</c> or, job 616, <c>getMarkdown</c>) fail with <paramref name="exception"/>;
+    /// <c>headings</c>, <c>scrollToHeading</c>, job 616, <c>getMarkdown</c> or, job 970, <c>oldEscapeCleanupJson</c>) fail with <paramref name="exception"/>;
     /// a later <see cref="Edit"/> or <see cref="Change{T}"/> plans getMarkdown again with a result.</summary>
     public void Fail(string identifier, Exception exception)
     {
@@ -281,7 +301,7 @@ internal sealed class EditorJs
         {
             js.Setup<bool>(identifier, _ => true).SetException(exception);
         }
-        else if (identifier == "ContextEditor.headings" || identifier == "ContextEditor.getMarkdown")
+        else if (identifier is "ContextEditor.headings" or "ContextEditor.getMarkdown" or "ContextEditor.oldEscapeCleanupJson")
         {
             js.Setup<string>(identifier, _ => true).SetException(exception);
         }

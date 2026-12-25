@@ -66,12 +66,12 @@ public sealed class SensitiveFlowTests : IDisposable
 
         await Open(cut, js, "Plan");
 
-        Assert.Equal(["Rename", "Delete", "History", "Pinned", "Focus mode", "Make plain", "Lock"], await MenuLabelsAsync(cut));
+        Assert.Equal(["Rename", "Delete", "History", "Clean up old escapes", "Pinned", "Focus mode", "Make plain", "Lock"], await MenuLabelsAsync(cut));
         Assert.Empty(cut.FindAll("button.open-external"));
         Assert.Empty(cut.FindAll(".note-toolbar"));
 
         await Open(cut, js, "Other");
-        Assert.Equal(["Rename", "Delete", "History", "Pinned", "Focus mode", "New subpage", "Move", "Open in default editor", "Export", "Share", "Mark sensitive"], await MenuLabelsAsync(cut));
+        Assert.Equal(["Rename", "Delete", "History", "Clean up old escapes", "Pinned", "Focus mode", "New subpage", "Move", "Open in default editor", "Export", "Share", "Mark sensitive"], await MenuLabelsAsync(cut));
     }
 
     // AC-5: a refused OS prompt, a lost key or a changed file shows one red line and no editor.
@@ -486,7 +486,7 @@ public sealed class SensitiveFlowTests : IDisposable
         // Job 584: the plain note has only its title, so Outline note is offered.
         Assert.Equal(
             [
-                "Rename", "Delete", "History", "Pinned", "Focus mode", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
+                "Rename", "Delete", "History", "Clean up old escapes", "Pinned", "Focus mode", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
                 "Share", "Mark sensitive",
             ],
             await MenuLabelsAsync(cut));
@@ -508,7 +508,7 @@ public sealed class SensitiveFlowTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Equal("Project", cut.Find(".note-title").TextContent), Wait);
         Assert.Equal(["Project.ctxs"], RootFiles());
-        Assert.Equal(["Rename", "Delete", "History", "Pinned", "Focus mode", "Make plain", "Lock"], await MenuLabelsAsync(cut));
+        Assert.Equal(["Rename", "Delete", "History", "Clean up old escapes", "Pinned", "Focus mode", "Make plain", "Lock"], await MenuLabelsAsync(cut));
         cut.WaitForAssertion(() => Assert.Equal(2, js.Calls("ContextEditor.mount").Count), Wait);
         Assert.Equal("Secret\n", js.MountedText());
         Assert.Equal(1, data.Keys.Agrees);
@@ -549,7 +549,7 @@ public sealed class SensitiveFlowTests : IDisposable
         // Job 584: the note has only its title, so Outline note is offered.
         Assert.Equal(
             [
-                "Rename", "Delete", "History", "Pinned", "Focus mode", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
+                "Rename", "Delete", "History", "Clean up old escapes", "Pinned", "Focus mode", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
                 "Share",
             ],
             await MenuLabelsAsync(cut));

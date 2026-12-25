@@ -367,6 +367,31 @@
             <ConfirmDialog Question="@($"Restore {DesktopText.OneLine(restored)} to the version from {HistoryPanel.TimeText(version.SavedUtc, State.Zone)}? The current text is kept as a version.")"
                            ConfirmLabel="Restore" Busy="running" OnConfirm="RestoreConfirmed" OnCancel="CancelRestore" />
         }
+        @if (cleaning is { } cleanup && openName is { } cleaned)
+        {
+            <ConfirmDialog Question="@($"Clean up old escapes in {DesktopText.OneLine(cleaned)}? {cleanup.Answer.Lines.Count} lines change. The current text is kept as a version.")"
+                           ConfirmLabel="Clean up" Busy="running" OnConfirm="CleanEscapesConfirmed" OnCancel="CancelCleanEscapes">
+                <ol class="diff-lines escape-lines">
+                    @foreach (EscapeCleanupLine line in cleanup.Answer.Lines.Take(MaxEscapeLinesShown))
+                    {
+                        string number = line.Line.ToString(CultureInfo.InvariantCulture);
+                        string before = "- " + DesktopText.OneLine(line.Before);
+                        string after = "+ " + DesktopText.OneLine(line.After);
+                        <li class="diff-line same grey" title="@number">@number</li>
+                        <li class="diff-line removed red" title="@before">@before</li>
+                        <li class="diff-line added accent" title="@after">@after</li>
+                    }
+                </ol>
+                @if (cleanup.Answer.Lines.Count > MaxEscapeLinesShown)
+                {
+                    <p class="escape-more grey">@($"and {cleanup.Answer.Lines.Count - MaxEscapeLinesShown} more lines")</p>
+                }
+                @if (cleanup.Answer.Capped)
+                {
+                    <p class="escape-capped grey">@EscapesCappedText</p>
+                }
+            </ConfirmDialog>
+        }
         @if (paletteOpen)
         {
             <CommandPalette OnRun="RunCommand" OnClose="ClosePalette" />
@@ -528,6 +553,17 @@ else
     private bool sharing;
     private bool historyShown;
     private (string Id, DateTime SavedUtc)? restoring;
+
+    // Job 970: the open note's text the escape cleanup previewed and the bundle's answer for it, while its dialog is
+    // open.
+    private (string Previewed, EscapeCleanup Answer)? cleaning;
+
+    // Job 970: the most changed lines the escape cleanup dialog lists.
+    private const int MaxEscapeLinesShown = 50;
+
+    private const string EscapesCappedText = "Some escapes were not checked. Run Clean up old escapes again for the rest.";
+
+    private const string EscapesUncheckedText = "Can't check this note for old escapes.";
     private NotesPanel? notesPanel;
     private SourcesPanel? sourcesPanel;
     private TodoPanel? todoPanel;
@@ -2780,6 +2816,7 @@ else
         sharing = false;
         historyShown = false;
         restoring = null;
+        cleaning = null;
     }
 
     // Runs a palette command; the palette closes first.
@@ -4000,6 +4037,96 @@ else
         }
     }
 
+    // Job 970: Clean up old escapes. Refused while the editor has unsaved changes; otherwise the bundle works out which
+    // escapes the open note doesn't need. Nothing to clean, or an answer that can't be used, only shows a status line;
+    // else the dialog previews the changed lines.
+    private async Task AskCleanEscapes()
+    {
+        if (!await CleanForSensitive() || editor is null || await editor.PrepareSaveAsync() is not { } request)
+        {
+            return;
+        }
+
+        string name = request.Note.Name;
+        EscapeCleanup? answer;
+        try
+        {
+            answer = EscapeCleanup.TryParse(await ThemeInterop.OldEscapeCleanupAsync(request.Note.Text));
+        }
+        catch (Exception)
+        {
+            answer = null;
+        }
+
+        if (disposed || openName is not { } open || !string.Equals(open, name, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (answer is null)
+        {
+            ShowStatus(EscapesUncheckedText, "red");
+        }
+        else if (answer.Removed == 0)
+        {
+            ShowStatus($"Nothing to clean up in {DesktopText.OneLine(name)}.", "grey");
+        }
+        else
+        {
+            cleaning = (request.Note.Text, answer);
+        }
+    }
+
+    private void CancelCleanEscapes()
+    {
+        if (!running)
+        {
+            cleaning = null;
+        }
+    }
+
+    // Confirmed in the dialog: saves the cleaned text over the open note (the current text becomes a version) and shows
+    // the saved text in the editor. The action refuses when the note changed since the preview.
+    private async Task CleanEscapesConfirmed(Confirmation confirmed)
+    {
+        if (openName is not { } name || cleaning is not { } cleanup || running || editor is null)
+        {
+            return;
+        }
+
+        if (await editor.PrepareSaveAsync() is not { } request)
+        {
+            return;
+        }
+
+        running = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.CleanOldEscapes(request.Note, cleanup.Previewed, cleanup.Answer.Text, confirmed);
+        }
+        finally
+        {
+            running = false;
+            cleaning = null;
+        }
+
+        if (disposed)
+        {
+            return;
+        }
+
+        if (result.Kind == ActionKind.Done && result.Note is { } saved)
+        {
+            await editor.ShowSavedAsync(saved);
+            ShowStatus($"Cleaned up {cleanup.Answer.Removed} escapes in {DesktopText.OneLine(name)}.", "accent");
+        }
+        else
+        {
+            ShowStatus(DesktopText.OneLine(result.Text), "red", result);
+        }
+    }
+
     // Mark sensitive and Make plain: refused while the editor has unsaved changes, otherwise asked in a dialog.
     private async Task AskMark()
     {
@@ -4842,6 +4969,7 @@ else
             new PageAction("rename", "Rename"),
             new PageAction("delete", "Delete"),
             new PageAction("history", "History", historyShown),
+            new PageAction("clean-escapes", "Clean up old escapes"),
             new PageAction("pin", "Pinned", openName is { } open && State.Pinned.Contains(open, StringComparer.Ordinal)),
             new PageAction("focus", "Focus mode", Focused, Focused ? FocusLeaveHintFor(keyBindings.Of(KeyAction.FocusMode).Text(State.IsMac)) : null),
         ];
@@ -4880,6 +5008,9 @@ else
                 break;
             case "history":
                 ToggleHistory();
+                break;
+            case "clean-escapes":
+                await AskCleanEscapes();
                 break;
             case "new-subpage":
                 await StartSubpage();

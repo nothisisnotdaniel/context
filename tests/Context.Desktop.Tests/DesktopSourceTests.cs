@@ -188,6 +188,21 @@ public sealed class DesktopSourceTests
     private static readonly string[] Keywords =
         ["if", "for", "foreach", "while", "switch", "using", "lock", "catch", "return", "when", "nameof", "fixed"];
 
+    // 970 AC-4: the editor doc has the old escape cleanup's section, which names the bundle function, says what goes
+    // and why some escapes stay.
+    [Fact]
+    public void Docs_DescribeTheOldEscapeCleanup()
+    {
+        string doc = File.ReadAllText(Path.Combine(RepoFiles.Root(), "docs", "desktop-editor.md")).ReplaceLineEndings("\n");
+        int at = doc.IndexOf("\n## Old escape cleanup\n", StringComparison.Ordinal);
+        Assert.True(at >= 0, "docs/desktop-editor.md has no ## Old escape cleanup section");
+        int end = doc.IndexOf("\n## ", at + 1, StringComparison.Ordinal);
+        string section = end < 0 ? doc[at..] : doc[at..end];
+        Assert.Contains("`oldEscapeCleanupJson(markdown)`", section, StringComparison.Ordinal);
+        Assert.Contains("removes the escapes the note doesn't need", section, StringComparison.Ordinal);
+        Assert.Contains("some escapes stay because removing them would change it", section, StringComparison.Ordinal);
+    }
+
     // AC-10: no raw markup anywhere in the Desktop sources.
     [Fact]
     public void Sources_UseNoRawMarkup()

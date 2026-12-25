@@ -323,3 +323,30 @@ command line and MCP show tables as before. Jint test hooks: `tableRows`, `table
 `tableKeyJson(markdown, key)` (`{ handled, caretText, caretOffset, shown }`) and `tableWidgetTest(markdown, index)`
 (the index-th widget over a fake `document`, its mousedown sent once). Tests: `TablePreviewBundleTests`.
 - Right-click (job 801): the window `contextmenu` listener keeps the native menu only for an input, a text area or editable editor text; a non-editable node inside the editor (a #tag or [[note link]] chip) gets no browser menu.
+
+## Old escape cleanup
+
+Before job 290 the editor saved backslash escapes (`\*`, `` \` ``, `\_`, `\[`, `\#` and more); since then it keeps
+them as source text, so such a note shows them raw. More actions `Clean up old escapes` (job 970, id `clean-escapes`,
+right after `History`, on plain and sensitive notes) removes the escapes the note doesn't need. With unsaved changes it
+shows `Save <name> first.` and does nothing. Otherwise `Main.razor` passes the open note's text to the bundle's
+`oldEscapeCleanupJson(markdown)` (`EditorInterop.OldEscapeCleanupAsync`), which answers `{ text, removed, lines:
+[{ line, before, after }], capped }` (`line` 1-based, `before`/`after` the whole source line). A candidate is a `\`
+that markdown-it reads as an escape in inline text before ASCII punctuation other than `|`; a `\` in a code span, a
+code block, an autolink, a `[[note link]]`, an image's alt text or a hard break is never one. Candidates are tried in
+source order, and one is removed only when the escape-reading parse (the bundle's rules without `keep_escapes`, so
+`\*` reads as `*` and `&amp;` as `&`) of the text without it, and without the ones removed so far, equals that parse of
+the original (`Node.eq`; a parse of only the candidate's top-level block rejects most first). So the note still looks
+the same, and some escapes stay because removing them would change it: `\# Heading`, `\#tag`, `1\. not a list` and
+`\- dash` at a line start, one of `\*a\*` (both gone would be emphasis), `\&amp;` (else it reads `&`). A `|` escape
+stays so a table cell can't change. Entities stay byte for byte (only backslashes are ever removed). One call checks at
+most `MaxEscapeChecks` (2000) candidates; the rest stay, `capped` is true and the dialog says `Some escapes were not
+checked. Run Clean up old escapes again for the rest.` Nothing to remove gives the grey status `Nothing to clean up in
+<name>.`; a failing or malformed answer (`EscapeCleanup.TryParse`) the red `Can't check this note for old escapes.`.
+Else a `ConfirmDialog` lists up to 50 changed lines (the number grey, `-` before red, `+` after accent, the
+`.diff-lines` list of the History diff), then `and <k> more lines`. Confirm runs `DesktopActions.CleanOldEscapes`,
+which refuses when the note changed since the preview or when `OldEscapes.IsEscapeRemoval` (Core) finds the cleaned
+text changes more than escape backslashes, and otherwise saves through the normal save: the old text becomes a History
+version, CRLF and BOM stay, and the editor shows `Cleaned up <n> escapes in <name>.`. Jint test hooks:
+`escapesReadDocJson(markdown)` (the escape-reading parse as JSON) and `oldEscapeCleanupMax`. Tests:
+`OldEscapeBundleTests`, `OldEscapesTests`, `CleanOldEscapesActionsTests`, `MainTests.CleanEscapes_*`.

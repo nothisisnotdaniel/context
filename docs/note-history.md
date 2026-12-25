@@ -16,8 +16,8 @@ Read this before you change note versions, the history panel or `NoteHistory` an
   History uses the exact stored file stem, including a final space before the extension of a legacy note.
   A conversion holds the files it creates and their parent directories until it either commits or rolls back.
   `NoteStore.SaveIfUnchanged(..., history)` keeps the previous bytes after the version check, before the move; only
-  `DesktopActions.SaveNote` and the link rewrites of `DesktopActions.RenameNote` (job 206, always a version, no
-  `KeptWithin` gap) pass one, and (job 351) every decision-numbering write after a write that was not a save
+  `DesktopActions.SaveNote`, `DesktopActions.CleanOldEscapes` (job 970, through the same save) and the link rewrites
+  of `DesktopActions.RenameNote` (job 206, always a version, no `KeptWithin` gap) pass one, and (job 351) every decision-numbering write after a write that was not a save
   (`DecisionNumbering.NumberWritten`, desktop and CLI) and a `TriageAppend` that numbers; plain capture, day's end,
   briefing, import and other CLI writes keep none. So the CLI also creates `.history/` (the todo marker conversion
   and, job 351, a decision numbering), which a backup or sync of the root picks up. `Rename`/`Move`
