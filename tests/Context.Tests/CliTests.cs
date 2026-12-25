@@ -362,6 +362,16 @@ public sealed class CliTests : IDisposable
         Assert.Contains("-e CONTEXT_HOME=/data", run, StringComparison.Ordinal);
         Assert.Contains("History needs git in the image", section, StringComparison.Ordinal);
         Assert.Contains("-linux-x64.tar.gz", section, StringComparison.Ordinal);
+
+        // 935 AC-6: the archive is checked with sha256sum -c against the release's checksum file before the build.
+        Assert.Contains("context-<version>-SHA256SUMS", section, StringComparison.Ordinal);
+        int check = Array.FindIndex(lines, line => line.StartsWith("sha256sum -c", StringComparison.Ordinal));
+        int build = Array.FindIndex(lines, line => line.StartsWith("docker build ", StringComparison.Ordinal));
+        int runLine = Array.IndexOf(lines, run);
+        Assert.True(check >= 0, "the container section has no line starting with sha256sum -c");
+        Assert.True(build > check, "the docker build line must come after the sha256sum -c line");
+        Assert.True(runLine > check, "the docker run line must come after the sha256sum -c line");
+        Assert.Contains("exits 0", section, StringComparison.Ordinal);
     }
 
     // 686 AC-8: struck text (~~a~~) is shown as written; the command line keeps the tildes.
