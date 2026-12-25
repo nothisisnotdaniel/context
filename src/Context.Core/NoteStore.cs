@@ -137,6 +137,7 @@ internal sealed class NoteStore
     {
         this.root = Path.GetFullPath(root);
         IgnoresCase = ProbeIgnoresCase;
+        IgnoresNormalization = OperatingSystem.IsMacOS;
         SameEntry = DefaultSameEntry;
     }
 
@@ -1279,19 +1280,47 @@ internal sealed class NoteStore
     /// True when <paramref name="path"/> is the root itself or anywhere inside it, after resolving symbolic links
     /// in the existing part of both paths, so a plain copy can't land in the data folder through a link or another
     /// spelling. Paths are compared ordinally; a match that only holds when case is ignored counts when the root's
-    /// file system ignores case (<see cref="IgnoresCase"/>).
+    /// file system ignores case (<see cref="IgnoresCase"/>). When <see cref="IgnoresNormalization"/> answers true
+    /// (macOS), both paths are first normalised to NFC, so the NFC and the NFD spelling of an accented name (job 972)
+    /// are one path; a path that can't be normalised (invalid UTF-16) is compared as it is.
     /// </summary>
     public bool Contains(string path)
     {
         string wanted = RealPath(Path.GetFullPath(path));
         string folder = RealPath(root);
+        string caseFolder = folder;
+        if (IgnoresNormalization())
+        {
+            try
+            {
+                string normalWanted = wanted.Normalize(NormalizationForm.FormC);
+                string normalFolder = folder.Normalize(NormalizationForm.FormC);
+                wanted = normalWanted;
+                folder = normalFolder;
+            }
+            catch (ArgumentException)
+            {
+                // Invalid UTF-16 (a lone surrogate): compare the resolved paths unchanged, as without the seam.
+            }
+        }
+
         if (IsAtOrInside(wanted, folder, StringComparison.Ordinal))
         {
             return true;
         }
 
-        return IsAtOrInside(wanted, folder, StringComparison.OrdinalIgnoreCase) && IgnoresCase(folder);
+        return IsAtOrInside(wanted, folder, StringComparison.OrdinalIgnoreCase) && IgnoresCase(caseFolder);
     }
+
+    /// <summary>
+    /// Test seam: true when <see cref="Contains"/> treats the NFC and the NFD spelling of a path as one (job 972). By
+    /// default <see cref="OperatingSystem.IsMacOS"/>: APFS and HFS+ resolve both spellings to one entry, while Windows
+    /// and Linux keep them apart. Like <see cref="IgnoresCase"/> it acts in both directions: true refuses more for
+    /// export and plain copies (and import), and allows more in <c>NoteAttachments</c> and <c>NoteHistory</c>. It is decided by the OS, not probed per
+    /// volume: on a non-APFS volume that keeps the two spellings apart (some SMB or NFS shares), the inside guards
+    /// trust NFC equality too.
+    /// </summary>
+    internal Func<bool> IgnoresNormalization { get; set; }
 
     private static bool IsAtOrInside(string wanted, string folder, StringComparison comparison)
     {
@@ -1304,7 +1333,8 @@ internal sealed class NoteStore
     /// existing folder of the path (<see cref="ProbeIgnoresCase"/>); any doubt answers true.
     /// <see cref="Contains"/> guards in both directions: for export and plain copies (and import) true refuses, but in
     /// <c>NoteAttachments</c> and <c>NoteHistory</c> true allows a write or delete. The fail-safe true is the
-    /// refusing answer only for the first kind, so changing it for one caller changes it for the other.
+    /// refusing answer only for the first kind, so changing it for one caller changes it for the other; the same holds
+    /// for <see cref="IgnoresNormalization"/>. It gets the resolved root as spelled, before any NFC normalisation.
     /// </summary>
     internal Func<string, bool> IgnoresCase { get; set; }
 

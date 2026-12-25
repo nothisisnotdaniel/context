@@ -38,7 +38,10 @@ Read this before you change how notes, subpages, templates, attachments or todos
     ordinally; a match only when case is ignored counts when the root's file system ignores case: job 298, internal
     seams `IgnoresCase(path)` (default probe: flip one ASCII letter in the deepest existing folder, or the nearest
     folder above with a letter, and ask `SameEntry(original, flipped)`: same real path and the folder above doesn't list
-    both spellings) and `SameEntry`; no letter, or an IO/access error, answers true). A note temp file
+    both spellings) and `SameEntry`; no letter, or an IO/access error, answers true). Job 972: on macOS only (internal
+    seam `IgnoresNormalization`, default `OperatingSystem.IsMacOS`) `Contains` first normalises both resolved paths to
+    NFC, so `Café` in NFC and in NFD is one path; invalid UTF-16 is compared unchanged, and the case rule still
+    probes the root as spelled. A note temp file
     (`NoteStore.TempPath(folder, title)`, used by `Save`, `CreateWithText` and `SaveIfUnchanged`) is
     `.{prefix}.md.{32 hex}.tmp` with the title cut to at most 64 UTF-8 bytes on a whole-rune boundary
     (`MaxTempPrefixBytes`), so a long multi-byte title stays under the 255-byte file name limit. `context import <path>` reads a

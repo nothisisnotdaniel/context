@@ -377,6 +377,43 @@ public sealed class NoteTransferActionsTests : IDisposable
             "Plan", Path.Combine(data.Root.ToUpperInvariant(), "sub", "Copy.md"), "Export to a path outside the Context folder. Nothing was written.");
     }
 
+    // 972 AC-8: with IgnoresNormalization true, an export or plain copy (share, the same CopyTarget) into the data
+    // folder spelled in the other Unicode form is refused; with it false the target is not refused as inside.
+    [Theory]
+    [InlineData("Caf\u00e9", "Cafe\u0301", true)]
+    [InlineData("Cafe\u0301", "Caf\u00e9", true)]
+    [InlineData("Caf\u00e9", "Cafe\u0301", false)]
+    [InlineData("Cafe\u0301", "Caf\u00e9", false)]
+    public async Task ExportAndShare_OtherUnicodeForm_FollowIgnoresNormalization(
+        string rootName, string otherName, bool ignoresNormalization)
+    {
+        using DesktopFixture accented = new DesktopFixture(rootName) { Keys = FakeKeyStore.Ready() };
+        accented.WriteNote("Plan", "text\n");
+        await accented.RefreshAsync();
+        accented.Notes!.IgnoresNormalization = () => ignoresNormalization;
+        accented.Notes.IgnoresCase = _ => false;
+        string exportTarget = Path.Combine(accented.Outside(otherName), "Copy.md");
+        string shareTarget = Path.Combine(accented.Outside(otherName), "Copy.html");
+
+        ActionResult exported = await accented.Actions!.ExportNote("Plan", exportTarget);
+        ActionResult shared = await accented.Actions.ShareNote("Plan", shareTarget, leaveOutPrivate: true);
+
+        if (ignoresNormalization)
+        {
+            Assert.Equal(ActionKind.Refused, exported.Kind);
+            Assert.Equal(DesktopActions.ExportInsideText, exported.Text);
+            Assert.Equal(ActionKind.Refused, shared.Kind);
+            Assert.Equal(DesktopActions.ExportInsideText, shared.Text);
+            Assert.False(File.Exists(Path.Combine(accented.Root, "Copy.md")));
+            Assert.False(File.Exists(Path.Combine(accented.Root, "Copy.html")));
+        }
+        else
+        {
+            Assert.NotEqual(DesktopActions.ExportInsideText, exported.Text);
+            Assert.NotEqual(DesktopActions.ExportInsideText, shared.Text);
+        }
+    }
+
     // AC-5: a target that reaches the data folder through a symbolic link.
     [Fact]
     public async Task ExportNote_InsideThroughASymlink_Refused()
