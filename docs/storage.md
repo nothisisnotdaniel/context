@@ -48,7 +48,8 @@ Read this before you change how notes, subpages, templates, attachments or todos
     in `.md` ignoring case (`NoteStore.IsImportSource`; `Can't import a file that isn't .md: <path>`), and
     `ReadImport` throws `SpecialImportFileException` (not an `IOException`) for a file that reports length 0 (an empty
     file, a FIFO, `/dev/null`; never opened, so a FIFO never blocks) or reads empty: `Can't import an empty or special
-    file: <path>`. `Save(title, content, createOnly: true)` never replaces: an existing plain note (ignoring case), also
+    file: <path>`. Job 927: it opens through `RegularFile.Open` (no-follow, the handle checked), so a source whose last
+    part is a symbolic link, or that is no regular file once opened, throws it too. `Save(title, content, createOnly: true)` never replaces: an existing plain note (ignoring case), also
     one that appears before the move (`File.Move(overwrite: false)`), throws `NoteTakenException` (an `IOException`
     with the note's `Name`) and changes nothing; the test hook `BeforeSaveMove` runs just before the move, after which
     `Save` checks the sensitive names again (`NoteExistsException`). The CLI still replaces without asking. The desktop does both through `DesktopActions` (see Import and export).

@@ -791,6 +791,173 @@ public sealed class NoteTransferActionsTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(data.Root, NoteAttachments.FolderName)));
     }
 
+    // 927 AC-6: a .md source that is a symbolic link (to a regular file) is refused; no note is written.
+    [Fact]
+    public async Task ImportNote_SourceIsAFileLink_RefusedAsSpecial()
+    {
+        string real = Source("real.md", Encoding.UTF8.GetBytes("# Real\n"));
+        string link = data.Outside("Plan.md");
+        if (!TryFileLink(link, real))
+        {
+            return; // Symlinks can't be made here (Windows without the privilege).
+        }
+
+        ActionResult result = await ImportRefused(link, "Can't import an empty or special file: " + link, confirmed: new Confirmation());
+
+        Assert.Equal(ActionReason.Invalid, result.Reason);
+        Assert.False(File.Exists(Path.Combine(data.Root, "Plan.md")));
+    }
+
+    // 927 AC-1, AC-5: an image destination that is a file link is refused by the no-follow read; it is not copied.
+    [Fact]
+    public async Task ImportNote_ImageIsAFileLink_NotCopied()
+    {
+        string real = Image("real.png", Png(1));
+        if (!TryFileLink(data.Outside("pic.png"), real))
+        {
+            return;
+        }
+
+        byte[] bytes = Encoding.UTF8.GetBytes("![p](pic.png)\n");
+        string source = Source("Plan.md", bytes);
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal("Imported Plan." + Hint + source + " Copied 0 of 1 images.", result.Text);
+        Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(data.Root, "Plan.md")));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteAttachments.FolderName)));
+    }
+
+    // 927 AC-1, AC-5: an image destination that is a dangling file link to a network-mount path is refused as a link,
+    // its target never stat'ed; it is not copied and still counts.
+    [Fact]
+    public async Task ImportNote_ImageIsADanglingFileLinkToANetworkMount_NotCopied()
+    {
+        if (OperatingSystem.IsWindows() || !TryFileLink(data.Outside("pic.png"), "/net/ctxtest-host/share/pic.png"))
+        {
+            return;
+        }
+
+        byte[] bytes = Encoding.UTF8.GetBytes("![p](pic.png)\n");
+        string source = Source("Plan.md", bytes);
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal("Imported Plan." + Hint + source + " Copied 0 of 1 images.", result.Text);
+        Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(data.Root, "Plan.md")));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteAttachments.FolderName)));
+    }
+
+    // 927 AC-1, AC-8: an image under a folder link to a network-mount path is skipped and never read (the link is
+    // dangling: nothing ever touches its target); it still counts.
+    [Fact]
+    public async Task ImportNote_ImageUnderAFolderLinkToANetworkMount_Skipped()
+    {
+        if (OperatingSystem.IsWindows() || !TryLink(data.Outside("img"), "/net/ctxtest-host/share"))
+        {
+            return;
+        }
+
+        byte[] bytes = Encoding.UTF8.GetBytes("![p](img/pic.png)\n");
+        string source = Source("Plan.md", bytes);
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal("Imported Plan." + Hint + source + " Copied 0 of 1 images.", result.Text);
+        Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(data.Root, "Plan.md")));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteAttachments.FolderName)));
+    }
+
+    // 927 AC-8: an image under a folder link to a local folder is copied.
+    [Fact]
+    public async Task ImportNote_ImageUnderAFolderLinkToALocalFolder_Copied()
+    {
+        Directory.CreateDirectory(data.Outside("real"));
+        Image("real/pic.png", Png(1));
+        if (!TryLink(data.Outside("img"), data.Outside("real")))
+        {
+            return;
+        }
+
+        string source = Source("Plan.md", Encoding.UTF8.GetBytes("![p](img/pic.png)\n"));
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal("Imported Plan." + Hint + source + " Copied 1 of 1 images.", result.Text);
+        Assert.Equal("![p](.attachments/pic.png)\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.Equal(Png(1), File.ReadAllBytes(Path.Combine(data.Root, NoteAttachments.FolderName, "pic.png")));
+    }
+
+    // 927 AC-1, AC-9, AC-10: one import reads at most 200 MiB of images, in order. 20 files just under 10 MiB fit, the
+    // 10 MiB one after them would go over and is skipped unread with its leaf named, and the 20 KiB one after it, which
+    // fills the total exactly, is still copied. The skipped destination stays as written.
+    [Fact]
+    public async Task ImportNote_OverTheTotal_SkippedNamedLaterFilesKept()
+    {
+        Directory.CreateDirectory(data.Outside("img"));
+        StringBuilder text = new StringBuilder();
+        for (int k = 1; k <= 20; k++)
+        {
+            Padded($"img/p{k}.png", NoteAttachments.MaxBytes - 1024);
+            text.Append($"![](img/p{k}.png)\n");
+        }
+
+        Padded("img/big.png", NoteAttachments.MaxBytes);
+        Padded("img/last.png", 20 * 1024);
+        text.Append("![](img/big.png)\n![](img/last.png)\n");
+        string source = Source("Plan.md", Encoding.UTF8.GetBytes(text.ToString()));
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal(
+            "Imported Plan." + Hint + source + " Copied 21 of 22 images. Over 200 MB in total, not copied: big.png.",
+            result.Text);
+        string folder = Path.Combine(data.Root, NoteAttachments.FolderName);
+        Assert.Equal(21, Directory.GetFiles(folder).Length);
+        Assert.Equal(20 * 1024, new FileInfo(Path.Combine(folder, "last.png")).Length);
+        Assert.False(File.Exists(Path.Combine(folder, "big.png")));
+        string stored = File.ReadAllText(Path.Combine(data.Root, "Plan.md"));
+        Assert.Contains("![](img/big.png)\n![](.attachments/last.png)\n", stored, StringComparison.Ordinal);
+    }
+
+    // 927 AC-10: the over-total part names every skipped leaf in order.
+    [Fact]
+    public void ImportImagesOverTotalText_NamesTheLeavesInOrder()
+    {
+        Assert.Equal(string.Empty, DesktopActions.ImportImagesOverTotalText([]));
+        Assert.Equal(" Over 200 MB in total, not copied: b.png, a.png.", DesktopActions.ImportImagesOverTotalText(["b.png", "a.png"]));
+        Assert.Equal(
+            "Imported P. The source is unchanged; delete it if you don't need the plain copy: /x/P.md Copied 1 of 3 images."
+            + " Over 200 MB in total, not copied: b.png.",
+            DesktopActions.ImportedText("P", "/x/P.md", false, 1, 3, false, ["b.png"]));
+    }
+
+    // A PNG header padded with zeros to the given length (sparse where the file system allows it).
+    private void Padded(string name, long length)
+    {
+        string path = Image(name, Png(0));
+        using FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Write);
+        stream.SetLength(length);
+    }
+
+    private static bool TryFileLink(string link, string target)
+    {
+        try
+        {
+            File.CreateSymbolicLink(link, target);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     private string Image(string name, byte[] bytes) => Source(name, bytes);
 
     private static byte[] Png(byte tail) => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, tail];
