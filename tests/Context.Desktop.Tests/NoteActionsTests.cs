@@ -7,6 +7,9 @@ public sealed class NoteActionsTests : IDisposable
 {
     private static readonly byte[] Bom = [0xEF, 0xBB, 0xBF];
 
+    // The bound of a call that could block on a FIFO; the test waits for the call's own completion.
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
+
     private readonly DesktopFixture data = new();
 
     public void Dispose() => data.Dispose();
@@ -556,18 +559,47 @@ public sealed class NoteActionsTests : IDisposable
         Assert.Empty(data.Launcher.Launched);
     }
 
-    // 134 AC-6: off Windows an empty x.md (which could be a FIFO) is never launched.
+    // 134 AC-6, #121 AC-1: an empty regular x.md (every new note starts so) is launched on every OS.
     [Fact]
-    public async Task OpenExternally_EmptyFileOffWindows_Refused()
+    public async Task OpenExternally_EmptyFile_Launched()
     {
         data.WriteNote("Empty", string.Empty);
         await data.RefreshAsync();
 
         ActionResult result = await data.Actions!.OpenExternally("Empty");
 
-        Assert.Equal(OperatingSystem.IsWindows() ? ActionKind.Done : ActionKind.Refused, result.Kind);
-        Assert.Equal(OperatingSystem.IsWindows() ? 1 : 0, data.Launcher.Launched.Count);
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal([Path.Combine(data.Root, "Empty.md")], data.Launcher.Launched);
     }
+
+    // #121 AC-2, AC-5: off Windows a FIFO named like a note is refused with no launch, and the call never blocks on it.
+    [Fact]
+    public async Task OpenExternally_FifoOffWindows_RefusedWithoutBlocking()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(data.Root);
+        string pipe = Path.Combine(data.Root, "Pipe.md");
+        SpecialFiles.MakeFifo(pipe);
+        await data.RefreshAsync();
+        string[] before = Entries();
+
+        ActionResult result = await data.Actions!.OpenExternally("Pipe").WaitAsync(Wait);
+
+        Assert.Equal(ActionKind.Refused, result.Kind);
+        Assert.Equal(ActionReason.Invalid, result.Reason);
+        Assert.Equal("Can't open Pipe in another app.", result.Text);
+        Assert.Empty(data.Launcher.Launched);
+        Assert.True(SpecialFiles.IsFifo(pipe));
+        Assert.Equal(before, Entries());
+    }
+
+    // The root's entries by name, read without opening any of them (a FIFO among them never blocks).
+    private string[] Entries() =>
+        [.. Directory.GetFileSystemEntries(data.Root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)];
 
     private void WriteChild(string name, string text) =>
         data.WriteFile(Path.Combine(name.Split('/')) + ".md", text);

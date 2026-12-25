@@ -101,8 +101,9 @@ matched through `TryFind` only, unknown: Refused/`Missing` `No note called <pare
 itself: `A note can't move under itself or one of its subpages. Nothing was moved.`; already there:
 Done/`Unchanged`; Done text is the new full name) and `OpenExternally(name)`, which never writes or refreshes: it
 resolves `name` through `TryFind` and calls `INoteLauncher.Launch(path)` once, only when the path is `.md`, inside
-the root (`NoteStore.Contains`) and a regular file (no symlink/reparse point, seekable; an empty file is refused off
-Windows because it can't be told from a FIFO), else Refused `Can't open <name> in another app.` (Failed with the
+the root (`NoteStore.Contains`) and a regular file (no symlink/reparse point; off Windows `RegularFile.IsRegularPath`
+checks the type on a non-blocking, no-follow open, so an empty note is launched and a FIFO or device is refused
+without blocking (job 939); on Windows an empty file is launched and any other must be seekable), else Refused `Can't open <name> in another app.` (Failed with the
 same text when the launcher throws). `DesktopActions` takes the launcher in its constructor; `Program.cs` passes
 `ShellNoteLauncher` (`Process.Start` with `UseShellExecute = true`, the path as `FileName`, no arguments). `ConfirmDialog` (in-window
 `role="dialog"` overlay, focus on `Cancel`, Esc cancels, `Busy` disables it) is the only creator of a
