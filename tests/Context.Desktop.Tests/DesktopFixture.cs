@@ -408,7 +408,7 @@ internal sealed class DesktopFixture : IDisposable
         CalendarLink link = new CalendarLink(Root);
         CalendarFeed feed = new CalendarFeed(Root, link, Http, FeedClock);
         Todos = new TodoStore(Root) { WaitForLock = TodoLockWait };
-        Notes = new NoteStore(Root);
+        Notes = new NoteStore(Root) { BackupPaths = JournalDirectory.RealPaths };
         Session = new SensitiveSession(() => UtcNow);
         State = new DesktopState(
             Notes,

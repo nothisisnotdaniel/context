@@ -910,5 +910,80 @@ public sealed class NoteActionsTests : IDisposable
     }
 
     private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName, TodoStore.LockFileName);
-}
 
+    // #602 AC-1, AC-5: deleting a note with a sub page removes both backup copies and the emptied backup folder level.
+    [Fact]
+    public async Task DeleteNote_RemovesBackupCopiesWithSubpages()
+    {
+        data.WriteNote("B", "b");
+        Directory.CreateDirectory(Path.Combine(data.Root, "B"));
+        File.WriteAllText(Path.Combine(data.Root, "B", "Sub.md"), "sub");
+        string backup = TodoNotationMigration.BackupPath(data.Root);
+        BackupCopy("B.md", "- [ ] b\n");
+        BackupCopy(Path.Combine("B", "Sub.md"), "- [ ] sub\n");
+        string other = BackupCopy("A.md", "- [ ] a\n");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.DeleteNote("B", new Confirmation());
+
+        Assert.Equal((ActionKind.Done, ActionReason.None, false), (result.Kind, result.Reason, result.BackupLeft));
+        Assert.False(File.Exists(Path.Combine(backup, "B.md")));
+        Assert.False(Directory.Exists(Path.Combine(backup, "B")));
+        Assert.Equal("- [ ] a\n", File.ReadAllText(other));
+    }
+
+    // #602 AC-6: a copy that can't be removed (a folder holding a file in its place) never blocks the delete.
+    [Fact]
+    public async Task DeleteNote_BackupCopyCantBeRemoved_StillDeleted()
+    {
+        data.WriteNote("B", "b");
+        BackupCopy(Path.Combine("B.md", "inside.md"), "x\n");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.DeleteNote("B", new Confirmation());
+
+        Assert.Equal((ActionKind.Done, ActionReason.None, true), (result.Kind, result.Reason, result.BackupLeft));
+        Assert.False(File.Exists(Path.Combine(data.Root, "B.md")));
+    }
+
+    // #602 AC-9: with no backup folder the delete is as before and creates nothing under .migrations.
+    [Fact]
+    public async Task DeleteNote_NoBackupFolder_NothingCreated()
+    {
+        data.WriteNote("B", "b");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.DeleteNote("B", new Confirmation());
+
+        Assert.Equal((ActionKind.Done, ActionReason.None, "B", false), (result.Kind, result.Reason, result.Text, result.BackupLeft));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, TodoMarkerConversion.FolderName)));
+    }
+
+    // #602 AC-7: the desktop's rename and move carry the backup copy with the note.
+    [Fact]
+    public async Task RenameAndMoveNote_MoveBackupCopy()
+    {
+        data.WriteNote("B", "b");
+        data.WriteNote("P", "p");
+        string backup = TodoNotationMigration.BackupPath(data.Root);
+        BackupCopy("B.md", "- [ ] b\n");
+        await data.RefreshAsync();
+
+        Assert.Equal(ActionKind.Done, (await data.Actions!.RenameNote("B", "C", new Confirmation())).Kind);
+        Assert.Equal("- [ ] b\n", File.ReadAllText(Path.Combine(backup, "C.md")));
+        Assert.Equal(ActionKind.Done, (await data.Actions.MoveNote("C", "P")).Kind);
+
+        Assert.Equal("- [ ] b\n", File.ReadAllText(Path.Combine(backup, "P", "C.md")));
+        Assert.False(File.Exists(Path.Combine(backup, "B.md")));
+        Assert.False(File.Exists(Path.Combine(backup, "C.md")));
+    }
+
+    // A copy like the migration's, below <root>/.migrations/todo-logseq-backup/.
+    private string BackupCopy(string relative, string text)
+    {
+        string path = Path.Combine(TodoNotationMigration.BackupPath(data.Root), relative);
+        PrivateFile.CreateFolder(Path.GetDirectoryName(path)!);
+        PrivateFile.Write(path, Encoding.UTF8.GetBytes(text));
+        return path;
+    }
+}

@@ -138,6 +138,13 @@ internal sealed record ActionResult
     /// <summary>When a recurring todo was marked done: the due date of the new todo; <c>null</c> otherwise.</summary>
     public DateOnly? NextDue { get; }
 
+    /// <summary>
+    /// For a done <see cref="DesktopActions.DeleteNote"/> or <see cref="DesktopActions.MarkSensitive"/> (#602): the note's
+    /// old plain copy in <c>.migrations/todo-logseq-backup/</c> could not be removed
+    /// (<see cref="DesktopActions.BackupLeftText"/>).
+    /// </summary>
+    public bool BackupLeft { get; init; }
+
     /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
     public override string ToString() => nameof(ActionResult);
 }
@@ -725,6 +732,12 @@ internal sealed class DesktopActions
 
     /// <summary>The red line when the history of a note can't be sealed while marking it sensitive.</summary>
     public static string SealHistoryFailedText(string name) => $"Can't seal the history of {name}. Nothing was changed.";
+
+    /// <summary>
+    /// The sentence added to the delete and mark-sensitive status lines when the note's Logseq-notation backup copy could
+    /// not be removed (#602, <see cref="ActionResult.BackupLeft"/>).
+    /// </summary>
+    public const string BackupLeftText = "The old plain copy in .migrations/todo-logseq-backup/ couldn't be removed.";
 
     /// <summary>The red line when a note was marked sensitive but its old plain versions are still on disk.</summary>
     public static string PlainHistoryLeftText(ActionResult result)
@@ -5596,7 +5609,8 @@ internal sealed class DesktopActions
                 selection.Verify(edit as JournalDirectory.Edit ?? throw new IOException());
             }
             IReadOnlyList<string> linked = plain is null ? [] : attachments.LinkedNamesOf(selected, edit);
-            if (plain is not null && notes.Delete(selected, removeHistory: true, removeAttachments: true, edit, linked, selection?.Histories))
+            if (plain is not null && notes.Delete(selected, removeHistory: true, removeAttachments: true, edit, linked,
+                selection?.Histories, out bool backupLeft))
             {
                 // A file the cleanup can't remove stays and the delete is still done.
                 if (edit is null)
@@ -5608,12 +5622,13 @@ internal sealed class DesktopActions
                 ChangeOutline(list => OutlineNotes.Removed(list, plain.Name));
                 ChangeCollapsed(store => store.Removed(plain.Name));
 
-                return new ActionResult(ActionKind.Done, ActionReason.None, reference.Name);
+                return new ActionResult(ActionKind.Done, ActionReason.None, reference.Name) { BackupLeft = backupLeft };
             }
 
             // A sensitive note is deleted without being opened: no private-key call.
             if (notes.TryFindSensitive(reference, out NoteInfo? locked) && locked is not null
-                && notes.DeleteSensitive(locked.Reference, removeHistory: true, out IReadOnlyList<string> plainLeft))
+                && notes.DeleteSensitive(locked.Reference, removeHistory: true, out IReadOnlyList<string> plainLeft,
+                    out bool sealedBackupLeft))
             {
                 state.Session.Close(locked.Name);
                 ChangeRecent(list => RecentNotes.Removed(list, locked.Name));
@@ -5627,9 +5642,10 @@ internal sealed class DesktopActions
                     return new ActionResult(ActionKind.Done, ActionReason.PlainHistoryLeft, reference.Name)
                     {
                         RecoveryFolder = folder, RecoveryFiles = plainLeft.Where(path => path != folder).ToArray(),
+                        BackupLeft = sealedBackupLeft,
                     };
                 }
-                return new ActionResult(ActionKind.Done, ActionReason.None, reference.Name);
+                return new ActionResult(ActionKind.Done, ActionReason.None, reference.Name) { BackupLeft = sealedBackupLeft };
             }
 
             return Refused(ActionReason.Missing, NoteMissingText(reference.Name));
@@ -6553,14 +6569,17 @@ internal sealed class DesktopActions
             {
                 return Failed(ActionReason.WriteFailed, $"Couldn't mark {source.Name} sensitive. The original note and its history are available.");
             }
+            // #602: the sealed file exists now, so the note's old plain copy from the Logseq-notation migration goes.
+            // A note with sub pages is never sealed, so only <Title>.md is removed; a failure never undoes the seal.
+            bool backupLeft = !RemoveSealedBackup(source);
             if (outcome == JournalDirectory.Edit.ConversionOutcome.PlainHistoryLeft)
             {
                 return new ActionResult(ActionKind.Done, ActionReason.PlainHistoryLeft, source.Name)
                 {
-                    RecoveryFolder = edit.RecoveryFolder, RecoveryFiles = recoveryFiles,
+                    RecoveryFolder = edit.RecoveryFolder, RecoveryFiles = recoveryFiles, BackupLeft = backupLeft,
                 };
             }
-            return new ActionResult(ActionKind.Done, ActionReason.None, source.Name);
+            return new ActionResult(ActionKind.Done, ActionReason.None, source.Name) { BackupLeft = backupLeft };
         }
         catch (JournalDirectory.Edit.RecoveryFailure recovery)
         {
@@ -6569,6 +6588,20 @@ internal sealed class DesktopActions
         catch (Exception)
         {
             return Failed(ActionReason.WriteFailed, MarkFailedText(reference.Name));
+        }
+    }
+
+    // Removes the Logseq-notation backup copy of the just sealed top-level note (#602); true when none is left.
+    private bool RemoveSealedBackup(NoteInfo source)
+    {
+        try
+        {
+            return notes.BackupPaths is not { } reader
+                || TodoBackupCopies.Remove(notes.Root, [Path.GetRelativePath(notes.Root, source.Path)], reader);
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 

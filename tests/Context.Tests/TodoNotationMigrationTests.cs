@@ -481,6 +481,40 @@ public sealed class TodoNotationMigrationTests : IDisposable
         Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
     }
 
+    // #603 (in #602) AC-2: a parent folder of a copy (backup/B/, the parent of B/Sub.md) swapped for a link between the
+    // link walk and the open fails the backup: the handle's real path is checked, no note byte lands outside, B/Sub.md
+    // keeps its bytes and no record is written.
+    [Fact]
+    public void Run_CopyParentFolderBecomesLinkBeforeOpen_BackupFails()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string outside = Path.Combine(root, "outside-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outside);
+        string parent = Path.Combine(TodoNotationMigration.BackupPath(root), "B");
+        Write("B", Utf8("- [ ] parent\n"));
+        Write(Path.Combine("B", "Sub"), Utf8("- [ ] sub\n"));
+
+        TodoMarkerConversionResult result = RunWithBackupHooks(target =>
+        {
+            if (target == Path.Combine(parent, "Sub.md"))
+            {
+                Directory.Delete(parent, recursive: true);
+                Directory.CreateSymbolicLink(parent, outside);
+            }
+        });
+
+        Assert.True(result.BackupFailed);
+        Assert.All(Directory.GetFiles(outside), f => Assert.Empty(File.ReadAllBytes(f)));
+        Assert.Equal([Path.Combine(ResolveFolder(outside), "Sub.md")], removed);
+        Assert.Equal(Utf8("- [ ] sub\n"), File.ReadAllBytes(PathOf(Path.Combine("B", "Sub"))));
+        Assert.Equal(Utf8("- [ ] parent\n"), File.ReadAllBytes(PathOf("B")));
+        Assert.False(File.Exists(TodoNotationMigration.RecordPath(root)));
+    }
+
     // PR #33 round 9: Pending reads each note once, checking both converters on that one text.
     [Fact]
     public void Pending_NoOldLines_EachNoteReadOnce()
