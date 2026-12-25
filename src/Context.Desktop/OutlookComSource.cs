@@ -12,9 +12,11 @@ namespace Context;
 /// (job 483) the organizer and attendee display names of the default Calendar's items; a private or confidential item (see <see cref="OutlookSensitivity"/>) is skipped. When the
 /// Mail digest asks (job 286, opt-in), it also reads the Inbox, read-only: the sensitivity first, then only the subject,
 /// sender name, received time, message class and the first <see cref="MailDigest.MaxBodyLength"/> body characters of
-/// each item. To open a note's mail source (job 660) it shows one Inbox mail with <c>Display()</c>, found by its
-/// received minute and sender name after the private check, and changes nothing. Every COM object it touches is released in a <c>finally</c>. A COM error becomes a kind, never an exception text; a COM error on one calendar item's property
-/// (job 311) skips only that item, as hidden.
+/// each item. Every <c>Restrict</c> date comes from <see cref="OutlookFilterDate"/> (job 950: the culture's short date
+/// and time on the Gregorian calendar). To open a note's mail source (job 660) it shows one Inbox mail with
+/// <c>Display()</c>, found by its received minute and sender name after the private check, and changes nothing.
+/// Every COM object it touches is released in a <c>finally</c>. A COM error becomes a kind, never an exception text; a COM
+/// error on one calendar item's property (job 311) skips only that item, as hidden.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed class OutlookComSource : IOutlookSource
@@ -61,7 +63,7 @@ internal sealed class OutlookComSource : IOutlookSource
             items.Sort("[Start]");
             items.IncludeRecurrences = true;
             DateTime end = ToMachine(today.AddDays(1).ToDateTime(TimeOnly.MinValue), zone);
-            dynamic visible = Hold(held, items.Restrict("[Start] < '" + Filter(end) + "' AND ([Sensitivity] = 0 OR [Sensitivity] = 1)"));
+            dynamic visible = Hold(held, items.Restrict("[Start] < '" + OutlookFilterDate.Format(end, CultureInfo.CurrentCulture) + "' AND ([Sensitivity] = 0 OR [Sensitivity] = 1)"));
             int walked = 0;
             for (object? item = visible.GetFirst(); item is not null; item = visible.GetNext())
             {
@@ -110,7 +112,7 @@ internal sealed class OutlookComSource : IOutlookSource
             // dates go into the filter; no outside text does.
             DateTime from = ToMachine(day.ToDateTime(TimeOnly.MinValue), zone);
             DateTime to = ToMachine(day.AddDays(1).ToDateTime(TimeOnly.MinValue), zone);
-            string filter = "[Start] < '" + Filter(to) + "' AND [End] > '" + Filter(from) + "'";
+            string filter = "[Start] < '" + OutlookFilterDate.Format(to, CultureInfo.CurrentCulture) + "' AND [End] > '" + OutlookFilterDate.Format(from, CultureInfo.CurrentCulture) + "'";
 
             dynamic ns = Hold(held, application.GetNamespace("MAPI"));
             dynamic folder = Hold(held, ns.GetDefaultFolder(CalendarFolder));
@@ -165,7 +167,7 @@ internal sealed class OutlookComSource : IOutlookSource
 
             // Only this one date goes into the filter; no outside text does.
             DateTime since = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(sinceUtc, DateTimeKind.Utc), TimeZoneInfo.Local);
-            string filter = "[ReceivedTime] >= '" + Filter(since) + "'";
+            string filter = "[ReceivedTime] >= '" + OutlookFilterDate.Format(since, CultureInfo.CurrentCulture) + "'";
 
             dynamic ns = Hold(held, application.GetNamespace("MAPI"));
             dynamic folder = Hold(held, ns.GetDefaultFolder(InboxFolder));
@@ -220,7 +222,7 @@ internal sealed class OutlookComSource : IOutlookSource
             // Only the minute's two times go into the filter; the sender is compared here, never put into it.
             DateTime local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(receivedUtc, DateTimeKind.Utc), TimeZoneInfo.Local);
             DateTime minute = new(local.Year, local.Month, local.Day, local.Hour, local.Minute, 0, DateTimeKind.Unspecified);
-            string filter = "[ReceivedTime] >= '" + Filter(minute) + "' AND [ReceivedTime] < '" + Filter(minute.AddMinutes(1)) + "'";
+            string filter = "[ReceivedTime] >= '" + OutlookFilterDate.Format(minute, CultureInfo.CurrentCulture) + "' AND [ReceivedTime] < '" + OutlookFilterDate.Format(minute.AddMinutes(1), CultureInfo.CurrentCulture) + "'";
             string wanted = DesktopText.OneLine(sender);
 
             dynamic ns = Hold(held, application.GetNamespace("MAPI"));
@@ -439,9 +441,6 @@ internal sealed class OutlookComSource : IOutlookSource
         DateTime.SpecifyKind(
             TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(machine, DateTimeKind.Unspecified), TimeZoneInfo.Local, zone),
             DateTimeKind.Unspecified);
-
-    // Outlook's Restrict parses dates in the user's current culture; "g" is its short date and time.
-    private static string Filter(DateTime local) => local.ToString("g", CultureInfo.CurrentCulture);
 
     internal static OutlookReadKind KindOf(Exception e) => e switch
     {
