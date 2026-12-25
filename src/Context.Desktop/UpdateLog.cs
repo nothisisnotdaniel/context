@@ -85,8 +85,9 @@ internal sealed class UpdateLog
     }
 
     // The lines already there; an unreadable, oversized or non-UTF-8 file counts as empty and is replaced. Job 920: read
-    // through RegularFile, so a FIFO or device at the path reads as empty at once (and its Rewrite is refused).
-    private static List<string> Existing(FileInfo file)
+    // through RegularFile, so a FIFO or device at the path reads as empty at once (and its Rewrite is refused). Job 945:
+    // NotifyLog reads its file the same way.
+    internal static List<string> Existing(FileInfo file)
     {
         try
         {
@@ -112,8 +113,9 @@ internal sealed class UpdateLog
         }
     }
 
-    // The newest MaxLines lines, dropping more of the oldest until the file stays below CrashLog.MaxBytes.
-    private static byte[] Bytes(List<string> lines)
+    // The newest MaxLines lines, dropping more of the oldest until the file stays below CrashLog.MaxBytes (also
+    // NotifyLog's, job 945).
+    internal static byte[] Bytes(List<string> lines)
     {
         int skip = Math.Max(0, lines.Count - MaxLines);
         while (true)

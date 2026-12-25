@@ -631,6 +631,28 @@ public sealed class CurrentViewTests : IDisposable
         Assert.Equal(2, view.Related.Count);
     }
 
+    // Job 944 AC-5: a cancelled series in the calendar link feed shows only its confirmed override, at its moved time.
+    [Fact]
+    public void Build_CancelledFeedSeries_ShowsConfirmedOverride()
+    {
+        CalendarLink link = new CalendarLink(root);
+        link.Set(FakeHttpHandler.Link);
+        string feedText = Calendar(
+            "BEGIN:VEVENT\r\nUID:abc@example.com\r\nSUMMARY:Weekly\r\nSTATUS:CANCELLED\r\n"
+            + "DTSTART;TZID=Europe/Berlin:20261006T100000\r\nDTEND;TZID=Europe/Berlin:20261006T110000\r\n"
+            + "RRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\n"
+            + "BEGIN:VEVENT\r\nUID:abc@example.com\r\nRECURRENCE-ID;TZID=Europe/Berlin:20261027T100000\r\n"
+            + "SUMMARY:Weekly (moved)\r\nDTSTART;TZID=Europe/Berlin:20261029T150000\r\n"
+            + "DTEND;TZID=Europe/Berlin:20261029T153000\r\nEND:VEVENT\r\n");
+        CalendarFeed feed = new CalendarFeed(root, link, FakeHttpHandler.Ok(feedText), () => Now);
+
+        CurrentView view = Build(feed);
+
+        Assert.Equal(CalendarFeedStatus.Fresh, view.Status);
+        Assert.Equal([new Appointment("Weekly (moved)", null, At(29, 15), At(29, 15, 30), false)], view.Appointments);
+        Assert.Single(view.Related);
+    }
+
     // 162 AC-10: a recurring event in the cached copy shows today too.
     [Fact]
     public void Build_RecurringCachedFeedEvent_ShowsToday()

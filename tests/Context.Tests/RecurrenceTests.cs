@@ -533,19 +533,98 @@ public sealed class RecurrenceTests
         Assert.Equal(2, On(text, 2026, 10, 13).Count);
     }
 
-    // AC-6
-    [Fact]
-    public void Series_Cancelled_ShowsNothing()
-    {
-        string text = WithOverride(
-            WeeklySeries("STATUS:CANCELLED"),
+    /// <summary>
+    /// A cancelled weekly series with one override, 2026-10-13 10:00 moved to 2026-10-14 15:00-15:30 Berlin, the
+    /// override carrying <paramref name="extra"/> lines (14:00-14:30 in the test zone, UTC+1).
+    /// </summary>
+    private static string CancelledSeriesWithOverride(string master, params string[] extra) => WithOverride(
+        WeeklySeries(master),
+        [
             "UID:abc@example.com",
             "RECURRENCE-ID;TZID=Europe/Berlin:20261013T100000",
-            "DTSTART;TZID=Europe/Berlin:20261013T150000");
+            "SUMMARY:Weekly (moved)",
+            "DTSTART;TZID=Europe/Berlin:20261014T150000",
+            "DTEND;TZID=Europe/Berlin:20261014T153000",
+            .. extra,
+        ]);
 
-        Assert.False(Shows(text, 2026, 10, 6));
-        Assert.False(Shows(text, 2026, 10, 13));
-        Assert.False(Shows(text, 2026, 10, 20));
+    // Job 944 AC-1, AC-7: an override of a cancelled series that is not cancelled itself shows at its moved time,
+    // with the series UID and its own SUMMARY; no other occurrence of the series shows.
+    [Theory]
+    [InlineData("")]
+    [InlineData("STATUS:CONFIRMED")]
+    [InlineData("STATUS:TENTATIVE")]
+    public void Series_Cancelled_OverrideNotCancelled_ShowsOnlyOverride(string status)
+    {
+        string[] extra = status.Length == 0 ? [] : [status];
+        string text = CancelledSeriesWithOverride("STATUS:CANCELLED", extra);
+
+        Appointment a = Assert.Single(On(text, 2026, 10, 14));
+
+        Assert.Equal("Weekly (moved)", a.Title);
+        Assert.Equal("abc@example.com", a.Uid);
+        Assert.Equal(new DateTime(2026, 10, 14, 14, 0, 0), a.Start);
+        Assert.Equal(new DateTime(2026, 10, 14, 14, 30, 0), a.End);
+        AssertDays(text, 2026, 10, [], [6, 13, 20, 27]);
+    }
+
+    // Job 944 AC-2: a cancelled series whose override is cancelled too shows nothing.
+    [Fact]
+    public void Series_Cancelled_OverrideCancelled_ShowsNothing()
+    {
+        string text = CancelledSeriesWithOverride("STATUS:CANCELLED", "STATUS:CANCELLED");
+
+        AssertDays(text, 2026, 10, [], [6, 13, 14, 20]);
+    }
+
+    // Job 944 AC-7: a private override of a cancelled series still shows nothing.
+    [Theory]
+    [InlineData("CLASS:CONFIDENTIAL")]
+    [InlineData("CLASS:PRIVATE")]
+    public void Series_Cancelled_PrivateOverride_ShowsNothing(string classLine)
+    {
+        string text = CancelledSeriesWithOverride("STATUS:CANCELLED", classLine);
+
+        AssertDays(text, 2026, 10, [], [6, 13, 14, 20]);
+    }
+
+    // Job 944 AC-3: a private series hides every override, whatever the override's STATUS.
+    [Theory]
+    [InlineData("")]
+    [InlineData("STATUS:CONFIRMED")]
+    public void Series_Private_OverrideNotCancelled_ShowsNothing(string status)
+    {
+        string[] extra = status.Length == 0 ? [] : [status];
+        string text = CancelledSeriesWithOverride("CLASS:PRIVATE", extra);
+
+        AssertDays(text, 2026, 10, [], [6, 13, 14, 20]);
+    }
+
+    private static IReadOnlyList<Appointment> History(string text) =>
+        IcsParser.HistoryStarts(text, Zone, new DateOnly(2026, 10, 31), _ => { });
+
+    // Job 944 AC-4: HistoryStarts gives a cancelled series only its non-cancelled override.
+    [Fact]
+    public void HistoryStarts_CancelledSeries_GivesOnlyTheOverride()
+    {
+        string text = CancelledSeriesWithOverride("STATUS:CANCELLED");
+
+        Appointment a = Assert.Single(History(text));
+
+        Assert.Equal(new DateTime(2026, 10, 14, 14, 0, 0), a.Start);
+        Assert.Equal("abc@example.com", a.Uid);
+    }
+
+    // Job 944 AC-4: a cancelled override of a cancelled series, and any override of a private series, give none.
+    [Theory]
+    [InlineData("STATUS:CANCELLED", "STATUS:CANCELLED")]
+    [InlineData("CLASS:PRIVATE", "")]
+    [InlineData("CLASS:PRIVATE", "STATUS:CONFIRMED")]
+    public void HistoryStarts_HiddenOverride_GivesNone(string master, string overrideLine)
+    {
+        string[] extra = overrideLine.Length == 0 ? [] : [overrideLine];
+
+        Assert.Empty(History(CancelledSeriesWithOverride(master, extra)));
     }
 
     // AC-6

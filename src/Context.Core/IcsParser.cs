@@ -153,9 +153,11 @@ internal static class IcsParser
     /// <c>RRULE</c>, <c>RDATE</c>s, without <c>EXDATE</c>s and without the occurrences replaced by a
     /// <c>RECURRENCE-ID</c> event of the same <c>UID</c>), plus every override and single event. Each occurrence
     /// keeps <c>DTSTART</c>'s wall-clock time in its source zone and the event's duration, converted to
-    /// <paramref name="local"/>. An unsupported or invalid rule only drops the rule's occurrences. A cancelled or
-    /// private (<c>CLASS:PRIVATE</c>/<c>CONFIDENTIAL</c>) series shows none of its occurrences and none of its
-    /// overrides; a cancelled or private override only removes the occurrence it replaces.
+    /// <paramref name="local"/>. An unsupported or invalid rule only drops the rule's occurrences. A cancelled
+    /// series shows none of its own occurrences but each of its overrides that is not cancelled or private itself
+    /// (each override has its own <c>STATUS</c>, RFC 5545); a private (<c>CLASS:PRIVATE</c>/<c>CONFIDENTIAL</c>)
+    /// series shows none of its occurrences and none of its overrides; a cancelled or private override only removes
+    /// the occurrence it replaces.
     /// </summary>
     /// <exception cref="FormatException">The text has no <c>BEGIN:VCALENDAR</c> line.</exception>
     public static IReadOnlyList<Appointment> Parse(string text, TimeZoneInfo local, DateOnly day) =>
@@ -173,14 +175,14 @@ internal static class IcsParser
         DateTime from = day.ToDateTime(TimeOnly.MinValue);
         DateTime to = day == DateOnly.MaxValue ? DateTime.MaxValue : from.AddDays(1);
 
-        (Dictionary<string, Exclusions> replaced, HashSet<string> hiddenSeries) = Replacements(events, local);
+        (Dictionary<string, Exclusions> replaced, HashSet<string> privateSeries) = Replacements(events, local);
         RecurrenceBudget budget = new RecurrenceBudget();
         List<Appointment> result = [];
         foreach (EventBuilder builder in events)
         {
             if (builder.RecurrenceId is not null)
             {
-                Appointment? single = VisibleOverride(builder, local, hiddenSeries);
+                Appointment? single = VisibleOverride(builder, local, privateSeries);
                 if (single is not null && CalendarStore.Overlaps(single, from, to))
                 {
                     result.Add(single);
@@ -290,8 +292,9 @@ internal static class IcsParser
     private static (Dictionary<string, Exclusions>, HashSet<string>) Replacements(List<EventBuilder> events, TimeZoneInfo local)
     {
         Dictionary<string, Exclusions> replaced = new Dictionary<string, Exclusions>(StringComparer.Ordinal);
-        // Cancelled or private series: their overrides are hidden too.
-        HashSet<string> hiddenSeries = new HashSet<string>(StringComparer.Ordinal);
+        // Private series: their overrides are hidden too. A cancelled series is not listed: its overrides keep their
+        // own STATUS and CLASS (job 944).
+        HashSet<string> privateSeries = new HashSet<string>(StringComparer.Ordinal);
         foreach (EventBuilder builder in events)
         {
             if (builder.Uid is null)
@@ -309,26 +312,26 @@ internal static class IcsParser
 
                 exclusions.Add(builder.RecurrenceId.Value, builder.RecurrenceId, local);
             }
-            else if (builder.Cancelled || builder.Private)
+            else if (builder.Private)
             {
-                hiddenSeries.Add(builder.Uid);
+                privateSeries.Add(builder.Uid);
             }
         }
 
-        return (replaced, hiddenSeries);
+        return (replaced, privateSeries);
     }
 
     internal static IReadOnlyList<Appointment> HistoryStarts(string text, TimeZoneInfo local, DateOnly through, Action<DateOnly> incomplete)
     {
         List<EventBuilder> events = Scan(text, new ZoneCache(null));
-        (Dictionary<string, Exclusions> replaced, HashSet<string> hidden) = Replacements(events, local);
+        (Dictionary<string, Exclusions> replaced, HashSet<string> privateSeries) = Replacements(events, local);
         RecurrenceBudget budget = new RecurrenceBudget();
         List<Appointment> result = [];
         foreach (EventBuilder item in events)
         {
             if (item.RecurrenceId is not null)
             {
-                if (VisibleOverride(item, local, hidden) is { } single)
+                if (VisibleOverride(item, local, privateSeries) is { } single)
                 {
                     result.Add(single);
                 }
@@ -345,8 +348,8 @@ internal static class IcsParser
         return result;
     }
 
-    private static Appointment? VisibleOverride(EventBuilder item, TimeZoneInfo local, HashSet<string> hiddenSeries) =>
-        item.Uid is not null && hiddenSeries.Contains(item.Uid) ? null : item.Build(local);
+    private static Appointment? VisibleOverride(EventBuilder item, TimeZoneInfo local, HashSet<string> privateSeries) =>
+        item.Uid is not null && privateSeries.Contains(item.Uid) ? null : item.Build(local);
 
     private static void AddRecurrenceDates(EventBuilder builder, TimeZoneInfo local, SourceTime source,
         List<DateTime> starts, HashSet<DateTime> seen)

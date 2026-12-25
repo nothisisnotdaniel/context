@@ -292,6 +292,25 @@ public sealed class CalendarStoreTests : IDisposable
         Assert.Equal(["Real"], Titles(day));
     }
 
+    // Job 944 AC-5: a cancelled series in a calendar file shows its confirmed override, moved to today, and nothing else.
+    [Fact]
+    public void Day_CancelledSeriesConfirmedOverride_ShowsOverride()
+    {
+        Write(
+            "work.ics",
+            "BEGIN:VEVENT\r\nUID:abc@example.com\r\nSUMMARY:Weekly\r\nSTATUS:CANCELLED\r\n"
+            + "DTSTART;TZID=Europe/Berlin:20261006T100000\r\nDTEND;TZID=Europe/Berlin:20261006T110000\r\n"
+            + "RRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\n",
+            "BEGIN:VEVENT\r\nUID:abc@example.com\r\nRECURRENCE-ID;TZID=Europe/Berlin:20261027T100000\r\n"
+            + "SUMMARY:Weekly (moved)\r\nSTATUS:CONFIRMED\r\nDTSTART;TZID=Europe/Berlin:20261029T150000\r\n"
+            + "DTEND;TZID=Europe/Berlin:20261029T153000\r\nEND:VEVENT\r\n");
+
+        CalendarDay day = Day();
+
+        Assert.Equal(["Weekly (moved)"], Titles(day));
+        Assert.Empty(day.Unreadable);
+    }
+
     // Job 227 AC-4: private and confidential events in a calendar file are left out of the day.
     [Fact]
     public void Day_PrivateEventsInFile_LeftOut()
