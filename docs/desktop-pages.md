@@ -131,14 +131,18 @@ plans `ContextEditor.setSidebars`, records the calls (`Sidebars()`) and releases
 `SidebarLayoutTests` and `SettingsStoreTests` the Core. *Exchange calendar* shows `DesktopState.CalendarLinkSetting()`
 (`CalendarLinkView.Show`: grey `No calendar link set.`, the masked link with the last download in the calendar's
 zone, or red `Can't read calendar-link.txt. …`), one `<input type="password">` (no `value`, no `@bind`,
-`maxlength` `DesktopActions.MaxCalendarLinkLength` = 2048; rebuilt with a new `@key` after a save so the typed
-link leaves the DOM, and the component's `typed` copy is cleared on save and on `Close`), `Save link` / Enter
+`autocomplete="new-password"` so the web view offers no saved password, `maxlength`
+`DesktopActions.MaxCalendarLinkLength` = 2048; rebuilt with a new `@key` after a save, a refused or failed save
+and a cancelled Replace, so the typed link leaves the DOM, and the component's `typed` copy is cleared then, on
+`Close` and in `OnDisposing`, when `Main` drops the panel without `Close`), `Save link` / Enter
 (`DesktopActions.SetCalendarLink(value, Confirmation?)`: length and `CalendarLink.Validate` first, so `off` is
 Refused and never removes the link; with a link stored or unreadable and no confirmation it is Refused
-`NotConfirmed` and the panel asks in a `ConfirmDialog`) and `Remove link`
-(`DesktopActions.RemoveCalendarLink(Confirmation)`); both go through `CalendarLinkView.Run`, delete the cached
-calendar copy and answer with fixed texts and the mask only. *Graphs* (job 666, after *Repository folders*, see
-[graphs.md](graphs.md)) shows grey `Loading…` in `p.graph-state` until `DesktopState.GraphList()` has loaded (red
+`NotConfirmed` and the panel asks in a `ConfirmDialog`; while it is open the field and `Remove link` are disabled
+and Enter does nothing) and `Remove link` (`DesktopActions.RemoveCalendarLink(Confirmation)`); both go through
+`CalendarLinkView.Run`, delete the cached calendar copy and answer with fixed texts and the mask only. The refused
+and failed save texts (`CalendarLinkInvalidText`, `CalendarLinkNotSavedText`) end with `Type the link again.`, and
+after either the next render moves the focus back to the empty field (`LinkFieldReference`). *Graphs* (job 666,
+after *Repository folders*, see [graphs.md](graphs.md)) shows grey `Loading…` in `p.graph-state` until `DesktopState.GraphList()` has loaded (red
 `Can't read graphs.json.` when it can't be read), then `ul.graph-list` with one `li.graph-row` per graph (`default`
 first): `span.graph-name`, `span.graph-folder.cut` (cut by CSS, full path in `title`), `open` (`span.graph-open`) on the
 open graph, `saved` (`span.graph-saved`) on the saved one, `Switch and close` (`button.graph-switch`) on every graph but

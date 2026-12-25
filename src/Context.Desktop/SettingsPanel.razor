@@ -5,9 +5,11 @@
    only; DesktopState.OutlookSetting), whether a pasted link's page title may be downloaded
    (DesktopState.FetchTitlesSetting, off by default), the watched screenshot folder and the screenshot hotkey (job 260,
    DesktopState.ScreenshotFolderSetting) and the key that opens sensitive notes. The link
-   is a bearer secret: it is typed into a password field that has no value, kept in one field of this component
-   until it is saved or the panel closes, handed only to DesktopActions and never rendered back; what is shown is
-   the masked link from DesktopState.CalendarLinkSetting. Every section reloads whenever the state changes.
+   is a bearer secret: it is typed into a password field that has no value (autocomplete="new-password"), kept in
+   one field of this component until it is saved, refused, a Replace is cancelled or the panel closes (Close or
+   OnDisposing), handed only to DesktopActions and never rendered back; what is shown is the masked link from
+   DesktopState.CalendarLinkSetting. While Replace is asked the field and Remove link are locked, and after a refused
+   or failed save the field is rebuilt empty and gets the focus back. Every section reloads whenever the state changes.
    Context Pro (job 367) comes last: DesktopState.ProStatus is loaded on its own (a Keychain prompt may hold it), the key
    is typed into a password field with no value that is built anew after an activation, and ProFocusRequest moves the
    focus to its heading (Main's OpenProSettings). Version (job 396) comes after it: the running version, whether this copy
@@ -167,12 +169,13 @@
         <p class="calendar-link-state grey">@DesktopActions.CalendarLinkNotSetText</p>
     }
     <div class="calendar-link-entry">
-        <input type="password" class="calendar-link-field" @key="fieldKey" maxlength="@DesktopActions.MaxCalendarLinkLength"
-               autocomplete="off" spellcheck="false" disabled="@busy" aria-label="Calendar link"
+        <input type="password" class="calendar-link-field" @key="fieldKey" @ref="linkField"
+               maxlength="@DesktopActions.MaxCalendarLinkLength" autocomplete="new-password" spellcheck="false"
+               disabled="@(busy || replacing)" aria-label="Calendar link"
                placeholder="https:// or webcal:// link" @oninput="LinkTyped" @onkeydown="e => Save(e)" />
         @if (link is not null && link.Kind != CalendarLinkViewKind.NotSet)
         {
-            <button type="button" class="calendar-link-remove" disabled="@busy" @onclick="AskRemove">Remove link</button>
+            <button type="button" class="calendar-link-remove" disabled="@(busy || replacing)" @onclick="AskRemove">Remove link</button>
         }
     </div>
     <h3>Outlook</h3>
@@ -556,11 +559,16 @@
     // Job 455: the id of this section's latest result in the status bar.
     private long screenshotResultId;
 
-    // The typed link: never rendered, cleared once it is saved and when the panel closes.
+    // The typed link: never rendered, cleared once it is saved, refused or failed, when a Replace is cancelled and when
+    // the panel closes (Close or OnDisposing).
     private string typed = string.Empty;
 
-    // Changes after a save, so the field is built anew and the page keeps no copy of what was typed.
+    // Changes after a save, a refusal, a failure or a cancelled Replace, so the field is built anew and the page keeps
+    // no copy of what was typed.
     private int fieldKey;
+    private ElementReference linkField;
+    // Set after a refused or failed save: the next render moves the focus back to the rebuilt field.
+    private bool linkFocusPending;
     private bool busy;
     private bool replacing;
     private bool removing;
@@ -647,8 +655,12 @@
         }
     }
 
+    // The link field, for tests that check where the focus went.
+    internal ElementReference LinkFieldReference => linkField;
+
     protected override void OnDisposing()
     {
+        typed = string.Empty;
         if (updates is not null)
         {
             updates.Changed -= OnUpdateChanged;
@@ -695,6 +707,15 @@
         {
             proFocusPending = false;
             await proHeading.FocusAsync();
+        }
+
+        if (linkFocusPending)
+        {
+            linkFocusPending = false;
+            if (!Disposed)
+            {
+                await linkField.FocusAsync();
+            }
         }
     }
 
@@ -864,7 +885,7 @@
     // checked the value), and the dialog asks before the old link and its downloaded copy go.
     private async Task Save(KeyboardEventArgs? pressed)
     {
-        if ((pressed is not null && pressed.Key != "Enter") || busy || typed.Length == 0)
+        if ((pressed is not null && pressed.Key != "Enter") || busy || replacing || typed.Length == 0)
         {
             return;
         }
@@ -1809,6 +1830,13 @@
     {
         if (!busy)
         {
+            if (replacing)
+            {
+                // The cancelled link is dropped and the field rebuilt empty.
+                typed = string.Empty;
+                fieldKey++;
+            }
+
             replacing = false;
             removing = false;
             removingPro = false;
@@ -1816,17 +1844,19 @@
         }
     }
 
-    // After a save the typed link is dropped and the field replaced by a new, empty one.
+    // After a save, a refusal or a failure the typed link is dropped and the field replaced by a new, empty one; after
+    // a refusal or a failure the focus goes back to it, so the link can be typed again.
     private async Task Saved(ActionResult result)
     {
+        typed = string.Empty;
+        fieldKey++;
         if (result.Kind == ActionKind.Done)
         {
-            typed = string.Empty;
-            fieldKey++;
             ShowResult(DesktopText.OneLine(result.Text), "accent");
         }
         else
         {
+            linkFocusPending = true;
             ShowResult(DesktopText.OneLine(result.Text), "red");
         }
 
