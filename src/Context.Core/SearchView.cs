@@ -132,7 +132,9 @@ internal sealed record SearchView
     /// Like <see cref="Build(TagIndex, NoteStore, string, DateOnly?, DateOnly?, TimeZoneInfo)"/>; with
     /// <paramref name="leaveOutPrivate"/> (job 668, the MCP server) a <c>#private</c> note is never a hit and each
     /// note's hit is its first matching line that is not private (<see cref="PrivateText"/>), so a note whose only
-    /// matches are on <c>#private</c> lines is dropped.
+    /// matches are on <c>#private</c> lines is dropped. A subpage of a private note (at any depth) is never a hit
+    /// either, and each <c>[[link]]</c> to a private note is <see cref="PrivateText.LinkPlaceholder"/> in the text the
+    /// line search reads (job 933), so the hit line and its number come from that text.
     /// </summary>
     public static SearchView Build(
         TagIndex index,
@@ -203,16 +205,29 @@ internal sealed record SearchView
         index.Sync(store);
         List<SearchHit> hits = [];
         HashSet<string> seen = new(StringComparer.Ordinal);
+        IReadOnlyList<NoteInfo>? listed = null;
+        HashSet<string> privateNotes = [];
+        NameLookup? names = null;
+        if (leaveOutPrivate)
+        {
+            listed = store.List();
+            privateNotes = new HashSet<string>(index.NotesWithTag(PrivateText.Tag), StringComparer.Ordinal);
+            names = new NameLookup(listed.Select(n => n.Name));
+        }
+
+        bool IsPrivateName(string name) => PrivateText.IsPrivateName(name, privateNotes);
+
         // Job 668: a private note gives no hit; private lines are blanked (line numbers kept) before the line search.
-        string? Shown(string body) =>
+        // Job 933: a subpage of a private note gives none either, and links to private notes are replaced first.
+        string? Shown(string note, string body) =>
             !leaveOutPrivate ? body
-            : PrivateText.IsPrivateNote(body) ? null
-            : PrivateText.BlankLines(body);
+            : PrivateText.IsPrivateNote(body) || IsPrivateName(note) ? null
+            : PrivateText.ReplaceLinks(PrivateText.BlankLines(body), names, IsPrivateName);
 
         // Each body is only looked at for its row: the selector keeps the hit, never the text.
         IReadOnlyList<SearchHit> found = item is { } n
-            ? index.TextsOf(index.NotesWithItem(n), (note, body) => Shown(body) is { } shown ? ItemLine(note, shown, n) : null)
-            : index.Search(query, (note, body) => Shown(body) is { } shown ? FirstLine(note, shown, query) : null);
+            ? index.TextsOf(index.NotesWithItem(n), (note, body) => Shown(note, body) is { } shown ? ItemLine(note, shown, n) : null)
+            : index.Search(query, (note, body) => Shown(note, body) is { } shown ? FirstLine(note, shown, query) : null);
         foreach (SearchHit hit in found)
         {
             if (seen.Add(hit.Note))
@@ -224,7 +239,7 @@ internal sealed record SearchView
         if (hits.Count > 0)
         {
             Dictionary<string, DateTime> modified = new(StringComparer.Ordinal);
-            foreach (NoteInfo info in store.List())
+            foreach (NoteInfo info in listed ?? store.List())
             {
                 modified[info.Name] = info.Modified.ToUniversalTime();
             }

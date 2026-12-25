@@ -172,7 +172,9 @@ internal sealed record WorkItemView
     /// <paramref name="leaveOutPrivate"/> (the MCP server) nothing private reaches the page (<see cref="PrivateText"/>):
     /// a note is listed only when it is not private and a <c>#&lt;n&gt;</c> reference stands on one of its other
     /// lines, its people come from those lines only, and a todo with a <c>#private</c> line is left out (also from
-    /// the people).
+    /// the people). A subpage of a private note (at any depth) counts as private too, for the notes and for the person
+    /// pages, and each <c>[[link]]</c> to a private note in a todo's text is
+    /// <see cref="PrivateText.LinkPlaceholder"/> (job 933; every link when <c>context.db</c> can't be read).
     /// </summary>
     public static WorkItemView Build(
         TagIndex index,
@@ -189,14 +191,22 @@ internal sealed record WorkItemView
         IReadOnlyList<(string Note, string Spelling)> noteMentions = [];
         PersonAliases? aliases = null;
         HashSet<string>? privatePeople = null;
+        // Job 933: with leaveOutPrivate, which names are private and which notes links can name. Until the index is
+        // read every name counts as private and no note is known, so every link is replaced.
+        Func<string, bool> isPrivateName = _ => true;
+        NameLookup? names = null;
         bool indexUnreadable = false;
         try
         {
             index.Sync(store);
             if (leaveOutPrivate)
             {
-                (notes, noteMentions) = PublicNotesWithItem(index, item);
-                privatePeople = PrivatePeople(index);
+                IReadOnlyList<NoteInfo> listed = store.List();
+                HashSet<string> privateNotes = new(index.NotesWithTag(PrivateText.Tag), StringComparer.Ordinal);
+                isPrivateName = name => PrivateText.IsPrivateName(name, privateNotes);
+                names = new NameLookup(listed.Select(n => n.Name));
+                (notes, noteMentions) = PublicNotesWithItem(index, item, isPrivateName);
+                privatePeople = PrivatePeople(listed, isPrivateName);
             }
             else
             {
@@ -238,6 +248,12 @@ internal sealed record WorkItemView
                 openTodos = [];
                 doneTodos = [];
             }
+
+            if (leaveOutPrivate)
+            {
+                openTodos = openTodos.Select(t => WithLinksReplaced(t, names, isPrivateName)).ToList();
+                doneTodos = doneTodos.Select(t => WithLinksReplaced(t, names, isPrivateName)).ToList();
+            }
         }
 
         IReadOnlyList<WorkItemPerson> people = PeopleOf(
@@ -254,11 +270,11 @@ internal sealed record WorkItemView
     // non-private lines (the same spellings the index stores: PersonParser.Parse). A note without an indexed text is
     // left out.
     private static (IReadOnlyList<string>, IReadOnlyList<(string Note, string Spelling)>) PublicNotesWithItem(
-        TagIndex index, int item)
+        TagIndex index, int item, Func<string, bool> isPrivateName)
     {
         IReadOnlyList<PublicNote> found = index.TextsOf(index.NotesWithItem(item), (note, body) =>
         {
-            if (PrivateText.IsPrivateNote(body))
+            if (PrivateText.IsPrivateNote(body) || isPrivateName(note))
             {
                 return null;
             }
@@ -271,13 +287,27 @@ internal sealed record WorkItemView
         return (notes, mentions);
     }
 
-    // The person keys of the private person pages: a mention never resolves to their title.
-    private static HashSet<string> PrivatePeople(TagIndex index) =>
-        index.NotesWithTag(PrivateText.Tag)
+    // The person keys of the private person pages (a page under a private note too, job 933): a mention never
+    // resolves to their title.
+    private static HashSet<string> PrivatePeople(IReadOnlyList<NoteInfo> listed, Func<string, bool> isPrivateName) =>
+        listed
+            .Select(n => n.Name)
+            .Where(isPrivateName)
             .Select(Context.People.PersonOf)
             .OfType<string>()
             .Select(PersonParser.Key)
             .ToHashSet(StringComparer.Ordinal);
+
+    // The todo with each link to a private note replaced (PrivateText.ReplaceLinks); the same todo when none is.
+    private static TodoItem WithLinksReplaced(TodoItem todo, NameLookup? names, Func<string, bool> isPrivateName)
+    {
+        string text = PrivateText.ReplaceLinks(todo.Text, names, isPrivateName);
+        return string.Equals(text, todo.Text, StringComparison.Ordinal)
+            ? todo
+            : new TodoItem(
+                todo.Id, text, todo.Due, todo.Created, todo.Done, todo.Repeat, todo.Time, todo.Notified, todo.Meeting,
+                todo.Active, todo.Priority);
+    }
 
     private static List<WorkItemPerson> PeopleOf(
         IReadOnlyList<(string Note, string Spelling)> noteMentions,

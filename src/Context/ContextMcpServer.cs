@@ -12,7 +12,8 @@ namespace Context;
 /// The read-only MCP server of <c>context mcp</c> (job 668): five tools over one graph's data folder, served over the
 /// given streams with the official C# SDK (<c>ModelContextProtocol.Core</c>). It never writes a data file (the index
 /// sync writes only <c>context.db</c>), never downloads (the calendar feed is read from its cache only), never returns
-/// anything of a <c>#private</c> note, a <c>#private</c> line or a sensitive note (<see cref="PrivateText"/>), and
+/// anything of a <c>#private</c> note (or a subpage of one), a <c>#private</c> line or a sensitive note
+/// (<see cref="PrivateText"/>; a link to a private note is <see cref="PrivateText.LinkPlaceholder"/>), and
 /// cleans every text with <see cref="SafeText.Clean"/>. A tool error is a fixed text, never an exception message or a
 /// path. Only protocol messages reach the output stream.
 /// </summary>
@@ -218,14 +219,18 @@ internal sealed class ContextMcpServer
             return Error(NoSuchNote);
         }
 
+        NoteStore store = new NoteStore(root);
         Note? note;
+        IReadOnlyList<NoteInfo> listed;
         try
         {
             // Matched against the listed plain notes only (like note show): a sensitive note is never listed there.
-            if (!new NoteStore(root).TryOpen(name, out note) || note is null)
+            if (!store.TryOpen(name, out note) || note is null)
             {
                 return Error(NoSuchNote);
             }
+
+            listed = store.List();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -233,13 +238,18 @@ internal sealed class ContextMcpServer
             return Error(NoSuchNote);
         }
 
-        if (PrivateText.IsPrivateNote(note.Text))
+        // Job 933: the notes above it and the notes its links name are checked from their own text (no context.db
+        // needed); one that can't be read counts as private.
+        Func<string, bool> tagged = PrivateText.TaggedInStore(store, listed);
+        bool IsPrivateName(string noteName) => PrivateText.IsPrivateName(noteName, tagged);
+        if (PrivateText.IsPrivateNote(note.Text) || IsPrivateName(note.Name))
         {
             // The same text as an unknown name, so the answer doesn't tell a private note exists.
             return Error(NoSuchNote);
         }
 
-        string text = SafeText.Clean(PrivateText.LeaveOutLines(note.Text));
+        string text = SafeText.Clean(PrivateText.ReplaceLinks(
+            PrivateText.LeaveOutLines(note.Text), new NameLookup(listed.Select(n => n.Name)), IsPrivateName));
         return Result(w =>
         {
             w.WriteString("name", OneLine(note.Name));
@@ -264,14 +274,16 @@ internal sealed class ContextMcpServer
         }
 
         IReadOnlyList<NoteTodo> noteTodos;
+        HashSet<string>? privateNotes = null;
         try
         {
             IReadOnlyList<NoteTodo> loaded = NoteTodos.Load(notes, index);
-            HashSet<string> privateNotes = loaded.Count == 0
+            HashSet<string> found = loaded.Count == 0 && !Directory.Exists(root)
                 ? []
                 : new HashSet<string>(index.NotesWithTag(PrivateText.Tag), StringComparer.Ordinal);
+            privateNotes = found;
             noteTodos = loaded
-                .Where(t => !privateNotes.Contains(t.Note)
+                .Where(t => !PrivateText.IsPrivateName(t.Note, found)
                     && !PrivateText.HasPrivateLine(t.Raw)
                     && !PrivateText.HasPrivateLine(t.Text))
                 .ToList();
@@ -280,6 +292,22 @@ internal sealed class ContextMcpServer
         {
             noteTodos = [];
             errors.Add(IndexUnreadable);
+        }
+
+        // Job 933: links to private notes in the todo texts are replaced. Without context.db the notes' own text
+        // tells which are private; when the notes can't be listed, every link is replaced.
+        NameLookup? names = null;
+        Func<string, bool> isPrivateName = _ => true;
+        try
+        {
+            IReadOnlyList<NoteInfo> listed = notes.List();
+            names = new NameLookup(listed.Select(n => n.Name));
+            Func<string, bool> tagged = privateNotes is { } set ? set.Contains : PrivateText.TaggedInStore(notes, listed);
+            isPrivateName = name => PrivateText.IsPrivateName(name, tagged);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            names = null;
         }
 
         IReadOnlyList<TodoEntry> entries = NoteTodos.Merge(stored, noteTodos);
@@ -291,7 +319,7 @@ internal sealed class ContextMcpServer
                 w.WriteStartObject();
                 WriteDate(w, "due", entry.Due);
                 CliJson.WriteTime(w, "time", entry.Stored?.Time);
-                w.WriteString("text", OneLine(entry.Text));
+                w.WriteString("text", OneLine(PrivateText.ReplaceLinks(entry.Text, names, isPrivateName)));
                 WriteText(w, "note", entry.Note?.Note);
                 if (entry.Stored is { } todo)
                 {

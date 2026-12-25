@@ -215,4 +215,74 @@ public sealed class WorkItemViewTests : IDisposable
         Assert.Equal([open.Id], bad.OpenTodos.Select(t => t.Id));
         Assert.Equal([done.Id], bad.DoneTodos.Select(t => t.Id));
     }
+
+    // The MCP server's build (job 668): the feed as its cached text, no feed cache here.
+    private WorkItemView BuildPrivate(int item, bool leaveOutPrivate) =>
+        WorkItemView.Build(
+            new TagIndex(root), new NoteStore(root), new TodoStore(root), new CalendarStore(root, Zone), null, [], log,
+            item, leaveOutPrivate);
+
+    // Job 933 AC-5: with leaveOutPrivate a subpage of a private note at any depth is no listed note and its mentions
+    // don't count; Hiddenness and a subpage of a public note stay.
+    [Fact]
+    public void LeaveOutPrivate_SubpagesOfPrivateNotes_LeftOut()
+    {
+        WriteNote("Hidden", "# Hidden\n#private\n");
+        WriteNote("Hidden/Child", "# Child\nzebra #42 @[Anna]\n");
+        WriteNote("Hidden/Child/Grand", "# Grand\nzebra #42 @[Bea]\n");
+        WriteNote("Hiddenness", "# Hiddenness\nzebra #42 @[Carl]\n");
+        WriteNote("Open", "# Open\n");
+        WriteNote("Open/Child", "# Child\nzebra #42 @[Dora]\n");
+
+        WorkItemView view = BuildPrivate(42, true);
+
+        Assert.Equal(["Hiddenness", "Open/Child"], view.Notes);
+        Assert.Equal(["Carl", "Dora"], view.People.Select(p => p.Name));
+    }
+
+    // Job 933 AC-9: a person page under a private note gives no name: its mention stays as written.
+    [Fact]
+    public void LeaveOutPrivate_PersonPageUnderPrivateNote_KeepsTheSpelling()
+    {
+        WriteNote("people", "# people\n#private\n");
+        WriteNote("people/Anna Schmidt", "# Anna Schmidt\naliases:: AS\n");
+        WriteNote("people/Bob Meier", "# Bob Meier\naliases:: BM\n");
+        WriteNote("Alpha", "#1234 with @[AS] and @[BM]");
+
+        WorkItemView hidden = BuildPrivate(1234, true);
+        WorkItemView shown = BuildPrivate(1234, false);
+
+        Assert.Equal(["AS", "BM"], hidden.People.Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Contains("Anna Schmidt", shown.People.Select(p => p.Name));
+    }
+
+    // Job 933 AC-7: open and done todo texts have each private link replaced, the rest kept.
+    [Fact]
+    public void LeaveOutPrivate_TodoLinksToPrivateNotes_Replaced()
+    {
+        WriteNote("Hidden", "# Hidden\n#private\n");
+        WriteNote("Hidden/Child", "# Child\n");
+        WriteNote("Open", "# Open\n");
+        AddTodo("call [[Hidden]] about #1234 and [[Open]]", 10);
+        AddTodo("done [[Hidden/Child]] #1234", 9, doneHours: 1);
+
+        WorkItemView view = BuildPrivate(1234, true);
+
+        Assert.Equal(["call [[private note]] about #1234 and [[Open]]"], view.OpenTodos.Select(t => t.Text));
+        Assert.Equal(["done [[private note]] #1234"], view.DoneTodos.Select(t => t.Text));
+    }
+
+    // Job 933 AC-10: without leaveOutPrivate (CLI, desktop) the link stays as written and the subpage is listed.
+    [Fact]
+    public void WithoutLeaveOutPrivate_KeepsLinksAndSubpages()
+    {
+        WriteNote("Hidden", "# Hidden\n#private\n");
+        WriteNote("Hidden/Child", "# Child\nzebra #42\n");
+        AddTodo("call [[Hidden]] #42", 10);
+
+        WorkItemView view = BuildPrivate(42, false);
+
+        Assert.Equal(["Hidden/Child"], view.Notes);
+        Assert.Equal(["call [[Hidden]] #42"], view.OpenTodos.Select(t => t.Text));
+    }
 }
