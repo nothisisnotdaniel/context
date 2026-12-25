@@ -217,4 +217,73 @@ public sealed class MailDigestActionsTests : IDisposable
         again.Outlook.Mails.Add(Mail("Please send it."));
         Assert.Single((await again.CreateState().MailDigest()).Suggestions);
     }
+
+    // 916 AC-1: a subject and a sender with a tag, a bracket tag, a note link or a mention give a mail note in which no
+    // parser finds a tag, a link or a mention.
+    [Theory]
+    [InlineData("#tag")]
+    [InlineData("#[x y]")]
+    [InlineData("[[Link]]")]
+    [InlineData("@[Name]")]
+    [InlineData("#tag #[x y] [[Link]] @[Name]")]
+    public async Task Accept_MeetingNote_MailTriggers_Inert(string trigger)
+    {
+        data.CreateState();
+        MailSuggestion note = Suggestion(Mail(string.Empty, "Plan " + trigger, trigger, MeetingClass));
+
+        ActionResult result = await data.Actions!.AcceptSuggestion(note);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        string text = File.ReadAllText(Path.Combine(data.Root, result.Text + ".md"));
+        Assert.Empty(TagParser.Parse(text));
+        Assert.Empty(NoteLinkParser.Parse(text));
+        Assert.Empty(PersonParser.Parse(text));
+    }
+
+    // 916 AC-7: the exact title, file, heading and sender lines, and the source line still reads as a mail.
+    [Fact]
+    public async Task Accept_MeetingNote_InertExactText()
+    {
+        data.CreateState();
+        MailSuggestion note = Suggestion(Mail(string.Empty, "#tag [[Link]] @[Name]", "#[x y] @[Name]", MeetingClass));
+        const string Title = "\uFF03tag \uFF3B[Link]] \uFF20[Name]";
+        const string Sender = "\uFF03[x y] \uFF20[Name]";
+
+        ActionResult result = await data.Actions!.AcceptSuggestion(note);
+
+        Assert.Equal((ActionKind.Done, Title), (result.Kind, result.Text));
+        string text = File.ReadAllText(Path.Combine(data.Root, Title + ".md"));
+        Assert.Equal(
+            "# " + Title + "\n\nsource:: mail: " + Sender + ", 2026-10-28 00:30\n\nFrom mail by " + Sender + ", 2026-10-28.\n",
+            text);
+        Assert.StartsWith("# " + Title + "\n", text, StringComparison.Ordinal);
+        NoteSource source = Assert.Single(NoteSources.Parse(text));
+        Assert.Equal((NoteSourceKind.Mail, Sender), (source.Kind, source.Sender));
+    }
+
+    // 916 AC-3, AC-8: an accepted todo and follow-up are stored inert in todos.json.
+    [Fact]
+    public async Task Accept_TodoAndFollowUp_StoredInert()
+    {
+        data.CreateState();
+        IReadOnlyList<MailSuggestion> found = MailDigest.Suggest(
+            [Mail("Please ask @[Name] about #tag and [[Link]].\nOk?", "#tag [[Link]]", "@[Name]")], DesktopFixture.Today);
+        Assert.Equal(2, found.Count);
+
+        foreach (MailSuggestion suggestion in found)
+        {
+            Assert.Equal(ActionKind.Done, (await data.Actions!.AcceptSuggestion(suggestion)).Kind);
+        }
+
+        List<string> texts = data.Todos!.List().Select(t => t.Text).OrderBy(t => t, StringComparer.Ordinal).ToList();
+        Assert.Equal(
+            ["Please ask \uFF20[Name] about \uFF03tag and \uFF3B[Link]].", "Reply to \uFF20[Name]: \uFF03tag \uFF3B[Link]]"],
+            texts);
+        Assert.All(texts, t =>
+        {
+            Assert.Empty(TagParser.Parse(t));
+            Assert.Empty(NoteLinkParser.Parse(t));
+            Assert.Empty(PersonParser.Parse(t));
+        });
+    }
 }

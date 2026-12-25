@@ -428,6 +428,16 @@ Refused/Failed keep it with a red status-bar line. Accepted and dismissed sugges
 memory only (`DesktopState.HideMailSuggestion`); no mail text is written, logged or cached in files, and the CLI,
 `review` and the briefing never see it (`MailDigestPanelTests`, `MailDigestActionsTests`).
 
+Job 916 keeps mail text inert: `MailDigest.Inert(text)` (Core) swaps each trigger of a tag, note link or mention for
+a fullwidth lookalike no parser reads, one char for one, and changes nothing else: a `#` at the start or after
+whitespace and followed by a letter or `[` (the rule of `TagParser.ScanLine`) becomes `＃` (U+FF03), every `[`
+directly followed by another `[` becomes `［` (U+FF3B), so no `[[` is left, and every `@` directly followed by `[`
+becomes `＠` (U+FF20). `TitleFor` runs it as its last step (so the suggested title, the file name and the `# title`
+line agree; `C# notes` stays), and so does the todo and follow-up cleaning; `CreateMailNoteNow` runs it once on the
+sender after `DesktopText.OneLine`, for both the `source::` line and the `From mail by` line. It runs after the
+control and invisible handling, which is unchanged; notes and todos not made from a mail are not touched
+(`MailDigestTests`, `MailDigestActionsTests`).
+
 ## Smart paste
 
 **Smart paste** (job 244): `editor/src/paste.js` (DOM-free): `tableText` (CRLF/CR to `\n`, one trailing `\n`
