@@ -3,7 +3,9 @@
    (DesktopState.MailDigest, bounded by the Outlook timeout) and lists suggested todos, follow-ups and meeting notes.
    Nothing is read when the page opens or on a state change, and nothing is written before Accept
    (DesktopActions.AcceptSuggestion). Dismiss hides a suggestion for the session only. All mail text is shown as text,
-   one line each. Esc closes the page. *@
+   one line each. Esc closes the page. Job 949: while an Outlook read still runs (DesktopState.OutlookBusy, also a mail
+   read that timed out), Read mail is disabled and the timed-out mail line shows; the read's end refreshes the state,
+   which renders the page again with the button enabled. *@
 
 <section class="page mail-digest-panel" aria-label="Mail digest" tabindex="-1" @ref="panel" @onkeydown="PanelKeyDown">
     <div class="panel-bar">
@@ -21,11 +23,15 @@
     else
     {
         <div class="mail-digest-bar">
-            <button type="button" class="read-mail" disabled="@(reading || running)" @ref="readButton" @onclick="ReadMail">Read mail</button>
+            <button type="button" class="read-mail" disabled="@(reading || running || Busy)" @ref="readButton" @onclick="ReadMail">Read mail</button>
         </div>
         @if (reading)
         {
             <p class="grey mail-digest-reading" role="status">@ReadingText</p>
+        }
+        else if (Busy && OutlookStatusLine.MailText(OutlookStatus.TimedOut) is { } busyLine)
+        {
+            <p class="mail-digest-status @OutlookStatusLine.Css(OutlookStatus.TimedOut)" role="status">@busyLine</p>
         }
         else if (status is { } shown && OutlookStatusLine.MailText(shown) is { } line)
         {
@@ -142,9 +148,12 @@
         on = result;
     }
 
+    // Job 949: an Outlook read still runs, so Read mail waits for it (read on every render).
+    private bool Busy => State.OutlookBusy;
+
     private async Task ReadMail()
     {
-        if (reading || running || on != true)
+        if (reading || running || Busy || on != true)
         {
             return;
         }

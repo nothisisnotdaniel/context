@@ -262,6 +262,8 @@ internal sealed class DesktopFixture : IDisposable
     public void Dispose()
     {
         Outlook.Dispose();
+        // 949: a released Outlook read ends with a follow-up refresh that syncs context.db; let it finish first.
+        WaitForOutlookSettled();
         Bunit.Dispose();
         Keys.Dispose();
         Licences.Dispose();
@@ -311,6 +313,27 @@ internal sealed class DesktopFixture : IDisposable
     }
 
     private static readonly TimeSpan FolderDeleteWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long <see cref="Dispose"/> waits for the state's Outlook reads and their follow-up refresh (job 949).</summary>
+    private static readonly TimeSpan OutlookSettleWait = TimeSpan.FromSeconds(30);
+
+    // Waits, bounded, until no tracked Outlook read runs and its follow-up refresh finished; a read that still hangs
+    // past the bound only leaves the wait (its refresh then finds the folder gone, which reads as a failure).
+    private void WaitForOutlookSettled()
+    {
+        if (State is null)
+        {
+            return;
+        }
+
+        try
+        {
+            State.OutlookSettled().Wait(OutlookSettleWait);
+        }
+        catch (AggregateException)
+        {
+        }
+    }
 
     /// <summary>The lock every index read of the state takes; a test holds it to keep a load waiting.</summary>
     public static object IndexGate(DesktopState state) =>
@@ -471,6 +494,9 @@ internal sealed class DesktopFixture : IDisposable
             return true;
         }).SetVoidResult();
         Bunit.JSInterop.Setup<double[]>("ContextEditor.splitBox").SetResult([0, 1000]);
+        // Job 948: DayPicker and the search page prevent the default of their own keys while they are shown.
+        Bunit.JSInterop.SetupVoid("ContextKeys.prevent", _ => true).SetVoidResult();
+        Bunit.JSInterop.SetupVoid("ContextKeys.release", _ => true).SetVoidResult();
 
         // Job 804: Main reads and sets the middle column's scroll top around the Decisions view; the column is at 0
         // unless a test's EditorJs says otherwise, and each set completes the waits RegionScrolledTo handed out.

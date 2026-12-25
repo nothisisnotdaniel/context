@@ -312,6 +312,42 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         Assert.Equal(["08:30-09:30 Standup", "11:00-12:00 Plan"], Items(cut));
     }
 
+    // 949 AC-1, AC-4: while today's read hangs, the panel stepped to the next day shows the timed-out status and asks
+    // Outlook nothing; once the call ends, the state's follow-up refresh reloads the panel and reads that day.
+    [Fact]
+    public async Task Outlook_Hanging_NextDay_TimedOut_ThenReadOnceTheCallEnds()
+    {
+        WriteDays();
+        new SettingsStore(data.Root).SaveOutlook(true);
+        DateOnly friday = new DateOnly(2026, 10, 30);
+        data.Outlook.Days[friday] =
+        [
+            new Appointment("Friday Outlook", null, new DateTime(2026, 10, 30, 14, 0, 0), new DateTime(2026, 10, 30, 15, 0, 0), false),
+        ];
+        data.OutlookTimeout = TimeSpan.FromMilliseconds(100);
+        data.Outlook.BlockAppointments();
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await data.Outlook.AppointmentsEntered.Task.WaitAsync(Wait);
+        cut.WaitForAssertion(
+            () => Assert.Equal("Can't read Outlook (timed out).", cut.Find(".day-appointments p.outlook-status").TextContent),
+            Wait);
+
+        await StaleClick.ClickAsync(cut, ".day-appointments button.day-next");
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal("Friday, 30 Oct 2026", Heading(cut));
+            Assert.Equal(["10:00-11:00 Retro"], Items(cut));
+            Assert.Equal("Can't read Outlook (timed out).", cut.Find(".day-appointments p.outlook-status").TextContent);
+        }, Wait);
+        Assert.Equal(0, data.Outlook.AppointmentArguments.Count(a => a.Day == friday));
+        Assert.Equal(1, data.Outlook.AppointmentCalls);
+
+        data.Outlook.Release();
+        cut.WaitForAssertion(() => Assert.Equal(["10:00-11:00 Retro", "14:00-15:00 Friday Outlook"], Items(cut)), Wait);
+        Assert.Empty(cut.FindAll(".day-appointments p.outlook-status"));
+        Assert.Equal(1, data.Outlook.AppointmentArguments.Count(a => a.Day == friday));
+    }
+
     private static string Heading(IRenderedComponent<Main> cut) => cut.Find(".day-appointments h2.day-appointments-day").TextContent;
 
     private static string[] Items(IRenderedComponent<Main> cut) =>
@@ -680,6 +716,47 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         WaitForItems(cut, 2);
         Assert.Equal(["08:30-09:30 Standup", "11:00-12:00 Plan"], Items(cut));
         Assert.Equal(["day-prev", "day-appointments-day", "day-next"], BarChildren(cut));
+    }
+
+    // 948 AC-6: each opening of the panel's calendar prevents the default of exactly DayKey's move keys on its grid,
+    // once; closing it (Esc, a pick, the backdrop) releases that grid.
+    [Theory]
+    [InlineData("escape")]
+    [InlineData("pick")]
+    [InlineData("backdrop")]
+    public async Task Popover_PreventsDayKeysOnGrid_ReleasesOnClose(string close)
+    {
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        WaitForEmpty(cut);
+        int before = data.JsCalls("ContextKeys.prevent").Count;
+        await OpenPickAsync(cut);
+        string grid = ElementRefs.Id<DayPicker, DayAppointmentsPanel>(cut.FindComponent<DayAppointmentsPanel>(), "grid");
+        List<JSRuntimeInvocation> prevents = data.JsCalls("ContextKeys.prevent");
+        Assert.Equal(before + 1, prevents.Count);
+        JSRuntimeInvocation prevent = prevents[^1];
+        Assert.Equal(grid, Assert.IsType<ElementReference>(prevent.Arguments[0]).Id);
+        Assert.Equal(grid, prevent.Arguments[1]);
+        Assert.Equal(
+            ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown"],
+            Assert.IsAssignableFrom<IEnumerable<string>>(prevent.Arguments[2]));
+        Assert.DoesNotContain(data.JsCalls("ContextKeys.release"), r => Equals(r.Arguments[0], grid));
+
+        switch (close)
+        {
+            case "escape":
+                await PickKeyAsync(cut, "Escape");
+                break;
+            case "pick":
+                await StaleClick.FireAsync(cut, () => PickDay(cut, "Friday, 30 October 2026"), e => e.ClickAsync(new MouseEventArgs()));
+                break;
+            default:
+                await StaleClick.ClickAsync(cut, ".day-appointments .day-pick-backdrop");
+                break;
+        }
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".day-pick")), Wait);
+        cut.WaitForAssertion(
+            () => Assert.Single(data.JsCalls("ContextKeys.release"), r => Equals(r.Arguments[0], grid)), Wait);
     }
 
     // AC-8: Escape and the backdrop close the popover, change no day and give the focus back to the heading button.
