@@ -399,6 +399,26 @@ internal sealed class DesktopActions
     public const string FetchTitlesOffText = "Page titles off.";
     public const string SettingsNotSavedText = "Can't save settings.json.";
 
+    // Job 992: the Azure DevOps status texts; none of them ever holds the token, the URL or a store message.
+    public const string DevOpsOnText = "Azure DevOps status on.";
+    public const string DevOpsOffText = "Azure DevOps status off.";
+    public const string DevOpsUrlSavedText = "Azure DevOps URL saved.";
+    public const string DevOpsUrlRefusedText =
+        "Not an Azure DevOps address. Use https://dev.azure.com/<organization>[/<project>] or "
+        + "https://<organization>.visualstudio.com[/<project>].";
+    public const string DevOpsTokenSavedText = "Azure DevOps token saved.";
+    public const string DevOpsTokenRefusedText = "A token is 1 to 256 characters without spaces. Type it again.";
+    public const string DevOpsNoKeyStoreText = "No key store on this system for the Azure DevOps token.";
+    public const string DevOpsSharedHostText =
+        "The token is stored only when Context runs as its own app, not through dotnet.";
+    public const string DevOpsTokenNotSavedText = "Can't save the token in the key store.";
+    public const string DevOpsTokenRemovedText = "Azure DevOps token removed.";
+    public const string DevOpsNoTokenText = "No Azure DevOps token was stored.";
+    public const string DevOpsTokenNotRemovedText = "Can't remove the token from the key store.";
+
+    /// <summary>The longest Azure DevOps token that is stored (job 992).</summary>
+    public const int MaxDevOpsTokenLength = 256;
+
     /// <summary>The red status text when the sidebar layout couldn't be saved (job 490).</summary>
     public const string SidebarsNotSavedText = "Can't save the sidebar layout.";
 
@@ -2640,6 +2660,163 @@ internal sealed class DesktopActions
         }
 
         return new ActionResult(ActionKind.Done, ActionReason.None, on ? FetchTitlesOnText : FetchTitlesOffText);
+    }
+
+    /// <summary>
+    /// Turns the Azure DevOps status on or off (job 992, <c>devOps.enabled</c> in <c>settings.json</c>, the URL and every
+    /// other property kept) and clears the lookup's cache. Done with <see cref="DevOpsOnText"/> or
+    /// <see cref="DevOpsOffText"/>; settings errors as in <see cref="SetFetchTitles"/>.
+    /// </summary>
+    public Task<ActionResult> SetDevOps(bool on) => Run(() => SetDevOpsNow(on));
+
+    private ActionResult SetDevOpsNow(bool on)
+    {
+        try
+        {
+            return SaveSetting(() => settings.SaveDevOpsEnabled(on), on ? DevOpsOnText : DevOpsOffText);
+        }
+        finally
+        {
+            state.DevOps?.ClearCache();
+        }
+    }
+
+    /// <summary>
+    /// Stores the Azure DevOps URL (job 992, <c>devOps.url</c>, as <see cref="DevOpsUrl.TryParse"/> gives it for the
+    /// trimmed <paramref name="url"/>) and clears the lookup's cache. A URL it rejects is Refused with
+    /// <see cref="DevOpsUrlRefusedText"/> and nothing is written; settings errors as in <see cref="SetFetchTitles"/>.
+    /// </summary>
+    public Task<ActionResult> SetDevOpsUrl(string url) => Run(() => SetDevOpsUrlNow(url));
+
+    private ActionResult SetDevOpsUrlNow(string url)
+    {
+        try
+        {
+            string trimmed = url.Trim();
+            if (!DevOpsUrl.TryParse(trimmed, out _))
+            {
+                return Refused(ActionReason.Invalid, DevOpsUrlRefusedText);
+            }
+
+            return SaveSetting(() => settings.SaveDevOpsUrl(trimmed), DevOpsUrlSavedText);
+        }
+        finally
+        {
+            state.DevOps?.ClearCache();
+        }
+    }
+
+    /// <summary>
+    /// Stores the Azure DevOps token in the key store (job 992, replacing an earlier one) and clears the lookup's
+    /// cache. A token of 0 or more than <see cref="MaxDevOpsTokenLength"/> characters, or with whitespace or a control
+    /// character, is Refused with <see cref="DevOpsTokenRefusedText"/> (never echoing it); no store gives
+    /// <see cref="DevOpsNoKeyStoreText"/>, a store that refuses writes in this run <see cref="DevOpsSharedHostText"/>, a
+    /// failed write <see cref="DevOpsTokenNotSavedText"/>. The token is never written to a file or a log.
+    /// </summary>
+    public Task<ActionResult> SaveDevOpsToken(string token) => Run(() => SaveDevOpsTokenNow(token), refresh: false);
+
+    private ActionResult SaveDevOpsTokenNow(string token)
+    {
+        try
+        {
+            if (token.Length == 0
+                || token.Length > MaxDevOpsTokenLength
+                || token.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+            {
+                return Refused(ActionReason.Invalid, DevOpsTokenRefusedText);
+            }
+
+            if (state.DevOpsToken is not { IsSupported: true } store)
+            {
+                return Refused(ActionReason.NoKeys, DevOpsNoKeyStoreText);
+            }
+
+            if (store.WriteRefusal is not null)
+            {
+                return Refused(ActionReason.NoKeys, DevOpsSharedHostText);
+            }
+
+            try
+            {
+                store.Write(token);
+            }
+            catch (Exception)
+            {
+                return Failed(ActionReason.WriteFailed, DevOpsTokenNotSavedText);
+            }
+
+            return new ActionResult(ActionKind.Done, ActionReason.None, DevOpsTokenSavedText);
+        }
+        finally
+        {
+            state.DevOps?.ClearCache();
+        }
+    }
+
+    /// <summary>
+    /// Removes the Azure DevOps token from the key store (job 992) once <paramref name="confirmed"/>, and clears the
+    /// lookup's cache. Done with <see cref="DevOpsTokenRemovedText"/>, or Done/Unchanged with
+    /// <see cref="DevOpsNoTokenText"/> when none was stored; no store gives <see cref="DevOpsNoKeyStoreText"/>, a failed
+    /// delete <see cref="DevOpsTokenNotRemovedText"/>.
+    /// </summary>
+    public Task<ActionResult> RemoveDevOpsToken(Confirmation? confirmed) =>
+        Run(() => RemoveDevOpsTokenNow(confirmed), refresh: false);
+
+    private ActionResult RemoveDevOpsTokenNow(Confirmation? confirmed)
+    {
+        try
+        {
+            if (confirmed is null)
+            {
+                return Refused(ActionReason.NotConfirmed, NotConfirmedText);
+            }
+
+            if (state.DevOpsToken is not { IsSupported: true } store)
+            {
+                return Refused(ActionReason.NoKeys, DevOpsNoKeyStoreText);
+            }
+
+            bool removed;
+            try
+            {
+                removed = store.Delete();
+            }
+            catch (Exception)
+            {
+                return Failed(ActionReason.WriteFailed, DevOpsTokenNotRemovedText);
+            }
+
+            return removed
+                ? new ActionResult(ActionKind.Done, ActionReason.None, DevOpsTokenRemovedText)
+                : new ActionResult(ActionKind.Done, ActionReason.Unchanged, DevOpsNoTokenText);
+        }
+        finally
+        {
+            state.DevOps?.ClearCache();
+        }
+    }
+
+    // One settings.json write: Done with doneText, or the settings errors of SetFetchTitles.
+    private static ActionResult SaveSetting(Action save, string doneText)
+    {
+        try
+        {
+            save();
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SettingsNotSavedText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SettingsNotSavedText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SettingsNotSavedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, doneText);
     }
 
     /// <summary>

@@ -544,6 +544,43 @@ Settings `h3` `Pasting` (after Outlook): `input.fetch-titles` `Fetch page titles
 settings.json.` with the box back. Tests use `FakePageTitles` and `FakeHttpHandler` (`RedirectTo`). Manual check:
 Cmd+Shift+V in WKWebView (README).
 
+## Azure DevOps status
+
+**Azure DevOps status** (job 992, #97): off by default. Settings `h3` `Azure DevOps` (after Repository folders) has
+the checkbox `input.devops-enabled` `Show Azure DevOps status on work item pages` (grey hint), the URL field
+`input.devops-url` with `Save URL` (Enter saves too) and the token field `input[type=password].devops-token` with
+`Save token`: no value, never rendered back, the typed token dropped after a save, on close and on dispose, the field
+built anew. A grey line says `A token is stored.` or `No token is stored.` (red for no key store or an unreadable
+one), and `Remove token` asks `Remove the Azure DevOps token?` (`ConfirmDialog`). The one URL is
+`"devOps":{"enabled":bool,"url":"..."}` in `settings.json` (`SettingsStore.ReadDevOps`, `SaveDevOpsEnabled`,
+`SaveDevOpsUrl`; other keys kept); the token is never a key there. Core `DevOpsUrl.TryParse` accepts only
+`https://dev.azure.com/<organization>[/<project>]` and `https://<organization>.visualstudio.com[/<project>]` (at most
+400 printable ASCII chars, no userinfo, port, query, fragment, dot segment or second trailing `/`); `SetDevOpsUrl`
+refuses anything else with `Not an Azure DevOps address. ...` and writes nothing. The token (1 to 256 chars, no
+whitespace or control) lives only in the key store, through `ILicenceStore` and the real licence store classes with
+`DevOpsTokenNames` (Keychain service `Context Azure DevOps token`, Windows target `Context/AzureDevOpsToken`);
+`DesktopActions.SaveDevOpsToken` / `RemoveDevOpsToken(Confirmation)` are its only writers, with fixed texts that never
+echo it (a store's `WriteRefusal`: `The token is stored only when Context runs as its own app, not through dotnet.`).
+Every action clears the lookup's cache.
+On page open (`ItemPanel`, an item change in `OnParametersSetAsync`, never on a state change) and only while the
+setting is on, the page starts a load it does not await (own `CancellationTokenSource`, cancelled on dispose; a
+newer open or a closed page drops the result): grey `Loading Azure DevOps status…`, then at the top of the page
+`div.devops-status` with the title (`span.devops-title.cut`, full text in `title`), the state and the assignee (grey,
+`Unassigned` when none), all through `DesktopText.OneLine`; or one grey `p.devops-status` saying why, with no
+`role=status` (`DesktopText.DevOpsFailureText`: no token, no key store, unreadable token, 5 s timeout, 401/403
+refused, 404 `Azure DevOps has no work item #<n>.`, a bad stored URL, anything else `Can't read the status from
+Azure DevOps.`); with the setting off nothing shows, no key store is read and nothing is sent.
+`DesktopState.DevOpsStatus(item, token)` (also for #790's hover) reads the setting first, then
+`DevOpsLookup.LookupAsync`: a found item kept 5 minutes per (URL, item) on the clock (failures never kept), lookups
+of one item at once share one request, then the key store is read (the token never kept), then one `GET
+<url>/_apis/wit/workitems/<n>?fields=System.Title,System.State,System.AssignedTo&api-version=7.1` with `Authorization:
+Basic base64(":" + token)` and `Accept: application/json`; only a 200 `application/json` of at most 64 KiB counts,
+each field cut to 500 chars. `Program.cs` gives it `DevOpsLookup.CreateHandler()` (no cookies, credentials, proxy,
+pre-authentication or redirects, so a 3xx is `Failed` and the header never follows one; `PageTitleFetcher`'s
+connect step refuses every address `TitleAddress.IsRefused` refuses) and a 5 s timeout. Read-only: nothing is ever
+written to Azure DevOps, and no text from the server or an exception is shown or logged. Tests: `DevOpsLookupTests`,
+`DevOpsStatusTests` (`FakeHttpHandler.Json`/`Found`, `FakeLicenceStore`).
+
 ## Sources
 
 **Sources** (job 660, Core `NoteSources.cs`): `NoteSources.Parse(markdown)` takes the `source::` pairs of

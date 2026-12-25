@@ -2922,6 +2922,26 @@ ul.search-pop-hits .line {
     margin-top: 0;
 }
 
+/* Job 992: the Azure DevOps status line at the top of the work item page: the title cut to one line, then the state
+   and the assignee in grey. */
+.devops-status {
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
+    min-width: 0;
+    margin: 0 0 12px;
+}
+
+.devops-title {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.devops-state,
+.devops-assignee {
+    flex: 0 0 auto;
+}
+
 .item-commit .repo {
     flex: 0 1 auto;
     max-width: 12em;

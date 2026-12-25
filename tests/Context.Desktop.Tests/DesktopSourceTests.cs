@@ -3512,6 +3512,70 @@ public sealed class DesktopSourceTests
         Assert.Equal(2, Regex.Matches(program, @"\bLicenceStore\(LicenceStoreNames\.").Count);
     }
 
+    // 992 AC-12: the Azure DevOps setting and the token store are written only in DesktopActions.cs; the token item's
+    // names are named only in their own file and Program.cs, which builds the store through the one LicenceStore
+    // helper and gives the lookup its own guarded handler and the 5 s timeout.
+    [Fact]
+    public void DevOps_WritesOnlyInDesktopActions_NamesOnlyInProgram()
+    {
+        // Spelled in pieces, so this file does not name it.
+        const string TokenNames = "DevOps" + "TokenNames";
+        string root = RepoFiles.Root();
+        List<string> sources = Directory.GetDirectories(Path.Combine(root, "src"))
+            .SelectMany(d => RepoFiles.Sources(root, Path.GetRelativePath(root, d), ".cs", ".razor"))
+            .ToList();
+        List<string> tests = Directory.GetDirectories(Path.Combine(root, "tests"))
+            .SelectMany(d => RepoFiles.Sources(root, Path.GetRelativePath(root, d), ".cs"))
+            .ToList();
+
+        string[] settingWrites = sources
+            .Where(f => Regex.IsMatch(Read(root, f), @"\.SaveDevOps(Enabled|Url)\("))
+            .ToArray();
+        Assert.Equal(["src/Context.Desktop/DesktopActions.cs"], settingWrites);
+        string[] tokenWrites = sources
+            .Where(f => Regex.IsMatch(Read(root, f), @"\b(store|token|DevOpsToken)\??\.(Write|Delete)\("))
+            .ToArray();
+        Assert.Equal(["src/Context.Desktop/DesktopActions.cs"], tokenWrites);
+        string lookup = Read(root, "src/Context.Core/DevOpsLookup.cs");
+        Assert.DoesNotMatch(@"\btoken\.(Write|Delete|WriteRefusal)\b", lookup);
+        string[] names = sources.Concat(tests)
+            .Where(f => Read(root, f).Contains(TokenNames, StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(["src/Context.Core/DevOpsLookup.cs", "src/Context.Desktop/Program.cs"], names);
+
+        string program = Read(root, ProgramFile);
+        Assert.Contains(
+            "ILicenceStore devOpsToken = LicenceStore(" + TokenNames + ".MacService, " + TokenNames + ".WindowsTarget);",
+            program,
+            StringComparison.Ordinal);
+        Assert.Contains("using SocketsHttpHandler devOpsHttp = DevOpsLookup.CreateHandler();", program, StringComparison.Ordinal);
+        Assert.Contains(
+            "new DevOpsLookup(devOpsHttp, devOpsToken, () => DateTime.UtcNow, TimeSpan.FromSeconds(5));",
+            program,
+            StringComparison.Ordinal);
+        Assert.Contains("DevOpsToken = devOpsToken,", program, StringComparison.Ordinal);
+        Assert.Contains("DevOps = devOps,", program, StringComparison.Ordinal);
+        Assert.Contains("public const string MacService = \"Context Azure DevOps token\";", lookup, StringComparison.Ordinal);
+        Assert.Contains("public const string WindowsTarget = \"Context/AzureDevOpsToken\";", lookup, StringComparison.Ordinal);
+    }
+
+    // 992 AC-9: the lookup only ever builds GET requests, and only of the work item path.
+    [Fact]
+    public void DevOpsLookup_OnlyGetsTheWorkItemPath()
+    {
+        string lookup = Read(RepoFiles.Root(), "src/Context.Core/DevOpsLookup.cs");
+
+        Assert.Single(Regex.Matches(lookup, @"new HttpRequestMessage\("));
+        Assert.Contains("new HttpRequestMessage(HttpMethod.Get, uri)", lookup, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"HttpMethod\.(Post|Put|Patch|Delete)|PostAsync|PutAsync|PatchAsync|DeleteAsync", lookup);
+        Assert.Single(Regex.Matches(lookup, "/_apis/"));
+        Assert.Contains("\"/_apis/wit/workitems/\"", lookup, StringComparison.Ordinal);
+    }
+
+    private static string Read(string root, string file) =>
+        File.ReadAllText(Path.Combine(root, file)).ReplaceLineEndings("\n");
+
     // 634 AC-9: the licence moves once at start, synchronously, before the todo marker conversion; only Program.cs and
     // DesktopActions.cs name MovePro.
     [Fact]

@@ -158,8 +158,10 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     `Commits` (date, repo, 7-char hash, subject), each only with rows; grey `Set repository folders in Settings to see commits.`, `No notes, todos or meetings mention #<n>.`; red
     `Can't read the mentions.`, `Can't read the todos.`, `Can't read the todo archive.`, `Can't run git, so
     no commits.`, `Can't read commits in <repo>.` and `Can't read settings.json.`; the `PersonPanel` read-only, `indexGate`, reload and stale-result
-    rules (`DesktopState.Item(n)`). `DesktopActions.OpenItem(n)` and `AddRepository`/`RemoveRepository` (the
-    Settings *Repository folders* section: text field + Add, Remove per row) are the writers. **Open from the command
+    rules (`DesktopState.Item(n)`). Job 992: with the Azure DevOps setting on, its first line is the item's Azure
+    DevOps title, state and assignee or one grey line why not (docs/desktop-features.md, "Azure DevOps status").
+    `DesktopActions.OpenItem(n)` and `AddRepository`/`RemoveRepository` (the Settings *Repository folders* section:
+    text field + Add, Remove per row) are the writers. **Open from the command
     line:** `context item <n>` prints `Item #<n>`, `Notes`, `Todos`, `People`, `Meetings`, `Commits` (every
     heading always; not set up `- No repository folders set.`; read errors on stderr, exit
     1, the rest printed, `Can't read todos-archive.json.` after `Can't read todos.json.`; archived done todos are `done` rows; a bad or second number is a usage error before the folder is read); `--json` writes

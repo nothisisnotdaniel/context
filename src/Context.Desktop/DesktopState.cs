@@ -2796,6 +2796,109 @@ internal sealed class DesktopState
         }
     });
 
+    /// <summary>
+    /// The Azure DevOps work item lookup (job 992), with its cache; <c>null</c> when the app has none. Set in
+    /// <c>Program.cs</c>'s initializer; the actions clear its cache.
+    /// </summary>
+    public DevOpsLookup? DevOps { get; init; }
+
+    /// <summary>
+    /// The key store item of the Azure DevOps token (job 992), the same one <see cref="DevOps"/> reads; only the actions
+    /// write or delete it. <c>null</c> when the app has none.
+    /// </summary>
+    public ILicenceStore? DevOpsToken { get; init; }
+
+    /// <summary>
+    /// The Azure DevOps status of work item <paramref name="item"/> (job 992; the item page, and the editor hover
+    /// later). The setting is read first: off or unreadable gives <see cref="DevOpsStatusKind.Off"/> and neither the key
+    /// store is read nor a request sent; a stored URL that <see cref="DevOpsUrl.TryParse"/> rejects gives
+    /// <see cref="DevOpsStatusKind.BadUrl"/>. Then <see cref="DevOpsLookup.LookupAsync"/> answers from its cache or
+    /// reads the token and asks. Never throws.
+    /// </summary>
+    public async Task<DevOpsStatus> DevOpsStatus(int item, CancellationToken token)
+    {
+        try
+        {
+            (bool enabled, string? url) = await Task.Run(DevOpsSettingNow, token).ConfigureAwait(false);
+            if (!enabled || DevOps is not { } lookup)
+            {
+                return new DevOpsStatus(DevOpsStatusKind.Off, item);
+            }
+
+            if (!DevOpsUrl.TryParse(url, out Uri? address))
+            {
+                return new DevOpsStatus(DevOpsStatusKind.BadUrl, item);
+            }
+
+            return await lookup.LookupAsync(address, item, token).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return new DevOpsStatus(DevOpsStatusKind.Off, item);
+        }
+    }
+
+    /// <summary>
+    /// Whether the Azure DevOps status is on (job 992): a lookup and the setting on (unreadable counts as off), so the
+    /// item page shows its loading line only then. Reads no key store and sends nothing. Never throws.
+    /// </summary>
+    public async Task<bool> DevOpsOn()
+    {
+        try
+        {
+            return DevOps is not null && (await Task.Run(DevOpsSettingNow).ConfigureAwait(false)).Enabled;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    // The stored setting; unreadable counts as off.
+    private (bool Enabled, string? Url) DevOpsSettingNow()
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadDevOps();
+        }
+        catch (Exception)
+        {
+            return (false, null);
+        }
+    }
+
+    /// <summary>
+    /// The Azure DevOps section of Settings (job 992), off the calling thread, since reading a Keychain item may show the
+    /// macOS prompt: the enabled flag, the stored URL and whether a token is stored (never the token). Never throws.
+    /// </summary>
+    public Task<DevOpsSettingView> DevOpsSettings() => Task.Run(() =>
+    {
+        bool unreadable = false;
+        (bool Enabled, string? Url) setting = (false, null);
+        try
+        {
+            setting = new SettingsStore(notes.Root).ReadDevOps();
+        }
+        catch (Exception)
+        {
+            unreadable = true;
+        }
+
+        DevOpsTokenState tokenState;
+        try
+        {
+            tokenState = DevOpsToken is not { IsSupported: true } store
+                ? DevOpsTokenState.NoKeyStore
+                : string.IsNullOrEmpty(store.Read()) ? DevOpsTokenState.None : DevOpsTokenState.Stored;
+        }
+        catch (Exception)
+        {
+            tokenState = DevOpsTokenState.Unreadable;
+        }
+
+        return new DevOpsSettingView(setting.Enabled, setting.Url, tokenState, unreadable);
+    });
+
     /// <summary>The one Context Pro gate (job 367); the actions write its store and clears its cache.</summary>
     public Pro Pro { get; }
 
@@ -3125,4 +3228,39 @@ internal sealed class DesktopState
             return DesktopSnapshot.ForFailure(folder, day);
         }
     }
+}
+
+/// <summary>Whether the Azure DevOps token is stored (job 992); the token itself is never part of a view.</summary>
+internal enum DevOpsTokenState
+{
+    None,
+    Stored,
+    NoKeyStore,
+    Unreadable,
+}
+
+/// <summary>
+/// The Azure DevOps section of Settings (job 992): the enabled flag, the stored URL (raw, may be one the lookup rejects)
+/// and the token's state; <see cref="SettingsUnreadable"/> when <c>settings.json</c> could not be read.
+/// </summary>
+internal sealed record DevOpsSettingView
+{
+    public DevOpsSettingView(bool enabled, string? url, DevOpsTokenState token, bool settingsUnreadable)
+    {
+        Enabled = enabled;
+        Url = url;
+        Token = token;
+        SettingsUnreadable = settingsUnreadable;
+    }
+
+    public bool Enabled { get; }
+
+    public string? Url { get; }
+
+    public DevOpsTokenState Token { get; }
+
+    public bool SettingsUnreadable { get; }
+
+    /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
+    public override string ToString() => nameof(DevOpsSettingView);
 }

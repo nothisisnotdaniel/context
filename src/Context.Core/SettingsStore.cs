@@ -276,7 +276,7 @@ internal sealed record BoardSetting
 
 /// <summary>
 /// <c>&lt;root&gt;/settings.json</c>: <c>{"savedSearches":[{"name":"…","query":"…"}]</c>, <c>"outlook":{"enabled":true|false}</c>, <c>"mailDigest":{"enabled":true|false}</c>, <c>"paste":{"fetchTitles":true|false}</c> and
-/// <c>"boards":[{"tag":"…","columns":["…"]}]</c> (read only, see <see cref="ReadBoards"/>). Read through <see cref="BoundedFile"/>; written as UTF-8 without BOM through a temp file and a move,
+/// <c>"boards":[{"tag":"…","columns":["…"]}]</c> (read only, see <see cref="ReadBoards"/>); job 992 adds <c>"devOps":{"enabled":true|false,"url":"…"}</c> (<see cref="ReadDevOps"/>, never the token). Read through <see cref="BoundedFile"/>; written as UTF-8 without BOM through a temp file and a move,
 /// keeping every other property (an older <c>dayEnd</c> property is never read and stays as it is).
 /// </summary>
 internal sealed class SettingsStore
@@ -312,6 +312,8 @@ internal sealed class SettingsStore
     private const string WidthKey = "width";
     private const string CollapsedKey = "collapsed";
     private const string KeyBindingsKey = "keyBindings";
+    private const string DevOpsKey = "devOps";
+    private const string UrlKey = "url";
 
     /// <summary>The longest screenshot folder path.</summary>
     public const int MaxScreenshotFolderLength = 1024;
@@ -430,6 +432,47 @@ internal sealed class SettingsStore
         JsonObject document = ReadRoot();
         SavedSearchesOf(document);
         document[PasteKey] = new JsonObject { [FetchTitlesKey] = enabled };
+        Write(document);
+    }
+
+    /// <summary>
+    /// The Azure DevOps status setting (job 992): <c>devOps</c> as <c>{"enabled":true|false,"url":"…"}</c>. Enabled
+    /// only when <c>enabled</c> is exactly <c>true</c>; the URL is the stored string (checked by its reader with
+    /// <see cref="DevOpsUrl.TryParse"/>), or <c>null</c>. A missing file or section, or any other shape, gives off and
+    /// no URL. The token is never part of it. Throws <see cref="SettingsStoreException"/> only when the file itself
+    /// can't be read or isn't a JSON object.
+    /// </summary>
+    public (bool Enabled, string? Url) ReadDevOps() => DevOpsOf(ReadRoot());
+
+    /// <summary>
+    /// Writes <c>devOps.enabled</c>, keeping the stored URL and every other property. Throws like
+    /// <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveDevOpsEnabled(bool enabled)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        (_, string? url) = DevOpsOf(document);
+        document[DevOpsKey] = DevOpsSection(enabled, url);
+        Write(document);
+    }
+
+    /// <summary>
+    /// Writes <c>devOps.url</c> as the address <see cref="DevOpsUrl.TryParse"/> gives for <paramref name="url"/>,
+    /// keeping the enabled flag and every other property. Throws <see cref="ArgumentException"/> for a URL it rejects,
+    /// otherwise like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveDevOpsUrl(string url)
+    {
+        if (!DevOpsUrl.TryParse(url, out Uri? parsed))
+        {
+            throw new ArgumentException("Not an Azure DevOps address.", nameof(url));
+        }
+
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        (bool enabled, _) = DevOpsOf(document);
+        document[DevOpsKey] = DevOpsSection(enabled, parsed.AbsoluteUri.TrimEnd('/'));
         Write(document);
     }
 
@@ -962,6 +1005,30 @@ internal sealed class SettingsStore
         }
 
         return folders;
+    }
+
+    // The "devOps" section: enabled only for exactly true, the URL only when it is a string.
+    private static (bool Enabled, string? Url) DevOpsOf(JsonObject document)
+    {
+        if (!document.TryGetPropertyValue(DevOpsKey, out JsonNode? node) || node is not JsonObject section)
+        {
+            return (false, null);
+        }
+
+        bool enabled = BoolOf(section, EnabledKey) ?? false;
+        string? url = section.TryGetPropertyValue(UrlKey, out JsonNode? urlNode) ? StringOf(urlNode) : null;
+        return (enabled, url);
+    }
+
+    private static JsonObject DevOpsSection(bool enabled, string? url)
+    {
+        JsonObject section = new JsonObject { [EnabledKey] = enabled };
+        if (url is not null)
+        {
+            section[UrlKey] = url;
+        }
+
+        return section;
     }
 
     // The stored value of "outlook", or null when it is missing or anything other than exactly {"enabled":<bool>}.

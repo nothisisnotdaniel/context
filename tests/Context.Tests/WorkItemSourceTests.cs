@@ -20,7 +20,8 @@ public sealed class WorkItemSourceTests
 
     private static List<string> FilesNamingProcess(string folder)
     {
-        Regex process = new Regex(@"System\.Diagnostics|\bProcess(StartInfo)?\b", RegexOptions.CultureInvariant);
+        // 992: System.Diagnostics.CodeAnalysis (nullable attributes such as NotNullWhen) starts no process.
+        Regex process = new Regex(@"System\.Diagnostics(?!\.CodeAnalysis\b)|\bProcess(StartInfo)?\b", RegexOptions.CultureInvariant);
         string root = Path.Combine(RepoRoot(), "src", folder);
         return Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories)
             .Where(f => !Path.GetRelativePath(root, f).Replace('\\', '/').StartsWith("obj/", StringComparison.Ordinal)
