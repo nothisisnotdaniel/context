@@ -59,7 +59,10 @@ different non-null name (every route, also today's note at start), except the re
 open note (`record: false`), since the action already applied `Renamed`. `RecordOpened` runs outside `Run` (never
 Busy), never refreshes or throws, raises `Changed` and writes the file on `Task.Run` under its own lock (a failed
 write is swallowed, the in-memory list stays); it is the one `Actions.` call `DesktopSourceTests` lets a non-handler
-method make. `RenameNote`/`MoveNote` apply `Renamed` and `DeleteNote` applies `Removed` when Done. In tests,
+method make. `RenameNote`/`MoveNote` apply `Renamed` and `DeleteNote` (and `MergeNotes`) `Removed` when Done:
+#366, under the same lock the new list is written first and swapped into `State.Recent` only when that write
+succeeded (a `RecordOpened` touch made in between is kept, the step runs again on the touched list); a failed write
+leaves `State.Recent` as it was, is swallowed and shows nothing. In tests,
 `NoteOpener.OpenAsync` opens a note through `/open`, and `DesktopFixture.WriteRecent` seeds the file before the
 state is built. A test that snapshots the data folder after an open first calls `DesktopFixture.WaitForRecentWrites()`,
 a bounded poll until the internal `DesktopActions.PendingRecentWrites` (writes `RecordOpened` started, counted with
@@ -82,7 +85,12 @@ lock for a sensitive note; see [desktop-pages.md](desktop-pages.md)), and the Pi
 `PinnedNotes.cs` holds the pure steps (`Pin`, `Unpin`, `Renamed`, `Removed`, at most 20) and
 `PinnedNotesStore` (`<root>/pinned.json`, `{"pinned":[…]}`), sharing `NameListFile` (in `RecentNotes.cs`) with
 `RecentNotesStore`, so it has the same read and write rules. Rename/move apply `Renamed`, delete/merge `Removed`,
-writing the file only when the list changes (so tests that never pin never see it). `DataWatcher` ignores it; the
+writing the file only when the list changes (so tests that never pin never see it). The file is written first and
+the in-memory list changes whether or not the write succeeded, so the pin follows the note (#366): when the write
+failed, the action stays Done with its usual Kind, Reason, Text and Name and sets `ActionResult.PinnedNotSaved`, and
+the status line (Main for rename, move and delete, `PersonPanel` for its rename or merge, `SimilarPanel` for merge)
+turns red and ends with ` Pinned list not saved.` (`DesktopActions.PinnedNotSavedText`, added by
+`Main.PinnedNotSavedSuffix` after the shown text). `DataWatcher` ignores it; the
 CLI never names it. `DesktopFixture.WritePinned` seeds the file before the state is built. Order (job 451):
 `PinnedNotes.Move(list, name, target)` puts `name` at the index `target` had (down lands after, up before; same
 list for equal or unlisted names; entries naming no note keep their relative places); `Actions.MovePinned(name,

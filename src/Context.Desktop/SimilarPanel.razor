@@ -170,7 +170,8 @@
         try
         {
             ActionResult merged = await Actions.MergeNotes(asked.Target, asked.Source, confirmed);
-            Show(merged.Text, merged.Kind == ActionKind.Done);
+            // #366: a pinned.json that could not be saved adds its sentence and turns the line red.
+            Show(merged.Text + Main.PinnedNotSavedSuffix(merged), merged.Kind == ActionKind.Done && !merged.PinnedNotSaved);
             if (merged.Kind == ActionKind.Done)
             {
                 await OnMerged.InvokeAsync((merged.Name ?? asked.Target, asked.Source));

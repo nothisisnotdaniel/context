@@ -158,6 +158,14 @@ internal sealed record ActionResult
     /// </summary>
     public bool BackupLeft { get; init; }
 
+    /// <summary>
+    /// For a done <see cref="DesktopActions.RenameNote"/>, <see cref="DesktopActions.MoveNote"/>,
+    /// <see cref="DesktopActions.DeleteNote"/> or <see cref="DesktopActions.MergeNotes"/> (#366): the pinned list
+    /// followed the note in memory, but <c>pinned.json</c> could not be written
+    /// (<see cref="DesktopActions.PinnedNotSavedText"/>).
+    /// </summary>
+    public bool PinnedNotSaved { get; init; }
+
     /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
     public override string ToString() => nameof(ActionResult);
 }
@@ -472,7 +480,8 @@ internal sealed class DesktopActions
     private readonly ThemeStore themes;
     private readonly RecentNotesStore recentStore;
 
-    // One write of recent.json at a time; each writes the list as it is when the write starts, so the last one wins.
+    // One write of recent.json at a time, so the last one wins. RecordOpened's write writes the list as it is when the
+    // write starts; a rename, move, merge or delete (ChangeRecent, #366) computes, writes and swaps its list under it.
     private readonly object recentWriteGate = new();
 
     // recent.json writes started by RecordOpened and not finished yet (job 246); only Interlocked touches it.
@@ -1829,19 +1838,26 @@ internal sealed class DesktopActions
     /// </summary>
     internal int PendingRecentWrites => Volatile.Read(ref pendingRecentWrites);
 
-    // Changes the recent list after a rename, move or delete (on the action's worker thread) and writes it. Never throws.
+    // Changes the recent list after a rename, move, merge or delete (on the action's worker thread), #366: the new list
+    // is written first and swapped in only when the write succeeded; a failed write leaves State.Recent as it was and
+    // is swallowed (the list is only a cache). A RecordOpened touch made in between is kept: the step is applied to
+    // the touched list, and the touch's own gated write follows. Never throws.
     private void ChangeRecent(Func<IReadOnlyList<string>, IReadOnlyList<string>> step)
     {
-        try
+        lock (recentWriteGate)
         {
-            state.ChangeRecent(step);
+            try
+            {
+                IReadOnlyList<string> current = state.Recent;
+                IReadOnlyList<string> next = step(current);
+                recentStore.Write(next);
+                state.ChangeRecent(list => ReferenceEquals(list, current) ? next : step(list));
+            }
+            catch (Exception)
+            {
+                // Not saved: the in-memory list stays as it was.
+            }
         }
-        catch (Exception)
-        {
-            return;
-        }
-
-        WriteRecent();
     }
 
     // Writes the current recent list; a failure is swallowed (the list is only a cache, the next write tries again).
@@ -1865,6 +1881,12 @@ internal sealed class DesktopActions
 
     /// <summary>The Failed text of <see cref="SetPinned"/> when <c>pinned.json</c> can't be written.</summary>
     public const string PinWriteFailedText = "Can't write pinned.json.";
+
+    /// <summary>
+    /// The sentence the status line adds after a done rename, move, delete or merge whose <c>pinned.json</c> save failed
+    /// (#366, <see cref="ActionResult.PinnedNotSaved"/>).
+    /// </summary>
+    public const string PinnedNotSavedText = "Pinned list not saved.";
 
     /// <summary>The Refused text of <see cref="SetPinned"/> for a name that could not name a note.</summary>
     public const string PinInvalidText = "That note can't be pinned.";
@@ -2153,28 +2175,43 @@ internal sealed class DesktopActions
         }
     }
 
-    // Changes the pinned list after a rename, move, merge or delete (on the action's worker thread) and writes it when
-    // it changed. Never throws; a failed write is swallowed and the in-memory list follows the note anyway.
-    private void ChangePinned(Func<IReadOnlyList<string>, IReadOnlyList<string>> step)
+    // Changes the pinned list after a rename, move, merge or delete (on the action's worker thread): writes it when it
+    // changed, then swaps it in whether or not the write succeeded, so the pin follows the note (#366 Decision 1).
+    // False only when the list changed and pinned.json could not be written (the action's PinnedNotSaved); true when
+    // nothing changed or the step itself threw (then the list stays as it was). Never throws.
+    private bool ChangePinned(Func<IReadOnlyList<string>, IReadOnlyList<string>> step)
     {
         lock (pinnedWriteGate)
         {
+            IReadOnlyList<string> next;
             try
             {
                 IReadOnlyList<string> current = state.Pinned;
-                IReadOnlyList<string> next = step(current);
+                next = step(current);
                 if (next.SequenceEqual(current, StringComparer.Ordinal))
                 {
-                    return;
+                    return true;
                 }
-
-                state.ChangePinned(_ => next);
-                pinnedStore.Write(next);
             }
             catch (Exception)
             {
-                // The in-memory list stays changed; the next pin writes the file again.
+                return true;
             }
+
+            bool saved;
+            try
+            {
+                pinnedStore.Write(next);
+                saved = true;
+            }
+            catch (Exception)
+            {
+                // The in-memory list follows the note anyway; the next pin writes the file again.
+                saved = false;
+            }
+
+            state.ChangePinned(_ => next);
+            return saved;
         }
     }
 
@@ -4700,17 +4737,19 @@ internal sealed class DesktopActions
                 renamedName = sealedResult.Text;
             }
 
+            bool pinnedNotSaved = false;
             if (!string.Equals(source.Name, renamedName, StringComparison.Ordinal))
             {
                 string oldName = source.Name;
                 ChangeRecent(list => RecentNotes.Renamed(list, oldName, renamedName));
-                ChangePinned(list => PinnedNotes.Renamed(list, oldName, renamedName));
+                pinnedNotSaved = !ChangePinned(list => PinnedNotes.Renamed(list, oldName, renamedName));
                 ChangeOutline(list => OutlineNotes.Renamed(list, oldName, renamedName));
                 ChangeCollapsed(store => store.Renamed(oldName, renamedName));
                 state.MoveDecisionOwners(oldName, renamedName);
             }
 
-            return UpdateLinks(plan, renamedName, plain ? source.Name : null, selected.Source) with { RelocatedNote = relocated };
+            return UpdateLinks(plan, renamedName, plain ? source.Name : null, selected.Source)
+                with { RelocatedNote = relocated, PinnedNotSaved = pinnedNotSaved };
         }
         catch (NoteExistsException e)
         {
@@ -4956,12 +4995,12 @@ internal sealed class DesktopActions
             notes.Delete(merged.Name, removeHistory: false, removeAttachments: false);
             string mergedName = merged.Name;
             ChangeRecent(list => RecentNotes.Removed(list, mergedName));
-            ChangePinned(list => PinnedNotes.Removed(list, mergedName));
+            bool pinnedNotSaved = !ChangePinned(list => PinnedNotes.Removed(list, mergedName));
             ChangeOutline(list => OutlineNotes.Removed(list, mergedName));
             ChangeCollapsed(store => store.Removed(mergedName));
             // Job 349: with the source gone its numbers pass to the kept note; new !d markers get numbers.
             NumberWritten(kept.Name);
-            return UpdateMergeLinks(plan, merged.Name, kept.Name);
+            return UpdateMergeLinks(plan, merged.Name, kept.Name) with { PinnedNotSaved = pinnedNotSaved };
         }
         catch (Exception)
         {
@@ -5615,17 +5654,21 @@ internal sealed class DesktopActions
                 return Refused(ActionReason.Missing, NoteMissingText(reference.Name));
             }
 
+            bool pinnedNotSaved = false;
             if (!string.Equals(source.Name, moved.Name, StringComparison.Ordinal))
             {
                 string oldName = source.Name;
                 ChangeRecent(list => RecentNotes.Renamed(list, oldName, moved.Name));
-                ChangePinned(list => PinnedNotes.Renamed(list, oldName, moved.Name));
+                pinnedNotSaved = !ChangePinned(list => PinnedNotes.Renamed(list, oldName, moved.Name));
                 ChangeOutline(list => OutlineNotes.Renamed(list, oldName, moved.Name));
                 ChangeCollapsed(store => store.Renamed(oldName, moved.Name));
                 state.MoveDecisionOwners(oldName, moved.Name);
             }
 
-            return new ActionResult(ActionKind.Done, ActionReason.None, moved.Name) { RelocatedNote = moved };
+            return new ActionResult(ActionKind.Done, ActionReason.None, moved.Name)
+            {
+                RelocatedNote = moved, PinnedNotSaved = pinnedNotSaved,
+            };
         }
         catch (NoteExistsException e)
         {
@@ -5688,11 +5731,14 @@ internal sealed class DesktopActions
                     attachments.RemoveUnlinked(plain, linked);
                 }
                 ChangeRecent(list => RecentNotes.Removed(list, plain.Name));
-                ChangePinned(list => PinnedNotes.Removed(list, plain.Name));
+                bool pinnedNotSaved = !ChangePinned(list => PinnedNotes.Removed(list, plain.Name));
                 ChangeOutline(list => OutlineNotes.Removed(list, plain.Name));
                 ChangeCollapsed(store => store.Removed(plain.Name));
 
-                return new ActionResult(ActionKind.Done, ActionReason.None, reference.Name) { BackupLeft = backupLeft };
+                return new ActionResult(ActionKind.Done, ActionReason.None, reference.Name)
+                {
+                    BackupLeft = backupLeft, PinnedNotSaved = pinnedNotSaved,
+                };
             }
 
             // A sensitive note is deleted without being opened: no private-key call.
@@ -5702,7 +5748,7 @@ internal sealed class DesktopActions
             {
                 state.Session.Close(locked.Name);
                 ChangeRecent(list => RecentNotes.Removed(list, locked.Name));
-                ChangePinned(list => PinnedNotes.Removed(list, locked.Name));
+                bool lockedPinnedNotSaved = !ChangePinned(list => PinnedNotes.Removed(list, locked.Name));
                 ChangeOutline(list => OutlineNotes.Removed(list, locked.Name));
                 ChangeCollapsed(store => store.Removed(locked.Name));
                 if (plainLeft.Count > 0)
@@ -5712,10 +5758,13 @@ internal sealed class DesktopActions
                     return new ActionResult(ActionKind.Done, ActionReason.PlainHistoryLeft, reference.Name)
                     {
                         RecoveryFolder = folder, RecoveryFiles = plainLeft.Where(path => path != folder).ToArray(),
-                        BackupLeft = sealedBackupLeft,
+                        BackupLeft = sealedBackupLeft, PinnedNotSaved = lockedPinnedNotSaved,
                     };
                 }
-                return new ActionResult(ActionKind.Done, ActionReason.None, reference.Name) { BackupLeft = sealedBackupLeft };
+                return new ActionResult(ActionKind.Done, ActionReason.None, reference.Name)
+                {
+                    BackupLeft = sealedBackupLeft, PinnedNotSaved = lockedPinnedNotSaved,
+                };
             }
 
             return Refused(ActionReason.Missing, NoteMissingText(reference.Name));

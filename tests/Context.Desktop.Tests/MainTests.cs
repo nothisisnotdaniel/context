@@ -845,6 +845,48 @@ public sealed class MainTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(data.Root, NoteHistory.FolderName)));
     }
 
+    // #366 AC-1, AC-2, AC-5: with pinned.json as a folder, renaming, moving or deleting the open pinned note is still
+    // done, the pin follows the note in memory, and the status line is red and ends with the pinned-list sentence.
+    [Theory]
+    [InlineData("rename", "Renamed to Project. Pinned list not saved.", new[] { "Project" })]
+    [InlineData("move", "Moved to C/Plan Pinned list not saved.", new[] { "C/Plan" })]
+    [InlineData("delete", "Deleted Plan Pinned list not saved.", new string[0])]
+    public async Task PinnedWriteFails_DoneWithRedPinnedLine(string action, string status, string[] pinned)
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        data.WriteNote("C", "# C\n");
+        data.WritePinned("Plan");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        string file = Path.Combine(data.Root, PinnedNotesStore.FileName);
+        File.Delete(file);
+        Directory.CreateDirectory(file);
+
+        await ChooseAsync(cut, action);
+        if (action == "rename")
+        {
+            cut.WaitForAssertion(() => Assert.Equal("Plan", cut.Find(".note-toolbar .rename-title").GetAttribute("value")), Wait);
+            await StaleClick.InputAsync(cut, ".rename-title", new ChangeEventArgs { Value = "Project" });
+            await StaleClick.KeyDownAsync(cut, ".rename-title", new KeyboardEventArgs { Key = "Enter" });
+        }
+        else if (action == "move")
+        {
+            await StaleClick.InputAsync(cut, ".move-parent", new ChangeEventArgs { Value = "C" });
+            await StaleClick.KeyDownAsync(cut, ".move-parent", new KeyboardEventArgs { Key = "Enter" });
+        }
+        else
+        {
+            cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog] button.confirm")), Wait);
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        }
+
+        cut.WaitForAssertion(() => Assert.Equal(status, cut.Find(".main-status").TextContent), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        Assert.Equal(pinned, data.State!.Pinned);
+        Assert.False(File.Exists(Path.Combine(data.Root, "Plan.md")));
+    }
+
     // #602 AC-1, AC-6: when the note's Logseq-notation backup copy can't be removed (a folder holding a file in its
     // place), the delete is still done and the red status line adds the backup sentence.
     [Fact]

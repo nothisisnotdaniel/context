@@ -3559,7 +3559,8 @@ else
         }
     }
 
-    // A refusal keeps the name field; Done opens the note under its new name, the text accent (red when links were left).
+    // A refusal keeps the name field; Done opens the note under its new name, the text accent (red when links were left
+    // or, #366, when pinned.json could not be saved, which adds PinnedNotSavedText).
     private async Task RenameEnded(ActionResult renamed, JournalNoteLink? origin)
     {
         if (renamed.Kind != ActionKind.Done)
@@ -3577,7 +3578,8 @@ else
 
         if (await ShowRelocated(renamed, origin))
         {
-            ShowStatus(DesktopText.OneLine(renamed.Text), renamed.Reason == ActionReason.LinksLeft ? "red" : "accent", renamed);
+            ShowStatus(DesktopText.OneLine(renamed.Text) + PinnedNotSavedSuffix(renamed),
+                renamed.Reason == ActionReason.LinksLeft || renamed.PinnedNotSaved ? "red" : "accent", renamed);
             // Job 806: the rename may have changed links in the other pane's note on disk.
             await ReloadOtherPane();
         }
@@ -3605,7 +3607,8 @@ else
                     await SaveOtherPane();
                     ShowNote(null);
                     string failure = DesktopActions.CantReadText(name);
-                    ShowStatus(DesktopText.OneLine(result.Reason == ActionReason.LinksLeft ? result.Text + " " + failure : failure), "red", result);
+                    ShowStatus(DesktopText.OneLine(result.Reason == ActionReason.LinksLeft ? result.Text + " " + failure : failure)
+                        + PinnedNotSavedSuffix(result), "red", result);
                 }
                 return false;
             }
@@ -3842,7 +3845,8 @@ else
 
         if (await ShowRelocated(moved, origin))
         {
-            ShowStatus($"Moved to {DesktopText.OneLine(moved.Text)}", "accent");
+            ShowStatus($"Moved to {DesktopText.OneLine(moved.Text)}" + PinnedNotSavedSuffix(moved),
+                moved.PinnedNotSaved ? "red" : "accent");
             // Job 806: the move may have changed links in the other pane's note on disk.
             await ReloadOtherPane();
         }
@@ -3887,19 +3891,21 @@ else
         if (deleted.Kind == ActionKind.Done && deleted.Reason == ActionReason.PlainHistoryLeft)
         {
             ShowNote(null);
-            ShowStatus(DesktopText.OneLine(DesktopActions.DeletedPlainHistoryLeftText(deleted)) + BackupLeftSuffix(deleted),
-                "red", deleted);
+            ShowStatus(DesktopText.OneLine(DesktopActions.DeletedPlainHistoryLeftText(deleted)) + BackupLeftSuffix(deleted)
+                + PinnedNotSavedSuffix(deleted), "red", deleted);
         }
         else if (deleted.Kind == ActionKind.Done && deleted.BackupLeft)
         {
             // #602: the note is gone, but its old plain copy from the Logseq-notation migration is still on disk.
             ShowNote(null);
-            ShowStatus($"Deleted {DesktopText.OneLine(deleted.Text)}." + BackupLeftSuffix(deleted), "red");
+            ShowStatus($"Deleted {DesktopText.OneLine(deleted.Text)}." + BackupLeftSuffix(deleted) + PinnedNotSavedSuffix(deleted),
+                "red");
         }
         else if (deleted.Kind == ActionKind.Done)
         {
             ShowNote(null);
-            ShowStatus($"Deleted {DesktopText.OneLine(deleted.Text)}", "accent");
+            ShowStatus($"Deleted {DesktopText.OneLine(deleted.Text)}" + PinnedNotSavedSuffix(deleted),
+                deleted.PinnedNotSaved ? "red" : "accent");
         }
         else
         {
@@ -5231,6 +5237,11 @@ else
     // " " + BackupLeftText when the action left the note's Logseq-notation backup copy behind (#602), else "".
     private static string BackupLeftSuffix(ActionResult result) =>
         result.BackupLeft ? " " + DesktopActions.BackupLeftText : string.Empty;
+
+    // " " + PinnedNotSavedText when a done rename, move, delete or merge could not save pinned.json (#366), else "".
+    // Also used by PersonPanel and SimilarPanel.
+    internal static string PinnedNotSavedSuffix(ActionResult result) =>
+        result.PinnedNotSaved ? " " + DesktopActions.PinnedNotSavedText : string.Empty;
 
     // Job 455: Main's messages go to the status bar; an empty text clears only Main's own latest message.
     // A result with recovery details (or plain history left behind) shows the wrapping recovery warning with its paths.

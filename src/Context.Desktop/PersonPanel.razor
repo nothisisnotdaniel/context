@@ -412,7 +412,9 @@
         }
 
         bool done = moved.Kind == ActionKind.Done;
-        ShowMove(moved.Text, done && moved.Reason != ActionReason.LinksLeft ? "accent" : "red");
+        // #366: a pinned.json that could not be saved adds its sentence and turns the line red.
+        ShowMove(moved.Text + Main.PinnedNotSavedSuffix(moved),
+            done && moved.Reason != ActionReason.LinksLeft && !moved.PinnedNotSaved ? "accent" : "red");
         if (done)
         {
             await OnMoved.InvokeAsync((moved.Name ?? move.Target, move.Source));
