@@ -112,8 +112,8 @@ Read this before you change a workflow, a package or lock file, the strong-name 
   `<clear />`, the one source `nuget.org` and a `packageSourceMapping` of `*` to it (a second source needs its own
   patterns). Steps of `release`: check out, set up .NET, Version, `dotnet test -c Release`,
   `dotnet pack src/Context -c Release -p:Version="$VERSION"`, smoke check, `Publish Linux tools`, `Smoke check the
-  Linux tool` (job 838, see What ships), create the GitHub release (notes start
-  with the output of `.github/scripts/release-notes.sh <macos>`, written to `$RUNNER_TEMP/release-notes.md`: how to
+  Linux tool` (job 838, see What ships), `Write checksums` (job 935, see What ships), create the GitHub release (notes
+  start with the output of `.github/scripts/release-notes.sh <macos>`, written to `$RUNNER_TEMP/release-notes.md`: how to
   open the desktop builds), created with `--draft`. Before the create, stale-draft deletion: the step lists the drafts
   of this exact tag (`gh api "repos/$GITHUB_REPOSITORY/releases" --paginate`, jq `select(.draft == true and .tag_name
   == env.TAG)`), checks every id is all digits, deletes each (`gh api -X DELETE`, printing `Deleted stale draft <id> of
@@ -123,7 +123,7 @@ Read this before you change a workflow, a package or lock file, the strong-name 
     out, the version re-check, `Publish GitHub release`, `Prune old prereleases`. The publish step reads the release
     once (`sh .github/scripts/gh-retry.sh release view "$TAG" --json isDraft,targetCommitish,assets`, counting only assets whose `state` is
     `uploaded`) and fails, publishing nothing, unless it is
-    a draft whose `targetCommitish` is the release's commit and that holds `Context.<version>.nupkg`, the four Linux archives, both macOS zips,
+    a draft whose `targetCommitish` is the release's commit and that holds `Context.<version>.nupkg`, the four Linux archives, `context-<version>-SHA256SUMS`, both macOS zips,
     the Windows `Setup.exe`, this version's full `.nupkg` and `releases.<channel>.json`. Then the tag check: `git ls-remote` of `refs/tags/$TAG` (the token only through `gh auth
     git-credential` as the credential helper, never in argv); when the tag exists and its commit (the peeled `^{}` one
     when present) is not the draft's, it prints `Tag <tag> points at <sha>, not at <target>; nothing is published` and
@@ -166,7 +166,12 @@ Read this before you change a workflow, a package or lock file, the strong-name 
     each archive lists exactly `context`, then runs the linux-x64 one on the runner: `context --version` must print
     `Context <version>`, and on a fresh `CONTEXT_HOME` (`mktemp -d` under `$RUNNER_TEMP`) `new Smoke`, `notes` (must
     list `Smoke`) and `tags` must exit 0 and leave `context.db`, so a missing e_sqlite3 library fails the release. The
-    other three are only built. Running them in a container: [cli.md](cli.md). (3) The desktop app for macOS:
+    other three are only built. `Write checksums` (job 935) then writes `context-<version>-SHA256SUMS` with
+    `sha256sum` in plain shell: five lines, the four Linux archives and `Context.<version>.nupkg`, each a lowercase
+    SHA-256 and a plain asset name with no folder (`sha256sum -c` format), uploaded with them in `gh release create`;
+    a missing file fails the step. The macOS and Windows assets are not in it. A user checks a download with
+    `sha256sum -c --ignore-missing context-<version>-SHA256SUMS` in the folder it sits in; it proves the download is
+    intact, not who made it. Running them in a container: [cli.md](cli.md). (3) The desktop app for macOS:
     `Context-<version>-osx-arm64.zip` and `Context-<version>-osx-x64.zip`, each a `Context.app` built by
     `.github/scripts/macos-app.sh <publish-dir> <version> <out-dir>` (Info.plist + all published files in
     `Contents/MacOS/` + `Contents/Resources/Context.icns`, refusing a publish folder without `Assets/Context.icns`; it neither signs nor zips), then either ad-hoc signed (`codesign -s -`) and zipped with

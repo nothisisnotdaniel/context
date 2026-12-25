@@ -16,6 +16,9 @@
 #   - the command-line tool for Linux (containers) as context-<version>-linux-x64.tar.gz, -linux-arm64.tar.gz,
 #     -linux-musl-x64.tar.gz and -linux-musl-arm64.tar.gz, each holding one self-contained, single-file, untrimmed
 #     context binary (no .NET needed), from the release job, which runs the linux-x64 one on a fresh data folder;
+#   - the checksum file context-<version>-SHA256SUMS, written by the release job's Write checksums step with
+#     sha256sum: five lines, the four Linux archives and Context.<version>.nupkg, plain names in sha256sum -c
+#     format (the macOS and Windows assets are not in it), so a download can be checked with sha256sum -c;
 #   - the desktop app for macOS as Context-<version>-osx-arm64.zip and Context-<version>-osx-x64.zip (a
 #     Context.app built by .github/scripts/macos-app.sh), from the desktop-macos job;
 #   - the desktop app for Windows, packed by vpk (Velopack), from the desktop-windows job: Setup.exe, the
@@ -26,9 +29,10 @@
 #   The uploads and the publish step's read run through .github/scripts/gh-retry.sh (up to 3 tries), so one
 #   failed GitHub API call (gh can report it as "release not found") does not leave the draft unpublished.
 # - The release is a draft until the publish job runs. publish needs all three other jobs, checks that the
-#   draft sits on the release's commit and holds the command-line tool package, the four Linux archives, both
-#   macOS zips and the Windows installer, full package and feed, and only then publishes it. A failed desktop job leaves an unpublished
-#   draft: users and the updater never see a half-filled release (re-run the failed job, publish then runs).
+#   draft sits on the release's commit and holds the command-line tool package, the four Linux archives, their
+#   context-<version>-SHA256SUMS, both macOS zips and the Windows installer, full package and feed, and only then
+#   publishes it. A failed desktop job leaves an unpublished draft: users and the updater never see a
+#   half-filled release (re-run the failed job, publish then runs).
 #   This is what makes immutable releases work: GitHub refuses uploads into a published immutable release,
 #   so every asset is uploaded before the release is published. A draft has no git tag yet (develop and
 #   release-PR runs); GitHub creates the tag on the draft's commit when it is published.
@@ -304,6 +308,13 @@ jobs:
             exit 1
           fi
 
+      # One checksum file for the four Linux archives and the nupkg, plain names in sha256sum -c format (no folder),
+      # so a user checks a download with sha256sum -c in the folder it sits in. A missing file fails the step.
+      - name: Write checksums
+        run: |
+          sha256sum "context-$VERSION-linux-x64.tar.gz" "context-$VERSION-linux-arm64.tar.gz" "context-$VERSION-linux-musl-x64.tar.gz" "context-$VERSION-linux-musl-arm64.tar.gz" > "context-$VERSION-SHA256SUMS"
+          (cd nupkg && sha256sum "Context.$VERSION.nupkg") >> "context-$VERSION-SHA256SUMS"
+
       # A draft: the desktop jobs upload into it and the publish job makes it public (see the header).
       - name: Create GitHub release
         env:
@@ -338,7 +349,7 @@ jobs:
               echo "Deleted stale draft $ID of $TAG"
             done <<< "$DRAFTS"
           fi
-          gh release create "$TAG" "nupkg/Context.$VERSION.nupkg" "context-$VERSION-linux-x64.tar.gz" "context-$VERSION-linux-arm64.tar.gz" "context-$VERSION-linux-musl-x64.tar.gz" "context-$VERSION-linux-musl-arm64.tar.gz" --title "Context $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes --target "$TARGET" --draft $PRERELEASE
+          gh release create "$TAG" "nupkg/Context.$VERSION.nupkg" "context-$VERSION-linux-x64.tar.gz" "context-$VERSION-linux-arm64.tar.gz" "context-$VERSION-linux-musl-x64.tar.gz" "context-$VERSION-linux-musl-arm64.tar.gz" "context-$VERSION-SHA256SUMS" --title "Context $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes --target "$TARGET" --draft $PRERELEASE
 
   # The desktop app for macOS: one Context.app per architecture, zipped and added to the release. Signed and
   # notarized when the repository variable MACOS_SIGNING is on, else only ad-hoc signed (see the header).
@@ -711,7 +722,7 @@ jobs:
             exit 1
           fi
           # What every release must hold before users or the updater can see it.
-          for ASSET in "Context.$VERSION.nupkg" "context-$VERSION-linux-x64.tar.gz" "context-$VERSION-linux-arm64.tar.gz" "context-$VERSION-linux-musl-x64.tar.gz" "context-$VERSION-linux-musl-arm64.tar.gz" "Context-$VERSION-osx-arm64.zip" "Context-$VERSION-osx-x64.zip" "ContextDesktop-$NAME-Setup.exe" "ContextDesktop-$VERSION$SUFFIX-full.nupkg" "releases.$NAME.json"; do
+          for ASSET in "Context.$VERSION.nupkg" "context-$VERSION-linux-x64.tar.gz" "context-$VERSION-linux-arm64.tar.gz" "context-$VERSION-linux-musl-x64.tar.gz" "context-$VERSION-linux-musl-arm64.tar.gz" "context-$VERSION-SHA256SUMS" "Context-$VERSION-osx-arm64.zip" "Context-$VERSION-osx-x64.zip" "ContextDesktop-$NAME-Setup.exe" "ContextDesktop-$VERSION$SUFFIX-full.nupkg" "releases.$NAME.json"; do
             if ! grep -Fxq -- "$ASSET" <<< "$ASSETS"; then
               echo "Release $TAG has no asset $ASSET; nothing is published" >&2
               exit 1

@@ -31,7 +31,7 @@ public sealed partial class ReleaseWorkflowTests
         "gh release create \"$TAG\" \"nupkg/Context.$VERSION.nupkg\""
         + " \"context-$VERSION-linux-x64.tar.gz\" \"context-$VERSION-linux-arm64.tar.gz\""
         + " \"context-$VERSION-linux-musl-x64.tar.gz\" \"context-$VERSION-linux-musl-arm64.tar.gz\""
-        + " --title \"Context $VERSION\""
+        + " \"context-$VERSION-SHA256SUMS\" --title \"Context $VERSION\""
         + " --notes-file \"$RUNNER_TEMP/release-notes.md\" --generate-notes --target \"$TARGET\" --draft $PRERELEASE";
 
     private const string NotesCommand =
@@ -108,7 +108,7 @@ public sealed partial class ReleaseWorkflowTests
     private static readonly string[] StepNames =
     [
         "Check out", "Set up .NET", "Version", "Test", "Pack", "Smoke check the packed tool",
-        LinuxPublishStep, LinuxSmokeStep, "Create GitHub release",
+        LinuxPublishStep, LinuxSmokeStep, ChecksumStep, "Create GitHub release",
     ];
 
     private static readonly string[] PublishStepNames =
@@ -494,6 +494,10 @@ public sealed partial class ReleaseWorkflowTests
             "-linux-musl-x64.tar.gz",
             "-linux-musl-arm64.tar.gz",
             "self-contained, single-file, untrimmed",
+            // 935 AC-8: the checksum file of the Linux archives and the nupkg.
+            "context-<version>-SHA256SUMS",
+            "Write checksums",
+            "sha256sum -c",
             "the four Linux archives",
             "Context-<version>-osx-arm64.zip",
             "Context-<version>-osx-x64.zip",
@@ -610,13 +614,14 @@ public sealed partial class ReleaseWorkflowTests
     {
         List<string> scripts = RunScripts(ReadWorkflow());
 
-        // 838: the Linux publish and its smoke check are the release job's sixth and seventh run: scripts.
-        Assert.Equal(7, scripts.Count);
+        // 838, 935: the Linux publish, its smoke check and Write checksums are the release job's sixth to eighth
+        // run: scripts.
+        Assert.Equal(8, scripts.Count);
         Assert.All(scripts, script => Assert.DoesNotContain("${{", script, StringComparison.Ordinal));
 
         // 133 AC-1, 135 AC-4: the same for every run: script of the two desktop jobs and of publish.
         List<string> all = AllRunScripts(ReadWorkflow());
-        Assert.Equal(7 + 5 + 5 + 3, all.Count);
+        Assert.Equal(8 + 5 + 5 + 3, all.Count);
         Assert.All(all, script => Assert.DoesNotContain("${{", script, StringComparison.Ordinal));
         Assert.All(all, script => Assert.DoesNotContain("eval", script, StringComparison.Ordinal));
     }
@@ -1335,6 +1340,7 @@ public sealed partial class ReleaseWorkflowTests
                 expected.Add(
                     "gh [token] release create " + tag + " nupkg/Context." + version + ".nupkg"
                     + string.Concat(LinuxRids.Select(rid => " context-" + version + "-" + rid + ".tar.gz"))
+                    + " context-" + version + "-SHA256SUMS"
                     + " --title Context " + version
                     + " --notes-file " + Path.Combine(folder, "release-notes.md") + " --generate-notes --target "
                     + ReleaseTarget + " --draft" + (version.Contains('-', StringComparison.Ordinal) ? " --prerelease" : ""));
@@ -1606,6 +1612,10 @@ public sealed partial class ReleaseWorkflowTests
     [InlineData("`Publish Linux tools`")]
     [InlineData("`Smoke check the Linux tool`")]
     [InlineData("the four Linux archives")]
+    // 935 AC-8: the checksum file and its step.
+    [InlineData("`context-<version>-SHA256SUMS`")]
+    [InlineData("`Write checksums`")]
+    [InlineData("sha256sum -c")]
     // 885 AC-3, AC-8: the macos-signing environment, its setup and the secrets' move.
     [InlineData("`environment: macos-signing`")]
     [InlineData("no required reviewer")]
@@ -2299,6 +2309,7 @@ public sealed partial class ReleaseWorkflowTests
     [InlineData("1.2.3", "asset 7")]
     [InlineData("1.2.3", "asset 8")]
     [InlineData("1.2.3", "asset 9")]
+    [InlineData("1.2.3", "asset 10")]
     [InlineData("1.2.4-develop.7", "asset 0")]
     [InlineData("1.2.4-develop.7", "asset 1")]
     [InlineData("1.2.4-develop.7", "asset 2")]
@@ -2309,6 +2320,7 @@ public sealed partial class ReleaseWorkflowTests
     [InlineData("1.2.4-develop.7", "asset 7")]
     [InlineData("1.2.4-develop.7", "asset 8")]
     [InlineData("1.2.4-develop.7", "asset 9")]
+    [InlineData("1.2.4-develop.7", "asset 10")]
     [InlineData("1.2.3", "other channel")]
     [InlineData("1.2.4-develop.7", "other channel")]
     [InlineData("1.2.3", "other version")]
@@ -2352,11 +2364,12 @@ public sealed partial class ReleaseWorkflowTests
                     assets.Clear();
                     break;
                 case "other channel":
-                    // This version's tool package, Linux archives and macOS zips, the other channel's Windows files.
+                    // This version's tool package, Linux archives, checksums and macOS zips, the other channel's
+                    // Windows files.
                     assets =
                     [
-                        .. assets.Take(7),
-                        .. PublishAssets(version.Contains('-', StringComparison.Ordinal) ? "1.2.4" : "1.2.3-develop.1").Skip(7),
+                        .. assets.Take(8),
+                        .. PublishAssets(version.Contains('-', StringComparison.Ordinal) ? "1.2.4" : "1.2.3-develop.1").Skip(8),
                     ];
                     break;
                 case "other version":
@@ -3935,10 +3948,12 @@ public sealed partial class ReleaseWorkflowTests
         // 838 AC-1, AC-6: the Linux publish and its smoke check have no env:, token or if:.
         Assert.Equal(["name", "run"], Sorted(steps[6].Keys));
         Assert.Equal(["name", "run"], Sorted(steps[7].Keys));
+        // 935 AC-4: Write checksums has no env:, token or if: either.
+        Assert.Equal(["name", "run"], Sorted(steps[8].Keys));
 
         // 135 AC-1: the release is created as a draft, by the last step of this job.
-        YamlMapping release = steps[8];
-        Assert.Equal(9, steps.Count);
+        YamlMapping release = steps[9];
+        Assert.Equal(10, steps.Count);
         Assert.Equal(["env", "name", "run"], Sorted(release.Keys));
         Assert.Equal(["GH_TOKEN=${{ github.token }}"], Pairs(release["env"]));
         Assert.Equal(CreateScriptLines, Lines(Scalar(release["run"])).Where(line => !line.StartsWith('#')));
@@ -4378,8 +4393,9 @@ public sealed partial class ReleaseWorkflowTests
     }
 
     /// <summary>
-    /// The ten assets a release must hold before it is published (135 AC-5; 838 AC-5 added the four Linux archives),
-    /// in the publish step's order: the tool package, the Linux archives, the macOS zips, then the Windows files.
+    /// The eleven assets a release must hold before it is published (135 AC-5; 838 AC-5 added the four Linux archives,
+    /// 935 AC-5 their checksum file), in the publish step's order: the tool package, the Linux archives, the
+    /// checksum file, the macOS zips, then the Windows files.
     /// </summary>
     private static List<string> PublishAssets(string version)
     {
@@ -4393,6 +4409,7 @@ public sealed partial class ReleaseWorkflowTests
             "context-" + version + "-linux-arm64.tar.gz",
             "context-" + version + "-linux-musl-x64.tar.gz",
             "context-" + version + "-linux-musl-arm64.tar.gz",
+            "context-" + version + "-SHA256SUMS",
             "Context-" + version + "-osx-arm64.zip",
             "Context-" + version + "-osx-x64.zip",
             "ContextDesktop-" + name + "-Setup.exe",
