@@ -371,8 +371,11 @@ and no test does (tests use `FakeOutlookSource`: availability, kind and items pe
 `ManualResetEventSlim` gate released on dispose). `OutlookComSource` is late-bound (`dynamic`, no interop package),
 attaches only through `ole32!CLSIDFromProgID` + `oleaut32!GetActiveObject` (never `Activator.CreateInstance`, never
 starts Outlook), reads only `Sensitivity`, `Subject`, `Location`, `Start`, `End`, `AllDayEvent` and (job 483, after the private
-check) `Organizer`, `RequiredAttendees`, `OptionalAttendees` of the default Calendar (9; `Sort("[Start]")`, `IncludeRecurrences`, `Restrict` built only from the day in current-culture
-`g`), walks `GetFirst`/`GetNext` (never `Count`; 500 items), converts machine time to the
+check) `Organizer`, `RequiredAttendees`, `OptionalAttendees` of the default Calendar (9; `Sort("[Start]")`,
+`IncludeRecurrences`, `Restrict` built only from the day; job 950: every `Restrict` date is the current culture's
+short date and time on its Gregorian calendar, so th-TH writes 2026, not 2569, else, when the culture has no
+Gregorian calendar or the text would hold a `'`, the invariant `MM/dd/yyyy HH:mm`; `OutlookFilterDate.cs`,
+`OutlookFilterDateTests`), walks `GetFirst`/`GetNext` (never `Count`; 500 items), converts machine time to the
 calendar zone and `FinalReleaseComObject`s every COM object; it writes nothing (no `.Save(`/`.Send(`/`.Delete(`/
 `.Move(`/`.Display(`) and reads no `HTMLBody`/`Recipients`/`SenderEmailAddress` (and `Body` only
 in the Mail digest's capped read), and has no exemption from any other source scan. Private items (job 227, always on, no setting): `ReadAppointment` reads
