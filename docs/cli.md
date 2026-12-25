@@ -160,6 +160,21 @@ Read this before you change a `context` command, its output, its exit codes or i
   ENTRYPOINT ["context"]
   ```
 
+  Check the download before you build (job 935): every release also has `context-<version>-SHA256SUMS`, one
+  `sha256sum` line for each Linux archive and the tool package. Download the archive and that file into the folder
+  of the Dockerfile, check it there, and build only when the check prints `OK` for the archive and exits 0
+  (`--ignore-missing` skips the files you did not download):
+
+  ```sh
+  gh release download v<version> --repo <owner>/<repo> \
+    --pattern "context-<version>-linux-x64.tar.gz" --pattern "context-<version>-SHA256SUMS"
+  sha256sum -c --ignore-missing context-<version>-SHA256SUMS
+  docker build -t context-cli .
+  ```
+
+  The checksum file comes from the same release as the archives, so it proves the download is intact (not cut off
+  or corrupted, and the same bytes as published), not who made it: anyone who can write a release can replace both.
+
   Run it with the data folder mounted and `CONTEXT_HOME` pointing at it (see **App folder** above):
 
   ```sh

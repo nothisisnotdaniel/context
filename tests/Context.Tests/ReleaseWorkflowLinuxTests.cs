@@ -1,17 +1,23 @@
 using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Security.Cryptography;
 
 namespace Context.Tests;
 
 /// <summary>
 /// Job 838: the Linux archives of the command-line tool in <c>release.yml</c> (the publish loop, its smoke check run
 /// in <c>bash</c> against stub archives) and the tool package that stays one portable <c>Context.&lt;version&gt;.nupkg</c>.
+/// Job 935: their checksum file <c>context-&lt;version&gt;-SHA256SUMS</c>, written by <c>Write checksums</c>.
 /// </summary>
 public sealed partial class ReleaseWorkflowTests
 {
     private const string LinuxPublishStep = "Publish Linux tools";
     private const string LinuxSmokeStep = "Smoke check the Linux tool";
+    private const string ChecksumStep = "Write checksums";
+
+    /// <summary>Bounds each <c>sha256sum -c</c> run of the 935 tests; it waits for the exit, never for a time.</summary>
+    private const int ChecksumWaitMs = 60_000;
 
     /// <summary>Bounds the <c>dotnet pack</c> of the AC-7 test; it waits for the exit, never for a time.</summary>
     private const int PackWaitMs = 300_000;
@@ -41,19 +47,147 @@ public sealed partial class ReleaseWorkflowTests
     }
 
     // AC-1, AC-5: the four archives go into the draft with the tool package, and the publish step waits for them.
+    // 935 AC-1, AC-5: their checksum file follows them in the create line and in the publish list.
     [Fact]
     public void LinuxArchives_AreInTheCreateLine_AndInThePublishList()
     {
         string create = Scalar(Step(ReadWorkflow(), "Create GitHub release")["run"]);
         string line = Assert.Single(Lines(create), text => text.StartsWith("gh release create ", StringComparison.Ordinal));
         string names = string.Concat(LinuxRids.Select(rid => " \"context-$VERSION-" + rid + ".tar.gz\""));
-        Assert.Contains("\"nupkg/Context.$VERSION.nupkg\"" + names + " --title", line, StringComparison.Ordinal);
+        Assert.Contains(
+            "\"nupkg/Context.$VERSION.nupkg\"" + names + " \"context-$VERSION-SHA256SUMS\" --title",
+            line,
+            StringComparison.Ordinal);
 
         string publish = string.Join("\n", JobRunScripts(ReadWorkflow(), "publish"));
-        Assert.Contains("\"Context.$VERSION.nupkg\"" + names + " \"Context-$VERSION-osx-arm64.zip\"", publish, StringComparison.Ordinal);
+        Assert.Contains(
+            "\"Context.$VERSION.nupkg\"" + names + " \"context-$VERSION-SHA256SUMS\" \"Context-$VERSION-osx-arm64.zip\"",
+            publish,
+            StringComparison.Ordinal);
         Assert.Equal(
-            LinuxRids.Select(rid => "context-1.2.3-" + rid + ".tar.gz"),
-            PublishAssets("1.2.3").Skip(1).Take(4));
+            LinuxRids.Select(rid => "context-1.2.3-" + rid + ".tar.gz").Append("context-1.2.3-SHA256SUMS"),
+            PublishAssets("1.2.3").Skip(1).Take(5));
+    }
+
+    // 935 AC-4: Write checksums is a plain run: step with only name and run, right before Create GitHub release,
+    // and its two lines swallow no failure and interpolate no expression.
+    [Fact]
+    public void ChecksumStep_IsAPlainRunStepRightBeforeTheCreate()
+    {
+        YamlMapping step = Step(ReadWorkflow(), ChecksumStep);
+        Assert.Equal(["name", "run"], Sorted(step.Keys));
+        int index = Array.IndexOf(StepNames, ChecksumStep);
+        Assert.Equal("Create GitHub release", StepNames[index + 1]);
+        Assert.Equal(LinuxSmokeStep, StepNames[index - 1]);
+
+        string script = Scalar(step["run"]);
+        Assert.Equal(
+            [
+                "sha256sum \"context-$VERSION-linux-x64.tar.gz\" \"context-$VERSION-linux-arm64.tar.gz\""
+                    + " \"context-$VERSION-linux-musl-x64.tar.gz\" \"context-$VERSION-linux-musl-arm64.tar.gz\""
+                    + " > \"context-$VERSION-SHA256SUMS\"",
+                "(cd nupkg && sha256sum \"Context.$VERSION.nupkg\") >> \"context-$VERSION-SHA256SUMS\"",
+            ],
+            Lines(script));
+        Assert.DoesNotContain("${{", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("|| true", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("set +e", script, StringComparison.Ordinal);
+    }
+
+    // 935 AC-2, AC-3: the step run in bash against stub archives and a stub nupkg writes five sha256sum lines with
+    // plain names, sha256sum -c accepts them in one folder and refuses a changed byte.
+    [Fact]
+    public async Task ChecksumStep_WritesTheSha256SumsOfTheLinuxArchivesAndTheNupkg()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            List<string> names = [.. LinuxRids.Select(rid => "context-1.2.3-" + rid + ".tar.gz")];
+            Dictionary<string, byte[]> contents = new Dictionary<string, byte[]>();
+            foreach (string name in names)
+            {
+                contents[name] = System.Text.Encoding.UTF8.GetBytes("archive " + name);
+                File.WriteAllBytes(Path.Combine(folder, name), contents[name]);
+            }
+
+            Directory.CreateDirectory(Path.Combine(folder, "nupkg"));
+            contents["Context.1.2.3.nupkg"] = System.Text.Encoding.UTF8.GetBytes("package");
+            File.WriteAllBytes(Path.Combine(folder, "nupkg", "Context.1.2.3.nupkg"), contents["Context.1.2.3.nupkg"]);
+            names.Add("Context.1.2.3.nupkg");
+
+            ScriptResult result = await RunStep(folder, Scalar(Step(ReadWorkflow(), ChecksumStep)["run"]), "1.2.3");
+            Assert.True(result.Code == 0, "Write checksums exit " + result.Code + ": " + result.Err);
+
+            string sums = Path.Combine(folder, "context-1.2.3-SHA256SUMS");
+            Assert.Equal(
+                names.Select(name => Convert.ToHexStringLower(SHA256.HashData(contents[name])) + "  " + name),
+                File.ReadAllLines(sums));
+            Assert.DoesNotContain('/', File.ReadAllText(sums));
+            Assert.DoesNotContain("osx", File.ReadAllText(sums), StringComparison.Ordinal);
+            Assert.DoesNotContain("ContextDesktop", File.ReadAllText(sums), StringComparison.Ordinal);
+
+            // AC-3: the five files and the SHA256SUMS in one folder, as a user downloads them.
+            string download = Path.Combine(folder, "download");
+            Directory.CreateDirectory(download);
+            foreach (string name in names)
+            {
+                File.WriteAllBytes(Path.Combine(download, name), contents[name]);
+            }
+
+            File.Copy(sums, Path.Combine(download, "context-1.2.3-SHA256SUMS"));
+            Assert.Equal(0, await Sha256Check(download, "context-1.2.3-SHA256SUMS"));
+
+            byte[] changed = (byte[])contents[names[1]].Clone();
+            changed[0] ^= 1;
+            File.WriteAllBytes(Path.Combine(download, names[1]), changed);
+            Assert.NotEqual(0, await Sha256Check(download, "context-1.2.3-SHA256SUMS"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // 935 AC-3: a missing input file (no nupkg, or no archive) makes the step fail.
+    [Theory]
+    [InlineData("no nupkg")]
+    [InlineData("no linux-musl-x64")]
+    public async Task ChecksumStep_FailsOnAMissingFile(string situation)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = NewTempFolder();
+        try
+        {
+            foreach (string rid in LinuxRids)
+            {
+                if (situation != "no " + rid)
+                {
+                    File.WriteAllText(Path.Combine(folder, "context-1.2.3-" + rid + ".tar.gz"), rid);
+                }
+            }
+
+            Directory.CreateDirectory(Path.Combine(folder, "nupkg"));
+            if (situation != "no nupkg")
+            {
+                File.WriteAllText(Path.Combine(folder, "nupkg", "Context.1.2.3.nupkg"), "package");
+            }
+
+            ScriptResult result = await RunStep(folder, Scalar(Step(ReadWorkflow(), ChecksumStep)["run"]), "1.2.3");
+            Assert.True(result.Code != 0, situation + ": Write checksums exited 0");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     // AC-2, AC-5, AC-6: each archive must list exactly context; then the linux-x64 binary checks its version line
@@ -225,6 +359,37 @@ public sealed partial class ReleaseWorkflowTests
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    /// <summary>Runs <c>sha256sum -c &lt;sums&gt;</c> in <paramref name="folder"/> and returns its exit code.</summary>
+    private static async Task<int> Sha256Check(string folder, string sums)
+    {
+        ProcessStartInfo startInfo = new ProcessStartInfo("sha256sum")
+        {
+            WorkingDirectory = folder,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        startInfo.ArgumentList.Add("-c");
+        startInfo.ArgumentList.Add(sums);
+        using Process process = Process.Start(startInfo)!;
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        Task<string> output = process.StandardOutput.ReadToEndAsync();
+        using CancellationTokenSource timeout = new CancellationTokenSource(ChecksumWaitMs);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            Assert.Fail("sha256sum -c did not exit within " + ChecksumWaitMs + " ms");
+        }
+
+        await output;
+        await error;
+        return process.ExitCode;
     }
 
     /// <summary>Writes a .tar.gz with the given executable entries, as <c>tar -czf</c> would.</summary>
