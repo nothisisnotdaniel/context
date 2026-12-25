@@ -37,7 +37,8 @@ internal sealed record MailSuggestion(MailSuggestionKind Kind, string Text, Date
 
 /// <summary>
 /// The Mail digest's rules (job 286, pure, no model): request sentences become todos, a question becomes a follow-up,
-/// a meeting request becomes a meeting note.
+/// a meeting request becomes a meeting note. Every title and text it gives is <see cref="Inert"/> (job 916), so mail
+/// text adds no tag, note link or mention to a note or todo.
 /// </summary>
 internal static class MailDigest
 {
@@ -110,8 +111,8 @@ internal static class MailDigest
     /// The meeting note's name for <paramref name="subject"/>: each <c>/ \ : * ? " &lt; &gt; |</c> and control
     /// character as a space, each invisible character (<see cref="SafeText.IsInvisible"/>) as one
     /// <see cref="SafeText.Placeholder"/>, whitespace runs collapsed, trimmed, cut to <see cref="MaxTitleLength"/> (never inside a
-    /// surrogate pair), then leading and trailing dots and spaces (and a trailing <c>.md</c>) removed;
-    /// <see cref="FallbackTitle"/> when nothing is left.
+    /// surrogate pair), then leading and trailing dots and spaces (and a trailing <c>.md</c>) removed, and last made
+    /// <see cref="Inert"/> (job 916); <see cref="FallbackTitle"/> when nothing is left.
     /// </summary>
     public static string TitleFor(string? subject)
     {
@@ -143,18 +144,51 @@ internal static class MailDigest
         }
         while (title.Length != before.Length);
 
-        return title.Length == 0 ? FallbackTitle : title;
+        return title.Length == 0 ? FallbackTitle : Inert(title);
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> with every trigger of a tag, note link or mention swapped for a lookalike no parser reads
+    /// (job 916), left to right: a <c>#</c> at the start or after whitespace and followed by a letter or <c>[</c> (the
+    /// rule of <see cref="TagParser.ScanLine"/>) becomes <c>＃</c> (U+FF03); every <c>[</c> directly followed by
+    /// another <c>[</c> becomes <c>［</c> (U+FF3B), so no <c>[[</c> is left; every <c>@</c> directly followed by
+    /// <c>[</c> becomes <c>＠</c> (U+FF20). Nothing else changes, and the length stays the same.
+    /// </summary>
+    internal static string Inert(string text)
+    {
+        char[] chars = text.ToCharArray();
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            bool hasNext = i + 1 < text.Length;
+            if (c == '#' && hasNext && (i == 0 || char.IsWhiteSpace(text[i - 1]))
+                && (char.IsLetter(text[i + 1]) || text[i + 1] == '['))
+            {
+                chars[i] = '\uFF03';
+            }
+            else if (c == '[' && hasNext && text[i + 1] == '[')
+            {
+                chars[i] = '\uFF3B';
+            }
+            else if (c == '@' && hasNext && text[i + 1] == '[')
+            {
+                chars[i] = '\uFF20';
+            }
+        }
+
+        return new string(chars);
     }
 
     /// <summary>
     /// The follow-up text: <c>Reply to &lt;sender&gt;: &lt;subject&gt;</c>, cleaned and cut like a todo (control
-    /// characters removed, each invisible character shown as <see cref="SafeText.Placeholder"/>).
+    /// characters removed, each invisible character shown as <see cref="SafeText.Placeholder"/>, then made
+    /// <see cref="Inert"/>).
     /// </summary>
     public static string FollowUpText(MailMessage message) =>
         CleanText("Reply to " + message.Sender + ": " + message.Subject);
 
     // Control characters removed, each invisible character shown as SafeText.Placeholder, trimmed, cut to
-    // MaxTextLength (never inside a surrogate pair) and trimmed again.
+    // MaxTextLength (never inside a surrogate pair), trimmed again and last made Inert (job 916).
     private static string CleanText(string text)
     {
         StringBuilder kept = new StringBuilder(text.Length);
@@ -166,7 +200,7 @@ internal static class MailDigest
             }
         }
 
-        return Cut(kept.ToString().Trim(), MaxTextLength).Trim();
+        return Inert(Cut(kept.ToString().Trim(), MaxTextLength).Trim());
     }
 
     // Appends text[i], or one SafeText.Placeholder when an invisible character starts there (a whole surrogate pair

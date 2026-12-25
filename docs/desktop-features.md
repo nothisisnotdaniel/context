@@ -137,7 +137,8 @@ Job 263 (Mermaid): `code_block` keeps its opening fence in the `fence` attr, so 
 round-trip for every code block (the serializer keeps the fence character and makes it longer than any run of it in
 the text). A fence whose first info word is `mermaid` (any ASCII case, `isMermaidFence`) gets the node view in
 `mermaid.js`: the code (contentDOM), a grey hint (`Drawing diagram…`, `Can't draw this diagram.`) and the diagram as
-an `<img alt="Diagram">` from a `blob:` URL (revoked on redraw and destroy); the code is hidden while drawn unless the
+an `<img alt="Diagram">` from a base64 `data:image/svg+xml` URL (job 912, `svgDataUrl`: the base64 of the SVG's
+UTF-8 bytes, in plain JS; opened on its own, a data: document has an opaque origin, so nothing to revoke); the code is hidden while drawn unless the
 selection is in the block (`mermaid-editing` decoration), and a click on the diagram moves the cursor there. Mermaid
 runs only in one lazily made hidden iframe per page, `wwwroot/mermaid/frame.html` (hand-written; its own CSP
 `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action
@@ -427,6 +428,16 @@ Refused/Failed keep it with a red status-bar line. Accepted and dismissed sugges
 memory only (`DesktopState.HideMailSuggestion`); no mail text is written, logged or cached in files, and the CLI,
 `review` and the briefing never see it (`MailDigestPanelTests`, `MailDigestActionsTests`).
 
+Job 916 keeps mail text inert: `MailDigest.Inert(text)` (Core) swaps each trigger of a tag, note link or mention for
+a fullwidth lookalike no parser reads, one char for one, and changes nothing else: a `#` at the start or after
+whitespace and followed by a letter or `[` (the rule of `TagParser.ScanLine`) becomes `＃` (U+FF03), every `[`
+directly followed by another `[` becomes `［` (U+FF3B), so no `[[` is left, and every `@` directly followed by `[`
+becomes `＠` (U+FF20). `TitleFor` runs it as its last step (so the suggested title, the file name and the `# title`
+line agree; `C# notes` stays), and so does the todo and follow-up cleaning; `CreateMailNoteNow` runs it once on the
+sender after `DesktopText.OneLine`, for both the `source::` line and the `From mail by` line. It runs after the
+control and invisible handling, which is unchanged; notes and todos not made from a mail are not touched
+(`MailDigestTests`, `MailDigestActionsTests`).
+
 ## Smart paste
 
 **Smart paste** (job 244): `editor/src/paste.js` (DOM-free): `tableText` (CRLF/CR to `\n`, one trailing `\n`
@@ -665,5 +676,5 @@ itself.`, `This copy doesn't update itself (not installed by Setup.exe).`, else 
 develop|stable channel.`; grey `Update status unknown.` without an `UpdateStatus` service) and `p.update-last`
 (`role="status"`, grey `No update check yet.` or `Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when
 failed); it re-renders on `UpdateStatus.Changed` and has no button and no dialog.
-`wwwroot/index.html` (CSP meta tag, `img-src 'self' blob:` for attachment images, `frame-src 'self'` for the Mermaid frame (job 263), only `journal.js`, `editor/editor.js` and `_framework/blazor.webview.js`), `wwwroot/app.css`
+`wwwroot/index.html` (CSP meta tag, `img-src 'self' blob: data:` (`blob:` for attachment images, `data:` for Mermaid diagrams, job 912), `frame-src 'self'` for the Mermaid frame (job 263), only `journal.js`, `editor/editor.js` and `_framework/blazor.webview.js`), `wwwroot/app.css`
 and `wwwroot/editor/editor.css`.

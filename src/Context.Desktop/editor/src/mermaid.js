@@ -1,11 +1,14 @@
 // Mermaid diagrams in the page editor (job 263). A ```mermaid (or ~~~mermaid) fence is drawn by Mermaid, which runs only
 // in one hidden, sandboxed renderer frame (wwwroot/mermaid/frame.html, "allow-scripts" only, so it has an opaque origin
 // and no access to this page). The page sends the fence's text there and takes back only an SVG string that passes
-// mermaidResult, shown as an <img> from a blob: URL, where SVG can run no script and load nothing. Rendering never
-// writes to the document: the node view only shows or hides the code next to the picture.
+// mermaidResult, shown as an <img> from a base64 data: URL (job 912), where SVG can run no script and load nothing, and
+// which, opened on its own, is a document with an opaque origin. Rendering never writes to the document: the node view
+// only shows or hides the code next to the picture. A change of the app theme or the OS colour scheme redraws every
+// drawn diagram with the matching Mermaid theme (redrawDiagrams), keeping the old picture until the new one arrives.
 import { Plugin, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 import { currentMermaidTheme } from "./theme.js";
+import { regionScrollTop, setRegionScrollTop } from "./region.js";
 
 /** The longest fence text that is sent to the frame; a longer one shows the hint. */
 export const MaxDiagramChars = 50000;
@@ -53,6 +56,55 @@ export function mermaidResult(data, id) {
   return { kind: "svg", svg };
 }
 
+const Base64Digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+// The UTF-8 bytes of text, as an array of numbers; a lone surrogate becomes U+FFFD, as TextEncoder does.
+function utf8Bytes(text) {
+  const bytes = [];
+  for (let i = 0; i < text.length; i++) {
+    let code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        code = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
+        i++;
+      }
+    }
+    if (code >= 0xd800 && code <= 0xdfff) {
+      code = 0xfffd;
+    }
+    if (code < 0x80) {
+      bytes.push(code);
+    } else if (code < 0x800) {
+      bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    } else if (code < 0x10000) {
+      bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    } else {
+      bytes.push(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    }
+  }
+  return bytes;
+}
+
+/**
+ * The data: URL of an SVG string: "data:image/svg+xml;base64," and the base64 of its UTF-8 bytes. Plain JS (no btoa,
+ * TextEncoder or Blob), so the tests can run it.
+ */
+export function svgDataUrl(svg) {
+  const bytes = utf8Bytes(String(svg));
+  const parts = [];
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i];
+    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const triple = (a << 16) | (b << 8) | c;
+    parts.push(Base64Digits[(triple >> 18) & 63] + Base64Digits[(triple >> 12) & 63]
+      + (i + 1 < bytes.length ? Base64Digits[(triple >> 6) & 63] : "=")
+      + (i + 2 < bytes.length ? Base64Digits[triple & 63] : "="));
+  }
+  return "data:image/svg+xml;base64," + parts.join("");
+}
+
 /** Test hook: mermaidResult of the parsed json; a json that can't be parsed is ignored. */
 export function mermaidResultJson(json, id) {
   let data;
@@ -67,6 +119,25 @@ export function mermaidResultJson(json, id) {
 // The one renderer frame of the page, made the first time a Mermaid block is shown.
 let renderer = null;
 let lastId = 0;
+
+// Every Mermaid block view that is not destroyed yet, for redrawDiagrams.
+const liveBlocks = new Set();
+
+/**
+ * Redraws every live diagram whose last request was made with another Mermaid theme than the page's now (after a
+ * theme change or an OS colour scheme change). A block with a request in flight is redrawn when its reply comes back.
+ */
+export function redrawDiagrams() {
+  if (liveBlocks.size === 0) {
+    return;
+  }
+  const theme = currentMermaidTheme();
+  for (const block of liveBlocks) {
+    if (!block.gone && block.theme !== theme) {
+      block.redraw();
+    }
+  }
+}
 
 function frame() {
   if (renderer !== null) {
@@ -99,6 +170,13 @@ function frame() {
   });
   element.src = FrameSource;
   document.body.appendChild(element);
+  // Job 912: with no app theme the diagrams follow the OS colour scheme, so its change redraws them.
+  if (typeof globalThis.matchMedia === "function") {
+    const media = globalThis.matchMedia("(prefers-color-scheme: dark)");
+    if (media && typeof media.addEventListener === "function") {
+      media.addEventListener("change", () => redrawDiagrams());
+    }
+  }
   return renderer;
 }
 
@@ -109,6 +187,7 @@ function send(block, text) {
   const id = ++lastId;
   current.blocks.set(id, block);
   const message = { type: "render", id, text, theme: currentMermaidTheme() };
+  block.theme = message.theme;
   if (current.loaded && current.element.contentWindow !== null) {
     current.element.contentWindow.postMessage(message, "*");
   } else {
@@ -147,7 +226,8 @@ function mermaidView(node, view, getPos) {
     id: 0,
     sent: null,
     gone: false,
-    url: null,
+    // The Mermaid theme of the last request (job 912), null before the first.
+    theme: null,
     reply(data, id) {
       if (id !== block.id) {
         return;
@@ -172,6 +252,20 @@ function mermaidView(node, view, getPos) {
         clearPicture();
         setHint(FailedHint);
       }
+      // The theme changed while this one was drawn: draw it again with the page's theme now.
+      if (block.theme !== currentMermaidTheme()) {
+        block.redraw();
+      }
+    },
+    // A theme redraw: a new request for the same text, past the unchanged-text check. The picture, the "drawn" class
+    // and the hint stay as they are until the reply; a request in flight is redrawn by its reply instead.
+    redraw() {
+      const text = block.text;
+      if (block.gone || block.id !== 0 || !shouldRender(text)) {
+        return;
+      }
+      block.sent = text;
+      block.id = send(block, text);
     },
     draw() {
       const text = block.text;
@@ -199,22 +293,21 @@ function mermaidView(node, view, getPos) {
   function clearPicture() {
     picture.replaceChildren();
     dom.classList.remove("drawn");
-    if (block.url !== null) {
-      URL.revokeObjectURL(block.url);
-      block.url = null;
-    }
   }
 
+  // Swaps in the new picture; the middle column keeps its scroll place, even when the emptied picture collapses the
+  // block for a moment.
   function show(svg) {
+    const top = regionScrollTop(dom);
     clearPicture();
-    block.url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
     const img = document.createElement("img");
-    img.src = block.url;
+    img.src = svgDataUrl(svg);
     img.alt = "Diagram";
     img.draggable = false;
     picture.appendChild(img);
     setHint("");
     dom.classList.add("drawn");
+    setRegionScrollTop(dom, top);
   }
 
   // A click on the diagram puts the cursor at the start of the block's code (a selection change, never a doc change).
@@ -239,6 +332,7 @@ function mermaidView(node, view, getPos) {
     return true;
   };
   setHint("");
+  liveBlocks.add(block);
   update(node);
 
   return {
@@ -251,6 +345,7 @@ function mermaidView(node, view, getPos) {
     },
     destroy() {
       block.gone = true;
+      liveBlocks.delete(block);
       forget(block.id);
       block.id = 0;
       clearPicture();
@@ -261,6 +356,11 @@ function mermaidView(node, view, getPos) {
 /** The code_block node view: Mermaid fences get the diagram view, every other block ProseMirror's own rendering. */
 export function codeBlockView(node, view, getPos) {
   return isMermaidFence(node.attrs.params) ? mermaidView(node, view, getPos) : null;
+}
+
+/** Test hook: the Mermaid node view itself, over a fake document. */
+export function mermaidViewTest(node, view, getPos) {
+  return mermaidView(node, view, getPos);
 }
 
 /** Marks the Mermaid block that holds the selection, so its code shows above the diagram. */
