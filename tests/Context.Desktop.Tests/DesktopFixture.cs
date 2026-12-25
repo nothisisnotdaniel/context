@@ -87,6 +87,12 @@ internal sealed class DesktopFixture : IDisposable
     /// <summary>The notifier the actions show reminders through; it only records them.</summary>
     public FakeNotifier Notifier { get; } = new();
 
+    /// <summary>
+    /// The notifier the actions get instead of <see cref="Notifier"/> (job 945: the real notifier over a fake helper
+    /// runner); set it before <see cref="CreateState"/>.
+    /// </summary>
+    public INotifier? ActionsNotifier { get; set; }
+
     /// <summary>The screen-area picker of the screenshot hotkey (job 260); it returns set bytes and never touches the screen.</summary>
     public FakeScreenCapture ScreenCapture { get; } = new();
 
@@ -434,8 +440,8 @@ internal sealed class DesktopFixture : IDisposable
             ActiveGraph = ActiveGraph,
         };
         Actions = new DesktopActions(
-            Notes, Todos, State, Launcher, link, feed, () => LocalNow, new CalendarStore(Root, Zone), Notifier,
-            ScreenCapture, UrlLauncher);
+            Notes, Todos, State, Launcher, link, feed, () => LocalNow, new CalendarStore(Root, Zone),
+            ActionsNotifier ?? Notifier, ScreenCapture, UrlLauncher);
         Bunit.Services.AddSingleton(State);
         Bunit.Services.AddSingleton(Actions);
         Bunit.Services.AddTransient<EditorInterop>();
