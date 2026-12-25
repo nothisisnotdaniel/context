@@ -1922,6 +1922,7 @@ internal sealed class DesktopState
                 return true;
             }
 
+            // Off is unusable: it only comes from a journal-consent read today, so the follow-up refresh cannot loop.
             TimeSpan age = nowUtc - StartedUtc;
             return Read.Result.Kind != OutlookReadKind.Off && age >= TimeSpan.Zero && age < OutlookCacheAge;
         }
@@ -2912,9 +2913,8 @@ internal sealed class DesktopState
 
     // The open tied todos whose day is today through MaxSearchDays on and whose occurrence is Missing from a source that
     // was read (job 287): an outlook: Uid from an Ok Outlook read of the day (the last finished one, never waiting for
-    // Outlook, job 949); any other from the calendar files plus the
-    // feed's cached copy, when no file is unreadable and, without a cache, only for a Uid the files have. Never
-    // downloads and never throws: none on a failure.
+    // Outlook, job 949); any other from the calendar files plus the feed's cached copy, when no file is unreadable and,
+    // without a cache, only for a Uid the files have. Never downloads and never throws: none on a failure.
     private HashSet<Guid> MeetingHints(IReadOnlyList<TodoItem> todoList, DateOnly today)
     {
         try
