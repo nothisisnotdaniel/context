@@ -192,9 +192,26 @@ public sealed class MeetingCarryOverTests : IDisposable
         string[] lines = MeetingCarryOver.Section("P", MeetingCarryOver.Extract(string.Join("\n", points))).Split('\n');
 
         Assert.Equal(MeetingCarryOver.MaxLines, lines.Count(l => l.StartsWith("- LATER p", StringComparison.Ordinal)));
-        Assert.Equal("- LATER p200", lines[^3]);
-        Assert.Equal("- … and 1 more in the previous note.", lines[^2]);
+        Assert.Equal("- LATER p200", lines[^4]);
+        Assert.Equal(string.Empty, lines[^3]);
+        Assert.Equal("_… and 1 more in the previous note._", lines[^2]);
         Assert.Equal(string.Empty, lines[^1]);
+        Assert.DoesNotContain(lines, l => l.StartsWith("- …", StringComparison.Ordinal));
+    }
+
+    // 955 AC-1, AC-6: 201 plain lines give exactly the 200 lines, a blank line and the italic overflow paragraph.
+    [Fact]
+    public void Section_OverMaxLines_ExactBytes()
+    {
+        string[] points = Enumerable.Range(1, 201).Select(i => $"p{i}").ToArray();
+
+        string section = MeetingCarryOver.Section("P", points);
+
+        string expected = "\n## From last time\n\nFrom [[P]]:\n\n"
+            + string.Concat(Enumerable.Range(1, 200).Select(i => $"p{i}\n"))
+            + "\n_… and 1 more in the previous note._\n";
+        Assert.Equal(expected, section);
+        Assert.DoesNotContain(section.Split('\n'), l => l.StartsWith("- …", StringComparison.Ordinal));
     }
 
     // AC-10: exactly 200 lines get no extra line.
@@ -203,7 +220,12 @@ public sealed class MeetingCarryOverTests : IDisposable
     {
         string[] points = Enumerable.Range(1, 200).Select(i => $"p{i}").ToArray();
 
-        Assert.DoesNotContain("more in the previous note", MeetingCarryOver.Section("P", points), StringComparison.Ordinal);
+        string section = MeetingCarryOver.Section("P", points);
+
+        string expected = "\n## From last time\n\nFrom [[P]]:\n\n" + string.Concat(points.Select(p => p + "\n"));
+        Assert.Equal(expected, section);
+        Assert.DoesNotContain("more", section, StringComparison.Ordinal);
+        Assert.EndsWith("p200\n", section, StringComparison.Ordinal);
     }
 
     // 330 AC-2: "[>]" lines come over as "- LATER " plus the text after the marker as written, in line order with the
@@ -288,6 +310,7 @@ public sealed class MeetingCarryOverTests : IDisposable
         string section = MeetingCarryOver.Section("P", lines);
 
         Assert.Equal(202, lines.Count);
-        Assert.EndsWith("- … and 2 more in the previous note.\n", section, StringComparison.Ordinal);
+        Assert.EndsWith("\n\n_… and 2 more in the previous note._\n", section, StringComparison.Ordinal);
+        Assert.DoesNotContain(section.Split('\n'), l => l.StartsWith("- …", StringComparison.Ordinal));
     }
 }

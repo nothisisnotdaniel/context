@@ -9,7 +9,7 @@ namespace Context;
 /// </summary>
 internal static class MeetingCarryOver
 {
-    /// <summary>The most lines copied; with more, a last line says how many were left out.</summary>
+    /// <summary>The most lines copied; with more, an italic paragraph after them says how many were left out.</summary>
     public const int MaxLines = 200;
 
     /// <summary>The largest previous note that is read (1 MiB); a larger one gives no section.</summary>
@@ -146,8 +146,8 @@ internal static class MeetingCarryOver
     /// The section text: <c>\n## From last time\n\nFrom [[&lt;name&gt;]]:\n\n</c> then the lines, each ending in
     /// <c>\n</c>. The link goes through <see cref="NoteLinkText.Format"/>, so <c>[</c> and <c>]</c> in the name are escaped
     /// (<c>From [[Plan \[draft\]]]:</c>). A name containing <c>#</c> or a backtick is written as plain text
-    /// (<c>From &lt;name&gt;:</c>). At most <see cref="MaxLines"/> lines are copied; with more, a last line
-    /// <c>- … and &lt;k&gt; more in the previous note.</c> follows.
+    /// (<c>From &lt;name&gt;:</c>). At most <see cref="MaxLines"/> lines are copied; with more, a blank line
+    /// and the italic paragraph <c>_… and &lt;k&gt; more in the previous note._</c> follow.
     /// </summary>
     public static string Section(string previousName, IReadOnlyList<string> lines)
     {
@@ -163,9 +163,9 @@ internal static class MeetingCarryOver
 
         if (lines.Count > MaxLines)
         {
-            text.Append("- … and ")
+            text.Append("\n_… and ")
                 .Append((lines.Count - MaxLines).ToString(CultureInfo.InvariantCulture))
-                .Append(" more in the previous note.\n");
+                .Append(" more in the previous note._\n");
         }
 
         return text.ToString();

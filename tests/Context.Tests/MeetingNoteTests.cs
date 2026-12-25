@@ -822,7 +822,34 @@ public sealed class MeetingNoteTests : IDisposable
         string[] lines = Created().Split('\n');
         Assert.Equal(200, lines.Count(l => l.StartsWith("- @[Ann]: ", StringComparison.Ordinal)));
         Assert.Contains("- @[Ann]: t200 (from [[Plan]])", lines);
-        Assert.EndsWith("- … and 3 more.\n", Created(), StringComparison.Ordinal);
+        Assert.EndsWith("- @[Ann]: t200 (from [[Plan]])\n\n_… and 3 more._\n", Created(), StringComparison.Ordinal);
+        Assert.DoesNotContain(lines, l => l.StartsWith("- …", StringComparison.Ordinal));
+    }
+
+    // 955 AC-3: exactly 200 topics end with the 200th topic line, no overflow line and no extra blank line.
+    [Fact]
+    public void Ensure_MaxTopics_NoOverflowLine()
+    {
+        NoteTopic[] topics = Enumerable.Range(1, 200).Select(i => Topic("Plan", i, "Ann", "t" + i)).ToArray();
+
+        MeetingNote.Ensure(new NoteStore(root), Weekly(), topics: topics);
+
+        string created = Created();
+        Assert.EndsWith("\n- @[Ann]: t200 (from [[Plan]])\n", created, StringComparison.Ordinal);
+        Assert.DoesNotContain("more", created, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n\n\n", created, StringComparison.Ordinal);
+    }
+
+    // 955 AC-7: a cut Topics section is followed by its italic paragraph, one blank line and the carry-over heading.
+    [Fact]
+    public void Ensure_CutTopicsBeforeCarryOver()
+    {
+        WriteWeekly("2026-11-12", "- LATER Send budget\n");
+        NoteTopic[] topics = Enumerable.Range(1, 201).Select(i => Topic("Plan", i, "Ann", "t" + i)).ToArray();
+
+        MeetingNote.Ensure(new NoteStore(root), Weekly(), topics: topics);
+
+        Assert.Contains("_… and 1 more._\n\n## From last time\n", Created(), StringComparison.Ordinal);
     }
 
     // 253 AC-6: an existing note is never written, topics or not.
