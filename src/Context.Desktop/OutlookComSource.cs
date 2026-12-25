@@ -13,7 +13,8 @@ namespace Context;
 /// Mail digest asks (job 286, opt-in), it also reads the Inbox, read-only: the sensitivity first, then only the subject,
 /// sender name, received time, message class and the first <see cref="MailDigest.MaxBodyLength"/> body characters of
 /// each item. To open a note's mail source (job 660) it shows one Inbox mail with <c>Display()</c>, found by its
-/// received minute and sender name after the private check, and changes nothing. Every COM object it touches is released in a <c>finally</c>. A COM error becomes a kind, never an exception text.
+/// received minute and sender name after the private check, and changes nothing. Every COM object it touches is released in a <c>finally</c>. A COM error becomes a kind, never an exception text; a COM error on one calendar item's property
+/// (job 311) skips only that item, as hidden.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed class OutlookComSource : IOutlookSource
@@ -301,7 +302,7 @@ internal sealed class OutlookComSource : IOutlookSource
 
     // The journal's history bound needs only an item's start day: Sensitivity first (private items are skipped as in
     // ReadAppointment), then Start and AllDayEvent, nothing else of the item.
-    private static DateOnly? ReadStart(dynamic item, TimeZoneInfo zone)
+    internal static DateOnly? ReadStart(dynamic item, TimeZoneInfo zone)
     {
         try
         {
@@ -314,14 +315,15 @@ internal sealed class OutlookComSource : IOutlookSource
             DateTime start = (DateTime)item.Start;
             return DateOnly.FromDateTime((bool)item.AllDayEvent ? start.Date : ToZone(start, zone));
         }
-        catch (Exception e) when (e is RuntimeBinderException or InvalidCastException or ArgumentException)
+        catch (Exception e) when (e is RuntimeBinderException or InvalidCastException or ArgumentException or COMException)
         {
-            // Not an appointment item, or a time that doesn't exist in the zone: skipped.
+            // Not an appointment item, a time that doesn't exist in the zone, or a property that throws a COM error
+            // (job 311): only this item is skipped, as hidden, and the read goes on.
             return null;
         }
     }
 
-    private static Appointment? ReadAppointment(dynamic item, TimeZoneInfo zone)
+    internal static Appointment? ReadAppointment(dynamic item, TimeZoneInfo zone)
     {
         try
         {
@@ -368,9 +370,10 @@ internal sealed class OutlookComSource : IOutlookSource
                 people.OptionalAttendees,
                 uid);
         }
-        catch (Exception e) when (e is RuntimeBinderException or InvalidCastException or ArgumentException)
+        catch (Exception e) when (e is RuntimeBinderException or InvalidCastException or ArgumentException or COMException)
         {
-            // Not an appointment item, or a time that doesn't exist in the zone: skipped.
+            // Not an appointment item, a time that doesn't exist in the zone, or a property that throws a COM error
+            // (job 311): only this item is skipped, as hidden, and the read goes on.
             return null;
         }
     }
@@ -440,7 +443,7 @@ internal sealed class OutlookComSource : IOutlookSource
     // Outlook's Restrict parses dates in the user's current culture; "g" is its short date and time.
     private static string Filter(DateTime local) => local.ToString("g", CultureInfo.CurrentCulture);
 
-    private static OutlookReadKind KindOf(Exception e) => e switch
+    internal static OutlookReadKind KindOf(Exception e) => e switch
     {
         UnauthorizedAccessException => OutlookReadKind.Denied,
         COMException com when com.HResult == EAccessDenied || com.HResult == EAbort => OutlookReadKind.Denied,

@@ -367,7 +367,8 @@ an exception text; `Oldest(today, zone)` for the journal, the date of the oldest
 (only each item's `Sensitivity`, `Start` and `AllDayEvent` are read); `RecentMail(sinceUtc, max)` for
 the Mail digest, below. Job 223 removed the old mail panel. The Mail digest's read is the only Inbox read: opt-in,
 only on a click of Read mail, private items skipped, `Body` capped). `Program.cs` is the only file naming `OutlookComSource` (Windows; elsewhere `UnsupportedOutlookSource`),
-and no test does (tests use `FakeOutlookSource`: availability, kind and items per call, call counts, `Throws`, a
+and only `OutlookComSourceTests` does, calling only `ReadAppointment`, `ReadStart` and `KindOf` with fake items
+(job 311; every other test uses `FakeOutlookSource`: availability, kind and items per call, call counts, `Throws`, a
 `ManualResetEventSlim` gate released on dispose). `OutlookComSource` is late-bound (`dynamic`, no interop package),
 attaches only through `ole32!CLSIDFromProgID` + `oleaut32!GetActiveObject` (never `Activator.CreateInstance`, never
 starts Outlook), reads only `Sensitivity`, `Subject`, `Location`, `Start`, `End`, `AllDayEvent` and (job 483, after the private
@@ -378,7 +379,10 @@ calendar zone and `FinalReleaseComObject`s every COM object; it writes nothing (
 in the Mail digest's capped read), and has no exemption from any other source scan. Private items (job 227, always on, no setting): `ReadAppointment` reads
 `Sensitivity` first and skips the item, before reading anything else of it, unless `OutlookSensitivity.IsPrivate`
 sees a number equal to 0 (Normal) or 1 (Personal); Private (2), Confidential (3), any other or unreadable value is
-hidden (fails closed; `OutlookSensitivity.cs`, `OutlookSensitivityTests`). Attendees (job 483, `OutlookAttendees.cs`,
+hidden (fails closed; `OutlookSensitivity.cs`, `OutlookSensitivityTests`). An item whose `Sensitivity` or any
+other read property throws a `COMException` (job 311) is skipped as hidden in `ReadAppointment` and `ReadStart`,
+nothing of it is shown, and the read stays `Ok`; read-level errors (attach, folder, `Restrict`, walking) still map
+through `KindOf` to `Denied`, `NotRunning` or `Failed`. Attendees (job 483, `OutlookAttendees.cs`,
 pure, `OutlookAttendeesTests`): `Names(list)` splits Outlook's `;` display names, trims and `PersonParser.Normalize`s
 each, dropping empty, invalid and any `@` entry (`null` = none); `Name` filters `Organizer` the same way; `People`
 gives `Attendees` = required then optional names, `OptionalAttendees` = the optional ones. On = `SettingsStore.ReadOutlook()` (exactly `"outlook":{"enabled":true}`;

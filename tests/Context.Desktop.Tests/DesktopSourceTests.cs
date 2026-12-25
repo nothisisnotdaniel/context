@@ -2983,18 +2983,29 @@ public sealed class DesktopSourceTests
     }
 
     // 217 AC-8: no test touches the real Outlook source (it would talk to COM); tests use FakeOutlookSource.
+    // 311: the one exception is the real source's own test file, which names only ReadAppointment, ReadStart and
+    // KindOf (they touch no COM), never the constructor or a read that attaches.
     [Fact]
     public void Tests_NeverReferenceTheRealOutlookSource()
     {
         string root = RepoFiles.Root();
+        const string Allowed = "tests/Context.Desktop.Tests/" + RealOutlook + "Tests.cs";
         List<string> found = [];
         foreach (string folder in new[] { "tests/Context.Tests", "tests/Context.Desktop.Tests" })
         {
             found.AddRange(RepoFiles.Sources(root, folder, ".cs", ".csproj")
+                .Where(f => f != Allowed)
                 .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(RealOutlook, StringComparison.Ordinal)));
         }
 
         Assert.True(found.Count == 0, "Tests name the real Outlook source: " + string.Join(", ", found));
+        string allowed = File.ReadAllText(Path.Combine(root, Allowed));
+        string[] members = Regex.Matches(allowed, @"\b" + RealOutlook + @"\b(\s*\.\s*(\w+))?")
+            .Select(m => m.Groups[2].Success ? m.Groups[2].Value : "(bare)")
+            .Distinct()
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(["KindOf", "ReadAppointment", "ReadStart"], members);
         Assert.Contains(
             "tests/Context.Desktop.Tests/FakeOutlookSource.cs",
             RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"));
@@ -3152,7 +3163,7 @@ public sealed class DesktopSourceTests
     public void OutlookSource_ReadsPeopleOnlyAfterPrivateCheck(string read)
     {
         string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RealOutlookFile)).ReplaceLineEndings("\n");
-        string method = Between(source, "private static Appointment? ReadAppointment(", "private static string? ReadUid(");
+        string method = Between(source, "internal static Appointment? ReadAppointment(", "private static string? ReadUid(");
         string rest = source.Replace(method, string.Empty, StringComparison.Ordinal);
         string name = read["item.".Length..];
 
@@ -3164,6 +3175,52 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain("Recipients", source, StringComparison.Ordinal);
         Assert.DoesNotContain("SenderEmailAddress", source, StringComparison.Ordinal);
         Assert.DoesNotContain("HTMLBody", source, StringComparison.Ordinal);
+    }
+
+    // 311 AC-7: ReadAppointment and ReadStart each have one catch whose filter names COMException, so one item's COM
+    // error skips only that item; Appointments and Oldest keep their one outer catch mapped through KindOf, with no try
+    // added around the per-item calls; ReadMail and IsSender keep their filters without COMException.
+    [Fact]
+    public void OutlookSource_SkipsOneItemOnACOMError()
+    {
+        string source = File.ReadAllText(Path.Combine(RepoFiles.Root(), RealOutlookFile)).ReplaceLineEndings("\n");
+        string appointment = Between(source, "internal static Appointment? ReadAppointment(", "private static string? ReadUid(");
+        string start = Between(source, "internal static DateOnly? ReadStart(", "internal static Appointment? ReadAppointment(");
+        string appointments = Between(source, "public OutlookRead<Appointment> Appointments(", "public OutlookRead<MailMessage> RecentMail(");
+        string oldest = Between(source, "public OutlookRead<DateOnly> Oldest(", "public OutlookRead<Appointment> Appointments(");
+        string mail = Between(source, "private static MailMessage? ReadMail(", "// A wall-clock time");
+        string sender = Between(source, "private static bool IsSender(", "// The running Outlook");
+
+        foreach (string method in new[] { appointment, start })
+        {
+            Match only = Assert.Single(Regex.Matches(method, @"\bcatch\b[^\n]*"));
+            Assert.Contains("when (", only.Value, StringComparison.Ordinal);
+            Assert.Contains("COMException", only.Value, StringComparison.Ordinal);
+        }
+
+        foreach ((string method, string call, string kind) in new[]
+        {
+            (appointments, "ReadAppointment(", "new OutlookRead<Appointment>(KindOf(e))"),
+            (oldest, "ReadStart(", "new OutlookRead<DateOnly>(KindOf(e))"),
+        })
+        {
+            Match only = Assert.Single(Regex.Matches(method, @"\bcatch\b[^\n]*"));
+            Assert.Equal("catch (Exception e)", only.Value.Trim());
+            Assert.Contains("return " + kind + ";", method, StringComparison.Ordinal);
+            int at = method.IndexOf(call, StringComparison.Ordinal);
+            Assert.True(at >= 0, call);
+            int lastTry = method.LastIndexOf("try", at, StringComparison.Ordinal);
+            Assert.True(lastTry >= 0);
+            Assert.DoesNotContain(call, method[..lastTry], StringComparison.Ordinal);
+        }
+
+        Assert.Single(Regex.Matches(appointments, @"\btry\b"));
+        Assert.Equal(2, Regex.Matches(oldest, @"\btry\b").Count);
+        foreach (string method in new[] { mail, sender })
+        {
+            Match only = Assert.Single(Regex.Matches(method, @"\bcatch\b[^\n]*"));
+            Assert.DoesNotContain("COMException", only.Value, StringComparison.Ordinal);
+        }
     }
 
     // The text from start up to (not including) end; both must be found.
