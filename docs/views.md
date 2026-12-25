@@ -95,8 +95,10 @@ Read this before you change the review view, the done log, the current view, the
     `UNTIL` or several `RRULE`s drop only the rule's occurrences. Occurrences keep DTSTART's wall clock in its zone
     and the event's duration, then are converted. `RDATE` adds (no duplicates; `PERIOD` ignored), `EXDATE` removes
     (a date value, or any value on an all-day event, removes that local day); an event with `RECURRENCE-ID` and the
-    same `UID` replaces the occurrence starting then (cancelled or private: only removes); a cancelled or private series
-    and its overrides show nothing. Bounds: without `COUNT` the rule skips ahead to the day; at most `RecurrenceRule.MaxPeriodsPerEvent`
+    same `UID` replaces the occurrence starting then (cancelled or private: only removes); a cancelled series shows none
+    of its own occurrences but shows each override that is not cancelled itself (no `STATUS` counts as not cancelled;
+    job 944); a private series and its overrides show nothing. Bounds: without `COUNT` the rule skips ahead to the day;
+    at most `RecurrenceRule.MaxPeriodsPerEvent`
     (50,000) periods per event and `RecurrenceBudget.StepsPerParse` (1,000,000) steps per `Parse`, after which events
     show only DTSTART and `RDATE`s. `CalendarStoreTests.Day_HostileRules_FastAndReadable` bounds a hostile 5 MB file
     at `HostileSlowdownLimit` (4) times a plain file of the same size, best of 3 each and interleaved, not at a fixed
