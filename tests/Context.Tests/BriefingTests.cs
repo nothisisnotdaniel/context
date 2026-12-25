@@ -109,7 +109,7 @@ public sealed class BriefingTests : IDisposable
         todos.Add("waiting: @[Cleo] later", Today.AddDays(1));
         todos.Add("plain todo", Today);
         TodoItem done = todos.Add("waiting: @[Dora] done already", Today);
-        todos.Complete(done.Id);
+        todos.Complete(done);
 
         string text = Compose();
 

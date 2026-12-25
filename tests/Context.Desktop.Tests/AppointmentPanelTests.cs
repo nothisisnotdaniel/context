@@ -937,7 +937,7 @@ public sealed class AppointmentPanelTests : IDisposable
         store.Add("Bring budget", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
         store.Add("Untied", DesktopFixture.Today.AddDays(1));
         store.Add("Next week", DesktopFixture.Today.AddDays(7), null, null, MeetingCalendar.SyncLink(1));
-        store.Complete(store.Add("Done one", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink()).Id);
+        store.Complete(store.Add("Done one", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink()));
         store.Add("Ask about Q4", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
         IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
 
@@ -1097,7 +1097,7 @@ public sealed class AppointmentPanelTests : IDisposable
         TodoStore store = MeetingCalendar.Store(data);
         TodoItem todo = store.Add("Bring budget", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
         IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
-        store.Complete(todo.Id);
+        store.Complete(todo);
         byte[] before = File.ReadAllBytes(TodosPath);
 
         await Act(cut, () => cut.Find("button.push-todo").ClickAsync(new MouseEventArgs()));
@@ -1115,7 +1115,7 @@ public sealed class AppointmentPanelTests : IDisposable
         TodoStore store = MeetingCalendar.Store(data);
         TodoItem todo = store.Add("Later", DesktopFixture.Today.AddDays(2));
         IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
-        store.Complete(todo.Id);
+        store.Complete(todo);
         byte[] before = File.ReadAllBytes(TodosPath);
 
         await Act(cut, () => cut.Find("select.tie-todo").ChangeAsync(new ChangeEventArgs { Value = todo.Id.ToString("D") }));

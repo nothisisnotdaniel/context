@@ -91,7 +91,7 @@ public sealed class ItemPanelTests : IDisposable
     {
         data.AddTodo("finished #1234", new DateOnly(2026, 10, 20));
         TodoStore store = new TodoStore(data.Root, () => new DateTime(2026, 10, 28, 12, 0, 0, DateTimeKind.Utc));
-        store.Complete(store.List()[0].Id);
+        store.Complete(store.List()[0]);
         await data.RefreshAsync();
 
         IRenderedComponent<ItemPanel> cut = Render(1234);
@@ -188,7 +188,7 @@ public sealed class ItemPanelTests : IDisposable
     {
         data.AddTodo("done #1234", new DateOnly(2026, 10, 30));
         TodoItem todo = new TodoStore(data.Root).List().Single();
-        new TodoStore(data.Root, () => new DateTime(2026, 10, 27, 12, 0, 0, DateTimeKind.Utc)).Complete(todo.Id);
+        new TodoStore(data.Root, () => new DateTime(2026, 10, 27, 12, 0, 0, DateTimeKind.Utc)).Complete(todo);
         TodoArchiveFile.Archive(data.Root, Guid.NewGuid(), "old #1234", new DateTime(2026, 8, 10, 12, 0, 0, DateTimeKind.Utc));
         await data.RefreshAsync();
 

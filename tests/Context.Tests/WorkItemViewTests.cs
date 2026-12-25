@@ -46,7 +46,7 @@ public sealed class WorkItemViewTests : IDisposable
     private TodoItem AddTodo(string text, int dueDay, int? doneHours = null)
     {
         TodoItem todo = new TodoStore(root, () => Now).Add(text, new DateOnly(2026, 11, dueDay));
-        return doneHours is { } hours ? new TodoStore(root, () => Now.AddHours(hours)).Complete(todo.Id)! : todo;
+        return doneHours is { } hours ? new TodoStore(root, () => Now.AddHours(hours)).Complete(todo)! : todo;
     }
 
     private void WriteCalendar(string name, string text)
