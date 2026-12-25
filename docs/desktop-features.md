@@ -686,7 +686,12 @@ alone, existing lines read as strict UTF-8 (oversized or unreadable: start over)
 and the oldest dropped until under `CrashLog.MaxBytes`, written through `PrivateFile.Rewrite`/`OpenNew`; the crash
 log's rotation never touches it. Job 920: the existing lines are read through `RegularFile.Open` (`Open`, `Read`,
 share `Read`, size cap kept) and `Rewrite` opens through it too, so a FIFO or device node as `update.log` reads as
-empty and its write is skipped, without blocking the update check. `StartupUpdate.ShownVersion(v)` drops `+<commit>` (blank: `development build`).
+empty and its write is skipped, without blocking the update check. Job 945 (#221):
+`NotifyLog(root, utcNow)`.`Write(line)` (the reminder notifier's log, at most one line per app run) appends
+`yyyy-MM-ddTHH:mm:ssZ <line>` (one line through `UpdateOutcome.OneLine`, cut to `UpdateLog.MaxLineLength`) to
+`<root>/.logs/notify.log` by the same rules as `update.log` (`PrivateFile`, `0600`/`0700` off Windows, no link, no
+folder in its place, read through `RegularFile.Open` with `UpdateLog.Existing`/`Bytes`), never throws and names no
+process. `StartupUpdate.ShownVersion(v)` drops `+<commit>` (blank: `development build`).
 Velopack may keep its own log under `%LOCALAPPDATA%\ContextDesktop`; Context never relies on it. `StartupUpdate.IncludePrereleases(version)`
 is true only for a SemVer version with a prerelease label (`StartupUpdate.CurrentVersion` is the assembly's
 informational version). `VelopackUpdateSource` is the one real source: Velopack's `UpdateManager` over

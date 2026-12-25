@@ -175,6 +175,11 @@ internal static class Program
         // store is built. The crash log, the running lock, the open requests and the update log stay in the app folder.
         string appFolder = NoteStore.DefaultFolder();
         GraphRegistry graphs = new GraphRegistry(appFolder);
+
+        // Job 945 (#221): one reminder notifier per app run, outside StartData, so a graph opened again keeps it; a
+        // failed or hung helper writes at most one line to <app folder>/.logs/notify.log.
+        NotifyLog notifyLog = new NotifyLog(NoteStore.DefaultFolder(), () => DateTime.UtcNow);
+        SystemNotifier notifier = new SystemNotifier(notifyLog.Write);
         GraphStart graphStart = new GraphStart(graphs);
         GraphResolution first = graphStart.TryOpen();
         bool openedAtOnce = first.Kind == GraphResolveKind.Opened && first.Root is not null;
@@ -318,7 +323,7 @@ internal static class Program
             };
             DesktopActions actions = new DesktopActions(
                 notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,
-                new SystemNotifier(), ScreenCapture(folder), new ShellUrlLauncher());
+                notifier, ScreenCapture(folder), new ShellUrlLauncher());
             GraphData started = new GraphData(state, actions);
 
             // Job 634: a licence in the old licence item moves to the Context Pro item once, before the app shows, so
