@@ -184,7 +184,8 @@ internal static class Handover
     /// <see cref="Check"/> refuses the range) and the notes changed in the <see cref="RecentDays"/> days up to
     /// <paramref name="localNow"/> (their last-write time, local). Private content is left out: a todo with a
     /// <c>#private</c> line, a note todo of a private note or of a note under one, a private note's work items and the
-    /// work items on private lines, a private <c>items/&lt;n&gt;</c> page; each <c>[[link]]</c> to a private note is
+    /// work items on private lines, a private <c>items/&lt;n&gt;</c> page, a meeting whose title has a private line;
+    /// each <c>[[link]]</c> to a private note in a todo or meeting title is
     /// <see cref="PrivateText.LinkPlaceholder"/> (every link when the notes can't be read). Never writes and never
     /// throws: a source that can't be read is a flag.
     /// </summary>
@@ -258,7 +259,22 @@ internal static class Handover
             }
         }
 
-        (IReadOnlyList<Appointment> meetings, bool calendarUnreadable) = Meetings(day, from, to);
+        (IReadOnlyList<Appointment> found, bool calendarUnreadable) = Meetings(day, from, to);
+        // Meeting titles are outside text too: a title with a private line is left out, and each link in the others
+        // is replaced like a todo's (every link when the notes can't be read).
+        IReadOnlyList<Appointment> meetings = found
+            .Where(a => !PrivateText.HasPrivateLine(a.Title))
+            .Select(a => new Appointment(
+                PrivateText.ReplaceLinks(a.Title, names, isPrivateName),
+                a.Location,
+                a.Start,
+                a.End,
+                a.AllDay,
+                a.Attendees,
+                a.Organizer,
+                a.OptionalAttendees,
+                a.Uid))
+            .ToList();
         return new HandoverData(open, waiting, meetings, items, todosUnreadable, notesUnreadable, calendarUnreadable);
     }
 

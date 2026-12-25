@@ -181,6 +181,41 @@ public sealed class HandoverTests : IDisposable
         }
     }
 
+    // AC-2, AC-7: a meeting title's links to private notes become [[private note]], and a title with a private line
+    // is left out.
+    [Fact]
+    public void Compose_MeetingTitles_LeaveOutPrivate()
+    {
+        WriteNote("Plan", "# Plan\n");
+        WriteNote("Secret", "# Secret\n#private\n");
+        WriteIcs(
+            Event("Review [[Secret]] with [[Plan]]", "20270108T090000Z", "20270108T100000Z"),
+            Event("salary talk #private", "20270109T090000Z", "20270109T100000Z"));
+
+        string text = Compose();
+
+        Assert.Contains(
+            "\n## Meetings\n- 2027-01-08 10:00\u201311:00 Review [[private note]] with [[Plan]]\n\n",
+            text,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("Secret", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("salary", text, StringComparison.Ordinal);
+    }
+
+    // AC-7: with an unreadable index every link in a meeting title is replaced.
+    [Fact]
+    public void Compose_IndexUnreadable_ReplacesEveryMeetingLink()
+    {
+        WriteNote("Plan", "# Plan\n");
+        WriteIcs(Event("Go over [[Plan]]", "20270108T090000Z", "20270108T100000Z"));
+        File.WriteAllText(Path.Combine(root, TagIndex.FileName), "not a database at all, not at all, really not");
+
+        Assert.Contains(
+            "\n## Meetings\n- 2027-01-08 10:00\u201311:00 Go over [[private note]]\n\n",
+            Compose(),
+            StringComparison.Ordinal);
+    }
+
     // AC-6: the data step's record shows only its type name.
     [Fact]
     public void Read_Record_ToStringIsTypeName()
