@@ -2503,6 +2503,35 @@ internal sealed class DesktopState
         }
     });
 
+    /// <summary>The most rows the <c>[[</c> note link picker gets (job 957).</summary>
+    public const int MaxNoteLinkPicks = 20;
+
+    /// <summary>
+    /// Job 957: the <c>[[</c> note link picker's rows for <paramref name="query"/> (trimmed, matched ignoring case;
+    /// blank: all): the plain notes' names (<see cref="NoteStore.List"/>) that contain it, in ordinal order, at most
+    /// <see cref="MaxNoteLinkPicks"/>, one-line names only. Sensitive notes are never listed (a plain name that equals a
+    /// sensitive one ignoring case is left out too); a link to one can still be typed by hand. Reads the note list only,
+    /// off the calling thread; empty on any failure. Raw names: the editor escapes them (<c>NoteLinkText.Escape</c>).
+    /// </summary>
+    public Task<IReadOnlyList<string>> NoteLinkPicks(string query) => Task.Run(() =>
+    {
+        try
+        {
+            string wanted = (query ?? string.Empty).Trim();
+            HashSet<string> sensitive = new(notes.ListSensitive().Select(n => n.Name), StringComparer.OrdinalIgnoreCase);
+            return (IReadOnlyList<string>)[.. notes.List()
+                .Select(n => n.Name)
+                .Where(n => n.Length > 0 && DesktopText.OneLine(n) == n && !sensitive.Contains(n)
+                    && (wanted.Length == 0 || n.Contains(wanted, StringComparison.OrdinalIgnoreCase)))
+                .Order(StringComparer.Ordinal)
+                .Take(MaxNoteLinkPicks)];
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    });
+
     // Whether a marker can hold name as its target: 1 to 200 chars, no bracket, no control char, no outer space.
     private static bool Markable(string name) =>
         name.Length is > 0 and <= TodoMoveMarker.MaxNameLength

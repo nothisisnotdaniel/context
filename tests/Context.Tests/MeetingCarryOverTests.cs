@@ -161,8 +161,6 @@ public sealed class MeetingCarryOverTests : IDisposable
     // AC-9: a name a link can't carry is written as plain text.
     [Theory]
     [InlineData("Meetings/C# sync/2026-11-12")]
-    [InlineData("Meetings/a [b/2026-11-12")]
-    [InlineData("Meetings/a ]b/2026-11-12")]
     [InlineData("Meetings/a `b/2026-11-12")]
     public void Section_UnlinkableName_PlainText(string name)
     {
@@ -170,6 +168,19 @@ public sealed class MeetingCarryOverTests : IDisposable
 
         Assert.Equal($"\n## From last time\n\nFrom {name}:\n\nx\n", text);
         Assert.DoesNotContain("[[", text, StringComparison.Ordinal);
+    }
+
+    // 957 AC-2: a name with [ or ] is linked in the escaped form, which parses back to that name.
+    [Theory]
+    [InlineData("Meetings/a [b/2026-11-12", "From [[Meetings/a \\[b/2026-11-12]]:")]
+    [InlineData("Meetings/a ]b/2026-11-12", "From [[Meetings/a \\]b/2026-11-12]]:")]
+    [InlineData("Plan [draft]", "From [[Plan \\[draft\\]]]:")]
+    public void Section_BracketName_EscapedLink(string name, string line)
+    {
+        string text = MeetingCarryOver.Section(name, ["x"]);
+
+        Assert.Equal($"\n## From last time\n\n{line}\n\nx\n", text);
+        Assert.Equal([name], NoteLinkParser.Parse(text));
     }
 
     // AC-10: at most 200 lines, then a line with the rest's count.

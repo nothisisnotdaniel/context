@@ -99,6 +99,26 @@ CommonMark fences already skip `~~~` blocks and close only on a run at least as 
 `decisions.js`'s `linesOutsideFences` (the mirror of `TagParser.IndexedLinesOutsideFences` for references and the
 folder line) follows the same rule. The fixture `RoundTrip/lossless/code-in-inline.md` holds these cases for `InlineNodes_MatchCoreParsers`.
 
+**Escaped note links** (job 957): inside `[[...]]`, `\[`, `\]` and `\\` are escapes and every other backslash is
+literal, as in Core's `NoteLinkParser` (docs/tags.md). `noteLinkRule` skips an escape while it looks for the closing
+`]]`, keeps `raw` as written (so the note is written back byte for byte) and stores the decoded target
+(`unescapeNoteLink`): `[[Plan \[draft\]]]` is one `noteLink` to `Plan [draft]`, `[[a\b]]` targets `a\b`, and
+`[[Plan [draft]]]` and `[[a\]]` are no link. `escapeNoteLinkName` mirrors `NoteLinkText.Escape`; the typed-link input
+rule in `view.js` uses the same escapes. A click passes `raw` to `OnLink`, which parses it with `NoteLinkParser.Parse`,
+so it opens `Plan [draft]`. The briefing's To review list, a meeting's topic `(from ...)` and carry-over `From ...:`
+write names with brackets this way (`NoteLinkText.Format`). Test hook: `noteLinkTargetsJson(markdown)` gives
+`{ links: [{ raw, target }], lossless }`.
+
+**Note link picker** (job 957, `notelinkpicker.js`, plugin `noteLinkPicker` in `view.js`): typing `[[` in body text
+(not after `#` or `@`, not in code) opens a listbox (`decision-picker` styling, label `Notes`) while the query after it
+is at most 103 chars with no bracket, newline or inline node. It asks .NET `NoteLinkPicks(query)` (`EditorInterop`:
+`[]` without a source, for a query over 103 chars or on any failure; at most `DesktopState.MaxNoteLinkPicks` (20)
+one-line names). `DesktopState.NoteLinkPicks` lists the plain notes whose name contains the trimmed query ignoring
+case, in ordinal order, and never a sensitive note's name; a sensitive note's editor sets no source. Arrows move,
+Enter or Tab picks, Escape closes it until the cursor leaves that `[[`; with no match the row `No matching notes.`
+shows. A pick replaces the typed `[[<query>` with a `noteLink` whose `raw` is `[[` + `escapeNoteLinkName(name)` +
+`]]`, so `Plan [draft]` inserts `[[Plan \[draft\]]]`. Test hook: `noteLinkPickJson(text, pos, name)`.
+
 ## Outline notes
 
 Outline notes (job 584): `mount(element, markdown, dotnet, images, name, outline)` opens a note in outline mode when

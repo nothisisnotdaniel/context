@@ -64,6 +64,19 @@ public sealed class PrivateTextTests
     public void ReplaceLinks_NoPrivateLink_ReturnsTheTextUnchanged(string text) =>
         Assert.Equal(text, Replace(text));
 
+    // 957 AC-9: a link written in the escaped form to a private note is replaced; one to a public note stays.
+    [Theory]
+    [InlineData(@"see [[Secret \[x\]]] now", "see [[private note]] now")]
+    [InlineData(@"see [[secret \[X\]#Intro|y]] now", "see [[private note]] now")]
+    [InlineData(@"see [[Open \[x\]]] now", @"see [[Open \[x\]]] now")]
+    public void ReplaceLinks_EscapedLink(string line, string expected)
+    {
+        HashSet<string> privateNotes = new(["Secret [x]"], StringComparer.Ordinal);
+        NameLookup names = new(["Secret [x]", "Open [x]"]);
+
+        Assert.Equal(expected, PrivateText.ReplaceLinks(line, names, n => PrivateText.IsPrivateName(n, privateNotes)));
+    }
+
     // AC-3: on one line only the private link changes.
     [Fact]
     public void ReplaceLinks_MixedLine_ReplacesOnlyThePrivateLink() =>

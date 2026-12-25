@@ -144,7 +144,8 @@ internal static class MeetingCarryOver
 
     /// <summary>
     /// The section text: <c>\n## From last time\n\nFrom [[&lt;name&gt;]]:\n\n</c> then the lines, each ending in
-    /// <c>\n</c>. A name containing <c>[</c>, <c>]</c>, <c>#</c> or a backtick is written as plain text
+    /// <c>\n</c>. The link goes through <see cref="NoteLinkText.Format"/>, so <c>[</c> and <c>]</c> in the name are escaped
+    /// (<c>From [[Plan \[draft\]]]:</c>). A name containing <c>#</c> or a backtick is written as plain text
     /// (<c>From &lt;name&gt;:</c>). At most <see cref="MaxLines"/> lines are copied; with more, a blank line
     /// and the italic paragraph <c>_… and &lt;k&gt; more in the previous note._</c> follow.
     /// </summary>
@@ -152,8 +153,8 @@ internal static class MeetingCarryOver
     {
         StringBuilder text = new StringBuilder();
         text.Append("\n## ").Append(Heading).Append("\n\n");
-        bool plain = previousName.IndexOfAny(['[', ']', '#', '`']) >= 0;
-        text.Append(plain ? $"From {previousName}:" : $"From [[{previousName}]]:").Append("\n\n");
+        bool plain = previousName.IndexOfAny(['#', '`']) >= 0;
+        text.Append(plain ? $"From {previousName}:" : $"From {NoteLinkText.Format(previousName)}:").Append("\n\n");
         int count = Math.Min(lines.Count, MaxLines);
         for (int i = 0; i < count; i++)
         {

@@ -117,6 +117,20 @@ public sealed class LinksViewTests : IDisposable
         Assert.Equal(NoteLinkDirection.To, Assert.Single(self.Links).Direction);
     }
 
+    // 957 AC-4: an escaped link to "B [b]" shows as its backlink and gives no missing-note row.
+    [Fact]
+    public void Build_EscapedLink_Backlink()
+    {
+        WriteNote("Linker", @"[[B \[b\]]]");
+
+        LinksView target = Build("B [b]");
+        LinksView linker = Build("Linker");
+
+        Assert.Contains(target.Links, l => l.Note == "Linker" && l.Direction == NoteLinkDirection.From && !l.Missing);
+        NoteLink row = Assert.Single(linker.Links);
+        Assert.Equal(("B [b]", NoteLinkDirection.To, false), (row.Note, row.Direction, row.Missing));
+    }
+
     // 048 AC-4: a note that only links to itself still has no links.
     [Fact]
     public void Build_SelfLinkOnly_NoLinks()

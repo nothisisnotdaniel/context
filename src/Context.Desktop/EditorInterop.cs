@@ -215,6 +215,12 @@ internal sealed class EditorInterop
     public Func<string, Task<IReadOnlyList<string>>>? MoveTargetsSource { get; set; }
 
     /// <summary>
+    /// Answers the <c>[[</c> note link picker's query (job 957): the matching note names, in order. Set by the component
+    /// (<c>null</c> for a sensitive note's editor); without it the picker shows no rows.
+    /// </summary>
+    public Func<string, Task<IReadOnlyList<string>>>? NoteLinkPicksSource { get; set; }
+
+    /// <summary>
     /// Raised with each layout <c>titlebar.js</c> reports (job 583), checked by <see cref="TitleBarLayout.TryParse"/>;
     /// the component turns it into a caption plan. Nothing is read or written here.
     /// </summary>
@@ -679,6 +685,59 @@ internal sealed class EditorInterop
         }
 
         return MoveTargetsJson(targets);
+    }
+
+    /// <summary>The longest query the <c>[[</c> note link picker sends, and the longest name it gets (job 957).</summary>
+    public const int MaxNoteLinkQuery = 103;
+
+    /// <summary>
+    /// Called by the <c>[[</c> note link picker (job 957) with the text typed after <c>[[</c> (at most
+    /// <see cref="MaxNoteLinkQuery"/> chars, else no rows): the note names as a JSON array of strings, each one line and
+    /// at most <see cref="MaxNoteLinkQuery"/> chars (the editor's link length limit), at most
+    /// <see cref="DesktopState.MaxNoteLinkPicks"/>. <c>[]</c> without a source or on any failure.
+    /// </summary>
+    [JSInvokable]
+    public async Task<string> NoteLinkPicks(string query)
+    {
+        if (NoteLinkPicksSource is not { } source || query is null || query.Length > MaxNoteLinkQuery)
+        {
+            return "[]";
+        }
+
+        IReadOnlyList<string> names;
+        try
+        {
+            names = await source(query);
+        }
+        catch (Exception)
+        {
+            return "[]";
+        }
+
+        return NoteLinkPicksJson(names);
+    }
+
+    /// <summary>The note link picker's rows as JSON (see <see cref="NoteLinkPicks"/>); a name that isn't one line is left out.</summary>
+    internal static string NoteLinkPicksJson(IReadOnlyList<string> names)
+    {
+        using MemoryStream stream = new MemoryStream();
+        using (System.Text.Json.Utf8JsonWriter writer = new System.Text.Json.Utf8JsonWriter(stream))
+        {
+            writer.WriteStartArray();
+            foreach (string name in names.Take(DesktopState.MaxNoteLinkPicks))
+            {
+                if (name.Length == 0 || name.Length > MaxNoteLinkQuery || DesktopText.OneLine(name) != name)
+                {
+                    continue;
+                }
+
+                writer.WriteStringValue(name);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
     }
 
     /// <summary>The move picker's rows as JSON (see <see cref="MoveTargets"/>); a name that isn't one line is left out.</summary>

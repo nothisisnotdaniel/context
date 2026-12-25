@@ -720,6 +720,7 @@
         Interop.DecisionCopied -= DecisionCopied;
         Interop.DecisionPicksSource = null;
         Interop.MoveTargetsSource = null;
+        Interop.NoteLinkPicksSource = null;
         Interop.Changed -= EditorChanged;
         Interop.CollapseChanged -= CollapseChanged;
         await Interop.DestroyAsync();
@@ -765,6 +766,9 @@
 
             // Job 599: a sensitive note never moves todos, so its picker gets no targets.
             Interop.MoveTargetsSource = Sensitive ? null : MoveTargetsFor;
+
+            // Job 957: the [[ picker lists no note names in a sensitive note's editor.
+            Interop.NoteLinkPicksSource = Sensitive ? null : State.NoteLinkPicks;
             Interop.Changed += EditorChanged;
             Interop.CollapseChanged += CollapseChanged;
 

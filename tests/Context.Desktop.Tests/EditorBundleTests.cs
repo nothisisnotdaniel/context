@@ -930,12 +930,12 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
         Assert.DoesNotContain(Nodes(doc.RootElement), n => Type(n) == "heading" && n.GetProperty("attrs").GetProperty("level").GetInt32() < 2);
     }
 
-    // 202 AC-6: no keymap, input rule or command in the editor sources sets a heading to level 1.
+    // 202 AC-6: no keymap, input rule or command in the editor sources sets a heading to level 1 (957: notelinkpicker.js added).
     [Fact]
     public void Sources_NeverSetLevelOne()
     {
         string folder = Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor", "src");
-        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "linkify-off.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "paste.js", "region.js", "schema.js", "sidebars.js", "table.js", "theme.js", "todomove.js", "view.js"];
+        string[] files = ["decisions.js", "glossary.js", "highlight.js", "index.js", "linkify-off.js", "markdown.js", "mermaid-frame.js", "mermaid.js", "notelinkpicker.js", "paste.js", "region.js", "schema.js", "sidebars.js", "table.js", "theme.js", "todomove.js", "view.js"];
         Assert.Equal(files, Directory.EnumerateFiles(folder, "*.js").Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal).ToArray());
 
         foreach (string file in files)

@@ -1725,7 +1725,8 @@ public sealed class DesktopSourceTests
         // 583: OnTitleBar adds one; it only raises TitleBarChanged, and only for a layout TryParse accepts.
         // 691: OnDeleteImage adds one; it only raises ImageDeleteAsked.
         // 836: OnViewportWidth adds one; it only raises ViewportWidthChanged, and only for 1 to 100000.
-        Assert.Equal(19, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 957: NoteLinkPicks adds one; it only reads through NoteLinkPicksSource (DesktopState.NoteLinkPicks: List() names without ListSensitive() ones).
+        Assert.Equal(20, Regex.Matches(text, @"\[JSInvokable").Count);
         Assert.Contains(
             "public Task OnViewportWidth(int width) =>\n        width >= 1 && width <= 100000 ? ViewportWidthChanged?.Invoke(width) ?? Task.CompletedTask : Task.CompletedTask;",
             text.Replace("\r\n", "\n", StringComparison.Ordinal),
@@ -1741,6 +1742,7 @@ public sealed class DesktopSourceTests
             StringComparison.Ordinal);
         Assert.Contains("public async Task<string> MoveTargets(string query)", text, StringComparison.Ordinal);
         Assert.Contains("targets = await source(query);", text, StringComparison.Ordinal);
+        Assert.Contains("public async Task<string> NoteLinkPicks(string query)", text, StringComparison.Ordinal);
         Assert.Contains(
             "public Task OnCollapsed(string json) =>\n        CollapsedPaths(json) is { } paths ? CollapseChanged?.Invoke(paths) ?? Task.CompletedTask : Task.CompletedTask;",
             text.Replace("\r\n", "\n", StringComparison.Ordinal),
@@ -1809,7 +1811,8 @@ public sealed class DesktopSourceTests
 
     // 142 AC-5: Enter on a focused chip goes through a keydown handler in the source and in the committed bundle,
     // and the page still calls back only through OnTag, OnLink, (141) OnDirty, (156) OnPerson, (177) OnDrop and
-    // OnAttachment, (244) OnPasteLink, (354) OnWebLink, (587) OnCollapsed and (691) OnDeleteImage.
+    // OnAttachment, (244) OnPasteLink, (354) OnWebLink, (587) OnCollapsed and (691) OnDeleteImage; (957) the [[ picker
+    // asks NoteLinkPicks.
     [Theory]
     [InlineData("editor/src/view.js")]
     [InlineData("wwwroot/editor/editor.js")]
@@ -1820,7 +1823,7 @@ public sealed class DesktopSourceTests
         Assert.Matches(@"handleDOMEvents:\s*\{\s*(?://[^\n]*\n\s*)*keydown\(", text);
         Assert.Contains("opensChip", text, StringComparison.Ordinal);
         // 836: the bundle (sidebars.js, not view.js) reports the window's width through OnViewportWidth.
-        List<string> callbacks = ["DecisionPicks", "MoveTargets", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"];
+        List<string> callbacks = ["DecisionPicks", "MoveTargets", "NoteLinkPicks", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"];
         if (file == "wwwroot/editor/editor.js")
         {
             callbacks.Add("OnViewportWidth");
