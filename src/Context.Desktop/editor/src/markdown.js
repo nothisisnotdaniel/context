@@ -6,7 +6,7 @@
 // and never escapes text (job 290): what the user typed is what the file gets. The parser keeps a backslash escape
 // (\*) and an entity (&amp;) as their source characters in the text, so a note that holds them comes back byte for byte.
 import MarkdownIt from "markdown-it";
-import { Fragment } from "prosemirror-model";
+import { Fragment, Slice } from "prosemirror-model";
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownSerializer } from "prosemirror-markdown";
 import { schema } from "./schema.js";
 
@@ -376,7 +376,9 @@ function attachmentLinkRule(state, silent) {
 // Job 354: a web link keeps its source. The link and autolink rules run as before; on success the link_open token
 // gets meta { raw, dest }: raw is the exact source ([text](dest) or <url>) and dest what stood between the parentheses
 // (for an autolink, the address), and its href is the destination as written with backslash escapes and entities
-// resolved, never percent-encoded or decoded. A reference link ([a][ref]) gets no source and stays as lossy as before.
+// resolved, never percent-encoded or decoded. Job 977: a reference link ([a][ref], [a][] or [a]) gets meta { raw, ref }
+// too: raw its exact source and ref the label it refers to as written ("ref", or "a" for [a][] and [a]); its href and
+// title come from its definition (definitionRule).
 function sourceRule(original, autolink) {
   return (state, silent) => {
     const start = state.pos;
@@ -408,8 +410,11 @@ function sourceRule(original, autolink) {
       return true;
     }
     const labelEnd = state.md.helpers.parseLinkLabel(state, start, true);
-    if (labelEnd < 0 || src[labelEnd + 1] !== "(") {
+    if (labelEnd < 0) {
       return true;
+    }
+    if (src[labelEnd + 1] !== "(") {
+      return referenceSource(state, open, openIndex, start, labelEnd, raw);
     }
     // Job 690: an inline link with an empty label ([](dest), such as a pasted link's placeholder [](<url>)) would
     // become a link on no text and vanish on the next save. Its tokens give way to one text token holding the exact
@@ -435,7 +440,57 @@ function sourceRule(original, autolink) {
   };
 }
 
-// The bundle's markdown-it: CommonMark, ~~strikethrough~~, the link source rules and the tag, note-link, attachment-link
+// Job 977: the reference link that sourceRule found at start (its text label ends at labelEnd) gets meta { raw, ref }.
+// ref is the label it refers to as written: the second label of [a][ref], else the text label of [a][] and [a]. A
+// reference link with empty text ([][ref]) would become a link on no text and vanish on the next save, so, as an
+// inline one (job 690), its tokens give way to one text token holding the exact source.
+function referenceSource(state, open, openIndex, start, labelEnd, raw) {
+  if (labelEnd === start + 1) {
+    state.tokens.length = openIndex;
+    state.tokens_meta.length = openIndex;
+    const text = state.push("text", "", 0);
+    text.content = raw;
+    return true;
+  }
+  const src = state.src;
+  const full = src[labelEnd + 1] === "[" && state.pos - 1 > labelEnd + 2;
+  const ref = full ? src.slice(labelEnd + 2, state.pos - 1) : src.slice(start + 1, labelEnd);
+  open.meta = { raw, ref };
+  return true;
+}
+
+// Job 977: markdown-it's reference block rule reads a definition ([ref]: url "title", the title may stand on the next
+// line) into env.references and leaves no token, so the definition was lost on save. Wrapped, it runs as before, but
+// with the destination kept as written (escapes resolved, never percent-encoded or decoded, as an inline link's href
+// in sourceRule), and pushes a link_definition token holding the definition's exact source lines without their
+// container prefix (a list item's indent or a quote's "> ", written again by their own nodes). meta.tight is true when
+// the next line of the same container is not blank, so the definition is written without a blank line after it.
+function definitionRule(original) {
+  return (state, startLine, endLine, silent) => {
+    if (silent) {
+      return original(state, startLine, endLine, true);
+    }
+    const normalize = state.md.normalizeLink;
+    state.md.normalizeLink = url => url;
+    let found;
+    try {
+      found = original(state, startLine, endLine, false);
+    } finally {
+      state.md.normalizeLink = normalize;
+    }
+    if (!found) {
+      return false;
+    }
+    const next = state.line;
+    const token = state.push("link_definition", "", 0);
+    token.map = [startLine, next];
+    token.content = state.getLines(startLine, next, state.blkIndent, false);
+    token.meta = { tight: next < endLine && !state.isEmpty(next) && state.sCount[next] >= state.blkIndent };
+    return true;
+  };
+}
+
+// The bundle's markdown-it: CommonMark, ~~strikethrough~~, the link source rules, the definition rule (job 977) and the tag, note-link, attachment-link
 // and mention rules. keepEscapeText: the keep_escapes core rule runs (the editor's parse); without it, escapes and
 // entities are read (the escape-reading parse of the old escape cleanup, job 970).
 function bundleMarkdownIt(keepEscapeText) {
@@ -446,6 +501,8 @@ function bundleMarkdownIt(keepEscapeText) {
     const rule = it.inline.ruler.__rules__.find(r => r.name === name);
     it.inline.ruler.at(name, sourceRule(rule.fn, name === "autolink"));
   }
+  const reference = it.block.ruler.__rules__.find(r => r.name === "reference");
+  it.block.ruler.at("reference", definitionRule(reference.fn), { alt: reference.alt });
   it.inline.ruler.before("link", "note_link", noteLinkRule);
   it.inline.ruler.before("link", "attachment_link", attachmentLinkRule);
   it.inline.ruler.before("link", "tag", tagRule);
@@ -620,9 +677,10 @@ const markTokens = {
 const atomTokens = new Set(["tag", "note_link", "mention"]);
 
 // The link mark's attrs from its link_open token at tokens[i]: href and title, and (job 354) the source raw and dest
-// with the signature of the text up to link_close and the marks every text piece in it carries (inner).
+// with the signature of the text up to link_close and the marks every text piece in it carries (inner); a reference
+// link (job 977) has ref, the label it refers to as written, in place of dest.
 function linkAttrs(tok, tokens, i) {
-  const attrs = { href: tok.attrGet("href"), title: tok.attrGet("title") || null, raw: null, dest: null, sig: null, inner: null };
+  const attrs = { href: tok.attrGet("href"), title: tok.attrGet("title") || null, raw: null, dest: null, ref: null, sig: null, inner: null };
   if (!tok.meta || typeof tok.meta.raw !== "string") {
     return attrs;
   }
@@ -646,7 +704,13 @@ function linkAttrs(tok, tokens, i) {
       pieces.push({ marks: "", text: "", atom: t.type === "hardbreak" ? "hard_break" : t.type });
     }
   }
-  return Object.assign(attrs, { raw: tok.meta.raw, dest: tok.meta.dest, sig: signature(pieces), inner: innerMarks(pieces) });
+  return Object.assign(attrs, {
+    raw: tok.meta.raw,
+    dest: typeof tok.meta.dest === "string" ? tok.meta.dest : null,
+    ref: typeof tok.meta.ref === "string" ? tok.meta.ref : null,
+    sig: signature(pieces),
+    inner: innerMarks(pieces),
+  });
 }
 
 // The marks every text piece carries, sorted and joined by ","; "" without text.
@@ -733,7 +797,7 @@ function linkSources(node) {
   return changed ? node.copy(Fragment.from(children)) : node;
 }
 
-// A destination for a link that has no source (a pasted page title, a reference link): the href as is when it has no
+// A destination for a link that has no source (a pasted page title, a link the user made): the href as is when it has no
 // whitespace, no angle bracket and balanced parentheses, else in <>; and its title. No backslash is added to the href.
 function destination(href, title) {
   const text = typeof href === "string" ? href : "";
@@ -800,6 +864,7 @@ const tokenSpec = {
   strong: { mark: "strong" },
   s: { mark: "strikethrough" },
   link: { mark: "link", getAttrs: (tok, tokens, i) => linkAttrs(tok, tokens, i) },
+  link_definition: { block: "link_definition", getAttrs: tok => ({ tight: tok.meta.tight === true }), noCloseToken: true },
   code_inline: { mark: "code", noCloseToken: true },
   tag: { node: "tag", getAttrs: tok => ({ raw: tok.content, tag: tok.meta.tag }) },
   note_link: { node: "noteLink", getAttrs: tok => ({ raw: tok.content, target: tok.meta.target }) },
@@ -866,6 +931,16 @@ const serializer = new MarkdownSerializer({
       + (node.attrs.title ? " \"" + node.attrs.title.replace(/"/g, "\\\"") + "\"" : "") + ")");
   },
   hard_break: base.hard_break,
+  // Job 977: a definition is written as its text (its source, or what the user made of it), never escaped; a tight
+  // one gets no blank line before the next block.
+  link_definition(state, node, parent, index) {
+    state.text(node.textContent, false);
+    if (node.attrs.tight && index < parent.childCount - 1) {
+      state.ensureNewLine();
+    } else {
+      state.closeBlock(node);
+    }
+  },
   tag(state, node) {
     state.write(node.attrs.raw);
   },
@@ -884,10 +959,14 @@ const serializer = new MarkdownSerializer({
   strong: { open: "**", close: "**", mixable: true, expelEnclosingWhitespace: true },
   strikethrough: { open: "~~", close: "~~", mixable: true, expelEnclosingWhitespace: true },
   // A link that changed since it was parsed (or has no source) is rebuilt as [text](dest), dest as it was written
-  // (job 354): no autolink form, no backslash added.
+  // (job 354): no autolink form, no backslash added. A changed reference link (job 977) keeps its reference:
+  // [text][ref], ref the label as written.
   link: {
     open: "[",
     close(state, mark) {
+      if (typeof mark.attrs.ref === "string") {
+        return "][" + mark.attrs.ref + "]";
+      }
       return "](" + (typeof mark.attrs.dest === "string" ? mark.attrs.dest : destination(mark.attrs.href, mark.attrs.title)) + ")";
     },
   },
@@ -903,7 +982,7 @@ export function parse(markdown) {
 
 /**
  * Job 683: the 0-based source line each textblock of parse(markdown) starts on, in document order: every paragraph,
- * heading and code block, plus the empty paragraph that fills an empty list item or blockquote.
+ * heading, code block and link definition (job 977), plus the empty paragraph that fills an empty list item or blockquote.
  */
 export function textblockLines(markdown) {
   const tokens = tokenizer.parse(markdown, {});
@@ -912,7 +991,7 @@ export function textblockLines(markdown) {
     const token = tokens[i];
     const next = tokens[i + 1];
     const block = token.type === "paragraph_open" || token.type === "heading_open"
-      || token.type === "code_block" || token.type === "fence";
+      || token.type === "code_block" || token.type === "fence" || token.type === "link_definition";
     const filled = (token.type === "list_item_open" || token.type === "blockquote_open")
       && next !== undefined && next.nesting === -1;
     if ((block || filled) && token.map) {
@@ -1157,6 +1236,37 @@ export function roundTrip(markdown, name) {
   const { head, body } = titleSplit(markdown, name);
   const { attrs, body: rest } = attributeSplit(body);
   return joinTitle(head, attrs + serialize(parse(rest)));
+}
+
+/**
+ * Test hook (job 977): the markdown after the text of the first link of markdown (document order) is replaced by text,
+ * keeping the link mark and the marks around it, as a rename in the editor does. DOM-free.
+ */
+export function renamedLinkMarkdown(markdown, text) {
+  const doc = parse(String(markdown));
+  let found = null;
+  doc.descendants((node, pos) => {
+    if (found === null && node.isTextblock) {
+      let offset = pos + 1;
+      node.forEach(child => {
+        const link = child.marks.find(m => m.type === schema.marks.link);
+        if (found === null && link) {
+          found = { link, from: offset, to: offset, marks: child.marks };
+        }
+        if (found !== null && found.to === offset && found.link.isInSet(child.marks)) {
+          found.to = offset + child.nodeSize;
+        }
+        offset += child.nodeSize;
+      });
+    }
+    return found === null;
+  });
+  if (found === null) {
+    throw new Error("No link in the markdown.");
+  }
+  const inner = (found.link.attrs.inner || "").split(",");
+  const marks = found.marks.filter(m => m.type === schema.marks.link || !inner.includes(m.type.name));
+  return serialize(doc.replace(found.from, found.to, new Slice(Fragment.from(schema.text(String(text), marks)), 0, 0)));
 }
 
 /** True when opening and saving without an edit gives the same text back. */

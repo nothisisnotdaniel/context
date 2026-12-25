@@ -271,9 +271,11 @@ function splitItemCommand(todo) {
   };
 }
 
+// True in a code block, in inline code or (job 977) in a link definition, whose text stays plain: no chip, no link.
 function inCode(state, start) {
   const $start = state.doc.resolve(start);
-  return $start.parent.type.spec.code || $start.marks().some(m => m.type.spec.code);
+  return $start.parent.type.spec.code || $start.parent.type === schema.nodes.link_definition
+    || $start.marks().some(m => m.type.spec.code);
 }
 
 // True when pos starts its textblock, follows a hard break (a line break in the markdown) or follows whitespace.
@@ -578,6 +580,10 @@ const carryKeyAria = onMac ? "Meta+Alt+N" : "Control+Alt+N";
 function inlineCodeRule() {
   const rule = new InputRule(/(^|[^`\\])`([^`\ufffc]+)`$/, (state, match, start, end) => {
     const from = start + match[1].length;
+    // Job 977: a link definition takes no marks, so its backticks stay text.
+    if (!state.doc.resolve(from).parent.type.allowsMarkType(schema.marks.code)) {
+      return null;
+    }
     let plain = true;
     state.doc.nodesBetween(from, end, node => {
       if (node.isInline && !node.isText) {

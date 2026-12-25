@@ -262,6 +262,27 @@ opening `~~`, never in code or a URL being typed). Ctrl/Cmd+Shift+X (`Shift-Mod-
 on the selection, or the stored mark with an empty one. A DONE task with struck text keeps its DONE look. The command
 line, MCP and `NoteHtml` show the tildes as written. Tests: `StrikethroughBundleTests`.
 
+## Reference links
+
+Reference links and their definitions are kept as typed (job 977): a note with `[a][ref]`, `[a][]` or `[a]` and a
+definition `[ref]: url "title"` saves byte for byte as written. `markdown.js` wraps markdown-it's block `reference`
+rule (`definitionRule`): it still reads the definition into `env.references` (with the destination as written, never
+percent-encoded or decoded, as an inline link's href), and it also pushes a `link_definition` token holding the
+definition's exact source lines without their container prefix. That becomes the `link_definition` node (`schema.js`,
+`text*` with no marks, drawn as `p.link-definition`), so a definition shows as plain, editable text with no link mark
+and no tag, note-link or mention chips (`inCode` in `view.js` treats it like code for the chip and link input rules,
+and inline code is not typed in it). The serializer writes its text as is; `tight` (no blank line after it in the
+file) writes the next block straight on the next line, so a run of definitions stays one block. A title on the next
+line, a duplicate label and a definition in a list item or a quote are kept too. An edited definition is saved as
+edited, and its new URL is read when the note is opened again. `sourceRule` gives a reference link `raw` (its exact
+source) and `ref` (the label it refers to as written), so an unchanged link is written back as `raw`; a renamed one
+keeps its reference, `[New][ref]`, and `[a][]` or `[a]` becomes `[New][a]`, with no `\` added. A reference link with
+no definition (`[x][nope]`, `[y][]`, `[z]`) is plain text and saved as the same text; one with empty text (`[][ref]`)
+stays its source text, as an empty inline link does (job 690). Reference-style images (`![r][id]`) are still
+rewritten as `![r](src)`. `textblockLines` counts a definition as a text block. Jint test hook:
+`renamedLinkMarkdown(markdown, text)` (the first link's text replaced). Tests: `ReferenceLinkBundleTests`,
+`RoundTrip/lossless/reference-links.md`.
+
 ## Inline code copy
 
 Inline code copy (job 689, `view.js` `inlineCodeCopyPlugin`): every inline code span outside a code block gets one
