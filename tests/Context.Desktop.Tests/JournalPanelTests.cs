@@ -1640,7 +1640,11 @@ public sealed class JournalPanelTests : IDisposable
         Assert.Equal("Local daily fixture", day.Body);
         Assert.Equal("Local appointment", Assert.Single(day.Appointments).Title);
         Assert.Equal(1, data.Outlook.OldestCalls);
-        Assert.Equal(DesktopFixture.Today, Assert.Single(data.Outlook.AppointmentArguments).Day);
+        // 949: the opt-out refreshed the snapshot, so after a new opt-in the read's end refreshes again, and that
+        // refresh reads today once more for the snapshot (the opt-out forgot the cache).
+        await state.OutlookSettled().WaitAsync(Wait);
+        Assert.Equal(desktopOptOut && enableAgain ? 2 : 1, data.Outlook.AppointmentArguments.Count);
+        Assert.All(data.Outlook.AppointmentArguments, call => Assert.Equal(DesktopFixture.Today, call.Day));
     }
 
     [Fact]
@@ -2308,11 +2312,13 @@ public sealed class JournalPanelTests : IDisposable
             Assert.Equal((string.Empty, DesktopFixture.Today.AddDays(-14)), opened);
             Assert.Contains("timed out", cut.Find("[role=status]").TextContent, StringComparison.Ordinal);
 
-            // A new local date bypasses the per-day cache. A still-blocked journal read must also cover this open.
+            // A new local date bypasses the per-day cache. A still-blocked journal read must also cover this open; 949:
+            // it holds the one in-flight tracker, so the new date's history search gives TimedOut and asks nothing.
             data.Day = DesktopFixture.Today.AddDays(1);
             (Journal reopened, JournalOutlook outlook) = await state.OpenJournal().WaitAsync(Wait);
             using Journal journal = reopened;
-            Assert.Equal(OutlookStatus.Ok, outlook.Status);
+            Assert.Equal(OutlookStatus.TimedOut, outlook.Status);
+            Assert.Equal(1, data.Outlook.OldestCalls);
             Assert.Equal("First local day", Assert.Single(journal.ReadBatch()).Body);
             Assert.Equal(OutlookStatus.TimedOut, outlook.Status);
             Assert.Equal(DesktopFixture.Today, Assert.Single(data.Outlook.AppointmentArguments).Day);

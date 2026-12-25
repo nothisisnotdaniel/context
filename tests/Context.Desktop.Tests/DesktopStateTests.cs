@@ -8,6 +8,9 @@ public sealed class DesktopStateTests : IDisposable
     private const BindingFlags All =
         BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
+    // 949: the bound of every wait on the state's reported Outlook and refresh results in this class.
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+
     private readonly DesktopFixture data = new();
 
     public void Dispose() => data.Dispose();
@@ -446,9 +449,18 @@ public sealed class DesktopStateTests : IDisposable
         string[] expected = store.Day(DesktopFixture.Today, data.Outlook.Days[DesktopFixture.Today]).Appointments
             .Select(a => a.Title).ToArray();
 
-        DesktopSnapshot snapshot = await data.RefreshAsync();
-        DayAppointmentsView day = await data.State!.DayAppointments(DesktopFixture.Today);
+        // 949: the first snapshot never waits for Outlook, so it has the .ics titles only; the read's end refreshes.
+        DesktopState state = data.CreateState();
+        data.Outlook.BlockAppointments();
+        DesktopSnapshot first = await state.Refresh().WaitAsync(Wait);
+        Task ended = NextChange(state);
+        data.Outlook.Release();
+        await ended.WaitAsync(Wait);
+        await state.OutlookSettled().WaitAsync(Wait);
+        DesktopSnapshot snapshot = state.Snapshot!;
+        DayAppointmentsView day = await state.DayAppointments(DesktopFixture.Today);
 
+        Assert.Equal(["Standup", "Lunch"], first.Current!.Appointments.Select(a => a.Title).ToArray());
         Assert.Equal(["Standup", "Planning", "Lunch", "Review"], expected);
         Assert.Equal(expected, day.Appointments.Select(a => a.Title).ToArray());
         Assert.Equal(expected, snapshot.Current!.Appointments.Select(a => a.Title).ToArray());
@@ -561,6 +573,200 @@ public sealed class DesktopStateTests : IDisposable
         data.UtcNow = data.UtcNow.AddMinutes(-1);
         await state.DayAppointments(DesktopFixture.Today);
 
+        Assert.Equal(2, data.Outlook.AppointmentCalls);
+    }
+
+    // 949: an Outlook appointment on another day, in the calendar's zone.
+    private static Appointment OutlookAppointmentOn(DateOnly day, string title, int hour) =>
+        new(title, "Room 1", day.ToDateTime(new TimeOnly(hour, 0)), day.ToDateTime(new TimeOnly(hour + 1, 0)), false);
+
+    // 949: a task completed by the state's next Changed, subscribed before the test lets the read end.
+    private static Task NextChange(DesktopState state)
+    {
+        TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Handler()
+        {
+            state.Changed -= Handler;
+            changed.TrySetResult();
+        }
+
+        state.Changed += Handler;
+        return changed.Task;
+    }
+
+    // 949 AC-1, AC-4, AC-6: while today's read hangs, tomorrow starts no thread and no source call and times out at
+    // once; once the hanging call ends, tomorrow is read.
+    [Fact]
+    public async Task Outlook_Hanging_SecondDay_StartsNoThread_AndIsReadOnceTheCallEnds()
+    {
+        OutlookOn();
+        DateOnly tomorrow = DesktopFixture.Today.AddDays(1);
+        data.Outlook.Days[tomorrow] = [OutlookAppointmentOn(tomorrow, "Tomorrow review", 14)];
+        data.OutlookTimeout = TimeSpan.FromMilliseconds(100);
+        DesktopState state = data.CreateState();
+        CountingTaskScheduler scheduler = new();
+        state.OutlookScheduler = scheduler;
+        data.Outlook.BlockAppointments();
+        // The app's snapshot exists, so a read that ends refreshes it (and raises Changed).
+        await state.Refresh().WaitAsync(Wait);
+
+        DayAppointmentsView first = await state.DayAppointments(DesktopFixture.Today).WaitAsync(Wait);
+        await data.Outlook.AppointmentsEntered.Task.WaitAsync(Wait);
+        Assert.Equal(OutlookStatus.TimedOut, first.Outlook);
+        Assert.True(state.OutlookBusy);
+
+        DayAppointmentsView second = await state.DayAppointments(tomorrow).WaitAsync(Wait);
+        Assert.Equal(OutlookStatus.TimedOut, second.Outlook);
+        Assert.Equal(1, data.Outlook.AppointmentCalls);
+        Assert.Equal(1, scheduler.Queued);
+
+        // AC-6: a mail digest and a journal history read give TimedOut at once and ask nothing; the same day joins.
+        new SettingsStore(data.Root).SaveMailDigest(true);
+        Assert.Equal(OutlookStatus.TimedOut, (await state.MailDigest().WaitAsync(Wait)).Status);
+        (Journal journal, JournalOutlook journalOutlook) = await state.OpenJournal().WaitAsync(Wait);
+        journal.Dispose();
+        Assert.Equal(OutlookStatus.TimedOut, journalOutlook.Status);
+        Assert.Equal(OutlookStatus.TimedOut, (await state.DayAppointments(DesktopFixture.Today).WaitAsync(Wait)).Outlook);
+        Assert.Equal((0, 0, 1, 1), (data.Outlook.MailCalls, data.Outlook.OldestCalls, data.Outlook.AppointmentCalls, scheduler.Queued));
+        Assert.True(state.OutlookBusy);
+
+        Task ended = NextChange(state);
+        data.Outlook.Release();
+        await ended.WaitAsync(Wait);
+
+        Assert.False(state.OutlookBusy);
+        DayAppointmentsView read = await state.DayAppointments(tomorrow).WaitAsync(Wait);
+        Assert.Equal(OutlookStatus.Ok, read.Outlook);
+        Assert.Equal(["Tomorrow review"], read.Appointments.Select(a => a.Title).ToArray());
+        Assert.Equal(2, data.Outlook.AppointmentCalls);
+        Assert.Equal(tomorrow, data.Outlook.AppointmentArguments[1].Day);
+    }
+
+    // 949 AC-3, AC-4, AC-8: a refresh while Outlook hangs builds the snapshot without waiting (the timeout is the
+    // class's Wait), with the .ics appointments only; the read's end refreshes exactly once more with Outlook's merged.
+    [Fact]
+    public async Task Outlook_Hanging_Refresh_DoesNotWait_AndRefreshesOnceWhenTheAnswerArrives()
+    {
+        OutlookOn();
+        data.WriteCalendar("a.ics", DesktopFixture.Calendar(
+            DesktopFixture.Event("Standup", "20261029T090000", "20261029T093000")));
+        data.Outlook.Days[DesktopFixture.Today] = [OutlookAppointment("Review", 14)];
+        data.OutlookTimeout = Wait;
+        DesktopState state = data.CreateState();
+        data.Outlook.BlockAppointments();
+
+        DesktopSnapshot first = await state.Refresh().WaitAsync(Wait);
+        await data.Outlook.AppointmentsEntered.Task.WaitAsync(Wait);
+        Assert.True(state.OutlookBusy);
+        Assert.Equal(["Standup"], first.Current!.Appointments.Select(a => a.Title).ToArray());
+        int builds = state.Builds;
+
+        Task ended = NextChange(state);
+        data.Outlook.Release();
+        await ended.WaitAsync(Wait);
+        await state.OutlookSettled().WaitAsync(Wait);
+
+        Assert.Equal(["Standup", "Review"], state.Snapshot!.Current!.Appointments.Select(a => a.Title).ToArray());
+        Assert.Equal(builds + 1, state.Builds);
+        Assert.Equal(1, data.Outlook.AppointmentCalls);
+    }
+
+    // 949 AC-3, AC-8: a refresh shows the day's last finished read while a newer read of the day runs; the newer answer
+    // follows. A refresh with everything cached starts no read and no further refresh.
+    [Fact]
+    public async Task Outlook_StaleRead_RefreshShowsTheLastResult_UntilTheNewOneArrives()
+    {
+        OutlookOn();
+        data.Outlook.Days[DesktopFixture.Today] = [OutlookAppointment("A", 14)];
+        DesktopState state = data.CreateState();
+        await state.Refresh().WaitAsync(Wait);
+        await state.OutlookSettled().WaitAsync(Wait);
+        Assert.Equal(["A"], state.Snapshot!.Current!.Appointments.Select(a => a.Title).ToArray());
+
+        data.UtcNow = data.UtcNow.AddMinutes(5);
+        data.Outlook.Days[DesktopFixture.Today] = [OutlookAppointment("B", 15)];
+        data.Outlook.BlockAppointments();
+        DesktopSnapshot shown = await state.Refresh().WaitAsync(Wait);
+        Assert.Equal(["A"], shown.Current!.Appointments.Select(a => a.Title).ToArray());
+        Assert.True(state.OutlookBusy);
+        Assert.Equal(2, data.Outlook.AppointmentCalls);
+
+        Task ended = NextChange(state);
+        data.Outlook.Release();
+        await ended.WaitAsync(Wait);
+        await state.OutlookSettled().WaitAsync(Wait);
+        Assert.Equal(["B"], state.Snapshot!.Current!.Appointments.Select(a => a.Title).ToArray());
+
+        int builds = state.Builds;
+        await state.Refresh().WaitAsync(Wait);
+        await state.OutlookSettled().WaitAsync(Wait);
+        Assert.Equal(2, data.Outlook.AppointmentCalls);
+        Assert.Equal(builds + 1, state.Builds);
+    }
+
+    // 949 AC-7: OpenMail while a day read hangs asks the source and leaves OutlookBusy as it was; a hanging OpenMail
+    // doesn't set OutlookBusy, so a day read still reaches the source.
+    [Fact]
+    public async Task Outlook_OpenMail_IsOutsideTheTracker()
+    {
+        OutlookOn();
+        data.OutlookTimeout = TimeSpan.FromMilliseconds(100);
+        DesktopState state = data.CreateState();
+        data.Outlook.BlockAppointments();
+        Assert.Equal(OutlookStatus.TimedOut, (await state.DayAppointments(DesktopFixture.Today).WaitAsync(Wait)).Outlook);
+        Assert.True(state.OutlookBusy);
+
+        (OutlookStatus status, bool found) = await Task.Run(() => state.OpenMail("Anna", data.UtcNow)).WaitAsync(Wait);
+        Assert.Equal((OutlookStatus.Ok, true), (status, found));
+        Assert.Single(data.Outlook.OpenCalls);
+        Assert.True(state.OutlookBusy);
+
+        data.Outlook.Release();
+        await state.OutlookSettled().WaitAsync(Wait);
+        Assert.False(state.OutlookBusy);
+
+        // The OpenMail call times out but keeps hanging in the source until Release.
+        data.Outlook.Block();
+        (OutlookStatus hanging, _) = await Task.Run(() => state.OpenMail("Anna", data.UtcNow)).WaitAsync(Wait);
+        Assert.Equal(OutlookStatus.TimedOut, hanging);
+        Assert.Equal(2, data.Outlook.OpenCalls.Count);
+        Assert.False(state.OutlookBusy);
+        DateOnly tomorrow = DesktopFixture.Today.AddDays(1);
+        Assert.Equal(OutlookStatus.TimedOut, (await state.DayAppointments(tomorrow).WaitAsync(Wait)).Outlook);
+        Assert.Equal(tomorrow, data.Outlook.AppointmentArguments[^1].Day);
+        Assert.Equal(2, data.Outlook.AppointmentCalls);
+        Assert.True(state.OutlookBusy);
+        data.Outlook.Release();
+        await state.OutlookSettled().WaitAsync(Wait);
+        Assert.False(state.OutlookBusy);
+    }
+
+    // 949 AC-9: turning the setting off and on while a read hangs keeps OutlookBusy, and no new read starts until the
+    // hanging one ends.
+    [Fact]
+    public async Task Outlook_ForgetWhileHanging_KeepsTheTracker()
+    {
+        OutlookOn();
+        data.OutlookTimeout = TimeSpan.FromMilliseconds(100);
+        DesktopState state = data.CreateState();
+        data.Outlook.BlockAppointments();
+        Assert.Equal(OutlookStatus.TimedOut, (await state.DayAppointments(DesktopFixture.Today).WaitAsync(Wait)).Outlook);
+
+        state.ForgetOutlook(true);
+        new SettingsStore(data.Root).SaveOutlook(false);
+        OutlookOn();
+        state.ForgetOutlook(false);
+        Assert.True(state.OutlookBusy);
+        DateOnly tomorrow = DesktopFixture.Today.AddDays(1);
+        Assert.Equal(OutlookStatus.TimedOut, (await state.DayAppointments(tomorrow).WaitAsync(Wait)).Outlook);
+        Assert.Equal(OutlookStatus.TimedOut, (await state.DayAppointments(DesktopFixture.Today).WaitAsync(Wait)).Outlook);
+        Assert.Equal(1, data.Outlook.AppointmentCalls);
+        Assert.True(state.OutlookBusy);
+
+        data.Outlook.Release();
+        await state.OutlookSettled().WaitAsync(Wait);
+        Assert.False(state.OutlookBusy);
+        Assert.Equal(OutlookStatus.Ok, (await state.DayAppointments(tomorrow).WaitAsync(Wait)).Outlook);
         Assert.Equal(2, data.Outlook.AppointmentCalls);
     }
 }
