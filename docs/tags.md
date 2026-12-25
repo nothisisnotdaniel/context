@@ -197,7 +197,18 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     watch (job 570, see [Watcher tests](release.md#hang-timeout)). A show request that comes less than 1 s
     (`OpenRequestWatcher.ShowQuietTime`, measured on the monotonic `Environment.TickCount64`) after the last handled
     show is still deleted and counted but dropped, raising no `ShowRequested`, and it does not restart the quiet time
-    (job 973); item requests are not throttled.
+    (job 973); item requests are not throttled. The OS watch can go live seconds after `Start()` (macOS FSEvents under
+    load drops the writes made before that, job 570), so after its first scan the watcher writes the empty live probe
+    `<root>/.desktop/live-probe` (job 978, `DesktopRequest.WriteProbe`: same temp + move, `0600`; its content is never
+    read and `TryTake` never looks at it) and writes it again every 2 s (`ProbeInterval`). The first Created, Changed
+    or Renamed event that names `live-probe` marks the watch live (`Live`), deletes the probe, stops the timer and
+    scans `.desktop` once more, so a request written in that gap is still handled; events of other files never count.
+    When no probe event comes, the tick after the 15th write (`ProbeTries`) scans once more anyway, deletes the probe
+    and stops. A probe that can't be written is ignored, and `Dispose()` stops the timer and deletes the probe. Every
+    scan takes the request through `TryTake` under the watcher's lock, which deletes it, so a request that both the
+    second scan and its own event see is handled once. A watch whose start throws is disposed, not kept, in all three
+    watchers (`FolderWatch.Start()` itself disposes its `FileSystemWatcher` and rethrows), and `DataWatcher` catches a
+    refresh that throws on its timer thread and then keeps no refresh task, so `Quiet` never waits on an older one.
   - **Attributes and page types:** (job 157) `AttributeParser.Parse` finds `key:: value` lines outside fences (key at
     column 0: a letter, then letters, digits, `-`, `_`, at most 50, lower-cased invariant, directly followed by `::`;
     value trimmed, whitespace runs one space, 1 to 400 chars, so `role::` is no attribute); a key may repeat, pairs

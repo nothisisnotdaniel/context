@@ -294,6 +294,30 @@ public sealed class ScreenshotFolderWatcherTests : IDisposable
         Assert.Equal(["next.png"], calls.Select(c => Path.GetFileName(c.Path)).ToArray());
     }
 
+    // 978 AC-10: a watch whose Start throws is disposed and not kept; Start and Sync do not throw, and the next Sync
+    // makes a new one.
+    [Fact]
+    public async Task WatchStartThrows_DisposedNotKept()
+    {
+        string folder = data.Outside("shots");
+        Directory.CreateDirectory(folder);
+        await data.RefreshAsync();
+        Assert.Equal(ActionKind.Done, (await data.Actions!.SetScreenshotFolder(folder)).Kind);
+        watches.ThrowOnStart = new IOException("no watch");
+
+        Start();
+
+        FakeFolderWatch failed = Assert.Single(watches.Made);
+        Assert.True(failed.Disposed);
+        Assert.Null(watcher!.Folder);
+        watches.ThrowOnStart = null;
+        watcher.Sync();
+        Assert.Equal(2, watches.Made.Length);
+        Assert.True(watches.Last.Started);
+        Assert.False(watches.Last.Disposed);
+        Assert.NotNull(watcher.Folder);
+    }
+
     // 570: in the app the events come from the real FileSystemWatcher.
     [Fact]
     public void Watches_DefaultsToTheRealWatcher()

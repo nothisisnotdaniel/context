@@ -7,6 +7,7 @@ public sealed class WatcherTestSourceTests
     public static readonly TheoryData<string> WatcherTests = new()
     {
         "tests/Context.Desktop.Tests/DataWatcherTests.cs",
+        "tests/Context.Desktop.Tests/FolderWatchTests.cs",
         "tests/Context.Desktop.Tests/OpenRequestWatcherTests.cs",
         "tests/Context.Desktop.Tests/ScreenshotFolderWatcherTests.cs",
     };
