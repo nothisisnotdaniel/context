@@ -541,6 +541,101 @@ public sealed class MainTests : IDisposable
         Assert.Equal("see [[Project]]\n", File.ReadAllText(Path.Combine(data.Root, "Other.md")));
     }
 
+    // Job 947 AC-2, AC-8: a note gains a link between the question and Confirm: nothing is renamed, the red status
+    // line says why and a new question with the new count has the focus on Cancel; confirming it renames and updates
+    // both links. With again, a second change before that Confirm asks once more.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rename_LinksChangedBeforeConfirm_AsksAgainThenRenames(bool again)
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        data.WriteNote("Other", "see [[Plan]]\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await ChooseAsync(cut, "rename");
+        await StaleClick.InputAsync(cut, ".rename-title", new ChangeEventArgs { Value = "Project" });
+        await StaleClick.KeyDownAsync(cut, ".note-toolbar .rename-title", new KeyboardEventArgs { Key = "Enter" });
+        cut.WaitForElement("[role=dialog]", Wait);
+        AssertFocused<ConfirmDialog>(cut, "cancelButton");
+        string firstCancel = ElementRefs.Id<ConfirmDialog, Main>(cut, "cancelButton");
+
+        data.WriteNote("Third", "and [[Plan]]\n");
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(DesktopActions.LinksChangedText, cut.Find(".main-status").TextContent), Wait);
+        cut.WaitForAssertion(
+            () => Assert.Equal("Rename Plan to Project? Links in 2 notes will be updated.", cut.Find("[role=dialog] .question").TextContent),
+            Wait);
+        Assert.Equal("The links changed since the question. Nothing was renamed.", cut.Find(".main-status").TextContent);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("red"));
+        string secondCancel = ElementRefs.Id<ConfirmDialog, Main>(cut, "cancelButton");
+        Assert.NotEqual(firstCancel, secondCancel);
+        AssertFocused<ConfirmDialog>(cut, "cancelButton");
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+        Assert.Equal("Project", cut.Find(".rename-title").GetAttribute("value"));
+        Assert.Equal("Plan", cut.Find(".note-title").TextContent);
+
+        int links = 2;
+        if (again)
+        {
+            data.WriteNote("Fourth", "also [[Plan]]\n");
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+            cut.WaitForAssertion(
+                () => Assert.Equal("Rename Plan to Project? Links in 3 notes will be updated.", cut.Find("[role=dialog] .question").TextContent),
+                Wait);
+            Assert.Equal(DesktopActions.LinksChangedText, cut.Find(".main-status").TextContent);
+            Assert.NotEqual(secondCancel, ElementRefs.Id<ConfirmDialog, Main>(cut, "cancelButton"));
+            AssertFocused<ConfirmDialog>(cut, "cancelButton");
+            Assert.True(File.Exists(Path.Combine(data.Root, "Plan.md")));
+            links = 3;
+        }
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Contains("Renamed to", cut.Find(".main-status").TextContent, StringComparison.Ordinal), Wait);
+        Assert.Equal($"Renamed to Project. Updated links in {links} notes.", cut.Find(".main-status").TextContent);
+        cut.WaitForAssertion(() => Assert.Equal("Project", cut.Find(".note-title").TextContent), Wait);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal("see [[Project]]\n", File.ReadAllText(Path.Combine(data.Root, "Other.md")));
+        Assert.Equal("and [[Project]]\n", File.ReadAllText(Path.Combine(data.Root, "Third.md")));
+        if (again)
+        {
+            Assert.Equal("also [[Project]]\n", File.ReadAllText(Path.Combine(data.Root, "Fourth.md")));
+        }
+    }
+
+    // Job 947 AC-8: Cancel on a question asked again writes nothing and keeps the name field with its text.
+    [Fact]
+    public async Task Rename_LinksChanged_CancelReAsk_WritesNothing()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        data.WriteNote("Other", "see [[Plan]]\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await ChooseAsync(cut, "rename");
+        await StaleClick.InputAsync(cut, ".rename-title", new ChangeEventArgs { Value = "Project" });
+        await StaleClick.KeyDownAsync(cut, ".note-toolbar .rename-title", new KeyboardEventArgs { Key = "Enter" });
+        cut.WaitForElement("[role=dialog]", Wait);
+        data.WriteNote("Other", "no link\n");
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        cut.WaitForAssertion(
+            () => Assert.Equal("Rename Plan to Project? Links in 0 notes will be updated.", cut.Find("[role=dialog] .question").TextContent),
+            Wait);
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Equal("Project", cut.Find(".rename-title").GetAttribute("value"));
+        Assert.Equal("Plan", cut.Find(".note-title").TextContent);
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
     // 206 AC-9: Cancel or Esc in the question writes nothing and keeps the name field with its text.
     [Theory]
     [InlineData(true)]

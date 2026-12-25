@@ -516,17 +516,26 @@ internal sealed class DesktopState
     /// How many plain notes would get their <c>[[links]]</c> rewritten when <paramref name="name"/> is renamed to
     /// <paramref name="newTitle"/> (<see cref="LinkRenamePlan"/>; the renamed note itself counts for a self-link), off
     /// the calling thread. Reads only, writes nothing; 0 for the same name, a case-only rename, a title the rename
-    /// refuses, and on any error.
+    /// refuses, and on any error. It is the count of <see cref="LinkUpdateNotes"/>.
     /// </summary>
-    public Task<int> LinkUpdateCount(NoteReference name, string newTitle) => Task.Run(() =>
+    public async Task<int> LinkUpdateCount(NoteReference name, string newTitle) =>
+        (await LinkUpdateNotes(name, newTitle)).Count;
+
+    /// <summary>
+    /// The names of the plain notes <see cref="LinkUpdateCount"/> counts (<see cref="LinkRenamePlan.Notes"/>), off the
+    /// calling thread, raw. Reads only, writes nothing; empty for the same name, a case-only rename, a title the rename
+    /// refuses, and on any error. The rename question passes them back with its confirmation as the notes the user
+    /// agreed to (job 947).
+    /// </summary>
+    public Task<IReadOnlyList<string>> LinkUpdateNotes(NoteReference name, string newTitle) => Task.Run(() =>
     {
         try
         {
-            return LinkRenamePlan.For(notes, name, newTitle).Notes.Count;
+            return LinkRenamePlan.For(notes, name, newTitle).Notes;
         }
         catch (Exception)
         {
-            return 0;
+            return (IReadOnlyList<string>)[];
         }
     });
 

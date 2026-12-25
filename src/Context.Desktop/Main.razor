@@ -345,8 +345,8 @@
         }
         @if (renameAsk is { } ask && openName is { } renamingName)
         {
-            <ConfirmDialog Question="@DesktopActions.RenameQuestion(renamingName, ask.NewName, ask.Count)" ConfirmLabel="Rename"
-                           Busy="running" OnConfirm="RenameConfirmed" OnCancel="CancelRenameAsk" />
+            <ConfirmDialog @key="renameAsks" Question="@DesktopActions.RenameQuestion(renamingName, ask.NewName, ask.Notes.Count)"
+                           ConfirmLabel="Rename" Busy="running" OnConfirm="RenameConfirmed" OnCancel="CancelRenameAsk" />
         }
         @if (marking && openName is { } sealing)
         {
@@ -505,8 +505,12 @@ else
     private string renameText = string.Empty;
     private ElementReference renameField;
     private bool focusRename;
-    // While set, the rename question is open: the new full name and how many notes' links change.
-    private (string NewName, int Count)? renameAsk;
+    // While set, the rename question is open: the new full name and the notes whose links change (their count is
+    // asked; job 947 passes them back with the confirmation).
+    private (string NewName, IReadOnlyList<string> Notes)? renameAsk;
+    // Counts the rename questions shown; the dialog's @key, so a question asked again is a new dialog with the focus on
+    // Cancel (job 947).
+    private int renameAsks;
     private (NoteReference Target, int Below, JournalDirectory.Edit.DeleteSelection? Selection)? deleteTarget;
     // Job 691: while set, the image delete question is open: the note, the image's source and its editor position.
     private (string Name, string Src, int Pos)? imageDelete;
@@ -3489,12 +3493,13 @@ else
 
         NoteReference selected = StoredTarget(name);
         JournalNoteLink? origin = journalNote;
-        int count = await State.LinkUpdateCount(selected, renameText);
-        if (count > 0)
+        IReadOnlyList<string> linked = await State.LinkUpdateNotes(selected, renameText);
+        if (linked.Count > 0)
         {
             string title = NoteStore.NormalizeTitle(renameText);
             int slash = name.LastIndexOf('/');
-            renameAsk = (slash < 0 ? title : name[..(slash + 1)] + title, count);
+            renameAsks++;
+            renameAsk = (slash < 0 ? title : name[..(slash + 1)] + title, linked);
             return;
         }
 
@@ -3512,10 +3517,11 @@ else
         await RenameEnded(renamed, origin);
     }
 
-    // Confirmed in the rename question: renames and updates the links.
+    // Confirmed in the rename question: renames and updates the links in the notes it asked about. When those changed
+    // in between (job 947), nothing was renamed and the question comes back, as a new dialog, with the new count.
     private async Task RenameConfirmed(Confirmation confirmed)
     {
-        if (openName is not { } name || running)
+        if (openName is not { } name || running || renameAsk is not { } ask)
         {
             return;
         }
@@ -3525,12 +3531,20 @@ else
         ActionResult renamed;
         try
         {
-            renamed = await Actions.RenameNote(StoredTarget(name), renameText, confirmed);
+            renamed = await Actions.RenameNote(StoredTarget(name), renameText, confirmed, ask.Notes);
         }
         finally
         {
             running = false;
             renameAsk = null;
+        }
+
+        if (renamed is { Reason: ActionReason.LinksChanged, LinkNotes: { } now })
+        {
+            renameAsks++;
+            renameAsk = (ask.NewName, now);
+            ShowStatus(DesktopActions.LinksChangedText, "red");
+            return;
         }
 
         await RenameEnded(renamed, origin);

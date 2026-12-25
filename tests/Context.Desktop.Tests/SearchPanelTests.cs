@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.JSInterop;
 
 namespace Context.Tests;
 
@@ -925,6 +926,55 @@ public sealed class SearchPanelTests : IDisposable
         SavedSearch saved = Assert.Single(new SettingsStore(data.Root).ReadSavedSearches());
         Assert.Equal("review", saved.Query);
         Assert.DoesNotContain("2026", File.ReadAllText(Path.Combine(data.Root, SettingsStore.FileName)), StringComparison.Ordinal);
+    }
+
+    // 948 AC-7: the page prevents the default of ArrowUp and ArrowDown on div.search-results only, once; the wrapper
+    // holds the results but no input and no save bar; disposing the page releases it.
+    [Fact]
+    public async Task Results_PreventArrowKeys_ReleasedOnDispose()
+    {
+        data.WriteNote("A", "budget\n");
+        data.WriteNote("B", "budget\n");
+        await data.RefreshAsync();
+        IRenderedComponent<SearchPanel> cut = Render("budget");
+        cut.WaitForAssertion(() => Assert.Equal(["A", "B"], NoteNames(cut)), Wait);
+        Assert.Single(cut.FindAll("div.search-save-bar"));
+
+        string results = ElementRefs.Id<SearchPanel, SearchPanel>(cut, "results");
+        JSRuntimeInvocation prevent = Assert.Single(data.JsCalls("ContextKeys.prevent"));
+        Assert.Equal(results, Assert.IsType<ElementReference>(prevent.Arguments[0]).Id);
+        Assert.Equal(results, prevent.Arguments[1]);
+        Assert.Equal(["ArrowUp", "ArrowDown"], Assert.IsAssignableFrom<IEnumerable<string>>(prevent.Arguments[2]));
+        AngleSharp.Dom.IElement wrapper = cut.Find("section.search-panel > div.search-results");
+        Assert.Equal(2, wrapper.QuerySelectorAll(".search-hits .note-button").Length);
+        Assert.NotNull(wrapper.QuerySelector("p.search-count"));
+        Assert.Empty(wrapper.QuerySelectorAll("input"));
+        Assert.Empty(wrapper.QuerySelectorAll(".search-save-bar"));
+        Assert.Empty(data.JsCalls("ContextKeys.release"));
+
+        await data.Bunit.DisposeComponentsAsync();
+
+        Assert.Equal(results, Assert.Single(data.JsCalls("ContextKeys.release")).Arguments[0]);
+        Assert.Single(data.JsCalls("ContextKeys.prevent"));
+    }
+
+    // 948 AC-7: a release that throws (the window is gone, or anything else) does not fail the dispose.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Results_ReleaseThrows_DisposeStillSucceeds(bool unexpected)
+    {
+        data.WriteNote("A", "budget\n");
+        await data.RefreshAsync();
+        Exception thrown = unexpected ? new ArgumentException("other") : new JSException("gone");
+        data.Bunit.JSInterop.SetupVoid("ContextKeys.release", _ => true).SetException(thrown);
+        IRenderedComponent<SearchPanel> cut = Render("budget");
+        cut.WaitForAssertion(() => Assert.Equal(["A"], NoteNames(cut)), Wait);
+
+        Exception? failed = await Record.ExceptionAsync(() => data.Bunit.DisposeComponentsAsync());
+
+        Assert.Null(failed);
+        Assert.Single(data.JsCalls("ContextKeys.release"));
     }
 
     private IRenderedComponent<SearchPanel> Render(string text) =>

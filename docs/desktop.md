@@ -19,7 +19,9 @@ calls), `JournalDirectory.Listing.cs`, `JournalDirectory.Mutations.cs` (create, 
 locations), over Core's `NoteFileEdit.cs` and `NoteReference.cs`. The journal (job 476): `JournalPanel.razor`,
 `JournalFiles.cs` (the journal's bound directories), `JournalNoteLink.cs` (a listed note bound for the editor),
 `JournalOutlook.cs` (the journal's Outlook status and days), `wwwroot/journal.js`, and Core's `Journal.cs`
-(see [journal.md](journal.md)).
+(see [journal.md](journal.md)). `wwwroot/keys.js` (job 948, `ContextKeys.prevent/release` through
+`EditorInterop.PreventKeys`/`ReleaseKeys`) prevents the browser default for the keys a list handles itself on one
+element: the `DayPicker` grid and the search page's results.
 Graphs (job 666, see [graphs.md](graphs.md)): `Program.cs` builds `GraphRegistry` on the app folder
 (`NoteStore.DefaultFolder()`) and calls `GraphStart.TryOpen()` before any store is built. `StartData(GraphResolution)`
 builds the stores, `DesktopState` (with `Graphs` and `ActiveGraph`), `DesktopActions`, the migrations, timers,
@@ -93,7 +95,16 @@ case-only renames never touch it, and `NoteStore.Rename` (CLI) keeps the bytes u
 in <k> notes couldn't be updated: <up to 3 names>[ and <m> more].`; `ActionResult.Name` is the new full name; one
 refresh. `DesktopState.LinkUpdateCount(name, newTitle)` gives that count read-only (0 for same, case-only, invalid
 or taken names); Main asks `Rename <old> to <new>? Links in <n> notes will be updated.` (`Rename`, focus on Cancel;
-Cancel/Esc keeps the name field) when it is above 0), `DeleteNote(name, confirmation)` (no
+Cancel/Esc keeps the name field) when it is above 0. Job 947: `DesktopState.LinkUpdateNotes(name, newTitle)` gives
+the names behind that count (raw, read-only, `[]` on any error; `LinkUpdateCount` is its count), and the question
+passes them back as `RenameNote(name, newTitle, confirmation, shown)`. When `confirmation` and `shown` are both
+given and the plan's notes, rebuilt after the `Invalid` check, are another set (ordinal), the rename is
+Refused/`LinksChanged` `The links changed since the question. Nothing was renamed.` (`DesktopActions.LinksChangedText`)
+before anything is written (no rename, link, history version or recent/pinned/outline change), with the new names in
+`ActionResult.LinkNotes` (`null` for every other result); an emptied set counts as a change too. Without `shown`
+there is no set check, and with no confirmation it stays `NotConfirmed`. Main then shows the question again as a new
+dialog (`@key` on a counter, focus on Cancel again) with the new count and the red status line, and keeps the name
+field; there is no retry limit), `DeleteNote(name, confirmation)` (no
 confirmation: `NotConfirmed`; `NoteStore.Delete`, the whole subtree), `CreateSubpage(parent, title)`
 (`NoteStore.CreateChild`; Done text is the full name; the `CreateNote` texts, a missing parent `<parent> no longer
 exists. Nothing was done.`, too long `A note's full name can be at most 400 characters.`, below `calendar`

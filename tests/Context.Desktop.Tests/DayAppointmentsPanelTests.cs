@@ -718,6 +718,47 @@ public sealed class DayAppointmentsPanelTests : IDisposable
         Assert.Equal(["day-prev", "day-appointments-day", "day-next"], BarChildren(cut));
     }
 
+    // 948 AC-6: each opening of the panel's calendar prevents the default of exactly DayKey's move keys on its grid,
+    // once; closing it (Esc, a pick, the backdrop) releases that grid.
+    [Theory]
+    [InlineData("escape")]
+    [InlineData("pick")]
+    [InlineData("backdrop")]
+    public async Task Popover_PreventsDayKeysOnGrid_ReleasesOnClose(string close)
+    {
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        WaitForEmpty(cut);
+        int before = data.JsCalls("ContextKeys.prevent").Count;
+        await OpenPickAsync(cut);
+        string grid = ElementRefs.Id<DayPicker, DayAppointmentsPanel>(cut.FindComponent<DayAppointmentsPanel>(), "grid");
+        List<JSRuntimeInvocation> prevents = data.JsCalls("ContextKeys.prevent");
+        Assert.Equal(before + 1, prevents.Count);
+        JSRuntimeInvocation prevent = prevents[^1];
+        Assert.Equal(grid, Assert.IsType<ElementReference>(prevent.Arguments[0]).Id);
+        Assert.Equal(grid, prevent.Arguments[1]);
+        Assert.Equal(
+            ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown"],
+            Assert.IsAssignableFrom<IEnumerable<string>>(prevent.Arguments[2]));
+        Assert.DoesNotContain(data.JsCalls("ContextKeys.release"), r => Equals(r.Arguments[0], grid));
+
+        switch (close)
+        {
+            case "escape":
+                await PickKeyAsync(cut, "Escape");
+                break;
+            case "pick":
+                await StaleClick.FireAsync(cut, () => PickDay(cut, "Friday, 30 October 2026"), e => e.ClickAsync(new MouseEventArgs()));
+                break;
+            default:
+                await StaleClick.ClickAsync(cut, ".day-appointments .day-pick-backdrop");
+                break;
+        }
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".day-pick")), Wait);
+        cut.WaitForAssertion(
+            () => Assert.Single(data.JsCalls("ContextKeys.release"), r => Equals(r.Arguments[0], grid)), Wait);
+    }
+
     // AC-8: Escape and the backdrop close the popover, change no day and give the focus back to the heading button.
     [Theory]
     [InlineData(true)]
