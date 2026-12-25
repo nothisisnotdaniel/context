@@ -1316,7 +1316,9 @@ internal sealed class NoteStore
     /// Test seam: true when <see cref="Contains"/> treats the NFC and the NFD spelling of a path as one (job 972). By
     /// default <see cref="OperatingSystem.IsMacOS"/>: APFS and HFS+ resolve both spellings to one entry, while Windows
     /// and Linux keep them apart. Like <see cref="IgnoresCase"/> it acts in both directions: true refuses more for
-    /// export and plain copies (and import), and allows more in <c>NoteAttachments</c> and <c>NoteHistory</c>.
+    /// export and plain copies (and import), and allows more in <c>NoteAttachments</c> and <c>NoteHistory</c>. It is decided by the OS, not probed per
+    /// volume: on a non-APFS volume that keeps the two spellings apart (some SMB or NFS shares), the inside guards
+    /// trust NFC equality too.
     /// </summary>
     internal Func<bool> IgnoresNormalization { get; set; }
 
