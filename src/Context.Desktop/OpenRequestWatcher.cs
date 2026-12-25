@@ -7,7 +7,9 @@ namespace Context;
 /// <see cref="DesktopRequest.MaxBytes"/> bytes), deleted, and raises <see cref="ItemRequested"/> only when it is exactly
 /// <c>item &lt;n&gt;</c> with a valid number (<see cref="DesktopRequest.ParseItem"/>), or <see cref="ShowRequested"/>
 /// only when it is exactly <c>show</c> (<see cref="DesktopRequest.IsShow"/>, job 315). Anything else is deleted and
-/// ignored; the content never becomes a path. Requests are handled one at a time.
+/// ignored; the content never becomes a path. Requests are handled one at a time. A show request that comes less than
+/// <see cref="ShowQuietTime"/> after the last handled show is still read, deleted and counted, but raises nothing
+/// (job 973), so another program can't keep bringing the window forward; item requests are never throttled.
 /// </summary>
 internal sealed class OpenRequestWatcher : IDisposable
 {
@@ -16,6 +18,7 @@ internal sealed class OpenRequestWatcher : IDisposable
     private IFolderWatch? watcher;
     private bool disposed;
     private int processed;
+    private TimeSpan? lastShow;
 
     public OpenRequestWatcher(string root)
     {
@@ -25,7 +28,10 @@ internal sealed class OpenRequestWatcher : IDisposable
     /// <summary>Raised with the work item number of each valid request, on a pool thread.</summary>
     public event Action<int>? ItemRequested;
 
-    /// <summary>Raised for each show request of a second desktop copy (job 315), on a pool thread.</summary>
+    /// <summary>
+    /// Raised for a show request of a second desktop copy (job 315), on a pool thread; not for one that comes less than
+    /// <see cref="ShowQuietTime"/> after the last show it was raised for (job 973).
+    /// </summary>
     public event Action? ShowRequested;
 
     /// <summary>How many request files were read, deleted and handed on so far, valid or not (tests wait on it).</summary>
@@ -35,6 +41,17 @@ internal sealed class OpenRequestWatcher : IDisposable
     /// Where the events come from (job 570): <see cref="FolderWatch.Real"/> in the app, a fake in the tests.
     /// </summary>
     internal Func<FolderWatchSpec, IFolderWatch> Watches { get; init; } = FolderWatch.Real;
+
+    /// <summary>
+    /// The quiet time after a handled show request (job 973): a show request less than this after it is dropped.
+    /// </summary>
+    internal static readonly TimeSpan ShowQuietTime = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// The monotonic clock the quiet time is measured on (job 973): <see cref="Environment.TickCount64"/> in the app,
+    /// so a change to the wall clock neither opens nor closes it; a fake in the tests.
+    /// </summary>
+    internal Func<TimeSpan> Clock { get; init; } = () => TimeSpan.FromMilliseconds(Environment.TickCount64);
 
     /// <summary>
     /// Creates <c>.desktop</c> when missing (<see cref="PrivateFile.CreateFolder"/>), starts watching it and handles a
@@ -95,7 +112,8 @@ internal sealed class OpenRequestWatcher : IDisposable
         }
     }
 
-    // Reads, deletes and parses the request when there is one; raises ItemRequested or ShowRequested outside the lock.
+    // Reads, deletes and parses the request when there is one; raises ItemRequested or ShowRequested (unless inside the
+    // quiet time) outside the lock.
     private void Drain()
     {
         int? item;
@@ -110,6 +128,20 @@ internal sealed class OpenRequestWatcher : IDisposable
             if (!DesktopRequest.TryTake(root, out item, out show))
             {
                 return;
+            }
+
+            if (show)
+            {
+                // A dropped show leaves lastShow alone, so the quiet time runs from the last handled show.
+                TimeSpan now = Clock();
+                if (lastShow is { } last && now - last < ShowQuietTime)
+                {
+                    show = false;
+                }
+                else
+                {
+                    lastShow = now;
+                }
             }
         }
 
