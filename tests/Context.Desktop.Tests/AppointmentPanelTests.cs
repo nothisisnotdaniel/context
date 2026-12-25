@@ -1362,7 +1362,8 @@ public sealed class AppointmentPanelTests : IDisposable
         Enumerable.Range(0, count).Select(w => DesktopFixture.Today.AddDays(7 * w));
 
     // Job 661: renders the page of title on day, records OnOpen's names, and waits until it shows no Loading…; AC-6:
-    // while it shows Loading…, there is no Earlier meetings section.
+    // while the panel's own view still loads (its Loading… line under Notes, not the todos' line), there is no
+    // Earlier meetings section. Both are read from one parse of the page, so a render in between can't split them.
     private async Task<IRenderedComponent<AppointmentPanel>> RenderSeries(string title, DateOnly day, List<string> opened)
     {
         await data.RefreshAsync();
@@ -1370,9 +1371,11 @@ public sealed class AppointmentPanelTests : IDisposable
             .Add(c => c.Title, title)
             .Add(c => c.Day, day)
             .Add(c => c.OnOpen, (string name) => opened.Add(name)));
-        if (cut.Find(".appointment-page").TextContent.Contains("Loading…", StringComparison.Ordinal))
+        IElement page = cut.Find(".appointment-page");
+        if (page.QuerySelector("#appointment-notes-heading + p[role=status]") is { } status
+            && status.TextContent == "Loading…")
         {
-            Assert.Empty(cut.FindAll(".appointment-page section.series-history"));
+            Assert.Null(page.QuerySelector("section.series-history"));
         }
 
         WaitForMeetingTodos(cut);
