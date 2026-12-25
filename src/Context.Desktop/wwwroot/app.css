@@ -2948,6 +2948,26 @@ ul.search-pop-hits .line {
     margin-top: 0;
 }
 
+/* Job 992: the Azure DevOps status line at the top of the work item page: the title cut to one line, then the state
+   and the assignee in grey. */
+.devops-status {
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
+    min-width: 0;
+    margin: 0 0 12px;
+}
+
+.devops-title {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.devops-state,
+.devops-assignee {
+    flex: 0 0 auto;
+}
+
 .item-commit .repo {
     flex: 0 1 auto;
     max-width: 12em;
@@ -3947,6 +3967,63 @@ ul.search-pop-hits mark {
     outline-offset: 1px;
 }
 
+/* Job 998: Vacation handover… and its small form (From, To, Create, Cancel and a red status line), above Today. */
+.day-appointments .handover-open,
+.day-appointments .handover-create,
+.day-appointments .handover-cancel {
+    background: none;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--text);
+    font-size: 0.85em;
+    padding: 1px 6px;
+}
+
+.day-appointments .handover-open {
+    display: block;
+    margin: 6px auto 0;
+}
+
+.day-appointments .handover-open:hover,
+.day-appointments .handover-create:hover:not(:disabled),
+.day-appointments .handover-cancel:hover {
+    background: var(--background);
+    color: var(--accent-strong);
+}
+
+.day-appointments .handover-open:focus-visible,
+.day-appointments .handover-create:focus-visible,
+.day-appointments .handover-cancel:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 1px;
+}
+
+.day-appointments .handover-form {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 6px 0 0;
+}
+
+.day-appointments .handover-field {
+    align-items: center;
+    display: flex;
+    font-size: 0.85em;
+    gap: 6px;
+    justify-content: space-between;
+}
+
+.day-appointments .handover-buttons {
+    display: flex;
+    gap: 6px;
+    justify-content: flex-end;
+}
+
+.day-appointments .handover-status {
+    font-size: 0.85em;
+    margin: 0;
+}
+
 /* The sidebar's calendar: anchored under the bar and centred in the panel, never wider than the sidebar, so the
    scrolling sidebar gets no horizontal scrollbar. */
 .todos-region .day-appointments {
@@ -4329,6 +4406,33 @@ ul.search-pop-hits mark {
 }
 
 .pro-entry .pro-remove {
+    flex: none;
+}
+
+/* Job 992: Settings' Azure DevOps URL and token rows, laid out like the Context Pro and repository rows: the field
+   grows, Save URL and Save token are filled with the accent, Remove token keeps its size. */
+.devops-url-entry,
+.devops-token-entry {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.devops-url-entry .devops-url,
+.devops-token-entry .devops-token {
+    flex: 1 1 240px;
+    min-width: 0;
+}
+
+.devops-url-entry .devops-url-save,
+.devops-token-entry .devops-token-save {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    flex: none;
+}
+
+.devops-token-entry .devops-token-remove {
     flex: none;
 }
 

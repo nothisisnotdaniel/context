@@ -14,7 +14,7 @@ public sealed class SettingsPanelTests : IDisposable
     private const string OtherMarkerLink = "https://other.example/owa/" + Marker + "/b.ics?k=" + Marker;
     private const string Masked = "https://" + FakeHttpHandler.Host + "/…";
     private const string OtherLink = "https://other.example/owa/otherTok51/calendar.ics?k=otherTok51";
-    private const string InvalidText = "The calendar link must be an https:// or webcal:// address.";
+    private const string InvalidText = "The calendar link must be an https:// or webcal:// address. Type the link again.";
     private const string ReplaceQuestion = "Replace the calendar link? The downloaded calendar copy is deleted too.";
     private const string RemoveQuestion = "Remove the calendar link? The downloaded calendar copy is deleted too.";
 
@@ -53,7 +53,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal("Close", close.GetAttribute("aria-label"));
         Assert.Equal("Close", close.GetAttribute("title"));
         Assert.NotNull(close.QuerySelector("svg"));
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Graphs", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "Graphs", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
         IElement line = cut.Find(".calendar-link-state");
         Assert.Equal("No calendar link set.", line.TextContent);
         Assert.True(line.ClassList.Contains("grey"));
@@ -65,14 +65,14 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal(0, data.Http.Requests);
     }
 
-    // AC-3: one password field, labelled, no autocomplete, at most 2048 characters, never a value; Save link is
-    // disabled while the field is empty.
+    // AC-3: one password field, labelled, no saved passwords offered (997: autocomplete new-password), at most 2048
+    // characters, never a value; Save link is disabled while the field is empty.
     [Fact]
     public async Task Field_IsAMaskedInputWithoutAValue_SaveDisabledWhileEmpty()
     {
         // 217: without Outlook here the Outlook section has no checkbox, so (244: besides the Pasting checkbox) the link
         // field is the only input (260: besides the screenshot folder field; 280: and the repository folder field; 367: and
-        // the licence key field; 666: and the graph name field).
+        // the licence key field; 666: and the graph name field; 992: and the Azure DevOps URL and token fields).
         data.Outlook.Available = OutlookAvailability.Unsupported;
         IRenderedComponent<SettingsPanel> cut = await Show();
 
@@ -81,10 +81,11 @@ public sealed class SettingsPanelTests : IDisposable
             cut.FindAll("input"),
             i => i.GetAttribute("type") != "checkbox" && !i.ClassList.Contains("screenshot-folder-field")
                 && !i.ClassList.Contains("repository-field") && !i.ClassList.Contains("graph-name-field")
-                && !i.ClassList.Contains("pro-key"));
+                && !i.ClassList.Contains("pro-key") && !i.ClassList.Contains("devops-url")
+                && !i.ClassList.Contains("devops-token"));
         Assert.Equal("password", field.GetAttribute("type"));
         Assert.Equal("Calendar link", field.GetAttribute("aria-label"));
-        Assert.Equal("off", field.GetAttribute("autocomplete"));
+        Assert.Equal("new-password", field.GetAttribute("autocomplete"));
         Assert.Equal("2048", field.GetAttribute("maxlength"));
         Assert.False(field.HasAttribute("value"));
         Assert.Empty(cut.FindAll("button.calendar-link-save"));
@@ -415,6 +416,114 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.DoesNotContain("ellipsis", rule, StringComparison.Ordinal);
     }
 
+    // 997 AC-2, AC-7: disposing the panel (Main hides it without Close) drops the typed link.
+    [Fact]
+    public async Task Dispose_ClearsTypedLink()
+    {
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        await Type(cut, FakeHttpHandler.Link);
+        Assert.Equal(FakeHttpHandler.Link, TypedCopy(cut));
+
+        cut.Instance.Dispose();
+
+        Assert.Equal(string.Empty, TypedCopy(cut));
+        Assert.False(File.Exists(LinkPath));
+    }
+
+    // 997 AC-2, AC-3, AC-6, AC-7: while Replace is asked the field and Remove link are locked; Cancel drops the typed
+    // link, rebuilds the field empty and unlocks both; Enter in the new field then opens no dialog and writes nothing.
+    [Fact]
+    public async Task ReplaceCancel_ClearsTypedLink_LocksWhileAsked()
+    {
+        data.SaveLink(FakeHttpHandler.Link);
+        data.WriteCache(DesktopFixture.Calendar(), CacheTime);
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        await Type(cut, OtherLink);
+        string? handlerBefore = cut.Find(".calendar-link-field").GetAttribute("blazor:oninput");
+
+        await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
+
+        Assert.Equal(ReplaceQuestion, cut.Find("[role=dialog] .question").TextContent);
+        Assert.True(cut.Find(".calendar-link-field").HasAttribute("disabled"));
+        Assert.True(cut.Find("button.calendar-link-remove").HasAttribute("disabled"));
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(string.Empty, TypedCopy(cut));
+        IElement field = cut.Find(".calendar-link-field");
+        Assert.False(field.HasAttribute("disabled"));
+        Assert.False(field.HasAttribute("value"));
+        Assert.NotEqual(handlerBefore, field.GetAttribute("blazor:oninput"));
+        Assert.False(cut.Find("button.calendar-link-remove").HasAttribute("disabled"));
+        Assert.DoesNotContain("otherTok51", cut.Markup, StringComparison.Ordinal);
+
+        await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
+
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root));
+        Assert.Equal(FakeHttpHandler.Link + "\n", File.ReadAllText(LinkPath));
+    }
+
+    // 997 AC-4, AC-5, AC-7: a refused save shows the hint, rebuilds the field empty and moves the focus back to it.
+    [Fact]
+    public async Task RefusedSave_ClearsTheFieldAndFocusesIt()
+    {
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        await Type(cut, "http://outlook.example/calendar.ics");
+        string? handlerBefore = cut.Find(".calendar-link-field").GetAttribute("blazor:oninput");
+
+        await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
+
+        Bar.WaitForAssertion(() => Assert.Equal(InvalidText, Bar.Find(".main-status").TextContent), Wait);
+        Assert.EndsWith("Type the link again.", data.StatusBar.Text, StringComparison.Ordinal);
+        await cut.InvokeAsync(() => { });
+        Assert.Equal(string.Empty, TypedCopy(cut));
+        IElement field = cut.Find(".calendar-link-field");
+        Assert.False(field.HasAttribute("value"));
+        Assert.NotEqual(handlerBefore, field.GetAttribute("blazor:oninput"));
+        Assert.Equal(LinkFieldId(cut), LastFocusId());
+    }
+
+    // 997 AC-4, AC-5, AC-7: a failed save on a confirmed Replace (read-only folder) shows the hint, rebuilds the field
+    // empty and moves the focus back to it.
+    [Fact]
+    public async Task FailedSave_ClearsTheFieldAndFocusesIt()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        data.SaveLink(FakeHttpHandler.Link);
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        await Type(cut, OtherLink);
+        await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
+        Assert.Equal(ReplaceQuestion, cut.Find("[role=dialog] .question").TextContent);
+        UnixFileMode mode = File.GetUnixFileMode(data.Root);
+        File.SetUnixFileMode(data.Root, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        }
+        finally
+        {
+            File.SetUnixFileMode(data.Root, mode);
+        }
+
+        Bar.WaitForAssertion(() => Assert.Equal(
+            DesktopActions.CalendarLinkNotSavedText, Bar.Find(".main-status").TextContent), Wait);
+        Assert.EndsWith("Type the link again.", data.StatusBar.Text, StringComparison.Ordinal);
+        await cut.InvokeAsync(() => { });
+        Assert.Equal(string.Empty, TypedCopy(cut));
+        Assert.False(cut.Find(".calendar-link-field").HasAttribute("value"));
+        Assert.False(cut.Find(".calendar-link-field").HasAttribute("disabled"));
+        Assert.DoesNotContain("otherTok51", cut.Markup, StringComparison.Ordinal);
+        Assert.Equal(LinkFieldId(cut), LastFocusId());
+        Assert.Equal(FakeHttpHandler.Link + "\n", File.ReadAllText(LinkPath));
+    }
+
     // AC-1: Close reports to the parent and drops what was typed.
     [Fact]
     public async Task Close_CallsOnClose_AndDropsTheTypedLink()
@@ -485,6 +594,8 @@ public sealed class SettingsPanelTests : IDisposable
         Clean();
         await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
         Clean();
+        // 997: the cancel dropped the typed link, so it is typed again.
+        await Type(cut, OtherMarkerLink);
         await StaleClick.KeyDownAsync(cut, ".calendar-link-field", new KeyboardEventArgs { Key = "Enter" });
         await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
         Assert.Equal("Calendar link saved (https://other.example/…).", data.StatusBar.Text);
@@ -509,7 +620,7 @@ public sealed class SettingsPanelTests : IDisposable
             }
 
             Assert.Equal(
-                "Can't save the calendar link. Check that the Context folder is writable.",
+                "Can't save the calendar link. Check that the Context folder is writable. Type the link again.",
                 data.StatusBar.Text);
             Assert.Equal(OtherMarkerLink + "\n", File.ReadAllText(LinkPath));
             Clean();
@@ -901,7 +1012,8 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal(string.Empty, result.TextContent);
         Assert.Empty(group.QuerySelectorAll("input"));
         Assert.Equal(
-            ["calendar-link-field", "call-notify", "fetch-titles", "screenshot-folder-field", "repository-field", "graph-name-field", "pro-key"],
+            ["calendar-link-field", "call-notify", "fetch-titles", "screenshot-folder-field", "repository-field", "devops-enabled",
+                "devops-url", "devops-token", "graph-name-field", "pro-key"],
             cut.FindAll("input").Select(i => i.ClassName!.Split(' ')[0]).ToArray());
     }
 
@@ -1979,6 +2091,19 @@ public sealed class SettingsPanelTests : IDisposable
     private static Task Type<T>(IRenderedComponent<T> cut, string value)
         where T : IComponent =>
         StaleClick.InputAsync(cut, "input.calendar-link-field", new ChangeEventArgs { Value = value });
+
+    private static string LinkFieldId(IRenderedComponent<SettingsPanel> cut)
+    {
+        string id = cut.Instance.LinkFieldReference.Id;
+        Assert.False(string.IsNullOrEmpty(id));
+        return id;
+    }
+
+    private string? LastFocusId() =>
+        data.JsCalls().LastOrDefault(i => i.Identifier == "Blazor._internal.domWrapper.focus") is
+            { Arguments: [ElementReference target, ..] }
+            ? target.Id
+            : null;
 
     // The component's own copy of what was typed.
     private static string TypedCopy(IRenderedComponent<SettingsPanel> cut) =>
