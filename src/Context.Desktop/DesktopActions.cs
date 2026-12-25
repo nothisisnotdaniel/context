@@ -66,7 +66,8 @@ internal enum ActionReason
     DoneLogLeft,
 
     /// <summary>
-    /// A merge saved the target, but the source's last version could not be kept, so the source was not removed.
+    /// A merge saved the target, but the source was not removed: its last version could not be kept, it changed during
+    /// the merge, or it got a subpage during the merge.
     /// </summary>
     SourceKept,
 
@@ -1048,10 +1049,29 @@ internal sealed class DesktopActions
 
     /// <summary>
     /// The Failed/<see cref="ActionReason.SourceKept"/> text of a merge that saved the target, but couldn't keep the
-    /// source's last version, so the source was not removed.
+    /// source's last version, so the source was not removed; it ends with <see cref="MergeSourceKeptTail"/>.
     /// </summary>
     public static string MergeSourceKeptText(string source, string target) =>
-        $"Merged {source} into {target}, but can't keep the history of {source}, so {source} was not removed.";
+        $"Merged {source} into {target}, but can't keep the history of {source}, so {source} was not removed. "
+        + MergeSourceKeptTail(source, target);
+
+    /// <summary>
+    /// The Failed/<see cref="ActionReason.SourceKept"/> text of a merge that saved the target, but whose source changed
+    /// after it was read, so the source was not removed (job 956).
+    /// </summary>
+    public static string MergeSourceChangedText(string source, string target) =>
+        $"{source} changed during the merge, so it was not removed. " + MergeSourceKeptTail(source, target);
+
+    /// <summary>
+    /// The Failed/<see cref="ActionReason.SourceKept"/> text of a merge that saved the target, but whose source got a
+    /// subpage after the merge started, so the source was not removed (job 956).
+    /// </summary>
+    public static string MergeSourceSubpageText(string source, string target) =>
+        $"{source} got a subpage during the merge, so it was not removed. " + MergeSourceKeptTail(source, target);
+
+    // The tail of every SourceKept text: the target already holds the merged text, and the user removes the source.
+    private static string MergeSourceKeptTail(string source, string target) =>
+        $"{target} already contains the merged text; you can remove {source} by hand.";
 
     /// <summary>The Failed text of a merge whose source version couldn't be kept.</summary>
     public static string MergeKeepFailedText(string source) =>
@@ -1121,7 +1141,8 @@ internal sealed class DesktopActions
 
     /// <summary>
     /// Test hook: runs in <see cref="MergeNotes"/> right after the target was saved, before the source is read again
-    /// and kept as a version.
+    /// and kept as a version, compared with the version read at merge start and checked for new subpages; a test
+    /// edits the source or adds a subpage here to reach the SourceKept cases.
     /// </summary>
     internal Action? AfterMergeTargetSaved { get; set; }
 
@@ -1385,9 +1406,13 @@ internal sealed class DesktopActions
     /// sensitive (<see cref="MergeSensitiveText"/>, no key-store call), a source with subpages, a source that links an
     /// attachment while the notes are in different folders, a failed link round trip, a merged text over
     /// <see cref="NoteStore.MaxEditBytes"/>. Done texts: <see cref="MergedText"/>, <see cref="MergedLinksText"/>, or
-    /// <see cref="ActionReason.LinksLeft"/> with <see cref="MergeLinksLeftText"/>. When the source can't be read again
-    /// or kept as a version once more after the target was saved, the source stays on disk and the result is Failed
-    /// with <see cref="ActionReason.SourceKept"/> and <see cref="MergeSourceKeptText"/> (no delete, no link rewrite).
+    /// <see cref="ActionReason.LinksLeft"/> with <see cref="MergeLinksLeftText"/>. After the target was saved the
+    /// source is read again and kept as a version once more; the source then stays on disk and the result is Failed
+    /// with <see cref="ActionReason.SourceKept"/> in three cases: it can't be read or kept
+    /// (<see cref="MergeSourceKeptText"/>), its bytes differ from the version read at merge start
+    /// (<see cref="MergeSourceChangedText"/>, its newer text kept in the history), or it has a subpage now
+    /// (<see cref="MergeSourceSubpageText"/>). The target is never rolled back, and nothing is deleted, no link is
+    /// rewritten and the recent, pinned, outline and collapsed lists keep the source.
     /// The result's <see cref="ActionResult.Name"/> is the target's full name when done or source kept.
     /// </summary>
     public Task<ActionResult> MergeNotes(string target, string source, Confirmation? confirmed) =>
@@ -4899,17 +4924,33 @@ internal sealed class DesktopActions
 
             AfterMergeTargetSaved?.Invoke();
 
-            // A source edited after it was read keeps that text as a newer version before it goes. When that fails,
-            // the source stays on disk, so an edit made during the merge is never lost (job 615).
+            // A source edited after it was read keeps that text as a newer version. When that fails, the source stays
+            // on disk, so an edit made during the merge is never lost (job 615).
+            byte[] now;
             try
             {
-                byte[] now = BoundedFile.Read(merged.Path, NoteStore.MaxEditBytes);
+                now = BoundedFile.Read(merged.Path, NoteStore.MaxEditBytes);
                 state.HistoryStore.Keep(merged.Path, now);
             }
             catch (Exception)
             {
                 return new ActionResult(
                     ActionKind.Failed, ActionReason.SourceKept, MergeSourceKeptText(merged.Name, kept.Name), name: kept.Name);
+            }
+
+            // Job 956: a source edited during the merge stays, so the edit stays in the open note too.
+            if (!string.Equals(EditableNote.Hash(now), mergedText.Version, StringComparison.Ordinal))
+            {
+                return new ActionResult(
+                    ActionKind.Failed, ActionReason.SourceKept, MergeSourceChangedText(merged.Name, kept.Name), name: kept.Name);
+            }
+
+            // Job 956: a subpage created during the merge would go with the source's subtree, so the source stays. The
+            // small gap between this re-check and the Delete below is accepted.
+            if (notes.Descendants(merged.Name) > 0)
+            {
+                return new ActionResult(
+                    ActionKind.Failed, ActionReason.SourceKept, MergeSourceSubpageText(merged.Name, kept.Name), name: kept.Name);
             }
 
             notes.Delete(merged.Name, removeHistory: false, removeAttachments: false);

@@ -358,9 +358,14 @@ folder, over `MaxEditBytes`, a failed link round trip) write nothing; else the s
 dropped, its own links rewritten) through `SaveIfUnchanged(..., HistoryStore)`, the source removed with `Delete(...,
 removeHistory: false, removeAttachments: false)` and other notes' links rewritten as on rename (`LinksLeft` text
 `Merged <s> into <t>, but links in <k> notes couldn't be updated: ...`). After the save the source is read and kept
-again (an edit made during the merge gets a version); when that fails (job 615) the source stays on disk and nothing
-after it runs (no delete, no link rewrite): Failed `SourceKept` with `Merged <s> into <t>, but can't keep the history
-of <s>, so <s> was not removed.` and `Name` the target. The result goes to the status bar (accent on
+again (an edit made during the merge gets a version). The source then stays on disk and nothing after it runs (no
+delete, no link rewrite, no recent, pinned, outline or collapsed cleanup; the target is never rolled back) in three
+cases, each Failed `SourceKept` with `Name` the target and a text that ends with `<t> already contains the merged
+text; you can remove <s> by hand.`: the read or keep fails (job 615, `Merged <s> into <t>, but can't keep the history
+of <s>, so <s> was not removed.`), its bytes differ from the version read at merge start (job 956, `<s> changed during
+the merge, so it was not removed.`), or it has a subpage now (job 956, `<s> got a subpage during the merge, so it was
+not removed.`; the small gap between this re-check and the delete is accepted). The hash compare runs first, so a
+source both edited and given a subpage gets the changed text. The result goes to the status bar (accent on
 Done); `Main.Merged` opens the target when the source was open and reloads an open clean target. A merged note is
 recovered by creating a note with its name and opening History.
 
