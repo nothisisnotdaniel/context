@@ -7,7 +7,7 @@ public sealed class CalendarLinkActionsTests : IDisposable
 {
     private const string Masked = "https://" + FakeHttpHandler.Host + "/…";
     private const string OtherLink = "https://other.example/owa/otherTok51/calendar.ics?k=otherTok51";
-    private const string InvalidText = "The calendar link must be an https:// or webcal:// address.";
+    private const string InvalidText = "The calendar link must be an https:// or webcal:// address. Type the link again.";
 
     private static readonly DateTime CacheTime = new(2026, 10, 29, 7, 30, 0, DateTimeKind.Utc);
 
@@ -16,6 +16,18 @@ public sealed class CalendarLinkActionsTests : IDisposable
     public void Dispose() => data.Dispose();
 
     private string LinkPath => Path.Combine(data.Root, CalendarLink.FileName);
+
+    // 997 AC-5, AC-8: the refused and failed texts end with the hint; the shared texts stay as they were.
+    [Fact]
+    public void Texts_InvalidAndNotSavedEndWithTheHint_SharedTextsUnchanged()
+    {
+        Assert.EndsWith(" Type the link again.", DesktopActions.CalendarLinkInvalidText, StringComparison.Ordinal);
+        Assert.EndsWith(" Type the link again.", DesktopActions.CalendarLinkNotSavedText, StringComparison.Ordinal);
+        Assert.Equal("Not confirmed. Nothing was done.", DesktopActions.NotConfirmedText);
+        Assert.Equal(
+            "Can't remove the calendar link. Check that the Context folder is writable.",
+            DesktopActions.CalendarLinkNotRemovedText);
+    }
 
     private string CachePath => Path.Combine(data.Root, CalendarFeed.CacheFileName);
 
@@ -152,7 +164,7 @@ public sealed class CalendarLinkActionsTests : IDisposable
         ActionResult result = await ReadOnly(() => data.Actions!.SetCalendarLink(FakeHttpHandler.Link, null));
 
         Assert.Equal(ActionKind.Failed, result.Kind);
-        Assert.Equal("Can't save the calendar link. Check that the Context folder is writable.", result.Text);
+        Assert.Equal("Can't save the calendar link. Check that the Context folder is writable. Type the link again.", result.Text);
         Assert.Equal(before, FileSnapshot.Take(data.Root));
         Assert.Equal(0, state.Builds);
         AssertNoSecret(result);

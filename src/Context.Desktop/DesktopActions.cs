@@ -374,9 +374,9 @@ internal sealed class DesktopActions
 
     public const string ExportInsideText = "Export to a path outside the Context folder. Nothing was written.";
 
-    public const string CalendarLinkInvalidText = "The calendar link must be an https:// or webcal:// address.";
+    public const string CalendarLinkInvalidText = "The calendar link must be an https:// or webcal:// address. Type the link again.";
     public const string CalendarLinkNotSavedText =
-        "Can't save the calendar link. Check that the Context folder is writable.";
+        "Can't save the calendar link. Check that the Context folder is writable. Type the link again.";
     public const string CalendarLinkNotRemovedText =
         "Can't remove the calendar link. Check that the Context folder is writable.";
     public const string CalendarLinkRemovedText = "Calendar link removed.";
