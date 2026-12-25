@@ -829,6 +829,13 @@ internal sealed class DesktopActions
     /// <summary>The red line when a note is too large to seal.</summary>
     public static string TooLargeToSealText(string name) => $"{name} is larger than 5 MB. Nothing was done.";
 
+    /// <summary>Job 970: the red line when the note changed between the escape cleanup's preview and its confirmation.</summary>
+    public static string EscapesChangedText(string name) =>
+        $"{name} changed since the preview. Run Clean up old escapes again.";
+
+    /// <summary>Job 970: the red line when the cleaned text would change more than old escapes.</summary>
+    public const string EscapesInvalidText = "Can't clean up this note.";
+
     /// <summary>The red line when a note changed on disk before a change other than a save.</summary>
     public static string ChangedText(string name) => $"{name} changed on disk. Nothing was done.";
 
@@ -1320,6 +1327,19 @@ internal sealed class DesktopActions
     /// </summary>
     public Task<ActionResult> RestoreVersion(string name, string id, EditableNote opened, Confirmation? confirmed) =>
         Run(() => RestoreVersionNow(name, id, opened, confirmed));
+
+    /// <summary>
+    /// Job 970: saves <paramref name="cleaned"/>, the open note's text without the old escapes it doesn't need, over
+    /// <paramref name="opened"/>, only when the user <paramref name="confirmed"/> the preview
+    /// (<see cref="ActionReason.NotConfirmed"/>), the note's text is still <paramref name="previewed"/>
+    /// (<see cref="ActionReason.Changed"/>, <see cref="EscapesChangedText"/>) and <paramref name="cleaned"/> only removes
+    /// backslashes in front of punctuation (<see cref="OldEscapes.IsEscapeRemoval"/>, else
+    /// <see cref="ActionReason.Invalid"/>, <see cref="EscapesInvalidText"/>). A refusal writes nothing. The save goes
+    /// through the same path as <see cref="SaveNote"/> (not automatic), so the old text is kept as a version first and
+    /// line endings and BOM stay.
+    /// </summary>
+    public Task<ActionResult> CleanOldEscapes(EditableNote opened, string previewed, string cleaned, Confirmation? confirmed) =>
+        Run(() => CleanOldEscapesNow(opened, previewed, cleaned, confirmed));
 
     /// <summary>
     /// Adds a todo due <paramref name="due"/> (recurring when <paramref name="repeat"/> is set) through
@@ -3945,6 +3965,26 @@ internal sealed class DesktopActions
         }
 
         return SaveNoteNow(opened, text);
+    }
+
+    private ActionResult CleanOldEscapesNow(EditableNote opened, string previewed, string cleaned, Confirmation? confirmed)
+    {
+        if (confirmed is null)
+        {
+            return Refused(ActionReason.NotConfirmed, NotConfirmedText);
+        }
+
+        if (!string.Equals(opened.Text, previewed, StringComparison.Ordinal))
+        {
+            return Refused(ActionReason.Changed, EscapesChangedText(opened.Name));
+        }
+
+        if (!OldEscapes.IsEscapeRemoval(previewed, cleaned))
+        {
+            return Refused(ActionReason.Invalid, EscapesInvalidText);
+        }
+
+        return SaveNoteNow(opened, cleaned, auto: false);
     }
 
     private ActionResult AddMeetingTodoNow(Appointment appointment, string text)

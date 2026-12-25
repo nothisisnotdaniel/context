@@ -469,6 +469,14 @@ internal sealed class EditorInterop
     public ValueTask<double[]> SplitBoxAsync() => js.InvokeAsync<double[]>("ContextEditor.splitBox");
 
     /// <summary>
+    /// Job 970: the old escape cleanup of <paramref name="markdown"/> (the open note's text) as the bundle's JSON
+    /// answer (<c>text</c>, <c>removed</c>, <c>lines</c>, <c>capped</c>; see <see cref="EscapeCleanup"/>). Needs no
+    /// mounted editor.
+    /// </summary>
+    public ValueTask<string> OldEscapeCleanupAsync(string markdown) =>
+        js.InvokeAsync<string>("ContextEditor.oldEscapeCleanupJson", markdown);
+
+    /// <summary>
     /// Job 804: the scroll top of the middle column (<c>.current-region</c>) around <paramref name="element"/> (or the
     /// column itself), in CSS pixels; 0 when there is none. Needs no mounted editor.
     /// </summary>

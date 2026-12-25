@@ -301,13 +301,13 @@ public sealed class MainTests : IDisposable
         IReadOnlyList<IElement> items = cut.FindAll(".page-menu button");
         Assert.Equal(
             [
-                "rename", "delete", "history", "pin", "focus", "new-subpage", "move", "outline-note", "open-external", "export", "share",
+                "rename", "delete", "history", "clean-escapes", "pin", "focus", "new-subpage", "move", "outline-note", "open-external", "export", "share",
                 "mark-sensitive",
             ],
             items.Select(b => b.ClassName ?? string.Empty).ToArray());
         Assert.Equal(
             [
-                "Rename", "Delete", "History", "Pinned", "Focus mode", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
+                "Rename", "Delete", "History", "Clean up old escapes", "Pinned", "Focus mode", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
                 "Share", "Mark sensitive",
             ],
             items.Select(b => b.TextContent).ToArray());
@@ -336,7 +336,7 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Equal("Can't read Big.", cut.Find(".unreadable").TextContent), Wait);
         await OpenMenuAsync(cut);
-        Assert.Equal(11, cut.FindAll(".page-menu button").Count);
+        Assert.Equal(12, cut.FindAll(".page-menu button").Count);
     }
 
     // 134 AC-8: Rename swaps in a prefilled field; Enter or Save name renames and the editor shows the new name.
@@ -2125,12 +2125,12 @@ public sealed class MainTests : IDisposable
         // Job 584: every page here has only its title, so each offers Outline note.
         await OpenAndSettle(cut, js, "people/Anna");
         Assert.Equal(
-            ["rename", "delete", "history", "pin", "focus", "outline-note", "open-external", "export", "share", "mark-sensitive"],
+            ["rename", "delete", "history", "clean-escapes", "pin", "focus", "outline-note", "open-external", "export", "share", "mark-sensitive"],
             await MenuIdsAsync(cut));
 
         string[] full =
         [
-            "rename", "delete", "history", "pin", "focus", "new-subpage", "move", "outline-note", "open-external", "export", "share",
+            "rename", "delete", "history", "clean-escapes", "pin", "focus", "new-subpage", "move", "outline-note", "open-external", "export", "share",
             "mark-sensitive",
         ];
         await OpenAndSettle(cut, js, "people");
@@ -2427,7 +2427,7 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".links-panel p"), p => p.TextContent == "Sensitive notes have no links."), Wait);
         Assert.Empty(cut.FindAll(".note-toolbar"));
-        Assert.Equal(["rename", "delete", "history", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
+        Assert.Equal(["rename", "delete", "history", "clean-escapes", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
     }
 
     // 152 AC-14 / AC-16: Export of a subpage suggests its title as the file name.
@@ -2547,6 +2547,157 @@ public sealed class MainTests : IDisposable
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
     }
+
+    // 970 AC-1, AC-10: Clean up old escapes previews the changed lines in a dialog and writes nothing; Cancel closes it.
+    [Fact]
+    public async Task CleanEscapes_PreviewsThenCancel_WritesNothing()
+    {
+        const string Text = "# Plan\n\na \\* b\n";
+        data.WriteNote("Plan", Text);
+        EditorJs js = new EditorJs(data.Bunit, markdown: Text) { EscapeCleanup = BundleCleanup(Text) };
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+
+        await ChooseAsync(cut, "clean-escapes");
+
+        cut.WaitForAssertion(() => Assert.Equal(["3", "- a \\* b", "+ a * b"], cut.FindAll(".dialog .diff-line").Select(l => l.TextContent)), Wait);
+        Assert.Equal(
+            "Clean up old escapes in Plan? 1 lines change. The current text is kept as a version.",
+            cut.Find("[role=dialog] .question").TextContent);
+        Assert.Equal("Clean up", cut.Find("[role=dialog] button.confirm").TextContent);
+        Assert.Equal(["diff-line same grey", "diff-line removed red", "diff-line added accent"], cut.FindAll(".dialog .diff-line").Select(l => l.ClassName));
+        Assert.Equal([Text], js.Calls("ContextEditor.oldEscapeCleanupJson").Select(c => (string)c.Arguments[0]!));
+        Assert.Empty(cut.FindAll(".dialog .escape-capped"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 970 AC-2, AC-11: Clean up saves the cleaned text, keeps the old one as a version, reloads the editor and says so.
+    [Fact]
+    public async Task CleanEscapes_Confirm_SavesAndReloads()
+    {
+        const string Text = "# Plan\n\na \\* b \\_ c\n";
+        data.WriteNote("Plan", Text);
+        EditorJs js = new EditorJs(data.Bunit, markdown: Text) { EscapeCleanup = BundleCleanup(Text) };
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await ChooseAsync(cut, "clean-escapes");
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".dialog .diff-line")), Wait);
+        int mounts = js.Calls("ContextEditor.mount").Count;
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal("Cleaned up 2 escapes in Plan.", cut.Find(".main-status").TextContent), Wait);
+        Assert.Contains("accent", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal("# Plan\n\na * b _ c\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.Equal(Text, File.ReadAllText(Path.Combine(data.Root, ".history", "Plan", "20261029T090000000Z.md")));
+        Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count);
+        Assert.Equal("# Plan\n\na * b _ c\n", js.MountedText());
+    }
+
+    // 970 AC-3, AC-9: a note with nothing to clean says so in grey; no dialog opens and nothing is written.
+    [Fact]
+    public async Task CleanEscapes_NothingToClean_SaysSo()
+    {
+        const string Text = "# Plan\n\n\\# kept and `a\\*b` and &amp;\n";
+        data.WriteNote("Plan", Text);
+        EditorJs js = new EditorJs(data.Bunit, markdown: Text) { EscapeCleanup = BundleCleanup(Text) };
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+
+        await ChooseAsync(cut, "clean-escapes");
+
+        cut.WaitForAssertion(() => Assert.Equal("Nothing to clean up in Plan.", cut.Find(".main-status").TextContent), Wait);
+        Assert.Contains("grey", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
+        Assert.Empty(cut.FindAll(".dialog"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 970 AC-8, AC-10: at most 50 lines are listed, then the count of the rest; a capped answer says so in grey.
+    [Fact]
+    public async Task CleanEscapes_ManyLinesAndCapped_ShowsTheRest()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        string lines = string.Join(",", Enumerable.Range(1, 52).Select(n => $"{{\"line\":{n},\"before\":\"a \\\\* {n}\",\"after\":\"a * {n}\"}}"));
+        EditorJs js = new EditorJs(data.Bunit, markdown: "# Plan\n")
+        {
+            EscapeCleanup = "{\"text\":\"x\",\"removed\":52,\"lines\":[" + lines + "],\"capped\":true}",
+        };
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await ChooseAsync(cut, "clean-escapes");
+
+        cut.WaitForAssertion(() => Assert.Equal(150, cut.FindAll(".dialog .diff-line").Count), Wait);
+        Assert.Equal("and 2 more lines", cut.Find(".dialog .escape-more").TextContent);
+        Assert.Equal(
+            "Some escapes were not checked. Run Clean up old escapes again for the rest.",
+            cut.Find(".dialog .escape-capped").TextContent);
+        Assert.Contains("grey", cut.Find(".dialog .escape-capped").GetAttribute("class"), StringComparison.Ordinal);
+    }
+
+    // 970 AC-12: a failing or malformed bundle answer shows the fixed red line, never the exception, and writes nothing.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not json")]
+    [InlineData("{\"text\":\"x\",\"removed\":1,\"lines\":[],\"capped\":false}")]
+    [InlineData("{\"text\":\"x\",\"removed\":\"1\",\"lines\":[{\"line\":1,\"before\":\"a\",\"after\":\"b\"}],\"capped\":false}")]
+    public async Task CleanEscapes_BadAnswer_RedFixedText(string? answer)
+    {
+        const string Text = "# Plan\n\na \\* b\n";
+        data.WriteNote("Plan", Text);
+        EditorJs js = new EditorJs(data.Bunit, markdown: Text);
+        if (answer is null)
+        {
+            js.Fail("ContextEditor.oldEscapeCleanupJson", new JSException("secret-detail"));
+        }
+        else
+        {
+            js.EscapeCleanup = answer;
+        }
+
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+
+        await ChooseAsync(cut, "clean-escapes");
+
+        cut.WaitForAssertion(() => Assert.Equal("Can't check this note for old escapes.", cut.Find(".main-status").TextContent), Wait);
+        Assert.Contains("red", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
+        Assert.Empty(cut.FindAll(".dialog"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 970 AC-5: with unsaved changes the action is refused before the note is checked.
+    [Fact]
+    public async Task CleanEscapes_Dirty_SaveFirst()
+    {
+        const string Text = "# Plan\n\na \\* b\n";
+        data.WriteNote("Plan", Text);
+        EditorJs js = new EditorJs(data.Bunit, markdown: Text) { EscapeCleanup = BundleCleanup(Text) };
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+        js.EditUnsavable("typed\n");
+
+        await ChooseAsync(cut, "clean-escapes");
+
+        cut.WaitForAssertion(() => Assert.Equal("Save Plan first.", cut.Find(".main-status").TextContent), Wait);
+        Assert.Contains("red", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
+        Assert.Empty(cut.FindAll(".dialog"));
+        Assert.Empty(js.Calls("ContextEditor.oldEscapeCleanupJson"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 970: the bundle's real oldEscapeCleanupJson answer for text, from the committed editor.js.
+    private static string BundleCleanup(string text) => new EditorBundle().Call("oldEscapeCleanupJson", text);
 
     // 203 AC-7: with unsaved changes, opening another note, a mention, /today and /briefing save first; the target
     // opens with no Discard question and the file holds the edited text.
@@ -2888,7 +3039,8 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Pinned", item.TextContent);
         Assert.Equal("false", item.GetAttribute("aria-checked"));
         string[] ids = cut.FindAll(".page-menu button").Select(b => b.ClassName ?? string.Empty).ToArray();
-        Assert.Equal(Array.IndexOf(ids, "history") + 1, Array.IndexOf(ids, "pin"));
+        Assert.Equal(Array.IndexOf(ids, "history") + 1, Array.IndexOf(ids, "clean-escapes"));
+        Assert.Equal(Array.IndexOf(ids, "clean-escapes") + 1, Array.IndexOf(ids, "pin"));
         await StaleClick.FireAsync(cut, () => cut.Find(".page-menu button.pin"), e => e.ClickAsync(new MouseEventArgs()));
 
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("ul.pinned-notes button.name[title='Plan']")), Wait);
@@ -5279,7 +5431,7 @@ public sealed class MainTests : IDisposable
         await StaleClick.ClickAsync(cut, "button.today-open");
         cut.WaitForAssertion(() => Assert.Equal("Can't unlock 2026-10-29.", cut.Find(".unreadable").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".links-panel p"), p => p.TextContent == "Sensitive notes have no links."), Wait);
-        Assert.Equal(["end-day", "standup", "rename", "delete", "history", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
+        Assert.Equal(["end-day", "standup", "rename", "delete", "history", "clean-escapes", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
         int agrees = data.Keys.Agrees;
         byte[] bytes = File.ReadAllBytes(Path.Combine(data.Root, "2026-10-29.ctxs"));
 
@@ -5709,7 +5861,7 @@ public sealed class MainTests : IDisposable
         // Job 584: the new daily note is an outline note, so Outline note shows (checked).
         Assert.Equal(
             [
-                "rename", "delete", "history", "pin", "focus", "new-subpage", "move", "outline-note", "open-external", "export", "share",
+                "rename", "delete", "history", "clean-escapes", "pin", "focus", "new-subpage", "move", "outline-note", "open-external", "export", "share",
                 "mark-sensitive",
             ],
             await MenuIdsAsync(cut));
@@ -5717,7 +5869,7 @@ public sealed class MainTests : IDisposable
         await PickDate(cut, "2026-11-21");
         cut.WaitForAssertion(() => Assert.Equal("2026-11-21", cut.Find(".note-title").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".links-panel p"), p => p.TextContent == "Sensitive notes have no links."), Wait);
-        Assert.Equal(["rename", "delete", "history", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
+        Assert.Equal(["rename", "delete", "history", "clean-escapes", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
     }
 
     // 199 AC-1, 241: Today is the first icon button, then (703) Journal, Capture and Pick a day; no popover at first

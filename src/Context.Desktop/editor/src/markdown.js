@@ -435,17 +435,28 @@ function sourceRule(original, autolink) {
   };
 }
 
-const md = MarkdownIt("commonmark", { html: false, linkify: false, typographer: false });
-// Job 686: ~~text~~ is strikethrough (markdown-it's own rule, off in its commonmark preset).
-md.enable("strikethrough");
-for (const name of ["link", "autolink"]) {
-  const rule = md.inline.ruler.__rules__.find(r => r.name === name);
-  md.inline.ruler.at(name, sourceRule(rule.fn, name === "autolink"));
+// The bundle's markdown-it: CommonMark, ~~strikethrough~~, the link source rules and the tag, note-link, attachment-link
+// and mention rules. keepEscapeText: the keep_escapes core rule runs (the editor's parse); without it, escapes and
+// entities are read (the escape-reading parse of the old escape cleanup, job 970).
+function bundleMarkdownIt(keepEscapeText) {
+  const it = MarkdownIt("commonmark", { html: false, linkify: false, typographer: false });
+  // Job 686: ~~text~~ is strikethrough (markdown-it's own rule, off in its commonmark preset).
+  it.enable("strikethrough");
+  for (const name of ["link", "autolink"]) {
+    const rule = it.inline.ruler.__rules__.find(r => r.name === name);
+    it.inline.ruler.at(name, sourceRule(rule.fn, name === "autolink"));
+  }
+  it.inline.ruler.before("link", "note_link", noteLinkRule);
+  it.inline.ruler.before("link", "attachment_link", attachmentLinkRule);
+  it.inline.ruler.before("link", "tag", tagRule);
+  it.inline.ruler.before("link", "mention", mentionRule);
+  if (keepEscapeText) {
+    it.core.ruler.before("text_join", "keep_escapes", keepEscapes);
+  }
+  return it;
 }
-md.inline.ruler.before("link", "note_link", noteLinkRule);
-md.inline.ruler.before("link", "attachment_link", attachmentLinkRule);
-md.inline.ruler.before("link", "tag", tagRule);
-md.inline.ruler.before("link", "mention", mentionRule);
+
+const md = bundleMarkdownIt(true);
 
 // Job 602: task items in Logseq's keywords. "LATER" / "NOW" / "DONE": a local checkbox (NOW: in progress); "GLATER" /
 // "GNOW" / "GDONE": a global note todo. The old boxes are still read: "[ ]" / "[x]" / "[X]" a local checkbox, "{ }" /
@@ -507,8 +518,6 @@ function keepEscapes(state) {
   };
   visit(state.tokens);
 }
-
-md.core.ruler.before("text_join", "keep_escapes", keepEscapes);
 
 const tokenizer = { parse: (text, env) => listTightness(tidy(md.parse(text, env)), text) };
 
@@ -765,7 +774,7 @@ export function webHref(href) {
     && /^(?:https?|mailto):/i.test(href) && !/[\s\u0000-\u001f\u007f-\u009f]/.test(href) && !hasInvisible(href);
 }
 
-const parser = new MarkdownParser(schema, tokenizer, {
+const tokenSpec = {
   blockquote: { block: "blockquote" },
   paragraph: { block: "paragraph" },
   list_item: { block: "list_item", getAttrs: tok => tok.meta && typeof tok.meta.checked === "boolean"
@@ -795,7 +804,9 @@ const parser = new MarkdownParser(schema, tokenizer, {
   tag: { node: "tag", getAttrs: tok => ({ raw: tok.content, tag: tok.meta.tag }) },
   note_link: { node: "noteLink", getAttrs: tok => ({ raw: tok.content, target: tok.meta.target }) },
   mention: { node: "mention", getAttrs: tok => ({ raw: tok.content, name: tok.meta.name }) },
-});
+};
+
+const parser = new MarkdownParser(schema, tokenizer, tokenSpec);
 
 // Job 602: a task item is written with its Logseq keyword (a global one with "G" in front); only a carried item keeps
 // its box "[>]", which has no keyword.
@@ -1259,4 +1270,201 @@ export function isOutlineBody(markdown, name) {
   }
   const doc = parse(rest);
   return doc.childCount === 1 && doc.firstChild.type === schema.nodes.bullet_list && serialize(doc) === rest;
+}
+
+// ---- Job 970: the old escape cleanup ----
+
+/** The most candidate escapes one oldEscapeCleanupJson call checks; the rest stay and the answer says capped. */
+export const MaxEscapeChecks = 2000;
+
+// The escape-reading markdown-it: the bundle's rules without keep_escapes, so \* reads as * and &amp; as &. Its
+// escape_log rule (right before markdown-it's escape rule) records, while env.escapeLog is set, each backslash the
+// escape rule is about to read as an escape before ASCII punctuation other than |, as { block, pos } (the inline token
+// whose content holds it and its index there). Escapes in an image's alt text are parsed from another string and are
+// not recorded; code spans, autolinks, [[note links]], tags and mentions are consumed by their own rules first.
+const escMd = bundleMarkdownIt(false);
+const EscapablePunct = /^[!-\/:-@\[-`{-~]$/;
+
+escMd.inline.ruler.before("escape", "escape_log", (state, silent) => {
+  const env = state.env;
+  if (!silent && env && env.escapeLog && env.escapeBlock && state.src === env.escapeBlock.content
+    && state.src[state.pos] === "\\" && state.pos + 1 < state.posMax) {
+    const next = state.src[state.pos + 1];
+    if (next !== "|" && EscapablePunct.test(next)) {
+      env.escapeLog.push({ block: env.escapeBlock, pos: state.pos });
+    }
+  }
+  return false;
+});
+
+escMd.core.ruler.at("inline", state => {
+  for (const token of state.tokens) {
+    if (token.type === "inline") {
+      if (state.env && state.env.escapeLog) {
+        state.env.escapeBlock = token;
+      }
+      state.md.inline.parse(token.content, state.md, state.env, token.children);
+    }
+  }
+});
+
+const escTokenizer = { parse: (text, env) => listTightness(tidy(escMd.parse(text, env)), text) };
+const escParser = new MarkdownParser(schema, escTokenizer, tokenSpec);
+
+// The escape-reading parse of note text: as parse, but escapes and entities read.
+function escapesRead(markdown) {
+  const doc = escParser.parse(markdown);
+  const trailingNewline = markdown.length === 0 || markdown.endsWith("\n");
+  return trailingNewline ? doc : schema.topNodeType.create({ trailingNewline: false }, doc.content);
+}
+
+/** Test hook: the escape-reading parse of markdown as JSON (what "renders the same" compares). */
+export function escapesReadDocJson(markdown) {
+  return JSON.stringify(escapesRead(markdown).toJSON());
+}
+
+// The offset in the text of each line's start.
+function lineStarts(text) {
+  const starts = [0];
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) {
+    starts.push(i + 1);
+  }
+  return starts;
+}
+
+// The candidate escapes of markdown: the text offsets of the backslashes markdown-it reads as an escape before ASCII
+// punctuation other than |, in inline text, in source order. A recorded position is mapped back to the source through
+// the inline token's line map: each content line is its source line without the container prefix (leading spaces and
+// tabs of the content line are skipped, as markdown-it may expand a tab there). A position that does not map onto a
+// backslash in the source is dropped.
+function escapeCandidates(markdown) {
+  const env = { escapeLog: [], escapeBlock: null };
+  escMd.parse(markdown, env);
+  const starts = lineStarts(markdown);
+  const lineAt = n => markdown.slice(starts[n], n + 1 < starts.length ? starts[n + 1] - 1 : markdown.length);
+  const found = new Set();
+  for (const { block, pos } of env.escapeLog) {
+    if (!block.map) {
+      continue;
+    }
+    const content = block.content;
+    const k = content.slice(0, pos).split("\n").length - 1;
+    const contentLineStart = content.lastIndexOf("\n", pos - 1) + 1;
+    const contentLineEnd = content.indexOf("\n", pos);
+    const contentLine = content.slice(contentLineStart, contentLineEnd < 0 ? content.length : contentLineEnd);
+    const lead = contentLine.length - contentLine.replace(/^[ \t]+/, "").length;
+    const core = contentLine.slice(lead);
+    const n = block.map[0] + k;
+    if (n >= starts.length || pos - contentLineStart < lead) {
+      continue;
+    }
+    const source = lineAt(n);
+    const off = source.indexOf(core);
+    if (off < 0) {
+      continue;
+    }
+    const at = starts[n] + off + (pos - contentLineStart - lead);
+    if (markdown[at] === "\\" && markdown[at + 1] === content[pos + 1]) {
+      found.add(at);
+    }
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+// The text without the characters at the given offsets (ascending).
+function withoutAt(text, offsets) {
+  let out = "";
+  let from = 0;
+  for (const at of offsets) {
+    out += text.slice(from, at);
+    from = at + 1;
+  }
+  return out + text.slice(from);
+}
+
+// The [first, end) source lines of the top-level block of the escape-reading parse that holds each line, by line.
+function topBlockLines(markdown) {
+  const tokens = escMd.parse(markdown, {});
+  const ranges = new Map();
+  for (const token of tokens) {
+    if (token.level === 0 && token.map && token.nesting !== -1) {
+      for (let n = token.map[0]; n < token.map[1]; n++) {
+        ranges.set(n, token.map);
+      }
+    }
+  }
+  return ranges;
+}
+
+/**
+ * Job 970: removes the backslash escapes the old editor saved (before job 290) where the note doesn't need them. Each
+ * candidate (escapeCandidates) is tried in source order and removed only when the escape-reading parse of the text with
+ * it removed (and the removals kept so far) equals that parse of the original (Node.eq); at most MaxEscapeChecks are
+ * tried. A quick check first parses only the top-level block that holds the candidate: when that already differs, the
+ * escape stays without a whole-note parse. Only backslashes are removed, never another character, so entities and
+ * code stay byte for byte. Returns { text, removed, lines: [{ line, before, after }], capped } as JSON: line is
+ * 1-based, before and after the whole source line (a trailing \r dropped).
+ */
+export function oldEscapeCleanupJson(markdown) {
+  const original = escapesRead(markdown);
+  const candidates = escapeCandidates(markdown);
+  const ranges = topBlockLines(markdown);
+  const starts = lineStarts(markdown);
+  const lineOf = at => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= at) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo;
+  };
+  const removed = [];
+  // How many kept removals lie before the original offset at (removed is ascending).
+  const removedBefore = at => {
+    let count = removed.length;
+    while (count > 0 && removed[count - 1] >= at) {
+      count--;
+    }
+    return count;
+  };
+  let current = markdown;
+  let capped = false;
+  let checks = 0;
+  for (const at of candidates) {
+    if (checks >= MaxEscapeChecks) {
+      capped = true;
+      break;
+    }
+    checks++;
+    const shifted = at - removed.length;
+    const range = ranges.get(lineOf(at));
+    if (range) {
+      const from = starts[range[0]] - removedBefore(starts[range[0]]);
+      const to = range[1] < starts.length ? starts[range[1]] - removed.length : current.length;
+      const local = current.slice(from, to);
+      if (!escapesRead(withoutAt(local, [shifted - from])).eq(escapesRead(local))) {
+        continue;
+      }
+    }
+    const trial = withoutAt(current, [shifted]);
+    if (escapesRead(trial).eq(original)) {
+      removed.push(at);
+      current = trial;
+    }
+  }
+  const text = current;
+  const beforeLines = markdown.split("\n");
+  const afterLines = text.split("\n");
+  const lines = [];
+  for (let n = 0; n < beforeLines.length; n++) {
+    if (beforeLines[n] !== afterLines[n]) {
+      lines.push({ line: n + 1, before: beforeLines[n].replace(/\r$/, ""), after: afterLines[n].replace(/\r$/, "") });
+    }
+  }
+  return JSON.stringify({ text, removed: removed.length, lines, capped });
 }
