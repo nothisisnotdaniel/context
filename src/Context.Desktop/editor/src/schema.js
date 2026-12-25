@@ -1,4 +1,5 @@
-// The document schema: the CommonMark nodes, task list items, and the tag, noteLink and mention atoms.
+// The document schema: the CommonMark nodes, task list items, link definitions (job 977), and the tag, noteLink and
+// mention atoms.
 // toDOM never builds <img>, <a href> or inline styles: images are a grey text placeholder and links are plain spans.
 import { Schema } from "prosemirror-model";
 
@@ -89,6 +90,15 @@ export const schema = new Schema({
       attrs: { params: { default: "" }, fence: { default: "" } },
       parseDOM: [{ tag: "pre", preserveWhitespace: "full" }],
       toDOM() { return ["pre", ["code", 0]]; },
+    },
+    // Job 977: a reference link's definition ([ref]: url "title"), its source lines as plain, editable text: no marks
+    // and no chips, so nothing in it is a link that can be clicked. tight: no blank line followed it in the file.
+    link_definition: {
+      content: "text*",
+      group: "block",
+      marks: "",
+      attrs: { tight: { default: false } },
+      toDOM() { return ["p", { class: "link-definition" }, 0]; },
     },
     ordered_list: {
       content: "list_item+",
@@ -184,9 +194,10 @@ export const schema = new Schema({
     // Rendered without a live href: a span with the address in its title (job 918: plus the punycode host of a
     // non-ASCII http(s) host, linkTitle). Job 354: raw is the link's source as written ([text](dest) or <url>), dest
     // what stood between its parentheses, sig and inner what its text looked like when parsed or typed; the serializer
-    // writes raw back while the text is unchanged (markdown.js).
+    // writes raw back while the text is unchanged (markdown.js). Job 977: ref is the label a reference link refers to
+    // as written ([a][ref], [a][] or [a]), so a renamed one is written [text][ref].
     link: {
-      attrs: { href: {}, title: { default: null }, raw: { default: null }, dest: { default: null }, sig: { default: null }, inner: { default: null } },
+      attrs: { href: {}, title: { default: null }, raw: { default: null }, dest: { default: null }, ref: { default: null }, sig: { default: null }, inner: { default: null } },
       inclusive: false,
       toDOM(mark) { return ["span", { class: "link", title: linkTitle(mark.attrs.href) }, 0]; },
     },

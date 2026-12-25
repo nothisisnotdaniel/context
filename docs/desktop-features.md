@@ -497,12 +497,13 @@ placeholder and has the edit `caret`.
 
 ## Web links
 
-**Web links** (job 354): the `link` mark has `href, title, raw, dest, sig, inner`; `markdown.js` wraps markdown-it's
-`link`/`autolink` rules (`sourceRule`) to keep the source (`raw`), the destination as written (`dest`) and a signature
-of the link's content (`sig`); `href` is the destination unescaped but not percent-encoded. The serializer
-(`linkSources`) writes an unchanged link run as its `raw`, and a renamed one as `[<new text>](<dest as written>)`
-(`destination(href, title)` for a link without `dest`); reference links stay lossy. `webHref(href)` (1 to 2048 chars,
-`http:`, `https:` or `mailto:`, no whitespace, control or invisible char (job 897: `hasInvisible`, a mirror of
+**Web links** (job 354): the `link` mark has `href, title, raw, dest, sig, inner` (and `ref`, job 977);
+`markdown.js` wraps markdown-it's `link`/`autolink` rules (`sourceRule`) to keep the source (`raw`), the destination
+as written (`dest`) and a signature of the link's content (`sig`); `href` is the destination unescaped but not
+percent-encoded. The serializer (`linkSources`) writes an unchanged link run as its `raw`, and a renamed one as
+`[<new text>](<dest as written>)` (`destination(href, title)` for a link without `dest`); reference links keep their
+source too, and a renamed one keeps its reference (`[New][ref]`, job 977, see docs/desktop-editor.md "Reference
+links"). `webHref(href)` (1 to 2048 chars, `http:`, `https:` or `mailto:`, no whitespace, control or invisible char (job 897: `hasInvisible`, a mirror of
 `SafeText.IsInvisible` with the same Format ranges)) gates the input rule `webLinkRule` in `view.js` (on the
 closing `)`, never in code, never after `!` or `\`; the outer marks carried over), the paste (`paste.js`
 `linkedSlice`: each inline `[text](url)` of a normal paste becomes a link, a plain paste stays text) and clicks
@@ -526,7 +527,8 @@ dropped field and no message says so. http and https links are opened unchanged 
 `WebLinkActionsTests`).
 An inline link with an empty label (`[](dest)`, such as an untouched paste placeholder) stays its source text (job
 690): `sourceRule` swaps its tokens for one text token holding the exact source, so it saves back byte for byte and is
-never read as an autolink; images (`![](…)`) and reference links are not affected.
+never read as an autolink; images (`![](…)`) are not affected, and a reference link with empty text (`[][ref]`)
+stays its source text the same way (job 977).
 `markdown.js` escapes no text at all (job 290; `RoundTrip/lossless/table.md`, `escaped-pipe.md`). Core `PageTitle.cs`:
 `IPageTitleSource`, `PageTitleFetcher(handler, timeout)` (one GET, `Accept` HTML, 2xx, final URI http(s), media type
 absent/`text/html`/`application/xhtml+xml`, first `MaxBodyBytes` 256 KiB, declared charset else UTF-8, first
