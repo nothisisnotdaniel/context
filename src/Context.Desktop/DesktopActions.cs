@@ -2564,6 +2564,12 @@ internal sealed class DesktopActions
                 return Refused(ActionReason.Unreadable, string.Empty);
             }
 
+            // The read can take a while: a switch-off meanwhile adds nothing.
+            if (!await state.FlaggedMailOn())
+            {
+                return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+            }
+
             return await Run(() => AddFlaggedMailNow(mails));
         }
         catch (Exception)

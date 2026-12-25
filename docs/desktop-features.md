@@ -434,7 +434,7 @@ Outlook Inbox (only the Inbox, flag status flagged) becomes one `inbox.md` line,
 (`FlaggedMailLine.cs`, pure). On = `SettingsStore.ReadFlaggedMail()` (exactly `"flaggedMail":{"enabled":true}`;
 anything else or a broken file is off) and the Outlook setting and `Available` (`DesktopState.FlaggedMailOn`).
 Settings: under `input.mail-digest-enabled` the checkbox `input.flagged-mail-enabled` `Add flagged mail to the inbox`
-and grey `Adds sender, subject and date of each flagged Inbox mail once. Nothing is changed in Outlook.`;
+and grey `Adds sender, subject and date of each flagged Inbox mail once. Needs Read calendar from Outlook. Nothing is changed in Outlook.`;
 `DesktopActions.SetFlaggedMailEnabled(on)` (Done `Flagged mail on.`/`Flagged mail off.`, Refused
 `Outlook can't be read on this computer.` when turning on without `Available`, Failed `Can't read settings.json.
 Nothing was saved.`). `OutlookSettingView.FlaggedMailEnabled` shows the stored value.

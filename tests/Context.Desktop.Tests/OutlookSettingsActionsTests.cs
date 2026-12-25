@@ -232,7 +232,7 @@ public sealed class OutlookSettingsActionsTests : IDisposable
         Assert.Equal("Add flagged mail to the inbox", cut.Find("label.flagged-mail-line").TextContent.Trim());
         Assert.Equal("mail-digest-line", box.ParentElement!.PreviousElementSibling!.ClassName);
         Assert.Equal(
-            "Adds sender, subject and date of each flagged Inbox mail once. Nothing is changed in Outlook.",
+            "Adds sender, subject and date of each flagged Inbox mail once. Needs Read calendar from Outlook. Nothing is changed in Outlook.",
             cut.Find("p.flagged-mail-hint").TextContent.Trim());
 
         await StaleClick.ChangeAsync(cut, "input.flagged-mail-enabled", new ChangeEventArgs { Value = true });
