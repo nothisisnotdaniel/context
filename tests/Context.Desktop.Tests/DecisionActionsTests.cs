@@ -289,7 +289,9 @@ public sealed class DecisionActionsTests : IDisposable
         Assert.Equal(7, CountOf(source, "NumberWritten("));
         // 632: the automatic day's end is gone, so EndDay and WriteStandup remain.
         Assert.Equal(3, CountOf(source, "NumberDayEnd("));
-        Assert.Equal(7, CountOf(source, "Numbered("));
+        // 1002: MailNote.Numbered numbers a clashing title, not decisions (the mail body sits in a fence, which the
+        // decision parser skips).
+        Assert.Equal(7, CountOf(source, "Numbered(") - CountOf(source, "MailNote.Numbered("));
     }
 
     // 351 AC-4: a capture that numbers the inbox keeps the inbox as captured (its "!d 3 people hired" paragraph with

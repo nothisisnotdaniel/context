@@ -4871,10 +4871,28 @@ else
     }
 
     // The editor's drop: stores the dropped files next to the open note, then the editor inserts the links (unsaved).
+    // Job 1002: a drop that holds an .eml goes whole to ImportMail, which makes and opens a note of its own (the open
+    // note is not changed) or refuses with a grey line.
     private async Task AttachDropped(DroppedFiles dropped)
     {
         if (openName is not { } name)
         {
+            return;
+        }
+
+        if (dropped.Files.Any(f => f.Name.EndsWith(".eml", StringComparison.OrdinalIgnoreCase)))
+        {
+            ActionResult mail = await Actions.ImportMail(dropped);
+            if (mail.Kind == ActionKind.Done)
+            {
+                await RequestOpen(mail.Text);
+                ShowStatus(DesktopActions.MailCreatedText, "accent");
+            }
+            else
+            {
+                ShowStatus(mail.Text, mail.Kind == ActionKind.Refused ? "grey" : "red");
+            }
+
             return;
         }
 

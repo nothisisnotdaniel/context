@@ -325,6 +325,21 @@ internal sealed class DesktopActions
     public const string AttachSensitiveText = "Attachments can't be added to a sensitive note.";
     public const string TooManyFilesText = "Drop at most 10 files.";
 
+    /// <summary>Job 1002: a drop that holds an <c>.eml</c> with other files.</summary>
+    public const string MailOneFileText = "Drop one .eml file on its own. Nothing was imported.";
+
+    /// <summary>Job 1002: a dropped mail over <see cref="NoteAttachments.MaxBytes"/>.</summary>
+    public const string MailTooLargeText = "That mail is over 10 MB. Nothing was imported.";
+
+    /// <summary>Job 1002: dropped bytes that are no mail, or that can't be read.</summary>
+    public const string MailUnreadableText = "Can't read that mail. Nothing was imported.";
+
+    /// <summary>Job 1002: the top-level <c>mail</c> note is sensitive.</summary>
+    public const string MailSealedText = "The mail note is sensitive. Nothing was imported.";
+
+    /// <summary>Job 1002: the accent line after a mail note was made.</summary>
+    public const string MailCreatedText = "Created a note from the mail.";
+
     public const string ImportInsideText = "That file is already in the Context folder. Nothing changed.";
 
     /// <summary>Job 662: a folder with neither a real <c>pages/</c> nor a real <c>journals/</c> folder.</summary>
@@ -2294,6 +2309,18 @@ internal sealed class DesktopActions
     /// </summary>
     public Task<ActionResult> AttachFiles(NoteReference name, int count, IReadOnlyList<DroppedFile> files) =>
         Run(() => AttachFilesNow(name, count, files), refresh: false);
+
+    /// <summary>
+    /// Job 1002: makes a note from the one <c>.eml</c> of <paramref name="dropped"/>: <c>mail/&lt;yyyy-MM-dd&gt;
+    /// &lt;subject&gt;</c> (<see cref="MailNote.TitleFor"/>, a clash numbered by <see cref="MailNote.Numbered"/>), the
+    /// missing top-level <c>mail</c> note first, the attachments (at most <see cref="MailNote.MaxKept"/>) in
+    /// <c>mail/.attachments/</c> through <see cref="NoteAttachments.Add"/>, the text of <see cref="MailNote.Format"/>, and
+    /// the missing people pages of its mentions. Done with the note's name. Refused, writing nothing, for a drop that is
+    /// not exactly one file (<see cref="MailOneFileText"/>), a file over <see cref="NoteAttachments.MaxBytes"/>
+    /// (<see cref="MailTooLargeText"/>), bytes that are no mail (<see cref="MailUnreadableText"/>) and a sensitive
+    /// <c>mail</c> note (<see cref="MailSealedText"/>, no key-store call). The dropped bytes are only read.
+    /// </summary>
+    public Task<ActionResult> ImportMail(DroppedFiles dropped) => Run(() => ImportMailNow(dropped));
 
     /// <summary>
     /// Stores the pictures pasted into the plain note <paramref name="name"/> (job 435) with the <see cref="AttachFiles"/>
@@ -5696,7 +5723,11 @@ internal sealed class DesktopActions
         }
     }
 
-    private ActionResult OpenPersonNow(string name)
+    private ActionResult OpenPersonNow(string name) => PersonPage(name);
+
+    // The page of the person name (a full name or one person's alias), created with the person template when missing;
+    // shared by OpenPerson and ImportMail (job 1002). A sealed people note is refused with no key-store call.
+    private ActionResult PersonPage(string name)
     {
         string? person = PersonParser.NormalizeTyped(name);
         if (person is null)
@@ -5987,6 +6018,133 @@ internal sealed class DesktopActions
 
     private ActionResult AttachFilesNow(NoteReference reference, int count, IReadOnlyList<DroppedFile> files) =>
         AttachEach(reference, count, files, AttachOne);
+
+    private ActionResult ImportMailNow(DroppedFiles dropped)
+    {
+        if (dropped.Count != 1 || dropped.Files.Count != 1)
+        {
+            return Refused(ActionReason.Invalid, MailOneFileText);
+        }
+
+        DroppedFile file = dropped.Files[0];
+        if (file.Size > NoteAttachments.MaxBytes || file.Bytes is { LongLength: > NoteAttachments.MaxBytes })
+        {
+            return Refused(ActionReason.Invalid, MailTooLargeText);
+        }
+
+        MailContent? mail;
+        try
+        {
+            mail = file.Bytes is null || !file.Name.EndsWith(".eml", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : EmlParser.Parse(file.Bytes);
+        }
+        catch (Exception)
+        {
+            mail = null;
+        }
+
+        if (mail is null)
+        {
+            return Refused(ActionReason.Unreadable, MailUnreadableText);
+        }
+
+        try
+        {
+            // A sealed mail note is never opened or added to: no key is asked for and nothing is written.
+            if (notes.TryFindSensitive(MailNote.FolderName, out _))
+            {
+                return Refused(ActionReason.Locked, MailSealedText);
+            }
+
+            if (!notes.TryFind(MailNote.FolderName, out NoteInfo? folder) || folder is null)
+            {
+                try
+                {
+                    folder = notes.Create(MailNote.FolderName);
+                }
+                catch (NoteExistsException)
+                {
+                    // Created by someone else between the check and the write.
+                    if (!notes.TryFind(MailNote.FolderName, out folder) || folder is null)
+                    {
+                        return Refused(ActionReason.Locked, MailSealedText);
+                    }
+                }
+            }
+
+            string title = MailNote.TitleFor(mail, DateOnly.FromDateTime(localNow()), state.Zone);
+            NoteInfo? note = null;
+            for (int n = 1; n <= NoteAttachments.MaxClash && note is null; n++)
+            {
+                string tried = n == 1 ? title : MailNote.Numbered(title, n);
+                try
+                {
+                    note = notes.CreateChild(folder.Name, tried, string.Empty);
+                }
+                catch (NoteExistsException)
+                {
+                    // Taken: try the next number.
+                }
+            }
+
+            if (note is null)
+            {
+                return Failed(ActionReason.Exists, CreateFailedText);
+            }
+
+            List<string> kept = [];
+            List<string> notKept = [];
+            foreach (MailAttachment attachment in mail.Attachments)
+            {
+                if (kept.Count < MailNote.MaxKept && KeepAttachment(note.Reference, attachment) is { } link)
+                {
+                    kept.Add(link);
+                }
+                else
+                {
+                    notKept.Add(attachment.FileName);
+                }
+            }
+
+            IReadOnlyList<string> mentions = MailNote.Mentions(mail);
+            string text = MailNote.Format(note.Title, mail, mentions, kept, notKept, state.Zone);
+            if (notes.SaveIfUnchanged(notes.ReadForEdit(note), text, out _) != NoteSaveResult.Saved)
+            {
+                return Failed(ActionReason.WriteFailed, FailedText);
+            }
+
+            foreach (string person in mentions)
+            {
+                // A sealed people note or a shared alias leaves the mention as it is and creates no page.
+                PersonPage(person);
+            }
+
+            return new ActionResult(ActionKind.Done, ActionReason.None, note.Name);
+        }
+        catch (ArgumentException)
+        {
+            return Failed(ActionReason.Invalid, CreateFailedText);
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, CreateFailedText);
+        }
+    }
+
+    // One mail attachment stored next to the mail note: its Markdown link, or null when it is not kept.
+    private string? KeepAttachment(NoteReference note, MailAttachment attachment)
+    {
+        try
+        {
+            AttachmentAdd added = attachments.Add(note, attachment.FileName, attachment.Bytes);
+            return added.Kind == AttachmentAddKind.Added ? added.Markdown : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     private ActionResult PasteImagesNow(NoteReference reference, int count, IReadOnlyList<DroppedFile> files)
     {

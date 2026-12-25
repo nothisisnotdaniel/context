@@ -1,6 +1,6 @@
-# Desktop: editor extras, sidebar panels, Outlook, mail and update
+# Desktop: editor extras, sidebar panels, Outlook, mail, mail files and update
 
-Read this before you change review dates, the Last closed tasks panel, the attribute box, decisions or heading links in the editor, the sidebar appointments panel, meeting todos, Outlook and the Mail digest, smart paste, web links, note sources, screenshots, the command bar, the crash log or the update.
+Read this before you change review dates, the Last closed tasks panel, the attribute box, decisions or heading links in the editor, the sidebar appointments panel, meeting todos, Outlook and the Mail digest, smart paste, web links, note sources, mail files (.eml), screenshots, the command bar, the crash log or the update.
 
 ## Review dates
 
@@ -603,6 +603,38 @@ palette, switcher or action is in the way; without one the status bar says grey 
 and Outlook is off (the setting off or Outlook not `Available`, `SourcesPanel.MailNeedsOutlook`, job 932), else grey
 `This note has no source to open.`
 Tests: `NoteSourcesTests`, `SourcesPanelTests`, `MainTests.Source*`, the `.Display(` scan in `DesktopSourceTests`.
+
+## Mail files (.eml)
+
+**Mail files** (job 1002, note editor only): dropping one `.eml` on the editor makes a note of its own. Core, pure:
+`EmlParser.Parse(bytes)` gives a `MailContent` (subject, sender, To, Cc with display names only, never an address;
+the date; the body, `text/plain` before `text/html`; the attachments) or `null` for bytes with no mail header block.
+It unfolds headers, decodes RFC 2047 words, RFC 2231 file names, quoted-printable and base64 bodies and any charset
+of the code pages (else UTF-8), and walks multipart parts to depth `MaxDepth` 10 and at most `MaxParts` 100; a
+`message/rfc822` part is an attachment `<subject>.eml`, a broken base64 part is skipped. `MailHtmlText.ToText(html)`
+is a linear HTML-to-text pass (scripts, styles, `head`, `iframe`, `svg` and the like dropped with their content, no
+URL kept, entities decoded, at most one empty line in a row); the HTML is never shown. `MailNote` builds the note
+from `MailContent` alone: `TitleFor(content, fallbackDay, zone)` is `<yyyy-MM-dd> <subject>` (the day the mail was
+sent in local time, else today; the subject cleaned with `MeetingNote.Clean`, `No subject` when empty),
+`Numbered(title, n)` adds ` <n>` for a clash, `Mentions` gives the sender, To and Cc once each (at most
+`MaxMentions` 50; a name with `@`, or one `PersonParser.NormalizeTyped` refuses, is no name), and
+`Format(title, content, mentions, kept, notKept, zone)` writes `# <title>`, then `- From:` (`@[Name]` or
+`(no name)`), `- To:`, `- Cc:` (`and N more` past the cap), `- Date: yyyy-MM-dd HH:mm`, `- Subject:`,
+`- Attachments:` and `- Not kept:`, each header one line, cleaned with `SafeText.Clean` and made inert, then the body
+in a `text` fence longer than any backtick run in it, cut at 1,000,000 characters with `The body was cut.` after the
+fence. Every mail address in the text becomes `(address)`.
+`DesktopActions.ImportMail(dropped)` refuses a drop that is not exactly one file (`Drop one .eml file on its own.
+Nothing was imported.`), a file over 10 MB (`That mail is over 10 MB. Nothing was imported.`), bytes that are no mail
+(`Can't read that mail. Nothing was imported.`) and a sensitive top-level `mail` note (`The mail note is sensitive.
+Nothing was imported.`, no key asked for), each writing nothing. Otherwise it creates the missing `mail` note
+(`# mail\n`), the child `mail/<title>` (numbered 2..99 on a clash), stores at most `MaxKept` 20 attachments in
+`mail/.attachments/` through `NoteAttachments.Add` (the rest, and every unsupported type, listed under `- Not kept:`),
+saves the text and creates the missing people pages the way `OpenPerson` does (an existing page or alias is reused; a
+sensitive `people` note leaves the mentions and makes no page). The dropped bytes are only read. In `Main.razor`
+`AttachDropped` sends any drop that holds an `.eml` to `ImportMail` and every other drop to `AttachFiles` as before;
+on Done the new note opens (the open note, sensitive or not, is not changed) and the status bar shows accent
+`Created a note from the mail.`, a refusal is grey. Tests: `EmlParserTests`, `MailHtmlTextTests`, `MailNoteTests`,
+`MailImportActionsTests`, `MainTests.DropEml*`.
 
 ## Screenshots into the inbox
 
