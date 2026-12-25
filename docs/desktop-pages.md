@@ -401,9 +401,11 @@ that follows a link), and a link's target, taken relative to the link's folder a
 or another share never reaches it. After 40 links, for a target that is not allowed or when a read fails it gives
 `null`, and the image is skipped unread (it still counts in `<m>`). The last part is never resolved. The resolved
 path is read through `NoteStore.ReadImportImage` (the `ReadImport` rules with the 10 MB `NoteAttachments.MaxBytes`:
-missing, a directory, length 0 (empty, FIFO, device) never opened, larger refused; opened through `RegularFile.Open`,
-no-follow with the handle checked, so a file link or a file swapped for anything but a regular file after the checks
-is refused) and only when `Sniff` gives an image; then `NoteAttachments.Add` stores it (`CleanName`, clash `-2`..).
+a file link on the last part is found first by reading it only (`LinkTarget`, never a call that stats its target)
+and refused; missing, a directory, length 0 (empty, FIFO, device) never opened, larger refused; opened through
+`RegularFile.Open`, no-follow with the handle checked, so a file swapped for anything but a regular file after the
+checks is refused; a file another process holds under an exclusive lock can't be read, as before) and only when
+`Sniff` gives an image; then `NoteAttachments.Add` stores it (`CleanName`, clash `-2`..).
 One import (one `ImportNote` call) reads at most `NoteStore.MaxImportTotalBytes` (200 MiB) of images, in order
 (`ImportBudget`): a file whose length would take the total over it is skipped without being read, later files that
 fit are still copied, and a file that is read counts in full even when `Sniff` or `Add` then rejects it. `ImportImages.Rewrite` replaces only those

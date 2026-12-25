@@ -19,12 +19,13 @@ internal sealed class NotRegularFileException : IOException
 /// <summary>
 /// The one open for the log and lock files (job 920): <c>.logs/update.log</c>, the crash <c>session</c> file,
 /// <c>.desktop/running.lock</c> and <c>.todos.lock</c>, and for the import reads (job 927): the source file, its images
-/// and the LogSeq pages and assets (<c>NoteStore.ReadImport</c>, <c>NoteStore.ReadImportImage</c>). Off Windows it opens with libc <c>open</c> and
-/// <c>O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC</c> (never <c>O_TRUNC</c>), so a link is refused and a FIFO or
-/// device never blocks, then checks on that open descriptor that it is a regular file and refuses anything else with
-/// <see cref="NotRegularFileException"/> (the descriptor is closed first). It then takes the share lock .NET's own open
-/// would take (<c>flock</c>; <see cref="FileShare.None"/> is exclusive), so a held lock still fails with a plain
-/// <see cref="IOException"/>. On Windows it opens through .NET and refuses a reparse point, a folder or a device.
+/// and the LogSeq pages and assets (<c>NoteStore.ReadImport</c>, <c>NoteStore.ReadImportImage</c>). Off Windows it
+/// opens with libc <c>open</c> and <c>O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC</c> (never <c>O_TRUNC</c>), so a
+/// link is refused and a FIFO or device never blocks, then checks on that open descriptor that it is a regular file
+/// and refuses anything else with <see cref="NotRegularFileException"/> (the descriptor is closed first). It then takes
+/// the share lock .NET's own open would take (<c>flock</c>; <see cref="FileShare.None"/> is exclusive), so a held lock
+/// still fails with a plain <see cref="IOException"/>. On Windows it opens through .NET and refuses a reparse point, a
+/// folder or a device.
 /// </summary>
 internal static class RegularFile
 {

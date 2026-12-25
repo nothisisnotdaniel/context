@@ -126,6 +126,57 @@ public sealed class ImportReadTests : IDisposable
         }
     }
 
+    // AC-1, AC-5: a dangling file link to a network-mount path is refused as a link by reading it only.
+    [Fact]
+    public void ReadImportImage_DanglingFileLinkToANetworkMount_Special()
+    {
+        string link = Path.Combine(parent, "pic.png");
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        File.CreateSymbolicLink(link, "/net/ctxtest-host/share/pic.png");
+
+        Assert.Throws<SpecialImportFileException>(() => NoteStore.ReadImportImage(link));
+        Assert.Throws<SpecialImportFileException>(() => NoteStore.ReadImportImage(link, new ImportBudget(100)));
+        Assert.Throws<SpecialImportFileException>(() => NoteStore.ReadImport(link));
+    }
+
+    // AC-5: a file link is refused before its target is looked at: a link to a folder (whose stat would say missing)
+    // or to a file over the cap (whose stat would say too large) is a special file too.
+    [Fact]
+    public void ReadImportImage_LinkToAFolderOrALargeFile_SpecialNotTheTargetsAnswer()
+    {
+        string folder = Path.Combine(parent, "folder");
+        Directory.CreateDirectory(folder);
+        string large = Path.Combine(parent, "large.png");
+        File.WriteAllBytes(large, new byte[NoteAttachments.MaxBytes + 1]);
+        string toFolder = Path.Combine(parent, "to-folder.png");
+        string toLarge = Path.Combine(parent, "to-large.png");
+        try
+        {
+            File.CreateSymbolicLink(toFolder, folder);
+            File.CreateSymbolicLink(toLarge, large);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        Assert.Throws<SpecialImportFileException>(() => NoteStore.ReadImportImage(toFolder));
+        Assert.Throws<SpecialImportFileException>(() => NoteStore.ReadImportImage(toLarge));
+        Assert.Throws<InvalidDataException>(() => NoteStore.ReadImportImage(large));
+    }
+
+    // AC-4: a missing file is still FileNotFoundException after the link check.
+    [Fact]
+    public void ReadImportImage_Missing_NotFound()
+    {
+        Assert.Throws<FileNotFoundException>(() => NoteStore.ReadImportImage(Path.Combine(parent, "none.png")));
+        Assert.Throws<FileNotFoundException>(() => NoteStore.ReadImportImage(Path.Combine(parent, "no", "none.png")));
+    }
+
     // AC-7: a path that is no full path is refused.
     [Fact]
     public void Resolve_NotFull_IsNull()

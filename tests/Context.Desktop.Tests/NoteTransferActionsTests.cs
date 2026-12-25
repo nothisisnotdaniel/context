@@ -829,6 +829,27 @@ public sealed class NoteTransferActionsTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(data.Root, NoteAttachments.FolderName)));
     }
 
+    // 927 AC-1, AC-5: an image destination that is a dangling file link to a network-mount path is refused as a link,
+    // its target never stat'ed; it is not copied and still counts.
+    [Fact]
+    public async Task ImportNote_ImageIsADanglingFileLinkToANetworkMount_NotCopied()
+    {
+        if (OperatingSystem.IsWindows() || !TryFileLink(data.Outside("pic.png"), "/net/ctxtest-host/share/pic.png"))
+        {
+            return;
+        }
+
+        byte[] bytes = Encoding.UTF8.GetBytes("![p](pic.png)\n");
+        string source = Source("Plan.md", bytes);
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ImportNote(source, null);
+
+        Assert.Equal("Imported Plan." + Hint + source + " Copied 0 of 1 images.", result.Text);
+        Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(data.Root, "Plan.md")));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, NoteAttachments.FolderName)));
+    }
+
     // 927 AC-1, AC-8: an image under a folder link to a network-mount path is skipped and never read (the link is
     // dangling: nothing ever touches its target); it still counts.
     [Fact]

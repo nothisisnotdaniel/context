@@ -533,11 +533,11 @@ internal static class LogseqImport
 
     private static LogseqImportPlan Refused(string graph, LogseqRefusal refusal) => new(graph, refusal, [], [], []);
 
-    // A folder that exists and is no link.
+    // A folder that exists and is no link (the link check first, job 927: Exists stats a link's target).
     private static bool IsRealFolder(string path)
     {
         DirectoryInfo info = new DirectoryInfo(path);
-        return info.Exists && !NoteStore.IsLink(info);
+        return !NoteStore.IsLink(info) && info.Exists;
     }
 
     // The text of a page or journal file without its BOM, or null and why. An empty file is an empty page (it is never

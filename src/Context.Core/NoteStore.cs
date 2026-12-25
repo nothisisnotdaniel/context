@@ -1536,7 +1536,25 @@ internal sealed class NoteStore
             throw new IOException("Not a regular file.");
         }
 
+        // A link on the last part is found by reading it only (readlink), before any FileInfo property: those stat a
+        // link's target, which could reach a network mount the checks never approved. One that can't be read goes on
+        // to the checks below, which then find no entry.
         FileInfo info = new FileInfo(path);
+        string? linkTarget;
+        try
+        {
+            linkTarget = info.LinkTarget;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            linkTarget = null;
+        }
+
+        if (linkTarget is not null)
+        {
+            throw new SpecialImportFileException();
+        }
+
         if (!info.Exists)
         {
             throw new FileNotFoundException("No such file.");
@@ -1555,7 +1573,7 @@ internal sealed class NoteStore
         FileStream stream;
         try
         {
-            stream = RegularFile.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read, null);
+            stream = RegularFile.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, null);
         }
         catch (NotRegularFileException)
         {
@@ -1809,11 +1827,12 @@ internal sealed class NoteStore
     }
 
     // True for a symbolic link, a junction or any other reparse point; one that can't be checked counts as a link.
+    // The link is read first (readlink, job 927): Attributes stats a link's target when it is not cached yet.
     internal static bool IsLink(FileSystemInfo info)
     {
         try
         {
-            return (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LinkTarget is not null;
+            return info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
