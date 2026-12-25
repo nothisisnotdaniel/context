@@ -865,7 +865,10 @@
         }
     }
 
-    // A row's value field changed: that row gets the new value (trimmed, whitespace runs as one space).
+    // A row's value field changed: that row gets the new value (trimmed, whitespace runs as one space). A value that
+    // equals the shown one (NoteName of the raw value, cleaned the same way) keeps the row's raw value, so a control or
+    // invisible character shown as the placeholder is never written back; when every row then stays as read, nothing is
+    // sent and the dirty state, the pause and the rows stay as they are.
     private Task ChangeAttribute(int index, ChangeEventArgs e)
     {
         if (index < 0 || index >= attributeRows.Count)
@@ -873,9 +876,20 @@
             return Task.CompletedTask;
         }
 
+        string raw = attributeRows[index].Value;
         string value = AttributeValue(e.Value?.ToString());
+        if (string.Equals(value, AttributeValue(DesktopText.NoteName(raw)), StringComparison.Ordinal))
+        {
+            value = raw;
+        }
+
         List<(int Line, string Key, string Value)> edits = Unchanged();
         edits[index] = (index, attributeRows[index].Key, value);
+        if (edits.SequenceEqual(Unchanged()))
+        {
+            return Task.CompletedTask;
+        }
+
         return ApplyAttributesAsync(edits);
     }
 
