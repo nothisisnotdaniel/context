@@ -47,6 +47,10 @@ public sealed class MailDigestPanelTests : IDisposable
             Assert.Single(cut.FindAll(".mail-digest-panel"));
             Assert.Empty(cut.FindAll(".mail-digest-loading"));
         }, Wait);
+        // 949: the snapshot's own Outlook day read holds the in-flight tracker until it ends; wait for it and its
+        // follow-up refresh, so Read mail is enabled again before a test clicks it.
+        await data.State!.OutlookSettled().WaitAsync(Wait);
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("button.read-mail[disabled]")), Wait);
         return cut;
     }
 
@@ -207,6 +211,61 @@ public sealed class MailDigestPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal("Can't read Outlook (timed out).", cut.Find(".mail-digest-status").TextContent), Wait);
         Assert.Contains("red", cut.Find(".mail-digest-status").ClassList);
         Assert.Empty(cut.FindAll(".digest-row"));
+    }
+
+    // 949 AC-2, AC-4: after a timed-out read, Read mail stays disabled with the timed-out line while the call still runs,
+    // and is enabled again once it ends; the source is asked once.
+    [Fact]
+    public async Task ReadMail_TimedOut_StaysDisabledUntilTheCallEnds()
+    {
+        TurnOn();
+        data.OutlookTimeout = TimeSpan.FromMilliseconds(100);
+        data.Outlook.Mails.Add(Mail("Please send it."));
+        IRenderedComponent<Main> cut = await Open();
+        data.Outlook.Block();
+
+        await ReadMail(cut);
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal("Can't read Outlook (timed out).", cut.Find(".mail-digest-status").TextContent);
+            Assert.True(cut.Find("button.read-mail").HasAttribute("disabled"));
+        }, Wait);
+        Assert.True(data.State!.OutlookBusy);
+        Assert.Equal(1, data.Outlook.MailCalls);
+
+        data.Outlook.Release();
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.read-mail").HasAttribute("disabled")), Wait);
+        Assert.False(data.State.OutlookBusy);
+        Assert.Equal(1, data.Outlook.MailCalls);
+    }
+
+    // 949: while a day read (not a mail read) hangs, Read mail is disabled with the timed-out mail line and reads
+    // nothing; the read's end enables it again.
+    [Fact]
+    public async Task ReadMail_DayReadHanging_DisabledWithTheTimedOutLine()
+    {
+        TurnOn();
+        IRenderedComponent<Main> cut = await Open();
+        data.Outlook.BlockAppointments();
+        data.State!.ForgetOutlook(false);
+        await data.State.Refresh().WaitAsync(Wait);
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal("Can't read Outlook (timed out).", cut.Find(".mail-digest-status").TextContent);
+            Assert.Contains("red", cut.Find(".mail-digest-status").ClassList);
+            Assert.True(cut.Find("button.read-mail").HasAttribute("disabled"));
+        }, Wait);
+        Assert.Equal(0, data.Outlook.MailCalls);
+
+        data.Outlook.Release();
+        cut.WaitForAssertion(() =>
+        {
+            Assert.False(cut.Find("button.read-mail").HasAttribute("disabled"));
+            Assert.Empty(cut.FindAll(".mail-digest-status"));
+        }, Wait);
+        Assert.Equal(0, data.Outlook.MailCalls);
     }
 
     // AC-6: a read with nothing to suggest says so.

@@ -390,7 +390,14 @@ anything else or a broken file is off) and `Available`; off asks the source noth
 day's appointments (one `OutlookCall` with its start time under `outlookGate`; a running call is shared,
 a finished one kept `OutlookCacheAge` = 5 min by the UTC clock), waits at most `OutlookTimeout` (10 s, ctor
 parameter) and maps the result to `OutlookStatus` (`Off`, `Ok`, `NotRunning`, `Denied`, `Failed` incl. a throwing
-call, `TimedOut`). Outlook's appointments join the feed's through `CurrentView.Build(..., extra)` /
+call, `TimedOut`). Job 949: at most one tracked Outlook call runs at a time (`outlookInFlight`, cleared when the
+call itself ends, not at the timeout; `OutlookBusy`): while one runs, a read of another day, `MailDigest` and a
+journal history read give `TimedOut` at once and start no thread, a read of the same day joins the running call,
+and `ForgetOutlook` keeps the tracker. `OpenMail` stays outside it. The end of a tracked call refreshes the state
+once (`RefreshAfterOutlook`, only after a first refresh; `OutlookSettled()` waits for it in tests). The snapshot
+never waits for Outlook: `Build` and the meeting hints use `CachedOutlookDay`, which starts a missing or stale day
+read and shows the finished result, else the day's last finished read kept while a newer one runs, else `TimedOut`.
+Outlook's appointments join the feed's through `CurrentView.Build(..., extra)` /
 `CalendarStore.Day(d, extra)` in the snapshot, `DayAppointments` and `AppointmentPage`; `DayAppointmentsPanel`
 shows `p.outlook-status` (`OutlookStatusLine`: grey `Outlook isn't running. Start it to see its
 appointments.`, red `Can't read Outlook (access denied).`/`(error).`/`(timed out).`); it is the last Outlook panel in
@@ -425,7 +432,8 @@ has the checkbox `input.mail-digest-enabled` `Suggest todos from Outlook mail` u
 (`DesktopActions.SetMailDigestEnabled`, Done `Mail suggestions on.`/`off.`, Refused without `Available`).
 `MailDigestPanel` (`Page.MailDigest`, palette `/digest`): grey `Turn on mail suggestions in Settings.` when off;
 else `button.read-mail` `Read mail` is the only thing that reads (`DesktopState.MailDigest()`: 7 days, 200 mails,
-`OutlookTimeout`, never cached, never on open or on a state change), `Reading mail…` meanwhile, then
+`OutlookTimeout`, never cached, never on open or on a state change), `Reading mail…` meanwhile; while a tracked
+Outlook call still runs (`OutlookBusy`, job 949) the button is disabled under the red timed-out mail line, then
 `OutlookStatusLine.MailText` (NotRunning `Outlook isn't running. Start it to see its mail.`) or rows
 `li.digest-row` (kind, text as one line, grey `Sender · yyyy-MM-dd HH:mm`, `button.digest-accept`/`.digest-dismiss`;
 focus moves to the next row's Accept). `DesktopActions.AcceptSuggestion`: Todo `AddTodo(text, today)`, FollowUp

@@ -37,3 +37,5 @@ with a Windows device name such as `con.md` or `con.ics` (`DeviceNames.IsDeviceP
 Outlook in the journal needs consent read from the bound settings file
 (`JournalDirectory.ReadOutlook`, `SettingsStore.ReadOutlook(FileStream)`); turning Outlook off
 (`DesktopState.ForgetOutlook`) also stops an open journal's queued and later Outlook reads (`OutlookReadKind.Off`).
+A journal history read shares the one in-flight Outlook tracker (job 949): while another tracked Outlook call
+runs, it gives `TimedOut` at once and asks Outlook nothing.

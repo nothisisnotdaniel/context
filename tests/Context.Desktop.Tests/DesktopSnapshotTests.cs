@@ -2,6 +2,9 @@ namespace Context.Tests;
 
 public sealed class DesktopSnapshotTests
 {
+    // 949: the bound of every wait on the state's reported Outlook results in this class.
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+
     // The raw text never leaks through formatting.
     [Fact]
     public void ToString_OnlyTypeName()
@@ -112,8 +115,14 @@ public sealed class DesktopSnapshotTests
         TodoItem gone = store.Add(
             "Gone", DesktopFixture.Today, null, null, MeetingLink.For(MeetingCalendar.At("Review", start.AddHours(1), "outlook:abc")));
 
-        DesktopSnapshot snapshot = await data.RefreshAsync();
+        // 949: the first snapshot never waits for Outlook, so it hints nothing; the follow-up refreshes read the days.
+        data.Outlook.BlockAppointments();
+        DesktopSnapshot first = await data.RefreshAsync();
+        data.Outlook.Release();
+        await data.State!.OutlookSettled().WaitAsync(Wait);
+        DesktopSnapshot snapshot = data.State.Snapshot!;
 
+        Assert.Empty(first.MeetingHints);
         Assert.Equal(hinted ? [gone.Id] : [], snapshot.MeetingHints.ToArray());
         Assert.DoesNotContain(exists.Id, snapshot.MeetingHints);
     }
