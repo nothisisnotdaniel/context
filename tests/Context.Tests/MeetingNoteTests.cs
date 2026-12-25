@@ -772,6 +772,18 @@ public sealed class MeetingNoteTests : IDisposable
     private static NoteTopic Topic(string note, int line, string person, string text) =>
         new(note, line, person, text, "next: @[" + person + "] " + text);
 
+    // 957 AC-2: a topic from a note named "Plan [draft]" links it in the escaped form; one with "#" stays plain.
+    [Fact]
+    public void TopicsSection_BracketName_EscapedLink()
+    {
+        string text = MeetingNote.TopicsSection([Topic("Plan [draft]", 1, "Bob", "x"), Topic("A [x] #b", 2, "Bob", "y")]);
+
+        Assert.Equal(
+            "\n## Topics\n\n- @[Bob]: x (from [[Plan \\[draft\\]]])\n- @[Bob]: y (from A [x] #b)\n",
+            text);
+        Assert.Equal(["Plan [draft]"], NoteLinkParser.Parse(text));
+    }
+
     // 253 AC-6: the topics section sits before "## From last time", in the stated format.
     [Fact]
     public void Ensure_Topics_SectionBeforeCarryOver()

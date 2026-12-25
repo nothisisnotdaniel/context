@@ -283,8 +283,10 @@ function mentionRule(state, silent) {
   return true;
 }
 
-// [[Note]], as in NoteLinkParser: text with no '[' up to the first ']' on the line, then "]]", not running into a code
-// span; never after '#' or '@'.
+// [[Note]], as in NoteLinkParser: text with no unescaped '[' up to the first unescaped ']' on the line, then "]]", not
+// running into a code span; never after '#' or '@'. Inside it \[, \] and \\ are escapes for [, ] and \ (job 957,
+// C#'s NoteLinkText); every other backslash is literal. meta.target is the trimmed text decoded (unescapeNoteLink),
+// content the link as written, so it serializes back byte for byte.
 function noteLinkRule(state, silent) {
   const src = state.src;
   const pos = state.pos;
@@ -294,12 +296,16 @@ function noteLinkRule(state, silent) {
   }
   let close = pos + 2;
   while (close < max && src[close] !== "]" && src[close] !== "[" && src[close] !== "\n") {
+    if (src[close] === "\\" && close + 1 < max && isNoteLinkEscapable(src[close + 1])) {
+      close += 2;
+      continue;
+    }
     close++;
   }
   if (close + 1 >= max || src[close] !== "]" || src[close + 1] !== "]" || runsIntoCode(src, pos + 2, close)) {
     return false;
   }
-  const target = src.slice(pos + 2, close).trim();
+  const target = unescapeNoteLink(src.slice(pos + 2, close).trim());
   if (target.length === 0 || target.length > MaxTargetLength) {
     return false;
   }
@@ -310,6 +316,34 @@ function noteLinkRule(state, silent) {
   }
   state.pos = close + 2;
   return true;
+}
+
+// True for a character that may follow a backslash as a note link escape: '[', ']' or '\'.
+function isNoteLinkEscapable(c) { return c === "[" || c === "]" || c === "\\"; }
+
+/** C#'s NoteLinkText.Unescape: \[, \] and \\ become [, ] and \; every other backslash stays literal. */
+export function unescapeNoteLink(written) {
+  let out = "";
+  for (let i = 0; i < written.length; i++) {
+    if (written[i] === "\\" && i + 1 < written.length && isNoteLinkEscapable(written[i + 1])) {
+      out += written[i + 1];
+      i++;
+      continue;
+    }
+    out += written[i];
+  }
+  return out;
+}
+
+/**
+ * C#'s NoteLinkText.Escape: a note name as written inside [[..]]. Unchanged when it has no '[' or ']' (so such links are
+ * written as before, byte for byte), else with \ as \\, [ as \[ and ] as \].
+ */
+export function escapeNoteLinkName(name) {
+  if (!name.includes("[") && !name.includes("]")) {
+    return name;
+  }
+  return name.replace(/[\\[\]]/g, "\\$&");
 }
 
 // An alt text of file-name characters only, written without escapes (no markup can start in it).

@@ -10,16 +10,19 @@ namespace Context;
 internal static class NoteLinkRewriter
 {
     // Characters a new title can't have when links have to be rewritten: they change how a link parses or resolves.
-    private static readonly char[] UnsafeTitleChars = ['#', '|', '[', ']', '`'];
+    // '[' and ']' are written escaped (NoteLinkText.Escape), so they are safe.
+    private static readonly char[] UnsafeTitleChars = ['#', '|', '`'];
 
     /// <summary>
     /// <paramref name="text"/> with every link to <paramref name="oldName"/> or one of its subpages pointing at
     /// <paramref name="newName"/> instead, or the same instance when no link changes (also when both names are equal
-    /// ignoring case). A link (<see cref="NoteLinkParser.FindSpans"/>) changes when the text before its first <c>|</c>
-    /// resolves through <paramref name="before"/>'s <see cref="NameLookup.ResolveLink"/> (the whole text first) to
-    /// <paramref name="oldName"/> or a name starting with <c>&lt;oldName&gt;/</c>. Only the note part's characters are
-    /// replaced, with the new full name (<c>Old/Child</c> becomes <c>New/Child</c>); a written trailing <c>.md</c>, the
-    /// <c>#heading</c>, the <c>|alias</c> and every other character stay as they were.
+    /// ignoring case). A link (<see cref="NoteLinkParser.FindSpans"/>) changes when the text before its first <c>|</c>,
+    /// decoded (<see cref="NoteLinkText.Unescape"/>), resolves through <paramref name="before"/>'s
+    /// <see cref="NameLookup.ResolveLink"/> (the whole text first) to <paramref name="oldName"/> or a name starting
+    /// with <c>&lt;oldName&gt;/</c>. Only the note part's written characters are replaced, with the new full name
+    /// written by <see cref="NoteLinkText.Escape"/> (<c>Old/Child</c> becomes <c>New/Child</c>, <c>Plan [draft]</c>
+    /// becomes <c>Plan \[draft\]</c>); a written trailing <c>.md</c>, the <c>#heading</c>, the <c>|alias</c> and every
+    /// other character stay as they were.
     /// </summary>
     public static string Rewrite(string text, NameLookup before, string oldName, string newName) =>
         Apply(text, before, oldName, newName, null, out _);
@@ -28,7 +31,7 @@ internal static class NoteLinkRewriter
     /// Like <see cref="Rewrite"/>, then checks the result: every link still parses as the same link in the same place,
     /// and every rewritten one resolves through <paramref name="after"/> (the names after the rename) to its expected
     /// new name with the same heading. Also false when a link would change and the new title (the last segment of
-    /// <paramref name="newName"/>) holds <c>#</c>, <c>|</c>, <c>[</c>, <c>]</c> or a backtick. On false,
+    /// <paramref name="newName"/>) holds <c>#</c>, <c>|</c> or a backtick. On false,
     /// <paramref name="rewritten"/> is <paramref name="text"/> and nothing may be written.
     /// </summary>
     public static bool TryRewrite(
@@ -68,7 +71,7 @@ internal static class NoteLinkRewriter
                     return false;
                 }
 
-                NoteLinkTarget? resolved = after.ResolveLink(NotePart(now.Target));
+                NoteLinkTarget? resolved = after.ResolveLink(NoteLinkText.Unescape(NotePart(now.Target)));
                 if (resolved is null
                     || !string.Equals(resolved.Note, want.Note, StringComparison.Ordinal)
                     || !string.Equals(resolved.Heading, want.Heading, StringComparison.Ordinal))
@@ -142,9 +145,10 @@ internal static class NoteLinkRewriter
             }
 
             builder ??= new StringBuilder(text.Length + 64);
-            builder.Append(text, copied, span.Offset - copied).Append(change.Name);
+            string written = NoteLinkText.Escape(change.Name);
+            builder.Append(text, copied, span.Offset - copied).Append(written);
             copied = span.Offset + change.Length;
-            expected?.Add(new Expected(i, change.Name + span.Target[change.Length..], change.Name, change.Heading));
+            expected?.Add(new Expected(i, written + span.Target[change.Length..], change.Name, change.Heading));
         }
 
         if (builder is null)
@@ -156,27 +160,29 @@ internal static class NoteLinkRewriter
         return builder.ToString();
     }
 
-    // How a link's target changes: the first `length` characters (the note part as written, without a written
-    // trailing .md) become `name`; null when the link doesn't name the renamed note or one of its subpages.
+    // How a link's target changes: the first `length` characters of the written target (the note part as written,
+    // without a written trailing .md) become `name` (escaped); null when the link doesn't name the renamed note or one
+    // of its subpages. '#', '|' and ".md" are never escaped, so they are found in the written text.
     private static Change? Replacement(string target, NameLookup before, string oldName, string newName)
     {
         // The target is trimmed, so the note part starts at 0.
-        string part = NotePart(target);
+        string writtenPart = NotePart(target);
+        string part = NoteLinkText.Unescape(writtenPart);
         if (part.Length == 0 || before.ResolveLink(part) is not { } resolved
             || Moved(resolved.Note, oldName, newName) is not { } name)
         {
             return null;
         }
 
-        string written = part;
+        string written = writtenPart;
         if (before.Resolve(part) is null)
         {
             // Resolved through the note part before the first '#' (ResolveLink's second step).
-            written = part[..part.IndexOf('#', StringComparison.Ordinal)].TrimEnd();
+            written = writtenPart[..writtenPart.IndexOf('#', StringComparison.Ordinal)].TrimEnd();
         }
 
         int length = written.Length;
-        if (before.Match(written) is null)
+        if (before.Match(NoteLinkText.Unescape(written)) is null)
         {
             // Resolve matched it without one trailing .md: that .md stays as written.
             length -= 3;

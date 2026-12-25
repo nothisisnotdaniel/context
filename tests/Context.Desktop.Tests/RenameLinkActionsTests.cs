@@ -244,7 +244,6 @@ public sealed class RenameLinkActionsTests : IDisposable
     [Theory]
     [InlineData("Pro#ject")]
     [InlineData("Pro`ject")]
-    [InlineData("Pro[ject")]
     public async Task RenameNote_LinksCantBeWritten_RefusedAndNothingWritten(string title)
     {
         WriteLinkedNotes();
@@ -256,6 +255,21 @@ public sealed class RenameLinkActionsTests : IDisposable
         Assert.Equal((ActionKind.Refused, ActionReason.Invalid), (result.Kind, result.Reason));
         Assert.Equal($"Links to Plan can't be written with the name {title}. Nothing was renamed.", result.Text);
         Assert.Equal(before, Files());
+    }
+
+    // Job 957 AC-3: a title with "[" renames, and the links are written escaped ("[[Pro\[ject]]").
+    [Fact]
+    public async Task RenameNote_BracketTitle_LinksWrittenEscaped()
+    {
+        WriteLinkedNotes();
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.RenameNote("Plan", "Pro[ject", new Confirmation());
+
+        Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
+        Assert.Equal("Pro[ject", result.Name);
+        Assert.Equal("see [[Pro\\[ject]] and [[Other]]\n", Read("A.md"));
+        Assert.Equal("\uFEFFsee [[ Pro\\[ject/Child | the child ]]\r\nand [[#Intro]]\r\n", Read("B.md"));
     }
 
     // Job 897 AC-7: the desktop rename refuses a title with an invisible character with the ValidateTitle text and

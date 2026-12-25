@@ -177,7 +177,8 @@ internal static class Briefing
         }
     }
 
-    // ## To review: one link per note whose review date is today or earlier; an overdue one with its date.
+    // ## To review: one link per note whose review date is today or earlier (NoteLinkText.Format, so [ and ] are
+    // escaped); an overdue one with its date.
     private static void AppendReviews(StringBuilder text, IReadOnlyList<NoteReview>? reviews, DateOnly today)
     {
         text.Append("\n## To review\n");
@@ -196,7 +197,7 @@ internal static class Briefing
 
         foreach (NoteReview review in due)
         {
-            text.Append("- [[").Append(OneLine(review.Note)).Append("]]");
+            text.Append("- ").Append(NoteLinkText.Format(OneLine(review.Note)));
             if (review.Due < today)
             {
                 text.Append(" (due ").Append(DailyNote.NameFor(review.Due)).Append(')');

@@ -121,11 +121,78 @@ public sealed class NoteLinkParserTests
     [InlineData("[[a")]
     [InlineData("[[a]")]
     [InlineData("[[a `")]
+    [InlineData("[[\\[")]
+    [InlineData("[[\\\\")]
+    [InlineData("\\[[a\\]")]
     public void Parse_LongHostileLine_IsFast(string unit)
     {
         string line = string.Concat(Enumerable.Repeat(unit, 200_000)) + "]]";
         ScaledTiming.AssertWithin(
             ScaledTiming.HostileBound, ScaledTiming.HostileLimit, line, () => NoteLinkParser.Parse(line));
+    }
+
+    // 957 AC-1, AC-8: inside a link \[, \] and \\ are escapes; every other backslash is literal.
+    [Theory]
+    [InlineData(@"[[Plan \[draft\]]]", "Plan [draft]")]
+    [InlineData(@"see [[ Plan \[draft\] ]] now", "Plan [draft]")]
+    [InlineData(@"[[Plan \[draft\]#Next]]", "Plan [draft]#Next")]
+    [InlineData(@"[[a\b]]", @"a\b")]
+    [InlineData(@"[[a\\b]]", @"a\b")]
+    [InlineData(@"[[a\]]]", "a]")]
+    [InlineData(@"[[\[x]]", "[x")]
+    [InlineData(@"[[a\[b]]", "a[b")]
+    [InlineData(@"[[a\\]]", @"a\")]
+    [InlineData(@"[[C:\x\y]]", @"C:\x\y")]
+    public void Parse_EscapedLink_DecodedTarget(string markdown, string target)
+    {
+        Assert.Equal([target], NoteLinkParser.Parse(markdown));
+        Assert.Equal(target, Assert.Single(NoteLinkParser.LineLinks(markdown)).Target);
+    }
+
+    // 957 AC-1: an unescaped bracket still ends the link, and "[[a\]]" (an escaped "]" then one "]") is no link.
+    [Theory]
+    [InlineData("[[Plan [draft]]]")]
+    [InlineData(@"[[a\]]")]
+    [InlineData(@"[[a]b]]")]
+    [InlineData(@"#[[Plan \[draft\]]]")]
+    [InlineData(@"`[[Plan \[draft\]]]`")]
+    public void Parse_EscapedLink_NoLink(string markdown)
+    {
+        Assert.Empty(NoteLinkParser.Parse(markdown));
+    }
+
+    // 957 AC-1: the heading part of an escaped link splits off the decoded note.
+    [Fact]
+    public void Split_EscapedLink_NoteAndHeading()
+    {
+        NoteLinkTarget split = NoteLinkParser.Split(Assert.Single(NoteLinkParser.Parse(@"[[Plan \[draft\]#Next]]")));
+
+        Assert.Equal(("Plan [draft]", "Next"), (split.Note, split.Heading));
+    }
+
+    // 957 AC-1: FindSpans keeps the target as written and its offset; LineLinks gives the whole link's bounds.
+    [Fact]
+    public void FindSpans_EscapedLink_WrittenTargetAndOffset()
+    {
+        string text = "x\nsee [[ Plan \\[draft\\]#Next ]] ok";
+
+        NoteLinkSpan span = Assert.Single(NoteLinkParser.FindSpans(text));
+
+        Assert.Equal((2, 9, @"Plan \[draft\]#Next"), (span.Line, span.Offset, span.Target));
+        Assert.Equal(span.Target, text.Substring(span.Offset, span.Target.Length));
+        (int from, int to, string target) = Assert.Single(NoteLinkParser.LineLinks("see [[Plan \\[draft\\]]] ok"));
+        Assert.Equal((4, 22, "Plan [draft]"), (from, to, target));
+    }
+
+    // 957: the length limit counts the decoded target, so a 403-char name full of brackets is still a link.
+    [Fact]
+    public void Parse_EscapedLink_LengthLimitIsDecoded()
+    {
+        string longest = new string('[', NoteLinkParser.MaxTargetLength);
+        string written = NoteLinkText.Escape(longest);
+
+        Assert.Equal([longest], NoteLinkParser.Parse($"[[{written}]]"));
+        Assert.Empty(NoteLinkParser.Parse($"[[{written}x]]"));
     }
 
     // 156 AC-2: a mention is no link, "@[[x]]" is neither, and a link is no mention.

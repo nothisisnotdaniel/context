@@ -433,8 +433,9 @@ internal static class MeetingNote
 
     /// <summary>
     /// The topics section of a new meeting note: <c>\n## Topics\n\n</c>, then one
-    /// <c>- @[&lt;Person&gt;]: &lt;Text&gt; (from [[&lt;note&gt;]])</c> line per topic (plain <c>from &lt;note&gt;</c> for a
-    /// name with <c>[</c>, <c>]</c>, <c>#</c> or a backtick), at most <see cref="MeetingCarryOver.MaxLines"/> lines, then
+    /// <c>- @[&lt;Person&gt;]: &lt;Text&gt; (from [[&lt;note&gt;]])</c> line per topic (the link through
+    /// <see cref="NoteLinkText.Format"/>, so <c>[</c> and <c>]</c> are escaped; plain <c>from &lt;note&gt;</c> for a
+    /// name with <c>#</c> or a backtick), at most <see cref="MeetingCarryOver.MaxLines"/> lines, then
     /// <c>- … and &lt;k&gt; more.</c>. The empty text for no topics.
     /// </summary>
     internal static string TopicsSection(IReadOnlyList<NoteTopic>? topics)
@@ -450,9 +451,9 @@ internal static class MeetingNote
         for (int i = 0; i < count; i++)
         {
             NoteTopic topic = topics[i];
-            bool plain = topic.Note.IndexOfAny(['[', ']', '#', '`']) >= 0;
+            bool plain = topic.Note.IndexOfAny(['#', '`']) >= 0;
             text.Append("- @[").Append(topic.Person).Append("]: ").Append(OneLine(topic.Text))
-                .Append(plain ? $" (from {OneLine(topic.Note)})" : $" (from [[{topic.Note}]])")
+                .Append(plain ? $" (from {OneLine(topic.Note)})" : $" (from {NoteLinkText.Format(topic.Note)})")
                 .Append('\n');
         }
 

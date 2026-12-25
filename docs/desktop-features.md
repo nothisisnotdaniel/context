@@ -20,7 +20,7 @@ rows or unreadable: `section.to-review`, `h3 To review`, red `Can't read the rev
 `button.review-1y` and `button.review-remove` (`ConfirmDialog` `Remove the review date from <name>?`); a
 non-Done result is red in the status bar. `Main.ReviewHeld` refuses with `Save <name> first.` when the note is
 open with unsaved changes (nothing saved); `Main.Reviewed` reloads the open, clean note. `Briefing.Compose` writes
-`## To review` after `## Follow-ups`: `- [[<name>]]` per due note (` (due yyyy-MM-dd)` when overdue), else
+`## To review` after `## Follow-ups`: `- [[<name>]]` per due note (`NoteLinkText.Format`: `Plan [draft]` is `[[Plan \[draft\]]]`, job 957) (` (due yyyy-MM-dd)` when overdue), else
 `- Nothing to review.` or, with `null` reviews (`DesktopState.ReviewsForBriefing`), `- Can't read the review
 dates.`. The CLI is unchanged.
 `Briefing.Compose` writes `## Follow-ups` after `## Todos`: `- <Person>: <Rest>` per open stored one with

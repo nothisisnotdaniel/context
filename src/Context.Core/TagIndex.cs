@@ -341,8 +341,10 @@ internal sealed class TagIndex
     /// 26: <c>~~~</c> fences, closed only by a run of the same character at least as long as the opener, are skipped by
     /// every parser on <see cref="TagParser.LinesOutsideFences"/>, and a <c>@[..]</c> mention or <c>#[..]</c> tag that
     /// runs into a code span is none (job 943, <c>note_tags</c>, <c>note_people</c>, <c>note_links</c> and the rest).
+    /// 27: <c>\[</c>, <c>\]</c> and <c>\\</c> are escapes inside a <c>[[link]]</c> (job 957, <see cref="NoteLinkText"/>):
+    /// <c>[[Plan \[draft\]]]</c> links <c>Plan [draft]</c>, and <c>[[a\]]</c> is no link (<c>note_links</c>).
     /// </summary>
-    public const int ParserVersion = 26;
+    public const int ParserVersion = 27;
 
     /// <summary>
     /// How long opening <c>context.db</c> and starting <see cref="Sync"/>'s write transaction wait while another

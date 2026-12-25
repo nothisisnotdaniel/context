@@ -14,10 +14,11 @@ import { schema, taskClass } from "./schema.js";
 import { smartPaste, linkMeta, linkTextMeta, linkTitleTransaction, webLinkContent, pastedImages } from "./paste.js";
 import { codeBlockView, mermaidEditing, isMermaidFence } from "./mermaid.js";
 import { tokens, firstWord, languageOptions, withLanguage } from "./highlight.js";
-import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite, textblockLines, lowerInvariant } from "./markdown.js";
+import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite, textblockLines, lowerInvariant, unescapeNoteLink } from "./markdown.js";
 import { Token, readEdits, applySet, hasFolderLine, withFolderLine, decisionReferences as decisionReferencesText, leadingMarker, label, parseReference, referenceAt, referenceMayStart, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs, isPrefix } from "./decisions.js";
 import { readGlossary, bucketTerms, matchTerms } from "./glossary.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText, readMoves } from "./todomove.js";
+import { noteLinkQuery, noteLinkRows, noteLinkKey, noteLinkAttrs } from "./notelinkpicker.js";
 import { tableRows } from "./table.js";
 
 const editors = new WeakMap();
@@ -340,8 +341,9 @@ function rules(outline = false) {
     const node = schema.nodes.tag.create({ raw, tag: lowerInvariant(raw.slice(1)) });
     return state.tr.replaceWith(from, end, [node, schema.text(match[3])]);
   });
-  const linkRule = new InputRule(/\[\[([^\[\]\n]+)\]\]$/, (state, match, start, end) => {
-    const target = match[1].trim();
+  // A typed [[..]] becomes a link; \[, \] and \\ inside it are escapes (job 957), as in markdown.js's noteLinkRule.
+  const linkRule = new InputRule(/\[\[((?:\\[\[\]\\]|\\(?![\[\]\\])|[^\[\]\n\\])+)\]\]$/, (state, match, start, end) => {
+    const target = unescapeNoteLink(match[1].trim());
     if (inCode(state, start) || target.length === 0 || target.length > 103 || state.doc.textBetween(start - 1, start) === "#") {
       return null;
     }
@@ -2161,7 +2163,7 @@ function atTextblockEdge(state, view, dir) {
 // The arrow keys around a previewed table (its source is hidden, so the browser would skip it): at the end edge of the
 // textblock right before one, down and right put the caret at the table paragraph's start; at the start edge of the
 // textblock right after one, up and left put it at its end. Elsewhere not handled, and neither where a completion list
-// may be open at the caret (pickerRange, moveRange), so the list's own arrow keys (a plugin after the keymaps) still run.
+// may be open at the caret (pickerRange, moveRange, noteLinkRange), so the list's own arrow keys (a plugin after the keymaps) still run.
 function tableArrow(dir) {
   const forward = dir === "down" || dir === "right";
   return (state, dispatch, view) => {
@@ -2169,7 +2171,7 @@ function tableArrow(dir) {
     if (!(selection instanceof TextSelection) || !selection.empty || !selection.$head.parent.isTextblock) {
       return false;
     }
-    if (pickerRange(state) !== null || moveRange(state) !== null) {
+    if (pickerRange(state) !== null || moveRange(state) !== null || noteLinkRange(state) !== null) {
       return false;
     }
     const $head = selection.$head;
@@ -3052,6 +3054,217 @@ function todoMovePicker(editor) {
   });
 }
 
+// Job 957: the [[ link the cursor is typing, as { from, to, query } in document positions (from..to: the "[[" and the
+// query after it), or null: a selection, a code block, code, or no "[[" (notelinkpicker.js's noteLinkQuery).
+function noteLinkRange(state) {
+  const { selection } = state;
+  if (!selection.empty) {
+    return null;
+  }
+  const $pos = selection.$from;
+  const parent = $pos.parent;
+  if (!parent.isTextblock || parent.type.spec.code) {
+    return null;
+  }
+  const { text, code } = positionText(parent);
+  const offset = $pos.parentOffset;
+  const found = noteLinkQuery(text.slice(0, offset), offset);
+  if (found === null || code.some(([start, end]) => found.start < end && offset > start)) {
+    return null;
+  }
+  const blockStart = $pos.start();
+  return { from: blockStart + found.start, to: blockStart + offset, query: found.query };
+}
+
+// Job 957: the note link picker popup: opens while the cursor types a [[ link, asks .NET for the matching note names
+// (NoteLinkPicks), draws noteLinkRows and handles keys through noteLinkKey; a pick puts a noteLink node with the
+// escaped name in place of the typed "[[<query>". Esc closes it until the cursor leaves that "[[", a blur closes it.
+// Names go in as textContent only.
+function noteLinkPicker(editor) {
+  let popup = null;
+  let open = null;
+  let closedAt = null;
+  let asked = 0;
+  const close = () => {
+    open = null;
+    if (popup !== null) {
+      popup.remove();
+      popup = null;
+    }
+  };
+  const draw = view => {
+    if (open === null) {
+      return;
+    }
+    const attrs = noteLinkAttrs();
+    if (popup === null) {
+      popup = document.createElement("ul");
+      popup.className = attrs.class;
+      popup.setAttribute("role", attrs.role);
+      popup.setAttribute("aria-label", attrs.label);
+      popup.addEventListener("mousedown", event => event.preventDefault());
+      (view.dom.parentNode || document.body).appendChild(popup);
+    }
+    popup.textContent = "";
+    open.rows.forEach((row, i) => {
+      const item = document.createElement("li");
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", i === open.selected ? "true" : "false");
+      item.className = row.selectable ? (i === open.selected ? "selected" : "") : attrs.none;
+      if (!row.selectable) {
+        item.setAttribute("aria-disabled", "true");
+      }
+      item.textContent = row.text;
+      item.title = row.text;
+      item.addEventListener("click", () => {
+        if (open !== null) {
+          open.selected = i;
+          act(view, "Enter");
+        }
+      });
+      popup.appendChild(item);
+    });
+    const at = view.coordsAtPos(open.from);
+    const box = popup.offsetParent ? popup.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
+    popup.style.left = (at.left - box.left) + "px";
+    popup.style.top = (at.bottom - box.top + 4) + "px";
+  };
+  const act = (view, key) => {
+    const result = noteLinkKey(open, key);
+    switch (result.action) {
+      case "move":
+        open.selected = result.selected;
+        draw(view);
+        return true;
+      case "insert": {
+        close();
+        const node = schema.nodes.noteLink.create({ raw: result.raw, target: result.target });
+        // Its own undo step.
+        view.dispatch(closeHistory(view.state.tr.replaceWith(result.from, result.to, node)).scrollIntoView());
+        view.dispatch(closeHistory(view.state.tr));
+        return true;
+      }
+      case "none":
+        return true;
+      case "close":
+        closedAt = open.from;
+        close();
+        return true;
+      default:
+        return false;
+    }
+  };
+  const refresh = view => {
+    const range = view.hasFocus() ? noteLinkRange(view.state) : null;
+    if (range === null || range.from === closedAt) {
+      if (range === null) {
+        closedAt = null;
+      }
+      close();
+      return;
+    }
+    const ask = ++asked;
+    const keep = open !== null && open.from === range.from ? open : null;
+    open = { rows: keep ? keep.rows : [], selected: keep ? keep.selected : 0, from: range.from, to: range.to };
+    editor.dotnet.invokeMethodAsync("NoteLinkPicks", range.query).then(json => {
+      if (ask !== asked || open === null) {
+        return;
+      }
+      let names = [];
+      try {
+        names = JSON.parse(String(json));
+      } catch {
+        names = [];
+      }
+      open.rows = noteLinkRows(names);
+      open.selected = Math.max(0, Math.min(open.selected, open.rows.length - 1));
+      draw(view);
+    }).catch(() => {});
+  };
+  return new Plugin({
+    view() {
+      return {
+        update(view, prev) {
+          if (!prev || !view.state.doc.eq(prev.doc) || !view.state.selection.eq(prev.selection)) {
+            refresh(view);
+          }
+        },
+        destroy() {
+          close();
+        },
+      };
+    },
+    props: {
+      handleKeyDown(view, event) {
+        if (open === null || open.rows.length === 0) {
+          return false;
+        }
+        const key = event.key === "Esc" ? "Escape" : event.key;
+        if (event.ctrlKey || event.metaKey || event.altKey) {
+          return false;
+        }
+        const handled = act(view, key);
+        if (handled) {
+          event.preventDefault();
+          if (escapeUsed(view.state, key, true)) {
+            event.stopPropagation();
+          }
+        }
+        return handled;
+      },
+      handleDOMEvents: {
+        blur() {
+          close();
+          return false;
+        },
+      },
+    },
+  });
+}
+
+/**
+ * Test hook (job 957), DOM-free: the noteLink nodes the editor reads in markdown, in document order (repeats too), as
+ * JSON [{ raw, target }], and whether the markdown serializes back byte for byte.
+ */
+export function noteLinkTargetsJson(markdown) {
+  const doc = parse(String(markdown));
+  const links = [];
+  doc.descendants(node => {
+    if (node.type === schema.nodes.noteLink) {
+      links.push({ raw: node.attrs.raw, target: node.attrs.target });
+    }
+    return true;
+  });
+  return JSON.stringify({ links, lossless: serialize(doc) === String(markdown) });
+}
+
+/**
+ * Test hook (job 957), DOM-free: text as one paragraph with the cursor at pos (an offset in text), and name picked from
+ * the note link picker there, as JSON { from, to, raw, target, markdown } (from..to: the text offsets of the replaced
+ * "[[<query>", markdown: the paragraph after the pick, serialized), or null when no picker opens there.
+ */
+export function noteLinkPickJson(text, pos, name) {
+  let state = EditorState.create({ doc: parse(String(text)) });
+  const paragraph = state.doc.firstChild;
+  if (paragraph === null || !paragraph.isTextblock) {
+    return JSON.stringify(null);
+  }
+  const at = Math.max(0, Math.min(Number(pos) || 0, paragraph.content.size));
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 1 + at)));
+  const range = noteLinkRange(state);
+  if (range === null) {
+    return JSON.stringify(null);
+  }
+  const rows = noteLinkRows([String(name)]);
+  const result = noteLinkKey({ rows, selected: 0, from: range.from, to: range.to }, "Enter");
+  if (result.action !== "insert") {
+    return JSON.stringify(null);
+  }
+  const node = schema.nodes.noteLink.create({ raw: result.raw, target: result.target });
+  const edited = serialize(state.apply(state.tr.replaceWith(result.from, result.to, node)).doc);
+  return JSON.stringify({ from: range.from - 1, to: range.to - 1, raw: result.raw, target: result.target, markdown: edited });
+}
+
 /**
  * Test hook (job 599), DOM-free: markdown opened as a body, the cursor put at the end of the text "at" (its first
  * occurrence), as JSON: the move range there ({ from, to, query } or null), and after key (Enter or Tab) with the
@@ -3327,13 +3540,14 @@ export function commandMarkdown(markdown, key, typed, before) {
 /**
  * Test hook (job 659): markdown with the ⟦ caret, then typed typed through the input rules, as JSON
  * { stopped, listOpen, inCode }: whether an Escape there stops at the editor (escapeUsed). A completion list counts as
- * open where the cursor ends a #!d text or a move marker (pickerRange, moveRange): the page opens its list there, and
+ * open where the cursor ends a #!d text, a move marker or a typed [[ link (pickerRange, moveRange, noteLinkRange): the
+ * page opens its list there, and
  * an open list always has a row (a no-match row at least). DOM-free.
  */
 export function escapeStoppedJson(markdown, typed) {
   const marked = markedState(markdown);
   const state = typed === undefined ? marked.state : typeText(marked.state, marked.plugin, String(typed));
-  const listOpen = pickerRange(state) !== null || moveRange(state) !== null;
+  const listOpen = pickerRange(state) !== null || moveRange(state) !== null || noteLinkRange(state) !== null;
   return JSON.stringify({ stopped: escapeUsed(state, "Escape", listOpen), listOpen, inCode: inCodeBlock(state) });
 }
 
@@ -3813,6 +4027,8 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
     plugins: [
       // Job 599: first, so its keys go before the list keys while it is open.
       todoMovePicker(editor),
+      // Job 957: the [[ note link picker, before the list keys for the same reason.
+      noteLinkPicker(editor),
       rules(outlined),
       mermaidEditing(),
       history(),
