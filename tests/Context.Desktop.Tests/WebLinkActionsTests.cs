@@ -161,6 +161,18 @@ public sealed class WebLinkActionsTests : IDisposable
         Assert.Equal(original, uri.OriginalString);
     }
 
+    // Job 918 (review-security 1): the shell gets AbsoluteUri, so an encoded & = ? # in a kept value or in the address
+    // stays encoded and cannot bring back an attach field.
+    [Theory]
+    [InlineData("mailto:a@b.c?subject=x%26attach%3D/etc/passwd")]
+    [InlineData("mailto:a%3Fattach=p@b.c")]
+    [InlineData("mailto:a@b.c?body=x%23y%3Fz")]
+    public void TryParse_Mailto_EncodedSeparatorsStayEncoded(string href)
+    {
+        Assert.True(WebLink.TryParse(href, out Uri uri));
+        Assert.Equal(href, uri.AbsoluteUri);
+    }
+
     // Job 918 AC-7: the launcher gets the cleaned mailto link once, Done with no message; https is opened unchanged.
     [Theory]
     [InlineData("mailto:a@b.c?attach=/etc/passwd&subject=Hi", "mailto:a@b.c?subject=Hi")]
