@@ -196,6 +196,13 @@ internal static class Program
         // and ignores the system proxy (job 907), at most 3 fetches run at once and each is cut off after 3 s.
         using SocketsHttpHandler titleHttp = PageTitleFetcher.CreateHandler();
         PageTitleFetcher pageTitles = new PageTitleFetcher(titleHttp, TimeSpan.FromSeconds(3));
+
+        // Job 992: the Azure DevOps work item status (only when the setting is on): a handler of its own without
+        // cookies, credentials, proxy or redirects, through the same guarded connect step, so the token's Basic header
+        // never leaves the Azure DevOps host; the token stays in its own key store item and is read at lookup time.
+        ILicenceStore devOpsToken = LicenceStore(DevOpsTokenNames.MacService, DevOpsTokenNames.WindowsTarget);
+        using SocketsHttpHandler devOpsHttp = DevOpsLookup.CreateHandler();
+        DevOpsLookup devOps = new DevOpsLookup(devOpsHttp, devOpsToken, () => DateTime.UtcNow, TimeSpan.FromSeconds(5));
         SensitiveSession session = new SensitiveSession(() => DateTime.UtcNow);
 
         // The graph's state and actions exist once its stores are built (at once, or after the start-up prompt); the
@@ -320,6 +327,8 @@ internal static class Program
             {
                 Graphs = graphs,
                 ActiveGraph = graph.Name ?? GraphRegistry.DefaultName,
+                DevOps = devOps,
+                DevOpsToken = devOpsToken,
             };
             DesktopActions actions = new DesktopActions(
                 notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,

@@ -115,5 +115,41 @@ internal static class DesktopText
     public static string ProActivatedText(string name, DateOnly until) =>
         $"Context Pro activated for {name} · updates until {Date(until)}.";
 
+    /// <summary>The grey line while the Azure DevOps status of a work item loads (job 992).</summary>
+    public const string DevOpsLoadingText = "Loading Azure DevOps status…";
+
+    public const string DevOpsNoTokenText = "Set an Azure DevOps token in Settings to see this item's status.";
+    public const string DevOpsTokenOtherUrlText =
+        "The Azure DevOps token in Settings was saved for another URL. Save the token again for this URL.";
+    public const string DevOpsNoKeyStoreText = "No key store on this system for the Azure DevOps token.";
+    public const string DevOpsTokenUnreadableText = "Can't read the Azure DevOps token from the key store.";
+    public const string DevOpsTimeoutText = "Azure DevOps didn't answer within 5 seconds.";
+    public const string DevOpsRefusedText = "Azure DevOps refused the token.";
+    public const string DevOpsBadUrlText =
+        "The Azure DevOps URL in Settings is not a dev.azure.com or visualstudio.com address.";
+    public const string DevOpsFailedText = "Can't read the status from Azure DevOps.";
+
+    /// <summary>The grey line of a lookup that failed; never a server or exception text.</summary>
+    public static string DevOpsNotFoundText(int item) =>
+        $"Azure DevOps has no work item #{item.ToString(CultureInfo.InvariantCulture)}.";
+
+    /// <summary>
+    /// The one fixed grey line of a failed Azure DevOps lookup (job 992), or <c>null</c> for
+    /// <see cref="DevOpsStatusKind.Found"/> and <see cref="DevOpsStatusKind.Off"/>, which show no such line.
+    /// </summary>
+    public static string? DevOpsFailureText(DevOpsStatusKind kind, int item) => kind switch
+    {
+        DevOpsStatusKind.NoToken => DevOpsNoTokenText,
+        DevOpsStatusKind.TokenOtherUrl => DevOpsTokenOtherUrlText,
+        DevOpsStatusKind.NoKeyStore => DevOpsNoKeyStoreText,
+        DevOpsStatusKind.TokenUnreadable => DevOpsTokenUnreadableText,
+        DevOpsStatusKind.Timeout => DevOpsTimeoutText,
+        DevOpsStatusKind.Refused => DevOpsRefusedText,
+        DevOpsStatusKind.NotFound => DevOpsNotFoundText(item),
+        DevOpsStatusKind.BadUrl => DevOpsBadUrlText,
+        DevOpsStatusKind.Failed => DevOpsFailedText,
+        _ => null,
+    };
+
     private static string Date(DateOnly date) => date.ToString(DateFormat, CultureInfo.InvariantCulture);
 }
