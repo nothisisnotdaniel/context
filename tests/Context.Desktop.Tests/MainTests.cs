@@ -2803,7 +2803,7 @@ public sealed class MainTests : IDisposable
         data.Keys = FakeKeyStore.Ready();
         data.WriteNote("Plan", "# Plan\n- a\n  - b\n- c\n  - d\n");
         data.WriteSensitive("Secret", "- a\n  - b\n");
-        new CollapsedBulletsStore(data.Root).Set("Plan", ["0.0"]);
+        new CollapsedBulletsStore(data.Root).Set("Plan", ["0.0"], new HashSet<string>(["Plan"], StringComparer.Ordinal));
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 

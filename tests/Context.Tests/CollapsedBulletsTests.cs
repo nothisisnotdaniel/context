@@ -24,6 +24,11 @@ public sealed class CollapsedBulletsTests : IDisposable
 
     private string FilePath => Path.Combine(root, CollapsedBulletsStore.FileName);
 
+    // Every note name the job 587 tests use, as the notes that exist (job 926: Set prunes every other name).
+    private static IReadOnlySet<string> Names => new HashSet<string>(["Zeta", "A/Sub", "Plan"], StringComparer.Ordinal);
+
+    private static IReadOnlySet<string> Exist(params string[] names) => new HashSet<string>(names, StringComparer.Ordinal);
+
     [Theory]
     [InlineData("0", true)]
     [InlineData("0.1.1.0", true)]
@@ -68,9 +73,9 @@ public sealed class CollapsedBulletsTests : IDisposable
         Assert.Empty(store.Read());
         Assert.NotNull(store.TryRead());
 
-        Assert.True(store.Set("Zeta", ["0.1"]));
-        Assert.True(store.Set("A/Sub", ["0.2", "0.0"]));
-        Assert.False(store.Set("A/Sub", ["0.0", "0.2"]));
+        Assert.True(store.Set("Zeta", ["0.1"], Names));
+        Assert.True(store.Set("A/Sub", ["0.2", "0.0"], Names));
+        Assert.False(store.Set("A/Sub", ["0.0", "0.2"], Names));
 
         Assert.Equal("{\"notes\":{\"A/Sub\":[\"0.0\",\"0.2\"],\"Zeta\":[\"0.1\"]}}\n", File.ReadAllText(FilePath));
         IReadOnlyDictionary<string, IReadOnlyList<string>> read = new CollapsedBulletsStore(root).Read();
@@ -84,11 +89,11 @@ public sealed class CollapsedBulletsTests : IDisposable
     public void Set_EmptyList_RemovesEntry()
     {
         CollapsedBulletsStore store = new CollapsedBulletsStore(root);
-        Assert.False(store.Set("Plan", []));
+        Assert.False(store.Set("Plan", [], Names));
         Assert.False(File.Exists(FilePath));
 
-        Assert.True(store.Set("Plan", ["0.0"]));
-        Assert.True(store.Set("Plan", []));
+        Assert.True(store.Set("Plan", ["0.0"], Names));
+        Assert.True(store.Set("Plan", [], Names));
 
         Assert.Equal("{\"notes\":{}}\n", File.ReadAllText(FilePath));
         Assert.Empty(store.Read());
@@ -99,9 +104,9 @@ public sealed class CollapsedBulletsTests : IDisposable
     {
         CollapsedBulletsStore store = new CollapsedBulletsStore(root);
 
-        Assert.Throws<ArgumentException>(() => store.Set("../x", ["0.0"]));
-        Assert.Throws<ArgumentException>(() => store.Set("Plan", ["0..1"]));
-        Assert.Throws<ArgumentException>(() => store.Set("Plan", Enumerable.Range(0, 1001).Select(i => "0." + i).ToList()));
+        Assert.Throws<ArgumentException>(() => store.Set("../x", ["0.0"], Names));
+        Assert.Throws<ArgumentException>(() => store.Set("Plan", ["0..1"], Names));
+        Assert.Throws<ArgumentException>(() => store.Set("Plan", Enumerable.Range(0, 1001).Select(i => "0." + i).ToList(), Names));
         Assert.False(File.Exists(FilePath));
     }
 
@@ -133,8 +138,106 @@ public sealed class CollapsedBulletsTests : IDisposable
 
         Assert.Empty(store.Read());
         Assert.Null(store.TryRead());
-        Assert.Throws<IOException>(() => store.Set("Plan", ["0.1"]));
+        Assert.Throws<IOException>(() => store.Set("Plan", ["0.1"], Names));
         Assert.Equal(text, File.ReadAllText(FilePath));
+        // Job 926 AC-6: Renamed and Removed refuse the same file and leave its bytes.
+        Assert.Throws<IOException>(() => store.Renamed("Plan", "Other"));
+        Assert.Throws<IOException>(() => store.Removed("Plan"));
+        Assert.Equal(text, File.ReadAllText(FilePath));
+        Assert.Empty(Directory.GetFiles(root, ".collapsed-bullets.json.*"));
+    }
+
+    // Job 926 AC-1, AC-5: Set drops the entries of notes that no longer exist, keeps the others and sets its own.
+    [Fact]
+    public void Set_PrunesMissingNotes()
+    {
+        File.WriteAllText(FilePath, "{\"notes\":{\"Gone\":[\"0.1\"],\"Keep\":[\"0.2\"],\"Plan/Old\":[\"0.3\"]}}\n");
+        CollapsedBulletsStore store = new CollapsedBulletsStore(root);
+
+        Assert.True(store.Set("Plan", ["0.0"], Exist("Plan", "Keep")));
+
+        Assert.Equal("{\"notes\":{\"Keep\":[\"0.2\"],\"Plan\":[\"0.0\"]}}\n", File.ReadAllText(FilePath));
+        Assert.Empty(Directory.GetFiles(root, ".collapsed-bullets.json.*"));
+    }
+
+    // Job 926 AC-5: the note's own entry is kept or set even when existing lacks its name.
+    [Fact]
+    public void Set_OwnEntry_KeptWhenNotInExisting()
+    {
+        CollapsedBulletsStore store = new CollapsedBulletsStore(root);
+        Assert.True(store.Set("Plan", ["0.0"], Exist()));
+        Assert.Equal("{\"notes\":{\"Plan\":[\"0.0\"]}}\n", File.ReadAllText(FilePath));
+
+        Assert.False(store.Set("Plan", ["0.0"], Exist()));
+        Assert.True(store.Set("Plan", ["0.0", "0.1"], Exist("Other")));
+        Assert.Equal("{\"notes\":{\"Plan\":[\"0.0\",\"0.1\"]}}\n", File.ReadAllText(FilePath));
+    }
+
+    // Job 926 AC-5: a Set with the same paths that only prunes writes and returns true; with nothing to prune it
+    // writes nothing and returns false.
+    [Fact]
+    public void Set_PruneOnly_WritesAndReturnsTrue()
+    {
+        string before = "{\"notes\":{\"Gone\":[\"0.1\"],\"Plan\":[\"0.0\"]}}\n";
+        File.WriteAllText(FilePath, before);
+        CollapsedBulletsStore store = new CollapsedBulletsStore(root);
+
+        Assert.True(store.Set("Plan", ["0.0"], Exist("Plan")));
+        string after = "{\"notes\":{\"Plan\":[\"0.0\"]}}\n";
+        Assert.Equal(after, File.ReadAllText(FilePath));
+
+        // Nothing written: a text with other spacing stays as it is.
+        string spaced = "{ \"notes\": { \"Plan\": [\"0.0\"] } }";
+        File.WriteAllText(FilePath, spaced);
+        Assert.False(store.Set("Plan", ["0.0"], Exist("Plan")));
+        Assert.Equal(spaced, File.ReadAllText(FilePath));
+    }
+
+    // Job 926 AC-1, AC-6: a rename or move carries the note's entry and its subpages' entries with their paths.
+    [Fact]
+    public void Renamed_CarriesNoteAndSubpages()
+    {
+        File.WriteAllText(FilePath, "{\"notes\":{\"A\":[\"0.1\"],\"A/Sub\":[\"0.2\",\"1\"],\"AB\":[\"0.3\"]}}\n");
+        CollapsedBulletsStore store = new CollapsedBulletsStore(root);
+
+        IReadOnlyDictionary<string, IReadOnlyList<string>> entries = store.Renamed("A", "D");
+
+        Assert.Equal("{\"notes\":{\"AB\":[\"0.3\"],\"D\":[\"0.1\"],\"D/Sub\":[\"0.2\",\"1\"]}}\n", File.ReadAllText(FilePath));
+        Assert.Equal(["AB", "D", "D/Sub"], entries.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(["0.2", "1"], entries["D/Sub"]);
+
+        store.Renamed("D", "C/D");
+        Assert.Equal("{\"notes\":{\"AB\":[\"0.3\"],\"C/D\":[\"0.1\"],\"C/D/Sub\":[\"0.2\",\"1\"]}}\n", File.ReadAllText(FilePath));
+        Assert.Empty(Directory.GetFiles(root, ".collapsed-bullets.json.*"));
+    }
+
+    // Job 926 AC-1, AC-6: a delete or merge drops the note's entry and its subpages' entries, never a sibling's.
+    [Fact]
+    public void Removed_DropsNoteAndSubpages()
+    {
+        File.WriteAllText(FilePath, "{\"notes\":{\"A\":[\"0.1\"],\"A/Sub\":[\"0.2\"],\"AB\":[\"0.3\"]}}\n");
+        CollapsedBulletsStore store = new CollapsedBulletsStore(root);
+
+        IReadOnlyDictionary<string, IReadOnlyList<string>> entries = store.Removed("A");
+
+        Assert.Equal("{\"notes\":{\"AB\":[\"0.3\"]}}\n", File.ReadAllText(FilePath));
+        Assert.Equal(["AB"], entries.Keys);
+    }
+
+    // Job 926 AC-6: when nothing changes, neither method writes (a missing file stays missing, other text stays).
+    [Fact]
+    public void Renamed_Removed_NoChange_WritesNothing()
+    {
+        CollapsedBulletsStore store = new CollapsedBulletsStore(root);
+        Assert.Empty(store.Renamed("A", "D"));
+        Assert.Empty(store.Removed("A"));
+        Assert.False(File.Exists(FilePath));
+
+        string spaced = "{ \"notes\": { \"AB\": [\"0.3\"] } }";
+        File.WriteAllText(FilePath, spaced);
+        Assert.Equal(["AB"], store.Renamed("A", "D").Keys);
+        Assert.Equal(["AB"], store.Removed("A").Keys);
+        Assert.Equal(spaced, File.ReadAllText(FilePath));
     }
 
     [Fact]
@@ -145,7 +248,7 @@ public sealed class CollapsedBulletsTests : IDisposable
             return;
         }
 
-        new CollapsedBulletsStore(root).Set("Plan", ["0.0"]);
+        new CollapsedBulletsStore(root).Set("Plan", ["0.0"], Names);
 
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(FilePath));
     }
