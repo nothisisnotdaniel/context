@@ -35,7 +35,7 @@ ignored.
 
 | Tool | Arguments | Result |
 |------|-----------|--------|
-| `search_notes` | `query` (3 to 200 characters, or `#<n>`), `from`, `to` (`yyyy-MM-dd`, optional) | `{"query":"budget","results":[{"note":"A","line":3,"text":"Budget 2027"}]}`, at most 50 hits, `SearchView` rules |
+| `search_notes` | `query` (3 to 200 characters, or `#<n>` or `AB#<n>`), `from`, `to` (`yyyy-MM-dd`, optional) | `{"query":"budget","results":[{"note":"A","line":3,"text":"Budget 2027"}]}`, at most 50 hits, `SearchView` rules |
 | `read_note` | `name` (matched like `note show`) | `{"name":"A","text":"..."}` |
 | `list_todos` | none | `{"todos":[{"due":"2026-11-14","time":null,"text":"...","note":null,"status":"open","priority":"normal"}],"errors":[]}` like `todos --json` |
 | `today_calendar` | none | `{"today":"2026-11-10","appointments":[{"start":"...","end":"...","allDay":false,"title":"...","location":null}],"errors":[]}` |

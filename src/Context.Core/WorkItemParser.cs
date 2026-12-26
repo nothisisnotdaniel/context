@@ -68,6 +68,17 @@ internal static class WorkItemParser
     }
 
     /// <summary>
+    /// Reads a typed work item reference: exactly <c>#&lt;n&gt;</c> or <c>AB#&lt;n&gt;</c> (<c>AB</c> in any case) with a
+    /// number <see cref="TryParseNumber"/> takes. False for anything else, a bare number too.
+    /// </summary>
+    public static bool TryParseReference(string text, out int item)
+    {
+        item = 0;
+        int hash = text.StartsWith("AB#", StringComparison.OrdinalIgnoreCase) ? 2 : 0;
+        return hash < text.Length && text[hash] == '#' && TryParseNumber(text[hash..], out item);
+    }
+
+    /// <summary>
     /// The 1-based number, the text and the index of the <c>#</c> of the first line of <paramref name="markdown"/>
     /// (outside fenced code blocks, a trailing <c>\r</c> dropped) that holds the reference <c>#&lt;item&gt;</c>, by the
     /// same rules as <see cref="Parse"/>; <c>null</c> when none does.

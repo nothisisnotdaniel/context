@@ -122,14 +122,17 @@ internal static class SavedSearches
     }
 
     /// <summary>
-    /// True when the trimmed <paramref name="query"/> can be searched: a tag filter (<see cref="TagFilter.IsTagFilter"/>)
-    /// of at most <see cref="TagFilterView.MaxQueryLength"/> characters that parses, or else a full-text text of
-    /// <see cref="SearchView.MinQueryLength"/> to <see cref="SearchView.MaxQueryLength"/> characters.
+    /// True when the trimmed <paramref name="query"/> can be saved. A text that starts with <c>#</c> or <c>not #</c>
+    /// (<see cref="TagFilter.StartsWithHash"/>) must parse as a tag filter, a lone work item number <c>#&lt;n&gt;</c>
+    /// included, and have at most <see cref="TagFilterView.MaxQueryLength"/> characters. Any other text needs
+    /// <see cref="SearchView.MinQueryLength"/> to <see cref="SearchView.MaxQueryLength"/> characters. That covers a text
+    /// starting with <c>AB#&lt;n&gt;</c> even when it doesn't parse as a filter: it could be saved as full text before
+    /// work item terms existed, and refusing it now would make the whole settings file unreadable.
     /// </summary>
     public static bool IsValidQuery(string query)
     {
         string trimmed = query.Trim();
-        if (TagFilter.IsTagFilter(trimmed))
+        if (TagFilter.StartsWithHash(trimmed))
         {
             return trimmed.Length <= TagFilterView.MaxQueryLength && TagFilter.TryParse(trimmed, out _, out _);
         }

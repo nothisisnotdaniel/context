@@ -78,7 +78,7 @@ text needs at least 3 and at most 200 characters. Sensitive notes are never sear
 `/search budget 2027` in the command palette lists the same notes; click one to open it.
 
 `context search '#1234'` lists the notes that mention work item 1234 (not `#12345`), with the first line that does;
-`#7` works too. `--from 2026-10-01` and `--to 2026-10-31` (both inclusive, each at most once) keep only the notes
+`#7` and `AB#1234` work too. `--from 2026-10-01` and `--to 2026-10-31` (both inclusive, each at most once) keep only the notes
 last changed in that range. The desktop Search page has the same From and To date boxes.
 
 ### Decision log

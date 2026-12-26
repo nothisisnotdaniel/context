@@ -416,6 +416,24 @@ public sealed class SearchViewTests : IDisposable
         Assert.Equal(SearchViewKind.Found, SearchView.Build(index, store, "#7").Kind);
     }
 
+    // 1019 AC-7: a lone AB#1234, AB in any case, is the same work item query as #1234.
+    [Theory]
+    [InlineData("AB#1234")]
+    [InlineData(" ab#1234 ")]
+    public void WorkItem_AzurePrefix_SameNotesAsNumber(string text)
+    {
+        Write("Alpha", "# Alpha\nsee #12345 first\nthen #1234 here");
+        Write("Beta", "fix AB#1234 now");
+        Write("Gamma", "only #12345 and AB#12345");
+
+        SearchView view = BuildWith(text);
+
+        Assert.Equal(SearchViewKind.Found, view.Kind);
+        Assert.Equal(["Alpha", "Beta"], view.Hits.Select(h => h.Note));
+        Assert.Equal(["then #1234 here", "fix AB#1234 now"], view.Hits.Select(h => h.Line));
+        Assert.Equal([5, 6], view.Hits.Select(h => h.MatchStart));
+    }
+
     // AC-4: with a range, notes outside it (by Modified in the zone) are left out, both bounds inclusive.
     [Fact]
     public void Range_FiltersNotesByZoneDate_Inclusive()

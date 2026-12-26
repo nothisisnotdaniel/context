@@ -42,8 +42,8 @@ Read this before you change a `context` command, its output, its exit codes or i
   `search [--from yyyy-MM-dd] [--to yyyy-MM-dd] <text...>` (job 379: the options, any case and order, come
   before the text; a bad or missing date or a repeated `--from`/`--to` is the usage error `Type: context search [--from
   yyyy-MM-dd] [--to yyyy-MM-dd] <text>.`, a start after the end the usage error `The start date is after the
-  end date.`, both before the folder is read; `#<n>` is a work item query; job 632: no other option, so a word such as
-  `--times` is part of the text). Job 170:
+  end date.`, both before the folder is read; `#<n>` or `AB#<n>` (any case,
+  job 1019) is a work item query; job 632: no other option, so a word such as `--times` is part of the text). Job 170:
   `search <text...>` (see Full-text search: arguments joined with one space; `<name>\t<line number>\t<line>`
   per hit, both through `OneLine`, exit 0, no hits no output; blank is the usage error `Type: context search <text>.`
   before the folder is read; too short `Type at least 3 characters to search.`, too long `Search text can be at most

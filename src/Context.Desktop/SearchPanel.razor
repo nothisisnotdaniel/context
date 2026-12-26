@@ -4,9 +4,9 @@
    (DesktopState.Search), each with its type, date and first matching line with the match marked, or the notes that
    match a tag filter (DesktopState.TagFilter); clicking a note, or Return on it, opens it. Arrow keys move between the
    input and the result buttons (one roving tab stop). The input runs another search on Return; the shown search can
-   be saved under a name (DesktopActions.SaveSearch). Job 379: #<n> searches work item n; the From and To date boxes
-   limit the notes to a range. It reloads whenever
-   the state changes. *@
+   be saved under a name (DesktopActions.SaveSearch). Job 379: a lone #<n> or AB#<n> searches work item n; the From
+   and To date boxes limit the notes to a range. Job 1019: a tag filter's terms can be work item numbers too
+   (#1234 and not #done). It reloads whenever the state changes. *@
 
 <section class="page search-panel" aria-label="Notes containing this text">
     <div class="panel-bar">
@@ -22,7 +22,7 @@
     <div class="search-results" @ref="results">
         @if (current.Trim().Length == 0)
         {
-            <p class="grey" role="status">Type text or a tag filter like #project and not #done.</p>
+            <p class="grey" role="status">Type text or a tag filter like #project and not #done, or #1234 and #work for a work item.</p>
         }
         else if (filter is null && view is null)
         {
@@ -36,7 +36,7 @@
             }
             else if (tagView.Kind is TagFilterViewKind.Invalid)
             {
-                <p class="red" role="status">Type a tag filter like #project and not #done.</p>
+                <p class="red" role="status">Type a tag filter like #project and not #done, or #1234 and #work for a work item.</p>
             }
             else if (tagView.Kind is TagFilterViewKind.IndexUnreadable)
             {
@@ -106,7 +106,7 @@
                                 string shown = DesktopText.NoteName(name);
                                 string label = RowText(name);
                                 string line = DesktopText.OneLine(hit.Line);
-                                Snippet snippet = SnippetOf(hit, current.Trim().Length);
+                                Snippet snippet = SnippetOf(hit, MatchLength(current));
                                 <li>
                                     <div class="hit-head">
                                         <button type="button" class="note-button cut" title="@shown" tabindex="@(index == Active ? "0" : "-1")"
@@ -230,8 +230,8 @@
     internal static string CountText(SearchView view) => CountText(view.Hits.Count);
 
     /// <summary>
-    /// True when the trimmed text is a work item query, <c>#&lt;n&gt;</c> (<see cref="WorkItemParser.TryParseNumber"/>
-    /// after the <c>#</c>): it is searched as text, never as a tag filter.
+    /// True when the trimmed text is a work item query, a lone <c>#&lt;n&gt;</c> or <c>AB#&lt;n&gt;</c>
+    /// (<see cref="SearchView.IsWorkItemQuery"/>): it goes to the work item search, never to the tag filter.
     /// </summary>
     internal static bool IsWorkItemQuery(string text) => SearchView.IsWorkItemQuery(text, out _);
 
@@ -274,9 +274,8 @@
 
     private string Heading => current.Trim().Length == 0 ? "Search" : $"Search: {DesktopText.OneLine(current.Trim())}";
 
-    // Results are shown: found or none found, for either kind of search. A work item query (job 379) can't be saved:
-    // SavedSearches.IsValidQuery refuses it, so Save search is not offered for it.
-    private bool Saveable => current.Trim().Length > 0 && !IsWorkItemQuery(current)
+    // Results are shown: found or none found, for either kind of search, a work item query included.
+    private bool Saveable => current.Trim().Length > 0
         && ((filter is { } f && f.Kind is TagFilterViewKind.Found or TagFilterViewKind.NoMatches)
             || (filter is null && view is { } v && v.Kind is SearchViewKind.Found or SearchViewKind.NoMatches));
 
@@ -507,6 +506,14 @@
 
     /// <summary>A hit's line split around its match, each piece one line of plain text.</summary>
     internal readonly record struct Snippet(string Before, string Match, string After);
+
+    // How many characters of a hit's line to mark: the whole query, but only #<n> for AB#<n>, since a work item hit's
+    // match starts at the # (SearchHit.MatchStart).
+    private static int MatchLength(string text)
+    {
+        string trimmed = text.Trim();
+        return IsWorkItemQuery(trimmed) ? trimmed.Length - trimmed.IndexOf('#') : trimmed.Length;
+    }
 
     /// <summary>
     /// Splits the raw line at the match (<paramref name="length"/> characters from <see cref="SearchHit.MatchStart"/>),

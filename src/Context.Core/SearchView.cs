@@ -109,8 +109,8 @@ internal sealed record SearchView
 
     /// <summary>
     /// Trims <paramref name="text"/>. A start date after the end date is <c>InvalidRange</c> with nothing read. A query
-    /// that is exactly <c>#&lt;n&gt;</c> (<see cref="WorkItemParser.TryParseNumber"/>) is a work item query: the notes
-    /// come from <see cref="TagIndex.NotesWithItem"/>, each hit its first line holding the reference, with
+    /// that is exactly <c>#&lt;n&gt;</c> or <c>AB#&lt;n&gt;</c> (<see cref="IsWorkItemQuery"/>) is a work item query: the
+    /// notes come from <see cref="TagIndex.NotesWithItem"/>, each hit its first line holding the reference, with
     /// <see cref="SearchHit.MatchStart"/> at its <c>#</c>; no length rule applies. Any other text is checked for its
     /// length (<c>TooShort</c>, <c>TooLong</c>, without opening the index), then the index is synced
     /// and <c>note_text</c> searched (<see cref="TagIndex.Search"/>): each note's hit is its first line (split at
@@ -182,15 +182,11 @@ internal sealed record SearchView
     }
 
     /// <summary>
-    /// True when the trimmed text is exactly <c>#&lt;n&gt;</c> (<see cref="WorkItemParser.TryParseNumber"/> after the
-    /// <c>#</c>): a work item query, searched as text in the notes and never as a tag filter.
+    /// True when the trimmed text is exactly <c>#&lt;n&gt;</c> or <c>AB#&lt;n&gt;</c>
+    /// (<see cref="WorkItemParser.TryParseReference"/>): a work item query, never searched as a tag filter.
     /// </summary>
-    public static bool IsWorkItemQuery(string text, out int item)
-    {
-        string trimmed = text.Trim();
-        item = 0;
-        return trimmed.StartsWith('#') && WorkItemParser.TryParseNumber(trimmed, out item);
-    }
+    public static bool IsWorkItemQuery(string text, out int item) =>
+        WorkItemParser.TryParseReference(text.Trim(), out item);
 
     private static List<SearchHit> NoteHits(
         TagIndex index,
