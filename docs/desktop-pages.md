@@ -4,7 +4,7 @@ Read this before you change a desktop page (settings, review, board, people, tod
 
 ## Pages
 
-**Pages (job 193):** `Main` holds one `page` (none, triage, people, tags, settings, appointment, board, search, todos); opening one replaces another. The note area
+**Pages (job 193):** `Main` holds one `page` (none, triage, people, tags, settings, appointment, board, search, todos; job 1005 added on this day, see [docs/on-this-day.md](on-this-day.md)); opening one replaces another. The note area
 (`div.note-area`: breadcrumb to `LinksPanel`, or with no note open only the grey `p.no-note` `No note open. Click
 Today to open today's note.`, job 216) gets `hidden` while a page shows, but stays mounted so
 unsaved editor text survives. Each page's root has class `page` and an icon-only `button.close` (aria-label and title
@@ -603,9 +603,13 @@ translateX(-50%)`).
 **Top bar (job 198):** `TopBar` replaced the capture box at the top of the main area (since job 695 it is the
 `.layout` child right before `main.current-region`, see above; not with `Can't read the data folder.`):
 `.top-bar-start` (Back and Forward since job 582, below), the search pill (job 695, above) and `.top-bar-buttons`
-with icon buttons in the order Today, Journal (job 703), Capture, Pick a day, More actions (job 241)
+with icon buttons in the order Today, Journal (job 703), On this day (job 1005, only with matches), Capture, Pick a
+day, More actions (job 241)
 `button.today-open` (`Today`), `button.journal-page-open` (`Journal`, job 703: stacked pages; `OnJournal`, which
 `Main` binds to `ShowJournal`, the palette's `/journal`; no CSS rule of its own),
+`button.on-this-day-open` (`On this day`, job 1005: shown only when `HasOnThisDay`, which `Main` sets from
+`DesktopSnapshot.OnThisDay`; `OnOnThisDay` shows the On this day banner, which also opens the On this day page; see
+[docs/on-this-day.md](on-this-day.md)),
 `button.search-open` (`Search`, job 218: the magnifying glass; a `.search-pop` popover
 with a `.search-pop-backdrop`, styled like `.capture-pop`, with one `input[type=text]` `aria-label="Search"`,
 placeholder `Search notes`, maxlength 200, empty and focused on each opening; Return calls `OnSearch(text)` once
@@ -758,7 +762,9 @@ done.`); the line is removed (`InboxTriage.Remove`, first equal line, other byte
 the target was written, and when that fails the result is Failed/`LineKept` `Saved to <target>, but the line is
 still in the inbox.` (test hook `BeforeTriageRemove`). `Main.TriageHeld` (the panel's `Guard`) refuses with `Save
 <name> first.` while the open inbox or the open target has unsaved changes; `Main.Triaged` reloads an open clean
-inbox or target (a sensitive one through `ShowSavedAsync`).
+inbox or target (a sensitive one through `ShowSavedAsync`). Job 1004: flagged Outlook mail arrives as ordinary inbox lines
+(`Mail from <sender>: <subject> (received <date>) [Open in Outlook](outlook:<EntryID>)`, see docs/desktop-features.md
+"Flagged mail") and is triaged like any other line; a removed line is not added again while the mail stays flagged.
 
 ## Waiting for
 

@@ -1,6 +1,6 @@
-# Desktop: editor extras, sidebar panels, Outlook, mail and update
+# Desktop: editor extras, sidebar panels, Outlook, mail, mail files and update
 
-Read this before you change review dates, the Last closed tasks panel, the attribute box, decisions or heading links in the editor, the sidebar appointments panel, meeting todos, Outlook and the Mail digest, smart paste, web links, note sources, screenshots, the command bar, the crash log or the update.
+Read this before you change review dates, the Last closed tasks panel, the attribute box, decisions or heading links in the editor, the sidebar appointments panel, meeting todos, Outlook and the Mail digest, smart paste, web links, note sources, mail files (.eml), screenshots, the command bar, the crash log or the update.
 
 ## Review dates
 
@@ -420,9 +420,10 @@ note or failing `headings` shows none, and a locked sensitive note's outline goe
 kind `Ok`/`NotRunning`/`Denied`/`Failed` (`Off`: consent withdrawn before the call, job 476) and the items, never
 an exception text; `Oldest(today, zone)` for the journal, the date of the oldest visible appointment up to today
 (only each item's `Sensitivity`, `Start` and `AllDayEvent` are read); `RecentMail(sinceUtc, max)` for
-the Mail digest, below. Job 223 removed the old mail panel. The Mail digest's read is the only Inbox read: opt-in,
-only on a click of Read mail, private items skipped, `Body` capped). `Program.cs` is the only file naming `OutlookComSource` (Windows; elsewhere `UnsupportedOutlookSource`),
-and only `OutlookComSourceTests` does, calling only `ReadAppointment`, `ReadStart` and `KindOf` with fake items
+the Mail digest, below; job 1004: `FlaggedMail(max)` and `OpenMailById(entryId)` for flagged mail, below. Job 223
+removed the old mail panel. The Mail digest's read and the flagged-mail read are the only Inbox reads: opt-in, the
+digest only on a click of Read mail, private items skipped, `Body` capped only in the digest). `Program.cs` is the only file naming `OutlookComSource` (Windows; elsewhere `UnsupportedOutlookSource`),
+and only `OutlookComSourceTests` does, calling only `ReadAppointment`, `ReadStart`, `ReadFlagged` (job 1004) and `KindOf` with fake items
 (job 311; every other test uses `FakeOutlookSource`: availability, kind and items per call, call counts, `Throws`, a
 `ManualResetEventSlim` gate released on dispose). `OutlookComSource` is late-bound (`dynamic`, no interop package),
 attaches only through `ole32!CLSIDFromProgID` + `oleaut32!GetActiveObject` (never `Activator.CreateInstance`, never
@@ -433,7 +434,7 @@ short date and time on its Gregorian calendar, so th-TH writes 2026, not 2569, e
 Gregorian calendar or the text would hold a `'`, the invariant `MM/dd/yyyy HH:mm`; `OutlookFilterDate.cs`,
 `OutlookFilterDateTests`), walks `GetFirst`/`GetNext` (never `Count`; 500 items), converts machine time to the
 calendar zone and `FinalReleaseComObject`s every COM object; it writes nothing (no `.Save(`/`.Send(`/`.Delete(`/
-`.Move(`/`.Display(`) and reads no `HTMLBody`/`Recipients`/`SenderEmailAddress` (and `Body` only
+`.Move(`, no flag change; `.Display(` only in `OpenMail` and `OpenMailById`) and reads no `HTMLBody`/`Recipients`/`SenderEmailAddress` (and `Body` only
 in the Mail digest's capped read and, job 986, in `HasTeamsLink`, below), and has no exemption from any other source scan. Private items (job 227, always on, no setting): `ReadAppointment` reads
 `Sensitivity` first and skips the item, before reading anything else of it, unless `OutlookSensitivity.IsPrivate`
 sees a number equal to 0 (Normal) or 1 (Personal); Private (2), Confidential (3), any other or unreadable value is
@@ -450,8 +451,8 @@ a finished one kept `OutlookCacheAge` = 5 min by the UTC clock), waits at most `
 parameter) and maps the result to `OutlookStatus` (`Off`, `Ok`, `NotRunning`, `Denied`, `Failed` incl. a throwing
 call, `TimedOut`). Job 949: at most one tracked Outlook call runs at a time (`outlookInFlight`, cleared when the
 call itself ends, not at the timeout; `OutlookBusy`): while one runs, a read of another day, `MailDigest` and a
-journal history read give `TimedOut` at once and start no thread, a read of the same day joins the running call,
-and `ForgetOutlook` keeps the tracker. `OpenMail` stays outside it. The end of a tracked call refreshes the state
+journal history read and (job 1004) a flagged-mail read give `TimedOut` at once and start no thread, a read of the same day joins the running call,
+and `ForgetOutlook` keeps the tracker. `OpenMail` and `OpenMailById` stay outside it. The end of a tracked call refreshes the state
 once (`RefreshAfterOutlook`, only after a first refresh; `OutlookSettled()` waits for it in tests). The snapshot
 never waits for Outlook: `Build` and the meeting hints use `CachedOutlookDay`, which starts a missing or stale day
 read and shows the finished result, else the day's last finished read kept while a newer one runs, else `TimedOut`.
@@ -465,9 +466,53 @@ instead.`, else the checkbox `input.outlook-enabled` `Read calendar from Outlook
 whether Context may access it. The morning briefing saves today's appointments in a file in the briefings folder.`,
 job 932); `DesktopActions.SetOutlookEnabled(on)` (`SaveOutlook`, then `ForgetOutlook`; Done
 `Outlook on.`/`Outlook off.`, Refused when turning on without `Available`, Failed `Can't read settings.json. Nothing
-was saved.` for a broken file). Nothing from Outlook is stored on disk except in the morning briefing (job 605:
+was saved.` for a broken file); under the Mail digest checkbox the flagged-mail checkbox (job 1004, below). Nothing
+from Outlook is stored on disk except in the morning briefing and the flagged-mail inbox lines (job 605:
 when the page is created with Outlook on, its appointments of the day, titles, locations and times, go into
 `briefings/<day>.md`, see docs/desktop-editing.md); the CLI, `review`, the daily note and the standup don't read it.
+
+## Flagged mail
+
+**Flagged mail to the inbox** (job 1004, Windows with classic Outlook, off by default): every mail flagged in the
+Outlook Inbox (only the Inbox, flag status flagged) becomes one `inbox.md` line, once:
+`- <yyyy-MM-dd HH:mm> Mail from <sender>: <subject> (received <yyyy-MM-dd>) [Open in Outlook](outlook:<EntryID>)`
+(`FlaggedMailLine.cs`, pure). On = `SettingsStore.ReadFlaggedMail()` (exactly `"flaggedMail":{"enabled":true}`;
+anything else or a broken file is off) and the Outlook setting and `Available` (`DesktopState.FlaggedMailOn`).
+Settings: under `input.mail-digest-enabled` the checkbox `input.flagged-mail-enabled` `Add flagged mail to the inbox`
+and grey `Adds sender, subject and date of each flagged Inbox mail once. Needs Read calendar from Outlook. Nothing is changed in Outlook.`;
+`DesktopActions.SetFlaggedMailEnabled(on)` (Done `Flagged mail on.`/`Flagged mail off.`, Refused
+`Outlook can't be read on this computer.` when turning on without `Available`, Failed `Can't read settings.json.
+Nothing was saved.`). `OutlookSettingView.FlaggedMailEnabled` shows the stored value.
+Read: `IOutlookSource.FlaggedMail(max)` (`OutlookComSource`: Inbox (6), the fixed filter `Restrict("[FlagStatus] = 2")`,
+`Sort("[ReceivedTime]", true)`, `GetFirst`/`GetNext` up to `Math.Clamp(max, 0, MaxMails)`; `ReadFlagged` reads
+`Sensitivity` first and skips private items, then only `EntryID`, `Subject`, `SenderName`, `ReceivedTime`; never a
+body, never a flag change). `DesktopState.FlaggedMail()` is a tracked read (job 949; at most
+`FlaggedMailMax` = 200, `OutlookTimeout`, `TimedOut` at once while another tracked read runs).
+Write: `DesktopActions.AutoFlaggedMail()`, called only by `Program.cs` (once at start after the first `AutoWrites`,
+then every `FlaggedMailInterval` = 5 min): when on, it reads before it takes the action lock, then adds, oldest
+received first, every mail whose EntryID is valid (`FlaggedMailLine.IsEntryId`: 2 to 512 hex digits, even length)
+and is neither in `flagged-mail.json` nor linked in the inbox text, through `Inbox.Capture` (received date in the
+state's zone), and saves `flagged-mail.json` once with the added ids appended; one refresh when a line was added.
+A sensitive inbox, a broken `flagged-mail.json` or a read that is not `Ok` adds nothing and writes no file; a too
+large or changing inbox stops and keeps the ids added so far. Unflagging a mail leaves its line; a line removed in
+triage is not added again while the mail stays flagged.
+Remembered ids: `<root>/flagged-mail.json` = `{"ids":["…"]}` oldest first (`FlaggedMailIds.cs`): `Read()` (missing =
+empty; a folder, over 256 KiB, broken JSON, more than 2000 ids or a non-EntryID throws `FlaggedMailIdsException`),
+`Save(ids)` keeps the last `MaxIds` = 2000 (and drops more of the oldest while the file would be over 256 KiB),
+written through a private temp file and a move.
+Line text: sender and subject are outside text and made inert: `SafeText.Clean`, controls and whitespace to one
+space, every word holding `@` becomes `…` (no mail address in `inbox.md`), `MailDigest.Inert` (tags, `[[`, `@[`),
+`[` `]` `<` `>` to `［` `］` `＜` `＞` (no link or autolink), trimmed and cut (sender 100, subject 200, never inside a
+surrogate pair); empty gives `unknown sender` / `(no subject)`.
+Open: a Mod-click on the line's `outlook:` link (editor `mailHref`, see Web links) calls
+`DesktopActions.OpenWebLink`, which hands an href `FlaggedMailLine.TryParseLink` accepts to
+`DesktopState.OpenMailById` (like `OpenMail`: outside the tracker, consent at start and end) and
+`IOutlookSource.OpenMailById` (`GetItemFromID`, `Sensitivity` first, private or not found `0x8004010F` = none, then
+`Display()`): Done, or Refused `Can't find this mail in Outlook.` / `Outlook isn't running. Start it to open this
+mail.` / `Turn on Outlook in Settings to open mail.`, else Failed `Can't open this mail in Outlook.`.
+Tests: `FlaggedMailActionsTests`, `FlaggedMailIdsTests`, `FlaggedMailLineTests`, `OutlookComSourceTests`
+(`ReadFlagged`), `OutlookSettingsActionsTests` (the checkbox), `WebLinkBundleTests` (the click) and the
+`DesktopSourceTests` scans.
 
 ## Teams calls
 
@@ -581,7 +626,10 @@ links"). `webHref(href)` (1 to 2048 chars, `http:`, `https:` or `mailto:`, no wh
 closing `)`, never in code, never after `!` or `\`; the outer marks carried over), the paste (`paste.js`
 `linkedSlice`: each inline `[text](url)` of a normal paste becomes a link, a plain paste stays text) and clicks
 (`linkClick(doc, pos, mod)`: an attachment PDF on any click `{kind:"attachment"}`, a `webHref` link only with Mod
-(Cmd on macOS, Ctrl elsewhere) `{kind:"web"}`, which alone calls `OnWebLink`). Inline code typed around a link keeps
+(Cmd on macOS, Ctrl elsewhere) `{kind:"web"}`, which alone calls `OnWebLink`; job 1004: so does an `outlook:<EntryID>`
+link `mailHref(href)` accepts (`outlook:`, any case, plus 2 to 512 hex digits, even length; `webHref` still refuses
+it, so the input rule and paste never make one), which `DesktopActions.OpenWebLink` opens in Outlook, see Flagged
+mail). Inline code typed around a link keeps
 its source (`codeSource`). `toDOM` stays `span.link` with `title` = href (no live href); `editor.css` colours it
 `var(--accent-strong)` with the underline. Test hooks `clickedLinkJson(markdown, mod)`, `pastedDocJson(text, plain,
 start)`, `linkDomJson(markdown)`, `webHref` (`WebLinkBundleTests`, `RoundTrip/lossless/web-links.md`).
@@ -695,6 +743,38 @@ palette, switcher or action is in the way; without one the status bar says grey 
 and Outlook is off (the setting off or Outlook not `Available`, `SourcesPanel.MailNeedsOutlook`, job 932), else grey
 `This note has no source to open.`
 Tests: `NoteSourcesTests`, `SourcesPanelTests`, `MainTests.Source*`, the `.Display(` scan in `DesktopSourceTests`.
+
+## Mail files (.eml)
+
+**Mail files** (job 1002, note editor only): dropping one `.eml` on the editor makes a note of its own. Core, pure:
+`EmlParser.Parse(bytes)` gives a `MailContent` (subject, sender, To, Cc with display names only, never an address;
+the date; the body, `text/plain` before `text/html`; the attachments) or `null` for bytes with no mail header block.
+It unfolds headers (each value joined once, so the work stays linear in the size), decodes RFC 2047 words, RFC 2231 file names, quoted-printable and base64 bodies and any charset
+of the code pages (else UTF-8), and walks multipart parts to depth `MaxDepth` 10 and at most `MaxParts` 100; a
+`message/rfc822` part is an attachment `<subject>.eml`, a broken base64 part is skipped. `MailHtmlText.ToText(html)`
+is a linear HTML-to-text pass (scripts, styles, `head`, `iframe`, `svg` and the like dropped with their content, no
+URL kept, entities decoded, at most one empty line in a row); the HTML is never shown. `MailNote` builds the note
+from `MailContent` alone: `TitleFor(content, fallbackDay, zone)` is `<yyyy-MM-dd> <subject>` (the day the mail was
+sent in local time, else today; the subject cleaned with `MeetingNote.Clean`, `No subject` when empty),
+`Numbered(title, n)` adds ` <n>` for a clash, `Mentions` gives the sender, To and Cc once each (at most
+`MaxMentions` 50; a name with `@`, or one `PersonParser.NormalizeTyped` refuses, is no name), and
+`Format(title, content, mentions, kept, notKept, zone)` writes `# <title>`, then `- From:` (`@[Name]` or
+`(no name)`), `- To:`, `- Cc:` (`and N more` past the cap), `- Date: yyyy-MM-dd HH:mm`, `- Subject:`,
+`- Attachments:` and `- Not kept:`, each header one line, cleaned with `SafeText.Clean` and made inert, then the body
+in a `text` fence longer than any backtick run in it, cut at 1,000,000 characters with `The body was cut.` after the
+fence. Every mail address in the text becomes `(address)`.
+`DesktopActions.ImportMail(dropped)` refuses a drop that is not exactly one file (`Drop one .eml file on its own.
+Nothing was imported.`), a file over 10 MB (`That mail is over 10 MB. Nothing was imported.`), bytes that are no mail
+(`Can't read that mail. Nothing was imported.`) and a sensitive top-level `mail` note (`The mail note is sensitive.
+Nothing was imported.`, no key asked for), each writing nothing. Otherwise it creates the missing `mail` note
+(`# mail\n`), the child `mail/<title>` (numbered 2..99 on a clash), stores at most `MaxKept` 20 attachments in
+`mail/.attachments/` through `NoteAttachments.Add` (an address in a file name's stem becomes `(address)` first; the rest, and every unsupported type, listed under `- Not kept:`),
+saves the text and creates the missing people pages the way `OpenPerson` does (an existing page or alias is reused; a
+sensitive `people` note leaves the mentions and makes no page). The dropped bytes are only read. In `Main.razor`
+`AttachDropped` sends any drop that holds an `.eml` to `ImportMail` and every other drop to `AttachFiles` as before;
+on Done the new note opens (the open note, sensitive or not, is not changed) and the status bar shows accent
+`Created a note from the mail.`, a refusal is grey. Tests: `EmlParserTests`, `MailHtmlTextTests`, `MailNoteTests`,
+`MailImportActionsTests`, `MainTests.DropEml*`.
 
 ## Screenshots into the inbox
 

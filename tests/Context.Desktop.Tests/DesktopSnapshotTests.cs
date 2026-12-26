@@ -17,6 +17,25 @@ public sealed class DesktopSnapshotTests
         Assert.Equal("DesktopSnapshot", $"{snapshot}");
     }
 
+    // 1005 AC-1, AC-7: the snapshot carries today's On this day matches (sensitive notes left out); a snapshot made
+    // without them is empty.
+    [Fact]
+    public async Task OnThisDay_InTheSnapshot()
+    {
+        using DesktopFixture data = new DesktopFixture();
+        data.WriteNote("2025-10-29", "# a year ago\n");
+        data.WriteNote("2026-09-29 Retro", "# a month ago\n");
+        data.WriteFile("2024-10-29.ctxs", "{\"v\":1,\"text\":\"c2VhbGVk\"}");
+        data.WriteNote("2026-09-28", "# no offset\n");
+
+        DesktopSnapshot snapshot = await data.RefreshAsync();
+
+        Assert.False(snapshot.OnThisDay.Unreadable);
+        Assert.Equal(["2026-09-29 Retro", "2025-10-29"], snapshot.OnThisDay.Notes.Select(n => n.Name).ToArray());
+        DesktopSnapshot plain = new DesktopSnapshot(false, DesktopFixture.Today, null, [], false, [], false, "/folder");
+        Assert.Same(OnThisDayView.Empty, plain.OnThisDay);
+    }
+
     // 227 AC-7: a private event in a calendar file never reaches Snapshot.Current; the two public ones are 1 and 2.
     [Fact]
     public async Task Current_LeavesOutPrivateAppointments()

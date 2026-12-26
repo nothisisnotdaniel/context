@@ -67,6 +67,7 @@ internal sealed class DesktopState
     private string? offeredBriefing;
     private Appointment? offeredCall;
     private string? offeredStartNote;
+    private int offeredOnThisDay;
 
     // The recently opened notes (job 240): read once from recent.json at start, then changed only through ChangeRecent.
     private readonly object recentGate = new();
@@ -279,9 +280,9 @@ internal sealed class DesktopState
     internal TaskScheduler OutlookScheduler { get; set; } = TaskScheduler.Default;
 
     /// <summary>
-    /// Whether the one tracked Outlook read (a day, journal-history or Mail digest read, job 949) still runs, also
-    /// after its caller timed out. Cleared inside the read before its result is visible; <see cref="OpenMail"/> never
-    /// sets it.
+    /// Whether the one tracked Outlook read (a day, journal-history, Mail digest or (job 1004) flagged-mail read, job
+    /// 949) still runs, also after its caller timed out. Cleared inside the read before its result is visible;
+    /// <see cref="OpenMail"/> and <see cref="OpenMailById"/> never set it.
     /// </summary>
     internal bool OutlookBusy
     {
@@ -364,6 +365,15 @@ internal sealed class DesktopState
 
     /// <summary>The offered start note's name once, then <c>null</c> until the next offer.</summary>
     public string? TakeStartNote() => Interlocked.Exchange(ref offeredStartNote, null);
+
+    /// <summary>
+    /// Offers the On this day banner (job 1005), for <c>Main</c> to show at the top of the main card. An in-memory flag
+    /// only: nothing is written. Called only by the actions' start-up call.
+    /// </summary>
+    public void OfferOnThisDay() => Interlocked.Exchange(ref offeredOnThisDay, 1);
+
+    /// <summary>True once after <see cref="OfferOnThisDay"/>, then <c>false</c> until the next offer.</summary>
+    public bool TakeOnThisDay() => Interlocked.Exchange(ref offeredOnThisDay, 0) == 1;
 
     /// <summary>
     /// Offers the work item page asked for from the command line (job 280); <c>Main</c> takes it after the next
@@ -914,6 +924,33 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// Asks Outlook to show the mail whose EntryID is <paramref name="entryId"/> (job 1004, an inbox line's Open in
+    /// Outlook link, <see cref="IOutlookSource.OpenMailById"/>) like <see cref="OpenMail"/>: on the calling thread,
+    /// bounded by <see cref="OutlookTimeout"/>, Off and nothing asked when Outlook is off (also when it was turned off
+    /// while the call waited), outside the in-flight tracker. Found is true only when a mail was shown. Never throws.
+    /// </summary>
+    internal (OutlookStatus Status, bool Found) OpenMailById(string entryId)
+    {
+        try
+        {
+            if (!OutlookOn())
+            {
+                return (OutlookStatus.Off, false);
+            }
+
+            Func<bool> consent = () => new SettingsStore(notes.Root).ReadOutlook();
+            DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
+            (OutlookStatus status, IReadOnlyList<bool> shown) =
+                Finish(Start(nowUtc, () => outlook.OpenMailById(entryId), consent), consent);
+            return (status, status == OutlookStatus.Ok && shown.Contains(true));
+        }
+        catch (Exception)
+        {
+            return (OutlookStatus.Failed, false);
+        }
+    }
+
+    /// <summary>
     /// The person page of <paramref name="name"/> (<see cref="PersonView.Build"/>): the notes that mention the person,
     /// their appointments from the calendar files and the cached published calendar, their open and done todos and the
     /// open note todos that mention them (job 487), after syncing the index, off
@@ -1419,6 +1456,7 @@ internal sealed class DesktopState
             return new OutlookSettingView(availability, settings.ReadOutlook(), false)
             {
                 MailDigestEnabled = settings.ReadMailDigest(),
+                FlaggedMailEnabled = settings.ReadFlaggedMail(),
             };
         }
         catch (Exception)
@@ -1466,6 +1504,22 @@ internal sealed class DesktopState
         catch (Exception)
         {
             return false;
+        }
+    });
+
+    /// <summary>
+    /// The On this day setting (job 1005, <c>"onThisDay":{"banner":…}</c>), off the calling thread. Never throws: a
+    /// missing, broken or unreadable <c>settings.json</c> gives <see cref="OnThisDayBannerChoice.Daily"/> and no date.
+    /// </summary>
+    public Task<OnThisDaySetting> OnThisDaySetting() => Task.Run(() =>
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadOnThisDay();
+        }
+        catch (Exception)
+        {
+            return new OnThisDaySetting(OnThisDayBannerChoice.Daily, null);
         }
     });
 
@@ -1706,6 +1760,62 @@ internal sealed class DesktopState
             return new MailDigestView(OutlookStatus.Failed, []);
         }
     });
+
+    /// <summary>The most flagged Inbox mails one <see cref="FlaggedMail"/> read asks for.</summary>
+    public const int FlaggedMailMax = 200;
+
+    /// <summary>
+    /// Whether flagged mail may be read (job 1004): the <c>flaggedMail</c> setting and the Outlook setting are on and
+    /// Outlook can be read here. Off the calling thread; never throws (an unreadable <c>settings.json</c> is off).
+    /// </summary>
+    public Task<bool> FlaggedMailOn() => Task.Run(FlaggedOn);
+
+    /// <summary>
+    /// Reads the flagged Inbox mails (at most <see cref="FlaggedMailMax"/>, <see cref="IOutlookSource.FlaggedMail"/>),
+    /// bounded by <see cref="OutlookTimeout"/>. With flagged mail off nothing is asked (Off). Off the calling thread,
+    /// never cached, never throws. A tracked read (job 949): while another tracked read runs it gives TimedOut at once
+    /// and asks nothing, and a read that timed out keeps <see cref="OutlookBusy"/> true until the call ends.
+    /// </summary>
+    public Task<(OutlookStatus Status, IReadOnlyList<FlaggedMail> Mails)> FlaggedMail() => Task.Run(() =>
+    {
+        try
+        {
+            if (!FlaggedOn())
+            {
+                return (OutlookStatus.Off, (IReadOnlyList<FlaggedMail>)[]);
+            }
+
+            DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
+            OutlookCall<FlaggedMail>? call;
+            lock (outlookGate)
+            {
+                call = StartTracked(nowUtc, () => outlook.FlaggedMail(FlaggedMailMax), null);
+            }
+
+            if (call is null)
+            {
+                return (OutlookStatus.TimedOut, (IReadOnlyList<FlaggedMail>)[]);
+            }
+
+            return Finish(call);
+        }
+        catch (Exception)
+        {
+            return (OutlookStatus.Failed, (IReadOnlyList<FlaggedMail>)[]);
+        }
+    });
+
+    private bool FlaggedOn()
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadFlaggedMail() && OutlookOn();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Leaves <paramref name="suggestion"/> out of every later <see cref="MailDigest"/> in this session.</summary>
     public void HideMailSuggestion(MailSuggestion suggestion)
@@ -3292,10 +3402,13 @@ internal sealed class DesktopState
                 savedSearchesUnreadable = true;
             }
 
+            // Job 1005: the notes from this day in earlier months and years, from the notes listed above (read only).
+            OnThisDayView onThisDay = notesUnreadable ? new OnThisDayView([], true) : OnThisDay.Find(notes, noteList, day);
+
             return new DesktopSnapshot(
                 false, day, current, todoList, todosUnreadable, noteList, notesUnreadable, folder, sensitive,
                 KeyStore.Supported, RecoveryReady(), noteTodos, noteTodosUnreadable, savedSearches,
-                savedSearchesUnreadable, reviews, reviewsUnreadable, MeetingHints(todoList, day));
+                savedSearchesUnreadable, reviews, reviewsUnreadable, MeetingHints(todoList, day), onThisDay);
         }
         catch (Exception)
         {

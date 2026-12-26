@@ -151,6 +151,43 @@ public sealed class WebLinkBundleTests : IClassFixture<EditorBundle>
         Assert.Equal("null", Clicked(markdown, mod: false));
     }
 
+    // 1004 AC-10: Cmd/Ctrl+click on an inbox line's outlook:<EntryID> link raises the web-link event; a plain click
+    // raises nothing.
+    [Theory]
+    [InlineData("- 2026-10-29 10:05 Mail from Anna: Budget (received 2026-10-28) [Open in Out⟦look](outlook:00AB12)", "outlook:00AB12")]
+    [InlineData("[x⟦y](OUTLOOK:00ab)", "OUTLOOK:00ab")]
+    public void Click_OutlookLink_OnlyWithMod(string markdown, string href)
+    {
+        Assert.Equal("{\"kind\":\"web\",\"href\":" + JsonSerializer.Serialize(href) + "}", Clicked(markdown, mod: true));
+        Assert.Equal("null", Clicked(markdown, mod: false));
+    }
+
+    // 1004 AC-10: an outlook: href that is no EntryID (not hex, odd length, empty, too long) raises nothing.
+    [Theory]
+    [InlineData("[x⟦y](outlook:xyz)")]
+    [InlineData("[x⟦y](outlook:0AB)")]
+    [InlineData("[x⟦y](outlook:)")]
+    [InlineData("[x⟦y](outlook:00AB?x=1)")]
+    public void Click_BadOutlookLink_Null(string markdown)
+    {
+        Assert.Equal("null", Clicked(markdown, mod: true));
+        Assert.Equal("null", Clicked(markdown, mod: false));
+    }
+
+    // 1004 AC-10: mailHref follows FlaggedMailLine.TryParseLink, and webHref still refuses outlook:.
+    [Fact]
+    public void MailHref_Rules_WebHrefStillRefusesOutlook()
+    {
+        Assert.Equal("true", bundle.Call("mailHref", "outlook:00AB"));
+        Assert.Equal("true", bundle.Call("mailHref", "outlook:" + new string('A', 512)));
+        Assert.Equal("false", bundle.Call("mailHref", "outlook:" + new string('A', 514)));
+        Assert.Equal("false", bundle.Call("mailHref", "outlook:0AB"));
+        Assert.Equal("false", bundle.Call("mailHref", "outlook:zz"));
+        Assert.Equal("false", bundle.Call("mailHref", "https://x"));
+        Assert.Equal("false", bundle.Call("webHref", "outlook:00AB"));
+        Assert.Equal("false", bundle.Call("webHref", "OUTLOOK:00AB"));
+    }
+
     // AC-6: webHref accepts only http, https and mailto without whitespace or control chars.
     [Theory]
     [InlineData("https://x", true)]

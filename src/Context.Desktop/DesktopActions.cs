@@ -325,6 +325,21 @@ internal sealed class DesktopActions
     public const string AttachSensitiveText = "Attachments can't be added to a sensitive note.";
     public const string TooManyFilesText = "Drop at most 10 files.";
 
+    /// <summary>Job 1002: a drop that holds an <c>.eml</c> with other files.</summary>
+    public const string MailOneFileText = "Drop one .eml file on its own. Nothing was imported.";
+
+    /// <summary>Job 1002: a dropped mail over <see cref="NoteAttachments.MaxBytes"/>.</summary>
+    public const string MailTooLargeText = "That mail is over 10 MB. Nothing was imported.";
+
+    /// <summary>Job 1002: dropped bytes that are no mail, or that can't be read.</summary>
+    public const string MailUnreadableText = "Can't read that mail. Nothing was imported.";
+
+    /// <summary>Job 1002: the top-level <c>mail</c> note is sensitive.</summary>
+    public const string MailSealedText = "The mail note is sensitive. Nothing was imported.";
+
+    /// <summary>Job 1002: the accent line after a mail note was made.</summary>
+    public const string MailCreatedText = "Created a note from the mail.";
+
     public const string ImportInsideText = "That file is already in the Context folder. Nothing changed.";
 
     /// <summary>Job 662: a folder with neither a real <c>pages/</c> nor a real <c>journals/</c> folder.</summary>
@@ -395,10 +410,23 @@ internal sealed class DesktopActions
     public const string OutlookUnavailableText = "Outlook can't be read on this computer.";
     public const string MailDigestOnText = "Mail suggestions on.";
     public const string MailDigestOffText = "Mail suggestions off.";
+    public const string FlaggedMailOnText = "Flagged mail on.";
+    public const string FlaggedMailOffText = "Flagged mail off.";
     public const string FetchTitlesOnText = "Page titles on.";
     public const string FetchTitlesOffText = "Page titles off.";
     public const string CallNotifyOnText = "Teams call notifications on.";
     public const string CallNotifyOffText = "Teams call notifications off.";
+
+    /// <summary>The Done text of <see cref="SaveOnThisDayBanner"/> (job 1005), with the choice's label.</summary>
+    public static string OnThisDayBannerText(OnThisDayBannerChoice banner) => $"On this day banner: {OnThisDayBannerLabel(banner)}.";
+
+    /// <summary>The label of an On this day banner choice: <c>Off</c>, <c>Once a day</c> or <c>Every start</c>.</summary>
+    public static string OnThisDayBannerLabel(OnThisDayBannerChoice banner) => banner switch
+    {
+        OnThisDayBannerChoice.Off => "Off",
+        OnThisDayBannerChoice.Always => "Every start",
+        _ => "Once a day",
+    };
     public const string SettingsNotSavedText = "Can't save settings.json.";
 
     // Job 992: the Azure DevOps status texts; none of them ever holds the token, the URL or a store message.
@@ -583,6 +611,9 @@ internal sealed class DesktopActions
 
     /// <summary>How often <c>Program.cs</c>'s reminder timer calls <see cref="AutoReminders"/>.</summary>
     public static readonly TimeSpan ReminderInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>How often <c>Program.cs</c>'s flagged-mail timer calls <see cref="AutoFlaggedMail"/> (job 1004).</summary>
+    public static readonly TimeSpan FlaggedMailInterval = TimeSpan.FromMinutes(5);
 
     /// <summary>The title of every reminder notification.</summary>
     public const string ReminderTitle = "Context";
@@ -1746,6 +1777,125 @@ internal sealed class DesktopActions
     }
 
     /// <summary>
+    /// The On this day banner at start (job 1005), called only by <c>Program.cs</c> (once, after
+    /// <see cref="AutoOpenToday"/> and before the first automatic writes). Reads <c>settings.json</c>'s
+    /// <c>onThisDay</c> and today's matches (<see cref="OnThisDay.Find(NoteStore, DateOnly)"/>, the day from the
+    /// injected local clock). With <see cref="OnThisDayBannerChoice.Daily"/>, matches and no <c>lastShown</c> of today, it
+    /// writes <c>lastShown</c> = today (<see cref="SettingsStore.MarkOnThisDayShown"/>) and offers the banner through
+    /// <see cref="DesktopState.OfferOnThisDay"/>; a failed write still offers (Failed/<see cref="ActionReason.WriteFailed"/>).
+    /// With <see cref="OnThisDayBannerChoice.Always"/> and matches it offers and writes nothing. Off, no matches, a banner
+    /// already shown today or a broken <c>settings.json</c> (Failed/<see cref="ActionReason.Unreadable"/>) offer and
+    /// write nothing. The state is refreshed after an offer, so <c>Main</c> sees it. Never writes a note, never throws
+    /// and never asks anything; no text.
+    /// </summary>
+    public async Task<ActionResult> AutoOnThisDay()
+    {
+        bool offered = false;
+        ActionResult result = await Run(
+            () =>
+            {
+                ActionResult now = AutoOnThisDayNow(out bool offer);
+                if (offer)
+                {
+                    state.OfferOnThisDay();
+                    offered = true;
+                }
+
+                return now;
+            },
+            refresh: false);
+        if (offered)
+        {
+            try
+            {
+                await state.Refresh();
+            }
+            catch (Exception)
+            {
+                // The offer stays; the watcher or the next tick shows it.
+            }
+        }
+
+        return result;
+    }
+
+    private ActionResult AutoOnThisDayNow(out bool offer)
+    {
+        offer = false;
+        OnThisDaySetting setting;
+        try
+        {
+            setting = settings.ReadOnThisDay();
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.Unreadable, string.Empty);
+        }
+
+        DateOnly today = DateOnly.FromDateTime(localNow());
+        if (setting.Banner == OnThisDayBannerChoice.Off
+            || (setting.Banner == OnThisDayBannerChoice.Daily && setting.LastShown == today)
+            || OnThisDay.Find(notes, today).Notes.Count == 0)
+        {
+            return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+        }
+
+        offer = true;
+        if (setting.Banner == OnThisDayBannerChoice.Always)
+        {
+            return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+        }
+
+        try
+        {
+            settings.MarkOnThisDayShown(today);
+        }
+        catch (SettingsStoreException)
+        {
+            // A settings.json the store refuses to write (it is broken in a part this read skipped) offers nothing.
+            offer = false;
+            return Failed(ActionReason.Unreadable, string.Empty);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, string.Empty);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, string.Empty);
+    }
+
+    /// <summary>
+    /// Stores how often the On this day banner shows at start (job 1005, <c>"onThisDay":{"banner":…}</c> in
+    /// <c>settings.json</c>, its <c>lastShown</c> and every other property kept). Done with
+    /// <see cref="OnThisDayBannerText"/>; a file that can't be read is not changed: Failed with
+    /// <see cref="SearchesUnreadableText"/> (too large: Refused with <see cref="SearchesTooLargeText"/>; a failed write:
+    /// Failed with <see cref="SearchesWriteFailedText"/>).
+    /// </summary>
+    public Task<ActionResult> SaveOnThisDayBanner(OnThisDayBannerChoice banner) => Run(() => SaveOnThisDayBannerNow(banner));
+
+    private ActionResult SaveOnThisDayBannerNow(OnThisDayBannerChoice banner)
+    {
+        try
+        {
+            settings.SaveOnThisDayBanner(banner);
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SearchesTooLargeText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SearchesUnreadableText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SearchesWriteFailedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, OnThisDayBannerText(banner));
+    }
+
+    /// <summary>
     /// Closes <paramref name="day"/> through <see cref="DayEnd.CloseDay"/>: its due todos moved to the next day and
     /// listed in both notes. Never reads or writes <c>settings.json</c>. The text is <see cref="DayClosedText"/> when done, else a fixed red text.
     /// </summary>
@@ -2334,6 +2484,18 @@ internal sealed class DesktopActions
         Run(() => AttachFilesNow(name, count, files), refresh: false);
 
     /// <summary>
+    /// Job 1002: makes a note from the one <c>.eml</c> of <paramref name="dropped"/>: <c>mail/&lt;yyyy-MM-dd&gt;
+    /// &lt;subject&gt;</c> (<see cref="MailNote.TitleFor"/>, a clash numbered by <see cref="MailNote.Numbered"/>), the
+    /// missing top-level <c>mail</c> note first, the attachments (at most <see cref="MailNote.MaxKept"/>) in
+    /// <c>mail/.attachments/</c> through <see cref="NoteAttachments.Add"/>, the text of <see cref="MailNote.Format"/>, and
+    /// the missing people pages of its mentions. Done with the note's name. Refused, writing nothing, for a drop that is
+    /// not exactly one file (<see cref="MailOneFileText"/>), a file over <see cref="NoteAttachments.MaxBytes"/>
+    /// (<see cref="MailTooLargeText"/>), bytes that are no mail (<see cref="MailUnreadableText"/>) and a sensitive
+    /// <c>mail</c> note (<see cref="MailSealedText"/>, no key-store call). The dropped bytes are only read.
+    /// </summary>
+    public Task<ActionResult> ImportMail(DroppedFiles dropped) => Run(() => ImportMailNow(dropped));
+
+    /// <summary>
     /// Stores the pictures pasted into the plain note <paramref name="name"/> (job 435) with the <see cref="AttachFiles"/>
     /// rules (sensitive or missing note, <see cref="NoteAttachments.MaxFilesPerDrop"/>, 10 MB), but under the name
     /// <c>paste-yyyyMMdd-HHmmss.&lt;ext&gt;</c> from the local clock, the extension taken from the sniffed bytes
@@ -2368,8 +2530,12 @@ internal sealed class DesktopActions
     /// <summary>
     /// Opens the web link <paramref name="href"/> (a Cmd/Ctrl+click in the editor, job 354) in the default browser or
     /// mail app: <see cref="IUrlLauncher.Open"/> once, only with a <see cref="Uri"/> <see cref="WebLink.TryParse"/>
-    /// accepted; anything else is Refused <see cref="OpenWebLinkText"/> (Failed when the launcher throws). Never goes
-    /// through the <see cref="INoteLauncher"/>, never writes and never refreshes.
+    /// accepted; anything else is Refused <see cref="OpenWebLinkText"/> (Failed when the launcher throws). Job 1004: an
+    /// <c>outlook:&lt;EntryID&gt;</c> href <see cref="FlaggedMailLine.TryParseLink"/> accepts never reaches the launcher:
+    /// it goes to <see cref="DesktopState.OpenMailById"/> (Done with no text when shown, Refused
+    /// <see cref="MailNotFoundText"/>, <see cref="MailNotRunningText"/> or <see cref="MailOutlookOffText"/>, else Failed
+    /// <see cref="MailFailedText"/>). Never goes through the <see cref="INoteLauncher"/>, never writes and never
+    /// refreshes.
     /// </summary>
     public Task<ActionResult> OpenWebLink(string? href) => Run(() => OpenWebLinkNow(href), refresh: false);
 
@@ -2556,6 +2722,58 @@ internal sealed class DesktopActions
     public Task<ActionResult> SetMailDigestEnabled(bool on) => Run(() => SetMailDigestEnabledNow(on));
 
     /// <summary>
+    /// Stores whether flagged Inbox mail is added to the inbox (<c>"flaggedMail":{"enabled":…}</c> in
+    /// <c>settings.json</c>, every other property kept; job 1004). Done with <see cref="FlaggedMailOnText"/> or
+    /// <see cref="FlaggedMailOffText"/>. Turning it on is Refused/<see cref="ActionReason.Invalid"/>
+    /// (<see cref="OutlookUnavailableText"/>, writing nothing) when the source is not
+    /// <see cref="OutlookAvailability.Available"/>. A broken <c>settings.json</c> is Failed with
+    /// <see cref="SearchesUnreadableText"/> and left as it is.
+    /// </summary>
+    public Task<ActionResult> SetFlaggedMailEnabled(bool on) => Run(() => SetFlaggedMailEnabledNow(on));
+
+    /// <summary>
+    /// The flagged-mail capture (job 1004), called only by <c>Program.cs</c> (once at start, after the other start
+    /// writes, then every <see cref="FlaggedMailInterval"/>). While <see cref="DesktopState.FlaggedMailOn"/> holds it
+    /// reads the flagged Inbox mail through <see cref="DesktopState.FlaggedMail"/> (a tracked read, so it asks nothing
+    /// while another Outlook read runs) before it takes the action lock, then adds one inbox line
+    /// (<see cref="FlaggedMailLine.Text"/>, received date in the state's zone) through
+    /// <see cref="Inbox.Capture(NoteStore, string, DateTime)"/> for every mail, oldest received first, whose EntryID is
+    /// valid and neither in <c>flagged-mail.json</c> (<see cref="FlaggedMailIds"/>) nor linked in the inbox text, and
+    /// then saves the file once with those ids (and any linked in the inbox but missing from it) appended. A sensitive
+    /// inbox, a broken <c>flagged-mail.json</c> or a read that is not Ok adds and saves nothing; an inbox that is too
+    /// large or keeps changing stops and saves the ids added so far. Unflagging a mail leaves its line. Never changes
+    /// Outlook, never throws and asks nothing; the state is refreshed once when a line was added.
+    /// </summary>
+    public async Task<ActionResult> AutoFlaggedMail()
+    {
+        try
+        {
+            if (!await state.FlaggedMailOn())
+            {
+                return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+            }
+
+            (OutlookStatus status, IReadOnlyList<FlaggedMail> mails) = await state.FlaggedMail();
+            if (status != OutlookStatus.Ok)
+            {
+                return Refused(ActionReason.Unreadable, string.Empty);
+            }
+
+            // The read can take a while: a switch-off meanwhile adds nothing.
+            if (!await state.FlaggedMailOn())
+            {
+                return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+            }
+
+            return await Run(() => AddFlaggedMailNow(mails));
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, string.Empty);
+        }
+    }
+
+    /// <summary>
     /// Accepts one Mail digest suggestion (job 286): a <see cref="MailSuggestionKind.Todo"/> is added due today, a
     /// <see cref="MailSuggestionKind.FollowUp"/> due on its date, both like <see cref="AddTodo"/>;
     /// a <see cref="MailSuggestionKind.MeetingNote"/> creates the top-level note <see cref="MailSuggestion.Title"/>
@@ -2621,6 +2839,112 @@ internal sealed class DesktopActions
         {
             return Failed(ActionReason.WriteFailed, CreateFailedText);
         }
+    }
+
+    private ActionResult SetFlaggedMailEnabledNow(bool on)
+    {
+        if (on && state.ReadOutlookAvailability() != OutlookAvailability.Available)
+        {
+            return Refused(ActionReason.Invalid, OutlookUnavailableText);
+        }
+
+        try
+        {
+            settings.SaveFlaggedMail(on);
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SearchesTooLargeText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SearchesUnreadableText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SearchesWriteFailedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, on ? FlaggedMailOnText : FlaggedMailOffText);
+    }
+
+    // Job 1004, under the action lock: the inbox lines of the flagged mails not added yet (see AutoFlaggedMail). Done
+    // with no text when a line was added, Done/Unchanged when none was.
+    private ActionResult AddFlaggedMailNow(IReadOnlyList<FlaggedMail> mails)
+    {
+        // A sealed inbox is never opened: no key is asked for and nothing is written.
+        if (notes.TryFindSensitive(Inbox.NoteName, out _))
+        {
+            return Refused(ActionReason.Exists, CaptureSensitiveText);
+        }
+
+        FlaggedMailIds store = new FlaggedMailIds(notes.Root);
+        IReadOnlyList<string> known;
+        string inbox;
+        try
+        {
+            known = store.Read();
+            inbox = notes.TryFind(Inbox.NoteName, out NoteInfo? note) && note is not null ? notes.Read(note) : string.Empty;
+        }
+        catch (Exception)
+        {
+            // A broken flagged-mail.json (or an unreadable inbox) adds nothing: starting over would add every mail again.
+            return Failed(ActionReason.Unreadable, string.Empty);
+        }
+
+        HashSet<string> seen = new HashSet<string>(known, StringComparer.OrdinalIgnoreCase);
+        List<string> remembered = [];
+        int lines = 0;
+        try
+        {
+            foreach (FlaggedMail mail in mails.OrderBy(m => m.ReceivedUtc).ThenBy(m => m.EntryId, StringComparer.Ordinal))
+            {
+                string id = mail.EntryId;
+                if (!FlaggedMailLine.IsEntryId(id) || seen.Contains(id))
+                {
+                    continue;
+                }
+
+                seen.Add(id);
+                if (inbox.Contains("(" + FlaggedMailLine.Scheme + id + ")", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Already in the inbox (an earlier save may have failed): remembered, not added again.
+                    remembered.Add(id);
+                    continue;
+                }
+
+                DateOnly received = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(
+                    DateTime.SpecifyKind(mail.ReceivedUtc, DateTimeKind.Utc), state.Zone));
+                string text = FlaggedMailLine.Text(mail.Sender, mail.Subject, received, id);
+                if (Inbox.Capture(notes, text, localNow(), BeforeCaptureSave) != CaptureResult.Captured)
+                {
+                    // Too large or changing on disk: stop; the lines added so far are remembered below.
+                    break;
+                }
+
+                NumberWritten(Inbox.NoteName);
+                remembered.Add(id);
+                lines++;
+            }
+        }
+        catch (Exception)
+        {
+            // The inbox can't be written: stop; the lines added so far are remembered below.
+        }
+
+        if (remembered.Count > 0)
+        {
+            try
+            {
+                store.Save([.. known, .. remembered]);
+            }
+            catch (Exception)
+            {
+                // The lines stay; their links keep them from being added again while they are in the inbox.
+            }
+        }
+
+        return new ActionResult(ActionKind.Done, lines > 0 ? ActionReason.None : ActionReason.Unchanged, string.Empty);
     }
 
     private ActionResult SetMailDigestEnabledNow(bool on)
@@ -5932,7 +6256,11 @@ internal sealed class DesktopActions
         }
     }
 
-    private ActionResult OpenPersonNow(string name)
+    private ActionResult OpenPersonNow(string name) => PersonPage(name);
+
+    // The page of the person name (a full name or one person's alias), created with the person template when missing;
+    // shared by OpenPerson and ImportMail (job 1002). A sealed people note is refused with no key-store call.
+    private ActionResult PersonPage(string name)
     {
         string? person = PersonParser.NormalizeTyped(name);
         if (person is null)
@@ -6224,6 +6552,140 @@ internal sealed class DesktopActions
     private ActionResult AttachFilesNow(NoteReference reference, int count, IReadOnlyList<DroppedFile> files) =>
         AttachEach(reference, count, files, AttachOne);
 
+    private ActionResult ImportMailNow(DroppedFiles dropped)
+    {
+        if (dropped.Count != 1 || dropped.Files.Count != 1)
+        {
+            return Refused(ActionReason.Invalid, MailOneFileText);
+        }
+
+        DroppedFile file = dropped.Files[0];
+        if (file.Size > NoteAttachments.MaxBytes || file.Bytes is { LongLength: > NoteAttachments.MaxBytes })
+        {
+            return Refused(ActionReason.Invalid, MailTooLargeText);
+        }
+
+        MailContent? mail;
+        try
+        {
+            mail = file.Bytes is null || !file.Name.EndsWith(".eml", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : EmlParser.Parse(file.Bytes);
+        }
+        catch (Exception)
+        {
+            mail = null;
+        }
+
+        if (mail is null)
+        {
+            return Refused(ActionReason.Unreadable, MailUnreadableText);
+        }
+
+        try
+        {
+            // A sealed mail note is never opened or added to: no key is asked for and nothing is written.
+            if (notes.TryFindSensitive(MailNote.FolderName, out _))
+            {
+                return Refused(ActionReason.Locked, MailSealedText);
+            }
+
+            if (!notes.TryFind(MailNote.FolderName, out NoteInfo? folder) || folder is null)
+            {
+                try
+                {
+                    folder = notes.Create(MailNote.FolderName);
+                }
+                catch (NoteExistsException)
+                {
+                    // Created by someone else between the check and the write.
+                    if (!notes.TryFind(MailNote.FolderName, out folder) || folder is null)
+                    {
+                        return Refused(ActionReason.Locked, MailSealedText);
+                    }
+                }
+            }
+
+            string title = MailNote.TitleFor(mail, DateOnly.FromDateTime(localNow()), state.Zone);
+            NoteInfo? note = null;
+            for (int n = 1; n <= NoteAttachments.MaxClash && note is null; n++)
+            {
+                string tried = n == 1 ? title : MailNote.Numbered(title, n);
+                try
+                {
+                    note = notes.CreateChild(folder.Name, tried, string.Empty);
+                }
+                catch (NoteExistsException)
+                {
+                    // Taken: try the next number.
+                }
+            }
+
+            if (note is null)
+            {
+                return Failed(ActionReason.Exists, CreateFailedText);
+            }
+
+            List<string> kept = [];
+            List<string> notKept = [];
+            foreach (MailAttachment attachment in mail.Attachments)
+            {
+                if (kept.Count < MailNote.MaxKept && KeepAttachment(note.Reference, attachment) is { } link)
+                {
+                    kept.Add(link);
+                }
+                else
+                {
+                    notKept.Add(attachment.FileName);
+                }
+            }
+
+            IReadOnlyList<string> mentions = MailNote.Mentions(mail);
+            string text = MailNote.Format(note.Title, mail, mentions, kept, notKept, state.Zone);
+            if (notes.SaveIfUnchanged(notes.ReadForEdit(note), text, out _) != NoteSaveResult.Saved)
+            {
+                return Failed(ActionReason.WriteFailed, FailedText);
+            }
+
+            foreach (string person in mentions)
+            {
+                // A sealed people note or a shared alias leaves the mention as it is and creates no page.
+                PersonPage(person);
+            }
+
+            return new ActionResult(ActionKind.Done, ActionReason.None, note.Name);
+        }
+        catch (ArgumentException)
+        {
+            return Failed(ActionReason.Invalid, CreateFailedText);
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, CreateFailedText);
+        }
+    }
+
+    // One mail attachment stored next to the mail note: its Markdown link, or null when it is not kept.
+    private string? KeepAttachment(NoteReference note, MailAttachment attachment)
+    {
+        try
+        {
+            // The stored name and its link hide any address in the mail's file name, as the note's text does; the
+            // extension is kept apart so that the address scan cannot take it as part of a domain.
+            string fileName = attachment.FileName;
+            int dot = fileName.LastIndexOf('.');
+            string name = dot < 0
+                ? MailNote.HideAddresses(fileName)
+                : MailNote.HideAddresses(fileName[..dot]) + fileName[dot..];
+            AttachmentAdd added = attachments.Add(note, name, attachment.Bytes);
+            return added.Kind == AttachmentAddKind.Added ? added.Markdown : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     private ActionResult PasteImagesNow(NoteReference reference, int count, IReadOnlyList<DroppedFile> files)
     {
         string stem = "paste-" + localNow().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
@@ -6407,6 +6869,12 @@ internal sealed class DesktopActions
 
     private ActionResult OpenWebLinkNow(string? href)
     {
+        // Job 1004: an inbox line's Open in Outlook link goes to Outlook by its checked EntryID, never to the launcher.
+        if (FlaggedMailLine.TryParseLink(href, out string entryId))
+        {
+            return OpenMailByIdNow(entryId);
+        }
+
         if (urlLauncher is null || !WebLink.TryParse(href, out Uri uri))
         {
             return Refused(ActionReason.Invalid, OpenWebLinkText);
@@ -6445,6 +6913,19 @@ internal sealed class DesktopActions
         }
 
         (OutlookStatus status, bool found) = state.OpenMail(sender, receivedUtc);
+        return status switch
+        {
+            OutlookStatus.Ok when found => new ActionResult(ActionKind.Done, ActionReason.None, string.Empty),
+            OutlookStatus.Ok => Refused(ActionReason.Missing, MailNotFoundText),
+            OutlookStatus.Off => Refused(ActionReason.Invalid, MailOutlookOffText),
+            OutlookStatus.NotRunning => Refused(ActionReason.Unreadable, MailNotRunningText),
+            _ => Failed(ActionReason.Unreadable, MailFailedText),
+        };
+    }
+
+    private ActionResult OpenMailByIdNow(string entryId)
+    {
+        (OutlookStatus status, bool found) = state.OpenMailById(entryId);
         return status switch
         {
             OutlookStatus.Ok when found => new ActionResult(ActionKind.Done, ActionReason.None, string.Empty),

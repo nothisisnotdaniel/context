@@ -274,8 +274,38 @@ internal sealed record BoardSetting
     public override string ToString() => nameof(BoardSetting);
 }
 
+/// <summary>How often the On this day banner shows at start (job 1005, <c>"onThisDay":{"banner":…}</c>).</summary>
+internal enum OnThisDayBannerChoice
+{
+    /// <summary>Never at start; the top-bar button still opens it.</summary>
+    Off,
+
+    /// <summary>At the first start of the day (the default).</summary>
+    Daily,
+
+    /// <summary>At every start.</summary>
+    Always,
+}
+
+/// <summary>The stored On this day setting: how often the banner shows and the day it last showed at start.</summary>
+internal sealed record OnThisDaySetting
+{
+    public OnThisDaySetting(OnThisDayBannerChoice banner, DateOnly? lastShown)
+    {
+        Banner = banner;
+        LastShown = lastShown;
+    }
+
+    /// <summary>How often the banner shows at start.</summary>
+    public OnThisDayBannerChoice Banner { get; }
+
+    /// <summary>The day a daily banner was last offered, or <c>null</c> when none is stored.</summary>
+    public DateOnly? LastShown { get; }
+}
+
 /// <summary>
-/// <c>&lt;root&gt;/settings.json</c>: <c>{"savedSearches":[{"name":"…","query":"…"}]</c>, <c>"outlook":{"enabled":true|false}</c>, <c>"mailDigest":{"enabled":true|false}</c>, <c>"paste":{"fetchTitles":true|false}</c>, <c>"calls":{"notify":true|false}</c> and
+/// <c>&lt;root&gt;/settings.json</c>: <c>{"savedSearches":[{"name":"…","query":"…"}]</c>, <c>"outlook":{"enabled":true|false}</c>, <c>"mailDigest":{"enabled":true|false}</c>, <c>"paste":{"fetchTitles":true|false}</c>, <c>"calls":{"notify":true|false}</c>,
+/// <c>"onThisDay":{"banner":"off"|"daily"|"always","lastShown":"yyyy-MM-dd"}</c> and
 /// <c>"boards":[{"tag":"…","columns":["…"]}]</c> (read only, see <see cref="ReadBoards"/>); job 992 adds <c>"devOps":{"enabled":true|false,"url":"…"}</c> (<see cref="ReadDevOps"/>, never the token). Read through <see cref="BoundedFile"/>; written as UTF-8 without BOM through a temp file and a move,
 /// keeping every other property (an older <c>dayEnd</c> property is never read and stays as it is).
 /// </summary>
@@ -293,6 +323,7 @@ internal sealed class SettingsStore
     private const string OutlookKey = "outlook";
     private const string EnabledKey = "enabled";
     private const string MailDigestKey = "mailDigest";
+    private const string FlaggedMailKey = "flaggedMail";
     private const string PasteKey = "paste";
     private const string FetchTitlesKey = "fetchTitles";
     private const string CallsKey = "calls";
@@ -314,6 +345,9 @@ internal sealed class SettingsStore
     private const string WidthKey = "width";
     private const string CollapsedKey = "collapsed";
     private const string KeyBindingsKey = "keyBindings";
+    private const string OnThisDayKey = "onThisDay";
+    private const string BannerKey = "banner";
+    private const string LastShownKey = "lastShown";
     private const string DevOpsKey = "devOps";
     private const string UrlKey = "url";
 
@@ -419,6 +453,26 @@ internal sealed class SettingsStore
     }
 
     /// <summary>
+    /// True when <c>flaggedMail</c> is exactly <c>{"enabled":true}</c> (job 1004: flagged Inbox mail is added to the
+    /// inbox). A missing file or section, or any other value, counts as off. Throws
+    /// <see cref="SettingsStoreException"/> only when the file itself can't be read or isn't a JSON object; every caller
+    /// reads that as off too.
+    /// </summary>
+    public bool ReadFlaggedMail() => FlagOf(ReadRoot(), FlaggedMailKey, EnabledKey) ?? false;
+
+    /// <summary>
+    /// Writes <c>"flaggedMail":{"enabled":<paramref name="enabled"/>}</c>, replacing whatever <c>flaggedMail</c> held
+    /// and keeping every other property, creating the root folder if needed. Throws like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveFlaggedMail(bool enabled)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        document[FlaggedMailKey] = new JsonObject { [EnabledKey] = enabled };
+        Write(document);
+    }
+
+    /// <summary>
     /// True when <c>paste</c> is exactly <c>{"fetchTitles":true}</c>: a pasted link's page may be downloaded for its
     /// title. A missing file or section, or any other value, counts as off. Throws <see cref="SettingsStoreException"/>
     /// only when the file itself can't be read or isn't a JSON object.
@@ -495,6 +549,84 @@ internal sealed class SettingsStore
         SavedSearchesOf(document);
         document[CallsKey] = new JsonObject { [NotifyKey] = enabled };
         Write(document);
+    }
+
+    /// <summary>
+    /// The On this day setting (job 1005): <c>"onThisDay":{"banner":"off"|"daily"|"always","lastShown":"yyyy-MM-dd"}</c>.
+    /// A missing file or section, or a <c>banner</c> that is no known lower-case string, gives
+    /// <see cref="OnThisDayBannerChoice.Daily"/>; a missing or malformed <c>lastShown</c> gives no date. Throws
+    /// <see cref="SettingsStoreException"/> only when the file itself can't be read or isn't a JSON object.
+    /// </summary>
+    public OnThisDaySetting ReadOnThisDay() => OnThisDayOf(ReadRoot());
+
+    /// <summary>
+    /// Writes <c>"banner":"&lt;off|daily|always&gt;"</c> into <c>onThisDay</c>, keeping its <c>lastShown</c> and every
+    /// other property, creating the root folder if needed. Throws like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveOnThisDayBanner(OnThisDayBannerChoice banner)
+    {
+        string name = BannerName(banner);
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        OnThisDaySection(document)[BannerKey] = name;
+        Write(document);
+    }
+
+    /// <summary>
+    /// Writes <c>"lastShown":"yyyy-MM-dd"</c> (<paramref name="day"/>) into <c>onThisDay</c>, keeping its <c>banner</c>
+    /// and every other property, creating the root folder if needed. Throws like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void MarkOnThisDayShown(DateOnly day)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        OnThisDaySection(document)[LastShownKey] = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Write(document);
+    }
+
+    /// <summary>The stored name of <paramref name="banner"/>: <c>off</c>, <c>daily</c> or <c>always</c>.</summary>
+    public static string BannerName(OnThisDayBannerChoice banner) => banner switch
+    {
+        OnThisDayBannerChoice.Off => "off",
+        OnThisDayBannerChoice.Daily => "daily",
+        OnThisDayBannerChoice.Always => "always",
+        _ => throw new ArgumentOutOfRangeException(nameof(banner)),
+    };
+
+    // The document's "onThisDay" object, replaced by a new one when it is missing or no object.
+    private static JsonObject OnThisDaySection(JsonObject document)
+    {
+        if (document.TryGetPropertyValue(OnThisDayKey, out JsonNode? node) && node is JsonObject section)
+        {
+            return section;
+        }
+
+        JsonObject created = new();
+        document[OnThisDayKey] = created;
+        return created;
+    }
+
+    // The stored On this day setting; a bad banner gives daily, a bad date none.
+    private static OnThisDaySetting OnThisDayOf(JsonObject document)
+    {
+        if (!document.TryGetPropertyValue(OnThisDayKey, out JsonNode? node) || node is not JsonObject section)
+        {
+            return new OnThisDaySetting(OnThisDayBannerChoice.Daily, null);
+        }
+
+        string? bannerText = section.TryGetPropertyValue(BannerKey, out JsonNode? bannerNode) ? StringOf(bannerNode) : null;
+        OnThisDayBannerChoice banner = bannerText switch
+        {
+            "off" => OnThisDayBannerChoice.Off,
+            "always" => OnThisDayBannerChoice.Always,
+            _ => OnThisDayBannerChoice.Daily,
+        };
+        string? lastText = section.TryGetPropertyValue(LastShownKey, out JsonNode? lastNode) ? StringOf(lastNode) : null;
+        DateOnly? lastShown = lastText is not null
+            && DateOnly.TryParseExact(lastText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly parsed)
+            ? parsed
+            : null;
+        return new OnThisDaySetting(banner, lastShown);
     }
 
     /// <summary>
