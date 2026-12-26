@@ -410,6 +410,8 @@ internal sealed class DesktopActions
     public const string OutlookUnavailableText = "Outlook can't be read on this computer.";
     public const string MailDigestOnText = "Mail suggestions on.";
     public const string MailDigestOffText = "Mail suggestions off.";
+    public const string FlaggedMailOnText = "Flagged mail on.";
+    public const string FlaggedMailOffText = "Flagged mail off.";
     public const string FetchTitlesOnText = "Page titles on.";
     public const string FetchTitlesOffText = "Page titles off.";
     public const string CallNotifyOnText = "Teams call notifications on.";
@@ -598,6 +600,9 @@ internal sealed class DesktopActions
 
     /// <summary>How often <c>Program.cs</c>'s reminder timer calls <see cref="AutoReminders"/>.</summary>
     public static readonly TimeSpan ReminderInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>How often <c>Program.cs</c>'s flagged-mail timer calls <see cref="AutoFlaggedMail"/> (job 1004).</summary>
+    public static readonly TimeSpan FlaggedMailInterval = TimeSpan.FromMinutes(5);
 
     /// <summary>The title of every reminder notification.</summary>
     public const string ReminderTitle = "Context";
@@ -2395,8 +2400,12 @@ internal sealed class DesktopActions
     /// <summary>
     /// Opens the web link <paramref name="href"/> (a Cmd/Ctrl+click in the editor, job 354) in the default browser or
     /// mail app: <see cref="IUrlLauncher.Open"/> once, only with a <see cref="Uri"/> <see cref="WebLink.TryParse"/>
-    /// accepted; anything else is Refused <see cref="OpenWebLinkText"/> (Failed when the launcher throws). Never goes
-    /// through the <see cref="INoteLauncher"/>, never writes and never refreshes.
+    /// accepted; anything else is Refused <see cref="OpenWebLinkText"/> (Failed when the launcher throws). Job 1004: an
+    /// <c>outlook:&lt;EntryID&gt;</c> href <see cref="FlaggedMailLine.TryParseLink"/> accepts never reaches the launcher:
+    /// it goes to <see cref="DesktopState.OpenMailById"/> (Done with no text when shown, Refused
+    /// <see cref="MailNotFoundText"/>, <see cref="MailNotRunningText"/> or <see cref="MailOutlookOffText"/>, else Failed
+    /// <see cref="MailFailedText"/>). Never goes through the <see cref="INoteLauncher"/>, never writes and never
+    /// refreshes.
     /// </summary>
     public Task<ActionResult> OpenWebLink(string? href) => Run(() => OpenWebLinkNow(href), refresh: false);
 
@@ -2583,6 +2592,58 @@ internal sealed class DesktopActions
     public Task<ActionResult> SetMailDigestEnabled(bool on) => Run(() => SetMailDigestEnabledNow(on));
 
     /// <summary>
+    /// Stores whether flagged Inbox mail is added to the inbox (<c>"flaggedMail":{"enabled":…}</c> in
+    /// <c>settings.json</c>, every other property kept; job 1004). Done with <see cref="FlaggedMailOnText"/> or
+    /// <see cref="FlaggedMailOffText"/>. Turning it on is Refused/<see cref="ActionReason.Invalid"/>
+    /// (<see cref="OutlookUnavailableText"/>, writing nothing) when the source is not
+    /// <see cref="OutlookAvailability.Available"/>. A broken <c>settings.json</c> is Failed with
+    /// <see cref="SearchesUnreadableText"/> and left as it is.
+    /// </summary>
+    public Task<ActionResult> SetFlaggedMailEnabled(bool on) => Run(() => SetFlaggedMailEnabledNow(on));
+
+    /// <summary>
+    /// The flagged-mail capture (job 1004), called only by <c>Program.cs</c> (once at start, after the other start
+    /// writes, then every <see cref="FlaggedMailInterval"/>). While <see cref="DesktopState.FlaggedMailOn"/> holds it
+    /// reads the flagged Inbox mail through <see cref="DesktopState.FlaggedMail"/> (a tracked read, so it asks nothing
+    /// while another Outlook read runs) before it takes the action lock, then adds one inbox line
+    /// (<see cref="FlaggedMailLine.Text"/>, received date in the state's zone) through
+    /// <see cref="Inbox.Capture(NoteStore, string, DateTime)"/> for every mail, oldest received first, whose EntryID is
+    /// valid and neither in <c>flagged-mail.json</c> (<see cref="FlaggedMailIds"/>) nor linked in the inbox text, and
+    /// then saves the file once with those ids (and any linked in the inbox but missing from it) appended. A sensitive
+    /// inbox, a broken <c>flagged-mail.json</c> or a read that is not Ok adds and saves nothing; an inbox that is too
+    /// large or keeps changing stops and saves the ids added so far. Unflagging a mail leaves its line. Never changes
+    /// Outlook, never throws and asks nothing; the state is refreshed once when a line was added.
+    /// </summary>
+    public async Task<ActionResult> AutoFlaggedMail()
+    {
+        try
+        {
+            if (!await state.FlaggedMailOn())
+            {
+                return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+            }
+
+            (OutlookStatus status, IReadOnlyList<FlaggedMail> mails) = await state.FlaggedMail();
+            if (status != OutlookStatus.Ok)
+            {
+                return Refused(ActionReason.Unreadable, string.Empty);
+            }
+
+            // The read can take a while: a switch-off meanwhile adds nothing.
+            if (!await state.FlaggedMailOn())
+            {
+                return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+            }
+
+            return await Run(() => AddFlaggedMailNow(mails));
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, string.Empty);
+        }
+    }
+
+    /// <summary>
     /// Accepts one Mail digest suggestion (job 286): a <see cref="MailSuggestionKind.Todo"/> is added due today, a
     /// <see cref="MailSuggestionKind.FollowUp"/> due on its date, both like <see cref="AddTodo"/>;
     /// a <see cref="MailSuggestionKind.MeetingNote"/> creates the top-level note <see cref="MailSuggestion.Title"/>
@@ -2648,6 +2709,112 @@ internal sealed class DesktopActions
         {
             return Failed(ActionReason.WriteFailed, CreateFailedText);
         }
+    }
+
+    private ActionResult SetFlaggedMailEnabledNow(bool on)
+    {
+        if (on && state.ReadOutlookAvailability() != OutlookAvailability.Available)
+        {
+            return Refused(ActionReason.Invalid, OutlookUnavailableText);
+        }
+
+        try
+        {
+            settings.SaveFlaggedMail(on);
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SearchesTooLargeText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SearchesUnreadableText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SearchesWriteFailedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, on ? FlaggedMailOnText : FlaggedMailOffText);
+    }
+
+    // Job 1004, under the action lock: the inbox lines of the flagged mails not added yet (see AutoFlaggedMail). Done
+    // with no text when a line was added, Done/Unchanged when none was.
+    private ActionResult AddFlaggedMailNow(IReadOnlyList<FlaggedMail> mails)
+    {
+        // A sealed inbox is never opened: no key is asked for and nothing is written.
+        if (notes.TryFindSensitive(Inbox.NoteName, out _))
+        {
+            return Refused(ActionReason.Exists, CaptureSensitiveText);
+        }
+
+        FlaggedMailIds store = new FlaggedMailIds(notes.Root);
+        IReadOnlyList<string> known;
+        string inbox;
+        try
+        {
+            known = store.Read();
+            inbox = notes.TryFind(Inbox.NoteName, out NoteInfo? note) && note is not null ? notes.Read(note) : string.Empty;
+        }
+        catch (Exception)
+        {
+            // A broken flagged-mail.json (or an unreadable inbox) adds nothing: starting over would add every mail again.
+            return Failed(ActionReason.Unreadable, string.Empty);
+        }
+
+        HashSet<string> seen = new HashSet<string>(known, StringComparer.OrdinalIgnoreCase);
+        List<string> remembered = [];
+        int lines = 0;
+        try
+        {
+            foreach (FlaggedMail mail in mails.OrderBy(m => m.ReceivedUtc).ThenBy(m => m.EntryId, StringComparer.Ordinal))
+            {
+                string id = mail.EntryId;
+                if (!FlaggedMailLine.IsEntryId(id) || seen.Contains(id))
+                {
+                    continue;
+                }
+
+                seen.Add(id);
+                if (inbox.Contains("(" + FlaggedMailLine.Scheme + id + ")", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Already in the inbox (an earlier save may have failed): remembered, not added again.
+                    remembered.Add(id);
+                    continue;
+                }
+
+                DateOnly received = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(
+                    DateTime.SpecifyKind(mail.ReceivedUtc, DateTimeKind.Utc), state.Zone));
+                string text = FlaggedMailLine.Text(mail.Sender, mail.Subject, received, id);
+                if (Inbox.Capture(notes, text, localNow(), BeforeCaptureSave) != CaptureResult.Captured)
+                {
+                    // Too large or changing on disk: stop; the lines added so far are remembered below.
+                    break;
+                }
+
+                NumberWritten(Inbox.NoteName);
+                remembered.Add(id);
+                lines++;
+            }
+        }
+        catch (Exception)
+        {
+            // The inbox can't be written: stop; the lines added so far are remembered below.
+        }
+
+        if (remembered.Count > 0)
+        {
+            try
+            {
+                store.Save([.. known, .. remembered]);
+            }
+            catch (Exception)
+            {
+                // The lines stay; their links keep them from being added again while they are in the inbox.
+            }
+        }
+
+        return new ActionResult(ActionKind.Done, lines > 0 ? ActionReason.None : ActionReason.Unchanged, string.Empty);
     }
 
     private ActionResult SetMailDigestEnabledNow(bool on)
@@ -6572,6 +6739,12 @@ internal sealed class DesktopActions
 
     private ActionResult OpenWebLinkNow(string? href)
     {
+        // Job 1004: an inbox line's Open in Outlook link goes to Outlook by its checked EntryID, never to the launcher.
+        if (FlaggedMailLine.TryParseLink(href, out string entryId))
+        {
+            return OpenMailByIdNow(entryId);
+        }
+
         if (urlLauncher is null || !WebLink.TryParse(href, out Uri uri))
         {
             return Refused(ActionReason.Invalid, OpenWebLinkText);
@@ -6610,6 +6783,19 @@ internal sealed class DesktopActions
         }
 
         (OutlookStatus status, bool found) = state.OpenMail(sender, receivedUtc);
+        return status switch
+        {
+            OutlookStatus.Ok when found => new ActionResult(ActionKind.Done, ActionReason.None, string.Empty),
+            OutlookStatus.Ok => Refused(ActionReason.Missing, MailNotFoundText),
+            OutlookStatus.Off => Refused(ActionReason.Invalid, MailOutlookOffText),
+            OutlookStatus.NotRunning => Refused(ActionReason.Unreadable, MailNotRunningText),
+            _ => Failed(ActionReason.Unreadable, MailFailedText),
+        };
+    }
+
+    private ActionResult OpenMailByIdNow(string entryId)
+    {
+        (OutlookStatus status, bool found) = state.OpenMailById(entryId);
         return status switch
         {
             OutlookStatus.Ok when found => new ActionResult(ActionKind.Done, ActionReason.None, string.Empty),
