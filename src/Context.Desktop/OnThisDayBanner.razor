@@ -9,7 +9,10 @@
 @if (Snapshot is not { } shown)
 {
     <section class="on-this-day" aria-label="On this day">
-        <p class="grey" role="status">Loading…</p>
+        <div class="on-this-day-bar">
+            <p class="grey" role="status">Loading…</p>
+            <button type="button" class="on-this-day-close" aria-label="Close" title="Close" @onclick="() => OnClose.InvokeAsync()"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
+        </div>
     </section>
 }
 else if (shown.OnThisDay.Notes.Count > 0)
