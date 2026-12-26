@@ -25,11 +25,12 @@ public sealed class DesktopSourceTests
     // since components remove from their own lists. 201: NoteTodos.Complete (matched by Complete). 217: SettingsStore.SaveOutlook.
     // 286: SettingsStore.SaveMailDigest. 287: TodoStore.Tie. 657: TodoStore.SetActive, TodoStore.SetPriority.
     // 662: LogseqImport.ImportGraph. 691: NoteAttachments.DeleteUnused. 1004: SettingsStore.SaveFlaggedMail
-    // (FlaggedMailIds.Save is matched by Save).
+    // (FlaggedMailIds.Save is matched by Save). 1005: SettingsStore.SaveOnThisDayBanner and
+    // MarkOnThisDayShown (components reach the first only as Actions.SaveOnThisDayBanner(, which is let through).
     private static readonly Regex Writes = new(
-        @"(?:(?<!\bActions)|(?!\.\s*RestoreVersion\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
+        @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -784,13 +785,15 @@ public sealed class DesktopSourceTests
         const int SearchPillRing = 1; // Job 695: the top bar's search pill.
         const int SectionFoldRing = 1; // Job 696: the notes sidebar's section fold buttons.
         const int HandoverRing = 1; // Job 998: the Vacation handover… button and its form's buttons.
+        const int OnThisDayRing = 1; // Job 1005: the On this day banner's and page's buttons.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
 
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
-                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing + HandoverRing,
+                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing + HandoverRing
+                + OnThisDayRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
@@ -1012,7 +1015,7 @@ public sealed class DesktopSourceTests
             ".subpages h2", ".board-column h3", ".todos .waiting-for h3", ".todos-region .to-review h3",
             ".todos-region .last-closed h3", ".item-panel h2",
             ".done-panel h3.done-week", ".all-todos-panel .all-todos-group h3", ".settings-panel .theme-editor h4",
-            ".meeting-todos h3", ".sources-panel h2",
+            ".meeting-todos h3", ".sources-panel h2", "section.on-this-day h3",
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), headings);
     }
@@ -1744,7 +1747,12 @@ public sealed class DesktopSourceTests
         // 691: OnDeleteImage adds one; it only raises ImageDeleteAsked.
         // 836: OnViewportWidth adds one; it only raises ViewportWidthChanged, and only for 1 to 100000.
         // 957: NoteLinkPicks adds one; it only reads through NoteLinkPicksSource (DesktopState.NoteLinkPicks: List() names without ListSensitive() ones).
-        Assert.Equal(20, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 1012: OnWorkItemHover adds one; it only raises WorkItemHovered, and only for 1 to 999999999.
+        Assert.Equal(21, Regex.Matches(text, @"\[JSInvokable").Count);
+        Assert.Contains(
+            "public Task OnWorkItemHover(int item) =>\n        item >= 1 && item <= 999999999 ? WorkItemHovered?.Invoke(item) ?? Task.CompletedTask : Task.CompletedTask;",
+            text.Replace("\r\n", "\n", StringComparison.Ordinal),
+            StringComparison.Ordinal);
         Assert.Contains(
             "public Task OnViewportWidth(int width) =>\n        width >= 1 && width <= 100000 ? ViewportWidthChanged?.Invoke(width) ?? Task.CompletedTask : Task.CompletedTask;",
             text.Replace("\r\n", "\n", StringComparison.Ordinal),
@@ -1840,8 +1848,9 @@ public sealed class DesktopSourceTests
 
         Assert.Matches(@"handleDOMEvents:\s*\{\s*(?://[^\n]*\n\s*)*keydown\(", text);
         Assert.Contains("opensChip", text, StringComparison.Ordinal);
-        // 836: the bundle (sidebars.js, not view.js) reports the window's width through OnViewportWidth.
-        List<string> callbacks = ["DecisionPicks", "MoveTargets", "NoteLinkPicks", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"];
+        // 836: the bundle (sidebars.js, not view.js) reports the window's width through OnViewportWidth. 1012: the view
+        // reports a hovered work item reference through OnWorkItemHover.
+        List<string> callbacks = ["DecisionPicks", "MoveTargets", "NoteLinkPicks", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink", "OnWorkItemHover"];
         if (file == "wwwroot/editor/editor.js")
         {
             callbacks.Add("OnViewportWidth");
@@ -2283,7 +2292,7 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             // 634: MovePro runs once at start, before ConvertTodoMarkers. 329: ConvertTodoMarkers runs once at start,
             // before todos.Migrate(); 349: MigrateDecisions right after.
-            ["MovePro", "ConvertTodoMarkers", "MigrateDecisions", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoFlaggedMail", "AutoReminders", "AutoFlaggedMail", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
+            ["MovePro", "ConvertTodoMarkers", "MigrateDecisions", "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoOnThisDay", "AutoFlaggedMail", "AutoReminders", "AutoFlaggedMail", "OpenRequestedItem", "ImportScreenshot", "CaptureScreenshot"],
             calls);
         Assert.Contains(
             "static Task AutoWrites(DesktopActions actions) => actions.AutoBriefing();\n",
@@ -2296,6 +2305,7 @@ public sealed class DesktopSourceTests
         Assert.Contains(
             "            _ = actions.AutoReminders()\n"
             + "                .ContinueWith(_ => actions.AutoOpenToday(), TaskScheduler.Default).Unwrap()\n"
+            + "                .ContinueWith(_ => actions.AutoOnThisDay(), TaskScheduler.Default).Unwrap()\n"
             + "                .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap()\n"
             + "                .ContinueWith(_ => actions.AutoFlaggedMail(), TaskScheduler.Default).Unwrap();\n",
             program,
@@ -2308,6 +2318,8 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             2, Regex.Matches(program, @"\bDesktopActions\s*\.\s*FlaggedMailInterval\b").Count);
         Assert.Single(Regex.Matches(program, @"\bAutoOpenToday\b"));
+        // 1005 AC-8: the On this day banner is offered once at start, after today's note and before the writes.
+        Assert.Single(Regex.Matches(program, @"\bAutoOnThisDay\b"));
         Assert.Contains(
             "_ = started.Own(new Timer(\n                _ => _ = actions.AutoReminders(), null, "
             + "DesktopActions.ReminderInterval / 2, DesktopActions.ReminderInterval));",
@@ -2323,9 +2335,9 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             2, Regex.Matches(program, @"\bDesktopActions\s*\.\s*DayEndInterval\b").Count);
         Assert.DoesNotMatch(@"\bAutoDayEnd\b|\bAutoClose\b", program);
-        Assert.DoesNotMatch(@"\bDesktopActions\s*\.\s*(EndDay|AutoBriefing|OpenBriefing|AutoReminders|AutoOpenToday|AutoFlaggedMail)\b", program);
+        Assert.DoesNotMatch(@"\bDesktopActions\s*\.\s*(EndDay|AutoBriefing|OpenBriefing|AutoReminders|AutoOpenToday|AutoOnThisDay|AutoFlaggedMail)\b", program);
 
-        foreach (string name in new[] { "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoFlaggedMail" })
+        foreach (string name in new[] { "AutoBriefing", "AutoReminders", "AutoOpenToday", "AutoOnThisDay", "AutoFlaggedMail" })
         {
             List<string> others = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
                 .Where(f => f != ProgramFile && f != ActionsFile)
@@ -2340,6 +2352,7 @@ public sealed class DesktopSourceTests
     [InlineData(@"\bBriefing\s*\.\s*Ensure\s*\(")]
     [InlineData(@"\.\s*OfferBriefing\s*\(")]
     [InlineData(@"\.\s*OfferStartNote\s*\(")]
+    [InlineData(@"\.\s*OfferOnThisDay\s*\(")]
     public void Sources_CallBriefingWritesOnlyInDesktopActions(string pattern)
     {
         string root = RepoFiles.Root();
@@ -4221,10 +4234,10 @@ public sealed class DesktopSourceTests
         Assert.Contains("width: 18px;", svg);
         Assert.Contains("height: 18px;", svg);
         Assert.DoesNotContain("http", razor, StringComparison.Ordinal);
-        // Back and Forward (job 582), Capture, Search (job 218), Today, Journal (job 703), Pick a day, and (job 213)
-        // the calendar's Previous and Next month arrows, which job 289 moved into DayPicker.razor.
+        // Back and Forward (job 582), Capture, Search (job 218), Today, Journal (job 703), On this day (job 1005), Pick
+        // a day, and (job 213) the calendar's Previous and Next month arrows, which job 289 moved into DayPicker.razor.
         string picker = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "DayPicker.razor"));
-        Assert.Equal(7, Regex.Matches(razor, "stroke=\"currentColor\"").Count);
+        Assert.Equal(8, Regex.Matches(razor, "stroke=\"currentColor\"").Count);
         Assert.Equal(2, Regex.Matches(picker, "stroke=\"currentColor\"").Count);
         Assert.DoesNotContain("http", picker, StringComparison.Ordinal);
     }
@@ -4437,7 +4450,8 @@ public sealed class DesktopSourceTests
         foreach (string file in RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".razor", ".cs"))
         {
             string text = File.ReadAllText(Path.Combine(root, file));
-            Assert.False(text.Contains("DayView", StringComparison.Ordinal), file + " mentions DayView");
+            // 1005: the whole word only, so Core's OnThisDayView (the On this day matches) is not the old day view.
+            Assert.False(Regex.IsMatch(text, @"\bDayView\b"), file + " mentions DayView");
             Assert.False(text.Contains("shownDay", StringComparison.Ordinal), file + " mentions shownDay");
         }
     }

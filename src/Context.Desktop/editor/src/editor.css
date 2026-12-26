@@ -455,6 +455,19 @@
   text-underline-offset: 2px;
 }
 
+/* Work item references (job 1012): a dotted underline in the text's own colour; the Azure DevOps title, state and
+   assignee show in the native title on hover. A failed lookup's reference is grey, its reason in the title. */
+.note-editor-body span.work-item {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.note-editor-body span.work-item.grey {
+  color: var(--grey);
+}
+
 .note-editor-body .decision-ref-unknown {
   color: var(--grey);
   text-decoration: underline dotted;

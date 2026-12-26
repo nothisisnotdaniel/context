@@ -111,13 +111,14 @@ Every factory agent reads this file before working on Context. Keep it short and
   exception: `Program.cs`'s `AutoWrites` (once at start and in the briefing timer) calls only
   `DesktopActions.AutoBriefing()` (nothing ends the day by itself), `DesktopActions.AutoReminders()` runs once at start before `AutoWrites`
   and on its own timer every `ReminderInterval` (30 s, first after half of it, so it doesn't collide with the briefing
-  timer), and `DesktopActions.AutoOpenToday()` runs once at start after the first `AutoReminders()` and before the
-  first `AutoWrites` (it creates today's daily note when missing), and `DesktopActions.AutoFlaggedMail()` (job 1004,
+  timer), `DesktopActions.AutoOpenToday()` runs once at start after the first `AutoReminders()` and before the
+  first `AutoWrites` (it creates today's daily note when missing), `DesktopActions.AutoOnThisDay()` runs once
+  right after it (it may write the On this day banner's `lastShown`), and `DesktopActions.AutoFlaggedMail()` (job 1004,
   flagged Outlook mail to the inbox) runs once at start after the first `AutoWrites` and on its own timer every
   `FlaggedMailInterval` (5 min); these are the only methods `Program.cs` calls on
-  the actions and named by no other `.cs` or `.razor` file, so the automatic writes (the morning briefing and
-  today's note at start) still write only through `DesktopActions.cs`; `Briefing.Ensure`,
-  `DesktopState.OfferBriefing` and `DesktopState.OfferStartNote` are called only there.
+  the actions and named by no other `.cs` or `.razor` file, so the automatic writes (the morning briefing,
+  today's note and the banner's date at start) still write only through `DesktopActions.cs`; `Briefing.Ensure`,
+  `DesktopState.OfferBriefing`, `DesktopState.OfferStartNote` and `DesktopState.OfferOnThisDay` are called only there.
   In `.razor` files every `@code` method that calls `Actions.` is bound by an event attribute in the same file
   (`@on<event>=` on an element or an `On<Event>=` callback parameter on a component), is no lifecycle method
   (`OnInitialized*`, `OnParametersSet*`, `OnAfterRender*`, `SetParametersAsync`, `BuildRenderTree`) and is called by
@@ -218,13 +219,15 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/desktop-pages.md](docs/desktop-pages.md): desktop pages, import/export/share, LogSeq import, sidebar, top
     bar, capture, triage.
   - [docs/desktop-features.md](docs/desktop-features.md): editor extras, sidebar panels, Outlook, Teams calls, Mail digest,
-    paste, screenshots, crash log, update.
+    mail files, paste, screenshots, crash log, update.
   - [docs/split-view.md](docs/split-view.md): the desktop split view: two note panes, the active pane, the divider
     and the saved `split` setting.
   - [docs/key-bindings.md](docs/key-bindings.md): the changeable app shortcuts: registry, `settings.json`, matching,
     reserved keys, the Settings section.
   - [docs/journal.md](docs/journal.md): the journal page (`/journal`), Core's `Journal`, its bound files and
     Outlook reads.
+  - [docs/on-this-day.md](docs/on-this-day.md): the On this day banner, its matching rule, setting, top-bar button
+    and page.
   - [docs/testing.md](docs/testing.md): the test projects, their helpers and the full wait rules.
   - [docs/decisions/](docs/decisions/): one record per grilled backlog item with the lasting decisions from its
     grill (`NNN-slug.md`); a spec builds on them, and the job that ships the item marks its record done.

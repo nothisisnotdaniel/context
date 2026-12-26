@@ -1,6 +1,7 @@
 @* The slim bar on the window frame above the main and right cards (job 695; it sat inside the main card before): Back
    and Forward through the notes opened in this session (job 582) at the start, the search pill in the middle, then
-   Today (home), Journal (stacked pages, job 703: the parent shows the journal, as /journal does), Capture (a "T" with
+   Today (home), Journal (stacked pages, job 703: the parent shows the journal, as /journal does), On this day (a clock
+   turning back, job 1005: only while HasOnThisDay, the parent shows its banner), Capture (a "T" with
    a text caret) and Pick a day (calendar), then More actions at the end. The pill is a button with a magnifying
    glass, the grey text "Search notes" and the bound search key (SearchKeyHint, shown only when not empty). Capture
    opens a small popover with one text field; Return hands the text to the parent, which captures it to the inbox and
@@ -29,6 +30,10 @@
     <div class="top-bar-buttons">
         <button type="button" class="today-open" aria-label="Today" title="Today" @onclick="() => OnToday.InvokeAsync()"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg></button>
         <button type="button" class="journal-page-open" aria-label="Journal" title="Journal" @onclick="() => OnJournal.InvokeAsync()"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="3" width="13" height="15" rx="2"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/><path d="M11.5 8h6M11.5 12h6"/></svg></button>
+        @if (HasOnThisDay)
+        {
+            <button type="button" class="on-this-day-open" aria-label="On this day" title="On this day" @onclick="() => OnOnThisDay.InvokeAsync()"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 3-6.7"/><polyline points="3 3 3 8 8 8"/><polyline points="12 7 12 12 15 14"/></svg></button>
+        }
         <button type="button" class="capture-open" aria-label="Capture" title="Capture" aria-expanded="@(captureOpen ? "true" : "false")" @onclick="ToggleCapture"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h10"/><path d="M9 6v13"/><path d="M19 4v16"/><path d="M17 4h4"/><path d="M17 20h4"/></svg></button>
         <button type="button" class="day-pick-open" aria-label="Pick a day" title="Pick a day" aria-expanded="@(open ? "true" : "false")" @onclick="Toggle"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></button>
         @if (CanSplit)
@@ -258,6 +263,16 @@
     /// <summary>Called when Journal is clicked (job 703): the parent shows the journal, as the palette's /journal.</summary>
     [Parameter]
     public EventCallback OnJournal { get; set; }
+
+    /// <summary>
+    /// True when today has On this day notes (job 1005): the On this day button shows, right after Journal.
+    /// </summary>
+    [Parameter]
+    public bool HasOnThisDay { get; set; }
+
+    /// <summary>Called when On this day is clicked (job 1005): the parent shows the On this day banner.</summary>
+    [Parameter]
+    public EventCallback OnOnThisDay { get; set; }
 
     /// <summary>Today, marked in the calendar; the calendar opens on it when no day is selected.</summary>
     [Parameter]

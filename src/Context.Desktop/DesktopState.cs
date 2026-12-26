@@ -67,6 +67,7 @@ internal sealed class DesktopState
     private string? offeredBriefing;
     private Appointment? offeredCall;
     private string? offeredStartNote;
+    private int offeredOnThisDay;
 
     // The recently opened notes (job 240): read once from recent.json at start, then changed only through ChangeRecent.
     private readonly object recentGate = new();
@@ -364,6 +365,15 @@ internal sealed class DesktopState
 
     /// <summary>The offered start note's name once, then <c>null</c> until the next offer.</summary>
     public string? TakeStartNote() => Interlocked.Exchange(ref offeredStartNote, null);
+
+    /// <summary>
+    /// Offers the On this day banner (job 1005), for <c>Main</c> to show at the top of the main card. An in-memory flag
+    /// only: nothing is written. Called only by the actions' start-up call.
+    /// </summary>
+    public void OfferOnThisDay() => Interlocked.Exchange(ref offeredOnThisDay, 1);
+
+    /// <summary>True once after <see cref="OfferOnThisDay"/>, then <c>false</c> until the next offer.</summary>
+    public bool TakeOnThisDay() => Interlocked.Exchange(ref offeredOnThisDay, 0) == 1;
 
     /// <summary>
     /// Offers the work item page asked for from the command line (job 280); <c>Main</c> takes it after the next
@@ -1494,6 +1504,22 @@ internal sealed class DesktopState
         catch (Exception)
         {
             return false;
+        }
+    });
+
+    /// <summary>
+    /// The On this day setting (job 1005, <c>"onThisDay":{"banner":…}</c>), off the calling thread. Never throws: a
+    /// missing, broken or unreadable <c>settings.json</c> gives <see cref="OnThisDayBannerChoice.Daily"/> and no date.
+    /// </summary>
+    public Task<OnThisDaySetting> OnThisDaySetting() => Task.Run(() =>
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadOnThisDay();
+        }
+        catch (Exception)
+        {
+            return new OnThisDaySetting(OnThisDayBannerChoice.Daily, null);
         }
     });
 
@@ -2954,8 +2980,8 @@ internal sealed class DesktopState
     public ILicenceStore? DevOpsToken { get; init; }
 
     /// <summary>
-    /// The Azure DevOps status of work item <paramref name="item"/> (job 992; the item page, and the editor hover
-    /// later). The setting is read first: off or unreadable gives <see cref="DevOpsStatusKind.Off"/> and neither the key
+    /// The Azure DevOps status of work item <paramref name="item"/> (job 992; the item page, and job 1012's editor
+    /// hover). The setting is read first: off or unreadable gives <see cref="DevOpsStatusKind.Off"/> and neither the key
     /// store is read nor a request sent; a stored URL that <see cref="DevOpsUrl.TryParse"/> rejects gives
     /// <see cref="DevOpsStatusKind.BadUrl"/>. Then <see cref="DevOpsLookup.LookupAsync"/> answers from its cache or
     /// reads the token and asks. Never throws.
@@ -2985,7 +3011,8 @@ internal sealed class DesktopState
 
     /// <summary>
     /// Whether the Azure DevOps status is on (job 992): a lookup and the setting on (unreadable counts as off), so the
-    /// item page shows its loading line only then. Reads no key store and sends nothing. Never throws.
+    /// item page shows its loading line only then (and the editor draws its work item hover targets, job 1012). Reads no
+    /// key store and sends nothing. Never throws.
     /// </summary>
     public async Task<bool> DevOpsOn()
     {
@@ -3375,10 +3402,13 @@ internal sealed class DesktopState
                 savedSearchesUnreadable = true;
             }
 
+            // Job 1005: the notes from this day in earlier months and years, from the notes listed above (read only).
+            OnThisDayView onThisDay = notesUnreadable ? new OnThisDayView([], true) : OnThisDay.Find(notes, noteList, day);
+
             return new DesktopSnapshot(
                 false, day, current, todoList, todosUnreadable, noteList, notesUnreadable, folder, sensitive,
                 KeyStore.Supported, RecoveryReady(), noteTodos, noteTodosUnreadable, savedSearches,
-                savedSearchesUnreadable, reviews, reviewsUnreadable, MeetingHints(todoList, day));
+                savedSearchesUnreadable, reviews, reviewsUnreadable, MeetingHints(todoList, day), onThisDay);
         }
         catch (Exception)
         {

@@ -1,0 +1,66 @@
+@inherits StateComponent
+@* The On this day banner (job 1005) at the top of the main card: the MaxRows newest notes of
+   DesktopSnapshot.OnThisDay (date-named notes from 1, 3 and 6 months ago and from this date in earlier years), each a
+   button with its name and a grey "… ago", then a link-styled "and N more" when there are more, which hands over to
+   Main's On this day page. A row hands its note to Main (OnOpen), which opens it through its normal open flow and
+   closes the banner; Close closes it. Main shows it after the start-up offer (DesktopState.TakeOnThisDay) or the
+   top bar's On this day button. It reads only the snapshot and writes nothing. *@
+
+@if (Snapshot is not { } shown)
+{
+    <section class="on-this-day" aria-label="On this day">
+        <div class="on-this-day-bar">
+            <p class="grey" role="status">Loading…</p>
+            <button type="button" class="on-this-day-close" aria-label="Close" title="Close" @onclick="() => OnClose.InvokeAsync()"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
+        </div>
+    </section>
+}
+else if (shown.OnThisDay.Notes.Count > 0)
+{
+    IReadOnlyList<OnThisDayNote> all = shown.OnThisDay.Notes;
+    <section class="on-this-day" aria-label="On this day">
+        <div class="on-this-day-bar">
+            <h3>On this day</h3>
+            <button type="button" class="on-this-day-close" aria-label="Close" title="Close" @onclick="() => OnClose.InvokeAsync()"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" /></svg></button>
+        </div>
+        <ul class="on-this-day-rows">
+            @foreach (OnThisDayNote note in all.Take(MaxRows))
+            {
+                string name = DesktopText.OneLine(note.Name);
+                <li @key="note.Name">
+                    <button type="button" class="on-this-day-row" title="@name" @onclick="() => OnOpen.InvokeAsync(note.Name)"><span class="name cut">@name</span><span class="ago grey">@AgoText(note.Ago)</span></button>
+                </li>
+            }
+        </ul>
+        @if (all.Count > MaxRows)
+        {
+            <button type="button" class="on-this-day-more grey" @onclick="() => OnMore.InvokeAsync()">and @(all.Count - MaxRows) more</button>
+        }
+    </section>
+}
+
+@code {
+    /// <summary>The most notes the banner lists; the rest are behind "and N more".</summary>
+    public const int MaxRows = 5;
+
+    /// <summary>Called with a row's full note name (raw).</summary>
+    [Parameter]
+    public EventCallback<string> OnOpen { get; set; }
+
+    /// <summary>Called when "and N more" is clicked: the parent shows the On this day page.</summary>
+    [Parameter]
+    public EventCallback OnMore { get; set; }
+
+    /// <summary>Called when Close is clicked.</summary>
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    /// <summary>The grey "… ago" of a row: <c>1 month ago</c>, <c>3 months ago</c>, <c>1 year ago</c>, <c>&lt;k&gt; years ago</c>.</summary>
+    internal static string AgoText(OnThisDayAgo ago) => (ago.Kind, ago.Count) switch
+    {
+        (OnThisDayAgoKind.Months, 1) => "1 month ago",
+        (OnThisDayAgoKind.Months, int months) => $"{months} months ago",
+        (OnThisDayAgoKind.Years, 1) => "1 year ago",
+        (_, int years) => $"{years} years ago",
+    };
+}

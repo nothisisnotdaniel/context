@@ -9,7 +9,8 @@
    to the name (every decision still asks IsDirtyAsync). A sensitive note is read through DesktopState.ReadSensitive
    (the one place the OS is asked for the key); its text lives only in the SensitiveSession and in the page's editor,
    and the editor tells its parent when the session locked or sat idle. Job 697: under the bar, a daily or meeting
-   note shows its date as a small grey subtitle (Subtitle, from the name only). *@
+   note shows its date as a small grey subtitle (Subtitle, from the name only). Job 1012: hovering a work item
+   reference (#1234, AB#1234) shows its Azure DevOps status as the reference's native tooltip, while the setting is on. *@
 
 <section class="note-editor" @onkeydown="e => Save(e)" @oninput="Used">
     <div class="editor-bar">
@@ -106,7 +107,7 @@
     private EditableNote? opened;
     internal NoteReference? OpenedTarget => opened?.Target;
     private bool mounted;
-    // True from the mount until what it loads (attributes, outline, decisions, glossary) is in and drawn.
+    // True from the mount until what it loads (attributes, outline, decisions, glossary, work item hover) is in and drawn.
     private bool loadingAfterMount;
     // True once the first load after the mount ended (loaded, unreadable or the editor failed) and OnLoaded was raised.
     private bool loadEnded;
@@ -128,6 +129,12 @@
 
     /// <summary>The latest pasted link's title lookup (finished when there was none); for tests to wait on.</summary>
     internal Task LastTitleFetch { get; private set; } = Task.CompletedTask;
+
+    // Job 1012: the Azure DevOps lookups of hovered work item references, all cancelled when the editor goes away.
+    private readonly CancellationTokenSource workItemLookups = new();
+
+    /// <summary>The latest work item hover's lookup and tip (finished when there was none); for tests to wait on.</summary>
+    internal Task LastWorkItemHover { get; private set; } = Task.CompletedTask;
 
     // The open document's headings, read from the mounted editor only (a sensitive note's never leave its memory but
     // as this list, reported through OnOutline); empty until mounted, and reported empty when this editor goes away or
@@ -535,6 +542,7 @@
                 await LoadOutlineAsync();
                 await LoadDecisionTitlesAsync();
                 await LoadGlossaryAsync();
+                await LoadWorkItemHoverAsync();
             }
             else
             {
@@ -659,6 +667,7 @@
             await LoadDecisionPrefixesAsync(note.Text);
             await LoadDecisionTitlesAsync();
             await LoadGlossaryAsync();
+            await LoadWorkItemHoverAsync();
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -694,6 +703,7 @@
             await LoadDecisionPrefixesAsync(saved.Text);
             await LoadDecisionTitlesAsync();
             await LoadGlossaryAsync();
+            await LoadWorkItemHoverAsync();
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -708,6 +718,8 @@
         disposed = true;
         CancelPause();
         CancelTitleFetches();
+        workItemLookups.Cancel();
+        workItemLookups.Dispose();
         await ClearOutlineAsync();
         Dispose();
         if (Sensitive)
@@ -730,6 +742,7 @@
         Interop.LinkPasted -= LinkPasted;
         Interop.DecisionClicked -= DecisionClicked;
         Interop.DecisionCopied -= DecisionCopied;
+        Interop.WorkItemHovered -= WorkItemHovered;
         Interop.DecisionPicksSource = null;
         Interop.MoveTargetsSource = null;
         Interop.NoteLinkPicksSource = null;
@@ -775,6 +788,7 @@
             Interop.LinkPasted += LinkPasted;
             Interop.DecisionClicked += DecisionClicked;
             Interop.DecisionCopied += DecisionCopied;
+            Interop.WorkItemHovered += WorkItemHovered;
             Interop.DecisionPicksSource = State.DecisionPicks;
 
             // Job 599: a sensitive note never moves todos, so its picker gets no targets.
@@ -816,6 +830,7 @@
             await LoadDecisionPrefixesAsync(note.Text);
             await LoadDecisionTitlesAsync();
             await LoadGlossaryAsync();
+            await LoadWorkItemHoverAsync();
             if (Heading is { } heading)
             {
                 await JumpToHeadingAsync(heading);
@@ -1392,6 +1407,79 @@
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
             // The page is gone; the terms stay as they are drawn.
+        }
+    }
+
+    // Job 1012: the work item hover is on while the Azure DevOps setting is (DesktopState.DevOpsOn reads no key store and
+    // sends nothing); sent after every mount, since a new editor starts with it off. A failure keeps what is drawn.
+    private async Task LoadWorkItemHoverAsync()
+    {
+        if (!mounted || disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            bool on = await State.DevOpsOn();
+            if (disposed)
+            {
+                return;
+            }
+
+            await Interop.SetWorkItemHoverAsync(host, on);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or ObjectDisposedException)
+        {
+            // The page is gone; the hover stays as it is.
+        }
+    }
+
+    // Job 1012: the pointer went onto a work item reference; its Azure DevOps status is looked up in the background
+    // (through the item page's lookup and cache) and comes back as the reference's tip.
+    private Task WorkItemHovered(int item) => InvokeAsync(() =>
+    {
+        if (disposed || !mounted)
+        {
+            return;
+        }
+
+        LastWorkItemHover = ShowWorkItemTipAsync(item, workItemLookups.Token);
+    });
+
+    // Sends the tip of item (its title, state and assignee, or a failure's fixed reason drawn grey); with the setting
+    // turned off since the mount, it turns the hover off and sends no tip. Never throws.
+    private async Task ShowWorkItemTipAsync(int item, CancellationToken cancel)
+    {
+        try
+        {
+            DevOpsStatus status = await State.DevOpsStatus(item, cancel);
+            if (cancel.IsCancellationRequested || disposed)
+            {
+                return;
+            }
+
+            (string Text, bool Failed)? tip = DesktopText.DevOpsHoverTip(status);
+            await InvokeAsync(async () =>
+            {
+                if (cancel.IsCancellationRequested || disposed || !mounted)
+                {
+                    return;
+                }
+
+                if (tip is { } shown)
+                {
+                    await Interop.SetWorkItemTipAsync(host, item, shown.Text, shown.Failed);
+                }
+                else
+                {
+                    await Interop.SetWorkItemHoverAsync(host, false);
+                }
+            });
+        }
+        catch (Exception)
+        {
+            // The page or the editor is gone, or the lookup was cancelled; the reference keeps its tip.
         }
     }
 
