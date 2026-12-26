@@ -19,6 +19,8 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
     private readonly List<(DateOnly Day, TimeZoneInfo Zone)> appointmentCalls = [];
     private readonly List<(DateTime SinceUtc, int Max)> mailCalls = [];
     private readonly List<(string Sender, DateTime ReceivedUtc)> openCalls = [];
+    private readonly List<int> flaggedCalls = [];
+    private readonly List<string> openedIds = [];
     private int availabilityCalls;
     private int oldestCalls;
 
@@ -49,9 +51,21 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
     /// <summary>Whether an <see cref="OutlookReadKind.Ok"/> <see cref="OpenMail"/> call found (and showed) the mail.</summary>
     public bool OpenFound { get; set; } = true;
 
+    /// <summary>The kind every <see cref="FlaggedMail"/> call answers (job 1004).</summary>
+    public OutlookReadKind FlaggedKind { get; set; } = OutlookReadKind.Ok;
+
+    /// <summary>The flagged mails an <see cref="OutlookReadKind.Ok"/> <see cref="FlaggedMail"/> call answers; the test may change it between calls.</summary>
+    public List<FlaggedMail> Flagged { get; } = [];
+
+    /// <summary>The kind every <see cref="OpenMailById"/> call answers (job 1004).</summary>
+    public OutlookReadKind OpenByIdKind { get; set; } = OutlookReadKind.Ok;
+
+    /// <summary>Whether an <see cref="OutlookReadKind.Ok"/> <see cref="OpenMailById"/> call found (and showed) the mail.</summary>
+    public bool OpenByIdFound { get; set; } = true;
+
     /// <summary>
-    /// When set, <see cref="Appointments"/>, <see cref="RecentMail"/> and <see cref="OpenMail"/> throw this after counting
-    /// the call.
+    /// When set, <see cref="Appointments"/>, <see cref="RecentMail"/>, <see cref="OpenMail"/>, <see cref="FlaggedMail"/>
+    /// and <see cref="OpenMailById"/> throw this after counting the call.
     /// </summary>
     public Exception? Throws { get; set; }
 
@@ -97,6 +111,42 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
             lock (gate)
             {
                 return [.. openCalls];
+            }
+        }
+    }
+
+    /// <summary>The number of <see cref="FlaggedMail"/> calls (job 1004).</summary>
+    public int FlaggedCalls
+    {
+        get
+        {
+            lock (gate)
+            {
+                return flaggedCalls.Count;
+            }
+        }
+    }
+
+    /// <summary>The max of every <see cref="FlaggedMail"/> call, in order.</summary>
+    public IReadOnlyList<int> FlaggedArguments
+    {
+        get
+        {
+            lock (gate)
+            {
+                return [.. flaggedCalls];
+            }
+        }
+    }
+
+    /// <summary>The EntryID of every <see cref="OpenMailById"/> call, in order (job 1004).</summary>
+    public IReadOnlyList<string> OpenedIds
+    {
+        get
+        {
+            lock (gate)
+            {
+                return [.. openedIds];
             }
         }
     }
@@ -209,6 +259,51 @@ internal sealed class FakeOutlookSource(TimeSpan? releaseBound = null) : IOutloo
         }
 
         return new OutlookRead<bool>(OutlookReadKind.Ok, OpenFound ? [true] : []);
+    }
+
+    public OutlookRead<FlaggedMail> FlaggedMail(int max)
+    {
+        lock (gate)
+        {
+            flaggedCalls.Add(max);
+        }
+
+        WaitForRelease();
+        if (Throws is not null)
+        {
+            throw Throws;
+        }
+
+        if (FlaggedKind != OutlookReadKind.Ok)
+        {
+            return new OutlookRead<FlaggedMail>(FlaggedKind);
+        }
+
+        lock (gate)
+        {
+            return new OutlookRead<FlaggedMail>(OutlookReadKind.Ok, [.. Flagged]);
+        }
+    }
+
+    public OutlookRead<bool> OpenMailById(string entryId)
+    {
+        lock (gate)
+        {
+            openedIds.Add(entryId);
+        }
+
+        WaitForRelease();
+        if (Throws is not null)
+        {
+            throw Throws;
+        }
+
+        if (OpenByIdKind != OutlookReadKind.Ok)
+        {
+            return new OutlookRead<bool>(OpenByIdKind);
+        }
+
+        return new OutlookRead<bool>(OutlookReadKind.Ok, OpenByIdFound ? [true] : []);
     }
 
     // Waits for the gate with the release bound; past it the read fails, naming what it waited for.

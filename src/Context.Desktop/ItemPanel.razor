@@ -1,10 +1,28 @@
 @inherits StateComponent
 @* The work item page of the open note items/<n> (job 280, DesktopState.Item): the notes, todos, people and meetings
    that mention #<n> and the commits in the repository folders set on the settings page whose message mentions it.
-   Each section shows only with rows. It reads only (no download, nothing written but context.db), and reloads
-   whenever the state changes. *@
+   Each section shows only with rows. It reads only (nothing written but context.db), and reloads whenever the state
+   changes. Job 992: at the top, the item's Azure DevOps title, state and assignee (or one grey line why not), loaded
+   once per page open through DesktopState.DevOpsStatus; nothing while the setting is off. *@
 
 <section class="item-panel" aria-label="Work item">
+    @if (devOpsLoading)
+    {
+        <p class="devops-status grey">@DesktopText.DevOpsLoadingText</p>
+    }
+    else if (devOps is { Kind: DevOpsStatusKind.Found } found)
+    {
+        string devOpsTitle = DesktopText.OneLine(found.Title);
+        <div class="devops-status">
+            <span class="devops-title cut" title="@devOpsTitle">@devOpsTitle</span>
+            <span class="devops-state grey">@DesktopText.OneLine(found.State)</span>
+            <span class="devops-assignee grey">@DesktopText.OneLine(found.Assignee)</span>
+        </div>
+    }
+    else if (devOps is { } failed && DesktopText.DevOpsFailureText(failed.Kind, failed.Item) is { } why)
+    {
+        <p class="devops-status grey">@why</p>
+    }
     @if (shown is null)
     {
         <p class="grey" role="status">Loading…</p>
@@ -149,6 +167,13 @@
     private int? loaded;
     private int request;
 
+    // Job 992: the Azure DevOps status of the open item, loaded once per page open (never on a state change), not
+    // awaited by the page; its own token is cancelled when another item opens or the page closes.
+    private DevOpsStatus? devOps;
+    private bool devOpsLoading;
+    private int devOpsRequest;
+    private CancellationTokenSource? devOpsCancel;
+
     /// <summary>The work item number of the open page <c>items/&lt;n&gt;</c>.</summary>
     [Parameter]
     [EditorRequired]
@@ -174,7 +199,58 @@
         // Another work item: its rows are not known yet, so the old ones go.
         loaded = Item;
         shown = null;
+        _ = LoadDevOps();
         return Load();
+    }
+
+    protected override void OnDisposing() => devOpsCancel?.Cancel();
+
+    // Starts the status load of the open item; a newer page open or a closed page drops its result. Never throws.
+    private async Task LoadDevOps()
+    {
+        try
+        {
+            devOpsCancel?.Cancel();
+            CancellationTokenSource cancel = new CancellationTokenSource();
+            devOpsCancel = cancel;
+            int mine = ++devOpsRequest;
+            int item = Item;
+            devOps = null;
+            devOpsLoading = false;
+            if (!await State.DevOpsOn() || mine != devOpsRequest || Disposed)
+            {
+                // Off: the page shows nothing, and nothing is read or sent.
+                return;
+            }
+
+            await InvokeAsync(() =>
+            {
+                if (mine == devOpsRequest && !Disposed)
+                {
+                    devOpsLoading = true;
+                    RenderLoaded();
+                }
+            });
+            DevOpsStatus status = await State.DevOpsStatus(item, cancel.Token);
+            if (Disposed)
+            {
+                return;
+            }
+
+            await InvokeAsync(() =>
+            {
+                if (mine == devOpsRequest && !Disposed && !cancel.IsCancellationRequested)
+                {
+                    devOps = status;
+                    devOpsLoading = false;
+                    RenderLoaded();
+                }
+            });
+        }
+        catch (Exception)
+        {
+            // The page shows no status line; nothing else depends on it.
+        }
     }
 
     protected override async Task OnStateChangedAsync()

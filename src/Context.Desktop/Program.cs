@@ -196,6 +196,13 @@ internal static class Program
         // and ignores the system proxy (job 907), at most 3 fetches run at once and each is cut off after 3 s.
         using SocketsHttpHandler titleHttp = PageTitleFetcher.CreateHandler();
         PageTitleFetcher pageTitles = new PageTitleFetcher(titleHttp, TimeSpan.FromSeconds(3));
+
+        // Job 992: the Azure DevOps work item status (only when the setting is on): a handler of its own without
+        // cookies, credentials, proxy or redirects, through the same guarded connect step, so the token's Basic header
+        // never leaves the Azure DevOps host; the token stays in its own key store item and is read at lookup time.
+        ILicenceStore devOpsToken = LicenceStore(DevOpsTokenNames.MacService, DevOpsTokenNames.WindowsTarget);
+        using SocketsHttpHandler devOpsHttp = DevOpsLookup.CreateHandler();
+        DevOpsLookup devOps = new DevOpsLookup(devOpsHttp, devOpsToken, () => DateTime.UtcNow, TimeSpan.FromSeconds(5));
         SensitiveSession session = new SensitiveSession(() => DateTime.UtcNow);
 
         // The graph's state and actions exist once its stores are built (at once, or after the start-up prompt); the
@@ -320,6 +327,8 @@ internal static class Program
             {
                 Graphs = graphs,
                 ActiveGraph = graph.Name ?? GraphRegistry.DefaultName,
+                DevOps = devOps,
+                DevOpsToken = devOpsToken,
             };
             DesktopActions actions = new DesktopActions(
                 notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,
@@ -356,15 +365,20 @@ internal static class Program
             // the briefing timer so the two rarely meet (a call refused as busy is retried on the next tick). Between
             // them, once at start only, today's daily note is made sure of (created when missing) and offered to Main,
             // which opens it while nothing else is shown; then (job 1005) the On this day banner is offered when its
-            // setting asks for it (its last-shown day is the only write).
+            // setting asks for it (its last-shown day is the only write). Job 1004: flagged Inbox mail (opt-in) is
+            // added to the inbox last at start, then on its own timer (it does nothing while the setting or Outlook
+            // is off).
             _ = actions.AutoReminders()
                 .ContinueWith(_ => actions.AutoOpenToday(), TaskScheduler.Default).Unwrap()
                 .ContinueWith(_ => actions.AutoOnThisDay(), TaskScheduler.Default).Unwrap()
-                .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap();
+                .ContinueWith(_ => AutoWrites(actions), TaskScheduler.Default).Unwrap()
+                .ContinueWith(_ => actions.AutoFlaggedMail(), TaskScheduler.Default).Unwrap();
             _ = started.Own(new Timer(
                 _ => _ = AutoWrites(actions), null, DesktopActions.DayEndInterval, DesktopActions.DayEndInterval));
             _ = started.Own(new Timer(
                 _ => _ = actions.AutoReminders(), null, DesktopActions.ReminderInterval / 2, DesktopActions.ReminderInterval));
+            _ = started.Own(new Timer(
+                _ => _ = actions.AutoFlaggedMail(), null, DesktopActions.FlaggedMailInterval, DesktopActions.FlaggedMailInterval));
 
             DataWatcher watcher = started.Own(new DataWatcher(folder, state));
             watcher.Start();

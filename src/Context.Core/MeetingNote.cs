@@ -535,7 +535,7 @@ internal static class MeetingNote
     // ".md", dot or space; may be empty. Each invisible character (SafeText.IsInvisible: every lone surrogate, every
     // Format char but U+200D, U+2028/2029; a whole pair counts once) becomes a space before SafeText.Clean would show
     // it as its placeholder, so the result keeps passing ValidateTitle.
-    private static string Clean(string title, int max)
+    internal static string Clean(string title, int max)
     {
         string cleaned = SafeText.Clean(SpaceInvisible(title));
         StringBuilder spaced = new StringBuilder(cleaned.Length);

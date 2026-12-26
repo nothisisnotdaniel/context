@@ -14,7 +14,7 @@ import { schema, taskClass } from "./schema.js";
 import { smartPaste, linkMeta, linkTextMeta, linkTitleTransaction, webLinkContent, pastedImages } from "./paste.js";
 import { codeBlockView, mermaidEditing, isMermaidFence } from "./mermaid.js";
 import { tokens, firstWord, languageOptions, withLanguage } from "./highlight.js";
-import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite, textblockLines, lowerInvariant, unescapeNoteLink } from "./markdown.js";
+import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, mailHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite, textblockLines, lowerInvariant, unescapeNoteLink } from "./markdown.js";
 import { Token, readEdits, applySet, hasFolderLine, withFolderLine, decisionReferences as decisionReferencesText, leadingMarker, label, parseReference, referenceAt, referenceMayStart, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs, isPrefix } from "./decisions.js";
 import { readGlossary, bucketTerms, matchTerms } from "./glossary.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText, readMoves } from "./todomove.js";
@@ -210,8 +210,8 @@ async function sendDrop(dotnet, files, pasted = false) {
 }
 
 // What a click at pos of doc opens (job 354): { kind: "attachment", href } for an attachment PDF link (any click),
-// { kind: "web", href } for a webHref link clicked with Mod (Cmd on macOS, Ctrl elsewhere), else null: a plain click
-// on a web link only places the caret, and any other href is never opened.
+// { kind: "web", href } for a webHref link (or, job 1004, a mailHref outlook: link) clicked with Mod (Cmd on macOS,
+// Ctrl elsewhere), else null: a plain click on a web link only places the caret, and any other href is never opened.
 export function linkClick(doc, pos, mod) {
   const node = doc.nodeAt(pos);
   const marks = (node ? node.marks : []).concat(doc.resolve(pos).marks());
@@ -223,7 +223,7 @@ export function linkClick(doc, pos, mod) {
     if (attachmentPdf.test(href)) {
       return { kind: "attachment", href };
     }
-    if (mod && webHref(href)) {
+    if (mod && (webHref(href) || mailHref(href))) {
       return { kind: "web", href };
     }
   }

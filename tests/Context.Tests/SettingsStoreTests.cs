@@ -1432,6 +1432,52 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal("{}", File.ReadAllText(FilePath));
     }
 
+    // 992: devOps is off with no URL until saved; the flag and the URL are kept apart, every other property kept.
+    [Fact]
+    public void DevOps_SaveAndRead_KeepsTheOther()
+    {
+        SettingsStore store = new SettingsStore(root);
+        Assert.Equal((false, (string?)null), store.ReadDevOps());
+        store.SaveFetchTitles(true);
+
+        store.SaveDevOpsUrl("https://dev.azure.com/org/proj/");
+        Assert.Equal((false, "https://dev.azure.com/org/proj"), store.ReadDevOps());
+        store.SaveDevOpsEnabled(true);
+        Assert.Equal((true, "https://dev.azure.com/org/proj"), store.ReadDevOps());
+        store.SaveDevOpsUrl("https://org.visualstudio.com");
+        Assert.Equal((true, "https://org.visualstudio.com"), store.ReadDevOps());
+        store.SaveDevOpsEnabled(false);
+
+        Assert.Equal((false, "https://org.visualstudio.com"), store.ReadDevOps());
+        Assert.True(store.ReadFetchTitles());
+        JsonObject saved = JsonNode.Parse(File.ReadAllText(FilePath))!.AsObject();
+        Assert.Equal("{\"enabled\":false,\"url\":\"https://org.visualstudio.com\"}", saved["devOps"]!.ToJsonString());
+    }
+
+    // 992 AC-10: a rejected URL throws and writes nothing.
+    [Fact]
+    public void SaveDevOpsUrl_Rejected_WritesNothing()
+    {
+        SettingsStore store = new SettingsStore(root);
+
+        Assert.Throws<ArgumentException>(() => store.SaveDevOpsUrl("http://dev.azure.com/org"));
+
+        Assert.False(File.Exists(FilePath));
+    }
+
+    // 992: another shape of devOps reads as off with no URL.
+    [Theory]
+    [InlineData("{\"devOps\":true}")]
+    [InlineData("{\"devOps\":[1]}")]
+    [InlineData("{\"devOps\":{\"enabled\":\"yes\",\"url\":5}}")]
+    public void ReadDevOps_OtherShape_Off(string text)
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, text);
+
+        Assert.Equal((false, (string?)null), new SettingsStore(root).ReadDevOps());
+    }
+
     // 986 AC-7: a missing file or section, or anything but exactly {"notify":true}, is off; nothing is created.
     [Theory]
     [InlineData(null)]

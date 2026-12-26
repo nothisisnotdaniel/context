@@ -280,9 +280,9 @@ internal sealed class DesktopState
     internal TaskScheduler OutlookScheduler { get; set; } = TaskScheduler.Default;
 
     /// <summary>
-    /// Whether the one tracked Outlook read (a day, journal-history or Mail digest read, job 949) still runs, also
-    /// after its caller timed out. Cleared inside the read before its result is visible; <see cref="OpenMail"/> never
-    /// sets it.
+    /// Whether the one tracked Outlook read (a day, journal-history, Mail digest or (job 1004) flagged-mail read, job
+    /// 949) still runs, also after its caller timed out. Cleared inside the read before its result is visible;
+    /// <see cref="OpenMail"/> and <see cref="OpenMailById"/> never set it.
     /// </summary>
     internal bool OutlookBusy
     {
@@ -924,6 +924,33 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// Asks Outlook to show the mail whose EntryID is <paramref name="entryId"/> (job 1004, an inbox line's Open in
+    /// Outlook link, <see cref="IOutlookSource.OpenMailById"/>) like <see cref="OpenMail"/>: on the calling thread,
+    /// bounded by <see cref="OutlookTimeout"/>, Off and nothing asked when Outlook is off (also when it was turned off
+    /// while the call waited), outside the in-flight tracker. Found is true only when a mail was shown. Never throws.
+    /// </summary>
+    internal (OutlookStatus Status, bool Found) OpenMailById(string entryId)
+    {
+        try
+        {
+            if (!OutlookOn())
+            {
+                return (OutlookStatus.Off, false);
+            }
+
+            Func<bool> consent = () => new SettingsStore(notes.Root).ReadOutlook();
+            DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
+            (OutlookStatus status, IReadOnlyList<bool> shown) =
+                Finish(Start(nowUtc, () => outlook.OpenMailById(entryId), consent), consent);
+            return (status, status == OutlookStatus.Ok && shown.Contains(true));
+        }
+        catch (Exception)
+        {
+            return (OutlookStatus.Failed, false);
+        }
+    }
+
+    /// <summary>
     /// The person page of <paramref name="name"/> (<see cref="PersonView.Build"/>): the notes that mention the person,
     /// their appointments from the calendar files and the cached published calendar, their open and done todos and the
     /// open note todos that mention them (job 487), after syncing the index, off
@@ -1429,6 +1456,7 @@ internal sealed class DesktopState
             return new OutlookSettingView(availability, settings.ReadOutlook(), false)
             {
                 MailDigestEnabled = settings.ReadMailDigest(),
+                FlaggedMailEnabled = settings.ReadFlaggedMail(),
             };
         }
         catch (Exception)
@@ -1732,6 +1760,62 @@ internal sealed class DesktopState
             return new MailDigestView(OutlookStatus.Failed, []);
         }
     });
+
+    /// <summary>The most flagged Inbox mails one <see cref="FlaggedMail"/> read asks for.</summary>
+    public const int FlaggedMailMax = 200;
+
+    /// <summary>
+    /// Whether flagged mail may be read (job 1004): the <c>flaggedMail</c> setting and the Outlook setting are on and
+    /// Outlook can be read here. Off the calling thread; never throws (an unreadable <c>settings.json</c> is off).
+    /// </summary>
+    public Task<bool> FlaggedMailOn() => Task.Run(FlaggedOn);
+
+    /// <summary>
+    /// Reads the flagged Inbox mails (at most <see cref="FlaggedMailMax"/>, <see cref="IOutlookSource.FlaggedMail"/>),
+    /// bounded by <see cref="OutlookTimeout"/>. With flagged mail off nothing is asked (Off). Off the calling thread,
+    /// never cached, never throws. A tracked read (job 949): while another tracked read runs it gives TimedOut at once
+    /// and asks nothing, and a read that timed out keeps <see cref="OutlookBusy"/> true until the call ends.
+    /// </summary>
+    public Task<(OutlookStatus Status, IReadOnlyList<FlaggedMail> Mails)> FlaggedMail() => Task.Run(() =>
+    {
+        try
+        {
+            if (!FlaggedOn())
+            {
+                return (OutlookStatus.Off, (IReadOnlyList<FlaggedMail>)[]);
+            }
+
+            DateTime nowUtc = DateTime.SpecifyKind(utcNow(), DateTimeKind.Utc);
+            OutlookCall<FlaggedMail>? call;
+            lock (outlookGate)
+            {
+                call = StartTracked(nowUtc, () => outlook.FlaggedMail(FlaggedMailMax), null);
+            }
+
+            if (call is null)
+            {
+                return (OutlookStatus.TimedOut, (IReadOnlyList<FlaggedMail>)[]);
+            }
+
+            return Finish(call);
+        }
+        catch (Exception)
+        {
+            return (OutlookStatus.Failed, (IReadOnlyList<FlaggedMail>)[]);
+        }
+    });
+
+    private bool FlaggedOn()
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadFlaggedMail() && OutlookOn();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Leaves <paramref name="suggestion"/> out of every later <see cref="MailDigest"/> in this session.</summary>
     public void HideMailSuggestion(MailSuggestion suggestion)
@@ -2883,6 +2967,121 @@ internal sealed class DesktopState
         }
     });
 
+    /// <summary>
+    /// The Azure DevOps work item lookup (job 992), with its cache; <c>null</c> when the app has none. Set in
+    /// <c>Program.cs</c>'s initializer; the actions clear its cache.
+    /// </summary>
+    public DevOpsLookup? DevOps { get; init; }
+
+    /// <summary>
+    /// The key store item of the Azure DevOps token (job 992), the same one <see cref="DevOps"/> reads; only the actions
+    /// write or delete it. <c>null</c> when the app has none.
+    /// </summary>
+    public ILicenceStore? DevOpsToken { get; init; }
+
+    /// <summary>
+    /// The Azure DevOps status of work item <paramref name="item"/> (job 992; the item page, and the editor hover
+    /// later). The setting is read first: off or unreadable gives <see cref="DevOpsStatusKind.Off"/> and neither the key
+    /// store is read nor a request sent; a stored URL that <see cref="DevOpsUrl.TryParse"/> rejects gives
+    /// <see cref="DevOpsStatusKind.BadUrl"/>. Then <see cref="DevOpsLookup.LookupAsync"/> answers from its cache or
+    /// reads the token and asks. Never throws.
+    /// </summary>
+    public async Task<DevOpsStatus> DevOpsStatus(int item, CancellationToken token)
+    {
+        try
+        {
+            (bool enabled, string? url) = await Task.Run(DevOpsSettingNow, token).ConfigureAwait(false);
+            if (!enabled || DevOps is not { } lookup)
+            {
+                return new DevOpsStatus(DevOpsStatusKind.Off, item);
+            }
+
+            if (!DevOpsUrl.TryParse(url, out Uri? address))
+            {
+                return new DevOpsStatus(DevOpsStatusKind.BadUrl, item);
+            }
+
+            return await lookup.LookupAsync(address, item, token).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return new DevOpsStatus(DevOpsStatusKind.Off, item);
+        }
+    }
+
+    /// <summary>
+    /// Whether the Azure DevOps status is on (job 992): a lookup and the setting on (unreadable counts as off), so the
+    /// item page shows its loading line only then. Reads no key store and sends nothing. Never throws.
+    /// </summary>
+    public async Task<bool> DevOpsOn()
+    {
+        try
+        {
+            return DevOps is not null && (await Task.Run(DevOpsSettingNow).ConfigureAwait(false)).Enabled;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    // The stored setting; unreadable counts as off.
+    private (bool Enabled, string? Url) DevOpsSettingNow()
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadDevOps();
+        }
+        catch (Exception)
+        {
+            return (false, null);
+        }
+    }
+
+    /// <summary>
+    /// The Azure DevOps section of Settings (job 992), off the calling thread, since reading a Keychain item may show the
+    /// macOS prompt: the enabled flag, the stored URL and whether a token is stored for that URL (never the token;
+    /// <see cref="DevOpsTokenState.OtherUrl"/> when the stored one was saved for another URL or no URL is valid). Never
+    /// throws.
+    /// </summary>
+    public Task<DevOpsSettingView> DevOpsSettings() => Task.Run(() =>
+    {
+        bool unreadable = false;
+        (bool Enabled, string? Url) setting = (false, null);
+        try
+        {
+            setting = new SettingsStore(notes.Root).ReadDevOps();
+        }
+        catch (Exception)
+        {
+            unreadable = true;
+        }
+
+        DevOpsTokenState tokenState;
+        try
+        {
+            if (DevOpsToken is not { IsSupported: true } store)
+            {
+                tokenState = DevOpsTokenState.NoKeyStore;
+            }
+            else
+            {
+                string? stored = store.Read();
+                tokenState = string.IsNullOrEmpty(stored)
+                    ? DevOpsTokenState.None
+                    : DevOpsUrl.TryParse(setting.Url, out Uri url) && DevOpsTokenEntry.TokenFor(stored, url) is not null
+                        ? DevOpsTokenState.Stored
+                        : DevOpsTokenState.OtherUrl;
+            }
+        }
+        catch (Exception)
+        {
+            tokenState = DevOpsTokenState.Unreadable;
+        }
+
+        return new DevOpsSettingView(setting.Enabled, setting.Url, tokenState, unreadable);
+    });
+
     /// <summary>The one Context Pro gate (job 367); the actions write its store and clears its cache.</summary>
     public Pro Pro { get; }
 
@@ -3215,4 +3414,43 @@ internal sealed class DesktopState
             return DesktopSnapshot.ForFailure(folder, day);
         }
     }
+}
+
+/// <summary>
+/// Whether the Azure DevOps token is stored (job 992): <see cref="Stored"/> for the URL in the setting,
+/// <see cref="OtherUrl"/> for another one (it is not sent); the token itself is never part of a view.
+/// </summary>
+internal enum DevOpsTokenState
+{
+    None,
+    Stored,
+    OtherUrl,
+    NoKeyStore,
+    Unreadable,
+}
+
+/// <summary>
+/// The Azure DevOps section of Settings (job 992): the enabled flag, the stored URL (raw, may be one the lookup rejects)
+/// and the token's state; <see cref="SettingsUnreadable"/> when <c>settings.json</c> could not be read.
+/// </summary>
+internal sealed record DevOpsSettingView
+{
+    public DevOpsSettingView(bool enabled, string? url, DevOpsTokenState token, bool settingsUnreadable)
+    {
+        Enabled = enabled;
+        Url = url;
+        Token = token;
+        SettingsUnreadable = settingsUnreadable;
+    }
+
+    public bool Enabled { get; }
+
+    public string? Url { get; }
+
+    public DevOpsTokenState Token { get; }
+
+    public bool SettingsUnreadable { get; }
+
+    /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
+    public override string ToString() => nameof(DevOpsSettingView);
 }

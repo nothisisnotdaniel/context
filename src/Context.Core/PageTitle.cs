@@ -130,8 +130,8 @@ internal sealed class PageTitleFetcher : IPageTitleSource
         };
 
     // Every resolved address the check allows, in order; the first that accepts gives the stream. The error texts name
-    // no host or URL.
-    private static async ValueTask<Stream> Connect(
+    // no host or URL. Job 992: the Azure DevOps handler (DevOpsLookup.CreateHandler) connects through it too.
+    internal static async ValueTask<Stream> Connect(
         DnsEndPoint target, Func<IPEndPoint, bool> refused, CancellationToken token)
     {
         string host = target.Host;

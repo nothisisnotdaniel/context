@@ -423,6 +423,21 @@ internal sealed class DesktopFixture : IDisposable
     /// </summary>
     public GraphRegistry? Graphs { get; set; }
 
+    /// <summary>
+    /// The handler of the state's Azure DevOps lookup (job 992); with none (the default) the state has no lookup. Set
+    /// it before <see cref="CreateState"/>.
+    /// </summary>
+    public HttpMessageHandler? DevOpsHttp { get; set; }
+
+    /// <summary>The Azure DevOps token store (job 992); in memory, supported, empty.</summary>
+    public FakeLicenceStore DevOpsToken { get; } = new FakeLicenceStore();
+
+    /// <summary>The Azure DevOps lookup's timeout (job 992); set it before <see cref="CreateState"/>.</summary>
+    public TimeSpan DevOpsTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>The state's Azure DevOps lookup over <see cref="DevOpsHttp"/> and <see cref="UtcNow"/>, or null.</summary>
+    public DevOpsLookup? DevOps { get; private set; }
+
     /// <summary>The name of the graph the window opened (job 666); set it before <see cref="CreateState"/>.</summary>
     public string ActiveGraph { get; set; } = GraphRegistry.DefaultName;
 
@@ -439,6 +454,10 @@ internal sealed class DesktopFixture : IDisposable
         Todos = new TodoStore(Root) { WaitForLock = TodoLockWait };
         Notes = new NoteStore(Root) { BackupPaths = JournalDirectory.RealPaths };
         Session = new SensitiveSession(() => UtcNow);
+        DevOpsLookup? devOps = DevOpsHttp is null
+            ? null
+            : new DevOpsLookup(DevOpsHttp, DevOpsToken, () => UtcNow, DevOpsTimeout);
+        DevOps = devOps;
         State = new DesktopState(
             Notes,
             Todos,
@@ -461,6 +480,8 @@ internal sealed class DesktopFixture : IDisposable
         {
             Graphs = Graphs,
             ActiveGraph = ActiveGraph,
+            DevOps = devOps,
+            DevOpsToken = DevOpsToken,
         };
         Actions = new DesktopActions(
             Notes, Todos, State, Launcher, link, feed, () => LocalNow, new CalendarStore(Root, Zone),

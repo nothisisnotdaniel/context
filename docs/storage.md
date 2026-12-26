@@ -122,6 +122,8 @@ Read this before you change how notes, subpages, templates, attachments or todos
     [desktop-pages.md](desktop-pages.md#import-and-export)).
     A LogSeq graph import (job 662, `LogseqImport.ImportGraph`) stores the files its pages link inside the graph's
     `assets/` folder the same way (see [desktop-pages.md](desktop-pages.md#logseq-import)).
+    A dropped mail file (job 1002, `DesktopActions.ImportMail`) stores its attachments the same way, so they live in
+    `mail/.attachments/` (see [desktop-features.md](desktop-features.md#mail-files-eml)).
     `TryResolve(note, src)` accepts only `.attachments/<stored name>`, a regular file inside the root, no link, at
     most `MaxBytes`, passing `Sniff`. `ImageSources(text)` (at most 20) and `LinkedNames(text)` (ordinal, followed
     by `)` or a space, code included) never read files; both look only `MaxScannedName` (111, `MaxExtensionLength` 10 for `excalidraw`) characters past each

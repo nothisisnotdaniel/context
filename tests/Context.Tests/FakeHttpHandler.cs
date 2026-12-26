@@ -42,12 +42,34 @@ internal sealed class FakeHttpHandler : HttpMessageHandler
 
     public List<Uri?> Uris { get; } = [];
 
+    /// <summary>Each request's method (job 992).</summary>
+    public List<HttpMethod> Methods { get; } = [];
+
+    /// <summary>Each request's <c>Authorization</c> header as sent, or null without one (job 992).</summary>
+    public List<string?> Authorizations { get; } = [];
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         Requests++;
         Uris.Add(request.RequestUri);
+        Methods.Add(request.Method);
+        Authorizations.Add(request.Headers.Authorization?.ToString());
         return respond(request, token);
     }
+
+    /// <summary>A 200 with <paramref name="json"/> as <c>application/json</c> (job 992).</summary>
+    public static FakeHttpHandler Json(string json) =>
+        new((request, _) => Task.FromResult(
+            Response(request, HttpStatusCode.OK, new StringContent(json, Encoding.UTF8, "application/json"))));
+
+    /// <summary>A 302 to <paramref name="location"/> (job 992); the handler under test must not follow it.</summary>
+    public static FakeHttpHandler Found(string location) =>
+        new((request, _) =>
+        {
+            HttpResponseMessage response = Response(request, HttpStatusCode.Found, new StringContent(string.Empty));
+            response.Headers.Location = new Uri(location, UriKind.Absolute);
+            return Task.FromResult(response);
+        });
 
     /// <summary>A 200 with <paramref name="body"/> for the request itself.</summary>
     public static FakeHttpHandler Ok(string body) =>
