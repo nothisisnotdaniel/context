@@ -292,12 +292,13 @@ grey `span.type`, `Types` joined by `, ` through `OneLine`, only with types; gre
 splits the raw line at `MatchStart` into before, `<mark>` (the matched characters) and after, each through
 `OneLine`; more than `MaxBefore` (40) characters before it become `…` and the last 40, the cut moved past a
 surrogate pair; tag-filter rows stay name-only; at most `MaxRows` (100), then grey `… <n> more` (both kinds). Job 295: with hits (both kinds) a grey `p.search-count` with `role="status"` comes before `ul.search-hits` (`aria-label="Search results"`): `1 note found` / `<n> notes found`, `n` the full count; none for blank, errors or no matches. Grey `Loading…`, grey `No notes contain
-<text>.`, red `Can't read the search index.`, grey `Type text or a tag filter like #project and not
-#done, or #1234 and #work for a work item.` for blank (nothing read), red `Type at least 3 characters to search.` and `Search text can be at most 200 characters.`. When results show (`Found`/`NoMatches`
-of either kind) `button.search-save` `Save search` opens `input.search-save-name` (`aria-label`/placeholder `Search
-name`, maxlength 50, focused): Return calls `Actions.SaveSearch(name, trimmed query)` (its only action), Esc hides
-it; the result goes to the status bar (accent on Done, else red). Reload and stale-result rules as
-the other panels. Opening a note or `Today` closes it.
+<text>.`, red `Can't read the search index.`, grey
+`Type text or a tag filter like #project and not #done, or #1234 and #work for a work item.` for blank (nothing
+read), red `Type at least 3 characters to search.` and `Search text can be at most 200 characters.`. When results
+show (`Found`/`NoMatches` of either kind) `button.search-save` `Save search` opens `input.search-save-name`
+(`aria-label`/placeholder `Search name`, maxlength 50, focused): Return calls
+`Actions.SaveSearch(name, trimmed query)` (its only action), Esc hides it; the result goes to the status bar (accent
+on Done, else red). Reload and stale-result rules as the other panels. Opening a note or `Today` closes it.
 Job 379: a text whose trim is `#<n>` or (job 1019) `AB#<n>` (`SearchPanel.IsWorkItemQuery`) goes to
 `State.Search(text, from, to)` before the `TagFilter.IsTagFilter` check (`#project` and mixed filters such as
 `#1234 and #work` stay tag filters); the `<mark>` is `#<n>` for both forms. After the input, `div.search-dates` holds
