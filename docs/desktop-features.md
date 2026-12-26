@@ -620,7 +620,7 @@ Cmd+Shift+V in WKWebView (README).
 ## Azure DevOps status
 
 **Azure DevOps status** (job 992, #97): off by default. Settings `h3` `Azure DevOps` (after Repository folders) has
-the checkbox `input.devops-enabled` `Show Azure DevOps status on work item pages` (grey hint), the URL field
+the checkbox `input.devops-enabled` `Show Azure DevOps status on work item pages and hovers` (grey hint), the URL field
 `input.devops-url` with `Save URL` (Enter saves too) and the token field `input[type=password].devops-token` with
 `Save token`: no value, never rendered back, the typed token dropped after a save, on close and on dispose, the field
 built anew. A grey line says `A token is stored.` or `No token is stored.` (red for no key store or an unreadable

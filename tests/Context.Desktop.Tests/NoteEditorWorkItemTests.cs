@@ -224,4 +224,22 @@ public sealed class NoteEditorWorkItemTests : IDisposable
             DesktopText.DevOpsHoverTip(new DevOpsStatus(DevOpsStatusKind.Timeout, 7)));
         Assert.Null(DesktopText.DevOpsHoverTip(new DevOpsStatus(DevOpsStatusKind.Off, 7)));
     }
+
+    // A line over the editor's limit is cut with an ellipsis, so the tip is not refused. Fields are capped at 500
+    // chars, so only tabs (each shown as 4 spaces) reach the limit.
+    [Fact]
+    public void HoverTip_OverLimit_Cut()
+    {
+        string Tip(string title, string state) =>
+            DesktopText.DevOpsHoverTip(new DevOpsStatus(DevOpsStatusKind.Found, 7, title, state, "A"))!.Value.Text;
+
+        string cut = Tip(new string('\t', 500), "S");
+        Assert.Equal(DesktopText.MaxHoverTipLength, cut.Length);
+        Assert.EndsWith(" …", cut, StringComparison.Ordinal);
+
+        // "#7 " (3), 1600 spaces, " — " (3) and 392 spaces put the pair across the cut.
+        string pair = Tip(new string('\t', 400), new string('\t', 98) + "\U0001F600");
+        Assert.Equal(DesktopText.MaxHoverTipLength - 1, pair.Length);
+        Assert.EndsWith(" …", pair, StringComparison.Ordinal);
+    }
 }

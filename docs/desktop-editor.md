@@ -410,7 +410,8 @@ dispose; tests wait on `LastWorkItemHover`) and sends `setWorkItemTip(n, text, f
 none; `AB#1234`'s tip starts `#1234 ` too) or a failure's fixed line from `DevOpsFailureText` with `failed`, which
 adds class `grey` (the reference reads grey, the reason is in the tooltip). With the setting turned off since the mount
 the hover sends `setWorkItemHover(false)` and no tip; with it off nothing is read or sent. Off drops every span and
-tip; the tip is set only as the `title` attribute (at most 2000 chars), never as markup. Both calls are meta
+tip; the tip is set only as the `title` attribute (at most 2000 chars; .NET cuts a longer line with an ellipsis),
+never as markup. Both calls are meta
 transactions out of the undo history: no text, dirty state or undo step changes, and the same tip again draws
 nothing. Sensitive notes get the hover too: only the item number leaves the machine. The tip is fetched on the first
 hover, so on a cold cache the browser shows it when the pointer next rests on the reference. Jint test hooks:

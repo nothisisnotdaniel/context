@@ -163,11 +163,32 @@ internal static class DesktopText
         {
             string assignee = status.Assignee.Length == 0 ? DevOpsStatus.Unassigned : status.Assignee;
             return (
-                $"#{status.Item.ToString(CultureInfo.InvariantCulture)} {OneLine(status.Title)} — {OneLine(status.State)} — {OneLine(assignee)}",
+                CutHoverTip(
+                    $"#{status.Item.ToString(CultureInfo.InvariantCulture)} {OneLine(status.Title)} — {OneLine(status.State)} — {OneLine(assignee)}"),
                 false);
         }
 
         return DevOpsFailureText(status.Kind, status.Item) is { } why ? (why, true) : null;
+    }
+
+    /// <summary>The longest tip the editor takes (<c>maxTipLength</c> in <c>editor/src/workitems.js</c>).</summary>
+    public const int MaxHoverTipLength = 2000;
+
+    // A longer line is cut to the limit, ending in an ellipsis, never inside a surrogate pair.
+    private static string CutHoverTip(string line)
+    {
+        if (line.Length <= MaxHoverTipLength)
+        {
+            return line;
+        }
+
+        int end = MaxHoverTipLength - 1;
+        if (char.IsHighSurrogate(line[end - 1]))
+        {
+            end--;
+        }
+
+        return line[..end] + "…";
     }
 
     private static string Date(DateOnly date) => date.ToString(DateFormat, CultureInfo.InvariantCulture);
