@@ -34,7 +34,7 @@
                      aria-controls="@LeftRegionId" aria-valuenow="@sidebars.LeftWidth" aria-valuemin="@SidebarLayout.LeftMin" aria-valuemax="@SidebarLayout.LeftMax"
                      @onpointerdown="e => StartResize(SidebarSide.Left, e)" @onkeydown="e => ResizerKey(SidebarSide.Left, e)"></div>
             }
-            <TopBar @ref="topBar" Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnJournal="ShowJournal" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
+            <TopBar @ref="topBar" Today="@snapshot.Today" Selected="@SelectedDay()" OnToday="ShowToday" OnJournal="ShowJournal" HasOnThisDay="@(snapshot.OnThisDay.Notes.Count > 0)" OnOnThisDay="ShowOnThisDayBanner" OnPick="PickDay" OnCapture="CaptureAsync" OnSearch="ShowSearch" OnLiveSearch="liveSearch" OnOpenHit="OpenFromSearch" PageActions="@PageActionsFor(snapshot)"
                     PageActionsDisabled="@(running || renaming || subpaging || moving)" OnPageAction="RunPageAction"
                     CanGoBack="@CanGoBack" CanGoForward="@(trail.ForwardTarget(NoteExists) is not null)"
                     OnBack="GoBack" OnForward="GoForward" SearchKeyHint="@keyBindings.Of(KeyAction.Search).Text(State.IsMac)"
@@ -42,6 +42,10 @@
             @* Job 806: saves the split view whenever its two notes or its divider changed since the last save. *@
             <SplitWatch Changed="@SplitChanged" Key="@SplitKey" OnChange="SaveSplitAsync" />
             <main class="current-region@(page == Page.Journal ? " journal-region" : null)" @ref="region">
+                @if (onThisDayShown)
+                {
+                    <OnThisDayBanner OnOpen="OpenFromOnThisDay" OnMore="ShowOnThisDay" OnClose="CloseOnThisDayBanner" />
+                }
                 @if (State.DecisionNumbersRanOut)
                 {
                     <p class="red decision-notice" role="alert">@DesktopActions.DecisionNumbersRanOutText</p>
@@ -73,6 +77,10 @@
                 @if (page == Page.Done)
                 {
                     <DonePanel OnClose="CloseDone" />
+                }
+                @if (page == Page.OnThisDay)
+                {
+                    <OnThisDayPanel OnOpen="RequestOpen" OnClose="CloseOnThisDay" />
                 }
                 @if (page == Page.Glossary)
                 {
@@ -489,7 +497,7 @@ else
     private string glossaryShown = string.Empty;
     private int glossaryRequest;
     private bool similarShown;
-    private enum Page { None, Triage, People, Tags, Settings, Appointment, Board, Search, MailDigest, Journal, Done, Todos, Glossary, Decisions }
+    private enum Page { None, Triage, People, Tags, Settings, Appointment, Board, Search, MailDigest, Journal, Done, Todos, Glossary, Decisions, OnThisDay }
 
     // The board's tag (normalized) while Page.Board is shown (job 242).
     private string? boardShown;
@@ -579,6 +587,9 @@ else
     private string subpageText = string.Empty;
     private ElementReference subpageField;
     private TopBar? topBar;
+
+    // Job 1005: true while the On this day banner shows.
+    private bool onThisDayShown;
     private bool moving;
     private string moveText = string.Empty;
     private ElementReference moveField;
@@ -687,6 +698,7 @@ else
         CommandBar.Register(barRunner);
         TakeSplit();
         TakeStartNote();
+        TakeOnThisDay();
         if (State.TakeBriefing() is { } offered)
         {
             ShowNote(offered);
@@ -869,6 +881,7 @@ else
         started |= TakeSplit();
         started |= ClosePanesGone();
         started |= TakeStartNote();
+        started |= TakeOnThisDay();
         started |= await TakeItemPage();
         if (State.TakeBriefing() is not { } offered || string.Equals(offered, openName, StringComparison.Ordinal))
         {
@@ -1383,6 +1396,39 @@ else
     }
 
     private void CloseDone() => page = Page.None;
+
+    // On this day (job 1005): the banner at the top of the main card, shown after the start-up offer or by the top
+    // bar's button (whatever the setting); a row opens its note through RequestOpen and closes the banner, and
+    // "and N more" closes it and shows the On this day page, a page in place of the note area.
+    private void ShowOnThisDayBanner() => onThisDayShown = true;
+
+    private void CloseOnThisDayBanner() => onThisDayShown = false;
+
+    private Task OpenFromOnThisDay(string name)
+    {
+        onThisDayShown = false;
+        return RequestOpen(name);
+    }
+
+    private void ShowOnThisDay()
+    {
+        onThisDayShown = false;
+        OpenPage(Page.OnThisDay);
+    }
+
+    private void CloseOnThisDay() => page = Page.None;
+
+    // The start-up offer of the On this day banner (DesktopState.OfferOnThisDay): shown once taken. True when taken.
+    private bool TakeOnThisDay()
+    {
+        if (!State.TakeOnThisDay())
+        {
+            return false;
+        }
+
+        onThisDayShown = true;
+        return true;
+    }
 
     // The glossary (job 380): every Term:: meaning line, a page in place of the note area.
     private void ShowGlossary(string filter)

@@ -1303,6 +1303,103 @@ div.call-offer button {
     padding: 0 8px;
 }
 
+/* On this day (job 1005): the banner at the top of the main card and the page's rows. Each row is a button with the
+   note's name (cut by CSS, the full name in title) and a grey "… ago"; "and N more" is a grey link-styled button. Theme
+   variables only. */
+section.on-this-day {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    margin: 4px 0 12px;
+    padding: 6px 10px 8px;
+}
+
+section.on-this-day .on-this-day-bar {
+    align-items: center;
+    display: flex;
+    justify-content: space-between;
+}
+
+section.on-this-day h3 {
+    font-size: 0.95em;
+    margin: 0;
+}
+
+section.on-this-day button.on-this-day-close {
+    background: none;
+    border: none;
+    color: var(--grey);
+    padding: 2px;
+}
+
+section.on-this-day button.on-this-day-close:hover {
+    color: var(--text);
+}
+
+ul.on-this-day-rows,
+ul.on-this-day-all {
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0;
+}
+
+button.on-this-day-row {
+    align-items: baseline;
+    background: none;
+    border: none;
+    color: var(--text);
+    display: flex;
+    gap: 10px;
+    max-width: 100%;
+    padding: 2px 0;
+    text-align: left;
+}
+
+button.on-this-day-row .name {
+    min-width: 0;
+}
+
+button.on-this-day-row .ago {
+    flex: none;
+}
+
+button.on-this-day-row:hover .name {
+    color: var(--accent-strong);
+    text-decoration: underline;
+}
+
+button.on-this-day-more {
+    background: none;
+    border: none;
+    color: var(--grey);
+    margin-top: 2px;
+    padding: 0;
+    text-decoration: underline;
+}
+
+button.on-this-day-more:hover {
+    color: var(--accent-strong);
+}
+
+section.on-this-day button:focus-visible,
+ul.on-this-day-all button:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+.settings-panel .on-this-day-choice {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.settings-panel .on-this-day-choice button[aria-pressed="true"] {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+}
+
 /* The similar notes panel (job 268): both note names, the grey reason and the two Keep buttons on one line; on a
    narrow window the line wraps instead of squeezing the reason. */
 .similar-rows li {

@@ -416,6 +416,17 @@ internal sealed class DesktopActions
     public const string FetchTitlesOffText = "Page titles off.";
     public const string CallNotifyOnText = "Teams call notifications on.";
     public const string CallNotifyOffText = "Teams call notifications off.";
+
+    /// <summary>The Done text of <see cref="SaveOnThisDayBanner"/> (job 1005), with the choice's label.</summary>
+    public static string OnThisDayBannerText(OnThisDayBannerChoice banner) => $"On this day banner: {OnThisDayBannerLabel(banner)}.";
+
+    /// <summary>The label of an On this day banner choice: <c>Off</c>, <c>Once a day</c> or <c>Every start</c>.</summary>
+    public static string OnThisDayBannerLabel(OnThisDayBannerChoice banner) => banner switch
+    {
+        OnThisDayBannerChoice.Off => "Off",
+        OnThisDayBannerChoice.Always => "Every start",
+        _ => "Once a day",
+    };
     public const string SettingsNotSavedText = "Can't save settings.json.";
 
     // Job 992: the Azure DevOps status texts; none of them ever holds the token, the URL or a store message.
@@ -1763,6 +1774,125 @@ internal sealed class DesktopActions
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The On this day banner at start (job 1005), called only by <c>Program.cs</c> (once, after
+    /// <see cref="AutoOpenToday"/> and before the first automatic writes). Reads <c>settings.json</c>'s
+    /// <c>onThisDay</c> and today's matches (<see cref="OnThisDay.Find(NoteStore, DateOnly)"/>, the day from the
+    /// injected local clock). With <see cref="OnThisDayBannerChoice.Daily"/>, matches and no <c>lastShown</c> of today, it
+    /// writes <c>lastShown</c> = today (<see cref="SettingsStore.MarkOnThisDayShown"/>) and offers the banner through
+    /// <see cref="DesktopState.OfferOnThisDay"/>; a failed write still offers (Failed/<see cref="ActionReason.WriteFailed"/>).
+    /// With <see cref="OnThisDayBannerChoice.Always"/> and matches it offers and writes nothing. Off, no matches, a banner
+    /// already shown today or a broken <c>settings.json</c> (Failed/<see cref="ActionReason.Unreadable"/>) offer and
+    /// write nothing. The state is refreshed after an offer, so <c>Main</c> sees it. Never writes a note, never throws
+    /// and never asks anything; no text.
+    /// </summary>
+    public async Task<ActionResult> AutoOnThisDay()
+    {
+        bool offered = false;
+        ActionResult result = await Run(
+            () =>
+            {
+                ActionResult now = AutoOnThisDayNow(out bool offer);
+                if (offer)
+                {
+                    state.OfferOnThisDay();
+                    offered = true;
+                }
+
+                return now;
+            },
+            refresh: false);
+        if (offered)
+        {
+            try
+            {
+                await state.Refresh();
+            }
+            catch (Exception)
+            {
+                // The offer stays; the watcher or the next tick shows it.
+            }
+        }
+
+        return result;
+    }
+
+    private ActionResult AutoOnThisDayNow(out bool offer)
+    {
+        offer = false;
+        OnThisDaySetting setting;
+        try
+        {
+            setting = settings.ReadOnThisDay();
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.Unreadable, string.Empty);
+        }
+
+        DateOnly today = DateOnly.FromDateTime(localNow());
+        if (setting.Banner == OnThisDayBannerChoice.Off
+            || (setting.Banner == OnThisDayBannerChoice.Daily && setting.LastShown == today)
+            || OnThisDay.Find(notes, today).Notes.Count == 0)
+        {
+            return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+        }
+
+        offer = true;
+        if (setting.Banner == OnThisDayBannerChoice.Always)
+        {
+            return new ActionResult(ActionKind.Done, ActionReason.Unchanged, string.Empty);
+        }
+
+        try
+        {
+            settings.MarkOnThisDayShown(today);
+        }
+        catch (SettingsStoreException)
+        {
+            // A settings.json the store refuses to write (it is broken in a part this read skipped) offers nothing.
+            offer = false;
+            return Failed(ActionReason.Unreadable, string.Empty);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, string.Empty);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, string.Empty);
+    }
+
+    /// <summary>
+    /// Stores how often the On this day banner shows at start (job 1005, <c>"onThisDay":{"banner":…}</c> in
+    /// <c>settings.json</c>, its <c>lastShown</c> and every other property kept). Done with
+    /// <see cref="OnThisDayBannerText"/>; a file that can't be read is not changed: Failed with
+    /// <see cref="SearchesUnreadableText"/> (too large: Refused with <see cref="SearchesTooLargeText"/>; a failed write:
+    /// Failed with <see cref="SearchesWriteFailedText"/>).
+    /// </summary>
+    public Task<ActionResult> SaveOnThisDayBanner(OnThisDayBannerChoice banner) => Run(() => SaveOnThisDayBannerNow(banner));
+
+    private ActionResult SaveOnThisDayBannerNow(OnThisDayBannerChoice banner)
+    {
+        try
+        {
+            settings.SaveOnThisDayBanner(banner);
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SearchesTooLargeText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SearchesUnreadableText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SearchesWriteFailedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, OnThisDayBannerText(banner));
     }
 
     /// <summary>
