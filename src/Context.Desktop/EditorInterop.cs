@@ -73,7 +73,7 @@ public sealed record InlineImage
 /// <see cref="LinkClicked"/>, <see cref="PersonClicked"/>, <see cref="DirtyChanged"/>, <see cref="FilesDropped"/>,
 /// <see cref="ImagesPasted"/>, <see cref="AttachmentClicked"/>, <see cref="ImageDeleteAsked"/>,
 /// <see cref="WebLinkClicked"/>, <see cref="LinkPasted"/>, <see cref="DecisionClicked"/>, <see cref="CollapseChanged"/>,
-/// <see cref="Changed"/>, (job 836) <see cref="ViewportWidthChanged"/> and (job 583, from
+/// <see cref="Changed"/>, (job 836) <see cref="ViewportWidthChanged"/>, (job 1012) <see cref="WorkItemHovered"/> and (job 583, from
 /// <c>wwwroot/titlebar/titlebar.js</c>) <see cref="TitleBarChanged"/>, and the component decides what to open, show or
 /// store.
 /// </summary>
@@ -201,6 +201,12 @@ internal sealed class EditorInterop
     /// <see cref="DecisionClicked"/>; the component shows <c>Copied #!d&lt;ref&gt;.</c>
     /// </summary>
     public event Func<DecisionRef, Task>? DecisionCopied;
+
+    /// <summary>
+    /// Raised with the number of a work item reference (<c>#1234</c>, <c>AB#1234</c>) the pointer just went onto in the
+    /// editor (job 1012), only for 1 to 999999999; the component looks up its Azure DevOps status for the tip.
+    /// </summary>
+    public event Func<int, Task>? WorkItemHovered;
 
     /// <summary>
     /// Answers the picker's query (job 349): the matching decisions as (label, reference, headline). Set by the
@@ -359,6 +365,22 @@ internal sealed class EditorInterop
             "ContextEditor.setGlossary",
             element,
             System.Text.Json.JsonSerializer.Serialize(terms.Select(t => new[] { t.Term, t.Title }).ToList()));
+
+    /// <summary>
+    /// Turns the editor's work item hover on or off (job 1012): on draws every <c>#&lt;n&gt;</c> and <c>AB#&lt;n&gt;</c>
+    /// as a hover target that reports through <see cref="OnWorkItemHover"/>; off drops every target and tip. Draws only:
+    /// no text, dirty state or undo step changes.
+    /// </summary>
+    public ValueTask<bool> SetWorkItemHoverAsync(ElementReference element, bool on) =>
+        js.InvokeAsync<bool>("ContextEditor.setWorkItemHover", element, on);
+
+    /// <summary>
+    /// Sets the native tooltip of work item <paramref name="item"/>'s references (job 1012) to <paramref name="text"/>
+    /// (one line, already cleaned); <paramref name="failed"/> draws them grey. Draws only, like
+    /// <see cref="SetWorkItemHoverAsync"/>; <c>false</c> when the editor refused it (the hover off, a malformed tip).
+    /// </summary>
+    public ValueTask<bool> SetWorkItemTipAsync(ElementReference element, int item, string text, bool failed) =>
+        js.InvokeAsync<bool>("ContextEditor.setWorkItemTip", element, item, text, failed);
 
     /// <summary>
     /// Puts the cursor at the start of the paragraph whose marker has <paramref name="token"/> (lower case,
@@ -546,6 +568,14 @@ internal sealed class EditorInterop
     /// <summary>Called by the editor when a web link is Cmd/Ctrl+clicked (job 354).</summary>
     [JSInvokable]
     public Task OnWebLink(string href) => WebLinkClicked?.Invoke(href) ?? Task.CompletedTask;
+
+    /// <summary>
+    /// Called by the editor when the pointer went onto a work item reference (job 1012). Only raises
+    /// <see cref="WorkItemHovered"/>, and only for 1 to 999999999.
+    /// </summary>
+    [JSInvokable]
+    public Task OnWorkItemHover(int item) =>
+        item >= 1 && item <= 999999999 ? WorkItemHovered?.Invoke(item) ?? Task.CompletedTask : Task.CompletedTask;
 
     /// <summary>Called by the editor on every change of its text.</summary>
     [JSInvokable]

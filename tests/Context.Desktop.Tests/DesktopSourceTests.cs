@@ -1747,7 +1747,12 @@ public sealed class DesktopSourceTests
         // 691: OnDeleteImage adds one; it only raises ImageDeleteAsked.
         // 836: OnViewportWidth adds one; it only raises ViewportWidthChanged, and only for 1 to 100000.
         // 957: NoteLinkPicks adds one; it only reads through NoteLinkPicksSource (DesktopState.NoteLinkPicks: List() names without ListSensitive() ones).
-        Assert.Equal(20, Regex.Matches(text, @"\[JSInvokable").Count);
+        // 1012: OnWorkItemHover adds one; it only raises WorkItemHovered, and only for 1 to 999999999.
+        Assert.Equal(21, Regex.Matches(text, @"\[JSInvokable").Count);
+        Assert.Contains(
+            "public Task OnWorkItemHover(int item) =>\n        item >= 1 && item <= 999999999 ? WorkItemHovered?.Invoke(item) ?? Task.CompletedTask : Task.CompletedTask;",
+            text.Replace("\r\n", "\n", StringComparison.Ordinal),
+            StringComparison.Ordinal);
         Assert.Contains(
             "public Task OnViewportWidth(int width) =>\n        width >= 1 && width <= 100000 ? ViewportWidthChanged?.Invoke(width) ?? Task.CompletedTask : Task.CompletedTask;",
             text.Replace("\r\n", "\n", StringComparison.Ordinal),
@@ -1843,8 +1848,9 @@ public sealed class DesktopSourceTests
 
         Assert.Matches(@"handleDOMEvents:\s*\{\s*(?://[^\n]*\n\s*)*keydown\(", text);
         Assert.Contains("opensChip", text, StringComparison.Ordinal);
-        // 836: the bundle (sidebars.js, not view.js) reports the window's width through OnViewportWidth.
-        List<string> callbacks = ["DecisionPicks", "MoveTargets", "NoteLinkPicks", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink"];
+        // 836: the bundle (sidebars.js, not view.js) reports the window's width through OnViewportWidth. 1012: the view
+        // reports a hovered work item reference through OnWorkItemHover.
+        List<string> callbacks = ["DecisionPicks", "MoveTargets", "NoteLinkPicks", "OnAttachment", "OnChanged", "OnCollapsed", "OnCopiedDecision", "OnDecision", "OnDeleteImage", "OnDirty", "OnDrop", "OnLink", "OnPasteImages", "OnPasteLink", "OnPerson", "OnTag", "OnWebLink", "OnWorkItemHover"];
         if (file == "wwwroot/editor/editor.js")
         {
             callbacks.Add("OnViewportWidth");

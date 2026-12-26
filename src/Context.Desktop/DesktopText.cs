@@ -151,5 +151,45 @@ internal static class DesktopText
         _ => null,
     };
 
+    /// <summary>
+    /// The editor's hover tip of a work item reference (job 1012): for <see cref="DevOpsStatusKind.Found"/>
+    /// <c>#&lt;n&gt; &lt;Title&gt; — &lt;State&gt; — &lt;Assignee&gt;</c> (each field one line, an empty assignee
+    /// <see cref="DevOpsStatus.Unassigned"/>) and not failed; for a failed lookup its fixed grey line
+    /// (<see cref="DevOpsFailureText"/>) and failed; <c>null</c> for <see cref="DevOpsStatusKind.Off"/>, which shows none.
+    /// </summary>
+    public static (string Text, bool Failed)? DevOpsHoverTip(DevOpsStatus status)
+    {
+        if (status.Kind == DevOpsStatusKind.Found)
+        {
+            string assignee = status.Assignee.Length == 0 ? DevOpsStatus.Unassigned : status.Assignee;
+            return (
+                CutHoverTip(
+                    $"#{status.Item.ToString(CultureInfo.InvariantCulture)} {OneLine(status.Title)} — {OneLine(status.State)} — {OneLine(assignee)}"),
+                false);
+        }
+
+        return DevOpsFailureText(status.Kind, status.Item) is { } why ? (why, true) : null;
+    }
+
+    /// <summary>The longest tip the editor takes (<c>maxTipLength</c> in <c>editor/src/workitems.js</c>).</summary>
+    public const int MaxHoverTipLength = 2000;
+
+    // A longer line is cut to the limit, ending in an ellipsis, never inside a surrogate pair.
+    private static string CutHoverTip(string line)
+    {
+        if (line.Length <= MaxHoverTipLength)
+        {
+            return line;
+        }
+
+        int end = MaxHoverTipLength - 1;
+        if (char.IsHighSurrogate(line[end - 1]))
+        {
+            end--;
+        }
+
+        return line[..end] + "…";
+    }
+
     private static string Date(DateOnly date) => date.ToString(DateFormat, CultureInfo.InvariantCulture);
 }

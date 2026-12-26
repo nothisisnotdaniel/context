@@ -17,6 +17,7 @@ import { tokens, firstWord, languageOptions, withLanguage } from "./highlight.js
 import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, mailHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite, textblockLines, lowerInvariant, unescapeNoteLink } from "./markdown.js";
 import { Token, readEdits, applySet, hasFolderLine, withFolderLine, decisionReferences as decisionReferencesText, leadingMarker, label, parseReference, referenceAt, referenceMayStart, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs, isPrefix } from "./decisions.js";
 import { readGlossary, bucketTerms, matchTerms } from "./glossary.js";
+import { findWorkItems, readTip } from "./workitems.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText, readMoves } from "./todomove.js";
 import { noteLinkQuery, noteLinkRows, noteLinkKey, noteLinkAttrs } from "./notelinkpicker.js";
 import { tableRows } from "./table.js";
@@ -2727,6 +2728,103 @@ function glossaryPlugin(editor) {
   });
 }
 
+// Job 1012: the work item references of doc while the hover is on (items not null): every #<n> and AB#<n> outside code
+// blocks and code marks (workitems.js), as an inline span.work-item with data-item="<n>", and once .NET sent a tip
+// for <n> its text as the native title (class grey too for a failed lookup). Code-marked runs and non-text nodes (tag,
+// link and mention chips) become U+FFFC and a hard break a line break, so a reference never matches into one.
+const workItemKey = new PluginKey("workItems");
+
+function workItemText(node) {
+  let text = "";
+  node.forEach(child => {
+    if (child.isText) {
+      text += child.marks.some(mark => mark.type.name === "code") ? "\uFFFC".repeat(child.text.length) : child.text;
+    } else {
+      text += child.type.name === "hard_break" ? "\n" : "\uFFFC";
+    }
+  });
+  return text;
+}
+
+function workItemDecorations(doc, items) {
+  const decorations = [];
+  if (items === null) {
+    return decorations;
+  }
+  doc.descendants((node, pos) => {
+    if (node.type.spec.code) {
+      return false;
+    }
+    if (!node.isTextblock) {
+      return true;
+    }
+    for (const { from, to, item } of findWorkItems(workItemText(node))) {
+      const tip = items.tips.get(item);
+      const attrs = { class: tip !== undefined && tip.failed ? "work-item grey" : "work-item", "data-item": String(item) };
+      if (tip !== undefined) {
+        attrs.title = tip.text;
+      }
+      decorations.push(Decoration.inline(pos + 1 + from, pos + 1 + to, attrs));
+    }
+    return false;
+  });
+  return decorations;
+}
+
+// The span.work-item under a mouseover target inside the editor, as { span, key } (key: its place and number, so the
+// same reference keeps one key while its decoration is redrawn), or null.
+function hoveredWorkItem(view, target) {
+  const span = target && typeof target.closest === "function" ? target.closest("span.work-item") : null;
+  if (span === null || !view.dom.contains(span)) {
+    return null;
+  }
+  const item = Number(span.getAttribute("data-item"));
+  try {
+    return { item, key: view.posAtDOM(span, 0) + ":" + item };
+  } catch {
+    return null;
+  }
+}
+
+// Draws the references while editor.workItems is set (setWorkItemHover) and reports a hover on one to .NET once per
+// entry (OnWorkItemHover); tips come back through setWorkItemTip. Meta transactions only: no text, dirty or undo change.
+function workItemPlugin(editor) {
+  const build = doc => DecorationSet.create(doc, workItemDecorations(doc, editor.workItems));
+  let hovered = null;
+  return new Plugin({
+    key: workItemKey,
+    state: {
+      init(config, state) { return build(state.doc); },
+      apply(tr, value, oldState, newState) {
+        if (tr.getMeta(workItemKey) !== undefined || tr.docChanged) {
+          return build(newState.doc);
+        }
+        return value;
+      },
+    },
+    props: {
+      decorations(state) { return workItemKey.getState(state); },
+      handleDOMEvents: {
+        mouseover(view, event) {
+          const found = editor.workItems === null ? null : hoveredWorkItem(view, event.target);
+          const key = found === null ? null : found.key;
+          if (key !== hovered) {
+            hovered = key;
+            if (found !== null && editor.dotnet) {
+              editor.dotnet.invokeMethodAsync("OnWorkItemHover", found.item).catch(() => {});
+            }
+          }
+          return false;
+        },
+        mouseleave() {
+          hovered = null;
+          return false;
+        },
+      },
+    },
+  });
+}
+
 // The picker (job 349): the #!d text the cursor ends, as { from, to, query } in document positions, or null (a
 // selection, code, or no #!d). The rules are decisions.js's pickerQuery on the text block before the cursor.
 function pickerRange(state) {
@@ -4045,7 +4143,7 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
   const editor = {
     view: null, head, attrs, cleanAttrs: attrs, clean: doc, dirty: false, dotnet, images: new Map(), dropPos: null, links: [], shift: false, lastKey: 0,
     lastRepeat: false,
-    decisionTitles: new Map(), decisionPrefixes: null, name: typeof name === "string" ? name : "", glossary: null, outline: outlined,
+    decisionTitles: new Map(), decisionPrefixes: null, name: typeof name === "string" ? name : "", glossary: null, workItems: null, outline: outlined,
     collapsedJson: "[]",
   };
   for (const image of images || []) {
@@ -4071,6 +4169,8 @@ export function mount(element, markdown, dotnet, images, name, outline, collapse
       inlineCodeCopyPlugin(),
       decisionPicker(editor),
       glossaryPlugin(editor),
+      // Job 1012: work item references and their Azure DevOps tips.
+      workItemPlugin(editor),
       collapsePlugin(collapsed),
       // Job 692: tables drawn as tables while the cursor is elsewhere.
       tablePreview(),
@@ -4709,6 +4809,140 @@ export function glossaryMetaJson(markdown, termsJson) {
     undoBefore: undoDepth(before),
     undoAfter: undoDepth(state),
     changed: tr.docChanged,
+  });
+}
+
+// Job 1012: turns the hover on (keeping tips already known) or off (dropping every span and tip) on editor; whether
+// the drawing changed, or null for a value that is not a boolean.
+function applyWorkItemHover(editor, on) {
+  if (typeof on !== "boolean") {
+    return null;
+  }
+  if (on === (editor.workItems !== null)) {
+    return false;
+  }
+  editor.workItems = on ? { tips: new Map() } : null;
+  return true;
+}
+
+// Job 1012: keeps one tip on editor; whether the drawing changed (false for the tip it already has), or null when the
+// hover is off or the tip is malformed (readTip).
+function applyWorkItemTip(editor, item, text, failed) {
+  const tip = readTip(item, text, failed);
+  if (editor.workItems === null || tip === null) {
+    return null;
+  }
+  const kept = editor.workItems.tips.get(item);
+  if (kept !== undefined && kept.text === tip.text && kept.failed === tip.failed) {
+    return false;
+  }
+  editor.workItems.tips.set(item, { text: tip.text, failed: tip.failed });
+  return true;
+}
+
+function workItemTransaction(state) {
+  return state.tr.setMeta(workItemKey, {}).setMeta("addToHistory", false);
+}
+
+/**
+ * Job 1012: turns the work item hover on or off (on: a boolean). On draws every #<n> and AB#<n> as span.work-item and
+ * reports a hover on one through OnWorkItemHover; off drops every span and tip. A meta transaction only (out of the
+ * undo history): the text, the dirty state and undo stay. Returns false, changing nothing, without an editor or for a
+ * value that is not a boolean.
+ */
+export function setWorkItemHover(element, on) {
+  const editor = editors.get(element);
+  const changed = editor ? applyWorkItemHover(editor, on) : null;
+  if (changed === null) {
+    return false;
+  }
+  if (changed) {
+    editor.view.dispatch(workItemTransaction(editor.view.state));
+  }
+  return true;
+}
+
+/**
+ * Job 1012: sets the tip of work item item (1 to 999999999): text (one line, already cleaned by .NET, at most 2000
+ * chars) becomes the title of its spans, and failed (a boolean) adds class grey. A meta transaction only, as for
+ * setWorkItemHover; the same tip again draws nothing. Returns false, changing nothing, without an editor, while the
+ * hover is off or for a malformed tip.
+ */
+export function setWorkItemTip(element, item, text, failed) {
+  const editor = editors.get(element);
+  const changed = editor ? applyWorkItemTip(editor, item, text, failed) : null;
+  if (changed === null) {
+    return false;
+  }
+  if (changed) {
+    editor.view.dispatch(workItemTransaction(editor.view.state));
+  }
+  return true;
+}
+
+// A state of markdown with history and the work item plugin over editor (hover on), and the tips of tipsJson applied
+// (withTestTips; a malformed tip is skipped, as setWorkItemTip refuses it).
+function workItemTestState(markdown, tipsJson, editor) {
+  let state = EditorState.create({ doc: parse(String(markdown)), plugins: [history(), workItemPlugin(editor)] });
+  applyWorkItemHover(editor, true);
+  return withTestTips(state.apply(workItemTransaction(state)), tipsJson, editor);
+}
+
+// state with the tips of tipsJson ([[item, text, failed], ...]) applied on editor as setWorkItemTip applies them.
+function withTestTips(state, tipsJson, editor) {
+  let tips = [];
+  try {
+    tips = JSON.parse(String(tipsJson || "[]"));
+  } catch {
+    tips = [];
+  }
+  for (const entry of Array.isArray(tips) ? tips : []) {
+    if (Array.isArray(entry) && applyWorkItemTip(editor, entry[0], entry[1], entry[2])) {
+      state = state.apply(workItemTransaction(state));
+    }
+  }
+  return state;
+}
+
+/**
+ * Test hook, DOM-free: the work item decorations of markdown with the hover on and the tips of tipsJson
+ * ([[item, text, failed], ...], each as setWorkItemTip takes it), as JSON [{ from, to, text, item, title, grey }]
+ * (title null before a tip).
+ */
+export function workItemDecorationsJson(markdown, tipsJson) {
+  const state = workItemTestState(markdown, tipsJson, { workItems: null, dotnet: null });
+  return JSON.stringify(workItemKey.getState(state).find().map(d => ({
+    from: d.from,
+    to: d.to,
+    text: state.doc.textBetween(d.from, d.to),
+    item: Number(d.type.attrs["data-item"]),
+    title: d.type.attrs.title === undefined ? null : d.type.attrs.title,
+    grey: d.type.attrs.class.split(" ").includes("grey"),
+  })));
+}
+
+/**
+ * Test hook, DOM-free: one edit on a state of markdown with history and the work item plugin, then the tips of
+ * tipsJson and the hover off, as JSON { spans (with the tips), sameDoc, undoBefore, undoAfter, spansOff } (job 1012).
+ */
+export function workItemMetaJson(markdown, tipsJson) {
+  const editor = { workItems: null, dotnet: null };
+  let state = EditorState.create({ doc: parse(String(markdown)), plugins: [history(), workItemPlugin(editor)] });
+  state = state.apply(state.tr.insertText(" x", state.doc.content.size - 1));
+  const before = state;
+  applyWorkItemHover(editor, true);
+  state = withTestTips(state.apply(workItemTransaction(state)), tipsJson, editor);
+  const spans = workItemKey.getState(state).find().filter(d => d.type.attrs.title !== undefined).length;
+  const sameDoc = state.doc.eq(before.doc);
+  const undoAfter = undoDepth(state);
+  applyWorkItemHover(editor, false);
+  state = state.apply(workItemTransaction(state));
+  return JSON.stringify({
+    spans,
+    sameDoc: sameDoc && state.doc.eq(before.doc),
+    undoBefore: undoDepth(before),
+    undoAfter,
+    spansOff: workItemKey.getState(state).find().length,
   });
 }
 

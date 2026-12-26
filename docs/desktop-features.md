@@ -668,7 +668,7 @@ Cmd+Shift+V in WKWebView (README).
 ## Azure DevOps status
 
 **Azure DevOps status** (job 992, #97): off by default. Settings `h3` `Azure DevOps` (after Repository folders) has
-the checkbox `input.devops-enabled` `Show Azure DevOps status on work item pages` (grey hint), the URL field
+the checkbox `input.devops-enabled` `Show Azure DevOps status on work item pages and hovers` (grey hint), the URL field
 `input.devops-url` with `Save URL` (Enter saves too) and the token field `input[type=password].devops-token` with
 `Save token`: no value, never rendered back, the typed token dropped after a save, on close and on dispose, the field
 built anew. A grey line says `A token is stored.` or `No token is stored.` (red for no key store or an unreadable
@@ -700,7 +700,8 @@ newer open or a closed page drops the result): grey `Loading Azure DevOps status
 no key store, unreadable token, 5 s
 timeout, 401/403 refused, 404 `Azure DevOps has no work item #<n>.`, a bad stored URL, anything else `Can't read the status from
 Azure DevOps.`); with the setting off nothing shows, no key store is read and nothing is sent.
-`DesktopState.DevOpsStatus(item, token)` (also for #790's hover) reads the setting first, then
+`DesktopState.DevOpsStatus(item, token)` (also for the editor's work item hover, job 1012, see Work item hover in
+[desktop-editor.md](desktop-editor.md)) reads the setting first, then
 `DevOpsLookup.LookupAsync`: a found item kept 5 minutes per (URL, item) on the clock (failures never kept), lookups
 of one item at once share one request, then the key store is read (the token never kept), then one `GET
 <url>/_apis/wit/workitems/<n>?fields=System.Title,System.State,System.AssignedTo&api-version=7.1` with `Authorization:
