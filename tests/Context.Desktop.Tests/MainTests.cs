@@ -1645,6 +1645,111 @@ public sealed class MainTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(data.Root, ".attachments")));
     }
 
+    // 1002 AC-3: dropping one .eml creates mail/<date> <subject>, opens it and shows the accent line.
+    [Fact]
+    public async Task DropEml_CreatesAndOpensMailNote()
+    {
+        byte[] mail = MailImportActionsTests.SampleMail();
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await cut.InvokeAsync(() => js.Page().OnDrop(1, [new DroppedFile("a.eml", mail.Length, mail)]));
+
+        cut.WaitForAssertion(() => Assert.Equal("2026-12-25 Hello", cut.Find(".note-title").TextContent), Wait);
+        WaitForPanels(cut);
+        cut.WaitForAssertion(() => Assert.Equal(DesktopActions.MailCreatedText, cut.Find(".main-status").TextContent.Trim()), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("accent"));
+        Assert.Empty(js.Calls("ContextEditor.insertAttachment"));
+        Assert.Equal("# Plan\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.True(File.Exists(Path.Combine(data.Root, "mail", "2026-12-25 Hello.md")));
+    }
+
+    // 1002 AC-9: with a sensitive note open, the drop opens its own plain note; the sensitive note is unchanged.
+    [Fact]
+    public async Task DropEml_SensitiveNoteOpen_OpensOwnNote()
+    {
+        byte[] mail = MailImportActionsTests.SampleMail();
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteSensitive("Secret", "# Secret\n");
+        string sealedPath = Path.Combine(data.Root, "Secret" + NoteStore.SensitiveExtension);
+        byte[] sealedBytes = File.ReadAllBytes(sealedPath);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Secret");
+        int agrees = data.Keys.Agrees;
+
+        await cut.InvokeAsync(() => js.Page().OnDrop(1, [new DroppedFile("a.eml", mail.Length, mail)]));
+
+        cut.WaitForAssertion(() => Assert.Equal("2026-12-25 Hello", cut.Find(".note-title").TextContent), Wait);
+        WaitForPanels(cut);
+        Assert.Equal(sealedBytes, File.ReadAllBytes(sealedPath));
+        Assert.Equal(agrees, data.Keys.Agrees);
+        Assert.True(File.Exists(Path.Combine(data.Root, "mail", "2026-12-25 Hello.md")));
+    }
+
+    // 1002 AC-3: a mail over 10 MiB shows a grey line and opens nothing new.
+    [Fact]
+    public async Task DropEml_TooLarge_GreyLine()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await cut.InvokeAsync(() => js.Page().OnDrop(1, [new DroppedFile("big.eml", NoteAttachments.MaxBytes + 1, null)]));
+
+        cut.WaitForAssertion(() => Assert.Equal(DesktopActions.MailTooLargeText, cut.Find(".main-status").TextContent.Trim()), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("grey"));
+        Assert.Equal("Plan", cut.Find(".note-title").TextContent);
+        Assert.False(Directory.Exists(Path.Combine(data.Root, "mail")));
+    }
+
+    // 1002 AC-10: an .eml dropped with another file shows a grey line and changes nothing.
+    [Fact]
+    public async Task DropEml_WithOtherFile_GreyLineNothingChanged()
+    {
+        byte[] mail = MailImportActionsTests.SampleMail();
+        byte[] pdf = System.Text.Encoding.ASCII.GetBytes("%PDF-1.7\n");
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+        string list = cut.Find(".notes-region").TextContent;
+
+        await cut.InvokeAsync(() => js.Page().OnDrop(2,
+            [new DroppedFile("a.eml", mail.Length, mail), new DroppedFile("b.pdf", pdf.Length, pdf)]));
+
+        cut.WaitForAssertion(() => Assert.Equal(DesktopActions.MailOneFileText, cut.Find(".main-status").TextContent.Trim()), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("grey"));
+        Assert.Equal("Plan", cut.Find(".note-title").TextContent);
+        Assert.Empty(js.Calls("ContextEditor.insertAttachment"));
+        Assert.Equal(list, cut.Find(".notes-region").TextContent);
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 1002 AC-10: a drop of several files with no .eml is still attached, one link each.
+    [Fact]
+    public async Task Drop_SeveralFilesNoEml_AttachesAll()
+    {
+        byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+        byte[] pdf = System.Text.Encoding.ASCII.GetBytes("%PDF-1.7\n");
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+
+        await cut.InvokeAsync(() => js.Page().OnDrop(2,
+            [new DroppedFile("b.pdf", pdf.Length, pdf), new DroppedFile("c.png", png.Length, png)]));
+
+        cut.WaitForAssertion(() => Assert.Equal(2, js.Calls("ContextEditor.insertAttachment").Count), Wait);
+        Assert.Equal(["b.pdf", "c.png"],
+            Directory.GetFiles(Path.Combine(data.Root, ".attachments")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.False(Directory.Exists(Path.Combine(data.Root, "mail")));
+    }
+
     // 177 AC-8: opening a note mounts it with its resolved images only.
     [Fact]
     public async Task Open_MountsResolvedImages()
@@ -3000,7 +3105,12 @@ public sealed class MainTests : IDisposable
         await NoteOpener.OpenAsync(cut, name);
         cut.WaitForAssertion(() => Assert.Equal(mounts + 1, js.Calls("ContextEditor.mount").Count), Wait);
         cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
+        WaitForPanels(cut);
+    }
 
+    // Waits until the open note's panels have loaded (used by Open, and after a note opens by itself, job 1002).
+    private static void WaitForPanels(IRenderedComponent<Main> cut)
+    {
         // 175/200/238: the note area's panels (links, person, work item, history) load behind Task.Run on their own
         // schedule; each render re-parses the whole markup, so a test that reads the page before they land can
         // compare elements from two renders. Wait until every one that is on the page is in.
