@@ -145,7 +145,7 @@ public sealed class SearchPanelTests : IDisposable
         IRenderedComponent<SearchPanel> cut = Render(text);
 
         cut.WaitForAssertion(() => Assert.Equal(
-            "Type text or a tag filter like #project and not #done.", cut.Find("p[role=status]").TextContent), Wait);
+            "Type text or a tag filter like #project and not #done, or #1234 and #work for a work item.", cut.Find("p[role=status]").TextContent), Wait);
         Assert.True(cut.Find("p[role=status]").ClassList.Contains("grey"));
         Assert.Equal("Search", cut.Find("h2").TextContent);
         Assert.Empty(cut.FindAll("button.search-save"));
@@ -372,9 +372,16 @@ public sealed class SearchPanelTests : IDisposable
     // 207 AC-4: no match is grey with the filter; an invalid filter is red, with no save button.
     [Theory]
     [InlineData("#nothing", "No notes match #nothing.", "grey", true)]
-    [InlineData("#a or #b", "Type a tag filter like #project and not #done.", "red", false)]
-    [InlineData("not #a", "Type a tag filter like #project and not #done.", "red", false)]
-    [InlineData("#a and (#b)", "Type a tag filter like #project and not #done.", "red", false)]
+    [InlineData("#a or #b", "Type a tag filter like #project and not #done, or #1234 and #work for a work item.", "red", false)]
+    [InlineData("not #a", "Type a tag filter like #project and not #done, or #1234 and #work for a work item.", "red", false)]
+    [InlineData("#a and (#b)", "Type a tag filter like #project and not #done, or #1234 and #work for a work item.", "red", false)]
+    // 1019 AC-2: only-not filters and numbers outside the work item rule too.
+    [InlineData("not #1234", "Type a tag filter like #project and not #done, or #1234 and #work for a work item.", "red", false)]
+    [InlineData("not #1234 and not #a", "Type a tag filter like #project and not #done, or #1234 and #work for a work item.", "red", false)]
+    [InlineData("#0123 and #a", "Type a tag filter like #project and not #done, or #1234 and #work for a work item.", "red", false)]
+    [InlineData("#1234567890 and #a", "Type a tag filter like #project and not #done, or #1234 and #work for a work item.", "red", false)]
+    [InlineData("#0123", "Type a tag filter like #project and not #done, or #1234 and #work for a work item.", "red", false)]
+    [InlineData("AB#12 review", "Type a tag filter like #project and not #done, or #1234 and #work for a work item.", "red", false)]
     public async Task Render_TagFilter_StatusLines(string text, string expected, string css, bool saveable)
     {
         data.WriteNote("Plan", "#a #b\n");
@@ -754,7 +761,7 @@ public sealed class SearchPanelTests : IDisposable
 
     // 295 AC-9: blank, no matches and an unreadable index have their own status line and no count line.
     [Theory]
-    [InlineData("", "Type text or a tag filter like #project and not #done.", false)]
+    [InlineData("", "Type text or a tag filter like #project and not #done, or #1234 and #work for a work item.", false)]
     [InlineData("nothing here", "No notes contain nothing here.", false)]
     [InlineData("budget", "Can't read the search index.", true)]
     public async Task Render_NoHits_NoCountLine(string text, string status, bool badIndex)
@@ -837,6 +844,8 @@ public sealed class SearchPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal("No notes match #plan.", cut.Find("p[role=status]").TextContent), Wait);
         Assert.Empty(cut.FindAll("section.search-times"));
         Assert.True(SearchPanel.IsWorkItemQuery(" #7 "));
+        Assert.True(SearchPanel.IsWorkItemQuery("AB#7"));
+        Assert.True(SearchPanel.IsWorkItemQuery("ab#7"));
         Assert.False(SearchPanel.IsWorkItemQuery("#0"));
         Assert.False(SearchPanel.IsWorkItemQuery("1234"));
         Assert.False(SearchPanel.IsWorkItemQuery("#1234 and #a"));
@@ -901,8 +910,75 @@ public sealed class SearchPanelTests : IDisposable
         await StaleClick.ChangeAsync(cut, "input.search-to", new ChangeEventArgs { Value = string.Empty });
         WaitForNotes(cut, ["Early", "Late"]);
 
-        // A work item query is not offered for saving (SavedSearches.IsValidQuery refuses it).
-        Assert.Empty(cut.FindAll("button.search-save"));
+        // 1019 AC-3: a work item query can be saved.
+        Assert.Single(cut.FindAll("button.search-save"));
+    }
+
+    // 1019 AC-7: a lone AB#1234 (AB in any case) is the work item search: the reference is marked, From narrows it.
+    [Theory]
+    [InlineData("AB#1234")]
+    [InlineData("ab#1234")]
+    public async Task WorkItem_AzurePrefix_MarksReference_DateNarrows(string text)
+    {
+        data.WriteNote("Early", "early #1234 fix\n");
+        data.WriteNote("Late", "late AB#1234 fix\n");
+        data.WriteNote("Other", "#12345 only\n");
+        Touch("Early", new DateTime(2026, 10, 2, 12, 0, 0, DateTimeKind.Utc));
+        Touch("Late", new DateTime(2026, 10, 25, 12, 0, 0, DateTimeKind.Utc));
+        await data.RefreshAsync();
+
+        IRenderedComponent<SearchPanel> cut = Render(text);
+
+        WaitForNotes(cut, ["Early", "Late"]);
+        Assert.Equal(["#1234", "#1234"], cut.FindAll(".search-hits mark").Select(m => m.TextContent));
+        Assert.Equal(["early #1234 fix", "late AB#1234 fix"], cut.FindAll(".search-hits .line").Select(l => l.TextContent));
+
+        await StaleClick.ChangeAsync(cut, "input.search-from", new ChangeEventArgs { Value = "2026-10-10" });
+        WaitForNotes(cut, ["Late"]);
+    }
+
+    // 1019 AC-1, AC-8: a filter mixing a work item number and a tag lists the notes, one without tags included.
+    [Fact]
+    public async Task Render_MixedFilter_ListsNotes()
+    {
+        WriteMixedNotes();
+        await data.RefreshAsync();
+
+        IRenderedComponent<SearchPanel> cut = Render("#1234 and not #done");
+
+        WaitForNotes(cut, ["B", "C", "D"]);
+        Assert.Equal("3 notes found", cut.Find("p.search-count").TextContent);
+    }
+
+    // 1019 AC-3: Save search is offered for a lone number and for a mixed filter, and saves the query.
+    [Theory]
+    [InlineData("#1234", new[] { "A", "B", "C", "D" })]
+    [InlineData("#1234 and not #done", new[] { "B", "C", "D" })]
+    public async Task Save_WorkItemQueries(string query, string[] names)
+    {
+        WriteMixedNotes();
+        await data.RefreshAsync();
+        IRenderedComponent<SearchPanel> cut = Render(query);
+        WaitForNotes(cut, names);
+
+        await StaleClick.ClickAsync(cut, "button.search-save");
+        await StaleClick.InputAsync(cut, "input.search-save-name", new ChangeEventArgs { Value = "Item" });
+        await StaleClick.KeyDownAsync(cut, "input.search-save-name", new KeyboardEventArgs { Key = "Enter" });
+
+        Bar.WaitForAssertion(() => Assert.Equal("Saved search Item.", data.StatusBar.Text), Wait);
+        Assert.Equal("accent", data.StatusBar.Css);
+        SavedSearch saved = Assert.Single(new SettingsStore(data.Root).ReadSavedSearches());
+        Assert.Equal(("Item", query), (saved.Name, saved.Query));
+    }
+
+    private void WriteMixedNotes()
+    {
+        data.WriteNote("A", "#1234 #done\n");
+        data.WriteNote("B", "#1234 #work\n");
+        data.WriteNote("C", "#1234\n");
+        data.WriteNote("D", "AB#1234 #work\n");
+        data.WriteNote("E", "#work\n");
+        data.WriteNote("G", "#12345 #work\n");
     }
 
     // AC-9: a text search with a date range saves only its query.

@@ -4293,7 +4293,7 @@ public sealed class MainTests : IDisposable
         await RunPalette(cut, line);
 
         cut.WaitForAssertion(() => Assert.Equal(
-            "Type text or a tag filter like #project and not #done.", cut.Find(".search-panel p[role=status]").TextContent), Wait);
+            "Type text or a tag filter like #project and not #done, or #1234 and #work for a work item.", cut.Find(".search-panel p[role=status]").TextContent), Wait);
         Assert.True(cut.Find(".search-panel p[role=status]").ClassList.Contains("grey"));
     }
 
@@ -4329,7 +4329,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal(string.Empty, input.GetAttribute("value"));
         Assert.Equal("Search", cut.Find(".search-panel h2").TextContent);
         IElement status = cut.Find(".search-panel p[role=status]");
-        Assert.Equal("Type text or a tag filter like #project and not #done.", status.TextContent);
+        Assert.Equal("Type text or a tag filter like #project and not #done, or #1234 and #work for a work item.", status.TextContent);
         Assert.True(status.ClassList.Contains("grey"));
         AssertFocused<SearchPanel>(cut, "input");
     }
@@ -4363,7 +4363,7 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Equal("Search", cut.Find(".search-panel h2").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.Equal(
-            "Type text or a tag filter like #project and not #done.", cut.Find(".search-panel p[role=status]").TextContent), Wait);
+            "Type text or a tag filter like #project and not #done, or #1234 and #work for a work item.", cut.Find(".search-panel p[role=status]").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.Equal(panelInput, FocusIds()[^1]), Wait);
         Assert.True(FocusIds().Length > before + 1);
     }

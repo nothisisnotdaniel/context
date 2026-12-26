@@ -284,25 +284,28 @@ outline is not rendered; another page, Esc or the icon × closes it) has the hea
 (job 207; `aria-label="Search"`, placeholder `Search notes`, maxlength 200, focused on every request; Return searches
 the typed text, Esc closes). A tag filter (`TagFilter.IsTagFilter`) lists `DesktopState.TagFilter(text)` (under
 `indexGate`, never throws) as `note-button`s with no line: grey `No notes match <filter>.`, red `Type a tag filter
-like #project and not #done.` for `Invalid`, red `Search text can be at most 200 characters.` for `TooLong`. Other
-text lists `DesktopState.Search(text)` (`SearchView.Build` under `indexGate`, never
+like #project and not #done, or #1234 and #work for a work item.` for `Invalid`, red `Search text can be at most 200
+characters.` for `TooLong`. Other text lists `DesktopState.Search(text)` (`SearchView.Build` under `indexGate`, never
 throws): per hit (job 285) an `li` with `div.hit-head` (the `note-button`, text `DesktopText.NoteName`, full name in `title`;
 grey `span.type`, `Types` joined by `, ` through `OneLine`, only with types; grey `span.date`, `Modified` as
 `yyyy-MM-dd` in `State.Zone`) and the grey `span.line` (cut by CSS, full text in `title`): `SearchPanel.SnippetOf`
 splits the raw line at `MatchStart` into before, `<mark>` (the matched characters) and after, each through
 `OneLine`; more than `MaxBefore` (40) characters before it become `…` and the last 40, the cut moved past a
 surrogate pair; tag-filter rows stay name-only; at most `MaxRows` (100), then grey `… <n> more` (both kinds). Job 295: with hits (both kinds) a grey `p.search-count` with `role="status"` comes before `ul.search-hits` (`aria-label="Search results"`): `1 note found` / `<n> notes found`, `n` the full count; none for blank, errors or no matches. Grey `Loading…`, grey `No notes contain
-<text>.`, red `Can't read the search index.`, grey `Type text or a tag filter like #project and not #done.` for blank (nothing read), red `Type at least
-3 characters to search.` and `Search text can be at most 200 characters.`. When results show (`Found`/`NoMatches`
-of either kind) `button.search-save` `Save search` opens `input.search-save-name` (`aria-label`/placeholder `Search
-name`, maxlength 50, focused): Return calls `Actions.SaveSearch(name, trimmed query)` (its only action), Esc hides
-it; the result goes to the status bar (accent on Done, else red). Reload and stale-result rules as
-the other panels. Opening a note or `Today` closes it.
-Job 379: a text whose trim is `#<n>` (`SearchPanel.IsWorkItemQuery`) goes to `State.Search(text, from, to)` before
-the `TagFilter.IsTagFilter` check (`#project` stays a tag filter). After the input, `div.search-dates` holds
+<text>.`, red `Can't read the search index.`, grey
+`Type text or a tag filter like #project and not #done, or #1234 and #work for a work item.` for blank (nothing
+read), red `Type at least 3 characters to search.` and `Search text can be at most 200 characters.`. When results
+show (`Found`/`NoMatches` of either kind) `button.search-save` `Save search` opens `input.search-save-name`
+(`aria-label`/placeholder `Search name`, maxlength 50, focused): Return calls
+`Actions.SaveSearch(name, trimmed query)` (its only action), Esc hides it; the result goes to the status bar (accent
+on Done, else red). Reload and stale-result rules as the other panels. Opening a note or `Today` closes it.
+Job 379: a text whose trim is `#<n>` or (job 1019) `AB#<n>` (`SearchPanel.IsWorkItemQuery`) goes to
+`State.Search(text, from, to)` before the `TagFilter.IsTagFilter` check (`#project` and mixed filters such as
+`#1234 and #work` stay tag filters); the `<mark>` is `#<n>` for both forms. After the input, `div.search-dates` holds
 `input[type=date].search-from`/`.search-to` (`aria-label` `From`/`To`); a change searches the shown text again (not
-the typed one), a cleared box removes that bound, a new request clears both; saved searches keep only the query, and `Save search` is not offered for `#<n>`. Red
-`The start date is after the end date.` for `InvalidRange`. Only notes are listed (job 632), with the usual count
+the typed one), a cleared box removes that bound, a new request clears both; saved searches keep only the query, and
+`Save search` is offered for `#<n>`, `AB#<n>` and mixed filters too (job 1019). Red `The start date is after the end
+date.` for `InvalidRange`. Only notes are listed (job 632), with the usual count
 line. The roving tab stop covers the note results.
 Keyboard (job 285): the result buttons are a roving tab stop (`tabindex` 0 on one, `-1` on the rest; ArrowDown in
 the input focuses the first, ArrowDown/ArrowUp move and stop at the last, ArrowUp on the first goes back to the

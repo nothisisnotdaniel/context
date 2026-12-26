@@ -135,6 +135,21 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal(["Budget"], store.ReadSavedSearches().Select(s => s.Name).ToArray());
     }
 
+    // 1019 AC-3: a settings file with a saved work item number is read; so is an older full-text query that starts like
+    // a work item filter, next to the others.
+    [Fact]
+    public void ReadSavedSearches_WorkItemQueries()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            FilePath,
+            "{\"savedSearches\":[{\"name\":\"Item\",\"query\":\"#1234\"},{\"name\":\"Old\",\"query\":\"AB#1234 review\"}]}");
+
+        Assert.Equal(
+            ["#1234", "AB#1234 review"],
+            new SettingsStore(root).ReadSavedSearches().Select(s => s.Query).ToArray());
+    }
+
     // 207 AC-7: names are read back normalized (trimmed, whitespace runs collapsed).
     [Fact]
     public void ReadSavedSearches_NormalizesNames()
@@ -284,6 +299,18 @@ public sealed class SettingsStoreTests : IDisposable
     [InlineData("not #a and #b", true)]
     [InlineData("#a or #b", false)]
     [InlineData("not #a", false)]
+    // 1019 AC-3, AC-9: work item numbers, alone and next to tags; a tag never starts with a digit.
+    [InlineData("#1234", true)]
+    [InlineData("AB#1234", true)]
+    [InlineData("#1234 and not #done", true)]
+    [InlineData("AB#1234 and #work", true)]
+    [InlineData("#1abc", false)]
+    [InlineData("#123abc", false)]
+    [InlineData("#0123", false)]
+    [InlineData("#1234 or #a", false)]
+    [InlineData("not #1234", false)]
+    // Could be saved as full text before job 1019, so still valid: refusing it would make the file unreadable.
+    [InlineData("AB#1234 review", true)]
     public void IsValidQuery(string query, bool expected)
     {
         Assert.Equal(expected, SavedSearches.IsValidQuery(query));

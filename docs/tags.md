@@ -238,20 +238,28 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     highlighting, fuzzy/stemmed search, diacritic folding.
     **Work items and dates** (job 379): `SearchView.Build(index, store, text, from?, to?, zone)` (the
     old overload passes no range, UTC). `from > to` is `InvalidRange` before anything is read. A trimmed text
-    that is exactly `#<n>` (`SearchView.IsWorkItemQuery`: `#` then `WorkItemParser.TryParseNumber`) skips the length rules:
+    that is exactly `#<n>` or, since job 1019, `AB#<n>` (`AB` in any case; `SearchView.IsWorkItemQuery`, which is
+    `WorkItemParser.TryParseReference`) skips the length rules:
     the notes are `TagIndex.NotesWithItem(n)` (bodies through `TagIndex.TextsOf`, by rowid via `note_text_rows`, the
     name a bound parameter), each hit the first line outside fences where `WorkItemParser.FirstLineWith` finds `#n`,
     `MatchStart` at that `#`. With a range, notes whose `Modified` date in `zone` is outside it, or with no `Modified`,
-    are dropped. Only notes are hits (job 632). `SavedSearches.IsValidQuery` still refuses `#<n>`.
+    are dropped. Only notes are hits (job 632). `SavedSearches.IsValidQuery` accepts a lone `#<n>` or `AB#<n>`
+    (job 1019).
     **Tag filters** (job 207, `TagFilter.cs`): `TagFilter.IsTagFilter(text)` is true when the trimmed text starts with
-    `#` or with `not` + whitespace + `#` (ignoring case); `TagFilter.TryParse` reads `term (and term)*`, a term an
-    optional `not` and one tag written as in notes (`#tag` or `#[tag with spaces]`, letter first, so `#1234` is not a
-    tag; normalized by `TagIndex.NormalizeTag`), `and`/`not` ignoring case, at least one term without `not`; `or`,
-    parentheses, bare words and invalid tags fail. `TagFilterView.Build(index, store, text)`: over 200 chars (trimmed)
-    `TooLong`, then `Invalid`, both without opening the index; else `Sync` and `NoteTags()` matched in memory (every
-    included tag, no excluded one; no user text reaches SQL), notes sorted ignoring case then ordinal; kinds `Found`,
+    `#` or with `AB#` (any case) + a digit, both also after `not` + whitespace (ignoring case); `TagFilter.TryParse`
+    reads `term (and term)*`, a term an optional `not` and one tag written as in notes (`#tag` or `#[tag with
+    spaces]`, letter first, so `#1234` is not a tag; normalized by `TagIndex.NormalizeTag`) or, since job 1019, one
+    work item number (`#<n>` or `AB#<n>`, `WorkItemParser.TryParseReference`), as in `#1234 and #work` or
+    `#1234 and not #done`; `and`/`not` ignoring case, at least one term without `not` (tag or number); `or`,
+    parentheses, bare words and invalid tags or numbers (`#0123`, 10 digits, `#1abc`) fail. The 3-out overload gives
+    only the tags, the 5-out one the item numbers too. `TagFilterView.Build(index, store, text)`: over 200 chars
+    (trimmed) `TooLong`, then `Invalid`, both without opening the index; else `Sync`, then `NoteTags()` and `NotesWithItem(n)`
+    per number matched in memory (every included tag and item, no excluded one; a note without tags can match a
+    number; no user text reaches SQL), notes sorted ignoring case then ordinal; kinds `Found`,
     `NoMatches`, `IndexUnreadable` (a `TagIndexException`). Sensitive notes are never indexed, so never listed. Desktop
-    only (`SearchPanel`, saved searches).
+    only (`SearchPanel`, saved searches). A saved text that starts with `#` or `not #` must parse; one that starts with
+    `AB#<n>` but doesn't parse (`AB#12 review`) stays valid (`TagFilter.StartsWithHash`), because it could be saved as
+    full text before job 1019 and one invalid entry makes the whole `savedSearches` unreadable.
   - **Decision log** (job 180, rewritten by jobs 343 and 349; `DecisionParser.cs`, `DecisionNumbers.cs`,
     `DecisionFolder.cs`, `DecisionNumbering.cs`, `DecisionMigration.cs`, `DecisionsView.cs`): a decision is a paragraph
     that starts with a `!d` marker, numbered only by the app. **Grammar** (`DecisionParser.Markers`, same positions as

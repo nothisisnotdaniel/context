@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Context.Tests;
 
 // 207 AC-1, AC-2: the tag filter grammar and the notes that match it.
@@ -50,6 +52,13 @@ public sealed class TagFilterTests : IDisposable
     [InlineData("not#done", false)]
     [InlineData("nothing #done", false)]
     [InlineData("budget #work", false)]
+    [InlineData("#1234 and #a", true)]
+    [InlineData("AB#1234 and #a", true)]
+    [InlineData("ab#1 and #a", true)]
+    [InlineData("not AB#1 and #a", true)]
+    [InlineData("ab#x", false)]
+    [InlineData("AB#", false)]
+    [InlineData("AB #1", false)]
     [InlineData("not", false)]
     [InlineData("", false)]
     [InlineData("   ", false)]
@@ -78,6 +87,69 @@ public sealed class TagFilterTests : IDisposable
         Assert.Equal(Split(exclude), unwanted.ToArray());
     }
 
+    // 1019 AC-5: work item numbers next to tags, each list distinct and in the order written.
+    [Theory]
+    [InlineData("#1234", "", "", "1234", "")]
+    [InlineData("AB#1234", "", "", "1234", "")]
+    [InlineData("#a and #1234", "a", "", "1234", "")]
+    [InlineData("#1234 AND NOT ab#99 and #Work", "work", "", "1234", "99")]
+    [InlineData("#1234 and AB#1234", "", "", "1234", "")]
+    [InlineData("#20 and #3 and not #7 and not #done", "", "done", "20,3", "7")]
+    [InlineData("not #1234 and #work", "work", "", "", "1234")]
+    [InlineData("#999999999", "", "", "999999999", "")]
+    public void TryParse_WorkItems(string text, string include, string exclude, string includeItems, string excludeItems)
+    {
+        Assert.True(TagFilter.TryParse(
+            text,
+            out IReadOnlyList<string> tags,
+            out IReadOnlyList<string> notTags,
+            out IReadOnlyList<int> items,
+            out IReadOnlyList<int> notItems));
+
+        Assert.Equal(Split(include), tags.ToArray());
+        Assert.Equal(Split(exclude), notTags.ToArray());
+        Assert.Equal(Split(includeItems), items.Select(i => i.ToString(CultureInfo.InvariantCulture)));
+        Assert.Equal(Split(excludeItems), notItems.Select(i => i.ToString(CultureInfo.InvariantCulture)));
+
+        // The tags-only overload accepts the same texts.
+        Assert.True(TagFilter.TryParse(text, out IReadOnlyList<string> onlyTags, out IReadOnlyList<string> onlyNotTags));
+        Assert.Equal(tags, onlyTags);
+        Assert.Equal(notTags, onlyNotTags);
+    }
+
+    // 1019 AC-2, AC-5: numbers outside the work item rule and filters with only not terms are invalid.
+    [Theory]
+    [InlineData("#0123")]
+    [InlineData("#0123 and #a")]
+    [InlineData("#1234567890")]
+    [InlineData("#1234567890 and #a")]
+    [InlineData("#1234abc")]
+    [InlineData("#1abc")]
+    [InlineData("AB#")]
+    [InlineData("AB#0")]
+    [InlineData("XAB#12 and #a")]
+    [InlineData("##12")]
+    [InlineData("#[1234]")]
+    [InlineData("1234 and #a")]
+    [InlineData("not #1234")]
+    [InlineData("not #1234 and not #a")]
+    [InlineData("#1234 or #a")]
+    public void TryParse_WorkItems_Invalid(string text)
+    {
+        Assert.False(TagFilter.TryParse(
+            text,
+            out IReadOnlyList<string> tags,
+            out IReadOnlyList<string> notTags,
+            out IReadOnlyList<int> items,
+            out IReadOnlyList<int> notItems));
+        Assert.Empty(tags);
+        Assert.Empty(notTags);
+        Assert.Empty(items);
+        Assert.Empty(notItems);
+        Assert.False(TagFilter.TryParse(text, out _, out _));
+        Assert.Equal(TagFilterViewKind.Invalid, Build(text).Kind);
+    }
+
     // AC-1: or, parentheses, bare words, empty or invalid tags, dangling words and only not terms are invalid.
     [Theory]
     [InlineData("#a or #b")]
@@ -93,8 +165,6 @@ public sealed class TagFilterTests : IDisposable
     [InlineData("not not #a")]
     [InlineData("#")]
     [InlineData("# and #a")]
-    [InlineData("#1234")]
-    [InlineData("#a and #1234")]
     [InlineData("#a!")]
     [InlineData("#a and #b,")]
     [InlineData("#[]")]
@@ -162,6 +232,34 @@ public sealed class TagFilterTests : IDisposable
         Assert.Equal(["Alpha", "beta", "Gamma", "projects/Plan"], view.Notes.ToArray());
         Assert.Equal(["Gamma"], Build("#job1234 and #extra").Notes.ToArray());
         Assert.Equal(["Done"], Build("#done and #job1234").Notes.ToArray());
+    }
+
+    // 1019 AC-1, AC-8: numbers match by reference (#1234 or AB#1234, never #12345), with or without tags in the note;
+    // a sensitive note is never listed.
+    [Theory]
+    [InlineData("#1234 and not #done", "B,C,D")]
+    [InlineData("#done and #1234", "A")]
+    [InlineData("not #1234 and #work", "E,G")]
+    [InlineData("AB#1234 and #work", "B,D")]
+    [InlineData("#1234", "A,B,C,D")]
+    [InlineData("#1234 and #12345", "")]
+    [InlineData("#12345 and not #1234", "G")]
+    [InlineData("#1234 and not #1234", "")]
+    public void Build_WorkItems(string text, string expected)
+    {
+        Write("A", "#1234 #done\n");
+        Write("B", "#1234 #work\n");
+        Write("C", "#1234\n");
+        Write("D", "AB#1234 #work\n");
+        Write("E", "#work\n");
+        Write("F", "#done\n");
+        Write("G", "#12345 #work\n");
+        File.WriteAllText(Path.Combine(root, "Secret" + NoteStore.SensitiveExtension), "#1234\n");
+
+        TagFilterView view = Build(text);
+
+        Assert.Equal(expected.Length == 0 ? TagFilterViewKind.NoMatches : TagFilterViewKind.Found, view.Kind);
+        Assert.Equal(Split(expected), view.Notes.ToArray());
     }
 
     // AC-2: no match is NoMatches with no notes.

@@ -270,11 +270,12 @@ daily note); `RefreshStandup` writes `- ## Standup` with each block's label as `
 Nothing closes the day by itself and the day's end never reads or writes `settings.json`; an older `"dayEnd"`
 property there is never read and is kept by every write. **Saved searches** (job 207) live in the same file: `"savedSearches":[{"name":"…","query":"…"}]`
 in saved order (`SettingsStore.ReadSavedSearches`/`SaveSavedSearches`, `SavedSearch(Name, Query)`; rules in
-`SavedSearches`: name trimmed with whitespace runs collapsed, 1 to `MaxNameLength` (50) chars, no control
-or format characters (bidi marks, zero-width) or lone surrogates, unique ignoring case; query a valid tag filter of at most 200 chars or a full-text text of 3 to 200;
-at most `MaxCount` (50)). A non-array, an item that isn't an object with exactly string `name` and `query`, or a
-broken rule throws `SettingsStoreException`; a saved-search write re-checks `savedSearches` and never
-overwrites a broken file. Every write uses relaxed JSON escaping (non-ASCII as is) and throws
+`SavedSearches`: name trimmed with whitespace runs collapsed, 1 to `MaxNameLength` (50) chars, no control or
+format characters (bidi marks, zero-width) or lone surrogates, unique ignoring case; query a valid tag filter of
+at most 200 chars (work item numbers too, see Tag filters in tags.md) or a full-text text of 3 to 200; at most
+`MaxCount` (50)). A non-array, an item that isn't an object with exactly string `name` and `query`, or a broken
+rule throws `SettingsStoreException`; a saved-search write re-checks `savedSearches` and never overwrites a
+broken file. Every write uses relaxed JSON escaping (non-ASCII as is) and throws
 `SettingsTooLargeException` (an `IOException`), writing nothing, when the file would be over 64 KiB. `DesktopActions.SaveSearch(name,
 query)` (texts `Type a name for the search.`, `A search name can be at most 50 characters, without control
 characters.`, `Can't save that search.`, `A saved search named <name> already exists.`, `Can't save more than 50
