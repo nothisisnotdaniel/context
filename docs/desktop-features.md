@@ -652,7 +652,8 @@ newer open or a closed page drops the result): grey `Loading Azure DevOps status
 no key store, unreadable token, 5 s
 timeout, 401/403 refused, 404 `Azure DevOps has no work item #<n>.`, a bad stored URL, anything else `Can't read the status from
 Azure DevOps.`); with the setting off nothing shows, no key store is read and nothing is sent.
-`DesktopState.DevOpsStatus(item, token)` (also for #790's hover) reads the setting first, then
+`DesktopState.DevOpsStatus(item, token)` (also for the editor's work item hover, job 1012, see Work item hover in
+[desktop-editor.md](desktop-editor.md)) reads the setting first, then
 `DevOpsLookup.LookupAsync`: a found item kept 5 minutes per (URL, item) on the clock (failures never kept), lookups
 of one item at once share one request, then the key store is read (the token never kept), then one `GET
 <url>/_apis/wit/workitems/<n>?fields=System.Title,System.State,System.AssignedTo&api-version=7.1` with `Authorization:

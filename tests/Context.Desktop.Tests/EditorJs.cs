@@ -12,7 +12,8 @@ namespace Context.Tests;
 /// attributes returns <c>[]</c> (or what <see cref="SetAttributeRows"/> sets); setAttributes makes the editor dirty and
 /// returns true. setLinkTitle (job 244) returns true and is recorded (<see cref="LinkTitles"/>). selectedText (job 681)
 /// returns <see cref="Selected"/>. removeImage (job 691) answers true and makes <see cref="AfterImageRemoved"/> the
-/// editor's text when that is set, else false.
+/// editor's text when that is set, else false. setWorkItemHover and setWorkItemTip (job 1012) return true and are
+/// recorded (<see cref="WorkItemHovers"/>, <see cref="WorkItemTips"/>).
 /// </summary>
 internal sealed class EditorJs
 {
@@ -57,6 +58,8 @@ internal sealed class EditorJs
         js.Setup<bool>("ContextEditor.setDecisionPrefixes", _ => true).SetResult(true);
         js.Setup<string>("ContextEditor.copyToClipboard", _ => true).SetResult("Copied");
         js.Setup<bool>("ContextEditor.setGlossary", _ => true).SetResult(true);
+        js.Setup<bool>("ContextEditor.setWorkItemHover", _ => true).SetResult(true);
+        js.Setup<bool>("ContextEditor.setWorkItemTip", _ => true).SetResult(true);
         Selected = string.Empty;
         EscapeCleanup = NothingToClean;
     }
@@ -139,6 +142,16 @@ internal sealed class EditorJs
     /// <summary>The titles JSON passed to <c>ContextEditor.setDecisionTitles</c> so far.</summary>
     public IReadOnlyList<string> DecisionTitles() =>
         Calls("ContextEditor.setDecisionTitles").Select(c => (string)c.Arguments[1]!).ToList();
+
+    /// <summary>The values passed to <c>ContextEditor.setWorkItemHover</c> so far, in order (job 1012).</summary>
+    public IReadOnlyList<bool> WorkItemHovers() =>
+        Calls("ContextEditor.setWorkItemHover").Select(c => (bool)c.Arguments[1]!).ToList();
+
+    /// <summary>The (item, text, failed) tips passed to <c>ContextEditor.setWorkItemTip</c> so far, in order (job 1012).</summary>
+    public IReadOnlyList<(int Item, string Text, bool Failed)> WorkItemTips() =>
+        Calls("ContextEditor.setWorkItemTip")
+            .Select(c => ((int)c.Arguments[1]!, (string)c.Arguments[2]!, (bool)c.Arguments[3]!))
+            .ToList();
 
     /// <summary>The terms JSON passed to <c>ContextEditor.setGlossary</c> so far (job 380).</summary>
     public IReadOnlyList<string> Glossary() =>

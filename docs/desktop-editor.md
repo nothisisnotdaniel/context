@@ -389,3 +389,31 @@ text changes more than escape backslashes, and otherwise saves through the norma
 version, CRLF and BOM stay, and the editor shows `Cleaned up <n> escapes in <name>.`. Jint test hooks:
 `escapesReadDocJson(markdown)` (the escape-reading parse as JSON) and `oldEscapeCleanupMax`. Tests:
 `OldEscapeBundleTests`, `OldEscapesTests`, `CleanOldEscapesActionsTests`, `MainTests.CleanEscapes_*`.
+
+## Work item hover
+
+Job 1012 (#790): while the Azure DevOps setting is on (see Azure DevOps status in
+[desktop-features.md](desktop-features.md)), hovering a work item reference in a note shows the item's Azure DevOps
+title, state and assignee as the reference's native tooltip. `workitems.js` (DOM-free) finds the references by
+`WorkItemParser`'s rule: `#` or `AB#` (AB in any case) at the start of a text block or after whitespace, then 1 to 9
+digits with the first 1-9, not followed by a letter, a digit, `-`, `_` or `#`. The view's `workItemPlugin` scans each
+text block outside code blocks with code-marked runs and non-text nodes (tag, link and mention chips) as U+FFFC and a
+hard break as a line break, and draws each reference as `Decoration.inline` `span.work-item` with `data-item="<n>"`
+(a dotted underline in the text's colour, `cursor: help`). A `mouseover` that enters a span calls
+`OnWorkItemHover(n)` once (not again while the pointer stays on the same reference); `EditorInterop.OnWorkItemHover`
+raises `WorkItemHovered` only for 1 to 999999999.
+`NoteEditor` sends `setWorkItemHover(DesktopState.DevOpsOn())` after every mount, save, remount and restore (a new
+editor starts with it off). On a hover it awaits `DesktopState.DevOpsStatus(item, token)` (the item page's lookup,
+its 5-minute cache, shared request, 5 s timeout and key store; its own `CancellationTokenSource`, cancelled on
+dispose; tests wait on `LastWorkItemHover`) and sends `setWorkItemTip(n, text, failed)` with
+`DesktopText.DevOpsHoverTip`: `#<n> <Title> — <State> — <Assignee>` (each through `OneLine`, `Unassigned` when
+none; `AB#1234`'s tip starts `#1234 ` too) or a failure's fixed line from `DevOpsFailureText` with `failed`, which
+adds class `grey` (the reference reads grey, the reason is in the tooltip). With the setting turned off since the mount
+the hover sends `setWorkItemHover(false)` and no tip; with it off nothing is read or sent. Off drops every span and
+tip; the tip is set only as the `title` attribute (at most 2000 chars), never as markup. Both calls are meta
+transactions out of the undo history: no text, dirty state or undo step changes, and the same tip again draws
+nothing. Sensitive notes get the hover too: only the item number leaves the machine. The tip is fetched on the first
+hover, so on a cold cache the browser shows it when the pointer next rests on the reference. Jint test hooks:
+`workItemDecorationsJson(markdown, tipsJson)` (hover on, tips `[[n, text, failed], ...]`; `[{ from, to, text, item,
+title, grey }]`) and `workItemMetaJson(markdown, tipsJson)` (`{ spans, sameDoc, undoBefore, undoAfter, spansOff }`).
+Tests: `EditorWorkItemBundleTests`, `NoteEditorWorkItemTests`.

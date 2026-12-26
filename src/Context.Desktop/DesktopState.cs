@@ -2870,8 +2870,8 @@ internal sealed class DesktopState
     public ILicenceStore? DevOpsToken { get; init; }
 
     /// <summary>
-    /// The Azure DevOps status of work item <paramref name="item"/> (job 992; the item page, and the editor hover
-    /// later). The setting is read first: off or unreadable gives <see cref="DevOpsStatusKind.Off"/> and neither the key
+    /// The Azure DevOps status of work item <paramref name="item"/> (job 992; the item page, and job 1012's editor
+    /// hover). The setting is read first: off or unreadable gives <see cref="DevOpsStatusKind.Off"/> and neither the key
     /// store is read nor a request sent; a stored URL that <see cref="DevOpsUrl.TryParse"/> rejects gives
     /// <see cref="DevOpsStatusKind.BadUrl"/>. Then <see cref="DevOpsLookup.LookupAsync"/> answers from its cache or
     /// reads the token and asks. Never throws.
@@ -2901,7 +2901,8 @@ internal sealed class DesktopState
 
     /// <summary>
     /// Whether the Azure DevOps status is on (job 992): a lookup and the setting on (unreadable counts as off), so the
-    /// item page shows its loading line only then. Reads no key store and sends nothing. Never throws.
+    /// item page shows its loading line only then (and the editor draws its work item hover targets, job 1012). Reads no
+    /// key store and sends nothing. Never throws.
     /// </summary>
     public async Task<bool> DevOpsOn()
     {
