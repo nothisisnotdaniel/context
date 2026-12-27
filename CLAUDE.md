@@ -80,6 +80,10 @@ Every factory agent reads this file before working on Context. Keep it short and
 - **Git:** `develop` is the working branch: factory work branches off it as `factory/<job-id>` and is merged back with
   `--no-ff`. `main` holds releases only and is pushed to only for a new release.
   `.gitignore` is the standard `dotnet new gitignore`.
+- **Changelog:** builders add one entry file per job, `changelog/<job number>-<slug>.md`: one or two plain sentences on
+  what changed for the user (at most 300 characters, no heading or bullet, no private data). A job without a visible
+  change writes `Small improvements behind the scenes.` Reviewers check that the entry is there and fits the change. No
+  job edits `CHANGELOG.md`: a release collects the entries (see [docs/release.md](docs/release.md)).
 - **Data step in Core, drawing in the front end:** a view's Core data step returns plain types (a kind plus raw text,
   never markup, never cleaned or escaped, no exception messages). The front ends (`Cli`, and the desktop components
   through `DesktopState`) only map that view to their output. Cleaning (`SafeText.Clean`, `DesktopText.OneLine`),
@@ -207,8 +211,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/cli.md](docs/cli.md): any `context` command, its output, options and exit codes.
   - [docs/mcp.md](docs/mcp.md): `context mcp`, the read-only MCP server: tools, `#private` filter, client setup.
   - [docs/graphs.md](docs/graphs.md): graphs (several data folders): `graphs.json`, precedence, checks, desktop start.
-  - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI and the release
-    workflow.
+  - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI, the changelog and the
+    release workflow.
   - [docs/layout.md](docs/layout.md): files in the solution, `src/Context.Core/` and `src/Context/`,
     `InternalsVisibleTo`.
   - [docs/desktop.md](docs/desktop.md): desktop wiring: `Program.cs`, `DesktopState`, the watcher, the status bar,

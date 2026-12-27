@@ -1,6 +1,7 @@
 # Release, CI and build rules
 
-Read this before you change a workflow, a package or lock file, the strong-name signing, the hang timeout or a timing test.
+Read this before you prepare a release, or change a workflow, a changelog entry, a package or lock file,
+the strong-name signing, the hang timeout or a timing test.
 
 ## Strong name
 
@@ -91,16 +92,45 @@ Read this before you change a workflow, a package or lock file, the strong-name 
 ## CI
 
 - **CI:** `.github/workflows/ci.yml` (GitHub Actions, `ubuntu-latest`) runs on every push to `develop` and `main`
-  and on every pull request: `dotnet restore --force`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`,
+  and on every pull request (also after an edit of its title or text, `types` `edited`, since a release's version is in
+  the title): `dotnet restore --force`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`,
   at the repo root. `--force` (job 535) re-checks the lock files even when an `obj/` is left over; `CiWorkflowTests`
   fails on any `dotnet restore` line in `ci.yml` or `release.yml` without it.
   Read-only token, no secrets, actions pinned to commit SHAs; `CiWorkflowTests.cs` checks the file as text.
-  Two jobs (job 529): `changes` (2 min, full-history checkout) runs `.github/scripts/ci_changes.py`, a copy of the
+  It has three jobs. `changes` (job 529, 2 min, full-history checkout) runs `.github/scripts/ci_changes.py`, a copy of the
   factory's script; `build` (`needs: changes`) runs only when it outputs `tests=true`. It outputs `tests=false` only
   when every changed file is `backlog.md`, under `backlog/`, or the root `CLAUDE.md` changed only inside `## Lessons`
   (a push compares `before..GITHUB_SHA`, a pull request from the merge base); any doubt runs the tests, and a skipped
   `build` still leaves the run green. No `paths` filter, so every pushed commit gets a run. `CiChangesScriptTests.cs`
-  runs the script in temp git repos.
+  runs the script in temp git repos. `changelog` (job 1060, 2 min) runs `.github/scripts/changelog.py check`, only for
+  pull requests from this repository's `develop` into `main` (see Changelog). The title reaches it only as the
+  environment variable `PR_TITLE`. `main` has no required checks, so a red `changelog` job shows on the pull request
+  but GitHub does not block the merge.
+
+## Changelog
+
+- **Entries:** (job 1060) every job adds one file `changelog/<job number>-<slug>.md` (digits, `-`, then `a-z`, `0-9` and
+  `-`): one or two plain sentences on what changed for the user, at most 300 characters, UTF-8, no heading or bullet, no
+  private data. An entry file over 4 KB or a `CHANGELOG.md` over 1 MB is refused. A job without a visible change writes `Small improvements behind the scenes.` One file per job means
+  open pull requests never conflict; no job edits `CHANGELOG.md`.
+- **Collect:** before the release pull request, run this at the repo root on a branch off `develop`, commit the result
+  and merge it into `develop` by pull request:
+
+  ```
+  python3 .github/scripts/changelog.py collect X.Y.Z
+  ```
+
+  It moves every waiting entry into the `## X.Y.Z` section of `CHANGELOG.md` (one `- ` line each, in job number order,
+  equal lines once) and deletes the entry files. The first run creates the file; sections are ordered by number, newest
+  on top, and all other text stays as it is. It checks everything first: a bad version, file name or entry exits 1,
+  names the file and changes nothing. Run it again when more jobs merged: their entries go to the end of the section.
+- **Check:** the `changelog` job in `ci.yml` fails a release pull request unless its title is exactly `release vX.Y.Z`
+  and that section has at least one entry; the message names the command to run. Entries still waiting in `changelog/`
+  give only a warning with their count.
+- **The version changed before the release:** the entries are already collected, so `collect` with the new version finds
+  nothing and exits 1. Rename the `## X.Y.Z` heading of the unreleased version in `CHANGELOG.md` by hand first, then
+  collect any entries that wait, commit, and change the pull request's title; the edit runs the check again.
+- The release workflow does not read or commit any of this. `ChangelogScriptTests.cs` runs the script in temp folders.
 
 ## Release
 
