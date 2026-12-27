@@ -7,5 +7,6 @@ Terms the code, the docs and the backlog use with one meaning. Grills add the te
 - **App folder:** the folder holding `graphs.json`, the settings and the `default` graph: `ApplicationData/Context`,
   or `CONTEXT_HOME` for the command line (#725).
 
+- **Backup**: One ZIP with a copy of a graph's data folder.
 - **Changelog entry**: One small file with one or two plain sentences on what a job changed for the user, waiting to be collected into CHANGELOG.md at the next release (#527).
 - **Series**: All appointments with the same Uid, past and coming ones (#481).

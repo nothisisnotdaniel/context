@@ -13,3 +13,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [736](736-meeting-note-shown-title.md) | A meeting note's shown title is title and date | accepted | #301 |
 | [737](737-pdf-by-system-web-view.md) | PDFs are made by the system's web view | accepted | #339 |
 | [738](738-mac-updates-before-signing.md) | Mac updates don't wait for Apple signing | accepted | #800 |
+| [739](739-what-a-backup-holds.md) | What a backup holds | accepted | #482 |
