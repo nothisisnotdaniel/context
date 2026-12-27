@@ -2585,7 +2585,7 @@ public sealed class CliTests : IDisposable
         Result first = Run("meeting", "2");
 
         const string Expected =
-            "# 2026-10-29\n\n#meeting\n\n- Title: Review: Q4/plan\n- Time: 2026-10-29 10:00-11:00\n"
+            "# Review Q4 plan 2026-10-29\n\n#meeting\n\n- Title: Review: Q4/plan\n- Time: 2026-10-29 10:00-11:00\n"
             + "- Location: Room 1\n- Attendees: @[Anna Schmidt], @[Bob]\n"
             + "\n## Notes\n\n## Decisions\n\n## Actions\n";
         string file = Path.Combine("Meetings", "Review Q4 plan", "2026-10-29.md");
@@ -2599,7 +2599,7 @@ public sealed class CliTests : IDisposable
 
         Result standup = Run("MEETING", "01");
         Assert.Equal(0, standup.Code);
-        Assert.StartsWith("# 2026-10-29\n\n#meeting\n\n- Title: Standup\n- Time: 2026-10-29 08:00-08:15\n", standup.Out, StringComparison.Ordinal);
+        Assert.StartsWith("# Standup 2026-10-29\n\n#meeting\n\n- Title: Standup\n- Time: 2026-10-29 08:00-08:15\n", standup.Out, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(root, "Meetings", "Standup", "2026-10-29.md")));
 
         Dictionary<string, string> before = Snapshot();
@@ -2623,7 +2623,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal((0, string.Empty), (result.Code, result.Err));
         Assert.EndsWith(
             "\n## From last time\n\nFrom [[Meetings/Weekly/2026-10-28]]:\n\n- LATER Send budget\n", result.Out, StringComparison.Ordinal);
-        Assert.StartsWith("# 2026-10-29\n\n#meeting\n\n- Title: Weekly\n", result.Out, StringComparison.Ordinal);
+        Assert.StartsWith("# Weekly 2026-10-29\n\n#meeting\n\n- Title: Weekly\n", result.Out, StringComparison.Ordinal);
         Assert.Equal(result.Out, Read(Path.Combine("Meetings", "Weekly", "2026-10-29.md")));
     }
 

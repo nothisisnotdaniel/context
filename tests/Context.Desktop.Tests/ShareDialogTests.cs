@@ -348,4 +348,33 @@ public sealed class ShareDialogTests : IDisposable
         // The links panel loads behind Task.Run; wait until it is in before the menu is opened.
         cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".links-panel").TextContent, StringComparison.Ordinal), Wait);
     }
+
+    // Job 1065 AC-8: Share suggests a meeting note's title and date as the file name, for a page and for a PDF.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Share_MeetingNote_SuggestsTitleAndDate(bool pdf)
+    {
+        data.WriteMeeting("Weekly sync", "2026-10-29", "# 2026-10-29\n\nText\n");
+        string target = data.Outside(pdf ? "w.pdf" : "w.html");
+        data.Dialog.SharePath = target;
+        data.Dialog.PdfPath = target;
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Meetings/Weekly sync/2026-10-29");
+
+        await StartShare(cut, palette: false);
+        cut.WaitForElement(".dialog[role=dialog]", Wait);
+        if (pdf)
+        {
+            await StaleClick.ClickAsync(cut, ".share-format button:last-child");
+        }
+
+        await StaleClick.ClickAsync(cut, ".dialog button.confirm");
+
+        cut.WaitForAssertion(() => Assert.EndsWith(target, cut.Find(".main-status").TextContent, StringComparison.Ordinal), Wait);
+        Assert.Equal(
+            pdf ? "Weekly sync 2026-10-29.pdf" : "Weekly sync 2026-10-29.html",
+            pdf ? data.Dialog.PdfSuggestedName : data.Dialog.ShareSuggestedName);
+    }
 }

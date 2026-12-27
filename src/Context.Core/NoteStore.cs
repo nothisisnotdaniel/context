@@ -286,8 +286,20 @@ internal sealed class NoteStore
     /// </summary>
     public NoteInfo CreateChild(string parent, string title, string body) => CreateChild((NoteReference)parent, title, body);
 
-    internal NoteInfo CreateChild(NoteReference parent, string title, string body = "")
+    /// <summary>
+    /// Like <see cref="CreateChild(string, string, string)"/>, with the first line <c># &lt;heading&gt;\n</c> instead of
+    /// the title (job 1065). Throws <see cref="ArgumentException"/> for a heading of more than one line.
+    /// </summary>
+    public NoteInfo CreateChild(string parent, string title, string body, string heading) =>
+        CreateChild((NoteReference)parent, title, body, heading);
+
+    internal NoteInfo CreateChild(NoteReference parent, string title, string body = "", string? heading = null)
     {
+        if (heading is not null && heading.AsSpan().ContainsAny('\r', '\n'))
+        {
+            throw new ArgumentException("The heading must be one line.", nameof(heading));
+        }
+
         title = NormalizeTitle(title);
         string? error = ValidateTitle(title);
         if (error is not null)
@@ -314,7 +326,7 @@ internal sealed class NoteStore
         bool created = !Directory.Exists(folder);
         PrivateFile.CreateFolder(folder);
         string path = Path.Combine(folder, title + Extension);
-        byte[] content = Utf8NoBom.GetBytes($"# {title}\n" + body);
+        byte[] content = Utf8NoBom.GetBytes($"# {heading ?? title}\n" + body);
         try
         {
             try

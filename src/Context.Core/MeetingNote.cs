@@ -289,6 +289,39 @@ internal static class MeetingNote
     }
 
     /// <summary>
+    /// The title to show for the note <paramref name="name"/> where it stands alone (job 1065): <c>&lt;title&gt;
+    /// yyyy-MM-dd</c> for a meeting note's name (<see cref="DayOf"/>), else the name's last segment. Raw text: every
+    /// front end cleans and escapes it for its own output.
+    /// </summary>
+    public static string ShownTitle(string name)
+    {
+        if (DayOf(name) is not null)
+        {
+            // "Meetings/<title>/<date>" has exactly these two slashes.
+            return name[(name.IndexOf('/') + 1)..].Replace('/', ' ');
+        }
+
+        return name[(name.LastIndexOf('/') + 1)..];
+    }
+
+    /// <summary>
+    /// The day of the meeting note <paramref name="name"/>, or <c>null</c> when it isn't named like one: exactly
+    /// <c>Meetings/&lt;title&gt;/yyyy-MM-dd</c>, with <see cref="FolderName"/> in any case, a non-empty title and a real
+    /// date (invariant, ASCII digits). <c>meetingTitle</c> in <c>editor/src/markdown.js</c> is the same check.
+    /// </summary>
+    public static DateOnly? DayOf(string name)
+    {
+        string[] parts = name.Split('/');
+        return parts.Length == 3
+            && string.Equals(parts[0], FolderName, StringComparison.OrdinalIgnoreCase)
+            && parts[1].Length > 0
+            && parts[2].All(c => c == '-' || char.IsAsciiDigit(c))
+            && DateOnly.TryParseExact(parts[2], DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly day)
+            ? day
+            : null;
+    }
+
+    /// <summary>
     /// Whether the meeting note of <paramref name="appointment"/> exists (job 395): the same lookups as
     /// <see cref="Ensure"/> makes before it creates one (<see cref="NameFor"/> as a plain note, then
     /// <see cref="LegacyNameFor"/> as a plain or sensitive note), so true exactly when <see cref="Ensure"/> would write
@@ -307,15 +340,19 @@ internal static class MeetingNote
         || string.Equals(name, LegacyNameFor(appointment), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The text of a new meeting note, with <c>\n</c> line ends and ending in <c>\n</c>: <c># yyyy-MM-dd</c>, a blank
+    /// The text of a new meeting note, with <c>\n</c> line ends and ending in <c>\n</c>: the heading
+    /// <c># &lt;title part&gt; yyyy-MM-dd</c> (<see cref="ShownTitle"/> of <see cref="NameFor"/>, job 1065), a blank
     /// line, <c>#meeting</c>, a blank line, then <c>- Title:</c>, <c>- Time:</c>, <c>- Location:</c> (only when set)
     /// and <c>- Attendees:</c> lines, then (job 381) <see cref="SectionsText"/>: the empty <c>## Notes</c>,
     /// <c>## Decisions</c> and <c>## Actions</c> sections. Every inserted value is one line.
     /// </summary>
-    public static string Format(Appointment appointment)
+    public static string Format(Appointment appointment) =>
+        "# " + ShownTitle(NameFor(appointment)) + "\n" + Body(appointment);
+
+    // Everything of Format after the heading line.
+    private static string Body(Appointment appointment)
     {
         StringBuilder text = new StringBuilder();
-        text.Append("# ").Append(Date(appointment.Start)).Append('\n');
         text.Append('\n');
         text.Append('#').Append(Tag).Append('\n');
         text.Append('\n');
@@ -341,9 +378,9 @@ internal static class MeetingNote
     /// <see cref="MeetingNoteKind.Sensitive"/> (sealed); all without writing anything. Otherwise the missing parents
     /// <c>Meetings</c> (<c># Meetings\n</c>) and <c>Meetings/&lt;part&gt;</c> (<c># &lt;part&gt;\n</c>) are created
     /// through <see cref="NoteStore.Create"/> and <see cref="NoteStore.CreateChild(string, string)"/>, existing ones (in
-    /// any case) are reused unchanged, then the note through
-    /// <see cref="NoteStore.CreateChild(string, string, string)"/> with <see cref="Format"/>'s text; a note or parent
-    /// that appeared in between counts as existing. Throws <see cref="IOException"/> when a sensitive top-level
+    /// any case) are reused unchanged, then the note with <see cref="Format"/>'s text, its heading in the spelling of the
+    /// meeting's page (so it equals the note's <see cref="ShownTitle"/>); a note or parent that appeared in between
+    /// counts as existing. Throws <see cref="IOException"/> when a sensitive top-level
     /// <c>Meetings</c> is in the way, and <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> when
     /// the folder can't be read or written. <paramref name="beforeCreate"/> (tests only) runs after the checks, just
     /// before the first create. A created note also gets <see cref="MeetingCarryOver"/>'s <c>## From last time</c>
@@ -377,20 +414,16 @@ internal static class MeetingNote
 
         CheckFolderNotSensitive(notes);
         beforeCreate?.Invoke();
-        // CreateChild writes "# <title>\n" itself and the title is the date, which is Format's first line, so only the
-        // rest goes in as the body. The whole-text fallback only guards a Format that stops starting with that heading.
-        string heading = "# " + date + "\n";
-        string text = Format(appointment);
-        string body = text.StartsWith(heading, StringComparison.Ordinal) ? text[heading.Length..] : text;
         try
         {
             NoteInfo folder = Parent(notes, null, FolderName);
             NoteInfo meeting = Parent(notes, folder.Name, part);
             try
             {
+                string body = Body(appointment);
                 body += TopicsSection(topics);
                 body += CarryOver(notes, meeting.Name, DateOnly.FromDateTime(appointment.Start), beforeReadPrevious, keepCarried);
-                NoteInfo created = notes.CreateChild(meeting.Name, date, body);
+                NoteInfo created = notes.CreateChild(meeting.Name, date, body, ShownTitle(meeting.Name + "/" + date));
                 return new MeetingNoteResult(MeetingNoteKind.Created, created.Name);
             }
             catch (NoteExistsException)

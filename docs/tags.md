@@ -349,16 +349,18 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     `Loading…`, `No terms yet. Write Term:: meaning in a note.`, `No terms match "<filter>".`, red
     `Can't read the glossary.`. The editor: `NoteEditor` calls `DesktopState.GlossaryTitles(sync: !Sensitive)` after
     each decision-title load and passes at most 500 `[term, title]` pairs (longest first; title one
-    `<meaning> (<note title>)` line per meaning, at most 20, then `… <n> more`, all through `OneLine`/`NoteName`) to
-    `ContextEditor.setGlossary`; `editor/src/glossary.js` (DOM-free, `glossaryMatches` test hook) matches them
+    `<meaning> (<shown note title>)` line per meaning, at most 20, then `… <n> more`, all through `OneLine`/`NoteName`)
+    to `ContextEditor.setGlossary`; `editor/src/glossary.js` (DOM-free, `glossaryMatches` test hook) matches them
     case-sensitive, whole-word, left to right, longest first, and `view.js`'s glossary plugin draws
     `span.glossary-term` decorations with the native `title`, skipping code blocks and code marks; the meta
     transaction is out of history, so text, dirty state and undo stay. Test hooks `glossaryDecorationsJson`,
     `glossaryMetaJson`.
-  - **Similar notes** (job 268, `SimilarNotes.cs`): `SimilarNotes.TitleKey(name)` is the last segment's
-    letter-or-digit runs, lower-cased invariant, joined by one space. `TitleMatch(a, b)`: no letter in either key is
+  - **Similar notes** (job 268, `SimilarNotes.cs`): `SimilarNotes.TitleKey(name)` is the shown title's
+    (`MeetingNote.ShownTitle`: the last segment, for a meeting note its title and date) letter-or-digit runs,
+    lower-cased invariant, joined by one space. `TitleMatch(a, b)`: no letter in either key is
     `None`; equal keys `Same`; keys equal once digits are removed (and different) `None`; a key under 5 characters
-    `None`; else `Similar` when the banded `Distance` is at most 1 (shorter key under 10) or 2. `Shingles(text)` are the
+    `None`; else `Similar` when the banded `Distance` is at most 1 (shorter key under 10) or 2. Two
+    meeting notes never pair as `Similar` (job 1065: `1:1 Ann` and `1:1 Jan` on one day). `Shingles(text)` are the
     distinct runs of 3 tokens (`Tokens`: letter-or-digit runs, lower-cased); `ContentScore` is the Jaccard index, null
     under `MinShingles` (10) or below `ContentThreshold` (0.5, inclusive). `Pairs` buckets titles by key length and
     finds content candidates through an inverted shingle index, skipping a shingle shared by more than
@@ -371,8 +373,8 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     for the fuzzy neighbours (keys 1 or 2 characters longer) alike, so 200 `Meeting` notes give 1225 pairs, not
     19900; a merge removes a compared note and the next one moves into the 50 on the next load. A content pair of
     notes outside the compared ones keeps `TitleMatch` `None`. `SimilarNotes.CappedTitles(notes)` lists every key
-    with more than 50 notes as `CappedTitle` (`Key`, `Title` the last `/` segment of the first compared note's full
-    name, raw, `Count` all notes of the key; `ToString()` is the type name), ordered by key; `SimilarNotesView.Capped`
+    with more than 50 notes as `CappedTitle` (`Key`, `Title` the shown title of the first compared note, raw,
+    `Count` all notes of the key; `ToString()` is the type name), ordered by key; `SimilarNotesView.Capped`
     holds them for `Found` and is empty otherwise.
   - **Tag board** (job 242, `BoardView.cs`): boards are set by hand in `settings.json` as
     `"boards":[{"tag":"launch","columns":["todo","doing","done"]}]` (`SettingsStore.ReadBoards`, `BoardSetting`; at most

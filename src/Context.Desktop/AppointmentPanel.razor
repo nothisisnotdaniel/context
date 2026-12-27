@@ -96,7 +96,7 @@
                 {
                     string name = note.Name;
                     string shownName = DesktopText.OneLine(name);
-                    string noteTitle = DesktopText.OneLine(NoteTitle(name));
+                    string noteTitle = DesktopText.OneLine(MeetingNote.ShownTitle(name));
                     string matches = DesktopText.OneLine(Matches(note));
                     <li>
                         <button type="button" class="note-button cut" title="@shownName" @onclick="() => OnOpen.InvokeAsync(name)">@noteTitle</button>
@@ -385,13 +385,6 @@
         MeetingRole.Optional => "Optional",
         _ => "Required",
     };
-
-    // The last segment of a full note name, as NoteInfo.Title.
-    private static string NoteTitle(string name)
-    {
-        int slash = name.LastIndexOf('/');
-        return slash < 0 ? name : name[(slash + 1)..];
-    }
 
     private static string Matches(RelatedNote note) =>
         string.Join(' ', note.Tags.Select(TagParser.Format).Concat(note.Words));

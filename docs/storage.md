@@ -494,10 +494,10 @@ Read this before you change how notes, subpages, templates, attachments or todos
     empty (every note opens as prose) and is never overwritten: `Write` throws an `IOException` and leaves its bytes
     (`NameListFile.TryRead` is null for such a file, `[]` for a missing one). Pure steps `OutlineNotes.Add`, `Remove`,
     `Renamed` (the note and its `name/…` subpages), `Removed` (the same, dropped) and `IsBodyEmpty(text, name)` (only
-    blank lines after a `# <name or last part>` title line); `Change(step)` writes only when the list changes.
-    `DailyNote.Ensure` adds a daily note it creates (best effort: a failed write still returns `Created`); the desktop
-    adds New note, New subpage and link-created notes, carries the flag on rename and move and drops it on delete,
-    merge and seal (`DesktopActions`), never for a sensitive note.
+    blank lines after a `# <name, last part or shown title>` title line); `Change(step)` writes only when the list
+    changes. `DailyNote.Ensure` adds a daily note it creates (best effort: a failed write still returns `Created`); the
+    desktop adds New note, New subpage and link-created notes, carries the flag on rename and move and drops it on
+    delete, merge and seal (`DesktopActions`), never for a sensitive note.
   - **Collapsed bullets** (job 587, `CollapsedBullets.cs`): `CollapsedBulletsStore` keeps
     `<root>/collapsed-bullets.json`, `{"notes":{"<full name>":["0.1", …]}}` (names ordinal, each
     `RecentNotes.IsValidName`; per note at most 1000 distinct paths, each 1-64 chars of ASCII digits and dots with no

@@ -239,4 +239,29 @@ public sealed class GlossaryPanelTests : IDisposable
         Assert.True(at >= 0, selector);
         return css[at..css.IndexOf('}', at)];
     }
+
+    // Job 1065 AC-2, AC-11, AC-12: the rows and the editor's hover text name a meeting note by title and date, old and
+    // new, cleaned and encoded; the row's tooltip keeps the full name.
+    [Fact]
+    public async Task MeetingNotes_ShowTitleAndDate_InRowsAndHover()
+    {
+        data.WriteMeeting("Old", "2026-10-28", "# 2026-10-28\n\nAPI:: one\n");
+        data.WriteMeeting("New", "2026-10-29", "# New 2026-10-29\n\nBeta:: two\n");
+        data.WriteMeeting(DesktopFixture.OddMeeting, "2026-10-29", "# 2026-10-29\n\nZed:: three\n");
+        string[] shown = ["Old 2026-10-28", "New 2026-10-29", DesktopFixture.OddMeetingShown + " 2026-10-29"];
+
+        IRenderedComponent<Main> cut = await OpenGlossary();
+        WaitLoaded(cut);
+
+        IElement[] buttons = cut.FindAll(".glossary-panel button.note-button").ToArray();
+        Assert.Equal(shown, buttons.Select(b => b.TextContent).ToArray());
+        Assert.Equal(
+            ["Meetings/Old/2026-10-28", "Meetings/New/2026-10-29", $"Meetings/{DesktopFixture.OddMeetingShown}/2026-10-29"],
+            buttons.Select(b => b.GetAttribute("title")!).ToArray());
+
+        IReadOnlyList<(string Term, string Title)>? hover = await data.State!.GlossaryTitles(sync: true).WaitAsync(Wait);
+        string[] terms = ["API", "Beta", "Zed"];
+        Assert.All(terms.Zip(shown), pair =>
+            Assert.Contains(pair.Second, Assert.Single(hover!, h => h.Term == pair.First).Title, StringComparison.Ordinal));
+    }
 }

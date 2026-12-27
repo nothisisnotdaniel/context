@@ -1748,9 +1748,9 @@ public sealed class NoteEditorTests : IDisposable
     // 697 AC-4: a daily note and a meeting note show their day as one grey subtitle right after the bar; the bar and
     // the title stay as they were.
     [Theory]
-    [InlineData("2026-10-29")]
-    [InlineData("Meetings/Standup/2026-10-29")]
-    public async Task Subtitle_DailyAndMeetingNote_ShowTheDayAfterTheBar(string name)
+    [InlineData("2026-10-29", "2026-10-29")]
+    [InlineData("Meetings/Standup/2026-10-29", "Standup 2026-10-29")]
+    public async Task Subtitle_DailyAndMeetingNote_ShowTheDayAfterTheBar(string name, string shown)
     {
         IRenderedComponent<NoteEditor> cut = await RenderNamed(name);
 
@@ -1765,7 +1765,7 @@ public sealed class NoteEditorTests : IDisposable
             ["H2.note-title cut", "DIV.format-bar"],
             cut.Find(".editor-bar").Children.Select(c => c.TagName + "." + c.ClassName).ToArray());
         IElement title = cut.Find("h2.note-title");
-        Assert.Equal("2026-10-29", title.TextContent);
+        Assert.Equal(shown, title.TextContent);
         Assert.Equal(DesktopText.NoteName(name), title.GetAttribute("title"));
     }
 
@@ -1984,5 +1984,24 @@ public sealed class NoteEditorTests : IDisposable
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".editor-host")), Wait);
         cut.WaitForAssertion(() => Assert.True(cut.Instance.IsReady), Wait);
         return cut;
+    }
+
+    // Job 1065 AC-2, AC-12: the header shows a meeting note's title and date, for an old and a new note, cleaned and
+    // encoded; the tooltip keeps the full name.
+    [Theory]
+    [InlineData("Standup", "Standup", false)]
+    [InlineData("Standup", "Standup", true)]
+    [InlineData(DesktopFixture.OddMeeting, DesktopFixture.OddMeetingShown, false)]
+    public async Task Header_MeetingNote_TitleAndDate(string title, string shown, bool newNote)
+    {
+        data.WriteMeeting(title, "2026-10-29", newNote ? $"# {title} 2026-10-29\n\nBody\n" : "# 2026-10-29\n\nBody\n");
+        EditorJs js = new EditorJs(data.Bunit);
+
+        IRenderedComponent<NoteEditor> cut = await Render($"Meetings/{title}/2026-10-29");
+        cut.WaitForAssertion(() => Assert.NotEmpty(js.Calls("ContextEditor.headings")), Wait);
+
+        IElement heading = cut.Find("h2.note-title");
+        Assert.Equal(shown + " 2026-10-29", heading.TextContent);
+        Assert.Equal($"Meetings/{shown}/2026-10-29", heading.GetAttribute("title"));
     }
 }

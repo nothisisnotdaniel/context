@@ -41,7 +41,8 @@ default editor` calls `OpenExternally` (red text on failure; an empty note opens
 `NotesPanel` draws only the notes opened most recently, one flat `ul.note-list.recent-notes` (no toggles, no nested
 lists): the entries of `State.Recent` that name an existing note (ordinal match against `Snapshot.Notes` or
 `Snapshot.Sensitive`), newest first, at most `RecentNotes.MaxCount` (10). Each `li.note` holds a `button.name.cut`
-with `DesktopText.NoteName(Title)`, for a subpage followed by a grey `span.note-parent` with the parent's full name
+with `DesktopText.NoteName(MeetingNote.ShownTitle(Name))`, for a subpage followed by a grey `span.note-parent` with the
+parent's full name
 (through `OneLine`; none for a person page, job 338); its `title` is the full name, the row of `OpenName` has `aria-current="page"`, and a sensitive
 note keeps the visible `locked`. With notes but no listed entry it shows grey `No recently opened notes.`
 (`p.recent-empty`); `No notes yet` and the red unreadable line stay. Core `RecentNotes.cs` holds the pure steps
@@ -119,11 +120,11 @@ from `Snapshot.Notes` (no disk read; `Title` ignoring case, then ordinal), text 
 (`1 subpage`/`<n> subpages`) for a child with children of its own; no children, no `nav`. A person page
 (`People.PersonOf`, job 338) is a flat page: no `nav.subpages` even with children, and its More actions leave out
 `New subpage` and `Move` (menu only; the actions themselves don't refuse). `people` and deeper pages keep both.
-Below it the editor's `h2.note-title` shows only the page's own name (the last segment) and its `title` attribute
-holds the full name (job 235); the unreadable and editor-failed lines and the status lines keep the full name. Both
-go through `DesktopText.NoteName` (`OneLine`, then every bidi control U+202A-202E/U+2066-2069 becomes `�`); since
-job 897 `OneLine` already shows every invisible character as `�`, and an attribute value field shows its value
-through `NoteName` too.
+Below it the editor's `h2.note-title` shows only the page's own name (`MeetingNote.ShownTitle`: the last segment, for a
+meeting note its title and date) and its `title` attribute holds the full name (job 235); the unreadable and
+editor-failed lines and the status lines keep the full name. Both go through `DesktopText.NoteName` (`OneLine`, then
+every bidi control U+202A-202E/U+2066-2069 becomes `�`); since job 897 `OneLine` already shows every invisible character
+as `�`, and an attribute value field shows its value through `NoteName` too.
 The title is 24px and bold (job 697); a daily or meeting note shows its day under the bar as `p.page-subtitle` (see
 **Pages** in [desktop-pages.md](desktop-pages.md)).
 The plain-note menu also has `New subpage` (field `Subpage title`, `Create subpage` /
@@ -135,9 +136,9 @@ Create subpage, a Done Move, also Unchanged), the focus goes back to the More ac
 failed action keeps the field and its focus. When the store's re-check finds the note or a folder on the way changed
 (`NoteChangedException`), Move, Rename, Delete and Create subpage fail with the red line `NoteChangedText`:
 `<name> changed on disk while Context was changing it. Check it and try again.` Rename prefills `Title`, Export suggests
-`<Title>.md`, and Delete of a note with subpages asks `Delete <name> and its <n> subpages? This can't be undone.`
-(`1 subpage` for one). The palette's `/new <title>` does what the entry row
-does (`/new` alone: red `Type /new <title>.`). The page editor is `wwwroot/editor/editor.js`
+`<shown title>.md` (`MeetingNote.ShownTitle`), and Delete of a note with subpages asks
+`Delete <name> and its <n> subpages? This can't be undone.` (`1 subpage` for one). The palette's `/new <title>` does
+what the entry row does (`/new` alone: red `Type /new <title>.`). The page editor is `wwwroot/editor/editor.js`
 (`globalThis.ContextEditor`), built from `editor/src/` (`schema.js`, `markdown.js` with markdown-it `html: false`,
 `view.js`, `index.js`, `mermaid.js`, `paste.js`); the JS `isLossless` stays for the bundle tests, but the desktop never calls it (job 210: no
 reformat line, no `.lossy`, no `EditorInterop.IsLosslessAsync`).
@@ -161,8 +162,9 @@ app itself serves `mermaid-frame.js` from `wwwroot`; macOS passes no browser arg
 rule `.mermaid-frame` is in `app.css` (`editor.css` styles only `.note-editor-body`).
 Share HTML, export and the CLI show Mermaid fences as code.
 Job 202: `NoteEditor` passes `Name` to `mount` (5th argument); `splitTitle(markdown, name)` keeps a
-first line `# <name>` (ignoring case and surrounding spaces, or the name's last segment) and the blank lines after
-it as a hidden head that is never parsed and that `getMarkdown`/`roundTrip` put back byte for byte, and inside the
+first line `# <name>` (ignoring case and surrounding spaces, or the name's last segment or, for a meeting note, its
+shown title) and the blank lines after it as a hidden head that is never parsed and that `getMarkdown`/`roundTrip` put
+back byte for byte, and inside the
 editor a level-1 heading keeps `level` 1 (saved as `# `) but is drawn as `h2.heading-level-1` (`headingDom`; job 215: `editor.css` sizes it 2em, `h2` 1.6em, `h3` 1.3em, h4–h6 keep the browser defaults), while typing `# ` makes level 2 (`typedBlock` tests the input rules without a view).
 Job 353: the desktop `RenameNote` rewrites such a title line (`NoteTitleLine.Rewrite`, the same rule) to the new
 name, so it stays hidden after a rename; `NoteStore.Rename` (CLI) still leaves the bytes unchanged.
@@ -297,7 +299,7 @@ the outline is hidden, opening any note closes it). Same-titled appointments (or
 second click keeps it, no reload). It lists `DesktopState.AppointmentPage(title, day)` (`MeetingPrep.Related(...,
 max: null)` over the title and the union of the attendees of those appointments; `Sync`, `NoteTags()`, `List()`
 under `indexGate`; any failure gives `IndexUnreadable`, red `Can't read the related notes.`) as `note-button`s
-(title, full name in `title`, grey `.matches`) through `RequestOpen`; job 483: above Topics (right after the panel
+(shown title, full name in `title`, grey `.matches`) through `RequestOpen`; job 483: above Topics (right after the panel
 bar), when `AppointmentPageView.People` (`MeetingPeople.For` over those appointments, read before the index, so also
 set with `IndexUnreadable`) isn't empty, `section.appointment-people` (`h3` `People` labelling its `ul`) has one
 `li.meeting-person` each: `button.person-link.note-button.cut` (name through `OneLine`, also in `title`) and grey

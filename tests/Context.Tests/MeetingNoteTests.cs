@@ -252,7 +252,7 @@ public sealed class MeetingNoteTests : IDisposable
             Appointment late = new Appointment("Late", null, At(14, 23), At(15, 1), false);
             Assert.Equal("Meetings/Late/2026-11-14", MeetingNote.NameFor(late));
             Assert.Equal("2026-11-14 Late", MeetingNote.LegacyNameFor(late));
-            Assert.Equal("# 2026-11-14", MeetingNote.Format(late).Split('\n')[0]);
+            Assert.Equal("# Late 2026-11-14", MeetingNote.Format(late).Split('\n')[0]);
             Assert.Equal("- Time: 2026-11-14 23:00 to 2026-11-15 01:00", MeetingNote.Format(late).Split('\n')[5]);
         }
         finally
@@ -276,7 +276,7 @@ public sealed class MeetingNoteTests : IDisposable
         string text = MeetingNote.Format(appointment);
 
         Assert.Equal(
-            "# 2026-11-15\n\n#meeting\n\n- Title: Budget review\n- Time: 2026-11-15 14:00-15:30\n"
+            "# Budget review 2026-11-15\n\n#meeting\n\n- Title: Budget review\n- Time: 2026-11-15 14:00-15:30\n"
             + "- Location: Room 4\n- Attendees: @[Anna Schmidt], Bob [ext], Eve*, CON\n"
             + "\n## Notes\n\n## Decisions\n\n## Actions\n",
             text);
@@ -291,7 +291,7 @@ public sealed class MeetingNoteTests : IDisposable
         Appointment appointment = new Appointment(string.Empty, null, At(15, 9), At(15, 10), false);
 
         Assert.Equal(
-            "# 2026-11-15\n\n#meeting\n\n- Title: (no title)\n- Time: 2026-11-15 09:00-10:00\n- Attendees: none\n"
+            "# Meeting 2026-11-15\n\n#meeting\n\n- Title: (no title)\n- Time: 2026-11-15 09:00-10:00\n- Attendees: none\n"
             + "\n## Notes\n\n## Decisions\n\n## Actions\n",
             MeetingNote.Format(appointment));
         Assert.DoesNotContain("Location", MeetingNote.Format(new Appointment("x", string.Empty, At(15, 9), At(15, 10), false)));
@@ -329,7 +329,7 @@ public sealed class MeetingNoteTests : IDisposable
 
         Assert.Equal(
             [
-                "# 2026-11-15",
+                "# Evil # heading - item 2026-11-15",
                 string.Empty,
                 "#meeting",
                 string.Empty,
@@ -1054,7 +1054,7 @@ public sealed class MeetingNoteTests : IDisposable
         MeetingNote.Ensure(new NoteStore(root), Weekly(), topics: [topic]);
 
         Assert.Equal(
-            "# 2026-11-19\n\n#meeting\n\n- Title: Weekly\n- Time: 2026-11-19 09:00-09:30\n- Attendees: none\n"
+            "# Weekly 2026-11-19\n\n#meeting\n\n- Title: Weekly\n- Time: 2026-11-19 09:00-09:30\n- Attendees: none\n"
             + "\n## Notes\n\n## Decisions\n\n## Actions\n"
             + "\n## Topics\n\n- @[Anna]: Ask about Q4 (from [[people/Anna]])\n"
             + "\n## From last time\n\nFrom [[Meetings/Weekly/2026-11-12]]:\n\n- GLATER Send budget\n- LATER Book room\n",
@@ -1070,5 +1070,85 @@ public sealed class MeetingNoteTests : IDisposable
 
         Assert.Equal(MeetingNoteKind.Existing, MeetingNote.Ensure(new NoteStore(root), Weekly()).Kind);
         Assert.Equal(before, File.ReadAllBytes(NotePath("Meetings/Weekly/2026-11-19")));
+    }
+
+    // Job 1065 AC-5: exactly Meetings/<title>/<real date> shows as "<title> <date>", any other name as its last segment.
+    [Theory]
+    [InlineData("Meetings/Weekly sync/2026-11-15", "Weekly sync 2026-11-15")]
+    [InlineData("meetings/Weekly sync/2026-11-15", "Weekly sync 2026-11-15")]
+    [InlineData("Meetings/A/2028-02-29", "A 2028-02-29")]
+    [InlineData("Plan", "Plan")]
+    [InlineData("2026-11-15", "2026-11-15")]
+    [InlineData("2026-11-15 Weekly sync", "2026-11-15 Weekly sync")]
+    [InlineData("Work/2026-11-15", "2026-11-15")]
+    [InlineData("Work/A/2026-11-15", "2026-11-15")]
+    [InlineData("Meetings/2026-11-15", "2026-11-15")]
+    [InlineData("Meetings//2026-11-15", "2026-11-15")]
+    [InlineData("Meetings/A/B/2026-11-15", "2026-11-15")]
+    [InlineData("Meetings/A/2026-13-45", "2026-13-45")]
+    [InlineData("Meetings/A/2026-02-29", "2026-02-29")]
+    [InlineData("Meetings/A/٢٠٢٦-11-15", "٢٠٢٦-11-15")]
+    [InlineData("Meetings/A/Notes", "Notes")]
+    public void ShownTitle_MeetingNote_TitleAndDate_ElseLastSegment(string name, string expected)
+    {
+        Assert.Equal(expected, MeetingNote.ShownTitle(name));
+    }
+
+    // Job 1065 AC-1: a new note's heading is its title and date; its name stays Meetings/<title>/<date>.
+    [Fact]
+    public void Ensure_NewNote_HeadingIsTitleAndDate_NameUnchanged()
+    {
+        MeetingNoteResult result = MeetingNote.Ensure(new NoteStore(root), Weekly());
+
+        Assert.Equal((MeetingNoteKind.Created, "Meetings/Weekly/2026-11-19"), (result.Kind, result.Name));
+        Assert.Equal(MeetingNote.Format(Weekly()), Created());
+        Assert.StartsWith("# Weekly 2026-11-19\n\n#meeting\n", Created(), StringComparison.Ordinal);
+    }
+
+    // Job 1065 AC-1: with a meeting page in another case the heading has the page's spelling, like the note's name.
+    [Fact]
+    public void Ensure_PageInAnotherCase_HeadingHasThePagesSpelling()
+    {
+        WriteFile("Meetings.md", "# Meetings\n");
+        WriteFile(Path.Combine("Meetings", "WEEKLY.md"), "# WEEKLY\n");
+
+        MeetingNoteResult result = MeetingNote.Ensure(new NoteStore(root), Weekly());
+
+        Assert.Equal((MeetingNoteKind.Created, "Meetings/WEEKLY/2026-11-19"), (result.Kind, result.Name));
+        string text = File.ReadAllText(NotePath("Meetings/WEEKLY/2026-11-19"));
+        Assert.StartsWith("# " + MeetingNote.ShownTitle(result.Name) + "\n\n#meeting\n", text, StringComparison.Ordinal);
+    }
+
+    // Job 1065 AC-9: Ensure on an old note (heading "# <date>") and listing change no file; a link by name finds both an
+    // old and a new note.
+    [Fact]
+    public void OldNote_StaysByteForByte_LinksFindOldAndNew()
+    {
+        WriteWeekly("2026-11-19", "# 2026-11-19\n\nmine\n");
+        NoteStore notes = new NoteStore(root);
+        SortedDictionary<string, string> before = FileSnapshot.Take(root);
+
+        Assert.Equal(MeetingNoteKind.Existing, MeetingNote.Ensure(notes, Weekly()).Kind);
+        Assert.Contains("Meetings/Weekly/2026-11-19", notes.List().Select(n => n.Name));
+        Assert.Equal(before, FileSnapshot.Take(root));
+
+        Assert.Equal("Meetings/Planning/2026-11-15", MeetingNote.Ensure(notes, Meeting("Planning")).Name);
+        NameLookup names = new NameLookup(notes.List().Select(n => n.Name));
+        foreach (string name in new[] { "Meetings/Weekly/2026-11-19", "Meetings/Planning/2026-11-15" })
+        {
+            Assert.Equal(name, names.ResolveLink(name)?.Note);
+        }
+    }
+
+    // Job 1065: a heading is one line, so it can't push text into the note's body.
+    [Theory]
+    [InlineData("a\nb")]
+    [InlineData("a\rb")]
+    public void CreateChild_HeadingOfTwoLines_Throws(string heading)
+    {
+        WriteFile("Meetings.md", "# Meetings\n");
+
+        Assert.Throws<ArgumentException>(() => new NoteStore(root).CreateChild("Meetings", "A", string.Empty, heading));
+        Assert.Equal(["Meetings.md"], FileSnapshot.Take(root).Keys);
     }
 }

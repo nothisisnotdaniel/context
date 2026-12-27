@@ -56,7 +56,7 @@ public sealed class CallOfferTests : IDisposable
         cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("div.call-offer")), Wait);
         Assert.Contains("2026-10-29", cut.Find(".note-title").TextContent, StringComparison.Ordinal);
-        Assert.StartsWith("# 2026-10-29\n\n#meeting\n", File.ReadAllText(PathOf(NoteName)), StringComparison.Ordinal);
+        Assert.StartsWith("# Weekly sync 2026-10-29\n\n#meeting\n", File.ReadAllText(PathOf(NoteName)), StringComparison.Ordinal);
         Assert.NotEmpty(js.Calls("ContextEditor.mount"));
     }
 

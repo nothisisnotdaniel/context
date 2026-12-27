@@ -483,4 +483,21 @@ public sealed class RenameLinkActionsTests : IDisposable
         Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine([data.Root, .. relative.Split('/')])));
 
     private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+
+    // Job 1065 AC-7: renaming a meeting note rewrites its title line, new or old form, and the links to it.
+    [Theory]
+    [InlineData("# Weekly sync 2026-10-29\n\nText\n", "# Weekly sync 2026-10-30\n\nText\n")]
+    [InlineData("# 2026-10-29\n\nText\n", "# 2026-10-30\n\nText\n")]
+    public async Task RenameNote_MeetingNote_TitleLineFollows(string text, string expected)
+    {
+        data.WriteMeeting("Weekly sync", "2026-10-29", text);
+        data.WriteNote("Plan", "[[Meetings/Weekly sync/2026-10-29]]\n");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.RenameNote("Meetings/Weekly sync/2026-10-29", "2026-10-30", new Confirmation());
+
+        Assert.Equal((ActionKind.Done, "Meetings/Weekly sync/2026-10-30"), (result.Kind, result.Name));
+        Assert.Equal(expected, Read("Meetings/Weekly sync/2026-10-30.md"));
+        Assert.Equal("[[Meetings/Weekly sync/2026-10-30]]\n", Read("Plan.md"));
+    }
 }

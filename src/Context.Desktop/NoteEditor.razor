@@ -326,10 +326,11 @@
     private string DisplayName => DesktopText.NoteName(Name);
 
     /// <summary>
-    /// The title text: only the page's own name (the part of <see cref="Name"/> after its last <c>/</c>), cleaned like
-    /// <see cref="DisplayName"/>. The breadcrumb above shows the ancestors, and the full name stays in the tooltip.
+    /// The title text: only the page's own name (the part of <see cref="Name"/> after its last <c>/</c>), for a meeting
+    /// note its title and date (<see cref="MeetingNote.ShownTitle"/>, job 1065), cleaned like <see cref="DisplayName"/>.
+    /// The breadcrumb above shows the ancestors, and the full name stays in the tooltip.
     /// </summary>
-    private string ShownTitle => DesktopText.NoteName(Name[(Name.LastIndexOf('/') + 1)..]);
+    private string ShownTitle => DesktopText.NoteName(MeetingNote.ShownTitle(Name));
 
     /// <summary>
     /// Job 697: the date shown under the title, from <see cref="Name"/> only: the day of a daily note (a top-level

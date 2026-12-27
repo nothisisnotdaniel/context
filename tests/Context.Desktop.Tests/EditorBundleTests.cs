@@ -774,6 +774,15 @@ public sealed class EditorBundleTests : IClassFixture<EditorBundle>
     [InlineData("# Anna\n", "people/Ann", "", "# Anna\n")]
     [InlineData("\n# Ideas\n", "Ideas", "", "\n# Ideas\n")]
     [InlineData("", "Ideas", "", "")]
+    // Job 1065 AC-6: a meeting note's title line is "# <title> <date>" or the old "# <date>"; the check is ShownTitle's.
+    [InlineData("# Weekly sync 2026-11-15\n\nText\n", "Meetings/Weekly sync/2026-11-15", "# Weekly sync 2026-11-15\n\n", "Text\n")]
+    [InlineData("# weekly SYNC 2026-11-15\nText\n", "meetings/Weekly sync/2026-11-15", "# weekly SYNC 2026-11-15\n", "Text\n")]
+    [InlineData("# 2026-11-15\n\nText\n", "Meetings/Weekly sync/2026-11-15", "# 2026-11-15\n\n", "Text\n")]
+    [InlineData("# A 2028-02-29\n", "Meetings/A/2028-02-29", "# A 2028-02-29\n", "")]
+    [InlineData("# Planning 2026-11-15\n", "Meetings/Weekly sync/2026-11-15", "", "# Planning 2026-11-15\n")]
+    [InlineData("# A 2026-02-29\n", "Meetings/A/2026-02-29", "", "# A 2026-02-29\n")]
+    [InlineData("# A 2026-11-15\n", "Work/A/2026-11-15", "", "# A 2026-11-15\n")]
+    [InlineData("# B 2026-11-15\n", "Meetings/A/B/2026-11-15", "", "# B 2026-11-15\n")]
     public void SplitTitle_HidesOnlyAMatchingFirstLine(string markdown, string name, string head, string body)
     {
         using JsonDocument split = JsonDocument.Parse(SplitTitle(markdown, name));

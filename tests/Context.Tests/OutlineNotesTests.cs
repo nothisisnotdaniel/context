@@ -156,4 +156,15 @@ public sealed class OutlineNotesTests : IDisposable
         Assert.Equal(["A"], store.Change(list => OutlineNotes.Add(list, "A")));
         Assert.Equal(["A"], store.Read());
     }
+
+    // Job 1065 AC-7: a meeting note with nothing but its title line, new or old, is empty.
+    [Theory]
+    [InlineData("# Weekly 2026-11-15\n", true)]
+    [InlineData("# 2026-11-15\n\n", true)]
+    [InlineData("# Planning 2026-11-15\n", false)]
+    [InlineData("# Weekly 2026-11-15\n\nText\n", false)]
+    public void IsBodyEmpty_MeetingNote(string text, bool empty)
+    {
+        Assert.Equal(empty, OutlineNotes.IsBodyEmpty(text, "Meetings/Weekly/2026-11-15"));
+    }
 }

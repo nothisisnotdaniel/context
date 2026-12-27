@@ -327,8 +327,8 @@ heading `Decisions` (with a tag `Decisions: #tag`) and the icon-only `Close` x o
 (`DecisionsView.Build` under `indexGate`, never throws): per decision a grey `span.date`, `span.decision-number`
 (a button `Decision 1234`, or `Decision ab12-1234` for another prefix or a clash alias, that opens the note at the
 decision through `OnOpenDecision`, or grey `unnumbered`), a
-`note-button` with the note's title (last segment, through `NoteName`; full name in `title`; opens at the top
-through `OnOpen`), grey `span.people` (only with people), `span.text` with the headline in a button (jumps like the
+`note-button` with the note's title (`MeetingNote.ShownTitle`, through `NoteName`; full name in `title`; opens at the
+top through `OnOpen`), grey `span.people` (only with people), `span.text` with the headline in a button (jumps like the
 number; an unnumbered row opens the note at the top) and `button.decision-expand` (`aria-expanded`, `Show full
 text` / `Hide full text`) that shows `p.decision-full` (each line through `OneLine`, `white-space: pre-wrap`); job
 349: `button.decision-copy` (`Copy`, `aria-label` `Copy reference to Decision <label>`) copies `#!d<label>` through
@@ -529,10 +529,12 @@ first.`; else `ShareDialog` (wraps `ConfirmDialog` through its `ChildContent`; t
 passed on, `OnChoose` carries a `Choice`: the format and whether to leave out `#private` lines): `Share <name>?`,
 the format buttons `HTML page` (pressed) and `PDF` (only when `DesktopActions.CanSharePdf`), the checkbox
 `Leave out lines tagged #private` (checked), `Choose file…` / `Cancel`, Esc cancels. Choose file calls
-`SaveShareFile("<leaf>.html")`; a cancelled save dialog shows nothing, else `ShareNote`'s text in the main status line
-(accent Done, red otherwise).
+`SaveShareFile("<shown title>.html")`; a cancelled save dialog shows nothing, else `ShareNote`'s text in the main status
+line (accent Done, red otherwise). Job 1065: the page's `<title>` is the note's shown title (`MeetingNote.ShownTitle`),
+and a meeting note's title line is written as `# <title> <date>` in the copy (`NoteTitleLine.WithShownTitle`), an old
+`# <date>` too; the note file stays as it is.
 
-**As PDF (#339):** Choose file calls `IFileDialog.SavePdfFile("<leaf>.pdf")` (adds `.pdf`), then
+**As PDF (#339):** Choose file calls `IFileDialog.SavePdfFile("<shown title>.pdf")` (adds `.pdf`), then
 `DesktopActions.SharePdf(name, path, leaveOutPrivate)`: the checks, texts and page of `ShareNote` (`BuildShare`), then
 `NoteHtml.ForPdf(html)`, the renderer and `NoteStore.WritePlainCopyBytes` (a temp file next to the target, then a move
 that never overwrites). It says `Shared <name> as PDF: <path>` with the same ending for left-out images, or in red
@@ -563,11 +565,12 @@ sidebar is expanded or collapsed: the left toggle, then `ActivityStrip.razor` wi
 stacked vertically as 42px rounded-square buttons (`border-radius: 8px`; the 24px sidebar toggles use `6px`) with 26px icons and a `2px solid var(--accent-strong)` focus ring. The strip column is 56px wide, the left toggle logo 30px. Only while
 the left sidebar is collapsed (`Collapsed`), `ul.strip-pinned` (`aria-label="Pinned notes"`) follows with one
 `button.strip-pin` per pinned row (`PinnedRows.Select`, the same rows as `NotesPanel`'s pinned list): `title` and
-`aria-label` the shown title (`DesktopText.NoteName`, ` (locked)` for a sensitive note), the visible text its first
-text element upper-cased, `aria-current="page"` for the open note; a click opens the note through `OnOpen`
-(`Main.RequestOpen`) and the sidebar stays collapsed. While expanded the pinned notes show only in the panel. Search
-moved to the top bar in job 218 (`NotesPanel.OnSearch` stays for saved searches). `NotesPanel` has no bar, no logo
-and no visible "Notes" heading; the list `ul.note-list.recent-notes` carries `aria-label="Recent notes"` (job 240).
+`aria-label` the shown title (`MeetingNote.ShownTitle` through `DesktopText.NoteName`, ` (locked)` for a sensitive
+note), the visible text its first text element upper-cased, `aria-current="page"` for the open note; a click opens the
+note through `OnOpen` (`Main.RequestOpen`) and the sidebar stays collapsed. While expanded the pinned notes show only in
+the panel. Search moved to the top bar in job 218 (`NotesPanel.OnSearch` stays for saved searches). `NotesPanel` has no
+bar, no logo and no visible "Notes" heading; the list `ul.note-list.recent-notes` carries `aria-label="Recent notes"`
+(job 240).
 Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, only with entries; `DesktopSnapshot.SavedSearches`) has per entry `button.saved-search` (name through `OneLine`, cut, `title` the query; `OnSearch(query)`) and `button.saved-search-remove` (`×`, `aria-label`/`title` `Remove <name>`; `Actions.RemoveSavedSearch`, result in grey/red `p.saved-search-result`); `SavedSearchesUnreadable` shows red `Can't read saved searches.` instead. Job 696: each section with something to show (Saved searches, Pinned, and Recent whenever there are notes; `No notes yet` has none) starts with `h2.section-head`, the small grey h2 label, whose only child is `button.section-fold` (`type="button"`, the label after an `aria-hidden` chevron svg that CSS turns while folded, `aria-expanded`, `aria-controls` its body: `ul#sidebar-saved-searches`, `ul#sidebar-pinned`, or `div#sidebar-recent` holding the list or `p.recent-empty`). A click (or Enter/Space on the native button) toggles that body's `hidden` (it stays mounted, so the strip's pinned icons don't change) and saves the full folded set through `Actions.SetSidebarFolds`; a toggle made while a save runs is saved right after it. A new `NotesPanel` reads `State.SidebarFolds()` once in `OnInitializedAsync`; until then every section is open, and a toggle made before it loads wins. Each `button.saved-search` and note `button.name` starts with one decorative `svg.row-icon` (`aria-hidden`, `focusable="false"`, `currentColor`, no title or id: a magnifier, a page, or a lock for a sensitive note), then the label in `span.row-label` (cut with an ellipsis); the rows are `display: flex` with the icon in `--grey`. **Placeholders:** a box's placeholder says only what it is for (`New todo`, `Capture to inbox`), never a `Return to …` hint; Return still submits and there are no submit buttons.
 
 ## Tidy layout

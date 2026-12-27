@@ -53,4 +53,32 @@ public sealed class NoteTitleLineTests
     {
         Assert.Equal(expected, NoteTitleLine.Rewrite(text, "Meetings/Meeting 1", "Meetings/Kickoff"));
     }
+
+    // Job 1065 AC-7: a meeting note's shown title becomes the new name's shown title (its last segment when the new
+    // name is no date); "# <date>" follows the last segment as before; another heading stays.
+    [Theory]
+    [InlineData("# Weekly 2026-11-15\r\nx\n", "Meetings/Weekly/2026-11-16", "# Weekly 2026-11-16\r\nx\n")]
+    [InlineData("# weekly 2026-11-15\n", "Meetings/Planning/2026-11-15", "# Planning 2026-11-15\n")]
+    [InlineData("# Weekly 2026-11-15\n", "Meetings/Weekly/Kickoff", "# Kickoff\n")]
+    [InlineData("# 2026-11-15\n", "Meetings/Weekly/2026-11-16", "# 2026-11-16\n")]
+    [InlineData("# Meetings/Weekly/2026-11-15\n", "Meetings/Weekly/2026-11-16", "# Meetings/Weekly/2026-11-16\n")]
+    [InlineData("# Planning 2026-11-15\n", "Meetings/Weekly/2026-11-16", "# Planning 2026-11-15\n")]
+    public void Rewrite_MeetingNote_ShownTitle(string text, string newName, string expected)
+    {
+        Assert.Equal(expected, NoteTitleLine.Rewrite(text, "Meetings/Weekly/2026-11-15", newName));
+    }
+
+    // Job 1065 AC-8: the copy that leaves the app names a meeting note by its shown title; everything else stays.
+    [Theory]
+    [InlineData("\uFEFF# 2026-11-15\r\nx\n", "Meetings/Weekly/2026-11-15", "\uFEFF# Weekly 2026-11-15\r\nx\n")]
+    [InlineData("# Meetings/Weekly/2026-11-15", "Meetings/Weekly/2026-11-15", "# Weekly 2026-11-15")]
+    [InlineData("# Weekly 2026-11-15\n", "Meetings/Weekly/2026-11-15", "# Weekly 2026-11-15\n")]
+    [InlineData("# Other\n", "Meetings/Weekly/2026-11-15", "# Other\n")]
+    [InlineData("", "Meetings/Weekly/2026-11-15", "")]
+    [InlineData("# 2026-11-15\n", "Work/2026-11-15", "# 2026-11-15\n")]
+    [InlineData("# work/plan\n", "Work/Plan", "# work/plan\n")]
+    public void WithShownTitle_OnlyMeetingNotesTitleLine(string text, string name, string expected)
+    {
+        Assert.Equal(expected, NoteTitleLine.WithShownTitle(text, name));
+    }
 }
