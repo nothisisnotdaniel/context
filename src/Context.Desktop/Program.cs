@@ -351,6 +351,7 @@ internal static class Program
             DesktopActions actions = new DesktopActions(
                 notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,
                 notifier, ScreenCapture(folder), new ShellUrlLauncher(), pdfRenderer);
+            actions.Changelog = ShippedChangelog.Of(typeof(ShippedChangelog).Assembly);
             GraphData started = new GraphData(state, actions);
 
             // Job 634: a licence in the old licence item moves to the Context Pro item once, before the app shows, so
@@ -382,7 +383,8 @@ internal static class Program
             // whose time passed while the app was closed shows at start), then on their own timer, half an interval after
             // the briefing timer so the two rarely meet (a call refused as busy is retried on the next tick). Between
             // them, once at start only, today's daily note is made sure of (created when missing) and offered to Main,
-            // which opens it while nothing else is shown; then (job 1005) the On this day banner is offered when its
+            // which opens it while nothing else is shown (job 1062: at a new release's first start its changelog note is
+            // written too and offered instead); then (job 1005) the On this day banner is offered when its
             // setting asks for it (its last-shown day is the only write). Job 1004: flagged Inbox mail (opt-in) is
             // added to the inbox last at start, then on its own timer (it does nothing while the setting or Outlook
             // is off).

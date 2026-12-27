@@ -130,7 +130,11 @@ the strong-name signing, the hang timeout or a timing test.
 - **The version changed before the release:** the entries are already collected, so `collect` with the new version finds
   nothing and exits 1. Rename the `## X.Y.Z` heading of the unreleased version in `CHANGELOG.md` by hand first, then
   collect any entries that wait, commit, and change the pull request's title; the edit runs the check again.
-- The release workflow does not read or commit any of this. `ChangelogScriptTests.cs` runs the script in temp folders.
+- **In the app:** (job 1062) the desktop build embeds `CHANGELOG.md` and shows a new version's section as a note at its
+  first start, so collect before the release: a version without a section shows nothing (see
+  [changelog-notes.md](changelog-notes.md)).
+- The release workflow itself does not read or commit any of this. `ChangelogScriptTests.cs` runs the script in temp
+  folders.
 
 ## Release
 

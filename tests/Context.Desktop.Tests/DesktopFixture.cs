@@ -60,6 +60,9 @@ internal sealed class DesktopFixture : IDisposable
     /// <summary>The UTC clock of the state and the feed; tests may change it.</summary>
     public DateTime UtcNow { get; set; } = new(2026, 10, 29, 9, 0, 0, DateTimeKind.Utc);
 
+    /// <summary>The changelog the app ships (job 1062); none by default. Set it before the state is created.</summary>
+    public ShippedChangelog? Changelog { get; set; }
+
     /// <summary>The local clock of the actions (the time stamp of a capture); tests may change it.</summary>
     public DateTime LocalNow { get; set; } = new(2026, 10, 29, 10, 5, 0, DateTimeKind.Local);
 
@@ -488,7 +491,10 @@ internal sealed class DesktopFixture : IDisposable
         };
         Actions = new DesktopActions(
             Notes, Todos, State, Launcher, link, feed, () => LocalNow, new CalendarStore(Root, Zone),
-            ActionsNotifier ?? Notifier, ScreenCapture, UrlLauncher, PdfRenderer);
+            ActionsNotifier ?? Notifier, ScreenCapture, UrlLauncher, PdfRenderer)
+        {
+            Changelog = Changelog,
+        };
         Bunit.Services.AddSingleton(State);
         Bunit.Services.AddSingleton(Actions);
         Bunit.Services.AddTransient<EditorInterop>();

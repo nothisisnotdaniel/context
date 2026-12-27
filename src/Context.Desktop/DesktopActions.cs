@@ -571,6 +571,12 @@ internal sealed class DesktopActions
     private readonly HashSet<(string Title, DateTime Start)> notifiedCalls = [];
     private int callOffered;
 
+    /// <summary>
+    /// The changelog this build ships (job 1062), set once by <c>Program.cs</c> before the first call; <c>null</c> (the
+    /// default) writes no changelog notes.
+    /// </summary>
+    public ShippedChangelog? Changelog { get; set; }
+
     public DesktopActions(
         NoteStore notes,
         TodoStore todos,
@@ -1758,22 +1764,34 @@ internal sealed class DesktopActions
     /// first automatic writes): makes sure today's daily note exists like <see cref="OpenDailyNote()"/> (the day from
     /// the injected local clock; an existing plain or sensitive note is left as it is, no key-store call) and then
     /// offers it through <see cref="DesktopState.OfferStartNote"/>, for <c>Main</c> to open while nothing else is
-    /// shown. A failed or refused write offers nothing. The state is refreshed after the offer, so <c>Main</c> sees it
-    /// also when nothing was written. Never throws and never asks anything.
+    /// shown. A failed or refused write offers nothing. The first start of a new release (<see cref="Changelog"/>) also
+    /// writes its changelog notes, after today's note and whether or not that worked, and offers the newest of them
+    /// instead (<see cref="DesktopState.OfferChangelogNote"/>); the result is still today's note's. The state is
+    /// refreshed after the offer, so <c>Main</c> sees it also when nothing was written. Never throws and never asks
+    /// anything.
     /// </summary>
     public async Task<ActionResult> AutoOpenToday()
     {
+        bool changelogOffered = false;
         ActionResult result = await Run(() =>
         {
             ActionResult daily = OpenDailyNoteNow(DateOnly.FromDateTime(localNow()));
-            if (daily.Kind == ActionKind.Done)
+            if (WriteChangelogNotes() is { } changelog)
+            {
+                state.OfferChangelogNote(changelog);
+                changelogOffered = true;
+            }
+            else if (daily.Kind == ActionKind.Done)
             {
                 state.OfferStartNote(daily.Text);
             }
 
             return daily;
         });
-        if (result.Kind == ActionKind.Done && result.Reason == ActionReason.Unchanged)
+
+        // Run refreshed only when today's note was created.
+        bool refreshed = result.Kind == ActionKind.Done && result.Reason != ActionReason.Unchanged;
+        if (!refreshed && (result.Kind == ActionKind.Done || changelogOffered))
         {
             try
             {
@@ -5092,6 +5110,53 @@ internal sealed class DesktopActions
         {
             return Failed(ActionReason.WriteFailed, DailyNoteFailedText(DailyNote.NameFor(day)));
         }
+    }
+
+    // Job 1062: the changelog notes of the versions since the last seen one. The last seen version is saved before any
+    // note, so a deleted note never comes back; without that write nothing is written. A note that can't be written is
+    // skipped. Gives the newest version's note, or null when there is none to open. Never throws.
+    private string? WriteChangelogNotes()
+    {
+        if (Changelog is not { Version: { } running } shipped)
+        {
+            return null;
+        }
+
+        IReadOnlyList<ChangelogSection> unseen;
+        try
+        {
+            Version? lastSeen = settings.ReadChangelogSeen();
+            if (lastSeen is not null && lastSeen >= running)
+            {
+                return null;
+            }
+
+            unseen = ChangelogNotes.Unseen(shipped.Text, lastSeen, running);
+            settings.MarkChangelogSeen(running);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+
+        string? newest = null;
+        foreach (ChangelogSection section in unseen)
+        {
+            try
+            {
+                ChangelogNoteResult result = ChangelogNotes.Ensure(notes, section);
+                if (result.Kind != ChangelogNoteKind.Sensitive)
+                {
+                    newest = result.Name;
+                }
+            }
+            catch (Exception)
+            {
+                // The other versions' notes are still written.
+            }
+        }
+
+        return newest;
     }
 
     private ActionResult OpenBriefingNow()

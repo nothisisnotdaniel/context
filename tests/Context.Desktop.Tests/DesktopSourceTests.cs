@@ -27,10 +27,11 @@ public sealed class DesktopSourceTests
     // 662: LogseqImport.ImportGraph. 691: NoteAttachments.DeleteUnused. 1004: SettingsStore.SaveFlaggedMail
     // (FlaggedMailIds.Save is matched by Save). 1005: SettingsStore.SaveOnThisDayBanner and
     // MarkOnThisDayShown (components reach the first only as Actions.SaveOnThisDayBanner(, which is let through).
+    // 1062: SettingsStore.MarkChangelogSeen (ChangelogNotes.Ensure is matched by Ensure).
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -2381,6 +2382,58 @@ public sealed class DesktopSourceTests
             .ToList();
 
         Assert.Equal([ActionsFile], found);
+    }
+
+    // 1062 AC-10: the command line and the MCP server write no changelog notes: src/Context names neither write; in the
+    // desktop app only DesktopActions.cs calls them, and only it offers the note.
+    [Theory]
+    [InlineData(@"\bChangelogNotes\s*\.\s*Ensure\s*\(")]
+    [InlineData(@"\.\s*MarkChangelogSeen\s*\(")]
+    [InlineData(@"\.\s*OfferChangelogNote\s*\(")]
+    public void Sources_WriteChangelogNotesOnlyInDesktopActions(string pattern)
+    {
+        string root = RepoFiles.Root();
+        Regex call = new Regex(pattern, RegexOptions.CultureInvariant);
+        List<string> found = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
+            .Where(f => call.IsMatch(File.ReadAllText(Path.Combine(root, f))))
+            .ToList();
+
+        Assert.Equal([ActionsFile], found);
+        Assert.DoesNotContain(
+            RepoFiles.Sources(root, "src/Context", ".cs"),
+            f => Regex.IsMatch(File.ReadAllText(Path.Combine(root, f)), "ChangelogNotes|MarkChangelogSeen"));
+    }
+
+    // 1062 AC-4: the release marker comes only from a passed Version, so a plain build or dotnet run has none (build.md
+    // of the job shows the evaluated items). Program.cs hands the shipped changelog to the actions.
+    [Fact]
+    public void DesktopProject_ReleaseVersionOnlyFromAPassedVersion()
+    {
+        string root = RepoFiles.Root();
+        string project = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "Context.Desktop.csproj"));
+
+        Assert.Contains("<ReleaseVersion>$(Version)</ReleaseVersion>", project, StringComparison.Ordinal);
+        Assert.Contains(
+            "<AssemblyMetadata Include=\"ReleaseVersion\" Value=\"$(ReleaseVersion)\" Condition=\"'$(ReleaseVersion)' != ''\" />",
+            project,
+            StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"<Version(Prefix)?>", project);
+        Assert.DoesNotMatch(@"<Version(Prefix)?>", File.ReadAllText(Path.Combine(root, "Directory.Build.props")));
+        Assert.Contains(
+            "actions.Changelog = ShippedChangelog.Of(typeof(ShippedChangelog).Assembly)",
+            File.ReadAllText(Path.Combine(root, ProgramFile)),
+            StringComparison.Ordinal);
+    }
+
+    // 1062 AC-11: the assembly holds the repo's CHANGELOG.md exactly when there is one, with the same text.
+    [Fact]
+    public void DesktopAssembly_EmbedsTheRepoChangelog()
+    {
+        string path = Path.Combine(RepoFiles.Root(), "CHANGELOG.md");
+        System.Reflection.Assembly assembly = typeof(ShippedChangelog).Assembly;
+
+        Assert.Equal(File.Exists(path), assembly.GetManifestResourceNames().Contains(ShippedChangelog.ResourceName));
+        Assert.Equal(File.Exists(path) ? File.ReadAllText(path) : string.Empty, ShippedChangelog.Of(assembly).Text);
     }
 
     // 178 AC-11: MarkNotified is defined in TodoStore.cs and called only in DesktopActions.cs (tests are not checked).

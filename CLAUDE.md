@@ -95,7 +95,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   `DeleteUnused` (`NoteAttachments`), `ClearCache`, `Capture` (`Inbox.Capture`), `MarkNotified` (named only in `TodoStore.cs` and
   `DesktopActions.cs`), `SetActive`, `SetPriority` (the todo's status and priority), `Snooze` (`InboxTriage.Snooze`;
   `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure`
-  (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note history (`Keep`, `RemoveHistory`,
+  (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`, `ChangelogNotes.Ensure`), `MarkChangelogSeen`
+  (`SettingsStore`), the note history (`Keep`, `RemoveHistory`,
   `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText`
   (`CreateNoteFromTemplate`), `ImportGraph`
   (`LogseqImport`), `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
@@ -234,6 +235,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     Outlook reads.
   - [docs/on-this-day.md](docs/on-this-day.md): the On this day banner, its matching rule, setting, top-bar button
     and page.
+  - [docs/changelog-notes.md](docs/changelog-notes.md): the changelog notes at a new release's first start.
   - [docs/testing.md](docs/testing.md): the test projects, their helpers and the full wait rules.
   - [docs/decisions/](docs/decisions/): one record per grilled backlog item with the lasting decisions from its
     grill (`NNN-slug.md`); a spec builds on them, and the job that ships the item marks its record done.

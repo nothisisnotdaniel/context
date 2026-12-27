@@ -309,8 +309,11 @@ internal sealed record OnThisDaySetting
 /// <summary>
 /// <c>&lt;root&gt;/settings.json</c>: <c>{"savedSearches":[{"name":"…","query":"…"}]</c>, <c>"outlook":{"enabled":true|false}</c>, <c>"mailDigest":{"enabled":true|false}</c>, <c>"paste":{"fetchTitles":true|false}</c>, <c>"calls":{"notify":true|false}</c>,
 /// <c>"onThisDay":{"banner":"off"|"daily"|"always","lastShown":"yyyy-MM-dd"}</c> and
-/// <c>"boards":[{"tag":"…","columns":["…"]}]</c> (read only, see <see cref="ReadBoards"/>); job 992 adds <c>"devOps":{"enabled":true|false,"url":"…"}</c> (<see cref="ReadDevOps"/>, never the token). Read through <see cref="BoundedFile"/>; written as UTF-8 without BOM through a temp file and a move,
-/// keeping every other property (an older <c>dayEnd</c> property is never read and stays as it is).
+/// <c>"boards":[{"tag":"…","columns":["…"]}]</c> (read only, see <see cref="ReadBoards"/>); job 992 adds
+/// <c>"devOps":{"enabled":true|false,"url":"…"}</c> (<see cref="ReadDevOps"/>, never the token); job 1062 adds
+/// <c>"changelog":{"lastSeen":"X.Y.Z"}</c> (<see cref="ReadChangelogSeen"/>). Read through <see cref="BoundedFile"/>;
+/// written as UTF-8 without BOM through a temp file and a move, keeping every other property (an older <c>dayEnd</c>
+/// property is never read and stays as it is).
 /// </summary>
 internal sealed class SettingsStore
 {
@@ -353,6 +356,8 @@ internal sealed class SettingsStore
     private const string LastShownKey = "lastShown";
     private const string DevOpsKey = "devOps";
     private const string UrlKey = "url";
+    private const string ChangelogKey = "changelog";
+    private const string LastSeenKey = "lastSeen";
 
     /// <summary>The longest screenshot folder path.</summary>
     public const int MaxScreenshotFolderLength = 1024;
@@ -584,6 +589,35 @@ internal sealed class SettingsStore
         JsonObject document = ReadRoot();
         SavedSearchesOf(document);
         OnThisDaySection(document)[LastShownKey] = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Write(document);
+    }
+
+    /// <summary>
+    /// The version whose changelog the desktop app showed last (job 1062): <c>"changelog":{"lastSeen":"X.Y.Z"}</c>, or
+    /// <c>null</c> when it is missing or no plain version. Throws <see cref="SettingsStoreException"/> only when the
+    /// file itself can't be read or isn't a JSON object.
+    /// </summary>
+    public Version? ReadChangelogSeen() =>
+        ReadRoot().TryGetPropertyValue(ChangelogKey, out JsonNode? node) && node is JsonObject section
+            && section.TryGetPropertyValue(LastSeenKey, out JsonNode? seen)
+            ? ChangelogNotes.ParseVersion(StringOf(seen))
+            : null;
+
+    /// <summary>
+    /// Writes <c>"lastSeen":"X.Y.Z"</c> (<paramref name="version"/>) into <c>changelog</c>, keeping every other property,
+    /// creating the root folder if needed. Throws like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void MarkChangelogSeen(Version version)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        if (!document.TryGetPropertyValue(ChangelogKey, out JsonNode? node) || node is not JsonObject section)
+        {
+            section = new JsonObject();
+            document[ChangelogKey] = section;
+        }
+
+        section[LastSeenKey] = version.ToString(3);
         Write(document);
     }
 
