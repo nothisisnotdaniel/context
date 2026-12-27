@@ -601,7 +601,12 @@ element in a scrolling panel needs a positioned ancestor inside that panel, else
 makes it taller than the window: `.current-region` is `position: relative` for that (the panels' `.visually-hidden`
 lines). `.note-editor` is `position: relative` too, because the editor's pickers subtract their `offsetParent`'s box
 but not its scroll, so that box has to scroll with the note. Neither gets a `z-index`, so the top bar's popovers stay
-above them.
+above them. The middle region cuts off what is past its side edges, so the three pickers (decision, todo move, note
+link) stay inside it: `view.js`'s `placePicker` limits their width to the region's and takes their `left` from
+`pickerLeft` (`region.js`), the caret's place or as far left of it as the picker needs. A popover of the top bar needs
+a height limit of its own, because nothing below the window's edge can be scrolled to: `.page-menu` (More actions) and
+`ul.search-pop-hits` end above the status bar in the smallest window (480x360, also with the Windows caption height)
+and scroll by themselves.
 
 **Windows title bar (job 583):** on Windows the page reaches into the title bar and only the system's caption
 buttons (minimise, maximise, close) stay, in Windows' tall title bar (48 DIPs) so their middle lines up with the

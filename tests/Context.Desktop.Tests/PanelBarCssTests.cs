@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 namespace Context.Tests;
 
 // 228 AC-5: the selected tag's heading cuts with an ellipsis next to buttons that keep their size, and the hidden
-// row-count line has its rule. 1076: the window itself never scrolls, only the panels do.
+// row-count line has its rule. 1076: the window itself never scrolls, only the panels, More actions and the
+// search hits do.
 public sealed class PanelBarCssTests
 {
     // The declarations of the rule whose selector list ends with selector at the start of a line.
@@ -14,8 +15,9 @@ public sealed class PanelBarCssTests
         return match.Groups[1].Value;
     }
 
+    // With LF line endings on every checkout, so a selector list over two lines is found.
     private static string Css() =>
-        File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css"));
+        File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "wwwroot", "app.css")).ReplaceLineEndings("\n");
 
     [Fact]
     public void Cut_HidesOverflowWithAnEllipsisOnOneLine()
@@ -103,6 +105,23 @@ public sealed class PanelBarCssTests
         Assert.Equal("auto", Value(panel, "overflow-y"));
         Assert.DoesNotContain(Declarations(Css()), rule => rule.Property.StartsWith("overscroll-behavior", StringComparison.Ordinal)
             && Regex.IsMatch(Subject(rule.Selector), Regex.Escape(panel) + @"(?![\w-])"));
+    }
+
+    // AC-9: More actions ends above the status bar in the smallest window and scrolls by itself, since the window can't.
+    [Fact]
+    public void PageMenu_FitsTheWindowAndScrolls()
+    {
+        Assert.Equal("border-box", Value(".page-menu", "box-sizing"));
+        Assert.Equal("auto", Value(".page-menu", "overflow-y"));
+        Assert.Equal("calc(100vh - 84px - var(--status-bar-height))", Value(".page-menu", "max-height"));
+    }
+
+    // AC-10: the search popover's hits leave room for the top bar, the count, the "more" line and the status bar.
+    [Fact]
+    public void SearchHits_LeaveRoomForTheStatusBar()
+    {
+        Assert.Equal("auto", Value("ul.search-pop-hits", "overflow-y"));
+        Assert.Equal("calc(100vh - 200px)", Value("ul.search-pop-hits", "max-height"));
     }
 
     // The value the last rule with exactly this selector gives the property, or null when none sets it.

@@ -1957,7 +1957,7 @@ ul.on-this-day-all button:focus-visible {
 ul.search-pop-hits {
     list-style: none;
     margin: 4px 0 0;
-    max-height: calc(100vh - 160px);
+    max-height: calc(100vh - 200px);
     max-width: min(560px, calc(100vw - 48px));
     overflow-y: auto;
     padding: 0;
@@ -2100,15 +2100,20 @@ ul.search-pop-hits .line {
 }
 
 /* More actions: the shown page's actions as a menu under the three dots, anchored to the right edge. */
+/* 1076: the window can't scroll, so a long menu in a low window ends above the status bar and scrolls by itself. 84px:
+   the wrapped top bar beside the Windows caption buttons ends at 76px, and a gap. */
 .page-menu {
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 6px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
+    max-height: calc(100vh - 84px - var(--status-bar-height));
     max-width: calc(100vw - 48px);
     min-width: 200px;
+    overflow-y: auto;
     padding: 4px;
     position: absolute;
     right: 8px;
