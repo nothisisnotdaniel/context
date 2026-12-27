@@ -30,7 +30,7 @@ internal interface IFileDialog
 
     /// <summary>
     /// Asks where to save a shared note's PDF called <paramref name="suggestedName"/> (<c>Title.pdf</c>, #339); a chosen
-    /// name without an extension gets <c>.pdf</c>.
+    /// name that doesn't end in <c>.pdf</c> gets it added.
     /// </summary>
     public string? SavePdfFile(string suggestedName);
 

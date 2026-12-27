@@ -150,13 +150,13 @@ Every factory agent reads this file before working on Context. Keep it short and
   **Web links:** `IUrlLauncher.Open(Uri)` is a launcher of its own, never `INoteLauncher`; `ShellUrlLauncher`
   (`Process.Start` with `UseShellExecute = true`, `FileName = uri.AbsoluteUri`, no arguments) is the last
   `DesktopActions` constructor argument but one from `Program.cs` (the `IPdfRenderer` is last), and only
-  `DesktopActions.OpenWebLink(href)` calls it (never writes or refreshes): `WebLink.TryParse` (1 to 2048 chars, no whitespace, control or invisible char, scheme `http`, `https` or
-  `mailto` (any case), http(s) with `//`, a host and no userinfo, `Uri.TryCreate` absolute) gives Done, else Refused
-  `Can't open this link.` (Failed with the same text when the launcher throws); an `outlook:<EntryID>` href
-  (`FlaggedMailLine.TryParseLink`, job 1004) goes to `DesktopState.OpenMailById`, never the launcher; `Main.OpenWebLink` shows it as a red
-  status line. It is the one file exempt from the calendar-link-text rule (it reads only the checked web link's
-  `AbsoluteUri`); no test references `ShellUrlLauncher` (tests use `FakeUrlLauncher`, which records `Uri`s and can
-  throw).
+  `DesktopActions.OpenWebLink(href)` calls it (never writes or refreshes): `WebLink.TryParse` (1 to 2048 chars, no
+  whitespace, control or invisible char, scheme `http`, `https` or `mailto` (any case), http(s) with `//`, a host
+  and no userinfo, `Uri.TryCreate` absolute) gives Done, else Refused `Can't open this link.` (Failed with the same
+  text when the launcher throws); an `outlook:<EntryID>` href (`FlaggedMailLine.TryParseLink`, job 1004) goes to
+  `DesktopState.OpenMailById`, never the launcher; `Main.OpenWebLink` shows it as a red status line. It is the one
+  file exempt from the calendar-link-text rule (it reads only the checked web link's `AbsoluteUri`); no test
+  references `ShellUrlLauncher` (tests use `FakeUrlLauncher`, which records `Uri`s and can throw).
   Outside text goes through `DesktopText.OneLine` and Blazor's default encoding: never `MarkupString`,
   `AddMarkupContent` or `@((` raw markup; no `style=`, `<a `, `<form` or `<script` in `.razor` files; every `<button`
   has `type="button"`; no plain HTML event attributes (`on<event>=` without `@`); only `EditorInterop.cs` mentions
