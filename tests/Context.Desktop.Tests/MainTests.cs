@@ -4012,6 +4012,28 @@ public sealed class MainTests : IDisposable
         Assert.Null(data.State!.TakeBriefing());
     }
 
+    // 1062 AC-9: both offers wait before the first snapshot; the briefing doesn't open ahead of the changelog note.
+    [Fact]
+    public async Task ChangelogNote_AndBriefing_BeforeFirstSnapshot_StaysOpenWithReadyStatus()
+    {
+        data.WriteNote("Changelog", "# Changelog\n");
+        data.WriteFile(ChangelogNoteName + ".md", "# Changelog 0.6.0\n\n- New things.\n");
+        data.WriteFile("briefings/2026-10-29.md", "# 2026-10-29\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        DesktopState state = data.CreateState();
+        state.OfferChangelogNote(ChangelogNoteName);
+        state.OfferBriefing("briefings/2026-10-29");
+
+        IRenderedComponent<Main> cut = data.Bunit.Render<Main>();
+        await data.RefreshAsync();
+
+        ChangelogShown(cut);
+        cut.WaitForAssertion(
+            () => Assert.Equal(Main.BriefingReadyText("briefings/2026-10-29"), cut.Find(".main-status").TextContent), Wait);
+        Assert.Equal(ChangelogNoteName, js.MountedName());
+        Assert.Single(js.Calls("ContextEditor.mount"));
+    }
+
     private static void ChangelogShown(IRenderedComponent<Main> cut)
     {
         cut.WaitForAssertion(() => Assert.Equal("Changelog 0.6.0", cut.Find(".note-title").TextContent), Wait);

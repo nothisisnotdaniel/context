@@ -362,8 +362,9 @@ internal sealed class DesktopState
     public Appointment? TakeCall() => Interlocked.Exchange(ref offeredCall, null);
 
     /// <summary>
-    /// Offers the start note <paramref name="name"/> (today's daily note, made sure of at start), for <c>Main</c> to open while nothing
-    /// else is shown. An in-memory value only: nothing is written. Called only by the actions' start-up call.
+    /// Offers the start note <paramref name="name"/> (today's daily note, made sure of at start), for <c>Main</c> to
+    /// open while nothing else is shown. An in-memory value only: nothing is written. Called only by the actions'
+    /// start-up call.
     /// </summary>
     public void OfferStartNote(string name) => Interlocked.Exchange(ref offeredStartNote, name);
 

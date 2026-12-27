@@ -133,7 +133,8 @@ the strong-name signing, the hang timeout or a timing test.
 - **In the app:** (job 1062) the desktop build embeds `CHANGELOG.md` and shows a new version's section as a note at its
   first start, so collect before the release: a version without a section shows nothing (see
   [changelog-notes.md](changelog-notes.md)).
-- The release workflow itself does not read or commit any of this. `ChangelogScriptTests.cs` runs the script in temp folders.
+- The release workflow itself does not read or commit any of this. `ChangelogScriptTests.cs` runs the script in temp
+  folders.
 
 ## Release
 
