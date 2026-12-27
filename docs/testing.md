@@ -5,7 +5,9 @@ Read this before you add a test class or a test helper, or a test that waits on 
 ## Test projects
 
   - `tests/Context.Tests/`: references both projects; test files use the file-scoped `namespace Context.Tests;`;
-    one test class per production class (Core and `Cli` alike), `CiWorkflowTests.cs`, `CiChangesScriptTests.cs`, `ReleaseWorkflowTests.cs` and
+    one test class per production class (Core and `Cli` alike), `CiWorkflowTests.cs`, `CiChangesScriptTests.cs`,
+    `ChangelogScriptTests.cs` (job 1060: `changelog.py` run with `python3` in a temp folder per test, the repo's waiting
+    entries and the Changelog rule in `CLAUDE.md`), `ReleaseWorkflowTests.cs` and
     `CoreDependencyTests.cs` and `StrongNameTests.cs` (the workflows and their four jobs, the release scripts and the tool packaging, with
     `WorkflowYaml.cs` and its `WorkflowYamlTests.cs`; the architecture test: no P/Invoke (job 920: apart from `RegularFile.cs`) and no sealing code in Core,
     and no terminal UI assembly, package or source mention in any project; the strong-name test: the `Context.snk` key on
