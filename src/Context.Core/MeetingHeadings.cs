@@ -62,8 +62,6 @@ internal static class MeetingHeadings
     // An ATX heading of any level (a list or quote marker before it allowed), its text with any closing #s.
     private static readonly Regex Atx = new(@"^ {0,3}(?:>[ \t]*|(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)*#{1,6}(?:[ \t]+(.*))?$", Options);
 
-    private static readonly Regex ClosingHashes = new(@"(?:^|[ \t]+)#+[ \t]*$", Options);
-
     // The line under a setext heading's text.
     private static readonly Regex Underline = new(@"^ {0,3}(?:=+|-+)[ \t]*$", Options);
 
@@ -437,7 +435,7 @@ internal static class MeetingHeadings
             {
                 paragraph.Clear();
                 top = start == 0;
-                yield return (start, Shown(ClosingHashes.Replace(atx.Groups[1].Value, string.Empty)));
+                yield return (start, Shown(WithoutClosingHashes(atx.Groups[1].Value)));
             }
             else if (string.IsNullOrWhiteSpace(line) || (top && AttributeLine.IsMatch(line)))
             {
@@ -463,6 +461,21 @@ internal static class MeetingHeadings
     }
 
     // A heading's text without its marks, whitespace folded.
+    // Without the closing #s of an ATX heading (at the start or after a space or tab) and the blanks around them. Scans
+    // backwards, so a long run of blanks costs linear time.
+    private static string WithoutClosingHashes(string text)
+    {
+        int end = text.TrimEnd(' ', '\t').Length;
+        int start = end;
+        while (start > 0 && text[start - 1] == '#')
+        {
+            start--;
+        }
+
+        bool closing = start < end && (start == 0 || text[start - 1] is ' ' or '\t');
+        return closing ? text[..start].TrimEnd(' ', '\t') : text;
+    }
+
     private static string Shown(string raw)
     {
         string text = TextLink.Replace(raw, "$1");

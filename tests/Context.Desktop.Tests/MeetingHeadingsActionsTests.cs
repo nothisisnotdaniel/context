@@ -139,4 +139,12 @@ public sealed class MeetingHeadingsActionsTests : IDisposable
         Assert.Equal($"Skipped {DesktopText.OneLine(Name)}.", line);
         Assert.DoesNotContain(line, char.IsControl);
     }
+    // 1070: when every note was skipped, the line doesn't read as a success.
+    [Theory]
+    [InlineData(0, 0, "No heading was changed.")]
+    [InlineData(0, 1, "Changed the heading of 0 meeting notes. Updated links in 1 note.")]
+    [InlineData(1, 0, "Changed the heading of 1 meeting note.")]
+    public void ChangedText_NothingChanged(int count, int linkNotes, string text) =>
+        Assert.Equal(text, DesktopActions.MeetingHeadingsChangedText(count, linkNotes));
+
 }

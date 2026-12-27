@@ -2184,6 +2184,11 @@ ul.search-pop-hits .line {
     margin-top: 6px;
 }
 
+/* Settings > Meeting notes: the same gap between Check headings and its first line. */
+.settings-panel .import-result p:first-child {
+    margin-top: 6px;
+}
+
 /* The open note's toolbar: only while Rename, Move or New subpage is open, with its field and Cancel. */
 .note-toolbar {
     align-items: center;

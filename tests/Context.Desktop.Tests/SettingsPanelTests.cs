@@ -2169,10 +2169,12 @@ public sealed class SettingsPanelTests : IDisposable
     public async Task MeetingHeadings_CheckAsks_CancelWritesNothing()
     {
         WriteOldMeetings();
-        IRenderedComponent<SettingsPanel> cut = await Show();
+        data.CreateState();
         int runs = 0;
         data.Actions!.BeforeWrite = () => Interlocked.Increment(ref runs);
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        IRenderedComponent<SettingsPanel> cut = data.Bunit.Render<SettingsPanel>();
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
         Assert.Empty(cut.FindAll(".meeting-headings-result"));
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.Equal(0, Volatile.Read(ref runs));

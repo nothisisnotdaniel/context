@@ -403,9 +403,17 @@ internal sealed class DesktopActions
         return linkNotes == 0 ? question : $"{question} Links in {NotesText(linkNotes)} are updated too.";
     }
 
+    /// <summary>Job 1070: the line after a change that left every note as it was.</summary>
+    public const string NoHeadingChangedText = "No heading was changed.";
+
     /// <summary>Job 1070: the line after the change.</summary>
     public static string MeetingHeadingsChangedText(int count, int linkNotes)
     {
+        if (count == 0 && linkNotes == 0)
+        {
+            return NoHeadingChangedText;
+        }
+
         string changed = $"Changed the heading of {MeetingNotesText(count)}.";
         return linkNotes == 0 ? changed : $"{changed} Updated links in {NotesText(linkNotes)}.";
     }

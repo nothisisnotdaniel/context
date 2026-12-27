@@ -1811,7 +1811,10 @@
             }
 
             MeetingHeadingsChange change = await Actions.ChangeMeetingHeadings(headingNotes, confirmed);
-            ShowHeadings(change.Result.Text, change.Result.Kind == ActionKind.Done ? "accent" : "red", change.Skipped);
+            string css = change.Result.Kind != ActionKind.Done ? "red"
+                : change.Result.Text == DesktopActions.NoHeadingChangedText ? "grey"
+                : "accent";
+            ShowHeadings(change.Result.Text, css, change.Skipped);
             await OnHeadingsChanged.InvokeAsync();
         }
         finally

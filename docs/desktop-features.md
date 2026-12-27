@@ -261,15 +261,16 @@ gives none) and sends JS only an integer index. A clicked `[[Plan#Goals]]` resol
 `DesktopState.ResolveLink`; another note goes to `NoteEditor.OnOpenHeading` -> `Main.RequestOpen(name, heading)`
 (saves first like any link; the new editor gets `Heading` and jumps once after its mount), while `[[#Goals]]` or a
 heading of the open note jumps in place (no remount, unsaved text kept). The jump picks the first heading whose
-text matches (`OutlineHeading.IndexOf`: trimmed, whitespace runs as one space, case ignored); none: the note stays
-at the top and grey `<name> has no heading <heading>.` (both through `DesktopText.OneLine`). Job 1070: in a meeting
-note (`MeetingNote.DayOf`), a heading that no shown one matches but that names the hidden title line
-(`NoteTitleLine.Names`: the date, or title and date) scrolls to the top of the note without that line. **A link to a missing note**
-(job 233) with a non-empty note part goes to `NoteEditor.OnCreateNote` with the target as written (no brackets);
-`Main.CreateLinked` saves first (`KeptUnsaved`; a failed save asks `Discard changes to <name>?` with the target in
-`pendingLink`), keeps the `running` gate, calls `DesktopActions.CreateLinkedNote` and opens the note through
-`ShowDaily` (accent `Created <name>`, else the red one-line refusal). Without an `OnCreateNote` delegate the editor
-still shows grey `No note named <target>.`. `OutlinePanel` (`nav.outline-panel`, `aria-label="Outline"`) sits in `Main`'s right sidebar
+text matches (`OutlineHeading.IndexOf`: trimmed, whitespace runs as one space, case ignored); none: the note stays at
+the top and grey `<name> has no heading <heading>.` (both through `DesktopText.OneLine`). Job 1070: in a meeting note
+(`MeetingNote.DayOf`), a heading that no shown one matches but that names the hidden title line
+(`NoteTitleLine.Names`: the date, or title and date) scrolls to the top of the note, with no `has no heading` line.
+**A link to a missing note** (job 233) with a non-empty note part goes to `NoteEditor.OnCreateNote` with the target as
+written (no brackets); `Main.CreateLinked` saves first (`KeptUnsaved`; a failed save asks `Discard changes to <name>?`
+with the target in `pendingLink`), keeps the `running` gate, calls `DesktopActions.CreateLinkedNote` and opens the
+note through `ShowDaily` (accent `Created <name>`, else the red one-line refusal). Without an `OnCreateNote` delegate
+the editor still shows grey `No note named <target>.`. `OutlinePanel` (`nav.outline-panel`, `aria-label="Outline"`)
+sits in `Main`'s right sidebar
 after `DayAppointmentsPanel` in `aside.todos-region`, before `TodoPanel` (job 210; `.todos-region .outline-panel`: own 40vh
 scroll, `--line` border), and shows one `button type="button"` (`outline-item level-<n>`, plain text) per heading from
 `OutlinePanel.MinHeadings` (3) on; a click calls `scrollToHeading` with its index and never takes focus by itself.
