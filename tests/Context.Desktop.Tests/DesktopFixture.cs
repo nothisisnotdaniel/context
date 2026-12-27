@@ -78,6 +78,9 @@ internal sealed class DesktopFixture : IDisposable
     /// <summary>The URL launcher the actions open web links with (job 354).</summary>
     public FakeUrlLauncher UrlLauncher { get; } = new();
 
+    /// <summary>The renderer the actions make a shared note's PDF with (#339); it opens no web view.</summary>
+    public FakePdfRenderer PdfRenderer { get; } = new();
+
     /// <summary>The Outlook source the state reads; in memory, Available, answering nothing. Released in <see cref="Dispose"/>.</summary>
     public FakeOutlookSource Outlook { get; } = new();
 
@@ -488,7 +491,7 @@ internal sealed class DesktopFixture : IDisposable
         };
         Actions = new DesktopActions(
             Notes, Todos, State, Launcher, link, feed, () => LocalNow, new CalendarStore(Root, Zone),
-            ActionsNotifier ?? Notifier, ScreenCapture, UrlLauncher)
+            ActionsNotifier ?? Notifier, ScreenCapture, UrlLauncher, PdfRenderer)
         {
             Changelog = Changelog,
         };

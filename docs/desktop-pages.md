@@ -526,11 +526,32 @@ never shared: locked or open it is Refused/`Locked` with `<name> is sensitive. M
 adds `.html`. The More actions menu of a plain note has `Share` (a sensitive note has no item; `/share` shows the
 sensitive text in red without a dialog): no note open: red `Open a note first.`; a dirty editor: `Save <name>
 first.`; else `ShareDialog` (wraps `ConfirmDialog` through its `ChildContent`; the `Confirmation` it makes is not
-passed on, `OnChoose` carries only whether to leave out `#private` lines): the checkbox `Leave out lines tagged
-#private` (checked), `Choose file…` / `Cancel`, Esc cancels. Choose file calls `SaveShareFile("<leaf>.html")`; a cancelled
-save dialog shows nothing, else `ShareNote`'s text in the main status line (accent Done, red otherwise).
-Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport`, `ReadImportImage`, `ResolveImportImagePath` and
-`MaxImportTotalBytes` are named in `Context.Desktop` only in `DesktopActions.cs`, and no `.razor` file matches `\b(File|Directory|Path)\.`.
+passed on, `OnChoose` carries a `Choice`: the format and whether to leave out `#private` lines): `Share <name>?`,
+the format buttons `HTML page` (pressed) and `PDF` (only when `DesktopActions.CanSharePdf`), the checkbox
+`Leave out lines tagged #private` (checked), `Choose file…` / `Cancel`, Esc cancels. Choose file calls
+`SaveShareFile("<leaf>.html")`; a cancelled save dialog shows nothing, else `ShareNote`'s text in the main status line
+(accent Done, red otherwise).
+
+**As PDF (#339):** Choose file calls `IFileDialog.SavePdfFile("<leaf>.pdf")` (adds `.pdf`), then
+`DesktopActions.SharePdf(name, path, leaveOutPrivate)`: the checks, texts and page of `ShareNote` (`BuildShare`), then
+`NoteHtml.ForPdf(html)`, the renderer and `NoteStore.WritePlainCopyBytes` (a temp file next to the target, then a move
+that never overwrites). It says `Shared <name> as PDF: <path>` with the same ending for left-out images, or in red
+`Can't make a PDF of <name>.` when the renderer fails or gives no `%PDF-`. It runs outside the one-at-a-time gate, as a
+render may take up to 60 s: never refused as Busy, and `Main` stays usable meanwhile; it never refreshes.
+`ForPdf` adds one fixed print `<style>` before `</head>`; the shared HTML page does not change. A heading stays with
+what follows it, headings and images are not split, and an image is at most 190 mm high. WebKit ignores
+`break-after: avoid`, so headings also reserve room through `::after`, and a heading right before an image shares an
+inline-block line group with it; check page breaks in a real PDF after any change to that style. It also asks for the
+grey behind code, which WebKit leaves out of prints by default.
+`IPdfRenderer` (`Available`, `Render(html)`) has three implementations, picked once per app run in `Program.cs`:
+`MacPdfRenderer` (a hidden `WKWebView` and its print operation, Objective-C runtime calls), `WindowsPdfRenderer` (a
+hidden WebView2 controller and `PrintToPdf`, COM calls by vtable slot) and `UnsupportedPdfRenderer` (Linux: no PDF
+button). Both real ones use a web view of their own with page scripts off, A4 with 56 pt margins, never block the
+window's thread, and keep work files only in a new `context-pdf-<guid>` folder under the system temp folder, removed on
+success and failure. No test names them (tests use `FakePdfRenderer`).
+Rules (`DesktopSourceTests`): `WritePlainCopy`, `WritePlainCopyBytes`, `ReadImport`, `ReadImportImage`,
+`ResolveImportImagePath` and `MaxImportTotalBytes` are named in `Context.Desktop` only in `DesktopActions.cs`, and no
+`.razor` file matches `\b(File|Directory|Path)\.`.
 
 ## Sidebar icon strip
 

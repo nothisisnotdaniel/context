@@ -58,7 +58,7 @@ public sealed class ShareDialogTests : IDisposable
         Assert.False(File.Exists(data.Outside("Plan.html")));
     }
 
-    // AC-10, AC-11: a plain note: the dialog has the checked checkbox and the two buttons; Choose file
+    // AC-10, AC-11: a plain note: the dialog has the two formats (#339), the checked checkbox and the two buttons; Choose file
     // suggests <name>.html and the status shows the accent Done text.
     [Theory]
     [InlineData(false)]
@@ -80,7 +80,8 @@ public sealed class ShareDialogTests : IDisposable
         Assert.True(box.HasAttribute("checked"));
         Assert.Equal("Leave out lines tagged #private", box.ParentElement!.TextContent.Trim());
         Assert.Equal("LABEL", box.ParentElement.TagName);
-        Assert.Equal(["Choose file…", "Cancel"], cut.FindAll(".dialog button").Select(b => b.TextContent).ToArray());
+        Assert.Equal("Share Plan?", cut.Find(".dialog .question").TextContent);
+        Assert.Equal(["HTML page", "PDF", "Choose file…", "Cancel"], cut.FindAll(".dialog button").Select(b => b.TextContent).ToArray());
         Assert.All(cut.FindAll(".dialog button"), b => Assert.Equal("button", b.GetAttribute("type")));
 
         await StaleClick.ClickAsync(cut, ".dialog button.confirm");
@@ -94,6 +95,107 @@ public sealed class ShareDialogTests : IDisposable
         Assert.Contains("<p>kept</p>", html, StringComparison.Ordinal);
         Assert.DoesNotContain("secret", html, StringComparison.Ordinal);
     }
+
+    // #339 AC-5: HTML page is pressed first; the format is above the checkbox. PDF makes Choose file suggest <leaf>.pdf and
+    // write the PDF, without the page's save dialog; the app stays usable while the PDF is made.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Share_Pdf_WritesPdf(bool leaveOutPrivate)
+    {
+        data.WriteNote("Plan", "kept\n\nsecret #private\n");
+        string target = data.Outside("Plan.pdf");
+        data.Dialog.PdfPath = target;
+        TaskCompletionSource render = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        data.PdfRenderer.Hold = render;
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await MainTests.ChooseAsync(cut, "share");
+        cut.WaitForElement(".dialog[role=dialog]", Wait);
+        Assert.Equal(["true", "false"], Pressed(cut));
+        Assert.Equal(
+            ["button", "button", "input"],
+            cut.FindAll(".share-format button, .share-option input").Select(e => e.LocalName).ToArray());
+
+        await StaleClick.ClickAsync(cut, ".share-format button:last-child");
+        Assert.Equal(["false", "true"], Pressed(cut));
+        if (!leaveOutPrivate)
+        {
+            await StaleClick.ChangeAsync(cut, ".dialog input[type=checkbox]", new ChangeEventArgs { Value = false });
+        }
+
+        Task choosing = StaleClick.ClickAsync(cut, ".dialog button.confirm");
+        await data.PdfRenderer.Started.WaitAsync(Wait);
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".dialog")), Wait);
+        Assert.Equal(string.Empty, cut.Find(".main-status").TextContent);
+
+        // The menu and the dialog's buttons are off while Main is busy, so this fails if the render makes it busy.
+        await MainTests.ChooseAsync(cut, "share");
+        cut.WaitForElement(".dialog[role=dialog]", Wait);
+        Assert.All(cut.FindAll(".dialog button"), b => Assert.False(b.HasAttribute("disabled")));
+        await StaleClick.ClickAsync(cut, ".dialog button.cancel");
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".dialog")), Wait);
+
+        render.SetResult();
+        await choosing.WaitAsync(Wait);
+
+        cut.WaitForAssertion(
+            () => Assert.Equal($"Shared Plan as PDF: {target}", cut.Find(".main-status").TextContent), Wait);
+        Assert.True(cut.Find(".main-status").ClassList.Contains("accent"));
+        Assert.Equal("Plan.pdf", data.Dialog.PdfSuggestedName);
+        Assert.Equal((1, 0), (data.Dialog.PdfSaves, data.Dialog.ShareSaves));
+        Assert.Equal(data.PdfRenderer.Pdf, File.ReadAllBytes(target));
+        Assert.Equal(leaveOutPrivate, !Assert.Single(data.PdfRenderer.Pages).Contains("secret", StringComparison.Ordinal));
+    }
+
+    // #339 AC-5: a cancelled PDF save dialog makes no PDF and shows no status; back on HTML page, the page is written.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Share_PdfCancelledOrBackToPage_NoPdf(bool back)
+    {
+        data.WriteNote("Plan", "text\n");
+        data.Dialog.SharePath = data.Outside("Plan.html");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await MainTests.ChooseAsync(cut, "share");
+        cut.WaitForElement(".dialog[role=dialog]", Wait);
+        await StaleClick.ClickAsync(cut, ".share-format button:last-child");
+        if (back)
+        {
+            await StaleClick.ClickAsync(cut, ".share-format button:first-child");
+            Assert.Equal(["true", "false"], Pressed(cut));
+        }
+
+        await StaleClick.ClickAsync(cut, ".dialog button.confirm");
+
+        string status = back ? $"Shared Plan as HTML: {data.Outside("Plan.html")}" : string.Empty;
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".dialog")), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(status, cut.Find(".main-status").TextContent), Wait);
+        Assert.Equal(back ? (0, 1) : (1, 0), (data.Dialog.PdfSaves, data.Dialog.ShareSaves));
+        Assert.Empty(data.PdfRenderer.Pages);
+    }
+
+    // #339 AC-5: where no PDF can be made the dialog offers no format.
+    [Fact]
+    public async Task Share_NoRenderer_NoFormatChoice()
+    {
+        data.WriteNote("Plan", "text\n");
+        data.PdfRenderer.Available = false;
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await MainTests.ChooseAsync(cut, "share");
+        cut.WaitForElement(".dialog[role=dialog]", Wait);
+
+        Assert.Equal(["Choose file…", "Cancel"], cut.FindAll(".dialog button").Select(b => b.TextContent).ToArray());
+        Assert.Empty(cut.FindAll(".share-format"));
+    }
+
+    private static string[] Pressed(IRenderedComponent<Main> cut) =>
+        cut.FindAll(".share-format button").Select(b => b.GetAttribute("aria-pressed") ?? string.Empty).ToArray();
 
     // AC-10: unchecking the box keeps the #private lines.
     [Fact]

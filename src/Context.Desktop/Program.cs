@@ -123,6 +123,22 @@ internal static class Program
             return null;
         }
 
+        // The hidden web view that makes a shared note's PDF (#339); Linux has none.
+        static IPdfRenderer PdfRenderer(Func<PhotinoWindow?> window)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return new WindowsPdfRenderer(window);
+            }
+
+            if (OperatingSystem.IsMacOS())
+            {
+                return new MacPdfRenderer(window);
+            }
+
+            return new UnsupportedPdfRenderer();
+        }
+
         // Job 663: the running app's icon with the bookmark in the theme's accent: the Dock icon on macOS, else the
         // window icon from <app folder>/.desktop (job 666: next to the open requests, whatever graph is open; a graph
         // switch restarts the app). It reaches the window through the getter once the window exists.
@@ -233,6 +249,8 @@ internal static class Program
         CloseGuard closeGuard = new CloseGuard(() => window?.Invoke(() => window.Close()));
         builder.Services.AddSingleton(closeGuard);
         builder.Services.AddSingleton(RunningIcon(appFolder, () => window, AppIcon.Layers(AppContext.BaseDirectory)));
+        // One per app run (#339); it reaches the window through the getter, only when a PDF is made.
+        IPdfRenderer pdfRenderer = PdfRenderer(() => window);
         PhotinoFileDialog dialog = new PhotinoFileDialog();
         builder.Services.AddSingleton<IFileDialog>(dialog);
         // The command bar's way into Main (job 282): Main registers its runner for todo, note and capture lines.
@@ -332,7 +350,7 @@ internal static class Program
             };
             DesktopActions actions = new DesktopActions(
                 notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,
-                notifier, ScreenCapture(folder), new ShellUrlLauncher());
+                notifier, ScreenCapture(folder), new ShellUrlLauncher(), pdfRenderer);
             actions.Changelog = ShippedChangelog.Of(typeof(ShippedChangelog).Assembly);
             GraphData started = new GraphData(state, actions);
 

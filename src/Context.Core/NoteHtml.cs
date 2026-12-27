@@ -40,6 +40,29 @@ internal static class NoteHtml
         + "img { max-width: 100%; }\n"
         + "@media print { body { margin: 0; max-width: none; } }\n";
 
+    // #339: only for the PDF, whose renderer sets the page margins, so the page adds none of its own. WebKit ignores
+    // break-after: avoid, so a heading also reserves room for the lines after it (::after), and one directly before an
+    // image shares a line box group with it, which orphans keeps on one page. 190mm leaves room on an A4 page for the
+    // image and two headings, also at WebKit's print scale (1px is 0.8pt there). WebKit prints no backgrounds unless
+    // told to, so the grey of code is asked for.
+    private const string PdfStyle =
+        "<style>\n"
+        + "@media print {\n"
+        + "body { padding: 0; }\n"
+        + "main { orphans: 3; widows: 2; }\n"
+        + "h1, h2, h3, h4, h5, h6 { break-inside: avoid; break-after: avoid; }\n"
+        + "h1::after, h2::after, h3::after, h4::after, h5::after, h6::after "
+        + "{ content: \"\"; display: block; height: 5rem; margin-bottom: -5rem; }\n"
+        + "img { break-inside: avoid; max-height: 190mm; }\n"
+        + "code, pre { -webkit-print-color-adjust: exact; print-color-adjust: exact; }\n"
+        + ":is(h1, h2, h3, h4, h5, h6):has(+ p > img), "
+        + ":is(h1, h2, h3, h4, h5, h6):has(+ :is(h1, h2, h3, h4, h5, h6) + p > img), "
+        + ":is(h1, h2, h3, h4, h5, h6) + p:has(> img) { display: inline-block; width: 100%; vertical-align: top; }\n"
+        + "}\n"
+        + "</style>\n";
+
+    private const string HeadEnd = "</head>";
+
     /// <summary>
     /// The whole page for the note <paramref name="title"/> with the Markdown <paramref name="text"/>. An image
     /// <c>![alt](.attachments/name)</c> among the first <see cref="NoteAttachments.MaxInlineImages"/>
@@ -64,6 +87,18 @@ internal static class NoteHtml
         new Blocks(Lines(kept), images, html).Render();
         html.Append("</main>\n</body>\n</html>\n");
         return new SharedPage(html.ToString(), images.LeftOut);
+    }
+
+    /// <summary>
+    /// The page <paramref name="html"/> that <see cref="Render"/> made, for the PDF (#339): one fixed print
+    /// <c>&lt;style&gt;</c> before its <c>&lt;/head&gt;</c>, nothing else changed. A heading stays with what follows it, no
+    /// page break falls inside a heading or an image, and an image is never taller than one page.
+    /// </summary>
+    public static string ForPdf(string html)
+    {
+        // Note text can't hold a tag (it is encoded), so the first one is the page's own.
+        int at = html.IndexOf(HeadEnd, StringComparison.Ordinal);
+        return at < 0 ? throw new ArgumentException("The page has no head.", nameof(html)) : html.Insert(at, PdfStyle);
     }
 
     /// <summary>Appends <paramref name="text"/> with <c>&amp; &lt; &gt; " '</c> encoded and NUL as U+FFFD, for text and attribute values.</summary>

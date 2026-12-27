@@ -1016,7 +1016,20 @@ input[type="checkbox"]:disabled {
     margin: 0 0 16px;
 }
 
-/* Share: the #private choice. */
+/* Share: the format (#339) and the #private choice. */
+.share-format {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 16px;
+}
+
+.share-format button[aria-pressed="true"] {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+}
+
 .share-option {
     align-items: center;
     display: flex;

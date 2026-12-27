@@ -254,7 +254,8 @@ internal sealed record LogseqImportReport
 /// <summary>
 /// The only place the desktop app changes data. Every action calls the same Core stores and checks as the console,
 /// never throws, runs one at a time (a call made while another runs is refused as <see cref="ActionReason.Busy"/>) and
-/// refreshes <see cref="DesktopState"/> after a change. Components call it only from event handlers.
+/// refreshes <see cref="DesktopState"/> after a change. Components call it only from event handlers. Not one at a time:
+/// <see cref="RecordOpened"/>, and <see cref="SharePdf"/>, which writes only a new file outside the data folder (#339).
 /// </summary>
 internal sealed class DesktopActions
 {
@@ -523,6 +524,7 @@ internal sealed class DesktopActions
     private readonly DesktopState state;
     private readonly INoteLauncher launcher;
     private readonly IUrlLauncher? urlLauncher;
+    private readonly IPdfRenderer? pdfRenderer;
     private readonly CalendarLink? calendarLink;
     private readonly CalendarFeed? calendarFeed;
     private readonly Func<DateTime> localNow;
@@ -586,8 +588,10 @@ internal sealed class DesktopActions
         CalendarStore? calendar = null,
         INotifier? notifier = null,
         IScreenCapture? screenCapture = null,
-        IUrlLauncher? urlLauncher = null)
+        IUrlLauncher? urlLauncher = null,
+        IPdfRenderer? pdfRenderer = null)
     {
+        this.pdfRenderer = pdfRenderer;
         this.urlLauncher = urlLauncher;
         this.screenCapture = screenCapture;
         this.notifier = notifier;
@@ -1003,12 +1007,20 @@ internal sealed class DesktopActions
     /// were left out over <see cref="NoteHtml.MaxTotalImageBytes"/>, it ends with how many; with none it is the plain
     /// line.
     /// </summary>
-    public static string SharedText(string name, string path, int leftOut) => leftOut switch
+    public static string SharedText(string name, string path, int leftOut) => SharedText(name, "HTML", path, leftOut);
+
+    /// <summary>The Done text of <see cref="SharePdf"/>: as <see cref="SharedText(string, string, int)"/>, for a PDF.</summary>
+    public static string SharedPdfText(string name, string path, int leftOut) => SharedText(name, "PDF", path, leftOut);
+
+    private static string SharedText(string name, string format, string path, int leftOut) => leftOut switch
     {
-        0 => $"Shared {name} as HTML: {path}",
-        1 => $"Shared {name} as HTML: {path} (1 image left out: over 25 MB in total)",
-        _ => $"Shared {name} as HTML: {path} ({leftOut} images left out: over 25 MB in total)",
+        0 => $"Shared {name} as {format}: {path}",
+        1 => $"Shared {name} as {format}: {path} (1 image left out: over 25 MB in total)",
+        _ => $"Shared {name} as {format}: {path} ({leftOut} images left out: over 25 MB in total)",
     };
+
+    /// <summary>The red line when a shared note's PDF could not be made.</summary>
+    public static string CantMakePdfText(string name) => $"Can't make a PDF of {name}.";
 
     /// <summary>The red line when the export target is already there.</summary>
     public static string ExportExistsText(string path) => $"That file already exists; choose a new name: {path}";
@@ -2701,6 +2713,29 @@ internal sealed class DesktopActions
     /// </summary>
     public Task<ActionResult> ShareNote(NoteReference name, string path, bool leaveOutPrivate) =>
         Run(() => ShareNoteNow(name, path, leaveOutPrivate), refresh: false);
+
+    /// <summary>True when <see cref="SharePdf"/> can make a PDF on this system; Share offers the format only then.</summary>
+    public bool CanSharePdf => pdfRenderer?.Available == true;
+
+    /// <summary>
+    /// Writes the note <paramref name="name"/> as an A4 PDF (#339) to the new file <paramref name="path"/>: the page
+    /// <see cref="ShareNote"/> would write, with its checks and texts, through <see cref="NoteHtml.ForPdf"/>, the
+    /// renderer and <see cref="NoteStore.WritePlainCopyBytes"/>, which never overwrites. A PDF that can't be made is
+    /// <see cref="CantMakePdfText"/>. Runs outside the one-at-a-time gate, as a render can take up to a minute: it is
+    /// never refused as Busy and no other action is because of it. Changes nothing in the data folder, never refreshes
+    /// and never throws.
+    /// </summary>
+    public async Task<ActionResult> SharePdf(NoteReference name, string path, bool leaveOutPrivate)
+    {
+        try
+        {
+            return await Task.Run(() => SharePdfNow(name, path, leaveOutPrivate));
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, FailedText);
+        }
+    }
 
     /// <summary>The Refused/<see cref="ActionReason.Exists"/> text of <see cref="SaveSearch"/> (raw name).</summary>
     public static string SearchExistsText(string name) => $"A saved search named {name} already exists.";
@@ -7311,7 +7346,7 @@ internal sealed class DesktopActions
             return Failed(ActionReason.Unreadable, CantReadText(note.Name));
         }
 
-        return WriteCopy(target, shown, text, ExportedText(note.Name, shown));
+        return WriteCopy(() => NoteStore.WritePlainCopy(target, text), target, shown, ExportedText(note.Name, shown));
     }
 
     // Where an export or share goes: a fully qualified path outside the data folder, as a full path and as shown; null
@@ -7337,12 +7372,12 @@ internal sealed class DesktopActions
         }
     }
 
-    // Writes the new file through WritePlainCopy (never overwrites) and answers done, or why not.
-    private ActionResult WriteCopy(string target, string shown, string text, string done)
+    // Writes the new file (write never overwrites) and answers done, or why not.
+    private static ActionResult WriteCopy(Action write, string target, string shown, string done)
     {
         try
         {
-            NoteStore.WritePlainCopy(target, text);
+            write();
             return new ActionResult(ActionKind.Done, ActionReason.None, done);
         }
         catch (Exception)
@@ -7365,6 +7400,66 @@ internal sealed class DesktopActions
     // the one deliberate plain copy of a sealed note: only its open session text, only after the dialog's warning.
     private ActionResult ShareNoteNow(NoteReference reference, string? path, bool leaveOutPrivate)
     {
+        if (BuildShare(reference, path, leaveOutPrivate, out ShareCopy copy) is { } refused)
+        {
+            return refused;
+        }
+
+        return WriteCopy(
+            () => NoteStore.WritePlainCopy(copy.Target, copy.Page.Html),
+            copy.Target, copy.Shown, SharedText(copy.Name, copy.Shown, copy.Page.LeftOut));
+    }
+
+    // SharePdf's work: the same page, rendered to a PDF and only then written.
+    private async Task<ActionResult> SharePdfNow(NoteReference reference, string? path, bool leaveOutPrivate)
+    {
+        if (BuildShare(reference, path, leaveOutPrivate, out ShareCopy copy) is { } refused)
+        {
+            return refused;
+        }
+
+        byte[] pdf;
+        try
+        {
+            pdf = pdfRenderer is { Available: true } ? await pdfRenderer.Render(NoteHtml.ForPdf(copy.Page.Html)) : [];
+        }
+        catch (Exception)
+        {
+            pdf = [];
+        }
+
+        return pdf.AsSpan().StartsWith("%PDF-"u8)
+            ? WriteCopy(
+                () => NoteStore.WritePlainCopyBytes(copy.Target, pdf),
+                copy.Target, copy.Shown, SharedPdfText(copy.Name, copy.Shown, copy.Page.LeftOut))
+            : Failed(ActionReason.WriteFailed, CantMakePdfText(copy.Name));
+    }
+
+    // What BuildShare found: where the copy goes (as a full path and as shown), the note's name and its page.
+    private sealed class ShareCopy
+    {
+        public ShareCopy(string target, string shown, string name, SharedPage page)
+        {
+            Target = target;
+            Shown = shown;
+            Name = name;
+            Page = page;
+        }
+
+        public string Target { get; }
+
+        public string Shown { get; }
+
+        public string Name { get; }
+
+        public SharedPage Page { get; }
+    }
+
+    // The checks and the page of both share formats: null when copy holds the page to write, else the refusal (no copy).
+    private ActionResult? BuildShare(
+        NoteReference reference, string? path, bool leaveOutPrivate, out ShareCopy copy)
+    {
+        copy = null!;
         if (CopyTarget(path, out string target, out string shown) is { } refused)
         {
             return refused;
@@ -7405,7 +7500,8 @@ internal sealed class DesktopActions
             return Failed(ActionReason.Unreadable, CantReadText(note.Name));
         }
 
-        return WriteCopy(target, shown, page.Html, SharedText(note.Name, shown, page.LeftOut));
+        copy = new ShareCopy(target, shown, note.Name, page);
+        return null;
     }
 
     // Only a regular .md file directly in the note folder: no link or reparse point, no folder or device. Off Windows

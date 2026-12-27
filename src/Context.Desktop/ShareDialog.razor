@@ -1,7 +1,15 @@
-@* Share (plain notes only): asks whether to leave out lines tagged #private before the save dialog opens. *@
+@* Share (plain notes only): asks for the format (#339; only when this system can make a PDF) and whether to leave out
+   lines tagged #private before the save dialog opens. *@
 
-<ConfirmDialog Question="@($"Share {DesktopText.OneLine(Name)} as an HTML page?")" ConfirmLabel="Choose file…"
+<ConfirmDialog Question="@($"Share {DesktopText.OneLine(Name)}?")" ConfirmLabel="Choose file…"
                Busy="Busy" OnConfirm="Choose" OnCancel="Cancel">
+    @if (PdfAvailable)
+    {
+        <div class="share-format" role="group" aria-label="Format">
+            <button type="button" aria-pressed="@(pdf ? "false" : "true")" disabled="@Busy" @onclick="() => pdf = false">HTML page</button>
+            <button type="button" aria-pressed="@(pdf ? "true" : "false")" disabled="@Busy" @onclick="() => pdf = true">PDF</button>
+        </div>
+    }
     <label class="share-option">
         <input type="checkbox" checked="@leaveOutPrivate" disabled="@Busy" @onchange="Toggle" />
         Leave out lines tagged #private
@@ -9,6 +17,21 @@
 </ConfirmDialog>
 
 @code {
+    /// <summary>What was chosen: the format, and whether to leave out lines tagged #private.</summary>
+    public sealed class Choice
+    {
+        public Choice(bool pdf, bool leaveOutPrivate)
+        {
+            Pdf = pdf;
+            LeaveOutPrivate = leaveOutPrivate;
+        }
+
+        public bool Pdf { get; }
+
+        public bool LeaveOutPrivate { get; }
+    }
+
+    private bool pdf;
     private bool leaveOutPrivate = true;
 
     /// <summary>The note's name, shown on one line.</summary>
@@ -16,13 +39,17 @@
     [EditorRequired]
     public string Name { get; set; } = string.Empty;
 
+    /// <summary>True to offer the PDF format; else the page is always HTML.</summary>
+    [Parameter]
+    public bool PdfAvailable { get; set; }
+
     /// <summary>While true the buttons are disabled and Esc does nothing.</summary>
     [Parameter]
     public bool Busy { get; set; }
 
-    /// <summary>Choose file was pressed: true to leave out lines tagged #private.</summary>
+    /// <summary>Choose file was pressed.</summary>
     [Parameter]
-    public EventCallback<bool> OnChoose { get; set; }
+    public EventCallback<Choice> OnChoose { get; set; }
 
     [Parameter]
     public EventCallback OnCancel { get; set; }
@@ -30,7 +57,7 @@
     private void Toggle(ChangeEventArgs e) => leaveOutPrivate = e.Value is true || (e.Value is string text && bool.TryParse(text, out bool on) && on);
 
     // ConfirmDialog hands over a Confirmation; Share needs none, so it is not passed on.
-    private Task Choose(Confirmation _) => OnChoose.InvokeAsync(leaveOutPrivate);
+    private Task Choose(Confirmation _) => OnChoose.InvokeAsync(new Choice(pdf, leaveOutPrivate));
 
     private Task Cancel() => OnCancel.InvokeAsync();
 }

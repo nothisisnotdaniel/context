@@ -1501,6 +1501,41 @@ internal sealed class NoteStore
     }
 
     /// <summary>
+    /// Writes <paramref name="bytes"/> to a new file at <paramref name="path"/> through a temp file next to it, so a
+    /// half-written file never has that name. Doesn't overwrite: throws <see cref="IOException"/> if it exists, also when
+    /// it appeared while the temp file was written (off Windows the move checks and then renames, so only a file made in
+    /// that instant could be replaced). The temp file is gone again after any failure. The caller checks
+    /// <see cref="Contains"/> first.
+    /// </summary>
+    public static void WritePlainCopyBytes(string path, byte[] bytes)
+    {
+        string folder = Path.GetDirectoryName(Path.GetFullPath(path)) ?? throw new IOException("The path names no file.");
+        string temp = Path.Combine(folder, $".context-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (FileStream stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes);
+            }
+
+            File.Move(temp, path, overwrite: false);
+        }
+        catch (Exception)
+        {
+            try
+            {
+                File.Delete(temp);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                // The first failure is the one to report.
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
     /// True when <paramref name="path"/> may be imported by name: its file name ends in <c>.md</c>, ignoring case
     /// (<c>a.MD</c> is accepted, <c>notes.md.txt</c> is not). Both front ends check it before reading the file.
     /// </summary>
