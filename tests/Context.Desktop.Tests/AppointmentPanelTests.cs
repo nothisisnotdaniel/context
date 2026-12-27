@@ -1589,11 +1589,10 @@ public sealed class AppointmentPanelTests : IDisposable
         MeetingCalendar.WriteAll(data);
         MeetingCalendar.Store(data).Add("Open", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(1));
         WriteDone(45);
-        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
-        await data.State!.ReloadsSettled().WaitAsync(Wait);
         SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName);
         byte[] todos = File.ReadAllBytes(TodosPath);
         byte[] archive = File.ReadAllBytes(ArchivePath);
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
 
         Assert.Equal("Done (45)", cut.Find("button.series-done-fold").TextContent);
         await Unfold(cut);
@@ -1604,13 +1603,15 @@ public sealed class AppointmentPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(40, SeriesTexts(cut, "series-done-todos").Length), Wait);
         Assert.Equal("… 5 more", cut.Find("button.series-done-more").TextContent);
 
-        await data.State.Refresh();
+        await data.State!.Refresh();
         await data.State.ReloadsSettled().WaitAsync(Wait);
         cut.WaitForAssertion(() => Assert.Equal(40, SeriesTexts(cut, "series-done-todos").Length), Wait);
 
         await ClickSeries(cut, "button.series-done-more");
         cut.WaitForAssertion(() => Assert.Equal(45, SeriesTexts(cut, "series-done-todos").Length), Wait);
         Assert.Empty(cut.FindAll("button.series-done-more"));
+        await cut.InvokeAsync(() => { });
+        Assert.Equal(ElementRefs.Id<MeetingTodosPanel, AppointmentPanel>(cut, "doneFold"), LastFocusId());
 
         await ClickSeries(cut, "button.series-done-fold");
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".series-done-todos")), Wait);
@@ -1649,7 +1650,7 @@ public sealed class AppointmentPanelTests : IDisposable
         TodoItem push = store.Add("Move on", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(1));
         IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
         Assert.Equal(
-            ["Push to next meeting: Finish", "Push to next meeting: Move on"],
+            ["Push to next meeting: Finish (2026-10-22)", "Push to next meeting: Move on (2026-11-05)"],
             cut.FindAll(".series-open-todos button.push-todo").Select(b => b.GetAttribute("aria-label")!).ToArray());
 
         await Act(cut, () => cut.Find(".series-open-todos input.done").ChangeAsync(new ChangeEventArgs { Value = true }));

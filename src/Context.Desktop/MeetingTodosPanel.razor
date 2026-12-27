@@ -76,6 +76,7 @@
                     @foreach (TodoItem todo in block.Open)
                     {
                         string text = DesktopText.OneLine(todo.Text);
+                        string date = todo.Meeting!.Day.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture);
                         <li class="todo meeting-todo">
                             <label class="todo-line">
                                 <input type="checkbox" class="done" checked="@(asking?.Id == todo.Id)" disabled="@running"
@@ -83,7 +84,7 @@
                                 <span class="tick" aria-hidden="true"></span>
                                 @SeriesBody(todo, block)
                             </label>
-                            <button type="button" class="push-todo" disabled="@running" aria-label="@($"Push to next meeting: {text}")"
+                            <button type="button" class="push-todo" disabled="@running" aria-label="@($"Push to next meeting: {text} ({date})")"
                                     @onclick="() => Push(todo)">Push to next meeting</button>
                         </li>
                     }
@@ -112,7 +113,8 @@
         @if (series is { DoneCount: > 0 } withDone)
         {
             <button type="button" class="series-done-fold" aria-expanded="@(doneOpen ? "true" : "false")"
-                    @onclick="ToggleDone">Done (@withDone.DoneCount.ToString(CultureInfo.InvariantCulture))</button>
+                    @ref="doneFold" @onclick="ToggleDone">
+                <svg class="fold-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>Done (@withDone.DoneCount.ToString(CultureInfo.InvariantCulture))</button>
             @if (doneOpen && withDone.Done.Count > 0)
             {
                 int hidden = withDone.DoneCount - withDone.Done.Count;
@@ -156,6 +158,9 @@
     private SeriesTodosView? series;
     private bool doneOpen;
     private int doneShown = DonePage;
+    // The Done button, which takes the focus when the last "… n more" goes away.
+    private ElementReference doneFold;
+    private bool focusFold;
 
     /// <summary>The day of the appointments.</summary>
     [Parameter]
@@ -223,10 +228,20 @@
         return Load();
     }
 
-    private Task ShowMoreDone()
+    private async Task ShowMoreDone()
     {
         doneShown = (series?.Done.Count ?? 0) + DonePage;
-        return Load();
+        await Load();
+        focusFold = doneOpen && series is { } shownNow && shownNow.Done.Count == shownNow.DoneCount;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusFold)
+        {
+            focusFold = false;
+            await doneFold.FocusAsync();
+        }
     }
 
     // A series row's text over its grey line: the stored occurrence's date and, when that occurrence is gone, the hint.

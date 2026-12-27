@@ -4458,7 +4458,8 @@ ul.search-pop-hits mark {
 }
 
 /* Job 1061: the todos of the series' other meetings: the Done group's fold button and its "… n more" are small text
-   buttons, the fold with a triangle that turns when it is open. */
+   buttons, the fold with the sidebar sections' chevron, pointing right while folded. The done rows have no checkbox,
+   so their text is indented by its width and gap, in line with the open rows above. */
 .series-done-fold,
 .series-done-more {
     background: none;
@@ -4471,14 +4472,17 @@ ul.search-pop-hits mark {
     padding: 0;
 }
 
-.series-done-fold::before {
-    content: "\25B8";
-    display: inline-block;
+.series-done-fold .fold-chevron {
     margin-right: 6px;
+    vertical-align: -1px;
 }
 
-.series-done-fold[aria-expanded="true"]::before {
-    transform: rotate(90deg);
+.series-done-fold[aria-expanded="false"] .fold-chevron {
+    transform: rotate(-90deg);
+}
+
+.series-done-todos .todo-body {
+    padding-left: 24px;
 }
 
 .series-done-more {

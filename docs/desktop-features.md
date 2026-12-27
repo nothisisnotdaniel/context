@@ -415,8 +415,9 @@ shows the text and, below it in grey, the occurrence's stored date (`Meeting.Day
 (`ul.series-open-todos`, earliest occurrence first) have the same checkbox and `Push to next meeting` as above. The
 done ones (`ul.series-done-todos`, latest done first) have no controls and sit in a group behind
 `button.series-done-fold` `Done (<count>)`, folded each time a page opens; unfolded it shows 20 rows and
-`button.series-done-more` `… <n> more` adds the next 20. A todo open in `todos.json` with a done copy in the archive
-counts as open only. A row, open or done, shows grey `Meeting cancelled or moved` by the `MeetingHints` rules
+`button.series-done-more` `… <n> more` adds the next 20; when the last rows show, the focus moves to the Done button.
+A series row's `Push to next meeting` also names the occurrence's date in its accessible label. A todo open in
+`todos.json` with a done copy in the archive counts as open only. A row, open or done, shows grey `Meeting cancelled or moved` by the `MeetingHints` rules
 (`HintCheck`), past days too: there a Uid other than `outlook:` also needs an event with it that starts on or before
 the day, since a calendar that no longer reaches that far back says nothing. At most 100 distinct days are checked,
 those nearest today first. An unreadable archive is red `Can't read the todo archive.` and an unreadable `todos.json`
