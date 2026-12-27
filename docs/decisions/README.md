@@ -14,3 +14,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [737](737-pdf-by-system-web-view.md) | PDFs are made by the system's web view | accepted | #339 |
 | [738](738-mac-updates-before-signing.md) | Mac updates don't wait for Apple signing | accepted | #800 |
 | [739](739-what-a-backup-holds.md) | What a backup holds | accepted | #482 |
+| [740](740-restore-into-a-new-folder.md) | A restore never writes into an existing graph | accepted | #824 |
