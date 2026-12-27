@@ -500,36 +500,50 @@ public sealed class MeetingNoteActionsTests : IDisposable
 
     // 381 ------------------------------------------------------------------------------------------
 
-    // Runs /meeting line and waits until the note is open and every load the page started has rendered.
-    private async Task<IRenderedComponent<Main>> MeetingAsync(string line, string name)
-    {
-        EditorJs js = new EditorJs(data.Bunit);
-        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        await RunPalette(cut, line);
-        cut.WaitForAssertion(() => Assert.Equal(name, cut.Find(".note-title").GetAttribute("title")), Wait);
-        cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
-        return cut;
-    }
-
     // 381 AC-11 and 632 AC-5: a just-created note for a timed appointment opens with no question and runs nothing
     // else; a --book word is part of the title, so it picks no appointment.
+    // 1064: before the snapshot it waits until the open's recent.json write has finished.
     [Fact]
-    public async Task PaletteMeeting_NewNote_NeverAsksToBook()
+    public async Task PaletteMeeting_NewNote_NeverAsksToBook() => await PaletteMeetingNeverBooks(hold: false);
+
+    // 1064 AC-2: the same with the open's recent.json write held up until after the editor is ready.
+    [Fact]
+    public async Task PaletteMeeting_NewNote_NeverAsksToBook_WriteHeld() => await PaletteMeetingNeverBooks(hold: true);
+
+    private async Task PaletteMeetingNeverBooks(bool hold)
     {
         WriteDay();
-        IRenderedComponent<Main> cut = await MeetingAsync("/meeting 2", Review);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        using HeldRecentWrites? held = hold ? data.HoldRecentWrites() : null;
 
+        await RunPalette(cut, "/meeting 2");
+
+        cut.WaitForAssertion(() => Assert.Equal(Review, cut.Find(".note-title").GetAttribute("title")), Wait);
+        cut.WaitForAssertion(() => Assert.Single(js.Calls("ContextEditor.mount")), Wait);
+        cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
         cut.WaitForAssertion(() => Assert.Equal("Created " + Review, cut.Find(".main-status").TextContent), Wait);
         Assert.Empty(cut.FindAll(".dialog"));
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.DoesNotContain("Book", cut.Markup, StringComparison.Ordinal);
 
-        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        Task released = Task.CompletedTask;
+        if (held is not null)
+        {
+            Assert.True(data.Actions!.PendingRecentWrites >= 1);
+            released = Task.Run(held.Release);
+        }
+
+        data.WaitForRecentWrites();
+        await released.WaitAsync(Wait);
+        SortedDictionary<string, string> before = data.SnapshotUnderIndexGate(syncFirst: true);
+        Assert.Contains("recent.json", before.Keys);
+
         await RunPalette(cut, "/meeting --book");
 
         cut.WaitForAssertion(
             () => Assert.Equal("There is no appointment called --book today.", cut.Find(".main-status").TextContent), Wait);
         Assert.Empty(cut.FindAll("[role=dialog]"));
-        Assert.Equal(before, FileSnapshot.Take(data.Root));
+        Assert.Equal(before, data.SnapshotUnderIndexGate(syncFirst: false));
     }
 }
