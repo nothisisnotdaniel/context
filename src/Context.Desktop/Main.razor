@@ -632,7 +632,10 @@ else
     /// </summary>
     internal const string NoSourceText = "This note has no source to open.";
 
-    /// <summary>The status line when the automatic briefing was written while a note had unsaved changes.</summary>
+    /// <summary>
+    /// The status line when the automatic briefing was written while a note had unsaved changes or this start's
+    /// changelog note is open (job 1062).
+    /// </summary>
     internal static string BriefingReadyText(string name) =>
         $"Today's briefing is ready: {DesktopText.OneLine(name)}. Type /briefing to open it.";
 
@@ -699,9 +702,16 @@ else
         TakeSplit();
         TakeStartNote();
         TakeOnThisDay();
-        if (State.TakeBriefing() is { } offered)
+        if (!ChangelogWaits && State.TakeBriefing() is { } offered)
         {
-            ShowNote(offered);
+            if (ChangelogOpen)
+            {
+                ShowStatus(BriefingReadyText(offered), "accent");
+            }
+            else
+            {
+                ShowNote(offered);
+            }
         }
 
         TakeConversion();
@@ -839,9 +849,18 @@ else
         return true;
     }
 
-    // Today's note offered at start opens only while no note is open and no page, dialog or edit field is shown;
-    // otherwise the offer is dropped. Before the first snapshot the offer waits (a sensitive note must be known as
-    // one before its editor opens). True when the note was opened.
+    // Job 1062: the changelog note TakeStartNote opened at this start; the automatic briefing doesn't replace it.
+    private string? openedChangelog;
+
+    private bool ChangelogOpen =>
+        openedChangelog is not null && string.Equals(openedChangelog, openName, StringComparison.Ordinal);
+
+    // Job 1062: an offered changelog note waits for the first snapshot (see TakeStartNote); a briefing waits with it.
+    private bool ChangelogWaits => Snapshot is null && State.ChangelogNote is not null;
+
+    // The start note (today's note, or a new release's changelog note) offered at start opens only while no note is open
+    // and no page, dialog or edit field is shown; otherwise the offer is dropped. Before the first snapshot the offer
+    // waits (a sensitive note must be known as one before its editor opens). True when the note was opened.
     private bool TakeStartNote()
     {
         if (Snapshot is null || State.TakeStartNote() is not { } start)
@@ -859,12 +878,17 @@ else
         }
 
         ShowNote(start);
+        if (string.Equals(start, State.ChangelogNote, StringComparison.Ordinal))
+        {
+            openedChangelog = start;
+        }
+
         return true;
     }
 
-    // Today's note offered at start opens as in TakeStartNote. A briefing the automatic write offered opens when no
-    // note has unsaved changes and nothing is being asked or typed; otherwise the editor is left alone and the status
-    // line points to /briefing.
+    // The start note opens as in TakeStartNote. A briefing the automatic write offered opens when no note has unsaved
+    // changes, the open note is not this start's changelog note and nothing is being asked or typed; otherwise the
+    // editor is left alone and the status line points to /briefing.
     protected override async Task OnStateChangedAsync()
     {
         FollowTheme();
@@ -883,7 +907,7 @@ else
         started |= TakeStartNote();
         started |= TakeOnThisDay();
         started |= await TakeItemPage();
-        if (State.TakeBriefing() is not { } offered || string.Equals(offered, openName, StringComparison.Ordinal))
+        if (ChangelogWaits || State.TakeBriefing() is not { } offered || string.Equals(offered, openName, StringComparison.Ordinal))
         {
             if (started)
             {
@@ -893,7 +917,7 @@ else
             return;
         }
 
-        bool busy = discarding || renaming || subpaging || moving || deleting || marking || unsealing || sharing || running
+        bool busy = ChangelogOpen || discarding || renaming || subpaging || moving || deleting || marking || unsealing || sharing || running
             || (editor is not null && openName is not null && await editor.IsDirtyAsync());
         if (busy)
         {

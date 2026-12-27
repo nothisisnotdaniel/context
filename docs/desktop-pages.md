@@ -657,6 +657,8 @@ itself stays as it is and a shown page closes). At start `Program.cs` calls `Des
 ensures today's note like `OpenDailyNote()` and offers it through `DesktopState.OfferStartNote(name)` (a failure
 offers nothing); `Main` takes it (`TakeStartNote`) in `OnInitialized` and after every `State.Changed` once a snapshot
 exists, and opens it only while no note is open and no page, dialog or edit field is shown, else drops it.
+At the first start of a new release the newest changelog note is offered instead of today's note (job 1062, see
+[changelog-notes.md](changelog-notes.md)).
 `PickDay(DateOnly)` (job 212) works like `/today` for that day: it opens the day's daily note (`yyyy-MM-dd`) in the
 page editor through `Actions.OpenDailyNote(day)` (`DailyNote.Ensure` with `DailyNote.Compose` for that day; the
 no-argument `OpenDailyNote()`/`DailyNoteName()` use the local clock's day), the `running` gate and `ShowDaily`

@@ -70,6 +70,7 @@ internal sealed class DesktopState
     private string? offeredBriefing;
     private Appointment? offeredCall;
     private string? offeredStartNote;
+    private string? changelogNote;
     private int offeredOnThisDay;
 
     // The recently opened notes (job 240): read once from recent.json at start, then changed only through ChangeRecent.
@@ -361,10 +362,24 @@ internal sealed class DesktopState
     public Appointment? TakeCall() => Interlocked.Exchange(ref offeredCall, null);
 
     /// <summary>
-    /// Offers today's daily note <paramref name="name"/>, made sure of at start, for <c>Main</c> to open while nothing
-    /// else is shown. An in-memory value only: nothing is written. Called only by the actions' start-up call.
+    /// Offers the start note <paramref name="name"/> (today's daily note, made sure of at start), for <c>Main</c> to
+    /// open while nothing else is shown. An in-memory value only: nothing is written. Called only by the actions'
+    /// start-up call.
     /// </summary>
     public void OfferStartNote(string name) => Interlocked.Exchange(ref offeredStartNote, name);
+
+    /// <summary>
+    /// Offers the changelog note <paramref name="name"/> of a new release (job 1062) as the start note, in place of
+    /// today's, and keeps its name in <see cref="ChangelogNote"/>. Called only by the actions' start-up call.
+    /// </summary>
+    public void OfferChangelogNote(string name)
+    {
+        Volatile.Write(ref changelogNote, name);
+        OfferStartNote(name);
+    }
+
+    /// <summary>The changelog note offered at this start (also after it was taken), or <c>null</c>.</summary>
+    public string? ChangelogNote => Volatile.Read(ref changelogNote);
 
     /// <summary>The offered start note's name once, then <c>null</c> until the next offer.</summary>
     public string? TakeStartNote() => Interlocked.Exchange(ref offeredStartNote, null);
