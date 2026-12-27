@@ -1125,7 +1125,7 @@ public sealed class MainTests : IDisposable
         IElement panel = cut.Find("main.current-region").Children[0];
         Assert.True(panel.ClassList.Contains("settings-panel"));
         Assert.Equal("Settings", panel.QuerySelector("h2")!.TextContent);
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "Graphs", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Meeting notes", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "Graphs", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
         Assert.Empty(cut.FindAll(".palette"));
 
         await StaleClick.ClickAsync(cut, ".settings-panel button.close");
@@ -6757,5 +6757,84 @@ public sealed class MainTests : IDisposable
         Assert.Equal(System.Text.Encoding.UTF8.GetBytes(Text), File.ReadAllBytes(target));
         data.WaitForRecentWrites();
         Assert.Equal(before, data.SnapshotUnderIndexGate(syncFirst: false, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 1070: an old meeting note with its parent pages, and Other with a link to its old heading.
+    private const string OldMeeting = "Meetings/Weekly/2026-10-22";
+
+    private void WriteOldMeeting()
+    {
+        data.WriteNote("Meetings", "# Meetings\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly.md"), "# Weekly\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly", "2026-10-22.md"), "# 2026-10-22\n\nText\n");
+        data.WriteNote("Other", "See [[" + OldMeeting + "#2026-10-22]]\n");
+    }
+
+    private string MeetingText() => File.ReadAllText(Path.Combine(data.Root, "Meetings", "Weekly", "2026-10-22.md"));
+
+    private static async Task CheckHeadings(IRenderedComponent<Main> cut)
+    {
+        await RunPalette(cut, "/settings");
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".settings-panel").TextContent, StringComparison.Ordinal), Wait);
+        await StaleClick.ClickAsync(cut, "button.meeting-headings-check");
+        cut.WaitForAssertion(
+            () => Assert.Single(cut.FindAll("[role=dialog] .question, .meeting-headings-result")), Wait);
+    }
+
+    // 1070 AC-14: the open note's unsaved text is saved before the check; after the change the note shows the new
+    // heading, and an edit made then saves without a conflict.
+    [Fact]
+    public async Task MeetingHeadings_OpenNote_SavedFirst_ReloadedAfter()
+    {
+        WriteOldMeeting();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, OldMeeting);
+        await js.Change(cut, "# 2026-10-22\n\nTyped\n");
+
+        await CheckHeadings(cut);
+        Assert.Equal("# 2026-10-22\n\nTyped\n", MeetingText());
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                "Changed the heading of 1 meeting note. Updated links in 1 note.",
+                cut.Find(".meeting-headings-result").TextContent),
+            Wait);
+
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.meeting-headings-check").HasAttribute("disabled")), Wait);
+        Assert.Equal("# Weekly 2026-10-22\n\nTyped\n", js.MountedText());
+
+        await js.Change(cut, "# Weekly 2026-10-22\n\nTyped more\n");
+        bool saved = await cut.InvokeAsync(() => cut.FindComponent<NoteEditor>().Instance.SaveFirstAsync());
+        Assert.True(saved);
+        Assert.Equal("# Weekly 2026-10-22\n\nTyped more\n", MeetingText());
+    }
+
+    // 1070 AC-14: a save that fails before the check, or between the question and the change, holds it back in red.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MeetingHeadings_SaveFails_HeldBack(bool afterQuestion)
+    {
+        WriteOldMeeting();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Other");
+        if (!afterQuestion)
+        {
+            js.EditUnsavable("x");
+        }
+
+        await CheckHeadings(cut);
+        if (afterQuestion)
+        {
+            js.EditUnsavable("x");
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        }
+
+        cut.WaitForAssertion(() => Assert.Equal("Save Other first.", cut.Find(".meeting-headings-result").TextContent), Wait);
+        Assert.True(cut.Find(".meeting-headings-result").ClassList.Contains("red"));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Equal("# 2026-10-22\n\nText\n", MeetingText());
     }
 }
