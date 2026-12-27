@@ -73,7 +73,9 @@ internal sealed record CappedTitle
     /// <summary>The title key (<see cref="SimilarNotes.TitleKey"/>; raw).</summary>
     public string Key { get; }
 
-    /// <summary>The shown title (<see cref="MeetingNote.ShownTitle"/>) of the first compared note (ordinal order; raw).</summary>
+    /// <summary>
+    /// The shown title (<see cref="MeetingNote.ShownTitle"/>) of the first compared note (ordinal order; raw).
+    /// </summary>
     public string Title { get; }
 
     /// <summary>How many notes share the key, all of them, not only the compared ones.</summary>
