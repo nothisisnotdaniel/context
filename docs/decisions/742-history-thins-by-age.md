@@ -1,0 +1,12 @@
+# 742 Note history is thinned by age
+
+Status: accepted
+From: Context #825, 2026-12-28
+
+## Context
+
+Dropping the oldest versions first lets one busy week push out last year.
+
+## Decision
+
+History keeps every version of the last 7 days, one per day for 3 months, then one per week, with 50 versions and 25 MB per note as the upper limit. Above the limit the last 7 days go down to one per day first, then the oldest daily versions become weekly, and only then the oldest versions go.

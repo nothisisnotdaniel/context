@@ -16,3 +16,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [739](739-what-a-backup-holds.md) | What a backup holds | accepted | #482 |
 | [740](740-restore-into-a-new-folder.md) | A restore never writes into an existing graph | accepted | #824 |
 | [741](741-protected-versions-stay.md) | Protected versions are never removed automatically | accepted | #483 |
+| [742](742-history-thins-by-age.md) | Note history is thinned by age | accepted | #825 |
