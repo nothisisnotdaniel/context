@@ -310,7 +310,8 @@ only `atStart` on Monday to Friday, so a later tick never creates one.
 `DesktopActions.AutoBriefing()` (the first call that runs is the start) creates the page once per day when
 `ShouldCreate` holds and then offers it through `DesktopState.OfferBriefing(name)`; an existing page is only
 remembered, never offered. `Main` takes the offer (`State.TakeBriefing()`, in `OnInitialized` and after every
-state change) and opens the page when no note has unsaved changes and no dialog or edit field is open; otherwise the
+state change) and opens the page when no note has unsaved changes, no dialog or edit field is open and the open note
+is not the changelog note opened at this start (job 1062, see [changelog-notes.md](changelog-notes.md)); otherwise the
 editor is left alone and the accent status reads `Today's briefing is ready: briefings/<day>. Type /briefing to open
 it.`. The page is a snapshot, never refreshed.
 **Outlook in the briefing** (job 605): `Compose` also takes `outlook` (appointments) and `outlookProblem` (a line or

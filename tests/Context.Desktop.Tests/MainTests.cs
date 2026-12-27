@@ -3940,6 +3940,84 @@ public sealed class MainTests : IDisposable
         Assert.Equal("briefings/2026-10-29", js.MountedName());
     }
 
+    private const string ChangelogNoteName = "Changelog/Changelog 0.6.0";
+
+    private static ShippedChangelog Release() => new("0.6.0", "# Changelog\n\n## 0.6.0\n\n- New things.\n");
+
+    // 1062 AC-1: at a new release's first start the changelog note opens instead of today's note.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangelogNote_NewRelease_Opens(bool offeredBeforeRender)
+    {
+        data.Changelog = Release();
+        EditorJs js = new EditorJs(data.Bunit);
+        await data.RefreshAsync();
+        if (offeredBeforeRender)
+        {
+            await data.Actions!.AutoOpenToday();
+        }
+
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        if (!offeredBeforeRender)
+        {
+            await data.Actions!.AutoOpenToday();
+        }
+
+        ChangelogShown(cut);
+        Assert.Equal(ChangelogNoteName, js.MountedName());
+        Assert.Equal("# Changelog 0.6.0\n\n- New things.\n", js.MountedText());
+        Assert.Single(js.Calls("ContextEditor.mount"));
+        Assert.True(File.Exists(Path.Combine(data.Root, "2026-10-29.md")));
+    }
+
+    // 1062 AC-9: the briefing is written but doesn't replace the changelog note, whether both offers arrive before
+    // Main's first render, after it, or one on each side.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task ChangelogNote_ThenBriefing_StaysOpenWithReadyStatus(bool noteBeforeRender, bool briefingBeforeRender)
+    {
+        data.Changelog = Release();
+        EditorJs js = new EditorJs(data.Bunit);
+        await data.RefreshAsync();
+        if (noteBeforeRender)
+        {
+            await data.Actions!.AutoOpenToday();
+        }
+
+        if (briefingBeforeRender)
+        {
+            await data.Actions!.AutoBriefing();
+        }
+
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        if (!noteBeforeRender)
+        {
+            await data.Actions!.AutoOpenToday();
+        }
+
+        ChangelogShown(cut);
+        if (!briefingBeforeRender)
+        {
+            await data.Actions!.AutoBriefing();
+        }
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(Main.BriefingReadyText("briefings/2026-10-29"), cut.Find(".main-status").TextContent), Wait);
+        Assert.True(File.Exists(Path.Combine(data.Root, "briefings", "2026-10-29.md")));
+        Assert.Equal(ChangelogNoteName, js.MountedName());
+        Assert.Single(js.Calls("ContextEditor.mount"));
+        Assert.Null(data.State!.TakeBriefing());
+    }
+
+    private static void ChangelogShown(IRenderedComponent<Main> cut)
+    {
+        cut.WaitForAssertion(() => Assert.Equal("Changelog 0.6.0", cut.Find(".note-title").TextContent), Wait);
+        cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
+    }
+
     private static async Task RunPalette(IRenderedComponent<Main> cut, string line)
     {
         await StaleClick.KeyDownAsync(cut, ".layout", new KeyboardEventArgs { Key = "K", CtrlKey = true });

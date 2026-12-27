@@ -76,6 +76,17 @@
     </Content>
   </ItemGroup>
 
+  <!-- Job 1062: what a release changed (ShippedChangelog.cs). The changelog is embedded once the repo has one. $(Version)
+       is empty here unless it was passed (release.yml's -p:Version): the SDK sets its 1.0.0 only after this file, so a
+       plain build or dotnet run carries no ReleaseVersion. -->
+  <PropertyGroup>
+    <ReleaseVersion>$(Version)</ReleaseVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="ReleaseVersion" Value="$(ReleaseVersion)" Condition="'$(ReleaseVersion)' != ''" />
+    <EmbeddedResource Include="..\..\CHANGELOG.md" LogicalName="CHANGELOG.md" Condition="Exists('..\..\CHANGELOG.md')" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Context.Desktop.Tests" Key="$(ContextPublicKey)" />
   </ItemGroup>

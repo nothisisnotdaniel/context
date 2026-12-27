@@ -1656,4 +1656,61 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Throws<SettingsStoreException>(() => store.MarkOnThisDayShown(new DateOnly(2026, 10, 29)));
         Assert.Equal(text, File.ReadAllText(FilePath));
     }
+
+    // 1062 AC-5: the last seen version round-trips; every other property and the section's other values are kept.
+    [Fact]
+    public void MarkChangelogSeen_RoundTrip_KeepsOthers()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            FilePath, "{\"theme\":\"dark\",\"onThisDay\":{\"banner\":\"off\"},\"changelog\":{\"old\":1,\"lastSeen\":\"0.9.0\"}}");
+        SettingsStore store = new SettingsStore(root);
+        Assert.Equal(new Version(0, 9, 0), store.ReadChangelogSeen());
+
+        store.MarkChangelogSeen(new Version(0, 10, 0));
+
+        Assert.Equal(new Version(0, 10, 0), store.ReadChangelogSeen());
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse(
+                "{\"theme\":\"dark\",\"onThisDay\":{\"banner\":\"off\"},\"changelog\":{\"old\":1,\"lastSeen\":\"0.10.0\"}}"),
+            JsonNode.Parse(File.ReadAllText(FilePath))));
+    }
+
+    // 1062 AC-5: a missing or malformed last seen version is none, and marking replaces it.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("{\"changelog\":5}")]
+    [InlineData("{\"changelog\":{\"lastSeen\":7}}")]
+    [InlineData("{\"changelog\":{\"lastSeen\":\"0.6.0-develop.3\"}}")]
+    [InlineData("{\"changelog\":{\"lastSeen\":\"soon\"}}")]
+    public void ReadChangelogSeen_MissingOrMalformed_IsNone(string? text)
+    {
+        if (text is not null)
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(FilePath, text);
+        }
+
+        SettingsStore store = new SettingsStore(root);
+        Assert.Null(store.ReadChangelogSeen());
+
+        store.MarkChangelogSeen(new Version(0, 6, 0));
+
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse("{\"changelog\":{\"lastSeen\":\"0.6.0\"}}"), JsonNode.Parse(File.ReadAllText(FilePath))));
+    }
+
+    // 1062 AC-8: a broken settings.json throws and is never overwritten.
+    [Fact]
+    public void ChangelogSeen_Broken_Throws_Unchanged()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "not json");
+        SettingsStore store = new SettingsStore(root);
+
+        Assert.Throws<SettingsStoreException>(() => store.ReadChangelogSeen());
+        Assert.Throws<SettingsStoreException>(() => store.MarkChangelogSeen(new Version(0, 6, 0)));
+        Assert.Equal("not json", File.ReadAllText(FilePath));
+    }
 }
