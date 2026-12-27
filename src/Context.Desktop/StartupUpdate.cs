@@ -5,10 +5,11 @@ namespace Context;
 
 /// <summary>
 /// The silent update at start-up: an installed copy that can be replaced where it is asks its
-/// <see cref="IUpdateSource"/> for a newer version, downloads it and has it put in place after the app closes. There is no restart and no dialog, and nothing here
-/// reads or writes the data folder itself. Each run ends in exactly one <see cref="UpdateOutcome"/>, which is handed
-/// to the record callback (job 396: the update log) and shown through <see cref="UpdateStatus"/>. Every failure
-/// (offline, no release, a download that breaks off) becomes a failed outcome; the next start simply tries again.
+/// <see cref="IUpdateSource"/> for a newer version, downloads it and has it put in place after the app closes. There is
+/// no restart and no dialog, and nothing here reads or writes the data folder itself. Each run ends in exactly one
+/// <see cref="UpdateOutcome"/>, which is handed to the record callback (job 396: the update log) and shown through <see
+/// cref="UpdateStatus"/>. Every failure (offline, no release, a download that breaks off) becomes a failed outcome; the
+/// next start simply tries again.
 /// </summary>
 internal sealed class StartupUpdate
 {

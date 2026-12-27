@@ -162,14 +162,14 @@ public sealed class DesktopSourceTests
     // 139: System.IO's file system classes as whole words (RecoveryFile. is none).
     private static readonly Regex FileSystemClass = new(@"\b(File|Directory|Path)\.", RegexOptions.CultureInvariant);
 
+    // 1066: asks libc whether the app's folder is writable.
+    private const string MacAppBundleFile = "src/Context.Desktop/MacAppBundle.cs";
+
     private static readonly string[] UpdateFiles =
     [
         "src/Context.Desktop/IUpdateSource.cs", "src/Context.Desktop/StartupUpdate.cs", RealUpdateSourceFile,
-        "src/Context.Desktop/UpdateOutcome.cs", "src/Context.Desktop/UpdateStatus.cs",
+        "src/Context.Desktop/UpdateOutcome.cs", "src/Context.Desktop/UpdateStatus.cs", MacAppBundleFile,
     ];
-
-    // 1066: asks libc whether the app's folder is writable.
-    private const string MacAppBundleFile = "src/Context.Desktop/MacAppBundle.cs";
 
     private static readonly string[] ActionsUsers = ["src/Context.Desktop/Program.cs", "src/Context.Desktop/StateComponent.cs"];
 

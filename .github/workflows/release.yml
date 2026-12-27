@@ -87,6 +87,7 @@
 #     DITTO (/usr/bin/ditto), XCRUN (/usr/bin/xcrun) and SPCTL (/usr/sbin/spctl) in macos-notarize.sh.
 #   - vpk runs only in steps without a secret or a token: before the signing it makes the updater's files, after it the
 #     update package, from the signed bundle on both paths. In that step only the script's add command runs.
+#     It shares the runner with the signing step and could change what that step uses, so it is trusted there.
 #   - The asset names are the same either way, and the release notes header
 #     (.github/scripts/release-notes.sh) says which kind of macOS build it is.
 #   - github.token is the only credential every other step has. The updater checks no signature: an update

@@ -914,51 +914,54 @@ after `taskkill /F` it says no reason was recorded.
 
 ## Update
 
-**Update:** `Program.Main` starts with `VelopackApp.Build().SetAutoApplyOnStartup(MacAppBundle.CanReplaceRunning()).Run()`
-(Velopack's install/update hooks; always `true` off macOS), and before
-the window opens `StartupUpdate(IUpdateSource).Start()` runs the silent update on a pool thread: it returns at once
-and never throws. Not `IsInstalled`: nothing is called. Installed but not `CanReplace` (macOS only, job 1066): no check
-either, outcome `CannotReplace`. Otherwise `CheckAsync`; when a newer version is found,
+**Update:** `Program.Main` starts with
+`VelopackApp.Build().SetAutoApplyOnStartup(MacAppBundle.CanReplaceRunning()).Run()` (Velopack's install/update hooks;
+always `true` off macOS), and before the window opens `StartupUpdate(IUpdateSource).Start()` runs the silent update on a
+pool thread: it returns at once and never throws. Not `IsInstalled`: nothing is called. Installed but not `CanReplace`
+(macOS only, job 1066): no check either, outcome `CannotReplace`. Otherwise `CheckAsync`; when a newer version is found,
 `DownloadAsync` once, then `ApplyOnExit` once (put in place after the app closes, no restart; Velopack's updater waits
 only 60 s for the app to close, and after that `VelopackApp.Build().Run()` applies the pending package at the
 next start and restarts into it). Any exception or
 cancellation is swallowed with no output on screen; the next start tries again. Job 396: each run ends in one
-`UpdateOutcome(Utc, Version, Kind, NewVersion, Error)` (`UpdateResultKind` `NotInstalled`, `CannotReplace`, `NoNewer`, `Downloaded`
-(`IUpdateSource.FoundVersion`), `Failed`; `Text` `not installed`, `can't replace itself here, move Context to Applications`, `no newer version`, `downloaded <v>, applies on
-exit`, `failed: <type>: <message>`, the message one line, cut to `MaxMessage` 200, no stack trace, through
+`UpdateOutcome(Utc, Version, Kind, NewVersion, Error)` (`UpdateResultKind` `NotInstalled`, `CannotReplace`, `NoNewer`,
+`Downloaded` (`IUpdateSource.FoundVersion`), `Failed`; `Text` `not installed`,
+`can't replace itself here, move Context to Applications`, `no newer version`, `downloaded <v>, applies on exit`,
+`failed: <type>: <message>`, the message one line, cut to `MaxMessage` 200, no stack trace, through
 `UpdateOutcome.OneLine`: CR/LF/tab to spaces, `SafeText.Clean`, a URL's query and fragment dropped).
-`StartupUpdate(source, UpdateStatus, record, utcNow)` sets `UpdateStatus.CanReplace`, then `UpdateStatus.Installed` (`bool?`, null until read or
-when `IsInstalled` threw), calls `record` (a throw swallowed) and then sets `UpdateStatus.Last`; `UpdateStatus`
-(thread-safe, a singleton service `Program.cs` registers) raises `Changed`, a throwing listener ignored.
-`UpdateLog(root, utcNow, home)`.`Write` (the `record` Program passes, never throws) appends
-`yyyy-MM-ddTHH:mm:ssZ <ShownVersion> <Text>` (home folder as `~`, line cut to 1000) to `<root>/.logs/update.log`:
-folder through `PrivateFile.CreateFolder` and `CrashLog.IsPlainFolder`, a linked or non-file `update.log` left
-alone, existing lines read as strict UTF-8 (oversized or unreadable: start over), the newest `MaxLines` 100 kept
-and the oldest dropped until under `CrashLog.MaxBytes`, written through `PrivateFile.Rewrite`/`OpenNew`; the crash
-log's rotation never touches it. Job 920: the existing lines are read through `RegularFile.Open` (`Open`, `Read`,
-share `Read`, size cap kept) and `Rewrite` opens through it too, so a FIFO or device node as `update.log` reads as
-empty and its write is skipped, without blocking the update check. Job 945 (#221):
-`NotifyLog(root, utcNow)`.`Write(line)` (the reminder notifier's log, at most one line per app run) appends
-`yyyy-MM-ddTHH:mm:ssZ <line>` (one line through `UpdateOutcome.OneLine`, cut to `UpdateLog.MaxLineLength`) to
-`<root>/.logs/notify.log` by the same rules as `update.log` (`PrivateFile`, `0600`/`0700` off Windows, no link, no
-folder in its place, read through `RegularFile.Open` with `UpdateLog.Existing`/`Bytes`), never throws and names no
-process. `StartupUpdate.ShownVersion(v)` drops `+<commit>` (blank: `development build`).
-Velopack may keep its own log under `%LOCALAPPDATA%\ContextDesktop` or in `~/Library/Logs/velopack_Context-<rid>.log`; Context never relies on it. `StartupUpdate.IncludePrereleases(version)`
-is true only for a SemVer version with a prerelease label (`StartupUpdate.CurrentVersion` is the assembly's
-informational version). `VelopackUpdateSource` is the one real source: Velopack's `UpdateManager` over
-`GithubSource` with the fixed repository URL, no access token (so it can never list a draft release), no explicit channel and no downgrade; installed
-means on Windows installed by `Setup.exe` and not the portable copy, on macOS a `Context.app` that holds the updater's
-files (only the develop builds; a `dotnet run`, a test or a proper release has none). `MacAppBundle.CanReplace(path)` is
-true only when the running program is `Contents/MacOS/<file>` of a `.app` bundle that this user can replace without
-administrator rights (the bundle and its folder are writable, by `access(2)`; it creates nothing), so an app that macOS
-runs from a read-only place or a disk image never starts the updater. A build with `-p:ContextTestUpdateFeed=<folder>`
-reads a local folder instead of GitHub ([release.md](release.md), macOS updates). The only update UI is the read-only *Version*
-section last in `SettingsPanel` (after *Context Pro*): `h3#version-heading`, `p.app-version` `Version <ShownVersion>`,
-`p.update-mode` (grey `Checking for updates…` before the first outcome, `Couldn't tell whether this copy updates
-itself.`, `This copy doesn't update itself (not installed by Setup.exe).` or on macOS `This copy doesn't update itself.`, `Move
-Context to the Applications folder so that it can update itself.` when it can't be replaced where it is, else `Updates itself from the
-develop|stable channel.`; grey `Update status unknown.` without an `UpdateStatus` service) and `p.update-last`
-(`role="status"`, grey `No update check yet.` or `Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when
-failed); it re-renders on `UpdateStatus.Changed` and has no button and no dialog.
-`wwwroot/index.html` (CSP meta tag, `img-src 'self' blob: data:` (`blob:` for attachment images, `data:` for Mermaid diagrams, job 912), `frame-src 'self'` for the Mermaid frame (job 263), only `journal.js`, `keys.js` (job 948), `editor/editor.js`, `titlebar/titlebar.js` and `_framework/blazor.webview.js`, in that order), `wwwroot/app.css`
-and `wwwroot/editor/editor.css`.
+`StartupUpdate(source, UpdateStatus, record, utcNow)` sets `UpdateStatus.CanReplace`, then `UpdateStatus.Installed`
+(`bool?`, null until read or when `IsInstalled` threw), calls `record` (a throw swallowed) and then sets
+`UpdateStatus.Last`; `UpdateStatus` (thread-safe, a singleton service `Program.cs` registers) raises `Changed`, a
+throwing listener ignored. `UpdateLog(root, utcNow, home)`.`Write` (the `record` Program passes, never throws) appends
+`yyyy-MM-ddTHH:mm:ssZ <ShownVersion> <Text>` (home folder as `~`, line cut to 1000) to `<root>/.logs/update.log`: folder
+through `PrivateFile.CreateFolder` and `CrashLog.IsPlainFolder`, a linked or non-file `update.log` left alone, existing
+lines read as strict UTF-8 (oversized or unreadable: start over), the newest `MaxLines` 100 kept and the oldest dropped
+until under `CrashLog.MaxBytes`, written through `PrivateFile.Rewrite`/`OpenNew`; the crash log's rotation never touches
+it. Job 920: the existing lines are read through `RegularFile.Open` (`Open`, `Read`, share `Read`, size cap kept) and
+`Rewrite` opens through it too, so a FIFO or device node as `update.log` reads as empty and its write is skipped,
+without blocking the update check. Job 945 (#221): `NotifyLog(root, utcNow)`.`Write(line)` (the reminder notifier's log,
+at most one line per app run) appends `yyyy-MM-ddTHH:mm:ssZ <line>` (one line through `UpdateOutcome.OneLine`, cut to
+`UpdateLog.MaxLineLength`) to `<root>/.logs/notify.log` by the same rules as `update.log` (`PrivateFile`, `0600`/`0700`
+off Windows, no link, no folder in its place, read through `RegularFile.Open` with `UpdateLog.Existing`/`Bytes`), never
+throws and names no process. `StartupUpdate.ShownVersion(v)` drops `+<commit>` (blank: `development build`).
+Velopack may keep its own log under `%LOCALAPPDATA%\ContextDesktop` or in `~/Library/Logs/velopack_Context-<rid>.log`;
+Context never relies on it. `StartupUpdate.IncludePrereleases(version)` is true only for a SemVer version with a
+prerelease label (`StartupUpdate.CurrentVersion` is the assembly's informational version). `VelopackUpdateSource` is the
+one real source: Velopack's `UpdateManager` over `GithubSource` with the fixed repository URL, no access token (so it
+can never list a draft release), no explicit channel and no downgrade; installed means on Windows installed by
+`Setup.exe` and not the portable copy, on macOS a `Context.app` that holds the updater's files (only the develop builds;
+a `dotnet run`, a test or a proper release has none). `MacAppBundle.CanReplace(path)` is true only when the running
+program is `Contents/MacOS/<file>` of a `.app` bundle that this user can replace without administrator rights (the
+bundle and its folder are writable, by `access(2)`; it creates nothing), so an app that macOS runs from a read-only
+place or a disk image never starts the updater. A build with `-p:ContextTestUpdateFeed=<folder>` reads a local folder
+instead of GitHub ([release.md](release.md), macOS updates). The only update UI is the read-only *Version* section last
+in `SettingsPanel` (after *Context Pro*): `h3#version-heading`, `p.app-version` `Version <ShownVersion>`,
+`p.update-mode` (grey `Checking for updates…` before the first outcome,
+`Couldn't tell whether this copy updates itself.`, `This copy doesn't update itself (not installed by Setup.exe).` or on
+macOS `This copy doesn't update itself.`, `Move Context to the Applications folder so that it can update itself.` when
+it can't be replaced where it is, else `Updates itself from the develop|stable channel.`; grey `Update status unknown.`
+without an `UpdateStatus` service) and `p.update-last` (`role="status"`, grey `No update check yet.` or
+`Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when failed); it re-renders on `UpdateStatus.Changed` and has
+no button and no dialog. `wwwroot/index.html` (CSP meta tag, `img-src 'self' blob: data:` (`blob:` for attachment
+images, `data:` for Mermaid diagrams, job 912), `frame-src 'self'` for the Mermaid frame (job 263), only `journal.js`,
+`keys.js` (job 948), `editor/editor.js`, `titlebar/titlebar.js` and `_framework/blazor.webview.js`, in that order),
+`wwwroot/app.css` and `wwwroot/editor/editor.css`.

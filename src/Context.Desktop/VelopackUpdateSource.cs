@@ -9,10 +9,10 @@ namespace Context;
 /// <summary>
 /// The real <see cref="IUpdateSource"/> (this project's interface, not Velopack's): Velopack's update manager over
 /// the GitHub releases of this repository. The updater checks no signature, so an update is trusted only as an HTTPS
-/// download from this repository's releases, which only the release workflow writes. No access token is embedded, the channel
-/// is the one the copy was installed from (none is set here; on macOS each architecture has its own), and a lower
-/// version is never installed. On Windows only a copy installed by <c>Setup.exe</c> counts as installed, never the
-/// portable one; on macOS only an app with the updater's parts, which only develop builds have (job 1066).
+/// download from this repository's releases, which only the release workflow writes. No access token is embedded, the
+/// channel is the one the copy was installed from (none is set here; on macOS each architecture has its own), and a
+/// lower version is never installed. On Windows only a copy installed by <c>Setup.exe</c> counts as installed, never
+/// the portable one; on macOS only an app with the updater's parts, which only develop builds have (job 1066).
 /// </summary>
 internal sealed class VelopackUpdateSource : IUpdateSource
 {

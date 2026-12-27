@@ -88,9 +88,10 @@
     <EmbeddedResource Include="..\..\CHANGELOG.md" LogicalName="CHANGELOG.md" Condition="Exists('..\..\CHANGELOG.md')" />
   </ItemGroup>
 
-  <!-- Job 1066: a test build that updates from a local folder instead of the GitHub releases, only with
-       -p:ContextTestUpdateFeed=<folder>. Empty by default, and release.yml never sets it: a normal build has no code for
-       another feed. -->
+  <!-- Job 1066: a test build that updates from a local folder instead of the GitHub releases, only with the property
+       ContextTestUpdateFeed: -p:ContextTestUpdateFeed=<folder>, or an environment variable of that name, which MSBuild
+       reads as a property. Empty by default, and release.yml never sets it: a normal build has no code for another
+       feed. -->
   <PropertyGroup Condition="'$(ContextTestUpdateFeed)' != ''">
     <DefineConstants>$(DefineConstants);CONTEXT_TEST_UPDATE_FEED</DefineConstants>
   </PropertyGroup>
