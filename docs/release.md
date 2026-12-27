@@ -1,6 +1,7 @@
 # Release, CI and build rules
 
-Read this before you prepare a release, or change a workflow, a changelog entry, a package or lock file, the strong-name signing, the hang timeout or a timing test.
+Read this before you prepare a release, or change a workflow, a changelog entry, a package or lock file,
+the strong-name signing, the hang timeout or a timing test.
 
 ## Strong name
 
@@ -110,9 +111,10 @@ Read this before you prepare a release, or change a workflow, a changelog entry,
 
 - **Entries:** (job 1060) every job adds one file `changelog/<job number>-<slug>.md` (digits, `-`, then `a-z`, `0-9` and
   `-`): one or two plain sentences on what changed for the user, at most 300 characters, UTF-8, no heading or bullet, no
-  private data. A job without a visible change writes `Small improvements behind the scenes.` One file per job means
+  private data. An entry file over 4 KB or a `CHANGELOG.md` over 1 MB is refused. A job without a visible change writes `Small improvements behind the scenes.` One file per job means
   open pull requests never conflict; no job edits `CHANGELOG.md`.
-- **Collect:** before the release pull request, run this at the repo root on `develop` and commit the result:
+- **Collect:** before the release pull request, run this at the repo root on a branch off `develop`, commit the result
+  and merge it into `develop` by pull request:
 
   ```
   python3 .github/scripts/changelog.py collect X.Y.Z

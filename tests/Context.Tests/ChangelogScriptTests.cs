@@ -221,6 +221,89 @@ public sealed class ChangelogScriptTests : IDisposable
         AssertDone(await Collect("1.0.0"));
     }
 
+    // AC-6: a file over the byte limit is refused, even when nearly all of it is blank lines.
+    [Theory]
+    [InlineData("changelog/2-big.md", 4 * 1024)]
+    [InlineData("CHANGELOG.md", 1024 * 1024)]
+    public async Task Collect_HugeFile_IsRefused(string path, int limit)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Write("changelog/1-a.md", "One.\n");
+        Write(path, "SECRET" + new string('\n', limit));
+
+        await AssertRefused(() => Collect("1.0.0"), path + ": the file is over");
+    }
+
+    // A byte order mark, as some Windows editors write it, does not reach CHANGELOG.md.
+    [Fact]
+    public async Task Collect_ByteOrderMark_IsIgnored()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Write("changelog/1-a.md", "\uFEFFOne.\n");
+
+        AssertDone(await Collect("1.0.0"));
+
+        Assert.Equal("# Changelog\n\n## 1.0.0\n\n- One.\n", Read("CHANGELOG.md"));
+    }
+
+    // AC-6: a changelog/ that is a file or a symlink, and a CHANGELOG.md that is a symlink, are refused.
+    [Theory]
+    [InlineData("changelog", true, "changelog is not a folder")]
+    [InlineData("changelog", false, "changelog is not a folder")]
+    [InlineData("CHANGELOG.md", true, "CHANGELOG.md is not a regular file")]
+    public async Task Collect_WrongKindOfPath_IsRefused(string path, bool symlink, string message)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        if (!symlink)
+        {
+            Write(path, "SECRET\n");
+        }
+        else if (path == "changelog")
+        {
+            Write("real/1-a.md", "One.\n");
+            Directory.CreateSymbolicLink(Path.Combine(folder, path), Path.Combine(folder, "real"));
+        }
+        else
+        {
+            Write("changelog/1-a.md", "One.\n");
+            Write("real.md", "# Changelog\n");
+            File.CreateSymbolicLink(Path.Combine(folder, path), Path.Combine(folder, "real.md"));
+        }
+
+        await AssertRefused(() => Collect("1.0.0"), message);
+    }
+
+    // A file the system does not let the script read is named.
+    [Fact]
+    public async Task Collect_UnreadableEntry_NamesTheFile()
+    {
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
+        {
+            return;
+        }
+
+        Write("changelog/1-a.md", "One.\n");
+        string path = Path.Combine(folder, "changelog", "1-a.md");
+        File.SetUnixFileMode(path, UnixFileMode.None);
+
+        Result result = await Collect("1.0.0");
+
+        Assert.Equal(1, result.Code);
+        Assert.Contains("cannot read or write changelog/1-a.md:", result.Err, StringComparison.Ordinal);
+    }
+
     // AC-6: an entry or a CHANGELOG.md that is not UTF-8 is refused.
     [Theory]
     [InlineData("changelog/2-bad.md")]
@@ -302,7 +385,9 @@ public sealed class ChangelogScriptTests : IDisposable
         }
 
         Write("changelog/5-new.md", "New.\n");
-        await AssertRefused(() => Check("release v1.1.0"), Command + "1.1.0");
+        Result failed = await AssertRefused(() => Check("release v1.1.0"), Command + "1.1.0");
+        Assert.StartsWith("::error::changelog: ", failed.Err, StringComparison.Ordinal);
+        Assert.Contains("rename the unreleased version's heading by hand", failed.Err, StringComparison.Ordinal);
 
         AssertDone(await Collect("1.1.0"));
 
@@ -380,7 +465,10 @@ public sealed class ChangelogScriptTests : IDisposable
         Directory.CreateDirectory(Path.Combine(folder, "changelog"));
         foreach (string entry in entries)
         {
-            Assert.True(File.Exists(entry), Path.GetFileName(entry) + " in changelog/ is not a file");
+            // collect refuses a symlink, which File.Exists and File.Copy would follow.
+            Assert.True(
+                File.Exists(entry) && new FileInfo(entry).LinkTarget is null,
+                Path.GetFileName(entry) + " in changelog/ is not a regular file");
             File.Copy(entry, Path.Combine(folder, "changelog", Path.GetFileName(entry)));
         }
 

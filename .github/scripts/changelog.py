@@ -10,7 +10,8 @@ Usage, at the repo root (Python 3.9+, standard library only):
   `release vX.Y.Z` and that section holds at least one entry. Entries still waiting only give a warning.
 
 An entry is `changelog/<job number>-<slug>.md`: one or two plain sentences, at most 300 characters, no
-heading or bullet. A missing `changelog/` means nothing is waiting; names starting with a dot are ignored.
+heading or bullet; a byte order mark at its start is ignored. An entry file over 4 KB or a CHANGELOG.md over
+1 MB is refused. A missing `changelog/` means nothing is waiting; names starting with a dot are ignored.
 
 `collect` checks everything before it writes, so a refused run changes no file. It writes CHANGELOG.md
 first and deletes the entries after that, and never adds a line the section already has, so a run that
@@ -27,6 +28,8 @@ FOLDER = "changelog"
 CHANGELOG = "CHANGELOG.md"
 TITLE = "# Changelog"
 MAX_LENGTH = 300
+MAX_ENTRY_BYTES = 4 * 1024
+MAX_CHANGELOG_BYTES = 1024 * 1024
 NUMBER = r"(?:0|[1-9][0-9]*)"
 VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}")
 RELEASE_TITLE = re.compile(rf"release v({VERSION.pattern})")
@@ -55,6 +58,15 @@ def is_control(char):
     return char not in ("\n", ZERO_WIDTH_JOINER) and unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp")
 
 
+def read_bytes(path, limit, name):
+    """The file's bytes; a file over the limit is refused without being read further."""
+    with open(path, "rb") as f:
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise Refused(f"{name}: the file is over {limit} bytes")
+    return data
+
+
 def waiting_names():
     """The names of everything in changelog/ that has no leading dot; none when the folder is missing."""
     if not os.path.lexists(FOLDER):
@@ -71,10 +83,9 @@ def read_entry(name):
     path = os.path.join(FOLDER, name)
     if not stat.S_ISREG(os.lstat(path).st_mode):
         raise Refused(f"{shown(name)}: not a regular file")
-    with open(path, "rb") as f:
-        data = f.read()
+    data = read_bytes(path, MAX_ENTRY_BYTES, shown(name))
     try:
-        text = data.decode("utf-8").replace("\r\n", "\n")
+        text = data.decode("utf-8-sig").replace("\r\n", "\n")
     except UnicodeDecodeError:
         raise Refused(f"{shown(name)}: not UTF-8") from None
     if any(is_control(char) for char in text):
@@ -96,8 +107,7 @@ def read_changelog():
         return None
     if not stat.S_ISREG(os.lstat(CHANGELOG).st_mode):
         raise Refused(f"{CHANGELOG} is not a regular file")
-    with open(CHANGELOG, "rb") as f:
-        data = f.read()
+    data = read_bytes(CHANGELOG, MAX_CHANGELOG_BYTES, CHANGELOG)
     try:
         return data.decode("utf-8").split("\n")
     except UnicodeDecodeError:
@@ -181,7 +191,8 @@ def check(title):
     lines = read_changelog() or []
     section = find_section(lines, version)
     if not section or not any(re.match(r"- \s*\S", line) for line in lines[section[0]:section[1]]):
-        raise Refused(f"{CHANGELOG} has no entries under '## {version}'. Run this on develop and commit the result: "
+        raise Refused(f"{CHANGELOG} has no entries under '## {version}'. If the version changed, first rename "
+                      "the unreleased version's heading by hand. Run this on develop and commit the result: "
                       f"python3 .github/scripts/changelog.py collect {version}")
     waiting = len(waiting_names())
     if waiting:
@@ -193,6 +204,8 @@ def check(title):
 
 def main(args):
     """Run the command; return the exit code."""
+    # The form GitHub shows as an error on the run; only check runs there.
+    prefix = "::error::" if args == ["check"] else ""
     try:
         if len(args) == 2 and args[0] == "collect":
             collect(args[1])
@@ -202,10 +215,12 @@ def main(args):
             print("Usage: changelog.py collect X.Y.Z | changelog.py check", file=sys.stderr)
             return 2
     except Refused as e:
-        print(f"changelog: {e}", file=sys.stderr)
+        print(f"{prefix}changelog: {e}", file=sys.stderr)
         return 1
     except OSError as e:
-        print(f"changelog: cannot read or write a file: {e.strerror}", file=sys.stderr)
+        # The path is made plain ASCII, as in shown().
+        path = str(e.filename or "a file").encode("unicode_escape").decode("ascii")
+        print(f"{prefix}changelog: cannot read or write {path}: {e.strerror}", file=sys.stderr)
         return 1
     return 0
 
