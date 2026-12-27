@@ -3,8 +3,12 @@
    todos tied to any of the appointments (DesktopState.MeetingAppointments: the day's appointments with the title, or
    whose meeting note is NoteName). A new todo or a tied one goes to the first appointment. Push moves a todo to the
    next occurrence of its meeting (DesktopState.NextMeeting); with none, it offers the next 14 days' appointments.
-   Keyboard order: the text field, Add, the tie select, then each row's checkbox and Push. Renders nothing until the
-   appointments are read, or when there are none. *@
+   With ShowSeries (job 1061, the appointment page only) the todos of the series' other occurrences (same Uid,
+   DesktopState.SeriesTodos) follow under their own heading, each with its occurrence's date: the open ones with the
+   same checkbox and Push, then the done ones, read-only, in a folded Done group, DonePage at a time.
+   Keyboard order: the text field, Add, the tie select, then each row's checkbox and Push, the series' open rows, the
+   appointment picker, the Done button and "… n more". Renders nothing until the appointments are read, or when there
+   are none. *@
 
 @if (appointments is { Count: > 0 } shown)
 {
@@ -55,6 +59,37 @@
                 </ul>
             }
         }
+        @if (series is { } block)
+        {
+            <h3 id="series-todos-heading">Other meetings in this series</h3>
+            @if (block.TodosUnreadable)
+            {
+                <p class="red series-todos-unreadable" role="status">Can't read the todos.</p>
+            }
+            @if (block.ArchiveUnreadable)
+            {
+                <p class="red todo-archive-unreadable" role="status">Can't read the todo archive.</p>
+            }
+            @if (block.Open.Count > 0)
+            {
+                <ul class="series-open-todos" aria-labelledby="series-todos-heading">
+                    @foreach (TodoItem todo in block.Open)
+                    {
+                        string text = DesktopText.OneLine(todo.Text);
+                        <li class="todo meeting-todo">
+                            <label class="todo-line">
+                                <input type="checkbox" class="done" checked="@(asking?.Id == todo.Id)" disabled="@running"
+                                       @onchange="() => Ask(todo)" />
+                                <span class="tick" aria-hidden="true"></span>
+                                @SeriesBody(todo, block)
+                            </label>
+                            <button type="button" class="push-todo" disabled="@running" aria-label="@($"Push to next meeting: {text}")"
+                                    @onclick="() => Push(todo)">Push to next meeting</button>
+                        </li>
+                    }
+                </ul>
+            }
+        }
         @if (picking is { } pickFor && upcoming is { } choices)
         {
             @if (choices.Count == 0)
@@ -74,6 +109,25 @@
                 </ul>
             }
         }
+        @if (series is { DoneCount: > 0 } withDone)
+        {
+            <button type="button" class="series-done-fold" aria-expanded="@(doneOpen ? "true" : "false")"
+                    @onclick="ToggleDone">Done (@withDone.DoneCount.ToString(CultureInfo.InvariantCulture))</button>
+            @if (doneOpen && withDone.Done.Count > 0)
+            {
+                int hidden = withDone.DoneCount - withDone.Done.Count;
+                <ul class="series-done-todos" aria-label="Done in other meetings">
+                    @foreach (TodoItem todo in withDone.Done)
+                    {
+                        <li class="todo meeting-todo">@SeriesBody(todo, withDone)</li>
+                    }
+                </ul>
+                @if (hidden > 0)
+                {
+                    <button type="button" class="series-done-more" @onclick="ShowMoreDone">@($"… {hidden.ToString(CultureInfo.InvariantCulture)} more")</button>
+                }
+            }
+        }
         @if (asking is { } todoAsked)
         {
             <ConfirmDialog Question="@($"Mark this todo done? {todoAsked.Text}")" ConfirmLabel="Mark done"
@@ -83,6 +137,9 @@
 }
 
 @code {
+    // Job 1061: the done rows shown at first and added by each click on "… n more".
+    private const int DonePage = 20;
+
     private IReadOnlyList<Appointment>? appointments;
     private (DateOnly Day, string? Title, string? NoteName)? loaded;
     private int request;
@@ -94,6 +151,11 @@
     private TodoItem? picking;
     private IReadOnlyList<Appointment>? upcoming;
     private int tieGeneration;
+    // Job 1061: the series' other todos, null when the block has nothing to show; whether its Done group is open, and
+    // the most done rows it shows then.
+    private SeriesTodosView? series;
+    private bool doneOpen;
+    private int doneShown = DonePage;
 
     /// <summary>The day of the appointments.</summary>
     [Parameter]
@@ -108,6 +170,10 @@
     [Parameter]
     public string? NoteName { get; set; }
 
+    /// <summary>Whether the todos of the series' other occurrences are shown too (job 1061).</summary>
+    [Parameter]
+    public bool ShowSeries { get; set; }
+
     protected override Task OnParametersSetAsync()
     {
         if (loaded == (Day, Title, NoteName))
@@ -117,6 +183,9 @@
 
         loaded = (Day, Title, NoteName);
         appointments = null;
+        series = null;
+        doneOpen = false;
+        doneShown = DonePage;
         SetResult(null);
         picking = null;
         upcoming = null;
@@ -126,19 +195,56 @@
     protected override async Task OnStateChangedAsync()
     {
         await Load();
-        StateHasChanged();
+        RenderLoaded();
     }
 
-    // Keeps the shown appointments while it reloads; an older request's or another meeting's result is dropped.
+    // Keeps the shown appointments and series todos while it reloads and sets both together; an older request's or
+    // another meeting's result is dropped.
     private async Task Load()
     {
         int mine = ++request;
         (DateOnly Day, string? Title, string? NoteName) asked = (Day, Title, NoteName);
         IReadOnlyList<Appointment> found = await State.MeetingAppointments(asked.Day, asked.Title, asked.NoteName);
+        SeriesTodosView others = ShowSeries && mine == request
+            ? await State.SeriesTodos(found, doneOpen ? doneShown : 0)
+            : SeriesTodosView.Empty;
         if (mine == request && loaded == asked)
         {
             appointments = found;
+            series = others is { Open.Count: 0, DoneCount: 0, TodosUnreadable: false, ArchiveUnreadable: false } ? null : others;
         }
+    }
+
+    // Opens the Done group on its first DonePage rows, or folds it; the rows are read when it opens.
+    private Task ToggleDone()
+    {
+        doneOpen = !doneOpen;
+        doneShown = DonePage;
+        return Load();
+    }
+
+    private Task ShowMoreDone()
+    {
+        doneShown = (series?.Done.Count ?? 0) + DonePage;
+        return Load();
+    }
+
+    // A series row's text over its grey line: the stored occurrence's date and, when that occurrence is gone, the hint.
+    private static RenderFragment SeriesBody(TodoItem todo, SeriesTodosView from)
+    {
+        string text = DesktopText.OneLine(todo.Text);
+        string date = todo.Meeting!.Day.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture);
+        return
+            @<span class="todo-body">
+                <span class="text cut" title="@text">@text</span>
+                <span class="todo-meta">
+                    <span class="date">@date</span>
+                    @if (from.Hints.Contains(todo.Id))
+                    {
+                        @(" ")<span class="meeting-hint grey">Meeting cancelled or moved</span>
+                    }
+                </span>
+            </span>;
     }
 
     private static string Label(Appointment appointment)

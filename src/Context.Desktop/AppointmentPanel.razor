@@ -6,10 +6,11 @@
    appointment page Meetings/<title part> (job 397, DesktopActions.CreateAppointmentNote) and hands its name to
    OnCreated. It reloads whenever the state changes, keeping the shown rows. Above the notes, the open topics for the next 1:1 with
    the attendees (job 253) each have a checkbox that ticks the topic off in its note after a confirmation. Below them, the
-   todos tied to these appointments (job 287, MeetingTodosPanel). At the top, the appointments' people by role (job 483),
-   each a person link that hands its name to OnPerson. Between the topics and the todos (job 661), the earlier meeting
-   notes of the series (same Uid), newest first, each a date that opens its note through OnOpen; past MaxEarlierShown
-   a grey "… <n> more" line. Under the bar (job 697), the day as a small grey subtitle (MonthGrid.DayLabel). *@
+   todos tied to these appointments (job 287, MeetingTodosPanel) and those of the series' other occurrences (job 1061).
+   At the top, the appointments' people by role (job 483), each a person link that hands its name to OnPerson. Between
+   the topics and the todos (job 661), the earlier meeting notes of the series (same Uid), newest first, each a date
+   that opens its note through OnOpen; past MaxEarlierShown a grey "… <n> more" line. Under the bar (job 697), the day
+   as a small grey subtitle (MonthGrid.DayLabel). *@
 
 <section class="page appointment-page" aria-label="Appointment">
     <div class="panel-bar">
@@ -76,7 +77,7 @@
             </ul>
         </section>
     }
-    <MeetingTodosPanel Day="Day" Title="@Title" />
+    <MeetingTodosPanel Day="Day" Title="@Title" ShowSeries="true" />
     <h3 id="appointment-notes-heading">Notes</h3>
     @if (view is null)
     {

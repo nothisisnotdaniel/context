@@ -6353,6 +6353,28 @@ public sealed class MainTests : IDisposable
         Assert.Empty(cut.FindAll(".meeting-todos"));
     }
 
+    // 1061 AC-9: the panel above a meeting note shows no todos of the series' other occurrences.
+    [Fact]
+    public async Task MeetingNote_ShowsNoSeriesTodos()
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        MeetingCalendar.WriteAll(data);
+        data.WriteNote("Meetings", "# Meetings\n");
+        data.WriteFile(Path.Combine("Meetings", "Sync.md"), "# Sync\n");
+        data.WriteFile(Path.Combine("Meetings", "Sync", "2026-10-29.md"), "# 2026-10-29\n\n#meeting\n");
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Here", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
+        store.Add("Last", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-1));
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await NoteOpener.OpenAsync(cut, "Meetings/Sync/2026-10-29");
+
+        cut.WaitForAssertion(() => Assert.Single(js.Calls("ContextEditor.mount")), Wait);
+        cut.WaitForAssertion(
+            () => Assert.Equal(["Here"], cut.FindAll(".meeting-todos .text").Select(e => e.TextContent).ToArray()), Wait);
+        Assert.Equal(["Todos"], cut.FindAll(".meeting-todos h3").Select(e => e.TextContent).ToArray());
+    }
+
     // 287 AC-12: the panel's appointments are the day's appointments whose meeting note is the open note; a note named
     // like a meeting note of no appointment has none (so no panel), and a plain note's name has no meeting day.
     [Fact]
