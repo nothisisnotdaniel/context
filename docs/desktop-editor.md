@@ -249,13 +249,14 @@ no second dot; its box still names the kind (`aria-label` `Todo`, a note checkbo
 tint or background: the checkbox marks a TODO and the accent bullet a global one.
 
 When an item starts with a heading (`li:has(> div > h2:first-child)`, the plain content `div` and `div.task-body`
-alike), its bullet grows with the heading: the `::before` gets the heading's `font-size` (`h2.heading-level-1` 2em,
-`h2` 1.6em, `h3` 1.3em), so the same `em` size and `top` centre it on the heading's first line. Such a heading has
+alike), its bullet has the same size and left position as every other bullet (job 1069). Only its `top` differs, which
+centres it on the heading's first line: `calc(<0.75 × the heading's font size> - 0.2em)`, half of the heading's 1.5 line
+less half the bullet (`h2.heading-level-1` 2em: `1.5em`, `h2` 1.6em: `1.2em`, `h3` 1.3em: `0.975em`). Such a heading has
 `margin-top: 0` in the item (`li > div > h2:first-child`, the same for `h3`), so its first line starts at the item's top.
 Ordered items keep their numbers (an ordered task item keeps `margin-left: -20px` and no bullet), and the smaller todo
 bullets outside the editor (sidebar, All todos, person pages, board cards, `app.css` `.todo-children`) are unchanged.
 The Markdown a note saves is the same. `DesktopSourceTests` (`EditorCss_OneBulletRule`,
-`EditorCss_GlobalTodo_AccentBulletOnly_NoTint`, `EditorCss_HeadingItemBullet_ScalesAndCentres`) and
+`EditorCss_GlobalTodo_AccentBulletOnly_NoTint`, `EditorCss_HeadingItemBullet_SameSizeAndCentred`) and
 `TaskBulletBundleTests` check it.
 
 ## Jump to a line
