@@ -594,6 +594,15 @@ height is `--top-bar-height` (36px, set once on `.layout`, `box-sizing: border-b
 its top, the editor bar sticks at `top: 0` and `scroll-padding-top` is `--editor-bar-height`, so jump targets land
 below the editor bar.
 
+**The window never scrolls (job 1076):** `html, body` set `overflow: hidden` and `overscroll-behavior: none`, so the
+window's content neither scrolls nor bounces; each panel (the main region, the sidebars, the icon strip, a recovery
+status bar, a dialog's list) scrolls by itself when its content is longer than its space. An absolutely positioned
+element in a scrolling panel needs a positioned ancestor inside that panel, else it is placed from the document and
+makes it taller than the window: `.current-region` is `position: relative` for that (the panels' `.visually-hidden`
+lines). `.note-editor` is `position: relative` too, because the editor's pickers subtract their `offsetParent`'s box
+but not its scroll, so that box has to scroll with the note. Neither gets a `z-index`, so the top bar's popovers stay
+above them.
+
 **Windows title bar (job 583):** on Windows the page reaches into the title bar and only the system's caption
 buttons (minimise, maximise, close) stay, in Windows' tall title bar (48 DIPs) so their middle lines up with the
 top bar's buttons. `titlebar/titlebar.js` (`ContextTitleBar.start(inset, height)`, called once by `Main` when

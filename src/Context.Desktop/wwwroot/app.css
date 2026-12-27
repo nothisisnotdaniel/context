@@ -181,10 +181,14 @@
     box-sizing: border-box;
 }
 
+/* 1076: the window itself never scrolls or bounces, only the panels do. Both lines: an older macOS web view may not
+   know overscroll-behavior. */
 html,
 body {
     height: 100%;
     margin: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
 }
 
 body {
@@ -728,6 +732,9 @@ ol {
     overflow-y: auto;
     padding: 20px 24px;
     padding-top: 12px;
+    /* 1076: holds the absolutely positioned elements inside it, so none of them makes the document taller than the
+       window. No z-index: the top bar's popovers stay above it. */
+    position: relative;
     scroll-padding-top: var(--editor-bar-height);
 }
 
@@ -1617,6 +1624,12 @@ ul.on-this-day-all button:focus-visible {
     border-bottom: 1px solid var(--line);
     margin-bottom: 16px;
     padding-bottom: 12px;
+}
+
+/* 1076: the editor's pickers are placed from this box, which scrolls with the note; from .current-region they would
+   miss their line by the distance scrolled. */
+.note-editor {
+    position: relative;
 }
 
 .note-editor .unreadable,
