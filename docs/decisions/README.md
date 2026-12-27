@@ -11,3 +11,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [734](734-changelog-entry-per-job.md) | Every job adds its own changelog entry file | accepted | #527 |
 | [735](735-release-pr-versions-changelog.md) | The release pull request gives entries their version | accepted | #527 |
 | [736](736-meeting-note-shown-title.md) | A meeting note's shown title is title and date | accepted | #301 |
+| [737](737-pdf-by-system-web-view.md) | PDFs are made by the system's web view | accepted | #339 |
