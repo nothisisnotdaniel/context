@@ -33,6 +33,50 @@ public sealed class NoteStoreTests : IDisposable
         Assert.Equal(expected, NoteStore.DefaultFolder());
     }
 
+    // #339 AC-3: the bytes become a new file, and no temp file stays.
+    [Fact]
+    public void WritePlainCopyBytes_WritesTheBytes()
+    {
+        string target = Path.Combine(parent, "Plan.pdf");
+
+        NoteStore.WritePlainCopyBytes(target, [1, 2, 0, 255]);
+
+        Assert.Equal([1, 2, 0, 255], File.ReadAllBytes(target));
+        Assert.Equal([target], Directory.GetFileSystemEntries(parent));
+    }
+
+    // #339 AC-3: an existing file or folder is never overwritten, and no temp file stays.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WritePlainCopyBytes_TargetExists_ThrowsUnchanged(bool folder)
+    {
+        string target = Path.Combine(parent, "Plan.pdf");
+        if (folder)
+        {
+            Directory.CreateDirectory(target);
+        }
+        else
+        {
+            File.WriteAllText(target, "theirs");
+        }
+
+        Exception? failure = Record.Exception(() => NoteStore.WritePlainCopyBytes(target, [1]));
+
+        Assert.True(failure is IOException or UnauthorizedAccessException);
+        Assert.Equal([target], Directory.GetFileSystemEntries(parent));
+        Assert.Equal(folder, Directory.Exists(target));
+        Assert.True(folder || File.ReadAllText(target) == "theirs");
+    }
+
+    // #339 AC-3: a folder that is not there is not made.
+    [Fact]
+    public void WritePlainCopyBytes_NoFolder_Throws()
+    {
+        Assert.ThrowsAny<IOException>(() => NoteStore.WritePlainCopyBytes(Path.Combine(parent, "missing", "Plan.pdf"), [1]));
+        Assert.Empty(Directory.GetFileSystemEntries(parent));
+    }
+
     // AC-1
     [Fact]
     public void Create_WritesTitleHeading_Utf8NoBom_AndCreatesRoot()

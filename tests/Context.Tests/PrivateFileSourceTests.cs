@@ -17,6 +17,8 @@ public sealed partial class PrivateFileSourceTests
         [("Context.Core/PrivateFile.cs", "CreateFolder")] = "the helper itself creates the 0700 folder",
         [("Context.Core/NoteStore.cs", "WritePlainCopy")] =
             "export and share write to a path the user picks outside the data folder; the umask applies there",
+        [("Context.Core/NoteStore.cs", "WritePlainCopyBytes")] =
+            "#339: a shared PDF goes to a path the user picks outside the data folder; the umask applies there",
     };
 
     [GeneratedRegex(@"(?<![A-Za-z0-9_])(Directory\.CreateDirectory\(|File\.WriteAll|File\.AppendAll|File\.Create\(|File\.OpenWrite\(|File\.Open\(|File\.Copy\(|new StreamWriter\(|new FileStream\()")]

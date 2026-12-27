@@ -376,7 +376,7 @@
         }
         @if (sharing && openName is { } shared)
         {
-            <ShareDialog Name="@shared" Busy="running" OnChoose="ShareChosen" OnCancel="CancelShare" />
+            <ShareDialog Name="@shared" PdfAvailable="Actions.CanSharePdf" Busy="running" OnChoose="ShareChosen" OnCancel="CancelShare" />
         }
         @if (restoring is { } version && openName is { } restored)
         {
@@ -5497,26 +5497,38 @@ else
         }
     }
 
-    // Choose file in ShareDialog: asks where to write the page, then writes it. Cancelling the save dialog writes
-    // nothing and shows no status.
-    private async Task ShareChosen(bool leaveOutPrivate)
+    // Choose file in ShareDialog: asks where to write the page or the PDF, then writes it. Cancelling the save dialog
+    // writes nothing and shows no status. A PDF can take a while (#339), so the app stays usable while it is made.
+    private async Task ShareChosen(ShareDialog.Choice choice)
     {
         if (openName is not { } name || running || openSensitive)
         {
             return;
         }
 
-        string? target = Dialog.SaveShareFile(name[(name.LastIndexOf('/') + 1)..] + ".html");
+        string leaf = name[(name.LastIndexOf('/') + 1)..];
+        string? target = choice.Pdf ? Dialog.SavePdfFile(leaf + ".pdf") : Dialog.SaveShareFile(leaf + ".html");
         sharing = false;
         if (target is null)
         {
             return;
         }
 
+        if (choice.Pdf)
+        {
+            ActionResult shared = await Actions.SharePdf(StoredTarget(name), target, choice.LeaveOutPrivate);
+            if (!disposed)
+            {
+                ShowExported(shared);
+            }
+
+            return;
+        }
+
         running = true;
         try
         {
-            ShowExported(await Actions.ShareNote(StoredTarget(name), target, leaveOutPrivate));
+            ShowExported(await Actions.ShareNote(StoredTarget(name), target, choice.LeaveOutPrivate));
         }
         finally
         {

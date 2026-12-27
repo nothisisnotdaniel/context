@@ -28,6 +28,12 @@ internal interface IFileDialog
     /// </summary>
     public string? SaveShareFile(string suggestedName);
 
+    /// <summary>
+    /// Asks where to save a shared note's PDF called <paramref name="suggestedName"/> (<c>Title.pdf</c>, #339); a chosen
+    /// name without an extension gets <c>.pdf</c>.
+    /// </summary>
+    public string? SavePdfFile(string suggestedName);
+
     /// <summary>Job 662: asks for a folder (the LogSeq graph to import); <c>null</c> when cancelled.</summary>
     public string? OpenFolder();
 }

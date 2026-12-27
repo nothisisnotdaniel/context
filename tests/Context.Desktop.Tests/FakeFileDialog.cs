@@ -66,6 +66,21 @@ internal sealed class FakeFileDialog : IFileDialog
         return SharePath;
     }
 
+    /// <summary>What <see cref="SavePdfFile"/> returns; <c>null</c> means cancelled.</summary>
+    public string? PdfPath { get; set; }
+
+    public int PdfSaves { get; private set; }
+
+    /// <summary>The name the last <see cref="SavePdfFile"/> call suggested.</summary>
+    public string? PdfSuggestedName { get; private set; }
+
+    public string? SavePdfFile(string suggestedName)
+    {
+        PdfSaves++;
+        PdfSuggestedName = suggestedName;
+        return PdfPath;
+    }
+
     /// <summary>What <see cref="OpenFolder"/> returns; <c>null</c> means cancelled.</summary>
     public string? Folder { get; set; }
 

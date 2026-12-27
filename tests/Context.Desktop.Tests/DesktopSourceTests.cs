@@ -143,6 +143,12 @@ public sealed class DesktopSourceTests
     private const string RealUrlLauncher = "Shell" + "UrlLauncher";
     private const string RealUrlLauncherFile = "src/Context.Desktop/" + RealUrlLauncher + ".cs";
 
+    // #339: the real PDF renderers (a hidden web view), spelled in pieces: no test file may hold their names.
+    private const string RealMacPdf = "Mac" + "PdfRenderer";
+    private const string RealWindowsPdf = "Windows" + "PdfRenderer";
+    private const string RealMacPdfFile = "src/Context.Desktop/" + RealMacPdf + ".cs";
+    private const string RealWindowsPdfFile = "src/Context.Desktop/" + RealWindowsPdf + ".cs";
+
     // 178: the real notifier, spelled in pieces too: no test file may hold its name (it would run osascript or PowerShell).
     private const string RealNotifier = "System" + "Notifier";
     private const string NotifierFolder = "src/Context.Desktop/";
@@ -1262,6 +1268,19 @@ public sealed class DesktopSourceTests
                 }
             }
 
+            // #339: each PDF renderer removes its own new work folder under the system temp folder and nothing else.
+            if (file == RealMacPdfFile || file == RealWindowsPdfFile)
+            {
+                const string Call = "Directory.Delete(workFolder, recursive: true);";
+                Assert.Single(Regex.Matches(text, Regex.Escape(Call)));
+                Assert.Single(Regex.Matches(text, @"\bstring workFolder = "));
+                Assert.Contains(
+                    "string workFolder = Path.Combine(Path.GetTempPath(), \"context-pdf-\" + Guid.NewGuid().ToString(\"N\"));",
+                    text,
+                    StringComparison.Ordinal);
+                text = text.Replace(Call, string.Empty, StringComparison.Ordinal);
+            }
+
             // 455: Bar.Clear( empties the status bar (StatusBar, in memory), never a store or the data folder.
             text = Regex.Replace(text, @"\bBar\.Clear\(", string.Empty);
 
@@ -1580,10 +1599,21 @@ public sealed class DesktopSourceTests
         string root = RepoFiles.Root();
         List<string> found = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
             .Where(f => f != RealUrlLauncherFile)
-            .Where(f => LinkText.IsMatch(File.ReadAllText(Path.Combine(root, f))))
+            .Where(f => LinkText.IsMatch(
+                f == RealWindowsPdfFile
+                    ? WithoutPageAddress(File.ReadAllText(Path.Combine(root, f)))
+                    : File.ReadAllText(Path.Combine(root, f))))
             .ToList();
 
         Assert.True(found.Count == 0, "The link's text is read in: " + string.Join(", ", found));
+    }
+
+    // #339: the Windows PDF renderer reads the address of the page file it wrote itself, once; no link.
+    private static string WithoutPageAddress(string text)
+    {
+        const string Address = "new Uri(page).AbsoluteUri";
+        Assert.Single(Regex.Matches(text, Regex.Escape(Address)));
+        return text.Replace(Address, string.Empty, StringComparison.Ordinal);
     }
 
     // 138 AC-9: the calendar link is changed only by DesktopActions; components see only the masked view.
@@ -2535,7 +2565,7 @@ public sealed class DesktopSourceTests
         Assert.Equal([ProgramFile, RealNotifierFile], found);
         string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
         Assert.Contains(
-            "            notifier, ScreenCapture(folder), new " + RealUrlLauncher + "());",
+            "            notifier, ScreenCapture(folder), new " + RealUrlLauncher + "(), pdfRenderer);",
             program,
             StringComparison.Ordinal);
 
@@ -2547,6 +2577,31 @@ public sealed class DesktopSourceTests
         Assert.True(
             program.IndexOf("new " + RealNotifier + "(", StringComparison.Ordinal)
                 < program.IndexOf("GraphData StartData(", StringComparison.Ordinal));
+    }
+
+    // #339: the real PDF renderers are named only by themselves and Program.cs, which makes one per app run outside
+    // StartData; no test holds their names. Both turn page scripts off.
+    [Theory]
+    [InlineData(RealMacPdf, RealMacPdfFile, "setAllowsContentJavaScript:\"), false);")]
+    [InlineData(RealWindowsPdf, RealWindowsPdfFile, "(settings, 0)); // put_IsScriptEnabled")]
+    public void Sources_NameThePdfRenderersOnlyInThemselvesAndProgram(string renderer, string file, string scriptsOff)
+    {
+        string root = RepoFiles.Root();
+        List<string> found = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(renderer, StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(new[] { ProgramFile, file }.Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(
+            RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"),
+            f => File.ReadAllText(Path.Combine(root, f)).Contains(renderer, StringComparison.Ordinal));
+
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile));
+        Assert.Single(Regex.Matches(program, "new " + renderer + @"\("));
+        Assert.Single(Regex.Matches(program, @"= PdfRenderer\(\(\) => window\);"));
+        Assert.True(
+            program.IndexOf("= PdfRenderer(", StringComparison.Ordinal)
+                < program.IndexOf("GraphData StartData(", StringComparison.Ordinal));
+        Assert.Contains(scriptsOff, File.ReadAllText(Path.Combine(root, file)), StringComparison.Ordinal);
     }
 
     // 945 AC-10: the notifier kills a hung helper with its tree and never blocks on its wait; NotifyLog writes only
@@ -2834,7 +2889,7 @@ public sealed class DesktopSourceTests
             {
                 RealHotkeyFile, RealMacStoreFile, RealOutlookFile, RealSessionWatcherFile, RealMacProStoreFile,
                 RealWindowsProStoreFile, JournalFile, RealDockIconFile, WindowFrameFile, RealWindowsFrontFile,
-                RegularFileFile,
+                RegularFileFile, RealMacPdfFile, RealWindowsPdfFile,
             }.Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
 
@@ -2866,6 +2921,23 @@ public sealed class DesktopSourceTests
             Regex.Matches(dock, @"\bextern\b").Count,
             Regex.Matches(dock, @"\[DllImport\(ObjC, EntryPoint = ""\w+""\)\]\s*private static extern").Count);
         Assert.Contains("private const string ObjC = \"/usr/lib/libobjc.A.dylib\";", dock, StringComparison.Ordinal);
+
+        // #339: the macOS PDF renderer calls only the Objective-C runtime, the Windows one only WebView2's loader.
+        string macPdf = File.ReadAllText(Path.Combine(root, RealMacPdfFile));
+        Assert.Equal(
+            ["class_addMethod", "objc_allocateClassPair", "objc_getClass", "objc_msgSend", "objc_registerClassPair", "sel_registerName"],
+            Regex.Matches(macPdf, @"EntryPoint = ""(\w+)""").Select(match => match.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Regex.Matches(macPdf, @"\bextern\b").Count,
+            Regex.Matches(macPdf, @"\[DllImport\(ObjC, EntryPoint = ""\w+""\)\]\s*(?:\[return: [^\]]+\]\s*)?private static extern").Count);
+        Assert.Contains("private const string ObjC = \"/usr/lib/libobjc.A.dylib\";", macPdf, StringComparison.Ordinal);
+        string windowsPdf = File.ReadAllText(Path.Combine(root, RealWindowsPdfFile));
+        Assert.Single(Regex.Matches(windowsPdf, @"\bextern\b"));
+        Assert.Contains(
+            "[DllImport(\"WebView2Loader.dll\", EntryPoint = \"CreateCoreWebView2EnvironmentWithOptions\", ExactSpelling = true)]",
+            windowsPdf,
+            StringComparison.Ordinal);
+
         // 836: the window frame reads only the window's rects and DPI, and asks AppKit one class method.
         string frame = File.ReadAllText(Path.Combine(root, WindowFrameFile));
         Assert.Equal(
@@ -3699,6 +3771,7 @@ public sealed class DesktopSourceTests
     // the import's total) and write an export copy are named only in DesktopActions.cs.
     [Theory]
     [InlineData("WritePlainCopy")]
+    [InlineData("WritePlainCopyBytes")]
     [InlineData("ReadImport")]
     [InlineData("ReadImportImage")]
     [InlineData("ResolveImportImagePath")]

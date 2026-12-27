@@ -18,7 +18,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   an existing `context.db` with group or other bits to `0600` before SQLite opens it; `OpenLock(path)` opens a lock
   file `OpenOrCreate` with `FileShare.None`, `0600` off Windows). `PrivateFileSourceTests` fails on any other
   `Directory.CreateDirectory(`, `File.WriteAll` or writing `new FileStream(` in `src/`, apart from its allow-list
-  (`NoteStore.WritePlainCopy`: a path the user picks). Existing files Context doesn't rewrite keep their mode.
+  (`NoteStore.WritePlainCopy` and `WritePlainCopyBytes`: a path the user picks). Existing files Context doesn't rewrite keep their mode.
   All of this is off for a command-line run under `CONTEXT_HOME` (docs/cli.md).
 - **`SafeText.Clean`:** Text from disk or other outside sources (note text and names, OS exception messages, later
   email and calendar data) goes through `SafeText.Clean` before it is shown: it keeps `\n`, turns `\r\n` into `\n` and
@@ -105,7 +105,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   `SaveChoice(GraphRegistry.DefaultName)` for `Open default`,
   `DotNetObjectReference.Create(` once in `EditorInterop.cs`, `ECDiffieHellman.Create(` in `SealedNote.cs`,
   `WindowsKeyStore.cs`, whose .NET calls change the certificate store and which names no Core store, `File.`,
-  `Directory.` or `Path.`, and (PR #7) the editor file layer, which writes only for `DesktopActions`:
+  `Directory.` or `Path.`, the one `Directory.Delete(workFolder, recursive: true);` in each of `MacPdfRenderer.cs` and
+  `WindowsPdfRenderer.cs` (its own new folder under the system temp folder), and (PR #7) the editor file layer, which writes only for `DesktopActions`:
   `JournalDirectory.Mutations.cs`, which on Windows renames only through the identity-checked handle
   (`NtSetInformationFile`, `FileRenameInformation`, no replace), and `JournalDirectory.Edit.cs` with its in-memory
   observation, undo and recovery records; the reads still write only through `TagIndex.Sync` and
@@ -147,13 +148,13 @@ Every factory agent reads this file before working on Context. Keep it short and
   `FakeNoteLauncher`, which records paths and can throw).
   **Web links:** `IUrlLauncher.Open(Uri)` is a launcher of its own, never `INoteLauncher`; `ShellUrlLauncher`
   (`Process.Start` with `UseShellExecute = true`, `FileName = uri.AbsoluteUri`, no arguments) is the last
-  `DesktopActions` constructor argument from `Program.cs`, and only `DesktopActions.OpenWebLink(href)` calls it (never
+  `DesktopActions` constructor argument but one from `Program.cs` (the `IPdfRenderer` is last), and only `DesktopActions.OpenWebLink(href)` calls it (never
   writes or refreshes): `WebLink.TryParse` (1 to 2048 chars, no whitespace, control or invisible char, scheme `http`, `https` or
   `mailto` (any case), http(s) with `//`, a host and no userinfo, `Uri.TryCreate` absolute) gives Done, else Refused
   `Can't open this link.` (Failed with the same text when the launcher throws); an `outlook:<EntryID>` href
   (`FlaggedMailLine.TryParseLink`, job 1004) goes to `DesktopState.OpenMailById`, never the launcher; `Main.OpenWebLink` shows it as a red
   status line. It is the one file exempt from the calendar-link-text rule (it reads only the checked web link's
-  `AbsoluteUri`); no test references `ShellUrlLauncher` (tests use `FakeUrlLauncher`, which records `Uri`s and can
+  `AbsoluteUri`), next to one pinned `new Uri(page).AbsoluteUri` in `WindowsPdfRenderer.cs` (its own page file); no test references `ShellUrlLauncher` (tests use `FakeUrlLauncher`, which records `Uri`s and can
   throw).
   Outside text goes through `DesktopText.OneLine` and Blazor's default encoding: never `MarkupString`,
   `AddMarkupContent` or `@((` raw markup; no `style=`, `<a `, `<form` or `<script` in `.razor` files; every `<button`
