@@ -7492,7 +7492,9 @@ internal sealed class DesktopActions
             NoteInfo found = note;
             NoteReference selected = reference.Resolved(found);
             using NoteFileEdit? edit = selected.BeginEdit();
-            page = NoteHtml.Render(found.Title, ReadPlainCopy(selected, found, edit), src => attachments.TryResolve(selected, src, edit), leaveOutPrivate);
+            // Job 1065: the copy names a meeting note by its title and date, an old "# <date>" title line too.
+            string text = NoteTitleLine.WithShownTitle(ReadPlainCopy(selected, found, edit), found.Name);
+            page = NoteHtml.Render(MeetingNote.ShownTitle(found.Name), text, src => attachments.TryResolve(selected, src, edit), leaveOutPrivate);
             edit?.Verify();
         }
         catch (Exception)

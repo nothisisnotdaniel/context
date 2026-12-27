@@ -255,4 +255,43 @@ public sealed class ShareActionsTests : IDisposable
     }
 
     private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+
+    // Job 1065 AC-2, AC-8, AC-9: a shared meeting note, old or new, has title and date as <title> and as its first h1;
+    // no file of the folder changes.
+    [Theory]
+    [InlineData("# 2026-10-29\n\nText\n")]
+    [InlineData("# Weekly sync 2026-10-29\n\nText\n")]
+    public async Task ShareNote_MeetingNote_TitleAndDate(string text)
+    {
+        data.WriteMeeting("Weekly sync", "2026-10-29", text);
+        string target = data.Outside("Weekly.html");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = Files();
+
+        ActionResult result = await data.Actions!.ShareNote("Meetings/Weekly sync/2026-10-29", target, leaveOutPrivate: true);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        string html = File.ReadAllText(target, Encoding.UTF8);
+        Assert.Contains("<title>Weekly sync 2026-10-29</title>", html, StringComparison.Ordinal);
+        Assert.Contains("<h1>Weekly sync 2026-10-29</h1>", html, StringComparison.Ordinal);
+        Assert.Equal(2, html.Split("<h1").Length);
+        Assert.Equal(before, Files());
+    }
+
+    // Job 1065 AC-12: a title that looks like markup is encoded in the shared page's <title> and h1.
+    [Fact]
+    public async Task ShareNote_MeetingNote_OddTitle_Encoded()
+    {
+        data.WriteMeeting(DesktopFixture.OddMeeting, "2026-10-29", "# 2026-10-29\n\nText\n");
+        string target = data.Outside("Odd.html");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.ShareNote(
+            $"Meetings/{DesktopFixture.OddMeeting}/2026-10-29", target, leaveOutPrivate: true);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        string html = File.ReadAllText(target, Encoding.UTF8);
+        Assert.Contains("<title>&amp;lt;b&amp;gt; x", html, StringComparison.Ordinal);
+        Assert.Contains("<h1>&amp;lt;b&amp;gt; x", html, StringComparison.Ordinal);
+    }
 }

@@ -6719,4 +6719,43 @@ public sealed class MainTests : IDisposable
         await first.WaitAsync(Wait);
         Assert.Single(data.Outlook.OpenCalls);
     }
+
+    // Job 1065 AC-3: a meeting's own page lists its notes, old and new, by their dates alone.
+    [Fact]
+    public async Task Subpages_MeetingPage_ListsJustDates()
+    {
+        data.WriteMeeting("Weekly sync", "2026-10-22", "# 2026-10-22\n");
+        data.WriteMeeting("Weekly sync", "2026-10-29", "# Weekly sync 2026-10-29\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await Open(cut, js, "Meetings/Weekly sync");
+
+        Assert.Equal(
+            ["2026-10-22", "2026-10-29"],
+            cut.FindAll("nav.subpages button.subpage-link").Select(l => l.TextContent).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    // Job 1065 AC-8, AC-9: opening an old meeting note changes no file; Export suggests its title and date and writes
+    // the file's own bytes.
+    [Fact]
+    public async Task Export_OldMeetingNote_SuggestsTitleAndDate_SameBytes()
+    {
+        const string Text = "# 2026-10-29\n\nText\n";
+        data.WriteMeeting("Weekly sync", "2026-10-29", Text);
+        string target = data.Outside("Copy.md");
+        data.Dialog.ExportPath = target;
+        EditorJs js = new EditorJs(data.Bunit);
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Meetings/Weekly sync/2026-10-29");
+
+        await RunPalette(cut, "/export");
+
+        cut.WaitForAssertion(() => Assert.EndsWith(target, cut.Find(".main-status").TextContent, StringComparison.Ordinal), Wait);
+        Assert.Equal("Weekly sync 2026-10-29.md", data.Dialog.SuggestedName);
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(Text), File.ReadAllBytes(target));
+        data.WaitForRecentWrites();
+        Assert.Equal(before, data.SnapshotUnderIndexGate(syncFirst: false, TagIndex.FileName, RecentNotesStore.FileName));
+    }
 }

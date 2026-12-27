@@ -89,7 +89,8 @@ confirmation Refused/`NotConfirmed`, both writing nothing; then the note is rena
 and saved through `SaveIfUnchanged(..., HistoryStore)` (a version always kept), up to 3 tries on changed on disk; job 353:
 a first line `# <old name>` of the renamed note (`NoteTitleLine.Rewrite(text, oldName, newName)`, Core, pure: the
 editor's `titleSplit` rule, a leading U+FEFF skipped and kept, `\r` kept; the new full name when it matched the full
-name, else the new last segment; same instance when nothing changes or case-only) becomes the new name in the same
+name, a meeting note's new shown title (`MeetingNote.ShownTitle`) when it matched the old one, else the new last
+segment; same instance when nothing changes or case-only) becomes the new name in the same
 save as its own link rewrite, else in one save of its own (never counted, no confirmation; a failed one leaves the
 line, the rename stays Done); a sensitive note's open text is rewritten in memory before sealing; `MoveNote` and
 case-only renames never touch it, and `NoteStore.Rename` (CLI) keeps the bytes unchanged; Done

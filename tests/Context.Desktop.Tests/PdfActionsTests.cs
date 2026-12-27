@@ -227,4 +227,25 @@ public sealed class PdfActionsTests : IDisposable
     private SortedDictionary<string, string> Files() => FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 
     private SortedDictionary<string, string> Outside() => FileSnapshot.Take(data.Outside(string.Empty), "Context/");
+
+    // Job 1065 AC-8: the PDF of an old meeting note is made from the page Share writes, with title and date.
+    [Fact]
+    public async Task SharePdf_OldMeetingNote_SamePageWithTitleAndDate()
+    {
+        const string Name = "Meetings/Weekly sync/2026-10-29";
+        data.WriteMeeting("Weekly sync", "2026-10-29", "# 2026-10-29\n\nText\n");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = Files();
+        string page = data.Outside("Weekly.html");
+        Assert.Equal(ActionKind.Done, (await data.Actions!.ShareNote(Name, page, leaveOutPrivate: true)).Kind);
+
+        ActionResult result = await data.Actions.SharePdf(Name, data.Outside("Weekly.pdf"), leaveOutPrivate: true);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        string html = File.ReadAllText(page, Encoding.UTF8);
+        Assert.Equal([NoteHtml.ForPdf(html)], data.PdfRenderer.Pages);
+        Assert.Contains("<title>Weekly sync 2026-10-29</title>", html, StringComparison.Ordinal);
+        Assert.Contains("<h1>Weekly sync 2026-10-29</h1>", html, StringComparison.Ordinal);
+        Assert.Equal(before, Files());
+    }
 }

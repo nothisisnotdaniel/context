@@ -73,7 +73,7 @@ internal sealed record CappedTitle
     /// <summary>The title key (<see cref="SimilarNotes.TitleKey"/>; raw).</summary>
     public string Key { get; }
 
-    /// <summary>The last <c>/</c> segment of the first compared note's full name (ordinal order; raw).</summary>
+    /// <summary>The shown title (<see cref="MeetingNote.ShownTitle"/>) of the first compared note (ordinal order; raw).</summary>
     public string Title { get; }
 
     /// <summary>How many notes share the key, all of them, not only the compared ones.</summary>
@@ -132,12 +132,11 @@ internal static class SimilarNotes
         return tokens;
     }
 
-    /// <summary>The tokens of the title's last segment (after the last <c>/</c>), joined by one space.</summary>
-    public static string TitleKey(string title)
-    {
-        int slash = title.LastIndexOf('/');
-        return string.Join(' ', Tokens(slash < 0 ? title : title[(slash + 1)..]));
-    }
+    /// <summary>
+    /// The tokens of the shown title of the note <paramref name="name"/> (<see cref="MeetingNote.ShownTitle"/>: the last
+    /// segment, for a meeting note its title and date), joined by one space.
+    /// </summary>
+    public static string TitleKey(string name) => string.Join(' ', Tokens(MeetingNote.ShownTitle(name)));
 
     /// <summary>The distinct runs of 3 consecutive tokens of the whole text, each joined by one space.</summary>
     public static HashSet<string> Shingles(string text)
@@ -316,7 +315,7 @@ internal static class SimilarNotes
 
     /// <summary>
     /// Every title key (with a letter) shared by more than <see cref="MaxTitleKeyNotes"/> of the given notes, ordered by
-    /// key (ordinal), with the last segment of its first compared note's full name and the key's full note count.
+    /// key (ordinal), with the shown title of its first compared note and the key's full note count.
     /// </summary>
     public static List<CappedTitle> CappedTitles(IReadOnlyList<(string Name, string Text)> notes)
     {
@@ -329,9 +328,7 @@ internal static class SimilarNotes
                 continue;
             }
 
-            string name = notes[group[0]].Name;
-            int slash = name.LastIndexOf('/');
-            capped.Add(new CappedTitle(key, slash < 0 ? name : name[(slash + 1)..], group.Count));
+            capped.Add(new CappedTitle(key, MeetingNote.ShownTitle(notes[group[0]].Name), group.Count));
         }
 
         return capped.OrderBy(c => c.Key, StringComparer.Ordinal).ToList();
@@ -372,9 +369,11 @@ internal static class SimilarNotes
     private static long PairKey(int a, int b) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
 
     // The first MaxTitleKeyNotes notes of each key, bucketed by key length; each key is compared only with keys at most
-    // two characters longer.
+    // two characters longer. Two meeting notes never match by a small edit: "1:1 Ann" and "1:1 Jan" on one day are
+    // different meetings (job 1065).
     private static Dictionary<long, TitleMatchKind> TitlePairs(IReadOnlyList<(string Name, string Text)> notes, string[] keys)
     {
+        bool[] meetings = notes.Select(n => MeetingNote.DayOf(n.Name) is not null).ToArray();
         Dictionary<long, TitleMatchKind> pairs = [];
         Dictionary<int, List<int>> byLength = [];
         foreach ((string key, List<int> group) in KeyGroups(notes, keys))
@@ -402,7 +401,8 @@ internal static class SimilarNotes
                     for (int y = extra == 0 ? x + 1 : 0; y < other.Count; y++)
                     {
                         TitleMatchKind match = TitleMatch(keys[bucket[x]], keys[other[y]]);
-                        if (match != TitleMatchKind.None)
+                        bool twoMeetings = meetings[bucket[x]] && meetings[other[y]];
+                        if (match == TitleMatchKind.Same || (match == TitleMatchKind.Similar && !twoMeetings))
                         {
                             pairs[PairKey(bucket[x], other[y])] = match;
                         }

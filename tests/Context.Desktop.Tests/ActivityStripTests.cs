@@ -420,4 +420,23 @@ public sealed class ActivityStripTests : IDisposable
         Assert.Empty(new PinnedNotesStore(data.Root).Read());
         Assert.True(cut.Find(".layout").ClassList.Contains("left-collapsed"));
     }
+
+    // Job 1065 AC-11, AC-12: a collapsed pin of a meeting note has its title and date as label and tooltip and the
+    // title's initial, for an old and a new note, cleaned and encoded.
+    [Fact]
+    public async Task Collapsed_MeetingNotes_ShowTitleAndDate()
+    {
+        data.WriteMeeting("old sync", "2026-10-28", "# 2026-10-28\n");
+        data.WriteMeeting("New", "2026-10-29", "# New 2026-10-29\n");
+        data.WriteMeeting(DesktopFixture.OddMeeting, "2026-10-29", "# 2026-10-29\n");
+        data.WritePinned("Meetings/old sync/2026-10-28", "Meetings/New/2026-10-29", $"Meetings/{DesktopFixture.OddMeeting}/2026-10-29");
+        string[] shown = ["old sync 2026-10-28", "New 2026-10-29", DesktopFixture.OddMeetingShown + " 2026-10-29"];
+
+        IRenderedComponent<Main> cut = await RenderMainAsync(true);
+
+        cut.WaitForAssertion(() => Assert.Equal(shown, PinLabels(cut)), Wait);
+        IElement[] pins = cut.FindAll(".strip-pin").ToArray();
+        Assert.Equal(shown, pins.Select(p => p.GetAttribute("title")!).ToArray());
+        Assert.Equal(["O", "N"], pins[..2].Select(p => p.TextContent).ToArray());
+    }
 }

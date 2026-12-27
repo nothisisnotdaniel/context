@@ -1712,4 +1712,35 @@ public sealed class NotesPanelTests : IDisposable
         Bar.WaitForAssertion(() => Assert.Equal(string.Empty, data.StatusBar.Text), Wait);
         Assert.Equal(["pinned", "recent"], StoredFolds());
     }
+
+    // Job 1065 AC-2, AC-11, AC-12: pinned and recent rows show title and date for old and new meeting notes, cleaned and
+    // encoded, with the full name as tooltip and the grey parent as before.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PinnedOrRecent_MeetingNotes_ShowTitleAndDate(bool pinned)
+    {
+        data.WriteMeeting("Old", "2026-10-28", "# 2026-10-28\n");
+        data.WriteMeeting("New", "2026-10-29", "# New 2026-10-29\n");
+        data.WriteMeeting(DesktopFixture.OddMeeting, "2026-10-29", "# 2026-10-29\n");
+        string[] names = ["Meetings/Old/2026-10-28", "Meetings/New/2026-10-29", $"Meetings/{DesktopFixture.OddMeeting}/2026-10-29"];
+        string[] parents = ["Meetings/Old", "Meetings/New", "Meetings/" + DesktopFixture.OddMeetingShown];
+        string[] shown = ["Old 2026-10-28", "New 2026-10-29", DesktopFixture.OddMeetingShown + " 2026-10-29"];
+        if (pinned)
+        {
+            data.WritePinned(names);
+        }
+        else
+        {
+            data.WriteRecent(names);
+        }
+
+        IRenderedComponent<NotesPanel> cut = await data.RenderAsync<NotesPanel>();
+
+        IReadOnlyList<IElement> rows = cut.FindAll(pinned ? "ul.pinned-notes button.name" : "ul.recent-notes button.name");
+        Assert.Equal(parents, rows.Select(r => r.QuerySelector(".note-parent")!.TextContent).ToArray());
+        Assert.Equal(shown.Zip(parents, (s, p) => s + p).ToArray(), rows.Select(r => r.TextContent.Trim()).ToArray());
+        Assert.Equal(
+            parents.Zip(shown, (p, s) => p + "/" + s[^10..]).ToArray(), rows.Select(r => r.GetAttribute("title")!).ToArray());
+    }
 }

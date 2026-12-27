@@ -171,6 +171,22 @@ internal sealed class DesktopFixture : IDisposable
     /// <summary>A path next to the data folder (outside it) for import sources and export targets; nothing is there yet.</summary>
     public string Outside(string name) => Path.Combine(parent, name);
 
+    /// <summary>
+    /// A meeting title (job 1065) with an entity and a bidi control, both allowed in a file name on every OS (a name with
+    /// a control character is never listed as a note); <see cref="OddMeetingShown"/> is how every place shows it.
+    /// </summary>
+    public const string OddMeeting = "&lt;b&gt; x\u202Ey";
+
+    public const string OddMeetingShown = "&lt;b&gt; x\uFFFDy";
+
+    /// <summary>Writes <c>Meetings/&lt;title&gt;/&lt;date&gt;</c> with its two parents, as the app does (job 1065).</summary>
+    public void WriteMeeting(string title, string date, string text)
+    {
+        WriteFile("Meetings.md", "# Meetings\n");
+        WriteFile(Path.Combine("Meetings", title + ".md"), "# " + title + "\n");
+        WriteFile(Path.Combine("Meetings", title, date + ".md"), text);
+    }
+
     public DesktopState? State { get; private set; }
 
     /// <summary>

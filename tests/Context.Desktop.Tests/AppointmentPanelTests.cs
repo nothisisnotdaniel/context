@@ -1816,4 +1816,25 @@ public sealed class AppointmentPanelTests : IDisposable
             ],
             cut.FindAll(".meeting-todos input, .meeting-todos button, .meeting-todos select").Select(c => c.ClassList[0]).ToArray());
     }
+
+    // Job 1065 AC-11, AC-12: an appointment's related notes show title and date for old and new meeting notes, cleaned
+    // and encoded, with the full name as tooltip.
+    [Fact]
+    public async Task RelatedNotes_MeetingNotes_ShowTitleAndDate()
+    {
+        WriteDay();
+        data.WriteMeeting("Retro old", "2026-10-20", "# 2026-10-20\n\n#retro\n");
+        data.WriteMeeting("Retro new", "2026-10-21", "# Retro new 2026-10-21\n\n#retro\n");
+        data.WriteMeeting("Retro " + DesktopFixture.OddMeeting, "2026-10-22", "# 2026-10-22\n\n#retro\n");
+        IRenderedComponent<Main> cut = await RenderMain();
+
+        await ClickItem(cut, 1);
+        WaitForPage(cut);
+
+        (string Text, string? Title, string Matches)[] rows = Notes(cut);
+        foreach ((string title, string date) in new[] { ("Retro old", "2026-10-20"), ("Retro new", "2026-10-21"), ("Retro " + DesktopFixture.OddMeetingShown, "2026-10-22") })
+        {
+            Assert.Contains((title + " " + date, $"Meetings/{title}/{date}"), rows.Select(r => (r.Text, r.Title ?? string.Empty)));
+        }
+    }
 }

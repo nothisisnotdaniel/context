@@ -1193,22 +1193,10 @@ internal sealed class DesktopState
         });
 
     /// <summary>
-    /// The day of the meeting note <paramref name="name"/> (<c>Meetings/&lt;part&gt;/yyyy-MM-dd</c>, invariant), or
-    /// <c>null</c> when it isn't named like one.
+    /// The day of the meeting note <paramref name="name"/> (<see cref="MeetingNote.DayOf"/>), or <c>null</c> when it
+    /// isn't named like one or is <c>null</c>.
     /// </summary>
-    internal static DateOnly? MeetingNoteDay(string? name)
-    {
-        if (name is null || !name.StartsWith(MeetingNote.FolderName + "/", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        string[] parts = name.Split('/');
-        return parts.Length == 3
-            && DateOnly.TryParseExact(parts[2], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly day)
-            ? day
-            : null;
-    }
+    internal static DateOnly? MeetingNoteDay(string? name) => name is null ? null : MeetingNote.DayOf(name);
 
     /// <summary>
     /// The open todos of <see cref="Snapshot"/> tied to one of <paramref name="appointments"/>

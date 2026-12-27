@@ -52,7 +52,7 @@ public sealed class MeetingNoteActionsTests : IDisposable
         Assert.Equal((ActionKind.Done, ActionReason.None, Review), (result.Kind, result.Reason, result.Text));
         Assert.Equal(
             Encoding.UTF8.GetBytes(
-                "# 2026-10-29\n\n#meeting\n\n- Title: Review: Q4/plan\n- Time: 2026-10-29 11:00-12:00\n"
+                "# Review Q4 plan 2026-10-29\n\n#meeting\n\n- Title: Review: Q4/plan\n- Time: 2026-10-29 11:00-12:00\n"
                 + "- Location: Room 1\n- Attendees: @[Anna Schmidt]\n"
                 + "\n## Notes\n\n## Decisions\n\n## Actions\n"),
             File.ReadAllBytes(PathOf(Review)));
@@ -163,7 +163,7 @@ public sealed class MeetingNoteActionsTests : IDisposable
         Assert.Equal("Created " + Review, cut.Find(".main-status").TextContent);
         Assert.True(cut.Find(".main-status").ClassList.Contains("accent"));
         cut.WaitForAssertion(() => Assert.Single(js.Calls("ContextEditor.mount")), Wait);
-        Assert.StartsWith("# 2026-10-29\n\n#meeting\n", File.ReadAllText(PathOf(Review)), StringComparison.Ordinal);
+        Assert.StartsWith("# Review Q4 plan 2026-10-29\n\n#meeting\n", File.ReadAllText(PathOf(Review)), StringComparison.Ordinal);
     }
 
     // AC-1: the number counts every appointment of today, as `context current` does (216: no dashboard shows them).

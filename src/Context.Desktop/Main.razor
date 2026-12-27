@@ -5477,7 +5477,7 @@ else
             return null;
         }
 
-        string? target = Dialog.SaveExportFile(name[(name.LastIndexOf('/') + 1)..] + ".md");
+        string? target = Dialog.SaveExportFile(MeetingNote.ShownTitle(name) + ".md");
         return target is null ? null : (StoredTarget(name), target);
     }
 
@@ -5530,8 +5530,8 @@ else
             return;
         }
 
-        string leaf = name[(name.LastIndexOf('/') + 1)..];
-        string? target = choice.Pdf ? Dialog.SavePdfFile(leaf + ".pdf") : Dialog.SaveShareFile(leaf + ".html");
+        string title = MeetingNote.ShownTitle(name);
+        string? target = choice.Pdf ? Dialog.SavePdfFile(title + ".pdf") : Dialog.SaveShareFile(title + ".html");
         sharing = false;
         if (target is null)
         {

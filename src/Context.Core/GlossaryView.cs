@@ -70,8 +70,8 @@ internal sealed record GlossaryMeaning
     /// <summary>The note's full name (raw).</summary>
     public string Note { get; }
 
-    /// <summary>The note's title: the last segment of <see cref="Note"/> (raw).</summary>
-    public string Title => Note.LastIndexOf('/') is int slash and >= 0 ? Note[(slash + 1)..] : Note;
+    /// <summary>The note's shown title (<see cref="MeetingNote.ShownTitle"/> of <see cref="Note"/>; raw).</summary>
+    public string Title => MeetingNote.ShownTitle(Note);
 
     /// <summary>The 0-based line number in the note.</summary>
     public int Line { get; }

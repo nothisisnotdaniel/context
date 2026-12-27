@@ -377,4 +377,26 @@ public sealed class DecisionsPanelTests : IDisposable
 
     private static string[] NoteNames(IRenderedComponent<DecisionsPanel> cut) =>
         cut.FindAll(".decision-rows button.note-button").Select(b => b.GetAttribute("title")!).ToArray();
+
+    // Job 1065 AC-2, AC-12: the note button shows a meeting note's title and date, old and new, cleaned and encoded; its
+    // tooltip keeps the full name.
+    [Fact]
+    public async Task Rows_MeetingNotes_ShowTitleAndDate()
+    {
+        data.WriteMeeting("Old", "2026-11-12", "# 2026-11-12\n!d ab12-1 one\n");
+        data.WriteMeeting("New", "2026-11-11", "# New 2026-11-11\n!d ab12-2 two\n");
+        data.WriteMeeting(DesktopFixture.OddMeeting, "2026-11-10", "# 2026-11-10\n!d ab12-3 three\n");
+        await data.RefreshAsync();
+
+        IRenderedComponent<DecisionsPanel> cut = data.Bunit.Render<DecisionsPanel>(p => p.Add(c => c.Tag, string.Empty));
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                ["Meetings/Old/2026-11-12", "Meetings/New/2026-11-11", $"Meetings/{DesktopFixture.OddMeetingShown}/2026-11-10"],
+                NoteNames(cut)),
+            Wait);
+        Assert.Equal(
+            ["Old 2026-11-12", "New 2026-11-11", DesktopFixture.OddMeetingShown + " 2026-11-10"],
+            cut.FindAll(".decision-rows button.note-button").Select(b => b.TextContent).ToArray());
+    }
 }
