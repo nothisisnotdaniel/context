@@ -2266,6 +2266,18 @@ internal sealed class DesktopState
     }
 
     /// <summary>
+    /// Forgets <paramref name="source"/> again (job 1077): its Done was undone and its log line removed, so an equal
+    /// line written later never opens that note.
+    /// </summary>
+    public void ForgetClosedNote(ClosedNoteSource source)
+    {
+        lock (closedGate)
+        {
+            closedSources.Remove(source);
+        }
+    }
+
+    /// <summary>
     /// Job 683: the tasks closed most recently (<see cref="Context.LastClosed.Build"/> over the done log and the note
     /// todos closed in this session), off the calling thread. Reads only, never opens <c>context.db</c> and never
     /// throws: any failure gives an empty view with <see cref="LastClosedView.Unreadable"/>.

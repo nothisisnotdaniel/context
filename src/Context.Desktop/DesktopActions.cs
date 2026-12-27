@@ -166,6 +166,18 @@ internal sealed record ActionResult
     /// </summary>
     public bool PinnedNotSaved { get; init; }
 
+    /// <summary>
+    /// For a done <see cref="DesktopActions.CompleteTodo"/> or <see cref="DesktopActions.CompleteNoteTodo"/> (job 1077):
+    /// what <see cref="DesktopActions.UndoDone"/> needs to take it back; else <c>null</c>.
+    /// </summary>
+    public DoneUndo? Undo { get; init; }
+
+    /// <summary>For a done <see cref="DesktopActions.UndoDone"/>: the next todo was changed or done meanwhile and stayed.</summary>
+    public bool NextTodoStayed { get; init; }
+
+    /// <summary>For a done <see cref="DesktopActions.UndoDone"/>: the done log line could not be removed and stayed.</summary>
+    public bool DoneLogLineStayed { get; init; }
+
     /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
     public override string ToString() => nameof(ActionResult);
 }
@@ -268,6 +280,10 @@ internal sealed class DesktopActions
     public const string TodosUnreadableText =
         "Can't read todos.json, so nothing was changed. Fix or move the file and try again.";
     public const string TodosWriteFailedText = "Can't write todos.json. Nothing was done.";
+    public const string TodosNotUndoneText = "The todo list changed. Nothing was undone.";
+    public const string TodosUnreadableUndoText =
+        "Can't read todos.json, so nothing was undone. Fix or move the file and try again.";
+    public const string TodosUndoFailedText = "Can't write todos.json. Nothing was undone.";
     public const string FailedText = "Can't make that change.";
     public const string EmptyTodoText = "Write the todo first.";
     public const string NoMeetingTodosText = "This appointment can't hold todos.";
@@ -1336,27 +1352,38 @@ internal sealed class DesktopActions
 
     /// <summary>
     /// Marks <paramref name="todo"/> done, which removes the stored todo with the same id, text and due date
-    /// through <see cref="TodoStore.Complete(TodoItem, DateOnly, out TodoItem?)"/> in one read and write, but only
-    /// when the user <paramref name="confirmed"/> it. A recurring todo is added again in the same write; its due date
-    /// comes back in <see cref="ActionResult.NextDue"/>. A todo that is no longer stored, or whose text or due date
-    /// changed since it was shown, is refused as <see cref="ActionReason.Changed"/>.
+    /// through <see cref="TodoStore.Complete(TodoItem, DateOnly, out TodoItem?, out bool)"/> in one read and write,
+    /// without a question (job 1077): <see cref="ActionResult.Undo"/> of the result takes it back through
+    /// <see cref="UndoDone"/>. A recurring todo is added again in the same write; its due date comes back in
+    /// <see cref="ActionResult.NextDue"/>. A todo that is no longer stored, or whose text or due date changed since it
+    /// was shown, is refused as <see cref="ActionReason.Changed"/>.
     /// After a completion the line is appended to the done log (<see cref="DoneLog.Append(NoteStore, DateOnly, string, DateOnly?)"/>,
     /// today from the local clock, the todo's due date); when that fails the result is still Done, with
     /// <see cref="ActionReason.DoneLogLeft"/>.
     /// </summary>
-    public Task<ActionResult> CompleteTodo(TodoItem todo, Confirmation? confirmed) =>
-        Run(() => CompleteTodoNow(todo, confirmed));
+    public Task<ActionResult> CompleteTodo(TodoItem todo) => Run(() => CompleteTodoNow(todo));
 
     /// <summary>
-    /// Ticks the todo inside a note, only when the user <paramref name="confirmed"/> it, through
+    /// Ticks the todo inside a note, without a question like <see cref="CompleteTodo"/>, through
     /// <see cref="NoteTodos.Complete(NoteStore, NoteTodo, NoteHistory?)"/>: only when the note's line is still the
-    /// todo's line as indexed, its first <c>[ ]</c> becomes <c>[x]</c> (every other byte kept, the previous bytes kept
-    /// as a version). A changed line is refused as <see cref="ActionReason.Changed"/>, a gone note as
+    /// todo's line as indexed, its <c>GLATER</c> or <c>GNOW</c> becomes <c>GDONE</c> (every other byte kept, the
+    /// previous bytes kept as a version). A changed line is refused as <see cref="ActionReason.Changed"/>, a gone note as
     /// <see cref="ActionReason.Missing"/>; nothing is written then. The result's text is the todo's text when done.
     /// The done log gets the line as for <see cref="CompleteTodo"/> (the note todo's due date, which may be null).
     /// </summary>
-    public Task<ActionResult> CompleteNoteTodo(NoteTodo todo, Confirmation? confirmed) =>
-        Run(() => CompleteNoteTodoNow(todo, confirmed));
+    public Task<ActionResult> CompleteNoteTodo(NoteTodo todo) => Run(() => CompleteNoteTodoNow(todo));
+
+    /// <summary>
+    /// Takes one Done back (job 1077). The todo is opened again first: a stored one through
+    /// <see cref="TodoStore.Reopen"/> (which also removes the next todo the Done added, unless it changed:
+    /// <see cref="ActionResult.NextTodoStayed"/>), a note todo through
+    /// <see cref="NoteTodos.Reopen(NoteStore, NoteTodo, NoteHistory?)"/>. Then the line the Done added to the done log
+    /// is removed (<see cref="DoneLog.RemoveLastLine(NoteStore, string)"/>); when it is no longer the last line or can't
+    /// be removed the result is still Done, with <see cref="ActionResult.DoneLogLineStayed"/>. A todo that is not as the
+    /// Done left it is refused (<see cref="ActionReason.Changed"/> or <see cref="ActionReason.Missing"/>) and nothing is
+    /// written, the log neither. The result's text is the todo's text when done.
+    /// </summary>
+    public Task<ActionResult> UndoDone(DoneUndo undo) => Run(() => UndoDoneNow(undo));
 
     /// <summary>
     /// Ticks off a topic for the next 1:1 (job 253), only when the user <paramref name="confirmed"/> it, through
@@ -4204,13 +4231,8 @@ internal sealed class DesktopActions
         }
     }
 
-    private ActionResult CompleteTodoNow(TodoItem? todo, Confirmation? confirmed)
+    private ActionResult CompleteTodoNow(TodoItem? todo)
     {
-        if (confirmed is null)
-        {
-            return Refused(ActionReason.NotConfirmed, NotConfirmedText);
-        }
-
         if (todo is null)
         {
             return Refused(ActionReason.Changed, TodosChangedText);
@@ -4219,13 +4241,18 @@ internal sealed class DesktopActions
         try
         {
             DateOnly day = DateOnly.FromDateTime(localNow());
-            TodoItem? done = todos.Complete(todo, day, out TodoItem? next);
+            TodoItem? done = todos.Complete(todo, day, out TodoItem? next, out bool wasActive);
             if (done is null)
             {
                 return Refused(ActionReason.Changed, TodosChangedText);
             }
 
-            return new ActionResult(ActionKind.Done, LogDone(day, done.Text, done.Due), done.Text, nextDue: next?.Due);
+            ActionReason logged = LogDone(day, done.Text, done.Due);
+            string? logLine = logged == ActionReason.None ? DoneLog.Line(day, done.Text, done.Due) : null;
+            return new ActionResult(ActionKind.Done, logged, done.Text, nextDue: next?.Due)
+            {
+                Undo = DoneUndo.ForStored(done, wasActive, next, logLine),
+            };
         }
         catch (TodoStoreException)
         {
@@ -4237,18 +4264,13 @@ internal sealed class DesktopActions
         }
     }
 
-    private ActionResult CompleteNoteTodoNow(NoteTodo todo, Confirmation? confirmed)
+    private ActionResult CompleteNoteTodoNow(NoteTodo todo)
     {
-        if (confirmed is null)
-        {
-            return Refused(ActionReason.NotConfirmed, NotConfirmedText);
-        }
-
         // The note name comes from a file name: one safe line, as the CLI shows it.
         string note = DesktopText.OneLine(todo.Note);
         return NoteTodos.Complete(notes, todo, state.HistoryStore) switch
         {
-            NoteTodoResult.Done => new ActionResult(ActionKind.Done, LogClosedNoteTodo(todo), todo.Text),
+            NoteTodoResult.Done => LogClosedNoteTodo(todo),
             NoteTodoResult.Missing => Refused(ActionReason.Missing, NoteTodos.MissingText(note)),
             NoteTodoResult.Failed => Failed(ActionReason.WriteFailed, NoteTodos.FailedText(note)),
             _ => Refused(ActionReason.Changed, NoteTodos.ChangedText(note)),
@@ -4256,17 +4278,79 @@ internal sealed class DesktopActions
     }
 
     // Job 683: appends a ticked note todo to the done log like LogDone; only when that line was added, the state
-    // remembers the todo's note and line with it, so the last closed tasks open the note there.
-    private ActionReason LogClosedNoteTodo(NoteTodo todo)
+    // remembers the todo's note and line with it, so the last closed tasks open the note there. Returns the tick's result.
+    private ActionResult LogClosedNoteTodo(NoteTodo todo)
     {
         DateOnly day = DateOnly.FromDateTime(localNow());
         ActionReason logged = LogDone(day, todo.Text, todo.Due);
+        ClosedNoteSource? closed = null;
         if (logged == ActionReason.None)
         {
-            state.RecordClosedNote(new ClosedNoteSource(todo.Note, todo.Line, DoneLog.Line(day, todo.Text, todo.Due)));
+            closed = new ClosedNoteSource(todo.Note, todo.Line, DoneLog.Line(day, todo.Text, todo.Due));
+            state.RecordClosedNote(closed);
         }
 
-        return logged;
+        return new ActionResult(ActionKind.Done, logged, todo.Text) { Undo = DoneUndo.ForNote(todo, closed) };
+    }
+
+    private ActionResult UndoDoneNow(DoneUndo undo)
+    {
+        ActionResult reopened = undo.Note is { } note ? ReopenNoteTodo(note) : ReopenStored(undo);
+        if (reopened.Kind != ActionKind.Done || undo.LogLine is not { } line)
+        {
+            return reopened;
+        }
+
+        if (!DoneLog.RemoveLastLine(notes, line, BeforeDoneLogSave))
+        {
+            return reopened with { DoneLogLineStayed = true };
+        }
+
+        if (undo.Closed is { } closed)
+        {
+            state.ForgetClosedNote(closed);
+        }
+
+        return reopened;
+    }
+
+    private ActionResult ReopenStored(DoneUndo undo)
+    {
+        if (undo.Stored is not { } done)
+        {
+            return Refused(ActionReason.Changed, TodosNotUndoneText);
+        }
+
+        try
+        {
+            TodoReopenResult result = todos.Reopen(done, undo.WasActive, undo.Next);
+            return result == TodoReopenResult.NotFound
+                ? Refused(ActionReason.Changed, TodosNotUndoneText)
+                : new ActionResult(ActionKind.Done, ActionReason.None, done.Text)
+                {
+                    NextTodoStayed = result == TodoReopenResult.NextStayed,
+                };
+        }
+        catch (TodoStoreException)
+        {
+            return Failed(ActionReason.Unreadable, TodosUnreadableUndoText);
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, TodosUndoFailedText);
+        }
+    }
+
+    private ActionResult ReopenNoteTodo(NoteTodo todo)
+    {
+        string note = DesktopText.OneLine(todo.Note);
+        return NoteTodos.Reopen(notes, todo, state.HistoryStore) switch
+        {
+            NoteTodoResult.Done => new ActionResult(ActionKind.Done, ActionReason.None, todo.Text),
+            NoteTodoResult.Missing => Refused(ActionReason.Missing, $"{note} no longer exists. Nothing was undone."),
+            NoteTodoResult.Failed => Failed(ActionReason.WriteFailed, $"Can't write {note}. Nothing was undone."),
+            _ => Refused(ActionReason.Changed, $"The todo's line in {note} changed. Nothing was undone."),
+        };
     }
 
     // Appends a completed todo to the done log (never throws): None when it was added, else DoneLogLeft.

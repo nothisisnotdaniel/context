@@ -5,7 +5,7 @@
     @if (Snapshot is { } snapshot)
     {
         IReadOnlyList<TodoEntry> entries = NoteTodos.Merge(snapshot.Todos, snapshot.NoteTodos);
-        bool busy = asking is not null || askingNote is not null || running || adding || changing;
+        bool busy = running || adding || changing;
         @if (snapshot.TodosUnreadable)
         {
             <p class="red">Can't read todos.json</p>
@@ -26,6 +26,22 @@
                 <option value="low" selected="@(todo.Priority == TodoPriority.Low)">Low</option>
             </select>
         </span>;
+        @* The checkbox of a row and its tick (written here, so the handlers are bound in the markup). *@
+        RenderFragment<TodoEntry> box = entry =>
+            @<text>
+                @if (entry.Stored is { } todo)
+                {
+                    <input type="checkbox" class="done" @key="(todo.Id, tickGeneration)" checked="@(ticking?.Id == todo.Id)"
+                           disabled="@busy" @onchange="() => Complete(todo)" />
+                    <span class="tick" aria-hidden="true"></span>
+                }
+                else if (entry.Note is { } noteTodo)
+                {
+                    <input type="checkbox" class="done" @key="(noteTodo.Note, noteTodo.Line, tickGeneration)" checked="@(tickingNote == noteTodo)"
+                           disabled="@busy" @onchange="() => CompleteNote(noteTodo)" />
+                    <span class="tick" aria-hidden="true"></span>
+                }
+            </text>;
         IReadOnlyList<TodoEntry> plain = TodoFocus.Order(entries.Where(e => !IsWaiting(e)).ToList());
         IReadOnlyList<TodoEntry> waiting = TodoFocus.Order(entries.Where(IsWaiting).ToList());
         @if (plain.Count == 0)
@@ -40,7 +56,7 @@
             <ul class="todo-list">
                 @foreach (TodoEntry entry in plain)
                 {
-                    @Row(entry, snapshot.Today, busy, actions)
+                    @Row(entry, snapshot.Today, box, actions)
                 }
             </ul>
         }
@@ -52,7 +68,7 @@
                 <ul class="waiting-list">
                     @foreach (TodoEntry entry in waiting)
                     {
-                        @Row(entry, snapshot.Today, busy, actions)
+                        @Row(entry, snapshot.Today, box, actions)
                     }
                 </ul>
             </section>
@@ -73,21 +89,9 @@
             <button type="button" class="due-tomorrow" disabled="@entryOff" @onclick="() => due = open.Today.AddDays(1)">Tomorrow</button>
         </div>
     }
-    @if (asking is { } todoAsked)
-    {
-        <ConfirmDialog Question="@($"Mark this todo done? {todoAsked.Text}")" ConfirmLabel="Mark done"
-                       Busy="running" OnConfirm="CompleteAsked" OnCancel="CloseDialog" />
-    }
-    else if (askingNote is { } noteAsked)
-    {
-        <ConfirmDialog Question="@($"Mark this todo done? {noteAsked.Text}")" ConfirmLabel="Mark done"
-                       Busy="running" OnConfirm="CompleteNoteAsked" OnCancel="CloseDialog" />
-    }
 </section>
 
 @code {
-    private TodoItem? asking;
-
     /// <summary>Called with the normalized name of a person mention clicked in a todo's text.</summary>
     [Parameter]
     public EventCallback<string> OnPerson { get; set; }
@@ -96,9 +100,19 @@
     [Parameter]
     public EventCallback<string> OnOpen { get; set; }
 
-    private NoteTodo? askingNote;
+    /// <summary>
+    /// Called after a tick ended (job 1077): the ticked row is gone or its box was drawn again, so the focus needs a place.
+    /// </summary>
+    [Parameter]
+    public EventCallback OnTicked { get; set; }
 
     private bool running;
+
+    // The todo whose tick is running, and a number bumped after a refused tick, so every box is drawn again unticked.
+    private TodoItem? ticking;
+    private NoteTodo? tickingNote;
+    private int tickGeneration;
+
     private string newText = string.Empty;
     private DateOnly? due;
     private TimeOnly? dueTime;
@@ -169,66 +183,57 @@
         }
     }
 
-    private void Ask(TodoItem todo)
+    // One click ticks a stored todo (job 1077); the status bar offers Undo. A refused tick draws the box again, unticked.
+    private async Task Complete(TodoItem todo)
     {
-        if (!running)
+        if (running || adding || changing)
         {
-            asking = todo;
-        }
-    }
-
-    /// <summary>
-    /// Opens the same <c>Mark this todo done?</c> dialog a ticked checkbox opens, for the todo the palette's
-    /// <c>/done</c> picked. Nothing is written until the user confirms.
-    /// </summary>
-    internal void AskDone(TodoItem todo)
-    {
-        if (!running && asking is null && askingNote is null)
-        {
-            asking = todo;
-            StateHasChanged();
-        }
-    }
-
-    private void AskNote(NoteTodo todo)
-    {
-        if (!running)
-        {
-            askingNote = todo;
-        }
-    }
-
-    private void CloseDialog()
-    {
-        if (!running)
-        {
-            asking = null;
-            askingNote = null;
-        }
-    }
-
-    private async Task CompleteNoteAsked(Confirmation confirmed)
-    {
-        if (askingNote is not { } todoAsked || running)
-        {
+            tickGeneration++;
             return;
         }
 
         running = true;
+        ticking = todo;
         try
         {
-            ShowDone(await Actions.CompleteNoteTodo(todoAsked, confirmed));
+            ShowDone(await Actions.CompleteTodo(todo));
         }
         finally
         {
             running = false;
-            askingNote = null;
+            ticking = null;
         }
+
+        await OnTicked.InvokeAsync();
+    }
+
+    // The same for a todo inside a note.
+    private async Task CompleteNote(NoteTodo todo)
+    {
+        if (running || adding || changing)
+        {
+            tickGeneration++;
+            return;
+        }
+
+        running = true;
+        tickingNote = todo;
+        try
+        {
+            ShowDone(await Actions.CompleteNoteTodo(todo));
+        }
+        finally
+        {
+            running = false;
+            tickingNote = null;
+        }
+
+        await OnTicked.InvokeAsync();
     }
 
     private async Task ToggleActive(TodoItem todo)
     {
-        if (changing || running || adding || asking is not null || askingNote is not null)
+        if (changing || running || adding)
         {
             return;
         }
@@ -247,7 +252,7 @@
     private async Task PriorityChosen(TodoItem todo, ChangeEventArgs e)
     {
         TodoPriority? chosen = TodoPriorities.TryParseStored(e.Value?.ToString(), out TodoPriority parsed) ? parsed : null;
-        if (changing || running || adding || asking is not null || askingNote is not null || chosen == todo.Priority)
+        if (changing || running || adding || chosen == todo.Priority)
         {
             priorityGeneration++;
             return;
@@ -280,7 +285,7 @@
     // One todo row (a stored todo or a todo inside a note), the same in the todo list and the waiting-for group. Job 590:
     // two lines, the text on top and a grey line below it with Overdue, the date, time, repeat, meeting or note. Job 657:
     // a stored row is "active" when active (its grey line starts with Active) and ends with actions(todo).
-    private RenderFragment Row(TodoEntry entry, DateOnly today, bool busy, RenderFragment<TodoItem> actions) => __builder =>
+    private RenderFragment Row(TodoEntry entry, DateOnly today, RenderFragment<TodoEntry> box, RenderFragment<TodoItem> actions) => __builder =>
     {
         @if (entry.Stored is { } todo)
         {
@@ -288,9 +293,7 @@
             string when = DateClass(todo.Due, today);
             <li class="@(todo.Active ? "todo active" : "todo")">
                 <label class="todo-line">
-                    <input type="checkbox" class="done" checked="@(asking?.Id == todo.Id)"
-                           disabled="@busy" @onchange="() => Ask(todo)" />
-                    <span class="tick" aria-hidden="true"></span>
+                    @box(entry)
                     <span class="todo-body">
                         @TodoText(text)
                         @* A code block drops the whitespace around it, so the spaces between the parts are written out. *@
@@ -337,9 +340,7 @@
             string noteName = DesktopText.OneLine(noteTodo.Note);
             <li class="todo note-todo">
                 <label class="todo-line">
-                    <input type="checkbox" class="done" checked="@(askingNote == noteTodo)"
-                           disabled="@busy" @onchange="() => AskNote(noteTodo)" />
-                    <span class="tick" aria-hidden="true"></span>
+                    @box(entry)
                     <span class="todo-body">
                         @TodoText(text)
                         @(" ")
@@ -396,30 +397,11 @@
             }</span>
     };
 
-    private async Task CompleteAsked(Confirmation confirmed)
-    {
-        if (asking is not { } todoAsked || running)
-        {
-            return;
-        }
-
-        running = true;
-        try
-        {
-            ShowDone(await Actions.CompleteTodo(todoAsked, confirmed));
-        }
-        finally
-        {
-            running = false;
-            asking = null;
-        }
-    }
-
     /// <summary>
     /// The status bar line of a ticked todo (job 455): red when the done log was left out or the tick failed, else
-    /// accent <c>Done: …</c>, with the next due date of a recurring todo. Shared with <see cref="AllTodosPanel"/>.
+    /// accent <c>Done: …</c>, with the next due date of a recurring todo.
     /// </summary>
-    internal static (string Text, string Css) DoneLine(ActionResult result)
+    private static (string Text, string Css) DoneLine(ActionResult result)
     {
         if (result.Kind == ActionKind.Done && result.Reason == ActionReason.DoneLogLeft)
         {
@@ -437,9 +419,29 @@
             : ($"Done: {text}", "accent");
     }
 
-    private void ShowDone(ActionResult result)
+    /// <summary>
+    /// Shows a tick's <see cref="DoneLine"/> in <paramref name="bar"/>, with the offer to undo it when it was done.
+    /// Shared with <see cref="AllTodosPanel"/>, <see cref="MeetingTodosPanel"/> and the palette's <c>/done</c>.
+    /// </summary>
+    internal static void ShowDone(StatusBar bar, ActionResult result)
     {
         (string text, string css) = DoneLine(result);
-        Bar.Show(text, css);
+        if (result.Undo is { } undo)
+        {
+            bar.ShowDone(text, css, undo);
+        }
+        else
+        {
+            bar.Show(text, css);
+        }
+    }
+
+    private void ShowDone(ActionResult result)
+    {
+        ShowDone(Bar, result);
+        if (result.Kind != ActionKind.Done)
+        {
+            tickGeneration++;
+        }
     }
 }

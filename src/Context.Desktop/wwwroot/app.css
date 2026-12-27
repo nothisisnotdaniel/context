@@ -516,6 +516,26 @@ ol {
     min-width: 0;
 }
 
+/* 1077: the Undo of a Done, at the right end. The message is cut before the button is; with the todo's text the button
+   takes at most half the bar and only that text is cut. */
+.status-bar .undo-done {
+    align-self: center;
+    display: flex;
+    flex: 0 0 auto;
+    line-height: 18px;
+    margin-left: 12px;
+    max-width: 50%;
+    padding: 0 10px;
+}
+
+.status-bar .undo-done .undo-word {
+    flex: none;
+}
+
+.status-bar .undo-done .cut {
+    min-width: 0;
+}
+
 /* A recovery warning grows the bar upwards instead of cutting the text, so the full folder and files stay readable. */
 .status-bar.recovery {
     align-items: stretch;
@@ -756,7 +776,7 @@ ol {
     white-space: nowrap;
 }
 
-/* 936: a line only a screen reader reads (the panels' row counts): 1px, clipped and out of the flow. */
+/* 936: a line only a screen reader reads (the panels' row counts, 1077's Undo offer): 1px, clipped and out of the flow. */
 .visually-hidden {
     border: 0;
     clip: rect(0 0 0 0);

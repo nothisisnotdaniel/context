@@ -28,7 +28,7 @@ public sealed class DoneLogActionsTests : IDisposable
         data.AddTodo("Send report #work", new DateOnly(2026, 11, 18));
         DesktopSnapshot before = await data.RefreshAsync();
 
-        ActionResult result = await data.Actions!.CompleteTodo(before.Todos[0], new Confirmation());
+        ActionResult result = await data.Actions!.CompleteTodo(before.Todos[0]);
 
         Assert.Equal((ActionKind.Done, ActionReason.None, "Send report #work"), (result.Kind, result.Reason, result.Text));
         Assert.Equal("# done\n- 2026-11-19 Send report #work (due 2026-11-18)\n", File.ReadAllText(DonePath));
@@ -42,7 +42,7 @@ public sealed class DoneLogActionsTests : IDisposable
         data.WriteNote("done", "# done\n- 2026-10-01 earlier\n");
         NoteTodo todo = Assert.Single((await data.RefreshAsync()).NoteTodos);
 
-        ActionResult result = await data.Actions!.CompleteNoteTodo(todo, new Confirmation());
+        ActionResult result = await data.Actions!.CompleteNoteTodo(todo);
 
         Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
         Assert.Equal("# done\n- 2026-10-01 earlier\n- 2026-10-29 call Anna\n", File.ReadAllText(DonePath));
@@ -54,12 +54,12 @@ public sealed class DoneLogActionsTests : IDisposable
     {
         data.AddTodo("Stretch", DesktopFixture.Today, TodoRepeat.Daily);
         DesktopSnapshot before = await data.RefreshAsync();
-        Assert.Equal(ActionKind.Done, (await data.Actions!.CompleteTodo(before.Todos[0], new Confirmation())).Kind);
+        Assert.Equal(ActionKind.Done, (await data.Actions!.CompleteTodo(before.Todos[0])).Kind);
 
         data.LocalNow = data.LocalNow.AddDays(1);
         data.Day = data.Day.AddDays(1);
         TodoItem next = Assert.Single(data.Todos!.List());
-        Assert.Equal(ActionKind.Done, (await data.Actions.CompleteTodo(next, new Confirmation())).Kind);
+        Assert.Equal(ActionKind.Done, (await data.Actions.CompleteTodo(next)).Kind);
 
         Assert.Equal(
             "# done\n- 2026-10-29 Stretch (due 2026-10-29)\n- 2026-10-30 Stretch (due 2026-10-30)\n",
@@ -80,7 +80,7 @@ public sealed class DoneLogActionsTests : IDisposable
             File.AppendAllText(DonePath, $"- theirs {calls}\n");
         };
 
-        ActionResult result = await data.Actions.CompleteTodo(before.Todos[0], new Confirmation());
+        ActionResult result = await data.Actions.CompleteTodo(before.Todos[0]);
 
         Assert.Equal((ActionKind.Done, ActionReason.DoneLogLeft, "Send report"), (result.Kind, result.Reason, result.Text));
         Assert.Empty(data.Todos!.List());
@@ -98,8 +98,7 @@ public sealed class DoneLogActionsTests : IDisposable
         File.WriteAllBytes(DonePath, full);
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
 
-        StaleClick.Fire(() => cut.Find("li.todo input[type=checkbox]"), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => cut.Find("li.todo input[type=checkbox]"), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -115,22 +114,21 @@ public sealed class DoneLogActionsTests : IDisposable
         Assert.Empty(data.Todos!.List());
     }
 
-    // AC-11: refused (no confirmation), changed (gone) and unreadable todos.json append nothing.
+    // AC-11: changed (gone) and unreadable todos.json append nothing.
     [Fact]
     public async Task CompleteTodo_NotCompleted_AppendsNothing()
     {
         data.AddTodo("Send report", DesktopFixture.Today);
         DesktopSnapshot before = await data.RefreshAsync();
 
-        ActionResult refused = await data.Actions!.CompleteTodo(before.Todos[0], null);
-        ActionResult gone = await data.Actions.CompleteTodo(
-            new TodoItem(Guid.NewGuid(), "Other", DesktopFixture.Today, DateTime.UnixEpoch), new Confirmation());
+        ActionResult gone = await data.Actions!.CompleteTodo(
+            new TodoItem(Guid.NewGuid(), "Other", DesktopFixture.Today, DateTime.UnixEpoch));
         data.WriteFile(TodoStore.FileName, "[ {");
-        ActionResult failed = await data.Actions.CompleteTodo(before.Todos[0], new Confirmation());
+        ActionResult failed = await data.Actions.CompleteTodo(before.Todos[0]);
 
         Assert.Equal(
-            [ActionReason.NotConfirmed, ActionReason.Changed, ActionReason.Unreadable],
-            new[] { refused.Reason, gone.Reason, failed.Reason });
+            [ActionReason.Changed, ActionReason.Unreadable],
+            new[] { gone.Reason, failed.Reason });
         Assert.False(File.Exists(DonePath));
     }
 
@@ -142,7 +140,7 @@ public sealed class DoneLogActionsTests : IDisposable
         NoteTodo todo = Assert.Single((await data.RefreshAsync()).NoteTodos);
         data.WriteNote("Meeting", "# Meeting\n- GLATER call Bob\n");
 
-        ActionResult result = await data.Actions!.CompleteNoteTodo(todo, new Confirmation());
+        ActionResult result = await data.Actions!.CompleteNoteTodo(todo);
 
         Assert.NotEqual(ActionKind.Done, result.Kind);
         Assert.False(File.Exists(DonePath));

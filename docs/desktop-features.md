@@ -182,7 +182,8 @@ the done log.`. `LastClosed.Build` (Core, pure) takes the newest done-log entrie
 `DoneLogView` order and pairs each with the newest unused `ClosedNoteSource` whose log line is the same and whose
 note still exists (exact name); such a row opens that note at the todo's line, any other the done log at the
 entry's line. `DesktopActions.CompleteNoteTodo` records the source (`DesktopState.RecordClosedNote`, in memory,
-newest 20 kept) only when its done-log line was written. A click calls `Main.OpenClosedTask` ->
+newest 20 kept) only when its done-log line was written; an undo
+forgets it again (`ForgetClosedNote`, job 1077). A click calls `Main.OpenClosedTask` ->
 `RequestOpen(note, line: n)`: the open note jumps in place (`NoteEditor.JumpToLineAsync`), else the note opens and
 its `Line` parameter jumps once after mount; a dirty editor asks first and the line is kept only when the user
 discards (Keep editing drops it). The jump is the editor's `scrollToLine` (see `desktop-editor.md`).
@@ -396,8 +397,8 @@ on the appointment page below the topics and, in `Main`, above the editor of a n
 appointment without a usable Uid gives grey `This appointment can't hold todos.` and no controls. Else, in keyboard
 order: `input.meeting-todo-text` (placeholder and `aria-label` `Todo for this meeting`, max 200) and `Add`
 (`Actions.AddMeetingTodo(first, text)`: due the first's date, tied to it), `select.tie-todo` (`Tie an open todo…`,
-then the untied open todos; a choice runs `Actions.TieTodo(id, first)`), then each tied todo's checkbox (the usual
-`Mark this todo done?` dialog) and `button.push-todo` `Push to next meeting`: `DesktopState.NextMeeting(todo)`
+then the untied open todos; a choice runs `Actions.TieTodo(id, first)`), then each tied todo's checkbox (done at
+once, with the status-bar Undo) and `button.push-todo` `Push to next meeting`: `DesktopState.NextMeeting(todo)`
 (`MeetingLink.NextOccurrence` over files, the feed cache, never a download, and Outlook when on) and `TieTodo` to
 it, accent `Moved to yyyy-MM-dd.`; with none, `No next meeting found. Pick another appointment:` and
 `button.pick-meeting`s (`yyyy-MM-dd HH:mm Title`) of `UpcomingAppointments(today)` (today..+13, with a Uid) minus the

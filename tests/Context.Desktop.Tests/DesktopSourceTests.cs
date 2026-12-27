@@ -28,10 +28,11 @@ public sealed class DesktopSourceTests
     // (FlaggedMailIds.Save is matched by Save). 1005: SettingsStore.SaveOnThisDayBanner and
     // MarkOnThisDayShown (components reach the first only as Actions.SaveOnThisDayBanner(, which is let through).
     // 1062: SettingsStore.MarkChangelogSeen (ChangelogNotes.Ensure is matched by Ensure).
+    // 1077: TodoStore.Reopen, NoteTodos.Reopen and DoneLog.RemoveLastLine.
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|Reopen|RemoveLastLine)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -1987,6 +1988,9 @@ public sealed class DesktopSourceTests
     [InlineData("settings.SaveMailDigest(on)")]
     [InlineData("todos.Tie(id, link)")]
     [InlineData("todos.SetActive(id, true)")]
+    [InlineData("todos.Reopen(done, wasActive, next)")]
+    [InlineData("NoteTodos.Reopen(notes, todo)")]
+    [InlineData("DoneLog.RemoveLastLine(notes, line)")]
     [InlineData("todos.SetPriority(id, null)")]
     [InlineData("history.Keep(note.Path, bytes)")]
     [InlineData("state.HistoryStore.Keep(found.Path, current, found.Name)")]
@@ -2018,7 +2022,7 @@ public sealed class DesktopSourceTests
     [InlineData("todos.List()")]
     [InlineData("Directory.CreateDirectory(root)")]
     [InlineData("builder.Services.AddSingleton(actions)")]
-    [InlineData("Actions.CompleteTodo(n, todo, confirmed)")]
+    [InlineData("Actions.CompleteTodo(todo)")]
     [InlineData("Actions.SaveNote(request.Note, request.Text)")]
     [InlineData("Actions.AddTodo(newText, due)")]
     [InlineData("notes.ReadForEdit(found)")]

@@ -160,42 +160,15 @@ public sealed class AllTodosPanelTests : IDisposable
         Assert.Empty(cut.FindAll("[role=dialog]"));
     }
 
-    // AC-6: ticking asks; Cancel and Esc write nothing.
+    // AC-6, 1077 AC-6: one tick on a stored todo marks it done and the row leaves the list.
     [Fact]
-    public async Task Tick_CancelOrEsc_WritesNothing()
-    {
-        data.AddTodo("Stored", DesktopFixture.Today);
-        WriteNoteInPast("Meeting", "- GLATER call Anna\n");
-        IRenderedComponent<AllTodosPanel> cut = await Render();
-        SortedDictionary<string, string> files = Files();
-
-        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        Assert.Equal("Mark this todo done? Stored", cut.Find("[role=dialog] .question").TextContent);
-        Assert.Equal("Mark done", cut.Find("[role=dialog] button.confirm").TextContent);
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
-        Assert.Empty(cut.FindAll("[role=dialog]"));
-
-        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        Assert.Equal("Mark this todo done? call Anna", cut.Find("[role=dialog] .question").TextContent);
-        StaleClick.Fire(() => cut.Find("[role=dialog]"), e => e.KeyDownAsync(new KeyboardEventArgs { Key = "Escape" }));
-
-        Assert.Empty(cut.FindAll("[role=dialog]"));
-        Assert.False(Box(cut, 0).HasAttribute("checked"));
-        Assert.False(Box(cut, 1).HasAttribute("checked"));
-        Assert.Equal(files, Files());
-        Assert.Equal(2, cut.FindAll("li.todo").Count);
-    }
-
-    // AC-6: Confirm on a stored todo marks it done and the row leaves the list.
-    [Fact]
-    public async Task Tick_ConfirmStored_DoneAndRowGone()
+    public async Task Tick_Stored_DoneAndRowGone()
     {
         data.AddTodo("Stored", DesktopFixture.Today);
         data.AddTodo("Other", DesktopFixture.Today.AddDays(1));
         IRenderedComponent<AllTodosPanel> cut = await Render();
 
-        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -212,15 +185,14 @@ public sealed class AllTodosPanelTests : IDisposable
         Assert.Equal(["Stored"], data.Todos.ListDone().Select(t => t.Text).ToArray());
     }
 
-    // AC-6: Confirm on a note todo turns its line into GDONE.
+    // AC-6, 1077 AC-6: one tick on a note todo turns its line into GDONE.
     [Fact]
-    public async Task Tick_ConfirmNoteTodo_WritesX()
+    public async Task Tick_NoteTodo_WritesX()
     {
         WriteNoteInPast("Meeting", "- GLATER call Anna\n");
         IRenderedComponent<AllTodosPanel> cut = await Render();
 
-        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -235,13 +207,12 @@ public sealed class AllTodosPanelTests : IDisposable
 
     // AC-6: a recurring todo names its next due date.
     [Fact]
-    public async Task Tick_ConfirmRecurring_NextDue()
+    public async Task Tick_Recurring_NextDue()
     {
         data.AddTodo("Stretch", DesktopFixture.Today.AddDays(-3), TodoRepeat.Daily);
         IRenderedComponent<AllTodosPanel> cut = await Render();
 
-        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -261,8 +232,7 @@ public sealed class AllTodosPanelTests : IDisposable
         IRenderedComponent<AllTodosPanel> cut = await Render();
         File.Delete(Path.Combine(data.Root, "Meeting.md"));
 
-        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -286,8 +256,7 @@ public sealed class AllTodosPanelTests : IDisposable
             File.AppendAllText(Path.Combine(data.Root, "done.md"), $"- theirs {calls}\n");
         };
 
-        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -454,8 +423,8 @@ public sealed class AllTodosPanelTests : IDisposable
     }
 
     // 590 AC-6: the text and the checkbox share the row's label (a click on the text ticks the box in the web view),
-    // the box still opens the dialog, Cancel unticks it and Confirm removes the todo from todos.json; the meeting,
-    // note and mention buttons on the row open their targets and never tick it.
+    // ticking the box removes the todo from todos.json at once (1077); the meeting, note and mention buttons on the row
+    // open their targets and never tick it.
     [Fact]
     public async Task TwoLineRow_CheckboxStillWorks_ButtonsNeverTick()
     {
@@ -478,14 +447,6 @@ public sealed class AllTodosPanelTests : IDisposable
 
         IElement TodayBox() => RowOf(cut, "Today plain").QuerySelector("input.done")!;
         await StaleClick.FireAsync(cut, TodayBox, e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        Assert.Equal("Mark this todo done? Today plain", cut.Find("[role=dialog] .question").TextContent);
-        Assert.True(TodayBox().HasAttribute("checked"));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
-        Assert.Empty(cut.FindAll("[role=dialog]"));
-        Assert.False(TodayBox().HasAttribute("checked"));
-
-        await StaleClick.FireAsync(cut, TodayBox, e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
         cut.WaitForAssertion(() =>
         {
             Assert.Empty(cut.FindAll("[role=dialog]"));

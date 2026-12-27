@@ -107,63 +107,28 @@ public sealed class TodoPanelTests : IDisposable
         }
     }
 
-    // AC-6: ticking the second todo asks with its text, shows that box ticked and changes nothing; Cancel closes
-    // the dialog, unticks it and changes nothing.
+    // AC-6, 1077 AC-6: one tick removes the second todo without a dialog and shows "Done: <text>" in the accent colour;
+    // the ticked box shows ticked and every control is disabled meanwhile.
     [Fact]
-    public async Task Tick_Cancel_NoChange()
-    {
-        IRenderedComponent<TodoPanel> cut = await ThreeTodos();
-        SortedDictionary<string, string> files = Files();
-
-        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-
-        Assert.Equal("Mark this todo done? Second todo", cut.Find("[role=dialog] .question").TextContent);
-        Assert.True(Box(cut, 1).HasAttribute("checked"));
-        Assert.False(Box(cut, 0).HasAttribute("checked"));
-        Assert.Equal(files, Files());
-        StaleClick.Fire(() => cut.Find("[role=dialog] button.cancel"), e => e.ClickAsync(new MouseEventArgs()));
-        Assert.Empty(cut.FindAll("[role=dialog]"));
-        Assert.False(Box(cut, 1).HasAttribute("checked"));
-        Assert.Equal(files, Files());
-        Assert.Equal(string.Empty, data.StatusBar.Text);
-    }
-
-    // AC-6: Esc closes the dialog with no change.
-    [Fact]
-    public async Task Tick_Esc_NoChange()
-    {
-        IRenderedComponent<TodoPanel> cut = await ThreeTodos();
-        SortedDictionary<string, string> files = Files();
-
-        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        StaleClick.Fire(() => cut.Find("[role=dialog]"), e => e.KeyDownAsync(new KeyboardEventArgs { Key = "Escape" }));
-
-        Assert.Empty(cut.FindAll("[role=dialog]"));
-        Assert.False(Box(cut, 1).HasAttribute("checked"));
-        Assert.Equal(files, Files());
-    }
-
-    // AC-6: confirming removes the second todo and shows "Done: <text>" in the accent colour; the checkboxes and
-    // the dialog's buttons are disabled meanwhile.
-    [Fact]
-    public async Task Tick_Confirm_RemovesTodoAndShowsResult()
+    public async Task Tick_RemovesTodoAndShowsResult()
     {
         IRenderedComponent<TodoPanel> cut = await ThreeTodos();
         using ManualResetEventSlim release = new ManualResetEventSlim();
         data.Actions!.BeforeWrite = () => release.Wait(TimeSpan.FromSeconds(10));
 
-        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        Task confirm = StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        Task tick = StaleClick.FireAsync(cut, () => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         cut.WaitForAssertion(() =>
         {
-            Assert.Equal(5, cut.FindAll(".todo-list input, [role=dialog] button").Count);
-            Assert.All(cut.FindAll(".todo-list input, [role=dialog] button"), b => Assert.True(b.HasAttribute("disabled"), b.OuterHtml));
+            Assert.Empty(cut.FindAll("[role=dialog]"));
+            Assert.Equal(3, cut.FindAll(".todo-list input").Count);
+            Assert.All(cut.FindAll(".todo-list input"), b => Assert.True(b.HasAttribute("disabled"), b.OuterHtml));
+            Assert.Equal([false, true, false], cut.FindAll(".todo-list input").Select(b => b.HasAttribute("checked")).ToArray());
             Assert.Equal(5, cut.FindAll(".todo-entry input, .todo-entry button").Count);
             Assert.All(cut.FindAll(".todo-entry input, .todo-entry button"), b => Assert.True(b.HasAttribute("disabled"), b.OuterHtml));
         }, Wait);
         release.Set();
-        await confirm;
+        await tick;
 
         Bar.WaitForAssertion(() =>
         {
@@ -189,8 +154,7 @@ public sealed class TodoPanelTests : IDisposable
         IRenderedComponent<TodoPanel> cut = await ThreeTodos();
         data.AddTodo("Sooner", DesktopFixture.Today.AddDays(-1));
 
-        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() => Assert.Equal("Done: Second todo", data.StatusBar.Text), Wait);
         Assert.Equal(["Sooner", "First todo", "Third todo"], data.Todos!.List().Select(t => t.Text).ToArray());
@@ -204,8 +168,7 @@ public sealed class TodoPanelTests : IDisposable
         new TodoStore(data.Root).Complete(data.Todos!.List()[1]);
         SortedDictionary<string, string> files = Files();
 
-        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -228,8 +191,7 @@ public sealed class TodoPanelTests : IDisposable
         File.WriteAllText(path, json.Replace("\"Second todo\"", "\"Second todo, edited\"", StringComparison.Ordinal));
         SortedDictionary<string, string> files = Files();
 
-        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -420,9 +382,9 @@ public sealed class TodoPanelTests : IDisposable
         Assert.Equal(files, Files());
     }
 
-    // 201 AC-6: ticking asks "Mark this todo done? <text>"; Confirm ticks the line and the todo is gone.
+    // 201 AC-6, 1077 AC-6: one tick writes GDONE without a dialog and the todo is gone.
     [Fact]
-    public async Task TickNoteTodo_Confirm_WritesX_ShowsDone_AndRemoves()
+    public async Task TickNoteTodo_WritesX_ShowsDone_AndRemoves()
     {
         string path = Path.Combine(data.Root, "Meeting.md");
         Directory.CreateDirectory(data.Root);
@@ -431,9 +393,7 @@ public sealed class TodoPanelTests : IDisposable
         data.AddTodo("Stored", DesktopFixture.Today);
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
 
-        StaleClick.Fire(() => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        Assert.Equal("Mark this todo done? call Anna", cut.Find("[role=dialog] .question").TextContent);
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -450,22 +410,6 @@ public sealed class TodoPanelTests : IDisposable
             [0xEF, 0xBB, 0xBF, .. System.Text.Encoding.UTF8.GetBytes("a\r\n- GDONE call Anna\r\nb\r\n")],
             File.ReadAllBytes(path));
         Assert.Equal(["Stored"], data.Todos!.List().Select(t => t.Text).ToArray());
-    }
-
-    // 201 AC-6: Cancel writes nothing.
-    [Fact]
-    public async Task TickNoteTodo_Cancel_WritesNothing()
-    {
-        WriteNoteInPast("Meeting", "- GLATER call Anna\n");
-        IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
-        SortedDictionary<string, string> files = Files();
-
-        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
-
-        Assert.Empty(cut.FindAll("[role=dialog]"));
-        Assert.False(Box(cut, 0).HasAttribute("checked"));
-        Assert.Equal(files, Files());
     }
 
     // 201 AC-7: a changed line or a gone note shows the red fixed text and writes nothing.
@@ -488,8 +432,7 @@ public sealed class TodoPanelTests : IDisposable
 
         SortedDictionary<string, string> files = Files();
 
-        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -541,8 +484,7 @@ public sealed class TodoPanelTests : IDisposable
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
         Assert.Equal(["call Anna"], cut.FindAll("li.todo .text").Select(t => t.TextContent).ToArray());
 
-        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -643,7 +585,7 @@ public sealed class TodoPanelTests : IDisposable
         Assert.DoesNotContain("No todos yet", waiting.Markup, StringComparison.Ordinal);
     }
 
-    // 243 AC-3: ticking a stored waiting-for row asks the usual question and completes it in todos.json.
+    // 243 AC-3: ticking a stored waiting-for row completes it in todos.json.
     [Fact]
     public async Task TickWaiting_Stored_CompletesTodo()
     {
@@ -651,9 +593,7 @@ public sealed class TodoPanelTests : IDisposable
         data.AddTodo("waiting: @[Anna] slides", DesktopFixture.Today);
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
 
-        StaleClick.Fire(() => cut.Find("ul.waiting-list input.done"), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        Assert.Equal("Mark this todo done? waiting: @[Anna] slides", cut.Find("[role=dialog] .question").TextContent);
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => cut.Find("ul.waiting-list input.done"), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -674,9 +614,7 @@ public sealed class TodoPanelTests : IDisposable
         WriteNoteInPast("Meeting", "- GLATER waiting: @[Cleo] notes\n");
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
 
-        StaleClick.Fire(() => cut.Find("ul.waiting-list input.done"), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        Assert.Equal("Mark this todo done? waiting: @[Cleo] notes", cut.Find("[role=dialog] .question").TextContent);
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => cut.Find("ul.waiting-list input.done"), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() =>
         {
@@ -796,8 +734,8 @@ public sealed class TodoPanelTests : IDisposable
     }
 
     // 590 AC-6: the text and the checkbox share the row's label (a click on the text ticks the box in the web view),
-    // the box still opens the dialog, Cancel unticks it and Confirm removes the todo from todos.json; the note and
-    // mention buttons on the row open their targets and never tick it.
+    // ticking the box removes the todo from todos.json at once (1077); the note and mention buttons on the row open
+    // their targets and never tick it.
     [Fact]
     public async Task TwoLineRow_CheckboxStillWorks_ButtonsNeverTick()
     {
@@ -824,14 +762,6 @@ public sealed class TodoPanelTests : IDisposable
 
         IElement TodayBox() => RowOf(cut, "Today plain").QuerySelector("input.done")!;
         await StaleClick.FireAsync(cut, TodayBox, e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        Assert.Equal("Mark this todo done? Today plain", cut.Find("[role=dialog] .question").TextContent);
-        Assert.True(TodayBox().HasAttribute("checked"));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
-        Assert.Empty(cut.FindAll("[role=dialog]"));
-        Assert.False(TodayBox().HasAttribute("checked"));
-
-        await StaleClick.FireAsync(cut, TodayBox, e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
         cut.WaitForAssertion(() =>
         {
             Assert.Empty(cut.FindAll("[role=dialog]"));
@@ -1031,10 +961,10 @@ public sealed class TodoPanelTests : IDisposable
         Assert.Equal(before, TodosText());
     }
 
-    // 657 AC-10: while a Start runs, and while the done dialog is open, every Start button and priority select is
-    // disabled; they are enabled again after.
+    // 657 AC-10, 1077: while a Start or a tick runs, every Start button and priority select is disabled; they are
+    // enabled again after.
     [Fact]
-    public async Task Controls_DisabledWhileChangeRunsOrDialogOpen()
+    public async Task Controls_DisabledWhileChangeOrTickRuns()
     {
         IRenderedComponent<TodoPanel> cut = await ThreeTodos();
         using ManualResetEventSlim release = new ManualResetEventSlim();
@@ -1056,12 +986,20 @@ public sealed class TodoPanelTests : IDisposable
             Assert.All(cut.FindAll(Controls), c => Assert.False(c.HasAttribute("disabled"), c.OuterHtml));
         }, Wait);
 
-        await StaleClick.FireAsync(cut, () => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        Assert.NotNull(cut.Find("[role=dialog]"));
-        Assert.Equal(6, cut.FindAll(Controls).Count);
-        Assert.All(cut.FindAll(Controls), c => Assert.True(c.HasAttribute("disabled"), c.OuterHtml));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
-        Assert.All(cut.FindAll(Controls), c => Assert.False(c.HasAttribute("disabled"), c.OuterHtml));
+        release.Reset();
+        Task tick = StaleClick.FireAsync(cut, () => Box(cut, 1), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(6, cut.FindAll(Controls).Count);
+            Assert.All(cut.FindAll(Controls), c => Assert.True(c.HasAttribute("disabled"), c.OuterHtml));
+        }, Wait);
+        release.Set();
+        await tick;
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(4, cut.FindAll(Controls).Count);
+            Assert.All(cut.FindAll(Controls), c => Assert.False(c.HasAttribute("disabled"), c.OuterHtml));
+        }, Wait);
     }
 
     // 675 ----------------------------------------------------------------------------------------

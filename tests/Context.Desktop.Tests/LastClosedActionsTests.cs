@@ -17,7 +17,7 @@ public sealed class LastClosedActionsTests : IDisposable
         data.WriteNote("Meeting", "# Meeting\n\nnotes\n- GLATER call Anna\n");
         NoteTodo todo = Assert.Single((await data.RefreshAsync()).NoteTodos);
 
-        ActionResult result = await data.Actions!.CompleteNoteTodo(todo, new Confirmation());
+        ActionResult result = await data.Actions!.CompleteNoteTodo(todo);
         LastClosedView view = await data.State!.LastClosed();
 
         Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
@@ -35,7 +35,7 @@ public sealed class LastClosedActionsTests : IDisposable
         data.AddTodo("Send report", DesktopFixture.Today);
         DesktopSnapshot before = await data.RefreshAsync();
 
-        ActionResult result = await data.Actions!.CompleteTodo(before.Todos[0], new Confirmation());
+        ActionResult result = await data.Actions!.CompleteTodo(before.Todos[0]);
         LastClosedView view = await data.State!.LastClosed();
 
         Assert.Equal(ActionKind.Done, result.Kind);
@@ -43,18 +43,17 @@ public sealed class LastClosedActionsTests : IDisposable
         Assert.Equal((DoneLog.NoteName, 3, false), (view.Tasks[0].Note, view.Tasks[0].Line, view.Tasks[0].FromNote));
     }
 
-    // AC-3: a refused (no confirmation) or changed completion records no source and adds nothing.
+    // AC-3: a changed completion records no source and adds nothing.
     [Fact]
-    public async Task CompleteNoteTodo_RefusedOrChanged_RecordsNothing()
+    public async Task CompleteNoteTodo_Changed_RecordsNothing()
     {
         data.WriteNote("Meeting", "# Meeting\n- GLATER call Anna\n");
         NoteTodo todo = Assert.Single((await data.RefreshAsync()).NoteTodos);
 
-        ActionResult refused = await data.Actions!.CompleteNoteTodo(todo, null);
         data.WriteNote("Meeting", "# Meeting\n- GLATER call Bob\n");
-        ActionResult changed = await data.Actions.CompleteNoteTodo(todo, new Confirmation());
+        ActionResult changed = await data.Actions!.CompleteNoteTodo(todo);
 
-        Assert.Equal([ActionReason.NotConfirmed, ActionReason.Changed], new[] { refused.Reason, changed.Reason });
+        Assert.Equal(ActionReason.Changed, changed.Reason);
         Assert.Empty((await data.State!.LastClosed()).Tasks);
 
         // The log line written by hand later still targets the done log: no source was kept for it.
@@ -71,7 +70,7 @@ public sealed class LastClosedActionsTests : IDisposable
         NoteTodo todo = Assert.Single((await data.RefreshAsync()).NoteTodos);
         File.Delete(Path.Combine(data.Root, "Meeting.md"));
 
-        ActionResult result = await data.Actions!.CompleteNoteTodo(todo, new Confirmation());
+        ActionResult result = await data.Actions!.CompleteNoteTodo(todo);
 
         Assert.NotEqual(ActionKind.Done, result.Kind);
         data.WriteNote("Meeting", "# Meeting\n- GDONE call Anna\n");
@@ -94,7 +93,7 @@ public sealed class LastClosedActionsTests : IDisposable
             File.AppendAllText(DonePath, $"- theirs {calls}\n");
         };
 
-        ActionResult result = await data.Actions.CompleteNoteTodo(todo, new Confirmation());
+        ActionResult result = await data.Actions.CompleteNoteTodo(todo);
         data.Actions.BeforeDoneLogSave = null;
         // The same line written later by someone else: without a source it opens the done log.
         File.AppendAllText(DonePath, "- 2026-10-29 call Anna\n");

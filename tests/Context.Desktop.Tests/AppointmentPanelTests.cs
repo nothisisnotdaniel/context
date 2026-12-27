@@ -1639,7 +1639,7 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.Empty(cut.FindAll(".series-done-todos"));
     }
 
-    // 1061 AC-3: an open row's checkbox asks first and then moves the row to Done; Push ties the todo to the next
+    // 1061 AC-3, 1077 AC-6: an open row's checkbox moves the row to Done at once and says so; Push ties the todo to the next
     // occurrence. Done rows have no control.
     [Fact]
     public async Task SeriesTodos_OpenRow_DoneAndPush()
@@ -1654,11 +1654,8 @@ public sealed class AppointmentPanelTests : IDisposable
             cut.FindAll(".series-open-todos button.push-todo").Select(b => b.GetAttribute("aria-label")!).ToArray());
 
         await Act(cut, () => cut.Find(".series-open-todos input.done").ChangeAsync(new ChangeEventArgs { Value = true }));
-        cut.WaitForAssertion(() => Assert.Equal("Mark this todo done? Finish", cut.Find("[role=dialog] .question").TextContent), Wait);
-        Assert.Equal(2, store.List().Count);
-        await ClickSeries(cut, "[role=dialog] button.confirm");
-
         cut.WaitForAssertion(() => Assert.Equal(["Move on"], SeriesTexts(cut, "series-open-todos")), Wait);
+        Assert.Equal("Done: Finish", data.StatusBar.Text);
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
         Assert.Equal("Done (1)", cut.Find("button.series-done-fold").TextContent);
         await Unfold(cut);

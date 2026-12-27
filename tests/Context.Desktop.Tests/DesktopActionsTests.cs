@@ -46,7 +46,7 @@ public sealed class DesktopActionsTests : IDisposable
         DesktopSnapshot before = await data.RefreshAsync();
         int builds = data.State!.Builds;
 
-        ActionResult result = await data.Actions!.CompleteTodo(before.Todos[1], new Confirmation());
+        ActionResult result = await data.Actions!.CompleteTodo(before.Todos[1]);
 
         Assert.Equal(ActionKind.Done, result.Kind);
         Assert.Equal(ActionReason.None, result.Reason);
@@ -75,9 +75,9 @@ public sealed class DesktopActionsTests : IDisposable
         SortedDictionary<string, string> files = Files();
         int builds = data.State!.Builds;
 
-        ActionResult gone = await data.Actions!.CompleteTodo(before.Todos[1], new Confirmation());
+        ActionResult gone = await data.Actions!.CompleteTodo(before.Todos[1]);
         ActionResult unknown = await data.Actions.CompleteTodo(
-            new TodoItem(Guid.NewGuid(), "First", before.Todos[0].Due, before.Todos[0].Created), new Confirmation());
+            new TodoItem(Guid.NewGuid(), "First", before.Todos[0].Due, before.Todos[0].Created));
 
         AssertRefused(gone, ActionReason.Changed, "The todo list changed. Nothing was done.");
         AssertRefused(unknown, ActionReason.Changed, DesktopActions.TodosChangedText);
@@ -102,7 +102,7 @@ public sealed class DesktopActionsTests : IDisposable
         File.WriteAllText(path, json.Replace(from, to));
         SortedDictionary<string, string> files = Files();
 
-        ActionResult result = await data.Actions!.CompleteTodo(before.Todos[1], new Confirmation());
+        ActionResult result = await data.Actions!.CompleteTodo(before.Todos[1]);
 
         AssertRefused(result, ActionReason.Changed, DesktopActions.TodosChangedText);
         Assert.Equal(files, Files());
@@ -118,7 +118,7 @@ public sealed class DesktopActionsTests : IDisposable
         DesktopSnapshot before = await data.RefreshAsync();
         data.AddTodo("Sooner", DesktopFixture.Today);
 
-        ActionResult result = await data.Actions!.CompleteTodo(before.Todos[0], new Confirmation());
+        ActionResult result = await data.Actions!.CompleteTodo(before.Todos[0]);
 
         Assert.Equal(ActionKind.Done, result.Kind);
         Assert.Equal("Later", result.Text);
@@ -133,7 +133,7 @@ public sealed class DesktopActionsTests : IDisposable
         SortedDictionary<string, string> files = Files();
 
         ActionResult result = await data.Actions!.CompleteTodo(
-            new TodoItem(Guid.NewGuid(), "Gone", DesktopFixture.Today, DateTime.UnixEpoch), new Confirmation());
+            new TodoItem(Guid.NewGuid(), "Gone", DesktopFixture.Today, DateTime.UnixEpoch));
 
         AssertRefused(result, ActionReason.Changed, DesktopActions.TodosChangedText);
         Assert.Equal(files, Files());
@@ -152,7 +152,7 @@ public sealed class DesktopActionsTests : IDisposable
         SortedDictionary<string, string> files = Files();
 
         ActionResult result = await data.Actions!.CompleteTodo(
-            new TodoItem(Guid.NewGuid(), "x", DesktopFixture.Today, DateTime.UnixEpoch), new Confirmation());
+            new TodoItem(Guid.NewGuid(), "x", DesktopFixture.Today, DateTime.UnixEpoch));
 
         Assert.Equal(ActionKind.Failed, result.Kind);
         Assert.Equal(ActionReason.Unreadable, result.Reason);
@@ -176,9 +176,9 @@ public sealed class DesktopActionsTests : IDisposable
             release.Wait(TimeSpan.FromSeconds(10));
         };
 
-        Task<ActionResult> first = data.Actions.CompleteTodo(before.Todos[0], new Confirmation());
+        Task<ActionResult> first = data.Actions.CompleteTodo(before.Todos[0]);
         Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
-        ActionResult second = await data.Actions.CompleteTodo(before.Todos[1], new Confirmation());
+        ActionResult second = await data.Actions.CompleteTodo(before.Todos[1]);
         release.Set();
         ActionResult firstResult = await first;
 
@@ -187,22 +187,8 @@ public sealed class DesktopActionsTests : IDisposable
         Assert.Equal(["Second"], data.Todos!.List().Select(t => t.Text).ToArray());
 
         data.Actions.BeforeWrite = null;
-        ActionResult third = await data.Actions.CompleteTodo(data.Todos.List()[0], new Confirmation());
+        ActionResult third = await data.Actions.CompleteTodo(data.Todos.List()[0]);
         Assert.Equal(ActionKind.Done, third.Kind);
-    }
-
-    // AC-5: no confirmation: nothing thrown, nothing changed, Refused.
-    [Fact]
-    public async Task CompleteTodo_NullConfirmation_RefusedUnchanged()
-    {
-        data.AddTodo("First", DesktopFixture.Today);
-        DesktopSnapshot before = await data.RefreshAsync();
-        SortedDictionary<string, string> files = Files();
-
-        ActionResult result = await data.Actions!.CompleteTodo(before.Todos[0], null);
-
-        AssertRefused(result, ActionReason.NotConfirmed, DesktopActions.NotConfirmedText);
-        Assert.Equal(files, Files());
     }
 
     // AC-5 / never throws: a null expected item and a throwing hook both come back as results, not exceptions.
@@ -213,9 +199,9 @@ public sealed class DesktopActionsTests : IDisposable
         await data.RefreshAsync();
         SortedDictionary<string, string> files = Files();
 
-        ActionResult nullExpected = await data.Actions!.CompleteTodo(null!, new Confirmation());
+        ActionResult nullExpected = await data.Actions!.CompleteTodo(null!);
         data.Actions.BeforeWrite = () => throw new InvalidOperationException("secret detail");
-        ActionResult thrown = await data.Actions.CompleteTodo(data.Todos!.List()[0], new Confirmation());
+        ActionResult thrown = await data.Actions.CompleteTodo(data.Todos!.List()[0]);
 
         AssertRefused(nullExpected, ActionReason.Changed, DesktopActions.TodosChangedText);
         Assert.Equal(ActionKind.Failed, thrown.Kind);
@@ -233,7 +219,7 @@ public sealed class DesktopActionsTests : IDisposable
 
         ActionResult added = await data.Actions!.AddTodo("Buy milk", DesktopFixture.Today);
         string written = File.ReadAllText(Path.Combine(data.Root, TodoStore.FileName));
-        ActionResult completed = await data.Actions.CompleteTodo(data.Todos!.List()[0], new Confirmation());
+        ActionResult completed = await data.Actions.CompleteTodo(data.Todos!.List()[0]);
 
         Assert.Equal(ActionKind.Done, added.Kind);
         Assert.StartsWith("[", written.TrimStart());

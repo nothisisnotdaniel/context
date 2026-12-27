@@ -30,7 +30,9 @@ Read this before you change the review view, the done log, the current view, the
     `ActionKind.Done` with `ActionReason.DoneLogLeft`, and `TodoPanel`/`MeetingTodosPanel` show the red
     `DesktopActions.DoneLogLeftText` `Done, but it couldn't be added to the done log.` (`BeforeDoneLogSave` is the
     test hook). CLI `todo done` (stored and note todos) appends after its Done; a failed append writes
-    `Couldn't add it to the done log.` to stderr, exit 0. A todo that isn't completed appends nothing. `DonePanel`
+    `Couldn't add it to the done log.` to stderr, exit 0. A todo that isn't completed appends nothing.
+    `DoneLog.RemoveLastLine(store, line)` (job 1077, the desktop's Undo) takes a line out again only when it is still
+    the note's last line and equal (ordinal), every other byte kept; `false` means nothing was written. `DonePanel`
     (`section.page.done-panel`, `Page.Done`, palette `/donelog`, argument ignored) draws `DesktopState.DoneWeeks()`
     (off the UI thread, never throws: on an error an unreadable view): `Done log`, the icon-only close button, an
     `h3.done-week` `Week of yyyy-MM-dd` per week, `li.done-entry` with the date, the one-line text and `due

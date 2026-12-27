@@ -148,6 +148,28 @@ public sealed class StatusBarViewTests : IDisposable
         Assert.Equal("Saved.", bar.Find("p.main-status.cut").TextContent);
     }
 
+    // 1077 AC-10, AC-11: the button reads Undo next to the Done's own message and names the todo next to another one;
+    // hostile text is one encoded line.
+    [Fact]
+    public void View_Offer_NamesTheTodoNextToAnotherMessage()
+    {
+        data.CreateState();
+        IRenderedComponent<StatusBarView> bar = data.Bunit.Render<StatusBarView>();
+        const string Raw = "<b>call</b>\nAnna";
+        string shown = DesktopText.OneLine(Raw);
+        TodoItem done = new TodoItem(Guid.NewGuid(), Raw, DesktopFixture.Today, DateTime.UnixEpoch);
+
+        data.StatusBar.ShowDone("Done: x", "accent", DoneUndo.ForStored(done, false, null, null));
+
+        bar.WaitForAssertion(() => Assert.Equal("Undo", bar.Find("button.undo-done").TextContent), Wait);
+        data.StatusBar.Show("Saved.", "accent");
+        bar.WaitForAssertion(() => Assert.Equal("Undo: " + shown, bar.Find("button.undo-done").TextContent), Wait);
+        Assert.Equal("Undo: " + shown, bar.Find("button.undo-done").GetAttribute("aria-label"));
+        Assert.Equal(": " + shown, bar.Find("button.undo-done span.cut").TextContent);
+        Assert.Empty(bar.FindAll("b"));
+        Assert.Equal("Saved.", bar.Find("p.main-status").TextContent);
+    }
+
     // 618 AC-3: the recovery warning's text keeps two adjacent spaces, with nothing before or after it.
     [Fact]
     public void View_Recovery_KeepsConsecutiveSpaces()
