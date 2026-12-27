@@ -44,7 +44,8 @@ internal sealed class WindowsPdfRenderer : IPdfRenderer
             string page = Path.Combine(workFolder, "page.html");
             PrivateFile.Write(page, Encoding.UTF8.GetBytes(html));
             string file = Path.Combine(workFolder, "note.pdf");
-            PrintJob job = new PrintJob(shown, Path.Combine(workFolder, "webview"), new Uri(page).AbsoluteUri, file);
+            string address = new Uri(page).GetLeftPart(UriPartial.Path); // escaped
+            PrintJob job = new PrintJob(shown, Path.Combine(workFolder, "webview"), address, file);
             try
             {
                 // Invoke waits for the window's thread, so it runs on a pool thread of its own: a stuck window can't

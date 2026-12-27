@@ -7370,7 +7370,25 @@ internal sealed class DesktopActions
             : Failed(ActionReason.WriteFailed, CantMakePdfText(copy.Name));
     }
 
-    private sealed record ShareCopy(string Target, string Shown, string Name, SharedPage Page);
+    // What BuildShare found: where the copy goes (as a full path and as shown), the note's name and its page.
+    private sealed class ShareCopy
+    {
+        public ShareCopy(string target, string shown, string name, SharedPage page)
+        {
+            Target = target;
+            Shown = shown;
+            Name = name;
+            Page = page;
+        }
+
+        public string Target { get; }
+
+        public string Shown { get; }
+
+        public string Name { get; }
+
+        public SharedPage Page { get; }
+    }
 
     // The checks and the page of both share formats: null when copy holds the page to write, else the refusal (no copy).
     private ActionResult? BuildShare(

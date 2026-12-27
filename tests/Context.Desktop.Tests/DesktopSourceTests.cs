@@ -1599,21 +1599,10 @@ public sealed class DesktopSourceTests
         string root = RepoFiles.Root();
         List<string> found = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
             .Where(f => f != RealUrlLauncherFile)
-            .Where(f => LinkText.IsMatch(
-                f == RealWindowsPdfFile
-                    ? WithoutPageAddress(File.ReadAllText(Path.Combine(root, f)))
-                    : File.ReadAllText(Path.Combine(root, f))))
+            .Where(f => LinkText.IsMatch(File.ReadAllText(Path.Combine(root, f))))
             .ToList();
 
         Assert.True(found.Count == 0, "The link's text is read in: " + string.Join(", ", found));
-    }
-
-    // #339: the Windows PDF renderer reads the address of the page file it wrote itself, once; no link.
-    private static string WithoutPageAddress(string text)
-    {
-        const string Address = "new Uri(page).AbsoluteUri";
-        Assert.Single(Regex.Matches(text, Regex.Escape(Address)));
-        return text.Replace(Address, string.Empty, StringComparison.Ordinal);
     }
 
     // 138 AC-9: the calendar link is changed only by DesktopActions; components see only the masked view.

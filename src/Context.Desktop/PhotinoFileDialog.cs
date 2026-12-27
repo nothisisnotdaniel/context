@@ -106,32 +106,23 @@ internal sealed class PhotinoFileDialog : IFileDialog
         }
     }
 
-    // As above: the suggested name is shown in the title.
     public string? SaveShareFile(string suggestedName)
     {
-        if (Window is not { } window)
-        {
-            return null;
-        }
-
-        try
-        {
-            string? chosen = window.ShowSaveFile("Share " + DesktopText.OneLine(suggestedName), null, HtmlFilters);
-            if (string.IsNullOrWhiteSpace(chosen))
-            {
-                return null;
-            }
-
-            return Path.HasExtension(chosen) ? chosen : chosen + HtmlExtension;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
+        string? chosen = ChooseShareFile(suggestedName, HtmlFilters);
+        return chosen is null || Path.HasExtension(chosen) ? chosen : chosen + HtmlExtension;
     }
 
-    // As above: the suggested name is shown in the title.
+    // Adds .pdf also to a name with another dot in it, such as "Release 1.2".
     public string? SavePdfFile(string suggestedName)
+    {
+        string? chosen = ChooseShareFile(suggestedName, PdfFilters);
+        return chosen is null || chosen.EndsWith(PdfExtension, StringComparison.OrdinalIgnoreCase)
+            ? chosen
+            : chosen + PdfExtension;
+    }
+
+    // As in SaveExportFile, the suggested name is shown in the title. Null when nothing was chosen.
+    private string? ChooseShareFile(string suggestedName, (string Name, string[] Extensions)[] filters)
     {
         if (Window is not { } window)
         {
@@ -140,13 +131,8 @@ internal sealed class PhotinoFileDialog : IFileDialog
 
         try
         {
-            string? chosen = window.ShowSaveFile("Share " + DesktopText.OneLine(suggestedName), null, PdfFilters);
-            if (string.IsNullOrWhiteSpace(chosen))
-            {
-                return null;
-            }
-
-            return Path.HasExtension(chosen) ? chosen : chosen + PdfExtension;
+            string? chosen = window.ShowSaveFile("Share " + DesktopText.OneLine(suggestedName), null, filters);
+            return string.IsNullOrWhiteSpace(chosen) ? null : chosen;
         }
         catch (Exception)
         {

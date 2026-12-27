@@ -18,7 +18,18 @@
 
 @code {
     /// <summary>What was chosen: the format, and whether to leave out lines tagged #private.</summary>
-    public sealed record Choice(bool Pdf, bool LeaveOutPrivate);
+    public sealed class Choice
+    {
+        public Choice(bool pdf, bool leaveOutPrivate)
+        {
+            Pdf = pdf;
+            LeaveOutPrivate = leaveOutPrivate;
+        }
+
+        public bool Pdf { get; }
+
+        public bool LeaveOutPrivate { get; }
+    }
 
     private bool pdf;
     private bool leaveOutPrivate = true;

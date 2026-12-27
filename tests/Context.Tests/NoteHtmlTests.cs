@@ -487,7 +487,8 @@ public sealed class NoteHtmlTests
         Assert.DoesNotContain("<script", pdf, StringComparison.OrdinalIgnoreCase);
     }
 
-    // #339 AC-6: the rules that keep a heading with what follows it, headings and images whole, and an image on one page.
+    // #339 AC-6: the rules that keep a heading with what follows it, headings and images whole, and an image on one
+    // page; and the one that prints the grey of code.
     [Fact]
     public void ForPdf_HasThePageBreakRules()
     {
@@ -502,6 +503,7 @@ public sealed class NoteHtmlTests
                 + "{ content: \"\"; display: block; height: 5rem; margin-bottom: -5rem; }",
             "img { break-inside: avoid; max-height: 190mm; }",
             "main { orphans: 3; widows: 2; }",
+            "code, pre { -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
             ":is(h1, h2, h3, h4, h5, h6) + p:has(> img) { display: inline-block;",
         })
         {

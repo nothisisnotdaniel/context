@@ -527,9 +527,10 @@ adds `.html`. The More actions menu of a plain note has `Share` (a sensitive not
 sensitive text in red without a dialog): no note open: red `Open a note first.`; a dirty editor: `Save <name>
 first.`; else `ShareDialog` (wraps `ConfirmDialog` through its `ChildContent`; the `Confirmation` it makes is not
 passed on, `OnChoose` carries a `Choice`: the format and whether to leave out `#private` lines): `Share <name>?`,
-the format buttons `HTML page` (pressed) and `PDF` (only when `DesktopActions.CanSharePdf`), the checkbox `Leave out lines tagged
-#private` (checked), `Choose file…` / `Cancel`, Esc cancels. Choose file calls `SaveShareFile("<leaf>.html")`; a cancelled
-save dialog shows nothing, else `ShareNote`'s text in the main status line (accent Done, red otherwise).
+the format buttons `HTML page` (pressed) and `PDF` (only when `DesktopActions.CanSharePdf`), the checkbox
+`Leave out lines tagged #private` (checked), `Choose file…` / `Cancel`, Esc cancels. Choose file calls
+`SaveShareFile("<leaf>.html")`; a cancelled save dialog shows nothing, else `ShareNote`'s text in the main status line
+(accent Done, red otherwise).
 
 **As PDF (#339):** Choose file calls `IFileDialog.SavePdfFile("<leaf>.pdf")` (adds `.pdf`), then
 `DesktopActions.SharePdf(name, path, leaveOutPrivate)`: the checks, texts and page of `ShareNote` (`BuildShare`), then
@@ -540,15 +541,17 @@ render may take up to 60 s: never refused as Busy, and `Main` stays usable meanw
 `ForPdf` adds one fixed print `<style>` before `</head>`; the shared HTML page does not change. A heading stays with
 what follows it, headings and images are not split, and an image is at most 190 mm high. WebKit ignores
 `break-after: avoid`, so headings also reserve room through `::after`, and a heading right before an image shares an
-inline-block line group with it; check page breaks in a real PDF after any change to that style.
+inline-block line group with it; check page breaks in a real PDF after any change to that style. It also asks for the
+grey behind code, which WebKit leaves out of prints by default.
 `IPdfRenderer` (`Available`, `Render(html)`) has three implementations, picked once per app run in `Program.cs`:
 `MacPdfRenderer` (a hidden `WKWebView` and its print operation, Objective-C runtime calls), `WindowsPdfRenderer` (a
 hidden WebView2 controller and `PrintToPdf`, COM calls by vtable slot) and `UnsupportedPdfRenderer` (Linux: no PDF
 button). Both real ones use a web view of their own with page scripts off, A4 with 56 pt margins, never block the
 window's thread, and keep work files only in a new `context-pdf-<guid>` folder under the system temp folder, removed on
 success and failure. No test names them (tests use `FakePdfRenderer`).
-Rules (`DesktopSourceTests`): `WritePlainCopy`, `WritePlainCopyBytes`, `ReadImport`, `ReadImportImage`, `ResolveImportImagePath` and
-`MaxImportTotalBytes` are named in `Context.Desktop` only in `DesktopActions.cs`, and no `.razor` file matches `\b(File|Directory|Path)\.`.
+Rules (`DesktopSourceTests`): `WritePlainCopy`, `WritePlainCopyBytes`, `ReadImport`, `ReadImportImage`,
+`ResolveImportImagePath` and `MaxImportTotalBytes` are named in `Context.Desktop` only in `DesktopActions.cs`, and no
+`.razor` file matches `\b(File|Directory|Path)\.`.
 
 ## Sidebar icon strip
 

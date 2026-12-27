@@ -43,7 +43,8 @@ internal static class NoteHtml
     // #339: only for the PDF, whose renderer sets the page margins, so the page adds none of its own. WebKit ignores
     // break-after: avoid, so a heading also reserves room for the lines after it (::after), and one directly before an
     // image shares a line box group with it, which orphans keeps on one page. 190mm leaves room on an A4 page for the
-    // image and two headings, also at WebKit's print scale (1px is 0.8pt there).
+    // image and two headings, also at WebKit's print scale (1px is 0.8pt there). WebKit prints no backgrounds unless
+    // told to, so the grey of code is asked for.
     private const string PdfStyle =
         "<style>\n"
         + "@media print {\n"
@@ -53,6 +54,7 @@ internal static class NoteHtml
         + "h1::after, h2::after, h3::after, h4::after, h5::after, h6::after "
         + "{ content: \"\"; display: block; height: 5rem; margin-bottom: -5rem; }\n"
         + "img { break-inside: avoid; max-height: 190mm; }\n"
+        + "code, pre { -webkit-print-color-adjust: exact; print-color-adjust: exact; }\n"
         + ":is(h1, h2, h3, h4, h5, h6):has(+ p > img), "
         + ":is(h1, h2, h3, h4, h5, h6):has(+ :is(h1, h2, h3, h4, h5, h6) + p > img), "
         + ":is(h1, h2, h3, h4, h5, h6) + p:has(> img) { display: inline-block; width: 100%; vertical-align: top; }\n"

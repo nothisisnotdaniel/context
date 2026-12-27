@@ -1502,8 +1502,9 @@ internal sealed class NoteStore
 
     /// <summary>
     /// Writes <paramref name="bytes"/> to a new file at <paramref name="path"/> through a temp file next to it, so a
-    /// half-written file never has that name. Never overwrites: throws <see cref="IOException"/> if it exists, also when
-    /// it appeared while the temp file was written. The temp file is gone again after any failure. The caller checks
+    /// half-written file never has that name. Doesn't overwrite: throws <see cref="IOException"/> if it exists, also when
+    /// it appeared while the temp file was written (off Windows the move checks and then renames, so only a file made in
+    /// that instant could be replaced). The temp file is gone again after any failure. The caller checks
     /// <see cref="Contains"/> first.
     /// </summary>
     public static void WritePlainCopyBytes(string path, byte[] bytes)

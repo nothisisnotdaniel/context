@@ -129,6 +129,14 @@ public sealed class ShareDialogTests : IDisposable
         await data.PdfRenderer.Started.WaitAsync(Wait);
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".dialog")), Wait);
         Assert.Equal(string.Empty, cut.Find(".main-status").TextContent);
+
+        // The menu and the dialog's buttons are off while Main is busy, so this fails if the render makes it busy.
+        await MainTests.ChooseAsync(cut, "share");
+        cut.WaitForElement(".dialog[role=dialog]", Wait);
+        Assert.All(cut.FindAll(".dialog button"), b => Assert.False(b.HasAttribute("disabled")));
+        await StaleClick.ClickAsync(cut, ".dialog button.cancel");
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".dialog")), Wait);
+
         render.SetResult();
         await choosing.WaitAsync(Wait);
 
