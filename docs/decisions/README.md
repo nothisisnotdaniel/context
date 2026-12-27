@@ -10,3 +10,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [733](733-series-by-uid.md) | A series is the appointments with the same Uid | accepted | #481 |
 | [734](734-changelog-entry-per-job.md) | Every job adds its own changelog entry file | accepted | #527 |
 | [735](735-release-pr-versions-changelog.md) | The release pull request gives entries their version | accepted | #527 |
+| [736](736-meeting-note-shown-title.md) | A meeting note's shown title is title and date | accepted | #301 |
