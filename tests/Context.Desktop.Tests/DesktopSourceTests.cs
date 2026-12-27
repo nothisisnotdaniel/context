@@ -4783,40 +4783,54 @@ public sealed class DesktopSourceTests
         }
     }
 
-    // 730 AC-4: a bullet item whose first block is a heading gets a bullet at the heading's size: one ::before rule per
-    // drawn heading size sets only font-size (so the base rule's em size and top, 0.75em less half the size, the centre
-    // of a 1.5 line, apply at the heading's size), and that heading has no top margin, so its first line starts at the
-    // item's top. The body keeps line-height 1.5 and the headings their sizes, which the centring relies on.
+    // 1069 AC-1, AC-2 (changes 730 AC-4): a bullet item whose first block is a heading has a plain item's bullet: no
+    // ul > li…::before rule but the base rule sets a size or left position, and one ::before rule per drawn heading size
+    // sets only top, 0.75 x the heading's font size (the middle of its 1.5 line) less half the bullet. That heading has
+    // no top margin, so its first line starts at the item's top. The body keeps line-height 1.5 and the headings their
+    // sizes, which the centring relies on.
     [Theory]
     [InlineData("editor/src/editor.css")]
     [InlineData("wwwroot/editor/editor.css")]
-    public void EditorCss_HeadingItemBullet_ScalesAndCentres(string file)
+    public void EditorCss_HeadingItemBullet_SameSizeAndCentred(string file)
     {
         List<(string Selector, string Body)> rules = CssRules(EditorFile(file)).ToList();
         string Rule(string selector) => Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(selector)).Body;
+        decimal Em(string value) => decimal.Parse(value.TrimEnd('m', 'e'), System.Globalization.CultureInfo.InvariantCulture);
+        const string BaseBullet = ".note-editor-body ul > li::before";
 
         string body = Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(".note-editor-body")
             && CssValue(r.Body, "line-height") is not null).Body;
         Assert.Equal("1.5", CssValue(body, "line-height"));
-        string bullet = Rule(".note-editor-body ul > li::before");
+        string bullet = Rule(BaseBullet);
         string size = CssValue(bullet, "width")!;
         Match half = Regex.Match(CssValue(bullet, "top") ?? "", @"^calc\(0\.75em - ([\d.]+)em\)$");
         Assert.True(half.Success, "top is not calc(0.75em - <half>em)");
-        Assert.Equal(
-            decimal.Parse(size.TrimEnd('m', 'e'), System.Globalization.CultureInfo.InvariantCulture),
-            2 * decimal.Parse(half.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+        decimal halfSize = Em(size) / 2;
+        Assert.Equal(halfSize, Em(half.Groups[1].Value));
+        Assert.Equal("0.4em", size);
+        Assert.Equal("-15px", CssValue(bullet, "left"));
+        Assert.Null(CssValue(bullet, "font-size"));
+
+        foreach ((string selector, string ruleBody) in rules.Where(r => SelectorsOf(r.Selector).Any(s =>
+            s.StartsWith(BaseBullet[..^"::before".Length], StringComparison.Ordinal)
+            && s.EndsWith("::before", StringComparison.Ordinal) && s != BaseBullet)))
+        {
+            foreach (string property in new[] { "font-size", "width", "height", "left" })
+            {
+                Assert.True(CssValue(ruleBody, property) is null, selector + " sets " + property);
+            }
+        }
 
         foreach ((string heading, string em) in new[] { ("h2.heading-level-1", "2em"), ("h2", "1.6em"), ("h3", "1.3em") })
         {
             string sized = Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(".note-editor-body " + heading)
                 && CssValue(r.Body, "font-size") is not null).Body;
             Assert.Equal(em, CssValue(sized, "font-size"));
-            string scaled = Rule(".note-editor-body ul > li:has(> div > " + heading + ":first-child)::before");
-            Assert.Equal(em, CssValue(scaled, "font-size"));
-            foreach (string property in new[] { "width", "height", "top" })
-            {
-                Assert.Null(CssValue(scaled, property));
-            }
+            string centred = Rule(".note-editor-body ul > li:has(> div > " + heading + ":first-child)::before");
+            Match top = Regex.Match(centred.Trim(), @"^top: calc\(([\d.]+)em - ([\d.]+)em\);$");
+            Assert.True(top.Success, heading + ": the rule is not just top: calc(<c>em - <half>em)");
+            Assert.Equal(0.75m * Em(em), Em(top.Groups[1].Value));
+            Assert.Equal(halfSize, Em(top.Groups[2].Value));
         }
 
         foreach (string heading in new[] { "h2", "h3" })
