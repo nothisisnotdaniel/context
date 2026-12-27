@@ -627,10 +627,15 @@ function doubleInlineCodeRule() {
       return null;
     }
     const code = codeSource(state.doc, from + 2, start);
-    return codeSpan(state, from, end, code !== null && /^ .*[^ ].* $/.test(code) ? code.slice(1, -1) : code);
+    return codeSpan(state, from, end, code !== null && isPadded(code) ? code.slice(1, -1) : code);
   });
   rule.inCodeMark = false;
   return rule;
+}
+
+// A space at both ends around more than spaces. Not one pattern: / .*[^ ].* / backtracks quadratically on long code.
+function isPadded(code) {
+  return code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code);
 }
 
 // The transaction that puts text with the code mark in place of from..end, keeping the other marks there; the next
