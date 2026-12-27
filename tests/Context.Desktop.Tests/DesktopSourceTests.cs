@@ -5502,6 +5502,18 @@ public sealed class DesktopSourceTests
             rules.FindIndex(r => r.Selector == ".overdue-label ~ .time") > rules.FindIndex(r => r.Selector == ".todo .time"));
     }
 
+    // 1073 AC-3: the person page's Overdue label looks like the todo list's (Css_TodoRows_ThemeContrast and
+    // Css_Cream_Contrast check that colour in every theme) and never shrinks.
+    [Fact]
+    public void Css_PersonPanel_OverdueLabelLikeTodoList()
+    {
+        string app = AppCss();
+        string label = UnscopedRule(app, ".person-panel .overdue-label");
+        Assert.Contains("color: var(--accent-strong);", label, StringComparison.Ordinal);
+        Assert.Contains("flex: none;", label, StringComparison.Ordinal);
+        Assert.Equal(UnscopedRule(app, ".todo-meta .overdue-label"), label);
+    }
+
     // 590 AC-3: the body is a column, the meta line one row that cuts its overflow, the checkbox on the first line.
     [Fact]
     public void Css_TodoRows_TwoLineLayout()
