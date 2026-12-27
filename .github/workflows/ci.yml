@@ -1,13 +1,17 @@
 # Builds Context with 0 warnings and runs the tests on a clean Linux machine.
-# - Runs on every push to develop and main, and on every pull request. There is no file filter:
-#   the factory's CI wait looks up runs by commit, so every pushed commit must get a run.
+# - Runs on every push to develop and main, and on every pull request, also when its title or
+#   text is edited (a release's version is in the title). There is no file filter: the factory's CI
+#   wait looks up runs by commit, so every pushed commit must get a run.
 # - The changes job runs .github/scripts/ci_changes.py first. When a push or pull request only
 #   changes the backlog (backlog.md, backlog/) or lines inside the Lessons section of the root
 #   CLAUDE.md, it outputs tests=false and the build job is skipped; the run still ends green.
 #   Any doubt (no usable base, an unreadable event, a git error) runs the build job.
-# - The three commands are the local ones, at the repo root against Context.slnx.
-# - The token is read-only, and the commands are fixed text: no repository credentials and no
-#   event fields reach the shell.
+# - The changelog job runs only for a release pull request (this repository's develop into main). It
+#   fails when CHANGELOG.md has no entries for the version in the title (.github/scripts/changelog.py).
+# - The build job's three commands are the local ones, at the repo root against Context.slnx.
+# - The token is read-only, and the commands are fixed text: no repository credentials and no event
+#   fields reach the shell. The one event field a script gets is the pull request title, as the
+#   environment variable PR_TITLE; the script only matches it and never prints it.
 # - Actions are pinned to full commit SHAs (the tag each one had is in the trailing comment), so a
 #   moved tag cannot run new code.
 name: CI
@@ -18,6 +22,11 @@ on:
       - "develop"
       - "main"
   pull_request:
+    types:
+      - "opened"
+      - "synchronize"
+      - "reopened"
+      - "edited"
 
 permissions:
   contents: read
@@ -67,3 +76,19 @@ jobs:
 
       - name: Test
         run: dotnet test --no-build
+
+  changelog:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # No later step needs git credentials, so the token is not left in .git/config.
+          persist-credentials: false
+
+      - name: Check the changelog
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 .github/scripts/changelog.py check

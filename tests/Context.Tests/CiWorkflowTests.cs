@@ -18,14 +18,16 @@ public sealed class CiWorkflowTests
         Assert.Equal(["ci.yml", "release.yml"], files);
     }
 
-    // AC-2
+    // AC-2 (1060 AC-9: a pull request also runs after an edit, since a release's version is in its title)
     [Fact]
     public void Triggers_ArePushToDevelopAndMain_AndEveryPullRequest()
     {
         string text = Workflow();
 
         Assert.Contains(
-            "\non:\n  push:\n    branches:\n      - \"develop\"\n      - \"main\"\n  pull_request:\n\npermissions:",
+            "\non:\n  push:\n    branches:\n      - \"develop\"\n      - \"main\"\n  pull_request:\n"
+            + "    types:\n      - \"opened\"\n      - \"synchronize\"\n      - \"reopened\"\n      - \"edited\"\n"
+            + "\npermissions:",
             text);
         Assert.Single(Regex.Matches(text, @"^on:", RegexOptions.Multiline));
         Assert.Single(Regex.Matches(text, @"branches"));
@@ -75,13 +77,14 @@ public sealed class CiWorkflowTests
         Assert.All(restores, line => Assert.Matches(@"\bdotnet restore\b.*\s--force(\s|$)", line));
     }
 
-    // 529 AC-6: two jobs, changes then build; build waits for changes and runs only when it says tests=true.
+    // 529 AC-6: changes, then build; build waits for changes and runs only when it says tests=true.
+    // 1060 AC-9: the third job, changelog, waits for neither.
     [Fact]
-    public void Jobs_AreChangesThenBuild_AndBuildRunsOnlyWhenTestsAreNeeded()
+    public void Jobs_AreChangesThenBuildThenChangelog_AndBuildRunsOnlyWhenTestsAreNeeded()
     {
         YamlMapping jobs = Map(Map(WorkflowYaml.Parse(Workflow()))["jobs"]);
 
-        Assert.Equal(["changes", "build"], jobs.Keys);
+        Assert.Equal(["changes", "build", "changelog"], jobs.Keys);
         YamlMapping build = Map(jobs["build"]);
         Assert.Equal("changes", Scalar(build["needs"]));
         Assert.Equal("needs.changes.outputs.tests == 'true'", Scalar(build["if"]));
@@ -108,6 +111,29 @@ public sealed class CiWorkflowTests
         Assert.Equal("python3 .github/scripts/ci_changes.py", Scalar(script["run"]));
         Assert.Equal(["name", "id", "run"], script.Keys);
         Assert.True(File.Exists(Path.Combine(RepoRoot(), ".github", "scripts", "ci_changes.py")));
+    }
+
+    // 1060 AC-9: the changelog job runs only for this repo's develop into main, and the title reaches it only as env.
+    [Fact]
+    public void ChangelogJob_RunsOnlyForReleasePullRequests_AndGetsTheTitleThroughEnv()
+    {
+        YamlMapping changelog = JobMap("changelog");
+
+        Assert.Equal(["if", "runs-on", "timeout-minutes", "steps"], changelog.Keys);
+        Assert.Equal(
+            "github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'develop'"
+            + " && github.event.pull_request.head.repo.full_name == github.repository",
+            Scalar(changelog["if"]));
+        Assert.Equal("2", Scalar(changelog["timeout-minutes"]));
+        Assert.Equal(["Check out", "Check the changelog"], StepNames(changelog));
+        YamlMapping script = Map(((YamlSequence)changelog["steps"]).Items[1]);
+        Assert.Equal(["name", "env", "run"], script.Keys);
+        YamlMapping env = Map(script["env"]);
+        Assert.Equal(["PR_TITLE"], env.Keys);
+        Assert.Equal("${{ github.event.pull_request.title }}", Scalar(env["PR_TITLE"]));
+        Assert.Equal("python3 .github/scripts/changelog.py check", Scalar(script["run"]));
+        Assert.Single(Regex.Matches(Workflow(), @"pull_request\.title"));
+        Assert.True(File.Exists(Path.Combine(RepoRoot(), ".github", "scripts", "changelog.py")));
     }
 
     // AC-4
@@ -159,14 +185,14 @@ public sealed class CiWorkflowTests
         Assert.DoesNotMatch(new Regex(@"^[^#\n]*:\s*write\b", RegexOptions.Multiline), text);
 
         // Every checkout (one per job) drops its credentials.
-        foreach (string job in (string[])["changes", "build"])
+        foreach (string job in (string[])["changes", "build", "changelog"])
         {
             YamlMapping checkout = Map(((YamlSequence)JobMap(job)["steps"]).Items[0]);
             Assert.StartsWith("actions/checkout@", Scalar(checkout["uses"]), StringComparison.Ordinal);
             Assert.Equal("false", Scalar(Map(checkout["with"])["persist-credentials"]));
         }
 
-        Assert.Equal(2, Regex.Matches(text, @"^\s+persist-credentials: false$", RegexOptions.Multiline).Count);
+        Assert.Equal(3, Regex.Matches(text, @"^\s+persist-credentials: false$", RegexOptions.Multiline).Count);
     }
 
     // AC-6
@@ -182,22 +208,22 @@ public sealed class CiWorkflowTests
         Assert.DoesNotContain("secrets.", text);
         Assert.NotEmpty(runs);
         // Each run value is one line of fixed text: no expression, and no block scalar that could hide one.
-        Assert.All(runs, line => Assert.Matches(@"run: (dotnet [a-z -]+|python3 \.github/scripts/ci_changes\.py)$", line));
+        Assert.All(runs, line => Assert.Matches(@"run: (dotnet [a-z -]+|python3 \.github/scripts/(ci_changes\.py|changelog\.py check))$", line));
         Assert.All(runs, line => Assert.DoesNotContain("${{", line));
     }
 
-    // AC-7 (529 AC-6: each of the two jobs)
+    // AC-7 (529 AC-6: each job; 1060: three jobs)
     [Fact]
     public void Jobs_RunOnUbuntu_WithATimeoutWithinTheFactoryWait()
     {
         string text = Workflow();
 
         MatchCollection timeouts = Regex.Matches(text, @"^    timeout-minutes: (\d+)$", RegexOptions.Multiline);
-        Assert.Equal(2, timeouts.Count);
+        Assert.Equal(3, timeouts.Count);
         Assert.All(timeouts, timeout => Assert.InRange(int.Parse(timeout.Groups[1].Value), 1, 8));
-        Assert.Equal(2, Regex.Matches(text, @"^    runs-on: ubuntu-latest$", RegexOptions.Multiline).Count);
-        Assert.Equal(2, Regex.Matches(text, @"runs-on:").Count);
-        foreach (string job in (string[])["changes", "build"])
+        Assert.Equal(3, Regex.Matches(text, @"^    runs-on: ubuntu-latest$", RegexOptions.Multiline).Count);
+        Assert.Equal(3, Regex.Matches(text, @"runs-on:").Count);
+        foreach (string job in (string[])["changes", "build", "changelog"])
         {
             YamlMapping map = JobMap(job);
             Assert.Equal("ubuntu-latest", Scalar(map["runs-on"]));
