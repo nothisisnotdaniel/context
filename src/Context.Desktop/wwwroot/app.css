@@ -4437,6 +4437,8 @@ ul.search-pop-hits mark {
 }
 
 .meeting-todo-list,
+.series-open-todos,
+.series-done-todos,
 .meeting-picker {
     list-style: none;
     margin: 0 0 8px;
@@ -4453,6 +4455,43 @@ ul.search-pop-hits mark {
 
 .meeting-todo .push-todo {
     flex: none;
+}
+
+/* Job 1061: the todos of the series' other meetings: the Done group's fold button and its "… n more" are small text
+   buttons, the fold with the sidebar sections' chevron, pointing right while folded. The done rows have no checkbox,
+   so their text is indented by its width and gap, in line with the open rows above. */
+.series-done-fold,
+.series-done-more {
+    background: none;
+    border: none;
+    border-radius: 3px;
+    color: var(--grey);
+    display: block;
+    font-size: 13px;
+    margin: 0 0 4px;
+    padding: 0;
+}
+
+.series-done-fold .fold-chevron {
+    margin-right: 6px;
+    vertical-align: -1px;
+}
+
+.series-done-fold[aria-expanded="false"] .fold-chevron {
+    transform: rotate(-90deg);
+}
+
+.series-done-todos .todo-body {
+    padding-left: 24px;
+}
+
+.series-done-more {
+    text-decoration: underline;
+}
+
+.series-done-fold:hover:not(:disabled),
+.series-done-more:hover:not(:disabled) {
+    color: var(--accent-strong);
 }
 
 .meeting-picker .pick-meeting {

@@ -19,6 +19,9 @@ internal sealed class DesktopState
     /// <summary>How many days, from today, <see cref="UpcomingAppointments"/> covers (job 287).</summary>
     public const int UpcomingDays = 14;
 
+    /// <summary>The most distinct days <see cref="SeriesTodos"/> checks for gone occurrences (job 1061).</summary>
+    public const int MaxSeriesHintDays = 100;
+
     /// <summary>The default <see cref="OutlookTimeout"/>.</summary>
     public static readonly TimeSpan DefaultOutlookTimeout = TimeSpan.FromSeconds(10);
 
@@ -1202,6 +1205,61 @@ internal sealed class DesktopState
             .ToList();
 
     /// <summary>
+    /// The todos of the other occurrences of the series of <paramref name="appointments"/> (job 1061,
+    /// <see cref="MeetingSeriesTodos.Select"/> over <c>todos.json</c> and the archive), off the calling thread: every
+    /// open one, the first <paramref name="doneWanted"/> done ones and the count of all done ones. The ids to hint are
+    /// those of returned todos whose occurrence is gone (<see cref="HintCheck"/>), checked on at most
+    /// <see cref="MaxSeriesHintDays"/> distinct days, those nearest today first. Empty, with nothing read, when no
+    /// appointment has a Uid. Reads only, never downloads, never waits for Outlook and never throws.
+    /// </summary>
+    internal Task<SeriesTodosView> SeriesTodos(IReadOnlyList<Appointment> appointments, int doneWanted) => Task.Run(() =>
+    {
+        if (MeetingSeriesTodos.Uids(appointments).Count == 0)
+        {
+            return SeriesTodosView.Empty;
+        }
+
+        MeetingSeriesTodosView found;
+        bool archiveUnreadable;
+        try
+        {
+            IReadOnlyList<TodoItem> open = todos.List();
+            found = MeetingSeriesTodos.Select(open, todos.ListAllDone(out archiveUnreadable), appointments);
+        }
+        catch (Exception)
+        {
+            return new SeriesTodosView([], [], 0, new HashSet<Guid>(), todosUnreadable: true, archiveUnreadable: false);
+        }
+
+        List<TodoItem> done = found.Done.Take(doneWanted).ToList();
+        return new SeriesTodosView(
+            found.Open, done, found.Done.Count, SeriesHints([.. found.Open, .. done]), false, archiveUnreadable);
+    });
+
+    // The ids of the tied todos whose occurrence is gone, looking at the MaxSeriesHintDays distinct days nearest today
+    // (the nearest first, so their Outlook reads start first). Never throws: none on a failure.
+    private HashSet<Guid> SeriesHints(IReadOnlyList<TodoItem> tied)
+    {
+        try
+        {
+            DateOnly day = today();
+            Func<MeetingLink, bool> hinted = HintCheck(day);
+            return tied
+                .GroupBy(t => t.Meeting!.Day)
+                .OrderBy(g => Math.Abs(g.Key.DayNumber - day.DayNumber))
+                .Take(MaxSeriesHintDays)
+                .SelectMany(g => g)
+                .Where(t => hinted(t.Meeting!))
+                .Select(t => t.Id)
+                .ToHashSet();
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
     /// The next occurrence of the meeting <paramref name="todo"/> is tied to (<see cref="MeetingLink.NextOccurrence"/>
     /// over the calendar files, the feed's cached copy and Outlook when on, with the state's clock in the calendar's
     /// zone), off the calling thread. Never downloads and never throws: <c>null</c> when there is none, the todo is
@@ -1904,7 +1962,7 @@ internal sealed class DesktopState
         }
     }
 
-    // Job 949: the cache-only lookup of Build and MeetingHints, which never waits for Outlook. It gives the last
+    // Job 949: the cache-only lookup of Build and HintCheck, which never waits for Outlook. It gives the last
     // finished read of the day (also one older than OutlookCacheAge while a newer read runs), or TimedOut with no
     // items when none has finished. When the day has no usable entry and no tracked read runs, it starts that read
     // without waiting; the read's end refreshes. Off and nothing asked when Outlook is off. Never throws.
@@ -3236,57 +3294,19 @@ internal sealed class DesktopState
         }
     }
 
-    // The open tied todos whose day is today through MaxSearchDays on and whose occurrence is Missing from a source that
-    // was read (job 287): an outlook: Uid from an Ok Outlook read of the day (the last finished one, never waiting for
-    // Outlook, job 949); any other from the calendar files plus the feed's cached copy, when no file is unreadable and,
-    // without a cache, only for a Uid the files have. Never downloads and never throws: none on a failure.
+    // The open tied todos whose day is today through MaxSearchDays on and whose occurrence is gone (job 287, HintCheck).
+    // Never downloads and never throws: none on a failure.
     private HashSet<Guid> MeetingHints(IReadOnlyList<TodoItem> todoList, DateOnly today)
     {
         try
         {
-            string? cached = null;
-            bool cacheRead = false;
-            HashSet<string>? fileUids = null;
-            Dictionary<DateOnly, CalendarDay> days = [];
-
-            bool Hinted(MeetingLink link)
-            {
-                if (link.Uid.StartsWith(MeetingLink.OutlookUidPrefix, StringComparison.Ordinal))
-                {
-                    (OutlookStatus status, IReadOnlyList<Appointment> items) = CachedOutlookDay(link.Day);
-                    return status == OutlookStatus.Ok && MeetingLink.Missing(link, items);
-                }
-
-                if (!cacheRead)
-                {
-                    cached = feed?.ReadCache();
-                    cacheRead = true;
-                }
-
-                if (!days.TryGetValue(link.Day, out CalendarDay? read))
-                {
-                    read = ReadDay(link.Day, [], cached);
-                    days[link.Day] = read;
-                }
-
-                if (read.Unreadable.Count > 0 || !MeetingLink.Missing(link, read.Appointments))
-                {
-                    return false;
-                }
-
-                // Without a cached feed, a Uid the files don't have may be the feed's: it can't be checked.
-                fileUids ??= cached is null
-                    ? calendar.All([]).Appointments.Select(a => a.Uid).OfType<string>().ToHashSet(StringComparer.Ordinal)
-                    : null;
-                return cached is not null || fileUids!.Contains(link.Uid);
-            }
-
+            Func<MeetingLink, bool> hinted = HintCheck(today);
             return todoList
                 .Where(t => t.Done is null
                     && t.Meeting is { } link
                     && link.Day >= today
                     && link.Day.DayNumber <= (long)today.DayNumber + MeetingLink.MaxSearchDays
-                    && Hinted(link))
+                    && hinted(link))
                 .Select(t => t.Id)
                 .ToHashSet();
         }
@@ -3294,6 +3314,80 @@ internal sealed class DesktopState
         {
             return [];
         }
+    }
+
+    // A check whether a link's occurrence is Missing from a source that was read (job 287): an outlook: Uid from an Ok
+    // Outlook read of the day (the last finished one, never waiting for Outlook, job 949); any other from the calendar
+    // files plus the feed's cached copy, when no file is unreadable and, without a cache, only for a Uid the files have.
+    // Before today (job 1061), any other Uid also needs an event with it that starts on or before the day: a calendar
+    // that no longer reaches that far back says nothing. Never downloads; what one check read, the next ones reuse.
+    private Func<MeetingLink, bool> HintCheck(DateOnly today)
+    {
+        string? cached = null;
+        bool cacheRead = false;
+        HashSet<string>? fileUids = null;
+        Dictionary<string, DateOnly>? firstStarts = null;
+        Dictionary<DateOnly, CalendarDay> days = [];
+
+        return link =>
+        {
+            if (link.Uid.StartsWith(MeetingLink.OutlookUidPrefix, StringComparison.Ordinal))
+            {
+                (OutlookStatus status, IReadOnlyList<Appointment> items) = CachedOutlookDay(link.Day);
+                return status == OutlookStatus.Ok && MeetingLink.Missing(link, items);
+            }
+
+            if (!cacheRead)
+            {
+                cached = feed?.ReadCache();
+                cacheRead = true;
+            }
+
+            if (!days.TryGetValue(link.Day, out CalendarDay? read))
+            {
+                read = ReadDay(link.Day, [], cached);
+                days[link.Day] = read;
+            }
+
+            if (read.Unreadable.Count > 0 || !MeetingLink.Missing(link, read.Appointments))
+            {
+                return false;
+            }
+
+            if (link.Day < today)
+            {
+                firstStarts ??= FirstStarts(cached);
+                return firstStarts.TryGetValue(link.Uid, out DateOnly first) && first <= link.Day;
+            }
+
+            // Without a cached feed, a Uid the files don't have may be the feed's: it can't be checked.
+            fileUids ??= cached is null
+                ? calendar.All([]).Appointments.Select(a => a.Uid).OfType<string>().ToHashSet(StringComparer.Ordinal)
+                : null;
+            return cached is not null || fileUids!.Contains(link.Uid);
+        };
+    }
+
+    // The day of the earliest event of each Uid in the calendar files and the feed's cached text (null: no cache).
+    private Dictionary<string, DateOnly> FirstStarts(string? cached)
+    {
+        IReadOnlyList<Appointment> fromFeed = [];
+        if (cached is not null)
+        {
+            try
+            {
+                fromFeed = IcsParser.Parse(cached, calendar.Zone);
+            }
+            catch (FormatException)
+            {
+                // A cache changed by hand holds no events, as in CurrentView.FeedEvents.
+            }
+        }
+
+        return calendar.All(fromFeed).Appointments
+            .Where(a => a.Uid is not null)
+            .GroupBy(a => a.Uid!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => DateOnly.FromDateTime(g.Min(a => a.Start)), StringComparer.Ordinal);
     }
 
     // Never throws: any failure becomes the fixed failure snapshot, so no exception text reaches the page.
@@ -3454,4 +3548,52 @@ internal sealed record DevOpsSettingView
 
     /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
     public override string ToString() => nameof(DevOpsSettingView);
+}
+
+/// <summary>
+/// The todos of the other occurrences of a meeting series (job 1061, <see cref="DesktopState.SeriesTodos"/>): every
+/// open one, the wanted done ones and the count of all of them, the ids whose occurrence was cancelled or moved, and
+/// which of the two files can't be read. Raw text.
+/// </summary>
+internal sealed record SeriesTodosView
+{
+    /// <summary>No todos, both files readable: the block shows nothing.</summary>
+    public static readonly SeriesTodosView Empty = new([], [], 0, new HashSet<Guid>(), false, false);
+
+    public SeriesTodosView(
+        IReadOnlyList<TodoItem> open,
+        IReadOnlyList<TodoItem> done,
+        int doneCount,
+        IReadOnlySet<Guid> hints,
+        bool todosUnreadable,
+        bool archiveUnreadable)
+    {
+        Open = open;
+        Done = done;
+        DoneCount = doneCount;
+        Hints = hints;
+        TodosUnreadable = todosUnreadable;
+        ArchiveUnreadable = archiveUnreadable;
+    }
+
+    /// <summary>The open todos, the earliest occurrence first.</summary>
+    public IReadOnlyList<TodoItem> Open { get; }
+
+    /// <summary>The first done todos, latest done first, at most as many as were wanted.</summary>
+    public IReadOnlyList<TodoItem> Done { get; }
+
+    /// <summary>The number of all done todos of the series, the ones not in <see cref="Done"/> included.</summary>
+    public int DoneCount { get; }
+
+    /// <summary>The ids of the todos in <see cref="Open"/> and <see cref="Done"/> whose occurrence is gone.</summary>
+    public IReadOnlySet<Guid> Hints { get; }
+
+    /// <summary>True when <c>todos.json</c> can't be read; then there are no todos at all.</summary>
+    public bool TodosUnreadable { get; }
+
+    /// <summary>True when <c>todos-archive.json</c> can't be read; only <c>todos.json</c> todos are here then.</summary>
+    public bool ArchiveUnreadable { get; }
+
+    /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
+    public override string ToString() => nameof(SeriesTodosView);
 }

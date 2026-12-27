@@ -769,4 +769,140 @@ public sealed class DesktopStateTests : IDisposable
         Assert.Equal(OutlookStatus.Ok, (await state.DayAppointments(tomorrow).WaitAsync(Wait)).Outlook);
         Assert.Equal(2, data.Outlook.AppointmentCalls);
     }
+
+    // Job 1061: the hinted texts of the series todos of today's appointment with the Uid, every done one wanted.
+    private static async Task<string[]> SeriesHints(DesktopState state, string uid = MeetingCalendar.SyncUid)
+    {
+        SeriesTodosView view = await state
+            .SeriesTodos([MeetingCalendar.At("Sync", MeetingCalendar.SyncToday, uid)], int.MaxValue).WaitAsync(Wait);
+        return view.Open.Concat(view.Done).Where(t => view.Hints.Contains(t.Id)).Select(t => t.Text).ToArray();
+    }
+
+    // A weekly Sync since 2026-10-08, without its 2026-10-15 occurrence.
+    private static string SyncSinceOctober8() => MeetingCalendar.WithUid(
+        DesktopFixture.Event("Sync", "20261008T110000", "20261008T113000"), MeetingCalendar.SyncUid,
+        "RRULE:FREQ=WEEKLY", "EXDATE:20261015T110000");
+
+    // 1061 AC-7: an open and a done todo of a past removed occurrence are hinted; one that took place isn't, nor one
+    // before the series' first event in the calendar. An unreadable calendar file hints nothing.
+    [Fact]
+    public async Task SeriesTodos_PastOccurrences_HintedWhenTheCalendarReachesBack()
+    {
+        data.WriteCalendar("meetings.ics", DesktopFixture.Calendar(SyncSinceOctober8()));
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Too early", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-4));
+        store.Add("Took place", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-1));
+        store.Add("Removed", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-2));
+        store.Complete(store.Add("Removed and done", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-2)));
+        DesktopState state = data.CreateState();
+
+        Assert.Equal(["Removed", "Removed and done"], await SeriesHints(state));
+
+        data.WriteCalendar("bad.ics", "not a calendar");
+        Assert.Empty(await SeriesHints(state));
+    }
+
+    // 1061 AC-7: without a cached feed, a Uid the calendar files have is hinted, one they don't have isn't; with a
+    // cache that has it, it is, for a past day too. Nothing is downloaded.
+    [Fact]
+    public async Task SeriesTodos_Feed_OnlyTheCache()
+    {
+        data.Http = FakeHttpHandler.Ok(DesktopFixture.Calendar());
+        data.SaveLink("https://example.org/calendar.ics");
+        data.WriteCalendar("meetings.ics", DesktopFixture.Calendar(MeetingCalendar.Sync("EXDATE:20261105T110000")));
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("In files", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(1));
+        store.Add(
+            "Feed past", DesktopFixture.Today, null, null,
+            MeetingLink.For(MeetingCalendar.At("Sync", MeetingCalendar.SyncToday.AddDays(-14), "feed-1")));
+        store.Add(
+            "Feed next", DesktopFixture.Today, null, null,
+            MeetingLink.For(MeetingCalendar.At("Sync", MeetingCalendar.SyncToday.AddDays(6), "feed-1")));
+        DesktopState state = data.CreateState();
+
+        Assert.Equal(["In files"], await SeriesHints(state));
+        Assert.Empty(await SeriesHints(state, "feed-1"));
+
+        data.WriteCache(
+            DesktopFixture.Calendar(SyncSinceOctober8().Replace(MeetingCalendar.SyncUid, "feed-1", StringComparison.Ordinal)),
+            data.UtcNow);
+
+        Assert.Equal(["Feed past", "Feed next"], await SeriesHints(state, "feed-1"));
+        Assert.Equal(0, data.Http.Requests);
+    }
+
+    // 1061 AC-7: an outlook: occurrence is hinted only from a finished Ok read of its day; the read never waits for a
+    // blocked Outlook.
+    [Fact]
+    public async Task SeriesTodos_Outlook_HintedOnceTheReadEnded()
+    {
+        OutlookOn();
+        string uid = MeetingLink.OutlookUidPrefix + "sync";
+        MeetingCalendar.Store(data).Add(
+            "Gone", DesktopFixture.Today, null, null,
+            MeetingLink.For(MeetingCalendar.At("Sync", MeetingCalendar.SyncToday.AddDays(-7), uid)));
+        DesktopState state = data.CreateState();
+        data.Outlook.BlockAppointments();
+
+        Assert.Empty(await SeriesHints(state, uid));
+        Assert.True(state.OutlookBusy);
+
+        data.Outlook.Release();
+        await state.OutlookSettled().WaitAsync(Wait);
+        Assert.Equal(["Gone"], await SeriesHints(state, uid));
+    }
+
+    // 1061 AC-7: a failed Outlook read of the day hints nothing.
+    [Fact]
+    public async Task SeriesTodos_OutlookFailed_NoHint()
+    {
+        OutlookOn();
+        data.Outlook.AppointmentKind = OutlookReadKind.Failed;
+        string uid = MeetingLink.OutlookUidPrefix + "sync";
+        MeetingCalendar.Store(data).Add(
+            "Gone", DesktopFixture.Today, null, null,
+            MeetingLink.For(MeetingCalendar.At("Sync", MeetingCalendar.SyncToday.AddDays(-7), uid)));
+        DesktopState state = data.CreateState();
+
+        Assert.Empty(await SeriesHints(state, uid));
+        await state.OutlookSettled().WaitAsync(Wait);
+        Assert.Empty(await SeriesHints(state, uid));
+    }
+
+    // 1061 AC-7: only the 100 distinct days nearest today are checked.
+    [Fact]
+    public async Task SeriesTodos_HintsAtMost100Days_NearestFirst()
+    {
+        data.WriteCalendar("meetings.ics", DesktopFixture.Calendar(MeetingCalendar.WithUid(
+            DesktopFixture.Event("Sync", "20200102T110000", "20200102T113000"), MeetingCalendar.SyncUid)));
+        TodoStore store = MeetingCalendar.Store(data);
+        for (int day = 1; day <= DesktopState.MaxSeriesHintDays + 1; day++)
+        {
+            store.Add(
+                $"Day {day}", DesktopFixture.Today, null, null,
+                MeetingLink.For(MeetingCalendar.At("Sync", MeetingCalendar.SyncToday.AddDays(-day), MeetingCalendar.SyncUid)));
+        }
+
+        string[] hinted = await SeriesHints(data.CreateState());
+
+        Assert.Equal(Enumerable.Range(1, 100).Reverse().Select(d => $"Day {d}").ToArray(), hinted);
+    }
+
+    // 1061: the wanted done rows and the full count; the view prints no todo text.
+    [Fact]
+    public async Task SeriesTodos_DoneWanted_LimitsRowsNotCount()
+    {
+        TodoStore store = MeetingCalendar.Store(data);
+        foreach (string text in new[] { "One", "Two", "Three" })
+        {
+            store.Complete(store.Add(text, DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-1)));
+        }
+
+        Appointment page = MeetingCalendar.At("Sync", MeetingCalendar.SyncToday, MeetingCalendar.SyncUid);
+        SeriesTodosView view = await data.CreateState().SeriesTodos([page], 2).WaitAsync(Wait);
+
+        Assert.Equal(["Three", "Two"], view.Done.Select(t => t.Text).ToArray());
+        Assert.Equal(3, view.DoneCount);
+        Assert.Equal("SeriesTodosView", view.ToString());
+    }
 }

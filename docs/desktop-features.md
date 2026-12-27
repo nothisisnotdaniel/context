@@ -405,6 +405,25 @@ current occurrence, or grey `No other appointments in the next 14 days.` A todo 
 for ids in `DesktopSnapshot.MeetingHints`: open tied todos due today..+100 whose occurrence is `Missing`, an
 `outlook:` Uid only from an `Ok` Outlook read of the day, any other from the files plus the cached feed when no
 calendar file is unreadable (without a cache, only a Uid the files have); never a download.
+
+**Other meetings in this series** (job 1061): on the appointment page only (`MeetingTodosPanel`'s `ShowSeries`; the
+panel above a meeting note leaves it out), the panel ends with the todos of the series' other occurrences under
+`h3 Other meetings in this series`. `DesktopState.SeriesTodos(appointments, doneWanted)` reads `todos.json` and
+`todos-archive.json` on `Task.Run` and `MeetingSeriesTodos.Select` (Core) picks those whose `Meeting.Uid` is one of
+the page's appointments' (ordinal; titles are never compared) and that match none of these appointments. Each row
+shows the text and, below it in grey, the occurrence's stored date (`Meeting.Day`, not the due date). The open ones
+(`ul.series-open-todos`, earliest occurrence first) have the same checkbox and `Push to next meeting` as above. The
+done ones (`ul.series-done-todos`, latest done first) have no controls and sit in a group behind
+`button.series-done-fold` `Done (<count>)`, folded each time a page opens; unfolded it shows 20 rows and
+`button.series-done-more` `… <n> more` adds the next 20; when the last rows show, the focus moves to the Done button.
+A series row's `Push to next meeting` also names the occurrence's date in its accessible label. A todo open in
+`todos.json` with a done copy in the archive counts as open only. A row, open or done, shows grey `Meeting cancelled or moved` by the `MeetingHints` rules
+(`HintCheck`), past days too: there a Uid other than `outlook:` also needs an event with it that starts on or before
+the day, since a calendar that no longer reaches that far back says nothing. At most 100 distinct days are checked,
+those nearest today first. An unreadable archive is red `Can't read the todo archive.` and an unreadable `todos.json`
+red `Can't read the todos.` in the block. Without such todos, or without a Uid, nothing of the block shows. Opening,
+unfolding and `more` write nothing.
+
 `NoteEditor` renders none: it reloads the list after the mount, after every `Done` save (auto or explicit),
 `ReloadAsync` and `ShowSavedAsync` and reports each through `OnOutline` (empty when disposed or locked); `Main` keeps
 the current editor's latest list (each editor's callback carries the generation it was rendered with, so a report
