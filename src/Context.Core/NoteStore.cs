@@ -989,10 +989,11 @@ internal sealed class NoteStore
     /// Like <see cref="SaveIfUnchanged(EditableNote, string, out EditableNote?)"/>; with <paramref name="history"/>, the
     /// file's previous bytes are kept as a version (<see cref="NoteHistory.Keep"/>) after the last version check and
     /// before the move, so a save that writes nothing keeps nothing. When that throws
-    /// (<see cref="NoteHistoryException"/>) the note is not changed.
+    /// (<see cref="NoteHistoryException"/>) the note is not changed. With <paramref name="inLines"/> (job 1070) a text
+    /// with as many line breaks as before keeps each one's own ending (<see cref="LineEndings.ApplyInLines"/>).
     /// </summary>
     public NoteSaveResult SaveIfUnchanged(EditableNote opened, string text, out EditableNote? saved, NoteHistory? history,
-        (string Id, byte[] Bytes)? restore = null)
+        (string Id, byte[] Bytes)? restore = null, bool inLines = false)
     {
         saved = null;
         string plainText = text.Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -1011,7 +1012,8 @@ internal sealed class NoteStore
             ? EditableFromBytes(opened.Name, opened.Path, opened.Target, versionToRestore.Bytes) : opened;
         Encoding encoding = TextEncoding(restore?.Bytes ?? current!);
         byte[] plain = restore is { } exact && plainText == format.Text
-            ? exact.Bytes : [.. encoding.Preamble, .. encoding.GetBytes(LineEndings.Apply(format, plainText))];
+            ? exact.Bytes : [.. encoding.Preamble, .. encoding.GetBytes(inLines
+                ? LineEndings.ApplyInLines(format, plainText) : LineEndings.Apply(format, plainText))];
         if (plain.Length > MaxEditBytes)
         {
             return NoteSaveResult.TooLarge;

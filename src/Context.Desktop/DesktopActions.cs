@@ -252,6 +252,53 @@ internal sealed record LogseqImportReport
 }
 
 /// <summary>
+/// Job 1070: the answer of <see cref="DesktopActions.PreviewMeetingHeadings"/>: the raw names of the notes to change (for
+/// <see cref="DesktopActions.ChangeMeetingHeadings"/>), the question (null when there is nothing to change) and one
+/// cleaned line per note that couldn't be read.
+/// </summary>
+internal sealed record MeetingHeadingsPreview
+{
+    public MeetingHeadingsPreview(
+        ActionResult result, IReadOnlyList<string> notes, string? question, IReadOnlyList<string> skipped)
+    {
+        Result = result;
+        Notes = notes;
+        Question = question;
+        Skipped = skipped;
+    }
+
+    /// <summary>Done with the question or <see cref="DesktopActions.NoMeetingHeadingsText"/>, or why the check failed.</summary>
+    public ActionResult Result { get; }
+
+    public IReadOnlyList<string> Notes { get; }
+
+    public string? Question { get; }
+
+    public IReadOnlyList<string> Skipped { get; }
+
+    public override string ToString() => nameof(MeetingHeadingsPreview);
+}
+
+/// <summary>
+/// Job 1070: the answer of <see cref="DesktopActions.ChangeMeetingHeadings"/>: the result line and one cleaned line per
+/// skipped note.
+/// </summary>
+internal sealed record MeetingHeadingsChange
+{
+    public MeetingHeadingsChange(ActionResult result, IReadOnlyList<string> skipped)
+    {
+        Result = result;
+        Skipped = skipped;
+    }
+
+    public ActionResult Result { get; }
+
+    public IReadOnlyList<string> Skipped { get; }
+
+    public override string ToString() => nameof(MeetingHeadingsChange);
+}
+
+/// <summary>
 /// The only place the desktop app changes data. Every action calls the same Core stores and checks as the console,
 /// never throws, runs one at a time (a call made while another runs is refused as <see cref="ActionReason.Busy"/>) and
 /// refreshes <see cref="DesktopState"/> after a change. Components call it only from event handlers. Not one at a time:
@@ -342,6 +389,40 @@ internal sealed class DesktopActions
     public const string MailCreatedText = "Created a note from the mail.";
 
     public const string ImportInsideText = "That file is already in the Context folder. Nothing changed.";
+
+    /// <summary>Job 1070: the check found no meeting note whose heading is only its date.</summary>
+    public const string NoMeetingHeadingsText = "No meeting note headings to change.";
+
+    /// <summary>Job 1070: the notes can't be listed, so nothing was checked or changed.</summary>
+    public const string MeetingHeadingsUnreadableText = "Can't read the notes. Nothing was changed.";
+
+    /// <summary>Job 1070: the question before the change, with the notes whose links follow.</summary>
+    public static string MeetingHeadingsQuestion(int count, int linkNotes)
+    {
+        string question = $"Change the heading of {MeetingNotesText(count)} to title and date?";
+        return linkNotes == 0 ? question : $"{question} Links in {NotesText(linkNotes)} are updated too.";
+    }
+
+    /// <summary>Job 1070: the line after a change that left every note as it was.</summary>
+    public const string NoHeadingChangedText = "No heading was changed.";
+
+    /// <summary>Job 1070: the line after the change.</summary>
+    public static string MeetingHeadingsChangedText(int count, int linkNotes)
+    {
+        if (count == 0 && linkNotes == 0)
+        {
+            return NoHeadingChangedText;
+        }
+
+        string changed = $"Changed the heading of {MeetingNotesText(count)}.";
+        return linkNotes == 0 ? changed : $"{changed} Updated links in {NotesText(linkNotes)}.";
+    }
+
+    /// <summary>Job 1070: the line of a note that couldn't be read, written or have its links updated.</summary>
+    public static string MeetingHeadingsSkippedText(string name) => $"Skipped {DesktopText.OneLine(name)}.";
+
+    private static string MeetingNotesText(int count) =>
+        count == 1 ? "1 meeting note" : $"{count.ToString(CultureInfo.InvariantCulture)} meeting notes";
 
     /// <summary>Job 662: a folder with neither a real <c>pages/</c> nor a real <c>journals/</c> folder.</summary>
     public const string LogseqNotGraphText = "That folder is no LogSeq graph (no pages or journals folder).";
@@ -1226,7 +1307,8 @@ internal sealed class DesktopActions
 
     /// <summary>
     /// Test hook: runs before every save attempt of a link update in <see cref="RenameNote"/>, with the note's name
-    /// (after the rename), after the note was read.
+    /// (after the rename), after the note was read; job 1070: also before every save of
+    /// <see cref="ChangeMeetingHeadings"/>.
     /// </summary>
     internal Action<string>? BeforeLinkSave { get; set; }
 
@@ -2692,6 +2774,31 @@ internal sealed class DesktopActions
         List<string> failures = [];
         ActionResult result = await Run(() => ImportLogseqNow(plan, confirmed, failures));
         return new LogseqImportReport(result, failures);
+    }
+
+    /// <summary>
+    /// Job 1070: counts the meeting notes whose heading is still only their date and the notes that link to it, through
+    /// <see cref="MeetingHeadings.Scan"/>, which only reads. Done/<c>Unchanged</c> with
+    /// <see cref="MeetingHeadingsQuestion"/> or <see cref="NoMeetingHeadingsText"/>. Never refreshes.
+    /// </summary>
+    public async Task<MeetingHeadingsPreview> PreviewMeetingHeadings()
+    {
+        MeetingHeadingsPreview? preview = null;
+        ActionResult result = await Run(() => PreviewMeetingHeadingsNow(out preview), refresh: false);
+        return preview ?? new MeetingHeadingsPreview(result, [], null, []);
+    }
+
+    /// <summary>
+    /// Job 1070: changes the headings of the notes <paramref name="scanned"/> (<see cref="MeetingHeadingsPreview.Notes"/>)
+    /// that still qualify, and the links to them, through
+    /// <see cref="MeetingHeadings.ChangeHeadings"/>, only with the user's <paramref name="confirmed"/>. Done with
+    /// <see cref="MeetingHeadingsChangedText"/>; the state refreshes once when a note changed.
+    /// </summary>
+    public async Task<MeetingHeadingsChange> ChangeMeetingHeadings(IReadOnlyList<string> scanned, Confirmation? confirmed)
+    {
+        List<string> skipped = [];
+        ActionResult result = await Run(() => ChangeMeetingHeadingsNow(scanned, confirmed, skipped));
+        return new MeetingHeadingsChange(result, skipped);
     }
 
     /// <summary>
@@ -7084,6 +7191,52 @@ internal sealed class DesktopActions
             ActionKind.Done,
             ActionReason.None,
             LogseqImportedText(result.Pages, result.Journals, result.Copied, result.Assets, plan.Graph));
+    }
+
+    private ActionResult PreviewMeetingHeadingsNow(out MeetingHeadingsPreview? preview)
+    {
+        preview = null;
+        MeetingHeadingsScan scan;
+        try
+        {
+            scan = MeetingHeadings.Scan(notes);
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.Unreadable, MeetingHeadingsUnreadableText);
+        }
+
+        string? question = scan.Notes.Count == 0 ? null : MeetingHeadingsQuestion(scan.Notes.Count, scan.LinkNotes);
+        ActionResult result = new ActionResult(ActionKind.Done, ActionReason.Unchanged, question ?? NoMeetingHeadingsText);
+        preview = new MeetingHeadingsPreview(
+            result, scan.Notes, question, scan.Unreadable.Select(MeetingHeadingsSkippedText).ToList());
+        return result;
+    }
+
+    private ActionResult ChangeMeetingHeadingsNow(
+        IReadOnlyList<string> scanned, Confirmation? confirmed, List<string> skipped)
+    {
+        if (confirmed is null)
+        {
+            return Refused(ActionReason.NotConfirmed, NotConfirmedText);
+        }
+
+        MeetingHeadingsReport report;
+        try
+        {
+            report = MeetingHeadings.ChangeHeadings(notes, scanned, state.HistoryStore, BeforeLinkSave);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Only the note list itself, read before any write.
+            return Failed(ActionReason.Unreadable, MeetingHeadingsUnreadableText);
+        }
+
+        skipped.AddRange(report.Skipped.Select(MeetingHeadingsSkippedText));
+        return new ActionResult(
+            ActionKind.Done,
+            report.Notes + report.LinkNotes == 0 ? ActionReason.Unchanged : ActionReason.None,
+            MeetingHeadingsChangedText(report.Notes, report.LinkNotes));
     }
 
     // The console's /import with the path from the OS dialog, which is still untrusted: every check runs again here.

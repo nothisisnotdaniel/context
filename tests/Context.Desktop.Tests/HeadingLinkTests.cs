@@ -283,6 +283,119 @@ public sealed class HeadingLinkTests : IDisposable
         Assert.Equal([1], js.Jumps());
     }
 
+    private const string Meeting = "Meetings/Weekly/2026-10-22";
+
+    // 1070: a meeting note whose title line is hidden, so the page's headings leave it out, as the real editor does.
+    private void WriteMeeting(string title)
+    {
+        data.WriteNote("Meetings", "# Meetings\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly.md"), "# Weekly\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly", "2026-10-22.md"), title + "\n\n## Intro\n");
+    }
+
+    // 1070 AC-10: a meeting note opened at its hidden title line, in the old or new form, scrolls to the top, quietly.
+    [Theory]
+    [InlineData("2026-10-22")]
+    [InlineData("Weekly 2026-10-22")]
+    public async Task Editor_MeetingTitleHeading_OpenedByLink_ScrollsToTop(string heading)
+    {
+        WriteMeeting("# 2026-10-22");
+        EditorJs js = new EditorJs(data.Bunit);
+        js.SetHeadings(PlanHeadings);
+
+        IRenderedComponent<NoteEditor> cut = await Render(Meeting, p => p.Add(e => e.Heading, heading));
+
+        cut.WaitForAssertion(() => Assert.Equal([0d], js.RegionScrolls()), Wait);
+        Assert.Empty(js.Jumps());
+        Assert.Equal(string.Empty, data.StatusBar.Text.Trim());
+    }
+
+    // 1070 AC-10: the same in the note that is already open: no remount, unsaved text kept.
+    [Theory]
+    [InlineData("[[#2026-10-22]]")]
+    [InlineData("[[#Weekly 2026-10-22]]")]
+    [InlineData("[[Meetings/Weekly/2026-10-22#Weekly 2026-10-22]]")]
+    public async Task Editor_MeetingTitleHeading_AlreadyOpen_ScrollsToTop(string raw)
+    {
+        WriteMeeting("# Weekly 2026-10-22");
+        EditorJs js = new EditorJs(data.Bunit);
+        js.SetHeadings(PlanHeadings);
+        IRenderedComponent<NoteEditor> cut = await Render(Meeting, _ => { });
+        await js.Change(cut, "unsaved\n");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("span.dirty-dot")), Wait);
+
+        await cut.InvokeAsync(() => js.Page().OnLink(raw));
+
+        Assert.Equal([0d], js.RegionScrolls());
+        Assert.Empty(js.Jumps());
+        Assert.Single(js.Calls("ContextEditor.mount"));
+        Assert.Single(cut.FindAll("span.dirty-dot"));
+        Assert.DoesNotContain("has no heading", data.StatusBar.Text, StringComparison.Ordinal);
+    }
+
+    // 1070 AC-10: a shown heading with that text still wins; another heading, and another note's date, behave as before.
+    [Fact]
+    public async Task Editor_MeetingTitleHeading_ShownMatchWins_OthersAsBefore()
+    {
+        WriteMeeting("# 2026-10-22");
+        EditorJs js = new EditorJs(data.Bunit);
+        js.SetHeadings("""[{"level":2,"text":"Intro"},{"level":2,"text":"2026-10-22"}]""");
+        IRenderedComponent<NoteEditor> cut = await Render(Meeting, _ => { });
+
+        await cut.InvokeAsync(() => js.Page().OnLink("[[#2026-10-22]]"));
+        Assert.Equal([1], js.Jumps());
+        await cut.InvokeAsync(() => js.Page().OnLink("[[#2026-10-23]]"));
+
+        Assert.Equal(Meeting + " has no heading 2026-10-23.", data.StatusBar.Text);
+        Assert.Equal([1], js.Jumps());
+        Assert.Empty(js.RegionScrolls());
+    }
+
+    // 1070 AC-10: a note that is no meeting note keeps the grey line for its own title.
+    [Fact]
+    public async Task Editor_OtherNoteTitleHeading_GreyLine()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        js.SetHeadings("[]");
+        IRenderedComponent<NoteEditor> cut = await Render("Plan", _ => { });
+
+        await cut.InvokeAsync(() => js.Page().OnLink("[[#Plan]]"));
+
+        Assert.Equal("Plan has no heading Plan.", data.StatusBar.Text);
+        Assert.Empty(js.RegionScrolls());
+    }
+
+    // 1070 AC-3: through Main, the headings are changed in Settings, then the updated link is followed to the note.
+    [Fact]
+    public async Task Main_ChangedHeadings_UpdatedLinkJumps()
+    {
+        WriteMeeting("# 2026-10-22");
+        data.WriteNote("Other", $"See [[{Meeting}#2026-10-22]]\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        js.SetHeadings("""[{"level":2,"text":"Intro"}]""");
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Other");
+        await StaleClick.ClickAsync(cut, "button.settings-open");
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".settings-panel").TextContent, StringComparison.Ordinal), Wait);
+        await StaleClick.ClickAsync(cut, "button.meeting-headings-check");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("[role=dialog]")), Wait);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".meeting-headings-result")), Wait);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.meeting-headings-check").HasAttribute("disabled")), Wait);
+        await StaleClick.ClickAsync(cut, ".settings-panel button.close");
+        string link = $"[[{Meeting}#Weekly 2026-10-22]]";
+        Assert.Equal($"See {link}\n", js.MountedText());
+        int scrolls = js.RegionScrolls().Count;
+
+        await cut.InvokeAsync(() => js.Page().OnLink(link));
+
+        cut.WaitForAssertion(() => Assert.Equal(Meeting, js.MountedName()), Wait);
+        cut.WaitForAssertion(() => Assert.True(js.RegionScrolls().Count > scrolls), Wait);
+        Assert.Equal(0d, js.RegionScrolls()[^1]);
+        Assert.DoesNotContain("has no heading", cut.Markup, StringComparison.Ordinal);
+    }
+
     private async Task<IRenderedComponent<NoteEditor>> Render(
         string name, Action<ComponentParameterCollectionBuilder<NoteEditor>> parameters)
     {

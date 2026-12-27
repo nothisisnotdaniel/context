@@ -1133,7 +1133,8 @@
     /// <summary>
     /// Moves the cursor to the first heading of the open note whose text matches <paramref name="heading"/>
     /// (<see cref="OutlineHeading.IndexOf"/>) and scrolls to it, keeping unsaved text; without such a heading, says so
-    /// in grey and stays where it is.
+    /// in grey and stays where it is. Job 1070: a meeting note's title line is hidden, so a heading that names it (its
+    /// date, or its title and date) scrolls to the top instead.
     /// </summary>
     internal async Task JumpToHeadingAsync(string heading)
     {
@@ -1145,6 +1146,12 @@
         try
         {
             int index = OutlineHeading.IndexOf(OutlineHeading.Parse(await Interop.HeadingsAsync(host)), heading);
+            if (index < 0 && MeetingNote.DayOf(Name) is not null && NoteTitleLine.Names(heading, Name))
+            {
+                await ScrollRegionAsync(0);
+                return;
+            }
+
             if (index < 0)
             {
                 ShowStatus($"{DisplayName} has no heading {DesktopText.OneLine(heading)}.", "grey");
