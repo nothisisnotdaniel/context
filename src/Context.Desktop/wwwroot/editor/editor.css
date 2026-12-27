@@ -194,18 +194,19 @@ img.ProseMirror-separator {
   background: var(--accent-strong);
 }
 
-/* 730: an item that starts with a heading gets a bullet at the heading's size, so the em size and top above centre it
-   on the heading's first line; that heading has no top margin, so its first line starts at the item's top. */
+/* 730, 1069: every bullet has the same size, so an item that starts with a heading only moves its bullet down to the
+   middle of the heading's first line: 0.75 x the heading's font size (half of its 1.5 line) less half the bullet. That
+   heading has no top margin, so its first line starts at the item's top. */
 .note-editor-body ul > li:has(> div > h3:first-child)::before {
-  font-size: 1.3em;
+  top: calc(0.975em - 0.2em);
 }
 
 .note-editor-body ul > li:has(> div > h2:first-child)::before {
-  font-size: 1.6em;
+  top: calc(1.2em - 0.2em);
 }
 
 .note-editor-body ul > li:has(> div > h2.heading-level-1:first-child)::before {
-  font-size: 2em;
+  top: calc(1.5em - 0.2em);
 }
 
 .note-editor-body li > div > h2:first-child,
