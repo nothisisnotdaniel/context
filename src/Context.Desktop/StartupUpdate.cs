@@ -4,8 +4,8 @@ using System.Text.RegularExpressions;
 namespace Context;
 
 /// <summary>
-/// The silent update at start-up: an installed copy asks its <see cref="IUpdateSource"/> for a newer version,
-/// downloads it and has it put in place after the app closes. There is no restart and no dialog, and nothing here
+/// The silent update at start-up: an installed copy that can be replaced where it is asks its
+/// <see cref="IUpdateSource"/> for a newer version, downloads it and has it put in place after the app closes. There is no restart and no dialog, and nothing here
 /// reads or writes the data folder itself. Each run ends in exactly one <see cref="UpdateOutcome"/>, which is handed
 /// to the record callback (job 396: the update log) and shown through <see cref="UpdateStatus"/>. Every failure
 /// (offline, no release, a download that breaks off) becomes a failed outcome; the next start simply tries again.
@@ -89,10 +89,18 @@ internal sealed class StartupUpdate
         try
         {
             bool installed = source.IsInstalled;
+            bool canReplace = !installed || source.CanReplace;
+
+            // First, so that Settings never says "Updates itself" about a copy that can't.
+            status.CanReplace = canReplace;
             status.Installed = installed;
             if (!installed)
             {
                 outcome = new UpdateOutcome(Now(), version, UpdateResultKind.NotInstalled, null, null);
+            }
+            else if (!canReplace)
+            {
+                outcome = new UpdateOutcome(Now(), version, UpdateResultKind.CannotReplace, null, null);
             }
             else if (!await source.CheckAsync().ConfigureAwait(false))
             {

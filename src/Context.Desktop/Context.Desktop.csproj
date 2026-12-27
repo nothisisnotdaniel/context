@@ -21,7 +21,8 @@
 
   <ItemGroup>
     <PackageReference Include="Photino.Blazor" Version="4.0.13" />
-    <!-- Installer and updater for the Windows build; the version equals the vpk tool version in release.yml. -->
+    <!-- Installer and updater for the Windows build, updater for macOS develop builds; the version equals the vpk tool
+         version in release.yml. -->
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
@@ -85,6 +86,16 @@
   <ItemGroup>
     <AssemblyMetadata Include="ReleaseVersion" Value="$(ReleaseVersion)" Condition="'$(ReleaseVersion)' != ''" />
     <EmbeddedResource Include="..\..\CHANGELOG.md" LogicalName="CHANGELOG.md" Condition="Exists('..\..\CHANGELOG.md')" />
+  </ItemGroup>
+
+  <!-- Job 1066: a test build that updates from a local folder instead of the GitHub releases, only with
+       -p:ContextTestUpdateFeed=<folder>. Empty by default, and release.yml never sets it: a normal build has no code for
+       another feed. -->
+  <PropertyGroup Condition="'$(ContextTestUpdateFeed)' != ''">
+    <DefineConstants>$(DefineConstants);CONTEXT_TEST_UPDATE_FEED</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ContextTestUpdateFeed)' != ''">
+    <AssemblyMetadata Include="ContextTestUpdateFeed" Value="$(ContextTestUpdateFeed)" />
   </ItemGroup>
 
   <ItemGroup>

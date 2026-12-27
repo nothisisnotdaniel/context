@@ -1,0 +1,1 @@
+Context test builds on a Mac now update themselves: the newest build is downloaded in the background and is there the next time you open the app. Download a test build once more by hand and put it in your Applications folder to get this.

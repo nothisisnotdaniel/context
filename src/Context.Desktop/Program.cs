@@ -19,7 +19,8 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        VelopackApp.Build().Run();
+        // On macOS a build downloaded earlier is put in place here only when that needs no administrator password (job 1066).
+        VelopackApp.Build().SetAutoApplyOnStartup(MacAppBundle.CanReplaceRunning()).Run();
 
         // The crash log (job 237): an unexpected error is written to <data folder>/.logs, and the session marker there
         // notices an exit that left no exception (a hard kill or a stopped web view). The handlers never throw.
@@ -480,7 +481,8 @@ internal static class Program
             });
         }
 
-        // Installed Windows copies only: look for a newer build in the background; it is put in place after exit.
+        // Installed copies only (Windows, and develop builds on macOS): look for a newer build in the background; it is put
+        // in place after exit.
         // Job 396: every start's outcome becomes one line in <data folder>/.logs/update.log and shows in Settings.
         UpdateLog updateLog = new UpdateLog(
             NoteStore.DefaultFolder(),

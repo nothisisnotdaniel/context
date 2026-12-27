@@ -20,7 +20,9 @@
 #     sha256sum: five lines, the four Linux archives and Context.<version>.nupkg, plain names in sha256sum -c
 #     format (the macOS and Windows assets are not in it), so a download can be checked with sha256sum -c;
 #   - the desktop app for macOS as Context-<version>-osx-arm64.zip and Context-<version>-osx-x64.zip (a
-#     Context.app built by .github/scripts/macos-app.sh), from the desktop-macos job;
+#     Context.app built by .github/scripts/macos-app.sh), from the desktop-macos job; a develop prerelease also has,
+#     for each <rid> of osx-arm64 and osx-x64, the updater's package Context-<rid>-<version>-develop-<rid>-full.nupkg
+#     and feed releases.develop-<rid>.json (.github/scripts/macos-update-pack.sh, vpk), a proper release has neither;
 #   - the desktop app for Windows, packed by vpk (Velopack), from the desktop-windows job: Setup.exe, the
 #     portable zip, this version's full .nupkg, a delta .nupkg when an earlier published release of the channel
 #     could be downloaded, and the feed files (releases.<channel>.json, assets.<channel>.json, RELEASES*).
@@ -30,9 +32,10 @@
 #   failed GitHub API call (gh can report it as "release not found") does not leave the draft unpublished.
 # - The release is a draft until the publish job runs. publish needs all three other jobs, checks that the
 #   draft sits on the release's commit and holds the command-line tool package, the four Linux archives, their
-#   context-<version>-SHA256SUMS, both macOS zips and the Windows installer, full package and feed, and only then
-#   publishes it. A failed desktop job leaves an unpublished draft: users and the updater never see a
-#   half-filled release (re-run the failed job, publish then runs).
+#   context-<version>-SHA256SUMS, both macOS zips and the Windows installer, full package and feed,
+#   and for a develop prerelease also the macOS package and feed of each architecture, and only then publishes it. A
+#   failed desktop job leaves an unpublished draft: users and the updater never see a half-filled release (re-run
+#   the failed job, publish then runs).
 #   This is what makes immutable releases work: GitHub refuses uploads into a published immutable release,
 #   so every asset is uploaded before the release is published. A draft has no git tag yet (develop and
 #   release-PR runs); GitHub creates the tag on the draft's commit when it is published.
@@ -53,7 +56,10 @@
 #   release with vpk's default channel (win). A copy installed by Setup.exe looks at start-up for a newer
 #   build on the channel it was installed from and puts it in place after the app closes (when the app stays
 #   open longer than Velopack's updater waits, 60 s, the build is put in place at the next start, which then
-#   restarts into it). The portable copy and the macOS zips never update themselves.
+#   restarts into it). The portable copy never updates itself.
+#   On macOS only develop prereleases update themselves, by the same rules: each architecture has its own package id
+#   Context-<rid> and channel develop-<rid>, so a copy only ever sees its own builds. The Context.app in a develop zip
+#   holds the updater's files, added before signing. A proper macOS release holds none and never updates itself.
 # - Signing: the macOS app can be signed and notarized, the Windows build is unsigned, and the updater checks no
 #   signature.
 #   - The switch is the repository variable MACOS_SIGNING (empty, off or on; anything else fails the macOS
@@ -78,8 +84,9 @@
 #     signature, so the release stays an unpublished draft.
 #   - The signed path calls its tools by absolute path, never by name from PATH, so an earlier step cannot shadow
 #     them: SECURITY (default /usr/bin/security) in that step, CODESIGN (/usr/bin/codesign) in macos-sign.sh,
-#     DITTO (/usr/bin/ditto), XCRUN (/usr/bin/xcrun) and SPCTL (/usr/sbin/spctl) in macos-notarize.sh. The
-#     ad-hoc path is unchanged.
+#     DITTO (/usr/bin/ditto), XCRUN (/usr/bin/xcrun) and SPCTL (/usr/sbin/spctl) in macos-notarize.sh.
+#   - vpk runs only in steps without a secret or a token: before the signing it makes the updater's files, after it the
+#     update package, from the signed bundle on both paths. In that step only the script's add command runs.
 #   - The asset names are the same either way, and the release notes header
 #     (.github/scripts/release-notes.sh) says which kind of macOS build it is.
 #   - github.token is the only credential every other step has. The updater checks no signature: an update
@@ -411,6 +418,22 @@ jobs:
             dotnet publish src/Context.Desktop -c Release --self-contained -p:Version="$VERSION" -f net10.0 -r "$RID" -o "publish/$RID"
           done
 
+      # The updater files are for develop prereleases only: for a proper release this step, the next one, "Pack the
+      # updates" and the script's add command do nothing. Exact version, equal to the Velopack package in
+      # Context.Desktop.csproj (ReleaseWorkflowTests compares them). vpk never runs in a step with a secret or a token.
+      - name: Install vpk for macOS
+        run: |
+          case "$VERSION" in
+            *-*) dotnet tool install --global vpk --version 1.2.161 ;;
+          esac
+
+      # Before the bundles are signed, so that the signature covers the updater's own files.
+      - name: Get the updater files
+        run: |
+          for RID in osx-arm64 osx-x64; do
+            sh .github/scripts/macos-update-pack.sh parts "$RID" "$VERSION" "publish/$RID" "updater/$RID"
+          done
+
       # Signing off: no certificate and no notarization. The identity "-" makes an ad-hoc signature, which Apple
       # silicon needs to run any code. Gatekeeper still warns; the release notes say how to open it.
       - name: Bundle, ad-hoc sign and zip
@@ -418,6 +441,7 @@ jobs:
         run: |
           for RID in osx-arm64 osx-x64; do
             sh .github/scripts/macos-app.sh "publish/$RID" "$VERSION" "app/$RID"
+            sh .github/scripts/macos-update-pack.sh add "$RID" "$VERSION" "updater/$RID" "app/$RID/Context.app"
             codesign --force --deep -s - "app/$RID/Context.app"
             codesign --verify --deep --strict "app/$RID/Context.app"
             # ditto keeps the modes and the signature's extended attributes; the zip holds Context.app itself.
@@ -494,6 +518,7 @@ jobs:
           for RID in osx-arm64 osx-x64; do
             APP="app/$RID/Context.app"
             sh .github/scripts/macos-app.sh "publish/$RID" "$VERSION" "app/$RID" || fail bundle "$RID"
+            sh .github/scripts/macos-update-pack.sh add "$RID" "$VERSION" "updater/$RID" "$APP" || fail bundle "$RID"
             CODE=0
             sh .github/scripts/macos-sign.sh "$APP" "$IDENTITY" .github/scripts/macos-entitlements.plist || CODE="$?"
             case "$CODE" in
@@ -511,11 +536,26 @@ jobs:
             esac
           done
 
+      # From the bundles signed above, whichever way. The package is what an installed copy downloads.
+      - name: Pack the updates
+        run: |
+          for RID in osx-arm64 osx-x64; do
+            sh .github/scripts/macos-update-pack.sh pack "$RID" "$VERSION" "app/$RID/Context.app" "updates/$RID"
+          done
+
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sh .github/scripts/gh-retry.sh release upload "$TAG" "Context-$VERSION-osx-arm64.zip" "Context-$VERSION-osx-x64.zip" --clobber
+          set -- "Context-$VERSION-osx-arm64.zip" "Context-$VERSION-osx-x64.zip"
+          case "$VERSION" in
+            *-*)
+              for RID in osx-arm64 osx-x64; do
+                set -- "$@" "updates/$RID/Context-$RID-$VERSION-develop-$RID-full.nupkg" "updates/$RID/releases.develop-$RID.json"
+              done
+              ;;
+          esac
+          sh .github/scripts/gh-retry.sh release upload "$TAG" --clobber "$@"
 
   # The desktop app for Windows: a Velopack installer that updates itself, plus the packages and feed it reads.
   desktop-windows:
@@ -699,11 +739,14 @@ jobs:
           NAME="win"
           SUFFIX=""
           PRE=""
+          set --
           case "$VERSION" in
             *-*)
               NAME="develop"
               SUFFIX="-develop"
               PRE="--prerelease"
+              # Only a develop prerelease updates macOS copies: each architecture's package and feed.
+              set -- "Context-osx-arm64-$VERSION-develop-osx-arm64-full.nupkg" "releases.develop-osx-arm64.json" "Context-osx-x64-$VERSION-develop-osx-x64-full.nupkg" "releases.develop-osx-x64.json"
               ;;
           esac
           # One read: line 1 is the draft flag, line 2 the commit the release sits on, then one asset name a line
@@ -722,7 +765,7 @@ jobs:
             exit 1
           fi
           # What every release must hold before users or the updater can see it.
-          for ASSET in "Context.$VERSION.nupkg" "context-$VERSION-linux-x64.tar.gz" "context-$VERSION-linux-arm64.tar.gz" "context-$VERSION-linux-musl-x64.tar.gz" "context-$VERSION-linux-musl-arm64.tar.gz" "context-$VERSION-SHA256SUMS" "Context-$VERSION-osx-arm64.zip" "Context-$VERSION-osx-x64.zip" "ContextDesktop-$NAME-Setup.exe" "ContextDesktop-$VERSION$SUFFIX-full.nupkg" "releases.$NAME.json"; do
+          for ASSET in "Context.$VERSION.nupkg" "context-$VERSION-linux-x64.tar.gz" "context-$VERSION-linux-arm64.tar.gz" "context-$VERSION-linux-musl-x64.tar.gz" "context-$VERSION-linux-musl-arm64.tar.gz" "context-$VERSION-SHA256SUMS" "Context-$VERSION-osx-arm64.zip" "Context-$VERSION-osx-x64.zip" "ContextDesktop-$NAME-Setup.exe" "ContextDesktop-$VERSION$SUFFIX-full.nupkg" "releases.$NAME.json" "$@"; do
             if ! grep -Fxq -- "$ASSET" <<< "$ASSETS"; then
               echo "Release $TAG has no asset $ASSET; nothing is published" >&2
               exit 1

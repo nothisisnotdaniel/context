@@ -2080,7 +2080,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Empty(cut.FindAll("[role=dialog], [role=alertdialog], dialog"));
     }
 
-    // 396 AC-8, AC-9: a copy not installed by Setup.exe, set before render.
+    // 396 AC-8, AC-9: a copy without the updater's parts, set before render; 1066 AC-11: Setup.exe is named off macOS only.
     [Fact]
     public async Task Version_NotInstalled_GreyLines()
     {
@@ -2093,7 +2093,11 @@ public sealed class SettingsPanelTests : IDisposable
         IRenderedComponent<SettingsPanel> cut = await Show(status);
 
         IElement mode = cut.Find("p.update-mode");
-        Assert.Equal("This copy doesn't update itself (not installed by Setup.exe).", mode.TextContent);
+        Assert.Equal(
+            OperatingSystem.IsMacOS()
+                ? "This copy doesn't update itself."
+                : "This copy doesn't update itself (not installed by Setup.exe).",
+            mode.TextContent);
         Assert.True(mode.ClassList.Contains("grey"));
         Assert.Equal("Last check 2026-11-23 23:59: not installed", cut.Find("p.update-last").TextContent);
     }
@@ -2119,6 +2123,50 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.True(mode.ClassList.Contains("grey"));
         Assert.DoesNotContain("Checking for updates…", cut.Markup, StringComparison.Ordinal);
         Assert.True(cut.Find("p.update-last").ClassList.Contains("red"));
+    }
+
+    // 1066 AC-4, AC-11: an installed copy that can't be replaced says where to move the app, and the check's outcome too.
+    [Fact]
+    public async Task Version_CannotReplace_SaysToMoveTheApp()
+    {
+        UpdateStatus status = new UpdateStatus();
+        IRenderedComponent<SettingsPanel> cut = await Show(status);
+
+        await Task.Run(() =>
+        {
+            status.CanReplace = false;
+            status.Installed = true;
+            status.Last = new UpdateOutcome(
+                new DateTime(2026, 11, 23, 8, 15, 30, DateTimeKind.Utc), "1.0.0", UpdateResultKind.CannotReplace, null, null);
+        });
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                "Last check 2026-11-23 09:15: can't replace itself here, move Context to Applications",
+                cut.Find("p.update-last").TextContent),
+            Wait);
+        IElement mode = cut.Find("p.update-mode");
+        Assert.Equal("Move Context to the Applications folder so that it can update itself.", mode.TextContent);
+        Assert.False(mode.ClassList.Contains("grey"));
+        Assert.False(cut.Find("p.update-last").ClassList.Contains("red"));
+        Assert.Empty(cut.FindAll("[role=dialog], [role=alertdialog], dialog"));
+    }
+
+    // 1066 AC-11: the line per copy and OS; the Windows texts are the ones from before.
+    [Theory]
+    [InlineData(false, true, true, "This copy doesn't update itself.", "grey")]
+    [InlineData(false, true, false, "This copy doesn't update itself (not installed by Setup.exe).", "grey")]
+    [InlineData(true, false, true, "Move Context to the Applications folder so that it can update itself.", "")]
+    [InlineData(true, true, true, null, "")]
+    [InlineData(true, true, false, null, "")]
+    [InlineData(null, true, true, "Checking for updates…", "grey")]
+    [InlineData(null, true, false, "Checking for updates…", "grey")]
+    public void Version_ModeLine(bool? installed, bool canReplace, bool macOs, string? expected, string css)
+    {
+        (string text, string shown) = SettingsPanel.UpdateModeLine(installed, canReplace, null, macOs);
+
+        Assert.Equal(expected ?? SettingsPanel.UpdateChannelText(StartupUpdate.CurrentVersion), text);
+        Assert.Equal(css, shown);
     }
 
     // 396 AC-8: the channel follows the version's prerelease label.

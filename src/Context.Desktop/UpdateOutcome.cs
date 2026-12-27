@@ -5,8 +5,15 @@ namespace Context;
 /// <summary>What one start's update check ended with (job 396).</summary>
 internal enum UpdateResultKind
 {
-    /// <summary>This copy was not installed by <c>Setup.exe</c>, so nothing was checked.</summary>
+    /// <summary>
+    /// This copy has no updater parts (on Windows: not installed by <c>Setup.exe</c>), so nothing was checked.
+    /// </summary>
     NotInstalled,
+
+    /// <summary>
+    /// macOS only (job 1066): the app can't be replaced where it is, so nothing was checked; it has to be moved.
+    /// </summary>
+    CannotReplace,
 
     /// <summary>The release feed had no newer version.</summary>
     NoNewer,
@@ -40,6 +47,7 @@ internal sealed record UpdateOutcome(DateTime Utc, string Version, UpdateResultK
     public string Text => Kind switch
     {
         UpdateResultKind.NotInstalled => "not installed",
+        UpdateResultKind.CannotReplace => "can't replace itself here, move Context to Applications",
         UpdateResultKind.NoNewer => "no newer version",
         UpdateResultKind.Downloaded => $"downloaded {NewVersion ?? "a newer version"}, applies on exit",
         _ => "failed: " + (Error ?? "unknown error"),

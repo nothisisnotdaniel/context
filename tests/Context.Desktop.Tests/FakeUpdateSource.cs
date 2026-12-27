@@ -11,6 +11,9 @@ internal sealed class FakeUpdateSource : IUpdateSource
     /// <summary>What <see cref="IsInstalled"/> answers.</summary>
     public bool Installed { get; set; }
 
+    /// <summary>What <see cref="CanReplace"/> answers; true unless a test says otherwise.</summary>
+    public bool CanReplace { get; set; } = true;
+
     /// <summary>What the check answers: is there a newer version?</summary>
     public bool Newer { get; set; }
 
