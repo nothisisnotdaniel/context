@@ -51,8 +51,6 @@ internal static class IconPng
 
     private static readonly byte[] Signature = [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
-    private static readonly uint[] CrcTable = MakeCrcTable();
-
     /// <summary>The image in <paramref name="png"/>, or <c>null</c> when it is not a PNG this reader takes.</summary>
     public static IconImage? Read(byte[] png)
     {
@@ -102,16 +100,7 @@ internal static class IconPng
     }
 
     /// <summary>The CRC-32 (ISO 3309, as in PNG) of <paramref name="bytes"/>.</summary>
-    public static uint Crc32(ReadOnlySpan<byte> bytes)
-    {
-        uint crc = 0xFFFFFFFF;
-        foreach (byte b in bytes)
-        {
-            crc = CrcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
-        }
-
-        return crc ^ 0xFFFFFFFF;
-    }
+    public static uint Crc32(ReadOnlySpan<byte> bytes) => Context.Crc32.Of(bytes);
 
     private static IconImage? Decode(byte[] png)
     {
@@ -279,22 +268,5 @@ internal static class IconPng
         byte[] crc = new byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(crc, Crc32(typed));
         file.Write(crc);
-    }
-
-    private static uint[] MakeCrcTable()
-    {
-        uint[] table = new uint[256];
-        for (uint n = 0; n < 256; n++)
-        {
-            uint c = n;
-            for (int k = 0; k < 8; k++)
-            {
-                c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
-            }
-
-            table[n] = c;
-        }
-
-        return table;
     }
 }

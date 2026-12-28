@@ -29,11 +29,11 @@ public sealed class DesktopSourceTests
     // MarkOnThisDayShown (components reach the first only as Actions.SaveOnThisDayBanner(, which is let through).
     // 1062: SettingsStore.MarkChangelogSeen (ChangelogNotes.Ensure is matched by Ensure).
     // 1070: MeetingHeadings.ChangeHeadings. 1079: GraphBackup.WriteBackup, SettingsStore.SaveBackupFolder and
-    // SaveBackupTime.
+    // SaveBackupTime. 1088: GraphRestore.RestoreBackup, SettingsStore.RemoveFolderPaths and PrivateFile.CloseFolder.
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|RestoreBackup|RemoveFolderPaths|CloseFolder)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -2001,12 +2001,19 @@ public sealed class DesktopSourceTests
     [InlineData("GraphBackup.WriteBackup(notes, folder, graph, now, realPaths)")]
     [InlineData("settings.SaveBackupFolder(folder)")]
     [InlineData("settings.SaveBackupTime(now)")]
+    [InlineData("GraphRestore.RestoreBackup(check, name, graphs, options)")]
+    [InlineData("settings.RemoveFolderPaths()")]
+    [InlineData("PrivateFile.CloseFolder(folder)")]
     public void Writes_Pattern_CatchesCalls(string call)
     {
         Assert.Matches(Writes, call);
     }
 
     [Theory]
+    [InlineData("Actions.CheckBackup(zip, folder)")]
+    [InlineData("Actions.RestoreGraph(check, name, confirmed)")]
+    [InlineData("GraphRestore.Check(zip, folder, graphs, options)")]
+    [InlineData("dialog.OpenRestoreFolder()")]
     [InlineData("Actions.RestoreVersion(name, version.Id, request.Note, confirmed)")]
     [InlineData("Actions.MarkSensitive(name, confirmed)")]
     [InlineData("Actions.TriageSnooze(item, until)")]

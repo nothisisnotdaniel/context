@@ -1,0 +1,92 @@
+@* Job 1088: the question before a backup is restored: the ZIP, the folder, how much it holds, the new graph's name and
+   every entry that is left out with its reason, then Restore (or Restore the rest) or Cancel. It writes nothing itself;
+   ConfirmDialog hands the Confirmation to the parent. *@
+
+<ConfirmDialog Question="@($"Restore {DesktopText.OneLine(Zip)} into a new graph?")"
+               ConfirmLabel="@(Problems.Count == 0 ? "Restore" : "Restore the rest")" Busy="Busy"
+               OnConfirm="Confirm" OnCancel="Cancel">
+    <div class="restore-details">
+        <p class="restore-folder grey cut" title="@DesktopText.OneLine(Folder)">Folder: @DesktopText.OneLine(Folder)</p>
+        <p class="restore-counts">@DesktopText.OneLine(Counts)</p>
+        @if (Problems.Count > 0)
+        {
+            <p class="restore-problems-title red">@ProblemsText(Problems.Count)</p>
+            <div class="restore-problems" role="region" aria-label="Files that can't be restored" tabindex="0">
+                <ul class="logseq-list">
+                    @foreach (string problem in Problems)
+                    {
+                        string shown = DesktopText.OneLine(problem);
+                        <li class="restore-problem" title="@shown">@shown</li>
+                    }
+                </ul>
+            </div>
+        }
+        <label class="restore-name">
+            <span>Graph name</span>
+            <input type="text" class="restore-name-field" value="@Name" maxlength="@GraphRegistry.MaxNameLength"
+                   autocomplete="off" spellcheck="false" disabled="@Busy" @oninput="Typed" />
+        </label>
+        @if (Busy)
+        {
+            <p class="restore-running grey" role="status">@RunningText</p>
+        }
+        else if (Error.Length > 0)
+        {
+            <p class="restore-error red" role="alert">@DesktopText.OneLine(Error)</p>
+        }
+    </div>
+</ConfirmDialog>
+
+@code {
+    public const string RunningText = "Restoring…";
+
+    /// <summary>The ZIP's file name (raw; shown on one line).</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Zip { get; set; } = string.Empty;
+
+    /// <summary>The new graph's folder (raw).</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Folder { get; set; } = string.Empty;
+
+    /// <summary>The number of files and their unpacked size.</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Counts { get; set; } = string.Empty;
+
+    /// <summary>One line per entry that is left out, with its reason (raw).</summary>
+    [Parameter]
+    public IReadOnlyList<string> Problems { get; set; } = [];
+
+    /// <summary>The graph's name in the field.</summary>
+    [Parameter]
+    public string Name { get; set; } = string.Empty;
+
+    [Parameter]
+    public EventCallback<string> NameChanged { get; set; }
+
+    /// <summary>Why the last try was refused; empty when there was none.</summary>
+    [Parameter]
+    public string Error { get; set; } = string.Empty;
+
+    /// <summary>While true the field and the buttons are disabled and Esc does nothing.</summary>
+    [Parameter]
+    public bool Busy { get; set; }
+
+    /// <summary>Restore was pressed, with the dialog's Confirmation.</summary>
+    [Parameter]
+    public EventCallback<Confirmation> OnConfirm { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private static string ProblemsText(int count) =>
+        count == 1 ? "1 file can't be restored. Restore the rest?" : $"{count} files can't be restored. Restore the rest?";
+
+    private Task Typed(ChangeEventArgs e) => NameChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty);
+
+    private Task Confirm(Confirmation confirmed) => OnConfirm.InvokeAsync(confirmed);
+
+    private Task Cancel() => OnCancel.InvokeAsync();
+}

@@ -162,7 +162,8 @@ and no one else may open it (on macOS and Linux: chmod 700).`. Each result is a 
 refusal text otherwise); a done add empties the field and the chosen folder. `Remove` calls `UnregisterGraph` (`Removed
 graph <name>. Its folder was not touched.`). `Switch and close` calls `SwitchGraph` (`Context opens graph <name> next
 time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. *Backup* (job 1079, after *Graphs*) writes the open
-graph as one ZIP into a chosen folder, see [backup.md](backup.md). *Sensitive notes* shows `DesktopState.SensitiveKey()`
+graph as one ZIP into a chosen folder, and `Restore from backup` (job 1088) unpacks one into a new graph, which then
+shows in *Graphs*; see [backup.md](backup.md). *Sensitive notes* shows `DesktopState.SensitiveKey()`
 (`SensitiveKeyView`: `Unsupported`, `NotSetUp`, `Unreadable` or `Shown` with `KeyDetails`): rows `Name`,
 `Thumbprint` (whole, selectable) and `Expires` (`yyyy-MM-dd` in UTC or `Does not expire`); it never calls
 `Agree` and creates no key. Both reads run off the UI thread and never throw.

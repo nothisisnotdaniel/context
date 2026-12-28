@@ -2,7 +2,8 @@
 
 Job 1079. `Back up now` in Settings writes one ZIP of the open graph's data folder into a folder the user chose outside
 it. Core does the work (`src/Context.Core/GraphBackup.cs`, `System.IO.Compression`). The ZIP is not protected: plain notes
-can be read in it. There is no restore, no schedule and no CLI command, and nothing deletes an old backup.
+can be read in it. `Restore from backup` (job 1088) unpacks such a ZIP into a new graph, see [Restore](#restore). There
+is no schedule and no CLI command, and nothing deletes an old backup.
 
 ## What goes in
 
@@ -62,3 +63,51 @@ that is plugged in again works.
   `p.backup-running` says `Backing up…`. The result shows in full in `p.backup-result` and in the status bar.
 - `BackupGuard` is `Main.HeadingsHeld`: it saves the unsaved text of both panes first; a failed save shows red `Save
   <note> first.` and no backup is made.
+
+## Restore
+
+Job 1088. `Restore from backup` in the same section unpacks a chosen ZIP into a chosen new, empty folder and registers
+that folder as a graph. The open graph, its files and the saved choice stay as they are. Core does the work
+(`src/Context.Core/GraphRestore.cs`). The ZIP is outside data, whoever made it.
+
+`GraphRestore.Check` reads the whole ZIP and writes nothing. It refuses a folder `GraphRegistry.CheckNewFolder` refuses
+(the texts of `Register`, 20 graphs included), one that holds anything (hidden files too), a file that is no ZIP, and a
+ZIP without a file to restore. It stops at 10 GB unpacked (`DefaultMaxBytes`; damaged entries count) or when the disk
+lacks room. An entry with a problem is named with its reason and never written, whatever the user answers:
+
+- **Name:** empty, absolute, with a drive, an empty, `.` or `..` part (`/` and `\` both separate parts for this check) or
+  a control character. On Windows also `\ < > : " | ? *`, a part that ends in a dot or space, and a device name; off
+  Windows a backup can hold those, so they pass there (`GraphRestoreOptions.WindowsNames`). One `/` at the end marks a
+  folder entry; an allowed one is skipped silently.
+- **Special:** a link or another non-regular file by its Unix type bits.
+- **Excluded:** whatever `GraphBackup.IsExcluded` leaves out, the folders above included. A planted `calendar-link.txt`
+  would make Context fetch its address.
+- **Duplicate:** it leads to the same file as an earlier entry, or one is the other's folder. Names are compared ignoring
+  case when the folder does, and composed (NFC) on macOS. The first is kept.
+- **Damaged:** locked with a password, can't be unpacked, another CRC-32 (`Crc32`; .NET doesn't check it) or another
+  size than declared. .NET cuts a Deflate entry at its declared size without a word, so a crafted one whose CRC-32 fits
+  the cut bytes is restored cut; nothing past the declared size reaches the disk.
+
+Everything else is restored, files of unknown name or type too, with its modified time.
+
+`GraphRestore.RestoreBackup` checks the name, folder, size, room and the ZIP's list again before it writes, and each
+entry again while it writes it (`PrivateFile`: `CreateNew`, `0600`, folders `0700`; the picked folder is set to `0700`
+too, which the graph list asks for). When an entry now differs, a write fails or the disk fills up, it deletes only what
+it created and nothing is registered; the folder keeps `0700`. A crash in the middle leaves the files written so far.
+
+`SettingsStore.RemoveFolderPaths` then removes `repositories`, `screenshots` and `backup` from the restored
+`settings.json`: they are the old computer's paths. An unreadable `settings.json` stays as it is, and the result says so.
+Sealed files keep name and bytes and the key store is not asked. The graph is registered last; when that fails the files
+stay and the text says to add the folder under *Graphs*.
+
+- `DesktopActions.CheckBackup(zip, folder)` runs outside `Run`, so a save is not refused while a large ZIP is read.
+  `RestoreGraph(check, name, confirmed)` goes through `Run` and needs a `Confirmation`. `RestoreOptions` is the test
+  seam for the limits, the free space and failures.
+- `button.backup-restore` asks for the ZIP (`IFileDialog.OpenBackupFile`), then the folder (`OpenRestoreFolder`);
+  cancelling either does nothing. `p.backup-running` says `Checking the backup…`, then `RestoreDialog.razor` shows the
+  ZIP, the folder, the number of files, their size, the name field and the problems in a scrolling list, with `Restore`
+  or `Restore the rest`. Names go through `DesktopText.OneLine`. A refused name keeps the dialog open.
+- The name is prefilled with `<graph>-restored` from a backup's file name, else `restored`, with `-2`, `-3` and so on
+  when taken (`DesktopActions.RestoredGraphName`).
+- The result (`RestoredText`) shows in `p.backup-result` and the status bar: files restored, files left out, emptied
+  folder settings, and that sealed notes need the recovery file.

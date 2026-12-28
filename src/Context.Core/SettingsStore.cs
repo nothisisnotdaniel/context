@@ -933,6 +933,26 @@ internal sealed class SettingsStore
     }
 
     /// <summary>
+    /// Removes the folder paths of another computer in one write (job 1088, a restored backup): <c>repositories</c>,
+    /// <c>screenshots</c> and <c>backup</c>, whatever they hold; every other property is kept unchecked. Writes nothing
+    /// when none is there. Returns whether one was. Throws <see cref="SettingsStoreException"/> when the file can't be
+    /// read and <see cref="SettingsTooLargeException"/> when it would get too large.
+    /// </summary>
+    public bool RemoveFolderPaths()
+    {
+        JsonObject document = ReadRoot();
+        bool removed = document.Remove(RepositoriesKey);
+        removed |= document.Remove(ScreenshotsKey);
+        removed |= document.Remove(BackupKey);
+        if (removed)
+        {
+            Write(document);
+        }
+
+        return removed;
+    }
+
+    /// <summary>
     /// True for a stored screenshot folder's shape: fully qualified, 1 to <see cref="MaxScreenshotFolderLength"/>
     /// characters, no control characters. Whether it exists is not checked.
     /// </summary>

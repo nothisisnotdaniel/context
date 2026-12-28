@@ -2169,6 +2169,7 @@ ul.search-pop-hits .line {
     overflow-y: auto;
 }
 
+.restore-problems:focus-visible,
 .logseq-preview:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;
@@ -2595,8 +2596,41 @@ ul.search-pop-hits .line {
     flex: none;
 }
 
-.backup-entry .backup-change {
+.backup-entry .backup-change,
+.backup-entry .backup-restore {
     flex: none;
+}
+
+/* The restore dialog (job 1088): the entries that are left out scroll when there are many; a long name wraps. */
+.restore-details {
+    margin: 0 0 16px;
+}
+
+.restore-details p {
+    margin: 0 0 8px;
+}
+
+.restore-problems {
+    margin: 0 0 8px;
+    max-height: 30vh;
+    overflow-y: auto;
+}
+
+.restore-problem {
+    overflow-wrap: anywhere;
+}
+
+.restore-name {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 8px;
+}
+
+.restore-name .restore-name-field {
+    flex: 1 1 160px;
+    min-width: 0;
 }
 
 .backup-result {

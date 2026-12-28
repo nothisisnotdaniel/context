@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Reflection;
 using Bunit;
@@ -572,6 +573,20 @@ internal sealed class DesktopFixture : IDisposable
     {
         await RefreshAsync();
         return Bunit.Render<T>();
+    }
+
+    /// <summary>Writes the ZIP <paramref name="name"/> next to the data folder and returns its path (job 1088).</summary>
+    public string WriteZip(string name, params (string Name, string Text)[] entries)
+    {
+        string path = Outside(name);
+        using ZipArchive zip = new ZipArchive(new FileStream(path, FileMode.CreateNew), ZipArchiveMode.Create);
+        foreach ((string entry, string text) in entries)
+        {
+            using StreamWriter writer = new StreamWriter(zip.CreateEntry(entry).Open());
+            writer.Write(text);
+        }
+
+        return path;
     }
 
     public void WriteNote(string name, string text)
