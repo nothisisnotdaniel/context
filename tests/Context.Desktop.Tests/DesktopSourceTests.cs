@@ -3842,7 +3842,7 @@ public sealed class DesktopSourceTests
         Assert.Equal(["src/Context.Core/ClaudeClient.cs"], Naming(@"\busing (static )?(\w+ = )?Anthropic\b|\bAnthropic\.\w|\bAnthropicClient\b"));
         Assert.Equal(["src/Context.Core/AiRequests.cs"], Naming(@"\bnew ClaudeClient\("));
         Assert.Equal(["src/Context.Desktop/Program.cs"], Naming(@"\bnew AiRequests\("));
-        Assert.Equal(["src/Context.Desktop/DesktopActions.cs"], Naming(@"\.SaveAi(Enabled|Model)\("));
+        Assert.Equal(["src/Context.Desktop/DesktopActions.cs"], Naming(@"\.SaveAi(Enabled|Model|Budget|Prices)\("));
         Assert.Equal(
             ["src/Context.Desktop/DesktopActions.cs"],
             Naming(@"\.SendAsync\(").Where(f => f.StartsWith("src/Context.Desktop/", StringComparison.Ordinal)));
@@ -3852,7 +3852,7 @@ public sealed class DesktopSourceTests
             Naming(@"\b(store|ClaudeKey|claudeKey)\??\.(Write|Delete)\("));
         Assert.DoesNotMatch(@"\bkey\.(Write|Delete|WriteRefusal)\b", Read(root, "src/Context.Core/AiRequests.cs"));
         Assert.DoesNotContain(
-            Naming(@"\b(AiRequests?|AiPreview|ClaudeClient|AiKeyNames|ReadAi)\b"),
+            Naming(@"\b(AiRequests?|AiPreview|ClaudeClient|AiKeyNames|AiCosts|ReadAi|ReadAiCosts)\b"),
             f => f.StartsWith("src/Context/", StringComparison.Ordinal));
 
         string program = Read(root, ProgramFile);
@@ -3861,10 +3861,34 @@ public sealed class DesktopSourceTests
         Assert.Contains("using SocketsHttpHandler aiHttp = ClaudeClient.CreateHandler();", program, StringComparison.Ordinal);
         Assert.Contains("AiLog aiLog = new AiLog(appFolder, () => DateTime.UtcNow);", program, StringComparison.Ordinal);
         Assert.Contains(
-            "notes, new SettingsStore(folder), claudeKey, aiHttp, TimeSpan.FromMinutes(2), aiLog.Write),",
-            program,
+            "notes, new SettingsStore(folder), claudeKey, aiHttp, TimeSpan.FromMinutes(2), aiLog.Write,\n"
+                + "                    () => DateTime.UtcNow),",
+            program.ReplaceLineEndings("\n"),
             StringComparison.Ordinal);
         Assert.Contains("ClaudeKey = claudeKey,", program, StringComparison.Ordinal);
+    }
+
+    // 1094 AC-17: a request goes out in one place, after the budget check; one file has the cost log's path, and nothing
+    // there deletes, moves or rewrites it: the one file that is emptied is the held lock.
+    [Fact]
+    public void AiCosts_OneSendAfterTheCheck_LogOnlyGrows()
+    {
+        string root = RepoFiles.Root();
+        string requests = Read(root, "src/Context.Core/AiRequests.cs");
+        int reserve = requests.IndexOf("Task.Run(() => Reserve(preview))", StringComparison.Ordinal);
+        Match send = Assert.Single(Regex.Matches(requests, @"\bclient\s*\.SendAsync\("));
+        Assert.True(reserve >= 0 && reserve < send.Index);
+
+        List<string> sources = Directory.GetDirectories(Path.Combine(root, "src"))
+            .SelectMany(d => RepoFiles.Sources(root, Path.GetRelativePath(root, d), ".cs", ".razor"))
+            .ToList();
+        Assert.Equal(
+            ["src/Context.Core/AiCosts.cs"], sources.Where(f => Read(root, f).Contains("\"ai-costs.jsonl\"", StringComparison.Ordinal)));
+        Assert.DoesNotContain(
+            sources, f => f != "src/Context.Core/AiCosts.cs" && Regex.IsMatch(Read(root, f), @"\bAiCosts\.FileName\b"));
+        string costs = Read(root, "src/Context.Core/AiCosts.cs");
+        Assert.DoesNotMatch(@"\bFile\.|\bFileInfo\b|\.(Delete|Move|Rewrite|OpenNew)\(|FileMode\.(Create|Truncate)", costs);
+        Assert.All(Regex.Matches(costs, @"(\w+)\.SetLength\("), m => Assert.Equal("held", m.Groups[1].Value));
     }
 
     private static string Read(string root, string file) =>

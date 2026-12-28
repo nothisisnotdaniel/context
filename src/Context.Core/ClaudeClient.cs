@@ -21,6 +21,9 @@ internal sealed class ClaudeClient
     /// </summary>
     public const int MaxBodyBytes = 4 * 1024 * 1024;
 
+    // A token count above this is no real one.
+    private const long MaxTokens = 100_000_000;
+
     private readonly HttpMessageHandler handler;
     private readonly TimeSpan timeout;
 
@@ -53,13 +56,14 @@ internal sealed class ClaudeClient
 
     /// <summary>
     /// Sends <paramref name="text"/> as the one user message to <paramref name="model"/>, without a system prompt.
-    /// Never throws.
+    /// Never throws. Only <see cref="AiRequests"/> calls it, after its budget check (job 1094).
     /// </summary>
-    public async Task<AiReply> SendAsync(string key, AiModel model, string text, int maxReplyTokens)
+    public async Task<AiSent> SendAsync(string key, AiModel model, string text, int maxReplyTokens)
     {
         // The package's timeout may end with the headers; this one covers the body too.
         using CancellationTokenSource limit = new CancellationTokenSource(timeout);
         CappedHandler capped = new CappedHandler(handler);
+        AiUsage? usage = null;
         try
         {
             using AnthropicClient client = CreateClient(capped, key, timeout);
@@ -70,19 +74,62 @@ internal sealed class ClaudeClient
                 Messages = [new UserMessageParam(text)],
             };
             Message message = await client.Messages.Create(parameters, limit.Token).ConfigureAwait(false);
-            return ReplyOf(message);
+            usage = UsageOf(message);
+            return Sent(ReplyOf(message));
         }
         catch (Exception) when (capped.Exceeded)
         {
-            return new AiReply(AiFailure.Failed);
+            return Sent(new AiReply(AiFailure.Failed));
         }
-        catch (Exception) when (limit.IsCancellationRequested)
+        catch (Exception e) when (limit.IsCancellationRequested)
         {
-            return new AiReply(AiFailure.Timeout);
+            return Sent(new AiReply(AiFailure.Timeout), e);
         }
         catch (Exception e)
         {
-            return new AiReply(FailureOf(e));
+            return Sent(new AiReply(FailureOf(e)), e);
+        }
+
+        // The status decides first: an error or redirect cost nothing, whatever became of its body.
+        AiSent Sent(AiReply reply, Exception? error = null)
+        {
+            bool free = capped.Status is { } status ? status is < 200 or > 299 : NeverConnected(error);
+            return new AiSent(reply, free ? AiUsage.None : usage);
+        }
+    }
+
+    // True when the request can't have reached the server, because no connection was made.
+    private static bool NeverConnected(Exception? error)
+    {
+        for (Exception? e = error; e is not null; e = e.InnerException)
+        {
+            if (e is HttpRequestException
+                {
+                    HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
+                        or HttpRequestError.SecureConnectionError,
+                })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // The tokens of the reply, or null when they are missing or no sensible numbers (the package throws for some).
+    private static AiUsage? UsageOf(Message message)
+    {
+        try
+        {
+            Usage usage = message.Usage;
+            long[] input = [usage.InputTokens, usage.CacheCreationInputTokens ?? 0, usage.CacheReadInputTokens ?? 0];
+            return input.Append(usage.OutputTokens).All(t => t is >= 0 and <= MaxTokens)
+                ? new AiUsage(input.Sum(), usage.OutputTokens)
+                : null;
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 
@@ -151,9 +198,13 @@ internal sealed class ClaudeClient
         /// <summary>True once an answer was longer than allowed.</summary>
         public bool Exceeded { get; private set; }
 
+        /// <summary>The status of the answer, set before its body is read; <c>null</c> while there is none.</summary>
+        public int? Status { get; private set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             HttpResponseMessage response = await base.SendAsync(request, cancel).ConfigureAwait(false);
+            Status = (int)response.StatusCode;
             try
             {
                 using HttpContent content = response.Content;

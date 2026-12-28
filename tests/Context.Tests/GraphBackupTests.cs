@@ -48,6 +48,7 @@ public sealed class GraphBackupTests : IDisposable
         "settings.json",
         "pinned.json",
         "recent.json",
+        "ai-costs.jsonl",
         "data.xyz",
         "x.tmp",
         "calendar/team.ics",
@@ -74,6 +75,7 @@ public sealed class GraphBackupTests : IDisposable
         "context.db-shm",
         "graphs.json",
         ".todos.lock",
+        ".ai-costs.lock",
         ".desktop/lock",
         ".logs/update.log",
         ".tmp/shot.png",
@@ -141,6 +143,25 @@ public sealed class GraphBackupTests : IDisposable
         Assert.All(Included, f => Assert.Equal(File.ReadAllBytes(PathOf(f)), entries[f]));
         Assert.Equal(before, FileSnapshot.Take(root));
         Assert.Equal([FirstName], TargetNames());
+    }
+
+    // 1094 AC-18: a backup works while an AI request holds its lock, and has the cost log as it is then.
+    [Fact]
+    public void WriteBackup_WhileAnAiRequestRuns_HoldsTheCostLog()
+    {
+        AiCostEntry entry = new AiCostEntry(Now.ToUniversalTime(), "Test request", "claude-sonnet-5-6", 1, 1, 0.000012m, false);
+        File.WriteAllBytes(PathOf(AiCosts.FileName), entry.ToLine());
+        Assert.Null(new AiCosts(root).Begin(Now.ToUniversalTime(), out AiCosts.Run? run));
+        using (run)
+        {
+            Assert.Null(run!.Keep(entry));
+
+            Assert.Equal(GraphBackupKind.Done, Backup().Kind);
+        }
+
+        KeyValuePair<string, byte[]> only = Assert.Single(ReadZip(FirstName));
+        Assert.Equal(AiCosts.FileName, only.Key);
+        Assert.Equal(entry.ToLine(), only.Value);
     }
 
     // AC-2, AC-6: the exclusions ignore case, and hold only where they are meant to.

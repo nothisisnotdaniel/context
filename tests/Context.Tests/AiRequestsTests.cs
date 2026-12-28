@@ -21,6 +21,9 @@ public sealed class AiRequestsTests : IDisposable
     private readonly FakeLicenceStore store = new FakeLicenceStore(stored: Key);
     private readonly List<AiFailure> logged = [];
 
+    // The clock of the layers; a test moves it.
+    private DateTime now = new DateTime(2026, 12, 28, 13, 25, 1, 123, DateTimeKind.Utc);
+
     public AiRequestsTests()
     {
         Directory.CreateDirectory(root);
@@ -31,7 +34,8 @@ public sealed class AiRequestsTests : IDisposable
 
     private AiRequests Layer(HttpMessageHandler handler, TimeSpan? timeout = null) =>
         new AiRequests(
-            new NoteStore(root), new SettingsStore(root), store, handler, timeout ?? TimeSpan.FromMinutes(2), logged.Add);
+            new NoteStore(root), new SettingsStore(root), store, handler, timeout ?? TimeSpan.FromMinutes(2), logged.Add,
+            () => now);
 
     private static string ReplyJson(string? stopReason, string content) =>
         "{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-5-6\",\"content\":[" + content
@@ -362,7 +366,8 @@ public sealed class AiRequestsTests : IDisposable
     public async Task Send_LogThrows_ResultStays()
     {
         AiRequests layer = new AiRequests(
-            new NoteStore(root), new SettingsStore(root), store, FakeHttpHandler.Throw(), Wait, _ => throw new IOException("log"));
+            new NoteStore(root), new SettingsStore(root), store, FakeHttpHandler.Throw(), Wait, _ => throw new IOException("log"),
+            () => now);
 
         AiResult result = await layer.SendAsync(layer.Prepare(Test()).Preview!).WaitAsync(Wait);
 
@@ -436,6 +441,473 @@ public sealed class AiRequestsTests : IDisposable
     {
         Assert.Equal(["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"], AiModels.All.Select(m => m.Id));
         Assert.Equal(AiModels.Sonnet, AiModels.Default);
+    }
+
+    // 1094, the budget and the cost log of AiRequests.
+
+    // The highest cost of Test(): 23 bytes and 1,000 more in, 1,024 out, at Sonnet's prices.
+    private const decimal TestHighest = 0.012286m;
+
+    private const string TestLineStart =
+        "{\"date\":\"2026-12-28T13:25:01.123Z\",\"feature\":\"Test request\",\"model\":\"claude-sonnet-5-6\",";
+
+    private const string EstimatedLine =
+        TestLineStart + "\"inputTokens\":1023,\"outputTokens\":1024,\"cost\":0.012286,\"estimated\":true}\n";
+
+    private const string FreeLine = TestLineStart + "\"inputTokens\":0,\"outputTokens\":0,\"cost\":0}\n";
+
+    // ReplyJson's one token in and one out.
+    private const string RealLine = TestLineStart + "\"inputTokens\":1,\"outputTokens\":1,\"cost\":0.000012}\n";
+
+    private string CostPath => Path.Combine(root, AiCosts.FileName);
+
+    private string LockPath => Path.Combine(root, AiCosts.LockFileName);
+
+    // A line of this month that cost this much.
+    private void Spend(decimal cost) =>
+        File.AppendAllText(
+            CostPath,
+            Encoding.UTF8.GetString(new AiCostEntry(now.AddDays(-1), "Summary", "claude-opus-5-6", 1, 1, cost, false).ToLine()));
+
+    private void WriteAi(string more) =>
+        File.WriteAllText(Path.Combine(root, "settings.json"), "{\"ai\":{\"enabled\":true" + more + "}}");
+
+    private static FakeHttpHandler Answer(int status, HttpContent content) =>
+        new FakeHttpHandler((request, _) => Task.FromResult(
+            new HttpResponseMessage((HttpStatusCode)status) { RequestMessage = request, Content = content }));
+
+    private static async Task<AiResult> SendTest(AiRequests layer) =>
+        await layer.SendAsync(layer.Prepare(Test()).Preview!).WaitAsync(Wait);
+
+    // 1094 AC-1, AC-6: a cost equal to what is left goes out; a millionth more is refused by Prepare, with the amounts.
+    [Fact]
+    public async Task Budget_ExactlyLeft_Passes_OneStepOver_Refused()
+    {
+        FakeHttpHandler http = Ok();
+        AiRequests layer = Layer(http);
+        Spend(5m - TestHighest);
+        Assert.Null((await SendTest(layer)).Refusal);
+        Assert.Equal(1, http.Requests);
+
+        File.Delete(CostPath);
+        Spend(5m - TestHighest + 0.000001m);
+        AiPrepared refused = layer.Prepare(Test());
+
+        Assert.Equal(AiRefusal.OverBudget, refused.Refusal);
+        Assert.Null(refused.Preview);
+        Assert.Equal(
+            (TestHighest, TestHighest - 0.000001m, 5m), (refused.Detail!.Highest, refused.Detail.Left, refused.Detail.Budget));
+        Assert.Equal(1, http.Requests);
+    }
+
+    // 1094 AC-6: Send looks at the log, the budget and the prices as they are then, not as the preview saw them.
+    [Theory]
+    [InlineData("log")]
+    [InlineData("budget")]
+    [InlineData("prices")]
+    public async Task Budget_ChangedAfterPreview_SendRefuses(string change)
+    {
+        FakeHttpHandler http = Ok();
+        AiRequests layer = Layer(http);
+        AiPreview preview = layer.Prepare(Test()).Preview!;
+        switch (change)
+        {
+            case "log":
+                Spend(4.99m);
+                break;
+            case "budget":
+                new SettingsStore(root).SaveAiBudget(0.01m);
+                break;
+            default:
+                new SettingsStore(root).SaveAiPrices(AiPriceList.Of([1000m, 1000m, 1000m, 1000m, 1000m, 1000m, 1000m, 1000m]));
+                Spend(4m);
+                break;
+        }
+
+        string? before = File.Exists(CostPath) ? File.ReadAllText(CostPath) : null;
+        AiResult result = await layer.SendAsync(preview).WaitAsync(Wait);
+
+        Assert.Equal(AiRefusal.OverBudget, result.Refusal);
+        Assert.NotNull(result.Detail);
+        Assert.Equal(0, http.Requests);
+        Assert.Equal(before, File.Exists(CostPath) ? File.ReadAllText(CostPath) : null);
+        Assert.Equal(0, new FileInfo(LockPath).Length);
+    }
+
+    // 1094 AC-11: the budget is free again at the first moment of the next UTC month.
+    [Fact]
+    public void Budget_NextMonth_FreeAgain()
+    {
+        AiRequests layer = Layer(Ok());
+        Spend(5m);
+        now = new DateTime(2026, 12, 31, 23, 59, 59, 999, DateTimeKind.Utc);
+        Assert.Equal(AiRefusal.OverBudget, layer.Prepare(Test()).Refusal);
+
+        now = now.AddMilliseconds(1);
+
+        Assert.NotNull(layer.Prepare(Test()).Preview);
+    }
+
+    // 1094 AC-3, AC-7: one line per request with the real tokens, those of the cache included, and nothing of the text,
+    // the reply, the note or the key. AC-4: a new price counts for the next line only.
+    [Fact]
+    public async Task Log_OneLinePerRequest_NewPriceForLaterOnes()
+    {
+        string json = ReplyJson("end_turn", TextBlock(Marker)).Replace(
+            "\"input_tokens\":1,\"output_tokens\":1",
+            "\"input_tokens\":4,\"cache_creation_input_tokens\":3,\"cache_read_input_tokens\":7,\"output_tokens\":5");
+        AiRequests layer = Layer(FakeHttpHandler.Json(json));
+        const string First = TestLineStart + "\"inputTokens\":14,\"outputTokens\":5,\"cost\":0.000078}\n";
+
+        Assert.Equal(Marker, (await SendTest(layer)).Reply!.Text);
+        Assert.Equal(First, File.ReadAllText(CostPath));
+
+        new SettingsStore(root).SaveAiPrices(AiPriceList.Of([3m, 10m, 4m, 20m, 0.10m, 0.50m, 0.50m, 2.50m]));
+        now = now.AddMinutes(1);
+        await layer.SendAsync(layer.Prepare(From(Note("SecretName", "# x\n"))).Preview!).WaitAsync(Wait);
+
+        string log = File.ReadAllText(CostPath);
+        Assert.Equal(
+            First + "{\"date\":\"2026-12-28T13:26:01.123Z\",\"feature\":\"Summary\",\"model\":\"claude-sonnet-5-6\","
+                + "\"inputTokens\":14,\"outputTokens\":5,\"cost\":0.000092}\n",
+            log);
+        Assert.All(
+            new[] { Marker, Key, "SecretName", "The plan.", "Reply with" },
+            t => Assert.DoesNotContain(t, log, StringComparison.Ordinal));
+        Assert.Equal(0, new FileInfo(LockPath).Length);
+    }
+
+    // 1094 AC-8: what each end costs.
+    [Theory]
+    [InlineData("refusal", RealLine)]
+    [InlineData("max_tokens", RealLine)]
+    [InlineData("something_new", RealLine)]
+    [InlineData("400", FreeLine)]
+    [InlineData("302", FreeLine)]
+    [InlineData("529", FreeLine)]
+    [InlineData("500 endless", FreeLine)]
+    [InlineData("500 hanging", FreeLine)]
+    [InlineData("no name", FreeLine)]
+    [InlineData("no connection", FreeLine)]
+    [InlineData("no secure connection", FreeLine)]
+    [InlineData("lost connection", EstimatedLine)]
+    [InlineData("200 endless", EstimatedLine)]
+    [InlineData("200 hanging", EstimatedLine)]
+    [InlineData("200 unreadable", EstimatedLine)]
+    [InlineData("200 no usage", EstimatedLine)]
+    [InlineData("200 bad usage", EstimatedLine)]
+    [InlineData("timeout", EstimatedLine)]
+    public async Task Log_EveryEnd(string end, string line)
+    {
+        string reply = ReplyJson("end_turn", TextBlock("OK"));
+        FakeHttpHandler http = end switch
+        {
+            "400" or "302" or "529" => Answer(int.Parse(end, System.Globalization.CultureInfo.InvariantCulture), new StringContent(Marker)),
+            "500 endless" => Answer(500, new StreamContent(new EndlessStream())),
+            "500 hanging" => Answer(500, new StreamContent(new HangingStream())),
+            "no name" => Fails(HttpRequestError.NameResolutionError),
+            "no connection" => Fails(HttpRequestError.ConnectionError),
+            "no secure connection" => Fails(HttpRequestError.SecureConnectionError),
+            "lost connection" => Fails(HttpRequestError.ResponseEnded),
+            "200 endless" => Answer(200, new StreamContent(new EndlessStream())),
+            "200 hanging" => Answer(200, new StreamContent(new HangingStream())),
+            "200 unreadable" => FakeHttpHandler.Json("not json " + Marker),
+            "200 no usage" => FakeHttpHandler.Json(reply.Replace(",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}", string.Empty)),
+            "200 bad usage" => FakeHttpHandler.Json(reply.Replace("\"input_tokens\":1", "\"input_tokens\":-1")),
+            "timeout" => FakeHttpHandler.Hang(),
+            _ => FakeHttpHandler.Json(ReplyJson(end, TextBlock("OK"))),
+        };
+        bool hangs = end is "500 hanging" or "200 hanging" or "timeout";
+
+        AiResult result = await SendTest(Layer(http, hangs ? TimeSpan.FromSeconds(2) : null));
+
+        Assert.Null(result.Refusal);
+        Assert.Equal(1, http.Requests);
+        Assert.Equal(line, File.ReadAllText(CostPath));
+        Assert.Equal(0, new FileInfo(LockPath).Length);
+    }
+
+    private static FakeHttpHandler Fails(HttpRequestError error) =>
+        new FakeHttpHandler((_, _) => throw new HttpRequestException(error, Marker));
+
+    // 1094 AC-3, AC-8: what is refused adds no line.
+    [Fact]
+    public async Task Log_Refusal_NoLine()
+    {
+        AiRequests layer = Layer(Ok());
+        AiPreview preview = layer.Prepare(Test()).Preview!;
+        store.Stored = null;
+
+        Assert.Equal(AiRefusal.NoKey, (await layer.SendAsync(preview).WaitAsync(Wait)).Refusal);
+
+        Assert.False(File.Exists(CostPath));
+    }
+
+    // 1094 AC-5, AC-12: a log or lock that can't be used stops the request, before and after the preview.
+    [Theory]
+    [InlineData("log", AiRefusal.CostLogUnusable)]
+    [InlineData("damaged", AiRefusal.CostLogDamaged)]
+    [InlineData("lock", AiRefusal.CostLockUnusable)]
+    public async Task Log_Unusable_NothingSent(string problem, object refusal)
+    {
+        FakeHttpHandler http = Ok();
+        AiRequests layer = Layer(http);
+        AiPreview preview = layer.Prepare(Test()).Preview!;
+        switch (problem)
+        {
+            case "log":
+                Directory.CreateDirectory(CostPath);
+                break;
+            case "damaged":
+                File.WriteAllText(CostPath, RealLine + "x\n");
+                break;
+            default:
+                Directory.CreateDirectory(LockPath);
+                break;
+        }
+
+        AiResult result = await layer.SendAsync(preview).WaitAsync(Wait);
+
+        Assert.Equal((AiRefusal)refusal, result.Refusal);
+        Assert.Equal(problem == "damaged" ? 2 : null, result.Detail?.Line);
+        Assert.Equal(problem == "lock" ? null : (AiRefusal)refusal, layer.Prepare(Test()).Refusal);
+        Assert.Equal(0, http.Requests);
+        Assert.Empty(logged);
+    }
+
+    // 1094 AC-9: while the request runs its highest cost waits in the lock file, on the disk before the request goes out.
+    [Fact]
+    public async Task Crash_HighestCostWaitsInTheLockFile()
+    {
+        long waiting = -1;
+        bool hasLog = false;
+        FakeHttpHandler http = new FakeHttpHandler((request, _) =>
+        {
+            waiting = new FileInfo(LockPath).Length;
+            hasLog = File.Exists(CostPath) && new FileInfo(CostPath).Length == 0;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError) { RequestMessage = request });
+        });
+
+        await SendTest(Layer(http));
+
+        Assert.Equal(EstimatedLine.Length, waiting);
+        Assert.True(hasLog);
+        Assert.Equal(FreeLine, File.ReadAllText(CostPath));
+        Assert.Equal(0, new FileInfo(LockPath).Length);
+    }
+
+    // 1094 AC-9: a line a crash left is added first, with its old date, unless the log already has that request.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Crash_WaitingLine_AddedOnce(bool alreadyLogged)
+    {
+        File.WriteAllText(LockPath, EstimatedLine);
+        if (alreadyLogged)
+        {
+            File.WriteAllText(CostPath, RealLine);
+        }
+
+        now = now.AddHours(1);
+        Assert.Null((await SendTest(Layer(Ok()))).Refusal);
+
+        Assert.Equal((alreadyLogged ? RealLine : EstimatedLine) + RealLine.Replace("T13:", "T14:"), File.ReadAllText(CostPath));
+        Assert.Equal(0, new FileInfo(LockPath).Length);
+    }
+
+    // 1094 AC-9: the waiting line counts for the budget of the request that adds it.
+    [Fact]
+    public async Task Crash_WaitingLine_Counts()
+    {
+        FakeHttpHandler http = Ok();
+        AiRequests layer = Layer(http);
+        Spend(5m - TestHighest);
+        AiPreview preview = layer.Prepare(Test()).Preview!;
+        File.WriteAllText(LockPath, EstimatedLine);
+
+        AiResult result = await layer.SendAsync(preview).WaitAsync(Wait);
+
+        Assert.Equal(AiRefusal.OverBudget, result.Refusal);
+        Assert.Equal(0, http.Requests);
+        Assert.EndsWith(EstimatedLine, File.ReadAllText(CostPath), StringComparison.Ordinal);
+    }
+
+    // 1094 AC-9: a waiting line that can't be added stops the request and keeps waiting.
+    [Fact]
+    public async Task Crash_WaitingLine_NotAdded_NothingSent()
+    {
+        FakeHttpHandler http = Ok();
+        AiRequests layer = Layer(http);
+        AiPreview preview = layer.Prepare(Test()).Preview!;
+        File.WriteAllText(LockPath, EstimatedLine);
+        Directory.CreateDirectory(CostPath);
+
+        Assert.Equal(AiRefusal.CostLogUnusable, (await layer.SendAsync(preview).WaitAsync(Wait)).Refusal);
+
+        Assert.Equal(0, http.Requests);
+        Assert.Equal(EstimatedLine, File.ReadAllText(LockPath));
+    }
+
+    // 1094 AC-9: what is no complete line was written before anything was sent, so it is no cost.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(40)]
+    public async Task Crash_IncompleteWaitingLine_Ignored(int length)
+    {
+        File.WriteAllText(LockPath, length == 0 ? EstimatedLine.TrimEnd('\n') : EstimatedLine[..length] + "\n");
+
+        Assert.Null((await SendTest(Layer(Ok()))).Refusal);
+
+        Assert.Equal(RealLine, File.ReadAllText(CostPath));
+        Assert.Equal(0, new FileInfo(LockPath).Length);
+    }
+
+    // 1094 AC-9: a log that stops being writable while the request runs loses neither the reply nor the cost.
+    [Fact]
+    public async Task Log_FailsAfterTheReply_ReplyStays_NextRequestAddsIt()
+    {
+        FakeHttpHandler http = new FakeHttpHandler((request, _) =>
+        {
+            File.Delete(CostPath);
+            Directory.CreateDirectory(CostPath);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                RequestMessage = request,
+                Content = new StringContent(ReplyJson("end_turn", TextBlock("OK")), Encoding.UTF8, "application/json"),
+            });
+        });
+
+        Assert.Equal("OK", (await SendTest(Layer(http))).Reply!.Text);
+        Assert.Equal(EstimatedLine, File.ReadAllText(LockPath));
+
+        Directory.Delete(CostPath);
+        now = now.AddMinutes(1);
+        await SendTest(Layer(Ok()));
+
+        Assert.Equal(EstimatedLine + RealLine.Replace("T13:25", "T13:26"), File.ReadAllText(CostPath));
+    }
+
+    // 1094 AC-10: while one request runs, a second one of the graph is refused, also from another layer on its folder, as
+    // another window has; another graph's goes out.
+    [Fact]
+    public async Task TwoAtOnce_SecondRefused_OtherGraphNot()
+    {
+        string other = Path.Combine(root, "Other");
+        Directory.CreateDirectory(other);
+        new SettingsStore(other).SaveAiEnabled(true);
+        TaskCompletionSource started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<HttpResponseMessage> answer =
+            new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        FakeHttpHandler held = new FakeHttpHandler((_, token) =>
+        {
+            started.TrySetResult();
+            return answer.Task.WaitAsync(token);
+        });
+        FakeHttpHandler http = Ok();
+        AiRequests window = Layer(http);
+        AiRequests elsewhere = new AiRequests(
+            new NoteStore(other), new SettingsStore(other), store, http, TimeSpan.FromMinutes(2), logged.Add, () => now);
+        AiRequests layer = Layer(held);
+
+        Task<AiResult> first = layer.SendAsync(layer.Prepare(Test()).Preview!);
+        await started.Task.WaitAsync(Wait);
+        AiResult same = await SendTest(layer);
+        AiResult second = await SendTest(window);
+        Assert.Equal((AiRefusal.Running, AiRefusal.Running), (same.Refusal, second.Refusal));
+        Assert.Equal(0, http.Requests);
+        Assert.NotNull((await SendTest(elsewhere)).Reply);
+
+        answer.SetResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        await first.WaitAsync(Wait);
+
+        Assert.Equal(1, held.Requests);
+        Assert.NotNull((await SendTest(window)).Reply);
+        Assert.Equal(FreeLine + RealLine, File.ReadAllText(CostPath));
+    }
+
+    // 1094 AC-2, AC-13: $5 without a stored budget, which reading doesn't write; on writes 5 once and keeps the user's.
+    [Fact]
+    public void Budget_DefaultAndTurningOn()
+    {
+        WriteAi(string.Empty);
+        string path = Path.Combine(root, "settings.json");
+        string before = File.ReadAllText(path);
+        SettingsStore settings = new SettingsStore(root);
+        Assert.Equal(5m, settings.ReadAiCosts().Budget);
+        Assert.NotNull(Layer(Ok()).Prepare(Test()).Preview);
+        Assert.Equal(before, File.ReadAllText(path));
+
+        settings.SaveAiEnabled(false);
+        Assert.DoesNotContain("budget", File.ReadAllText(path), StringComparison.Ordinal);
+        settings.SaveAiEnabled(true);
+        Assert.Matches("\"budget\":\\s*5\\b", File.ReadAllText(path));
+
+        settings.SaveAiBudget(12.34m);
+        settings.SaveAiEnabled(false);
+        settings.SaveAiEnabled(true);
+        settings.SaveAiModel(AiModels.Opus);
+        Assert.Equal(12.34m, settings.ReadAiCosts().Budget);
+        Assert.Throws<ArgumentOutOfRangeException>(() => settings.SaveAiBudget(0.001m));
+    }
+
+    // 1094 AC-13: with $0 every request that could cost something is refused.
+    [Fact]
+    public void Budget_Zero_Refuses()
+    {
+        new SettingsStore(root).SaveAiBudget(0m);
+
+        Assert.Equal(AiRefusal.OverBudget, Layer(Ok()).Prepare(Test()).Refusal);
+    }
+
+    // 1094 AC-14: only prices that differ are stored; going back removes them.
+    [Fact]
+    public void Prices_StoresOnlyWhatDiffers()
+    {
+        SettingsStore settings = new SettingsStore(root);
+        Assert.Equal([2m, 10m, 4m, 20m, 0.10m, 0.50m, 0.50m, 2.50m], settings.ReadAiCosts().Amounts.Select(a => a!.Value));
+
+        settings.SaveAiPrices(AiPriceList.Of([2m, 10m, 4m, 21.5m, 0.10m, 0.50m, 0.50m, 2.50m]));
+
+        using (JsonDocument json = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "settings.json"))))
+        {
+            JsonProperty row = Assert.Single(json.RootElement.GetProperty("ai").GetProperty("prices").EnumerateObject());
+            JsonProperty price = Assert.Single(row.Value.EnumerateObject());
+            Assert.Equal(("claude-opus-5-6", "output", 21.5m), (row.Name, price.Name, price.Value.GetDecimal()));
+        }
+
+        Assert.Equal(21.5m, settings.ReadAiCosts().Prices!.Rows[1].Output);
+        settings.SaveAiPrices(new AiPriceList(AiPriceList.Defaults));
+        Assert.DoesNotContain("prices", File.ReadAllText(Path.Combine(root, "settings.json")), StringComparison.Ordinal);
+    }
+
+    // 1094 AC-15: a stored amount that is not valid refuses, before and after the preview, and no default stands in.
+    [Theory]
+    [InlineData("\"budget\":\"5\"", AiRefusal.BudgetInvalid)]
+    [InlineData("\"budget\":null", AiRefusal.BudgetInvalid)]
+    [InlineData("\"budget\":-1", AiRefusal.BudgetInvalid)]
+    [InlineData("\"budget\":5.001", AiRefusal.BudgetInvalid)]
+    [InlineData("\"budget\":10000.01", AiRefusal.BudgetInvalid)]
+    [InlineData("\"budget\":1e99", AiRefusal.BudgetInvalid)]
+    [InlineData("\"prices\":5", AiRefusal.PriceInvalid)]
+    [InlineData("\"prices\":null", AiRefusal.PriceInvalid)]
+    [InlineData("\"prices\":{\"claude-opus-5-6\":4}", AiRefusal.PriceInvalid)]
+    [InlineData("\"prices\":{\"claude-opus-5-6\":{\"input\":0}}", AiRefusal.PriceInvalid)]
+    [InlineData("\"prices\":{\"claude-opus-5-6\":{\"output\":1000.01}}", AiRefusal.PriceInvalid)]
+    [InlineData("\"prices\":{\"claude-opus-5-6\":{\"output\":0.00001}}", AiRefusal.PriceInvalid)]
+    [InlineData("\"prices\":{\"claude-opus-5-6\":{\"output\":\"20\"}}", AiRefusal.PriceInvalid)]
+    [InlineData("\"prices\":{\"gone\":4}", null)]
+    public async Task StoredAmount_Invalid_Refused(string stored, object? refusal)
+    {
+        FakeHttpHandler http = Ok();
+        AiRequests layer = Layer(http);
+        AiPreview preview = layer.Prepare(Test()).Preview!;
+        WriteAi("," + stored);
+
+        Assert.Equal((AiRefusal?)refusal, layer.Prepare(Test()).Refusal);
+        Assert.Equal((AiRefusal?)refusal, (await layer.SendAsync(preview).WaitAsync(Wait)).Refusal);
+
+        Assert.Equal(refusal is null ? 1 : 0, http.Requests);
     }
 
     private async Task AssertFails(FakeHttpHandler http, AiFailure failure, TimeSpan? timeout = null)

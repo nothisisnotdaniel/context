@@ -4936,6 +4936,49 @@ ul.search-pop-hits mark {
     margin-top: 8px;
 }
 
+/* Job 1094: the AI budget and the prices: each row's name takes the free space, so the fields line up at the right and
+   wrap below it in a narrow window. */
+.ai-budget-entry,
+.ai-price-row,
+.ai-price-fields {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.ai-price-row .ai-price-name {
+    flex: 1 1 200px;
+    min-width: 0;
+}
+
+.ai-budget-entry .ai-budget,
+.ai-price-row .ai-price {
+    width: 96px;
+}
+
+.ai-budget-entry .ai-budget-save,
+.settings-panel .ai-price-save {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    flex: none;
+}
+
+.settings-panel .ai-price-save {
+    margin-bottom: 8px;
+}
+
+/* The two fields of a row move below its name as a pair. */
+.ai-price-row .ai-price-fields {
+    margin-bottom: 0;
+}
+
+.ai-price-row .ai-price[aria-invalid="true"] {
+    border-color: var(--red);
+}
+
 .pro-locked-hint {
     display: flex;
     gap: 8px;

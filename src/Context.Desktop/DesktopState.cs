@@ -3238,15 +3238,21 @@ internal sealed class DesktopState
 
     /// <summary>
     /// The AI section of Settings (job 1087), off the calling thread like <see cref="DevOpsSettings"/>: the graph's
-    /// switch and model, and whether a key is stored (never the key). Never throws.
+    /// switch and model, its budget, prices and this month's costs (job 1094), and whether a key is stored (never the
+    /// key). Never throws.
     /// </summary>
     public Task<AiSettingView> AiSettings() => Task.Run(() =>
     {
         bool unreadable = false;
         (bool Enabled, AiModel Model) setting = (false, AiModels.Default);
+        AiCostSetting? costs = null;
+        AiMonth? month = null;
         try
         {
-            setting = new SettingsStore(notes.Root).ReadAi();
+            SettingsStore settings = new SettingsStore(notes.Root);
+            setting = settings.ReadAi();
+            costs = settings.ReadAiCosts();
+            month = new AiCosts(notes.Root).Month(utcNow());
         }
         catch (Exception)
         {
@@ -3273,7 +3279,7 @@ internal sealed class DesktopState
             keyState = AiKeyState.Unreadable;
         }
 
-        return new AiSettingView(setting.Enabled, setting.Model, keyState, unreadable);
+        return new AiSettingView(setting.Enabled, setting.Model, keyState, unreadable, costs, month);
     });
 
     /// <summary>The one Context Pro gate (job 367); the actions write its store and clears its cache.</summary>
@@ -3695,13 +3701,17 @@ internal enum AiKeyState
 }
 
 /// <summary>
-/// The AI section of Settings (job 1087): the graph's switch and model and the key's state;
-/// <see cref="SettingsUnreadable"/> when <c>settings.json</c> could not be read.
+/// The AI section of Settings (job 1087): the graph's switch and model, the key's state, and (job 1094) the budget and
+/// prices and this month's costs, both <c>null</c> with <see cref="SettingsUnreadable"/>, when <c>settings.json</c>
+/// could not be read.
 /// </summary>
 internal sealed record AiSettingView
 {
-    public AiSettingView(bool enabled, AiModel model, AiKeyState key, bool settingsUnreadable)
+    public AiSettingView(
+        bool enabled, AiModel model, AiKeyState key, bool settingsUnreadable, AiCostSetting? costs, AiMonth? month)
     {
+        Costs = costs;
+        Month = month;
         Enabled = enabled;
         Model = model;
         Key = key;
@@ -3715,6 +3725,10 @@ internal sealed record AiSettingView
     public AiKeyState Key { get; }
 
     public bool SettingsUnreadable { get; }
+
+    public AiCostSetting? Costs { get; }
+
+    public AiMonth? Month { get; }
 }
 
 /// <summary>

@@ -13,7 +13,8 @@ Every regular file under the data folder's real path, dot folders included (`.at
 (`GraphBackup.IsExcluded`, names compared ignoring case):
 
 - in the root: `calendar-link.txt` and `calendar-link.ics` (the link is a bearer secret), `context.db` and
-  `context.db-*` (made again), `graphs.json`, `.todos.lock`, and the folders `.desktop/`, `.logs/` and `.tmp/`;
+  `context.db-*` (made again), `graphs.json`, `.todos.lock`, `.ai-costs.lock` (job 1094; the cost log
+  `ai-costs.jsonl` itself goes in), and the folders `.desktop/`, `.logs/` and `.tmp/`;
 - `.migrations/todo-logseq-backup/`: old plain note copies. The marker files in `.migrations/` go in; without them a
   restored graph would convert its checkboxes again;
 - at any level: names that start with `.` and end with `.tmp`, `.tmp.md` or `.reserved` (files of a write in flight,

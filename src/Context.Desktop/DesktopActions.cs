@@ -645,6 +645,11 @@ internal sealed class DesktopActions
     public const string AiKeyRemovedText = "Claude API key removed.";
     public const string AiNoKeyText = "No Claude API key was stored.";
     public const string AiKeyNotRemovedText = "Can't remove the key from the key store.";
+    public const string AiBudgetRefusedText =
+        "The AI budget is an amount from $0 to $10000 with at most 2 decimals. Nothing was saved.";
+    public const string AiPricesSavedText = "AI prices saved. They count from the next request on.";
+    public const string AiPricesRefusedText =
+        "Each AI price is more than $0 and at most $1000, with at most 4 decimals. Nothing was saved.";
 
     /// <summary>The longest Azure DevOps token that is stored (job 992).</summary>
     public const int MaxDevOpsTokenLength = 256;
@@ -3783,6 +3788,53 @@ internal sealed class DesktopActions
     /// </summary>
     public Task<ActionResult> SetAiModel(AiModel model) =>
         Run(() => SaveSetting(() => settings.SaveAiModel(model), AiModelText(model)), refresh: false);
+
+    /// <summary>The accent result of <see cref="SetAiBudget"/>.</summary>
+    public static string AiBudgetText(decimal budget) =>
+        $"AI budget of this graph: ${budget.ToString("0.00", CultureInfo.InvariantCulture)} a month.";
+
+    /// <summary>
+    /// Stores the monthly AI budget of this graph (job 1094, <c>ai.budget</c>, every other property kept) as typed, with
+    /// <c>.</c> or <c>,</c> as the decimal sign. Done with <see cref="AiBudgetText"/>; what is no valid amount is Refused
+    /// with <see cref="AiBudgetRefusedText"/>; settings errors as in <see cref="SetFetchTitles"/>.
+    /// </summary>
+    public Task<ActionResult> SetAiBudget(string typed) => Run(() => SetAiBudgetNow(typed), refresh: false);
+
+    private ActionResult SetAiBudgetNow(string typed) =>
+        AiCostSetting.ParseAmount(typed, AiCostSetting.MaxBudgetDecimals) is { } budget && AiCostSetting.IsBudget(budget)
+            ? SaveSetting(() => settings.SaveAiBudget(budget), AiBudgetText(budget))
+            : Refused(ActionReason.Invalid, AiBudgetRefusedText);
+
+    /// <summary>
+    /// Stores the AI prices of this graph (job 1094, <c>ai.prices</c>, every other property kept) as typed: the input,
+    /// then the output price of each row of <see cref="AiPriceList.Defaults"/>. All or none: one that is not valid is
+    /// Refused with <see cref="AiPricesRefusedText"/>. Done with <see cref="AiPricesSavedText"/>; settings errors as in
+    /// <see cref="SetFetchTitles"/>.
+    /// </summary>
+    public Task<ActionResult> SetAiPrices(IReadOnlyList<string> typed) =>
+        Run(() => SetAiPricesNow(typed), refresh: false);
+
+    /// <summary>The price typed into a field, <c>null</c> when it is no valid one.</summary>
+    public static decimal? ParseAiPrice(string typed) =>
+        AiCostSetting.ParseAmount(typed, AiPriceList.MaxDecimals) is { } price && AiPriceList.IsPrice(price)
+            ? price
+            : null;
+
+    private ActionResult SetAiPricesNow(IReadOnlyList<string> typed)
+    {
+        List<decimal> amounts = [];
+        foreach (string text in typed)
+        {
+            if (ParseAiPrice(text) is not { } price)
+            {
+                return Refused(ActionReason.Invalid, AiPricesRefusedText);
+            }
+
+            amounts.Add(price);
+        }
+
+        return SaveSetting(() => settings.SaveAiPrices(AiPriceList.Of(amounts)), AiPricesSavedText);
+    }
 
     /// <summary>
     /// Stores the Claude API key in the key store (job 1087, replacing an earlier one). What
