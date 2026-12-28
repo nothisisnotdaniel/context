@@ -61,17 +61,17 @@ public sealed partial class ReleaseWorkflowTests
     // 521 AC-5: the macOS upload, retried by gh-retry.sh.
     private const string MacUploadCommand = "sh .github/scripts/gh-retry.sh release upload \"$TAG\" --clobber \"$@\"";
 
-    // The two zips of every release, then for a prerelease (800 AC-3) each architecture's update package and feed.
+    // The two zips, then each architecture's update package and feed (800 AC-3; 1099 AC-4 for a proper release).
     private static readonly string[] MacUploadLines =
     [
         "set -- \"Context-$VERSION-osx-arm64.zip\" \"Context-$VERSION-osx-x64.zip\"",
         "case \"$VERSION\" in",
-        "*-*)",
-        "for RID in osx-arm64 osx-x64; do",
-        "set -- \"$@\" \"updates/$RID/Context-$RID-$VERSION-develop-$RID-full.nupkg\" \"updates/$RID/releases.develop-$RID.json\"",
-        "done",
-        ";;",
+        "*-*) ID=\"Context\" CHANNEL=\"develop\" ;;",
+        "*) ID=\"Context-stable\" CHANNEL=\"stable\" ;;",
         "esac",
+        "for RID in osx-arm64 osx-x64; do",
+        "set -- \"$@\" \"updates/$RID/$ID-$RID-$VERSION-$CHANNEL-$RID-full.nupkg\" \"updates/$RID/releases.$CHANNEL-$RID.json\"",
+        "done",
         MacUploadCommand,
     ];
 
@@ -531,7 +531,11 @@ public sealed partial class ReleaseWorkflowTests
             "Context-<rid>-<version>-develop-<rid>-full.nupkg",
             "releases.develop-<rid>.json",
             ".github/scripts/macos-update-pack.sh",
-            "On macOS only develop prereleases update themselves",
+            // 1099 AC-4, AC-6: proper releases have them too, with their own id, channel and feed address.
+            "Context-stable-<rid>-<version>-stable-<rid>-full.nupkg",
+            "releases.stable-<rid>.json",
+            "On macOS develop prereleases and proper releases update themselves",
+            "reads its feed and package from releases/latest/download",
             "vpk runs only in steps without a secret or a token",
             // 146 AC-11: the switch, every secret by name, the scripts, the entitlements file and the trust model.
             "the macOS app can be signed and notarized, the Windows build is unsigned, and the updater checks no signature",
@@ -579,6 +583,10 @@ public sealed partial class ReleaseWorkflowTests
             "only fully uploaded assets",
         ];
         Assert.All(expected, text => Assert.Contains(text, flat, StringComparison.Ordinal));
+        // 1099: a proper macOS release updates itself now.
+        Assert.DoesNotContain("only develop prereleases update themselves", flat, StringComparison.Ordinal);
+        Assert.DoesNotContain("never updates itself", flat.Replace(
+            "The portable copy never updates itself", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.DoesNotContain("there is no desktop build", flat, StringComparison.Ordinal);
         Assert.DoesNotContain("A pushed version tag", flat, StringComparison.Ordinal);
         Assert.DoesNotContain("three triggers", workflow, StringComparison.Ordinal);
@@ -1652,7 +1660,21 @@ public sealed partial class ReleaseWorkflowTests
     [InlineData(".github/scripts/macos-update-pack.sh")]
     [InlineData("`Context-<rid>-<version>-develop-<rid>-full.nupkg`")]
     [InlineData("`releases.develop-<rid>.json`")]
-    [InlineData("needs one last manual download")]
+    // 1099 AC-3, AC-10: only these two kinds of copy need it.
+    [InlineData("a copy that holds no updater needs one last manual download")]
+    [InlineData("Only two kinds of copy hold none: a release copy from before job 1099, and a develop copy from before develop builds updated themselves (#800).")]
+    // 1099 AC-10: who updates to what, the two ids and why, the release feed and why, the trust model.
+    [InlineData("a `Context.app` from a zip updates itself")]
+    [InlineData("A develop copy follows only develop builds, a release copy only proper releases.")]
+    [InlineData("Changing between develop and release builds takes a manual download.")]
+    [InlineData("package id `Context-<rid>` and channel `develop-<rid>`")]
+    [InlineData("package id `Context-stable-<rid>` and channel `stable-<rid>`")]
+    [InlineData("installs the highest version there without looking at the channel")]
+    [InlineData("`Context-stable-<rid>-<version>-stable-<rid>-full.nupkg`")]
+    [InlineData("`releases.stable-<rid>.json`")]
+    [InlineData("`https://github.com/nothisisnotdaniel/context/releases/latest/download/`")]
+    [InlineData("reads only the 10 newest releases")]
+    [InlineData("since job 1099 a release copy as well")]
     [InlineData("macOS may ask again for permissions after an update")]
     [InlineData("the Keychain, screen recording and changing other apps")]
     [InlineData("can run code on every installed copy, on Windows and on macOS")]
@@ -1660,7 +1682,6 @@ public sealed partial class ReleaseWorkflowTests
     [InlineData("it replaces the app that is still open")]
     [InlineData("So Context never starts it while it is open")]
     [InlineData("the next start puts the downloaded build in place and reopens Context once")]
-    [InlineData("A proper macOS release never updates itself")]
     [InlineData("`-p:ContextTestUpdateFeed=<folder>`")]
     public void ClaudeMd_DescribesTheReleaseFlow(string expected)
     {
@@ -1672,6 +1693,9 @@ public sealed partial class ReleaseWorkflowTests
         string entry = Regex.Replace(release[start..(end < 0 ? release.Length : end)], @"\s+", " ");
 
         Assert.Contains(expected, entry, StringComparison.Ordinal);
+        // 1099: the old rule is gone.
+        Assert.DoesNotContain("A proper macOS release never updates itself", entry, StringComparison.Ordinal);
+        Assert.DoesNotContain("On macOS only develop copies update", entry, StringComparison.Ordinal);
         Assert.DoesNotContain("the only workflow", text, StringComparison.Ordinal);
         Assert.DoesNotContain("there is no desktop build", text, StringComparison.Ordinal);
         Assert.DoesNotContain("console app only", text, StringComparison.Ordinal);
@@ -2350,6 +2374,10 @@ public sealed partial class ReleaseWorkflowTests
     [InlineData("1.2.3", "asset 8")]
     [InlineData("1.2.3", "asset 9")]
     [InlineData("1.2.3", "asset 10")]
+    [InlineData("1.2.3", "asset 11")]
+    [InlineData("1.2.3", "asset 12")]
+    [InlineData("1.2.3", "asset 13")]
+    [InlineData("1.2.3", "asset 14")]
     [InlineData("1.2.4-develop.7", "asset 0")]
     [InlineData("1.2.4-develop.7", "asset 1")]
     [InlineData("1.2.4-develop.7", "asset 2")]
@@ -2367,6 +2395,8 @@ public sealed partial class ReleaseWorkflowTests
     [InlineData("1.2.4-develop.7", "asset 14")]
     [InlineData("1.2.3", "other channel")]
     [InlineData("1.2.4-develop.7", "other channel")]
+    [InlineData("1.2.3", "other macOS channel")]
+    [InlineData("1.2.4-develop.7", "other macOS channel")]
     [InlineData("1.2.3", "other version")]
     [InlineData("1.2.3", "longer names only")]
     public async Task PublishStep_RefusesAnythingButACompleteDraft(string version, string situation)
@@ -2414,6 +2444,14 @@ public sealed partial class ReleaseWorkflowTests
                     [
                         .. assets.Take(8),
                         .. PublishAssets(version.Contains('-', StringComparison.Ordinal) ? "1.2.4" : "1.2.3-develop.1").Skip(8),
+                    ];
+                    break;
+                case "other macOS channel":
+                    // 1099 AC-7: everything but the macOS update files, which are the other kind of version's.
+                    assets =
+                    [
+                        .. assets.Take(11),
+                        .. PublishAssets(version.Contains('-', StringComparison.Ordinal) ? "1.2.4" : "1.2.3-develop.1").Skip(11),
                     ];
                     break;
                 case "other version":
@@ -3318,8 +3356,8 @@ public sealed partial class ReleaseWorkflowTests
             {
                 string app = "app/" + rid + "/Context.app";
                 string macos = app + "/Contents/MacOS/";
-                // 800 AC-7: a prerelease bundle holds the updater before it is signed; its link is no regular file.
-                string updater = version.Contains('-', StringComparison.Ordinal) ? macos + "UpdateMac " : string.Empty;
+                // 800 AC-7, 1099 AC-4: the bundle holds the updater before it is signed; its link is no regular file.
+                string updater = macos + "UpdateMac ";
                 string sign = "codesign --force --timestamp --options runtime --entitlements"
                     + " .github/scripts/macos-entitlements.plist -s " + SigningIdentity + " ";
                 expected.AddRange(
@@ -3590,21 +3628,23 @@ public sealed partial class ReleaseWorkflowTests
         Assert.DoesNotContain("||", Scalar(steps[^1]["run"]), StringComparison.Ordinal);
     }
 
-    // 800 AC-2, AC-5, AC-7: for a prerelease the three steps, run one after another as the job does, call vpk once per
+    // 800 AC-2, AC-5, AC-7, 1099 AC-4, AC-5: for both kinds of version the three steps, run one after another as the job does, call vpk once per
     // architecture before the signing (for the updater's files) and once after it (for the package), each time with
     // that architecture's own id, runtime and channel. The package comes from the signed bundle without the updater's
     // files, which vpk adds itself; the zipped bundle holds them. Only the package and the feed are kept.
     [Theory]
-    [InlineData(AdHocStep)]
-    [InlineData(SigningStep)]
-    public async Task MacUpdateSteps_PackEachArchitectureWithItsOwnIdAndChannel(string bundleStep)
+    [InlineData(AdHocStep, "1.2.4-develop.7", "Context-", "develop-")]
+    [InlineData(SigningStep, "1.2.4-develop.7", "Context-", "develop-")]
+    [InlineData(AdHocStep, "1.2.3", "Context-stable-", "stable-")]
+    [InlineData(SigningStep, "1.2.3", "Context-stable-", "stable-")]
+    public async Task MacUpdateSteps_PackEachArchitectureWithItsOwnIdAndChannel(
+        string bundleStep, string version, string id, string channel)
     {
         if (OperatingSystem.IsWindows())
         {
             return;
         }
 
-        const string Version = "1.2.4-develop.7";
         const string PlainFiles =
             "./Info.plist ./MacOS/Assets/Context.icns ./MacOS/Context.Desktop ./MacOS/Context.Desktop.dll"
             + " ./MacOS/wwwroot/editor/editor.js ./MacOS/wwwroot/index.html ./Resources/Context.icns ";
@@ -3612,7 +3652,7 @@ public sealed partial class ReleaseWorkflowTests
         string folder = NewTempFolder();
         try
         {
-            ScriptResult parts = await RunSigningStep(folder, Version, step: MacPartsStep);
+            ScriptResult parts = await RunSigningStep(folder, version, step: MacPartsStep);
 
             Assert.True(parts.Code == 0, "exit " + parts.Code + ": " + parts.Err);
             List<string> expected = [];
@@ -3620,9 +3660,9 @@ public sealed partial class ReleaseWorkflowTests
             {
                 expected.AddRange(
                 [
-                    VpkCall(rid, Version, Work + "app/Context.app", Work + "out"),
+                    VpkCall(id + rid, channel + rid, version, rid, Work + "app/Context.app", Work + "out"),
                     "bundle " + PlainFiles,
-                    "ditto -x -k " + Work + "out/Context-" + rid + "-develop-" + rid + "-Portable.zip " + Work + "portable",
+                    "ditto -x -k " + Work + "out/" + id + rid + "-" + channel + rid + "-Portable.zip " + Work + "portable",
                 ]);
                 Assert.Equal(
                     ["Contents/MacOS/UpdateMac", "Contents/MacOS/sq.version", "Contents/Resources/sq.version"],
@@ -3632,14 +3672,14 @@ public sealed partial class ReleaseWorkflowTests
             Assert.Equal(expected, MacLog(folder));
             Assert.Empty(Entries(Path.Combine(folder, "runner-temp")));
 
-            ScriptResult bundle = await RunSigningStep(folder, Version, step: bundleStep);
+            ScriptResult bundle = await RunSigningStep(folder, version, step: bundleStep);
 
             Assert.True(bundle.Code == 0, "exit " + bundle.Code + ": " + bundle.Err);
             foreach (string rid in new[] { "osx-arm64", "osx-x64" })
             {
                 string contents = Path.Combine(folder, "app", rid, "Context.app", "Contents");
-                Assert.Equal("updater of Context-" + rid, File.ReadAllText(Path.Combine(contents, "MacOS", "UpdateMac")));
-                Assert.Equal("version of Context-" + rid, File.ReadAllText(Path.Combine(contents, "Resources", "sq.version")));
+                Assert.Equal("updater of " + id + rid, File.ReadAllText(Path.Combine(contents, "MacOS", "UpdateMac")));
+                Assert.Equal("version of " + id + rid, File.ReadAllText(Path.Combine(contents, "Resources", "sq.version")));
                 Assert.Equal("../Resources/sq.version", new FileInfo(Path.Combine(contents, "MacOS", "sq.version")).LinkTarget);
                 // What codesign would leave: shows below that the package is made from this bundle.
                 Directory.CreateDirectory(Path.Combine(contents, "_CodeSignature"));
@@ -3647,13 +3687,13 @@ public sealed partial class ReleaseWorkflowTests
             }
 
             int before = MacLog(folder).Count;
-            ScriptResult pack = await RunSigningStep(folder, Version, step: MacPackStep);
+            ScriptResult pack = await RunSigningStep(folder, version, step: MacPackStep);
 
             Assert.True(pack.Code == 0, "exit " + pack.Code + ": " + pack.Err);
             Assert.Equal(
                 new[] { "osx-arm64", "osx-x64" }.SelectMany(rid => new[]
                 {
-                    VpkCall(rid, Version, Work + "Context.app", Work + "out"),
+                    VpkCall(id + rid, channel + rid, version, rid, Work + "Context.app", Work + "out"),
                     "bundle " + PlainFiles + "./_CodeSignature/CodeResources ",
                 }),
                 MacLog(folder).Skip(before));
@@ -3661,12 +3701,12 @@ public sealed partial class ReleaseWorkflowTests
             foreach (string rid in new[] { "osx-arm64", "osx-x64" })
             {
                 string updates = Path.Combine(folder, "updates", rid);
-                string package = "Context-" + rid + "-" + Version + "-develop-" + rid + "-full.nupkg";
-                string feed = "releases.develop-" + rid + ".json";
+                string package = id + rid + "-" + version + "-" + channel + rid + "-full.nupkg";
+                string feed = "releases." + channel + rid + ".json";
                 Assert.Equal([package, feed], Entries(updates));
                 Assert.Equal(
-                    "package Context-" + rid + " of signed " + rid, File.ReadAllText(Path.Combine(updates, package)));
-                Assert.Equal("feed develop-" + rid, File.ReadAllText(Path.Combine(updates, feed)));
+                    "package " + id + rid + " of signed " + rid, File.ReadAllText(Path.Combine(updates, package)));
+                Assert.Equal("feed " + channel + rid, File.ReadAllText(Path.Combine(updates, feed)));
                 // The bundle that was zipped keeps its updater files.
                 Assert.True(File.Exists(Path.Combine(folder, "app", rid, "Context.app", "Contents", "MacOS", "UpdateMac")));
             }
@@ -3677,46 +3717,84 @@ public sealed partial class ReleaseWorkflowTests
         }
     }
 
-    // 800 AC-6: for a proper release no vpk is installed or called, and no updater file, package or feed is made.
+    // 1099 AC-1, AC-4: the update files of a proper release and of a develop build share no name: no package id (the
+    // updater keeps downloads in one folder per id), no channel, no package and no feed, for any architecture, so
+    // neither kind of copy ever sees the other's builds.
     [Fact]
-    public async Task MacUpdateSteps_DoNothingForAProperRelease()
+    public async Task MacUpdateFiles_OfAReleaseAndADevelopBuild_ShareNoName()
     {
         if (OperatingSystem.IsWindows())
         {
             return;
         }
 
-        string folder = NewTempFolder();
-        try
+        Dictionary<string, List<string>> names = [];
+        foreach (string version in new[] { "1.2.3", "1.2.4-develop.7" })
         {
-            foreach (string step in new[] { MacPartsStep, AdHocStep, MacPackStep })
+            string folder = NewTempFolder();
+            string upload = NewTempFolder();
+            try
             {
-                ScriptResult result = await RunSigningStep(folder, "1.2.3", step: step);
-                Assert.True(result.Code == 0, step + " exit " + result.Code + ": " + result.Err);
-            }
+                foreach (string step in new[] { MacPartsStep, AdHocStep, MacPackStep })
+                {
+                    ScriptResult result = await RunSigningStep(folder, version, step: step);
+                    Assert.True(result.Code == 0, step + " exit " + result.Code + ": " + result.Err);
+                }
 
-            Assert.DoesNotContain(StubLog(folder), line => line.StartsWith("vpk", StringComparison.Ordinal));
-            Assert.False(Directory.Exists(Path.Combine(folder, "updater")));
-            Assert.False(Directory.Exists(Path.Combine(folder, "updates")));
-            foreach (string rid in new[] { "osx-arm64", "osx-x64" })
+                List<string> calls =
+                    [.. StubLog(folder).Where(line => line.StartsWith("vpk pack ", StringComparison.Ordinal))];
+                Assert.Equal(4, calls.Count);
+                List<string> made = [.. RelativeFiles(Path.Combine(folder, "updates"))];
+                Assert.Equal(4, made.Count);
+
+                // What is packed is exactly what is uploaded.
+                ScriptResult uploaded = await RunStep(upload, JobScript("desktop-macos", "Upload"), version);
+                Assert.True(uploaded.Code == 0, "exit " + uploaded.Code + ": " + uploaded.Err);
+                Assert.Equal(
+                    made.Select(name => "updates/" + name).Order(StringComparer.Ordinal),
+                    Assert.Single(StubLog(upload)).Split(' ')
+                        .Where(word => word.StartsWith("updates/", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+
+                List<string> found = [.. made.Select(name => name[(name.LastIndexOf('/') + 1)..])];
+                foreach (string option in new[] { "--packId", "--channel" })
+                {
+                    List<string> values =
+                        [.. calls.Select(call => Regex.Match(call, option + @" (\S+)").Groups[1].Value).Distinct()];
+                    Assert.Equal(2, values.Count);
+                    found.AddRange(values);
+                }
+
+                Assert.Equal(8, found.Distinct().Count());
+                names[version] = found;
+            }
+            finally
             {
-                Assert.DoesNotContain(
-                    RelativeFiles(Path.Combine(folder, "app", rid)),
-                    file => file.Contains("UpdateMac", StringComparison.Ordinal) || file.Contains("sq.version", StringComparison.Ordinal));
+                Directory.Delete(folder, recursive: true);
+                Directory.Delete(upload, recursive: true);
             }
         }
-        finally
-        {
-            Directory.Delete(folder, recursive: true);
-        }
+
+        Assert.Empty(names["1.2.3"].Intersect(names["1.2.4-develop.7"], StringComparer.OrdinalIgnoreCase));
+        Assert.DoesNotContain(names["1.2.3"], name => name.Contains("develop", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(names["1.2.4-develop.7"], name => name.Contains("stable", StringComparison.OrdinalIgnoreCase));
     }
 
-    // 800 AC-3, AC-5, AC-6: the exact upload call: the two zips, and for a prerelease the four update files, none of
-    // them with a name of the Windows app's files.
+    // 800 AC-3, AC-5, 1099 AC-2, AC-4, AC-5: the exact upload call: the two zips and the four update files of this kind
+    // of version, none of them with a name of the Windows app's files.
     [Theory]
-    [InlineData("1.2.3")]
-    [InlineData("1.2.4-develop.7")]
-    public async Task MacUpload_AddsTheUpdateFilesOnlyForAPrerelease(string version)
+    [InlineData(
+        "1.2.3",
+        " updates/osx-arm64/Context-stable-osx-arm64-1.2.3-stable-osx-arm64-full.nupkg"
+            + " updates/osx-arm64/releases.stable-osx-arm64.json"
+            + " updates/osx-x64/Context-stable-osx-x64-1.2.3-stable-osx-x64-full.nupkg"
+            + " updates/osx-x64/releases.stable-osx-x64.json")]
+    [InlineData(
+        "1.2.4-develop.7",
+        " updates/osx-arm64/Context-osx-arm64-1.2.4-develop.7-develop-osx-arm64-full.nupkg"
+            + " updates/osx-arm64/releases.develop-osx-arm64.json"
+            + " updates/osx-x64/Context-osx-x64-1.2.4-develop.7-develop-osx-x64-full.nupkg"
+            + " updates/osx-x64/releases.develop-osx-x64.json")]
+    public async Task MacUpload_AddsTheUpdateFilesOfItsKindOfVersion(string version, string updates)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -3730,15 +3808,7 @@ public sealed partial class ReleaseWorkflowTests
 
             Assert.True(result.Code == 0, "exit " + result.Code + ": " + result.Err);
             string expected = "gh [token] release upload v" + version + " --clobber Context-" + version + "-osx-arm64.zip Context-"
-                + version + "-osx-x64.zip";
-            if (version.Contains('-', StringComparison.Ordinal))
-            {
-                expected += " updates/osx-arm64/Context-osx-arm64-" + version + "-develop-osx-arm64-full.nupkg"
-                    + " updates/osx-arm64/releases.develop-osx-arm64.json"
-                    + " updates/osx-x64/Context-osx-x64-" + version + "-develop-osx-x64-full.nupkg"
-                    + " updates/osx-x64/releases.develop-osx-x64.json";
-            }
-
+                + version + "-osx-x64.zip" + updates;
             Assert.Equal([expected], StubLog(folder));
             Assert.DoesNotContain("ContextDesktop-", expected, StringComparison.Ordinal);
         }
@@ -3748,12 +3818,12 @@ public sealed partial class ReleaseWorkflowTests
         }
     }
 
-    // 800 AC-6, AC-8: vpk is installed for a prerelease only, at the Velopack package's exact version (the Windows
-    // step, which WindowsJob_InstallsVpkAtTheVelopackPackageVersion compares with the project, has the same one).
+    // 800 AC-8, 1099 AC-8: vpk is installed for both kinds of version, at the Velopack package's exact version (the
+    // Windows step, which WindowsJob_InstallsVpkAtTheVelopackPackageVersion compares with the project, has the same one).
     [Theory]
-    [InlineData("1.2.3", false)]
-    [InlineData("1.2.4-develop.7", true)]
-    public async Task MacJob_InstallsTheSameVpkAsWindows_ForAPrereleaseOnly(string version, bool installs)
+    [InlineData("1.2.3")]
+    [InlineData("1.2.4-develop.7")]
+    public async Task MacJob_InstallsTheSameVpkAsWindows(string version)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -3771,8 +3841,7 @@ public sealed partial class ReleaseWorkflowTests
             ScriptResult result = await RunStep(folder, JobScript("desktop-macos", MacVpkStep), version);
 
             Assert.True(result.Code == 0, "exit " + result.Code + ": " + result.Err);
-            string windows = Assert.Single(Lines(JobScript("desktop-windows", "Install vpk")));
-            Assert.Equal(installs ? [windows] : [], StubLog(folder));
+            Assert.Equal([Assert.Single(Lines(JobScript("desktop-windows", "Install vpk")))], StubLog(folder));
         }
         finally
         {
@@ -3801,28 +3870,36 @@ public sealed partial class ReleaseWorkflowTests
     // 800 AC-8: a failing vpk or ditto, or a vpk that leaves out a file, fails its step (so Upload never runs) and
     // leaves nothing for that architecture.
     [Theory]
-    [InlineData(MacPartsStep, "vpk pack*", 0, "", "")]
-    [InlineData(MacPartsStep, "vpk pack*", 1, "", "osx-arm64")]
-    [InlineData(MacPartsStep, "ditto -x*", 0, "", "")]
-    [InlineData(MacPartsStep, "", 0, "*-Portable.zip", "")]
-    [InlineData(MacPackStep, "vpk pack*", 0, "", "")]
-    [InlineData(MacPackStep, "vpk pack*", 1, "", "osx-arm64")]
-    [InlineData(MacPackStep, "", 0, "*-full.nupkg", "")]
-    [InlineData(MacPackStep, "", 0, "releases.*.json", "")]
-    public async Task MacUpdateSteps_FailClosed(string step, string fail, int skip, string omit, string done)
+    [InlineData("1.2.4-develop.7", MacPartsStep, "vpk pack*", 0, "", "")]
+    [InlineData("1.2.4-develop.7", MacPartsStep, "vpk pack*", 1, "", "osx-arm64")]
+    [InlineData("1.2.4-develop.7", MacPartsStep, "ditto -x*", 0, "", "")]
+    [InlineData("1.2.4-develop.7", MacPartsStep, "", 0, "*-Portable.zip", "")]
+    [InlineData("1.2.4-develop.7", MacPackStep, "vpk pack*", 0, "", "")]
+    [InlineData("1.2.4-develop.7", MacPackStep, "vpk pack*", 1, "", "osx-arm64")]
+    [InlineData("1.2.4-develop.7", MacPackStep, "", 0, "*-full.nupkg", "")]
+    [InlineData("1.2.4-develop.7", MacPackStep, "", 0, "releases.*.json", "")]
+    [InlineData("1.2.3", MacPartsStep, "vpk pack*", 0, "", "")]
+    [InlineData("1.2.3", MacPartsStep, "vpk pack*", 1, "", "osx-arm64")]
+    [InlineData("1.2.3", MacPartsStep, "ditto -x*", 0, "", "")]
+    [InlineData("1.2.3", MacPartsStep, "", 0, "*-Portable.zip", "")]
+    [InlineData("1.2.3", MacPackStep, "vpk pack*", 0, "", "")]
+    [InlineData("1.2.3", MacPackStep, "vpk pack*", 1, "", "osx-arm64")]
+    [InlineData("1.2.3", MacPackStep, "", 0, "*-full.nupkg", "")]
+    [InlineData("1.2.3", MacPackStep, "", 0, "releases.*.json", "")]
+    public async Task MacUpdateSteps_FailClosed(
+        string version, string step, string fail, int skip, string omit, string done)
     {
         if (OperatingSystem.IsWindows())
         {
             return;
         }
 
-        const string Version = "1.2.4-develop.7";
         string folder = NewTempFolder();
         try
         {
             if (step == MacPackStep)
             {
-                ScriptResult bundle = await RunSigningStep(folder, Version, step: AdHocStep);
+                ScriptResult bundle = await RunSigningStep(folder, version, step: AdHocStep);
                 Assert.True(bundle.Code == 0, "exit " + bundle.Code + ": " + bundle.Err);
             }
 
@@ -3836,7 +3913,7 @@ public sealed partial class ReleaseWorkflowTests
                 environment["STUB_FAIL"] = fail;
             }
 
-            ScriptResult result = await RunSigningStep(folder, Version, environment, step: step);
+            ScriptResult result = await RunSigningStep(folder, version, environment, step: step);
 
             Assert.NotEqual(0, result.Code);
             string output = Path.Combine(folder, step == MacPartsStep ? "updater" : "updates");
@@ -3886,9 +3963,9 @@ public sealed partial class ReleaseWorkflowTests
     }
 
     /// <summary>The one way <c>macos-update-pack.sh</c> calls vpk.</summary>
-    private static string VpkCall(string rid, string version, string bundle, string output) =>
-        "vpk pack --skip-updates --packId Context-" + rid + " --packVersion " + version + " --packDir " + bundle
-            + " --mainExe Context.Desktop --packTitle Context --runtime " + rid + " --channel develop-" + rid
+    private static string VpkCall(string id, string channel, string version, string rid, string bundle, string output) =>
+        "vpk pack --skip-updates --packId " + id + " --packVersion " + version + " --packDir " + bundle
+            + " --mainExe Context.Desktop --packTitle Context --runtime " + rid + " --channel " + channel
             + " --delta None --noInst --outputDir " + output;
 
     private const string SigningIdentity = "0123456789ABCDEF0123456789ABCDEF01234567";
@@ -3912,12 +3989,15 @@ public sealed partial class ReleaseWorkflowTests
         Assert.Contains("osx-arm64.zip", text, StringComparison.Ordinal);
         Assert.Contains("osx-x64.zip", text, StringComparison.Ordinal);
         Assert.Contains("The installed app keeps itself up to date", text, StringComparison.Ordinal);
-        // 800 AC-14: a develop copy updates itself, a release copy does not.
+        // 800 AC-14, 1099 AC-9: every copy with the updater updates itself, each to its own kind of build, and only the
+        // two kinds of copy without it need a manual download.
         Assert.Contains(
-            "A develop copy in your Applications folder updates itself when you close it; a release copy does not update"
-                + " itself, so download the next release when you want it.",
+            "A copy in your Applications folder updates itself when you close it: a develop copy to develop builds, a"
+                + " release copy to releases. An older copy without the updater needs one last manual download: a release"
+                + " copy from before releases updated themselves on macOS, or a develop copy from before develop builds did.",
             text,
             StringComparison.Ordinal);
+        Assert.DoesNotContain("a release copy does not update itself", text, StringComparison.Ordinal);
         Assert.DoesNotContain("The macOS copy does not update itself", text, StringComparison.Ordinal);
         Assert.Contains(
             "- **Console tool:** `Context.<version>.nupkg` is the .NET tool package (command `context`).",
@@ -4015,7 +4095,7 @@ public sealed partial class ReleaseWorkflowTests
 
     /// <summary>
     /// Runs the signing step (or <paramref name="step"/>) of the macOS job in <paramref name="folder"/> (a copy of
-    /// <c>.github/scripts</c>, a publish folder and for a prerelease the updater's files per architecture, <c>runner-temp/</c> as <c>$RUNNER_TEMP</c>) with every secret set; a <c>null</c> value
+    /// <c>.github/scripts</c>, a publish folder and the updater's files per architecture, <c>runner-temp/</c> as <c>$RUNNER_TEMP</c>) with every secret set; a <c>null</c> value
     /// in <paramref name="environment"/> removes a variable.
     /// </summary>
     private static async Task<ScriptResult> RunSigningStep(
@@ -4031,9 +4111,8 @@ public sealed partial class ReleaseWorkflowTests
 
         foreach (string rid in new[] { "osx-arm64", "osx-x64" })
         {
-            // What the step "Get the updater files" leaves for a prerelease, unless that step already ran here.
-            if (step != MacPartsStep && version.Contains('-', StringComparison.Ordinal)
-                && !Directory.Exists(Path.Combine(folder, "updater", rid)))
+            // What the step "Get the updater files" leaves, unless that step already ran here.
+            if (step != MacPartsStep && !Directory.Exists(Path.Combine(folder, "updater", rid)))
             {
                 WriteUpdaterParts(Path.Combine(folder, "updater", rid));
             }
@@ -4806,10 +4885,10 @@ public sealed partial class ReleaseWorkflowTests
     }
 
     /// <summary>
-    /// The eleven assets a release must hold before it is published (135 AC-5; 838 AC-5 added the four Linux archives,
+    /// The fifteen assets a release must hold before it is published (135 AC-5; 838 AC-5 added the four Linux archives,
     /// 935 AC-5 their checksum file), in the publish step's order: the tool package, the Linux archives, the
-    /// checksum file, the macOS zips, then the Windows files; for a prerelease then the macOS update package and feed of
-    /// each architecture (800 AC-3), fifteen in all.
+    /// checksum file, the macOS zips, the Windows files, then the macOS update package and feed of each architecture
+    /// (800 AC-3; 1099 AC-7 for a proper release).
     /// </summary>
     private static List<string> PublishAssets(string version)
     {
@@ -4838,6 +4917,16 @@ public sealed partial class ReleaseWorkflowTests
                 "releases.develop-osx-arm64.json",
                 "Context-osx-x64-" + version + "-develop-osx-x64-full.nupkg",
                 "releases.develop-osx-x64.json",
+            ]);
+        }
+        else
+        {
+            assets.AddRange(
+            [
+                "Context-stable-osx-arm64-" + version + "-stable-osx-arm64-full.nupkg",
+                "releases.stable-osx-arm64.json",
+                "Context-stable-osx-x64-" + version + "-stable-osx-x64-full.nupkg",
+                "releases.stable-osx-x64.json",
             ]);
         }
 

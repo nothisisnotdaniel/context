@@ -2305,7 +2305,7 @@ public sealed class DesktopSourceTests
         });
     }
 
-    // 133 AC-11: GitHub releases of this repository over HTTPS, no token, no explicit channel (the installed one
+    // 133 AC-11, 1099 AC-1, AC-6: GitHub releases of this repository over HTTPS, no token, no explicit channel (the installed one
     // stays), no downgrade; installed means Windows and not the portable copy, or macOS; applying asks for no restart.
     // 135 AC-10: the null token is what keeps a draft release out of the updater's sight (GitHub lists drafts only
     // to a caller with write access), so a release is never installed before the publish job made it public.
@@ -2321,6 +2321,13 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(source, @"https?://"));
         Assert.Single(Regex.Matches(source, @"new GithubSource\("));
         Assert.Contains("new GithubSource(Repository, null, prereleases)", source, StringComparison.Ordinal);
+        // 1099 AC-6: only a proper release on macOS reads GitHub's address of the latest proper release.
+        Assert.Single(Regex.Matches(source, @"new SimpleWebSource\("));
+        Assert.Matches(
+            @"if \(OperatingSystem\.IsMacOS\(\) && !prereleases\)\s*\{\s*"
+                + @"return new SimpleWebSource\(Repository \+ ""/releases/latest/download/""\);\s*\}\s*"
+                + @"return new GithubSource\(Repository, null, prereleases\);",
+            source);
         Assert.Contains("this.prereleases = prereleases;", source, StringComparison.Ordinal);
         Assert.Single(Regex.Matches(source, @"new UpdateManager\("));
         Assert.Contains("new UpdateOptions { AllowVersionDowngrade = false }", source, StringComparison.Ordinal);
@@ -2350,6 +2357,7 @@ public sealed class DesktopSourceTests
         Match test = Assert.Single(Regex.Matches(
             source, @"(?<=\n)#if CONTEXT_TEST_UPDATE_FEED\n(?:(?!#)[^\n]*\n)+#else\n(?<normal>(?:(?!#)[^\n]*\n)+)#endif\n"));
         Assert.Contains("new GithubSource(Repository, null, prereleases)", test.Groups["normal"].Value, StringComparison.Ordinal);
+        Assert.Contains("new SimpleWebSource(Repository + ", test.Groups["normal"].Value, StringComparison.Ordinal);
         string normal = source.Replace(test.Value, test.Groups["normal"].Value, StringComparison.Ordinal);
         Assert.DoesNotContain("SimpleFileSource", normal, StringComparison.Ordinal);
         Assert.DoesNotContain("ContextTestUpdateFeed", normal, StringComparison.Ordinal);

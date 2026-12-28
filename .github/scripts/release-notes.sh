@@ -26,8 +26,10 @@ the first start.
 
 - **macOS:** download `Context-<version>-osx-arm64.zip` (Apple silicon) or `Context-<version>-osx-x64.zip` (Intel),
   unzip it and open `Context.app`. The app is signed and notarized by Apple, so macOS opens it after its usual
-  question about an app downloaded from the internet. A develop copy in your Applications folder updates itself when
-  you close it; a release copy does not update itself, so download the next release when you want it.
+  question about an app downloaded from the internet. A copy in your Applications folder updates itself when you
+  close it: a develop copy to develop builds, a release copy to releases. An older copy without the updater needs one
+  last manual download: a release copy from before releases updated themselves on macOS, or a develop copy from before
+  develop builds did.
 NOTES
     ;;
   '' | off)
@@ -38,9 +40,11 @@ The desktop builds are not signed yet, so the operating system warns before the 
 
 - **macOS:** download `Context-<version>-osx-arm64.zip` (Apple silicon) or `Context-<version>-osx-x64.zip` (Intel),
   unzip it and open `Context.app`. macOS blocks it the first time: open System Settings > Privacy & Security and
-  click `Open Anyway`, or run `xattr -dr com.apple.quarantine Context.app` in the Terminal once. A develop copy
-  in your Applications folder updates itself when you close it; a release copy does not update itself, so download the
-  next release when you want it. After an update macOS may ask again for permissions, such as the Keychain.
+  click `Open Anyway`, or run `xattr -dr com.apple.quarantine Context.app` in the Terminal once. A copy in your
+  Applications folder updates itself when you close it: a develop copy to develop builds, a release copy to releases.
+  An older copy without the updater needs one last manual download: a release copy from before releases updated
+  themselves on macOS, or a develop copy from before develop builds did. After an update macOS may ask again for
+  permissions, such as the Keychain.
 NOTES
     ;;
   *)

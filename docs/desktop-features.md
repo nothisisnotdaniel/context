@@ -958,13 +958,15 @@ or device node as `update.log` reads as empty and its write is skipped, without 
 `<root>/.logs/notify.log` by the same rules as `update.log` (`PrivateFile`, `0600`/`0700` off Windows, no link, no
 folder in its place, read through `RegularFile.Open` with `UpdateLog.Existing`/`Bytes`), never throws and names no
 process. `StartupUpdate.ShownVersion(v)` drops `+<commit>` (blank: `development build`). Velopack may keep its own log
-under `%LOCALAPPDATA%\ContextDesktop` or in `~/Library/Logs/velopack_Context-<rid>.log`; Context never relies on it.
+under `%LOCALAPPDATA%\ContextDesktop` or in `~/Library/Logs/velopack_<package id>.log` (`Context-<rid>` or
+`Context-stable-<rid>`); Context never relies on it.
 `StartupUpdate.IncludePrereleases(version)` is true only for a SemVer version with a prerelease label
 (`StartupUpdate.CurrentVersion` is the assembly's informational version). `VelopackUpdateSource` is the one real
-source: Velopack's `UpdateManager` over `GithubSource` with the fixed repository URL, no access token (so it can never
-list a draft release), no explicit channel and no downgrade; installed means on Windows installed by `Setup.exe` and
-not the portable copy, on macOS a `Context.app` that holds the updater's files (only the develop builds; a
-`dotnet run`, a test or a proper release has none). `MacAppBundle.CanReplace(path)` is true only when the running
+source: Velopack's `UpdateManager` over `GithubSource` with the fixed repository URL, or for a proper release on macOS
+over `SimpleWebSource` with that URL's `/releases/latest/download/` (job 1099, why is in [release.md](release.md), macOS
+updates); no access token (so it can never list a draft release), no explicit channel and no downgrade. Installed means
+on Windows installed by `Setup.exe` and not the portable copy, on macOS a `Context.app` that holds the updater's files
+(develop builds and releases; a `dotnet run` or a test has none). `MacAppBundle.CanReplace(path)` is true only when the running
 program is `Contents/MacOS/<file>` of a `.app` bundle that this user can replace without administrator rights (the
 bundle and its folder are writable, by `access(2)`; it creates nothing), so an app that macOS runs from a read-only
 place or a disk image never starts the updater. A build with `-p:ContextTestUpdateFeed=<folder>` reads a local folder

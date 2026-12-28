@@ -12,7 +12,8 @@ namespace Context;
 /// download from this repository's releases, which only the release workflow writes. No access token is embedded, the
 /// channel is the one the copy was installed from (none is set here; on macOS each architecture has its own), and a
 /// lower version is never installed. On Windows only a copy installed by <c>Setup.exe</c> counts as installed, never
-/// the portable one; on macOS only an app with the updater's parts, which only develop builds have (job 1066).
+/// the portable one; on macOS only an app with the updater's parts, which the release workflow puts into develop builds
+/// (job 1066) and releases (job 1099).
 /// </summary>
 internal sealed class VelopackUpdateSource : IUpdateSource
 {
@@ -101,8 +102,16 @@ internal sealed class VelopackUpdateSource : IUpdateSource
         return new SimpleFileSource(new DirectoryInfo(folder));
     }
 #else
-    private GithubSource Feed()
+    private Velopack.Sources.IUpdateSource Feed()
     {
+        // GithubSource reads only the 10 newest releases and then drops the prereleases, so on a day with many develop
+        // builds a release copy would find nothing. GitHub points this address at the latest proper release. Windows
+        // releases still use GithubSource.
+        if (OperatingSystem.IsMacOS() && !prereleases)
+        {
+            return new SimpleWebSource(Repository + "/releases/latest/download/");
+        }
+
         return new GithubSource(Repository, null, prereleases);
     }
 #endif
