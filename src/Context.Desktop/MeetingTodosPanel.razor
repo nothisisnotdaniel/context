@@ -47,8 +47,8 @@
                         string text = DesktopText.OneLine(todo.Text);
                         <li class="todo meeting-todo">
                             <label class="todo-line">
-                                <input type="checkbox" class="done" checked="@(asking?.Id == todo.Id)" disabled="@running"
-                                       @onchange="() => Ask(todo)" />
+                                <input type="checkbox" class="done" @key="(todo.Id, tickGeneration)" checked="@(ticking?.Id == todo.Id)"
+                                       disabled="@running" @onchange="() => Complete(todo)" />
                                 <span class="tick" aria-hidden="true"></span>
                                 <span class="text cut" title="@text">@text</span>
                             </label>
@@ -79,8 +79,8 @@
                         string date = todo.Meeting!.Day.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture);
                         <li class="todo meeting-todo">
                             <label class="todo-line">
-                                <input type="checkbox" class="done" checked="@(asking?.Id == todo.Id)" disabled="@running"
-                                       @onchange="() => Ask(todo)" />
+                                <input type="checkbox" class="done" @key="(todo.Id, tickGeneration)" checked="@(ticking?.Id == todo.Id)"
+                                       disabled="@running" @onchange="() => Complete(todo)" />
                                 <span class="tick" aria-hidden="true"></span>
                                 @SeriesBody(todo, block)
                             </label>
@@ -130,11 +130,6 @@
                 }
             }
         }
-        @if (asking is { } todoAsked)
-        {
-            <ConfirmDialog Question="@($"Mark this todo done? {todoAsked.Text}")" ConfirmLabel="Mark done"
-                           Busy="running" OnConfirm="CompleteAsked" OnCancel="CloseDialog" />
-        }
     </section>
 }
 
@@ -149,7 +144,9 @@
     private bool running;
     // Job 455: the id of this panel's latest result in the status bar.
     private long resultId;
-    private TodoItem? asking;
+    // The todo whose tick is running, and a number bumped after a refused tick, so every box is drawn again unticked.
+    private TodoItem? ticking;
+    private int tickGeneration;
     private TodoItem? picking;
     private IReadOnlyList<Appointment>? upcoming;
     private int tieGeneration;
@@ -178,6 +175,13 @@
     /// <summary>Whether the todos of the series' other occurrences are shown too (job 1061).</summary>
     [Parameter]
     public bool ShowSeries { get; set; }
+
+    /// <summary>
+    /// Called after a tick ended (job 1077): the ticked row is gone or its box was drawn again, so the focus needs a
+    /// place.
+    /// </summary>
+    [Parameter]
+    public EventCallback OnTicked { get; set; }
 
     protected override Task OnParametersSetAsync()
     {
@@ -365,49 +369,42 @@
         }
     }
 
-    private void Ask(TodoItem todo)
+    // One click ticks a todo (job 1077), worded in the status bar as in the todo list, with its Undo. A refused tick
+    // draws the box again, unticked.
+    private async Task Complete(TodoItem todo)
     {
-        if (!running)
+        if (running)
         {
-            asking = todo;
-        }
-    }
-
-    private void CloseDialog()
-    {
-        if (!running)
-        {
-            asking = null;
-        }
-    }
-
-    private async Task CompleteAsked(Confirmation confirmed)
-    {
-        if (asking is not { } todo || running)
-        {
+            tickGeneration++;
             return;
         }
 
         running = true;
+        ticking = todo;
         try
         {
-            ActionResult completed = await Actions.CompleteTodo(todo, confirmed);
-            SetResult(completed.Kind == ActionKind.Done && completed.Reason != ActionReason.DoneLogLeft ? null : completed);
+            ActionResult completed = await Actions.CompleteTodo(todo);
+            TodoPanel.ShowDone(Bar, completed);
+            if (completed.Kind != ActionKind.Done)
+            {
+                tickGeneration++;
+            }
         }
         finally
         {
             running = false;
-            asking = null;
+            ticking = null;
         }
+
+        await OnTicked.InvokeAsync();
     }
 
-    // Job 455: a result goes to the status bar (red done-log or failure line, accent "Moved to …"); a result with no
-    // line, or none, clears this panel's own message.
+    // Job 455: a result goes to the status bar (red failure line, accent "Moved to …"); a result with no line, or none,
+    // clears this panel's own message. A tick's result goes through TodoPanel.ShowDone instead.
     private void SetResult(ActionResult? result)
     {
         (string text, string css) = result switch
         {
-            { Kind: ActionKind.Done, Reason: ActionReason.DoneLogLeft } => (DesktopActions.DoneLogLeftText, "red"),
             { Kind: ActionKind.Done, NextDue: { } moved } => ($"Moved to {moved.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture)}.", "accent"),
             { Kind: not ActionKind.Done } failed => (DesktopText.OneLine(failed.Text), "red"),
             _ => (string.Empty, string.Empty),

@@ -1,14 +1,17 @@
 @* The status bar (job 455): one footer fixed along the bottom of the window, rendered once by Main outside the layout,
    holding the one feedback message of StatusBar in p.main-status (role="status", the full text in title; a multi-line
-   message as one span.line per line; a recovery warning wraps and lists its RecoveryPaths). In focus mode (job 659,
-   Focus) the footer is hidden unless it shows a red message or line, or a recovery warning. *@
+   message as one span.line per line; a recovery warning wraps and lists its RecoveryPaths). Job 1077: while the bar
+   offers to undo a Done, a button at the right end; it names the todo once another message took the Done's place. In
+   focus mode (job 659, Focus) the footer is hidden unless it shows a red message or line, a recovery warning, that
+   offer or the result of an undo. *@
 @implements IDisposable
 
 @{
     // One read per render, so a change between reads never draws a mix of two messages.
-    StatusBar.Message shown = Bar.Current;
+    StatusBar.View view = Bar.Shown;
+    StatusBar.Message shown = view.Message;
 }
-<footer class="status-bar@(shown.Recovery ? " recovery" : null)" hidden="@(Focus && !Kept(shown))">
+<footer class="status-bar@(shown.Recovery ? " recovery" : null)" hidden="@(Focus && !Kept(view))">
     @if (shown.Recovery)
     {
         @* A recovery warning wraps in full (no title), can be focused, and lists its paths below. *@
@@ -29,7 +32,19 @@
     {
         <p class="main-status cut @shown.Css" role="status" title="@shown.Text">@shown.Text</p>
     }
+    @if (view.Offer is { } offer)
+    {
+        string name = $"Undo: {offer.Text}";
+        @* The word Undo is never cut; only the todo's text after it is. *@
+        <button @key="offer.Id" type="button" class="undo-done" aria-label="@name" title="@name" @onclick="() => OnUndo.InvokeAsync()"
+                @onfocus="() => focusedOffer = offer.Id" @onblur="() => Blurred(offer.Id)"><span class="undo-word">Undo</span>@if (shown.Id != offer.Id)
+            {<span class="cut">: @offer.Text</span>}</button>
+    }
 </footer>
+@* Outside the footer, so the live region is already there when focus mode shows the footer. The key makes a second Done
+   of the same text a new announcement. *@
+<p class="visually-hidden undo-announcement" role="status">@if (view.Offer is { } open)
+    {<span @key="open.Id">@($"Undo is available for {UndoPause.Pause.TotalSeconds.ToString(CultureInfo.InvariantCulture)} seconds: {open.Text}")</span>}</p>
 
 @code {
     [Inject]
@@ -39,7 +54,42 @@
     [Parameter]
     public bool Focus { get; set; }
 
-    // A message focus mode never hides: a recovery warning, or a red message or line (a failed save among them).
+    /// <summary>Called when the Undo button is pressed (job 1077).</summary>
+    [Parameter]
+    public EventCallback OnUndo { get; set; }
+
+    /// <summary>Called when the Undo button went away while it had the focus.</summary>
+    [Parameter]
+    public EventCallback OnButtonGone { get; set; }
+
+    // The id of the offer whose button has the focus, else 0.
+    private long focusedOffer;
+
+    // A browser may also blur a button as it is removed. That blur arrives once its offer is over and must not forget
+    // that the button had the focus.
+    private void Blurred(long offerId)
+    {
+        if (Bar.Offer?.Id == offerId)
+        {
+            focusedOffer = 0;
+        }
+    }
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusedOffer == 0 || Bar.Offer?.Id == focusedOffer)
+        {
+            return Task.CompletedTask;
+        }
+
+        focusedOffer = 0;
+        return OnButtonGone.InvokeAsync();
+    }
+
+    // What focus mode never hides: an open Undo offer, an undo's result while its pause runs, a recovery warning, or a
+    // red message or line (a failed save among them).
+    private static bool Kept(StatusBar.View view) => view.Offer is not null || view.Held || Kept(view.Message);
+
     private static bool Kept(StatusBar.Message message) =>
         message.Recovery || IsRed(message.Css) || message.Lines.Any(line => IsRed(line.Css));
 
