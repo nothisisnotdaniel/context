@@ -126,7 +126,8 @@ More actions `Summarize` (`button.summarize`, right after `Focus mode`, plain an
 
 More actions `Suggest todos` (`button.suggest-todos`, right after `Summarize`, plain and sensitive notes) lists the open tasks
 Claude finds in the open note (job 1101). `Main.PrepareNoteAi` prepares the request, for the summary too; `AiRequestDialog`
-asks, and `TodoSuggestionsDialog` waits for the reply and shows one row per suggestion. Only a row's Add stores a todo; Add to note and Add as checkbox write one line into the note instead (job 1102).
+asks, and `TodoSuggestionsDialog` waits for the reply and shows one row per suggestion. Only a row's Add stores a todo;
+Add to note and Add as checkbox write one line into the note instead (job 1102).
 
 - **What is sent** (`AiTodoSuggestions.RequestText`): fixed English instructions, today's date, the note's name and the editor's
   whole text, with 8,192 reply tokens. A title-only note and a sensitive one are handled as for the summary. The instructions

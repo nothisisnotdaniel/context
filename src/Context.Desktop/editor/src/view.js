@@ -4499,7 +4499,7 @@ export function appendedSummaryJson(markdown, name, outline, json, times) {
   const opened = openedDoc(String(markdown), name, !!outline);
   const plugins = [history()].concat(opened.outline ? [outlinePlugin()] : []);
   let state = EditorState.create({ doc: opened.doc, plugins });
-  const text = () => joinTitle(opened.head, opened.attrs + bodyMarkdown(opened, state.doc));
+  const text = () => noteText(opened, bodyMarkdown(opened, state.doc));
   const apply = tr => { state = state.apply(tr); };
   const type = letter => apply(state.tr.insertText(letter, Selection.atStart(state.doc).from));
   type("x");
