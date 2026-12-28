@@ -2565,6 +2565,137 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal("page", File.ReadAllText(Path.Combine(target, "Sub", "Page.md")));
     }
 
+    // 1093: another change that runs until the test lets it go, so RestoreGraph answers Busy at once, with no busy render.
+    private Task<ActionResult> HoldAnotherAction(ManualResetEventSlim entered, ManualResetEventSlim release)
+    {
+        data.Actions!.BeforeWrite = () =>
+        {
+            entered.Set();
+            release.Wait(Wait);
+        };
+        Task<ActionResult> other = data.Actions.CaptureText("another change");
+        Assert.True(entered.Wait(Wait));
+        return other;
+    }
+
+    // 1093: how often the graph name field got the focus so far.
+    private int NameFocusCalls(IRenderedComponent<SettingsPanel> cut)
+    {
+        string field = ElementRefs.Id<RestoreDialog, SettingsPanel>(cut, "nameField");
+        return FocusedIds().Count(id => id == field);
+    }
+
+    private IEnumerable<string> FocusedIds() =>
+        data.JsCalls()
+            .Where(i => i.Identifier == "Blazor._internal.domWrapper.focus")
+            .Select(i => ((ElementReference)i.Arguments[0]!).Id);
+
+    // 1093 AC-1: a refusal that comes at once (another change is still running) never renders busy, and still puts the
+    // focus in the name field.
+    [Fact]
+    public async Task Restore_RefusedAtOnce_FocusesTheName()
+    {
+        string target = RestoreTarget();
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        await OpenRestore(cut);
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        Task<ActionResult> other = HoldAnotherAction(entered, release);
+        try
+        {
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+            cut.WaitForAssertion(
+                () => Assert.Equal(DesktopActions.BusyText, cut.Find("[role=dialog] .restore-error.red").TextContent), Wait);
+            Assert.False(other.IsCompleted);
+            Assert.Equal(ElementRefs.Id<RestoreDialog, SettingsPanel>(cut, "nameField"), FocusedIds().Last());
+            Assert.Empty(Directory.GetFileSystemEntries(target));
+        }
+        finally
+        {
+            release.Set();
+            await other.WaitAsync(Wait);
+        }
+    }
+
+    // 1093 AC-2: the same refusal twice in a row, both at once, focuses the field once for each.
+    [Fact]
+    public async Task Restore_RefusedAtOnceTwice_FocusesTheNameEachTime()
+    {
+        RestoreTarget();
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        await OpenRestore(cut);
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        Task<ActionResult> other = HoldAnotherAction(entered, release);
+        try
+        {
+            for (int refusals = 1; refusals <= 2; refusals++)
+            {
+                await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+                cut.WaitForAssertion(
+                    () => Assert.Equal(DesktopActions.BusyText, cut.Find("[role=dialog] .restore-error.red").TextContent), Wait);
+                Assert.Equal(refusals, NameFocusCalls(cut));
+            }
+
+            Assert.False(other.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+            await other.WaitAsync(Wait);
+        }
+    }
+
+    // 1093 AC-3, AC-4: a refusal that renders busy first focuses the field once, after it is enabled again. Opening the
+    // dialog focuses Cancel, and typing or another render after the refusal moves the focus no more.
+    [Fact]
+    public async Task Restore_RefusedAfterBusy_FocusesTheNameOnce()
+    {
+        RestoreTarget();
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        await OpenRestore(cut);
+        Assert.Equal(ElementRefs.Id<ConfirmDialog, SettingsPanel>(cut, "cancelButton"), FocusedIds().Last());
+        await StaleClick.InputAsync(cut, ".restore-name-field", new ChangeEventArgs { Value = "a b" });
+        Assert.Equal(0, NameFocusCalls(cut));
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.BeforeWrite = () =>
+        {
+            entered.Set();
+            release.Wait(Wait);
+        };
+
+        Task click = StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        try
+        {
+            Assert.True(entered.Wait(Wait));
+            cut.WaitForAssertion(
+                () => Assert.Equal(RestoreDialog.RunningText, cut.Find(".restore-running").TextContent), Wait);
+            Assert.True(cut.Find(".restore-name-field").HasAttribute("disabled"));
+            Assert.Equal(0, NameFocusCalls(cut));
+        }
+        finally
+        {
+            release.Set();
+            await click.WaitAsync(Wait);
+        }
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(GraphRegistry.InvalidNameText, cut.Find(".restore-error.red").TextContent), Wait);
+        Assert.False(cut.Find(".restore-name-field").HasAttribute("disabled"));
+        Assert.Equal(1, NameFocusCalls(cut));
+        int focusCalls = FocusedIds().Count();
+
+        await StaleClick.InputAsync(cut, ".restore-name-field", new ChangeEventArgs { Value = "a c" });
+        cut.Render();
+
+        Assert.Equal("a c", cut.Find(".restore-name-field").GetAttribute("value"));
+        Assert.Equal(GraphRegistry.InvalidNameText, cut.Find(".restore-error.red").TextContent);
+        Assert.Equal(focusCalls, FocusedIds().Count());
+    }
+
     // 1088 AC-2, AC-13: a refused check opens no dialog and says why in red.
     [Fact]
     public async Task Restore_FolderNotEmpty_RedLine_NoDialog()
