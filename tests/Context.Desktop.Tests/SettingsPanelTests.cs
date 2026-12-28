@@ -53,7 +53,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal("Close", close.GetAttribute("aria-label"));
         Assert.Equal("Close", close.GetAttribute("title"));
         Assert.NotNull(close.QuerySelector("svg"));
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Meeting notes", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "Graphs", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Meeting notes", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "Graphs", "Backup", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
         IElement line = cut.Find(".calendar-link-state");
         Assert.Equal("No calendar link set.", line.TextContent);
         Assert.True(line.ClassList.Contains("grey"));
@@ -2269,6 +2269,177 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal("Save Plan first.", line.TextContent);
         Assert.True(line.ClassList.Contains("red"));
         Assert.Empty(cut.FindAll("[role=dialog]"));
+    }
+
+    // ---- 1079: Backup ----
+
+    private string BackupTarget()
+    {
+        string target = data.Outside("backups");
+        Directory.CreateDirectory(target);
+        return target;
+    }
+
+    // 1079 AC-5, AC-12, AC-16: before the first backup the section has Back up now, no Change folder and No backup
+    // yet.; a cancelled dialog changes nothing.
+    [Fact]
+    public async Task Backup_NoFolder_AsksForIt_CancelDoesNothing()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        Assert.Equal("Back up now", cut.Find("button.backup-now").TextContent);
+        Assert.Equal("No backup yet.", cut.Find(".backup-last").TextContent);
+        Assert.Equal(
+            "The calendar link isn't in the backup. Paste it again after a restore.", cut.Find(".backup-hint.grey").TextContent);
+        Assert.Empty(cut.FindAll(".backup-folder, .backup-change, .backup-result, .backup-running"));
+
+        await StaleClick.ClickAsync(cut, "button.backup-now");
+
+        Assert.Equal(1, data.Dialog.BackupFolderOpens);
+        Assert.Equal(0, data.Dialog.FolderOpens);
+        Assert.Equal(string.Empty, data.StatusBar.Text);
+        Assert.Empty(cut.FindAll(".backup-folder, .backup-result"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root));
+    }
+
+    // 1079 AC-5, AC-12, AC-14, AC-16: the first backup remembers the picked folder; then the section shows it with
+    // Change folder and the time, and the next backup asks nothing.
+    [Fact]
+    public async Task Backup_PickedFolder_BacksUpAndIsRemembered()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        string target = BackupTarget();
+        data.Dialog.BackupFolder = target;
+        data.LocalNow = new DateTime(2026, 12, 28, 8, 5, 0, DateTimeKind.Utc).ToLocalTime();
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await StaleClick.ClickAsync(cut, "button.backup-now");
+
+        string zip = Path.GetFileName(Assert.Single(Directory.GetFiles(target)));
+        cut.WaitForAssertion(() => Assert.EndsWith($" to {zip}.", cut.Find(".backup-result.accent").TextContent, StringComparison.Ordinal), Wait);
+        Assert.Equal(cut.Find(".backup-result").TextContent, data.StatusBar.Text);
+        cut.WaitForAssertion(() => Assert.Equal("Last backup: 2026-12-28 09:05", cut.Find(".backup-last").TextContent), Wait);
+        Assert.Equal("Folder: " + target, cut.Find(".backup-folder").TextContent);
+        Assert.Equal("Change folder", cut.Find("button.backup-change").TextContent);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.backup-now").HasAttribute("disabled")), Wait);
+
+        await StaleClick.ClickAsync(cut, "button.backup-now");
+
+        Assert.Equal(1, data.Dialog.BackupFolderOpens);
+        Assert.Equal(2, Directory.GetFiles(target).Length);
+    }
+
+    // 1079 AC-12: Change folder only changes the folder; a folder inside the data folder is refused and the old one stays.
+    [Fact]
+    public async Task Backup_ChangeFolder_OnlyChangesTheFolder()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        string target = BackupTarget();
+        new SettingsStore(data.Root).SaveBackupFolder(data.Outside("old"));
+        data.Dialog.BackupFolder = target;
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await StaleClick.ClickAsync(cut, "button.backup-change");
+
+        cut.WaitForAssertion(() => Assert.Equal("Folder: " + target, cut.Find(".backup-folder").TextContent), Wait);
+        Assert.Equal("Backup folder saved.", cut.Find(".backup-result.accent").TextContent);
+        Assert.Equal("No backup yet.", cut.Find(".backup-last").TextContent);
+        Assert.Empty(Directory.GetFileSystemEntries(target));
+
+        data.Dialog.BackupFolder = data.Root;
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.backup-change").HasAttribute("disabled")), Wait);
+        await StaleClick.ClickAsync(cut, "button.backup-change");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal("Choose a folder outside the Context folder.", cut.Find(".backup-result.red").TextContent), Wait);
+        Assert.Equal(target, new SettingsStore(data.Root).ReadBackup()!.Folder);
+    }
+
+    // 1079 AC-12: while a backup runs both buttons are disabled and Backing up… shows.
+    [Fact]
+    public async Task Backup_WhileItRuns_ButtonsDisabled()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        string target = BackupTarget();
+        new SettingsStore(data.Root).SaveBackupFolder(target);
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.BeforeWrite = () =>
+        {
+            entered.Set();
+            release.Wait(Wait);
+        };
+
+        Task click = StaleClick.ClickAsync(cut, "button.backup-now");
+        Assert.True(entered.Wait(Wait));
+
+        cut.WaitForAssertion(() => Assert.Equal("Backing up…", cut.Find(".backup-running").TextContent), Wait);
+        Assert.True(cut.Find("button.backup-now").HasAttribute("disabled"));
+        Assert.True(cut.Find("button.backup-change").HasAttribute("disabled"));
+        release.Set();
+        await click;
+
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.backup-now").HasAttribute("disabled")), Wait);
+        Assert.Empty(cut.FindAll(".backup-running"));
+        Assert.Single(Directory.GetFiles(target));
+    }
+
+    // 1079 AC-12: the first backup shows the folder it remembered while it still runs.
+    [Fact]
+    public async Task Backup_FirstRun_ShowsTheFolderWhileItRuns()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        string target = BackupTarget();
+        data.Dialog.BackupFolder = target;
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.BeforeWrite = () =>
+        {
+            // Holds the backup, not the saving of the folder before it.
+            if (new SettingsStore(data.Root).ReadBackup()?.Folder is not null)
+            {
+                entered.Set();
+                release.Wait(Wait);
+            }
+        };
+
+        Task click = StaleClick.ClickAsync(cut, "button.backup-now");
+        Assert.True(entered.Wait(Wait));
+
+        cut.WaitForAssertion(() => Assert.Equal("Folder: " + target, cut.Find(".backup-folder").TextContent), Wait);
+        Assert.True(cut.Find("button.backup-change").HasAttribute("disabled"));
+        Assert.Equal("Backing up…", cut.Find(".backup-running").TextContent);
+        release.Set();
+        await click;
+
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.backup-now").HasAttribute("disabled")), Wait);
+        Assert.Single(Directory.GetFiles(target));
+    }
+
+    // 1079 AC-16: a broken backup value shows red; Change folder repairs it.
+    [Fact]
+    public async Task Backup_BrokenSetting_RedUntilAFolderIsChosen()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"backup\":5}");
+        await data.RefreshAsync();
+        string target = BackupTarget();
+        data.Dialog.BackupFolder = target;
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        Assert.Equal("Can't read settings.json.", cut.Find(".backup-state.red").TextContent);
+
+        await StaleClick.ClickAsync(cut, "button.backup-change");
+
+        cut.WaitForAssertion(() => Assert.Equal("Folder: " + target, cut.Find(".backup-folder").TextContent), Wait);
     }
 
     private async Task<IRenderedComponent<SettingsPanel>> Show(UpdateStatus status)

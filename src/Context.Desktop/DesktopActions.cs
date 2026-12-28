@@ -568,6 +568,19 @@ internal sealed class DesktopActions
     public const string ScreenshotFolderMissingText = "That folder doesn't exist.";
     public const string ScreenshotFolderInsideText = "Pick a folder outside the Context folder.";
     public const string ScreenshotNotSetText = "No screenshot folder is set.";
+
+    // Job 1079: the backup.
+    public const string BackupFolderSavedText = "Backup folder saved.";
+    public const string BackupFolderInsideText = "Choose a folder outside the Context folder.";
+    public const string BackupFolderGoneText = "The backup folder is gone. Choose another folder.";
+    public const string BackupFolderInvalidText = "Can't use that folder. Choose another folder.";
+    public const string BackupNoFolderText = "Choose a backup folder first.";
+    public const string BackupSettingsUnreadableText = "Can't read settings.json. No backup was made.";
+    public const string BackupKeptChangingText = "Files kept changing during the backup. No backup was made.";
+    public const string BackupNotWrittenText = "Can't write to the backup folder. No backup was made.";
+    public const string BackupRootUnreadableText = "Can't read the Context folder. No backup was made.";
+    public const string BackupSealedText =
+        "Your sensitive notes stay sealed: to open them on another computer you need your recovery file (.pfx) and its password.";
     public const string ScreenshotIgnoredText = "Not a screenshot in the screenshot folder.";
     public const string ScreenshotTooLargeReason = "it is over 10 MB";
     public const string ScreenshotUnsupportedReason = "it is not a PNG, JPEG, GIF or WebP image";
@@ -1337,6 +1350,15 @@ internal sealed class DesktopActions
 
     /// <summary>Test hook: runs on the worker thread right before an action's checks and write.</summary>
     internal Action? BeforeWrite { get; set; }
+
+    /// <summary>
+    /// Test hook: runs in <see cref="BackUpNow"/> before each file is opened, with its path in the ZIP; a test changes
+    /// the graph here.
+    /// </summary>
+    internal Action<string>? BeforeBackupRead { get; set; }
+
+    /// <summary>Test hook: runs in <see cref="BackUpNow"/> when the ZIP is complete, before it gets its final name.</summary>
+    internal Action? BeforeBackupMove { get; set; }
 
     /// <summary>Test hook: called in <see cref="NoteToday"/> after each read of today's note, before its save (the try number).</summary>
     internal Action<int>? BeforeNoteTodaySave { get; set; }
@@ -4025,6 +4047,148 @@ internal sealed class DesktopActions
         }
 
         return new ActionResult(ActionKind.Done, ActionReason.None, ScreenshotFolderSavedText);
+    }
+
+    /// <summary>
+    /// Remembers the backup folder (job 1079, <c>"backup":{"folder":…}</c>, the time of the last backup and every other
+    /// property kept). It must exist (<see cref="BackupFolderGoneText"/>) and must not be the Context folder or inside
+    /// it, also through a link (<see cref="BackupFolderInsideText"/>); each refusal writes nothing. Done:
+    /// <see cref="BackupFolderSavedText"/>. Settings errors as in <see cref="SetFetchTitles"/>.
+    /// </summary>
+    public Task<ActionResult> SetBackupFolder(string folder) => Run(() => SetBackupFolderNow(folder), refresh: false);
+
+    /// <summary>
+    /// Backs up the open graph as one ZIP in the remembered folder (job 1079, <see cref="GraphBackup.WriteBackup"/>)
+    /// and stores the time as the last backup. The folder is checked again first, as in <see cref="SetBackupFolder"/>,
+    /// and stays remembered when it is refused. No sealed note is opened and the key store is not asked. Done with
+    /// <see cref="BackedUpText"/>, which also says when the time could not be stored; otherwise no ZIP is left. No
+    /// folder remembered: Refused/<see cref="ActionReason.Missing"/>.
+    /// </summary>
+    public Task<ActionResult> BackUpNow() => Run(BackUpGraphNow, refresh: false);
+
+    private ActionResult SetBackupFolderNow(string folder)
+    {
+        if (!SettingsStore.IsValidScreenshotFolder(folder ?? string.Empty))
+        {
+            return Refused(ActionReason.Invalid, BackupFolderInvalidText);
+        }
+
+        if (BackupFolderRefusal(GraphBackup.CheckFolder(notes, folder!)) is { } refused)
+        {
+            return refused;
+        }
+
+        try
+        {
+            settings.SaveBackupFolder(folder!);
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SettingsNotSavedText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SettingsNotSavedText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SettingsNotSavedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, BackupFolderSavedText);
+    }
+
+    private static ActionResult? BackupFolderRefusal(GraphBackupKind kind) => kind switch
+    {
+        GraphBackupKind.FolderInside => Refused(ActionReason.Invalid, BackupFolderInsideText),
+        GraphBackupKind.FolderGone => Refused(ActionReason.Missing, BackupFolderGoneText),
+        _ => null,
+    };
+
+    private ActionResult BackUpGraphNow()
+    {
+        BackupSetting? stored;
+        try
+        {
+            stored = settings.ReadBackup();
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.Unreadable, BackupSettingsUnreadableText);
+        }
+
+        if (stored is null)
+        {
+            return Refused(ActionReason.Missing, BackupNoFolderText);
+        }
+
+        DateTime now = localNow();
+        GraphBackupResult backup = GraphBackup.WriteBackup(
+            notes, stored.Folder, state.ActiveGraph, now, JournalDirectory.RealPaths, BeforeBackupRead, BeforeBackupMove);
+        if (BackupFolderRefusal(backup.Kind) is { } refused)
+        {
+            return refused;
+        }
+
+        switch (backup.Kind)
+        {
+            case GraphBackupKind.Done:
+                break;
+            case GraphBackupKind.Unreadable:
+                return Failed(ActionReason.Unreadable, backup.Unreadable.Length == 0
+                    ? BackupRootUnreadableText
+                    : BackupUnreadableText(backup.Unreadable));
+            case GraphBackupKind.KeptChanging:
+                return Failed(ActionReason.WriteFailed, BackupKeptChangingText);
+            default:
+                return Failed(ActionReason.WriteFailed, BackupNotWrittenText);
+        }
+
+        bool timeSaved;
+        try
+        {
+            settings.SaveBackupTime(now.ToUniversalTime());
+            timeSaved = true;
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            // The ZIP is complete and stays; the text says that the time was not stored.
+            timeSaved = false;
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, BackedUpText(backup, timeSaved));
+    }
+
+    /// <summary>The red text for a file or folder of the graph that can't be read; <paramref name="path"/> is raw.</summary>
+    internal static string BackupUnreadableText(string path) => $"Can't read {path}. No backup was made.";
+
+    /// <summary>What a done backup says: the file, what was left out, the sealed notes and an unsaved time.</summary>
+    internal static string BackedUpText(GraphBackupResult backup, bool timeSaved)
+    {
+        List<string> parts = [$"Backed up {backup.Files} {(backup.Files == 1 ? "file" : "files")} to {backup.FileName}."];
+        if (backup.Links > 0)
+        {
+            parts.Add(backup.Links == 1 ? "1 link was left out." : $"{backup.Links} links were left out.");
+        }
+
+        if (backup.RecoveryFiles > 0)
+        {
+            parts.Add(backup.RecoveryFiles == 1
+                ? "1 recovery file was left out: it can hold the plain text of a sensitive note."
+                : $"{backup.RecoveryFiles} recovery files were left out: they can hold the plain text of a sensitive note.");
+        }
+
+        if (backup.HasSealed)
+        {
+            parts.Add(BackupSealedText);
+        }
+
+        if (!timeSaved)
+        {
+            parts.Add(SettingsNotSavedText);
+        }
+
+        return string.Join(' ', parts);
     }
 
     private ActionResult ClearScreenshotFolderNow()

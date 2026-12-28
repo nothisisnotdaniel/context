@@ -491,6 +491,157 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(["text|`a`|code"], Inline(Doc(markdown)));
     }
 
+    // 1075 AC-4: a single-backtick span keeps its spaces while typing.
+    [Fact]
+    public void InlineCodeRule_KeepsSpaces()
+    {
+        Assert.Equal(["text| a |code"], Inline(TypedDoc("` a `")));
+    }
+
+    // 1075 AC-1, AC-2, AC-5, AC-6: the second closing backtick makes one code span, its saved form reads back the same,
+    // text around it stays plain. One space inside each fence goes when both are there and the text isn't only spaces.
+    [Theory]
+    [InlineData("``a`b``", "a`b", "`` a`b ``")]
+    [InlineData("``ab``", "ab", "`ab`")]
+    [InlineData("``C:\\``", "C:\\", "`C:\\`")]
+    [InlineData("`` `a` ``", "`a`", "`` `a` ``")]
+    [InlineData("`` a`b ``", "a`b", "`` a`b ``")]
+    public void DoubleInlineCodeRule_MakesCode(string typed, string code, string saved)
+    {
+        Assert.Equal([$"text|{code}|code"], Inline(TypedDoc(typed)));
+        Assert.Equal(saved + "\n", TypedMd(typed));
+        Assert.Equal([$"text|{code}|code"], Inline(Doc(saved + "\n")));
+        Assert.Equal(saved + "\n", bundle.Call("roundTrip", saved + "\n"));
+
+        string[] around = ["text|x ", $"text|{code}|code", "text| y"];
+        string line = $"x {saved} y\n";
+        Assert.Equal(around, Inline(TypedDoc($"x {typed} y")));
+        Assert.Equal(line, TypedMd($"x {typed} y"));
+        Assert.Equal(around, Inline(Doc(line)));
+        Assert.Equal(line, bundle.Call("roundTrip", line));
+    }
+
+    // 1075 AC-6: a space on one side only, and a text of only spaces, stay as typed.
+    [Theory]
+    [InlineData("`` a``", " a")]
+    [InlineData("``a ``", "a ")]
+    [InlineData("`` ``", " ")]
+    [InlineData("``   ``", "   ")]
+    public void DoubleInlineCodeRule_KeepsOtherSpaces(string typed, string code)
+    {
+        Assert.Equal([$"text|{code}|code"], Inline(TypedDoc(typed)));
+    }
+
+    // 1075 AC-5: the span keeps the other marks on the text, and the character right after it is not code.
+    [Fact]
+    public void DoubleInlineCodeRule_KeepsOtherMarks()
+    {
+        string markdown = Typed("**b⟦ d**\n", " ``a`b``c");
+
+        Assert.Equal("**b `` a`b ``c d**\n", markdown);
+        Assert.Equal(["text|b |strong", "text|a`b|strong|code", "text|c d|strong"], Inline(Doc(markdown)));
+    }
+
+    // 1075 AC-3, AC-10: while a double run is open, a closing single backtick makes no code, however long the text is.
+    [Theory]
+    [InlineData("``a`b`")]
+    [InlineData("`` `a`")]
+    [InlineData("Use `` and `x`")]
+    public void InlineCodeRule_NotInOpenDoubleSpan(string typed)
+    {
+        Assert.Equal(["text|" + typed], Inline(TypedDoc(typed)));
+        Assert.Equal(typed + "\n", TypedMd(typed));
+    }
+
+    // 1075 AC-3: the check reads the whole text before the caret, and so does the double form.
+    [Fact]
+    public void DoubleInlineCodeRule_LongSpan()
+    {
+        string code = new string('a', 600) + " `b`";
+
+        Assert.Equal(["text|``" + code], Inline(TypedDoc("``" + code)));
+        Assert.Equal([$"text|{code} c|code"], Inline(TypedDoc($"``{code} c``")));
+    }
+
+    // 1075 AC-10: a single span after a stray double run is code once the note is reopened.
+    [Fact]
+    public void InlineCodeRule_AfterStrayDoubleRun_IsCodeAfterReopening()
+    {
+        string markdown = TypedMd("Use `` and `x`");
+
+        Assert.Equal(["text|Use `` and ", "text|x|code"], Inline(Doc(markdown)));
+        Assert.Equal(markdown, bundle.Call("roundTrip", markdown));
+    }
+
+    // 1075 AC-7: no code for an empty span, an opening run of three or more or after a backslash, or over a chip.
+    [Theory]
+    [InlineData("````")]
+    [InlineData("```a``")]
+    [InlineData("x ````a``")]
+    [InlineData("\\``a``")]
+    [InlineData("`` #tag x``")]
+    [InlineData("``[[Note]]``")]
+    [InlineData("`` @[Anna] x``")]
+    public void DoubleInlineCodeRule_DoesNotFire(string typed)
+    {
+        Assert.DoesNotContain(Inline(TypedDoc(typed)), c => c.EndsWith("|code", StringComparison.Ordinal));
+        Assert.Equal(typed + "\n", TypedMd(typed));
+    }
+
+    // 1075 AC-7: no code over a line break, over code text, in a link definition or where the closing run gets longer.
+    [Theory]
+    [InlineData("``a\\\nb`⟦\n", "``a\\\nb``\n")]
+    [InlineData("``a\nb`⟦\n", "``a\nb``\n")]
+    [InlineData("``a `x` b`⟦\n", "``a `x` b``\n")]
+    [InlineData("``a`⟦```\n", "``a`````\n")]
+    [InlineData("[ref]: https://example.com \"``a`⟦\"\n", "[ref]: https://example.com \"``a``\"\n")]
+    public void DoubleInlineCodeRule_LeavesTheNoteAsTyped(string markdown, string expected)
+    {
+        Assert.Equal(expected, Typed(markdown, "`"));
+    }
+
+    // 1075 AC-7: in a code block, and inside code text, the backticks stay.
+    [Fact]
+    public void DoubleInlineCodeRule_NotInCode()
+    {
+        Assert.Equal(["code_block||\n``a``"], Blocks(TypedDoc("``` \n``a``")));
+        Assert.Equal(["text|x ``a`` y|code"], Inline(Doc(Typed("``` x ``a`⟦ y ```\n", "`"))));
+    }
+
+    // 1075 AC-8: after a finished double span a single one is code as before, and so is a second double span.
+    [Theory]
+    [InlineData("``a`b`` `x`", "x")]
+    [InlineData("``a`b`` ``x`y``", "x`y")]
+    public void InlineCodeRule_AfterDoubleSpan(string typed, string second)
+    {
+        Assert.Equal(["text|a`b|code", "text| ", $"text|{second}|code"], Inline(TypedDoc(typed)));
+    }
+
+    // 1075 AC-8: an open double run counts only in its own paragraph.
+    [Fact]
+    public void InlineCodeRule_OpenDoubleRunInAnotherParagraph()
+    {
+        string markdown = Typed("a `` b\n\n⟦c\n", "`x`");
+
+        Assert.Equal("a `` b\n\n`x`c\n", markdown);
+        Assert.Equal(["text|a `` b", "text|x|code", "text|c"], Inline(Doc(markdown)));
+        Assert.Equal("a `` b\n\n`` x`y ``c\n", Typed("a `` b\n\n⟦c\n", "``x`y``"));
+    }
+
+    // 1075 AC-9: one undo after a double span leaves what it leaves after a single one. The clock stands still, because
+    // the undo history groups steps by Date.now.
+    [Theory]
+    [InlineData("⟦", "")]
+    [InlineData("x ⟦", "x ")]
+    public void DoubleInlineCodeRule_UndoAsSingle(string markdown, string expected)
+    {
+        string single = UndoneAtFixedTime(markdown, "`ab`");
+
+        Assert.Equal(expected, single.TrimEnd('\n'));
+        Assert.Equal(single, UndoneAtFixedTime(markdown, "``ab``"));
+        Assert.Equal(single, UndoneAtFixedTime(markdown, "``a`b``"));
+    }
+
     // 290 AC-6: ``` and an optional language, then Space, at the start of an empty paragraph give an empty code block.
     [Theory]
     [InlineData("``` ", "")]
@@ -697,6 +848,13 @@ public sealed class CodeBlockBundleTests : IClassFixture<EditorBundle>
     private string Command(string markdown, string key, string typed, string before) =>
         JsonSerializer.Deserialize<string>(bundle.Json(
             $"ContextEditor.commandMarkdown({Js(markdown)}, {Js(key)}, {Js(typed)}, {Js(before)})"))!;
+
+    // The note after typing typed at the caret and one Mod-z, with Date.now fixed meanwhile.
+    private string UndoneAtFixedTime(string markdown, string typed) =>
+        JsonSerializer.Deserialize<string>(bundle.Json(
+            "(() => { const now = Date.now; Date.now = () => 1000; "
+            + $"try {{ return ContextEditor.commandMarkdown({Js(markdown)}, 'Mod-z', '', {Js(typed)}); }} "
+            + "finally { Date.now = now; } })()"))!;
 
     private string TypedMd(string typed) =>
         JsonSerializer.Deserialize<string>(bundle.Json($"ContextEditor.typedMarkdown({Js(typed)})"))!;

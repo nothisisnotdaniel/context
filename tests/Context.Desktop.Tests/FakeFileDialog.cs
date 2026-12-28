@@ -91,4 +91,15 @@ internal sealed class FakeFileDialog : IFileDialog
         FolderOpens++;
         return Folder;
     }
+
+    /// <summary>What <see cref="OpenBackupFolder"/> returns; <c>null</c> means cancelled.</summary>
+    public string? BackupFolder { get; set; }
+
+    public int BackupFolderOpens { get; private set; }
+
+    public string? OpenBackupFolder()
+    {
+        BackupFolderOpens++;
+        return BackupFolder;
+    }
 }

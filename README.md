@@ -255,6 +255,15 @@ browser: headings, lists, task items, quotes, code and links to web pages and e-
 nothing else and loads nothing from the internet. Lines tagged `#private` are left out unless you clear the box. A
 sensitive note can't be shared, just as it can't be exported: it is never written out as plain text. The page is written outside the Context folder only, and an existing file is never overwritten.
 
+### Backup
+
+In the desktop app, Settings has *Backup*: `Back up now` saves the open graph as one ZIP,
+`Context-<graph>-<date>-<time>.zip`, in a folder you choose outside the Context folder. Context remembers the folder
+(`Change folder` picks another one) and shows when the last backup was made; it never overwrites or deletes an older
+backup. The ZIP holds your notes with their history and attachments, todos, themes, templates and settings. It is not
+encrypted, so keep it somewhere safe. Sensitive notes stay sealed in it: to open them on another computer you need your
+recovery file (`.pfx`) and its password. The calendar link is not in the backup; paste it again after a restore.
+
 ### Todos inside notes
 
 Todos use Logseq's keywords. Write an action item as a todo line anywhere in a note:

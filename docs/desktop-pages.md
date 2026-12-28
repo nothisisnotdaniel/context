@@ -161,7 +161,8 @@ folder red `Choose the graph's folder first.`), then the grey hint `p.graph-hint
 and no one else may open it (on macOS and Linux: chmod 700).`. Each result is a status line (accent when done, red with the fixed
 refusal text otherwise); a done add empties the field and the chosen folder. `Remove` calls `UnregisterGraph` (`Removed
 graph <name>. Its folder was not touched.`). `Switch and close` calls `SwitchGraph` (`Context opens graph <name> next
-time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. *Sensitive notes* shows `DesktopState.SensitiveKey()`
+time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. *Backup* (job 1079, after *Graphs*) writes the open
+graph as one ZIP into a chosen folder, see [backup.md](backup.md). *Sensitive notes* shows `DesktopState.SensitiveKey()`
 (`SensitiveKeyView`: `Unsupported`, `NotSetUp`, `Unreadable` or `Shown` with `KeyDetails`): rows `Name`,
 `Thumbprint` (whole, selectable) and `Expires` (`yyyy-MM-dd` in UTC or `Does not expire`); it never calls
 `Agree` and creates no key. Both reads run off the UI thread and never throw.
@@ -603,6 +604,20 @@ calendar's backdrop 4, the crash hint 5 and the dialog backdrop 10), so its popo
 height is `--top-bar-height` (36px, set once on `.layout`, `box-sizing: border-box`). The main card pads 12px at
 its top, the editor bar sticks at `top: 0` and `scroll-padding-top` is `--editor-bar-height`, so jump targets land
 below the editor bar.
+
+**The window never scrolls (job 1076):** `html, body` set `overflow: hidden` and `overscroll-behavior: none`, so the
+window's content neither scrolls nor bounces; each panel (the main region, the sidebars, the icon strip, a recovery
+status bar, a dialog's list) scrolls by itself when its content is longer than its space. An absolutely positioned
+element in a scrolling panel needs a positioned ancestor inside that panel, else it is placed from the document and
+makes it taller than the window: `.current-region` is `position: relative` for that (the panels' `.visually-hidden`
+lines). `.note-editor` is `position: relative` too, because the editor's pickers subtract their `offsetParent`'s box
+but not its scroll, so that box has to scroll with the note. Neither gets a `z-index`, so the top bar's popovers stay
+above them. The middle region cuts off what is past its side edges, so the three pickers (decision, todo move, note
+link) stay inside it: `view.js`'s `placePicker` limits their width to the region's and takes their `left` from
+`pickerLeft` (`region.js`), the caret's place or as far left of it as the picker needs. A popover of the top bar needs
+a height limit of its own, because nothing below the window's edge can be scrolled to: `.page-menu` (More actions) and
+`ul.search-pop-hits` end above the status bar in the smallest window (480x360, also with the Windows caption height)
+and scroll by themselves.
 
 **Windows title bar (job 583):** on Windows the page reaches into the title bar and only the system's caption
 buttons (minimise, maximise, close) stay, in Windows' tall title bar (48 DIPs) so their middle lines up with the

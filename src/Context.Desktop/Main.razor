@@ -92,7 +92,7 @@
                 }
                 @if (page == Page.Settings)
                 {
-                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" HeadingsGuard="HeadingsHeld" OnHeadingsChanged="HeadingsChanged" />
+                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" HeadingsGuard="HeadingsHeld" OnHeadingsChanged="HeadingsChanged" BackupGuard="HeadingsHeld" />
                 }
                 @if (page == Page.Appointment && appointmentShown is { } shownAppointment)
                 {
@@ -3598,8 +3598,8 @@ else
         }
     }
 
-    // Before the meeting headings are checked and before they change (job 1070): saves the unsaved text of both panes;
-    // the first note whose save failed holds the action back.
+    // Before the meeting headings are checked and before they change (job 1070), and before a backup (job 1079): saves
+    // the unsaved text of both panes; the first note whose save failed holds the action back.
     private async Task<string?> HeadingsHeld()
     {
         if (await KeptUnsaved())

@@ -8,7 +8,7 @@ namespace Context.Tests;
 /// </summary>
 public sealed class RemovedFeatureSourceTests
 {
-    private static readonly string[] SkippedFolders = ["bin", "obj", "node_modules"];
+    private static readonly string[] SkippedFolders = ["bin", "obj", "node_modules", "TestResults"];
 
     private static string RepoRoot()
     {
@@ -22,7 +22,7 @@ public sealed class RemovedFeatureSourceTests
         return dir.FullName;
     }
 
-    // Every file under the folder, leaving out build output and installed npm packages.
+    // Every file under the folder, leaving out build output, test run output and installed npm packages.
     private static IEnumerable<string> Files(string folder)
     {
         foreach (string file in Directory.GetFiles(folder))
@@ -79,7 +79,7 @@ public sealed class RemovedFeatureSourceTests
         Assert.Empty(Hits(root, files));
     }
 
-    // AC-1: the scan does find the words when they are there.
+    // AC-1: the scan does find the words when they are there, but not in a test run's output.
     [Fact]
     public void TheScan_FindsEveryWord_IgnoringCase()
     {
@@ -88,6 +88,8 @@ public sealed class RemovedFeatureSourceTests
         try
         {
             File.WriteAllText(Path.Combine(folder, "clean.cs"), "nothing here");
+            Directory.CreateDirectory(Path.Combine(folder, "TestResults", "run"));
+            File.WriteAllText(Path.Combine(folder, "TestResults", "run", "Sequence.xml"), RemovedFeature.Words[0]);
             for (int i = 0; i < RemovedFeature.Words.Length; i++)
             {
                 File.WriteAllText(
@@ -100,6 +102,7 @@ public sealed class RemovedFeatureSourceTests
 
             Assert.Equal(RemovedFeature.Words.Length + 1, hits.Select(h => h.Split(':')[0]).Distinct().Count());
             Assert.DoesNotContain(hits, h => h.StartsWith("clean.cs", StringComparison.Ordinal));
+            Assert.DoesNotContain(hits, h => h.StartsWith("TestResults/", StringComparison.Ordinal));
         }
         finally
         {

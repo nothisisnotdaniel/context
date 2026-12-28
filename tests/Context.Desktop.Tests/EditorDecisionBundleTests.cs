@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Context.Tests;
 
@@ -115,6 +117,44 @@ public sealed class EditorDecisionBundleTests : IClassFixture<EditorBundle>
         string call = "ContextEditor.withFolderLine(" + JsonSerializer.Serialize(markdown) + ", " + JsonSerializer.Serialize(Guid) + ")";
 
         Assert.Equal(DecisionFolder.WithFolderLine(markdown, new Guid(Guid)), JsonDocument.Parse(bundle.Json(call)).RootElement.GetString());
+    }
+
+    // 1076 AC-8: the pickers' shared left. The region's inner edges are 300 and 900 on the page, the box the picker is
+    // placed from starts at 324: a picker that fits stays at the caret, one too far right ends at the region's right
+    // edge (also left of its box, as in a split pane), one wider than the region starts at its left edge.
+    [Theory]
+    [InlineData(400, 200, 324, 76)]
+    [InlineData(700, 200, 324, 376)]
+    [InlineData(701, 200, 324, 376)]
+    [InlineData(890, 448, 324, 128)]
+    [InlineData(890, 448, 620, -168)]
+    [InlineData(890, 700, 324, -24)]
+    public void PickerLeft_StaysInsideTheRegion(int caret, int width, int box, int expected)
+    {
+        Assert.Equal(
+            expected.ToString(CultureInfo.InvariantCulture),
+            bundle.Json(FormattableString.Invariant(
+                $"ContextEditor.pickerLeft({caret}, {width}, {box}, {{ left: 300, width: 600 }})")));
+    }
+
+    // 1076 AC-8: without a region around it the picker stays at the caret.
+    [Fact]
+    public void PickerLeft_WithoutRegion_IsTheCaret()
+    {
+        Assert.Equal("566", bundle.Json("ContextEditor.pickerLeft(890, 448, 324, null)"));
+    }
+
+    // 1076 AC-8: view.js sets a picker's left in one place, through pickerLeft, and all three pickers use it.
+    [Fact]
+    public void Pickers_AllPlacedThroughPickerLeft()
+    {
+        string view = File.ReadAllText(Path.Combine(RepoFiles.Root(), RepoFiles.DesktopFolder, "editor", "src", "view.js"));
+
+        Assert.Equal(3, Regex.Count(view, @"popup = document\.createElement\(""ul""\);"));
+        Assert.Equal(3, Regex.Count(view, @"placePicker\(popup, view\.coordsAtPos\(open\.from\)\);"));
+        Assert.Equal(
+            ["\"0\"", "pickerLeft("],
+            Regex.Matches(view, @"popup\.style\.left = (""0""|\w+\(?)").Select(m => m.Groups[1].Value).ToArray());
     }
 
     // Malformed edits change nothing (null).

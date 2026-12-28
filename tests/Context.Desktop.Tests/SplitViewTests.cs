@@ -504,6 +504,46 @@ public sealed class SplitViewTests : IDisposable
         Assert.Equal("# Alpha\n\nLater\n", File.ReadAllText(Path.Combine(data.Root, "Alpha.md")));
     }
 
+    // 1079 AC-13: a backup saves the inactive pane's unsaved text first; a failed save means no backup.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Backup_InactivePane_SavedFirst(bool saveFails)
+    {
+        string target = data.Outside("backups");
+        Directory.CreateDirectory(target);
+        data.Dialog.BackupFolder = target;
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Alpha", "Beta");
+        await SplitAsync(cut, js, "Beta");
+        // The editors share one fake page: only Alpha's editor, in the inactive pane, reports the edit.
+        string betaHost = HostOf(js, "Beta");
+        data.Bunit.JSInterop.Setup<bool>("ContextEditor.isDirty", i => ((ElementReference)i.Arguments[0]!).Id == betaHost).SetResult(false);
+        if (saveFails)
+        {
+            js.EditUnsavable("# Alpha\n");
+        }
+        else
+        {
+            js.Edit("# Alpha\n\nTyped\n");
+        }
+
+        await RunPalette(cut, "/settings");
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".settings-panel").TextContent, StringComparison.Ordinal), Wait);
+        await StaleClick.ClickAsync(cut, "button.backup-now");
+
+        if (saveFails)
+        {
+            cut.WaitForAssertion(() => Assert.Equal("Save Alpha first.", cut.Find(".backup-result.red").TextContent), Wait);
+            Assert.Empty(Directory.GetFileSystemEntries(target));
+            return;
+        }
+
+        cut.WaitForAssertion(() => Assert.StartsWith("Backed up ", cut.Find(".backup-result.accent").TextContent, StringComparison.Ordinal), Wait);
+        using System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.OpenRead(Assert.Single(Directory.GetFiles(target)));
+        using StreamReader reader = new StreamReader(zip.GetEntry("Alpha.md")!.Open());
+        Assert.Equal("# Alpha\n\nTyped\n", await reader.ReadToEndAsync());
+    }
+
     // The markdown of the note's latest mount.
     private static string LastText(EditorJs js, string name) =>
         (string)js.Calls("ContextEditor.mount").Last(c => (string?)c.Arguments[4] == name).Arguments[1]!;
