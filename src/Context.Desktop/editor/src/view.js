@@ -21,6 +21,7 @@ import { findWorkItems, readTip } from "./workitems.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText, readMoves } from "./todomove.js";
 import { noteLinkQuery, noteLinkRows, noteLinkKey, noteLinkAttrs } from "./notelinkpicker.js";
 import { tableRows } from "./table.js";
+import { regionOf, pickerLeft } from "./region.js";
 
 const editors = new WeakMap();
 
@@ -2870,6 +2871,21 @@ function pickerRange(state) {
   return { from: blockStart + from, to: blockStart + offset, query };
 }
 
+// Puts a drawn picker 4px below the caret (at: its coordsAtPos) and, job 1076, between the side edges of the middle
+// column, which cuts off what is past them. Its width is read at left 0, so its old place doesn't narrow it.
+function placePicker(popup, at) {
+  const box = popup.offsetParent ? popup.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
+  popup.style.top = (at.bottom - box.top + 4) + "px";
+  popup.style.left = "0";
+  const region = regionOf(popup);
+  let inner = null;
+  if (region !== null) {
+    popup.style.maxWidth = `min(32em, ${region.clientWidth}px)`;
+    inner = { left: region.getBoundingClientRect().left + region.clientLeft, width: region.clientWidth };
+  }
+  popup.style.left = pickerLeft(at.left, popup.getBoundingClientRect().width, box.left, inner) + "px";
+}
+
 // The picker popup: opens while the cursor ends a #!d text, asks .NET for the matching decisions (DecisionPicks), draws
 // pickerRows and handles keys through pickerKey; Esc closes it until the cursor leaves that #!d, a blur closes it.
 function decisionPicker(editor) {
@@ -2915,10 +2931,7 @@ function decisionPicker(editor) {
       });
       popup.appendChild(item);
     });
-    const at = view.coordsAtPos(open.from);
-    const box = popup.offsetParent ? popup.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
-    popup.style.left = (at.left - box.left) + "px";
-    popup.style.top = (at.bottom - box.top + 4) + "px";
+    placePicker(popup, view.coordsAtPos(open.from));
   };
   const act = (view, key) => {
     const result = pickerKey(open, key);
@@ -3083,10 +3096,7 @@ function todoMovePicker(editor) {
       });
       popup.appendChild(item);
     });
-    const at = view.coordsAtPos(open.from);
-    const box = popup.offsetParent ? popup.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
-    popup.style.left = (at.left - box.left) + "px";
-    popup.style.top = (at.bottom - box.top + 4) + "px";
+    placePicker(popup, view.coordsAtPos(open.from));
   };
   const act = (view, key) => {
     const result = moveKey(open, key);
@@ -3249,10 +3259,7 @@ function noteLinkPicker(editor) {
       });
       popup.appendChild(item);
     });
-    const at = view.coordsAtPos(open.from);
-    const box = popup.offsetParent ? popup.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
-    popup.style.left = (at.left - box.left) + "px";
-    popup.style.top = (at.bottom - box.top + 4) + "px";
+    placePicker(popup, view.coordsAtPos(open.from));
   };
   const act = (view, key) => {
     const result = noteLinkKey(open, key);
