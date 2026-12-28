@@ -150,6 +150,9 @@ public sealed class AiSettingsTests : IDisposable
         Assert.True(cut.Find("input.ai-key").HasAttribute("disabled"));
         Assert.True(cut.Find("button.ai-key-save").HasAttribute("disabled"));
         Assert.True(cut.Find("button.ai-test").HasAttribute("disabled"));
+        Assert.All(
+            cut.FindAll("input.ai-budget, button.ai-budget-save, input.ai-price, button.ai-price-save"),
+            e => Assert.True(e.HasAttribute("disabled")));
         Assert.Equal(DesktopText.AiNoKeyStoreText, cut.Find("p.ai-key-state").TextContent);
         Assert.Contains("red", cut.Find("p.ai-key-state").ClassList);
         Assert.Equal(AiRefusal.NoKeyStore, (await data.State!.PrepareAi(AiRequest.WithoutNotes("x", "y", 1)).WaitAsync(Wait)).Refusal);
@@ -455,10 +458,180 @@ public sealed class AiSettingsTests : IDisposable
         Assert.Contains("sensitive note", DesktopText.AiRefusalText(sealedNote.Refusal!.Value), StringComparison.Ordinal);
         string[] texts =
         [
-            .. Enum.GetValues<AiRefusal>().Select(DesktopText.AiRefusalText),
+            .. Enum.GetValues<AiRefusal>().Select(r => DesktopText.AiRefusalText(r)),
             .. Enum.GetValues<AiFailure>().Select(DesktopText.AiFailureText),
         ];
         Assert.Equal(texts.Length, texts.Distinct().Count());
+    }
+
+    // 1094: every amount in the section, as shown.
+    private static string[] Amounts(IRenderedComponent<SettingsPanel> cut, string selector) =>
+        [.. cut.FindAll(selector).Select(f => f.GetAttribute("value")!)];
+
+    private string CostPath => Path.Combine(data.Root, AiCosts.FileName);
+
+    private void Spend(decimal cost)
+    {
+        Directory.CreateDirectory(data.Root);
+        AiCostEntry entry = new AiCostEntry(data.UtcNow, "Summary", "claude-opus-5-6", 1, 1, cost, false);
+        File.AppendAllText(CostPath, Encoding.UTF8.GetString(entry.ToLine()));
+    }
+
+    private void WaitMonth(IRenderedComponent<SettingsPanel> cut, string text) =>
+        cut.WaitForAssertion(() => Assert.Equal(text, cut.Find("p.ai-month").TextContent), Wait);
+
+    // 1094 AC-13, AC-14, AC-16: with AI off and nothing stored the section shows $5 and the filled-in prices, between the
+    // model and the key, each field labelled, and writes nothing.
+    [Fact]
+    public void Costs_Off_ShowsDefaults()
+    {
+        IRenderedComponent<SettingsPanel> cut = Show();
+
+        Assert.False(Settings.ReadAi().Enabled);
+        Assert.Equal(["5.00"], Amounts(cut, "input.ai-budget"));
+        Assert.Equal("$5.00 of $5.00 left this month.", cut.Find("p.ai-month.grey").TextContent);
+        Assert.Equal(["2.00", "10.00", "4.00", "20.00", "0.10", "0.50", "0.50", "2.50"], Amounts(cut, "input.ai-price"));
+        Assert.Equal(
+            ["Sonnet 5.6", "Opus 5.6", "Haiku 5.5", "Haiku 5.5 over 100,000 input tokens"],
+            cut.FindAll(".ai-price-row[role=group]").Select(r => r.GetAttribute("aria-label")));
+        Assert.All(cut.FindAll("input.ai-budget, input.ai-price"), f => Assert.NotNull(f.Closest("label")));
+        Assert.Equal(
+            ["ai-model", "ai-budget", "ai-month", "ai-price", "ai-key"],
+            cut.FindAll("button.ai-model, input.ai-budget, p.ai-month, input.ai-price, input.ai-key")
+                .Select(e => e.ClassList[0]!).Distinct());
+        Assert.False(File.Exists(Path.Combine(data.Root, "settings.json")));
+        Assert.False(File.Exists(CostPath));
+    }
+
+    // 1094 AC-2: turning AI on stores $5, which the user can change; the line follows. What is no amount stays in the
+    // field and is not saved.
+    [Fact]
+    public async Task Budget_OnStores5_UserChangesIt()
+    {
+        Spend(0.12m);
+        IRenderedComponent<SettingsPanel> cut = Show();
+        await StaleClick.ChangeAsync(cut, "input.ai-enabled", new ChangeEventArgs { Value = true });
+        WaitBar(cut, DesktopActions.AiOnText);
+        Assert.Contains("budget", File.ReadAllText(Path.Combine(data.Root, "settings.json")), StringComparison.Ordinal);
+        WaitMonth(cut, "$4.88 of $5.00 left this month.");
+
+        await StaleClick.InputAsync(cut, "input.ai-budget", new ChangeEventArgs { Value = "7,5" });
+        await StaleClick.ClickAsync(cut, "button.ai-budget-save");
+        WaitBar(cut, "AI budget of this graph: $7.50 a month.");
+        WaitMonth(cut, "$7.38 of $7.50 left this month.");
+        Assert.Equal(7.5m, Settings.ReadAiCosts().Budget);
+        Assert.Equal(["7.50"], Amounts(cut, "input.ai-budget"));
+
+        await StaleClick.InputAsync(cut, "input.ai-budget", new ChangeEventArgs { Value = "10000.01" });
+        await StaleClick.KeyDownAsync(cut, "input.ai-budget", new KeyboardEventArgs { Key = "Enter" });
+        WaitBar(cut, DesktopActions.AiBudgetRefusedText);
+        Assert.Equal(["10000.01"], Amounts(cut, "input.ai-budget"));
+        Assert.Equal(7.5m, Settings.ReadAiCosts().Budget);
+    }
+
+    // 1094 AC-4, AC-14: Save prices saves all or none, and changes no line of the log.
+    [Fact]
+    public async Task Prices_AllOrNone_LogStays()
+    {
+        Spend(1m);
+        byte[] log = File.ReadAllBytes(CostPath);
+        IRenderedComponent<SettingsPanel> cut = Show();
+
+        await StaleClick.InputAsync(cut, ".ai-price-row:nth-child(1) input.ai-price-input", new ChangeEventArgs { Value = "3" });
+        await StaleClick.InputAsync(cut, ".ai-price-row:nth-child(2) input.ai-price-output", new ChangeEventArgs { Value = "0" });
+        await StaleClick.ClickAsync(cut, "button.ai-price-save");
+        WaitBar(cut, DesktopActions.AiPricesRefusedText);
+        Assert.Equal(2m, Settings.ReadAiCosts().Prices!.Rows[0].Input);
+
+        await StaleClick.InputAsync(cut, ".ai-price-row:nth-child(2) input.ai-price-output", new ChangeEventArgs { Value = "0,1234" });
+        await StaleClick.ClickAsync(cut, "button.ai-price-save");
+        WaitBar(cut, DesktopActions.AiPricesSavedText);
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(["3.00", "10.00", "4.00", "0.1234", "0.10", "0.50", "0.50", "2.50"], Amounts(cut, "input.ai-price")), Wait);
+        AiPriceList saved = Settings.ReadAiCosts().Prices!;
+        Assert.Equal((3m, 0.1234m), (saved.Rows[0].Input, saved.Rows[1].Output));
+        Assert.Equal(log, File.ReadAllBytes(CostPath));
+    }
+
+    // 1094 AC-1, AC-6: over the budget the status bar names what is left, and no dialog opens.
+    [Fact]
+    public async Task TestRequest_OverBudget_NamesWhatIsLeft()
+    {
+        FakeHttpHandler http = Reply();
+        Arrange(http);
+        Spend(4.995m);
+        IRenderedComponent<SettingsPanel> cut = Show();
+
+        await StaleClick.ClickAsync(cut, "button.ai-test");
+
+        WaitBar(
+            cut,
+            "This request could cost up to $0.02, but only $0.00 of this month's $5.00 AI budget is left. Nothing was sent.");
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(0, http.Requests);
+    }
+
+    // 1094 AC-3, AC-16: a test request adds its line and the section shows what is left then.
+    [Fact]
+    public async Task TestRequest_LogsItsCost_LineFollows()
+    {
+        Arrange(FakeHttpHandler.Json(ReplyJson("OK").Replace("\"output_tokens\":1", "\"output_tokens\":100000")));
+        IRenderedComponent<SettingsPanel> cut = Show();
+
+        await OpenDialog(cut);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        WaitBar(cut, SettingsPanel.AiTestDoneText);
+        WaitMonth(cut, "$3.99 of $5.00 left this month.");
+        Assert.Contains("\"feature\":\"Test request\"", Assert.Single(File.ReadAllLines(CostPath)), StringComparison.Ordinal);
+    }
+
+    // 1094 AC-12, AC-15, AC-16: what stops requests is said in red, an invalid amount's field is empty, and it is refused
+    // with the same words.
+    [Theory]
+    [InlineData("log", "Line 1 of ai-costs.jsonl is damaged. Correct or remove it.")]
+    [InlineData("budget", "The stored AI budget is not valid. Save it again in Settings.")]
+    [InlineData("prices", "A stored AI price is not valid. Save the prices again in Settings.")]
+    public async Task Costs_Problem_InRed(string problem, string text)
+    {
+        Arrange(Reply());
+        string settings = Path.Combine(data.Root, "settings.json");
+        if (problem == "log")
+        {
+            File.WriteAllText(CostPath, "x\n");
+        }
+        else
+        {
+            string stored = problem == "budget" ? "-1" : "{\"claude-opus-5-6\":{\"input\":0}}";
+            File.WriteAllText(settings, "{\"ai\":{\"enabled\":true,\"" + problem + "\":" + stored + "}}");
+        }
+
+        IRenderedComponent<SettingsPanel> cut = Show();
+
+        Assert.Equal(text, cut.Find("p.ai-month.red").TextContent);
+        Assert.Equal(problem == "budget" ? "" : "5.00", cut.Find("input.ai-budget").GetAttribute("value"));
+        Assert.Equal(problem == "prices" ? "" : "4.00", cut.FindAll("input.ai-price")[2].GetAttribute("value"));
+        await StaleClick.ClickAsync(cut, "button.ai-test");
+        WaitBar(cut, text + " Nothing was sent.");
+    }
+
+    // 1094 AC-1, AC-5, AC-10, AC-12: the texts about costs, the cost rounded up and what is left down, never below $0.
+    [Fact]
+    public void CostTexts()
+    {
+        Assert.Equal(
+            "This request could cost up to $0.41, but only $0.12 of this month's $5.00 AI budget is left. Nothing was sent.",
+            DesktopText.AiRefusalText(AiRefusal.OverBudget, new AiCostDetail(0.400001m, 0.129999m, 5m)));
+        Assert.Contains(
+            "only $0.00 of", DesktopText.AiRefusalText(AiRefusal.OverBudget, new AiCostDetail(1m, -3m, 5m)), StringComparison.Ordinal);
+        Assert.Equal(
+            "Another AI request of this graph is still running. Nothing was sent.", DesktopText.AiRefusalText(AiRefusal.Running));
+        Assert.Equal(
+            "Line 12 of ai-costs.jsonl is damaged. Correct or remove it. Nothing was sent.",
+            DesktopText.AiRefusalText(AiRefusal.CostLogDamaged, new AiCostDetail(12)));
+        Assert.Contains(AiCosts.FileName, DesktopText.AiRefusalText(AiRefusal.CostLogUnusable), StringComparison.Ordinal);
+        Assert.Contains(AiCosts.LockFileName, DesktopText.AiRefusalText(AiRefusal.CostLockUnusable), StringComparison.Ordinal);
     }
 
     // docs/ai.md says what the section and the log do, by the names the app uses.
@@ -468,7 +641,11 @@ public sealed class AiSettingsTests : IDisposable
         string doc = File.ReadAllText(Path.Combine(RepoFiles.Root(), "docs", "ai.md"));
 
         Assert.All(
-            new[] { SettingsPanel.AiLabel, AiLog.FileName, "Send test request", "ANTHROPIC_CUSTOM_HEADERS", "30-day" },
+            new[]
+            {
+                SettingsPanel.AiLabel, AiLog.FileName, AiCosts.FileName, AiCosts.LockFileName, "Send test request",
+                "ANTHROPIC_CUSTOM_HEADERS", "30-day",
+            },
             t => Assert.Contains(t, doc, StringComparison.Ordinal));
         Assert.All(AiModels.All, m => Assert.Contains(m.Id, doc, StringComparison.Ordinal));
     }

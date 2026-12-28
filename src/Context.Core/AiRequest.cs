@@ -100,6 +100,57 @@ internal enum AiRefusal
 
     /// <summary>This preview was sent or refused before, or this layer did not make it.</summary>
     Used,
+
+    /// <summary>The request could cost more than this month's budget has left (job 1094).</summary>
+    OverBudget,
+
+    /// <summary>The cost log can't be opened for reading or writing, or is no regular file.</summary>
+    CostLogUnusable,
+
+    /// <summary>The cost log holds a line that is no valid entry.</summary>
+    CostLogDamaged,
+
+    /// <summary>The cost log's lock file can't be opened or written, or is no regular file.</summary>
+    CostLockUnusable,
+
+    /// <summary>Another AI request of this graph is still running, in this or another window.</summary>
+    Running,
+
+    /// <summary>The stored budget is not valid.</summary>
+    BudgetInvalid,
+
+    /// <summary>A stored price is not valid.</summary>
+    PriceInvalid,
+}
+
+/// <summary>
+/// The numbers of a refusal about costs (job 1094): the amounts of <see cref="AiRefusal.OverBudget"/>, exact and in US
+/// dollars, or the line of <see cref="AiRefusal.CostLogDamaged"/>.
+/// </summary>
+internal sealed record AiCostDetail
+{
+    public AiCostDetail(decimal highest, decimal left, decimal budget)
+    {
+        Highest = highest;
+        Left = left;
+        Budget = budget;
+    }
+
+    public AiCostDetail(int line)
+    {
+        Line = line;
+    }
+
+    /// <summary>The most the request could cost.</summary>
+    public decimal Highest { get; }
+
+    /// <summary>What is left of the month's budget; below 0 when more was spent.</summary>
+    public decimal Left { get; }
+
+    public decimal Budget { get; }
+
+    /// <summary>The damaged line, from 1; 0 for any other refusal.</summary>
+    public int Line { get; }
 }
 
 /// <summary>Why a request that was sent brought no usable reply (job 1087).</summary>
@@ -184,9 +235,10 @@ internal sealed class AiPrepared
         Preview = preview;
     }
 
-    public AiPrepared(AiRefusal refusal)
+    public AiPrepared(AiRefusal refusal, AiCostDetail? detail = null)
     {
         Refusal = refusal;
+        Detail = detail;
     }
 
     /// <summary>The preview, or <c>null</c> when the request was refused.</summary>
@@ -194,6 +246,9 @@ internal sealed class AiPrepared
 
     /// <summary>The reason, or <c>null</c> when there is a preview.</summary>
     public AiRefusal? Refusal { get; }
+
+    /// <summary>The numbers of a refusal about costs, or <c>null</c>.</summary>
+    public AiCostDetail? Detail { get; }
 }
 
 /// <summary>
@@ -221,12 +276,48 @@ internal sealed class AiReply
     public override string ToString() => nameof(AiReply);
 }
 
+/// <summary>The tokens a reply was billed for (job 1094); input tokens include those written to or read from a cache.</summary>
+internal sealed record AiUsage
+{
+    public AiUsage(long inputTokens, long outputTokens)
+    {
+        InputTokens = inputTokens;
+        OutputTokens = outputTokens;
+    }
+
+    /// <summary>The request cost nothing.</summary>
+    public static AiUsage None { get; } = new AiUsage(0, 0);
+
+    public long InputTokens { get; }
+
+    public long OutputTokens { get; }
+}
+
+/// <summary>What <see cref="ClaudeClient.SendAsync"/> gives (job 1094): how the request ended and what it used.</summary>
+internal sealed class AiSent
+{
+    public AiSent(AiReply reply, AiUsage? usage)
+    {
+        Reply = reply;
+        Usage = usage;
+    }
+
+    public AiReply Reply { get; }
+
+    /// <summary>The tokens to pay for, or <c>null</c> when nobody knows them.</summary>
+    public AiUsage? Usage { get; }
+
+    /// <summary>Only the type name, so the text never leaks through formatting.</summary>
+    public override string ToString() => nameof(AiSent);
+}
+
 /// <summary>What <see cref="AiRequests.SendAsync"/> gives (job 1087): a refusal (nothing was sent), or the reply.</summary>
 internal sealed class AiResult
 {
-    public AiResult(AiRefusal refusal)
+    public AiResult(AiRefusal refusal, AiCostDetail? detail = null)
     {
         Refusal = refusal;
+        Detail = detail;
     }
 
     public AiResult(AiReply reply)
@@ -236,6 +327,9 @@ internal sealed class AiResult
 
     /// <summary>Why nothing was sent, or <c>null</c> when the request went out.</summary>
     public AiRefusal? Refusal { get; }
+
+    /// <summary>The numbers of a refusal about costs, or <c>null</c>.</summary>
+    public AiCostDetail? Detail { get; }
 
     /// <summary>How the request that went out ended, or <c>null</c> when nothing was sent.</summary>
     public AiReply? Reply { get; }

@@ -3,7 +3,8 @@
 Read this before you build a feature that sends anything to an AI, or change the `AI` section of Settings (job 1087).
 
 Context can send text to Claude, Anthropic's AI service. It is off in every graph until the user turns it on there, and
-no request leaves the computer until the user has seen its exact text and model and pressed `Send`.
+no request leaves the computer until the user has seen its exact text and model and pressed `Send`. Each graph has a
+monthly budget, and a request that could go over it isn't sent (job 1094).
 
 ## The layer
 
@@ -15,16 +16,17 @@ Every AI feature goes through `AiRequests` (Core, one per graph, `DesktopState.A
 2. `DesktopState.PrepareAi` gives an `AiPreview` to ask about, or the reason it can't be sent. It sends nothing.
 3. Show `AiRequestDialog` with the preview (as `AskedAiRequest`). It shows the feature, the model, the note names and
    the whole text, and its `Send` gives the `Confirmation`.
-4. `DesktopActions.SendAiRequest(confirmation, preview)` checks the switch, the notes and the key again and sends the
-   preview once. A second call sends nothing, nor does a preview the layer didn't make: the `AiPreview` constructor is
-   open to the app's own code, so this check, not the type, guards it. The call doesn't hold the busy flag of the other
-   actions. The `AiResult` holds a refusal (nothing was sent) or a reply; `DesktopText.AiRefusalText` and
-   `AiFailureText` are their texts.
+4. `DesktopActions.SendAiRequest(confirmation, preview)` checks the switch, the notes, the key and the budget again and
+   sends the preview once. A second call sends nothing, nor does a preview the layer didn't make: the `AiPreview`
+   constructor is open to the app's own code, so this check, not the type, guards it. The call doesn't hold the busy
+   flag of the other actions. The `AiResult` holds a refusal (nothing was sent) or a reply; `DesktopText.AiRefusalText`
+   and `AiFailureText` are their texts. A refusal about costs has its amounts in `Detail`, which goes to `AiRefusalText`
+   too.
 
 **Refused, never shortened:** AI off, `settings.json` unreadable, no key store or key, a blank text, more than 200,000
 characters, a sealed note (`.ctxs`), a note that is `#private` or sits under one, a note that can't be read or is
 gone, and a text with `#private` in it (a tag just typed is not in the saved note yet). While AI is off neither the key
-store nor a note is read.
+store nor a note is read. The refusals about costs are in [Budget and cost log](#budget-and-cost-log).
 
 **What is shown is what is sent:** `AiText.Clean` makes line breaks `\n` and tabs 4 spaces, and removes control and
 invisible characters, code points reserved for them, and characters that look blank without being a space (the blank
@@ -42,6 +44,51 @@ variables. `ANTHROPIC_CUSTOM_HEADERS` can still add headers, but it can't change
 Only a finished reply (`end_turn`) with text is a success. Everything else is an `AiFailure` with one fixed text. The
 package's exceptions hold the server's text, so they are never shown or logged.
 
+## Budget and cost log
+
+`AiCosts.cs` counts what the requests of a graph cost, in US dollars and with `decimal` only. `AiRequests` is the only
+caller of `ClaudeClient.SendAsync`, in one place, after the budget check, so no feature can go around it.
+
+**The check:** before sending, Context works out the highest cost on this computer. The input tokens are the UTF-8 bytes
+of the text plus 1,000 for what the API adds, the output tokens are the request's most reply tokens. That is several
+times too high for normal text, so near the end of a budget a request is refused somewhat early. If the cost is more than
+the budget has left, nothing is sent. `Prepare` checks this, so no dialog opens, and `SendAsync` checks it again. The
+budget counts the log lines of the current month in UTC.
+
+**The log:** `ai-costs.jsonl` in the graph's folder has one line per request that was sent, the test request included:
+
+    {"date":"2026-12-28T13:25:01.123Z","feature":"Test request","model":"claude-sonnet-5-6","inputTokens":14,"outputTokens":5,"cost":0.000078}
+
+It never holds note text, a note name, a reply, the key or a server text. Context only ever adds to it: no code deletes,
+moves, shortens or rewrites it. What a request that didn't work costs:
+
+| How it ended | Line |
+|---|---|
+| A reply with `usage`, also a declined or cut-off one | the real tokens, those of the cache included |
+| An HTTP error or redirect status, whatever its body | 0 tokens, cost 0 |
+| No connection was made | 0 tokens, cost 0 |
+| Anything else (timeout, lost connection, an unreadable or too long reply) | the highest tokens and cost, with `"estimated":true` |
+
+**The lock:** `.ai-costs.lock` is held from the check until the line is in the log, so a second request in the same graph
+is refused, also from another window. Before sending, the line with the highest cost is written there. If Context ends
+before the real line is in the log, the next request adds the waiting one first, with its old date. A backup leaves this
+file out ([backup.md](backup.md)).
+
+**No request goes out** while the log can't be read or written, is a link or no regular file, or has a damaged line (the
+text names its number; the user corrects or removes it), while the lock file can't be used, or while the stored budget or
+a stored price is not valid. A missing log counts as no costs.
+
+**Limits:**
+
+- A Claude workspace set to US-only inference pays 1.1 times the filled-in prices. The user has to enter the higher ones.
+- A wrong computer clock counts in the wrong month.
+- The lock doesn't reach a second computer that syncs the same folder, nor does it work on a network share without file
+  locks.
+- Deleting the log frees the budget.
+- Some requests that Claude declines are not billed, but their reply still reports `usage`, so they count.
+- The highest cost relies on a token never being shorter than one byte, with the 1,000 tokens as a margin.
+- An HTTP error reply is taken to be free. Anthropic's documentation doesn't say so.
+
 ## Settings
 
 The `AI` section holds, in this order:
@@ -49,6 +96,14 @@ The `AI` section holds, in this order:
 - `Use AI in this graph`: `ai.enabled` in the graph's `settings.json`, off by default.
 - The model, also per graph (`ai.model`): Sonnet 5.6 (`claude-sonnet-5-6`, the default), Opus 5.6 (`claude-opus-5-6`)
   or Haiku 5.5 (`claude-haiku-5-5`). Opus 5.6 needs 30-day data retention at Anthropic, which standard accounts have.
+- The monthly budget (`ai.budget`): $0 to $10,000 with at most 2 decimals, `.` or `,` as the decimal sign. A graph that has
+  none stored has $5, and turning AI on stores 5 then. Below it: what is left this month, or in red why no request can go
+  out.
+- The prices per million input and output tokens (`ai.prices`), per graph too: more than $0 up to $1,000 with at most 4
+  decimals. `Save prices` saves all or none and stores only those that differ from the filled-in ones
+  (`AiPriceList.Defaults`): Sonnet 5.6 2/10, Opus 5.6 4/20, Haiku 5.5 0.10/0.50, and Haiku 5.5 over 100,000 input tokens
+  0.50/2.50. A new price counts for later requests only; no log line changes. A stored budget or price that isn't valid
+  is never replaced by a default: the user saves it again.
 - The Claude API key, one for all graphs, only in the system's key store: the Mac Keychain item `Context Claude API key`
   or the Windows credential `Context/ClaudeApiKey`, by the rules of the Azure DevOps token. It is never shown again. A
   system without a key store (Linux) has no AI, and the section says so.

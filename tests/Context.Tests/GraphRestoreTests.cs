@@ -135,7 +135,7 @@ public sealed class GraphRestoreTests : IDisposable
             "Plan.md", "Plan/Sub page/Deep.md", "Grüße 日本.md", "Secret.ctxs", "todos.md", "settings.json", "new.json",
             "data.xyz", ".attachments/image.png", ".history/Plan/20261227T080000000Z.md", ".history/Plan/20261227T080000000Z!.md",
             ".history/Secret/20261227T080000000Z.ctxs", ".migrations/todo-logseq", ".hidden", "calendar/calendar-link.txt",
-            "empty.md",
+            "empty.md", "ai-costs.jsonl",
         ];
         DateTime modified = new(2026, 3, 4, 5, 6, 8, DateTimeKind.Utc);
         foreach (string file in files)
@@ -411,7 +411,7 @@ public sealed class GraphRestoreTests : IDisposable
         string[] excluded =
         [
             "calendar-link.txt", "Calendar-Link.TXT", "calendar-link.ics", "graphs.json", "context.db", "context.db-wal",
-            ".todos.lock", ".desktop/lock", ".logs/a/b.log", ".tmp/x.png", ".migrations/todo-logseq-backup/Plan.md",
+            ".todos.lock", ".ai-costs.lock", ".desktop/lock", ".logs/a/b.log", ".tmp/x.png", ".migrations/todo-logseq-backup/Plan.md",
             ".Plan.md.1.tmp", "Plan/.recovery-1.md", "calendar\u200B-link.txt",
         ];
         WriteZip([.. excluded.Select(e => new Packed(e)), new Packed("sub/calendar-link.txt")]);

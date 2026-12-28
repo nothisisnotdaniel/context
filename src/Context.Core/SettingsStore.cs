@@ -330,7 +330,8 @@ internal sealed record BackupSetting
 /// <c>"onThisDay":{"banner":"off"|"daily"|"always","lastShown":"yyyy-MM-dd"}</c> and
 /// <c>"boards":[{"tag":"…","columns":["…"]}]</c> (read only, see <see cref="ReadBoards"/>); job 992 adds
 /// <c>"devOps":{"enabled":true|false,"url":"…"}</c> (<see cref="ReadDevOps"/>, never the token); job 1087 adds
-/// <c>"ai":{"enabled":true|false,"model":"…"}</c> (<see cref="ReadAi"/>, never the key); job 1062 adds
+/// <c>"ai":{"enabled":true|false,"model":"…"}</c> (<see cref="ReadAi"/>, never the key), and job 1094 to that section
+/// <c>"budget":5</c> and <c>"prices":{"&lt;row&gt;":{"input":2,"output":10}}</c> (<see cref="ReadAiCosts"/>); job 1062 adds
 /// <c>"changelog":{"lastSeen":"X.Y.Z"}</c> (<see cref="ReadChangelogSeen"/>); job 1079 adds
 /// <c>"backup":{"folder":"…","last":"yyyy-MM-ddTHH:mm:ssZ"}</c> (<see cref="ReadBackup"/>); job 1092 adds
 /// <c>"history":{"thinByAge":true|false}</c> (<see cref="ReadThinByAge"/>). Read through
@@ -379,6 +380,10 @@ internal sealed class SettingsStore
     private const string DevOpsKey = "devOps";
     private const string AiKey = "ai";
     private const string ModelKey = "model";
+    private const string BudgetKey = "budget";
+    private const string PricesKey = "prices";
+    private const string InputKey = "input";
+    private const string OutputKey = "output";
     private const string UrlKey = "url";
     private const string ChangelogKey = "changelog";
     private const string LastSeenKey = "lastSeen";
@@ -578,27 +583,103 @@ internal sealed class SettingsStore
     public (bool Enabled, AiModel Model) ReadAi() => AiOf(ReadRoot());
 
     /// <summary>
-    /// Writes <c>ai.enabled</c>, keeping the model and every other property. Throws like <see cref="SaveOutlook"/>.
+    /// Writes <c>ai.enabled</c>, keeping the model and every other property. Turning it on also writes the
+    /// <see cref="AiCostSetting.DefaultBudget"/> when no budget is stored (job 1094). Throws like
+    /// <see cref="SaveOutlook"/>.
     /// </summary>
-    public void SaveAiEnabled(bool enabled)
+    public void SaveAiEnabled(bool enabled) => ChangeAi(section =>
     {
-        JsonObject document = ReadRoot();
-        SavedSearchesOf(document);
-        (_, AiModel model) = AiOf(document);
-        document[AiKey] = new JsonObject { [EnabledKey] = enabled, [ModelKey] = model.Id };
-        Write(document);
-    }
+        section[EnabledKey] = enabled;
+        if (enabled && !section.ContainsKey(BudgetKey))
+        {
+            section[BudgetKey] = AiCostSetting.DefaultBudget;
+        }
+    });
 
     /// <summary>
     /// Writes <c>ai.model</c>, keeping the enabled flag and every other property. Throws like
     /// <see cref="SaveOutlook"/>.
     /// </summary>
-    public void SaveAiModel(AiModel model)
+    public void SaveAiModel(AiModel model) => ChangeAi(section => section[ModelKey] = model.Id);
+
+    /// <summary>
+    /// The monthly AI budget and the prices of this graph (job 1094). What is not stored has its default; a stored value
+    /// that is not valid gives <c>null</c>, never a default. A price row this version doesn't know is ignored. Throws
+    /// like <see cref="ReadAi"/>.
+    /// </summary>
+    public AiCostSetting ReadAiCosts()
+    {
+        JsonObject section = ReadRoot()[AiKey] as JsonObject ?? new JsonObject();
+        decimal? budget = AiCostSetting.DefaultBudget;
+        if (section.TryGetPropertyValue(BudgetKey, out JsonNode? stored))
+        {
+            budget = DecimalOf(stored) is { } value && AiCostSetting.IsBudget(value) ? value : null;
+        }
+
+        return new AiCostSetting(budget, AiAmountsOf(section));
+    }
+
+    /// <summary>
+    /// Writes <c>ai.budget</c>, keeping every other property. Throws <see cref="ArgumentOutOfRangeException"/> for an
+    /// amount that is no <see cref="AiCostSetting.IsBudget"/>, otherwise like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveAiBudget(decimal budget)
+    {
+        if (!AiCostSetting.IsBudget(budget))
+        {
+            throw new ArgumentOutOfRangeException(nameof(budget));
+        }
+
+        ChangeAi(section => section[BudgetKey] = budget);
+    }
+
+    /// <summary>
+    /// Writes <c>ai.prices</c> with only the prices that differ from <see cref="AiPriceList.Defaults"/>, or removes it
+    /// when none does, keeping every other property and the rows this version doesn't know. Throws like
+    /// <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveAiPrices(AiPriceList prices) => ChangeAi(section =>
+    {
+        JsonObject rows = section[PricesKey] is JsonObject stored ? stored : new JsonObject();
+        foreach ((AiPrice row, AiPrice normal) in prices.Rows.Zip(AiPriceList.Defaults))
+        {
+            JsonObject changed = new JsonObject();
+            if (row.Input != normal.Input)
+            {
+                changed[InputKey] = row.Input;
+            }
+
+            if (row.Output != normal.Output)
+            {
+                changed[OutputKey] = row.Output;
+            }
+
+            rows.Remove(row.Key);
+            if (changed.Count > 0)
+            {
+                rows[row.Key] = changed;
+            }
+        }
+
+        section.Remove(PricesKey);
+        if (rows.Count > 0)
+        {
+            section[PricesKey] = rows;
+        }
+    });
+
+    // Changes the "ai" section in place, so its other properties stay; a section that is no object is replaced. The
+    // enabled flag and the model are always written, as what they count as.
+    private void ChangeAi(Action<JsonObject> change)
     {
         JsonObject document = ReadRoot();
         SavedSearchesOf(document);
-        (bool enabled, _) = AiOf(document);
-        document[AiKey] = new JsonObject { [EnabledKey] = enabled, [ModelKey] = model.Id };
+        (bool enabled, AiModel model) = AiOf(document);
+        JsonObject section = document[AiKey] is JsonObject stored ? stored : new JsonObject();
+        section[EnabledKey] = enabled;
+        section[ModelKey] = model.Id;
+        change(section);
+        document[AiKey] = section;
         Write(document);
     }
 
@@ -1468,6 +1549,42 @@ internal sealed class SettingsStore
         return (enabled, AiModels.Find(id) ?? AiModels.Default);
     }
 
+    // The input and output price of every row, each null when it is not valid: a row is an object with only "input" and
+    // "output".
+    private static List<decimal?> AiAmountsOf(JsonObject section)
+    {
+        bool hasPrices = section.TryGetPropertyValue(PricesKey, out JsonNode? node);
+        List<decimal?> amounts = [];
+        foreach (AiPrice normal in AiPriceList.Defaults)
+        {
+            decimal? input = normal.Input;
+            decimal? output = normal.Output;
+            JsonNode? row = null;
+            if (hasPrices && (node is not JsonObject rows || rows.TryGetPropertyValue(normal.Key, out row)))
+            {
+                bool valid = row is JsonObject stored && stored.All(p => p.Key is InputKey or OutputKey);
+                input = valid ? AmountOf(row!.AsObject(), InputKey, normal.Input) : null;
+                output = valid ? AmountOf(row!.AsObject(), OutputKey, normal.Output) : null;
+            }
+
+            amounts.Add(input);
+            amounts.Add(output);
+        }
+
+        return amounts;
+    }
+
+    // A stored price, null when it is not valid; normal when none is stored.
+    private static decimal? AmountOf(JsonObject row, string key, decimal normal)
+    {
+        if (!row.TryGetPropertyValue(key, out JsonNode? node))
+        {
+            return normal;
+        }
+
+        return DecimalOf(node) is { } price && AiPriceList.IsPrice(price) ? price : null;
+    }
+
     // The stored value of "outlook", or null when it is missing or anything other than exactly {"enabled":<bool>}.
     private static bool? OutlookOf(JsonObject document) => FlagOf(document, OutlookKey, EnabledKey);
 
@@ -1616,6 +1733,14 @@ internal sealed class SettingsStore
             && value.GetValueKind() == JsonValueKind.Number
             && value.TryGetValue(out JsonElement element)
             && element.TryGetInt32(out int number)
+            ? number
+            : null;
+
+    private static decimal? DecimalOf(JsonNode? node) =>
+        node is JsonValue value
+            && value.GetValueKind() == JsonValueKind.Number
+            && value.TryGetValue(out JsonElement element)
+            && element.TryGetDecimal(out decimal number)
             ? number
             : null;
 

@@ -357,7 +357,8 @@ internal static class Program
                 DevOps = devOps,
                 DevOpsToken = devOpsToken,
                 Ai = new AiRequests(
-                    notes, new SettingsStore(folder), claudeKey, aiHttp, TimeSpan.FromMinutes(2), aiLog.Write),
+                    notes, new SettingsStore(folder), claudeKey, aiHttp, TimeSpan.FromMinutes(2), aiLog.Write,
+                    () => DateTime.UtcNow),
                 ClaudeKey = claudeKey,
             };
             DesktopActions actions = new DesktopActions(

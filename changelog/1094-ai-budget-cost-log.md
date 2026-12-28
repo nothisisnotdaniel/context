@@ -1,0 +1,1 @@
+Each graph now has a monthly budget for AI requests, $5 at first, and Context doesn't send a request that could go over it. Settings shows what is left this month, and the file ai-costs.jsonl in the graph's folder lists what each request cost.

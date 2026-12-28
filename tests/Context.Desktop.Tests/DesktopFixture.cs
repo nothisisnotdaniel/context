@@ -520,7 +520,8 @@ internal sealed class DesktopFixture : IDisposable
             DevOps = devOps,
             DevOpsToken = DevOpsToken,
             Ai = new AiRequests(
-                Notes, new SettingsStore(Root), ClaudeKey, AiHttp, TimeSpan.FromMinutes(2), new AiLog(Root, () => UtcNow).Write),
+                Notes, new SettingsStore(Root), ClaudeKey, AiHttp, TimeSpan.FromMinutes(2), new AiLog(Root, () => UtcNow).Write,
+                () => UtcNow),
             ClaudeKey = ClaudeKey,
         };
         Actions = new DesktopActions(

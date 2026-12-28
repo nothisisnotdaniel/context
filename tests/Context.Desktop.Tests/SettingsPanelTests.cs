@@ -73,7 +73,7 @@ public sealed class SettingsPanelTests : IDisposable
         // 217: without Outlook here the Outlook section has no checkbox, so (244: besides the Pasting checkbox) the link
         // field is the only input (260: besides the screenshot folder field; 280: and the repository folder field; 367: and
         // the licence key field; 666: and the graph name field; 992: and the Azure DevOps URL and token fields;
-        // 1087: and the Claude API key field).
+        // 1087: and the Claude API key field; 1094: and the AI budget and price fields).
         data.Outlook.Available = OutlookAvailability.Unsupported;
         IRenderedComponent<SettingsPanel> cut = await Show();
 
@@ -83,7 +83,8 @@ public sealed class SettingsPanelTests : IDisposable
             i => i.GetAttribute("type") != "checkbox" && !i.ClassList.Contains("screenshot-folder-field")
                 && !i.ClassList.Contains("repository-field") && !i.ClassList.Contains("graph-name-field")
                 && !i.ClassList.Contains("pro-key") && !i.ClassList.Contains("devops-url")
-                && !i.ClassList.Contains("devops-token") && !i.ClassList.Contains("ai-key"));
+                && !i.ClassList.Contains("devops-token") && !i.ClassList.Contains("ai-key")
+                && !i.ClassList.Contains("ai-budget") && !i.ClassList.Contains("ai-price"));
         Assert.Equal("password", field.GetAttribute("type"));
         Assert.Equal("Calendar link", field.GetAttribute("aria-label"));
         Assert.Equal("new-password", field.GetAttribute("autocomplete"));
@@ -1088,7 +1089,8 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Empty(group.QuerySelectorAll("input"));
         Assert.Equal(
             ["calendar-link-field", "call-notify", "fetch-titles", "screenshot-folder-field", "repository-field", "devops-enabled",
-                "devops-url", "devops-token", "ai-enabled", "ai-key", "graph-name-field", "pro-key"],
+                "devops-url", "devops-token", "ai-enabled", "ai-budget", .. Enumerable.Repeat("ai-price", 8), "ai-key",
+                "graph-name-field", "pro-key"],
             cut.FindAll("input").Select(i => i.ClassName!.Split(' ')[0]).ToArray());
     }
 

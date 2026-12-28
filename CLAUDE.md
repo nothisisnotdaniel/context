@@ -100,6 +100,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure`
   (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`, `ChangelogNotes.Ensure`), `MarkChangelogSeen`
   (`SettingsStore`), `SaveAiEnabled`, `SaveAiModel` and `AiRequests.SendAsync` (job 1087),
+  `SaveAiBudget` and `SaveAiPrices` (job 1094),
   `ChangeHeadings` (`MeetingHeadings`), the note history (`Keep`, `RemoveHistory`, `RestoreVersion`,
   `ProtectVersion`, `UnprotectVersion`; of the last three only the calls on `Actions`, such as
   `Actions.RestoreVersion(`, are allowed in a `.razor` file), `ThinByAge` (`NoteHistory`) and `SaveThinByAge`
