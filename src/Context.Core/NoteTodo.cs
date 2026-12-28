@@ -109,7 +109,10 @@ internal sealed record TodoEntry
 /// <summary>How <see cref="NoteTodos.Complete"/> or <see cref="NoteTodos.Reopen"/> ended.</summary>
 internal enum NoteTodoResult
 {
-    /// <summary>The line's <c>GLATER</c> or <c>GNOW</c> became <c>GDONE</c> (for a reopen: the other way round).</summary>
+    /// <summary>
+    /// The line's <c>GLATER</c> or <c>GNOW</c> became <c>GDONE</c> (for a reopen: the other way
+    /// round).
+    /// </summary>
     Done,
 
     /// <summary>The line is no longer the todo's line as indexed, or the file changed meanwhile; nothing was written.</summary>
@@ -122,7 +125,10 @@ internal enum NoteTodoResult
     Failed,
 }
 
-/// <summary>Todos inside notes: loading them from the index, merging them with <c>todos.json</c>, ticking and reopening them.</summary>
+/// <summary>
+/// Todos inside notes: loading them from the index, merging them with <c>todos.json</c>, ticking and reopening
+/// them.
+/// </summary>
 internal static class NoteTodos
 {
     private const string OccurrenceFormat = "yyyy-MM-dd";
@@ -291,7 +297,10 @@ internal static class NoteTodos
     public static NoteTodoResult Reopen(NoteStore store, NoteTodo todo, NoteHistory? history = null) =>
         Reopen(store, todo, history, null);
 
-    /// <summary>Like <see cref="Reopen(NoteStore, NoteTodo, NoteHistory?)"/>; <paramref name="beforeSave"/> runs after the read, before the save.</summary>
+    /// <summary>
+    /// Like <see cref="Reopen(NoteStore, NoteTodo, NoteHistory?)"/>; <paramref name="beforeSave"/> runs after
+    /// the read, before the save.
+    /// </summary>
     internal static NoteTodoResult Reopen(NoteStore store, NoteTodo todo, NoteHistory? history, Action? beforeSave) =>
         Rewrite(store, todo, history, beforeSave, Untick);
 

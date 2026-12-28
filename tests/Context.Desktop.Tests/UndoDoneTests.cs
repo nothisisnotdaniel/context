@@ -131,6 +131,22 @@ public sealed class UndoDoneTests : IDisposable
         Assert.Equal(2, data.Todos.List().Count);
     }
 
+    // AC-4: a long todo text is cut when a sentence follows it, so the one-line status bar still shows the sentence.
+    [Fact]
+    public async Task Undo_LongTextAndLogLineNotLast_CutsTheText()
+    {
+        string text = new string('a', 38) + "😀 and much more after it";
+        data.AddTodo(text, DesktopFixture.Today);
+        IRenderedComponent<Main> cut = await RenderWithTodo();
+        await Tick(cut);
+        WaitStatus(cut, $"Done: {text}", "accent");
+        File.AppendAllText(Path.Combine(data.Root, "done.md"), "- 2026-10-29 mine\n");
+
+        await StaleClick.ClickAsync(cut, UndoButton);
+
+        WaitStatus(cut, $"Reopened: {new string('a', 38)}…. The done log line stayed.", "accent");
+    }
+
     // AC-8: a refused undo shows the red text and ends the offer.
     [Fact]
     public async Task Undo_TodoGone_RedAndOfferEnds()

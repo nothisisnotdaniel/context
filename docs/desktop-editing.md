@@ -115,7 +115,8 @@ breadcrumb, `MeetingTodosPanel`, subpages, `SourcesPanel` (so the source key, de
 rename/subpage/move field, `role=alert` lines and the decision-clash lines stay. `app.css` zeroes every column but the current region's and centres it at
 `72ch` + its padding; `[hidden]` rules for the strip, the sidebars and the status bar let the markup hide them.
 `StatusBarView` gets `Focus` and hides its footer unless the message is a recovery warning or red (its class, or a
-line's), or an Undo offer or an undo's result is open (job 1077). The sidebar layout is never changed, so off again shows the same widths and collapsed states.
+line's), or an Undo offer or an undo's result is open (job 1077). The sidebar layout is never changed, so off again
+shows the same widths and collapsed states.
 Esc in the note editor ends it (`NoteEditor.OnEscape`, raised by an Escape keydown on `.note-editor`); the bundle
 stops an Escape it uses itself (see [desktop-editor.md](desktop-editor.md)), and the palette, switcher, dialogs, the
 More actions menu, the top bar's popovers and the rename/subpage/move fields handle their own Escape outside the

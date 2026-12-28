@@ -222,8 +222,9 @@ todos, tied ones included, and `- GLATER`/`- GNOW` note lines; never `- LATER`/`
 in their date group). Rows are built like `TodoPanel`'s (checkbox, `span.date` class, time, repeat, text with mention
 buttons to `OnPerson`); a note todo has `button.todo-note` (`OnOpen`, Main's `RequestOpen`), a tied todo
 `button.todo-meeting` (`OnMeeting((Title, Day))`, Main's `OpenAppointment`) plus grey `Meeting cancelled or moved` for
-an id in `MeetingHints`. Ticking works as in `TodoPanel`, with the same status-bar texts and Undo; grey `No open todos. Add one in the todo list or type - GLATER in a note.` only when both lists are empty and
-readable, red `Can't read todos.json` / `Can't read the note todos.` otherwise. The sidebar `TodoPanel` stays as it is.
+an id in `MeetingHints`. Ticking works as in `TodoPanel`, with the same status-bar texts and Undo; grey
+`No open todos. Add one in the todo list or type - GLATER in a note.` only when both lists are empty and readable,
+red `Can't read todos.json` / `Can't read the note todos.` otherwise. The sidebar `TodoPanel` stays as it is.
 Job 590: the rows are two lines as in `TodoPanel` (docs/desktop.md): the text, then the grey `span.todo-meta` with
 `Overdue`, date, time, repeat, `button.todo-meeting` and hint or `button.todo-note`. The group `h3`s, a meeting's
 `Todos` and the sidebar's `Waiting for` share one small grey label rule.

@@ -83,7 +83,8 @@
     public EventCallback OnClose { get; set; }
 
     /// <summary>
-    /// Called after a tick ended (job 1077): the ticked row is gone or its box was drawn again, so the focus needs a place.
+    /// Called after a tick ended (job 1077): the ticked row is gone or its box was drawn again, so the focus needs a
+    /// place.
     /// </summary>
     [Parameter]
     public EventCallback OnTicked { get; set; }
@@ -116,7 +117,8 @@
     private static int GroupOf(DateOnly? due, DateOnly today) =>
         due is not { } day ? 3 : day < today ? 0 : day == today ? 1 : 2;
 
-    // One click ticks a stored todo (job 1077); the status bar offers Undo. A refused tick draws the box again, unticked.
+    // One click ticks a stored todo (job 1077); the status bar offers Undo. A refused tick draws the box again,
+    // unticked.
     private async Task Complete(TodoItem todo)
     {
         if (running)

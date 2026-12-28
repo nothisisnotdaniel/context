@@ -528,6 +528,12 @@ ol {
     padding: 0 10px;
 }
 
+/* A recovery warning is a column: the button stays at the left edge, under its text and paths. */
+.status-bar.recovery .undo-done {
+    align-self: flex-start;
+    margin-left: 0;
+}
+
 .status-bar .undo-done .undo-word {
     flex: none;
 }

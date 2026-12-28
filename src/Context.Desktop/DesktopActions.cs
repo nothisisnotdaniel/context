@@ -167,15 +167,21 @@ internal sealed record ActionResult
     public bool PinnedNotSaved { get; init; }
 
     /// <summary>
-    /// For a done <see cref="DesktopActions.CompleteTodo"/> or <see cref="DesktopActions.CompleteNoteTodo"/> (job 1077):
-    /// what <see cref="DesktopActions.UndoDone"/> needs to take it back; else <c>null</c>.
+    /// For a done <see cref="DesktopActions.CompleteTodo"/> or <see cref="DesktopActions.CompleteNoteTodo"/> (job
+    /// 1077): what <see cref="DesktopActions.UndoDone"/> needs to take it back; else <c>null</c>.
     /// </summary>
     public DoneUndo? Undo { get; init; }
 
-    /// <summary>For a done <see cref="DesktopActions.UndoDone"/>: the next todo was changed or done meanwhile and stayed.</summary>
+    /// <summary>
+    /// For a done <see cref="DesktopActions.UndoDone"/>: the next todo was changed or done meanwhile and
+    /// stayed.
+    /// </summary>
     public bool NextTodoStayed { get; init; }
 
-    /// <summary>For a done <see cref="DesktopActions.UndoDone"/>: the done log line could not be removed and stayed.</summary>
+    /// <summary>
+    /// For a done <see cref="DesktopActions.UndoDone"/>: the done log line could not be removed and
+    /// stayed.
+    /// </summary>
     public bool DoneLogLineStayed { get; init; }
 
     /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
@@ -1367,8 +1373,8 @@ internal sealed class DesktopActions
     /// Ticks the todo inside a note, without a question like <see cref="CompleteTodo"/>, through
     /// <see cref="NoteTodos.Complete(NoteStore, NoteTodo, NoteHistory?)"/>: only when the note's line is still the
     /// todo's line as indexed, its <c>GLATER</c> or <c>GNOW</c> becomes <c>GDONE</c> (every other byte kept, the
-    /// previous bytes kept as a version). A changed line is refused as <see cref="ActionReason.Changed"/>, a gone note as
-    /// <see cref="ActionReason.Missing"/>; nothing is written then. The result's text is the todo's text when done.
+    /// previous bytes kept as a version). A changed line is refused as <see cref="ActionReason.Changed"/>, a gone note
+    /// as <see cref="ActionReason.Missing"/>; nothing is written then. The result's text is the todo's text when done.
     /// The done log gets the line as for <see cref="CompleteTodo"/> (the note todo's due date, which may be null).
     /// </summary>
     public Task<ActionResult> CompleteNoteTodo(NoteTodo todo) => Run(() => CompleteNoteTodoNow(todo));
@@ -1378,10 +1384,10 @@ internal sealed class DesktopActions
     /// <see cref="TodoStore.Reopen"/> (which also removes the next todo the Done added, unless it changed:
     /// <see cref="ActionResult.NextTodoStayed"/>), a note todo through
     /// <see cref="NoteTodos.Reopen(NoteStore, NoteTodo, NoteHistory?)"/>. Then the line the Done added to the done log
-    /// is removed (<see cref="DoneLog.RemoveLastLine(NoteStore, string)"/>); when it is no longer the last line or can't
-    /// be removed the result is still Done, with <see cref="ActionResult.DoneLogLineStayed"/>. A todo that is not as the
-    /// Done left it is refused (<see cref="ActionReason.Changed"/> or <see cref="ActionReason.Missing"/>) and nothing is
-    /// written, the log neither. The result's text is the todo's text when done.
+    /// is removed (<see cref="DoneLog.RemoveLastLine(NoteStore, string)"/>); when it is no longer the last line or
+    /// can't be removed the result is still Done, with <see cref="ActionResult.DoneLogLineStayed"/>. A todo that is not
+    /// as the Done left it is refused (<see cref="ActionReason.Changed"/> or <see cref="ActionReason.Missing"/>) and
+    /// nothing is written, the log neither. The result's text is the todo's text when done.
     /// </summary>
     public Task<ActionResult> UndoDone(DoneUndo undo) => Run(() => UndoDoneNow(undo));
 
@@ -4278,7 +4284,8 @@ internal sealed class DesktopActions
     }
 
     // Job 683: appends a ticked note todo to the done log like LogDone; only when that line was added, the state
-    // remembers the todo's note and line with it, so the last closed tasks open the note there. Returns the tick's result.
+    // remembers the todo's note and line with it, so the last closed tasks open the note there. Returns the tick's
+    // result.
     private ActionResult LogClosedNoteTodo(NoteTodo todo)
     {
         DateOnly day = DateOnly.FromDateTime(localNow());

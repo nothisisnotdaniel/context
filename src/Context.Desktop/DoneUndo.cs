@@ -16,7 +16,10 @@ internal sealed record DoneUndo
     public static DoneUndo ForStored(TodoItem done, bool wasActive, TodoItem? next, string? logLine) =>
         new(done.Text) { Stored = done, WasActive = wasActive, Next = next, LogLine = logLine };
 
-    /// <summary>The undo of a todo in a note; <paramref name="closed"/> as the state recorded it, <c>null</c> without a log line.</summary>
+    /// <summary>
+    /// The undo of a todo in a note; <paramref name="closed"/> as the state recorded it, <c>null</c> without a
+    /// log line.
+    /// </summary>
     public static DoneUndo ForNote(NoteTodo todo, ClosedNoteSource? closed) =>
         new(todo.Text) { Note = todo, Closed = closed, LogLine = closed?.LogLine };
 
@@ -38,7 +41,10 @@ internal sealed record DoneUndo
     /// <summary>The note todo as it was before the Done; <c>null</c> for a stored todo.</summary>
     public NoteTodo? Note { get; private init; }
 
-    /// <summary>What <see cref="DesktopState.RecordClosedNote"/> got for <see cref="Note"/>; <c>null</c> otherwise.</summary>
+    /// <summary>
+    /// What <see cref="DesktopState.RecordClosedNote"/> got for <see cref="Note"/>; <c>null</c>
+    /// otherwise.
+    /// </summary>
     public ClosedNoteSource? Closed { get; private init; }
 
     /// <summary>The line the Done added to the done log, without its newline; <c>null</c> when it added none.</summary>

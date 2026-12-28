@@ -1788,9 +1788,9 @@ else
 
     // Job 659: focus mode, for this session only (nothing is written, a restart starts without it): the icon strip,
     // both sidebars, the panels around the editor and the status bar (unless it shows a red line, a recovery warning,
-    // an Undo offer or an undo's result) are hidden and the editor is centred. It needs a shown note: once a page shows or the note closes it
-    // ends (OnAfterRenderAsync), so closing that page never brings it back; opening another note keeps it. The
-    // sidebar layout is never touched.
+    // an Undo offer or an undo's result) are hidden and the editor is centred. It needs a shown note: once a page shows
+    // or the note closes it ends (OnAfterRenderAsync), so closing that page never brings it back; opening another note
+    // keeps it. The sidebar layout is never touched.
     private bool focusMode;
 
     internal const string FocusNeedsNoteText = "Open a note to use focus mode.";
@@ -3381,20 +3381,31 @@ else
         }
     }
 
+    // The todo's text is cut to this when a sentence follows it, so the one-line status bar still shows the sentence.
+    private const int UndoneTextLength = 40;
+
     // Reopened: <text>, plus one sentence for each part of the Done that stayed.
     private static string UndoneLine(ActionResult result)
     {
-        string line = $"Reopened: {DesktopText.OneLine(result.Text)}";
+        string text = DesktopText.OneLine(result.Text);
         if (!result.NextTodoStayed && !result.DoneLogLineStayed)
         {
-            return line;
+            return $"Reopened: {text}";
         }
 
-        return line + "." + (result.NextTodoStayed ? " The next todo changed, so it stayed." : string.Empty)
+        if (text.Length > UndoneTextLength)
+        {
+            // Never inside a surrogate pair.
+            int end = UndoneTextLength - 1;
+            text = text[..(char.IsHighSurrogate(text[end - 1]) ? end - 1 : end)] + "…";
+        }
+
+        return $"Reopened: {text}." + (result.NextTodoStayed ? " The next todo changed, so it stayed." : string.Empty)
             + (result.DoneLogLineStayed ? " The done log line stayed." : string.Empty);
     }
 
-    // A ticked row or the Undo button that had the focus is gone: the layout takes it, so the palette key works at once.
+    // A ticked row or the Undo button that had the focus is gone: the layout takes it, so the palette key works at
+    // once.
     private void FocusLayout() => focusLayout = true;
 
     // /done <text>: picks the open todo by its text like context todo done; null, with the reason in the status bar,

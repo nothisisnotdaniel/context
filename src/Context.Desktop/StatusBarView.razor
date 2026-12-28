@@ -37,7 +37,7 @@
         string name = $"Undo: {offer.Text}";
         @* The word Undo is never cut; only the todo's text after it is. *@
         <button @key="offer.Id" type="button" class="undo-done" aria-label="@name" title="@name" @onclick="() => OnUndo.InvokeAsync()"
-                @onfocus="() => focusedOffer = offer.Id" @onblur="() => focusedOffer = 0"><span class="undo-word">Undo</span>@if (shown.Id != offer.Id)
+                @onfocus="() => focusedOffer = offer.Id" @onblur="() => Blurred(offer.Id)"><span class="undo-word">Undo</span>@if (shown.Id != offer.Id)
             {<span class="cut">: @offer.Text</span>}</button>
     }
 </footer>
@@ -64,6 +64,16 @@
 
     // The id of the offer whose button has the focus, else 0.
     private long focusedOffer;
+
+    // A browser may also blur a button as it is removed. That blur arrives once its offer is over and must not forget
+    // that the button had the focus.
+    private void Blurred(long offerId)
+    {
+        if (Bar.Offer?.Id == offerId)
+        {
+            focusedOffer = 0;
+        }
+    }
 
     protected override Task OnAfterRenderAsync(bool firstRender)
     {

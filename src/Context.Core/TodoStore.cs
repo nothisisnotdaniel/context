@@ -117,10 +117,10 @@ internal enum TodoReopenResult
 /// todo-reading command starts, writes those derived ids into the file; reads never write, and derivation stays the
 /// fallback for a file changed while the app runs. A done todo stays in the file with a <c>done</c> field (a todo
 /// without one is open) and can be opened again (<see cref="Reopen"/>); <see cref="List"/> gives the open todos and
-/// <see cref="ListDone"/> the done ones. Job 361: every write moves the todos done more than <see cref="ArchiveAfter"/> ago into <c>todos-archive.json</c> (same
-/// format), written first; <see cref="ListAllDone"/> reads the done todos of both files. Job 614: every writing
-/// method holds the lock file <see cref="LockPath"/> from its read through its last write, so writers in any process
-/// or store instance take turns, each on the latest list; reads take no lock.
+/// <see cref="ListDone"/> the done ones. Job 361: every write moves the todos done more than <see cref="ArchiveAfter"/>
+/// ago into <c>todos-archive.json</c> (same format), written first; <see cref="ListAllDone"/> reads the done todos of
+/// both files. Job 614: every writing method holds the lock file <see cref="LockPath"/> from its read through its last
+/// write, so writers in any process or store instance take turns, each on the latest list; reads take no lock.
 /// </summary>
 internal sealed class TodoStore
 {
@@ -374,9 +374,9 @@ internal sealed class TodoStore
 
     /// <summary>
     /// Takes a completion back (job 1077) in one read and one write: the stored todo with the id, text (ordinal), due
-    /// date and done time of <paramref name="done"/> is open again, active when <paramref name="wasActive"/>, with every
-    /// other field kept. <paramref name="next"/>, the todo the completion added for a repeating one, is removed when
-    /// the stored todo with its id still equals it in every field, else it stays
+    /// date and done time of <paramref name="done"/> is open again, active when <paramref name="wasActive"/>, with
+    /// every other field kept. <paramref name="next"/>, the todo the completion added for a repeating one, is removed
+    /// when the stored todo with its id still equals it in every field, else it stays
     /// (<see cref="TodoReopenResult.NextStayed"/>). Writes nothing when the done todo isn't found. Throws
     /// <see cref="TodoStoreException"/> (and writes nothing) if the file can't be read.
     /// </summary>

@@ -102,10 +102,10 @@ internal static partial class DoneLog
     }
 
     /// <summary>
-    /// Removes <paramref name="line"/> (as <see cref="Line"/> gives it, no newline) and its <c>\n</c> from the done note
-    /// (job 1077), only when it is the note's last line and equal (ordinal); every other byte is kept. A change on disk
-    /// between reading and saving is retried at most <see cref="Inbox.MaxRetries"/> times. Returns whether the line was
-    /// removed; <c>false</c> means nothing was written. Never throws.
+    /// Removes <paramref name="line"/> (as <see cref="Line"/> gives it, no newline) and its <c>\n</c> from the done
+    /// note (job 1077), only when it is the note's last line and equal (ordinal); every other byte is kept. A change on
+    /// disk between reading and saving is retried at most <see cref="Inbox.MaxRetries"/> times. Returns whether the
+    /// line was removed; <c>false</c> means nothing was written. Never throws.
     /// </summary>
     public static bool RemoveLastLine(NoteStore store, string line) => RemoveLastLine(store, line, null);
 
