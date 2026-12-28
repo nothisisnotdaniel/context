@@ -1,0 +1,81 @@
+@* The AI summary of a note (job 1096): first that Claude is writing, then the summary, read-only, with Insert, Copy and
+   Close. Focus starts on Close and Esc closes. Nothing here writes to the note: Insert and Copy only tell the parent.
+   The text scrolls in its own box, so the buttons stay in view. It is plain encoded text, already clean (AiSummary). *@
+
+<div class="dialog-backdrop">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="summary-title" tabindex="-1" @onkeydown="Key">
+        <p id="summary-title" class="question">@($"Summary of {DesktopText.OneLine(Name)}")</p>
+        <div class="ai-summary">
+            @* One element for both states, so a screen reader hears that the summary is there. *@
+            <p class="@(Summary is null ? "ai-summary-writing grey" : "ai-summary-ready visually-hidden")"
+               role="status">@(Summary is null ? WritingText : ReadyText)</p>
+            @if (Summary?.Summary is { } summary)
+            {
+                <div class="ai-summary-text" role="region" tabindex="0" aria-labelledby="summary-title">
+                    <p class="ai-summary-lines">@summary.Text</p>
+                    @foreach (AiSummaryList list in summary.Lists)
+                    {
+                        <p class="ai-summary-label">@list.Label</p>
+                        <ul>
+                            @foreach (string item in list.Items)
+                            {
+                                <li>@item</li>
+                            }
+                        </ul>
+                    }
+                </div>
+            }
+            @if (Problem.Length > 0)
+            {
+                <p class="ai-summary-problem red" role="alert">@Problem</p>
+            }
+        </div>
+        <div class="dialog-buttons">
+            @if (Summary is not null)
+            {
+                <button type="button" class="confirm insert" @onclick="OnInsert">Insert</button>
+                <button type="button" class="copy" @onclick="OnCopy">Copy</button>
+            }
+            <button type="button" class="close" @onclick="OnClose" @ref="closeButton">Close</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    public const string WritingText = "Claude is writing the summary…";
+    public const string ReadyText = "The summary is ready.";
+
+    private ElementReference closeButton;
+
+    /// <summary>The note's name; shown on one line, encoded.</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The summary, or <c>null</c> while Claude writes.</summary>
+    [Parameter]
+    public ShownAiSummary? Summary { get; set; }
+
+    /// <summary>Why the summary could not be inserted; empty when there is nothing to say.</summary>
+    [Parameter]
+    public string Problem { get; set; } = string.Empty;
+
+    [Parameter]
+    public EventCallback OnInsert { get; set; }
+
+    [Parameter]
+    public EventCallback OnCopy { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await closeButton.FocusAsync();
+        }
+    }
+
+    private Task Key(KeyboardEventArgs e) => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+}

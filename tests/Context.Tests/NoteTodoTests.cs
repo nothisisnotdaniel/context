@@ -503,4 +503,71 @@ public sealed class NoteTodoTests : IDisposable
         Assert.Equal(first, second);
         Assert.Equal(first.GetHashCode(), second.GetHashCode());
     }
+
+    // 1077 AC-3, AC-8: undoing a tick gives back the note's exact bytes, with the marker it had.
+    [Theory]
+    [InlineData("# Meeting\n- GLATER call Anna\n", false)]
+    [InlineData("# Meeting\r\n  - GNOW call Anna GDONE due:2026-11-20\r\nend\r\n", false)]
+    [InlineData("- GLATER call Anna", true)]
+    [InlineData("a\r\n- GNOW call Anna\r\n", true)]
+    public void Reopen_AfterComplete_RestoresTheBytes(string text, bool bom)
+    {
+        byte[] before = Utf8(text, bom);
+        Write("Meeting", before);
+        NoteTodo todo = Only();
+        Assert.Equal(NoteTodoResult.Done, NoteTodos.Complete(store, todo));
+        Assert.NotEqual(before, File.ReadAllBytes(PathOf("Meeting")));
+
+        Assert.Equal(NoteTodoResult.Done, NoteTodos.Reopen(store, todo));
+
+        Assert.Equal(before, File.ReadAllBytes(PathOf("Meeting")));
+    }
+
+    // 1077 AC-8: an edited, shifted, fenced or still open line is Changed and nothing is written.
+    [Theory]
+    [InlineData("- GDONE call Anna today\n")]
+    [InlineData("intro\n- GDONE call Anna\n")]
+    [InlineData("- GLATER call Anna\n")]
+    [InlineData("")]
+    public void Reopen_LineNotAsTicked_ChangedAndUntouched(string text)
+    {
+        Write("Meeting", Utf8("- GLATER call Anna\n"));
+        NoteTodo todo = Only();
+        Write("Meeting", Utf8(text));
+
+        Assert.Equal(NoteTodoResult.Changed, NoteTodos.Reopen(store, todo));
+
+        Assert.Equal(Utf8(text), File.ReadAllBytes(PathOf("Meeting")));
+    }
+
+    // 1077 AC-8: the ticked line inside a fence is not the todo's line.
+    [Fact]
+    public void Reopen_FencedLine_Changed()
+    {
+        Write("Meeting", Utf8("intro\n- GLATER call Anna\n"));
+        NoteTodo todo = Only();
+        byte[] fenced = Utf8("```\n- GDONE call Anna\n```\n");
+        Write("Meeting", fenced);
+
+        Assert.Equal(NoteTodoResult.Changed, NoteTodos.Reopen(store, todo));
+
+        Assert.Equal(fenced, File.ReadAllBytes(PathOf("Meeting")));
+    }
+
+    // 1077 AC-8: a gone note is Missing; a change between the read and the save is Changed and stays.
+    [Fact]
+    public void Reopen_NoteGoneOrChangedMeanwhile_WritesNothing()
+    {
+        Write("Meeting", Utf8("- GLATER call Anna\n"));
+        NoteTodo todo = Only();
+        Assert.Equal(NoteTodoResult.Done, NoteTodos.Complete(store, todo));
+        byte[] other = Utf8("- GDONE call Anna\nmore text\n");
+
+        Assert.Equal(NoteTodoResult.Changed, NoteTodos.Reopen(store, todo, null, () => Write("Meeting", other)));
+        Assert.Equal(other, File.ReadAllBytes(PathOf("Meeting")));
+
+        File.Delete(PathOf("Meeting"));
+        Assert.Equal(NoteTodoResult.Missing, NoteTodos.Reopen(store, todo));
+        Assert.False(File.Exists(PathOf("Meeting")));
+    }
 }

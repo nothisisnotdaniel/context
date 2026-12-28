@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Microsoft.Extensions.DependencyInjection;
 using Photino.Blazor;
 using Photino.NET;
@@ -19,7 +20,10 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        VelopackApp.Build().Run();
+        // Job 1066: a build downloaded earlier is put in place here, unless another copy is open (the updater would
+        // replace it, on Windows also end it) or, on macOS, that would need an administrator password.
+        using RunningCopies copies = RunningCopies.Enter(Environment.ProcessPath);
+        VelopackApp.Build().SetAutoApplyOnStartup(copies.AloneAtStart && MacAppBundle.CanReplaceRunning()).Run();
 
         // The crash log (job 237): an unexpected error is written to <data folder>/.logs, and the session marker there
         // notices an exit that left no exception (a hard kill or a stopped web view). The handlers never throw.
@@ -123,6 +127,22 @@ internal static class Program
             return null;
         }
 
+        // The hidden web view that makes a shared note's PDF (#339); Linux has none.
+        static IPdfRenderer PdfRenderer(Func<PhotinoWindow?> window)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return new WindowsPdfRenderer(window);
+            }
+
+            if (OperatingSystem.IsMacOS())
+            {
+                return new MacPdfRenderer(window);
+            }
+
+            return new UnsupportedPdfRenderer();
+        }
+
         // Job 663: the running app's icon with the bookmark in the theme's accent: the Dock icon on macOS, else the
         // window icon from <app folder>/.desktop (job 666: next to the open requests, whatever graph is open; a graph
         // switch restarts the app). It reaches the window through the getter once the window exists.
@@ -203,6 +223,13 @@ internal static class Program
         ILicenceStore devOpsToken = LicenceStore(DevOpsTokenNames.MacService, DevOpsTokenNames.WindowsTarget);
         using SocketsHttpHandler devOpsHttp = DevOpsLookup.CreateHandler();
         DevOpsLookup devOps = new DevOpsLookup(devOpsHttp, devOpsToken, () => DateTime.UtcNow, TimeSpan.FromSeconds(5));
+
+        // Job 1087: the AI requests (off in every graph until it is turned on there; each one is asked about first): the
+        // key stays in its own key store item, the handler follows the lookup's rules, and a failed request writes one
+        // line to <app folder>/.logs/ai.log. The layer itself is built per graph in StartData.
+        ILicenceStore claudeKey = LicenceStore(AiKeyNames.MacService, AiKeyNames.WindowsTarget);
+        using SocketsHttpHandler aiHttp = ClaudeClient.CreateHandler();
+        AiLog aiLog = new AiLog(appFolder, () => DateTime.UtcNow);
         SensitiveSession session = new SensitiveSession(() => DateTime.UtcNow);
 
         // The graph's state and actions exist once its stores are built (at once, or after the start-up prompt); the
@@ -223,7 +250,9 @@ internal static class Program
         UpdateStatus updateStatus = new UpdateStatus();
         builder.Services.AddSingleton(updateStatus);
         // Job 455: the status bar along the bottom of the window; every feedback message goes there.
-        builder.Services.AddSingleton(new StatusBar());
+        // Job 1077: with the pause after which it stops offering Undo.
+        builder.Services.AddSingleton<IUndoPause>(new UndoPause());
+        builder.Services.AddSingleton<StatusBar>();
         builder.Services.AddTransient<EditorInterop>();
         builder.Services.AddSingleton<IAutoSavePause>(new AutoSavePause());
         // Job 492: the pause before the top bar's Search popover searches as you type.
@@ -233,6 +262,8 @@ internal static class Program
         CloseGuard closeGuard = new CloseGuard(() => window?.Invoke(() => window.Close()));
         builder.Services.AddSingleton(closeGuard);
         builder.Services.AddSingleton(RunningIcon(appFolder, () => window, AppIcon.Layers(AppContext.BaseDirectory)));
+        // One per app run (#339); it reaches the window through the getter, only when a PDF is made.
+        IPdfRenderer pdfRenderer = PdfRenderer(() => window);
         PhotinoFileDialog dialog = new PhotinoFileDialog();
         builder.Services.AddSingleton<IFileDialog>(dialog);
         // The command bar's way into Main (job 282): Main registers its runner for todo, note and capture lines.
@@ -329,10 +360,15 @@ internal static class Program
                 ActiveGraph = graph.Name ?? GraphRegistry.DefaultName,
                 DevOps = devOps,
                 DevOpsToken = devOpsToken,
+                Ai = new AiRequests(
+                    notes, new SettingsStore(folder), claudeKey, aiHttp, TimeSpan.FromMinutes(2), aiLog.Write,
+                    () => DateTime.UtcNow),
+                ClaudeKey = claudeKey,
             };
             DesktopActions actions = new DesktopActions(
                 notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,
-                notifier, ScreenCapture(folder), new ShellUrlLauncher());
+                notifier, ScreenCapture(folder), new ShellUrlLauncher(), pdfRenderer);
+            actions.Changelog = ShippedChangelog.Of(typeof(ShippedChangelog).Assembly);
             GraphData started = new GraphData(state, actions);
 
             // Job 634: a licence in the old licence item moves to the Context Pro item once, before the app shows, so
@@ -364,7 +400,8 @@ internal static class Program
             // whose time passed while the app was closed shows at start), then on their own timer, half an interval after
             // the briefing timer so the two rarely meet (a call refused as busy is retried on the next tick). Between
             // them, once at start only, today's daily note is made sure of (created when missing) and offered to Main,
-            // which opens it while nothing else is shown; then (job 1005) the On this day banner is offered when its
+            // which opens it while nothing else is shown (job 1062: at a new release's first start its changelog note is
+            // written too and offered instead); then (job 1005) the On this day banner is offered when its
             // setting asks for it (its last-shown day is the only write). Job 1004: flagged Inbox mail (opt-in) is
             // added to the inbox last at start, then on its own timer (it does nothing while the setting or Outlook
             // is off).
@@ -460,7 +497,8 @@ internal static class Program
             });
         }
 
-        // Installed Windows copies only: look for a newer build in the background; it is put in place after exit.
+        // Installed copies only (Windows and macOS): look for a newer build in the background.
+        // The updater is started only when the app closes, never while it is open (StartupUpdate.Closing).
         // Job 396: every start's outcome becomes one line in <data folder>/.logs/update.log and shows in Settings.
         UpdateLog updateLog = new UpdateLog(
             NoteStore.DefaultFolder(),
@@ -470,11 +508,44 @@ internal static class Program
             new VelopackUpdateSource(StartupUpdate.IncludePrereleases(StartupUpdate.CurrentVersion)),
             updateStatus,
             updateLog.Write,
-            () => DateTime.UtcNow);
+            () => DateTime.UtcNow,
+            copies.Leave);
+        if (OperatingSystem.IsMacOS())
+        {
+            FinishOnQuit(crashLog, update);
+        }
+
         _ = update.Start();
         app.Run();
         crashLog.End();
         data?.Dispose();
+
+        // Last, when everything is saved and closed and the session is marked clean: the updater may end this process.
+        // On macOS the app has ended inside Run.
+        update.Closing();
+    }
+
+    // Job 1066: on macOS quitting never returns from Run, so what follows it there hangs on AppKit's quit notification:
+    // the session is marked clean first, then the updater starts. Without it a downloaded build waits for the next start.
+    [SupportedOSPlatform("macos")]
+    private static void FinishOnQuit(CrashLog crashLog, StartupUpdate update)
+    {
+        try
+        {
+            bool added = MacAppQuit.OnQuit(() =>
+            {
+                crashLog.End();
+                update.Closing();
+            });
+            if (!added)
+            {
+                crashLog.Write("quit-notification", new InvalidOperationException("macOS refused the quit notification."));
+            }
+        }
+        catch (Exception e)
+        {
+            crashLog.Write("quit-notification", e);
+        }
     }
 
     // Job 836: the window's minimum outer size for a 480 x 360 client area, from its measured frame (Windows: device

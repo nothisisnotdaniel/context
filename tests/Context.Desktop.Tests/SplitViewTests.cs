@@ -443,6 +443,111 @@ public sealed class SplitViewTests : IDisposable
         Assert.Equal("# Beta\n", File.ReadAllText(Path.Combine(data.Root, "Beta.md")));
     }
 
+    // 1070 AC-14: changing the meeting headings saves the inactive pane's unsaved text first (a failed save holds the
+    // change back) and then shows the new text in both panes.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MeetingHeadings_InactivePane_SavedFirst_BothReloaded(bool saveFails)
+    {
+        const string Meeting = "Meetings/Weekly/2026-10-22";
+        data.WriteNote("Meetings", "# Meetings\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly.md"), "# Weekly\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly", "2026-10-22.md"), "# 2026-10-22\n");
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Alpha", "Beta");
+        await SplitAsync(cut, js, "Beta");
+        File.WriteAllText(Path.Combine(data.Root, "Beta.md"), $"[[{Meeting}#2026-10-22]]\n");
+        await cut.InvokeAsync(() => cut.FindComponents<NoteEditor>().Single(e => e.Instance.Name == "Beta").Instance.ReloadAsync());
+        // The editors share one fake page: only Alpha's editor, in the inactive pane, reports the edit.
+        string betaHost = HostOf(js, "Beta");
+        data.Bunit.JSInterop.Setup<bool>("ContextEditor.isDirty", i => ((ElementReference)i.Arguments[0]!).Id == betaHost).SetResult(false);
+        string typed = $"# Alpha\n\n[[{Meeting}#2026-10-22]]\n";
+        if (saveFails)
+        {
+            js.EditUnsavable(typed);
+        }
+        else
+        {
+            js.Edit(typed);
+        }
+
+        await RunPalette(cut, "/settings");
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".settings-panel").TextContent, StringComparison.Ordinal), Wait);
+        await StaleClick.ClickAsync(cut, "button.meeting-headings-check");
+
+        if (saveFails)
+        {
+            cut.WaitForAssertion(() => Assert.Equal("Save Alpha first.", cut.Find(".meeting-headings-result").TextContent), Wait);
+            Assert.Equal("# Alpha\n", File.ReadAllText(Path.Combine(data.Root, "Alpha.md")));
+            Assert.Empty(cut.FindAll("[role=dialog]"));
+            return;
+        }
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                "Change the heading of 1 meeting note to title and date? Links in 2 notes are updated too.",
+                cut.Find("[role=dialog] .question").TextContent),
+            Wait);
+        Assert.Equal(typed, File.ReadAllText(Path.Combine(data.Root, "Alpha.md")));
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".meeting-headings-result")), Wait);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.meeting-headings-check").HasAttribute("disabled")), Wait);
+
+        string link = $"[[{Meeting}#Weekly 2026-10-22]]\n";
+        Assert.Equal("# Alpha\n\n" + link, LastText(js, "Alpha"));
+        Assert.Equal(link, LastText(js, "Beta"));
+
+        // An edit in the inactive pane after the run saves without a conflict.
+        js.Edit("# Alpha\n\nLater\n");
+        NoteEditor alpha = cut.FindComponents<NoteEditor>().Single(e => e.Instance.Name == "Alpha").Instance;
+        Assert.True(await cut.InvokeAsync(() => alpha.SaveFirstAsync()));
+        Assert.Equal("# Alpha\n\nLater\n", File.ReadAllText(Path.Combine(data.Root, "Alpha.md")));
+    }
+
+    // 1079 AC-13: a backup saves the inactive pane's unsaved text first; a failed save means no backup.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Backup_InactivePane_SavedFirst(bool saveFails)
+    {
+        string target = data.Outside("backups");
+        Directory.CreateDirectory(target);
+        data.Dialog.BackupFolder = target;
+        (IRenderedComponent<Main> cut, EditorJs js) = await OpenAsync("Alpha", "Beta");
+        await SplitAsync(cut, js, "Beta");
+        // The editors share one fake page: only Alpha's editor, in the inactive pane, reports the edit.
+        string betaHost = HostOf(js, "Beta");
+        data.Bunit.JSInterop.Setup<bool>("ContextEditor.isDirty", i => ((ElementReference)i.Arguments[0]!).Id == betaHost).SetResult(false);
+        if (saveFails)
+        {
+            js.EditUnsavable("# Alpha\n");
+        }
+        else
+        {
+            js.Edit("# Alpha\n\nTyped\n");
+        }
+
+        await RunPalette(cut, "/settings");
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".settings-panel").TextContent, StringComparison.Ordinal), Wait);
+        await StaleClick.ClickAsync(cut, "button.backup-now");
+
+        if (saveFails)
+        {
+            cut.WaitForAssertion(() => Assert.Equal("Save Alpha first.", cut.Find(".backup-result.red").TextContent), Wait);
+            Assert.Empty(Directory.GetFileSystemEntries(target));
+            return;
+        }
+
+        cut.WaitForAssertion(() => Assert.StartsWith("Backed up ", cut.Find(".backup-result.accent").TextContent, StringComparison.Ordinal), Wait);
+        using System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.OpenRead(Assert.Single(Directory.GetFiles(target)));
+        using StreamReader reader = new StreamReader(zip.GetEntry("Alpha.md")!.Open());
+        Assert.Equal("# Alpha\n\nTyped\n", await reader.ReadToEndAsync());
+    }
+
+    // The markdown of the note's latest mount.
+    private static string LastText(EditorJs js, string name) =>
+        (string)js.Calls("ContextEditor.mount").Last(c => (string?)c.Arguments[4] == name).Arguments[1]!;
+
     // Writes the notes, renders Main and opens the first one as the single page.
     private async Task<(IRenderedComponent<Main> Cut, EditorJs Js)> OpenAsync(params string[] names)
     {

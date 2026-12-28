@@ -18,9 +18,15 @@ internal sealed class NotifyLog
     private readonly Func<DateTime> utcNow;
 
     public NotifyLog(string root, Func<DateTime> utcNow)
+        : this(root, utcNow, FileName)
+    {
+    }
+
+    /// <summary>A log by the same rules in another file of the crash folder (job 1087, <see cref="AiLog"/>).</summary>
+    public NotifyLog(string root, Func<DateTime> utcNow, string fileName)
     {
         Folder = Path.Combine(root, CrashLog.FolderName);
-        LogPath = Path.Combine(Folder, FileName);
+        LogPath = Path.Combine(Folder, fileName);
         this.utcNow = utcNow;
     }
 

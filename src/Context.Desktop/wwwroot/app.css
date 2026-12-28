@@ -181,10 +181,14 @@
     box-sizing: border-box;
 }
 
+/* 1076: the window itself never scrolls or bounces, only the panels do. Both lines: an older macOS web view may not
+   know overscroll-behavior. */
 html,
 body {
     height: 100%;
     margin: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
 }
 
 body {
@@ -516,6 +520,32 @@ ol {
     min-width: 0;
 }
 
+/* 1077: the Undo of a Done, at the right end. The message is cut before the button is; with the todo's text the button
+   takes at most half the bar and only that text is cut. */
+.status-bar .undo-done {
+    align-self: center;
+    display: flex;
+    flex: 0 0 auto;
+    line-height: 18px;
+    margin-left: 12px;
+    max-width: 50%;
+    padding: 0 10px;
+}
+
+/* A recovery warning is a column: the button stays at the left edge, under its text and paths. */
+.status-bar.recovery .undo-done {
+    align-self: flex-start;
+    margin-left: 0;
+}
+
+.status-bar .undo-done .undo-word {
+    flex: none;
+}
+
+.status-bar .undo-done .cut {
+    min-width: 0;
+}
+
 /* A recovery warning grows the bar upwards instead of cutting the text, so the full folder and files stay readable. */
 .status-bar.recovery {
     align-items: stretch;
@@ -728,6 +758,9 @@ ol {
     overflow-y: auto;
     padding: 20px 24px;
     padding-top: 12px;
+    /* 1076: holds the absolutely positioned elements inside it, so none of them makes the document taller than the
+       window. No z-index: the top bar's popovers stay above it. */
+    position: relative;
     scroll-padding-top: var(--editor-bar-height);
 }
 
@@ -756,7 +789,7 @@ ol {
     white-space: nowrap;
 }
 
-/* 936: a line only a screen reader reads (the panels' row counts): 1px, clipped and out of the flow. */
+/* 936: a line only a screen reader reads (the panels' row counts, 1077's Undo offer): 1px, clipped and out of the flow. */
 .visually-hidden {
     border: 0;
     clip: rect(0 0 0 0);
@@ -802,7 +835,6 @@ ol {
 /* 590: the checkbox lines up with the first line of a two-line row; the tick is placed over it. */
 .todo-line {
     align-items: flex-start;
-    cursor: pointer;
     display: flex;
     flex: 1 1 auto;
     gap: 8px;
@@ -811,8 +843,22 @@ ol {
 }
 
 .todo-line input {
+    cursor: pointer;
     flex: none;
     margin: 0;
+}
+
+/* 1089: a click on a row's text opens the todo's details; in a meeting's own rows the text has no .todo-body. */
+.todo-body,
+.todo-line > .text {
+    cursor: pointer;
+}
+
+/* 1089: a done row's text takes the focus, as it has no checkbox. */
+.todo-body[role="button"]:focus-visible {
+    border-radius: 6px;
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
 }
 
 /* 675: a note todo's sub-bullets under its row (sidebar, All todos, person page, board card): a nested list in grey,
@@ -1011,12 +1057,275 @@ input[type="checkbox"]:disabled {
     overflow-wrap: anywhere;
 }
 
+/* 1089: a todo's details: the whole text wrapped (a long one scrolls), its two labelled fields, and a name and value per
+   line. --text is set again, as the right sidebar draws in --sidebar-text. In a short window the dialog scrolls, so its
+   buttons stay in reach (32px: 16px free above and below). */
+.todo-dialog {
+    color: var(--text);
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+    width: min(480px, 90vw);
+}
+
+.todo-dialog-text {
+    margin: 0 0 12px;
+    max-height: 40vh;
+    overflow-wrap: anywhere;
+    overflow-y: auto;
+    white-space: pre-wrap;
+}
+
+.todo-dialog-fields {
+    display: flex;
+    gap: 8px;
+    margin: 0 0 12px;
+}
+
+.todo-dialog-field {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.todo-dialog-field > span {
+    color: var(--grey);
+}
+
+.todo-dialog-text-field {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.todo-dialog-details {
+    display: grid;
+    gap: 4px 12px;
+    grid-template-columns: max-content minmax(0, 1fr);
+    margin: 0 0 16px;
+}
+
+.todo-dialog-details dt {
+    color: var(--grey);
+}
+
+.todo-dialog-details dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
 /* Job 691: the line under the image delete question. */
 .dialog .image-delete-note {
     margin: 0 0 16px;
 }
 
-/* Share: the #private choice. */
+/* Job 1087: what an AI request sends. The text and the note names scroll in their own boxes, and in a small window
+   the text's box shrinks, so the buttons below stay in view however long they are. */
+.dialog:has(> .ai-request) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 16px);
+}
+
+.dialog:has(> .ai-request) > .question,
+.dialog:has(> .ai-request) > .dialog-buttons {
+    flex: none;
+}
+
+.dialog > .ai-request {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.dialog .ai-request p {
+    flex: none;
+    margin: 0 0 6px;
+    overflow-wrap: anywhere;
+}
+
+.dialog .ai-request-notes,
+.dialog .ai-request-text {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    margin: 0 0 12px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+}
+
+.dialog .ai-request-notes {
+    flex: none;
+    max-height: 12vh;
+    padding: 6px 10px 6px 26px;
+}
+
+.dialog .ai-request-text {
+    flex: 0 1 auto;
+    max-height: 35vh;
+    min-height: 0;
+    padding: 8px 10px;
+    white-space: pre-wrap;
+}
+
+.dialog .ai-request-notes:focus-visible,
+.dialog .ai-request-text:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+/* Job 1096: the AI summary of a note. It scrolls in its own box like the text of an AI request. */
+.dialog:has(> .ai-summary) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 16px);
+}
+
+.dialog:has(> .ai-summary) > .question,
+.dialog:has(> .ai-summary) > .dialog-buttons {
+    flex: none;
+}
+
+.dialog > .ai-summary {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    margin: 0 0 12px;
+    min-height: 0;
+}
+
+.dialog .ai-summary p {
+    margin: 0 0 6px;
+}
+
+.dialog .ai-summary-text {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    flex: 0 1 auto;
+    max-height: 50vh;
+    min-height: 0;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding: 8px 10px;
+}
+
+.dialog .ai-summary-text:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+.dialog .ai-summary-lines {
+    white-space: pre-wrap;
+}
+
+.dialog .ai-summary-label {
+    font-weight: 600;
+}
+
+.dialog .ai-summary ul {
+    margin: 0 0 6px;
+    padding-left: 20px;
+}
+
+.dialog .ai-summary p.ai-summary-problem {
+    margin-top: 8px;
+}
+
+/* Job 1101: the todo suggestions of a note. The rows scroll in their own box, so Close stays in view. */
+.dialog:has(> .todo-suggestions) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 16px);
+    max-width: none;
+    width: min(620px, 90vw);
+}
+
+.dialog:has(> .todo-suggestions) > .question,
+.dialog:has(> .todo-suggestions) > .dialog-buttons {
+    flex: none;
+}
+
+.dialog > .todo-suggestions {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    margin: 0 0 12px;
+    min-height: 0;
+}
+
+.dialog .todo-suggestions p {
+    margin: 0;
+}
+
+.dialog .todo-suggestion-rows {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    flex: 0 1 auto;
+    list-style: none;
+    margin: 0;
+    max-height: 60vh;
+    min-height: 0;
+    overflow: auto;
+    padding: 0 10px;
+}
+
+.dialog .todo-suggestion-rows:focus-visible,
+.dialog .todo-suggestion-line:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+.todo-suggestion {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 0;
+}
+
+.todo-suggestion + .todo-suggestion {
+    border-top: 1px solid var(--line);
+}
+
+.todo-suggestion-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.todo-suggestion-text {
+    flex: 1 1 240px;
+}
+
+.todo-suggestion-due {
+    flex: none;
+}
+
+/* A long paragraph scrolls in its line, so the row's buttons and the next rows stay in view. */
+.dialog .todo-suggestion-line {
+    max-height: 10em;
+    overflow: auto;
+    overflow-wrap: anywhere;
+}
+
+.todo-suggestion-buttons {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+}
+
+/* Share: the format (#339) and the #private choice. */
+.share-format {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 16px;
+}
+
+.share-format button[aria-pressed="true"] {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+}
+
 .share-option {
     align-items: center;
     display: flex;
@@ -1303,6 +1612,76 @@ div.call-offer button {
     padding: 0 8px;
 }
 
+/* Job 1092: the question about thinning out versions by age. A line like the call offer above, but its text wraps, as
+   the counts at its end must be readable. */
+div.history-thin {
+    flex-wrap: wrap;
+}
+
+/* Its preview: in a small window the list of notes shrinks and scrolls, so the buttons below stay in view. */
+.dialog:has(> .history-thin-details) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 16px);
+}
+
+.dialog:has(> .history-thin-details) > .question,
+.dialog:has(> .history-thin-details) > .dialog-buttons {
+    flex: none;
+}
+
+.dialog > .history-thin-details {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    margin: 0 0 16px;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.history-thin-details > p {
+    flex: none;
+    margin: 0 0 8px;
+}
+
+ul.history-thin-notes {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    flex: 0 1 auto;
+    list-style: none;
+    margin: 0;
+    max-height: 40vh;
+    min-height: 4em;
+    overflow-y: auto;
+    padding: 6px 10px;
+}
+
+ul.history-thin-notes:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: -2px;
+}
+
+ul.history-thin-notes li {
+    align-items: baseline;
+    display: flex;
+    gap: 8px;
+}
+
+ul.history-thin-notes .name {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+ul.history-thin-notes .count {
+    flex: none;
+}
+
+/* The sensitive marker, at the size of a note row's. */
+ul.history-thin-notes .grey:not(.count) {
+    flex: none;
+    font-size: 12px;
+}
+
 /* On this day (job 1005): the banner at the top of the main card and the page's rows. Each row is a button with the
    note's name (cut by CSS, the full name in title) and a grey "… ago"; "and N more" is a grey link-styled button. Theme
    variables only. */
@@ -1387,14 +1766,16 @@ ul.on-this-day-all button:focus-visible {
     outline-offset: 2px;
 }
 
-.settings-panel .on-this-day-choice {
+.settings-panel .on-this-day-choice,
+.settings-panel .ai-model-choice {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
     margin-bottom: 8px;
 }
 
-.settings-panel .on-this-day-choice button[aria-pressed="true"] {
+.settings-panel .on-this-day-choice button[aria-pressed="true"],
+.settings-panel .ai-model-choice button[aria-pressed="true"] {
     background: var(--accent-strong);
     border-color: var(--accent-strong);
     color: var(--on-accent);
@@ -1604,6 +1985,12 @@ ul.on-this-day-all button:focus-visible {
     border-bottom: 1px solid var(--line);
     margin-bottom: 16px;
     padding-bottom: 12px;
+}
+
+/* 1076: the editor's pickers are placed from this box, which scrolls with the note; from .current-region they would
+   miss their line by the distance scrolled. */
+.note-editor {
+    position: relative;
 }
 
 .note-editor .unreadable,
@@ -1931,7 +2318,7 @@ ul.on-this-day-all button:focus-visible {
 ul.search-pop-hits {
     list-style: none;
     margin: 4px 0 0;
-    max-height: calc(100vh - 160px);
+    max-height: calc(100vh - 200px);
     max-width: min(560px, calc(100vw - 48px));
     overflow-y: auto;
     padding: 0;
@@ -2074,15 +2461,20 @@ ul.search-pop-hits .line {
 }
 
 /* More actions: the shown page's actions as a menu under the three dots, anchored to the right edge. */
+/* 1076: the window can't scroll, so a long menu in a low window ends above the status bar and scrolls by itself. 84px:
+   the wrapped top bar beside the Windows caption buttons ends at 76px, and a gap. */
 .page-menu {
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 6px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
+    max-height: calc(100vh - 84px - var(--status-bar-height));
     max-width: calc(100vw - 48px);
     min-width: 200px;
+    overflow-y: auto;
     padding: 4px;
     position: absolute;
     right: 8px;
@@ -2138,6 +2530,7 @@ ul.search-pop-hits .line {
     overflow-y: auto;
 }
 
+.restore-problems:focus-visible,
 .logseq-preview:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;
@@ -2168,6 +2561,11 @@ ul.search-pop-hits .line {
 }
 
 .import-result .import-line:first-child {
+    margin-top: 6px;
+}
+
+/* Settings > Meeting notes: the same gap between Check headings and its first line. */
+.settings-panel .import-result p:first-child {
     margin-top: 6px;
 }
 
@@ -2542,6 +2940,63 @@ ul.search-pop-hits .line {
     border-color: var(--accent-strong);
     color: var(--on-accent);
     flex: none;
+}
+
+/* The backup buttons (job 1079) wrap in a narrow window. */
+.backup-entry {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.backup-entry .backup-now {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    flex: none;
+}
+
+.backup-entry .backup-change,
+.backup-entry .backup-restore {
+    flex: none;
+}
+
+/* The restore dialog (job 1088): the entries that are left out scroll when there are many; a long name wraps. */
+.restore-details {
+    margin: 0 0 16px;
+}
+
+.restore-details p {
+    margin: 0 0 8px;
+}
+
+.restore-problems {
+    margin: 0 0 8px;
+    max-height: 30vh;
+    overflow-y: auto;
+}
+
+.restore-folder,
+.restore-problem {
+    overflow-wrap: anywhere;
+}
+
+.restore-name {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 8px;
+}
+
+.restore-name .restore-name-field {
+    flex: 1 1 160px;
+    min-width: 0;
+}
+
+.backup-result {
+    overflow-wrap: anywhere;
 }
 
 .repository-entry .repository-add {
@@ -3025,6 +3480,13 @@ ul.search-pop-hits .line {
 .person-todo .text {
     flex: 1 1 auto;
     min-width: 0;
+}
+
+/* 1073: an overdue row says so in words before its date, in the accent, like the todo list's .todo-meta label. */
+.person-panel .overdue-label {
+    color: var(--accent-strong);
+    flex: none;
+    font-weight: 600;
 }
 
 /* A long title never squeezes the location away: it keeps at least a few characters. */
@@ -3793,6 +4255,10 @@ ul.search-pop-hits mark {
     margin-top: 0;
 }
 
+.history-bar .thin-history {
+    margin-left: auto;
+}
+
 .history-rows {
     display: flex;
     flex-wrap: wrap;
@@ -3807,6 +4273,32 @@ ul.search-pop-hits mark {
     border-color: var(--accent-strong);
     color: var(--on-accent);
     font-weight: 600;
+}
+
+.history-row .version {
+    overflow-wrap: anywhere;
+}
+
+.history-row .protected-mark {
+    font-weight: 600;
+}
+
+.history-protect {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 8px;
+}
+
+/* The button stays focusable while it works, so aria-disabled gets the look of button:disabled. */
+.history-protect button[aria-disabled="true"] {
+    cursor: default;
+    opacity: 0.5;
+}
+
+.history-protect button[aria-disabled="true"]:hover {
+    border-color: var(--line);
 }
 
 .diff-lines {
@@ -4437,6 +4929,8 @@ ul.search-pop-hits mark {
 }
 
 .meeting-todo-list,
+.series-open-todos,
+.series-done-todos,
 .meeting-picker {
     list-style: none;
     margin: 0 0 8px;
@@ -4453,6 +4947,43 @@ ul.search-pop-hits mark {
 
 .meeting-todo .push-todo {
     flex: none;
+}
+
+/* Job 1061: the todos of the series' other meetings: the Done group's fold button and its "… n more" are small text
+   buttons, the fold with the sidebar sections' chevron, pointing right while folded. The done rows have no checkbox,
+   so their text is indented by its width and gap, in line with the open rows above. */
+.series-done-fold,
+.series-done-more {
+    background: none;
+    border: none;
+    border-radius: 3px;
+    color: var(--grey);
+    display: block;
+    font-size: 13px;
+    margin: 0 0 4px;
+    padding: 0;
+}
+
+.series-done-fold .fold-chevron {
+    margin-right: 6px;
+    vertical-align: -1px;
+}
+
+.series-done-fold[aria-expanded="false"] .fold-chevron {
+    transform: rotate(-90deg);
+}
+
+.series-done-todos .todo-body {
+    padding-left: 24px;
+}
+
+.series-done-more {
+    text-decoration: underline;
+}
+
+.series-done-fold:hover:not(:disabled),
+.series-done-more:hover:not(:disabled) {
+    color: var(--accent-strong);
 }
 
 .meeting-picker .pick-meeting {
@@ -4509,7 +5040,9 @@ ul.search-pop-hits mark {
 }
 
 /* Job 992: Settings' Azure DevOps URL and token rows, laid out like the Context Pro and repository rows: the field
-   grows, Save URL and Save token are filled with the accent, Remove token keeps its size. */
+   grows, Save URL and Save token are filled with the accent, Remove token keeps its size. Job 1087: the Claude API
+   key's row looks the same. */
+.ai-key-entry,
 .devops-url-entry,
 .devops-token-entry {
     display: flex;
@@ -4517,12 +5050,14 @@ ul.search-pop-hits mark {
     gap: 6px;
 }
 
+.ai-key-entry .ai-key,
 .devops-url-entry .devops-url,
 .devops-token-entry .devops-token {
     flex: 1 1 240px;
     min-width: 0;
 }
 
+.ai-key-entry .ai-key-save,
 .devops-url-entry .devops-url-save,
 .devops-token-entry .devops-token-save {
     background: var(--accent-strong);
@@ -4531,8 +5066,56 @@ ul.search-pop-hits mark {
     flex: none;
 }
 
+.ai-key-entry .ai-key-remove,
 .devops-token-entry .devops-token-remove {
     flex: none;
+}
+
+.settings-panel .ai-test {
+    margin-top: 8px;
+}
+
+/* Job 1094: the AI budget and the prices: each row's name takes the free space, so the fields line up at the right and
+   wrap below it in a narrow window. */
+.ai-budget-entry,
+.ai-price-row,
+.ai-price-fields {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.ai-price-row .ai-price-name {
+    flex: 1 1 200px;
+    min-width: 0;
+}
+
+.ai-budget-entry .ai-budget,
+.ai-price-row .ai-price {
+    width: 96px;
+}
+
+.ai-budget-entry .ai-budget-save,
+.settings-panel .ai-price-save {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    flex: none;
+}
+
+.settings-panel .ai-price-save {
+    margin-bottom: 8px;
+}
+
+/* The two fields of a row move below its name as a pair. */
+.ai-price-row .ai-price-fields {
+    margin-bottom: 0;
+}
+
+.ai-price-row .ai-price[aria-invalid="true"] {
+    border-color: var(--red);
 }
 
 .pro-locked-hint {
@@ -4740,7 +5323,7 @@ button,
     font-weight: 600;
 }
 
-/* 657: a stored todo's Start/Stop button and priority picker, small and grey at the row's end, outside its label. */
+/* 657: a stored todo's Start/Stop button and priority picker, small and grey at the row's end, outside its line. */
 .todo .todo-actions {
     align-items: center;
     display: flex;

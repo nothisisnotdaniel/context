@@ -301,13 +301,13 @@ public sealed class MainTests : IDisposable
         IReadOnlyList<IElement> items = cut.FindAll(".page-menu button");
         Assert.Equal(
             [
-                "rename", "delete", "history", "clean-escapes", "pin", "focus", "new-subpage", "move", "outline-note", "open-external", "export", "share",
+                "rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "suggest-todos", "new-subpage", "move", "outline-note", "open-external", "export", "share",
                 "mark-sensitive",
             ],
             items.Select(b => b.ClassName ?? string.Empty).ToArray());
         Assert.Equal(
             [
-                "Rename", "Delete", "History", "Clean up old escapes", "Pinned", "Focus mode", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
+                "Rename", "Delete", "History", "Clean up old escapes", "Pinned", "Focus mode", "Summarize", "Suggest todos", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
                 "Share", "Mark sensitive",
             ],
             items.Select(b => b.TextContent).ToArray());
@@ -336,7 +336,7 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Equal("Can't read Big.", cut.Find(".unreadable").TextContent), Wait);
         await OpenMenuAsync(cut);
-        Assert.Equal(12, cut.FindAll(".page-menu button").Count);
+        Assert.Equal(14, cut.FindAll(".page-menu button").Count);
     }
 
     // 134 AC-8: Rename swaps in a prefilled field; Enter or Save name renames and the editor shows the new name.
@@ -770,7 +770,7 @@ public sealed class MainTests : IDisposable
         string text = File.ReadAllText(path);
         NoteHistory history = new(new NoteStore(data.Root), () => data.UtcNow);
         string id = Assert.IsType<string>(history.Keep(path, "Old plan"u8.ToArray()));
-        string version = Path.Combine(NoteHistory.FolderFor(path), NoteHistory.FileName(id, null));
+        string version = Path.Combine(NoteHistory.FolderFor(path), NoteHistory.FileName(new NoteVersion(id, default, 0, null)));
         File.WriteAllBytes(version, new byte[NoteHistory.MaxVersionBytes + 1]);
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
@@ -830,8 +830,8 @@ public sealed class MainTests : IDisposable
         data.WriteNote("Plan", "# Plan\n");
         string folder = Path.Combine(data.Root, NoteHistory.FolderName, "Plan");
         Directory.CreateDirectory(folder);
-        File.WriteAllBytes(Path.Combine(folder, NoteHistory.FileName("20261029T080000000Z", "Plan")), [8]);
-        File.WriteAllText(Path.Combine(folder, NoteHistory.FileName("20261029T070000000Z", null)), "old\n");
+        File.WriteAllBytes(Path.Combine(folder, NoteHistory.FileName(new NoteVersion("20261029T080000000Z", default, 0, "Plan"))), [8]);
+        File.WriteAllText(Path.Combine(folder, NoteHistory.FileName(new NoteVersion("20261029T070000000Z", default, 0, null))), "old\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
@@ -1125,7 +1125,7 @@ public sealed class MainTests : IDisposable
         IElement panel = cut.Find("main.current-region").Children[0];
         Assert.True(panel.ClassList.Contains("settings-panel"));
         Assert.Equal("Settings", panel.QuerySelector("h2")!.TextContent);
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "Graphs", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Meeting notes", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "AI", "Graphs", "Backup", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
         Assert.Empty(cut.FindAll(".palette"));
 
         await StaleClick.ClickAsync(cut, ".settings-panel button.close");
@@ -2230,12 +2230,12 @@ public sealed class MainTests : IDisposable
         // Job 584: every page here has only its title, so each offers Outline note.
         await OpenAndSettle(cut, js, "people/Anna");
         Assert.Equal(
-            ["rename", "delete", "history", "clean-escapes", "pin", "focus", "outline-note", "open-external", "export", "share", "mark-sensitive"],
+            ["rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "suggest-todos", "outline-note", "open-external", "export", "share", "mark-sensitive"],
             await MenuIdsAsync(cut));
 
         string[] full =
         [
-            "rename", "delete", "history", "clean-escapes", "pin", "focus", "new-subpage", "move", "outline-note", "open-external", "export", "share",
+            "rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "suggest-todos", "new-subpage", "move", "outline-note", "open-external", "export", "share",
             "mark-sensitive",
         ];
         await OpenAndSettle(cut, js, "people");
@@ -2532,7 +2532,7 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".links-panel p"), p => p.TextContent == "Sensitive notes have no links."), Wait);
         Assert.Empty(cut.FindAll(".note-toolbar"));
-        Assert.Equal(["rename", "delete", "history", "clean-escapes", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
+        Assert.Equal(["rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "suggest-todos", "make-plain", "lock"], await MenuIdsAsync(cut));
     }
 
     // 152 AC-14 / AC-16: Export of a subpage suggests its title as the file name.
@@ -2567,6 +2567,32 @@ public sealed class MainTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal("Shared Meetings/Meeting 1 as HTML: " + data.Outside("m1.html"), cut.Find(".main-status").TextContent), Wait);
         Assert.Equal("Meeting 1.html", data.Dialog.ShareSuggestedName);
         Assert.Contains("<h1>Meeting 1</h1>", File.ReadAllText(data.Outside("m1.html")), StringComparison.Ordinal);
+    }
+
+    // 1092 AC-13: after Not now, History's Thin out by age… opens the preview of the whole graph; with nothing to remove
+    // it says so, agreeing still works, and the button goes.
+    [Fact]
+    public async Task History_ThinOutByAge_OpensThePreview_AgreeingRemovesTheButton()
+    {
+        data.WriteNote("Plan", "now\n");
+        WriteHistoryVersion("Plan", "20261029T090000000Z", "old\n");
+        new SettingsStore(data.Root).SaveThinByAge(false);
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await ChooseAsync(cut, "history");
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("button.thin-history")), Wait);
+
+        await StaleClick.ClickAsync(cut, "button.thin-history");
+
+        cut.WaitForAssertion(() => Assert.Equal("Nothing would go now.", cut.Find(".history-thin-nothing").TextContent), Wait);
+        Assert.Equal("Thin out old note versions by age?", cut.Find(".dialog .question").TextContent.Trim());
+        await StaleClick.ClickAsync(cut, ".dialog button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("button.thin-history")), Wait);
+        Assert.NotEmpty(cut.FindAll(".history-panel"));
+        Assert.True(new SettingsStore(data.Root).AgreedToThinByAge());
+        Assert.True(File.Exists(Path.Combine(data.Root, ".history", "Plan", "20261029T090000000Z.md")));
     }
 
     // 174 AC-12: History shows the panel under the editor and hides it again; another note starts without it.
@@ -2651,6 +2677,66 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Save Plan first.", cut.Find(".main-status").TextContent);
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 1085 AC-5, AC-6, AC-13: Protect this version marks the row and says so while the version stays chosen; Remove
+    // protection takes it back. Unsaved text in the editor is neither saved nor lost.
+    [Fact]
+    public async Task Protect_ThenRemove_UpdatesTheRow_AndLeavesTheEditorAlone()
+    {
+        data.WriteNote("Plan", "now\n");
+        WriteHistoryVersion("Plan", "20261029T090000000Z", "old\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await ChooseFirstVersion(cut);
+        js.EditUnsavable("typed\n");
+        int mounts = js.Calls("ContextEditor.mount").Count;
+
+        await StaleClick.InputAsync(cut, "input.version-name", new ChangeEventArgs { Value = "Before <review>" });
+        await StaleClick.ClickAsync(cut, "button.protect-version");
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            "2026-10-29 10:00:00 Protected: Before <review>", cut.Find(".history-row button").TextContent), Wait);
+        Assert.Equal("Protected the version from 2026-10-29 10:00:00.", cut.Find(".main-status").TextContent);
+        Assert.Contains("accent", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
+        Assert.Equal("true", cut.Find(".history-row button").GetAttribute("aria-pressed"));
+        cut.WaitForAssertion(() => Assert.Equal("false", cut.Find("button.unprotect-version").GetAttribute("aria-disabled")), Wait);
+        Assert.NotEmpty(cut.FindAll("button.restore-version"));
+
+        await StaleClick.ClickAsync(cut, "button.unprotect-version");
+
+        cut.WaitForAssertion(() => Assert.Equal("2026-10-29 10:00:00", cut.Find(".history-row button").TextContent), Wait);
+        Assert.Equal("Removed the protection from the version from 2026-10-29 10:00:00.", cut.Find(".main-status").TextContent);
+        Assert.NotEmpty(cut.FindAll("button.protect-version"));
+        Assert.Equal(string.Empty, cut.Find("input.version-name").GetAttribute("value"));
+
+        Assert.True(js.Dirty);
+        Assert.Equal(mounts, js.Calls("ContextEditor.mount").Count);
+        Assert.Equal("now\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.Equal(["20261029T090000000Z.md"],
+            Directory.GetFiles(Path.Combine(data.Root, NoteHistory.FolderName, "Plan")).Select(p => Path.GetFileName(p)));
+    }
+
+    // 1085 AC-6, AC-8: a refused name is a red line; the version stays unprotected and the typed name stays.
+    [Fact]
+    public async Task Protect_BadName_ShowsTheRedLine()
+    {
+        data.WriteNote("Plan", "now\n");
+        WriteHistoryVersion("Plan", "20261029T090000000Z", "old\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await ChooseFirstVersion(cut);
+        string name = new string('x', NoteHistory.MaxNameLength + 1);
+
+        await StaleClick.InputAsync(cut, "input.version-name", new ChangeEventArgs { Value = name });
+        await StaleClick.ClickAsync(cut, "button.protect-version");
+
+        cut.WaitForAssertion(() => Assert.Equal(DesktopActions.VersionNameText, cut.Find(".main-status").TextContent), Wait);
+        Assert.Contains("red", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
+        Assert.Equal(name, cut.Find("input.version-name").GetAttribute("value"));
+        Assert.Equal("2026-10-29 10:00:00", cut.Find(".history-row button").TextContent);
     }
 
     // 970 AC-1, AC-10: Clean up old escapes previews the changed lines in a dialog and writes nothing; Cancel closes it.
@@ -3938,6 +4024,106 @@ public sealed class MainTests : IDisposable
         Assert.Equal(ActionReason.None, briefing.Reason);
         cut.WaitForAssertion(() => Assert.Equal(2, js.Calls("ContextEditor.mount").Count), Wait);
         Assert.Equal("briefings/2026-10-29", js.MountedName());
+    }
+
+    private const string ChangelogNoteName = "Changelog/Changelog 0.6.0";
+
+    private static ShippedChangelog Release() => new("0.6.0", "# Changelog\n\n## 0.6.0\n\n- New things.\n");
+
+    // 1062 AC-1: at a new release's first start the changelog note opens instead of today's note.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangelogNote_NewRelease_Opens(bool offeredBeforeRender)
+    {
+        data.Changelog = Release();
+        EditorJs js = new EditorJs(data.Bunit);
+        await data.RefreshAsync();
+        if (offeredBeforeRender)
+        {
+            await data.Actions!.AutoOpenToday();
+        }
+
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        if (!offeredBeforeRender)
+        {
+            await data.Actions!.AutoOpenToday();
+        }
+
+        ChangelogShown(cut);
+        Assert.Equal(ChangelogNoteName, js.MountedName());
+        Assert.Equal("# Changelog 0.6.0\n\n- New things.\n", js.MountedText());
+        Assert.Single(js.Calls("ContextEditor.mount"));
+        Assert.True(File.Exists(Path.Combine(data.Root, "2026-10-29.md")));
+    }
+
+    // 1062 AC-9: the briefing is written but doesn't replace the changelog note, whether both offers arrive before
+    // Main's first render, after it, or one on each side.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task ChangelogNote_ThenBriefing_StaysOpenWithReadyStatus(bool noteBeforeRender, bool briefingBeforeRender)
+    {
+        data.Changelog = Release();
+        EditorJs js = new EditorJs(data.Bunit);
+        await data.RefreshAsync();
+        if (noteBeforeRender)
+        {
+            await data.Actions!.AutoOpenToday();
+        }
+
+        if (briefingBeforeRender)
+        {
+            await data.Actions!.AutoBriefing();
+        }
+
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        if (!noteBeforeRender)
+        {
+            await data.Actions!.AutoOpenToday();
+        }
+
+        ChangelogShown(cut);
+        if (!briefingBeforeRender)
+        {
+            await data.Actions!.AutoBriefing();
+        }
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(Main.BriefingReadyText("briefings/2026-10-29"), cut.Find(".main-status").TextContent), Wait);
+        Assert.True(File.Exists(Path.Combine(data.Root, "briefings", "2026-10-29.md")));
+        Assert.Equal(ChangelogNoteName, js.MountedName());
+        Assert.Single(js.Calls("ContextEditor.mount"));
+        Assert.Null(data.State!.TakeBriefing());
+    }
+
+    // 1062 AC-9: both offers wait before the first snapshot; the briefing doesn't open ahead of the changelog note.
+    [Fact]
+    public async Task ChangelogNote_AndBriefing_BeforeFirstSnapshot_StaysOpenWithReadyStatus()
+    {
+        data.WriteNote("Changelog", "# Changelog\n");
+        data.WriteFile(ChangelogNoteName + ".md", "# Changelog 0.6.0\n\n- New things.\n");
+        data.WriteFile("briefings/2026-10-29.md", "# 2026-10-29\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        DesktopState state = data.CreateState();
+        state.OfferChangelogNote(ChangelogNoteName);
+        state.OfferBriefing("briefings/2026-10-29");
+
+        IRenderedComponent<Main> cut = data.Bunit.Render<Main>();
+        await data.RefreshAsync();
+
+        ChangelogShown(cut);
+        cut.WaitForAssertion(
+            () => Assert.Equal(Main.BriefingReadyText("briefings/2026-10-29"), cut.Find(".main-status").TextContent), Wait);
+        Assert.Equal(ChangelogNoteName, js.MountedName());
+        Assert.Single(js.Calls("ContextEditor.mount"));
+    }
+
+    private static void ChangelogShown(IRenderedComponent<Main> cut)
+    {
+        cut.WaitForAssertion(() => Assert.Equal("Changelog 0.6.0", cut.Find(".note-title").TextContent), Wait);
+        cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
     }
 
     private static async Task RunPalette(IRenderedComponent<Main> cut, string line)
@@ -5541,7 +5727,7 @@ public sealed class MainTests : IDisposable
         await StaleClick.ClickAsync(cut, "button.today-open");
         cut.WaitForAssertion(() => Assert.Equal("Can't unlock 2026-10-29.", cut.Find(".unreadable").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".links-panel p"), p => p.TextContent == "Sensitive notes have no links."), Wait);
-        Assert.Equal(["end-day", "standup", "rename", "delete", "history", "clean-escapes", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
+        Assert.Equal(["end-day", "standup", "rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "suggest-todos", "make-plain", "lock"], await MenuIdsAsync(cut));
         int agrees = data.Keys.Agrees;
         byte[] bytes = File.ReadAllBytes(Path.Combine(data.Root, "2026-10-29.ctxs"));
 
@@ -5971,7 +6157,7 @@ public sealed class MainTests : IDisposable
         // Job 584: the new daily note is an outline note, so Outline note shows (checked).
         Assert.Equal(
             [
-                "rename", "delete", "history", "clean-escapes", "pin", "focus", "new-subpage", "move", "outline-note", "open-external", "export", "share",
+                "rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "suggest-todos", "new-subpage", "move", "outline-note", "open-external", "export", "share",
                 "mark-sensitive",
             ],
             await MenuIdsAsync(cut));
@@ -5979,7 +6165,7 @@ public sealed class MainTests : IDisposable
         await PickDate(cut, "2026-11-21");
         cut.WaitForAssertion(() => Assert.Equal("2026-11-21", cut.Find(".note-title").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".links-panel p"), p => p.TextContent == "Sensitive notes have no links."), Wait);
-        Assert.Equal(["rename", "delete", "history", "clean-escapes", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
+        Assert.Equal(["rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "suggest-todos", "make-plain", "lock"], await MenuIdsAsync(cut));
     }
 
     // 199 AC-1, 241: Today is the first icon button, then (703) Journal, Capture and Pick a day; no popover at first
@@ -6353,6 +6539,28 @@ public sealed class MainTests : IDisposable
         Assert.Empty(cut.FindAll(".meeting-todos"));
     }
 
+    // 1061 AC-9: the panel above a meeting note shows no todos of the series' other occurrences.
+    [Fact]
+    public async Task MeetingNote_ShowsNoSeriesTodos()
+    {
+        EditorJs js = new EditorJs(data.Bunit);
+        MeetingCalendar.WriteAll(data);
+        data.WriteNote("Meetings", "# Meetings\n");
+        data.WriteFile(Path.Combine("Meetings", "Sync.md"), "# Sync\n");
+        data.WriteFile(Path.Combine("Meetings", "Sync", "2026-10-29.md"), "# 2026-10-29\n\n#meeting\n");
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Here", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
+        store.Add("Last", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-1));
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await NoteOpener.OpenAsync(cut, "Meetings/Sync/2026-10-29");
+
+        cut.WaitForAssertion(() => Assert.Single(js.Calls("ContextEditor.mount")), Wait);
+        cut.WaitForAssertion(
+            () => Assert.Equal(["Here"], cut.FindAll(".meeting-todos .text").Select(e => e.TextContent).ToArray()), Wait);
+        Assert.Equal(["Todos"], cut.FindAll(".meeting-todos h3").Select(e => e.TextContent).ToArray());
+    }
+
     // 287 AC-12: the panel's appointments are the day's appointments whose meeting note is the open note; a note named
     // like a meeting note of no appointment has none (so no panel), and a plain note's name has no meeting day.
     [Fact]
@@ -6596,5 +6804,164 @@ public sealed class MainTests : IDisposable
         data.Outlook.Release();
         await first.WaitAsync(Wait);
         Assert.Single(data.Outlook.OpenCalls);
+    }
+
+    // Job 1065 AC-3: a meeting's own page lists its notes, old and new, by their dates alone.
+    [Fact]
+    public async Task Subpages_MeetingPage_ListsJustDates()
+    {
+        data.WriteMeeting("Weekly sync", "2026-10-22", "# 2026-10-22\n");
+        data.WriteMeeting("Weekly sync", "2026-10-29", "# Weekly sync 2026-10-29\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+
+        await Open(cut, js, "Meetings/Weekly sync");
+
+        Assert.Equal(
+            ["2026-10-22", "2026-10-29"],
+            cut.FindAll("nav.subpages button.subpage-link").Select(l => l.TextContent).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    // Job 1065 AC-8, AC-9: opening an old meeting note changes no file; Export suggests its title and date and writes
+    // the file's own bytes.
+    [Fact]
+    public async Task Export_OldMeetingNote_SuggestsTitleAndDate_SameBytes()
+    {
+        const string Text = "# 2026-10-29\n\nText\n";
+        data.WriteMeeting("Weekly sync", "2026-10-29", Text);
+        string target = data.Outside("Copy.md");
+        data.Dialog.ExportPath = target;
+        EditorJs js = new EditorJs(data.Bunit);
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Meetings/Weekly sync/2026-10-29");
+
+        await RunPalette(cut, "/export");
+
+        cut.WaitForAssertion(() => Assert.EndsWith(target, cut.Find(".main-status").TextContent, StringComparison.Ordinal), Wait);
+        Assert.Equal("Weekly sync 2026-10-29.md", data.Dialog.SuggestedName);
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(Text), File.ReadAllBytes(target));
+        data.WaitForRecentWrites();
+        Assert.Equal(before, data.SnapshotUnderIndexGate(syncFirst: false, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 1070: an old meeting note with its parent pages, and Other with a link to its old heading.
+    private const string OldMeeting = "Meetings/Weekly/2026-10-22";
+
+    private void WriteOldMeeting()
+    {
+        data.WriteNote("Meetings", "# Meetings\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly.md"), "# Weekly\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly", "2026-10-22.md"), "# 2026-10-22\n\nText\n");
+        data.WriteNote("Other", "See [[" + OldMeeting + "#2026-10-22]]\n");
+    }
+
+    private string MeetingText() => File.ReadAllText(Path.Combine(data.Root, "Meetings", "Weekly", "2026-10-22.md"));
+
+    private static async Task CheckHeadings(IRenderedComponent<Main> cut)
+    {
+        await RunPalette(cut, "/settings");
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".settings-panel").TextContent, StringComparison.Ordinal), Wait);
+        await StaleClick.ClickAsync(cut, "button.meeting-headings-check");
+        cut.WaitForAssertion(
+            () => Assert.Single(cut.FindAll("[role=dialog] .question, .meeting-headings-result")), Wait);
+    }
+
+    // 1070 AC-14: the open note's unsaved text is saved before the check; after the change the note shows the new
+    // heading, and an edit made then saves without a conflict.
+    [Fact]
+    public async Task MeetingHeadings_OpenNote_SavedFirst_ReloadedAfter()
+    {
+        WriteOldMeeting();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, OldMeeting);
+        await js.Change(cut, "# 2026-10-22\n\nTyped\n");
+
+        await CheckHeadings(cut);
+        Assert.Equal("# 2026-10-22\n\nTyped\n", MeetingText());
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                "Changed the heading of 1 meeting note. Updated links in 1 note.",
+                cut.Find(".meeting-headings-result").TextContent),
+            Wait);
+
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.meeting-headings-check").HasAttribute("disabled")), Wait);
+        Assert.Equal("# Weekly 2026-10-22\n\nTyped\n", js.MountedText());
+
+        await js.Change(cut, "# Weekly 2026-10-22\n\nTyped more\n");
+        bool saved = await cut.InvokeAsync(() => cut.FindComponent<NoteEditor>().Instance.SaveFirstAsync());
+        Assert.True(saved);
+        Assert.Equal("# Weekly 2026-10-22\n\nTyped more\n", MeetingText());
+    }
+
+    // 1070 AC-14: a save that fails before the check, or between the question and the change, holds it back in red.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MeetingHeadings_SaveFails_HeldBack(bool afterQuestion)
+    {
+        WriteOldMeeting();
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Other");
+        if (!afterQuestion)
+        {
+            js.EditUnsavable("x");
+        }
+
+        await CheckHeadings(cut);
+        if (afterQuestion)
+        {
+            js.EditUnsavable("x");
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        }
+
+        cut.WaitForAssertion(() => Assert.Equal("Save Other first.", cut.Find(".meeting-headings-result").TextContent), Wait);
+        Assert.True(cut.Find(".meeting-headings-result").ClassList.Contains("red"));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Equal("# 2026-10-22\n\nText\n", MeetingText());
+    }
+
+    // 1079 AC-13: the open note's unsaved text is saved before the backup, so the ZIP holds it; when that save fails no
+    // backup is made and the red line names the note.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Backup_OpenNote_SavedFirst(bool saveFails)
+    {
+        data.WriteNote("Other", "# Other\n");
+        string target = data.Outside("backups");
+        Directory.CreateDirectory(target);
+        data.Dialog.BackupFolder = target;
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Other");
+        if (saveFails)
+        {
+            js.EditUnsavable("x");
+        }
+        else
+        {
+            await js.Change(cut, "# Other\n\nTyped\n");
+        }
+
+        await RunPalette(cut, "/settings");
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".settings-panel").TextContent, StringComparison.Ordinal), Wait);
+        await StaleClick.ClickAsync(cut, "button.backup-now");
+
+        if (saveFails)
+        {
+            cut.WaitForAssertion(() => Assert.Equal("Save Other first.", cut.Find(".backup-result.red").TextContent), Wait);
+            Assert.Empty(Directory.GetFileSystemEntries(target));
+            Assert.Equal("# Other\n", File.ReadAllText(Path.Combine(data.Root, "Other.md")));
+            return;
+        }
+
+        cut.WaitForAssertion(() => Assert.StartsWith("Backed up ", cut.Find(".backup-result.accent").TextContent, StringComparison.Ordinal), Wait);
+        using System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.OpenRead(Assert.Single(Directory.GetFiles(target)));
+        using StreamReader reader = new StreamReader(zip.GetEntry("Other.md")!.Open());
+        Assert.Equal("# Other\n\nTyped\n", await reader.ReadToEndAsync());
     }
 }

@@ -5,6 +5,8 @@ namespace Context;
 /// along the bottom: the result of a save, share, move, copy, setting change or failed action. Each
 /// <see cref="Show(string, string)"/> replaces what is shown and returns the message's id; <see cref="Clear"/> with
 /// that id empties the bar only while the message is still the one shown, so one panel never clears another's message.
+/// Job 1077: next to the message it holds at most one <see cref="Offer"/> to undo a Done, which another message doesn't
+/// end: only its pause, a newer Done, the undo itself or <see cref="EndOffer"/> does.
 /// Thread-safe; <see cref="Changed"/> is raised after each change, on the thread that made it, and a throwing handler
 /// is ignored.
 /// </summary>
@@ -12,9 +14,19 @@ internal sealed class StatusBar
 {
     private readonly object gate = new();
     private long next;
+    private readonly IUndoPause pause;
     private Message current = Message.Empty;
+    private UndoOffer? offer;
 
-    /// <summary>Raised after the shown message changed.</summary>
+    // The id of an undo's result while its own pause runs, else 0.
+    private long held;
+
+    public StatusBar(IUndoPause pause)
+    {
+        this.pause = pause;
+    }
+
+    /// <summary>Raised after the shown message, the offer or <see cref="View.Held"/> changed.</summary>
     public event Action? Changed;
 
     /// <summary>The text shown on one line; empty while nothing or a multi-line message is shown.</summary>
@@ -63,6 +75,75 @@ internal sealed class StatusBar
                 return current;
             }
         }
+    }
+
+    /// <summary>The Done that can be undone now; <c>null</c> without one.</summary>
+    public UndoOffer? Offer
+    {
+        get
+        {
+            lock (gate)
+            {
+                return offer;
+            }
+        }
+    }
+
+    /// <summary>Everything the bar shows, read at once.</summary>
+    public View Shown
+    {
+        get
+        {
+            lock (gate)
+            {
+                return new View(current, offer, held != 0 && current.Id == held);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Shows the result of a Done like <see cref="Show(string, string)"/> and offers <paramref name="undo"/> until the
+    /// pause ends; an offer still open is replaced.
+    /// </summary>
+    public void ShowDone(string text, string css, DoneUndo undo)
+    {
+        long id = Set(
+            new Message(0, DesktopText.OneLine(text), css, []),
+            shown => offer = new UndoOffer(shown, DesktopText.OneLine(undo.Text), undo));
+        _ = AfterPause(() => EndOffer(id));
+    }
+
+    /// <summary>
+    /// Ends offer <paramref name="offerId"/> (a newer one stays) and shows the undo's result like
+    /// <see cref="Show(string, string)"/>; it is <see cref="View.Held"/> until a pause of its own ends.
+    /// </summary>
+    public void ShowUndone(long offerId, string text, string css)
+    {
+        long id = Set(new Message(0, DesktopText.OneLine(text), css, []), shown =>
+        {
+            held = shown;
+            if (offer?.Id == offerId)
+            {
+                offer = null;
+            }
+        });
+        _ = AfterPause(() => Release(id));
+    }
+
+    /// <summary>Ends offer <paramref name="offerId"/>, unless a newer one replaced it. The message stays.</summary>
+    public void EndOffer(long offerId)
+    {
+        lock (gate)
+        {
+            if (offer?.Id != offerId)
+            {
+                return;
+            }
+
+            offer = null;
+        }
+
+        Raise();
     }
 
     /// <summary>Shows <paramref name="text"/> (through <see cref="DesktopText.OneLine"/>) in <paramref name="css"/>.</summary>
@@ -141,7 +222,38 @@ internal sealed class StatusBar
         Raise();
     }
 
-    private long Set(Message message)
+    // Ends the hold of an undo's result, unless a newer one took over.
+    private void Release(long id)
+    {
+        lock (gate)
+        {
+            if (held != id)
+            {
+                return;
+            }
+
+            held = 0;
+        }
+
+        Raise();
+    }
+
+    private async Task AfterPause(Action end)
+    {
+        try
+        {
+            await pause.WaitAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Nobody awaits this task; a pause that fails counts as over, so no offer stays for ever.
+        }
+
+        end();
+    }
+
+    // Shows the message under a new id; also (if any) runs with that id in the same step.
+    private long Set(Message message, Action<long>? also = null)
     {
         long id;
         lock (gate)
@@ -149,6 +261,7 @@ internal sealed class StatusBar
             next++;
             id = next;
             current = message with { Id = id };
+            also?.Invoke(id);
         }
 
         Raise();
@@ -165,6 +278,33 @@ internal sealed class StatusBar
         {
             // A broken listener must not break the action that showed the message.
         }
+    }
+
+    /// <summary>What the bar shows at one moment.</summary>
+    /// <param name="Message">The message (<see cref="Message.Empty"/> for none).</param>
+    /// <param name="Offer">The Done that can be undone, or <c>null</c>.</param>
+    /// <param name="Held">Whether the message is an undo's result whose pause still runs.</param>
+    internal readonly record struct View(Message Message, UndoOffer? Offer, bool Held);
+
+    /// <summary>One offer to undo a Done. Its id is the id of the message that announced it.</summary>
+    internal sealed record UndoOffer
+    {
+        public UndoOffer(long id, string text, DoneUndo undo)
+        {
+            Id = id;
+            Text = text;
+            Undo = undo;
+        }
+
+        /// <summary>Returns only the type name, so the todo's text never leaks through formatting.</summary>
+        public override string ToString() => nameof(UndoOffer);
+
+        public long Id { get; }
+
+        /// <summary>The todo's text on one line.</summary>
+        public string Text { get; }
+
+        public DoneUndo Undo { get; }
     }
 
     /// <summary>One shown message: its id (0 for none), one-line text and class, or its lines.</summary>

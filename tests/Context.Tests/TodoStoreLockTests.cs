@@ -6,6 +6,9 @@ public sealed class TodoStoreLockTests : IDisposable
     // The bound of every wait on another thread's signal or task; never a time a test sleeps for.
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
 
+    // The bound of a hundred real locked writes on a busy machine.
+    private static readonly TimeSpan ManyWritesWait = TimeSpan.FromSeconds(30);
+
     private static readonly DateTime Start = new(2026, 11, 1, 9, 0, 0, DateTimeKind.Utc);
     private static readonly DateOnly Due = new(2026, 11, 3);
     private static readonly MeetingLink Weekly = new("abc", new DateTime(2026, 11, 20, 10, 0, 0), "Weekly sync");
@@ -191,7 +194,8 @@ public sealed class TodoStoreLockTests : IDisposable
         }
     }
 
-    // AC-3
+    // AC-3. Each writer has its own thread (LongRunning): in a full run other tests can hold every pool thread, and a
+    // writer that waits for one uses up the time limit before it starts.
     [Fact]
     public async Task TwoThreads_FiftyAddsEach_KeepAllHundred()
     {
@@ -199,7 +203,7 @@ public sealed class TodoStoreLockTests : IDisposable
         AddGate gate = new AddGate();
         using Barrier barrier = new Barrier(2);
 
-        Task Writer(int prefix) => Task.Run(() =>
+        Task Writer(int prefix) => Task.Factory.StartNew(() =>
         {
             TodoStore store = Store(gate.OnWait, prefix: prefix);
             barrier.SignalAndWait(Wait);
@@ -215,9 +219,9 @@ public sealed class TodoStoreLockTests : IDisposable
             {
                 gate.Finished();
             }
-        });
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-        await Task.WhenAll(Writer(1), Writer(2)).WaitAsync(Wait);
+        await Task.WhenAll(Writer(1), Writer(2)).WaitAsync(ManyWritesWait);
 
         IReadOnlyList<TodoItem> all = new TodoStore(root).List();
         Assert.Equal(100, all.Count);
@@ -225,7 +229,7 @@ public sealed class TodoStoreLockTests : IDisposable
     }
 
     public static TheoryData<string> Writers =>
-        new() { "Add", "Complete", "MarkNotified", "MoveDue", "Tie", "SetActive", "SetPriority" };
+        new() { "Add", "Complete", "MarkNotified", "MoveDue", "Tie", "SetActive", "SetPriority", "SetTextAndDue" };
 
     private static void Call(TodoStore store, string writer, TodoItem todo)
     {
@@ -249,6 +253,9 @@ public sealed class TodoStoreLockTests : IDisposable
                 break;
             case "SetPriority":
                 store.SetPriority(id, TodoPriority.High);
+                break;
+            case "SetTextAndDue":
+                store.SetTextAndDue(todo, "edited", Due.AddDays(1));
                 break;
             default:
                 store.Tie(id, Weekly);

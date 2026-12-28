@@ -1,6 +1,7 @@
 # Release, CI and build rules
 
-Read this before you change a workflow, a package or lock file, the strong-name signing, the hang timeout or a timing test.
+Read this before you prepare a release, or change a workflow, a changelog entry, a package or lock file,
+the strong-name signing, the hang timeout or a timing test.
 
 ## Strong name
 
@@ -91,16 +92,49 @@ Read this before you change a workflow, a package or lock file, the strong-name 
 ## CI
 
 - **CI:** `.github/workflows/ci.yml` (GitHub Actions, `ubuntu-latest`) runs on every push to `develop` and `main`
-  and on every pull request: `dotnet restore --force`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`,
+  and on every pull request (also after an edit of its title or text, `types` `edited`, since a release's version is in
+  the title): `dotnet restore --force`, `dotnet build --no-restore -warnaserror`, `dotnet test --no-build`,
   at the repo root. `--force` (job 535) re-checks the lock files even when an `obj/` is left over; `CiWorkflowTests`
   fails on any `dotnet restore` line in `ci.yml` or `release.yml` without it.
   Read-only token, no secrets, actions pinned to commit SHAs; `CiWorkflowTests.cs` checks the file as text.
-  Two jobs (job 529): `changes` (2 min, full-history checkout) runs `.github/scripts/ci_changes.py`, a copy of the
+  It has three jobs. `changes` (job 529, 2 min, full-history checkout) runs `.github/scripts/ci_changes.py`, a copy of the
   factory's script; `build` (`needs: changes`) runs only when it outputs `tests=true`. It outputs `tests=false` only
   when every changed file is `backlog.md`, under `backlog/`, or the root `CLAUDE.md` changed only inside `## Lessons`
   (a push compares `before..GITHUB_SHA`, a pull request from the merge base); any doubt runs the tests, and a skipped
   `build` still leaves the run green. No `paths` filter, so every pushed commit gets a run. `CiChangesScriptTests.cs`
-  runs the script in temp git repos.
+  runs the script in temp git repos. `changelog` (job 1060, 2 min) runs `.github/scripts/changelog.py check`, only for
+  pull requests from this repository's `develop` into `main` (see Changelog). The title reaches it only as the
+  environment variable `PR_TITLE`. `main` has no required checks, so a red `changelog` job shows on the pull request
+  but GitHub does not block the merge.
+
+## Changelog
+
+- **Entries:** (job 1060) every job adds one file `changelog/<job number>-<slug>.md` (digits, `-`, then `a-z`, `0-9` and
+  `-`): one or two plain sentences on what changed for the user, at most 300 characters, UTF-8, no heading or bullet, no
+  private data. An entry file over 4 KB or a `CHANGELOG.md` over 1 MB is refused. A job without a visible change writes `Small improvements behind the scenes.` One file per job means
+  open pull requests never conflict; no job edits `CHANGELOG.md`.
+- **Collect:** before the release pull request, run this at the repo root on a branch off `develop`, commit the result
+  and merge it into `develop` by pull request:
+
+  ```
+  python3 .github/scripts/changelog.py collect X.Y.Z
+  ```
+
+  It moves every waiting entry into the `## X.Y.Z` section of `CHANGELOG.md` (one `- ` line each, in job number order,
+  equal lines once) and deletes the entry files. The first run creates the file; sections are ordered by number, newest
+  on top, and all other text stays as it is. It checks everything first: a bad version, file name or entry exits 1,
+  names the file and changes nothing. Run it again when more jobs merged: their entries go to the end of the section.
+- **Check:** the `changelog` job in `ci.yml` fails a release pull request unless its title is exactly `release vX.Y.Z`
+  and that section has at least one entry; the message names the command to run. Entries still waiting in `changelog/`
+  give only a warning with their count.
+- **The version changed before the release:** the entries are already collected, so `collect` with the new version finds
+  nothing and exits 1. Rename the `## X.Y.Z` heading of the unreleased version in `CHANGELOG.md` by hand first, then
+  collect any entries that wait, commit, and change the pull request's title; the edit runs the check again.
+- **In the app:** (job 1062) the desktop build embeds `CHANGELOG.md` and shows a new version's section as a note at its
+  first start, so collect before the release: a version without a section shows nothing (see
+  [changelog-notes.md](changelog-notes.md)).
+- The release workflow itself does not read or commit any of this. `ChangelogScriptTests.cs` runs the script in temp
+  folders.
 
 ## Release
 
@@ -130,16 +164,17 @@ Read this before you change a workflow, a package or lock file, the strong-name 
     once (`sh .github/scripts/gh-retry.sh release view "$TAG" --json isDraft,targetCommitish,assets`, counting only assets whose `state` is
     `uploaded`) and fails, publishing nothing, unless it is
     a draft whose `targetCommitish` is the release's commit and that holds `Context.<version>.nupkg`, the four Linux archives, `context-<version>-SHA256SUMS`, both macOS zips,
-    the Windows `Setup.exe`, this version's full `.nupkg` and `releases.<channel>.json`. Then the tag check: `git ls-remote` of `refs/tags/$TAG` (the token only through `gh auth
-    git-credential` as the credential helper, never in argv); when the tag exists and its commit (the peeled `^{}` one
-    when present) is not the draft's, it prints `Tag <tag> points at <sha>, not at <target>; nothing is published` and
-    fails. A tag pushed between that check and the publish is not caught. Only then it runs
-    `gh release edit "$TAG" --draft=false` (plus `--prerelease` for a prerelease version). A failed desktop job leaves
-    an unpublished draft that neither users nor the updater see (re-run the failed job; `publish` then runs). This is
-    what makes immutable releases work: GitHub refuses uploads into a published immutable release, so every asset is
-    uploaded first. A draft has no git tag until it is published (develop and release-PR runs); GitHub then creates
-    the tag on the draft's commit. Re-running the whole workflow works: the release job deletes this tag's stale draft
-    first.
+    the Windows `Setup.exe`, this version's full `.nupkg` and `releases.<channel>.json`, and the macOS package and feed
+    of both architectures (jobs 1066 and 1099). Then the tag check: `git ls-remote` of
+    `refs/tags/$TAG` (the token only through `gh auth git-credential` as the credential helper, never in argv); when the
+    tag exists and its commit (the peeled `^{}` one when present) is not the draft's, it prints
+    `Tag <tag> points at <sha>, not at <target>; nothing is published` and fails. A tag pushed between that check and
+    the publish is not caught. Only then it runs `gh release edit "$TAG" --draft=false` (plus `--prerelease` for a
+    prerelease version). A failed desktop job leaves an unpublished draft that neither users nor the updater see (re-run
+    the failed job; `publish` then runs). This is what makes immutable releases work: GitHub refuses uploads into a
+    published immutable release, so every asset is uploaded first. A draft has no git tag until it is published (develop
+    and release-PR runs); GitHub then creates the tag on the draft's commit. Re-running the whole workflow works: the
+    release job deletes this tag's stale draft first.
   - **Retries (job 521):** both Upload steps and the publish step's read run `gh` through
     `.github/scripts/gh-retry.sh` (POSIX `sh`; up to 3 tries, `GH_RETRY_WAIT` seconds between them, default 20, all
     digits or refused with exit 2; each failed try prints `gh <subcommand> failed (try <n> of 3); retrying`, the last
@@ -181,7 +216,10 @@ Read this before you change a workflow, a package or lock file, the strong-name 
     `Context-<version>-osx-arm64.zip` and `Context-<version>-osx-x64.zip`, each a `Context.app` built by
     `.github/scripts/macos-app.sh <publish-dir> <version> <out-dir>` (Info.plist + all published files in
     `Contents/MacOS/` + `Contents/Resources/Context.icns`, refusing a publish folder without `Assets/Context.icns`; it neither signs nor zips), then either ad-hoc signed (`codesign -s -`) and zipped with
-    `ditto`, or signed with a Developer ID and notarized (see Signing); the asset names are the same either way. (4) The desktop app for Windows, packed by `vpk` (`--packId ContextDesktop`, `--mainExe
+    `ditto`, or signed with a Developer ID and notarized (see Signing); the asset names are the same either way. For
+    each `<rid>` of `osx-arm64` and `osx-x64` there is also the updater's package and feed (see macOS updates): in a
+    develop prerelease `Context-<rid>-<version>-develop-<rid>-full.nupkg` and `releases.develop-<rid>.json`, in a proper
+    release `Context-stable-<rid>-<version>-stable-<rid>-full.nupkg` and `releases.stable-<rid>.json`. (4) The desktop app for Windows, packed by `vpk` (`--packId ContextDesktop`, `--mainExe
     Context.Desktop.exe`): `Setup.exe`, the portable zip, this version's full `.nupkg`, a delta `.nupkg` when an
     earlier published release of the channel came down, and the feed
     files (`releases.<channel>.json`, `assets.<channel>.json`, `RELEASES*`); never a package of an older version.
@@ -194,18 +232,73 @@ Read this before you change a workflow, a package or lock file, the strong-name 
     The desktop jobs get version, tag and commit from the `release` job's outputs (job-level `env:` `VERSION`,
     `TAG`; checkout `ref`), re-check the version against SemVer before any `dotnet` call, and upload with
     `sh .github/scripts/gh-retry.sh release upload "$TAG" ... --clobber`, so re-running a failed desktop job works.
-  - **Channels and updater:** two channels. A prerelease version is packed with `--channel develop`, a proper
+  - **Channels and updater:** on Windows there are two channels. A prerelease version is packed with `--channel develop`, a proper
     release with vpk's default channel (`win`). A copy installed by `Setup.exe` updates itself at start-up
-    (`StartupUpdate`, see the desktop layout) from the channel it was installed from; the portable copy and the
-    macOS zips never update. **Trust model:** the macOS app can be signed and notarized, the Windows build is unsigned,
-    and the updater checks no signature (no signature check in the updater; Windows signing is a later backlog
-    item). An update is trusted only as an HTTPS download from this
-    repository's GitHub releases, which only the release workflow writes, so whoever can write a release here can run
-    code on every installed copy. The repository URL is fixed in every installed copy: never rename, transfer or
+    (`StartupUpdate`, see the desktop layout) from the channel it was installed from; the portable copy
+    never updates. On macOS develop and release copies update, each from its own channel (see macOS updates). **Trust model:** the macOS app can be signed
+    and notarized, the Windows build is unsigned, and the updater checks no signature (no signature check in the
+    updater; Windows signing is a later backlog item). An update is trusted only as an HTTPS download from this
+    repository's GitHub releases, which only the release workflow writes, so whoever can write a release here
+    can run code on every installed copy, on Windows and on macOS (since job 1066 a develop copy on a Mac updates itself
+    too, since job 1099 a release copy as well). The repository URL is fixed in every installed copy: never rename, transfer or
     delete the repository or the account while installed copies exist (whoever registers the old name afterwards
     controls their update feed); ship a build with the new URL first. No token is embedded in the app; while the repository is private the
     unauthenticated updater finds nothing and stays silent apart from the Settings *Version* section and `.logs/update.log` (job 396). The installer cannot run in `dotnet test`: after a change
     to the desktop jobs, the next develop run is the real check.
+  - **When the updater runs (Windows and macOS, job 1066):** Velopack's updater waits only 60 seconds for the app to
+    end. After that it does not give up: it replaces the app that is still open, and on Windows it first ends every
+    program that runs from the install folder and doesn't start Context again (Context closed by itself about a minute
+    after an update was downloaded, and the next start said that it closed unexpectedly). So Context never starts it
+    while it is open, however long that is. It starts it as the last step when it closes, after the session is marked as
+    closed normally; on macOS from the system's quit notification (closing the window, Quit, logging out), because the
+    app's own code gets no turn after that. A quit that hangs on macOS is ended after 20 seconds, before the updater
+    stops waiting; on Windows everything is saved and closed by then, and the updater itself ends a hanging Context.
+    When Context was killed, crashed, ended with the Windows session, or closed before the download was complete, the
+    next start puts the downloaded build in place and reopens Context once. While another copy of the same app is open
+    for the same user (another user's copy isn't seen), nothing is put in place: the copy that closes last does it, or
+    the next start (`StartupUpdate.Closing`, `MacAppQuit`, `RunningCopies`). Copies from before this change still start
+    the updater right after the download, so their last update to a newer build can still end or replace an open
+    Context.
+  - **macOS updates (job 1066, story #800; releases: job 1099, story #802):** a `Context.app` from a zip updates
+    itself by the Windows rules: it looks for a newer build at start-up, downloads it in the background and puts it in
+    place after the app closes, with no dialog and no forced restart. A develop copy follows only develop builds, a
+    release copy only proper releases. Changing between develop and release builds takes a manual download.
+    **Moving to it:** a copy that holds no updater needs one last manual download; put it in the Applications folder.
+    Only two kinds of copy hold none: a release copy from before job 1099, and a develop copy from before develop builds
+    updated themselves (#800). Every later copy keeps updating. A copy that macOS runs from a read-only place, or whose file permissions
+    don't let the user write it and its folder, is not checked for updates (`MacAppBundle.CanReplace`), so it never asks
+    for administrator rights; Settings then says to move it. That check reads file permissions only: whether macOS's App
+    Management protection stops an update of an app in `/Applications` has not been tried.
+    **Permissions:** macOS may ask again for permissions after an update (the Keychain, screen recording and changing
+    other apps), because the builds are ad-hoc signed and each one looks like a new app to macOS.
+    **How it is made:** `.github/scripts/macos-update-pack.sh` (`parts`, `add`, `pack`) with the same exact `vpk` version as Windows, installed by `Install vpk for macOS`.
+    `Get the updater files` packs an unsigned bundle once, only to keep the updater's own files (`UpdateMac`,
+    `sq.version` and its link); both bundle steps `add` them before signing, so the signature covers them. After
+    either bundle step `Pack the updates` packs the signed bundle, with no delta and no `.pkg` installer: a develop
+    build with package id `Context-<rid>` and channel `develop-<rid>`, a proper release with package id
+    `Context-stable-<rid>` and channel `stable-<rid>`. The own id and channel per architecture keep an Apple silicon
+    copy from ever taking an Intel build. The two ids differ because on macOS Velopack keeps downloaded packages in
+    `~/Library/Caches/velopack/<package id>/packages` and at start-up installs the highest version there without looking
+    at the channel: with one id, a release copy would install a develop build that a develop copy on the same Mac had
+    downloaded. vpk runs only in steps with no secret and no token; a failed step uploads
+    nothing. `vpk` still runs on the same runner before the signing step and could change the scripts or files that step
+    uses, so it is trusted there like the Velopack package itself (look at this before signing is turned on, #164).
+    Velopack's portable zip is not uploaded.
+    **Where a copy looks:** a develop copy asks GitHub for the list of releases (`GithubSource`, as on Windows). A
+    release copy on macOS reads its feed and package from
+    `https://github.com/nothisisnotdaniel/context/releases/latest/download/` (`SimpleWebSource`), which GitHub points at
+    the latest proper release. It doesn't use `GithubSource`, because that reads only the 10 newest releases and drops
+    the prereleases afterwards: once 10 newer develop prereleases exist, it finds no release. The request also carries
+    the architecture, the system, the package id and the version of the copy, and goes only to GitHub. When a release
+    is published between the check and the download, the download fails, is logged, and the next start tries again.
+    **Known limits:** the package drops the signatures that `codesign` keeps in extended attributes (the managed DLLs),
+    so an updated copy starts but fails `codesign --verify --deep --strict`; look at this before signed builds go out
+    (#164). What goes wrong after Context has closed is only in `~/Library/Logs/velopack_<package id>.log`; everything
+    before that is in `.logs/update.log`.
+    **Testing with a local folder:** build with `-p:ContextTestUpdateFeed=<folder>` (off by default, never set by a
+    workflow) and the app reads its feed and packages from that folder instead of GitHub. MSBuild also reads an
+    environment variable of that name as the property, so don't set one on a build machine; the built app takes no
+    environment variable, argument or setting for its feed. Bundle and pack it with the scripts above.
   - **Signing (macOS only):** the switch is the repository variable `MACOS_SIGNING` (empty, `off` or `on`, exact
     case). `vars.` appears only as `vars.MACOS_SIGNING` in the job-level `env:` of `release` and `desktop-macos`;
     scripts and step `if:`s read `env.MACOS_SIGNING`. Each job reads the variable when it starts, so change it only
@@ -221,8 +314,9 @@ Read this before you change a workflow, a package or lock file, the strong-name 
     random password (`security create-keychain`, `import -P` with the password in argv on the single-use runner,
     `set-key-partition-list`, `list-keychains -s`), requires exactly one `Developer ID Application:` identity and
     passes its SHA-1 hash on; a `trap` deletes the keychain and the folder on every exit. Per architecture:
-    `macos-app.sh`, then `.github/scripts/macos-sign.sh <Context.app> <identity> <entitlements>` (every regular file
-    under `Contents/MacOS` except the main executable, then the main executable, then the bundle, each `codesign
+    `macos-app.sh`, `macos-update-pack.sh add`, then
+    `.github/scripts/macos-sign.sh <Context.app> <identity> <entitlements>` (every regular file under `Contents/MacOS`
+    except the main executable, then the main executable, then the bundle, each `codesign
     --force --timestamp --options runtime --entitlements <file> -s <identity>`; never `--deep` for signing, identity
     `-` refused; then `codesign --verify --deep --strict`; exit 2 sign, 3 verify) with
     `.github/scripts/macos-entitlements.plist` (one key, `com.apple.security.cs.allow-jit`), then
@@ -262,4 +356,8 @@ Read this before you change a workflow, a package or lock file, the strong-name 
     variables. `github.token` is the only credential of every other step than the signing step (the create, publish and prune steps, the Windows `Pack` and the two uploads). The new scripts (also `.github/scripts/gh-retry.sh`) are POSIX `sh` in the style of `macos-app.sh` (`set -eu`, usage refusal before anything is created, arguments never evaluated, no `set -x`). The three version scripts came from another app of the suite (`release-pr-version.sh` differs in one pattern: it refuses every prerelease label, the original only `-develop`). `ReleaseWorkflowTests.cs` reads `release.yml`
     only through the small YAML reader `tests/Context.Tests/WorkflowYaml.cs` (block mappings and sequences, plain and
     quoted scalars, `|` and `>` blocks, comments; anything else throws), so reformatting the YAML does not break the
-    tests, and it runs the scripts with `bash` (also the Version, `Check version` and create steps, the Windows `Pack` and `Upload` steps and the publish step, against stub `vpk`, `gh` and `git` commands, and the macOS signing step and scripts against stub `codesign`, `security`, `xcrun`, `spctl` and `ditto` that log their calls and can fail or answer `Invalid`; never a real keychain, certificate or Apple account). `/factory release --project Context` opens the release PR.
+    tests, and it runs the scripts with `bash` (also the Version, `Check version` and create steps, the Windows `Pack`
+    and `Upload` steps and the publish step, against stub `vpk`, `gh` and `git` commands, and the macOS signing step and
+    scripts and the macOS update steps against stub `codesign`, `security`, `xcrun`, `spctl`, `ditto` and `vpk` that log
+    their calls and can fail or answer `Invalid`; never a real keychain, certificate or Apple account).
+    `/factory release --project Context` opens the release PR.

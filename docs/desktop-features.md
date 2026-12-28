@@ -41,7 +41,8 @@ default editor` calls `OpenExternally` (red text on failure; an empty note opens
 `NotesPanel` draws only the notes opened most recently, one flat `ul.note-list.recent-notes` (no toggles, no nested
 lists): the entries of `State.Recent` that name an existing note (ordinal match against `Snapshot.Notes` or
 `Snapshot.Sensitive`), newest first, at most `RecentNotes.MaxCount` (10). Each `li.note` holds a `button.name.cut`
-with `DesktopText.NoteName(Title)`, for a subpage followed by a grey `span.note-parent` with the parent's full name
+with `DesktopText.NoteName(MeetingNote.ShownTitle(Name))`, for a subpage followed by a grey `span.note-parent` with the
+parent's full name
 (through `OneLine`; none for a person page, job 338); its `title` is the full name, the row of `OpenName` has `aria-current="page"`, and a sensitive
 note keeps the visible `locked`. With notes but no listed entry it shows grey `No recently opened notes.`
 (`p.recent-empty`); `No notes yet` and the red unreadable line stay. Core `RecentNotes.cs` holds the pure steps
@@ -119,11 +120,11 @@ from `Snapshot.Notes` (no disk read; `Title` ignoring case, then ordinal), text 
 (`1 subpage`/`<n> subpages`) for a child with children of its own; no children, no `nav`. A person page
 (`People.PersonOf`, job 338) is a flat page: no `nav.subpages` even with children, and its More actions leave out
 `New subpage` and `Move` (menu only; the actions themselves don't refuse). `people` and deeper pages keep both.
-Below it the editor's `h2.note-title` shows only the page's own name (the last segment) and its `title` attribute
-holds the full name (job 235); the unreadable and editor-failed lines and the status lines keep the full name. Both
-go through `DesktopText.NoteName` (`OneLine`, then every bidi control U+202A-202E/U+2066-2069 becomes `�`); since
-job 897 `OneLine` already shows every invisible character as `�`, and an attribute value field shows its value
-through `NoteName` too.
+Below it the editor's `h2.note-title` shows only the page's own name (`MeetingNote.ShownTitle`: the last segment, for a
+meeting note its title and date) and its `title` attribute holds the full name (job 235); the unreadable and
+editor-failed lines and the status lines keep the full name. Both go through `DesktopText.NoteName` (`OneLine`, then
+every bidi control U+202A-202E/U+2066-2069 becomes `�`); since job 897 `OneLine` already shows every invisible character
+as `�`, and an attribute value field shows its value through `NoteName` too.
 The title is 24px and bold (job 697); a daily or meeting note shows its day under the bar as `p.page-subtitle` (see
 **Pages** in [desktop-pages.md](desktop-pages.md)).
 The plain-note menu also has `New subpage` (field `Subpage title`, `Create subpage` /
@@ -135,9 +136,9 @@ Create subpage, a Done Move, also Unchanged), the focus goes back to the More ac
 failed action keeps the field and its focus. When the store's re-check finds the note or a folder on the way changed
 (`NoteChangedException`), Move, Rename, Delete and Create subpage fail with the red line `NoteChangedText`:
 `<name> changed on disk while Context was changing it. Check it and try again.` Rename prefills `Title`, Export suggests
-`<Title>.md`, and Delete of a note with subpages asks `Delete <name> and its <n> subpages? This can't be undone.`
-(`1 subpage` for one). The palette's `/new <title>` does what the entry row
-does (`/new` alone: red `Type /new <title>.`). The page editor is `wwwroot/editor/editor.js`
+`<shown title>.md` (`MeetingNote.ShownTitle`), and Delete of a note with subpages asks
+`Delete <name> and its <n> subpages? This can't be undone.` (`1 subpage` for one). The palette's `/new <title>` does
+what the entry row does (`/new` alone: red `Type /new <title>.`). The page editor is `wwwroot/editor/editor.js`
 (`globalThis.ContextEditor`), built from `editor/src/` (`schema.js`, `markdown.js` with markdown-it `html: false`,
 `view.js`, `index.js`, `mermaid.js`, `paste.js`); the JS `isLossless` stays for the bundle tests, but the desktop never calls it (job 210: no
 reformat line, no `.lossy`, no `EditorInterop.IsLosslessAsync`).
@@ -161,8 +162,9 @@ app itself serves `mermaid-frame.js` from `wwwroot`; macOS passes no browser arg
 rule `.mermaid-frame` is in `app.css` (`editor.css` styles only `.note-editor-body`).
 Share HTML, export and the CLI show Mermaid fences as code.
 Job 202: `NoteEditor` passes `Name` to `mount` (5th argument); `splitTitle(markdown, name)` keeps a
-first line `# <name>` (ignoring case and surrounding spaces, or the name's last segment) and the blank lines after
-it as a hidden head that is never parsed and that `getMarkdown`/`roundTrip` put back byte for byte, and inside the
+first line `# <name>` (ignoring case and surrounding spaces, or the name's last segment or, for a meeting note, its
+shown title) and the blank lines after it as a hidden head that is never parsed and that `getMarkdown`/`roundTrip` put
+back byte for byte, and inside the
 editor a level-1 heading keeps `level` 1 (saved as `# `) but is drawn as `h2.heading-level-1` (`headingDom`; job 215: `editor.css` sizes it 2em, `h2` 1.6em, `h3` 1.3em, h4–h6 keep the browser defaults), while typing `# ` makes level 2 (`typedBlock` tests the input rules without a view).
 Job 353: the desktop `RenameNote` rewrites such a title line (`NoteTitleLine.Rewrite`, the same rule) to the new
 name, so it stays hidden after a rename; `NoteStore.Rename` (CLI) still leaves the bytes unchanged.
@@ -180,7 +182,8 @@ the done log.`. `LastClosed.Build` (Core, pure) takes the newest done-log entrie
 `DoneLogView` order and pairs each with the newest unused `ClosedNoteSource` whose log line is the same and whose
 note still exists (exact name); such a row opens that note at the todo's line, any other the done log at the
 entry's line. `DesktopActions.CompleteNoteTodo` records the source (`DesktopState.RecordClosedNote`, in memory,
-newest 20 kept) only when its done-log line was written. A click calls `Main.OpenClosedTask` ->
+newest 20 kept) only when its done-log line was written; an undo
+forgets it again (`ForgetClosedNote`, job 1077). A click calls `Main.OpenClosedTask` ->
 `RequestOpen(note, line: n)`: the open note jumps in place (`NoteEditor.JumpToLineAsync`), else the note opens and
 its `Line` parameter jumps once after mount; a dirty editor asks first and the line is kept only when the user
 discards (Keep editing drops it). The jump is the editor's `scrollToLine` (see `desktop-editor.md`).
@@ -259,13 +262,16 @@ gives none) and sends JS only an integer index. A clicked `[[Plan#Goals]]` resol
 `DesktopState.ResolveLink`; another note goes to `NoteEditor.OnOpenHeading` -> `Main.RequestOpen(name, heading)`
 (saves first like any link; the new editor gets `Heading` and jumps once after its mount), while `[[#Goals]]` or a
 heading of the open note jumps in place (no remount, unsaved text kept). The jump picks the first heading whose
-text matches (`OutlineHeading.IndexOf`: trimmed, whitespace runs as one space, case ignored); none: the note stays
-at the top and grey `<name> has no heading <heading>.` (both through `DesktopText.OneLine`). **A link to a missing note**
-(job 233) with a non-empty note part goes to `NoteEditor.OnCreateNote` with the target as written (no brackets);
-`Main.CreateLinked` saves first (`KeptUnsaved`; a failed save asks `Discard changes to <name>?` with the target in
-`pendingLink`), keeps the `running` gate, calls `DesktopActions.CreateLinkedNote` and opens the note through
-`ShowDaily` (accent `Created <name>`, else the red one-line refusal). Without an `OnCreateNote` delegate the editor
-still shows grey `No note named <target>.`. `OutlinePanel` (`nav.outline-panel`, `aria-label="Outline"`) sits in `Main`'s right sidebar
+text matches (`OutlineHeading.IndexOf`: trimmed, whitespace runs as one space, case ignored); none: the note stays at
+the top and grey `<name> has no heading <heading>.` (both through `DesktopText.OneLine`). Job 1070: in a meeting note
+(`MeetingNote.DayOf`), a heading that no shown one matches but that names the hidden title line
+(`NoteTitleLine.Names`: the date, or title and date) scrolls to the top of the note, with no `has no heading` line.
+**A link to a missing note** (job 233) with a non-empty note part goes to `NoteEditor.OnCreateNote` with the target as
+written (no brackets); `Main.CreateLinked` saves first (`KeptUnsaved`; a failed save asks `Discard changes to <name>?`
+with the target in `pendingLink`), keeps the `running` gate, calls `DesktopActions.CreateLinkedNote` and opens the
+note through `ShowDaily` (accent `Created <name>`, else the red one-line refusal). Without an `OnCreateNote` delegate
+the editor still shows grey `No note named <target>.`. `OutlinePanel` (`nav.outline-panel`, `aria-label="Outline"`)
+sits in `Main`'s right sidebar
 after `DayAppointmentsPanel` in `aside.todos-region`, before `TodoPanel` (job 210; `.todos-region .outline-panel`: own 40vh
 scroll, `--line` border), and shows one `button type="button"` (`outline-item level-<n>`, plain text) per heading from
 `OutlinePanel.MinHeadings` (3) on; a click calls `scrollToHeading` with its index and never takes focus by itself.
@@ -297,7 +303,7 @@ the outline is hidden, opening any note closes it). Same-titled appointments (or
 second click keeps it, no reload). It lists `DesktopState.AppointmentPage(title, day)` (`MeetingPrep.Related(...,
 max: null)` over the title and the union of the attendees of those appointments; `Sync`, `NoteTags()`, `List()`
 under `indexGate`; any failure gives `IndexUnreadable`, red `Can't read the related notes.`) as `note-button`s
-(title, full name in `title`, grey `.matches`) through `RequestOpen`; job 483: above Topics (right after the panel
+(shown title, full name in `title`, grey `.matches`) through `RequestOpen`; job 483: above Topics (right after the panel
 bar), when `AppointmentPageView.People` (`MeetingPeople.For` over those appointments, read before the index, so also
 set with `IndexUnreadable`) isn't empty, `section.appointment-people` (`h3` `People` labelling its `ul`) has one
 `li.meeting-person` each: `button.person-link.note-button.cut` (name through `OneLine`, also in `title`) and grey
@@ -394,8 +400,8 @@ on the appointment page below the topics and, in `Main`, above the editor of a n
 appointment without a usable Uid gives grey `This appointment can't hold todos.` and no controls. Else, in keyboard
 order: `input.meeting-todo-text` (placeholder and `aria-label` `Todo for this meeting`, max 200) and `Add`
 (`Actions.AddMeetingTodo(first, text)`: due the first's date, tied to it), `select.tie-todo` (`Tie an open todo…`,
-then the untied open todos; a choice runs `Actions.TieTodo(id, first)`), then each tied todo's checkbox (the usual
-`Mark this todo done?` dialog) and `button.push-todo` `Push to next meeting`: `DesktopState.NextMeeting(todo)`
+then the untied open todos; a choice runs `Actions.TieTodo(id, first)`), then each tied todo's checkbox (done at
+once, with the status-bar Undo) and `button.push-todo` `Push to next meeting`: `DesktopState.NextMeeting(todo)`
 (`MeetingLink.NextOccurrence` over files, the feed cache, never a download, and Outlook when on) and `TieTodo` to
 it, accent `Moved to yyyy-MM-dd.`; with none, `No next meeting found. Pick another appointment:` and
 `button.pick-meeting`s (`yyyy-MM-dd HH:mm Title`) of `UpcomingAppointments(today)` (today..+13, with a Uid) minus the
@@ -404,7 +410,28 @@ current occurrence, or grey `No other appointments in the next 14 days.` A todo 
 `MeetingLink.Title` as grey `span.todo-meeting` (cut, full title in `title`) and grey `Meeting cancelled or moved`
 for ids in `DesktopSnapshot.MeetingHints`: open tied todos due today..+100 whose occurrence is `Missing`, an
 `outlook:` Uid only from an `Ok` Outlook read of the day, any other from the files plus the cached feed when no
-calendar file is unreadable (without a cache, only a Uid the files have); never a download.
+calendar file is unreadable (without a cache, only a Uid the files have); never a download. Job 1089: a click on a
+todo's text or Enter on its checkbox opens its details (`TodoDialog`, docs/desktop.md); so do the series rows below.
+
+**Other meetings in this series** (job 1061): on the appointment page only (`MeetingTodosPanel`'s `ShowSeries`; the
+panel above a meeting note leaves it out), the panel ends with the todos of the series' other occurrences under
+`h3 Other meetings in this series`. `DesktopState.SeriesTodos(appointments, doneWanted)` reads `todos.json` and
+`todos-archive.json` on `Task.Run` and `MeetingSeriesTodos.Select` (Core) picks those whose `Meeting.Uid` is one of
+the page's appointments' (ordinal; titles are never compared) and that match none of these appointments. Each row
+shows the text and, below it in grey, the occurrence's stored date (`Meeting.Day`, not the due date). The open ones
+(`ul.series-open-todos`, earliest occurrence first) have the same checkbox and `Push to next meeting` as above. The
+done ones (`ul.series-done-todos`, latest done first) have no checkbox (their text is a
+`role="button"`; Enter and Space open the read-only details, job 1089) and sit in a group behind
+`button.series-done-fold` `Done (<count>)`, folded each time a page opens; unfolded it shows 20 rows and
+`button.series-done-more` `… <n> more` adds the next 20; when the last rows show, the focus moves to the Done button.
+A series row's `Push to next meeting` also names the occurrence's date in its accessible label. A todo open in
+`todos.json` with a done copy in the archive counts as open only. A row, open or done, shows grey `Meeting cancelled or moved` by the `MeetingHints` rules
+(`HintCheck`), past days too: there a Uid other than `outlook:` also needs an event with it that starts on or before
+the day, since a calendar that no longer reaches that far back says nothing. At most 100 distinct days are checked,
+those nearest today first. An unreadable archive is red `Can't read the todo archive.` and an unreadable `todos.json`
+red `Can't read the todos.` in the block. Without such todos, or without a Uid, nothing of the block shows. Opening,
+unfolding and `more` write nothing.
+
 `NoteEditor` renders none: it reloads the list after the mount, after every `Done` save (auto or explicit),
 `ReloadAsync` and `ShowSavedAsync` and reports each through `OnOutline` (empty when disposed or locked); `Main` keeps
 the current editor's latest list (each editor's callback carries the generation it was rendered with, so a report
@@ -893,43 +920,65 @@ after `taskkill /F` it says no reason was recorded.
 
 ## Update
 
-**Update:** `Program.Main` starts with `VelopackApp.Build().Run()` (Velopack's install/update hooks), and before
-the window opens `StartupUpdate(IUpdateSource).Start()` runs the silent update on a pool thread: it returns at once
-and never throws. Not `IsInstalled`: nothing is called. Otherwise `CheckAsync`; when a newer version is found,
-`DownloadAsync` once, then `ApplyOnExit` once (put in place after the app closes, no restart; Velopack's updater waits
-only 60 s for the app to close, and after that `VelopackApp.Build().Run()` applies the pending package at the
-next start and restarts into it). Any exception or
+**Update:** `Program.Main` starts with `RunningCopies.Enter(Environment.ProcessPath)` and
+`VelopackApp.Build().SetAutoApplyOnStartup(copies.AloneAtStart && MacAppBundle.CanReplaceRunning()).Run()` (Velopack's
+install/update hooks; `CanReplaceRunning` is always `true` off macOS), and before the window opens
+`StartupUpdate(IUpdateSource).Start()` runs the silent update on a pool thread: it returns at once and never throws. Not
+`IsInstalled`: nothing is called. Installed but not `CanReplace` (macOS only, job 1066): no check either, outcome
+`CannotReplace`. Otherwise `CheckAsync`; when a newer version is found, `DownloadAsync` once. The updater itself is
+started only by `StartupUpdate.Closing()` (job 1066), through `ApplyOnExit` (put in place after the app has ended, no
+restart), because it waits 60 s and then replaces an app that is still open. `Program.cs` calls `Closing` as the last
+line of `Main`, after `crashLog.End()` and `data?.Dispose()`, so the session is already marked clean when the updater
+starts; on macOS `app.Run()` never returns, so `MacAppQuit.OnQuit` calls `crashLog.End()` and then `Closing` from
+AppKit's `NSApplicationWillTerminateNotification`, and `MacAppQuit.EndWithin(20)` (`alarm(2)`) ends a quit that hangs.
+Only the first `Closing` counts, it never throws, a failure is one more `failed:` line, and it starts nothing without a
+finished download, when `CanReplace` is no longer true or when `isLastCopy` (`RunningCopies.Leave`) says another copy is
+open. A build not put in place then (also after a kill or a crash) is a pending package: `VelopackApp.Build().Run()`
+applies it at the next start and restarts into it. `RunningCopies` keeps a named `Mutex` (a hash of the executable's
+path, this user, never owned) open in every copy; a copy that made it new is alone. Any exception or
 cancellation is swallowed with no output on screen; the next start tries again. Job 396: each run ends in one
-`UpdateOutcome(Utc, Version, Kind, NewVersion, Error)` (`UpdateResultKind` `NotInstalled`, `NoNewer`, `Downloaded`
-(`IUpdateSource.FoundVersion`), `Failed`; `Text` `not installed`, `no newer version`, `downloaded <v>, applies on
-exit`, `failed: <type>: <message>`, the message one line, cut to `MaxMessage` 200, no stack trace, through
+`UpdateOutcome(Utc, Version, Kind, NewVersion, Error)` (`UpdateResultKind` `NotInstalled`, `CannotReplace`, `NoNewer`,
+`Downloaded` (`IUpdateSource.FoundVersion`), `Failed`; `Text` `not installed`,
+`can't replace itself here, move Context to Applications`, `no newer version`, `downloaded <v>, applies on exit`,
+`failed: <type>: <message>`, the message one line, cut to `MaxMessage` 200, no stack trace, through
 `UpdateOutcome.OneLine`: CR/LF/tab to spaces, `SafeText.Clean`, a URL's query and fragment dropped).
-`StartupUpdate(source, UpdateStatus, record, utcNow)` sets `UpdateStatus.Installed` (`bool?`, null until read or
-when `IsInstalled` threw), calls `record` (a throw swallowed) and then sets `UpdateStatus.Last`; `UpdateStatus`
-(thread-safe, a singleton service `Program.cs` registers) raises `Changed`, a throwing listener ignored.
-`UpdateLog(root, utcNow, home)`.`Write` (the `record` Program passes, never throws) appends
-`yyyy-MM-ddTHH:mm:ssZ <ShownVersion> <Text>` (home folder as `~`, line cut to 1000) to `<root>/.logs/update.log`:
-folder through `PrivateFile.CreateFolder` and `CrashLog.IsPlainFolder`, a linked or non-file `update.log` left
-alone, existing lines read as strict UTF-8 (oversized or unreadable: start over), the newest `MaxLines` 100 kept
-and the oldest dropped until under `CrashLog.MaxBytes`, written through `PrivateFile.Rewrite`/`OpenNew`; the crash
-log's rotation never touches it. Job 920: the existing lines are read through `RegularFile.Open` (`Open`, `Read`,
-share `Read`, size cap kept) and `Rewrite` opens through it too, so a FIFO or device node as `update.log` reads as
-empty and its write is skipped, without blocking the update check. Job 945 (#221):
-`NotifyLog(root, utcNow)`.`Write(line)` (the reminder notifier's log, at most one line per app run) appends
+`StartupUpdate(source, UpdateStatus, record, utcNow, isLastCopy)` sets `UpdateStatus.CanReplace`, then
+`UpdateStatus.Installed` (`bool?`, null until read or when `IsInstalled` threw), calls `record` (a throw swallowed) and
+then sets `UpdateStatus.Last`; `UpdateStatus` (thread-safe, a singleton service `Program.cs` registers) raises
+`Changed`, a throwing listener ignored. `UpdateLog(root, utcNow, home)`.`Write` (the `record` Program passes, never
+throws) appends `yyyy-MM-ddTHH:mm:ssZ <ShownVersion> <Text>` (home folder as `~`, line cut to 1000) to
+`<root>/.logs/update.log`: folder through `PrivateFile.CreateFolder` and `CrashLog.IsPlainFolder`, a linked or non-file
+`update.log` left alone, existing lines read as strict UTF-8 (oversized or unreadable: start over), the newest
+`MaxLines` 100 kept and the oldest dropped until under `CrashLog.MaxBytes`, written through
+`PrivateFile.Rewrite`/`OpenNew`; the crash log's rotation never touches it. Job 920: the existing lines are read
+through `RegularFile.Open` (`Open`, `Read`, share `Read`, size cap kept) and `Rewrite` opens through it too, so a FIFO
+or device node as `update.log` reads as empty and its write is skipped, without blocking the update check. Job 945
+(#221): `NotifyLog(root, utcNow)`.`Write(line)` (the reminder notifier's log, at most one line per app run) appends
 `yyyy-MM-ddTHH:mm:ssZ <line>` (one line through `UpdateOutcome.OneLine`, cut to `UpdateLog.MaxLineLength`) to
 `<root>/.logs/notify.log` by the same rules as `update.log` (`PrivateFile`, `0600`/`0700` off Windows, no link, no
 folder in its place, read through `RegularFile.Open` with `UpdateLog.Existing`/`Bytes`), never throws and names no
-process. `StartupUpdate.ShownVersion(v)` drops `+<commit>` (blank: `development build`).
-Velopack may keep its own log under `%LOCALAPPDATA%\ContextDesktop`; Context never relies on it. `StartupUpdate.IncludePrereleases(version)`
-is true only for a SemVer version with a prerelease label (`StartupUpdate.CurrentVersion` is the assembly's
-informational version). `VelopackUpdateSource` is the one real source: Velopack's `UpdateManager` over
-`GithubSource` with the fixed repository URL, no access token (so it can never list a draft release), no explicit channel and no downgrade; installed
-means Windows, installed by `Setup.exe` and not the portable copy. The only update UI is the read-only *Version*
-section last in `SettingsPanel` (after *Context Pro*): `h3#version-heading`, `p.app-version` `Version <ShownVersion>`,
-`p.update-mode` (grey `Checking for updates…` before the first outcome, `Couldn't tell whether this copy updates
-itself.`, `This copy doesn't update itself (not installed by Setup.exe).`, else `Updates itself from the
-develop|stable channel.`; grey `Update status unknown.` without an `UpdateStatus` service) and `p.update-last`
-(`role="status"`, grey `No update check yet.` or `Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when
-failed); it re-renders on `UpdateStatus.Changed` and has no button and no dialog.
-`wwwroot/index.html` (CSP meta tag, `img-src 'self' blob: data:` (`blob:` for attachment images, `data:` for Mermaid diagrams, job 912), `frame-src 'self'` for the Mermaid frame (job 263), only `journal.js`, `keys.js` (job 948), `editor/editor.js`, `titlebar/titlebar.js` and `_framework/blazor.webview.js`, in that order), `wwwroot/app.css`
-and `wwwroot/editor/editor.css`.
+process. `StartupUpdate.ShownVersion(v)` drops `+<commit>` (blank: `development build`). Velopack may keep its own log
+under `%LOCALAPPDATA%\ContextDesktop` or in `~/Library/Logs/velopack_<package id>.log` (`Context-<rid>` or
+`Context-stable-<rid>`); Context never relies on it.
+`StartupUpdate.IncludePrereleases(version)` is true only for a SemVer version with a prerelease label
+(`StartupUpdate.CurrentVersion` is the assembly's informational version). `VelopackUpdateSource` is the one real
+source: Velopack's `UpdateManager` over `GithubSource` with the fixed repository URL, or for a proper release on macOS
+over `SimpleWebSource` with that URL's `/releases/latest/download/` (job 1099, why is in [release.md](release.md), macOS
+updates); no access token (so it can never list a draft release), no explicit channel and no downgrade. Installed means
+on Windows installed by `Setup.exe` and not the portable copy, on macOS a `Context.app` that holds the updater's files
+(develop builds and releases; a `dotnet run` or a test has none). `MacAppBundle.CanReplace(path)` is true only when the running
+program is `Contents/MacOS/<file>` of a `.app` bundle that this user can replace without administrator rights (the
+bundle and its folder are writable, by `access(2)`; it creates nothing), so an app that macOS runs from a read-only
+place or a disk image never starts the updater. A build with `-p:ContextTestUpdateFeed=<folder>` reads a local folder
+instead of GitHub ([release.md](release.md), macOS updates). The only update UI is the read-only *Version* section last
+in `SettingsPanel` (after *Context Pro*): `h3#version-heading`, `p.app-version` `Version <ShownVersion>`,
+`p.update-mode` (grey `Checking for updates…` before the first outcome,
+`Couldn't tell whether this copy updates itself.`, `This copy doesn't update itself (not installed by Setup.exe).` or
+on macOS `This copy doesn't update itself.`, `Move Context to the Applications folder so that it can update itself.`
+when it can't be replaced where it is, else `Updates itself from the develop|stable channel.`; grey
+`Update status unknown.` without an `UpdateStatus` service) and `p.update-last` (`role="status"`, grey
+`No update check yet.` or `Last check <yyyy-MM-dd HH:mm in State.Zone>: <Text>`, red when failed); it re-renders on
+`UpdateStatus.Changed` and has no button and no dialog. `wwwroot/index.html` (CSP meta tag,
+`img-src 'self' blob: data:` (`blob:` for attachment images, `data:` for Mermaid diagrams, job 912), `frame-src 'self'`
+for the Mermaid frame (job 263), only `journal.js`, `keys.js` (job 948), `editor/editor.js`, `titlebar/titlebar.js` and
+`_framework/blazor.webview.js`, in that order), `wwwroot/app.css` and `wwwroot/editor/editor.css`.

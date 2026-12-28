@@ -1,0 +1,205 @@
+@inherits StateComponent
+@* The todos Claude found in a note (job 1101): first that Claude is looking, then one row per suggestion with its text,
+   its due date and the note's line it comes from, or that there are none. Add stores one todo (DesktopActions.AddTodo),
+   Ignore only takes the row away; nothing here writes to the note. Focus starts on Close, and Esc closes. The rows
+   scroll in their own box, so Close stays in view. Outside text goes through DesktopText.OneLine. *@
+
+<div class="dialog-backdrop">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="todo-suggestions-title" tabindex="-1" @onkeydown="Key">
+        <p id="todo-suggestions-title" class="question">@($"Todos from {DesktopText.OneLine(Name)}")</p>
+        <div class="todo-suggestions">
+            @* One element for every state, so a screen reader hears each change. *@
+            <p class="@(rows is { Count: > 0 } ? "todo-suggestions-state visually-hidden" : "todo-suggestions-state grey")"
+               role="status">@StateText</p>
+            @if (rows is { Count: > 0 } shown)
+            {
+                <ul class="todo-suggestion-rows" tabindex="0" aria-labelledby="todo-suggestions-title">
+                    @foreach (Row row in shown)
+                    {
+                        string lineId = $"todo-suggestion-line-{row.Number}";
+                        <li class="todo-suggestion" @key="row">
+                            <div class="todo-suggestion-fields">
+                                <input type="text" class="todo-suggestion-text" value="@row.Text" readonly="@adding" aria-label="Todo"
+                                       aria-describedby="@lineId" @ref="row.TextField" @oninput="e => TextTyped(row, e)" />
+                                @* The value is only the first one, as in TodoDialog: writing a half-typed date back would
+                                   clear the parts already typed. *@
+                                <input type="date" class="todo-suggestion-due" value="@row.FirstDue" readonly="@adding" aria-label="Due date"
+                                       aria-describedby="@lineId" @oninput="e => DueTyped(row, e)" />
+                            </div>
+                            <p id="@lineId" class="todo-suggestion-line grey" tabindex="0">@DesktopText.OneLine(row.Line)</p>
+                            @if (row.Problem.Length > 0)
+                            {
+                                <p class="todo-suggestion-problem red" role="alert">@row.Problem</p>
+                            }
+                            <div class="todo-suggestion-buttons">
+                                <button type="button" class="add" disabled="@adding" aria-describedby="@lineId" @onclick="() => AddRow(row)">Add</button>
+                                <button type="button" class="ignore" disabled="@adding" aria-describedby="@lineId" @onclick="() => Ignore(row)">Ignore</button>
+                            </div>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+        <div class="dialog-buttons">
+            <button type="button" class="close" @onclick="OnClose" @ref="closeButton">Close</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    public const string LookingText = "Claude is looking for todos…";
+    public const string ReadyText = "The suggestions are ready.";
+    public const string NoneText = "No todos to suggest.";
+    public const string NoneLeftText = "No suggestions left.";
+
+    private ElementReference closeButton;
+
+    // The rows still shown; null while Claude writes.
+    private List<Row>? rows;
+
+    // Set while an Add runs, so a second click adds nothing.
+    private bool adding;
+
+    // Where the focus goes after the next render: to a row's text field, or to Close when the row is null.
+    private bool refocus;
+    private Row? focusRow;
+
+    /// <summary>The note's name; shown on one line, encoded.</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The usable suggestions, or <c>null</c> while Claude writes. Only the first ones given are taken.</summary>
+    [Parameter]
+    public ShownTodoSuggestions? Suggestions { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    private string StateText =>
+        rows is null ? LookingText
+        : rows.Count > 0 ? ReadyText
+        : Suggestions is { Suggestions.Count: > 0 } ? NoneLeftText
+        : NoneText;
+
+    protected override void OnParametersSet()
+    {
+        if (rows is null && Suggestions is { } given)
+        {
+            rows = given.Suggestions.Select((s, i) => new Row(i, s)).ToList();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // The buttons are disabled while an Add runs, so the focus goes back into the dialog once it has ended.
+        if (firstRender || (refocus && !adding))
+        {
+            refocus = false;
+            await (focusRow?.TextField ?? closeButton).FocusAsync();
+        }
+    }
+
+    private static void TextTyped(Row row, ChangeEventArgs e) => row.Text = e.Value?.ToString() ?? string.Empty;
+
+    // An empty or half-typed date keeps the last one.
+    private static void DueTyped(Row row, ChangeEventArgs e)
+    {
+        if (DateOnly.TryParseExact(
+            e.Value?.ToString(), DesktopText.DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly typed))
+        {
+            row.Due = typed;
+        }
+    }
+
+    private async Task AddRow(Row row)
+    {
+        if (adding || rows?.Contains(row) != true)
+        {
+            return;
+        }
+
+        adding = true;
+        row.Problem = string.Empty;
+        ActionResult added;
+        try
+        {
+            added = await Actions.AddTodo(row.Text, row.Due);
+        }
+        finally
+        {
+            adding = false;
+        }
+
+        if (added.Kind == ActionKind.Done)
+        {
+            Bar.Show($"Added: {DesktopText.OneLine(added.Text)}", "accent");
+            Remove(row);
+            return;
+        }
+
+        row.Problem = added.Text;
+        FocusNext(row);
+        if (Disposed)
+        {
+            // The dialog was closed meanwhile, so the row can't say it.
+            Bar.Show(added.Text, "red");
+        }
+    }
+
+    private void Ignore(Row row)
+    {
+        if (!adding)
+        {
+            Remove(row);
+        }
+    }
+
+    // Takes the row away; the focus goes to the row that was below it, else to Close.
+    private void Remove(Row row)
+    {
+        if (rows?.IndexOf(row) is not (>= 0 and int at))
+        {
+            return;
+        }
+
+        rows.RemoveAt(at);
+        FocusNext(at < rows.Count ? rows[at] : null);
+    }
+
+    private void FocusNext(Row? row)
+    {
+        focusRow = row;
+        refocus = true;
+    }
+
+    private Task Key(KeyboardEventArgs e) => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+
+    // One suggestion as it is shown and edited.
+    private sealed class Row
+    {
+        public Row(int number, AiTodoSuggestion suggestion)
+        {
+            Number = number;
+            Text = suggestion.Text;
+            Line = suggestion.Line;
+            Due = suggestion.Due;
+            FirstDue = suggestion.Due.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture);
+        }
+
+        public int Number { get; }
+
+        public string Text { get; set; }
+
+        public string Line { get; }
+
+        public DateOnly Due { get; set; }
+
+        public string FirstDue { get; }
+
+        /// <summary>Why the last Add stored nothing; empty when there is nothing to say.</summary>
+        public string Problem { get; set; } = string.Empty;
+
+        public ElementReference TextField { get; set; }
+    }
+}

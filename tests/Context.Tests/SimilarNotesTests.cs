@@ -409,4 +409,42 @@ public sealed class SimilarNotesTests : IDisposable
         Assert.Equal("SimilarNotesView", new SimilarNotesView(SimilarNotesKind.NoSimilar, []).ToString());
         Assert.Equal("SimilarPair", new SimilarPair("secret", "other", TitleMatchKind.Same, 1).ToString());
     }
+
+    // Job 1065 AC-4: a meeting note's key holds its title and date, so two meetings of one day have different keys.
+    [Fact]
+    public void TitleKey_MeetingNotes_HoldTitleAndDate()
+    {
+        Assert.Equal("weekly sync 2026 11 15", SimilarNotes.TitleKey("Meetings/Weekly sync/2026-11-15"));
+        Assert.NotEqual(
+            SimilarNotes.TitleKey("Meetings/Weekly sync/2026-11-15"), SimilarNotes.TitleKey("Meetings/Planning/2026-11-15"));
+    }
+
+    // Job 1065 AC-10: two meetings of one day are no title pair, however close their titles; with largely the same text
+    // they still pair by content.
+    [Theory]
+    [InlineData("Planning", "Retro")]
+    [InlineData("1:1 Ann", "1:1 Jan")]
+    [InlineData("Weekly sync A", "Weekly sync B")]
+    public void Pairs_MeetingsOfOneDay_OnlyByContent(string first, string second)
+    {
+        string a = $"Meetings/{first}/2026-11-15";
+        string b = $"Meetings/{second}/2026-11-15";
+
+        Assert.Empty(SimilarNotes.Pairs([(a, Words("one", 40)), (b, Words("two", 40))]));
+
+        SimilarPair pair = Assert.Single(SimilarNotes.Pairs([(a, Words("same", 40)), (b, Words("same", 40))]));
+        Assert.Equal($"{a}|{b}|None|1", Describe(pair));
+    }
+
+    // Job 1065 AC-10: outside Meetings the same titles still match, also against one meeting note.
+    [Fact]
+    public void Pairs_OtherNotes_StillMatchByTitle()
+    {
+        Assert.Equal(
+            ["Work/Ann report|Work/Jan report|Similar|-"],
+            SimilarNotes.Pairs([("Work/Ann report", "x"), ("Work/Jan report", "y")]).Select(Describe));
+        Assert.Equal(
+            ["Meetings/Weekly/2026-11-15|Weekly 2026-11-15|Same|-"],
+            SimilarNotes.Pairs([("Meetings/Weekly/2026-11-15", "x"), ("Weekly 2026-11-15", "y")]).Select(Describe));
+    }
 }

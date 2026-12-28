@@ -46,6 +46,10 @@
                 {
                     <OnThisDayBanner OnOpen="OpenFromOnThisDay" OnMore="ShowOnThisDay" OnClose="CloseOnThisDayBanner" />
                 }
+                @if (!thinAnswered)
+                {
+                    <HistoryThinBanner Busy="@(running || thinPreview is not null)" OnPreview="AskThinHistory" OnNotNow="DeclineThinning" />
+                }
                 @if (State.DecisionNumbersRanOut)
                 {
                     <p class="red decision-notice" role="alert">@DesktopActions.DecisionNumbersRanOutText</p>
@@ -92,11 +96,11 @@
                 }
                 @if (page == Page.Settings)
                 {
-                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" />
+                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" HeadingsGuard="HeadingsHeld" OnHeadingsChanged="HeadingsChanged" BackupGuard="HeadingsHeld" />
                 }
                 @if (page == Page.Appointment && appointmentShown is { } shownAppointment)
                 {
-                    <AppointmentPanel Title="@shownAppointment.Title" Day="@shownAppointment.Day" OnOpen="RequestOpen" OnPerson="OpenMention" OnCreate="CreateAppointmentNote" OnCreated="AppointmentNoteCreated" OnClose="CloseAppointment" />
+                    <AppointmentPanel Title="@shownAppointment.Title" Day="@shownAppointment.Day" OnOpen="RequestOpen" OnPerson="OpenMention" OnCreate="CreateAppointmentNote" OnCreated="AppointmentNoteCreated" OnTicked="FocusLayout" OnClose="CloseAppointment" />
                 }
                 @if (page != Page.Journal && reviewShown)
                 {
@@ -112,7 +116,7 @@
                 }
                 @if (page == Page.Todos)
                 {
-                    <AllTodosPanel OnOpen="RequestOpen" OnMeeting="OpenAppointment" OnPerson="OpenMention" OnClose="CloseTodos" />
+                    <AllTodosPanel OnOpen="RequestOpen" OnMeeting="OpenAppointment" OnPerson="OpenMention" OnTicked="FocusLayout" OnShowLine="OpenClosedTask" OnClose="CloseTodos" />
                 }
                 @if (page == Page.Tags)
                 {
@@ -197,7 +201,7 @@
                             {
                                 @* A meeting note's tied todos (job 287); the panel shows nothing unless one of the day's
                                    appointments has this note. *@
-                                <MeetingTodosPanel @key="name" Day="meetingDay" NoteName="@name" />
+                                <MeetingTodosPanel @key="name" Day="meetingDay" NoteName="@name" OnTicked="FocusLayout" />
                             }
                         </text>;
                         RenderFragment below = @<text>
@@ -227,7 +231,8 @@
                             }
                             @if (!focused && historyShown)
                             {
-                                <HistoryPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnRestore="AskRestore" OnClose="CloseHistory" />
+                                <HistoryPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnRestore="AskRestore"
+                                              OnProtect="ProtectVersion" OnUnprotect="UnprotectVersion" OnThin="AskThinHistory" OnClose="CloseHistory" />
                             }
                             @if (!focused && People.PersonOf(name) is { } person)
                             {
@@ -336,7 +341,7 @@
                     {
                         <OutlinePanel Headings="outline" OnJump="JumpToOutline" />
                     }
-                    <TodoPanel @ref="todoPanel" OnPerson="OpenMention" OnOpen="RequestOpen" />
+                    <TodoPanel OnPerson="OpenMention" OnOpen="RequestOpen" OnTicked="FocusLayout" OnShowLine="OpenClosedTask" />
                     <LastClosedPanel OnOpen="OpenClosedTask" />
                     <ToReviewPanel Guard="ReviewHeld" OnReviewed="Reviewed" OnOpen="RequestOpen" />
                 </div>
@@ -366,22 +371,51 @@
         }
         @if (marking && openName is { } sealing)
         {
-            <ConfirmDialog Question="@($"Mark {DesktopText.OneLine(sealing)} sensitive? It will open only in this app, with this machine's key or the recovery file.")"
+            <ConfirmDialog Question="@($"Mark {DesktopText.OneLine(sealing)} sensitive? It will open only in this app, with this machine's key or the recovery file. Protected versions stay protected but lose their names.")"
                            ConfirmLabel="Mark sensitive" Busy="running" OnConfirm="MarkConfirmed" OnCancel="CancelSensitive" />
         }
         @if (unsealing && openName is { } plain)
         {
-            <ConfirmDialog Question="@($"Make {DesktopText.OneLine(plain)} plain? It will be stored as readable text again. Its history will be removed.")"
+            <ConfirmDialog Question="@($"Make {DesktopText.OneLine(plain)} plain? It will be stored as readable text again. Its history, protected versions included, will be removed.")"
                            ConfirmLabel="Make plain" Busy="running" OnConfirm="MakePlainConfirmed" OnCancel="CancelSensitive" />
         }
         @if (sharing && openName is { } shared)
         {
-            <ShareDialog Name="@shared" Busy="running" OnChoose="ShareChosen" OnCancel="CancelShare" />
+            <ShareDialog Name="@shared" PdfAvailable="Actions.CanSharePdf" Busy="running" OnChoose="ShareChosen" OnCancel="CancelShare" />
         }
         @if (restoring is { } version && openName is { } restored)
         {
             <ConfirmDialog Question="@($"Restore {DesktopText.OneLine(restored)} to the version from {HistoryPanel.TimeText(version.SavedUtc, State.Zone)}? The current text is kept as a version.")"
                            ConfirmLabel="Restore" Busy="running" OnConfirm="RestoreConfirmed" OnCancel="CancelRestore" />
+        }
+        @if (thinPreview is { } thinning)
+        {
+            <ConfirmDialog @key="thinPreview" Question="@ThinQuestion(thinning)" ConfirmLabel="Thin out"
+                           Busy="running" OnConfirm="ThinConfirmed" OnCancel="CancelThin">
+                <div class="history-thin-details">
+                    @if (thinChanged)
+                    {
+                        <p class="red history-thin-changed" role="alert">@DesktopActions.ThinCountsChangedText</p>
+                    }
+                    <p>@ThinRuleText</p>
+                    <p>Protected versions stay. Removed versions can't be brought back.</p>
+                    @if (thinning.Notes.Count == 0)
+                    {
+                        <p class="grey history-thin-nothing">Nothing would go now.</p>
+                    }
+                    else
+                    {
+                        <ul class="history-thin-notes" tabindex="0" aria-label="Versions to remove per note">
+                            @foreach (HistoryThinNote note in thinning.Notes)
+                            {
+                                string noteName = DesktopText.OneLine(note.Name);
+                                <li><span class="name cut" title="@noteName">@noteName</span>@if (note.Sensitive)
+                                    {<span class="grey">sensitive</span>}<span class="count grey">@DesktopActions.VersionCountText(note.Count)</span></li>
+                            }
+                        </ul>
+                    }
+                </div>
+            </ConfirmDialog>
         }
         @if (cleaning is { } cleanup && openName is { } cleaned)
         {
@@ -408,6 +442,23 @@
                 }
             </ConfirmDialog>
         }
+        @if (summaryAsked is { } summaryRequest)
+        {
+            <AiRequestDialog Request="summaryRequest.Request" OnConfirm="SummarizeConfirmed" OnCancel="CancelSummarize" />
+        }
+        @if (summary is { } written)
+        {
+            <SummaryDialog @key="written" Name="@written.Name" Summary="written.Result" Problem="@written.Problem"
+                           OnInsert="InsertSummary" OnCopy="CopySummary" OnClose="CloseSummary" />
+        }
+        @if (todosAsked is { } todosRequest)
+        {
+            <AiRequestDialog Request="todosRequest.Request" OnConfirm="SuggestTodosConfirmed" OnCancel="CancelSuggestTodos" />
+        }
+        @if (todoSuggestions is { } suggested)
+        {
+            <TodoSuggestionsDialog @key="suggested" Name="@suggested.Name" Suggestions="suggested.Result" OnClose="CloseTodoSuggestions" />
+        }
         @if (paletteOpen)
         {
             <CommandPalette OnRun="RunCommand" OnClose="ClosePalette" />
@@ -423,7 +474,7 @@ else
 {
     <p class="grey loading" role="status">Loading…</p>
 }
-<StatusBarView Focus="@Focused" />
+<StatusBarView Focus="@Focused" OnUndo="Undo" OnButtonGone="FocusLayout" />
 
 @code {
     private string? openName;
@@ -567,7 +618,35 @@ else
     private bool marking;
     private bool unsealing;
     private bool sharing;
+
+    // While aiPreparing, the AI request of a page action (a summary or todo suggestions) is being prepared.
+    private bool aiPreparing;
+
+    // Job 1096: the summary of a note. While summaryAsked is set, its preview is open; while summary is set,
+    // SummaryDialog is open, also when another note was opened meanwhile.
+    private (string Name, AskedAiRequest Request)? summaryAsked;
+    private SummarySession? summary;
+
+    // Job 1101: the todo suggestions of a note, in the same way: the preview, then TodoSuggestionsDialog. NoteText is the
+    // note's text in the request; the quoted lines are looked up in it.
+    private (string Name, string NoteText, AskedAiRequest Request)? todosAsked;
+    private TodoSuggestionsSession? todoSuggestions;
+
+    private bool AiDialogOpen =>
+        summaryAsked is not null || summary is not null || todosAsked is not null || todoSuggestions is not null;
+
     private bool historyShown;
+
+    // Job 1092: the preview of thinning out versions by age while its dialog is open, whether its counts replaced the ones
+    // shown before, and whether the question was answered in this window (its banner goes).
+    private HistoryThinPreview? thinPreview;
+    private bool thinChanged;
+    private bool thinAnswered;
+
+    private const string ThinRuleText = "All versions of the last 7 days stay, one per day for 3 months and one per week "
+        + "before that. If a note still has more than 50 versions or 25 MB, the last 7 days go down to one per day first, "
+        + "then the daily versions to one per week, then the oldest go. From then on this happens by itself for a note each "
+        + "time it gets a new version.";
     private (string Id, DateTime SavedUtc)? restoring;
 
     // Job 970: the open note's text the escape cleanup previewed and the bundle's answer for it, while its dialog is
@@ -582,7 +661,6 @@ else
     private const string EscapesUncheckedText = "Can't check this note for old escapes.";
     private NotesPanel? notesPanel;
     private SourcesPanel? sourcesPanel;
-    private TodoPanel? todoPanel;
     private bool subpaging;
     private string subpageText = string.Empty;
     private ElementReference subpageField;
@@ -632,7 +710,10 @@ else
     /// </summary>
     internal const string NoSourceText = "This note has no source to open.";
 
-    /// <summary>The status line when the automatic briefing was written while a note had unsaved changes.</summary>
+    /// <summary>
+    /// The status line when the automatic briefing was written while a note had unsaved changes or this start's
+    /// changelog note is open (job 1062).
+    /// </summary>
     internal static string BriefingReadyText(string name) =>
         $"Today's briefing is ready: {DesktopText.OneLine(name)}. Type /briefing to open it.";
 
@@ -699,9 +780,16 @@ else
         TakeSplit();
         TakeStartNote();
         TakeOnThisDay();
-        if (State.TakeBriefing() is { } offered)
+        if (!ChangelogWaits && State.TakeBriefing() is { } offered)
         {
-            ShowNote(offered);
+            if (ChangelogOpen)
+            {
+                ShowStatus(BriefingReadyText(offered), "accent");
+            }
+            else
+            {
+                ShowNote(offered);
+            }
         }
 
         TakeConversion();
@@ -839,9 +927,18 @@ else
         return true;
     }
 
-    // Today's note offered at start opens only while no note is open and no page, dialog or edit field is shown;
-    // otherwise the offer is dropped. Before the first snapshot the offer waits (a sensitive note must be known as
-    // one before its editor opens). True when the note was opened.
+    // Job 1062: the changelog note TakeStartNote opened at this start; the automatic briefing doesn't replace it.
+    private string? openedChangelog;
+
+    private bool ChangelogOpen =>
+        openedChangelog is not null && string.Equals(openedChangelog, openName, StringComparison.Ordinal);
+
+    // Job 1062: an offered changelog note waits for the first snapshot (see TakeStartNote); a briefing waits with it.
+    private bool ChangelogWaits => Snapshot is null && State.ChangelogNote is not null;
+
+    // The start note (today's note, or a new release's changelog note) offered at start opens only while no note is open
+    // and no page, dialog or edit field is shown; otherwise the offer is dropped. Before the first snapshot the offer
+    // waits (a sensitive note must be known as one before its editor opens). True when the note was opened.
     private bool TakeStartNote()
     {
         if (Snapshot is null || State.TakeStartNote() is not { } start)
@@ -852,19 +949,24 @@ else
         bool shown = openName is not null || page != Page.None || reviewShown || tagShown is not null
             || findShown is not null || searchShown is not null || decisionsShown is not null || similarShown || paletteOpen || switcherOpen
             || discarding || renaming || subpaging || moving || deleting || renameAsk is not null || marking
-            || unsealing || sharing || restoring is not null || running;
+            || unsealing || sharing || AiDialogOpen || restoring is not null || thinPreview is not null || running;
         if (shown)
         {
             return false;
         }
 
         ShowNote(start);
+        if (string.Equals(start, State.ChangelogNote, StringComparison.Ordinal))
+        {
+            openedChangelog = start;
+        }
+
         return true;
     }
 
-    // Today's note offered at start opens as in TakeStartNote. A briefing the automatic write offered opens when no
-    // note has unsaved changes and nothing is being asked or typed; otherwise the editor is left alone and the status
-    // line points to /briefing.
+    // The start note opens as in TakeStartNote. A briefing the automatic write offered opens when no note has unsaved
+    // changes, the open note is not this start's changelog note and nothing is being asked or typed; otherwise the
+    // editor is left alone and the status line points to /briefing.
     protected override async Task OnStateChangedAsync()
     {
         FollowTheme();
@@ -883,7 +985,7 @@ else
         started |= TakeStartNote();
         started |= TakeOnThisDay();
         started |= await TakeItemPage();
-        if (State.TakeBriefing() is not { } offered || string.Equals(offered, openName, StringComparison.Ordinal))
+        if (ChangelogWaits || State.TakeBriefing() is not { } offered || string.Equals(offered, openName, StringComparison.Ordinal))
         {
             if (started)
             {
@@ -893,7 +995,8 @@ else
             return;
         }
 
-        bool busy = discarding || renaming || subpaging || moving || deleting || marking || unsealing || sharing || running
+        bool busy = ChangelogOpen || discarding || renaming || subpaging || moving || deleting || marking || unsealing || sharing || running
+            || AiDialogOpen || thinPreview is not null
             || (editor is not null && openName is not null && await editor.IsDirtyAsync());
         if (busy)
         {
@@ -993,7 +1096,7 @@ else
         FocusKey(e);
         await SearchKey(e);
         if (!sourceKey || Focused || openName is null || page != Page.None || discarding || deleting || marking || unsealing || sharing
-            || renameAsk is not null || restoring is not null || paletteOpen || switcherOpen || running
+            || AiDialogOpen || renameAsk is not null || restoring is not null || thinPreview is not null || paletteOpen || switcherOpen || running
             || sourcesPanel is not { } panel || panel.Opening)
         {
             return;
@@ -1024,7 +1127,7 @@ else
     private void OpenPalette(KeyboardEventArgs e)
     {
         if (keyBindings.Matches(KeyAction.CommandPalette, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key) && !discarding && !deleting
-            && !marking && !unsealing && !sharing && !switcherOpen)
+            && !marking && !unsealing && !sharing && !AiDialogOpen && !switcherOpen)
         {
             paletteOpen = true;
         }
@@ -1033,7 +1136,7 @@ else
     private void OpenSwitcher(KeyboardEventArgs e)
     {
         if (keyBindings.Matches(KeyAction.QuickSwitcher, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
-            && !discarding && !deleting && !marking && !unsealing && !sharing && !paletteOpen && !switcherOpen
+            && !discarding && !deleting && !marking && !unsealing && !sharing && !AiDialogOpen && !paletteOpen && !switcherOpen
             && Snapshot is { } snapshot)
         {
             ShowSwitcher(snapshot);
@@ -1764,10 +1867,10 @@ else
         + (Narrow ? " narrow" : string.Empty);
 
     // Job 659: focus mode, for this session only (nothing is written, a restart starts without it): the icon strip,
-    // both sidebars, the panels around the editor and the status bar (unless it shows a red line or a recovery
-    // warning) are hidden and the editor is centred. It needs a shown note: once a page shows or the note closes it
-    // ends (OnAfterRenderAsync), so closing that page never brings it back; opening another note keeps it. The
-    // sidebar layout is never touched.
+    // both sidebars, the panels around the editor and the status bar (unless it shows a red line, a recovery warning,
+    // an Undo offer or an undo's result) are hidden and the editor is centred. It needs a shown note: once a page shows
+    // or the note closes it ends (OnAfterRenderAsync), so closing that page never brings it back; opening another note
+    // keeps it. The sidebar layout is never touched.
     private bool focusMode;
 
     internal const string FocusNeedsNoteText = "Open a note to use focus mode.";
@@ -1816,7 +1919,7 @@ else
     {
         if (keyBindings.Matches(KeyAction.FocusMode, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
             && !paletteOpen && !switcherOpen && !discarding && !deleting && renameAsk is null && !marking && !unsealing
-            && !sharing && restoring is null)
+            && !sharing && !AiDialogOpen && restoring is null)
         {
             ToggleFocus();
         }
@@ -1830,7 +1933,7 @@ else
     {
         if (!keyBindings.Matches(KeyAction.Search, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
             || paletteOpen || switcherOpen || discarding || deleting || renameAsk is not null || marking || unsealing
-            || sharing || restoring is not null || running || topBar is null)
+            || sharing || AiDialogOpen || restoring is not null || thinPreview is not null || running || topBar is null)
         {
             return;
         }
@@ -2239,7 +2342,8 @@ else
     // A decision reference clicked in the editor, or a decision in the log (jobs 343 and 349; the token as written in the owner): opens its note at the decision.
     private Task OpenDecision((string Name, string Decision) target) => RequestOpen(target.Name, null, target.Decision);
 
-    // Job 683: a last closed task clicked in the sidebar: opens its note (or the done log) at its line.
+    // Job 683: a last closed task clicked in the sidebar: opens its note (or the done log) at its line. Job 1089: also
+    // "Show in note" in a note todo's details.
     private Task OpenClosedTask((string Note, int Line) target) => RequestOpen(target.Note, null, null, line: target.Line);
 
     // Opens the note called name (null: no note) at heading (null: at the top), asking first when the open
@@ -2358,7 +2462,8 @@ else
         page == Page.None && decisionsBack is { } back && string.Equals(back.Note, openName, StringComparison.Ordinal) ? back : null;
 
     // While a dialog asks, an action runs or the palette or switcher is open, Back and Forward do nothing.
-    private bool StepBlocked => running || discarding || deleting || marking || unsealing || sharing || paletteOpen || switcherOpen;
+    private bool StepBlocked =>
+        running || discarding || deleting || marking || unsealing || sharing || AiDialogOpen || paletteOpen || switcherOpen;
 
     private Task GoForward() => Step(trail.ForwardTarget(NoteExists));
 
@@ -2934,6 +3039,8 @@ else
         marking = false;
         unsealing = false;
         sharing = false;
+        summaryAsked = null;
+        todosAsked = null;
         historyShown = false;
         restoring = null;
         cleaning = null;
@@ -3267,7 +3374,26 @@ else
 
                 break;
             case "/done":
-                PickDone(rest);
+                // Marks the picked todo done at once (job 1077), with the status bar's Undo like a ticked checkbox.
+                if (PickDone(rest) is { } picked)
+                {
+                    TodoPanel.ShowDone(Bar, await Actions.CompleteTodo(picked));
+                }
+
+                focusLayout = true;
+                break;
+            case "/undo":
+                // The argument is ignored.
+                if (!undoing && Bar.Offer is null)
+                {
+                    ShowStatus(NothingToUndoText, "red");
+                }
+                else
+                {
+                    await Undo();
+                }
+
+                focusLayout = true;
                 break;
             case "/todo":
                 if (!TodoCommand.TryParse(rest, Snapshot?.Today ?? default, out TodoCommand? todo, out string todoUsage) || todo is null)
@@ -3299,37 +3425,103 @@ else
         }
     }
 
-    // /done <text>: picks the open todo by its text like context todo done and asks the todo panel's dialog to
-    // confirm; nothing is written until the user confirms there.
-    private void PickDone(string query)
+    internal const string NothingToUndoText = "Nothing to undo.";
+
+    // True while an undo runs, so a second press does nothing.
+    private bool undoing;
+
+    // The status bar's Undo button and /undo (job 1077): takes the offered Done back. A refusal ends the offer, since
+    // a retry can't succeed; after a busy or failed write Undo stays for the rest of its pause.
+    private async Task Undo()
+    {
+        if (undoing || Bar.Offer is not { } offer)
+        {
+            return;
+        }
+
+        undoing = true;
+        try
+        {
+            ActionResult result = await Actions.UndoDone(offer.Undo);
+            if (result.Kind == ActionKind.Done)
+            {
+                Bar.ShowUndone(offer.Id, UndoneLine(result), "accent");
+            }
+            else
+            {
+                if (result.Kind == ActionKind.Refused && result.Reason != ActionReason.Busy)
+                {
+                    Bar.EndOffer(offer.Id);
+                }
+
+                ShowStatus(result.Text, "red");
+            }
+        }
+        finally
+        {
+            undoing = false;
+            // The pressed button is gone, unless the offer stayed for a retry.
+            focusLayout |= Bar.Offer?.Id != offer.Id;
+        }
+    }
+
+    // The todo's text is cut to this when a sentence follows it, so the one-line status bar still shows the sentence.
+    private const int UndoneTextLength = 40;
+
+    // Reopened: <text>, plus one sentence for each part of the Done that stayed.
+    private static string UndoneLine(ActionResult result)
+    {
+        string text = DesktopText.OneLine(result.Text);
+        if (!result.NextTodoStayed && !result.DoneLogLineStayed)
+        {
+            return $"Reopened: {text}";
+        }
+
+        if (text.Length > UndoneTextLength)
+        {
+            // Never inside a surrogate pair.
+            int end = UndoneTextLength - 1;
+            text = text[..(char.IsHighSurrogate(text[end - 1]) ? end - 1 : end)] + "…";
+        }
+
+        return $"Reopened: {text}." + (result.NextTodoStayed ? " The next todo changed, so it stayed." : string.Empty)
+            + (result.DoneLogLineStayed ? " The done log line stayed." : string.Empty);
+    }
+
+    // A ticked row or the Undo button that had the focus is gone: the layout takes it, so the palette key works at
+    // once.
+    private void FocusLayout() => focusLayout = true;
+
+    // /done <text>: picks the open todo by its text like context todo done; null, with the reason in the status bar,
+    // when no single one matches.
+    private TodoItem? PickDone(string query)
     {
         if (query.Length == 0)
         {
             ShowStatus("Type /done <text>.", "red");
-            return;
+            return null;
         }
 
         if (Snapshot is not { } snapshot || snapshot.TodosUnreadable)
         {
             ShowStatus(DesktopActions.TodosUnreadableText, "red");
-            return;
+            return null;
         }
 
         if (snapshot.Todos.Count == 0)
         {
             ShowStatus(TodoPicker.NoTodosText, "red");
-            return;
+            return null;
         }
 
         TodoPick pick = TodoPicker.Pick(snapshot.Todos, query);
         if (pick.Todo is not { } todo)
         {
             ShowStatus(TodoPicker.NoPickText(pick, DesktopText.OneLine(query)), "red");
-            return;
+            return null;
         }
 
-        ShowStatus(string.Empty, string.Empty);
-        todoPanel?.AskDone(todo);
+        return todo;
     }
 
     // True when the note in the editor is the plain inbox note, the one a capture appends to.
@@ -3571,6 +3763,32 @@ else
         {
             await editor.ReloadAsync();
         }
+    }
+
+    // Before the meeting headings are checked and before they change (job 1070), and before a backup (job 1079): saves
+    // the unsaved text of both panes; the first note whose save failed holds the action back.
+    private async Task<string?> HeadingsHeld()
+    {
+        if (await KeptUnsaved())
+        {
+            return $"Save {openName} first.";
+        }
+
+        return otherName is not null && otherEditor is { } other && !await other.SaveFirstAsync()
+            ? $"Save {otherName} first."
+            : null;
+    }
+
+    // After the meeting headings were changed (job 1070): each open, clean plain note shows what was written, so its
+    // next save is not refused as changed on disk.
+    private async Task HeadingsChanged()
+    {
+        if (openName is not null && editor is not null && !openSensitive && !await editor.IsDirtyAsync())
+        {
+            await editor.ReloadAsync();
+        }
+
+        await ReloadOtherPane();
     }
 
     // After a review date was moved or removed: the open, clean note shows what was written, as after a triage action.
@@ -4112,6 +4330,117 @@ else
         }
     }
 
+    // The History panel's Protect this version and Remove protection: only the version's file changes, so unsaved text in
+    // the editor stays as it is. The panel reloads its rows itself.
+    private async Task ProtectVersion((string Id, string? VersionName) version)
+    {
+        if (openName is { } name)
+        {
+            ShowProtection(await Actions.ProtectVersion(StoredTarget(name), version.Id, version.VersionName));
+        }
+    }
+
+    private async Task UnprotectVersion(string id)
+    {
+        if (openName is { } name)
+        {
+            ShowProtection(await Actions.UnprotectVersion(StoredTarget(name), id));
+        }
+    }
+
+    private static string ThinQuestion(HistoryThinPreview shown) => shown.Notes.Count == 0
+        ? "Thin out old note versions by age?"
+        : $"Thin out old note versions by age? {DesktopActions.VersionsInNotesText(shown.Versions, shown.Notes.Count)} would go now.";
+
+    // Job 1092: the banner's Show preview and the History panel's Thin out by age…: counts again what would go, then asks.
+    private async Task AskThinHistory()
+    {
+        if (running || thinPreview is not null)
+        {
+            return;
+        }
+
+        HistoryThinPreview? counted = await State.PreviewHistoryThinning();
+        if (counted is null)
+        {
+            ShowStatus(DesktopActions.ThinPreviewFailedText, "red");
+            return;
+        }
+
+        thinChanged = false;
+        thinPreview = counted;
+    }
+
+    private void CancelThin()
+    {
+        if (!running)
+        {
+            thinPreview = null;
+        }
+    }
+
+    private async Task DeclineThinning()
+    {
+        if (running)
+        {
+            return;
+        }
+
+        running = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.DeclineHistoryThinning();
+        }
+        finally
+        {
+            running = false;
+        }
+
+        thinAnswered = result.Kind == ActionKind.Done;
+        ShowStatus(result.Text, thinAnswered ? "accent" : "red");
+    }
+
+    // Counts that changed since the preview come back in a new dialog; anything else closes it.
+    private async Task ThinConfirmed(Confirmation confirmed)
+    {
+        if (thinPreview is not { } shown || running)
+        {
+            return;
+        }
+
+        running = true;
+        HistoryThinning done;
+        try
+        {
+            done = await Actions.ThinHistory(shown, confirmed);
+        }
+        finally
+        {
+            running = false;
+        }
+
+        thinChanged = done.Changed is not null;
+        thinPreview = done.Changed;
+        if (thinChanged)
+        {
+            return;
+        }
+
+        thinAnswered |= done.Result.Kind == ActionKind.Done;
+        if (done.FailedNotes > 0 && !done.Result.HasRecoveryDetails)
+        {
+            statusId = Bar.Show([(done.Result.Text, "accent"), (DesktopActions.NotThinnedText(done.FailedNotes), "red")]);
+        }
+        else
+        {
+            ShowStatus(done.Result.Text, done.Result.Kind == ActionKind.Done && done.FailedNotes == 0 ? "accent" : "red", done.Result);
+        }
+    }
+
+    private void ShowProtection(ActionResult result) =>
+        ShowStatus(DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red", result);
+
     private void CancelRestore()
     {
         if (!running)
@@ -4552,7 +4881,7 @@ else
     // Split view: the quick switcher, whose pick goes into a second pane.
     private void OpenSplitPicker()
     {
-        if (!CanSplit || discarding || deleting || marking || unsealing || sharing || paletteOpen || switcherOpen || running
+        if (!CanSplit || discarding || deleting || marking || unsealing || sharing || AiDialogOpen || paletteOpen || switcherOpen || running
             || Snapshot is not { } snapshot)
         {
             return;
@@ -4640,7 +4969,7 @@ else
     private void ActivatePane(bool left)
     {
         if (otherName is null || left == activeLeft || running || discarding || deleting || marking || unsealing || sharing
-            || renameAsk is not null || restoring is not null || imageDelete is not null || paletteOpen || switcherOpen)
+            || AiDialogOpen || renameAsk is not null || restoring is not null || imageDelete is not null || thinPreview is not null || paletteOpen || switcherOpen)
         {
             quietEvent = true;
             return;
@@ -4654,7 +4983,7 @@ else
     private async Task ClosePane(bool left)
     {
         if (otherName is null || running || discarding || deleting || marking || unsealing || sharing || renameAsk is not null
-            || restoring is not null || imageDelete is not null)
+            || AiDialogOpen || restoring is not null || imageDelete is not null || thinPreview is not null)
         {
             return;
         }
@@ -5110,6 +5439,8 @@ else
             new PageAction("clean-escapes", "Clean up old escapes"),
             new PageAction("pin", "Pinned", openName is { } open && State.Pinned.Contains(open, StringComparer.Ordinal)),
             new PageAction("focus", "Focus mode", Focused, Focused ? FocusLeaveHintFor(keyBindings.Of(KeyAction.FocusMode).Text(State.IsMac)) : null),
+            new PageAction("summarize", "Summarize"),
+            new PageAction("suggest-todos", "Suggest todos"),
         ];
         if (openSensitive)
         {
@@ -5167,6 +5498,12 @@ else
                 break;
             case "focus":
                 ToggleFocus();
+                break;
+            case "summarize":
+                await AskSummary();
+                break;
+            case "suggest-todos":
+                await AskTodoSuggestions();
                 break;
             case "share":
                 await AskShare();
@@ -5453,9 +5790,288 @@ else
             return null;
         }
 
-        string? target = Dialog.SaveExportFile(name[(name.LastIndexOf('/') + 1)..] + ".md");
+        string? target = Dialog.SaveExportFile(MeetingNote.ShownTitle(name) + ".md");
         return target is null ? null : (StoredTarget(name), target);
     }
+
+    // Job 1096: one summary, from Send until its dialog closes. Result is null while Claude writes.
+    private sealed class SummarySession
+    {
+        public SummarySession(string name)
+        {
+            Name = name;
+        }
+
+        public string Name { get; }
+
+        public ShownAiSummary? Result { get; set; }
+
+        public string Problem { get; set; } = string.Empty;
+
+        // Set while Insert runs, so a second click adds no second section.
+        public bool Inserting { get; set; }
+    }
+
+    internal const string SummaryUnreadableText = "Claude's reply was not a usable summary. The note is unchanged.";
+    internal const string SummaryCopiedText = "Copied the summary.";
+    internal const string SummaryNotCopiedText = "Can't copy the summary.";
+    internal const string SummaryNotInsertedText = "Can't insert the summary. You can still copy it.";
+
+    /// <summary>The latest summary request, done once its reply was shown or dropped; a test waits for it.</summary>
+    internal Task SummarySend { get; private set; } = Task.CompletedTask;
+
+    // Summarize: asks about the AI request for a summary of the open note.
+    private async Task AskSummary()
+    {
+        if (await PrepareNoteAi(AiSummary.Feature, AiSummary.Instructions, AiSummary.RequestText, AiSummary.MaxReplyTokens) is { } asked)
+        {
+            summaryAsked = (asked.Name, asked.Request);
+        }
+    }
+
+    // Prepares an AI request for the open note's current text, unsaved edits included: the preview to ask about, or null
+    // once the status bar says why it can't be sent. Sends nothing. A sensitive note's text is never read for it: the
+    // request holds the instructions only, and the AI layer refuses it because of its source.
+    private async Task<(string Name, string NoteText, AskedAiRequest Request)?> PrepareNoteAi(
+        string feature, string instructions, Func<string, string, string> requestText, int maxReplyTokens)
+    {
+        if (openName is not { } name || StepBlocked || aiPreparing)
+        {
+            return null;
+        }
+
+        renaming = false;
+        ShowStatus(string.Empty, string.Empty);
+        aiPreparing = true;
+        string noteText = string.Empty;
+        AiPrepared prepared;
+        try
+        {
+            string text = instructions;
+            string path = name + NoteStore.SensitiveExtension;
+            bool readable = true;
+            if (!openSensitive)
+            {
+                SaveRequest? current = editor is null ? null : await editor.CurrentTextAsync();
+                readable = current is not null && string.Equals(current.Note.Name, name, StringComparison.Ordinal);
+                if (current is not null && readable)
+                {
+                    noteText = current.Text;
+                    text = requestText(name, noteText);
+                    path = current.Note.Path;
+                }
+            }
+
+            prepared = readable
+                ? await State.PrepareAi(new AiRequest(feature, text, maxReplyTokens, [new NoteInfo(name, default, path)]))
+                : new AiPrepared(AiRefusal.UnreadableSource);
+        }
+        finally
+        {
+            aiPreparing = false;
+        }
+
+        if (disposed || StepBlocked || !string.Equals(openName, name, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (prepared.Refusal is { } refusal)
+        {
+            ShowStatus(DesktopText.AiRefusalText(refusal, prepared.Detail), "red");
+        }
+
+        return prepared.Preview is { } preview ? (name, noteText, new AskedAiRequest(preview)) : null;
+    }
+
+    // Why a request brought no reply (nothing was sent, or it failed); empty when there is one.
+    private static string AiProblem(AiResult result) =>
+        result.Refusal is { } refusal ? DesktopText.AiRefusalText(refusal, result.Detail)
+        : result.Reply?.Failure is { } failure ? DesktopText.AiFailureText(failure)
+        : string.Empty;
+
+    private void CancelSummarize() => summaryAsked = null;
+
+    // The preview's Send: the summary's dialog opens at once and waits for the reply. Closing it gives up on the reply,
+    // which then changes nothing when it arrives, and neither does one that arrives after the window is gone.
+    private async Task SummarizeConfirmed(Confirmation confirmed)
+    {
+        if (summaryAsked is not { } asked)
+        {
+            return;
+        }
+
+        summaryAsked = null;
+        SummarySession session = new SummarySession(asked.Name);
+        summary = session;
+        TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        SummarySend = ended.Task;
+        try
+        {
+            AiResult result = await Actions.SendAiRequest(confirmed, asked.Request.Preview);
+            if (!disposed && ReferenceEquals(summary, session))
+            {
+                ShowSummary(session, result);
+            }
+        }
+        finally
+        {
+            ended.SetResult();
+        }
+    }
+
+    // The reply in the open dialog, or the dialog closed and the reason in the status bar.
+    private void ShowSummary(SummarySession session, AiResult result)
+    {
+        string problem = AiProblem(result);
+        if (problem.Length == 0)
+        {
+            AiSummary? read = AiSummary.Read(result.Reply?.Text ?? string.Empty);
+            session.Result = read is null ? null : new ShownAiSummary(read);
+            problem = session.Result is null ? SummaryUnreadableText : string.Empty;
+        }
+
+        if (problem.Length > 0)
+        {
+            summary = null;
+            ShowStatus(problem, "red");
+        }
+    }
+
+    // Insert: an edit in the note's own editor, saved like typed text. When the note is no longer the open one, nothing
+    // changes and the dialog says so, as it does when the editor could not add it; Copy still works there.
+    private async Task InsertSummary()
+    {
+        if (summary is not { Result: { } result } session || session.Inserting)
+        {
+            return;
+        }
+
+        session.Inserting = true;
+        bool open = page == Page.None && !openSensitive && string.Equals(openName, session.Name, StringComparison.Ordinal);
+        bool inserted = open && editor is { } current && await current.AppendSummaryAsync(result.Summary.SectionJson(State.Today));
+        session.Inserting = false;
+        if (disposed || !ReferenceEquals(summary, session))
+        {
+            return;
+        }
+
+        if (inserted)
+        {
+            summary = null;
+        }
+        else
+        {
+            session.Problem = open ? SummaryNotInsertedText : $"Open {DesktopText.OneLine(session.Name)} to insert the summary.";
+        }
+    }
+
+    private async Task CopySummary()
+    {
+        if (summary is not { Result: { } result })
+        {
+            return;
+        }
+
+        bool copied;
+        try
+        {
+            copied = await ThemeInterop.CopyTextAsync(result.Summary.CopyText());
+        }
+        catch (Exception)
+        {
+            copied = false;
+        }
+
+        if (!disposed)
+        {
+            ShowStatus(copied ? SummaryCopiedText : SummaryNotCopiedText, copied ? "accent" : "red");
+        }
+    }
+
+    private void CloseSummary() => summary = null;
+
+    // Job 1101: one list of todo suggestions, from Send until its dialog closes. Result is null while Claude writes.
+    private sealed class TodoSuggestionsSession
+    {
+        public TodoSuggestionsSession(string name)
+        {
+            Name = name;
+        }
+
+        public string Name { get; }
+
+        public ShownTodoSuggestions? Result { get; set; }
+    }
+
+    internal const string TodosUnreadableReplyText = "Claude's reply was not a usable list. No todo was added.";
+
+    /// <summary>The latest todo suggestions request, done once its reply was shown or dropped; a test waits for it.</summary>
+    internal Task TodoSuggestionsSend { get; private set; } = Task.CompletedTask;
+
+    // Suggest todos: asks about the AI request for the open tasks in the open note.
+    private async Task AskTodoSuggestions()
+    {
+        if (await PrepareNoteAi(
+            AiTodoSuggestions.Feature,
+            AiTodoSuggestions.Instructions,
+            (name, text) => AiTodoSuggestions.RequestText(name, text, State.Today),
+            AiTodoSuggestions.MaxReplyTokens) is { } asked)
+        {
+            todosAsked = asked;
+        }
+    }
+
+    private void CancelSuggestTodos() => todosAsked = null;
+
+    // The preview's Send, as for a summary: the dialog opens at once and waits for the reply, and closing it, or the
+    // window, drops the reply. A request without a usable reply closes the dialog, and the status bar says why.
+    private async Task SuggestTodosConfirmed(Confirmation confirmed)
+    {
+        if (todosAsked is not { } asked)
+        {
+            return;
+        }
+
+        todosAsked = null;
+        TodoSuggestionsSession session = new TodoSuggestionsSession(asked.Name);
+        todoSuggestions = session;
+        TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TodoSuggestionsSend = ended.Task;
+        try
+        {
+            AiResult result = await Actions.SendAiRequest(confirmed, asked.Request.Preview);
+            if (disposed || !ReferenceEquals(todoSuggestions, session))
+            {
+                return;
+            }
+
+            string problem = AiProblem(result);
+            IReadOnlyList<AiTodoSuggestion>? usable = problem.Length > 0
+                ? null
+                : await State.ReadTodoSuggestions(result.Reply?.Text ?? string.Empty, asked.NoteText);
+            if (disposed || !ReferenceEquals(todoSuggestions, session))
+            {
+                return;
+            }
+
+            if (usable is null)
+            {
+                todoSuggestions = null;
+                ShowStatus(problem.Length > 0 ? problem : TodosUnreadableReplyText, "red");
+            }
+            else
+            {
+                session.Result = new ShownTodoSuggestions(usable);
+            }
+        }
+        finally
+        {
+            ended.SetResult();
+        }
+    }
+
+    private void CloseTodoSuggestions() => todoSuggestions = null;
 
     // Share: refused with no note open, for a sensitive note (as Export) or with unsaved changes, otherwise asked in
     // ShareDialog.
@@ -5497,26 +6113,38 @@ else
         }
     }
 
-    // Choose file in ShareDialog: asks where to write the page, then writes it. Cancelling the save dialog writes
-    // nothing and shows no status.
-    private async Task ShareChosen(bool leaveOutPrivate)
+    // Choose file in ShareDialog: asks where to write the page or the PDF, then writes it. Cancelling the save dialog
+    // writes nothing and shows no status. A PDF can take a while (#339), so the app stays usable while it is made.
+    private async Task ShareChosen(ShareDialog.Choice choice)
     {
         if (openName is not { } name || running || openSensitive)
         {
             return;
         }
 
-        string? target = Dialog.SaveShareFile(name[(name.LastIndexOf('/') + 1)..] + ".html");
+        string title = MeetingNote.ShownTitle(name);
+        string? target = choice.Pdf ? Dialog.SavePdfFile(title + ".pdf") : Dialog.SaveShareFile(title + ".html");
         sharing = false;
         if (target is null)
         {
             return;
         }
 
+        if (choice.Pdf)
+        {
+            ActionResult shared = await Actions.SharePdf(StoredTarget(name), target, choice.LeaveOutPrivate);
+            if (!disposed)
+            {
+                ShowExported(shared);
+            }
+
+            return;
+        }
+
         running = true;
         try
         {
-            ShowExported(await Actions.ShareNote(StoredTarget(name), target, leaveOutPrivate));
+            ShowExported(await Actions.ShareNote(StoredTarget(name), target, choice.LeaveOutPrivate));
         }
         finally
         {

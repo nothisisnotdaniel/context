@@ -375,51 +375,78 @@ internal sealed class GraphRegistry
     /// </summary>
     public GraphChange Register(string name, string path)
     {
-        if (!IsValidName(name))
+        if (NameRefusal(name, out GraphFile file) is { } refused)
         {
-            return Refused(InvalidNameText);
+            return Refused(refused);
         }
 
-        if (IsDefault(name))
+        if (FolderRefusal(path, file, closedLater: false) is { } unusable)
         {
-            return Refused(ReservedNameText);
-        }
-
-        GraphFile file = Read();
-        if (file.Kind == GraphFileKind.Unreadable)
-        {
-            return Refused(UnreadableText);
-        }
-
-        if (file.Find(name) is not null)
-        {
-            return Refused(DuplicateNameText);
-        }
-
-        if (file.Graphs.Count >= MaxGraphs)
-        {
-            return Refused(FullText);
-        }
-
-        PathProblem problem = CheckFolder(path, file.Graphs);
-        if (problem != PathProblem.None)
-        {
-            return Refused(problem switch
-            {
-                PathProblem.Relative => RelativeText,
-                PathProblem.Missing => MissingText,
-                PathProblem.NotFolder => NotFolderText,
-                PathProblem.Link => LinkText,
-                PathProblem.Overlap => OverlapText,
-                PathProblem.OpenToOthers => OpenToOthersText,
-                PathProblem.NotOwned => NotOwnedText,
-                _ => UnresolvableText,
-            });
+            return Refused(unusable);
         }
 
         string stored = Path.TrimEndingDirectorySeparator(path);
         return Write(file, [.. file.Graphs, new GraphEntry(name, stored)], file.Saved);
     }
+
+    /// <summary>
+    /// The checks <see cref="Register"/> makes on a name, writing nothing (job 1088): Done with an empty text, or Refused
+    /// with the same text. Never throws.
+    /// </summary>
+    public GraphChange CheckNewName(string name) => Checked(NameRefusal(name, out _));
+
+    /// <summary>
+    /// The checks <see cref="Register"/> makes on a folder and on the number of graphs, writing nothing (job 1088): Done
+    /// with an empty text, or Refused with the same text. A folder that group or others can open passes: a restore closes
+    /// it once the user confirms. Never throws.
+    /// </summary>
+    public GraphChange CheckNewFolder(string path)
+    {
+        GraphFile file = Read();
+        return Checked(FileRefusal(file) ?? FolderRefusal(path, file, closedLater: true));
+    }
+
+    private static GraphChange Checked(string? refusal) =>
+        refusal is null ? new GraphChange(GraphChangeKind.Done, string.Empty) : Refused(refusal);
+
+    // Why name can't be registered, or null; file is the registry as read (empty when the name alone is refused).
+    private string? NameRefusal(string name, out GraphFile file)
+    {
+        file = Unreadable();
+        if (!IsValidName(name))
+        {
+            return InvalidNameText;
+        }
+
+        if (IsDefault(name))
+        {
+            return ReservedNameText;
+        }
+
+        file = Read();
+        return file.Kind != GraphFileKind.Unreadable && file.Find(name) is not null ? DuplicateNameText : FileRefusal(file);
+    }
+
+    // Why no graph can be added to file, or null.
+    private static string? FileRefusal(GraphFile file) =>
+        file.Kind == GraphFileKind.Unreadable ? UnreadableText
+        : file.Graphs.Count >= MaxGraphs ? FullText
+        : null;
+
+    // Why the folder can't be registered, or null. With closedLater a folder open to others is no reason.
+    private string? FolderRefusal(string path, GraphFile file, bool closedLater) => CheckFolder(path, file.Graphs) switch
+    {
+        PathProblem.None => null,
+        PathProblem.OpenToOthers when closedLater => null,
+        PathProblem.Relative => RelativeText,
+        PathProblem.Missing => MissingText,
+        PathProblem.NotFolder => NotFolderText,
+        PathProblem.Link => LinkText,
+        PathProblem.Overlap => OverlapText,
+        PathProblem.OpenToOthers => OpenToOthersText,
+        PathProblem.NotOwned => NotOwnedText,
+        _ => UnresolvableText,
+    };
 
     /// <summary>
     /// Removes the registry entry <paramref name="name"/>; no file or folder of the graph is touched. Refused for

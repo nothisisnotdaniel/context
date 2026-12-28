@@ -21,10 +21,11 @@
             @foreach ((NoteInfo note, bool locked) in pinnedRows)
             {
                 NoteInfo row = note;
-                string label = Label(row.Title, locked);
+                string title = MeetingNote.ShownTitle(row.Name);
+                string label = Label(title, locked);
                 <li @key="row.Name">
                     <button type="button" class="strip-pin" title="@label" aria-label="@label"
-                            aria-current="@(IsOpen(row) ? "page" : null)" @onclick="() => OnOpen.InvokeAsync(row.Name)">@Initial(Shown(row.Title))</button>
+                            aria-current="@(IsOpen(row) ? "page" : null)" @onclick="() => OnOpen.InvokeAsync(row.Name)">@Initial(Shown(title))</button>
                 </li>
             }
         </ul>

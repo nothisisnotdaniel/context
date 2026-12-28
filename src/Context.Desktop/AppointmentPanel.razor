@@ -6,10 +6,11 @@
    appointment page Meetings/<title part> (job 397, DesktopActions.CreateAppointmentNote) and hands its name to
    OnCreated. It reloads whenever the state changes, keeping the shown rows. Above the notes, the open topics for the next 1:1 with
    the attendees (job 253) each have a checkbox that ticks the topic off in its note after a confirmation. Below them, the
-   todos tied to these appointments (job 287, MeetingTodosPanel). At the top, the appointments' people by role (job 483),
-   each a person link that hands its name to OnPerson. Between the topics and the todos (job 661), the earlier meeting
-   notes of the series (same Uid), newest first, each a date that opens its note through OnOpen; past MaxEarlierShown
-   a grey "… <n> more" line. Under the bar (job 697), the day as a small grey subtitle (MonthGrid.DayLabel). *@
+   todos tied to these appointments (job 287, MeetingTodosPanel) and those of the series' other occurrences (job 1061).
+   At the top, the appointments' people by role (job 483), each a person link that hands its name to OnPerson. Between
+   the topics and the todos (job 661), the earlier meeting notes of the series (same Uid), newest first, each a date
+   that opens its note through OnOpen; past MaxEarlierShown a grey "… <n> more" line. Under the bar (job 697), the day
+   as a small grey subtitle (MonthGrid.DayLabel). *@
 
 <section class="page appointment-page" aria-label="Appointment">
     <div class="panel-bar">
@@ -76,7 +77,7 @@
             </ul>
         </section>
     }
-    <MeetingTodosPanel Day="Day" Title="@Title" />
+    <MeetingTodosPanel Day="Day" Title="@Title" ShowSeries="true" OnTicked="OnTicked" />
     <h3 id="appointment-notes-heading">Notes</h3>
     @if (view is null)
     {
@@ -95,7 +96,7 @@
                 {
                     string name = note.Name;
                     string shownName = DesktopText.OneLine(name);
-                    string noteTitle = DesktopText.OneLine(NoteTitle(name));
+                    string noteTitle = DesktopText.OneLine(MeetingNote.ShownTitle(name));
                     string matches = DesktopText.OneLine(Matches(note));
                     <li>
                         <button type="button" class="note-button cut" title="@shownName" @onclick="() => OnOpen.InvokeAsync(name)">@noteTitle</button>
@@ -192,6 +193,10 @@
     /// </summary>
     [Parameter]
     public EventCallback<string> OnCreated { get; set; }
+
+    /// <summary>Called after a tick in the meeting's todos ended (<see cref="MeetingTodosPanel.OnTicked"/>).</summary>
+    [Parameter]
+    public EventCallback OnTicked { get; set; }
 
     [Parameter]
     public EventCallback OnClose { get; set; }
@@ -384,13 +389,6 @@
         MeetingRole.Optional => "Optional",
         _ => "Required",
     };
-
-    // The last segment of a full note name, as NoteInfo.Title.
-    private static string NoteTitle(string name)
-    {
-        int slash = name.LastIndexOf('/');
-        return slash < 0 ? name : name[(slash + 1)..];
-    }
 
     private static string Matches(RelatedNote note) =>
         string.Join(' ', note.Tags.Select(TagParser.Format).Concat(note.Words));

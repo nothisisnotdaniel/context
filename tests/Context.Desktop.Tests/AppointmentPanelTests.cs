@@ -977,7 +977,9 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.Equal("Add", controls[1].TextContent);
         Assert.Equal("Tie an open todo", controls[2].GetAttribute("aria-label"));
         Assert.All(cut.FindAll("button.push-todo"), b => Assert.Equal("Push to next meeting", b.TextContent));
-        Assert.All(cut.FindAll(".meeting-todo-list input.done"), c => Assert.NotNull(c.Closest("label")));
+        Assert.Equal(
+            ["One", "Two"],
+            cut.FindAll(".meeting-todo-list input.done").Select(c => c.GetAttribute("aria-label")!).ToArray());
     }
 
     // 287 AC-7: the select starts with "Tie an open todo…" and lists only the untied open todos; choosing one ties it to
@@ -1502,5 +1504,464 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.Equal("Can't read the related notes.", cut.Find(".appointment-page p.red").TextContent);
         Assert.Single(cut.FindAll(".appointment-page section.appointment-people"));
         Assert.Empty(cut.FindAll(".appointment-page section.series-history"));
+    }
+
+    // Job 1061: one done todo as todos-archive.json text, tied to the Sync occurrence weeks after today's.
+    private static string DoneEntry(string text, DateTime done, int weeks, Guid? id = null)
+    {
+        DateTime start = MeetingCalendar.SyncToday.AddDays(7 * weeks);
+        string meeting = string.Create(
+            CultureInfo.InvariantCulture,
+            $"\"meeting\":{{\"uid\":\"{MeetingCalendar.SyncUid}\",\"start\":\"{start:yyyy-MM-ddTHH:mm}\",\"title\":\"Sync\"}}");
+        return TodoArchiveFile.Entry(id ?? Guid.NewGuid(), text, DateOnly.FromDateTime(start), done.AddDays(-1), done, meeting);
+    }
+
+    private string ArchivePath => Path.Combine(data.Root, TodoStore.ArchiveFileName);
+
+    // count archived done todos of last week's Sync, "Done 1" the latest done.
+    private void WriteDone(int count)
+    {
+        DateTime last = new DateTime(2026, 9, 1, 12, 0, 0, DateTimeKind.Utc);
+        TodoArchiveFile.Write(
+            ArchivePath, Enumerable.Range(1, count).Select(i => DoneEntry($"Done {i}", last.AddHours(-i), -1)).ToArray());
+    }
+
+    private static string[] SeriesTexts(IRenderedComponent<AppointmentPanel> cut, string list) =>
+        cut.FindAll($".meeting-todos ul.{list} .text").Select(e => e.TextContent).ToArray();
+
+    private static string[] SeriesDates(IRenderedComponent<AppointmentPanel> cut, string list) =>
+        cut.FindAll($".meeting-todos ul.{list} .date").Select(e => e.TextContent).ToArray();
+
+    private static string[] Headings(IRenderedComponent<AppointmentPanel> cut) =>
+        cut.FindAll(".meeting-todos h3").Select(e => e.TextContent).ToArray();
+
+    private Task ClickSeries(IRenderedComponent<AppointmentPanel> cut, string selector) =>
+        Act(cut, () => cut.Find(selector).ClickAsync(new MouseEventArgs()));
+
+    // Unfolds the Done group and waits for its first rows.
+    private async Task Unfold(IRenderedComponent<AppointmentPanel> cut)
+    {
+        await ClickSeries(cut, "button.series-done-fold");
+        cut.WaitForAssertion(() => Assert.NotEmpty(SeriesTexts(cut, "series-done-todos")), Wait);
+    }
+
+    // 1061 AC-1, AC-5: below this occurrence's todos, the open ones of the series' other occurrences by date, then the
+    // done ones, the archived included. Each has its occurrence's date, also when its due date is another day.
+    [Fact]
+    public async Task SeriesTodos_OtherOccurrences_OpenThenDone_WithDates()
+    {
+        MeetingCalendar.WriteAll(data);
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Here", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
+        store.Add("Next", DesktopFixture.Today.AddDays(1), null, null, MeetingCalendar.SyncLink(1));
+        store.Add("Last", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-1));
+        store.Add("Once", DesktopFixture.Today, null, null, MeetingCalendar.OnceLink());
+        store.Add(
+            "Same title", DesktopFixture.Today, null, null,
+            MeetingLink.For(MeetingCalendar.At("Sync", MeetingCalendar.SyncToday.AddDays(7), "other-1")));
+        store.Add("Untied", DesktopFixture.Today);
+        store.Complete(store.Add("Done lately", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-2)));
+        store.Complete(store.Add("Done here", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink()));
+        TodoArchiveFile.Write(ArchivePath, DoneEntry("Archived", new DateTime(2026, 8, 1, 9, 0, 0, DateTimeKind.Utc), -13));
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+
+        Assert.Equal(["Todos", "Other meetings in this series"], Headings(cut));
+        Assert.Equal(["Here"], TiedRows(cut));
+        Assert.Equal(["Last", "Next"], SeriesTexts(cut, "series-open-todos"));
+        Assert.Equal(["2026-10-22", "2026-11-05"], SeriesDates(cut, "series-open-todos"));
+        IElement fold = cut.Find("button.series-done-fold");
+        Assert.Equal("Done (2)", fold.TextContent);
+        Assert.Equal("false", fold.GetAttribute("aria-expanded"));
+        Assert.Empty(cut.FindAll(".series-done-todos"));
+
+        await Unfold(cut);
+
+        Assert.Equal("true", cut.Find("button.series-done-fold").GetAttribute("aria-expanded"));
+        Assert.Equal(["Done lately", "Archived"], SeriesTexts(cut, "series-done-todos"));
+        Assert.Equal(["2026-10-15", "2026-07-30"], SeriesDates(cut, "series-done-todos"));
+        Assert.DoesNotContain(MeetingCalendar.SyncUid, cut.Markup, StringComparison.Ordinal);
+    }
+
+    // 1061 AC-2, AC-6: 45 done todos, newest done first, 20 at a time; a reload keeps the rows shown, folding and
+    // unfolding starts at 20 again. The files stay as they are and no file is created (AC-10).
+    [Fact]
+    public async Task SeriesTodos_Done_TwentyAtATime_WritesNothing()
+    {
+        MeetingCalendar.WriteAll(data);
+        MeetingCalendar.Store(data).Add("Open", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(1));
+        WriteDone(45);
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root, TagIndex.FileName);
+        byte[] todos = File.ReadAllBytes(TodosPath);
+        byte[] archive = File.ReadAllBytes(ArchivePath);
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+
+        Assert.Equal("Done (45)", cut.Find("button.series-done-fold").TextContent);
+        await Unfold(cut);
+        Assert.Equal(Enumerable.Range(1, 20).Select(i => $"Done {i}").ToArray(), SeriesTexts(cut, "series-done-todos"));
+        Assert.Equal("… 25 more", cut.Find("button.series-done-more").TextContent);
+
+        await ClickSeries(cut, "button.series-done-more");
+        cut.WaitForAssertion(() => Assert.Equal(40, SeriesTexts(cut, "series-done-todos").Length), Wait);
+        Assert.Equal("… 5 more", cut.Find("button.series-done-more").TextContent);
+
+        await data.State!.Refresh();
+        await data.State.ReloadsSettled().WaitAsync(Wait);
+        cut.WaitForAssertion(() => Assert.Equal(40, SeriesTexts(cut, "series-done-todos").Length), Wait);
+
+        await ClickSeries(cut, "button.series-done-more");
+        cut.WaitForAssertion(() => Assert.Equal(45, SeriesTexts(cut, "series-done-todos").Length), Wait);
+        Assert.Empty(cut.FindAll("button.series-done-more"));
+        await cut.InvokeAsync(() => { });
+        Assert.Equal(ElementRefs.Id<MeetingTodosPanel, AppointmentPanel>(cut, "doneFold"), LastFocusId());
+
+        await ClickSeries(cut, "button.series-done-fold");
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".series-done-todos")), Wait);
+        await Unfold(cut);
+        Assert.Equal(20, SeriesTexts(cut, "series-done-todos").Length);
+
+        Assert.Equal(todos, File.ReadAllBytes(TodosPath));
+        Assert.Equal(archive, File.ReadAllBytes(ArchivePath));
+        Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName));
+    }
+
+    // 1061 AC-6: another page opens with the Done group folded.
+    [Fact]
+    public async Task SeriesTodos_OtherPage_FoldsAgain()
+    {
+        MeetingCalendar.WriteAll(data);
+        WriteDone(2);
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+        await Unfold(cut);
+
+        cut.Render(p => p.Add(c => c.Title, "Sync").Add(c => c.Day, DesktopFixture.Today.AddDays(7)));
+
+        cut.WaitForAssertion(
+            () => Assert.Equal("false", cut.Find("button.series-done-fold").GetAttribute("aria-expanded")), Wait);
+        Assert.Empty(cut.FindAll(".series-done-todos"));
+    }
+
+    // 1061 AC-3, 1077 AC-6: an open row's checkbox moves the row to Done at once and says so; Push ties the todo to the next
+    // occurrence. Done rows have no control but their text (1089).
+    [Fact]
+    public async Task SeriesTodos_OpenRow_DoneAndPush()
+    {
+        MeetingCalendar.WriteAll(data);
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Finish", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-1));
+        TodoItem push = store.Add("Move on", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(1));
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+        Assert.Equal(
+            ["Push to next meeting: Finish (2026-10-22)", "Push to next meeting: Move on (2026-11-05)"],
+            cut.FindAll(".series-open-todos button.push-todo").Select(b => b.GetAttribute("aria-label")!).ToArray());
+
+        await Act(cut, () => cut.Find(".series-open-todos input.done").ChangeAsync(new ChangeEventArgs { Value = true }));
+        cut.WaitForAssertion(() => Assert.Equal(["Move on"], SeriesTexts(cut, "series-open-todos")), Wait);
+        Assert.Equal("Done: Finish", data.StatusBar.Text);
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Equal("Done (1)", cut.Find("button.series-done-fold").TextContent);
+        await Unfold(cut);
+        Assert.Equal(["Finish"], SeriesTexts(cut, "series-done-todos"));
+        Assert.Empty(cut.FindAll(".series-done-todos input, .series-done-todos button"));
+
+        await ClickSeries(cut, ".series-open-todos button.push-todo");
+
+        Bar.WaitForAssertion(() => Assert.Equal("Moved to 2026-11-12.", data.StatusBar.Text), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(["2026-11-12"], SeriesDates(cut, "series-open-todos")), Wait);
+        Assert.Equal(MeetingCalendar.SyncLink(2), store.List().Single(t => t.Id == push.Id).Meeting);
+    }
+
+    // 1061 AC-4: a todo of a removed or moved occurrence stays under its stored date, with the hint; one whose
+    // occurrence exists has none.
+    [Fact]
+    public async Task SeriesTodos_CancelledOrMoved_StoredDateWithHint()
+    {
+        data.WriteCalendar("meetings.ics", DesktopFixture.Calendar(
+            MeetingCalendar.Sync("EXDATE:20261105T110000"),
+            MeetingCalendar.WithUid(
+                DesktopFixture.Event("Sync", "20261113T140000", "20261113T143000"), MeetingCalendar.SyncUid,
+                "RECURRENCE-ID:20261112T110000")));
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Removed", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(1));
+        store.Add("Moved", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(2));
+        store.Add("Exists", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(3));
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+
+        Assert.Equal(["2026-11-05", "2026-11-12", "2026-11-19"], SeriesDates(cut, "series-open-todos"));
+        Assert.Equal(
+            ["Meeting cancelled or moved", "Meeting cancelled or moved", string.Empty],
+            cut.FindAll(".series-open-todos li").Select(r => r.QuerySelector(".meeting-hint")?.TextContent ?? string.Empty).ToArray());
+    }
+
+    // 1061 AC-5: a todo open in todos.json whose done copy is still in the archive shows once, open, and isn't counted.
+    // Two appointments with the title: the todos of both series show.
+    [Fact]
+    public async Task SeriesTodos_BothFiles_AndTwoSeriesOfTheTitle()
+    {
+        data.WriteCalendar("meetings.ics", DesktopFixture.Calendar(
+            MeetingCalendar.Sync(),
+            MeetingCalendar.WithUid(DesktopFixture.Event("Sync", "20261029T160000", "20261029T163000"), "sync-2")));
+        TodoStore store = MeetingCalendar.Store(data);
+        TodoItem both = store.Add("Both", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-1));
+        store.Add(
+            "Second", DesktopFixture.Today, null, null,
+            MeetingLink.For(MeetingCalendar.At("Sync", new DateTime(2026, 10, 28, 16, 0, 0), "sync-2")));
+        TodoArchiveFile.Write(ArchivePath, DoneEntry("Both", new DateTime(2026, 8, 1, 9, 0, 0, DateTimeKind.Utc), -1, both.Id));
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+
+        Assert.Equal(["Both", "Second"], SeriesTexts(cut, "series-open-todos"));
+        Assert.Empty(cut.FindAll("button.series-done-fold"));
+    }
+
+    // 1061 AC-8: an unreadable archive is a red line in the block, with the todos.json rows or without any.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SeriesTodos_UnreadableArchive_RedLine(bool withRow)
+    {
+        MeetingCalendar.WriteAll(data);
+        if (withRow)
+        {
+            MeetingCalendar.Store(data).Add("Last", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-1));
+        }
+
+        data.WriteFile(TodoStore.ArchiveFileName, "not json");
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+
+        Assert.Equal(["Todos", "Other meetings in this series"], Headings(cut));
+        Assert.Equal("Can't read the todo archive.", cut.Find(".meeting-todos p.red.todo-archive-unreadable").TextContent);
+        Assert.Equal(withRow ? ["Last"] : [], SeriesTexts(cut, "series-open-todos"));
+    }
+
+    // 1061 AC-8: an unreadable todos.json is a red line in the block; the page still shows.
+    [Fact]
+    public async Task SeriesTodos_UnreadableTodos_RedLine()
+    {
+        MeetingCalendar.WriteAll(data);
+        data.WriteFile("todos.json", "not json");
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+
+        Assert.Equal("Can't read the todos.", cut.Find(".meeting-todos p.red.series-todos-unreadable").TextContent);
+        Assert.Single(cut.FindAll("#appointment-notes-heading"));
+    }
+
+    // 1061 AC-9: nothing of the block without a series todo, or for an appointment without a Uid (also with an
+    // unreadable archive).
+    [Theory]
+    [InlineData("Sync", false)]
+    [InlineData("Plain", true)]
+    public async Task SeriesTodos_None_NoBlock(string title, bool badArchive)
+    {
+        MeetingCalendar.WriteAll(data);
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Here", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
+        store.Add("Once", DesktopFixture.Today, null, null, MeetingCalendar.OnceLink());
+        if (badArchive)
+        {
+            data.WriteFile(TodoStore.ArchiveFileName, "not json");
+        }
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting(title);
+
+        Assert.Equal(["Todos"], Headings(cut));
+        Assert.Empty(cut.FindAll(
+            ".series-open-todos, .series-done-todos, .series-done-fold, .series-done-more, .todo-archive-unreadable"));
+    }
+
+    // 1061 AC-11: a control character in the text shows as one line, in the row and in its title, open and done.
+    [Fact]
+    public async Task SeriesTodos_ControlCharacters_OneLine()
+    {
+        MeetingCalendar.WriteAll(data);
+        string meeting = "\"meeting\":{\"uid\":\"sync-1\",\"start\":\"2026-10-22T11:00\",\"title\":\"Sync\"}";
+        DateTime created = new DateTime(2026, 8, 1, 9, 0, 0, DateTimeKind.Utc);
+        TodoArchiveFile.Write(TodosPath, TodoArchiveFile.Entry(
+            Guid.NewGuid(), "Open\\u0007one", DesktopFixture.Today, created, null, meeting));
+        TodoArchiveFile.Write(ArchivePath, TodoArchiveFile.Entry(
+            Guid.NewGuid(), "Done\\u0007one", DesktopFixture.Today, created, created.AddDays(1), meeting));
+
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+        await Unfold(cut);
+
+        foreach ((string list, string raw) in new[] { ("series-open-todos", "Open\aone"), ("series-done-todos", "Done\aone") })
+        {
+            IElement text = cut.Find($"ul.{list} .text");
+            Assert.Equal(DesktopText.OneLine(raw), text.TextContent);
+            Assert.Equal(DesktopText.OneLine(raw), text.GetAttribute("title"));
+            Assert.DoesNotContain(text.TextContent, char.IsControl);
+        }
+    }
+
+    // 1061 keyboard order: this occurrence's controls, the open series rows, the Done button, then "… n more".
+    [Fact]
+    public async Task SeriesTodos_KeyboardOrder_AfterTheOccurrencesControls()
+    {
+        MeetingCalendar.WriteAll(data);
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Here", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
+        store.Add("Last", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(-1));
+        WriteDone(21);
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+        await Unfold(cut);
+
+        Assert.Equal(
+            [
+                "meeting-todo-text", "add-meeting-todo", "tie-todo", "done", "push-todo",
+                "done", "push-todo", "series-done-fold", "series-done-more",
+            ],
+            cut.FindAll(".meeting-todos input, .meeting-todos button, .meeting-todos select").Select(c => c.ClassList[0]).ToArray());
+    }
+
+    // Job 1065 AC-11, AC-12: an appointment's related notes show title and date for old and new meeting notes, cleaned
+    // and encoded, with the full name as tooltip.
+    [Fact]
+    public async Task RelatedNotes_MeetingNotes_ShowTitleAndDate()
+    {
+        WriteDay();
+        data.WriteMeeting("Retro old", "2026-10-20", "# 2026-10-20\n\n#retro\n");
+        data.WriteMeeting("Retro new", "2026-10-21", "# Retro new 2026-10-21\n\n#retro\n");
+        data.WriteMeeting("Retro " + DesktopFixture.OddMeeting, "2026-10-22", "# 2026-10-22\n\n#retro\n");
+        IRenderedComponent<Main> cut = await RenderMain();
+
+        await ClickItem(cut, 1);
+        WaitForPage(cut);
+
+        (string Text, string? Title, string Matches)[] rows = Notes(cut);
+        foreach ((string title, string date) in new[] { ("Retro old", "2026-10-20"), ("Retro new", "2026-10-21"), ("Retro " + DesktopFixture.OddMeetingShown, "2026-10-22") })
+        {
+            Assert.Contains((title + " " + date, $"Meetings/{title}/{date}"), rows.Select(r => (r.Text, r.Title ?? string.Empty)));
+        }
+    }
+
+    // 1089 ---------------------------------------------------------------------------------------
+
+    // 1089 AC-1, AC-8, AC-9: a tied todo's text and Enter on its checkbox open its details, here and in the series' open
+    // rows; nothing is ticked.
+    [Theory]
+    [InlineData(".meeting-todo-list", "Here", "Sync, 2026-10-29 11:00", false)]
+    [InlineData(".meeting-todo-list", "Here", "Sync, 2026-10-29 11:00", true)]
+    [InlineData(".series-open-todos", "Next", "Sync, 2026-11-05 11:00", false)]
+    [InlineData(".series-open-todos", "Next", "Sync, 2026-11-05 11:00", true)]
+    public async Task MeetingTodo_OpensDetails(string list, string text, string meeting, bool enter)
+    {
+        MeetingCalendar.WriteAll(data);
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Here", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
+        store.Add("Next", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(1));
+        byte[] todos = File.ReadAllBytes(TodosPath);
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        if (enter)
+        {
+            await StaleClick.KeyDownAsync(cut, list + " input.done", new KeyboardEventArgs { Key = "Enter" });
+        }
+        else
+        {
+            await StaleClick.ClickAsync(cut, list + " .text");
+        }
+
+        Assert.Equal(text, cut.Find("[role=dialog] .todo-dialog-text").TextContent);
+        Assert.Equal(meeting, cut.Find("dd.detail-meeting").TextContent);
+        Assert.Equal(todos, File.ReadAllBytes(TodosPath));
+
+        await StaleClick.InputAsync(cut, "input.todo-dialog-edit", new ChangeEventArgs { Value = "Changed" });
+        await StaleClick.ClickAsync(cut, ".todo-dialog button.confirm");
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Empty(cut.FindAll("[role=dialog]"));
+            Assert.Equal("Changed", Assert.Single(cut.FindAll(list + " .text")).TextContent);
+        }, Wait);
+    }
+
+    // 1089 AC-8, AC-10: a done series row is a button for click, Enter and Space; its details are read-only.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Enter")]
+    [InlineData(" ")]
+    public async Task DoneSeriesTodo_OpensReadOnlyDetails(string? key)
+    {
+        MeetingCalendar.WriteAll(data);
+        TodoArchiveFile.Write(ArchivePath, DoneEntry("Archived", new DateTime(2026, 8, 1, 9, 0, 0, DateTimeKind.Utc), -13));
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+        await Unfold(cut);
+        const string Row = ".series-done-todos .todo-body";
+        Assert.Equal(("button", "0"), (cut.Find(Row).GetAttribute("role"), cut.Find(Row).GetAttribute("tabindex")));
+        // Space must not scroll the page; Tab has no key press, so it still leaves the row.
+        Assert.True(cut.Find(Row).HasAttribute("blazor:onkeypress:preventDefault"), cut.Find(Row).OuterHtml);
+
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        if (key is null)
+        {
+            await StaleClick.ClickAsync(cut, Row);
+        }
+        else
+        {
+            await StaleClick.FireAsync(cut, Row, e => e.KeyPressAsync(new KeyboardEventArgs { Key = key }));
+        }
+
+        Assert.Equal("Archived", cut.Find("[role=dialog] .todo-dialog-text").TextContent);
+        Assert.Equal("2026-08-01 10:00", cut.Find("dd.detail-done").TextContent);
+        Assert.Empty(cut.FindAll("[role=dialog] input"));
+        Assert.Equal(["Close"], cut.FindAll(".todo-dialog .dialog-buttons button").Select(b => b.TextContent).ToArray());
+
+        await StaleClick.ClickAsync(cut, ".todo-dialog button.cancel");
+
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+    }
+
+    // Review 1 of 1089: with one todo's details open, Enter on another row's checkbox or on a done row opens nothing: the
+    // draft and the save stay with the first todo.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SecondRow_WhileDetailsOpen_Ignored(bool doneRow)
+    {
+        MeetingCalendar.WriteAll(data);
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Here", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
+        store.Add("Next", DesktopFixture.Today.AddDays(1), null, null, MeetingCalendar.SyncLink(1));
+        TodoArchiveFile.Write(ArchivePath, DoneEntry("Archived", new DateTime(2026, 8, 1, 9, 0, 0, DateTimeKind.Utc), -13));
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+        await Unfold(cut);
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        await StaleClick.ClickAsync(cut, ".meeting-todo-list .text");
+        await StaleClick.InputAsync(cut, "input.todo-dialog-edit", new ChangeEventArgs { Value = "Draft" });
+
+        if (doneRow)
+        {
+            await StaleClick.FireAsync(cut, ".series-done-todos .todo-body", e => e.KeyPressAsync(new KeyboardEventArgs { Key = "Enter" }));
+        }
+        else
+        {
+            await StaleClick.KeyDownAsync(cut, ".series-open-todos input.done", new KeyboardEventArgs { Key = "Enter" });
+        }
+
+        Assert.Equal("Draft", cut.Find("input.todo-dialog-edit").GetAttribute("value"));
+
+        await StaleClick.ClickAsync(cut, ".todo-dialog button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Equal(
+            [("Draft", DesktopFixture.Today), ("Next", DesktopFixture.Today.AddDays(1))],
+            new TodoStore(data.Root).List().Select(t => (t.Text, t.Due)).Order().ToArray());
+    }
+
+    // 1089 AC-8: Push to next meeting opens no details.
+    [Fact]
+    public async Task Push_OpensNoDetails()
+    {
+        MeetingCalendar.WriteAll(data);
+        MeetingCalendar.Store(data).Add("Here", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+
+        await Act(cut, () => cut.Find(".meeting-todo-list button.push-todo").ClickAsync(new MouseEventArgs()));
+
+        Assert.Empty(cut.FindAll(".todo-dialog"));
     }
 }

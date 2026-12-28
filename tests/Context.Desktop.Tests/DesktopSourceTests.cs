@@ -24,13 +24,21 @@ public sealed class DesktopSourceTests
     // 179: InboxTriage.Snooze; InboxTriage.Remove is checked on its own (Sources_CallInboxTriageWritesOnlyInDesktopActions),
     // since components remove from their own lists. 201: NoteTodos.Complete (matched by Complete). 217: SettingsStore.SaveOutlook.
     // 286: SettingsStore.SaveMailDigest. 287: TodoStore.Tie. 657: TodoStore.SetActive, TodoStore.SetPriority.
+    // 1089: TodoStore.SetTextAndDue.
     // 662: LogseqImport.ImportGraph. 691: NoteAttachments.DeleteUnused. 1004: SettingsStore.SaveFlaggedMail
     // (FlaggedMailIds.Save is matched by Save). 1005: SettingsStore.SaveOnThisDayBanner and
     // MarkOnThisDayShown (components reach the first only as Actions.SaveOnThisDayBanner(, which is let through).
+    // 1062: SettingsStore.MarkChangelogSeen (ChangelogNotes.Ensure is matched by Ensure).
+    // 1070: MeetingHeadings.ChangeHeadings. 1079: GraphBackup.WriteBackup, SettingsStore.SaveBackupFolder and
+    // SaveBackupTime. 1085: NoteHistory.ProtectVersion and UnprotectVersion (components reach DesktopActions' own two
+    // only as Actions.ProtectVersion( and Actions.UnprotectVersion(, which are let through).
+    // 1077: TodoStore.Reopen, NoteTodos.Reopen and DoneLog.RemoveLastLine.
+    // 1088: GraphRestore.RestoreBackup, SettingsStore.RemoveFolderPaths and PrivateFile.CloseFolder.
+    // 1092: NoteHistory.ThinByAge and SettingsStore.SaveThinByAge.
     private static readonly Regex Writes = new(
-        @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
+        @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|ProtectVersion|UnprotectVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|SetTextAndDue|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion|RestoreBackup|RemoveFolderPaths|CloseFolder|ThinByAge|SaveThinByAge)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -143,6 +151,12 @@ public sealed class DesktopSourceTests
     private const string RealUrlLauncher = "Shell" + "UrlLauncher";
     private const string RealUrlLauncherFile = "src/Context.Desktop/" + RealUrlLauncher + ".cs";
 
+    // #339: the real PDF renderers (a hidden web view), spelled in pieces: no test file may hold their names.
+    private const string RealMacPdf = "Mac" + "PdfRenderer";
+    private const string RealWindowsPdf = "Windows" + "PdfRenderer";
+    private const string RealMacPdfFile = "src/Context.Desktop/" + RealMacPdf + ".cs";
+    private const string RealWindowsPdfFile = "src/Context.Desktop/" + RealWindowsPdf + ".cs";
+
     // 178: the real notifier, spelled in pieces too: no test file may hold its name (it would run osascript or PowerShell).
     private const string RealNotifier = "System" + "Notifier";
     private const string NotifierFolder = "src/Context.Desktop/";
@@ -155,10 +169,17 @@ public sealed class DesktopSourceTests
     // 139: System.IO's file system classes as whole words (RecoveryFile. is none).
     private static readonly Regex FileSystemClass = new(@"\b(File|Directory|Path)\.", RegexOptions.CultureInvariant);
 
+    // 1066: asks libc whether the app's folder is writable.
+    private const string MacAppBundleFile = "src/Context.Desktop/MacAppBundle.cs";
+
+    // 1066: AppKit's quit notification, which starts the updater, and the time limit on a quit.
+    private const string MacAppQuitFile = "src/Context.Desktop/MacAppQuit.cs";
+
     private static readonly string[] UpdateFiles =
     [
         "src/Context.Desktop/IUpdateSource.cs", "src/Context.Desktop/StartupUpdate.cs", RealUpdateSourceFile,
-        "src/Context.Desktop/UpdateOutcome.cs", "src/Context.Desktop/UpdateStatus.cs",
+        "src/Context.Desktop/UpdateOutcome.cs", "src/Context.Desktop/UpdateStatus.cs", MacAppBundleFile,
+        MacAppQuitFile, "src/Context.Desktop/RunningCopies.cs",
     ];
 
     private static readonly string[] ActionsUsers = ["src/Context.Desktop/Program.cs", "src/Context.Desktop/StateComponent.cs"];
@@ -786,6 +807,11 @@ public sealed class DesktopSourceTests
         const int SectionFoldRing = 1; // Job 696: the notes sidebar's section fold buttons.
         const int HandoverRing = 1; // Job 998: the Vacation handover… button and its form's buttons.
         const int OnThisDayRing = 1; // Job 1005: the On this day banner's and page's buttons.
+        const int DoneTodoRing = 1; // Job 1089: a done todo's text in a meeting's series, which opens its details.
+        const int AiRequestRing = 1; // Job 1087: the scrolled note names and text of an AI request.
+        const int HistoryThinRing = 1; // Job 1092: the scrolled list of notes whose versions would go.
+        const int AiSummaryRing = 1; // Job 1096: the scrolled text of an AI summary.
+        const int TodoSuggestionsRing = 1; // Job 1101: the scrolled todo suggestions of a note.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
@@ -793,7 +819,7 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
                 + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing + HandoverRing
-                + OnThisDayRing,
+                + AiRequestRing + OnThisDayRing + DoneTodoRing + HistoryThinRing + AiSummaryRing + TodoSuggestionsRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
@@ -1260,6 +1286,19 @@ public sealed class DesktopSourceTests
                     Assert.Single(Regex.Matches(text, Regex.Escape(call)));
                     text = text.Replace(call, string.Empty, StringComparison.Ordinal);
                 }
+            }
+
+            // #339: each PDF renderer removes its own new work folder under the system temp folder and nothing else.
+            if (file == RealMacPdfFile || file == RealWindowsPdfFile)
+            {
+                const string Call = "Directory.Delete(workFolder, recursive: true);";
+                Assert.Single(Regex.Matches(text, Regex.Escape(Call)));
+                Assert.Single(Regex.Matches(text, @"\bstring workFolder = "));
+                Assert.Contains(
+                    "string workFolder = Path.Combine(Path.GetTempPath(), \"context-pdf-\" + Guid.NewGuid().ToString(\"N\"));",
+                    text,
+                    StringComparison.Ordinal);
+                text = text.Replace(Call, string.Empty, StringComparison.Ordinal);
             }
 
             // 455: Bar.Clear( empties the status bar (StatusBar, in memory), never a store or the data folder.
@@ -1967,7 +2006,11 @@ public sealed class DesktopSourceTests
     [InlineData("settings.SaveMailDigest(on)")]
     [InlineData("todos.Tie(id, link)")]
     [InlineData("todos.SetActive(id, true)")]
+    [InlineData("todos.Reopen(done, wasActive, next)")]
+    [InlineData("NoteTodos.Reopen(notes, todo)")]
+    [InlineData("DoneLog.RemoveLastLine(notes, line)")]
     [InlineData("todos.SetPriority(id, null)")]
+    [InlineData("todos.SetTextAndDue(shown, text, due)")]
     [InlineData("history.Keep(note.Path, bytes)")]
     [InlineData("state.HistoryStore.Keep(found.Path, current, found.Name)")]
     [InlineData("state.HistoryStore.RemoveHistory(path, \".md\")")]
@@ -1975,13 +2018,32 @@ public sealed class DesktopSourceTests
     [InlineData("Actions.Save(text)")]
     [InlineData("x.Actions.Delete(name)")]
     [InlineData("LogseqImport.ImportGraph(plan, notes, attachments)")]
+    [InlineData("MeetingHeadings.ChangeHeadings(notes, scanned, history)")]
+    [InlineData("GraphBackup.WriteBackup(notes, folder, graph, now, realPaths)")]
+    [InlineData("settings.SaveBackupFolder(folder)")]
+    [InlineData("settings.SaveBackupTime(now)")]
+    [InlineData("GraphRestore.RestoreBackup(check, name, graphs, options)")]
+    [InlineData("settings.RemoveFolderPaths()")]
+    [InlineData("PrivateFile.CloseFolder(folder)")]
+    [InlineData("state.HistoryStore.ProtectVersion(note, id, name, out changed)")]
+    [InlineData("history.UnprotectVersion(note, id, out changed)")]
+    [InlineData("state.HistoryStore.ThinByAge(note, asOfUtc, out removed, edit)")]
+    [InlineData("settings.SaveThinByAge(true)")]
     public void Writes_Pattern_CatchesCalls(string call)
     {
         Assert.Matches(Writes, call);
     }
 
     [Theory]
+    [InlineData("Actions.CheckBackup(zip, folder)")]
+    [InlineData("Actions.RestoreGraph(check, name, confirmed)")]
+    [InlineData("GraphRestore.Check(zip, folder, graphs, options)")]
+    [InlineData("dialog.OpenRestoreFolder()")]
     [InlineData("Actions.RestoreVersion(name, version.Id, request.Note, confirmed)")]
+    [InlineData("Actions.ProtectVersion(StoredTarget(name), version.Id, version.VersionName)")]
+    [InlineData("Actions.UnprotectVersion(StoredTarget(name), id)")]
+    [InlineData("Actions.ThinHistory(shown, confirmed)")]
+    [InlineData("Actions.DeclineHistoryThinning()")]
     [InlineData("Actions.MarkSensitive(name, confirmed)")]
     [InlineData("Actions.TriageSnooze(item, until)")]
     [InlineData("Actions.TieTodo(todo.Id, next)")]
@@ -1998,7 +2060,7 @@ public sealed class DesktopSourceTests
     [InlineData("todos.List()")]
     [InlineData("Directory.CreateDirectory(root)")]
     [InlineData("builder.Services.AddSingleton(actions)")]
-    [InlineData("Actions.CompleteTodo(n, todo, confirmed)")]
+    [InlineData("Actions.CompleteTodo(todo)")]
     [InlineData("Actions.SaveNote(request.Note, request.Text)")]
     [InlineData("Actions.AddTodo(newText, due)")]
     [InlineData("notes.ReadForEdit(found)")]
@@ -2024,7 +2086,13 @@ public sealed class DesktopSourceTests
     [InlineData("Actions.ImportLogseqGraph(plan, confirmed)")]
     [InlineData("Actions.PreviewLogseqImport(folder)")]
     [InlineData("Dialog.OpenFolder()")]
+    [InlineData("Dialog.OpenBackupFolder()")]
+    [InlineData("Actions.BackUpNow()")]
+    [InlineData("Actions.SetBackupFolder(folder)")]
+    [InlineData("GraphBackup.CheckFolder(notes, folder)")]
     [InlineData("LogseqImport.Scan(path, notes)")]
+    [InlineData("MeetingHeadings.Scan(notes)")]
+    [InlineData("Actions.ChangeMeetingHeadings(names, confirmed)")]
     public void Writes_Pattern_AllowsReads(string call)
     {
         Assert.DoesNotMatch(Writes, call);
@@ -2127,13 +2195,15 @@ public sealed class DesktopSourceTests
         Assert.Equal([ProgramFile, RealUpdateSourceFile], found);
     }
 
-    // 133 AC-12: Velopack's hooks run before anything else in Main (an install or update run exits there).
+    // 133 AC-12: Velopack's hooks run before anything else in Main (an install or update run exits there); only the
+    // count of open copies comes first. 1066 AC-10: a pending package is put in place there only when no other copy is
+    // open and this one can be replaced (always true off macOS).
     [Fact]
     public void Program_RunsVelopackAppFirst_AndStartsTheUpdateWithTheBuildsChannel()
     {
         string program = File.ReadAllText(Path.Combine(RepoFiles.Root(), ProgramFile)).ReplaceLineEndings("\n");
 
-        Assert.Matches(@"private static void Main\(string\[\] args\)\n    \{\n        VelopackApp\.Build\(\)\.Run\(\);\n", program);
+        Assert.Matches(@"private static void Main\(string\[\] args\)\n    \{\n(?:        //[^\n]*\n)*        using RunningCopies copies = RunningCopies\.Enter\(Environment\.ProcessPath\);\n        VelopackApp\.Build\(\)\.SetAutoApplyOnStartup\(copies\.AloneAtStart && MacAppBundle\.CanReplaceRunning\(\)\)\.Run\(\);\n", program);
         Assert.Single(Regex.Matches(program, @"VelopackApp"));
         Assert.Contains(
             "new " + RealUpdateSource + "(StartupUpdate.IncludePrereleases(StartupUpdate.CurrentVersion))",
@@ -2144,6 +2214,47 @@ public sealed class DesktopSourceTests
         // Fire and forget: the window never waits for the update.
         Assert.DoesNotMatch(@"update\.Start\(\)\s*\.\s*(Wait|Result|GetAwaiter)", program);
         Assert.DoesNotContain("await", program, StringComparison.Ordinal);
+    }
+
+    // 1066 AC-1: Velopack's updater replaces the app 60 seconds after it was started, open or not (on Windows it ends
+    // the app first), so nothing starts it before the app closes: StartupUpdate only in Closing, and Program calls
+    // Closing last, after the data is closed, and on macOS, where Run never returns, from AppKit's quit notification.
+    [Fact]
+    public void Updater_IsStartedOnlyWhenTheAppCloses()
+    {
+        string root = RepoFiles.Root();
+        List<string> callers = RepoFiles.Sources(root, "src", ".cs", ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(".ApplyOnExit(", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(["src/Context.Desktop/StartupUpdate.cs"], callers);
+
+        string update = File.ReadAllText(Path.Combine(root, callers[0])).ReplaceLineEndings("\n");
+        Match closing = Assert.Single(Regex.Matches(update, @"(?<=\n)    public void Closing\(\)\n    \{\n.*?\n    \}\n", RegexOptions.Singleline));
+        Assert.Contains("source.ApplyOnExit();", closing.Value, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(update, @"\.ApplyOnExit\("));
+        Assert.DoesNotMatch(@"(?<![\w.])Closing\(\);", update);
+
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
+        Assert.Equal(2, Regex.Matches(program, @"\bupdate\.Closing\b").Count);
+        Assert.Matches(
+            @"\n        app\.Run\(\);\n        crashLog\.End\(\);\n        data\?\.Dispose\(\);\n\n(?:        //[^\n]*\n)*        update\.Closing\(\);\n    \}\n",
+            program);
+        // The session is marked clean before the updater can end or replace anything, on macOS too.
+        Assert.Matches(
+            @"MacAppQuit\.OnQuit\(\(\) =>\n            \{\n                crashLog\.End\(\);\n                update\.Closing\(\);\n            \}\);",
+            program);
+        Assert.Contains(
+            "        if (OperatingSystem.IsMacOS())\n        {\n            FinishOnQuit(crashLog, update);\n        }\n",
+            program,
+            StringComparison.Ordinal);
+        Assert.Contains("copies.Leave);", program, StringComparison.Ordinal);
+
+        // A quit that hangs is ended before the updater stops waiting for it.
+        string source = File.ReadAllText(Path.Combine(root, RealUpdateSourceFile)).ReplaceLineEndings("\n");
+        Match limit = Assert.Single(Regex.Matches(source, @"const uint SecondsToQuit = (\d+);"));
+        Assert.InRange(int.Parse(limit.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 5, 30);
+        int cut = source.IndexOf("MacAppQuit.EndWithin(SecondsToQuit);", StringComparison.Ordinal);
+        Assert.True(cut >= 0 && cut < source.IndexOf("WaitExitThenApplyUpdates(", StringComparison.Ordinal));
     }
 
     // 396 AC-6: only UpdateLog writes, only .logs/update.log, through PrivateFile and the crash log's no-link rule;
@@ -2195,8 +2306,8 @@ public sealed class DesktopSourceTests
         });
     }
 
-    // 133 AC-11: GitHub releases of this repository over HTTPS, no token, no explicit channel (the installed one
-    // stays), no downgrade; installed means Windows and not the portable copy; applying asks for no restart.
+    // 133 AC-11, 1099 AC-1, AC-6: GitHub releases of this repository over HTTPS, no token, no explicit channel (the installed one
+    // stays), no downgrade; installed means Windows and not the portable copy, or macOS; applying asks for no restart.
     // 135 AC-10: the null token is what keeps a draft release out of the updater's sight (GitHub lists drafts only
     // to a caller with write access), so a release is never installed before the publish job made it public.
     [Fact]
@@ -2211,19 +2322,55 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(source, @"https?://"));
         Assert.Single(Regex.Matches(source, @"new GithubSource\("));
         Assert.Contains("new GithubSource(Repository, null, prereleases)", source, StringComparison.Ordinal);
+        // 1099 AC-6: only a proper release on macOS reads GitHub's address of the latest proper release.
+        Assert.Single(Regex.Matches(source, @"new SimpleWebSource\("));
+        Assert.Matches(
+            @"if \(OperatingSystem\.IsMacOS\(\) && !prereleases\)\s*\{\s*"
+                + @"return new SimpleWebSource\(Repository \+ ""/releases/latest/download/""\);\s*\}\s*"
+                + @"return new GithubSource\(Repository, null, prereleases\);",
+            source);
         Assert.Contains("this.prereleases = prereleases;", source, StringComparison.Ordinal);
         Assert.Single(Regex.Matches(source, @"new UpdateManager\("));
         Assert.Contains("new UpdateOptions { AllowVersionDowngrade = false }", source, StringComparison.Ordinal);
         Assert.DoesNotContain("ExplicitChannel", source, StringComparison.Ordinal);
         Assert.DoesNotContain("AccessToken", source, StringComparison.Ordinal);
         Assert.DoesNotContain("token", source.Replace("No access token", string.Empty, StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("if (!OperatingSystem.IsWindows())", source, StringComparison.Ordinal);
-        Assert.Contains("updates.IsInstalled && !updates.IsPortable", source, StringComparison.Ordinal);
+        Assert.Contains("if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())", source, StringComparison.Ordinal);
+        Assert.Contains(
+            "return OperatingSystem.IsMacOS() ? updates.IsInstalled : updates.IsInstalled && !updates.IsPortable;",
+            source,
+            StringComparison.Ordinal);
+        Assert.Contains("public bool CanReplace => MacAppBundle.CanReplaceRunning();", source, StringComparison.Ordinal);
 
         // After exit, silent, no restart; never one of the calls that restart or close the app.
         Assert.Contains("WaitExitThenApplyUpdates(found.TargetFullRelease, true, false)", source, StringComparison.Ordinal);
         Assert.DoesNotContain("ApplyUpdatesAndRestart", source, StringComparison.Ordinal);
         Assert.DoesNotContain("ApplyUpdatesAndExit", source, StringComparison.Ordinal);
+    }
+
+    // 1066 AC-13: a local feed exists only behind a build property that is off by default; its folder is fixed in the
+    // build, and this normal build carries none.
+    [Fact]
+    public void LocalUpdateFeed_IsOnlyInABuildWithTheProperty()
+    {
+        string root = RepoFiles.Root();
+        string source = File.ReadAllText(Path.Combine(root, RealUpdateSourceFile)).ReplaceLineEndings("\n");
+        Match test = Assert.Single(Regex.Matches(
+            source, @"(?<=\n)#if CONTEXT_TEST_UPDATE_FEED\n(?:(?!#)[^\n]*\n)+#else\n(?<normal>(?:(?!#)[^\n]*\n)+)#endif\n"));
+        Assert.Contains("new GithubSource(Repository, null, prereleases)", test.Groups["normal"].Value, StringComparison.Ordinal);
+        Assert.Contains("new SimpleWebSource(Repository + ", test.Groups["normal"].Value, StringComparison.Ordinal);
+        string normal = source.Replace(test.Value, test.Groups["normal"].Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("SimpleFileSource", normal, StringComparison.Ordinal);
+        Assert.DoesNotContain("ContextTestUpdateFeed", normal, StringComparison.Ordinal);
+
+        string project = File.ReadAllText(Path.Combine(root, "src/Context.Desktop/Context.Desktop.csproj"));
+        Assert.Equal(2, Regex.Matches(project, @"Condition=""'\$\(ContextTestUpdateFeed\)' != ''""").Count);
+        Assert.Single(Regex.Matches(project, "CONTEXT_TEST_UPDATE_FEED"));
+        Assert.DoesNotContain("<ContextTestUpdateFeed", project, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            typeof(StartupUpdate).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+                .Cast<System.Reflection.AssemblyMetadataAttribute>(),
+            entry => entry.Key == "ContextTestUpdateFeed");
     }
 
     // 133 AC-12: no test touches the real source (it would reach the network); tests use FakeUpdateSource.
@@ -2364,6 +2511,58 @@ public sealed class DesktopSourceTests
         Assert.Equal([ActionsFile], found);
     }
 
+    // 1062 AC-10: the command line and the MCP server write no changelog notes: src/Context names neither write; in the
+    // desktop app only DesktopActions.cs calls them, and only it offers the note.
+    [Theory]
+    [InlineData(@"\bChangelogNotes\s*\.\s*Ensure\s*\(")]
+    [InlineData(@"\.\s*MarkChangelogSeen\s*\(")]
+    [InlineData(@"\.\s*OfferChangelogNote\s*\(")]
+    public void Sources_WriteChangelogNotesOnlyInDesktopActions(string pattern)
+    {
+        string root = RepoFiles.Root();
+        Regex call = new Regex(pattern, RegexOptions.CultureInvariant);
+        List<string> found = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
+            .Where(f => call.IsMatch(File.ReadAllText(Path.Combine(root, f))))
+            .ToList();
+
+        Assert.Equal([ActionsFile], found);
+        Assert.DoesNotContain(
+            RepoFiles.Sources(root, "src/Context", ".cs"),
+            f => Regex.IsMatch(File.ReadAllText(Path.Combine(root, f)), "ChangelogNotes|MarkChangelogSeen"));
+    }
+
+    // 1062 AC-4: the release marker comes only from a passed Version, so a plain build or dotnet run has none (build.md
+    // of the job shows the evaluated items). Program.cs hands the shipped changelog to the actions.
+    [Fact]
+    public void DesktopProject_ReleaseVersionOnlyFromAPassedVersion()
+    {
+        string root = RepoFiles.Root();
+        string project = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "Context.Desktop.csproj"));
+
+        Assert.Contains("<ReleaseVersion>$(Version)</ReleaseVersion>", project, StringComparison.Ordinal);
+        Assert.Contains(
+            "<AssemblyMetadata Include=\"ReleaseVersion\" Value=\"$(ReleaseVersion)\" Condition=\"'$(ReleaseVersion)' != ''\" />",
+            project,
+            StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"<Version(Prefix)?>", project);
+        Assert.DoesNotMatch(@"<Version(Prefix)?>", File.ReadAllText(Path.Combine(root, "Directory.Build.props")));
+        Assert.Contains(
+            "actions.Changelog = ShippedChangelog.Of(typeof(ShippedChangelog).Assembly)",
+            File.ReadAllText(Path.Combine(root, ProgramFile)),
+            StringComparison.Ordinal);
+    }
+
+    // 1062 AC-11: the assembly holds the repo's CHANGELOG.md exactly when there is one, with the same text.
+    [Fact]
+    public void DesktopAssembly_EmbedsTheRepoChangelog()
+    {
+        string path = Path.Combine(RepoFiles.Root(), "CHANGELOG.md");
+        System.Reflection.Assembly assembly = typeof(ShippedChangelog).Assembly;
+
+        Assert.Equal(File.Exists(path), assembly.GetManifestResourceNames().Contains(ShippedChangelog.ResourceName));
+        Assert.Equal(File.Exists(path) ? File.ReadAllText(path) : string.Empty, ShippedChangelog.Of(assembly).Text);
+    }
+
     // 178 AC-11: MarkNotified is defined in TodoStore.cs and called only in DesktopActions.cs (tests are not checked).
     [Fact]
     public void Sources_NameMarkNotifiedOnlyInTodoStoreAndDesktopActions()
@@ -2409,7 +2608,7 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(source, Regex.Escape(CrashLogDelete)));
 
         string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
-        Assert.Matches(@"VelopackApp\.Build\(\)\.Run\(\);\n\n(?:        //[^\n]*\n)*        CrashLog crashLog = new CrashLog\(", program);
+        Assert.Matches(@"VelopackApp\.Build\(\)[^\n]*\.Run\(\);\n\n(?:        //[^\n]*\n)*        CrashLog crashLog = new CrashLog\(", program);
         Assert.Contains("AppDomain.CurrentDomain.UnhandledException +=", program, StringComparison.Ordinal);
         Assert.Contains("TaskScheduler.UnobservedTaskException +=", program, StringComparison.Ordinal);
         Assert.Contains("e.SetObserved();", program, StringComparison.Ordinal);
@@ -2535,7 +2734,7 @@ public sealed class DesktopSourceTests
         Assert.Equal([ProgramFile, RealNotifierFile], found);
         string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
         Assert.Contains(
-            "            notifier, ScreenCapture(folder), new " + RealUrlLauncher + "());",
+            "            notifier, ScreenCapture(folder), new " + RealUrlLauncher + "(), pdfRenderer);",
             program,
             StringComparison.Ordinal);
 
@@ -2547,6 +2746,31 @@ public sealed class DesktopSourceTests
         Assert.True(
             program.IndexOf("new " + RealNotifier + "(", StringComparison.Ordinal)
                 < program.IndexOf("GraphData StartData(", StringComparison.Ordinal));
+    }
+
+    // #339: the real PDF renderers are named only by themselves and Program.cs, which makes one per app run outside
+    // StartData; no test holds their names. Both turn page scripts off.
+    [Theory]
+    [InlineData(RealMacPdf, RealMacPdfFile, "setAllowsContentJavaScript:\"), false);")]
+    [InlineData(RealWindowsPdf, RealWindowsPdfFile, "(settings, 0)); // put_IsScriptEnabled")]
+    public void Sources_NameThePdfRenderersOnlyInThemselvesAndProgram(string renderer, string file, string scriptsOff)
+    {
+        string root = RepoFiles.Root();
+        List<string> found = RepoFiles.Sources(root, RepoFiles.DesktopFolder, ".cs", ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(renderer, StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(new[] { ProgramFile, file }.Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(
+            RepoFiles.Sources(root, "tests/Context.Desktop.Tests", ".cs"),
+            f => File.ReadAllText(Path.Combine(root, f)).Contains(renderer, StringComparison.Ordinal));
+
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile));
+        Assert.Single(Regex.Matches(program, "new " + renderer + @"\("));
+        Assert.Single(Regex.Matches(program, @"= PdfRenderer\(\(\) => window\);"));
+        Assert.True(
+            program.IndexOf("= PdfRenderer(", StringComparison.Ordinal)
+                < program.IndexOf("GraphData StartData(", StringComparison.Ordinal));
+        Assert.Contains(scriptsOff, File.ReadAllText(Path.Combine(root, file)), StringComparison.Ordinal);
     }
 
     // 945 AC-10: the notifier kills a hung helper with its tree and never blocks on its wait; NotifyLog writes only
@@ -2834,7 +3058,7 @@ public sealed class DesktopSourceTests
             {
                 RealHotkeyFile, RealMacStoreFile, RealOutlookFile, RealSessionWatcherFile, RealMacProStoreFile,
                 RealWindowsProStoreFile, JournalFile, RealDockIconFile, WindowFrameFile, RealWindowsFrontFile,
-                RegularFileFile,
+                RegularFileFile, RealMacPdfFile, RealWindowsPdfFile, MacAppBundleFile, MacAppQuitFile,
             }.Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
 
@@ -2846,6 +3070,26 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             Regex.Matches(regular, @"\bextern\b").Count,
             Regex.Matches(regular, @"\[DllImport\(""libc"", EntryPoint = ""[\w$]+"", SetLastError = true\)\]\s*private static extern").Count);
+
+        // 1066: the bundle check calls only libc's access, which changes nothing.
+        string bundle = File.ReadAllText(Path.Combine(root, MacAppBundleFile));
+        Assert.Single(Regex.Matches(bundle, @"\bextern\b"));
+        Assert.Contains("[DllImport(\"libc\", EntryPoint = \"access\", SetLastError = true)]", bundle, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\b(File|Directory)\.", bundle);
+
+        // 1066: the quit observer calls only the Objective-C runtime and libc's alarm, and asks AppKit only for the
+        // notification; it can't quit or restart the app.
+        string quit = File.ReadAllText(Path.Combine(root, MacAppQuitFile));
+        Assert.Equal(
+            ["alarm", "class_addMethod", "objc_allocateClassPair", "objc_getClass", "objc_msgSend", "objc_registerClassPair", "sel_registerName"],
+            Regex.Matches(quit, @"EntryPoint = ""(\w+)""").Select(match => match.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Regex.Matches(quit, @"\bextern\b").Count,
+            Regex.Matches(quit, @"\[DllImport\((?:ObjC|""libc""), EntryPoint = ""\w+""\)\]\s*(?:\[return: [^\]]+\]\s*)?private static extern").Count);
+        Assert.Contains("private const string ObjC = \"/usr/lib/libobjc.A.dylib\";", quit, StringComparison.Ordinal);
+        Assert.Equal(
+            ["addObserver:selector:name:object:", "contextWillTerminate:", "defaultCenter", "new", "stringWithUTF8String:"],
+            Regex.Matches(quit, @"RegisterSelector\(""([^""]+)""\)").Select(match => match.Groups[1].Value).Order(StringComparer.Ordinal));
 
         // 518: the front window calls only user32's restore, raise, flash and foreground-grant entry points.
         string front = File.ReadAllText(Path.Combine(root, RealWindowsFrontFile));
@@ -2866,6 +3110,23 @@ public sealed class DesktopSourceTests
             Regex.Matches(dock, @"\bextern\b").Count,
             Regex.Matches(dock, @"\[DllImport\(ObjC, EntryPoint = ""\w+""\)\]\s*private static extern").Count);
         Assert.Contains("private const string ObjC = \"/usr/lib/libobjc.A.dylib\";", dock, StringComparison.Ordinal);
+
+        // #339: the macOS PDF renderer calls only the Objective-C runtime, the Windows one only WebView2's loader.
+        string macPdf = File.ReadAllText(Path.Combine(root, RealMacPdfFile));
+        Assert.Equal(
+            ["class_addMethod", "objc_allocateClassPair", "objc_getClass", "objc_msgSend", "objc_registerClassPair", "sel_registerName"],
+            Regex.Matches(macPdf, @"EntryPoint = ""(\w+)""").Select(match => match.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Regex.Matches(macPdf, @"\bextern\b").Count,
+            Regex.Matches(macPdf, @"\[DllImport\(ObjC, EntryPoint = ""\w+""\)\]\s*(?:\[return: [^\]]+\]\s*)?private static extern").Count);
+        Assert.Contains("private const string ObjC = \"/usr/lib/libobjc.A.dylib\";", macPdf, StringComparison.Ordinal);
+        string windowsPdf = File.ReadAllText(Path.Combine(root, RealWindowsPdfFile));
+        Assert.Single(Regex.Matches(windowsPdf, @"\bextern\b"));
+        Assert.Contains(
+            "[DllImport(\"WebView2Loader.dll\", EntryPoint = \"CreateCoreWebView2EnvironmentWithOptions\", ExactSpelling = true)]",
+            windowsPdf,
+            StringComparison.Ordinal);
+
         // 836: the window frame reads only the window's rects and DPI, and asks AppKit one class method.
         string frame = File.ReadAllText(Path.Combine(root, WindowFrameFile));
         Assert.Equal(
@@ -3673,6 +3934,71 @@ public sealed class DesktopSourceTests
         Assert.Contains("\"/_apis/wit/workitems/\"", lookup, StringComparison.Ordinal);
     }
 
+    // 1087 AC-17: one file names Anthropic's package, one file sends through the layer and writes the AI key and setting,
+    // and the command line and its MCP server name neither. Program.cs gives the layer its own key store item, its own
+    // guarded handler, the 2-minute timeout and the AI log.
+    [Fact]
+    public void Ai_OneClientFile_SendsAndWritesOnlyInDesktopActions()
+    {
+        string root = RepoFiles.Root();
+        List<string> sources = Directory.GetDirectories(Path.Combine(root, "src"))
+            .SelectMany(d => RepoFiles.Sources(root, Path.GetRelativePath(root, d), ".cs", ".razor"))
+            .ToList();
+        string[] Naming(string pattern) =>
+            sources.Where(f => Regex.IsMatch(Read(root, f), pattern)).Order(StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(["src/Context.Core/ClaudeClient.cs"], Naming(@"\busing (static )?(\w+ = )?Anthropic\b|\bAnthropic\.\w|\bAnthropicClient\b"));
+        Assert.Equal(["src/Context.Core/AiRequests.cs"], Naming(@"\bnew ClaudeClient\("));
+        Assert.Equal(["src/Context.Desktop/Program.cs"], Naming(@"\bnew AiRequests\("));
+        Assert.Equal(["src/Context.Desktop/DesktopActions.cs"], Naming(@"\.SaveAi(Enabled|Model|Budget|Prices)\("));
+        Assert.Equal(
+            ["src/Context.Desktop/DesktopActions.cs"],
+            Naming(@"\.SendAsync\(").Where(f => f.StartsWith("src/Context.Desktop/", StringComparison.Ordinal)));
+        Assert.Single(Regex.Matches(Read(root, "src/Context.Desktop/DesktopActions.cs"), @"\.SendAsync\("));
+        Assert.Equal(
+            ["src/Context.Desktop/DesktopActions.cs"],
+            Naming(@"\b(store|ClaudeKey|claudeKey)\??\.(Write|Delete)\("));
+        Assert.DoesNotMatch(@"\bkey\.(Write|Delete|WriteRefusal)\b", Read(root, "src/Context.Core/AiRequests.cs"));
+        Assert.DoesNotContain(
+            Naming(@"\b(AiRequests?|AiPreview|ClaudeClient|AiKeyNames|AiCosts|ReadAi|ReadAiCosts)\b"),
+            f => f.StartsWith("src/Context/", StringComparison.Ordinal));
+
+        string program = Read(root, ProgramFile);
+        Assert.Contains(
+            "ILicenceStore claudeKey = LicenceStore(AiKeyNames.MacService, AiKeyNames.WindowsTarget);", program, StringComparison.Ordinal);
+        Assert.Contains("using SocketsHttpHandler aiHttp = ClaudeClient.CreateHandler();", program, StringComparison.Ordinal);
+        Assert.Contains("AiLog aiLog = new AiLog(appFolder, () => DateTime.UtcNow);", program, StringComparison.Ordinal);
+        Assert.Contains(
+            "notes, new SettingsStore(folder), claudeKey, aiHttp, TimeSpan.FromMinutes(2), aiLog.Write,\n"
+                + "                    () => DateTime.UtcNow),",
+            program.ReplaceLineEndings("\n"),
+            StringComparison.Ordinal);
+        Assert.Contains("ClaudeKey = claudeKey,", program, StringComparison.Ordinal);
+    }
+
+    // 1094 AC-17: a request goes out in one place, after the budget check; one file has the cost log's path, and nothing
+    // there deletes, moves or rewrites it: the one file that is emptied is the held lock.
+    [Fact]
+    public void AiCosts_OneSendAfterTheCheck_LogOnlyGrows()
+    {
+        string root = RepoFiles.Root();
+        string requests = Read(root, "src/Context.Core/AiRequests.cs");
+        int reserve = requests.IndexOf("Task.Run(() => Reserve(preview))", StringComparison.Ordinal);
+        Match send = Assert.Single(Regex.Matches(requests, @"\bclient\s*\.SendAsync\("));
+        Assert.True(reserve >= 0 && reserve < send.Index);
+
+        List<string> sources = Directory.GetDirectories(Path.Combine(root, "src"))
+            .SelectMany(d => RepoFiles.Sources(root, Path.GetRelativePath(root, d), ".cs", ".razor"))
+            .ToList();
+        Assert.Equal(
+            ["src/Context.Core/AiCosts.cs"], sources.Where(f => Read(root, f).Contains("\"ai-costs.jsonl\"", StringComparison.Ordinal)));
+        Assert.DoesNotContain(
+            sources, f => f != "src/Context.Core/AiCosts.cs" && Regex.IsMatch(Read(root, f), @"\bAiCosts\.FileName\b"));
+        string costs = Read(root, "src/Context.Core/AiCosts.cs");
+        Assert.DoesNotMatch(@"\bFile\.|\bFileInfo\b|\.(Delete|Move|Rewrite|OpenNew)\(|FileMode\.(Create|Truncate)", costs);
+        Assert.All(Regex.Matches(costs, @"(\w+)\.SetLength\("), m => Assert.Equal("held", m.Groups[1].Value));
+    }
+
     private static string Read(string root, string file) =>
         File.ReadAllText(Path.Combine(root, file)).ReplaceLineEndings("\n");
 
@@ -3699,6 +4025,7 @@ public sealed class DesktopSourceTests
     // the import's total) and write an export copy are named only in DesktopActions.cs.
     [Theory]
     [InlineData("WritePlainCopy")]
+    [InlineData("WritePlainCopyBytes")]
     [InlineData("ReadImport")]
     [InlineData("ReadImportImage")]
     [InlineData("ResolveImportImagePath")]
@@ -4668,40 +4995,54 @@ public sealed class DesktopSourceTests
         }
     }
 
-    // 730 AC-4: a bullet item whose first block is a heading gets a bullet at the heading's size: one ::before rule per
-    // drawn heading size sets only font-size (so the base rule's em size and top, 0.75em less half the size, the centre
-    // of a 1.5 line, apply at the heading's size), and that heading has no top margin, so its first line starts at the
-    // item's top. The body keeps line-height 1.5 and the headings their sizes, which the centring relies on.
+    // 1069 AC-1, AC-2 (changes 730 AC-4): a bullet item whose first block is a heading has a plain item's bullet: no
+    // ul > li…::before rule but the base rule sets a size or left position, and one ::before rule per drawn heading size
+    // sets only top, 0.75 x the heading's font size (the middle of its 1.5 line) less half the bullet. That heading has
+    // no top margin, so its first line starts at the item's top. The body keeps line-height 1.5 and the headings their
+    // sizes, which the centring relies on.
     [Theory]
     [InlineData("editor/src/editor.css")]
     [InlineData("wwwroot/editor/editor.css")]
-    public void EditorCss_HeadingItemBullet_ScalesAndCentres(string file)
+    public void EditorCss_HeadingItemBullet_SameSizeAndCentred(string file)
     {
         List<(string Selector, string Body)> rules = CssRules(EditorFile(file)).ToList();
         string Rule(string selector) => Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(selector)).Body;
+        decimal Em(string value) => decimal.Parse(value.TrimEnd('m', 'e'), System.Globalization.CultureInfo.InvariantCulture);
+        const string BaseBullet = ".note-editor-body ul > li::before";
 
         string body = Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(".note-editor-body")
             && CssValue(r.Body, "line-height") is not null).Body;
         Assert.Equal("1.5", CssValue(body, "line-height"));
-        string bullet = Rule(".note-editor-body ul > li::before");
+        string bullet = Rule(BaseBullet);
         string size = CssValue(bullet, "width")!;
         Match half = Regex.Match(CssValue(bullet, "top") ?? "", @"^calc\(0\.75em - ([\d.]+)em\)$");
         Assert.True(half.Success, "top is not calc(0.75em - <half>em)");
-        Assert.Equal(
-            decimal.Parse(size.TrimEnd('m', 'e'), System.Globalization.CultureInfo.InvariantCulture),
-            2 * decimal.Parse(half.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+        decimal halfSize = Em(size) / 2;
+        Assert.Equal(halfSize, Em(half.Groups[1].Value));
+        Assert.Equal("0.4em", size);
+        Assert.Equal("-15px", CssValue(bullet, "left"));
+        Assert.Null(CssValue(bullet, "font-size"));
+
+        foreach ((string selector, string ruleBody) in rules.Where(r => SelectorsOf(r.Selector).Any(s =>
+            s.StartsWith(BaseBullet[..^"::before".Length], StringComparison.Ordinal)
+            && s.EndsWith("::before", StringComparison.Ordinal) && s != BaseBullet)))
+        {
+            foreach (string property in new[] { "font-size", "width", "height", "left" })
+            {
+                Assert.True(CssValue(ruleBody, property) is null, selector + " sets " + property);
+            }
+        }
 
         foreach ((string heading, string em) in new[] { ("h2.heading-level-1", "2em"), ("h2", "1.6em"), ("h3", "1.3em") })
         {
             string sized = Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(".note-editor-body " + heading)
                 && CssValue(r.Body, "font-size") is not null).Body;
             Assert.Equal(em, CssValue(sized, "font-size"));
-            string scaled = Rule(".note-editor-body ul > li:has(> div > " + heading + ":first-child)::before");
-            Assert.Equal(em, CssValue(scaled, "font-size"));
-            foreach (string property in new[] { "width", "height", "top" })
-            {
-                Assert.Null(CssValue(scaled, property));
-            }
+            string centred = Rule(".note-editor-body ul > li:has(> div > " + heading + ":first-child)::before");
+            Match top = Regex.Match(centred.Trim(), @"^top: calc\(([\d.]+)em - ([\d.]+)em\);$");
+            Assert.True(top.Success, heading + ": the rule is not just top: calc(<c>em - <half>em)");
+            Assert.Equal(0.75m * Em(em), Em(top.Groups[1].Value));
+            Assert.Equal(halfSize, Em(top.Groups[2].Value));
         }
 
         foreach (string heading in new[] { "h2", "h3" })
@@ -5371,6 +5712,18 @@ public sealed class DesktopSourceTests
         List<(string Selector, string Body)> rules = UnscopedRules(app);
         Assert.True(
             rules.FindIndex(r => r.Selector == ".overdue-label ~ .time") > rules.FindIndex(r => r.Selector == ".todo .time"));
+    }
+
+    // 1073 AC-3: the person page's Overdue label looks like the todo list's (Css_TodoRows_ThemeContrast and
+    // Css_Cream_Contrast check that colour in every theme) and never shrinks.
+    [Fact]
+    public void Css_PersonPanel_OverdueLabelLikeTodoList()
+    {
+        string app = AppCss();
+        string label = UnscopedRule(app, ".person-panel .overdue-label");
+        Assert.Contains("color: var(--accent-strong);", label, StringComparison.Ordinal);
+        Assert.Contains("flex: none;", label, StringComparison.Ordinal);
+        Assert.Equal(UnscopedRule(app, ".todo-meta .overdue-label"), label);
     }
 
     // 590 AC-3: the body is a column, the meta line one row that cuts its overflow, the checkbox on the first line.

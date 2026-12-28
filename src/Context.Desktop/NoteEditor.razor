@@ -326,10 +326,11 @@
     private string DisplayName => DesktopText.NoteName(Name);
 
     /// <summary>
-    /// The title text: only the page's own name (the part of <see cref="Name"/> after its last <c>/</c>), cleaned like
-    /// <see cref="DisplayName"/>. The breadcrumb above shows the ancestors, and the full name stays in the tooltip.
+    /// The title text: only the page's own name (the part of <see cref="Name"/> after its last <c>/</c>), for a meeting
+    /// note its title and date (<see cref="MeetingNote.ShownTitle"/>, job 1065), cleaned like <see cref="DisplayName"/>.
+    /// The breadcrumb above shows the ancestors, and the full name stays in the tooltip.
     /// </summary>
-    private string ShownTitle => DesktopText.NoteName(Name[(Name.LastIndexOf('/') + 1)..]);
+    private string ShownTitle => DesktopText.NoteName(MeetingNote.ShownTitle(Name));
 
     /// <summary>
     /// Job 697: the date shown under the title, from <see cref="Name"/> only: the day of a daily note (a top-level
@@ -579,6 +580,29 @@
     }
 
     /// <summary>
+    /// Job 1096: the note as opened and its whole current text, unsaved edits included, for reading only. Unlike
+    /// <see cref="PrepareSaveAsync"/> it also answers while a save runs, then with the editor's Markdown. <c>null</c> while
+    /// no note is open, for a sensitive note, or when the page is gone.
+    /// </summary>
+    internal async Task<SaveRequest?> CurrentTextAsync()
+    {
+        if (opened is not { } note || !mounted || disposed || Sensitive)
+        {
+            return null;
+        }
+
+        try
+        {
+            bool edited = saving || await Interop.IsDirtyAsync(host);
+            return new SaveRequest(note, edited ? await Interop.GetMarkdownAsync(host) : note.Text);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Job 691: removes the image node at <paramref name="pos"/> from the editor (an ordinary, unsaved edit) only while
     /// it is still the image <paramref name="src"/>. False when it changed, the editor isn't mounted or the page is gone.
     /// </summary>
@@ -592,6 +616,27 @@
         try
         {
             return await Interop.RemoveImageAsync(host, src, pos);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Job 1096: adds an AI summary's section (<see cref="AiSummary.SectionJson"/>) at the end of the note, an ordinary edit
+    /// that is saved like typed text. False for a sensitive note, when the editor isn't mounted or the page is gone.
+    /// </summary>
+    internal async Task<bool> AppendSummaryAsync(string json)
+    {
+        if (disposed || !mounted || Sensitive)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await Interop.AppendSummaryAsync(host, json);
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
@@ -1132,7 +1177,8 @@
     /// <summary>
     /// Moves the cursor to the first heading of the open note whose text matches <paramref name="heading"/>
     /// (<see cref="OutlineHeading.IndexOf"/>) and scrolls to it, keeping unsaved text; without such a heading, says so
-    /// in grey and stays where it is.
+    /// in grey and stays where it is. Job 1070: a meeting note's title line is hidden, so a heading that names it (its
+    /// date, or its title and date) scrolls to the top instead.
     /// </summary>
     internal async Task JumpToHeadingAsync(string heading)
     {
@@ -1144,6 +1190,12 @@
         try
         {
             int index = OutlineHeading.IndexOf(OutlineHeading.Parse(await Interop.HeadingsAsync(host)), heading);
+            if (index < 0 && MeetingNote.DayOf(Name) is not null && NoteTitleLine.Names(heading, Name))
+            {
+                await ScrollRegionAsync(0);
+                return;
+            }
+
             if (index < 0)
             {
                 ShowStatus($"{DisplayName} has no heading {DesktopText.OneLine(heading)}.", "grey");

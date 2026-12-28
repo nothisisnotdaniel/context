@@ -143,27 +143,13 @@ public sealed class NoteTodoActionsTests : IDisposable
         DesktopSnapshot snapshot = await data.RefreshAsync();
         NoteTodo todo = snapshot.NoteTodos.Single(t => t.Text.StartsWith("call", StringComparison.Ordinal));
 
-        ActionResult result = await data.Actions!.CompleteNoteTodo(todo, new Confirmation());
+        ActionResult result = await data.Actions!.CompleteNoteTodo(todo);
 
         Assert.Equal((ActionKind.Done, ActionReason.None, "call Anna { }"), (result.Kind, result.Reason, result.Text));
         Assert.Equal(
             Utf8("# Meeting\r\n- GDONE call Anna { } due:2026-11-20\r\n- GLATER other\r\n", bom: true), File.ReadAllBytes(PathOf("Meeting")));
         Assert.Equal(before, File.ReadAllBytes(Path.Combine(data.Root, ".history", "Meeting", Id + ".md")));
         Assert.Equal(["other"], data.State!.Snapshot!.NoteTodos.Select(t => t.Text).ToArray());
-    }
-
-    // AC-6: without a confirmation nothing is written.
-    [Fact]
-    public async Task CompleteNoteTodo_NotConfirmed_WritesNothing()
-    {
-        Write("Meeting", Utf8("- GLATER call Anna\n"));
-        NoteTodo todo = Assert.Single((await data.RefreshAsync()).NoteTodos);
-        SortedDictionary<string, string> files = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
-
-        ActionResult result = await data.Actions!.CompleteNoteTodo(todo, null);
-
-        AssertRefused(result, ActionKind.Refused, ActionReason.NotConfirmed, DesktopActions.NotConfirmedText);
-        Assert.Equal(files, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
     }
 
     // AC-7: an edited, moved or already ticked line is refused with the fixed text; the file bytes stay.
@@ -178,7 +164,7 @@ public sealed class NoteTodoActionsTests : IDisposable
         Write("Meeting", Utf8(now));
         SortedDictionary<string, string> files = FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName);
 
-        ActionResult result = await data.Actions!.CompleteNoteTodo(todo, new Confirmation());
+        ActionResult result = await data.Actions!.CompleteNoteTodo(todo);
 
         AssertRefused(
             result, ActionKind.Refused, ActionReason.Changed, "The todo's line in Meeting changed. Open the note and tick it there.");
@@ -193,7 +179,7 @@ public sealed class NoteTodoActionsTests : IDisposable
         NoteTodo todo = Assert.Single((await data.RefreshAsync()).NoteTodos);
         data.Actions!.BeforeWrite = () => File.WriteAllBytes(PathOf("Meeting"), Utf8("- GLATER call Anna now\n"));
 
-        ActionResult result = await data.Actions.CompleteNoteTodo(todo, new Confirmation());
+        ActionResult result = await data.Actions.CompleteNoteTodo(todo);
 
         Assert.Equal(ActionReason.Changed, result.Reason);
         Assert.Equal(Utf8("- GLATER call Anna now\n"), File.ReadAllBytes(PathOf("Meeting")));
@@ -208,7 +194,7 @@ public sealed class NoteTodoActionsTests : IDisposable
         NoteTodo todo = Assert.Single((await data.RefreshAsync()).NoteTodos);
         File.Delete(PathOf("Meeting"));
 
-        ActionResult result = await data.Actions!.CompleteNoteTodo(todo, new Confirmation());
+        ActionResult result = await data.Actions!.CompleteNoteTodo(todo);
 
         AssertRefused(result, ActionKind.Refused, ActionReason.Missing, "Meeting no longer exists. Nothing was done.");
         Assert.False(File.Exists(PathOf("Meeting")));
@@ -230,7 +216,7 @@ public sealed class NoteTodoActionsTests : IDisposable
         File.SetUnixFileMode(data.Root, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         try
         {
-            ActionResult result = await data.Actions!.CompleteNoteTodo(todo, new Confirmation());
+            ActionResult result = await data.Actions!.CompleteNoteTodo(todo);
 
             AssertRefused(result, ActionKind.Failed, ActionReason.WriteFailed, "Can't write Meeting.");
         }
@@ -297,7 +283,7 @@ public sealed class NoteTodoActionsTests : IDisposable
 
         DesktopSnapshot snapshot = await data.RefreshAsync();
         NoteTodo todo = Assert.Single(snapshot.NoteTodos);
-        ActionResult result = await data.Actions!.CompleteNoteTodo(todo, new Confirmation());
+        ActionResult result = await data.Actions!.CompleteNoteTodo(todo);
 
         Assert.Equal("Meeting", todo.Note);
         Assert.Equal(ActionKind.Done, result.Kind);

@@ -141,7 +141,15 @@ Refused and never removes the link; with a link stored or unreadable and no conf
 and Enter does nothing) and `Remove link` (`DesktopActions.RemoveCalendarLink(Confirmation)`); both go through
 `CalendarLinkView.Run`, delete the cached calendar copy and answer with fixed texts and the mask only. The refused
 and failed save texts (`CalendarLinkInvalidText`, `CalendarLinkNotSavedText`) end with `Type the link again.`, and
-after either the next render moves the focus back to the empty field (`LinkFieldReference`). *Graphs* (job 666,
+after either the next render moves the focus back to the empty field (`LinkFieldReference`). *Meeting notes* (job 1070, after *On this
+day*) shows a grey hint and `Check headings` (`button.meeting-headings-check`); only that button reads notes.
+`DesktopActions.PreviewMeetingHeadings` counts, and a `ConfirmDialog` asks `Change the heading of <n> meeting notes to
+title and date?` (plus `Links in <m> notes are updated too.`), or the section says `No meeting note headings to
+change.`. `Change` calls `ChangeMeetingHeadings(names, Confirmation)`; `p.meeting-headings-result` shows the result and
+one red `p.meeting-headings-skipped` line names each skipped note. Before the check and again before the change
+`Main.HeadingsHeld` saves the unsaved text of both panes (a failed save: red `Save <name> first.`, nothing changed);
+afterwards `Main.HeadingsChanged` reads each open, clean plain note again. See **Old headings** in
+[desktop-editing.md](desktop-editing.md). *Graphs* (job 666,
 after *Repository folders*, see [graphs.md](graphs.md)) shows grey `Loading…` in `p.graph-state` until `DesktopState.GraphList()` has loaded (red
 `Can't read graphs.json.` when it can't be read), then `ul.graph-list` with one `li.graph-row` per graph (`default`
 first): `span.graph-name`, `span.graph-folder.cut` (cut by CSS, full path in `title`), `open` (`span.graph-open`) on the
@@ -153,7 +161,9 @@ folder red `Choose the graph's folder first.`), then the grey hint `p.graph-hint
 and no one else may open it (on macOS and Linux: chmod 700).`. Each result is a status line (accent when done, red with the fixed
 refusal text otherwise); a done add empties the field and the chosen folder. `Remove` calls `UnregisterGraph` (`Removed
 graph <name>. Its folder was not touched.`). `Switch and close` calls `SwitchGraph` (`Context opens graph <name> next
-time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. *Sensitive notes* shows `DesktopState.SensitiveKey()`
+time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. *Backup* (job 1079, after *Graphs*) writes the open
+graph as one ZIP into a chosen folder, and `Restore from backup` (job 1088) unpacks one into a new graph, which then
+shows in *Graphs*; see [backup.md](backup.md). *Sensitive notes* shows `DesktopState.SensitiveKey()`
 (`SensitiveKeyView`: `Unsupported`, `NotSetUp`, `Unreadable` or `Shown` with `KeyDetails`): rows `Name`,
 `Thumbprint` (whole, selectable) and `Expires` (`yyyy-MM-dd` in UTC or `Does not expire`); it never calls
 `Agree` and creates no key. Both reads run off the UI thread and never throw.
@@ -222,12 +232,13 @@ todos, tied ones included, and `- GLATER`/`- GNOW` note lines; never `- LATER`/`
 in their date group). Rows are built like `TodoPanel`'s (checkbox, `span.date` class, time, repeat, text with mention
 buttons to `OnPerson`); a note todo has `button.todo-note` (`OnOpen`, Main's `RequestOpen`), a tied todo
 `button.todo-meeting` (`OnMeeting((Title, Day))`, Main's `OpenAppointment`) plus grey `Meeting cancelled or moved` for
-an id in `MeetingHints`. Ticking asks the same `Mark this todo done?` dialog and shows the same status-bar texts as
-`TodoPanel`; grey `No open todos. Add one in the todo list or type - GLATER in a note.` only when both lists are empty and
-readable, red `Can't read todos.json` / `Can't read the note todos.` otherwise. The sidebar `TodoPanel` stays as it is.
+an id in `MeetingHints`. Ticking works as in `TodoPanel`, with the same status-bar texts and Undo; grey
+`No open todos. Add one in the todo list or type - GLATER in a note.` only when both lists are empty and readable,
+red `Can't read todos.json` / `Can't read the note todos.` otherwise. The sidebar `TodoPanel` stays as it is.
 Job 590: the rows are two lines as in `TodoPanel` (docs/desktop.md): the text, then the grey `span.todo-meta` with
 `Overdue`, date, time, repeat, `button.todo-meeting` and hint or `button.todo-note`. The group `h3`s, a meeting's
-`Todos` and the sidebar's `Waiting for` share one small grey label rule.
+`Todos` and the sidebar's `Waiting for` share one small grey label rule. Job 1089: a click on a row's text or Enter on
+its checkbox opens the todo's details (docs/desktop.md).
 
 ## Tags and links
 
@@ -253,7 +264,9 @@ keep their size (`.panel-bar h2` `min-width: 0`, the bar's buttons `flex: none`)
 `DesktopState.Person(name)` (`PersonView.Build`): `Mentioned in` note buttons (through `RequestOpen`) and
 `Appointments` (date, time text, one-line title and location), then (job 159) `Open todos` and `Done todos`, between them (job 487)
 `Todos in notes` (`ul.person-todos.note-todos`, `li.person-todo.note-todo`: date only when dated, text with
-`button.mention` calling `OnPerson` → `Main.OpenMention`, `button.todo-note` opening the note, no checkbox); grey
+`button.mention` calling `OnPerson` → `Main.OpenMention`, `button.todo-note` opening the note, no checkbox); in
+`Waiting for`, `Open todos` and `Todos in notes` a row dated before `Snapshot.Today` shows `span.overdue-label`
+`Overdue` (the todo list's word and `--accent-strong`) before its date, `Done todos` never (job 1073); grey
 `No notes, appointments or todos mention <name>.`, red `Can't read the mentions.`, red `Can't read the todos.`; above all rows (once loaded, in every state) one red `p.alias-clash` (`role="status"`) line per
 `PersonView.AliasClashes` entry; it follows the same read-only, `indexGate`, reload and stale-result rules. A
 mention chip calls `OnPerson`; `Main` (asking first when dirty) calls `DesktopActions.OpenPerson` and opens the
@@ -327,8 +340,8 @@ heading `Decisions` (with a tag `Decisions: #tag`) and the icon-only `Close` x o
 (`DecisionsView.Build` under `indexGate`, never throws): per decision a grey `span.date`, `span.decision-number`
 (a button `Decision 1234`, or `Decision ab12-1234` for another prefix or a clash alias, that opens the note at the
 decision through `OnOpenDecision`, or grey `unnumbered`), a
-`note-button` with the note's title (last segment, through `NoteName`; full name in `title`; opens at the top
-through `OnOpen`), grey `span.people` (only with people), `span.text` with the headline in a button (jumps like the
+`note-button` with the note's title (`MeetingNote.ShownTitle`, through `NoteName`; full name in `title`; opens at the
+top through `OnOpen`), grey `span.people` (only with people), `span.text` with the headline in a button (jumps like the
 number; an unnumbered row opens the note at the top) and `button.decision-expand` (`aria-expanded`, `Show full
 text` / `Hide full text`) that shows `p.decision-full` (each line through `OneLine`, `white-space: pre-wrap`); job
 349: `button.decision-copy` (`Copy`, `aria-label` `Copy reference to Decision <label>`) copies `#!d<label>` through
@@ -526,11 +539,34 @@ never shared: locked or open it is Refused/`Locked` with `<name> is sensitive. M
 adds `.html`. The More actions menu of a plain note has `Share` (a sensitive note has no item; `/share` shows the
 sensitive text in red without a dialog): no note open: red `Open a note first.`; a dirty editor: `Save <name>
 first.`; else `ShareDialog` (wraps `ConfirmDialog` through its `ChildContent`; the `Confirmation` it makes is not
-passed on, `OnChoose` carries only whether to leave out `#private` lines): the checkbox `Leave out lines tagged
-#private` (checked), `Choose file…` / `Cancel`, Esc cancels. Choose file calls `SaveShareFile("<leaf>.html")`; a cancelled
-save dialog shows nothing, else `ShareNote`'s text in the main status line (accent Done, red otherwise).
-Rules (`DesktopSourceTests`): `WritePlainCopy`, `ReadImport`, `ReadImportImage`, `ResolveImportImagePath` and
-`MaxImportTotalBytes` are named in `Context.Desktop` only in `DesktopActions.cs`, and no `.razor` file matches `\b(File|Directory|Path)\.`.
+passed on, `OnChoose` carries a `Choice`: the format and whether to leave out `#private` lines): `Share <name>?`,
+the format buttons `HTML page` (pressed) and `PDF` (only when `DesktopActions.CanSharePdf`), the checkbox
+`Leave out lines tagged #private` (checked), `Choose file…` / `Cancel`, Esc cancels. Choose file calls
+`SaveShareFile("<shown title>.html")`; a cancelled save dialog shows nothing, else `ShareNote`'s text in the main status
+line (accent Done, red otherwise). Job 1065: the page's `<title>` is the note's shown title (`MeetingNote.ShownTitle`),
+and a meeting note's title line is written as `# <title> <date>` in the copy (`NoteTitleLine.WithShownTitle`), an old
+`# <date>` too; the note file stays as it is.
+
+**As PDF (#339):** Choose file calls `IFileDialog.SavePdfFile("<shown title>.pdf")` (adds `.pdf`), then
+`DesktopActions.SharePdf(name, path, leaveOutPrivate)`: the checks, texts and page of `ShareNote` (`BuildShare`), then
+`NoteHtml.ForPdf(html)`, the renderer and `NoteStore.WritePlainCopyBytes` (a temp file next to the target, then a move
+that never overwrites). It says `Shared <name> as PDF: <path>` with the same ending for left-out images, or in red
+`Can't make a PDF of <name>.` when the renderer fails or gives no `%PDF-`. It runs outside the one-at-a-time gate, as a
+render may take up to 60 s: never refused as Busy, and `Main` stays usable meanwhile; it never refreshes.
+`ForPdf` adds one fixed print `<style>` before `</head>`; the shared HTML page does not change. A heading stays with
+what follows it, headings and images are not split, and an image is at most 190 mm high. WebKit ignores
+`break-after: avoid`, so headings also reserve room through `::after`, and a heading right before an image shares an
+inline-block line group with it; check page breaks in a real PDF after any change to that style. It also asks for the
+grey behind code, which WebKit leaves out of prints by default.
+`IPdfRenderer` (`Available`, `Render(html)`) has three implementations, picked once per app run in `Program.cs`:
+`MacPdfRenderer` (a hidden `WKWebView` and its print operation, Objective-C runtime calls), `WindowsPdfRenderer` (a
+hidden WebView2 controller and `PrintToPdf`, COM calls by vtable slot) and `UnsupportedPdfRenderer` (Linux: no PDF
+button). Both real ones use a web view of their own with page scripts off, A4 with 56 pt margins, never block the
+window's thread, and keep work files only in a new `context-pdf-<guid>` folder under the system temp folder, removed on
+success and failure. No test names them (tests use `FakePdfRenderer`).
+Rules (`DesktopSourceTests`): `WritePlainCopy`, `WritePlainCopyBytes`, `ReadImport`, `ReadImportImage`,
+`ResolveImportImagePath` and `MaxImportTotalBytes` are named in `Context.Desktop` only in `DesktopActions.cs`, and no
+`.razor` file matches `\b(File|Directory|Path)\.`.
 
 ## Sidebar icon strip
 
@@ -542,11 +578,12 @@ sidebar is expanded or collapsed: the left toggle, then `ActivityStrip.razor` wi
 stacked vertically as 42px rounded-square buttons (`border-radius: 8px`; the 24px sidebar toggles use `6px`) with 26px icons and a `2px solid var(--accent-strong)` focus ring. The strip column is 56px wide, the left toggle logo 30px. Only while
 the left sidebar is collapsed (`Collapsed`), `ul.strip-pinned` (`aria-label="Pinned notes"`) follows with one
 `button.strip-pin` per pinned row (`PinnedRows.Select`, the same rows as `NotesPanel`'s pinned list): `title` and
-`aria-label` the shown title (`DesktopText.NoteName`, ` (locked)` for a sensitive note), the visible text its first
-text element upper-cased, `aria-current="page"` for the open note; a click opens the note through `OnOpen`
-(`Main.RequestOpen`) and the sidebar stays collapsed. While expanded the pinned notes show only in the panel. Search
-moved to the top bar in job 218 (`NotesPanel.OnSearch` stays for saved searches). `NotesPanel` has no bar, no logo
-and no visible "Notes" heading; the list `ul.note-list.recent-notes` carries `aria-label="Recent notes"` (job 240).
+`aria-label` the shown title (`MeetingNote.ShownTitle` through `DesktopText.NoteName`, ` (locked)` for a sensitive
+note), the visible text its first text element upper-cased, `aria-current="page"` for the open note; a click opens the
+note through `OnOpen` (`Main.RequestOpen`) and the sidebar stays collapsed. While expanded the pinned notes show only in
+the panel. Search moved to the top bar in job 218 (`NotesPanel.OnSearch` stays for saved searches). `NotesPanel` has no
+bar, no logo and no visible "Notes" heading; the list `ul.note-list.recent-notes` carries `aria-label="Recent notes"`
+(job 240).
 Above the list, `nav.saved-searches` (job 207, `aria-label="Saved searches"`, only with entries; `DesktopSnapshot.SavedSearches`) has per entry `button.saved-search` (name through `OneLine`, cut, `title` the query; `OnSearch(query)`) and `button.saved-search-remove` (`×`, `aria-label`/`title` `Remove <name>`; `Actions.RemoveSavedSearch`, result in grey/red `p.saved-search-result`); `SavedSearchesUnreadable` shows red `Can't read saved searches.` instead. Job 696: each section with something to show (Saved searches, Pinned, and Recent whenever there are notes; `No notes yet` has none) starts with `h2.section-head`, the small grey h2 label, whose only child is `button.section-fold` (`type="button"`, the label after an `aria-hidden` chevron svg that CSS turns while folded, `aria-expanded`, `aria-controls` its body: `ul#sidebar-saved-searches`, `ul#sidebar-pinned`, or `div#sidebar-recent` holding the list or `p.recent-empty`). A click (or Enter/Space on the native button) toggles that body's `hidden` (it stays mounted, so the strip's pinned icons don't change) and saves the full folded set through `Actions.SetSidebarFolds`; a toggle made while a save runs is saved right after it. A new `NotesPanel` reads `State.SidebarFolds()` once in `OnInitializedAsync`; until then every section is open, and a toggle made before it loads wins. Each `button.saved-search` and note `button.name` starts with one decorative `svg.row-icon` (`aria-hidden`, `focusable="false"`, `currentColor`, no title or id: a magnifier, a page, or a lock for a sensitive note), then the label in `span.row-label` (cut with an ellipsis); the rows are `display: flex` with the icon in `--grey`. **Placeholders:** a box's placeholder says only what it is for (`New todo`, `Capture to inbox`), never a `Return to …` hint; Return still submits and there are no submit buttons.
 
 ## Tidy layout
@@ -569,6 +606,20 @@ calendar's backdrop 4, the crash hint 5 and the dialog backdrop 10), so its popo
 height is `--top-bar-height` (36px, set once on `.layout`, `box-sizing: border-box`). The main card pads 12px at
 its top, the editor bar sticks at `top: 0` and `scroll-padding-top` is `--editor-bar-height`, so jump targets land
 below the editor bar.
+
+**The window never scrolls (job 1076):** `html, body` set `overflow: hidden` and `overscroll-behavior: none`, so the
+window's content neither scrolls nor bounces; each panel (the main region, the sidebars, the icon strip, a recovery
+status bar, a dialog's list) scrolls by itself when its content is longer than its space. An absolutely positioned
+element in a scrolling panel needs a positioned ancestor inside that panel, else it is placed from the document and
+makes it taller than the window: `.current-region` is `position: relative` for that (the panels' `.visually-hidden`
+lines). `.note-editor` is `position: relative` too, because the editor's pickers subtract their `offsetParent`'s box
+but not its scroll, so that box has to scroll with the note. Neither gets a `z-index`, so the top bar's popovers stay
+above them. The middle region cuts off what is past its side edges, so the three pickers (decision, todo move, note
+link) stay inside it: `view.js`'s `placePicker` limits their width to the region's and takes their `left` from
+`pickerLeft` (`region.js`), the caret's place or as far left of it as the picker needs. A popover of the top bar needs
+a height limit of its own, because nothing below the window's edge can be scrolled to: `.page-menu` (More actions) and
+`ul.search-pop-hits` end above the status bar in the smallest window (480x360, also with the Windows caption height)
+and scroll by themselves.
 
 **Windows title bar (job 583):** on Windows the page reaches into the title bar and only the system's caption
 buttons (minimise, maximise, close) stay, in Windows' tall title bar (48 DIPs) so their middle lines up with the
@@ -657,6 +708,8 @@ itself stays as it is and a shown page closes). At start `Program.cs` calls `Des
 ensures today's note like `OpenDailyNote()` and offers it through `DesktopState.OfferStartNote(name)` (a failure
 offers nothing); `Main` takes it (`TakeStartNote`) in `OnInitialized` and after every `State.Changed` once a snapshot
 exists, and opens it only while no note is open and no page, dialog or edit field is shown, else drops it.
+At the first start of a new release the newest changelog note is offered instead of today's note (job 1062, see
+[changelog-notes.md](changelog-notes.md)).
 `PickDay(DateOnly)` (job 212) works like `/today` for that day: it opens the day's daily note (`yyyy-MM-dd`) in the
 page editor through `Actions.OpenDailyNote(day)` (`DailyNote.Ensure` with `DailyNote.Compose` for that day; the
 no-argument `OpenDailyNote()`/`DailyNoteName()` use the local clock's day), the `running` gate and `ShowDaily`
@@ -711,8 +764,10 @@ Rename/New subpage/Move form) and `EventCallback<string> OnPageAction`. `PageAct
 public record (a parameter type must be public); its id is the item's class, `checked` non-null makes a
 `menuitemcheckbox` with `aria-checked`. `Main.PageActionsFor(snapshot)` builds the list: none while a page
 (Triage, People, Tags, Settings, Appointment) is shown and with no note open; `end-day` then `standup` first on today's daily note (`DailyNote.NameFor(Snapshot.Today)`); for a plain note `rename`,
-`delete`, `history`, `new-subpage`, `move`, `open-external`, `export`, `share`, `mark-sensitive` (when supported); for a
-sensitive note `rename`, `delete`, `history`, `make-plain`, `lock`. `Main.RunPageAction(id)` (the bound handler)
+`delete`, `history`, `clean-escapes`, `pin`, `focus`, `summarize` (job 1096, see [ai.md](ai.md)), `suggest-todos` (job 1101,
+see there too), `new-subpage`, `move`, `outline-note` (on an outline note or an empty prose note), `open-external`, `export`, `share`, `mark-sensitive` (when
+supported); for a sensitive note `rename`, `delete`, `history`, `clean-escapes`, `pin`, `focus`, `summarize`, `suggest-todos`,
+`make-plain`, `lock`. `Main.RunPageAction(id)` (the bound handler)
 runs the chosen one. Keys in the menu (default prevented): opening focuses the first item, ArrowDown/ArrowUp
 move and wrap, Return or Space runs the focused item, Esc or Tab closes the menu and focuses the … button.
 

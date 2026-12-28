@@ -70,8 +70,8 @@ internal sealed record Decision
     /// <summary>The decision's number, or <c>null</c> for a bare marker not yet numbered by a desktop save.</summary>
     public int? Number { get; }
 
-    /// <summary>The note's title: the last segment of <see cref="Note"/> (raw).</summary>
-    public string Title => Note.LastIndexOf('/') is int slash and >= 0 ? Note[(slash + 1)..] : Note;
+    /// <summary>The note's shown title (<see cref="MeetingNote.ShownTitle"/> of <see cref="Note"/>; raw).</summary>
+    public string Title => MeetingNote.ShownTitle(Note);
 
     /// <summary>The note title's leading date, else the note's last write time as a day in the zone.</summary>
     public DateOnly Date { get; }

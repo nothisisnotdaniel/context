@@ -21,7 +21,8 @@
 
   <ItemGroup>
     <PackageReference Include="Photino.Blazor" Version="4.0.13" />
-    <!-- Installer and updater for the Windows build; the version equals the vpk tool version in release.yml. -->
+    <!-- Installer and updater for the Windows build, updater for the macOS builds; the version equals the vpk tool
+         version in release.yml. -->
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
@@ -74,6 +75,28 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+  </ItemGroup>
+
+  <!-- Job 1062: what a release changed (ShippedChangelog.cs). The changelog is embedded once the repo has one. $(Version)
+       is empty here unless it was passed (release.yml's -p:Version): the SDK sets its 1.0.0 only after this file, so a
+       plain build or dotnet run carries no ReleaseVersion. -->
+  <PropertyGroup>
+    <ReleaseVersion>$(Version)</ReleaseVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="ReleaseVersion" Value="$(ReleaseVersion)" Condition="'$(ReleaseVersion)' != ''" />
+    <EmbeddedResource Include="..\..\CHANGELOG.md" LogicalName="CHANGELOG.md" Condition="Exists('..\..\CHANGELOG.md')" />
+  </ItemGroup>
+
+  <!-- Job 1066: a test build that updates from a local folder instead of the GitHub releases, only with the property
+       ContextTestUpdateFeed: -p:ContextTestUpdateFeed=<folder>, or an environment variable of that name, which MSBuild
+       reads as a property. Empty by default, and release.yml never sets it: a normal build has no code for another
+       feed. -->
+  <PropertyGroup Condition="'$(ContextTestUpdateFeed)' != ''">
+    <DefineConstants>$(DefineConstants);CONTEXT_TEST_UPDATE_FEED</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ContextTestUpdateFeed)' != ''">
+    <AssemblyMetadata Include="ContextTestUpdateFeed" Value="$(ContextTestUpdateFeed)" />
   </ItemGroup>
 
   <ItemGroup>

@@ -267,6 +267,13 @@ internal sealed class EditorInterop
     public ValueTask<bool> RemoveImageAsync(ElementReference element, string src, int pos) =>
         js.InvokeAsync<bool>("ContextEditor.removeImage", element, src, pos);
 
+    /// <summary>
+    /// Job 1096: adds the summary section of <paramref name="json"/> (<see cref="AiSummary.SectionJson"/>) at the end of the
+    /// text as one undo step; <c>false</c> when there is no editor (nothing changed).
+    /// </summary>
+    public ValueTask<bool> AppendSummaryAsync(ElementReference element, string json) =>
+        js.InvokeAsync<bool>("ContextEditor.appendSummary", element, json);
+
     /// <summary>The editor's text as Markdown.</summary>
     public ValueTask<string> GetMarkdownAsync(ElementReference element) =>
         js.InvokeAsync<string>("ContextEditor.getMarkdown", element);

@@ -1,7 +1,7 @@
 // The bundle's entry: everything the page and the tests use hangs off globalThis.ContextEditor.
 import { roundTrip, isLossless, renamedLinkMarkdown, inlineNodes, docJson, lowerInvariant, webHref, mailHref, splitTitle, outline, attributeRows, editAttributes, attributeSplit, isOutlineBody, oldEscapeCleanupJson, escapesReadDocJson, MaxEscapeChecks } from "./markdown.js";
 import { chipDom, headingDom } from "./schema.js";
-import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, changedCodeBlocksSpliceJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, scrollToLine, lineBlockText, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, setWorkItemHover, setWorkItemTip, workItemDecorationsJson, workItemMetaJson, isDrawingSrc, imageViewTest, imageKeyJson, removedImageJson, removeImage, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves, chipKeyJson, clickedChipJson, escapeStoppedJson, inlineCodeCopiesJson, inlineCodeTabJson, selectedText, selectedTextFor, tablePreviewJson, tableKeyJson, tableWidgetTest, noteLinkTargetsJson, noteLinkPickJson } from "./view.js";
+import { opensChip, typedBlock, typedMarkdown, commandMarkdown, keySequenceMarkdown, typedAtMarkdown, typedAtJson, clickedLinkJson, linkDomJson, toggledMarkdown, carriedMarkdown, cycledMarkdown, taskClassesJson, changedCodeBlocksJson, changedCodeBlocksSpliceJson, copyText, copyToClipboard, toggleInlineCodeIn, toggleCodeBlockIn, mount, getMarkdown, isDirty, markClean, markCleanIf, destroy, focus, insertAttachment, headings, scrollToHeading, scrollToLine, lineBlockText, attributes, setAttributes, setLinkTitle, applyDecisionEdits, decisionReferencesIn, setDecisionTitles, setDecisionPrefixes, scrollToDecision, decisionEditsMarkdown, decisionRefsJson, setGlossary, glossaryDecorationsJson, glossaryMetaJson, setWorkItemHover, setWorkItemTip, workItemDecorationsJson, workItemMetaJson, isDrawingSrc, imageViewTest, imageKeyJson, removedImageJson, removeImage, appendSummary, appendedSummaryJson, EditorBarMargin, outlineKeySequenceMarkdown, outlinePastedMarkdown, openedJson, collapseJson, listItemViewTest, todoMoveJson, applyTodoMoves, chipKeyJson, clickedChipJson, escapeStoppedJson, inlineCodeCopiesJson, inlineCodeTabJson, selectedText, selectedTextFor, tablePreviewJson, tableKeyJson, tableWidgetTest, noteLinkTargetsJson, noteLinkPickJson } from "./view.js";
 import { tableRows } from "./table.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText } from "./todomove.js";
 import { glossaryMatches } from "./glossary.js";
@@ -11,7 +11,7 @@ import { isMermaidFence, mermaidResultJson, shouldRender, svgDataUrl, mermaidVie
 import { tokensJson, languageOptionsJson, withLanguage } from "./highlight.js";
 import { setTheme, themeCss, mermaidTheme } from "./theme.js";
 import { setSidebars, setSplit, splitBox, watchWidth } from "./sidebars.js";
-import { regionScrollTop, setRegionScrollTop } from "./region.js";
+import { regionScrollTop, setRegionScrollTop, pickerLeft } from "./region.js";
 
 // A file dropped anywhere in the window must never navigate the web view: the editor handles its own drops.
 if (typeof globalThis.addEventListener === "function") {
@@ -123,6 +123,8 @@ globalThis.ContextEditor = Object.freeze({
   // Job 804: the middle column's scroll place, kept while the Decisions view is open.
   regionScrollTop,
   setRegionScrollTop,
+  // Job 1076: the left of the editor's pickers, inside the middle column (DOM-free, for the tests).
+  pickerLeft,
   // Code (job 283): the selection-marked command and typing hooks, the changed-block rule, syntax tokens, the language
   // picker's options and params rule, and the copy fallback chain (given its clipboard functions).
   commandMarkdown,
@@ -208,6 +210,9 @@ globalThis.ContextEditor = Object.freeze({
   focus,
   insertAttachment,
   removeImage,
+  // Job 1096: an AI summary's section at the end of the note, and its DOM-free test hook.
+  appendSummary,
+  appendedSummaryJson,
   headings,
   scrollToHeading,
   // Job 683: the jump to a line of the note's text (a last closed task), and its DOM-free test hook.

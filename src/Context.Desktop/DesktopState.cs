@@ -19,6 +19,9 @@ internal sealed class DesktopState
     /// <summary>How many days, from today, <see cref="UpcomingAppointments"/> covers (job 287).</summary>
     public const int UpcomingDays = 14;
 
+    /// <summary>The most distinct days <see cref="SeriesTodos"/> checks for gone occurrences (job 1061).</summary>
+    public const int MaxSeriesHintDays = 100;
+
     /// <summary>The default <see cref="OutlookTimeout"/>.</summary>
     public static readonly TimeSpan DefaultOutlookTimeout = TimeSpan.FromSeconds(10);
 
@@ -67,6 +70,7 @@ internal sealed class DesktopState
     private string? offeredBriefing;
     private Appointment? offeredCall;
     private string? offeredStartNote;
+    private string? changelogNote;
     private int offeredOnThisDay;
 
     // The recently opened notes (job 240): read once from recent.json at start, then changed only through ChangeRecent.
@@ -141,7 +145,7 @@ internal sealed class DesktopState
         this.utcNow = utcNow;
         KeyStore = keyStore ?? new UnsupportedKeyStore();
         Session = session ?? new SensitiveSession(utcNow);
-        HistoryStore = new NoteHistory(notes, utcNow);
+        HistoryStore = new NoteHistory(notes, utcNow, new SettingsStore(notes.Root).AgreedToThinByAge, calendar.Zone);
         // 338: stored person pages are dropped in memory only; the file changes only with the next normal write.
         recent = RecentNotes.WithoutPeople(new RecentNotesStore(notes.Root).Read());
         pinned = new PinnedNotesStore(notes.Root).Read();
@@ -320,7 +324,10 @@ internal sealed class DesktopState
         }
     }
 
-    /// <summary>The kept versions of the notes, with the same clock as this state.</summary>
+    /// <summary>
+    /// The kept versions of the notes, with the same clock and time zone as this state. It thins them out by age only
+    /// while <c>settings.json</c> says that the user agreed (job 1092).
+    /// </summary>
     public NoteHistory HistoryStore { get; }
 
     /// <summary>Raised (on a background thread) after every refresh, once <see cref="Snapshot"/> is set.</summary>
@@ -334,6 +341,9 @@ internal sealed class DesktopState
 
     /// <summary>The calendar's zone; times of the calendar (the last download) are shown in it.</summary>
     public TimeZoneInfo Zone => calendar.Zone;
+
+    /// <summary>The local date right now; <see cref="DesktopSnapshot.Today"/> is the one of the latest refresh.</summary>
+    internal DateOnly Today => today();
 
     /// <summary>The latest snapshot, or <c>null</c> before the first refresh finished.</summary>
     public DesktopSnapshot? Snapshot => snapshot;
@@ -358,10 +368,24 @@ internal sealed class DesktopState
     public Appointment? TakeCall() => Interlocked.Exchange(ref offeredCall, null);
 
     /// <summary>
-    /// Offers today's daily note <paramref name="name"/>, made sure of at start, for <c>Main</c> to open while nothing
-    /// else is shown. An in-memory value only: nothing is written. Called only by the actions' start-up call.
+    /// Offers the start note <paramref name="name"/> (today's daily note, made sure of at start), for <c>Main</c> to
+    /// open while nothing else is shown. An in-memory value only: nothing is written. Called only by the actions'
+    /// start-up call.
     /// </summary>
     public void OfferStartNote(string name) => Interlocked.Exchange(ref offeredStartNote, name);
+
+    /// <summary>
+    /// Offers the changelog note <paramref name="name"/> of a new release (job 1062) as the start note, in place of
+    /// today's, and keeps its name in <see cref="ChangelogNote"/>. Called only by the actions' start-up call.
+    /// </summary>
+    public void OfferChangelogNote(string name)
+    {
+        Volatile.Write(ref changelogNote, name);
+        OfferStartNote(name);
+    }
+
+    /// <summary>The changelog note offered at this start (also after it was taken), or <c>null</c>.</summary>
+    public string? ChangelogNote => Volatile.Read(ref changelogNote);
 
     /// <summary>The offered start note's name once, then <c>null</c> until the next offer.</summary>
     public string? TakeStartNote() => Interlocked.Exchange(ref offeredStartNote, null);
@@ -1175,22 +1199,10 @@ internal sealed class DesktopState
         });
 
     /// <summary>
-    /// The day of the meeting note <paramref name="name"/> (<c>Meetings/&lt;part&gt;/yyyy-MM-dd</c>, invariant), or
-    /// <c>null</c> when it isn't named like one.
+    /// The day of the meeting note <paramref name="name"/> (<see cref="MeetingNote.DayOf"/>), or <c>null</c> when it
+    /// isn't named like one or is <c>null</c>.
     /// </summary>
-    internal static DateOnly? MeetingNoteDay(string? name)
-    {
-        if (name is null || !name.StartsWith(MeetingNote.FolderName + "/", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        string[] parts = name.Split('/');
-        return parts.Length == 3
-            && DateOnly.TryParseExact(parts[2], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly day)
-            ? day
-            : null;
-    }
+    internal static DateOnly? MeetingNoteDay(string? name) => name is null ? null : MeetingNote.DayOf(name);
 
     /// <summary>
     /// The open todos of <see cref="Snapshot"/> tied to one of <paramref name="appointments"/>
@@ -1200,6 +1212,61 @@ internal sealed class DesktopState
         (snapshot?.Todos ?? [])
             .Where(t => t.Done is null && t.Meeting is { } link && appointments.Any(link.Matches))
             .ToList();
+
+    /// <summary>
+    /// The todos of the other occurrences of the series of <paramref name="appointments"/> (job 1061,
+    /// <see cref="MeetingSeriesTodos.Select"/> over <c>todos.json</c> and the archive), off the calling thread: every
+    /// open one, the first <paramref name="doneWanted"/> done ones and the count of all done ones. The ids to hint are
+    /// those of returned todos whose occurrence is gone (<see cref="HintCheck"/>), checked on at most
+    /// <see cref="MaxSeriesHintDays"/> distinct days, those nearest today first. Empty, with nothing read, when no
+    /// appointment has a Uid. Reads only, never downloads, never waits for Outlook and never throws.
+    /// </summary>
+    internal Task<SeriesTodosView> SeriesTodos(IReadOnlyList<Appointment> appointments, int doneWanted) => Task.Run(() =>
+    {
+        if (MeetingSeriesTodos.Uids(appointments).Count == 0)
+        {
+            return SeriesTodosView.Empty;
+        }
+
+        MeetingSeriesTodosView found;
+        bool archiveUnreadable;
+        try
+        {
+            IReadOnlyList<TodoItem> open = todos.List();
+            found = MeetingSeriesTodos.Select(open, todos.ListAllDone(out archiveUnreadable), appointments);
+        }
+        catch (Exception)
+        {
+            return new SeriesTodosView([], [], 0, new HashSet<Guid>(), todosUnreadable: true, archiveUnreadable: false);
+        }
+
+        List<TodoItem> done = found.Done.Take(doneWanted).ToList();
+        return new SeriesTodosView(
+            found.Open, done, found.Done.Count, SeriesHints([.. found.Open, .. done]), false, archiveUnreadable);
+    });
+
+    // The ids of the tied todos whose occurrence is gone, looking at the MaxSeriesHintDays distinct days nearest today
+    // (the nearest first, so their Outlook reads start first). Never throws: none on a failure.
+    private HashSet<Guid> SeriesHints(IReadOnlyList<TodoItem> tied)
+    {
+        try
+        {
+            DateOnly day = today();
+            Func<MeetingLink, bool> hinted = HintCheck(day);
+            return tied
+                .GroupBy(t => t.Meeting!.Day)
+                .OrderBy(g => Math.Abs(g.Key.DayNumber - day.DayNumber))
+                .Take(MaxSeriesHintDays)
+                .SelectMany(g => g)
+                .Where(t => hinted(t.Meeting!))
+                .Select(t => t.Id)
+                .ToHashSet();
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
 
     /// <summary>
     /// The next occurrence of the meeting <paramref name="todo"/> is tied to (<see cref="MeetingLink.NextOccurrence"/>
@@ -1486,6 +1553,23 @@ internal sealed class DesktopState
     });
 
     /// <summary>
+    /// The backup folder and the time of the last backup (job 1079), off the calling thread. Never throws: an
+    /// unreadable <c>settings.json</c> or <c>backup</c> value is <see cref="BackupView.Unreadable"/>.
+    /// </summary>
+    public Task<BackupView> BackupSetting() => Task.Run(() =>
+    {
+        try
+        {
+            BackupSetting? stored = new SettingsStore(notes.Root).ReadBackup();
+            return new BackupView(stored?.Folder, stored?.LastUtc, unreadable: false);
+        }
+        catch (Exception)
+        {
+            return new BackupView(null, null, unreadable: true);
+        }
+    });
+
+    /// <summary>
     /// Whether a pasted link's page may be downloaded for its title (<c>"paste":{"fetchTitles":true}</c>), off the
     /// calling thread. Never throws: a missing or unreadable <c>settings.json</c> reads as off.
     /// </summary>
@@ -1520,6 +1604,41 @@ internal sealed class DesktopState
         catch (Exception)
         {
             return new OnThisDaySetting(OnThisDayBannerChoice.Daily, null);
+        }
+    });
+
+    /// <summary>The user's answer to thinning out note versions by age (job 1092), off the calling thread. Never throws.</summary>
+    public Task<ThinByAgeAnswer> ThinByAgeSetting() => Task.Run(() =>
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadThinByAge() switch
+            {
+                true => ThinByAgeAnswer.Agreed,
+                false => ThinByAgeAnswer.Declined,
+                null => ThinByAgeAnswer.NotAnswered,
+            };
+        }
+        catch (Exception)
+        {
+            return ThinByAgeAnswer.Unreadable;
+        }
+    });
+
+    /// <summary>
+    /// What thinning by age would remove now, per note (plain notes, subpages and sensitive notes, open or locked), off
+    /// the calling thread. Reads file names and lengths only and never asks the key store. <c>null</c> when the notes
+    /// can't be listed.
+    /// </summary>
+    public Task<HistoryThinPreview?> PreviewHistoryThinning() => Task.Run(() =>
+    {
+        try
+        {
+            return HistoryThinPreview.Of(HistoryStore.Thinnable());
+        }
+        catch (Exception)
+        {
+            return null;
         }
     });
 
@@ -1904,7 +2023,7 @@ internal sealed class DesktopState
         }
     }
 
-    // Job 949: the cache-only lookup of Build and MeetingHints, which never waits for Outlook. It gives the last
+    // Job 949: the cache-only lookup of Build and HintCheck, which never waits for Outlook. It gives the last
     // finished read of the day (also one older than OutlookCacheAge while a newer read runs), or TimedOut with no
     // items when none has finished. When the day has no usable entry and no tracked read runs, it starts that read
     // without waiting; the read's end refreshes. Off and nothing asked when Outlook is off. Never throws.
@@ -2201,6 +2320,18 @@ internal sealed class DesktopState
             {
                 closedSources.RemoveRange(MaxClosedSources, closedSources.Count - MaxClosedSources);
             }
+        }
+    }
+
+    /// <summary>
+    /// Forgets <paramref name="source"/> again (job 1077): its Done was undone and its log line removed, so an equal
+    /// line written later never opens that note.
+    /// </summary>
+    public void ForgetClosedNote(ClosedNoteSource source)
+    {
+        lock (closedGate)
+        {
+            closedSources.Remove(source);
         }
     }
 
@@ -3083,6 +3214,97 @@ internal sealed class DesktopState
         return new DevOpsSettingView(setting.Enabled, setting.Url, tokenState, unreadable);
     });
 
+    /// <summary>
+    /// The one way an AI request leaves the computer (job 1087), this graph's; <c>null</c> when the app has none. Only
+    /// the actions send through it.
+    /// </summary>
+    public AiRequests? Ai { get; init; }
+
+    /// <summary>
+    /// The key store item of the Claude API key (job 1087), the same one <see cref="Ai"/> reads; only the actions write
+    /// or delete it. <c>null</c> when the app has none.
+    /// </summary>
+    public ILicenceStore? ClaudeKey { get; init; }
+
+    /// <summary>
+    /// Ends when the test request of Settings that was sent last has ended; <c>null</c> when none was sent. It is kept
+    /// here so that Settings, closed and opened again meanwhile, still shows that it runs.
+    /// </summary>
+    public Task? AiTest { get; set; }
+
+    /// <summary>
+    /// The preview of <paramref name="request"/> to ask the user about, or why it can't be sent (job 1087), off the
+    /// calling thread, since it reads notes and maybe a Keychain item. Sends nothing, never throws.
+    /// </summary>
+    public Task<AiPrepared> PrepareAi(AiRequest request) =>
+        Task.Run(() => Ai?.Prepare(request) ?? new AiPrepared(AiRefusal.Off));
+
+    /// <summary>
+    /// The usable todo suggestions in Claude's <paramref name="reply"/> about the sent <paramref name="noteText"/>, or
+    /// <c>null</c> when it is no list (job 1101, <see cref="AiTodoSuggestions.Read"/>), off the calling thread, since it
+    /// reads the open todos. When <c>todos.json</c> can't be read none is left out for them; Add then says why.
+    /// </summary>
+    internal Task<IReadOnlyList<AiTodoSuggestion>?> ReadTodoSuggestions(string reply, string noteText) => Task.Run(() =>
+    {
+        IReadOnlyList<TodoItem> open;
+        try
+        {
+            open = todos.List();
+        }
+        catch (Exception)
+        {
+            open = [];
+        }
+
+        return AiTodoSuggestions.Read(reply, noteText, open.Select(t => t.Text), Today);
+    });
+
+    /// <summary>
+    /// The AI section of Settings (job 1087), off the calling thread like <see cref="DevOpsSettings"/>: the graph's
+    /// switch and model, its budget, prices and this month's costs (job 1094), and whether a key is stored (never the
+    /// key). Never throws.
+    /// </summary>
+    public Task<AiSettingView> AiSettings() => Task.Run(() =>
+    {
+        bool unreadable = false;
+        (bool Enabled, AiModel Model) setting = (false, AiModels.Default);
+        AiCostSetting? costs = null;
+        AiMonth? month = null;
+        try
+        {
+            SettingsStore settings = new SettingsStore(notes.Root);
+            setting = settings.ReadAi();
+            costs = settings.ReadAiCosts();
+            month = new AiCosts(notes.Root).Month(utcNow());
+        }
+        catch (Exception)
+        {
+            unreadable = true;
+        }
+
+        AiKeyState keyState;
+        try
+        {
+            if (ClaudeKey is not { IsSupported: true } store)
+            {
+                keyState = AiKeyState.NoKeyStore;
+            }
+            else
+            {
+                string? stored = store.Read();
+                keyState = string.IsNullOrEmpty(stored)
+                    ? AiKeyState.None
+                    : AiKeyNames.IsValidKey(stored) ? AiKeyState.Stored : AiKeyState.Unreadable;
+            }
+        }
+        catch (Exception)
+        {
+            keyState = AiKeyState.Unreadable;
+        }
+
+        return new AiSettingView(setting.Enabled, setting.Model, keyState, unreadable, costs, month);
+    });
+
     /// <summary>The one Context Pro gate (job 367); the actions write its store and clears its cache.</summary>
     public Pro Pro { get; }
 
@@ -3236,57 +3458,19 @@ internal sealed class DesktopState
         }
     }
 
-    // The open tied todos whose day is today through MaxSearchDays on and whose occurrence is Missing from a source that
-    // was read (job 287): an outlook: Uid from an Ok Outlook read of the day (the last finished one, never waiting for
-    // Outlook, job 949); any other from the calendar files plus the feed's cached copy, when no file is unreadable and,
-    // without a cache, only for a Uid the files have. Never downloads and never throws: none on a failure.
+    // The open tied todos whose day is today through MaxSearchDays on and whose occurrence is gone (job 287, HintCheck).
+    // Never downloads and never throws: none on a failure.
     private HashSet<Guid> MeetingHints(IReadOnlyList<TodoItem> todoList, DateOnly today)
     {
         try
         {
-            string? cached = null;
-            bool cacheRead = false;
-            HashSet<string>? fileUids = null;
-            Dictionary<DateOnly, CalendarDay> days = [];
-
-            bool Hinted(MeetingLink link)
-            {
-                if (link.Uid.StartsWith(MeetingLink.OutlookUidPrefix, StringComparison.Ordinal))
-                {
-                    (OutlookStatus status, IReadOnlyList<Appointment> items) = CachedOutlookDay(link.Day);
-                    return status == OutlookStatus.Ok && MeetingLink.Missing(link, items);
-                }
-
-                if (!cacheRead)
-                {
-                    cached = feed?.ReadCache();
-                    cacheRead = true;
-                }
-
-                if (!days.TryGetValue(link.Day, out CalendarDay? read))
-                {
-                    read = ReadDay(link.Day, [], cached);
-                    days[link.Day] = read;
-                }
-
-                if (read.Unreadable.Count > 0 || !MeetingLink.Missing(link, read.Appointments))
-                {
-                    return false;
-                }
-
-                // Without a cached feed, a Uid the files don't have may be the feed's: it can't be checked.
-                fileUids ??= cached is null
-                    ? calendar.All([]).Appointments.Select(a => a.Uid).OfType<string>().ToHashSet(StringComparer.Ordinal)
-                    : null;
-                return cached is not null || fileUids!.Contains(link.Uid);
-            }
-
+            Func<MeetingLink, bool> hinted = HintCheck(today);
             return todoList
                 .Where(t => t.Done is null
                     && t.Meeting is { } link
                     && link.Day >= today
                     && link.Day.DayNumber <= (long)today.DayNumber + MeetingLink.MaxSearchDays
-                    && Hinted(link))
+                    && hinted(link))
                 .Select(t => t.Id)
                 .ToHashSet();
         }
@@ -3294,6 +3478,80 @@ internal sealed class DesktopState
         {
             return [];
         }
+    }
+
+    // A check whether a link's occurrence is Missing from a source that was read (job 287): an outlook: Uid from an Ok
+    // Outlook read of the day (the last finished one, never waiting for Outlook, job 949); any other from the calendar
+    // files plus the feed's cached copy, when no file is unreadable and, without a cache, only for a Uid the files have.
+    // Before today (job 1061), any other Uid also needs an event with it that starts on or before the day: a calendar
+    // that no longer reaches that far back says nothing. Never downloads; what one check read, the next ones reuse.
+    private Func<MeetingLink, bool> HintCheck(DateOnly today)
+    {
+        string? cached = null;
+        bool cacheRead = false;
+        HashSet<string>? fileUids = null;
+        Dictionary<string, DateOnly>? firstStarts = null;
+        Dictionary<DateOnly, CalendarDay> days = [];
+
+        return link =>
+        {
+            if (link.Uid.StartsWith(MeetingLink.OutlookUidPrefix, StringComparison.Ordinal))
+            {
+                (OutlookStatus status, IReadOnlyList<Appointment> items) = CachedOutlookDay(link.Day);
+                return status == OutlookStatus.Ok && MeetingLink.Missing(link, items);
+            }
+
+            if (!cacheRead)
+            {
+                cached = feed?.ReadCache();
+                cacheRead = true;
+            }
+
+            if (!days.TryGetValue(link.Day, out CalendarDay? read))
+            {
+                read = ReadDay(link.Day, [], cached);
+                days[link.Day] = read;
+            }
+
+            if (read.Unreadable.Count > 0 || !MeetingLink.Missing(link, read.Appointments))
+            {
+                return false;
+            }
+
+            if (link.Day < today)
+            {
+                firstStarts ??= FirstStarts(cached);
+                return firstStarts.TryGetValue(link.Uid, out DateOnly first) && first <= link.Day;
+            }
+
+            // Without a cached feed, a Uid the files don't have may be the feed's: it can't be checked.
+            fileUids ??= cached is null
+                ? calendar.All([]).Appointments.Select(a => a.Uid).OfType<string>().ToHashSet(StringComparer.Ordinal)
+                : null;
+            return cached is not null || fileUids!.Contains(link.Uid);
+        };
+    }
+
+    // The day of the earliest event of each Uid in the calendar files and the feed's cached text (null: no cache).
+    private Dictionary<string, DateOnly> FirstStarts(string? cached)
+    {
+        IReadOnlyList<Appointment> fromFeed = [];
+        if (cached is not null)
+        {
+            try
+            {
+                fromFeed = IcsParser.Parse(cached, calendar.Zone);
+            }
+            catch (FormatException)
+            {
+                // A cache changed by hand holds no events, as in CurrentView.FeedEvents.
+            }
+        }
+
+        return calendar.All(fromFeed).Appointments
+            .Where(a => a.Uid is not null)
+            .GroupBy(a => a.Uid!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => DateOnly.FromDateTime(g.Min(a => a.Start)), StringComparer.Ordinal);
     }
 
     // Never throws: any failure becomes the fixed failure snapshot, so no exception text reaches the page.
@@ -3454,4 +3712,92 @@ internal sealed record DevOpsSettingView
 
     /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
     public override string ToString() => nameof(DevOpsSettingView);
+}
+
+/// <summary>Whether the Claude API key is stored (job 1087); the key itself is never part of a view.</summary>
+internal enum AiKeyState
+{
+    None,
+    Stored,
+    NoKeyStore,
+    Unreadable,
+}
+
+/// <summary>
+/// The AI section of Settings (job 1087): the graph's switch and model, the key's state, and (job 1094) the budget and
+/// prices and this month's costs, both <c>null</c> with <see cref="SettingsUnreadable"/>, when <c>settings.json</c>
+/// could not be read.
+/// </summary>
+internal sealed record AiSettingView
+{
+    public AiSettingView(
+        bool enabled, AiModel model, AiKeyState key, bool settingsUnreadable, AiCostSetting? costs, AiMonth? month)
+    {
+        Costs = costs;
+        Month = month;
+        Enabled = enabled;
+        Model = model;
+        Key = key;
+        SettingsUnreadable = settingsUnreadable;
+    }
+
+    public bool Enabled { get; }
+
+    public AiModel Model { get; }
+
+    public AiKeyState Key { get; }
+
+    public bool SettingsUnreadable { get; }
+
+    public AiCostSetting? Costs { get; }
+
+    public AiMonth? Month { get; }
+}
+
+/// <summary>
+/// The todos of the other occurrences of a meeting series (job 1061, <see cref="DesktopState.SeriesTodos"/>): every
+/// open one, the wanted done ones and the count of all of them, the ids whose occurrence was cancelled or moved, and
+/// which of the two files can't be read. Raw text.
+/// </summary>
+internal sealed record SeriesTodosView
+{
+    /// <summary>No todos, both files readable: the block shows nothing.</summary>
+    public static readonly SeriesTodosView Empty = new([], [], 0, new HashSet<Guid>(), false, false);
+
+    public SeriesTodosView(
+        IReadOnlyList<TodoItem> open,
+        IReadOnlyList<TodoItem> done,
+        int doneCount,
+        IReadOnlySet<Guid> hints,
+        bool todosUnreadable,
+        bool archiveUnreadable)
+    {
+        Open = open;
+        Done = done;
+        DoneCount = doneCount;
+        Hints = hints;
+        TodosUnreadable = todosUnreadable;
+        ArchiveUnreadable = archiveUnreadable;
+    }
+
+    /// <summary>The open todos, the earliest occurrence first.</summary>
+    public IReadOnlyList<TodoItem> Open { get; }
+
+    /// <summary>The first done todos, latest done first, at most as many as were wanted.</summary>
+    public IReadOnlyList<TodoItem> Done { get; }
+
+    /// <summary>The number of all done todos of the series, the ones not in <see cref="Done"/> included.</summary>
+    public int DoneCount { get; }
+
+    /// <summary>The ids of the todos in <see cref="Open"/> and <see cref="Done"/> whose occurrence is gone.</summary>
+    public IReadOnlySet<Guid> Hints { get; }
+
+    /// <summary>True when <c>todos.json</c> can't be read; then there are no todos at all.</summary>
+    public bool TodosUnreadable { get; }
+
+    /// <summary>True when <c>todos-archive.json</c> can't be read; only <c>todos.json</c> todos are here then.</summary>
+    public bool ArchiveUnreadable { get; }
+
+    /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
+    public override string ToString() => nameof(SeriesTodosView);
 }

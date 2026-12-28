@@ -95,6 +95,19 @@ internal sealed class TodoStoreBusyException : IOException
     }
 }
 
+/// <summary>How <see cref="TodoStore.Reopen"/> ended.</summary>
+internal enum TodoReopenResult
+{
+    /// <summary>The todo is open again; the next todo its completion had added (if any) is gone.</summary>
+    Reopened,
+
+    /// <summary>The todo is open again; the next todo was changed or done meanwhile and stayed.</summary>
+    NextStayed,
+
+    /// <summary>The todo is not stored as its completion left it; nothing was written.</summary>
+    NotFound,
+}
+
 /// <summary>
 /// The todo list, kept as JSON in <c>&lt;root&gt;/todos.json</c> (UTF-8, no BOM). Every write goes to a
 /// temp file in the root first and then replaces <c>todos.json</c>, so the file is never half-written.
@@ -103,11 +116,11 @@ internal sealed class TodoStoreBusyException : IOException
 /// its content and position among identical todos. <see cref="Migrate()"/>, called once when the desktop app or a
 /// todo-reading command starts, writes those derived ids into the file; reads never write, and derivation stays the
 /// fallback for a file changed while the app runs. A done todo stays in the file with a <c>done</c> field (a todo
-/// without one is open); <see cref="List"/> gives the open todos and <see cref="ListDone"/> the done ones. Job 361:
-/// every write moves the todos done more than <see cref="ArchiveAfter"/> ago into <c>todos-archive.json</c> (same
-/// format), written first; <see cref="ListAllDone"/> reads the done todos of both files. Job 614: every writing
-/// method holds the lock file <see cref="LockPath"/> from its read through its last write, so writers in any process
-/// or store instance take turns, each on the latest list; reads take no lock.
+/// without one is open) and can be opened again (<see cref="Reopen"/>); <see cref="List"/> gives the open todos and
+/// <see cref="ListDone"/> the done ones. Job 361: every write moves the todos done more than <see cref="ArchiveAfter"/>
+/// ago into <c>todos-archive.json</c> (same format), written first; <see cref="ListAllDone"/> reads the done todos of
+/// both files. Job 614: every writing method holds the lock file <see cref="LockPath"/> from its read through its last
+/// write, so writers in any process or store instance take turns, each on the latest list; reads take no lock.
 /// </summary>
 internal sealed class TodoStore
 {
@@ -310,10 +323,18 @@ internal sealed class TodoStore
     /// the clock and the due date <see cref="TodoInput.NextDue"/> gives for <paramref name="today"/>, and returns it
     /// in <paramref name="next"/> (<c>null</c> for a todo that doesn't repeat, and whenever <c>null</c> is returned).
     /// </summary>
-    public TodoItem? Complete(TodoItem shown, DateOnly today, out TodoItem? next)
+    public TodoItem? Complete(TodoItem shown, DateOnly today, out TodoItem? next) =>
+        Complete(shown, today, out next, out _);
+
+    /// <summary>
+    /// <see cref="Complete(TodoItem, DateOnly, out TodoItem?)"/>, also giving whether the stored todo was active until
+    /// now in <paramref name="wasActive"/> (the shown one may differ), for <see cref="Reopen"/>.
+    /// </summary>
+    public TodoItem? Complete(TodoItem shown, DateOnly today, out TodoItem? next, out bool wasActive)
     {
         ArgumentNullException.ThrowIfNull(shown);
         next = null;
+        wasActive = false;
         using FileStream? held = LockIfRootExists();
         List<TodoItem> todos = Read();
         int index = todos.FindIndex(t =>
@@ -347,7 +368,48 @@ internal sealed class TodoStore
 
         Write(todos);
         next = again;
+        wasActive = open.Active;
         return done;
+    }
+
+    /// <summary>
+    /// Takes a completion back (job 1077) in one read and one write: the stored todo with the id, text (ordinal), due
+    /// date and done time of <paramref name="done"/> is open again, active when <paramref name="wasActive"/>, with
+    /// every other field kept. <paramref name="next"/>, the todo the completion added for a repeating one, is removed
+    /// when the stored todo with its id still equals it in every field, else it stays
+    /// (<see cref="TodoReopenResult.NextStayed"/>). Writes nothing when the done todo isn't found. Throws
+    /// <see cref="TodoStoreException"/> (and writes nothing) if the file can't be read.
+    /// </summary>
+    public TodoReopenResult Reopen(TodoItem done, bool wasActive, TodoItem? next)
+    {
+        ArgumentNullException.ThrowIfNull(done);
+        using FileStream? held = LockIfRootExists();
+        List<TodoItem> todos = Read();
+        int index = todos.FindIndex(t =>
+            t.Id == done.Id && t.Done is not null && t.Done == done.Done
+            && string.Equals(t.Text, done.Text, StringComparison.Ordinal) && t.Due == done.Due);
+        if (index < 0)
+        {
+            return TodoReopenResult.NotFound;
+        }
+
+        TodoItem stored = todos[index];
+        todos[index] = new TodoItem(
+            stored.Id, stored.Text, stored.Due, stored.Created, null, stored.Repeat, stored.Time, stored.Notified, stored.Meeting, wasActive,
+            stored.Priority);
+        bool nextStayed = false;
+        if (next is not null)
+        {
+            int added = todos.FindIndex(t => t.Id == next.Id);
+            nextStayed = added >= 0 && todos[added] != next;
+            if (added >= 0 && !nextStayed)
+            {
+                todos.RemoveAt(added);
+            }
+        }
+
+        Write(todos);
+        return nextStayed ? TodoReopenResult.NextStayed : TodoReopenResult.Reopened;
     }
 
     /// <summary>
@@ -427,6 +489,50 @@ internal sealed class TodoStore
     public TodoItem? SetPriority(Guid id, TodoPriority? priority) =>
         Change(id, open => open.Priority == priority ? null : new TodoItem(
             open.Id, open.Text, open.Due, open.Created, null, open.Repeat, open.Time, open.Notified, open.Meeting, open.Active, priority));
+
+    /// <summary>
+    /// Sets the text and due date of the open todo <paramref name="shown"/> (job 1089) in one read and one write, only
+    /// when the stored todo with its id is still open and has the shown text (ordinal), due date, time, repeat, meeting
+    /// and created time; otherwise it returns <c>null</c> and writes nothing. The other fields keep their stored values,
+    /// so a changed status or priority does not block and is kept; a new due date clears
+    /// <see cref="TodoItem.Notified"/> and keeps the meeting. The same text and date write nothing and return the todo as
+    /// it is. Throws <see cref="TodoStoreException"/> (and writes nothing) if the file can't be read.
+    /// </summary>
+    public TodoItem? SetTextAndDue(TodoItem shown, string text, DateOnly due)
+    {
+        ArgumentNullException.ThrowIfNull(shown);
+        ArgumentNullException.ThrowIfNull(text);
+        using FileStream? held = LockIfRootExists();
+        List<TodoItem> todos = Read();
+        int index = todos.FindIndex(t => t.Id == shown.Id && t.Done is null);
+        if (index < 0)
+        {
+            return null;
+        }
+
+        TodoItem open = todos[index];
+        if (!string.Equals(open.Text, shown.Text, StringComparison.Ordinal)
+            || open.Due != shown.Due
+            || open.Time != shown.Time
+            || open.Repeat != shown.Repeat
+            || open.Meeting != shown.Meeting
+            || open.Created != shown.Created)
+        {
+            return null;
+        }
+
+        if (string.Equals(open.Text, text, StringComparison.Ordinal) && open.Due == due)
+        {
+            return open;
+        }
+
+        DateTime? notified = open.Due == due ? open.Notified : null;
+        TodoItem changed = new TodoItem(
+            open.Id, text, due, open.Created, null, open.Repeat, open.Time, notified, open.Meeting, open.Active, open.Priority);
+        todos[index] = changed;
+        Write(todos);
+        return changed;
+    }
 
     /// <summary>
     /// Replaces the open todo with <paramref name="id"/> by what <paramref name="change"/> gives under the lock and

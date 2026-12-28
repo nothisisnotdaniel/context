@@ -33,8 +33,8 @@ internal static class OutlineNotes
     /// <summary>
     /// True when <paramref name="text"/> has nothing but blank lines after its title line (a text without one: when it
     /// is all blank). The title line is the editor's hidden title: a first line <c># &lt;title&gt;</c> whose title,
-    /// trimmed and in any case, is <paramref name="name"/> or its last part. Only such a prose note may be made an
-    /// outline note.
+    /// trimmed and in any case, is <paramref name="name"/>, its last part or its shown title
+    /// (<see cref="NoteTitleLine.Names"/>). Only such a prose note may be made an outline note.
     /// </summary>
     public static bool IsBodyEmpty(string text, string name)
     {
@@ -42,10 +42,7 @@ internal static class OutlineNotes
         if (text.StartsWith("# ", StringComparison.Ordinal))
         {
             int end = text.IndexOf('\n', StringComparison.Ordinal);
-            string title = (end < 0 ? text[2..] : text[2..end]).Trim().ToLowerInvariant();
-            string full = name.Trim().ToLowerInvariant();
-            string last = full[(full.LastIndexOf('/') + 1)..].Trim();
-            if (title.Length > 0 && (title == full || title == last))
+            if (NoteTitleLine.Names(end < 0 ? text[2..] : text[2..end], name))
             {
                 body = end < 0 ? "" : text[(end + 1)..];
             }

@@ -1,20 +1,23 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Context;
 
 /// <summary>
-/// One kept version of a note: its id (<c>yyyyMMdd'T'HHmmssfff'Z'[-n]</c>), the UTC time in the id, the file's length
-/// and, for a sealed version, the title it is sealed under.
+/// One kept version of a note: its id (<c>yyyyMMdd'T'HHmmssfff'Z'[-n]</c>), the UTC time in the id, the file's length,
+/// for a sealed version the title it is sealed under, and whether the user protected it, with the name they gave it.
 /// </summary>
 internal sealed record NoteVersion
 {
-    public NoteVersion(string id, DateTime savedUtc, long length, string? sealedTitle)
+    public NoteVersion(string id, DateTime savedUtc, long length, string? sealedTitle, bool isProtected = false, string? name = null)
     {
         Id = id;
         SavedUtc = savedUtc;
         Length = length;
         SealedTitle = sealedTitle;
+        Protected = isProtected;
+        Name = name;
     }
 
     public string Id { get; }
@@ -25,6 +28,12 @@ internal sealed record NoteVersion
 
     /// <summary>The exact title a sealed version is sealed under; <c>null</c> for a plain version.</summary>
     public string? SealedTitle { get; }
+
+    /// <summary>True when the user protected this version: the limits never remove it.</summary>
+    public bool Protected { get; }
+
+    /// <summary>The name the user gave a protected plain version; <c>null</c> for none and for every sealed version.</summary>
+    public string? Name { get; }
 
     public override string ToString() => nameof(NoteVersion);
 }
@@ -38,23 +47,89 @@ internal sealed class NoteHistoryException : IOException
     }
 }
 
+/// <summary>What <see cref="NoteHistory.ProtectVersion"/> or <see cref="NoteHistory.UnprotectVersion"/> did.</summary>
+internal enum VersionChange
+{
+    /// <summary>The version's file has its new name.</summary>
+    Done,
+
+    /// <summary>There is no such version, or it already is what was asked for. Nothing changed.</summary>
+    Missing,
+
+    /// <summary>The note already has <see cref="NoteHistory.MaxProtectedPerNote"/> protected versions. Nothing changed.</summary>
+    LimitReached,
+
+    /// <summary>The name can't be used (see <see cref="NoteHistory.TryCleanName"/>). Nothing changed.</summary>
+    InvalidName,
+}
+
+/// <summary>One note whose history would lose versions by age: the note and how many would go.</summary>
+internal sealed record ThinnableNote
+{
+    public ThinnableNote(NoteInfo note, bool sensitive, int count)
+    {
+        Note = note;
+        Sensitive = sensitive;
+        Count = count;
+    }
+
+    public NoteInfo Note { get; }
+
+    /// <summary>True for a sensitive note, whose versions are sealed.</summary>
+    public bool Sensitive { get; }
+
+    /// <summary>How many of its versions would go.</summary>
+    public int Count { get; }
+
+    public override string ToString() => nameof(ThinnableNote);
+}
+
+/// <summary>What thinning every note by age would remove at one moment (<see cref="NoteHistory.Thinnable"/>).</summary>
+internal sealed record ThinnableHistory
+{
+    public ThinnableHistory(DateTime asOfUtc, IReadOnlyList<ThinnableNote> notes)
+    {
+        AsOfUtc = asOfUtc;
+        Notes = notes;
+    }
+
+    /// <summary>The time the versions' ages were counted from; <see cref="NoteHistory.ThinByAge"/> takes the same one.</summary>
+    public DateTime AsOfUtc { get; }
+
+    /// <summary>The notes that would lose at least one version: the plain ones in list order, then the sensitive ones.</summary>
+    public IReadOnlyList<ThinnableNote> Notes { get; }
+
+    public override string ToString() => nameof(ThinnableHistory);
+}
+
 /// <summary>
 /// The kept versions of notes. A note <c>&lt;folder&gt;/&lt;Title&gt;.md</c> keeps its versions as
 /// <c>&lt;folder&gt;/.history/&lt;Title&gt;/&lt;id&gt;.md</c>, a sensitive <c>&lt;root&gt;/&lt;Title&gt;.ctxs</c> as
 /// <c>&lt;root&gt;/.history/&lt;Title&gt;/&lt;id&gt;~&lt;sealed title&gt;.ctxs</c>. A version is the note file's
-/// previous bytes, unchanged. Each note keeps at most <see cref="MaxVersionsPerNote"/> versions and
-/// <see cref="MaxBytesPerNote"/> bytes. Links and reparse points are never followed or written through.
+/// previous bytes, unchanged. A version the user protected has a <c>!</c> after its id: <c>&lt;id&gt;!.md</c>,
+/// <c>&lt;id&gt;!&lt;encoded name&gt;.md</c> or <c>&lt;id&gt;!~&lt;sealed title&gt;.ctxs</c> (never a name, which would be
+/// readable). Each note keeps at most <see cref="MaxVersionsPerNote"/> unprotected versions and
+/// <see cref="MaxBytesPerNote"/> bytes of them; besides those the user can protect up to
+/// <see cref="MaxProtectedPerNote"/>, which are never removed by these limits. Once the user agreed to it, the unprotected
+/// versions are also thinned out by age: all of the last 7 days stay, one per day for 3 months and one per week before
+/// that. Links and reparse points are never followed or written through.
 /// </summary>
 internal sealed partial class NoteHistory
 {
     /// <summary>The folder next to the notes of one level that holds their versions.</summary>
     public const string FolderName = ".history";
 
-    /// <summary>The most versions one note keeps.</summary>
+    /// <summary>The most unprotected versions one note keeps.</summary>
     public const int MaxVersionsPerNote = 50;
 
-    /// <summary>The most bytes the versions of one note take together (25 MB).</summary>
+    /// <summary>The most bytes the unprotected versions of one note take together (25 MB).</summary>
     public const long MaxBytesPerNote = 25L * 1024 * 1024;
+
+    /// <summary>The most versions of one note (of its own kind) that can be protected.</summary>
+    public const int MaxProtectedPerNote = 50;
+
+    /// <summary>The longest name of a protected version, in UTF-16 characters.</summary>
+    public const int MaxNameLength = 60;
 
     /// <summary>The largest version file <see cref="TryRead"/> reads (8 MB, the largest sealed note).</summary>
     public const long MaxVersionBytes = 8L * 1024 * 1024;
@@ -63,7 +138,20 @@ internal sealed partial class NoteHistory
 
     private const string PlainExtension = ".md";
 
+    // Follows the id in the file name of a protected version.
+    private const char ProtectedMark = '!';
+
+    // The characters of a version's name that its file name holds as %XX: those Windows refuses in a file name, the ~
+    // that starts a sealed title, and the % itself.
+    private const string EncodedCharacters = "\\/:*?\"<>|~%";
+
     private const int MaxSameMillisecond = 1000;
+
+    // The zones of thinning by age: every version of the last days stays, then the newest of each day for some calendar
+    // months, then the newest of each week.
+    private const int AllVersionsDays = 7;
+
+    private const int DailyMonths = 3;
 
     // Orders versions by their time, then their -n counter (ascending: oldest first).
     private static readonly Comparer<Entry> ByAge = Comparer<Entry>.Create((a, b) =>
@@ -78,11 +166,20 @@ internal sealed partial class NoteHistory
 
     private readonly NoteStore store;
     private readonly Func<DateTime> utcNow;
+    private readonly Func<bool>? agreed;
+    private readonly TimeZoneInfo zone;
 
-    public NoteHistory(NoteStore store, Func<DateTime> utcNow)
+    /// <summary>
+    /// <paramref name="agreed"/> says whether the user agreed to thinning by age; it is asked each time a version was
+    /// kept, and without it nothing is thinned by age. <paramref name="zone"/> (UTC when not given) says which day a
+    /// version belongs to.
+    /// </summary>
+    public NoteHistory(NoteStore store, Func<DateTime> utcNow, Func<bool>? agreed = null, TimeZoneInfo? zone = null)
     {
         this.store = store;
         this.utcNow = utcNow;
+        this.agreed = agreed;
+        this.zone = zone ?? TimeZoneInfo.Utc;
     }
 
     /// <summary>
@@ -90,10 +187,11 @@ internal sealed partial class NoteHistory
     /// <paramref name="notePath"/>: plain as <c>&lt;id&gt;.md</c>, or with <paramref name="sealedTitle"/> as
     /// <c>&lt;id&gt;~&lt;sealedTitle&gt;.ctxs</c>, with <see cref="FileMode.CreateNew"/> and mode <c>0600</c> off
     /// Windows. The id comes from the clock; a taken id gets <c>-1</c>, <c>-2</c>, ... Writes nothing and returns
-    /// <c>null</c> when the newest version of the same kind holds the same bytes. Then removes the oldest versions until
-    /// the caps hold, never the one just written. Throws <see cref="ArgumentException"/> for a
-    /// <paramref name="sealedTitle"/> that is not a stored file stem (nothing written) and
-    /// <see cref="NoteHistoryException"/> when the version can't be written.
+    /// <c>null</c> when the newest version of the same kind holds the same bytes. Then removes unprotected
+    /// versions until the caps hold, the oldest first or, once the user agreed, by age (see <see cref="Thinnable"/>),
+    /// never a protected one or the one just written. Throws
+    /// <see cref="ArgumentException"/> for a <paramref name="sealedTitle"/> that is not a stored file stem (nothing
+    /// written) and <see cref="NoteHistoryException"/> when the version can't be written.
     /// </summary>
     public string? Keep(string notePath, byte[] bytes, string? sealedTitle = null, NoteFileEdit? edit = null)
     {
@@ -136,7 +234,7 @@ internal sealed partial class NoteHistory
                     continue;
                 }
 
-                string path = Path.Combine(folder, FileName(id, sealedTitle));
+                string path = Path.Combine(folder, FileName(id, sealedTitle, false, null));
                 try
                 {
                     if (edit is null)
@@ -166,16 +264,17 @@ internal sealed partial class NoteHistory
     }
 
     /// <summary>
-    /// Writes <paramref name="bytes"/> as the sealed version <c>&lt;id&gt;~&lt;sealedTitle&gt;.ctxs</c> of the note at
-    /// <paramref name="notePath"/> with the given id (<see cref="FileMode.CreateNew"/>, <c>0600</c> off Windows) and
-    /// returns its path; no pruning. Used when a note is marked sensitive and its plain versions are sealed. Throws
+    /// Writes <paramref name="bytes"/> as the sealed copy of the plain <paramref name="version"/> of the note at
+    /// <paramref name="notePath"/>, with its id and its protection but without its name, which a sealed version's file
+    /// name would show (<see cref="FileMode.CreateNew"/>, <c>0600</c> off Windows), and returns its path; no pruning.
+    /// Used when a note is marked sensitive and its plain versions are sealed. Throws
     /// <see cref="ArgumentException"/> for an invalid id or title and <see cref="NoteHistoryException"/> when it can't write.
     /// </summary>
-    public string KeepSealedCopy(string notePath, string id, string sealedTitle, byte[] bytes, NoteFileEdit? edit = null)
+    public string KeepSealedCopy(string notePath, NoteVersion version, string sealedTitle, byte[] bytes, NoteFileEdit? edit = null)
     {
-        if (!IsStoredTitle(sealedTitle) || ParseId(id) is null)
+        if (!IsStoredTitle(sealedTitle) || ParseId(version.Id) is null)
         {
-            throw new ArgumentException("Not a valid version.", nameof(id));
+            throw new ArgumentException("Not a valid version.", nameof(version));
         }
 
         try
@@ -185,7 +284,9 @@ internal sealed partial class NoteHistory
                 throw new NoteHistoryException();
             }
 
-            string path = Path.Combine(edit is null ? PrepareFolder(notePath) : FolderFor(notePath), FileName(id, sealedTitle));
+            string path = Path.Combine(
+                edit is null ? PrepareFolder(notePath) : FolderFor(notePath),
+                FileName(version.Id, sealedTitle, version.Protected, null));
             if (edit is null)
             {
                 PrivateFile.Write(path, bytes);
@@ -205,17 +306,20 @@ internal sealed partial class NoteHistory
     /// <summary>
     /// The versions of <paramref name="note"/> of its own kind (<c>.md</c> versions for a plain note, sealed ones for a
     /// <c>.ctxs</c>), newest first. Only regular files with a valid version name count (a sealed one also needs a
-    /// stored file stem). A missing history is empty; a <c>.history</c> or note
+    /// stored file stem). Of two files with the same id (a sync copy) one is listed: a protected one first, then the
+    /// first by name. A missing history is empty; a <c>.history</c> or note
     /// folder that is a file, a link or a reparse point, or that can't be read, throws <see cref="NoteHistoryException"/>.
     /// </summary>
     public IReadOnlyList<NoteVersion> Versions(NoteInfo note, NoteFileEdit? edit = null) =>
         ListVersions(note.Path, edit, KindOf(note.Path));
 
+    // The plain versions of a note whose files are about to be read. This only bounds the reading: a removed protection
+    // can leave more unprotected versions than Keep allows, and the next kept version prunes them.
     internal static IReadOnlyList<NoteVersion> BoundedPlainVersions(string path, NoteFileEdit? edit)
     {
         IReadOnlyList<NoteVersion> versions = ListVersions(path, edit, PlainExtension);
-        if (versions.Count > MaxVersionsPerNote || versions.Any(v => v.Length > MaxVersionBytes)
-            || versions.Sum(v => v.Length) > MaxBytesPerNote)
+        if (versions.Count > MaxVersionsPerNote + MaxProtectedPerNote || versions.Any(v => v.Length > MaxVersionBytes)
+            || versions.Sum(v => v.Length) > MaxBytesPerNote + MaxProtectedPerNote * MaxVersionBytes)
         {
             throw new NoteHistoryException();
         }
@@ -310,6 +414,217 @@ internal sealed partial class NoteHistory
             return false;
         }
     }
+
+    /// <summary>
+    /// Protects the version <paramref name="id"/> of <paramref name="note"/> (found like <see cref="Versions"/>) from the
+    /// limits, with an optional <paramref name="name"/> (see <see cref="TryCleanName"/>; a sealed version takes none).
+    /// Only its file name changes, in one rename that never replaces a file; with <paramref name="edit"/> through it,
+    /// committed here. Throws <see cref="NoteHistoryException"/> when the history can't be read or the rename fails.
+    /// </summary>
+    public VersionChange ProtectVersion(NoteInfo note, string id, string? name, out NoteVersion? changed, NoteFileEdit? edit = null)
+    {
+        changed = null;
+        if (!TryCleanName(name, out string? clean) || (clean is not null && KindOf(note.Path) != PlainExtension))
+        {
+            return VersionChange.InvalidName;
+        }
+
+        return Mark(note, id, true, clean, out changed, edit);
+    }
+
+    /// <summary>
+    /// Takes the protection (and name) off the version <paramref name="id"/> of <paramref name="note"/>, like
+    /// <see cref="ProtectVersion"/>. Removes no version: the next <see cref="Keep"/> applies the limits to it again.
+    /// </summary>
+    public VersionChange UnprotectVersion(NoteInfo note, string id, out NoteVersion? changed, NoteFileEdit? edit = null) =>
+        Mark(note, id, false, null, out changed, edit);
+
+    /// <summary>
+    /// The name of a protected version as it is kept: trimmed, <c>null</c> when nothing is left. False for one over
+    /// <see cref="MaxNameLength"/> characters or with a line break, a control or an invisible character
+    /// (<see cref="SafeText.IsInvisible"/>).
+    /// </summary>
+    internal static bool TryCleanName(string? name, out string? clean)
+    {
+        clean = name?.Trim();
+        if (string.IsNullOrEmpty(clean))
+        {
+            clean = null;
+            return true;
+        }
+
+        if (clean.Length > MaxNameLength)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < clean.Length; i++)
+        {
+            // The low half of a valid pair is never invisible on its own, so every index can be asked.
+            if (char.IsControl(clean[i]) || SafeText.IsInvisible(clean, i))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private VersionChange Mark(NoteInfo note, string id, bool protect, string? name, out NoteVersion? changed, NoteFileEdit? edit)
+    {
+        changed = null;
+        try
+        {
+            string kind = KindOf(note.Path);
+            if (edit is null && !store.Contains(note.Path))
+            {
+                throw new NoteHistoryException();
+            }
+            if (kind == PlainExtension)
+            {
+                RequirePlainOwner(note.Path, edit);
+                edit?.BeforeCommit(() => RequirePlainOwner(note.Path, edit));
+            }
+
+            string folder = FolderFor(note.Path);
+            List<Entry> entries = ListFolder(folder, kind, edit);
+            Entry? entry = entries.FirstOrDefault(e => string.Equals(e.Version.Id, id, StringComparison.Ordinal));
+            if (entry is null || entry.Version.Protected == protect)
+            {
+                return VersionChange.Missing;
+            }
+            if (protect && entries.Count(e => e.Version.Protected) >= MaxProtectedPerNote)
+            {
+                return VersionChange.LimitReached;
+            }
+
+            NoteVersion marked = new NoteVersion(
+                entry.Version.Id, entry.Version.SavedUtc, entry.Version.Length, entry.Version.SealedTitle, protect, name);
+            string target = Path.Combine(folder, FileName(marked));
+            if (edit is null)
+            {
+                File.Move(entry.Path, target, overwrite: false);
+            }
+            else
+            {
+                edit.Relocate(entry.Path, target);
+                edit.Commit();
+            }
+
+            changed = marked;
+            return VersionChange.Done;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException && e is not NoteHistoryException)
+        {
+            throw new NoteHistoryException();
+        }
+    }
+
+    /// <summary>
+    /// What thinning by age would remove now from every note, plain and sensitive, whether or not the user agreed.
+    /// Reads only file names and lengths, never a version's content. In the time zone of this history all unprotected
+    /// versions of the last 7 days stay, the newest of each day for 3 months and the newest of each week (from Monday)
+    /// before that. Where a note is still over <see cref="MaxVersionsPerNote"/> or <see cref="MaxBytesPerNote"/>, the
+    /// last 7 days go down to one per day, then the daily versions to one per week, then the oldest go, one at a time and
+    /// only until the limits hold. A note whose history can't be read is left out.
+    /// </summary>
+    public ThinnableHistory Thinnable()
+    {
+        DateTime asOfUtc = utcNow();
+        List<ThinnableNote> found = [];
+        foreach ((NoteInfo note, bool sensitive) in store.List().Select(n => (n, false))
+            .Concat(store.ListSensitive().Select(n => (n, true))))
+        {
+            try
+            {
+                int count = DeviceNames.IsDevicePath(note.Path) ? 0 : ByAgeOf(note.Path, asOfUtc, null).Count;
+                if (count == 0)
+                {
+                    continue;
+                }
+
+                if (!sensitive)
+                {
+                    RequirePlainOwner(note.Path, null);
+                }
+
+                found.Add(new ThinnableNote(note, sensitive, count));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Its versions can't be listed or have no clear owner, so none of them would go.
+            }
+        }
+
+        return new ThinnableHistory(asOfUtc, found);
+    }
+
+    /// <summary>
+    /// Removes what <see cref="Thinnable"/> counts for <paramref name="note"/> at <paramref name="asOfUtc"/>; only for a
+    /// user who agreed. With <paramref name="edit"/> (a plain note) all of it goes or, when this throws
+    /// <see cref="NoteHistoryException"/>, nothing. Without it each version goes on its own: false when one could not be
+    /// removed, while the others went. <paramref name="removed"/> says how many went. With <paramref name="confirmed"/>,
+    /// the count the user agreed to, a note that would now lose another number loses nothing and this throws.
+    /// </summary>
+    public bool ThinByAge(NoteInfo note, DateTime asOfUtc, out int removed, NoteFileEdit? edit = null,
+        int? confirmed = null)
+    {
+        removed = 0;
+        try
+        {
+            if (edit is null && !store.Contains(note.Path))
+            {
+                throw new NoteHistoryException();
+            }
+            if (KindOf(note.Path) == PlainExtension)
+            {
+                RequirePlainOwner(note.Path, edit);
+                edit?.BeforeCommit(() => RequirePlainOwner(note.Path, edit));
+            }
+
+            IReadOnlyList<Entry> going = ByAgeOf(note.Path, asOfUtc, edit);
+            if (confirmed is { } count && going.Count != count)
+            {
+                throw new NoteHistoryException();
+            }
+
+            if (edit is not null)
+            {
+                foreach (Entry entry in going)
+                {
+                    RemoveVersion(entry, edit);
+                }
+
+                edit.Commit();
+                removed = going.Count;
+                return true;
+            }
+
+            bool complete = true;
+            foreach (Entry entry in going)
+            {
+                try
+                {
+                    RemoveVersion(entry, null);
+                    removed++;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    complete = false;
+                }
+            }
+
+            return complete;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException && e is not NoteHistoryException)
+        {
+            throw new NoteHistoryException();
+        }
+    }
+
+    // What thinning by age removes from the note's versions of its own kind.
+    private List<Entry> ByAgeOf(string notePath, DateTime asOfUtc, NoteFileEdit? edit) =>
+        PlanByAge(Unprotected(FolderFor(notePath), KindOf(notePath), edit), null, asOfUtc, zone);
 
     /// <summary>
     /// Removes the versions of the note at <paramref name="notePath"/> (only those with <paramref name="extension"/>,
@@ -484,13 +799,14 @@ internal sealed partial class NoteHistory
         return !string.Equals(name, leaf, StringComparison.OrdinalIgnoreCase) && rule.IgnoresCase(name);
     }
 
-    // The paths of the plain versions still in the history folder of the note at notePath, found like Versions.
+    // The paths of the plain versions still in the history folder of the note at notePath, found like Versions but with
+    // every file of a repeated id: each one holds readable text.
     // Throws NoteHistoryException when that folder can't be checked.
     internal static IReadOnlyList<string> PlainVersionFiles(string notePath)
     {
         try
         {
-            return ListFolder(FolderFor(notePath), PlainExtension).Select(e => e.Path).ToList();
+            return ListFiles(FolderFor(notePath), PlainExtension, null).Select(e => e.Path).ToList();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -561,8 +877,71 @@ internal sealed partial class NoteHistory
         }
     }
 
-    internal static string FileName(string id, string? sealedTitle) =>
-        sealedTitle is null ? id + PlainExtension : id + "~" + sealedTitle + NoteStore.SensitiveExtension;
+    // The plain versions of the note at notePath that Versions leaves out, because another file has the same id.
+    internal static IReadOnlyList<NoteVersion> UnlistedPlainVersions(string notePath, NoteFileEdit edit)
+    {
+        List<Entry> files = ListFiles(FolderFor(notePath), PlainExtension, edit);
+        return files.Except(OnePerId(files)).Select(e => e.Version).ToList();
+    }
+
+    // The file name of an existing version.
+    internal static string FileName(NoteVersion version) =>
+        FileName(version.Id, version.SealedTitle, version.Protected, version.Name);
+
+    // The version a file name stands for (its length is unknown: 0), or null.
+    internal static NoteVersion? VersionOf(string fileName) => ParseName(fileName, 0, null)?.Version;
+
+    private static string FileName(string id, string? sealedTitle, bool isProtected, string? name)
+    {
+        string stem = isProtected ? id + ProtectedMark : id;
+        return sealedTitle is null
+            ? stem + (isProtected && name is not null ? EncodeName(name) : string.Empty) + PlainExtension
+            : stem + "~" + sealedTitle + NoteStore.SensitiveExtension;
+    }
+
+    private static string EncodeName(string name)
+    {
+        StringBuilder encoded = new StringBuilder(name.Length);
+        foreach (char c in name)
+        {
+            if (EncodedCharacters.Contains(c, StringComparison.Ordinal))
+            {
+                encoded.Append('%').Append(((int)c).ToString("X2", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                encoded.Append(c);
+            }
+        }
+
+        return encoded.ToString();
+    }
+
+    // The name encoded in a file name; null unless it is a valid name that encodes back to exactly this text.
+    private static string? DecodeName(string encoded)
+    {
+        StringBuilder decoded = new StringBuilder(encoded.Length);
+        for (int i = 0; i < encoded.Length; i++)
+        {
+            if (encoded[i] != '%')
+            {
+                decoded.Append(encoded[i]);
+                continue;
+            }
+
+            if (i + 2 >= encoded.Length
+                || !byte.TryParse(encoded.AsSpan(i + 1, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out byte code))
+            {
+                return null;
+            }
+
+            decoded.Append((char)code);
+            i += 2;
+        }
+
+        string name = decoded.ToString();
+        return TryCleanName(name, out string? clean) && clean == name && EncodeName(name) == encoded ? name : null;
+    }
 
     // A reversible retirement keeps this ID occupied for other editors using the same clock tick.
     internal static string ReservationPath(string folder, string id) => Path.Combine(folder, "." + id + ".reserved");
@@ -592,9 +971,20 @@ internal sealed partial class NoteHistory
         PrivateFile.CreateFolder(folder);
     }
 
-    // The valid versions in a note's history folder (of one kind when extension is set). Missing: empty. A .history or
-    // note folder that is a file, a link or a reparse point throws.
-    private static List<Entry> ListFolder(string folder, string? extension, NoteFileEdit? edit = null)
+    // The versions in a note's history folder, one per id and kind (see ListFiles).
+    private static List<Entry> ListFolder(string folder, string? extension, NoteFileEdit? edit = null) =>
+        OnePerId(ListFiles(folder, extension, edit));
+
+    // Two files of one kind can have the same id when a sync tool brings back an old name: the protected one counts,
+    // then the first by name. The other is left alone, like any file that is no version.
+    private static List<Entry> OnePerId(List<Entry> files) => files
+        .GroupBy(e => (e.Extension, e.Version.Id))
+        .Select(same => same.OrderByDescending(e => e.Version.Protected).ThenBy(e => e.Path, StringComparer.Ordinal).First())
+        .ToList();
+
+    // The files with a valid version name in a note's history folder (of one kind when extension is set). Missing:
+    // empty. A .history or note folder that is a file, a link or a reparse point throws.
+    private static List<Entry> ListFiles(string folder, string? extension, NoteFileEdit? edit)
     {
         if (edit is not null)
         {
@@ -644,9 +1034,13 @@ internal sealed partial class NoteHistory
                 return null;
             }
 
-            string id = name[..^PlainExtension.Length];
-            return ParseId(id) is { } parsed
-                ? new Entry(path, new NoteVersion(id, parsed.Utc, length, null), parsed.Sequence, PlainExtension)
+            string stem = name[..^PlainExtension.Length];
+            int mark = stem.IndexOf(ProtectedMark, StringComparison.Ordinal);
+            string id = mark < 0 ? stem : stem[..mark];
+            string encoded = mark < 0 ? string.Empty : stem[(mark + 1)..];
+            string? versionName = encoded.Length == 0 ? null : DecodeName(encoded);
+            return ParseId(id) is { } parsed && (encoded.Length == 0 || versionName is not null)
+                ? new Entry(path, new NoteVersion(id, parsed.Utc, length, null, mark >= 0, versionName), parsed.Sequence, PlainExtension)
                 : null;
         }
 
@@ -658,11 +1052,12 @@ internal sealed partial class NoteHistory
                 return null;
             }
 
-            string id = name[..tilde];
+            bool isProtected = name[tilde - 1] == ProtectedMark;
+            string id = isProtected ? name[..(tilde - 1)] : name[..tilde];
             string rest = name[(tilde + 1)..];
             string title = rest[..^NoteStore.SensitiveExtension.Length];
             return ParseId(id) is { } parsed && IsStoredTitle(title)
-                ? new Entry(path, new NoteVersion(id, parsed.Utc, length, title), parsed.Sequence, NoteStore.SensitiveExtension)
+                ? new Entry(path, new NoteVersion(id, parsed.Utc, length, title, isProtected), parsed.Sequence, NoteStore.SensitiveExtension)
                 : null;
         }
 
@@ -696,39 +1091,107 @@ internal sealed partial class NoteHistory
     [GeneratedRegex(@"^([0-9]{8}T[0-9]{9}Z)(?:-([1-9][0-9]{0,5}))?$", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();
 
-    // Removes the oldest versions until at most MaxVersionsPerNote are left and they take at most MaxBytesPerNote;
-    // the version kept is never removed.
-    private static void Prune(string folder, string kept, NoteFileEdit? edit, string extension)
+    // The unprotected versions of one kind in a note's history folder, oldest first.
+    private static List<Entry> Unprotected(string folder, string extension, NoteFileEdit? edit) =>
+        ListFolder(folder, extension, edit).Where(e => !e.Version.Protected).OrderBy(e => e, ByAge).ToList();
+
+    // After a version was kept: removes unprotected versions of its kind by age when the user agreed to that, else the
+    // oldest until the limits hold. A protected version and the version kept are never removed.
+    private void Prune(string folder, string kept, NoteFileEdit? edit, string extension)
     {
-        List<Entry> oldestFirst = ListFolder(folder, extension, edit).OrderBy(e => e, ByAge).ToList();
-        int count = oldestFirst.Count;
-        long total = oldestFirst.Sum(e => e.Version.Length);
-        foreach (Entry entry in oldestFirst)
+        List<Entry> oldestFirst = Unprotected(folder, extension, edit);
+        List<Entry> going = agreed?.Invoke() == true
+            ? PlanByAge(oldestFirst, kept, utcNow(), zone)
+            : PlanOldest(oldestFirst, kept);
+        foreach (Entry entry in going)
         {
-            if (count <= MaxVersionsPerNote && total <= MaxBytesPerNote)
-            {
-                break;
-            }
-
-            if (string.Equals(entry.Version.Id, kept, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            long length = entry.Version.Length;
-            if (edit is null)
-            {
-                File.Delete(entry.Path);
-            }
-            else
-            {
-                edit.Reserve(ReservationPath(folder, entry.Version.Id));
-                edit.Discard(entry.Path);
-            }
-            count--;
-            total -= length;
+            RemoveVersion(entry, edit);
         }
     }
+
+    private static void RemoveVersion(Entry entry, NoteFileEdit? edit)
+    {
+        if (edit is null)
+        {
+            File.Delete(entry.Path);
+            return;
+        }
+
+        edit.Reserve(ReservationPath(Path.GetDirectoryName(entry.Path)!, entry.Version.Id));
+        edit.Discard(entry.Path);
+    }
+
+    // The oldest versions that must go until at most MaxVersionsPerNote are left and they take at most MaxBytesPerNote.
+    private static List<Entry> PlanOldest(List<Entry> oldestFirst, string kept)
+    {
+        List<Entry> left = [.. oldestFirst];
+        List<Entry> going = [];
+        TakeUntilWithinLimits(left, going, oldestFirst.Where(e => !IsKept(e, kept)));
+        return going;
+    }
+
+    // The one plan of thinning by age, for the preview, the first thinning and every prune after it. It looks only at
+    // each version's time and length. The newest version and the one just kept (if any) always stay.
+    private static List<Entry> PlanByAge(List<Entry> oldestFirst, string? kept, DateTime nowUtc, TimeZoneInfo zone)
+    {
+        if (oldestFirst.Count == 0)
+        {
+            return [];
+        }
+
+        DateOnly today = DayOf(nowUtc, zone);
+        DateOnly firstRecent = today.AddDays(-AllVersionsDays);
+        DateOnly firstDaily = today.AddMonths(-DailyMonths);
+        List<Entry> recent = [];
+        List<Entry> daily = [];
+        List<Entry> weekly = [];
+        foreach (Entry entry in oldestFirst)
+        {
+            DateOnly day = DayOf(entry.Version.SavedUtc, zone);
+            (day >= firstRecent ? recent : day >= firstDaily ? daily : weekly).Add(entry);
+        }
+
+        Entry newest = oldestFirst[^1];
+        bool MayGo(Entry entry) => entry != newest && !IsKept(entry, kept);
+
+        List<Entry> going = [.. NotNewestOf(weekly, WeekOf).Concat(NotNewestOf(daily, Day)).Where(MayGo)];
+        List<Entry> left = oldestFirst.Except(going).ToList();
+        TakeUntilWithinLimits(left, going, NotNewestOf(recent, Day).Where(MayGo));
+        TakeUntilWithinLimits(left, going, NotNewestOf(daily.Except(going).ToList(), WeekOf).Where(MayGo));
+        TakeUntilWithinLimits(left, going, left.Where(MayGo).ToList());
+        return going;
+
+        int Day(Entry entry) => DayOf(entry.Version.SavedUtc, zone).DayNumber;
+
+        // Day 0 (0001-01-01) was a Monday, so every seven days from there are a week from Monday.
+        int WeekOf(Entry entry) => Day(entry) / 7;
+    }
+
+    // Moves the candidates, in their order, from left to going until the limits hold.
+    private static void TakeUntilWithinLimits(List<Entry> left, List<Entry> going, IEnumerable<Entry> candidates)
+    {
+        long total = left.Sum(e => e.Version.Length);
+        foreach (Entry entry in candidates)
+        {
+            if (left.Count <= MaxVersionsPerNote && total <= MaxBytesPerNote)
+            {
+                return;
+            }
+
+            left.Remove(entry);
+            going.Add(entry);
+            total -= entry.Version.Length;
+        }
+    }
+
+    // The versions (given and returned oldest first) that a newer one of the same period follows.
+    private static IEnumerable<Entry> NotNewestOf(List<Entry> oldestFirst, Func<Entry, int> period) =>
+        oldestFirst.Where((entry, i) => i + 1 < oldestFirst.Count && period(oldestFirst[i + 1]) == period(entry));
+
+    private static bool IsKept(Entry entry, string? kept) => string.Equals(entry.Version.Id, kept, StringComparison.Ordinal);
+
+    private static DateOnly DayOf(DateTime utc, TimeZoneInfo zone) =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), zone));
 
     private sealed record Entry(string Path, NoteVersion Version, int Sequence, string Extension);
 }

@@ -53,7 +53,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal("Close", close.GetAttribute("aria-label"));
         Assert.Equal("Close", close.GetAttribute("title"));
         Assert.NotNull(close.QuerySelector("svg"));
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "Graphs", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Meeting notes", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "AI", "Graphs", "Backup", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
         IElement line = cut.Find(".calendar-link-state");
         Assert.Equal("No calendar link set.", line.TextContent);
         Assert.True(line.ClassList.Contains("grey"));
@@ -72,7 +72,8 @@ public sealed class SettingsPanelTests : IDisposable
     {
         // 217: without Outlook here the Outlook section has no checkbox, so (244: besides the Pasting checkbox) the link
         // field is the only input (260: besides the screenshot folder field; 280: and the repository folder field; 367: and
-        // the licence key field; 666: and the graph name field; 992: and the Azure DevOps URL and token fields).
+        // the licence key field; 666: and the graph name field; 992: and the Azure DevOps URL and token fields;
+        // 1087: and the Claude API key field; 1094: and the AI budget and price fields).
         data.Outlook.Available = OutlookAvailability.Unsupported;
         IRenderedComponent<SettingsPanel> cut = await Show();
 
@@ -82,7 +83,8 @@ public sealed class SettingsPanelTests : IDisposable
             i => i.GetAttribute("type") != "checkbox" && !i.ClassList.Contains("screenshot-folder-field")
                 && !i.ClassList.Contains("repository-field") && !i.ClassList.Contains("graph-name-field")
                 && !i.ClassList.Contains("pro-key") && !i.ClassList.Contains("devops-url")
-                && !i.ClassList.Contains("devops-token"));
+                && !i.ClassList.Contains("devops-token") && !i.ClassList.Contains("ai-key")
+                && !i.ClassList.Contains("ai-budget") && !i.ClassList.Contains("ai-price"));
         Assert.Equal("password", field.GetAttribute("type"));
         Assert.Equal("Calendar link", field.GetAttribute("aria-label"));
         Assert.Equal("new-password", field.GetAttribute("autocomplete"));
@@ -1087,7 +1089,8 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Empty(group.QuerySelectorAll("input"));
         Assert.Equal(
             ["calendar-link-field", "call-notify", "fetch-titles", "screenshot-folder-field", "repository-field", "devops-enabled",
-                "devops-url", "devops-token", "graph-name-field", "pro-key"],
+                "devops-url", "devops-token", "ai-enabled", "ai-budget", .. Enumerable.Repeat("ai-price", 8), "ai-key",
+                "graph-name-field", "pro-key"],
             cut.FindAll("input").Select(i => i.ClassName!.Split(' ')[0]).ToArray());
     }
 
@@ -2080,7 +2083,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Empty(cut.FindAll("[role=dialog], [role=alertdialog], dialog"));
     }
 
-    // 396 AC-8, AC-9: a copy not installed by Setup.exe, set before render.
+    // 396 AC-8, AC-9: a copy without the updater's parts, set before render; 1066 AC-11: Setup.exe is named off macOS only.
     [Fact]
     public async Task Version_NotInstalled_GreyLines()
     {
@@ -2093,7 +2096,11 @@ public sealed class SettingsPanelTests : IDisposable
         IRenderedComponent<SettingsPanel> cut = await Show(status);
 
         IElement mode = cut.Find("p.update-mode");
-        Assert.Equal("This copy doesn't update itself (not installed by Setup.exe).", mode.TextContent);
+        Assert.Equal(
+            OperatingSystem.IsMacOS()
+                ? "This copy doesn't update itself."
+                : "This copy doesn't update itself (not installed by Setup.exe).",
+            mode.TextContent);
         Assert.True(mode.ClassList.Contains("grey"));
         Assert.Equal("Last check 2026-11-23 23:59: not installed", cut.Find("p.update-last").TextContent);
     }
@@ -2121,6 +2128,50 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.True(cut.Find("p.update-last").ClassList.Contains("red"));
     }
 
+    // 1066 AC-4, AC-11: an installed copy that can't be replaced says where to move the app, and the check's outcome too.
+    [Fact]
+    public async Task Version_CannotReplace_SaysToMoveTheApp()
+    {
+        UpdateStatus status = new UpdateStatus();
+        IRenderedComponent<SettingsPanel> cut = await Show(status);
+
+        await Task.Run(() =>
+        {
+            status.CanReplace = false;
+            status.Installed = true;
+            status.Last = new UpdateOutcome(
+                new DateTime(2026, 11, 23, 8, 15, 30, DateTimeKind.Utc), "1.0.0", UpdateResultKind.CannotReplace, null, null);
+        });
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                "Last check 2026-11-23 09:15: can't replace itself here, move Context to Applications",
+                cut.Find("p.update-last").TextContent),
+            Wait);
+        IElement mode = cut.Find("p.update-mode");
+        Assert.Equal("Move Context to the Applications folder so that it can update itself.", mode.TextContent);
+        Assert.False(mode.ClassList.Contains("grey"));
+        Assert.False(cut.Find("p.update-last").ClassList.Contains("red"));
+        Assert.Empty(cut.FindAll("[role=dialog], [role=alertdialog], dialog"));
+    }
+
+    // 1066 AC-11: the line per copy and OS; the Windows texts are the ones from before.
+    [Theory]
+    [InlineData(false, true, true, "This copy doesn't update itself.", "grey")]
+    [InlineData(false, true, false, "This copy doesn't update itself (not installed by Setup.exe).", "grey")]
+    [InlineData(true, false, true, "Move Context to the Applications folder so that it can update itself.", "")]
+    [InlineData(true, true, true, null, "")]
+    [InlineData(true, true, false, null, "")]
+    [InlineData(null, true, true, "Checking for updates…", "grey")]
+    [InlineData(null, true, false, "Checking for updates…", "grey")]
+    public void Version_ModeLine(bool? installed, bool canReplace, bool macOs, string? expected, string css)
+    {
+        (string text, string shown) = SettingsPanel.UpdateModeLine(installed, canReplace, null, macOs);
+
+        Assert.Equal(expected ?? SettingsPanel.UpdateChannelText(StartupUpdate.CurrentVersion), text);
+        Assert.Equal(css, shown);
+    }
+
     // 396 AC-8: the channel follows the version's prerelease label.
     [Theory]
     [InlineData("0.3.1-develop.12+abc", "Updates itself from the develop channel.")]
@@ -2145,6 +2196,653 @@ public sealed class SettingsPanelTests : IDisposable
 
         Assert.Null(changed.GetValue(status));
         status.Installed = true;
+    }
+
+    // 1070: two old meeting notes, one linked from Other.
+    private void WriteOldMeetings()
+    {
+        data.WriteNote("Meetings", "# Meetings\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly.md"), "# Weekly\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly", "2026-10-15.md"), "# 2026-10-15\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly", "2026-10-22.md"), "# 2026-10-22\n");
+        data.WriteNote("Other", "See [[Meetings/Weekly/2026-10-22#2026-10-22]]\n");
+    }
+
+    private static async Task CheckHeadings(IRenderedComponent<SettingsPanel> cut)
+    {
+        await StaleClick.ClickAsync(cut, "button.meeting-headings-check");
+        cut.WaitForAssertion(
+            () => Assert.Single(cut.FindAll("[role=dialog] .question, .meeting-headings-result")), Wait);
+    }
+
+    // 1070 AC-1, AC-11: opening Settings runs no check; Check headings asks with both counts; Cancel writes nothing.
+    [Fact]
+    public async Task MeetingHeadings_CheckAsks_CancelWritesNothing()
+    {
+        WriteOldMeetings();
+        data.CreateState();
+        int runs = 0;
+        data.Actions!.BeforeWrite = () => Interlocked.Increment(ref runs);
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        IRenderedComponent<SettingsPanel> cut = data.Bunit.Render<SettingsPanel>();
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
+        Assert.Empty(cut.FindAll(".meeting-headings-result"));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(0, Volatile.Read(ref runs));
+
+        await CheckHeadings(cut);
+
+        Assert.Equal(1, Volatile.Read(ref runs));
+        Assert.Equal(
+            "Change the heading of 2 meeting notes to title and date? Links in 1 note are updated too.",
+            cut.Find("[role=dialog] .question").TextContent);
+        Assert.True(cut.Find("button.meeting-headings-check").HasAttribute("disabled"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root));
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Empty(cut.FindAll(".meeting-headings-result"));
+        Assert.Equal(1, Volatile.Read(ref runs));
+        Assert.Equal(before, FileSnapshot.Take(data.Root));
+    }
+
+    // 1070 AC-4, AC-11: Change shows the result and tells the page; a second check finds nothing.
+    [Fact]
+    public async Task MeetingHeadings_Change_ResultThenNothingLeft()
+    {
+        WriteOldMeetings();
+        data.CreateState();
+        int guards = 0;
+        int changed = 0;
+        IRenderedComponent<SettingsPanel> cut = data.Bunit.Render<SettingsPanel>(p => p
+            .Add(s => s.HeadingsGuard, () =>
+            {
+                guards++;
+                return Task.FromResult<string?>(null);
+            })
+            .Add(s => s.OnHeadingsChanged, () => { changed++; }));
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
+
+        await CheckHeadings(cut);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                "Changed the heading of 2 meeting notes. Updated links in 1 note.",
+                cut.Find(".meeting-headings-result").TextContent),
+            Wait);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.meeting-headings-check").HasAttribute("disabled")), Wait);
+        Assert.Equal(2, guards);
+        Assert.Equal(1, changed);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Empty(cut.FindAll(".meeting-headings-skipped"));
+
+        await StaleClick.ClickAsync(cut, "button.meeting-headings-check");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal("No meeting note headings to change.", cut.Find(".meeting-headings-result").TextContent), Wait);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+    }
+
+    // 1070 AC-9: every skipped note has its own line, however many there are.
+    [Fact]
+    public async Task MeetingHeadings_SkippedNotes_AllNamed()
+    {
+        string[] names = ["Big1", "Big2", "Big3", "Big4", "Big5"];
+        foreach (string name in names)
+        {
+            data.WriteNote(name, new string('x', (int)DesktopActions.MaxNoteBytes + 1));
+        }
+
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await CheckHeadings(cut);
+
+        Assert.Equal(
+            names.Select(n => $"Skipped {n}."),
+            cut.FindAll(".meeting-headings-skipped").Select(l => l.TextContent).Order(StringComparer.Ordinal));
+    }
+
+    // 1070 AC-14: the page's guard holds the check back in red.
+    [Fact]
+    public async Task MeetingHeadings_GuardHolds_RedLine()
+    {
+        WriteOldMeetings();
+        data.CreateState();
+        IRenderedComponent<SettingsPanel> cut = data.Bunit.Render<SettingsPanel>(p => p
+            .Add(s => s.HeadingsGuard, () => Task.FromResult<string?>("Save Plan first.")));
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
+
+        await CheckHeadings(cut);
+
+        IElement line = cut.Find(".meeting-headings-result");
+        Assert.Equal("Save Plan first.", line.TextContent);
+        Assert.True(line.ClassList.Contains("red"));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+    }
+
+    // ---- 1079: Backup ----
+
+    private string BackupTarget()
+    {
+        string target = data.Outside("backups");
+        Directory.CreateDirectory(target);
+        return target;
+    }
+
+    // 1079 AC-5, AC-12, AC-16: before the first backup the section has Back up now, no Change folder and No backup
+    // yet.; a cancelled dialog changes nothing.
+    [Fact]
+    public async Task Backup_NoFolder_AsksForIt_CancelDoesNothing()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        Assert.Equal("Back up now", cut.Find("button.backup-now").TextContent);
+        Assert.Equal("No backup yet.", cut.Find(".backup-last").TextContent);
+        Assert.Equal(
+            "The calendar link isn't in the backup. Paste it again after a restore.", cut.Find(".backup-hint.grey").TextContent);
+        Assert.Empty(cut.FindAll(".backup-folder, .backup-change, .backup-result, .backup-running"));
+
+        await StaleClick.ClickAsync(cut, "button.backup-now");
+
+        Assert.Equal(1, data.Dialog.BackupFolderOpens);
+        Assert.Equal(0, data.Dialog.FolderOpens);
+        Assert.Equal(string.Empty, data.StatusBar.Text);
+        Assert.Empty(cut.FindAll(".backup-folder, .backup-result"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root));
+    }
+
+    // 1079 AC-5, AC-12, AC-14, AC-16: the first backup remembers the picked folder; then the section shows it with
+    // Change folder and the time, and the next backup asks nothing.
+    [Fact]
+    public async Task Backup_PickedFolder_BacksUpAndIsRemembered()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        string target = BackupTarget();
+        data.Dialog.BackupFolder = target;
+        data.LocalNow = new DateTime(2026, 12, 28, 8, 5, 0, DateTimeKind.Utc).ToLocalTime();
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await StaleClick.ClickAsync(cut, "button.backup-now");
+
+        string zip = Path.GetFileName(Assert.Single(Directory.GetFiles(target)));
+        cut.WaitForAssertion(() => Assert.EndsWith($" to {zip}.", cut.Find(".backup-result.accent").TextContent, StringComparison.Ordinal), Wait);
+        Assert.Equal(cut.Find(".backup-result").TextContent, data.StatusBar.Text);
+        cut.WaitForAssertion(() => Assert.Equal("Last backup: 2026-12-28 09:05", cut.Find(".backup-last").TextContent), Wait);
+        Assert.Equal("Folder: " + target, cut.Find(".backup-folder").TextContent);
+        Assert.Equal("Change folder", cut.Find("button.backup-change").TextContent);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.backup-now").HasAttribute("disabled")), Wait);
+
+        await StaleClick.ClickAsync(cut, "button.backup-now");
+
+        Assert.Equal(1, data.Dialog.BackupFolderOpens);
+        Assert.Equal(2, Directory.GetFiles(target).Length);
+    }
+
+    // 1079 AC-12: Change folder only changes the folder; a folder inside the data folder is refused and the old one stays.
+    [Fact]
+    public async Task Backup_ChangeFolder_OnlyChangesTheFolder()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        string target = BackupTarget();
+        new SettingsStore(data.Root).SaveBackupFolder(data.Outside("old"));
+        data.Dialog.BackupFolder = target;
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await StaleClick.ClickAsync(cut, "button.backup-change");
+
+        cut.WaitForAssertion(() => Assert.Equal("Folder: " + target, cut.Find(".backup-folder").TextContent), Wait);
+        Assert.Equal("Backup folder saved.", cut.Find(".backup-result.accent").TextContent);
+        Assert.Equal("No backup yet.", cut.Find(".backup-last").TextContent);
+        Assert.Empty(Directory.GetFileSystemEntries(target));
+
+        data.Dialog.BackupFolder = data.Root;
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.backup-change").HasAttribute("disabled")), Wait);
+        await StaleClick.ClickAsync(cut, "button.backup-change");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal("Choose a folder outside the Context folder.", cut.Find(".backup-result.red").TextContent), Wait);
+        Assert.Equal(target, new SettingsStore(data.Root).ReadBackup()!.Folder);
+    }
+
+    // 1079 AC-12: while a backup runs both buttons are disabled and Backing up… shows.
+    [Fact]
+    public async Task Backup_WhileItRuns_ButtonsDisabled()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        string target = BackupTarget();
+        new SettingsStore(data.Root).SaveBackupFolder(target);
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.BeforeWrite = () =>
+        {
+            entered.Set();
+            release.Wait(Wait);
+        };
+
+        Task click = StaleClick.ClickAsync(cut, "button.backup-now");
+        Assert.True(entered.Wait(Wait));
+
+        cut.WaitForAssertion(() => Assert.Equal("Backing up…", cut.Find(".backup-running").TextContent), Wait);
+        Assert.True(cut.Find("button.backup-now").HasAttribute("disabled"));
+        Assert.True(cut.Find("button.backup-change").HasAttribute("disabled"));
+        release.Set();
+        await click;
+
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.backup-now").HasAttribute("disabled")), Wait);
+        Assert.Empty(cut.FindAll(".backup-running"));
+        Assert.Single(Directory.GetFiles(target));
+    }
+
+    // 1079 AC-12: the first backup shows the folder it remembered while it still runs.
+    [Fact]
+    public async Task Backup_FirstRun_ShowsTheFolderWhileItRuns()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        string target = BackupTarget();
+        data.Dialog.BackupFolder = target;
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.BeforeWrite = () =>
+        {
+            // Holds the backup, not the saving of the folder before it.
+            if (new SettingsStore(data.Root).ReadBackup()?.Folder is not null)
+            {
+                entered.Set();
+                release.Wait(Wait);
+            }
+        };
+
+        Task click = StaleClick.ClickAsync(cut, "button.backup-now");
+        Assert.True(entered.Wait(Wait));
+
+        cut.WaitForAssertion(() => Assert.Equal("Folder: " + target, cut.Find(".backup-folder").TextContent), Wait);
+        Assert.True(cut.Find("button.backup-change").HasAttribute("disabled"));
+        Assert.Equal("Backing up…", cut.Find(".backup-running").TextContent);
+        release.Set();
+        await click;
+
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.backup-now").HasAttribute("disabled")), Wait);
+        Assert.Single(Directory.GetFiles(target));
+    }
+
+    // ---- 1088: Restore from backup ----
+
+    // A chosen ZIP and a chosen empty folder; one entry can't be restored when bad is set.
+    private string RestoreTarget(string? bad = null)
+    {
+        (string, string)[] files = [("Plan.md", "old plan"), ("Sub/Page.md", "page")];
+        data.Dialog.BackupFile = data.WriteZip(
+            "Context-work-2026-12-28-0905.zip", bad is null ? files : [.. files, (bad, "bad")]);
+        string target = data.Outside("restored");
+        Directory.CreateDirectory(target);
+        data.Dialog.RestoreFolder = target;
+        return target;
+    }
+
+    private static async Task OpenRestore(IRenderedComponent<SettingsPanel> cut)
+    {
+        await StaleClick.ClickAsync(cut, "button.backup-restore");
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[role=dialog] .restore-name-field")), Wait);
+        Assert.Empty(cut.FindAll(".backup-running"));
+    }
+
+    // 1088 AC-13: the dialog shows the ZIP, folder, counts and prefilled name; Cancel and Esc write nothing and leave the
+    // folder's mode alone.
+    [Fact]
+    public async Task Restore_Dialog_ShowsTheBackup_CancelWritesNothing()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        string target = RestoreTarget();
+        UnixFileMode? mode = OperatingSystem.IsWindows() ? null : File.GetUnixFileMode(target);
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        Assert.Equal("Restore from backup", cut.Find("button.backup-restore").TextContent);
+
+        await OpenRestore(cut);
+
+        Assert.Equal(
+            "Restore Context-work-2026-12-28-0905.zip into a new graph?", cut.Find("[role=dialog] .question").TextContent);
+        Assert.Equal("Folder: " + target, cut.Find(".restore-folder").TextContent);
+        Assert.Equal("2 files, 12 bytes unpacked", cut.Find(".restore-counts").TextContent);
+        Assert.Equal("work-restored", cut.Find(".restore-name-field").GetAttribute("value"));
+        Assert.Equal("32", cut.Find(".restore-name-field").GetAttribute("maxlength"));
+        Assert.Equal("Restore", cut.Find("[role=dialog] button.confirm").TextContent);
+        Assert.Empty(cut.FindAll(".restore-problems, .restore-error"));
+        Assert.All(cut.FindAll("[role=dialog] button"), b => Assert.Equal("button", b.GetAttribute("type")));
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        await OpenRestore(cut);
+        await StaleClick.KeyDownAsync(cut, "[role=dialog]", new KeyboardEventArgs { Key = "Escape" });
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+
+        Assert.Empty(Directory.GetFileSystemEntries(target));
+        Assert.Equal(mode, OperatingSystem.IsWindows() ? null : File.GetUnixFileMode(target));
+        Assert.Equal(before, FileSnapshot.Take(data.Root));
+        Assert.Equal(string.Empty, data.StatusBar.Text);
+    }
+
+    // 1088 AC-13: cancelling a picker does nothing; without a ZIP no folder is asked for.
+    [Fact]
+    public async Task Restore_PickerCancelled_NothingHappens()
+    {
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await StaleClick.ClickAsync(cut, "button.backup-restore");
+        Assert.Equal((1, 0), (data.Dialog.BackupFileOpens, data.Dialog.RestoreFolderOpens));
+        data.Dialog.BackupFile = data.Outside("gone.zip");
+        await StaleClick.ClickAsync(cut, "button.backup-restore");
+
+        Assert.Equal((2, 1), (data.Dialog.BackupFileOpens, data.Dialog.RestoreFolderOpens));
+        Assert.Empty(cut.FindAll("[role=dialog], .backup-result, .backup-running"));
+        Assert.Equal(string.Empty, data.StatusBar.Text);
+    }
+
+    // 1088 AC-3, AC-13, AC-15: an entry that can't be restored is named on one line with its reason, and Restore the rest
+    // restores the others.
+    [Fact]
+    public async Task Restore_Problems_NamedOnOneLine_RestoresTheRest()
+    {
+        string target = RestoreTarget("../<b>x\u202Ey\n.md");
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await OpenRestore(cut);
+
+        Assert.Equal("1 file can't be restored. Restore the rest?", cut.Find(".restore-problems-title").TextContent);
+        IElement line = Assert.Single(cut.FindAll(".restore-problems li"));
+        Assert.Equal(DesktopText.OneLine("../<b>x\u202Ey\n.md: the name is not allowed"), line.TextContent);
+        Assert.DoesNotContain('\u202E', line.TextContent);
+        Assert.DoesNotContain('\n', line.TextContent);
+        Assert.Equal(line.TextContent, line.GetAttribute("title"));
+        Assert.Equal("0", cut.Find(".restore-problems").GetAttribute("tabindex"));
+        Assert.Equal("Restore the rest", cut.Find("[role=dialog] button.confirm").TextContent);
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(
+            () => Assert.StartsWith(
+                "Restored 2 files as graph work-restored. 1 file was left out.",
+                cut.Find(".backup-result.accent").TextContent, StringComparison.Ordinal),
+            Wait);
+        Assert.Equal(["Plan.md", "Sub"], Directory.GetFileSystemEntries(target).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.False(File.Exists(Path.Combine(target, "..", "<b>x\u202Ey\n.md")));
+    }
+
+    // 1088 AC-13, AC-14: a refused name keeps the dialog open with its text in red; then the result shows in the section
+    // and the status bar, and the Graphs list has the new row.
+    [Fact]
+    public async Task Restore_RefusedName_StaysOpen_ThenRestores()
+    {
+        string target = RestoreTarget();
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        await OpenRestore(cut);
+
+        await StaleClick.InputAsync(cut, ".restore-name-field", new ChangeEventArgs { Value = "a b" });
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Equal(GraphRegistry.InvalidNameText, cut.Find(".restore-error.red").TextContent), Wait);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("[role=dialog] button.confirm").HasAttribute("disabled")), Wait);
+        Assert.Equal("a b", cut.Find(".restore-name-field").GetAttribute("value"));
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                ElementRefs.Id<RestoreDialog, SettingsPanel>(cut, "nameField"),
+                ((ElementReference)data.JsCalls().Last(i => i.Identifier == "Blazor._internal.domWrapper.focus").Arguments[0]!).Id),
+            Wait);
+        Assert.Empty(Directory.GetFileSystemEntries(target));
+
+        await StaleClick.InputAsync(cut, ".restore-name-field", new ChangeEventArgs { Value = "again" });
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal("Restored 2 files as graph again.", cut.Find(".backup-result.accent").TextContent), Wait);
+        Assert.Equal("Restored 2 files as graph again.", data.StatusBar.Text);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        cut.WaitForAssertion(
+            () => Assert.Contains("again", cut.FindAll(".graph-row .graph-name").Select(n => n.TextContent)), Wait);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.backup-restore").HasAttribute("disabled")), Wait);
+        Assert.Equal("page", File.ReadAllText(Path.Combine(target, "Sub", "Page.md")));
+    }
+
+    // 1093: another change that runs until the test lets it go, so RestoreGraph answers Busy at once, with no busy render.
+    private Task<ActionResult> HoldAnotherAction(ManualResetEventSlim entered, ManualResetEventSlim release)
+    {
+        data.Actions!.BeforeWrite = () =>
+        {
+            entered.Set();
+            release.Wait(Wait);
+        };
+        Task<ActionResult> other = data.Actions.CaptureText("another change");
+        Assert.True(entered.Wait(Wait));
+        return other;
+    }
+
+    // 1093: how often the graph name field got the focus so far.
+    private int NameFocusCalls(IRenderedComponent<SettingsPanel> cut)
+    {
+        string field = ElementRefs.Id<RestoreDialog, SettingsPanel>(cut, "nameField");
+        return FocusedIds().Count(id => id == field);
+    }
+
+    private IEnumerable<string> FocusedIds() =>
+        data.JsCalls()
+            .Where(i => i.Identifier == "Blazor._internal.domWrapper.focus")
+            .Select(i => ((ElementReference)i.Arguments[0]!).Id);
+
+    // 1093 AC-1: a refusal that comes at once (another change is still running) never renders busy, and still puts the
+    // focus in the name field.
+    [Fact]
+    public async Task Restore_RefusedAtOnce_FocusesTheName()
+    {
+        string target = RestoreTarget();
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        await OpenRestore(cut);
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        Task<ActionResult> other = HoldAnotherAction(entered, release);
+        try
+        {
+            await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+            cut.WaitForAssertion(
+                () => Assert.Equal(DesktopActions.BusyText, cut.Find("[role=dialog] .restore-error.red").TextContent), Wait);
+            Assert.False(other.IsCompleted);
+            Assert.Equal(ElementRefs.Id<RestoreDialog, SettingsPanel>(cut, "nameField"), FocusedIds().Last());
+            Assert.Empty(Directory.GetFileSystemEntries(target));
+        }
+        finally
+        {
+            release.Set();
+            await other.WaitAsync(Wait);
+        }
+    }
+
+    // 1093 AC-2: the same refusal twice in a row, both at once, focuses the field once for each.
+    [Fact]
+    public async Task Restore_RefusedAtOnceTwice_FocusesTheNameEachTime()
+    {
+        RestoreTarget();
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        await OpenRestore(cut);
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        Task<ActionResult> other = HoldAnotherAction(entered, release);
+        try
+        {
+            for (int refusals = 1; refusals <= 2; refusals++)
+            {
+                await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+                cut.WaitForAssertion(
+                    () => Assert.Equal(DesktopActions.BusyText, cut.Find("[role=dialog] .restore-error.red").TextContent), Wait);
+                Assert.Equal(refusals, NameFocusCalls(cut));
+            }
+
+            Assert.False(other.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+            await other.WaitAsync(Wait);
+        }
+    }
+
+    // 1093 AC-3, AC-4: a refusal that renders busy first focuses the field once, after it is enabled again. Opening the
+    // dialog focuses Cancel, and typing or another render after the refusal moves the focus no more.
+    [Fact]
+    public async Task Restore_RefusedAfterBusy_FocusesTheNameOnce()
+    {
+        RestoreTarget();
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        await OpenRestore(cut);
+        Assert.Equal(ElementRefs.Id<ConfirmDialog, SettingsPanel>(cut, "cancelButton"), FocusedIds().Last());
+        await StaleClick.InputAsync(cut, ".restore-name-field", new ChangeEventArgs { Value = "a b" });
+        Assert.Equal(0, NameFocusCalls(cut));
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.BeforeWrite = () =>
+        {
+            entered.Set();
+            release.Wait(Wait);
+        };
+
+        Task click = StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        try
+        {
+            Assert.True(entered.Wait(Wait));
+            cut.WaitForAssertion(
+                () => Assert.Equal(RestoreDialog.RunningText, cut.Find(".restore-running").TextContent), Wait);
+            Assert.True(cut.Find(".restore-name-field").HasAttribute("disabled"));
+            Assert.Equal(0, NameFocusCalls(cut));
+        }
+        finally
+        {
+            release.Set();
+            await click.WaitAsync(Wait);
+        }
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(GraphRegistry.InvalidNameText, cut.Find(".restore-error.red").TextContent), Wait);
+        Assert.False(cut.Find(".restore-name-field").HasAttribute("disabled"));
+        Assert.Equal(1, NameFocusCalls(cut));
+        int focusCalls = FocusedIds().Count();
+
+        await StaleClick.InputAsync(cut, ".restore-name-field", new ChangeEventArgs { Value = "a c" });
+        cut.Render();
+
+        Assert.Equal("a c", cut.Find(".restore-name-field").GetAttribute("value"));
+        Assert.Equal(GraphRegistry.InvalidNameText, cut.Find(".restore-error.red").TextContent);
+        Assert.Equal(focusCalls, FocusedIds().Count());
+    }
+
+    // 1088 AC-2, AC-13: a refused check opens no dialog and says why in red.
+    [Fact]
+    public async Task Restore_FolderNotEmpty_RedLine_NoDialog()
+    {
+        string target = RestoreTarget();
+        File.WriteAllText(Path.Combine(target, "old.txt"), "old");
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await StaleClick.ClickAsync(cut, "button.backup-restore");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(DesktopActions.RestoreNotEmptyText, cut.Find(".backup-result.red").TextContent), Wait);
+        Assert.Equal(DesktopActions.RestoreNotEmptyText, data.StatusBar.Text);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+    }
+
+    // 1088: a check that ends after the user left Settings says so in the status bar: the refusal, or what to do next.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restore_SettingsLeftWhileItChecks_StatusBarSaysSo(bool refused)
+    {
+        RestoreTarget();
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.RestoreOptions = new GraphRestoreOptions
+        {
+            MaxBytes = refused ? 1 : GraphRestore.DefaultMaxBytes,
+            BeforeEntry = _ =>
+            {
+                entered.Set();
+                release.Wait(Wait);
+            },
+        };
+
+        Task click = StaleClick.ClickAsync(cut, "button.backup-restore");
+        Assert.True(entered.Wait(Wait));
+        await data.Bunit.DisposeComponentsAsync();
+        release.Set();
+        await click;
+
+        Assert.Equal(refused ? DesktopActions.RestoreTooLargeText : SettingsPanel.RestoreLeftText, data.StatusBar.Text);
+    }
+
+    // 1088 AC-13, AC-15: while the check runs Checking the backup… shows and the buttons are disabled, but a note can
+    // still be saved.
+    [Fact]
+    public async Task Restore_WhileItChecks_ANoteCanBeSaved()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        RestoreTarget();
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        EditableNote opened = (await data.State!.ReadForEdit("Plan"))!;
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.RestoreOptions = new GraphRestoreOptions
+        {
+            BeforeEntry = _ =>
+            {
+                entered.Set();
+                release.Wait(Wait);
+            },
+        };
+
+        Task click = StaleClick.ClickAsync(cut, "button.backup-restore");
+        Assert.True(entered.Wait(Wait));
+        cut.WaitForAssertion(() => Assert.Equal("Checking the backup…", cut.Find(".backup-running").TextContent), Wait);
+        Assert.True(cut.Find("button.backup-restore").HasAttribute("disabled"));
+        Assert.True(cut.Find("button.backup-now").HasAttribute("disabled"));
+
+        ActionResult saved = await data.Actions.SaveNote(opened, "# Plan\n\nsaved while checking\n", auto: true);
+
+        Assert.Equal(ActionKind.Done, saved.Kind);
+        Assert.Equal("# Plan\n\nsaved while checking\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.False(click.IsCompleted);
+        release.Set();
+        await click;
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[role=dialog] .restore-name-field")), Wait);
+        Assert.Empty(cut.FindAll(".backup-running"));
+    }
+
+    // 1079 AC-16: a broken backup value shows red; Change folder repairs it.
+    [Fact]
+    public async Task Backup_BrokenSetting_RedUntilAFolderIsChosen()
+    {
+        data.WriteFile(SettingsStore.FileName, "{\"backup\":5}");
+        await data.RefreshAsync();
+        string target = BackupTarget();
+        data.Dialog.BackupFolder = target;
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        Assert.Equal("Can't read settings.json.", cut.Find(".backup-state.red").TextContent);
+
+        await StaleClick.ClickAsync(cut, "button.backup-change");
+
+        cut.WaitForAssertion(() => Assert.Equal("Folder: " + target, cut.Find(".backup-folder").TextContent), Wait);
     }
 
     private async Task<IRenderedComponent<SettingsPanel>> Show(UpdateStatus status)

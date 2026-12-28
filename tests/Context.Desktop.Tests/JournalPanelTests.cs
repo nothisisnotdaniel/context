@@ -470,7 +470,7 @@ public sealed class JournalPanelTests : IDisposable
         {
             Assert.Contains(refuseVersion ? path : version, status);
             Assert.Contains(sealedPath, status);
-            Assert.Contains(Path.Combine(NoteHistory.FolderFor(path), NoteHistory.FileName(id, name)), status);
+            Assert.Contains(Path.Combine(NoteHistory.FolderFor(path), NoteHistory.FileName(new NoteVersion(id, default, 0, name))), status);
             AssertRecoveryStatus(cut);
         }
         NoteReference sensitive = NoteReference.Stored(name, sensitive: true);
@@ -530,7 +530,7 @@ public sealed class JournalPanelTests : IDisposable
         }
         else
         {
-            string leaf = NoteHistory.FileName(id, name);
+            string leaf = NoteHistory.FileName(new NoteVersion(id, default, 0, name));
             string sealedVersion = Assert.Single(paths, file => Path.GetFileName(file) == leaf);
             Assert.Equal(File.ReadAllBytes(Path.Combine(history, leaf)), File.ReadAllBytes(sealedVersion));
         }
@@ -539,7 +539,7 @@ public sealed class JournalPanelTests : IDisposable
         Assert.Equal("owner:: Earlier", await data.State.ReadVersion(selected, id).WaitAsync(Wait));
         if (early)
         {
-            Assert.Equal("owner:: Earlier", SealedNote.Open(name, File.ReadAllBytes(Path.Combine(history, NoteHistory.FileName(id, name))),
+            Assert.Equal("owner:: Earlier", SealedNote.Open(name, File.ReadAllBytes(Path.Combine(history, NoteHistory.FileName(new NoteVersion(id, default, 0, name)))),
                 data.Keys.MachinePublicKey()!, data.Keys.Agree));
         }
         else

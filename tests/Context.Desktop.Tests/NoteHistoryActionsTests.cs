@@ -525,6 +525,599 @@ public sealed class NoteHistoryActionsTests : IDisposable
         Assert.Equal("opened\n", Unseal(Path.Combine(data.Root, ".history", "Plan", Id + "~Plan.ctxs"), "Plan"));
     }
 
+    // 1085 AC-4: a note with 50 protected and 50 other versions can be saved; the oldest unprotected version goes.
+    [Fact]
+    public async Task FullHistory_Save_KeepsTheProtected()
+    {
+        string[] marked = await FullHistory();
+        EditableNote opened = (await data.State!.ReadForEdit("Plan"))!;
+
+        ActionResult result = await data.Actions!.SaveNote(opened, "changed\n");
+
+        Assert.Equal((ActionKind.Done, "changed\n"), (result.Kind, Read("Plan.md")));
+        AssertFull("Plan", marked);
+        Assert.Equal("now\n", Read(".history/Plan/" + Id + ".md"));
+        Assert.False(File.Exists(Path.Combine(data.Root, ".history", "Plan", OtherId(0) + ".md")));
+    }
+
+    // 1085 AC-4: the same for an automatic save.
+    [Fact]
+    public async Task FullHistory_AutoSave_KeepsTheProtected()
+    {
+        string[] marked = await FullHistory();
+        EditableNote opened = (await data.State!.ReadForEdit("Plan"))!;
+
+        ActionResult result = await data.Actions!.SaveNote(opened, "changed\n", auto: true);
+
+        Assert.Equal((ActionKind.Done, "changed\n"), (result.Kind, Read("Plan.md")));
+        AssertFull("Plan", marked);
+        Assert.Equal("now\n", Read(".history/Plan/" + Id + ".md"));
+    }
+
+    // 1085 AC-4: a rename takes all 100 versions along, with their protection and names.
+    [Fact]
+    public async Task FullHistory_Rename_KeepsProtectionAndNames()
+    {
+        string[] marked = await FullHistory();
+
+        ActionResult result = await data.Actions!.RenameNote("Plan", "Project", null);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        AssertFull("Project", marked);
+        Assert.False(Directory.Exists(Path.Combine(data.Root, ".history", "Plan")));
+        HistoryView view = await data.State!.History("Project");
+        Assert.Equal(50, view.Versions.Count(v => v.Protected));
+        Assert.Equal("Draft 7?", Assert.Single(view.Versions, v => v.Id == ProtectedId(7)).Name);
+        Assert.Equal("kept 7\n", await data.State.ReadVersion("Project", ProtectedId(7)));
+    }
+
+    // 1085 AC-4: a move under another note does the same.
+    [Fact]
+    public async Task FullHistory_Move_KeepsProtectionAndNames()
+    {
+        data.WriteNote("Work", "w\n");
+        string[] marked = await FullHistory();
+
+        ActionResult result = await data.Actions!.MoveNote("Plan", "Work");
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal(marked, ProtectedFiles(Path.Combine(data.Root, "Work", ".history", "Plan")));
+        Assert.Equal(100, (await data.State!.History("Work/Plan")).Versions.Count);
+    }
+
+    // 1085 AC-4, AC-10: marking sensitive seals all 100 versions and keeps the protection, without the names.
+    [Fact]
+    public async Task FullHistory_MarkSensitive_KeepsTheProtection_DropsTheNames()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        await FullHistory();
+
+        ActionResult result = await data.Actions!.MarkSensitive("Plan", new Confirmation());
+
+        Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
+        string folder = Path.Combine(data.Root, ".history", "Plan");
+        Assert.Equal(Enumerable.Range(0, 50).Select(i => ProtectedId(i) + "!~Plan.ctxs"), ProtectedFiles(folder));
+        Assert.Equal(100, Directory.GetFiles(folder).Length);
+        Assert.Equal("kept 7\n", Unseal(Path.Combine(folder, ProtectedId(7) + "!~Plan.ctxs"), "Plan"));
+        AssertNowhere("Draft", "kept 7", "other 7");
+    }
+
+    // 1085 AC-4: Delete removes the whole history, protected versions included.
+    [Fact]
+    public async Task FullHistory_Delete_RemovesEverything()
+    {
+        await FullHistory();
+
+        ActionResult result = await data.Actions!.DeleteNote("Plan", new Confirmation());
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Empty(RootFiles());
+        Assert.False(Directory.Exists(Path.Combine(data.Root, ".history")));
+    }
+
+    // 1085 AC-4, AC-10: a sensitive note with 50 + 50 sealed versions can be saved, renamed (also only in case) and
+    // deleted; the protection stays with the versions.
+    [Fact]
+    public async Task FullHistory_Sensitive_SaveRenameDelete()
+    {
+        await Sealed("Plan", "now\n");
+        string folder = Directory.CreateDirectory(Path.Combine(data.Root, ".history", "Plan")).FullName;
+        byte[] version = File.ReadAllBytes(Path.Combine(data.Root, "Plan.ctxs"));
+        for (int i = 0; i < 50; i++)
+        {
+            File.WriteAllBytes(Path.Combine(folder, ProtectedId(i) + "!~Plan.ctxs"), version);
+            File.WriteAllBytes(Path.Combine(folder, OtherId(i) + "~Plan.ctxs"), version);
+        }
+        string[] marked = ProtectedFiles(folder);
+        EditableNote opened = (await data.State!.ReadSensitive("Plan"))!;
+
+        Assert.Equal(ActionKind.Done, (await data.Actions!.SaveNote(opened, "changed\n")).Kind);
+        AssertFull("Plan", marked);
+
+        Assert.Equal(ActionKind.Done, (await data.Actions.RenameNote("Plan", "Project", null)).Kind);
+        AssertFull("Project", marked);
+
+        Assert.Equal(ActionKind.Done, (await data.Actions.RenameNote("Project", "PROJECT", null)).Kind);
+        AssertFull("PROJECT", marked);
+        Assert.Equal(50, (await data.State.History("PROJECT")).Versions.Count(v => v.Protected));
+        Assert.Equal("now\n", await data.State.ReadVersion("PROJECT", ProtectedId(7)));
+
+        Assert.Equal(ActionKind.Done, (await data.Actions.DeleteNote("PROJECT", new Confirmation())).Kind);
+        Assert.Empty(RootFiles());
+    }
+
+    // 1085 AC-7: with 51 unprotected versions after a removed protection the note can still be saved without keeping a
+    // version, renamed and deleted.
+    [Fact]
+    public async Task Unprotect_WithAFullHistory_TheNoteStillWorks()
+    {
+        await FullHistory();
+        Assert.Equal(ActionKind.Done, (await data.Actions!.UnprotectVersion(NoteReference.Stored("Plan"), ProtectedId(7))).Kind);
+        Assert.Equal(100, Directory.GetFiles(Path.Combine(data.Root, ".history", "Plan")).Length);
+        string recent = data.State!.HistoryStore.Keep(Path.Combine(data.Root, "Plan.md"), "recent\n"u8.ToArray())!;
+        WriteVersion("Plan", ProtectedId(7), "kept 7\n");
+        EditableNote opened = (await data.State.ReadForEdit("Plan"))!;
+
+        Assert.Equal(ActionKind.Done, (await data.Actions.SaveNote(opened, "auto\n", auto: true)).Kind);
+        Assert.Equal([recent], (await data.State.History("Plan")).Versions.Take(1).Select(v => v.Id));
+        Assert.Equal(51, (await data.State.History("Plan")).Versions.Count(v => !v.Protected));
+        Assert.Equal(ActionKind.Done, (await data.Actions.RenameNote("Plan", "Project", null)).Kind);
+        Assert.Equal(51, (await data.State.History("Project")).Versions.Count(v => !v.Protected));
+        Assert.Equal(ActionKind.Done, (await data.Actions.DeleteNote("Project", new Confirmation())).Kind);
+        Assert.Empty(RootFiles());
+    }
+
+    // 1085 AC-6: the texts of both actions; only the version's file name changes.
+    [Fact]
+    public async Task ProtectVersion_ThenUnprotect_SaysSo()
+    {
+        data.WriteNote("Plan", "now\n");
+        WriteVersion("Plan", Id, "old\n");
+        await data.RefreshAsync();
+
+        ActionResult done = await data.Actions!.ProtectVersion(NoteReference.Stored("Plan"), Id, " Before review? 50% <a/b>~ ");
+
+        Assert.Equal((ActionKind.Done, "Protected the version from 2026-10-29 10:00:00."), (done.Kind, done.Text));
+        Assert.Equal([".history/Plan/" + Id + "!Before review%3F 50%25 %3Ca%2Fb%3E%7E.md", "Plan.md"], RootFiles());
+        Assert.Equal("Before review? 50% <a/b>~", Assert.Single((await data.State!.History("Plan")).Versions).Name);
+
+        ActionResult removed = await data.Actions.UnprotectVersion(NoteReference.Stored("Plan"), Id);
+
+        Assert.Equal(
+            (ActionKind.Done, "Removed the protection from the version from 2026-10-29 10:00:00."), (removed.Kind, removed.Text));
+        Assert.Equal([".history/Plan/" + Id + ".md", "Plan.md"], RootFiles());
+        Assert.Equal("old\n", Read(".history/Plan/" + Id + ".md"));
+    }
+
+    // 1085 AC-3, AC-6, AC-8: the 51st protection, a bad name, a version that is gone and a missing note are refused with
+    // a fixed text, and no file changes.
+    [Fact]
+    public async Task ProtectVersion_Refused_ChangesNoFile()
+    {
+        await FullHistory();
+        NoteReference plan = NoteReference.Stored("Plan");
+        SortedDictionary<string, string> before = Files();
+
+        ActionResult limit = await data.Actions!.ProtectVersion(plan, OtherId(0), null);
+        ActionResult name = await data.Actions.ProtectVersion(plan, OtherId(0), "a\nb");
+        ActionResult gone = await data.Actions.ProtectVersion(plan, "20200101T000000000Z", null);
+        ActionResult already = await data.Actions.UnprotectVersion(plan, OtherId(0));
+        ActionResult missing = await data.Actions.ProtectVersion(NoteReference.Stored("Missing"), Id, null);
+
+        Assert.All(new[] { limit, name, gone, already, missing }, r => Assert.Equal(ActionKind.Refused, r.Kind));
+        Assert.Equal("Plan already has 50 protected versions. Remove a protection first.", limit.Text);
+        Assert.Equal(
+            "A version name has at most 60 characters, no line breaks and no invisible characters. Nothing was changed.", name.Text);
+        Assert.Equal("This version no longer exists or has changed. Nothing was changed.", gone.Text);
+        Assert.Equal(gone.Text, already.Text);
+        Assert.Equal(before, Files());
+    }
+
+    // 1085 AC-6: a rename that fails, because the target name is taken, says so and leaves both files.
+    [Fact]
+    public async Task UnprotectVersion_RenameFails_LeavesTheFiles()
+    {
+        data.WriteNote("Plan", "now\n");
+        WriteVersion("Plan", Id + "!One", "protected\n");
+        WriteVersion("Plan", Id, "sync copy\n");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = Files();
+
+        ActionResult result = await data.Actions!.UnprotectVersion(NoteReference.Stored("Plan"), Id);
+
+        Assert.Equal(
+            (ActionKind.Failed, "Can't change the protection of this version. Nothing was changed."), (result.Kind, result.Text));
+        Assert.Equal(before, Files());
+    }
+
+    // 1085 AC-9: a sealed version is protected and unprotected while the note is open, with no key-store call; a name and
+    // a locked note are refused.
+    [Fact]
+    public async Task ProtectVersion_Sensitive_NoKeyCall()
+    {
+        await Sealed("Plan", "old\n");
+        EditableNote opened = (await data.State!.ReadSensitive("Plan"))!;
+        await data.Actions!.SaveNote(opened, "new\n");
+        NoteReference plan = NoteReference.Stored("Plan", true);
+        int agrees = data.Keys.Agrees;
+
+        ActionResult named = await data.Actions.ProtectVersion(plan, Id, "Secret");
+        Assert.Equal(
+            (ActionKind.Refused, "Versions of a sensitive note can't have a name. Nothing was changed."), (named.Kind, named.Text));
+        Assert.Equal([".history/Plan/" + Id + "~Plan.ctxs", "Plan.ctxs"], RootFiles());
+
+        Assert.Equal(ActionKind.Done, (await data.Actions.ProtectVersion(plan, Id, null)).Kind);
+        Assert.Equal([".history/Plan/" + Id + "!~Plan.ctxs", "Plan.ctxs"], RootFiles());
+        Assert.Equal(ActionKind.Done, (await data.Actions.UnprotectVersion(plan, Id)).Kind);
+        Assert.Equal([".history/Plan/" + Id + "~Plan.ctxs", "Plan.ctxs"], RootFiles());
+        Assert.Equal(agrees, data.Keys.Agrees);
+
+        data.Session!.Lock();
+        ActionResult locked = await data.Actions.ProtectVersion(plan, Id, null);
+        Assert.Equal((ActionKind.Refused, ActionReason.Locked), (locked.Kind, locked.Reason));
+        Assert.Equal([".history/Plan/" + Id + "~Plan.ctxs", "Plan.ctxs"], RootFiles());
+        Assert.Equal(agrees, data.Keys.Agrees);
+    }
+
+    // 1085 AC-10: a conversion that is rolled back leaves the plain versions with their protection and names.
+    [Fact]
+    public async Task MarkSensitive_RolledBack_KeepsProtectionAndNames()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteNote("Plan", "now\n");
+        WriteVersion("Plan", Id + "!Before review%3F", "old\n");
+        await data.RefreshAsync();
+        data.Actions!.AfterHistorySealed = () => File.WriteAllText(Path.Combine(data.Root, "Plan.md"), "changed outside\n");
+
+        ActionResult result = await data.Actions.MarkSensitive("Plan", new Confirmation());
+
+        Assert.Equal((ActionKind.Refused, ActionReason.ChangedOnDisk), (result.Kind, result.Reason));
+        Assert.Equal([".history/Plan/" + Id + "!Before review%3F.md", "Plan.md"], RootFiles());
+        Assert.Equal("Before review?", Assert.Single((await data.State!.History("Plan")).Versions).Name);
+    }
+
+    // 1085: marking a note sensitive never leaves a sync copy with a repeated id unnoticed: it is readable text.
+    [Fact]
+    public async Task MarkSensitive_DuplicateIdLeft_IsReported()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        data.WriteNote("Plan", "now\n");
+        WriteVersion("Plan", Id + "!One", "protected\n");
+        WriteVersion("Plan", Id, "sync copy\n");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.MarkSensitive("Plan", new Confirmation());
+
+        Assert.Equal((ActionKind.Done, ActionReason.PlainHistoryLeft), (result.Kind, result.Reason));
+        Assert.Equal([".history/Plan/" + Id + "!~Plan.ctxs", ".history/Plan/" + Id + ".md", "Plan.ctxs"], RootFiles());
+        Assert.Contains(Id + ".md", DesktopActions.PlainHistoryLeftText(result), StringComparison.Ordinal);
+    }
+
+    // 1085: a rename takes the listed version of a repeated id along; the sync copy stays in the old folder, as any
+    // stray file does.
+    [Fact]
+    public async Task Rename_DuplicateId_MovesTheListedVersion()
+    {
+        data.WriteNote("Plan", "now\n");
+        WriteVersion("Plan", Id + "!One", "protected\n");
+        WriteVersion("Plan", Id, "sync copy\n");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.RenameNote("Plan", "Project", null);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal([".history/Plan/" + Id + ".md", ".history/Project/" + Id + "!One.md", "Project.md"], RootFiles());
+        Assert.Equal("protected\n", Read(".history/Project/" + Id + "!One.md"));
+        Assert.Equal("sync copy\n", Read(".history/Plan/" + Id + ".md"));
+    }
+
+    // 1085 AC-11: a protected version can be read and restored, and stays protected.
+    [Fact]
+    public async Task RestoreVersion_Protected_StaysProtected()
+    {
+        data.WriteNote("Plan", "now\n");
+        WriteVersion("Plan", "20261028T090000000Z!Start", "first\n");
+        await data.RefreshAsync();
+        EditableNote opened = (await data.State!.ReadForEdit("Plan"))!;
+        Assert.Equal("first\n", await data.State.ReadVersion("Plan", "20261028T090000000Z"));
+
+        ActionResult restored = await data.Actions!.RestoreVersion("Plan", "20261028T090000000Z", opened, new Confirmation());
+
+        Assert.Equal((ActionKind.Done, "first\n"), (restored.Kind, Read("Plan.md")));
+        Assert.Equal([".history/Plan/20261028T090000000Z!Start.md", ".history/Plan/" + Id + ".md", "Plan.md"], RootFiles());
+    }
+
+    private const string OldId = "20260910T080000000Z";
+    private const string OldDayId = "20260910T090000000Z";
+
+    // A note with two versions of one day long ago (one goes by age) and one of today.
+    private void WriteOldVersions(string name)
+    {
+        WriteVersion(name, OldId, "one\n");
+        WriteVersion(name, OldDayId, "two\n");
+        WriteVersion(name, Id, "three\n");
+    }
+
+    // The same, sealed, for the sensitive note Secret; the content is no valid sealed file.
+    private async Task WriteOldSealed()
+    {
+        await Sealed("Secret", "s\n");
+        string folder = Path.Combine(data.Root, NoteHistory.FolderName, "Secret");
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, OldId + "~Secret.ctxs"), [1]);
+        File.WriteAllBytes(Path.Combine(folder, OldDayId + "~Secret.ctxs"), [2]);
+    }
+
+    private static (string, bool, int)[] Rows(HistoryThinPreview? preview) =>
+        preview!.Notes.Select(n => (n.Name, n.Sensitive, n.Count)).ToArray();
+
+    // 1092 AC-4, AC-7: the preview counts per note, for a plain note, a subpage and a locked sensitive note; it writes
+    // nothing and never asks the key store. A note that loses nothing has no line.
+    [Fact]
+    public async Task PreviewHistoryThinning_CountsPerNote_WritesNothing()
+    {
+        await WriteOldSealed();
+        data.WriteNote("Plan", "p\n");
+        data.WriteNote("Quiet", "q\n");
+        data.WriteFile(Path.Combine("Plan", "Step.md"), "s\n");
+        WriteOldVersions("Plan");
+        WriteVersion("Plan", "20260910T070000000Z", "zero\n");
+        WriteOldVersions("Plan/Step");
+        WriteVersion("Quiet", OldId, "q\n");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> before = Files();
+        int agrees = data.Keys.Agrees;
+
+        HistoryThinPreview? preview = await data.State!.PreviewHistoryThinning();
+
+        Assert.Equal([("Plan", false, 2), ("Plan/Step", false, 1), ("Secret", true, 1)], Rows(preview));
+        Assert.Equal(4, preview!.Versions);
+        Assert.Equal(ThinByAgeAnswer.NotAnswered, await data.State.ThinByAgeSetting());
+        Assert.Equal(before, Files());
+        Assert.Equal(agrees, data.Keys.Agrees);
+        Assert.Equal(nameof(HistoryThinPreview), preview.ToString());
+        Assert.Equal(nameof(HistoryThinNote), preview.Notes[0].ToString());
+    }
+
+    // 1092 AC-7, AC-10: agreeing stores the answer and removes exactly the versions counted, with no key-store call.
+    [Fact]
+    public async Task ThinHistory_StoresTheAnswer_RemovesExactlyTheCounted()
+    {
+        await WriteOldSealed();
+        data.WriteNote("Plan", "p\n");
+        WriteOldVersions("Plan");
+        await data.RefreshAsync();
+        SortedDictionary<string, string> expected = Files();
+        expected.Remove(".history/Plan/" + OldId + ".md");
+        expected.Remove(".history/Secret/" + OldId + "~Secret.ctxs");
+        int agrees = data.Keys.Agrees;
+        HistoryThinPreview shown = (await data.State!.PreviewHistoryThinning())!;
+
+        HistoryThinning done = await data.Actions!.ThinHistory(shown, new Confirmation());
+
+        Assert.Equal((ActionKind.Done, 0), (done.Result.Kind, done.FailedNotes));
+        Assert.Equal("Removed 2 versions in 2 notes. Old note versions are thinned out by age from now on.", done.Result.Text);
+        Assert.Null(done.Changed);
+        SortedDictionary<string, string> after = Files();
+        Assert.True(after.Remove(SettingsStore.FileName));
+        Assert.Equal(expected, after);
+        Assert.Equal(ThinByAgeAnswer.Agreed, await data.State.ThinByAgeSetting());
+        Assert.Equal(agrees, data.Keys.Agrees);
+        Assert.Empty((await data.State.PreviewHistoryThinning())!.Notes);
+    }
+
+    // 1092 AC-10: without a confirmation, or when the answer can't be stored, nothing changes.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThinHistory_NotConfirmedOrNotStored_ChangesNothing(bool confirmed)
+    {
+        data.WriteNote("Plan", "p\n");
+        WriteOldVersions("Plan");
+        await data.RefreshAsync();
+        HistoryThinPreview shown = (await data.State!.PreviewHistoryThinning())!;
+        if (confirmed)
+        {
+            data.WriteFile(SettingsStore.FileName, "not json");
+        }
+
+        SortedDictionary<string, string> before = Files();
+
+        HistoryThinning done = await data.Actions!.ThinHistory(shown, confirmed ? new Confirmation() : null);
+
+        Assert.Equal(confirmed ? ActionReason.Unreadable : ActionReason.NotConfirmed, done.Result.Reason);
+        Assert.NotEqual(ActionKind.Done, done.Result.Kind);
+        Assert.Equal(before, Files());
+    }
+
+    // 1092 AC-10: counts that are no longer the shown ones are refused, with the new ones to show.
+    [Fact]
+    public async Task ThinHistory_CountsChanged_RefusedWithTheNewCounts()
+    {
+        data.WriteNote("Plan", "p\n");
+        WriteOldVersions("Plan");
+        await data.RefreshAsync();
+        HistoryThinPreview shown = (await data.State!.PreviewHistoryThinning())!;
+        WriteVersion("Plan", "20260910T070000000Z", "zero\n");
+        SortedDictionary<string, string> before = Files();
+
+        HistoryThinning refused = await data.Actions!.ThinHistory(shown, new Confirmation());
+
+        Assert.Equal((ActionKind.Refused, ActionReason.ChangedOnDisk), (refused.Result.Kind, refused.Result.Reason));
+        Assert.Equal([("Plan", false, 2)], Rows(refused.Changed));
+        Assert.Equal(before, Files());
+
+        HistoryThinning done = await data.Actions.ThinHistory(refused.Changed!, new Confirmation());
+        Assert.Equal("Removed 2 versions in 1 note. Old note versions are thinned out by age from now on.", done.Result.Text);
+    }
+
+    // 1092 AC-11: a note whose versions can't be removed (its .history went away meanwhile) doesn't stop the others.
+    [Fact]
+    public async Task ThinHistory_OneNoteFails_TheOthersGo()
+    {
+        data.WriteNote("Work", "w\n");
+        data.WriteFile(Path.Combine("Work", "Alpha.md"), "a\n");
+        data.WriteNote("Zulu", "z\n");
+        WriteOldVersions("Work/Alpha");
+        WriteOldVersions("Zulu");
+        await data.RefreshAsync();
+        HistoryThinPreview shown = (await data.State!.PreviewHistoryThinning())!;
+        Assert.Equal([("Work/Alpha", false, 1), ("Zulu", false, 1)], Rows(shown));
+        string history = Path.Combine(data.Root, "Work", NoteHistory.FolderName);
+        data.Actions!.BeforeHistoryThinning = () =>
+        {
+            Directory.Delete(history, recursive: true);
+            File.WriteAllText(history, "in the way");
+        };
+
+        HistoryThinning done = await data.Actions.ThinHistory(shown, new Confirmation());
+
+        Assert.Equal((ActionKind.Done, 1), (done.Result.Kind, done.FailedNotes));
+        Assert.StartsWith("Removed 1 version in 1 note.", done.Result.Text, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(data.Root, ".history", "Zulu", OldId + ".md")));
+        Assert.True(File.Exists(Path.Combine(data.Root, ".history", "Zulu", OldDayId + ".md")));
+    }
+
+    // 1092 AC-10: a note that would lose another number than shown, after the recount, loses nothing.
+    [Fact]
+    public async Task ThinHistory_VersionsAddedAfterTheRecount_NoteKeepsAll()
+    {
+        data.WriteNote("Alpha", "a\n");
+        data.WriteNote("Zulu", "z\n");
+        WriteOldVersions("Alpha");
+        WriteOldVersions("Zulu");
+        await data.RefreshAsync();
+        HistoryThinPreview shown = (await data.State!.PreviewHistoryThinning())!;
+        data.Actions!.BeforeHistoryThinning = () => WriteVersion("Alpha", "20260910T070000000Z", "late\n");
+
+        HistoryThinning done = await data.Actions.ThinHistory(shown, new Confirmation());
+
+        Assert.Equal((ActionKind.Done, 1), (done.Result.Kind, done.FailedNotes));
+        Assert.StartsWith("Removed 1 version in 1 note.", done.Result.Text, StringComparison.Ordinal);
+        Assert.Equal(4, Directory.GetFiles(Path.Combine(data.Root, ".history", "Alpha")).Length);
+    }
+
+    // 1092 AC-11: when a failed note can't be put back either, the status says where its versions are.
+    [Fact]
+    public async Task ThinHistory_RollbackFails_SaysWhereTheVersionsAre()
+    {
+        data.WriteNote("Plan", "p\n");
+        WriteVersion("Plan", "20260910T070000000Z", "zero\n");
+        WriteOldVersions("Plan");
+        await data.RefreshAsync();
+        HistoryThinPreview shown = (await data.State!.PreviewHistoryThinning())!;
+        Assert.Equal([("Plan", false, 2)], Rows(shown));
+        string? first = null;
+        data.Actions!.BeforeNoteThinning = binding => binding.RemovalAvailable = path =>
+        {
+            if (first is null)
+            {
+                first = path;
+                return true;
+            }
+
+            // The second removal is refused, and the first version's name is taken, so it can't go back.
+            File.WriteAllText(first, "in the way");
+            return false;
+        };
+
+        HistoryThinning done = await data.Actions.ThinHistory(shown, new Confirmation());
+
+        Assert.Equal((ActionKind.Done, 1), (done.Result.Kind, done.FailedNotes));
+        Assert.True(done.Result.HasRecoveryDetails);
+        Assert.NotEmpty(done.Result.RecoveryFiles);
+        Assert.Contains(DesktopActions.NotThinnedText(1), done.Result.Text, StringComparison.Ordinal);
+        Assert.All(done.Result.RecoveryFiles, file => Assert.Contains(file, done.Result.Text, StringComparison.Ordinal));
+    }
+
+    // 1092 AC-12: after agreeing, a save thins its note, also after a restart; another graph still has no answer.
+    [Fact]
+    public async Task Agreed_EachSaveThins_AfterARestartToo_OtherGraphAsks()
+    {
+        data.WriteNote("Plan", "p\n");
+        await data.RefreshAsync();
+        HistoryThinning done = await data.Actions!.ThinHistory(new HistoryThinPreview([]), new Confirmation());
+        Assert.Equal("No versions were removed. Old note versions are thinned out by age from now on.", done.Result.Text);
+        WriteVersion("Plan", OldId, "one\n");
+        WriteVersion("Plan", OldDayId, "two\n");
+
+        using DesktopFixture restarted = new DesktopFixture(data);
+        await restarted.RefreshAsync();
+        EditableNote opened = (await restarted.State!.ReadForEdit("Plan"))!;
+        Assert.Equal(ActionKind.Done, (await restarted.Actions!.SaveNote(opened, "new\n")).Kind);
+
+        Assert.Equal([".history/Plan/" + OldDayId + ".md", ".history/Plan/" + Id + ".md", "Plan.md", SettingsStore.FileName], RootFiles());
+
+        using DesktopFixture other = new DesktopFixture("Other");
+        await other.RefreshAsync();
+        Assert.Equal(ThinByAgeAnswer.NotAnswered, await other.State!.ThinByAgeSetting());
+    }
+
+    // 1092 AC-13: Not now is stored and thins nothing; it never takes an earlier yes back.
+    [Fact]
+    public async Task DeclineHistoryThinning_StoresNo_KeepsAnEarlierYes()
+    {
+        data.WriteNote("Plan", "p\n");
+        WriteOldVersions("Plan");
+        await data.RefreshAsync();
+
+        Assert.Equal(ActionKind.Done, (await data.Actions!.DeclineHistoryThinning()).Kind);
+        Assert.Equal(ThinByAgeAnswer.Declined, await data.State!.ThinByAgeSetting());
+        Assert.Equal(3, Directory.GetFiles(Path.Combine(data.Root, ".history", "Plan")).Length);
+
+        new SettingsStore(data.Root).SaveThinByAge(true);
+        Assert.Equal(ActionReason.Unchanged, (await data.Actions.DeclineHistoryThinning()).Reason);
+        Assert.Equal(ThinByAgeAnswer.Agreed, await data.State.ThinByAgeSetting());
+
+        data.WriteFile(SettingsStore.FileName, "not json");
+        Assert.Equal(ActionKind.Failed, (await data.Actions.DeclineHistoryThinning()).Kind);
+        Assert.Equal(ThinByAgeAnswer.Unreadable, await data.State.ThinByAgeSetting());
+    }
+
+    private static string ProtectedId(int i) => $"20260101T0000{i:00}000Z";
+
+    private static string OtherId(int i) => $"20260201T0000{i:00}000Z";
+
+    // The plain note Plan with 50 protected, named versions and 50 others; returns the protected ones' file names.
+    private async Task<string[]> FullHistory()
+    {
+        data.WriteNote("Plan", "now\n");
+        for (int i = 0; i < 50; i++)
+        {
+            WriteVersion("Plan", ProtectedId(i) + "!Draft " + i + "%3F", $"kept {i}\n");
+            WriteVersion("Plan", OtherId(i), $"other {i}\n");
+        }
+        await data.RefreshAsync();
+        return ProtectedFiles(Path.Combine(data.Root, ".history", "Plan"));
+    }
+
+    private static string[] ProtectedFiles(string folder) => Directory.GetFiles(folder).Select(p => Path.GetFileName(p))
+        .Where(n => n.Contains('!', StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
+
+    private void AssertFull(string name, string[] marked)
+    {
+        string folder = Path.Combine(data.Root, ".history", name);
+        Assert.Equal(50, marked.Length);
+        Assert.Equal(marked, ProtectedFiles(folder));
+        Assert.Equal(100, Directory.GetFiles(folder).Length);
+    }
+
+    // No file or folder name and no file content under the data folder holds one of the texts, as UTF-8 or UTF-16.
+    private void AssertNowhere(params string[] texts)
+    {
+        foreach (string path in Directory.EnumerateFileSystemEntries(data.Root, "*", SearchOption.AllDirectories))
+        {
+            string relative = Path.GetRelativePath(data.Root, path);
+            byte[] bytes = File.Exists(path) ? File.ReadAllBytes(path) : [];
+            foreach (string text in texts)
+            {
+                Assert.DoesNotContain(text, relative, StringComparison.Ordinal);
+                Assert.True(bytes.AsSpan().IndexOf(Encoding.UTF8.GetBytes(text)) < 0, relative);
+                Assert.True(bytes.AsSpan().IndexOf(Encoding.Unicode.GetBytes(text)) < 0, relative);
+            }
+        }
+    }
+
     private async Task Sealed(string name, string text)
     {
         data.Keys.Dispose();

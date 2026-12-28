@@ -16,10 +16,11 @@ Every factory agent reads this file before working on Context. Keep it short and
 - **Owner-only files:** off Windows every data file Context writes is `0600` and every data folder it creates (missing
   parents too) `0700`, both through `PrivateFile` (`Create`/`Write` with `CreateNew`, `CreateFolder`; `Tighten` sets
   an existing `context.db` with group or other bits to `0600` before SQLite opens it; `OpenLock(path)` opens a lock
-  file `OpenOrCreate` with `FileShare.None`, `0600` off Windows). `PrivateFileSourceTests` fails on any other
-  `Directory.CreateDirectory(`, `File.WriteAll` or writing `new FileStream(` in `src/`, apart from its allow-list
-  (`NoteStore.WritePlainCopy`: a path the user picks). Existing files Context doesn't rewrite keep their mode.
-  All of this is off for a command-line run under `CONTEXT_HOME` (docs/cli.md).
+  file `OpenOrCreate` with `FileShare.None`, `0600` off Windows; `OpenAppend(path)` opens or creates a file at its end,
+  for adding to it, `0600` off Windows). `PrivateFileSourceTests` fails on any other `Directory.CreateDirectory(`,
+  `File.WriteAll` or writing `new FileStream(` in `src/`, apart from its allow-list (`NoteStore.WritePlainCopy` and
+  `WritePlainCopyBytes`: a path the user picks). Existing files Context doesn't rewrite keep their mode. All of
+  this is off for a command-line run under `CONTEXT_HOME` (docs/cli.md).
 - **`SafeText.Clean`:** Text from disk or other outside sources (note text and names, OS exception messages, later
   email and calendar data) goes through `SafeText.Clean` before it is shown: it keeps `\n`, turns `\r\n` into `\n` and
   `\t` into 4 spaces, and replaces every other C0/DEL/C1 control with `�` (U+FFFD). Every invisible character
@@ -37,19 +38,21 @@ Every factory agent reads this file before working on Context. Keep it short and
   that changes what one of them prints or does updates it and its tests.
 - **Stack:** .NET 10 (`net10.0`), C# with nullable reference types and implicit usings on. `Microsoft.Data.Sqlite`
   10.0.14 for `context.db` (referenced by `Context.Core` only; it reaches the command-line tool and the desktop
-  through the project reference). The command-line tool's only package is `ModelContextProtocol.Core` 2.4.1
-  (Apache-2.0, the official MCP SDK for `context mcp`, see [docs/mcp.md](docs/mcp.md)). Tests: xUnit.
+  through the project reference); `Anthropic` 13.25.0 (Apache-2.0, Core, named only in `ClaudeClient.cs`; every AI
+  request goes through `AiRequests`, see [docs/ai.md](docs/ai.md)). The command-line tool's only package is
+  `ModelContextProtocol.Core` 2.4.1 (Apache-2.0, the official MCP SDK for `context mcp`, see
+  [docs/mcp.md](docs/mcp.md)). Tests: xUnit.
   Desktop: `Photino.Blazor` 4.0.13 (Apache-2.0; Blazor in the OS web view: WebView2 / WKWebView), `Context.Desktop`
   only; its tests use `bunit` 2.13.3 and `Jint` 4.17.0 (BSD-2, test project only; runs the editor bundle).
   The desktop tests pin `Microsoft.Extensions.Validation` 10.0.16 directly (security fix GHSA-rqwp-67g9-2w53 of
   bunit's 10.0.13); drop the pin once bunit asks for 10.0.16 or later (see docs/release.md).
-  `Velopack` 1.2.161 (MIT; the Windows installer and updater), `Context.Desktop` only; its version must equal the
-  `vpk` tool version in `release.yml` (`ReleaseWorkflowTests` compares them), so change both together.
-  `Microsoft.WindowsAppSDK.InteractiveExperiences` 1.8.260708001 (Microsoft licence; the Windows title bar),
-  `Context.Desktop`'s Windows target `net10.0-windows10.0.19041.0` only (the desktop builds `net10.0` too, for macOS
-  and every test), self-contained and unpackaged (see [docs/release.md](docs/release.md)).
-  Editor bundle: `src/Context.Desktop/editor/` is an npm project (exact versions in `package.json`,
-  `package-lock.json`; ProseMirror + prosemirror-markdown/markdown-it, esbuild; licenses in
+  `Velopack` 1.2.161 (MIT; the Windows installer and updater, the macOS updater), `Context.Desktop`
+  only; its version must equal the `vpk` tool version of both desktop jobs in `release.yml` (`ReleaseWorkflowTests`
+  compares them), so change both together. `Microsoft.WindowsAppSDK.InteractiveExperiences` 1.8.260708001 (Microsoft
+  licence; the Windows title bar), `Context.Desktop`'s Windows target `net10.0-windows10.0.19041.0` only (the desktop
+  builds `net10.0` too, for macOS and every test), self-contained and unpackaged (see
+  [docs/release.md](docs/release.md)). Editor bundle: `src/Context.Desktop/editor/` is an npm project (exact versions in
+  `package.json`, `package-lock.json`; ProseMirror + prosemirror-markdown/markdown-it, esbuild; licenses in
   `THIRD-PARTY-LICENSES.txt`, update it when a package changes). After changing `editor/src/*`, run
   `cd src/Context.Desktop/editor && npm install && npm run build` (Node from `brew install node`) and commit the
   rebuilt `wwwroot/editor/editor.js` and `editor.css`, and `wwwroot/mermaid/mermaid-frame.js` (the build's second
@@ -80,6 +83,10 @@ Every factory agent reads this file before working on Context. Keep it short and
 - **Git:** `develop` is the working branch: factory work branches off it as `factory/<job-id>` and is merged back with
   `--no-ff`. `main` holds releases only and is pushed to only for a new release.
   `.gitignore` is the standard `dotnet new gitignore`.
+- **Changelog:** builders add one entry file per job, `changelog/<job number>-<slug>.md`: one or two plain sentences on
+  what changed for the user (at most 300 characters, no heading or bullet, no private data). A job without a visible
+  change writes `Small improvements behind the scenes.` Reviewers check that the entry is there and fits the change. No
+  job edits `CHANGELOG.md`: a release collects the entries (see [docs/release.md](docs/release.md)).
 - **Data step in Core, drawing in the front end:** a view's Core data step returns plain types (a kind plus raw text,
   never markup, never cleaned or escaped, no exception messages). The front ends (`Cli`, and the desktop components
   through `DesktopState`) only map that view to their output. Cleaning (`SafeText.Clean`, `DesktopText.OneLine`),
@@ -87,21 +94,31 @@ Every factory agent reads this file before working on Context. Keep it short and
   View records (and `DueTodo`, `LinkedNote`, `RelatedNote`) override `ToString()` to return only their type name, so
   their raw text never leaks through formatting; nobody formats a view directly.
 - **Desktop rules:** the Core writing calls (`Create`, `Save`, `SaveIfUnchanged`, `Add`, `Complete` (also
-  `NoteTodos.Complete`), `Set`, `Clear`, `Delete`, `Rename`, `CreateChild`, `Move`, `MoveWithNote`, `RemoveUnlinked`,
+  `NoteTodos.Complete`), `Reopen` (both), `RemoveLastLine` (`DoneLog`), `Set`, `Clear`, `Delete`,
+  `Rename`, `CreateChild`, `Move`, `MoveWithNote`, `RemoveUnlinked`,
   `DeleteUnused` (`NoteAttachments`), `ClearCache`, `Capture` (`Inbox.Capture`), `MarkNotified` (named only in `TodoStore.cs` and
-  `DesktopActions.cs`), `SetActive`, `SetPriority` (the todo's status and priority), `Snooze` (`InboxTriage.Snooze`;
+  `DesktopActions.cs`), `SetActive`, `SetPriority`, `SetTextAndDue` (one todo), `Snooze` (`InboxTriage.Snooze`;
   `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure`
-  (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`), the note history (`Keep`, `RemoveHistory`,
-  `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText`
+  (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`, `ChangelogNotes.Ensure`), `MarkChangelogSeen`
+  (`SettingsStore`), `SaveAiEnabled`, `SaveAiModel` and `AiRequests.SendAsync` (job 1087),
+  `SaveAiBudget` and `SaveAiPrices` (job 1094),
+  `ChangeHeadings` (`MeetingHeadings`), the note history (`Keep`, `RemoveHistory`, `RestoreVersion`,
+  `ProtectVersion`, `UnprotectVersion`; of the last three only the calls on `Actions`, such as
+  `Actions.RestoreVersion(`, are allowed in a `.razor` file), `ThinByAge` (`NoteHistory`) and `SaveThinByAge`
+  (`SettingsStore`, job 1092), `CreateWithText`
   (`CreateNoteFromTemplate`), `ImportGraph`
-  (`LogseqImport`), `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
-  notes `Seal`, `AddRecipient`,
+  (`LogseqImport`), `WriteBackup` (`GraphBackup`), `SaveBackupFolder` and `SaveBackupTime` (`SettingsStore`,
+  job 1079), `RestoreBackup` (`GraphRestore`), `RemoveFolderPaths` and `CloseFolder` (called by it, job 1088),
+  `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), the day's end (`CloseDay`, `RefreshStandup`,
+  `MoveTodos`, `MoveDue`), and for sensitive notes `Seal`, `AddRecipient`,
   `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`, and for graphs (job 666) `GraphRegistry`'s `Register`,
   `Unregister` and `SaveChoice`) appear only in `DesktopActions.cs` (exemptions: `GraphStart.cs`'s one
   `SaveChoice(GraphRegistry.DefaultName)` for `Open default`,
   `DotNetObjectReference.Create(` once in `EditorInterop.cs`, `ECDiffieHellman.Create(` in `SealedNote.cs`,
   `WindowsKeyStore.cs`, whose .NET calls change the certificate store and which names no Core store, `File.`,
-  `Directory.` or `Path.`, and (PR #7) the editor file layer, which writes only for `DesktopActions`:
+  `Directory.` or `Path.`, the one `Directory.Delete(workFolder, recursive: true);` in each of `MacPdfRenderer.cs` and
+  `WindowsPdfRenderer.cs` (its own new folder under the system temp folder), and (PR #7) the editor file layer,
+  which writes only for `DesktopActions`:
   `JournalDirectory.Mutations.cs`, which on Windows renames only through the identity-checked handle
   (`NtSetInformationFile`, `FileRenameInformation`, no replace), and `JournalDirectory.Edit.cs` with its in-memory
   observation, undo and recovery records; the reads still write only through `TagIndex.Sync` and
@@ -125,11 +142,12 @@ Every factory agent reads this file before working on Context. Keep it short and
   no other method; no `.cs` file calls `Actions.`. Destructive actions take a `Confirmation`, and `new Confirmation(`
   appears only in `ConfirmDialog.razor`.
   `Velopack` is named only in `VelopackUpdateSource.cs` and `Program.cs`; the update classes (`IUpdateSource.cs`,
-  `StartupUpdate.cs`, `VelopackUpdateSource.cs`) never mention `NoteStore`, `DefaultFolder`, `DesktopActions`,
-  `Environment.GetEnvironmentVariable`, `args` or `Console.` (also `UpdateOutcome.cs` and `UpdateStatus.cs`); the one
-  write of an update is `UpdateLog.cs`'s `.logs/update.log` (only through `PrivateFile`, no `Move`/`Delete`, names no
-  store or actions), built in `Program.cs` on `NoteStore.DefaultFolder()`; no test references `VelopackUpdateSource`
-  (tests use `FakeUpdateSource`, never the network).
+  `StartupUpdate.cs`, `VelopackUpdateSource.cs`, `MacAppBundle.cs`, `MacAppQuit.cs`, `RunningCopies.cs`) never mention
+  `NoteStore`, `DefaultFolder`, `DesktopActions`, `Environment.GetEnvironmentVariable`, `args` or `Console.` (also
+  `UpdateOutcome.cs` and `UpdateStatus.cs`); only `StartupUpdate.Closing` starts the updater; the one write of an update
+  is `UpdateLog.cs`'s `.logs/update.log` (only through `PrivateFile`, no `Move`/`Delete`, names no store or actions),
+  built in `Program.cs` on `NoteStore.DefaultFolder()`; no test references `VelopackUpdateSource` (tests use
+  `FakeUpdateSource`, never the network).
   **Launcher rule:** `Process` / `System.Diagnostics` appear only in `ShellNoteLauncher.cs`, `ShellUrlLauncher.cs`,
   `SystemNotifier.cs` and `MacScreenCapture.cs`, each named only in itself and in `Program.cs`, and outside the
   desktop only in Core's `GitCommitLog.cs` and the command line's `ProcessDesktopLauncher.cs` (all `ArgumentList` only, never a shell; `WorkItemSourceTests`); no test names
@@ -143,14 +161,14 @@ Every factory agent reads this file before working on Context. Keep it short and
   `FakeNoteLauncher`, which records paths and can throw).
   **Web links:** `IUrlLauncher.Open(Uri)` is a launcher of its own, never `INoteLauncher`; `ShellUrlLauncher`
   (`Process.Start` with `UseShellExecute = true`, `FileName = uri.AbsoluteUri`, no arguments) is the last
-  `DesktopActions` constructor argument from `Program.cs`, and only `DesktopActions.OpenWebLink(href)` calls it (never
-  writes or refreshes): `WebLink.TryParse` (1 to 2048 chars, no whitespace, control or invisible char, scheme `http`, `https` or
-  `mailto` (any case), http(s) with `//`, a host and no userinfo, `Uri.TryCreate` absolute) gives Done, else Refused
-  `Can't open this link.` (Failed with the same text when the launcher throws); an `outlook:<EntryID>` href
-  (`FlaggedMailLine.TryParseLink`, job 1004) goes to `DesktopState.OpenMailById`, never the launcher; `Main.OpenWebLink` shows it as a red
-  status line. It is the one file exempt from the calendar-link-text rule (it reads only the checked web link's
-  `AbsoluteUri`); no test references `ShellUrlLauncher` (tests use `FakeUrlLauncher`, which records `Uri`s and can
-  throw).
+  `DesktopActions` constructor argument but one from `Program.cs` (the `IPdfRenderer` is last), and only
+  `DesktopActions.OpenWebLink(href)` calls it (never writes or refreshes): `WebLink.TryParse` (1 to 2048 chars, no
+  whitespace, control or invisible char, scheme `http`, `https` or `mailto` (any case), http(s) with `//`, a host
+  and no userinfo, `Uri.TryCreate` absolute) gives Done, else Refused `Can't open this link.` (Failed with the same
+  text when the launcher throws); an `outlook:<EntryID>` href (`FlaggedMailLine.TryParseLink`, job 1004) goes to
+  `DesktopState.OpenMailById`, never the launcher; `Main.OpenWebLink` shows it as a red status line. It is the one
+  file exempt from the calendar-link-text rule (it reads only the checked web link's `AbsoluteUri`); no test
+  references `ShellUrlLauncher` (tests use `FakeUrlLauncher`, which records `Uri`s and can throw).
   Outside text goes through `DesktopText.OneLine` and Blazor's default encoding: never `MarkupString`,
   `AddMarkupContent` or `@((` raw markup; no `style=`, `<a `, `<form` or `<script` in `.razor` files; every `<button`
   has `type="button"`; no plain HTML event attributes (`on<event>=` without `@`); only `EditorInterop.cs` mentions
@@ -207,8 +225,10 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/cli.md](docs/cli.md): any `context` command, its output, options and exit codes.
   - [docs/mcp.md](docs/mcp.md): `context mcp`, the read-only MCP server: tools, `#private` filter, client setup.
   - [docs/graphs.md](docs/graphs.md): graphs (several data folders): `graphs.json`, precedence, checks, desktop start.
-  - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI and the release
-    workflow.
+  - [docs/backup.md](docs/backup.md): the backup ZIP of a graph: what goes in, what stays out (a new secret file must be
+    added), naming, the setting, the restore into a new graph.
+  - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI, the changelog and the
+    release workflow.
   - [docs/layout.md](docs/layout.md): files in the solution, `src/Context.Core/` and `src/Context/`,
     `InternalsVisibleTo`.
   - [docs/desktop.md](docs/desktop.md): desktop wiring: `Program.cs`, `DesktopState`, the watcher, the status bar,
@@ -224,10 +244,12 @@ Every factory agent reads this file before working on Context. Keep it short and
     and the saved `split` setting.
   - [docs/key-bindings.md](docs/key-bindings.md): the changeable app shortcuts: registry, `settings.json`, matching,
     reserved keys, the Settings section.
+  - [docs/ai.md](docs/ai.md): AI requests to Claude: the one layer, the dialog that asks, Settings, the log.
   - [docs/journal.md](docs/journal.md): the journal page (`/journal`), Core's `Journal`, its bound files and
     Outlook reads.
   - [docs/on-this-day.md](docs/on-this-day.md): the On this day banner, its matching rule, setting, top-bar button
     and page.
+  - [docs/changelog-notes.md](docs/changelog-notes.md): the changelog notes at a new release's first start.
   - [docs/testing.md](docs/testing.md): the test projects, their helpers and the full wait rules.
   - [docs/decisions/](docs/decisions/): one record per grilled backlog item with the lasting decisions from its
     grill (`NNN-slug.md`); a spec builds on them, and the job that ships the item marks its record done.

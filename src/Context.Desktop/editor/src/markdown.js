@@ -1020,10 +1020,26 @@ export function serialize(doc) {
 }
 
 // The first line when it is the note's own title: "# " (an ATX level-1 heading), then text that, trimmed, equals the
-// name or its last segment ignoring case.
+// name, its last segment or its shown title (meetingTitle) ignoring case. NoteTitleLine.cs is the same rule.
 const TitleLine = /^# ([^\n]*)(?:\n|$)/;
 // Blank lines (spaces and tabs only) straight after the title line.
 const BlankLines = /^(?:[ \t]*\n)*/;
+
+const DaysInMonth = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+// MeetingNote.ShownTitle (job 1065) of a lower-cased name: "<title> yyyy-mm-dd" for exactly "meetings/<title>/<date>"
+// with a non-empty title and a real date; "" for any other name.
+function meetingTitle(name) {
+  const parts = name.split("/");
+  const date = parts.length === 3 ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(parts[2]) : null;
+  if (!date || parts[0] !== "meetings" || parts[1].length === 0) {
+    return "";
+  }
+  const [year, month, day] = date.slice(1).map(Number);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = month === 2 && leap ? 29 : DaysInMonth[month - 1];
+  return year > 0 && days !== undefined && day > 0 && day <= days ? parts[1] + " " + parts[2] : "";
+}
 
 function titleSplit(markdown, name) {
   if (typeof markdown !== "string" || typeof name !== "string" || name.length === 0) {
@@ -1036,7 +1052,7 @@ function titleSplit(markdown, name) {
   const text = line[1].trim().toLowerCase();
   const full = name.trim().toLowerCase();
   const last = full.slice(full.lastIndexOf("/") + 1).trim();
-  if (text.length === 0 || (text !== full && text !== last)) {
+  if (text.length === 0 || (text !== full && text !== last && text !== meetingTitle(full))) {
     return { head: "", body: markdown };
   }
   let end = line[0].length;
@@ -1047,8 +1063,9 @@ function titleSplit(markdown, name) {
 }
 
 /**
- * Splits note text into the hidden title (head: the first line "# <name>" with its newline and the blank lines after
- * it, or "") and the body the editor shows. head + body is always the input. Returns { head, body } as JSON.
+ * Splits note text into the hidden title (head: the first line "# <name>" or, for a meeting note, "# <title> <date>"
+ * with its newline and the blank lines after it, or "") and the body the editor shows. head + body is always the
+ * input. Returns { head, body } as JSON.
  */
 export function splitTitle(markdown, name) {
   return JSON.stringify(titleSplit(markdown, name));

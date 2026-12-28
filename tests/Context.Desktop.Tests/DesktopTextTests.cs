@@ -49,4 +49,14 @@ public sealed class DesktopTextTests
     {
         Assert.Equal(expected, DesktopText.NoteName(raw));
     }
+
+    // Job 1065 AC-12: a meeting's shown title with a control character, a line break or a bidi control is cleaned to one
+    // line; the markup stays text, which Blazor encodes.
+    [Theory]
+    [InlineData("Meetings/<b>x\u0007y/2026-10-29", "<b>x\uFFFDy 2026-10-29")]
+    [InlineData("Meetings/a\nb\u2066c\u0085/2026-10-29", "a b\uFFFDc\uFFFD 2026-10-29")]
+    public void NoteName_MeetingShownTitle_Cleaned(string name, string expected)
+    {
+        Assert.Equal(expected, DesktopText.NoteName(MeetingNote.ShownTitle(name)));
+    }
 }

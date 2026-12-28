@@ -1,0 +1,52 @@
+@inherits StateComponent
+@* The question whether old note versions may be thinned out by age (job 1092), at the top of the main card. It asks once
+   at start: only while the graph has no answer in settings.json and at least one version would go. Both buttons only
+   ask the parent, which shows the preview or stores the answer and then drops the banner. It writes nothing. *@
+
+@if (preview is { Versions: > 0 } shown)
+{
+    <div class="call-offer history-thin" role="status">
+        <span class="history-thin-text">@BannerText(shown)</span>
+        <button type="button" class="history-thin-preview" disabled="@Busy" @onclick="() => OnPreview.InvokeAsync()">Show preview</button>
+        <button type="button" class="history-thin-later" disabled="@Busy" @onclick="() => OnNotNow.InvokeAsync()">Not now</button>
+    </div>
+}
+
+@code {
+    private HistoryThinPreview? preview;
+
+    /// <summary>While true both buttons are disabled.</summary>
+    [Parameter]
+    public bool Busy { get; set; }
+
+    /// <summary>Called when Show preview is clicked.</summary>
+    [Parameter]
+    public EventCallback OnPreview { get; set; }
+
+    /// <summary>Called when Not now is clicked.</summary>
+    [Parameter]
+    public EventCallback OnNotNow { get; set; }
+
+    /// <summary>Ends once the start's check has rendered; tests await it to know that no banner comes.</summary>
+    internal Task Loaded { get; private set; } = Task.CompletedTask;
+
+    internal static string BannerText(HistoryThinPreview shown) =>
+        $"Old note versions can be thinned out by age: {DesktopActions.VersionsInNotesText(shown.Versions, shown.Notes.Count)}.";
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        Loaded = Load();
+    }
+
+    private async Task Load()
+    {
+        if (await State.ThinByAgeSetting() != ThinByAgeAnswer.NotAnswered)
+        {
+            return;
+        }
+
+        preview = await State.PreviewHistoryThinning();
+        RenderLoaded();
+    }
+}

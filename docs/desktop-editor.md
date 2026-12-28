@@ -8,6 +8,11 @@ Code in notes (job 283): `toggleInlineCode` (`Mod-e`, also `Mod-`` `) and
 `toggleCodeBlock` (`Mod-Alt-c`; touched paragraphs and headings become one block, a block becomes one paragraph per
 line) in `view.js`; typed (job 290): `` `text` `` becomes inline code on the closing backtick (`inlineCodeRule`: no
 empty span, none after a backtick or backslash, none over a chip or code text; the next character is plain), and
+``` ``text`` ``` on the second closing backtick (job 1075, `doubleInlineCodeRule`), so the code can hold a backtick:
+one space inside each fence goes when both are there and the text is not only spaces; none for an empty span, a run of
+three or more backticks, an opening run after a backslash, or over a chip, line break or code text. While such a span is
+open (`openDoubleRun` pairs the runs of exactly two backticks from the block's start to the caret), `` `text` `` stays
+text, also after a stray double run (``` Use `` and `x` ``` shows `x` as code only after reopening). Typed too:
 ```` ```lang ```` + Space at a line start or Enter on a paragraph that is only ```` ```lang ```` (`enterFence`) makes a
 code block with that `params`. No text is ever escaped on save (`markdown.js` writes `node.text` as is; the parser
 keeps `\*` and `&amp;` as their source characters through `keep_escapes`, so they show raw and round-trip). The two toggles are also run by the `div.format-bar` toolbar (`EditorInterop.ToggleInlineCodeAsync` /
@@ -140,7 +145,10 @@ task's second half stays done, job 727; elsewhere Alt-Enter is Enter); Enter on 
 indented bullet outdents it, on an empty top-level bullet it is handled and changes nothing (the list never ends);
 Shift-Enter is a hard break in the bullet; Tab / Shift-Tab sink / lift the bullet with its children (no previous
 sibling or top level: handled, no change; inside a code block the job 447 code indent runs first); Backspace at a
-bullet's start joins its text to the bullet above (children stay; at the first bullet no change); Alt-ArrowUp /
+bullet's start (`outlineBackspace`, job 1072) first makes a task bullet of any kind a plain one (its text, children,
+level and collapsed state stay); on a plain bullet it joins the text to the bullet above (children stay), and at the
+note's first bullet it removes the bullet when it is empty, has no children and a bullet follows (the caret goes to
+that bullet's start), else it is handled and changes nothing; each of these changes is one undo step; Alt-ArrowUp /
 Alt-ArrowDown swap the bullet with its children with its sibling (one undo step; none at the edges). Pasting plain
 text with two or more non-empty lines (`outlinePaste`, after smart paste's table and link handling) inserts one
 sibling bullet per line at the caret's level (a leading `- `, `* ` or `+ ` is dropped, blank lines too). The block
@@ -249,13 +257,14 @@ no second dot; its box still names the kind (`aria-label` `Todo`, a note checkbo
 tint or background: the checkbox marks a TODO and the accent bullet a global one.
 
 When an item starts with a heading (`li:has(> div > h2:first-child)`, the plain content `div` and `div.task-body`
-alike), its bullet grows with the heading: the `::before` gets the heading's `font-size` (`h2.heading-level-1` 2em,
-`h2` 1.6em, `h3` 1.3em), so the same `em` size and `top` centre it on the heading's first line. Such a heading has
+alike), its bullet has the same size and left position as every other bullet (job 1069). Only its `top` differs, which
+centres it on the heading's first line: `calc(<0.75 × the heading's font size> - 0.2em)`, half of the heading's 1.5 line
+less half the bullet (`h2.heading-level-1` 2em: `1.5em`, `h2` 1.6em: `1.2em`, `h3` 1.3em: `0.975em`). Such a heading has
 `margin-top: 0` in the item (`li > div > h2:first-child`, the same for `h3`), so its first line starts at the item's top.
 Ordered items keep their numbers (an ordered task item keeps `margin-left: -20px` and no bullet), and the smaller todo
 bullets outside the editor (sidebar, All todos, person pages, board cards, `app.css` `.todo-children`) are unchanged.
 The Markdown a note saves is the same. `DesktopSourceTests` (`EditorCss_OneBulletRule`,
-`EditorCss_GlobalTodo_AccentBulletOnly_NoTint`, `EditorCss_HeadingItemBullet_ScalesAndCentres`) and
+`EditorCss_GlobalTodo_AccentBulletOnly_NoTint`, `EditorCss_HeadingItemBullet_SameSizeAndCentred`) and
 `TaskBulletBundleTests` check it.
 
 ## Jump to a line
@@ -266,6 +275,15 @@ view, focuses the editor and returns true; a line that is not a whole number abo
 document whose blocks don't match the Markdown's block tokens (`textblockLines` in `markdown.js`) gives false and
 changes nothing. `EditorInterop.ScrollToLineAsync`; the Jint hook `lineBlockText(markdown, line)` returns that
 block's text (or null) for `EditorBundleTests`.
+
+## Add a summary
+
+`appendSummary(element, json)` (job 1096, `EditorInterop.AppendSummaryAsync`) adds the section of an AI summary at the end of
+the note as one undo step of its own and returns true; JSON without a section, or an unmounted editor, gives false and
+changes nothing. `json` is `{ "prose", "outline" }`, both Markdown (`AiSummary.SectionJson`, see [ai.md](ai.md)): an outline note
+takes the second, one bullet that joins its list, so it stays an outline note. An empty last paragraph, or the one empty
+bullet of an empty outline note, makes room for it. The Jint hook `appendedSummaryJson` (`SummaryBundleTests`) gives the
+text before, after, undone and redone.
 
 ## Strikethrough
 

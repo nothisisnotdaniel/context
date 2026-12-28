@@ -465,6 +465,55 @@ public sealed class NoteHtmlTests
     private static SharedPage Page(string text, Func<string, ResolvedAttachment?> resolve, bool leaveOutPrivate = true) =>
         NoteHtml.Render("Note", text, resolve, leaveOutPrivate);
 
+    // #339 AC-6: ForPdf adds one print style block before </head> and changes nothing else, also when the note's own text
+    // looks like the end of the head; the CSP stays and there is no script.
+    [Theory]
+    [InlineData("# Plan\n\nText\n")]
+    [InlineData("</head><style>x</style><script>x</script>\n")]
+    [InlineData("")]
+    public void ForPdf_AddsOnlyOnePrintStyle(string text)
+    {
+        string html = NoteHtml.Render("</head> Plan", text, NoImages, leaveOutPrivate: true).Html;
+
+        string pdf = NoteHtml.ForPdf(html);
+
+        int at = html.IndexOf("</head>", StringComparison.Ordinal);
+        string style = pdf.Substring(at, pdf.Length - html.Length);
+        Assert.Equal(html, pdf.Remove(at, style.Length));
+        Assert.StartsWith("<style>\n@media print {\n", style, StringComparison.Ordinal);
+        Assert.EndsWith("}\n</style>\n", style, StringComparison.Ordinal);
+        Assert.Equal(1, Count(style, "<style>"));
+        Assert.Equal(1, Count(pdf, "Content-Security-Policy"));
+        Assert.DoesNotContain("<script", pdf, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // #339 AC-6: the rules that keep a heading with what follows it, headings and images whole, and an image on one
+    // page; and the one that prints the grey of code.
+    [Fact]
+    public void ForPdf_HasThePageBreakRules()
+    {
+        string html = NoteHtml.Render("Plan", "text\n", NoImages, leaveOutPrivate: true).Html;
+
+        string pdf = NoteHtml.ForPdf(html);
+
+        foreach (string rule in new[]
+        {
+            "h1, h2, h3, h4, h5, h6 { break-inside: avoid; break-after: avoid; }",
+            "h1::after, h2::after, h3::after, h4::after, h5::after, h6::after "
+                + "{ content: \"\"; display: block; height: 5rem; margin-bottom: -5rem; }",
+            "img { break-inside: avoid; max-height: 190mm; }",
+            "main { orphans: 3; widows: 2; }",
+            "code, pre { -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
+            ":is(h1, h2, h3, h4, h5, h6) + p:has(> img) { display: inline-block;",
+        })
+        {
+            Assert.Contains(rule, pdf, StringComparison.Ordinal);
+            Assert.DoesNotContain(rule, html, StringComparison.Ordinal);
+        }
+
+        Assert.Throws<ArgumentException>(() => NoteHtml.ForPdf("no page"));
+    }
+
     // A PNG (its signature first) of exactly the given number of bytes.
     private static byte[] PngOf(long length)
     {
