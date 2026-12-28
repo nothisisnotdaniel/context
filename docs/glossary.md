@@ -7,6 +7,8 @@ Terms the code, the docs and the backlog use with one meaning. Grills add the te
 - **App folder:** the folder holding `graphs.json`, the settings and the `default` graph: `ApplicationData/Context`,
   or `CONTEXT_HOME` for the command line (#725).
 
+- **AI budget**: The most a graph may spend on AI requests in one month, in US dollars.
+- **AI cost log**: The file in a graph's folder that lists each AI request with date, feature, model, tokens and cost.
 - **AI request**: One text sent to the Claude API after the user agreed to its exact text and model.
 - **Backup**: One ZIP with a copy of a graph's data folder.
 - **Changelog entry**: One small file with one or two plain sentences on what a job changed for the user, waiting to be collected into CHANGELOG.md at the next release (#527).

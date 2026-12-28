@@ -20,3 +20,5 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [743](743-ai-requests-ask-every-time.md) | Every AI request goes through one layer and asks first | accepted | #485 |
 | [744](744-sealed-and-private-never-sent-to-ai.md) | Sealed and #private notes are never sent to an AI | accepted | #485 |
 | [745](745-ai-key-only-in-the-system-key-store.md) | The AI key lives only in the system key store | accepted | #485 |
+| [746](746-ai-budget-per-graph-checked-before-sending.md) | Each graph has its own AI budget, checked before sending | accepted | #826 |
+| [747](747-ai-cost-log-in-the-graph-folder.md) | The AI cost log is in the graph's folder and only added to | accepted | #826 |
