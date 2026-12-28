@@ -1268,7 +1268,8 @@ input[type="checkbox"]:disabled {
     padding: 0 10px;
 }
 
-.dialog .todo-suggestion-rows:focus-visible {
+.dialog .todo-suggestion-rows:focus-visible,
+.dialog .todo-suggestion-line:focus-visible {
     outline: 2px solid var(--accent-strong);
     outline-offset: 2px;
 }
@@ -1298,7 +1299,10 @@ input[type="checkbox"]:disabled {
     flex: none;
 }
 
+/* A long paragraph scrolls in its line, so the row's buttons and the next rows stay in view. */
 .dialog .todo-suggestion-line {
+    max-height: 10em;
+    overflow: auto;
     overflow-wrap: anywhere;
 }
 

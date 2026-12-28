@@ -100,6 +100,7 @@ public sealed class AiTodoSuggestionsTests
     [InlineData("{\"todo\": \"Call\", \"line\": null}")]
     [InlineData("{\"todo\": \" \\n\\t \", \"line\": \"Send it\"}")]
     [InlineData("{\"todo\": \"\\ud800\", \"line\": \"Send it\"}")]
+    [InlineData("{\"todo\": \"Call\", \"line\": \"Send it\", \"\\ud800\": 1}")]
     public void Read_BadEntry_Dropped_OthersStay(string bad)
     {
         string reply = "[" + bad + "," + Json("Send it", "Send it")[1..];
@@ -148,14 +149,18 @@ public sealed class AiTodoSuggestionsTests
     [InlineData("See [a [b] c](x) and [d](y)", "See a b c and d")]
     [InlineData("Ask [[Bob Miller]] first", "Ask Bob Miller first")]
     [InlineData("Caf\u00e9 anrufen", "Cafe\u0301 anrufen")]
-    [InlineData("Pay 1,200.50 euros", "pay 1200.50 euros", false)]
     [InlineData("Call x\uFFFEy", "Call x y")]
-    public void Read_QuoteInTheLine_Listed(string line, string quote, bool listed = true)
+    public void Read_QuoteInTheLine_Listed(string line, string quote)
     {
         IReadOnlyList<AiTodoSuggestion> read = Read(Json("Do it", quote), "First\n" + line + "\nLast")!;
 
-        Assert.Equal(listed ? [line] : [], read.Select(s => s.Line));
+        Assert.Equal([line], read.Select(s => s.Line));
     }
+
+    // AC-2: a number written another way is other words.
+    [Fact]
+    public void Read_NumberWrittenDifferently_Dropped() =>
+        Assert.Empty(Read(Json("Do it", "pay 1200.50 euros"), "Pay 1,200.50 euros")!);
 
     // AC-2, AC-8: every word counts, next to each other, in order and in one line.
     [Theory]

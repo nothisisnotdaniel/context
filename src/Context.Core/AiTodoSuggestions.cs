@@ -158,19 +158,20 @@ internal static partial class AiTodoSuggestions
 
     private static string? StringOf(JsonElement entry, string name)
     {
-        if (entry.ValueKind != JsonValueKind.Object || !entry.TryGetProperty(name, out JsonElement value)
-            || value.ValueKind != JsonValueKind.String)
+        if (entry.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
 
         try
         {
-            return value.GetString();
+            return entry.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : null;
         }
         catch (InvalidOperationException)
         {
-            // An escaped lone surrogate ("\ud800") is valid JSON but no text.
+            // An escaped lone surrogate ("\ud800"), in a value or a property name, is valid JSON but no text.
             return null;
         }
     }
