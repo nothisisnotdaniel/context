@@ -112,7 +112,7 @@
                 }
                 @if (page == Page.Todos)
                 {
-                    <AllTodosPanel OnOpen="RequestOpen" OnMeeting="OpenAppointment" OnPerson="OpenMention" OnTicked="FocusLayout" OnClose="CloseTodos" />
+                    <AllTodosPanel OnOpen="RequestOpen" OnMeeting="OpenAppointment" OnPerson="OpenMention" OnTicked="FocusLayout" OnShowLine="OpenClosedTask" OnClose="CloseTodos" />
                 }
                 @if (page == Page.Tags)
                 {
@@ -337,7 +337,7 @@
                     {
                         <OutlinePanel Headings="outline" OnJump="JumpToOutline" />
                     }
-                    <TodoPanel OnPerson="OpenMention" OnOpen="RequestOpen" OnTicked="FocusLayout" />
+                    <TodoPanel OnPerson="OpenMention" OnOpen="RequestOpen" OnTicked="FocusLayout" OnShowLine="OpenClosedTask" />
                     <LastClosedPanel OnOpen="OpenClosedTask" />
                     <ToReviewPanel Guard="ReviewHeld" OnReviewed="Reviewed" OnOpen="RequestOpen" />
                 </div>
@@ -2263,7 +2263,8 @@ else
     // A decision reference clicked in the editor, or a decision in the log (jobs 343 and 349; the token as written in the owner): opens its note at the decision.
     private Task OpenDecision((string Name, string Decision) target) => RequestOpen(target.Name, null, target.Decision);
 
-    // Job 683: a last closed task clicked in the sidebar: opens its note (or the done log) at its line.
+    // Job 683: a last closed task clicked in the sidebar: opens its note (or the done log) at its line. Job 1089: also
+    // "Show in note" in a note todo's details.
     private Task OpenClosedTask((string Note, int Line) target) => RequestOpen(target.Note, null, null, line: target.Line);
 
     // Opens the note called name (null: no note) at heading (null: at the top), asking first when the open

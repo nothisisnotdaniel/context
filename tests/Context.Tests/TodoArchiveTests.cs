@@ -111,6 +111,9 @@ public sealed class TodoArchiveTests : IDisposable
             case "SetPriority":
                 Assert.NotNull(store.SetPriority(OpenId, TodoPriority.High));
                 break;
+            case "SetTextAndDue":
+                Assert.NotNull(store.SetTextAndDue(store.List().Single(t => t.Id == OpenId), "edited", new DateOnly(2026, 11, 22)));
+                break;
             default:
                 throw new ArgumentException(method);
         }
@@ -127,6 +130,7 @@ public sealed class TodoArchiveTests : IDisposable
     [InlineData("Migrate")]
     [InlineData("SetActive")]
     [InlineData("SetPriority")]
+    [InlineData("SetTextAndDue")]
     public void Write_MovesOnlyTodosDoneOver30DaysAgo(string method)
     {
         Seed(openWithId: method != "Migrate");

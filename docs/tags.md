@@ -104,7 +104,7 @@ Read this before you change the tag, link or mention parsers, `TagIndex` and `co
     mentions count for `Kind`. `PersonParser.Segments(line)` splits one-line text into `PersonSegment(Text, Name)`
     (plain: `Name` null; every mention occurrence, same rules as `Parse`; joined texts give the input). The desktop
     `TodoPanel` draws each mention as `<button class="mention">` (raw text, full text in `title`) inside the todo's
-    `<label>`, click stopped there; `OnPerson` (normalized name) goes to `Main.OpenMention`. `PersonPanel` adds
+    row, click stopped there; `OnPerson` (normalized name) goes to `Main.OpenMention`. `PersonPanel` adds
     `Open todos` (due, text) and `Done todos` (done date, text), each only when non-empty, no checkboxes; the red
     `Can't read the todos.` line for a bad `todos.json`; (job 487) `PersonView.NoteTodos` holds the open note todos
     (`index.NoteTodos()`, the person's own page included) whose text mentions the person (`Holds`), by due (undated

@@ -50,7 +50,7 @@ a `.md` at any depth except under a folder starting with `.` or under the top-le
 `settings.json` (job 207: saved searches edited outside the app; any case, not in a subfolder), and a `.json`
 directly in the top-level `themes/` whose name doesn't start with `.` (job 579: a theme file edited, added or deleted
 outside the app, so the chosen theme and the Settings list follow); 300 ms
-debounce, 30 s tick timer; never creates the folder) calls them. Components (`App`, `Main`, `TodoPanel`, `AllTodosPanel`, `NotesPanel`, `TagsPanel`, `PeoplePanel`, `LinksPanel`, `OutlinePanel`, `DayAppointmentsPanel`, `AppointmentPanel`, `PersonPanel`, `ItemPanel`, `ReviewPanel`, `TriagePanel`, `MailDigestPanel`, `ToReviewPanel`, `SimilarPanel`)
+debounce, 30 s tick timer; never creates the folder) calls them. Components (`App`, `Main`, `TodoPanel`, `TodoDialog`, `AllTodosPanel`, `NotesPanel`, `TagsPanel`, `PeoplePanel`, `LinksPanel`, `OutlinePanel`, `DayAppointmentsPanel`, `AppointmentPanel`, `PersonPanel`, `ItemPanel`, `ReviewPanel`, `TriagePanel`, `MailDigestPanel`, `ToReviewPanel`, `SimilarPanel`)
 inherit `StateComponent`, which injects the state and `DesktopActions` (internal types can't be
 public parameters). Job 936: `StateComponent.Disposed` is set first in `Dispose`; `Reload` then asks for no render, and `RenderLoaded()` (which `TagsPanel` and `LinksPanel` call after their awaited load) calls `StateHasChanged()` only while not disposed, counting each skipped render in the per-component `SkippedRenders` for tests (Blazor ignores a render of a disposed component silently). **Status bar (job 455):** every feedback message (the result of a save, share, move, copy, setting change or failed action) goes to the one `StatusBar` singleton (`StatusBar.cs`, also injected by `StateComponent` as `Bar`; tests use `DesktopFixture.StatusBar`): `Show(text, css)` / `Show(lines)` replace the shown message (all text through `DesktopText.OneLine`) and return its id, `Clear(id)` and `Update(id, "", css)` empty the bar only while that id is still shown (so one panel never clears another's newer message), `Restore(id, before)` puts back the editor's previous message after a save refused as Busy. `ShowRecovery(text, css, paths)` shows a recovery warning (an `ActionResult` with `HasRecoveryDetails` or `PlainHistoryLeft`, from `Main`/`NoteEditor.ShowStatus`): `footer.status-bar.recovery` grows up to half the window and scrolls, `p.main-status.recovery-status` wraps in full (`white-space: pre-wrap`, so consecutive spaces in a path stay as on disk (job 618), and `overflow-wrap: anywhere` for long lines) and takes focus (`aria-describedby` names the `RecoveryPaths` summary when there are paths), `RecoveryPaths` lists the paths below it, and `.layout` keeps 50vh bottom padding while it shows; the next message replaces it. `StatusBarView` (rendered once by `Main`, outside `.layout` and the snapshot branches) draws `footer.status-bar` with `p.main-status.cut[role=status]` (`title` = full text; a multi-line message is one `span.line.cut` per line); `app.css` fixes it at `bottom: 0` and `.layout` leaves `--status-bar-height` free. In focus mode (job 659, `Focus` from `Main`) the footer is `hidden` unless it shows a recovery warning, a red message or line, an open Undo offer or an undo's result, and `.layout` then takes the bar's row too. The panels' own result lines (`*-result`, `p.status`, `p.triage-status`, the copied line, the todo `p.result`) are gone. Lines that stay in their panels: `Loading…`, empty states, `Can't read …`, usage hints, `import-result`, `update-mode`/`update-last`, `pro-state`, `decision-clash`, `role=alert` lines and `CrashHintBar`. `DesktopActions` (with `ActionResult`: `ActionKind` `Done`/`Refused`/`Failed`, `ActionReason`,
 raw text) is the only write path: it never throws, runs one action at a time (`Busy`), refreshes the state after a change and has the test
@@ -144,18 +144,19 @@ same text when the launcher throws). `DesktopActions` takes the launcher in its 
 `ShellNoteLauncher` (`Process.Start` with `UseShellExecute = true`, the path as `FileName`, no arguments). `ConfirmDialog` (in-window
 `role="dialog"` overlay, focus on `Cancel`, Esc cancels, `Busy` disables it) is the only creator of a
 `Confirmation` (public sealed, internal constructor), which destructive actions require. The desktop shows no todo
-numbers (not in `TodoPanel`, not in the `Due` table): `TodoPanel` shows each todo as a `<label>` line with a
-checkbox, date and text (a person mention in the text is a `mention` button, job 159); ticking it completes the todo
-at once (job 1077: no question; a refused tick draws the box unticked again), and the status bar shows `Done: <text>`
+numbers (not in `TodoPanel`, not in the `Due` table): `TodoPanel` shows each todo as a line with a
+checkbox, date and text (a person mention in the text is a `mention` button, job 159); ticking the box completes the
+todo at once (job 1077: no question; a refused tick draws the box unticked again), and the status bar shows `Done: <text>`
 (accent), `Done: <text>. Next due yyyy-MM-dd.` for a recurring todo, or the fixed red text. A recurring todo has a
 grey `span.repeat` after its text (`TodoRepeat.Label`, same `title`). The palette's `/done` completes the same way.
 Job 590: a row is two lines,
-`label.todo-line` > `input.done`, an empty `span.tick` (`aria-hidden`; a tick over the checked box, `--on-accent`) and
+`div.todo-line` (no `<label>` since job 1089: only the checkbox, named by its `aria-label`, ticks) > `input.done`, an
+empty `span.tick` (`aria-hidden`; a tick over the checked box, `--on-accent`) and
 `span.todo-body` with `span.text.cut` on top and a grey `span.todo-meta` below (one line, overflow cut): `Overdue`
 (`span.overdue-label`, accent, only before today), `span.date` (grey whatever its class), `span.time` (accent when
 overdue), `span.repeat`, the meeting (`.todo-meeting`, `.meeting-hint`) or `button.todo-note`. Job 657: the plain and
 waiting lists are each sorted by `TodoFocus.Order` (active, high, normal and note todos, low; stable). A stored todo's
-row is `li.todo` (`li.todo.active` when active) with `label.todo-line` then `span.todo-actions`: `button.todo-start`
+row is `li.todo` (`li.todo.active` when active) with `div.todo-line` then `span.todo-actions`: `button.todo-start`
 (`type="button"`, `Start`, or `Stop` when active) and `select.todo-priority` (`aria-label="Priority"`, options
 `high`/`High`, empty/`Normal`, `low`/`Low`; ringed with the checkbox focus group). An active row's meta line starts
 with `span.active-label` (`Active`, accent). A note todo's row has no actions. Both go through
@@ -163,12 +164,34 @@ with `span.active-label` (`Active`, accent). A note todo's row has no actions. B
 runs or the done dialog is open; a todo gone since render shows the red `TodoChangedText` (`The todo list changed.
 Nothing was changed.`), an unreadable file `TodosUnreadableText`, a failed or locked write `TodosWriteFailedText`, and
 the select falls back to the stored value.
+
+**Todo details (job 1089):** a click on a row's text (`span.todo-body`; its mention, note and meeting buttons stop their
+click) or Enter on its checkbox (Space ticks) opens `TodoDialog` in `TodoPanel`, `AllTodosPanel` and
+`MeetingTodosPanel`, not while one of the panel's changes runs and not while details are already open (Shift+Tab reaches
+the rows behind the dialog; the open todo and what is typed stay). The checkbox names the key in `aria-keyshortcuts`. A
+done series row opens on the key press, whose default it prevents, so Space doesn't scroll the page. The panel keeps the
+`TodoDetails` (a `TodoItem` or a `NoteTodo`) it was opened with, so a reload never drops what is typed.
+`div.todo-dialog` (`role="dialog"`, `aria-label` `Todo details`) shows the whole text wrapped (`p.todo-dialog-text`,
+`SafeText.Clean`, follows the typing), then `dl.todo-dialog-details`: time, repeat, meeting (title and start), created
+and, for a done todo, done (local `yyyy-MM-dd HH:mm`), `None` when absent. An open stored todo has
+`input.todo-dialog-edit` (one line) and `input.todo-dialog-due`, each under a visible label, `Save` and `Cancel`; Enter
+in a field saves (a held Enter doesn't). `Actions.EditTodo(shown, text, due)` trims a changed text and refuses an empty
+one (`EmptyTodoText`) or one over `MaxTodoLength` (`TodoTooLongText`; a stored longer text that isn't changed is fine)
+and a todo that was edited, ticked, tied or removed meanwhile (`TodoEditChangedText`); a date that can't be read is
+`TodoDueInvalidText`. The red line (`role="alert"`) stands in the dialog, which stays open with what was typed. A text
+field left alone saves the stored text as it is, control characters and line breaks included. A done todo and a note
+todo are read-only with `Close`; a note todo shows its due date and note, and `Show in note` closes the dialog and
+raises `OnShowLine((Note, Line))`, which `Main` opens at that line with the unsaved-changes check. Esc, `Cancel` and
+`Close` write nothing; while a save runs the buttons are disabled and Esc does nothing. The focus starts in the text
+field (on `Close` when read-only), and after every close but `Show in note` the panel raises `OnTicked`. Keys pressed in
+the dialog don't reach the window's shortcuts. The date field's `value` stays the first one on purpose: the web view
+reports a half-typed date as empty, and writing that back would clear it.
 Job 675: a note todo with sub-bullets (`NoteTodo.Children`) shows them under its row in `TodoPanel`, `AllTodosPanel`,
 `PersonPanel` (Todos in notes) and on a `BoardPanel` todo card, through `TodoChildren.Render(children)` (a static
 `RenderFragment` in `TodoChildren.razor`, since the Core type is internal and can't be a component parameter): a
 `ul.todo-children` with one `li.todo-child` per child, each holding `span.todo-child-text.cut` (`DesktopText.OneLine`,
 full text in `title`) and its own children in a nested `ul.todo-children`. It sits inside the row's `li` after the
-`label` (so clicking a child never ticks the box; no handler is bound on it), on a card right after `span.board-todo`;
+`div.todo-line` (no handler is bound on it, so clicking a child does nothing), on a card right after `span.board-todo`;
 a todo without children renders exactly as before. CSS: grey 12px text, 28px first indent and 16px per deeper level,
 the row wraps so the list takes the full width.
 

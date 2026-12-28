@@ -386,14 +386,14 @@ public sealed class AllTodosPanelTests : IDisposable
         Assert.Equal(6, rows.Count);
         foreach (IElement row in rows)
         {
-            IElement label = Assert.Single(row.Children);
-            Assert.Equal("label.todo-line", label.LocalName + "." + label.ClassName);
-            Assert.Equal(["input.done", "span.tick", "span.todo-body"], Parts(label));
-            Assert.Equal("checkbox", label.Children[0].GetAttribute("type"));
-            Assert.Equal("true", label.Children[1].GetAttribute("aria-hidden"));
-            Assert.Equal(string.Empty, label.Children[1].InnerHtml);
-            Assert.Equal(["span.text", "span.todo-meta"], Parts(label.Children[2]));
-            Assert.Contains("cut", label.Children[2].Children[0].ClassList);
+            IElement line = Assert.Single(row.Children);
+            Assert.Equal("div.todo-line", line.LocalName + "." + line.ClassName);
+            Assert.Equal(["input.done", "span.tick", "span.todo-body"], Parts(line));
+            Assert.Equal("checkbox", line.Children[0].GetAttribute("type"));
+            Assert.Equal("true", line.Children[1].GetAttribute("aria-hidden"));
+            Assert.Equal(string.Empty, line.Children[1].InnerHtml);
+            Assert.Equal(["span.text", "span.todo-meta"], Parts(line.Children[2]));
+            Assert.Contains("cut", line.Children[2].Children[0].ClassList);
         }
 
         Dictionary<string, string[]> meta = new()
@@ -422,9 +422,8 @@ public sealed class AllTodosPanelTests : IDisposable
             System.Text.RegularExpressions.Regex.Replace(RowOf(cut, "Late call").TextContent, "\\s+", " ").Trim());
     }
 
-    // 590 AC-6: the text and the checkbox share the row's label (a click on the text ticks the box in the web view),
-    // ticking the box removes the todo from todos.json at once (1077); the meeting, note and mention buttons on the row
-    // open their targets and never tick it.
+    // 590 AC-6, 1089 AC-1: the row has no label, so only the checkbox ticks; ticking the box removes the todo from
+    // todos.json at once (1077); the meeting, note and mention buttons on the row open their targets and never tick it.
     [Fact]
     public async Task TwoLineRow_CheckboxStillWorks_ButtonsNeverTick()
     {
@@ -432,9 +431,8 @@ public sealed class AllTodosPanelTests : IDisposable
         IRenderedComponent<AllTodosPanel> cut = await Render();
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("li.todo .meeting-hint")), Wait);
 
-        IElement label = RowOf(cut, "Today plain").QuerySelector("label.todo-line")!;
-        Assert.Same(label, label.QuerySelector(".text")!.Closest("label"));
-        Assert.Same(label, label.QuerySelector("input.done")!.Closest("label"));
+        Assert.Empty(cut.FindAll("label"));
+        Assert.Equal("Today plain", RowOf(cut, "Today plain").QuerySelector("input.done")!.GetAttribute("aria-label"));
 
         await StaleClick.FireAsync(cut, () => RowOf(cut, "undated @[Anna]").QuerySelector(".todo-meta button.todo-note")!, e => e.ClickAsync(new MouseEventArgs()));
         await StaleClick.FireAsync(cut, () => RowOf(cut, "undated @[Anna]").QuerySelector(".text button.mention")!, e => e.ClickAsync(new MouseEventArgs()));
@@ -455,10 +453,10 @@ public sealed class AllTodosPanelTests : IDisposable
         Assert.DoesNotContain("Today plain", data.Todos!.List().Select(t => t.Text));
     }
 
-    // 675 AC-7: on the All todos page a note todo's sub-bullets show as the nested tree, outside the row's label; a
+    // 675 AC-7: on the All todos page a note todo's sub-bullets show as the nested tree, outside the row's line; a
     // todo without children has none.
     [Fact]
-    public async Task Render_NoteTodoChildren_NestedTreeOutsideLabel()
+    public async Task Render_NoteTodoChildren_NestedTreeOutsideLine()
     {
         WriteNoteInPast("Meeting", TodoChildrenAssert.Note);
         WriteNoteInPast("Other", "- GLATER plain\n");
@@ -491,5 +489,152 @@ public sealed class AllTodosPanelTests : IDisposable
 
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.Equal(files, Files());
+    }
+
+    // 1089 ---------------------------------------------------------------------------------------
+
+    private static Task ClickText(IRenderedComponent<AllTodosPanel> cut, string text) =>
+        StaleClick.FireAsync(cut, () => RowOf(cut, text).QuerySelector(".text")!, e => e.ClickAsync(new MouseEventArgs()));
+
+    // AC-1, AC-8, AC-9: a click on a row's text, or Enter on its checkbox, opens the details of that todo and ticks and
+    // writes nothing; a plain todo, a waiting-for one and a note's one alike.
+    [Theory]
+    [InlineData("Stored", false)]
+    [InlineData("Stored", true)]
+    [InlineData("waiting: @[Bob] contract", false)]
+    [InlineData("undated", false)]
+    [InlineData("undated", true)]
+    public async Task Row_OpensDetails_TicksNothing(string text, bool enter)
+    {
+        data.AddTodo("Stored", DesktopFixture.Today);
+        data.AddTodo("waiting: @[Bob] contract", DesktopFixture.Today.AddDays(2));
+        WriteNoteInPast("Meeting", "- GLATER undated\n");
+        IRenderedComponent<AllTodosPanel> cut = await Render();
+        cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll("li.todo").Count), Wait);
+        SortedDictionary<string, string> files = Files();
+
+        if (enter)
+        {
+            await StaleClick.FireAsync(cut, () => RowOf(cut, text).QuerySelector("input.done")!, e => e.KeyDownAsync(new KeyboardEventArgs { Key = "Enter" }));
+        }
+        else
+        {
+            await ClickText(cut, text);
+        }
+
+        Assert.Equal(text, cut.Find("[role=dialog] .todo-dialog-text").TextContent);
+        Assert.All(cut.FindAll("li.todo input.done"), b => Assert.False(b.HasAttribute("checked"), b.OuterHtml));
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        Assert.Equal(files, Files());
+    }
+
+    // Review 1 of 1089: Shift+Tab reaches the rows behind the open details. Enter or a click there opens nothing: the
+    // fields, the draft and the save stay with the first todo.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SecondRow_WhileDetailsOpen_Ignored(bool enter)
+    {
+        data.AddTodo("First", DesktopFixture.Today);
+        data.AddTodo("Second", DesktopFixture.Today.AddDays(1));
+        IRenderedComponent<AllTodosPanel> cut = await Render();
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("li.todo").Count), Wait);
+        await ClickText(cut, "First");
+        await StaleClick.InputAsync(cut, "input.todo-dialog-edit", new ChangeEventArgs { Value = "Draft" });
+
+        if (enter)
+        {
+            await StaleClick.FireAsync(cut, () => RowOf(cut, "Second").QuerySelector("input.done")!, e => e.KeyDownAsync(new KeyboardEventArgs { Key = "Enter" }));
+        }
+        else
+        {
+            await ClickText(cut, "Second");
+        }
+
+        Assert.Equal("Draft", cut.Find("input.todo-dialog-edit").GetAttribute("value"));
+
+        await StaleClick.ClickAsync(cut, ".todo-dialog button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Equal(
+            [("Draft", DesktopFixture.Today), ("Second", DesktopFixture.Today.AddDays(1))],
+            new TodoStore(data.Root).List().Select(t => (t.Text, t.Due)).Order().ToArray());
+    }
+
+    // AC-8: Space on the checkbox is left to the browser, which ticks it; it opens nothing.
+    [Fact]
+    public async Task Space_OnCheckbox_OpensNothing()
+    {
+        data.AddTodo("Stored", DesktopFixture.Today);
+        IRenderedComponent<AllTodosPanel> cut = await Render();
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("li.todo")), Wait);
+
+        Assert.Equal("Enter", cut.Find("li.todo input.done").GetAttribute("aria-keyshortcuts"));
+        await StaleClick.KeyDownAsync(cut, "li.todo input.done", new KeyboardEventArgs { Key = " " });
+
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+    }
+
+    // AC-2, AC-12: a save updates the row at once and closes the details, and the window is told to take the focus.
+    [Fact]
+    public async Task SaveDetails_UpdatesTheRow()
+    {
+        data.AddTodo("Stored", DesktopFixture.Today);
+        IRenderedComponent<AllTodosPanel> cut = await Render();
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("li.todo")), Wait);
+        int closed = 0;
+        cut.Render(p => p.Add(c => c.OnTicked, () => closed++));
+        await ClickText(cut, "Stored");
+        await StaleClick.InputAsync(cut, "input.todo-dialog-edit", new ChangeEventArgs { Value = "Changed" });
+        await StaleClick.InputAsync(cut, "input.todo-dialog-due", new ChangeEventArgs { Value = "2026-11-05" });
+
+        await StaleClick.ClickAsync(cut, ".todo-dialog button.confirm");
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Empty(cut.FindAll("[role=dialog]"));
+            IElement row = Assert.Single(cut.FindAll("li.todo"));
+            Assert.Equal(("Changed", "2026-11-05"), (row.QuerySelector(".text")!.TextContent, row.QuerySelector(".date")!.TextContent));
+        }, Wait);
+        cut.WaitForAssertion(() => Assert.Equal(1, closed), Wait);
+    }
+
+    // AC-7: a reload behind the open details keeps what is typed, also when the todo is gone from the list.
+    [Fact]
+    public async Task Reload_KeepsWhatIsTyped()
+    {
+        data.AddTodo("Stored", DesktopFixture.Today);
+        IRenderedComponent<AllTodosPanel> cut = await Render();
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("li.todo")), Wait);
+        await ClickText(cut, "Stored");
+        await StaleClick.InputAsync(cut, "input.todo-dialog-edit", new ChangeEventArgs { Value = "Draft" });
+        TodoStore other = new TodoStore(data.Root);
+        other.Complete(other.List().Single());
+
+        await data.State!.Refresh();
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("li.todo")), Wait);
+        Assert.Equal("Draft", cut.Find("input.todo-dialog-edit").GetAttribute("value"));
+    }
+
+    // AC-5, AC-11: Show in note closes the details and hands over the note and line, not the focus.
+    [Fact]
+    public async Task ShowInNote_HandsOverNoteAndLine()
+    {
+        WriteNoteInPast("Meeting", "# Meeting\n\n- GLATER undated\n");
+        IRenderedComponent<AllTodosPanel> cut = await Render();
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll("li.note-todo")), Wait);
+        List<(string Note, int Line)> shown = [];
+        int closed = 0;
+        cut.Render(p => p
+            .Add(c => c.OnTicked, () => closed++)
+            .Add(c => c.OnShowLine, ((string Note, int Line) target) => shown.Add(target)));
+        await ClickText(cut, "undated");
+
+        await StaleClick.ClickAsync(cut, "button.show-in-note");
+
+        Assert.Equal([("Meeting", 3)], shown);
+        Assert.Equal(0, closed);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
     }
 }

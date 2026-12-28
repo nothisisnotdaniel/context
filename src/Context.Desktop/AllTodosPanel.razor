@@ -31,13 +31,17 @@
                 @if (entry.Stored is { } todo)
                 {
                     <input type="checkbox" class="done" @key="(todo.Id, tickGeneration)" checked="@(ticking?.Id == todo.Id)"
-                           disabled="@busy" @onchange="() => Complete(todo)" />
+                           disabled="@busy" aria-label="@DesktopText.OneLine(todo.Text)"
+                           @onchange="() => Complete(todo)"
+                           aria-keyshortcuts="Enter" @onkeydown="e => OpenByKey(e, entry)" />
                     <span class="tick" aria-hidden="true"></span>
                 }
                 else if (entry.Note is { } noteTodo)
                 {
                     <input type="checkbox" class="done" @key="(noteTodo.Note, noteTodo.Line, tickGeneration)" checked="@(tickingNote == noteTodo)"
-                           disabled="@busy" @onchange="() => CompleteNote(noteTodo)" />
+                           disabled="@busy" aria-label="@DesktopText.OneLine(noteTodo.Text)"
+                           @onchange="() => CompleteNote(noteTodo)"
+                           aria-keyshortcuts="Enter" @onkeydown="e => OpenByKey(e, entry)" />
                     <span class="tick" aria-hidden="true"></span>
                 }
             </text>;
@@ -64,6 +68,10 @@
             }
         }
     }
+    @if (details is { } openTodo)
+    {
+        <TodoDialog Details="openTodo" OnClose="CloseDetails" OnShowInNote="ShowInNote" />
+    }
 </section>
 
 @code {
@@ -83,11 +91,15 @@
     public EventCallback OnClose { get; set; }
 
     /// <summary>
-    /// Called after a tick ended (job 1077): the ticked row is gone or its box was drawn again, so the focus needs a
-    /// place.
+    /// Called after a tick ended (job 1077), as the ticked row is gone or its box was drawn again, and after a todo's
+    /// details closed (job 1089): the focus needs a place.
     /// </summary>
     [Parameter]
     public EventCallback OnTicked { get; set; }
+
+    /// <summary>Called with the note and 1-based line of a note todo when "Show in note" is clicked in its details.</summary>
+    [Parameter]
+    public EventCallback<(string Note, int Line)> OnShowLine { get; set; }
 
     private bool running;
 
@@ -95,6 +107,9 @@
     private TodoItem? ticking;
     private NoteTodo? tickingNote;
     private int tickGeneration;
+
+    // Job 1089: the todo whose details are open; kept as it was opened, so a reload never drops what is typed.
+    private TodoDetails? details;
 
     // The merged rows split into Overdue, Today, Upcoming and No due date; Merge sorts by date with undated note todos
     // last, so each group is one run of rows. A group without rows is left out.
@@ -116,6 +131,40 @@
 
     private static int GroupOf(DateOnly? due, DateOnly today) =>
         due is not { } day ? 3 : day < today ? 0 : day == today ? 1 : 2;
+
+    // Job 1089: a click on a row's text, or Enter on its checkbox (Space ticks it), opens the todo's details. Not while a
+    // change runs, as its end moves the focus, and not while details are open: Shift+Tab still reaches the rows behind
+    // the dialog, and it must keep the todo it was opened with.
+    private void OpenDetails(TodoEntry entry)
+    {
+        if (details is not null || running)
+        {
+            return;
+        }
+
+        details = entry.Stored is { } stored ? new TodoDetails(stored) : new TodoDetails(entry.Note!);
+    }
+
+    private void OpenByKey(KeyboardEventArgs e, TodoEntry entry)
+    {
+        if (e.Key == "Enter" && !e.Repeat)
+        {
+            OpenDetails(entry);
+        }
+    }
+
+    private Task CloseDetails()
+    {
+        details = null;
+        return OnTicked.InvokeAsync();
+    }
+
+    // The note takes the focus when it opens, so OnTicked is not raised.
+    private Task ShowInNote((string Note, int Line) target)
+    {
+        details = null;
+        return OnShowLine.InvokeAsync(target);
+    }
 
     // One click ticks a stored todo (job 1077); the status bar offers Undo. A refused tick draws the box again,
     // unticked.
@@ -174,9 +223,9 @@
         {
             string text = DesktopText.OneLine(todo.Text);
             <li class="todo">
-                <label class="todo-line">
+                <div class="todo-line">
                     @box(entry)
-                    <span class="todo-body">
+                    <span class="todo-body" @onclick="() => OpenDetails(entry)">
                         @TodoText(text)
                         @* A code block drops the whitespace around it, so the spaces between the parts are written out. *@
                         @(" ")
@@ -199,7 +248,8 @@
                             {
                                 string meetingTitle = DesktopText.OneLine(meeting.Title);
                                 @(" ")
-                                @* The meeting's title opens its appointment page; its click never ticks the checkbox. *@
+                                @* The meeting's title opens its appointment page; its click never opens the todo's
+                                   details. *@
                                 <button type="button" class="todo-meeting" title="@meetingTitle"
                                         @onclick="() => OnMeeting.InvokeAsync((meeting.Title, meeting.Day))"
                                         @onclick:preventDefault="true" @onclick:stopPropagation="true">@meetingTitle</button>
@@ -210,7 +260,7 @@
                             }
                         </span>
                     </span>
-                </label>
+                </div>
             </li>
         }
         else if (entry.Note is { } noteTodo)
@@ -218,9 +268,9 @@
             string text = DesktopText.OneLine(noteTodo.Text);
             string noteName = DesktopText.OneLine(noteTodo.Note);
             <li class="todo note-todo">
-                <label class="todo-line">
+                <div class="todo-line">
                     @box(entry)
-                    <span class="todo-body">
+                    <span class="todo-body" @onclick="() => OpenDetails(entry)">
                         @TodoText(text)
                         @(" ")
                         <span class="todo-meta">
@@ -234,14 +284,15 @@
                                 <span class="date @DateClass(noteDue, snapshot.Today)">@noteDue.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture)</span>
                                 @(" ")
                             }
-                            @* The note's name opens it (with the editor's discard check); its click never ticks the checkbox. *@
+                            @* The note's name opens it (with the editor's discard check); its click never opens the
+                               todo's details. *@
                             <button type="button" class="todo-note" title="@noteName"
                                     @onclick="() => OnOpen.InvokeAsync(noteTodo.Note)"
                                     @onclick:preventDefault="true" @onclick:stopPropagation="true">@noteName</button>
                         </span>
                     </span>
-                </label>
-                @* Job 675: the todo's sub-bullets sit outside the label, so clicking one never ticks the checkbox. *@
+                </div>
+                @* Job 675: the todo's sub-bullets sit outside the line; a click on one does nothing. *@
                 @TodoChildren.Render(noteTodo.Children)
             </li>
         }
@@ -250,7 +301,8 @@
     private static string DateClass(DateOnly day, DateOnly today) =>
         day < today ? "overdue" : day == today ? "today" : "later";
 
-    // A todo's one-line text; a mention opens the person's page and its click stops there, so the checkbox never ticks.
+    // A todo's one-line text; a mention opens the person's page and its click stops there, so the todo's details stay
+    // closed.
     private RenderFragment TodoText(string text) => __builder =>
     {
         IReadOnlyList<PersonSegment> segments = PersonParser.Segments(text);
