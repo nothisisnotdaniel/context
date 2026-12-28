@@ -800,6 +800,20 @@ public sealed class GraphRestoreTests : IDisposable
         Assert.Null(settings.ReadBackup());
     }
 
+    // AC-11: when the file is too large even without indentation, the old paths can't go, so nothing is restored.
+    [Fact]
+    public void Settings_TooLargeCompact_RestoresNothing()
+    {
+        // Four bytes each in the ZIP, twelve when written again as \uXXXX\uXXXX.
+        string wide = string.Concat(Enumerable.Repeat("\U0001F600", 6000));
+        WriteZip(new Packed("a.md", "a"), new Packed("settings.json", "{\"repositories\":[\"/old\"],\"x\":\"" + wide + "\"}"));
+
+        GraphRestoreResult result = Restore(Check());
+
+        Assert.Equal(GraphRestoreKind.WriteFailed, result.Kind);
+        Assert.Empty(Directory.GetFileSystemEntries(target));
+    }
+
     // AC-11: the old computer's folder paths go, everything else stays; without one the file keeps its bytes, and an
     // unreadable file is restored as it is.
     [Theory]

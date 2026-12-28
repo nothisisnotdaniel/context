@@ -96,7 +96,9 @@ entry again while it writes it (`PrivateFile`: `CreateNew`, `0600`, folders `070
 too, which the graph list asks for). Once the picked folder is closed it must still be empty, and every folder below it
 must be one this restore made: someone else could have put a link into an open folder. When an entry now differs, a
 write fails or the disk fills up, it deletes only what it created and nothing is registered; the folder keeps `0700`. A
-crash in the middle leaves the files written so far.
+crash in the middle leaves the files written so far. A case-insensitive disk can take two names for one that the check
+keeps apart (for example `ß` and `ss` on a Mac); a ZIP from a case-sensitive disk with such folders then fails as a
+write error, and nothing is restored.
 
 `SettingsStore.RemoveFolderPaths` then removes `repositories`, `screenshots` and `backup` from the restored
 `settings.json`: they are the old computer's paths. A file that would be over 64 KB with indentation is written without
