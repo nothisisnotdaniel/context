@@ -497,7 +497,7 @@ internal static class Program
             });
         }
 
-        // Installed copies only (Windows, and develop builds on macOS): look for a newer build in the background.
+        // Installed copies only (Windows and macOS): look for a newer build in the background.
         // The updater is started only when the app closes, never while it is open (StartupUpdate.Closing).
         // Job 396: every start's outcome becomes one line in <data folder>/.logs/update.log and shows in Settings.
         UpdateLog updateLog = new UpdateLog(

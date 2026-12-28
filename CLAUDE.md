@@ -46,7 +46,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   only; its tests use `bunit` 2.13.3 and `Jint` 4.17.0 (BSD-2, test project only; runs the editor bundle).
   The desktop tests pin `Microsoft.Extensions.Validation` 10.0.16 directly (security fix GHSA-rqwp-67g9-2w53 of
   bunit's 10.0.13); drop the pin once bunit asks for 10.0.16 or later (see docs/release.md).
-  `Velopack` 1.2.161 (MIT; the Windows installer and updater, the macOS updater of develop builds), `Context.Desktop`
+  `Velopack` 1.2.161 (MIT; the Windows installer and updater, the macOS updater), `Context.Desktop`
   only; its version must equal the `vpk` tool version of both desktop jobs in `release.yml` (`ReleaseWorkflowTests`
   compares them), so change both together. `Microsoft.WindowsAppSDK.InteractiveExperiences` 1.8.260708001 (Microsoft
   licence; the Windows title bar), `Context.Desktop`'s Windows target `net10.0-windows10.0.19041.0` only (the desktop

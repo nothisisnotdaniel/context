@@ -21,7 +21,7 @@
 
   <ItemGroup>
     <PackageReference Include="Photino.Blazor" Version="4.0.13" />
-    <!-- Installer and updater for the Windows build, updater for macOS develop builds; the version equals the vpk tool
+    <!-- Installer and updater for the Windows build, updater for the macOS builds; the version equals the vpk tool
          version in release.yml. -->
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>

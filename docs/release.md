@@ -164,8 +164,8 @@ the strong-name signing, the hang timeout or a timing test.
     once (`sh .github/scripts/gh-retry.sh release view "$TAG" --json isDraft,targetCommitish,assets`, counting only assets whose `state` is
     `uploaded`) and fails, publishing nothing, unless it is
     a draft whose `targetCommitish` is the release's commit and that holds `Context.<version>.nupkg`, the four Linux archives, `context-<version>-SHA256SUMS`, both macOS zips,
-    the Windows `Setup.exe`, this version's full `.nupkg` and `releases.<channel>.json`, and for a develop prerelease
-    also the macOS package and feed of both architectures (job 1066). Then the tag check: `git ls-remote` of
+    the Windows `Setup.exe`, this version's full `.nupkg` and `releases.<channel>.json`, and the macOS package and feed
+    of both architectures (jobs 1066 and 1099). Then the tag check: `git ls-remote` of
     `refs/tags/$TAG` (the token only through `gh auth git-credential` as the credential helper, never in argv); when the
     tag exists and its commit (the peeled `^{}` one when present) is not the draft's, it prints
     `Tag <tag> points at <sha>, not at <target>; nothing is published` and fails. A tag pushed between that check and
@@ -216,10 +216,10 @@ the strong-name signing, the hang timeout or a timing test.
     `Context-<version>-osx-arm64.zip` and `Context-<version>-osx-x64.zip`, each a `Context.app` built by
     `.github/scripts/macos-app.sh <publish-dir> <version> <out-dir>` (Info.plist + all published files in
     `Contents/MacOS/` + `Contents/Resources/Context.icns`, refusing a publish folder without `Assets/Context.icns`; it neither signs nor zips), then either ad-hoc signed (`codesign -s -`) and zipped with
-    `ditto`, or signed with a Developer ID and notarized (see Signing); the asset names are the same either way. A
-    develop prerelease also has, for each `<rid>` of `osx-arm64` and `osx-x64`, the updater's package
-    `Context-<rid>-<version>-develop-<rid>-full.nupkg` and feed `releases.develop-<rid>.json` (see macOS updates); a
-    proper release has neither. (4) The desktop app for Windows, packed by `vpk` (`--packId ContextDesktop`, `--mainExe
+    `ditto`, or signed with a Developer ID and notarized (see Signing); the asset names are the same either way. For
+    each `<rid>` of `osx-arm64` and `osx-x64` there is also the updater's package and feed (see macOS updates): in a
+    develop prerelease `Context-<rid>-<version>-develop-<rid>-full.nupkg` and `releases.develop-<rid>.json`, in a proper
+    release `Context-stable-<rid>-<version>-stable-<rid>-full.nupkg` and `releases.stable-<rid>.json`. (4) The desktop app for Windows, packed by `vpk` (`--packId ContextDesktop`, `--mainExe
     Context.Desktop.exe`): `Setup.exe`, the portable zip, this version's full `.nupkg`, a delta `.nupkg` when an
     earlier published release of the channel came down, and the feed
     files (`releases.<channel>.json`, `assets.<channel>.json`, `RELEASES*`); never a package of an older version.
@@ -232,15 +232,15 @@ the strong-name signing, the hang timeout or a timing test.
     The desktop jobs get version, tag and commit from the `release` job's outputs (job-level `env:` `VERSION`,
     `TAG`; checkout `ref`), re-check the version against SemVer before any `dotnet` call, and upload with
     `sh .github/scripts/gh-retry.sh release upload "$TAG" ... --clobber`, so re-running a failed desktop job works.
-  - **Channels and updater:** two channels. A prerelease version is packed with `--channel develop`, a proper
+  - **Channels and updater:** on Windows there are two channels. A prerelease version is packed with `--channel develop`, a proper
     release with vpk's default channel (`win`). A copy installed by `Setup.exe` updates itself at start-up
     (`StartupUpdate`, see the desktop layout) from the channel it was installed from; the portable copy
-    never updates. On macOS only develop copies update (see macOS updates). **Trust model:** the macOS app can be signed
+    never updates. On macOS develop and release copies update, each from its own channel (see macOS updates). **Trust model:** the macOS app can be signed
     and notarized, the Windows build is unsigned, and the updater checks no signature (no signature check in the
     updater; Windows signing is a later backlog item). An update is trusted only as an HTTPS download from this
     repository's GitHub releases, which only the release workflow writes, so whoever can write a release here
     can run code on every installed copy, on Windows and on macOS (since job 1066 a develop copy on a Mac updates itself
-    too). The repository URL is fixed in every installed copy: never rename, transfer or
+    too, since job 1099 a release copy as well). The repository URL is fixed in every installed copy: never rename, transfer or
     delete the repository or the account while installed copies exist (whoever registers the old name afterwards
     controls their update feed); ship a build with the new URL first. No token is embedded in the app; while the repository is private the
     unauthenticated updater finds nothing and stays silent apart from the Settings *Version* section and `.logs/update.log` (job 396). The installer cannot run in `dotnet test`: after a change
@@ -259,30 +259,41 @@ the strong-name signing, the hang timeout or a timing test.
     the next start (`StartupUpdate.Closing`, `MacAppQuit`, `RunningCopies`). Copies from before this change still start
     the updater right after the download, so their last update to a newer build can still end or replace an open
     Context.
-  - **macOS updates (job 1066, story #800):** a `Context.app` from a develop zip updates itself by the Windows rules:
-    it looks for a newer develop build at start-up, downloads it in the background and puts it in place after the app
-    closes, with no dialog and no forced restart. A proper macOS release never updates itself and has no
-    update files (its zip is as before).
-    **Moving to it:** a copy from before this change holds no updater, so it needs one last manual download of a develop
-    zip; put it in the Applications folder. A copy that macOS runs from a read-only place, or whose file permissions
+  - **macOS updates (job 1066, story #800; releases: job 1099, story #802):** a `Context.app` from a zip updates
+    itself by the Windows rules: it looks for a newer build at start-up, downloads it in the background and puts it in
+    place after the app closes, with no dialog and no forced restart. A develop copy follows only develop builds, a
+    release copy only proper releases. Changing between develop and release builds takes a manual download.
+    **Moving to it:** a copy that holds no updater needs one last manual download; put it in the Applications folder.
+    Only two kinds of copy hold none: a release copy from before job 1099, and a develop copy from before develop builds
+    updated themselves (#800). Every later copy keeps updating. A copy that macOS runs from a read-only place, or whose file permissions
     don't let the user write it and its folder, is not checked for updates (`MacAppBundle.CanReplace`), so it never asks
     for administrator rights; Settings then says to move it. That check reads file permissions only: whether macOS's App
     Management protection stops an update of an app in `/Applications` has not been tried.
     **Permissions:** macOS may ask again for permissions after an update (the Keychain, screen recording and changing
     other apps), because the builds are ad-hoc signed and each one looks like a new app to macOS.
-    **How it is made:** `.github/scripts/macos-update-pack.sh` (`parts`, `add`, `pack`; does nothing for a version
-    without a prerelease label) with the same exact `vpk` version as Windows, installed by `Install vpk for macOS`.
+    **How it is made:** `.github/scripts/macos-update-pack.sh` (`parts`, `add`, `pack`) with the same exact `vpk` version as Windows, installed by `Install vpk for macOS`.
     `Get the updater files` packs an unsigned bundle once, only to keep the updater's own files (`UpdateMac`,
     `sq.version` and its link); both bundle steps `add` them before signing, so the signature covers them. After
-    either bundle step `Pack the updates` packs the signed bundle: package id `Context-<rid>`, channel
-    `develop-<rid>`, no delta, no `.pkg` installer. The own id and channel per architecture keep an Apple silicon copy
-    from ever taking an Intel build. vpk runs only in steps with no secret and no token; a failed step uploads
+    either bundle step `Pack the updates` packs the signed bundle, with no delta and no `.pkg` installer: a develop
+    build with package id `Context-<rid>` and channel `develop-<rid>`, a proper release with package id
+    `Context-stable-<rid>` and channel `stable-<rid>`. The own id and channel per architecture keep an Apple silicon
+    copy from ever taking an Intel build. The two ids differ because on macOS Velopack keeps downloaded packages in
+    `~/Library/Caches/velopack/<package id>/packages` and at start-up installs the highest version there without looking
+    at the channel: with one id, a release copy would install a develop build that a develop copy on the same Mac had
+    downloaded. vpk runs only in steps with no secret and no token; a failed step uploads
     nothing. `vpk` still runs on the same runner before the signing step and could change the scripts or files that step
     uses, so it is trusted there like the Velopack package itself (look at this before signing is turned on, #164).
     Velopack's portable zip is not uploaded.
+    **Where a copy looks:** a develop copy asks GitHub for the list of releases (`GithubSource`, as on Windows). A
+    release copy on macOS reads its feed and package from
+    `https://github.com/nothisisnotdaniel/context/releases/latest/download/` (`SimpleWebSource`), which GitHub points at
+    the latest proper release. It doesn't use `GithubSource`, because that reads only the 10 newest releases and drops
+    the prereleases afterwards: once 10 newer develop prereleases exist, it finds no release. The request also carries
+    the architecture, the system, the package id and the version of the copy, and goes only to GitHub. When a release
+    is published between the check and the download, the download fails, is logged, and the next start tries again.
     **Known limits:** the package drops the signatures that `codesign` keeps in extended attributes (the managed DLLs),
     so an updated copy starts but fails `codesign --verify --deep --strict`; look at this before signed builds go out
-    (#164). What goes wrong after Context has closed is only in `~/Library/Logs/velopack_Context-<rid>.log`; everything
+    (#164). What goes wrong after Context has closed is only in `~/Library/Logs/velopack_<package id>.log`; everything
     before that is in `.logs/update.log`.
     **Testing with a local folder:** build with `-p:ContextTestUpdateFeed=<folder>` (off by default, never set by a
     workflow) and the app reads its feed and packages from that folder instead of GitHub. MSBuild also reads an

@@ -1,0 +1,1 @@
+On a Mac, released versions now update themselves when you close Context, as develop builds already do. A release copy from before this change needs one last manual download; develop copies that already update don't.

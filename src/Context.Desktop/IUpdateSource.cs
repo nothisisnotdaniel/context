@@ -8,8 +8,8 @@ namespace Context;
 internal interface IUpdateSource
 {
     /// <summary>
-    /// True only for a copy that holds the updater's parts: put there by the installer on Windows, a develop build's
-    /// <c>Context.app</c> on macOS. Every other copy is never checked or changed.
+    /// True only for a copy that holds the updater's parts: put there by the installer on Windows, in the
+    /// <c>Context.app</c> of a develop build or a release on macOS. Every other copy is never checked or changed.
     /// </summary>
     public bool IsInstalled { get; }
 

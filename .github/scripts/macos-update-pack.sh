@@ -1,6 +1,8 @@
 #!/bin/sh
-# Makes the files with which an installed macOS develop build updates itself (Velopack, docs/release.md). Only a
-# prerelease version (X.Y.Z-label) gets any: for a proper release every command below does nothing and exits 0.
+# Makes the files with which an installed macOS copy updates itself (Velopack, docs/release.md). The version decides
+# the package id <id> and the channel <channel>:
+#   a prerelease (X.Y.Z-label): Context-<rid> and develop-<rid>
+#   a proper release (X.Y.Z):   Context-stable-<rid> and stable-<rid>
 # Usage:
 #   sh macos-update-pack.sh parts <rid> <version> <publish-dir> <parts-dir>
 #     Packs an unsigned bundle of <publish-dir> with vpk, only to get the updater's own files, and keeps those in
@@ -9,8 +11,10 @@
 #     Copies these files into a bundle that is not signed yet. Never calls vpk: this command runs in the signing step.
 #   sh macos-update-pack.sh pack <rid> <version> <Context.app> <out-dir>
 #     Packs the signed bundle, from a copy without the files above (vpk adds them itself and refuses a bundle that has
-#     them), and writes Context-<rid>-<version>-develop-<rid>-full.nupkg and releases.develop-<rid>.json to <out-dir>.
-# Each architecture has its own package id and channel, so a copy never finds another architecture's build.
+#     them), and writes <id>-<version>-<channel>-full.nupkg and releases.<channel>.json to <out-dir>.
+# Each architecture has its own package id and channel, so a copy never finds another architecture's build. Releases
+# have their own id too: on macOS the updater keeps downloaded packages in one folder per id and installs the highest
+# version there without looking at the channel, so with one id a release copy could get a develop build.
 # A wrong or missing argument exits 1 before anything is created; a failed step exits non-zero. The arguments are only
 # ever passed on as data, never evaluated.
 # vpk and ditto are called by absolute path, never by name from PATH: VPK (default ~/.dotnet/tools/vpk, where
@@ -58,12 +62,15 @@ if ! printf '%s\n' "$version" | grep -Eq "$semver"; then
 fi
 
 case "$version" in
-  *-*) ;;
-  *) exit 0 ;;
+  *-*)
+    id="Context-$rid"
+    channel="develop-$rid"
+    ;;
+  *)
+    id="Context-stable-$rid"
+    channel="stable-$rid"
+    ;;
 esac
-
-id="Context-$rid"
-channel="develop-$rid"
 
 # vpk pack for this architecture: <bundle> <output folder>. vpk always writes its own portable zip as well (it takes
 # --noPortable only without --noInst); parts reads it, pack leaves it behind.
