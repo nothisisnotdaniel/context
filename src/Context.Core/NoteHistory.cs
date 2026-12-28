@@ -133,9 +133,9 @@ internal sealed partial class NoteHistory
     /// <c>&lt;id&gt;~&lt;sealedTitle&gt;.ctxs</c>, with <see cref="FileMode.CreateNew"/> and mode <c>0600</c> off
     /// Windows. The id comes from the clock; a taken id gets <c>-1</c>, <c>-2</c>, ... Writes nothing and returns
     /// <c>null</c> when the newest version of the same kind holds the same bytes. Then removes the oldest unprotected
-    /// versions until the caps hold, never a protected one or the one just written. Throws <see cref="ArgumentException"/> for a
-    /// <paramref name="sealedTitle"/> that is not a stored file stem (nothing written) and
-    /// <see cref="NoteHistoryException"/> when the version can't be written.
+    /// versions until the caps hold, never a protected one or the one just written. Throws
+    /// <see cref="ArgumentException"/> for a <paramref name="sealedTitle"/> that is not a stored file stem (nothing
+    /// written) and <see cref="NoteHistoryException"/> when the version can't be written.
     /// </summary>
     public string? Keep(string notePath, byte[] bytes, string? sealedTitle = null, NoteFileEdit? edit = null)
     {

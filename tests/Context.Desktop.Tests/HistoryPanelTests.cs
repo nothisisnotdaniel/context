@@ -201,6 +201,36 @@ public sealed class HistoryPanelTests : IDisposable
         Assert.All(cut.FindAll("button"), b => Assert.Equal("button", b.GetAttribute("type")));
     }
 
+    // 1085: Enter in the name field does what Protect this version does; another key does nothing.
+    [Fact]
+    public async Task NameField_Enter_Protects_AndFocusesTheButton()
+    {
+        data.WriteNote("Plan", "now\n");
+        string path = WriteVersion("Plan", Id, "a\n");
+        await data.RefreshAsync();
+        List<(string Id, string? VersionName)> protect = [];
+        IRenderedComponent<HistoryPanel> cut = data.Bunit.Render<HistoryPanel>(p => p
+            .Add(h => h.Name, "Plan")
+            .Add(h => h.OnProtect, v =>
+            {
+                protect.Add(v);
+                File.Move(path, Path.Combine(Path.GetDirectoryName(path)!, Id + "!Two.md"));
+            }));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".history-row button")), Wait);
+        await StaleClick.ClickAsync(cut, ".history-row button");
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("button.restore-version")), Wait);
+        await StaleClick.InputAsync(cut, "input.version-name", new ChangeEventArgs { Value = "Two" });
+
+        await StaleClick.KeyDownAsync(cut, "input.version-name", new KeyboardEventArgs { Key = "o" });
+        Assert.Empty(protect);
+        await StaleClick.KeyDownAsync(cut, "input.version-name", new KeyboardEventArgs { Key = "Enter" });
+
+        cut.WaitForAssertion(() => Assert.Equal("Remove protection", cut.Find("button.unprotect-version").TextContent), Wait);
+        Assert.Equal([(Id, (string?)"Two")], protect);
+        Assert.Empty(cut.FindAll("input.version-name"));
+        cut.WaitForAssertion(() => data.Bunit.JSInterop.VerifyFocusAsyncInvoke(), Wait);
+    }
+
     // 1085 AC-9: a sensitive note's version offers Protect this version without a name field.
     [Fact]
     public async Task Choose_Sensitive_ShowsNoNameField()

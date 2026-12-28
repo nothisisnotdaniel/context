@@ -2675,7 +2675,7 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Protected the version from 2026-10-29 10:00:00.", cut.Find(".main-status").TextContent);
         Assert.Contains("accent", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
         Assert.Equal("true", cut.Find(".history-row button").GetAttribute("aria-pressed"));
-        cut.WaitForAssertion(() => Assert.False(cut.Find("button.unprotect-version").HasAttribute("disabled")), Wait);
+        cut.WaitForAssertion(() => Assert.Equal("false", cut.Find("button.unprotect-version").GetAttribute("aria-disabled")), Wait);
         Assert.NotEmpty(cut.FindAll("button.restore-version"));
 
         await StaleClick.ClickAsync(cut, "button.unprotect-version");

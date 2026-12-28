@@ -793,6 +793,24 @@ public sealed class NoteHistoryActionsTests : IDisposable
         Assert.Contains(Id + ".md", DesktopActions.PlainHistoryLeftText(result), StringComparison.Ordinal);
     }
 
+    // 1085: a rename takes the listed version of a repeated id along; the sync copy stays in the old folder, as any
+    // stray file does.
+    [Fact]
+    public async Task Rename_DuplicateId_MovesTheListedVersion()
+    {
+        data.WriteNote("Plan", "now\n");
+        WriteVersion("Plan", Id + "!One", "protected\n");
+        WriteVersion("Plan", Id, "sync copy\n");
+        await data.RefreshAsync();
+
+        ActionResult result = await data.Actions!.RenameNote("Plan", "Project", null);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal([".history/Plan/" + Id + ".md", ".history/Project/" + Id + "!One.md", "Project.md"], RootFiles());
+        Assert.Equal("protected\n", Read(".history/Project/" + Id + "!One.md"));
+        Assert.Equal("sync copy\n", Read(".history/Plan/" + Id + ".md"));
+    }
+
     // 1085 AC-11: a protected version can be read and restored, and stays protected.
     [Fact]
     public async Task RestoreVersion_Protected_StaysProtected()

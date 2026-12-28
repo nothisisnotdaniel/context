@@ -23,10 +23,11 @@ Read this before you change note versions, the history panel or `NoteHistory` an
   `ProtectVersion`/`UnprotectVersion` rename the file once, never over another, plain ones through
   `NoteFileEdit.Relocate`; removing a protection deletes nothing, the next `Keep` applies the caps. So
   `BoundedPlainVersions` is only a read bound (100 versions, 25 MB + 50 x 8 MB). `KeepSealedCopy` keeps the protection and
-  drops the name, and a conversion removes the note's `.location` records that lead nowhere, because their path can hold
-  a version's name. A record is found by the note's name when the failed rename ran, so one from before a later rename is
-  not found. `DesktopActions.ProtectVersion`/`UnprotectVersion` need an open sensitive note, make no key-store call and
-  refuse a name for it. An older Context ignores protected files: it neither lists, moves nor prunes them.
+  drops the name. A conversion, rename or move removes the note's `.location` records (and those of subpages that move
+  along) that lead nowhere, because their path can hold a version's name. A record is found by the note's name when the
+  failed rename ran, so it has to go before the note gets another name. `DesktopActions.ProtectVersion`/`UnprotectVersion`
+  need an open sensitive note, make no key-store call and refuse a name for it. An older Context ignores protected
+  files: it neither lists, moves nor prunes them.
 - **Reading and writing versions**:
   `Versions`/`TryRead` never
   follow a link or reparse point and list only regular files with a valid name (newest first, `NoteVersion`).

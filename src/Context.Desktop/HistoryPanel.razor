@@ -46,10 +46,12 @@
                 {
                     <label>
                         Name (optional)
-                        <input type="text" class="version-name" value="@versionName" @oninput="VersionNameTyped" />
+                        <input type="text" class="version-name" value="@versionName" @oninput="VersionNameTyped"
+                               @onkeydown="VersionNameKey" />
                     </label>
                 }
-                <button type="button" class="@(shown.Protected ? "unprotect-version" : "protect-version")" disabled="@protecting"
+                <button type="button" class="@(shown.Protected ? "unprotect-version" : "protect-version")"
+                        aria-disabled="@(protecting ? "true" : "false")" @ref="protectButton"
                         @onclick="ChangeProtection">@(shown.Protected ? "Remove protection" : "Protect this version")</button>
             </div>
             @if (versionUnreadable)
@@ -94,6 +96,8 @@
     private int choice;
     private string versionName = string.Empty;
     private bool protecting;
+    private bool focusProtect;
+    private ElementReference protectButton;
 
     /// <summary>The open note's name.</summary>
     [Parameter]
@@ -145,6 +149,16 @@
         return Load();
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (focusProtect)
+        {
+            focusProtect = false;
+            await protectButton.FocusAsync();
+        }
+    }
+
     protected override async Task OnStateChangedAsync()
     {
         await Load();
@@ -175,8 +189,19 @@
 
     private void VersionNameTyped(ChangeEventArgs typed) => versionName = typed.Value as string ?? string.Empty;
 
+    // Enter in the name field protects like the button. The field then goes, so the button gets the focus.
+    private async Task VersionNameKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await ChangeProtection();
+            focusProtect = selected is { Protected: true };
+        }
+    }
+
     // Asks the parent to protect the chosen version or to remove its protection, then reloads, so the row and the button
-    // show what is on disk now, also when it was refused. A refused name stays in the field.
+    // show what is on disk now, also when it was refused. A refused name stays in the field. A second click is
+    // dropped here: disabling the button would take the focus away from it.
     private async Task ChangeProtection()
     {
         if (protecting || selected is not { } version)

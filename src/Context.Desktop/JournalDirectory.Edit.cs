@@ -1054,9 +1054,10 @@ internal sealed partial class JournalDirectory
                                     clean = false;
                                     RecoveryFolder ??= VerifiedFolder(source.original);
                                 }
-                                else if (conversion)
+                                else
                                 {
                                     // The record leads nowhere, but its path can hold a version's name in readable form.
+                                    // A rename or move removes it too: afterwards the note has another prefix.
                                     RemoveRecord(receipt);
                                 }
                             }
