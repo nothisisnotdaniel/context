@@ -28,10 +28,11 @@ public sealed class DesktopSourceTests
     // (FlaggedMailIds.Save is matched by Save). 1005: SettingsStore.SaveOnThisDayBanner and
     // MarkOnThisDayShown (components reach the first only as Actions.SaveOnThisDayBanner(, which is let through).
     // 1062: SettingsStore.MarkChangelogSeen (ChangelogNotes.Ensure is matched by Ensure).
+    // 1070: MeetingHeadings.ChangeHeadings.
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -1995,6 +1996,7 @@ public sealed class DesktopSourceTests
     [InlineData("Actions.Save(text)")]
     [InlineData("x.Actions.Delete(name)")]
     [InlineData("LogseqImport.ImportGraph(plan, notes, attachments)")]
+    [InlineData("MeetingHeadings.ChangeHeadings(notes, scanned, history)")]
     public void Writes_Pattern_CatchesCalls(string call)
     {
         Assert.Matches(Writes, call);
@@ -2045,6 +2047,8 @@ public sealed class DesktopSourceTests
     [InlineData("Actions.PreviewLogseqImport(folder)")]
     [InlineData("Dialog.OpenFolder()")]
     [InlineData("LogseqImport.Scan(path, notes)")]
+    [InlineData("MeetingHeadings.Scan(notes)")]
+    [InlineData("Actions.ChangeMeetingHeadings(names, confirmed)")]
     public void Writes_Pattern_AllowsReads(string call)
     {
         Assert.DoesNotMatch(Writes, call);
@@ -5500,6 +5504,18 @@ public sealed class DesktopSourceTests
         List<(string Selector, string Body)> rules = UnscopedRules(app);
         Assert.True(
             rules.FindIndex(r => r.Selector == ".overdue-label ~ .time") > rules.FindIndex(r => r.Selector == ".todo .time"));
+    }
+
+    // 1073 AC-3: the person page's Overdue label looks like the todo list's (Css_TodoRows_ThemeContrast and
+    // Css_Cream_Contrast check that colour in every theme) and never shrinks.
+    [Fact]
+    public void Css_PersonPanel_OverdueLabelLikeTodoList()
+    {
+        string app = AppCss();
+        string label = UnscopedRule(app, ".person-panel .overdue-label");
+        Assert.Contains("color: var(--accent-strong);", label, StringComparison.Ordinal);
+        Assert.Contains("flex: none;", label, StringComparison.Ordinal);
+        Assert.Equal(UnscopedRule(app, ".todo-meta .overdue-label"), label);
     }
 
     // 590 AC-3: the body is a column, the meta line one row that cuts its overflow, the checkbox on the first line.

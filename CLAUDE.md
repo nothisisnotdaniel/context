@@ -96,7 +96,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   `DesktopActions.cs`), `SetActive`, `SetPriority` (the todo's status and priority), `Snooze` (`InboxTriage.Snooze`;
   `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure`
   (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`, `ChangelogNotes.Ensure`), `MarkChangelogSeen`
-  (`SettingsStore`), the note history (`Keep`, `RemoveHistory`,
+  (`SettingsStore`), `ChangeHeadings` (`MeetingHeadings`), the note history (`Keep`, `RemoveHistory`,
   `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText`
   (`CreateNoteFromTemplate`), `ImportGraph`
   (`LogseqImport`), `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive

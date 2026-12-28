@@ -28,7 +28,7 @@ new state is the banner setting and the date it last showed, both in `settings.j
 `settings.json` keeps `"onThisDay":{"banner":"off|daily|always","lastShown":"yyyy-MM-dd"}`
 (`SettingsStore.ReadOnThisDay`, `SaveOnThisDayBanner`, `MarkOnThisDayShown`; each write keeps the other value of the
 section and every other property). A missing or unknown `banner` is `daily`; a missing or invalid `lastShown` is
-never shown. The Settings page has an **On this day** section between Teams calls and Pasting: three `aria-pressed`
+never shown. The Settings page has an **On this day** section between Teams calls and Meeting notes: three `aria-pressed`
 buttons, `Off`, `Once a day` and `Every start`, and a grey hint. A click saves through
 `DesktopActions.SaveOnThisDayBanner` and the status bar says `On this day banner: <choice>.`; a broken file is not
 changed and shows the red `Can't read settings.json. Nothing was saved.`.

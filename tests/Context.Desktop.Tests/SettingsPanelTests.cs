@@ -53,7 +53,7 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Equal("Close", close.GetAttribute("aria-label"));
         Assert.Equal("Close", close.GetAttribute("title"));
         Assert.NotNull(close.QuerySelector("svg"));
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "Graphs", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Meeting notes", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "Graphs", "Sensitive notes", "Context Pro", "Version"], cut.FindAll("h3").Select(h => h.TextContent).ToArray());
         IElement line = cut.Find(".calendar-link-state");
         Assert.Equal("No calendar link set.", line.TextContent);
         Assert.True(line.ClassList.Contains("grey"));
@@ -2145,6 +2145,130 @@ public sealed class SettingsPanelTests : IDisposable
 
         Assert.Null(changed.GetValue(status));
         status.Installed = true;
+    }
+
+    // 1070: two old meeting notes, one linked from Other.
+    private void WriteOldMeetings()
+    {
+        data.WriteNote("Meetings", "# Meetings\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly.md"), "# Weekly\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly", "2026-10-15.md"), "# 2026-10-15\n");
+        data.WriteFile(Path.Combine("Meetings", "Weekly", "2026-10-22.md"), "# 2026-10-22\n");
+        data.WriteNote("Other", "See [[Meetings/Weekly/2026-10-22#2026-10-22]]\n");
+    }
+
+    private static async Task CheckHeadings(IRenderedComponent<SettingsPanel> cut)
+    {
+        await StaleClick.ClickAsync(cut, "button.meeting-headings-check");
+        cut.WaitForAssertion(
+            () => Assert.Single(cut.FindAll("[role=dialog] .question, .meeting-headings-result")), Wait);
+    }
+
+    // 1070 AC-1, AC-11: opening Settings runs no check; Check headings asks with both counts; Cancel writes nothing.
+    [Fact]
+    public async Task MeetingHeadings_CheckAsks_CancelWritesNothing()
+    {
+        WriteOldMeetings();
+        data.CreateState();
+        int runs = 0;
+        data.Actions!.BeforeWrite = () => Interlocked.Increment(ref runs);
+        SortedDictionary<string, string> before = FileSnapshot.Take(data.Root);
+        IRenderedComponent<SettingsPanel> cut = data.Bunit.Render<SettingsPanel>();
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
+        Assert.Empty(cut.FindAll(".meeting-headings-result"));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Equal(0, Volatile.Read(ref runs));
+
+        await CheckHeadings(cut);
+
+        Assert.Equal(1, Volatile.Read(ref runs));
+        Assert.Equal(
+            "Change the heading of 2 meeting notes to title and date? Links in 1 note are updated too.",
+            cut.Find("[role=dialog] .question").TextContent);
+        Assert.True(cut.Find("button.meeting-headings-check").HasAttribute("disabled"));
+        Assert.Equal(before, FileSnapshot.Take(data.Root));
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Empty(cut.FindAll(".meeting-headings-result"));
+        Assert.Equal(1, Volatile.Read(ref runs));
+        Assert.Equal(before, FileSnapshot.Take(data.Root));
+    }
+
+    // 1070 AC-4, AC-11: Change shows the result and tells the page; a second check finds nothing.
+    [Fact]
+    public async Task MeetingHeadings_Change_ResultThenNothingLeft()
+    {
+        WriteOldMeetings();
+        data.CreateState();
+        int guards = 0;
+        int changed = 0;
+        IRenderedComponent<SettingsPanel> cut = data.Bunit.Render<SettingsPanel>(p => p
+            .Add(s => s.HeadingsGuard, () =>
+            {
+                guards++;
+                return Task.FromResult<string?>(null);
+            })
+            .Add(s => s.OnHeadingsChanged, () => { changed++; }));
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
+
+        await CheckHeadings(cut);
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                "Changed the heading of 2 meeting notes. Updated links in 1 note.",
+                cut.Find(".meeting-headings-result").TextContent),
+            Wait);
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.meeting-headings-check").HasAttribute("disabled")), Wait);
+        Assert.Equal(2, guards);
+        Assert.Equal(1, changed);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+        Assert.Empty(cut.FindAll(".meeting-headings-skipped"));
+
+        await StaleClick.ClickAsync(cut, "button.meeting-headings-check");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal("No meeting note headings to change.", cut.Find(".meeting-headings-result").TextContent), Wait);
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+    }
+
+    // 1070 AC-9: every skipped note has its own line, however many there are.
+    [Fact]
+    public async Task MeetingHeadings_SkippedNotes_AllNamed()
+    {
+        string[] names = ["Big1", "Big2", "Big3", "Big4", "Big5"];
+        foreach (string name in names)
+        {
+            data.WriteNote(name, new string('x', (int)DesktopActions.MaxNoteBytes + 1));
+        }
+
+        IRenderedComponent<SettingsPanel> cut = await Show();
+
+        await CheckHeadings(cut);
+
+        Assert.Equal(
+            names.Select(n => $"Skipped {n}."),
+            cut.FindAll(".meeting-headings-skipped").Select(l => l.TextContent).Order(StringComparer.Ordinal));
+    }
+
+    // 1070 AC-14: the page's guard holds the check back in red.
+    [Fact]
+    public async Task MeetingHeadings_GuardHolds_RedLine()
+    {
+        WriteOldMeetings();
+        data.CreateState();
+        IRenderedComponent<SettingsPanel> cut = data.Bunit.Render<SettingsPanel>(p => p
+            .Add(s => s.HeadingsGuard, () => Task.FromResult<string?>("Save Plan first.")));
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal), Wait);
+
+        await CheckHeadings(cut);
+
+        IElement line = cut.Find(".meeting-headings-result");
+        Assert.Equal("Save Plan first.", line.TextContent);
+        Assert.True(line.ClassList.Contains("red"));
+        Assert.Empty(cut.FindAll("[role=dialog]"));
     }
 
     private async Task<IRenderedComponent<SettingsPanel>> Show(UpdateStatus status)

@@ -141,7 +141,15 @@ Refused and never removes the link; with a link stored or unreadable and no conf
 and Enter does nothing) and `Remove link` (`DesktopActions.RemoveCalendarLink(Confirmation)`); both go through
 `CalendarLinkView.Run`, delete the cached calendar copy and answer with fixed texts and the mask only. The refused
 and failed save texts (`CalendarLinkInvalidText`, `CalendarLinkNotSavedText`) end with `Type the link again.`, and
-after either the next render moves the focus back to the empty field (`LinkFieldReference`). *Graphs* (job 666,
+after either the next render moves the focus back to the empty field (`LinkFieldReference`). *Meeting notes* (job 1070, after *On this
+day*) shows a grey hint and `Check headings` (`button.meeting-headings-check`); only that button reads notes.
+`DesktopActions.PreviewMeetingHeadings` counts, and a `ConfirmDialog` asks `Change the heading of <n> meeting notes to
+title and date?` (plus `Links in <m> notes are updated too.`), or the section says `No meeting note headings to
+change.`. `Change` calls `ChangeMeetingHeadings(names, Confirmation)`; `p.meeting-headings-result` shows the result and
+one red `p.meeting-headings-skipped` line names each skipped note. Before the check and again before the change
+`Main.HeadingsHeld` saves the unsaved text of both panes (a failed save: red `Save <name> first.`, nothing changed);
+afterwards `Main.HeadingsChanged` reads each open, clean plain note again. See **Old headings** in
+[desktop-editing.md](desktop-editing.md). *Graphs* (job 666,
 after *Repository folders*, see [graphs.md](graphs.md)) shows grey `Loading…` in `p.graph-state` until `DesktopState.GraphList()` has loaded (red
 `Can't read graphs.json.` when it can't be read), then `ul.graph-list` with one `li.graph-row` per graph (`default`
 first): `span.graph-name`, `span.graph-folder.cut` (cut by CSS, full path in `title`), `open` (`span.graph-open`) on the
@@ -253,7 +261,9 @@ keep their size (`.panel-bar h2` `min-width: 0`, the bar's buttons `flex: none`)
 `DesktopState.Person(name)` (`PersonView.Build`): `Mentioned in` note buttons (through `RequestOpen`) and
 `Appointments` (date, time text, one-line title and location), then (job 159) `Open todos` and `Done todos`, between them (job 487)
 `Todos in notes` (`ul.person-todos.note-todos`, `li.person-todo.note-todo`: date only when dated, text with
-`button.mention` calling `OnPerson` → `Main.OpenMention`, `button.todo-note` opening the note, no checkbox); grey
+`button.mention` calling `OnPerson` → `Main.OpenMention`, `button.todo-note` opening the note, no checkbox); in
+`Waiting for`, `Open todos` and `Todos in notes` a row dated before `Snapshot.Today` shows `span.overdue-label`
+`Overdue` (the todo list's word and `--accent-strong`) before its date, `Done todos` never (job 1073); grey
 `No notes, appointments or todos mention <name>.`, red `Can't read the mentions.`, red `Can't read the todos.`; above all rows (once loaded, in every state) one red `p.alias-clash` (`role="status"`) line per
 `PersonView.AliasClashes` entry; it follows the same read-only, `indexGate`, reload and stale-result rules. A
 mention chip calls `OnPerson`; `Main` (asking first when dirty) calls `DesktopActions.OpenPerson` and opens the
