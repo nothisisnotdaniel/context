@@ -28,6 +28,9 @@ internal interface IUpdateSource
     /// <summary>Downloads the version the last <see cref="CheckAsync"/> found.</summary>
     public Task DownloadAsync();
 
-    /// <summary>Has the downloaded version put in place once the app has closed; the app is not started again.</summary>
+    /// <summary>
+    /// Starts the updater, which puts the downloaded version in place once the app has ended; the app is not started
+    /// again. Only for an app that is closing: after 60 seconds the updater no longer waits for it.
+    /// </summary>
     public void ApplyOnExit();
 }

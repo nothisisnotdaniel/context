@@ -132,11 +132,12 @@ Every factory agent reads this file before working on Context. Keep it short and
   no other method; no `.cs` file calls `Actions.`. Destructive actions take a `Confirmation`, and `new Confirmation(`
   appears only in `ConfirmDialog.razor`.
   `Velopack` is named only in `VelopackUpdateSource.cs` and `Program.cs`; the update classes (`IUpdateSource.cs`,
-  `StartupUpdate.cs`, `VelopackUpdateSource.cs`, `MacAppBundle.cs`) never mention `NoteStore`, `DefaultFolder`,
-  `DesktopActions`, `Environment.GetEnvironmentVariable`, `args` or `Console.` (also `UpdateOutcome.cs` and
-  `UpdateStatus.cs`); the one write of an update is `UpdateLog.cs`'s `.logs/update.log` (only through `PrivateFile`, no
-  `Move`/`Delete`, names no store or actions), built in `Program.cs` on `NoteStore.DefaultFolder()`; no test references
-  `VelopackUpdateSource` (tests use `FakeUpdateSource`, never the network).
+  `StartupUpdate.cs`, `VelopackUpdateSource.cs`, `MacAppBundle.cs`, `MacAppQuit.cs`, `RunningCopies.cs`) never mention
+  `NoteStore`, `DefaultFolder`, `DesktopActions`, `Environment.GetEnvironmentVariable`, `args` or `Console.` (also
+  `UpdateOutcome.cs` and `UpdateStatus.cs`); only `StartupUpdate.Closing` starts the updater; the one write of an update
+  is `UpdateLog.cs`'s `.logs/update.log` (only through `PrivateFile`, no `Move`/`Delete`, names no store or actions),
+  built in `Program.cs` on `NoteStore.DefaultFolder()`; no test references `VelopackUpdateSource` (tests use
+  `FakeUpdateSource`, never the network).
   **Launcher rule:** `Process` / `System.Diagnostics` appear only in `ShellNoteLauncher.cs`, `ShellUrlLauncher.cs`,
   `SystemNotifier.cs` and `MacScreenCapture.cs`, each named only in itself and in `Program.cs`, and outside the
   desktop only in Core's `GitCommitLog.cs` and the command line's `ProcessDesktopLauncher.cs` (all `ArgumentList` only, never a shell; `WorkItemSourceTests`); no test names

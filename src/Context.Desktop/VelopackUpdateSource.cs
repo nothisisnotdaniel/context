@@ -18,6 +18,9 @@ internal sealed class VelopackUpdateSource : IUpdateSource
 {
     private const string Repository = "https://github.com/nothisisnotdaniel/context";
 
+    // The updater waits 60 seconds for the app to end and then replaces it anyway; a hanging exit is cut off before.
+    private const uint SecondsToQuit = 20;
+
     private readonly bool prereleases;
     private UpdateManager? manager;
     private UpdateInfo? found;
@@ -67,6 +70,13 @@ internal sealed class VelopackUpdateSource : IUpdateSource
         if (found is null)
         {
             return;
+        }
+
+        // On Windows this comes last, when the data is saved and closed, and there the updater itself ends a hanging
+        // app.
+        if (OperatingSystem.IsMacOS())
+        {
+            MacAppQuit.EndWithin(SecondsToQuit);
         }
 
         // silent: no updater window; restart: false, the app is not started again.

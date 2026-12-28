@@ -245,11 +245,21 @@ the strong-name signing, the hang timeout or a timing test.
     controls their update feed); ship a build with the new URL first. No token is embedded in the app; while the repository is private the
     unauthenticated updater finds nothing and stays silent apart from the Settings *Version* section and `.logs/update.log` (job 396). The installer cannot run in `dotnet test`: after a change
     to the desktop jobs, the next develop run is the real check.
+  - **When the updater runs (Windows and macOS, job 1066):** Velopack's updater waits only 60 seconds for the app to
+    end. After that it does not give up: it replaces the app that is still open, and on Windows it first ends every
+    program that runs from the install folder. So Context never starts it while it is open, however long that is. It
+    starts it as the last step when it closes; on macOS from the system's quit notification (closing the window, Quit,
+    logging out), because the app's own code gets no turn after that. A quit that hangs on macOS is ended after 20
+    seconds, before the updater stops waiting; on Windows everything is saved and closed by then, and the updater itself
+    ends a hanging Context. When Context was killed, crashed, ended with the Windows session, or closed before the
+    download was complete, the next start puts the downloaded build in place and reopens Context once. While another copy
+    of the same app is open, nothing is put in place: the copy that closes last does it, or the next start
+    (`StartupUpdate.Closing`, `MacAppQuit`, `RunningCopies`). Copies from before this change still start the updater
+    right after the download, so their last update to a newer build can still end or replace an open Context.
   - **macOS updates (job 1066, story #800):** a `Context.app` from a develop zip updates itself by the Windows rules:
     it looks for a newer develop build at start-up, downloads it in the background and puts it in place after the app
-    closes, with no dialog and no forced restart. When the app stays open longer than 60 seconds after the download,
-    Velopack's updater has stopped waiting; the next start then puts the build in place and reopens Context once, as on
-    Windows. A proper macOS release never updates itself and has no update files (its zip is as before).
+    closes, with no dialog and no forced restart. A proper macOS release never updates itself and has no
+    update files (its zip is as before).
     **Moving to it:** a copy from before this change holds no updater, so it needs one last manual download of a develop
     zip; put it in the Applications folder. A copy that macOS runs from a read-only place, or whose file permissions
     don't let the user write it and its folder, is not checked for updates (`MacAppBundle.CanReplace`), so it never asks

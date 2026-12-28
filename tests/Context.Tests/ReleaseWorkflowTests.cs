@@ -1656,7 +1656,10 @@ public sealed partial class ReleaseWorkflowTests
     [InlineData("macOS may ask again for permissions after an update")]
     [InlineData("the Keychain, screen recording and changing other apps")]
     [InlineData("can run code on every installed copy, on Windows and on macOS")]
-    [InlineData("open longer than 60 seconds")]
+    // 1066: the updater replaces an open app after 60 seconds, so it starts only at the end.
+    [InlineData("it replaces the app that is still open")]
+    [InlineData("So Context never starts it while it is open")]
+    [InlineData("the next start puts the downloaded build in place and reopens Context once")]
     [InlineData("A proper macOS release never updates itself")]
     [InlineData("`-p:ContextTestUpdateFeed=<folder>`")]
     public void ClaudeMd_DescribesTheReleaseFlow(string expected)

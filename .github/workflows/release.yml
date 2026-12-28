@@ -54,9 +54,8 @@
 #   holds a line break; the publish step counts only fully uploaded assets.
 # - Two update channels: a prerelease version (X.Y.Z-develop.<n>) is packed with --channel develop, a proper
 #   release with vpk's default channel (win). A copy installed by Setup.exe looks at start-up for a newer
-#   build on the channel it was installed from and puts it in place after the app closes (when the app stays
-#   open longer than Velopack's updater waits, 60 s, the build is put in place at the next start, which then
-#   restarts into it). The portable copy never updates itself.
+#   build on the channel it was installed from and puts it in place after the app closes (after a kill or
+#   a crash at the next start, which then restarts into it). The portable copy never updates itself.
 #   On macOS only develop prereleases update themselves, by the same rules: each architecture has its own package id
 #   Context-<rid> and channel develop-<rid>, so a copy only ever sees its own builds. The Context.app in a develop zip
 #   holds the updater's files, added before signing. A proper macOS release holds none and never updates itself.

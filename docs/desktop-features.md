@@ -914,22 +914,29 @@ after `taskkill /F` it says no reason was recorded.
 
 ## Update
 
-**Update:** `Program.Main` starts with
-`VelopackApp.Build().SetAutoApplyOnStartup(MacAppBundle.CanReplaceRunning()).Run()` (Velopack's install/update hooks;
-always `true` off macOS), and before the window opens `StartupUpdate(IUpdateSource).Start()` runs the silent update on a
-pool thread: it returns at once and never throws. Not `IsInstalled`: nothing is called. Installed but not `CanReplace`
-(macOS only, job 1066): no check either, outcome `CannotReplace`. Otherwise `CheckAsync`; when a newer version is found,
-`DownloadAsync` once, then `ApplyOnExit` once (put in place after the app closes, no restart; Velopack's updater waits
-only 60 s for the app to close, and after that `VelopackApp.Build().Run()` applies the pending package at the
-next start and restarts into it). Any exception or
+**Update:** `Program.Main` starts with `RunningCopies.Enter(Environment.ProcessPath)` and
+`VelopackApp.Build().SetAutoApplyOnStartup(copies.AloneAtStart && MacAppBundle.CanReplaceRunning()).Run()` (Velopack's
+install/update hooks; `CanReplaceRunning` is always `true` off macOS), and before the window opens
+`StartupUpdate(IUpdateSource).Start()` runs the silent update on a pool thread: it returns at once and never throws. Not
+`IsInstalled`: nothing is called. Installed but not `CanReplace` (macOS only, job 1066): no check either, outcome
+`CannotReplace`. Otherwise `CheckAsync`; when a newer version is found, `DownloadAsync` once. The updater itself is
+started only by `StartupUpdate.Closing()` (job 1066), through `ApplyOnExit` (put in place after the app has ended, no
+restart), because it waits 60 s and then replaces an app that is still open. `Program.cs` calls `Closing` as the last
+line of `Main`, after `data?.Dispose()`; on macOS `app.Run()` never returns, so `MacAppQuit.OnQuit` calls it from
+AppKit's `NSApplicationWillTerminateNotification`, and `MacAppQuit.EndWithin(20)` (`alarm(2)`) ends a quit that hangs.
+Only the first `Closing` counts, it never throws, a failure is one more `failed:` line, and it starts nothing without a
+finished download, when `CanReplace` is no longer true or when `isLastCopy` (`RunningCopies.Leave`) says another copy is
+open. A build not put in place then (also after a kill or a crash) is a pending package: `VelopackApp.Build().Run()`
+applies it at the next start and restarts into it. `RunningCopies` keeps a named `Mutex` (a hash of the executable's
+path, this user, never owned) open in every copy; a copy that made it new is alone. Any exception or
 cancellation is swallowed with no output on screen; the next start tries again. Job 396: each run ends in one
 `UpdateOutcome(Utc, Version, Kind, NewVersion, Error)` (`UpdateResultKind` `NotInstalled`, `CannotReplace`, `NoNewer`,
 `Downloaded` (`IUpdateSource.FoundVersion`), `Failed`; `Text` `not installed`,
 `can't replace itself here, move Context to Applications`, `no newer version`, `downloaded <v>, applies on exit`,
 `failed: <type>: <message>`, the message one line, cut to `MaxMessage` 200, no stack trace, through
 `UpdateOutcome.OneLine`: CR/LF/tab to spaces, `SafeText.Clean`, a URL's query and fragment dropped).
-`StartupUpdate(source, UpdateStatus, record, utcNow)` sets `UpdateStatus.CanReplace`, then `UpdateStatus.Installed`
-(`bool?`, null until read or when `IsInstalled` threw), calls `record` (a throw swallowed) and then sets
+`StartupUpdate(source, UpdateStatus, record, utcNow, isLastCopy)` sets `UpdateStatus.CanReplace`, then
+`UpdateStatus.Installed` (`bool?`, null until read or when `IsInstalled` threw), calls `record` (a throw swallowed) and then sets
 `UpdateStatus.Last`; `UpdateStatus` (thread-safe, a singleton service `Program.cs` registers) raises `Changed`, a
 throwing listener ignored. `UpdateLog(root, utcNow, home)`.`Write` (the `record` Program passes, never throws) appends
 `yyyy-MM-ddTHH:mm:ssZ <ShownVersion> <Text>` (home folder as `~`, line cut to 1000) to `<root>/.logs/update.log`: folder
