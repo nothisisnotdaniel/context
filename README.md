@@ -188,10 +188,14 @@ failed. A note that changed on disk since you opened it is never overwritten: th
 The desktop app keeps the previous text of a note as a version every time you save a change in it; while it saves by
 itself, it keeps at most one version every five minutes. The versions sit
 in a `.history` folder next to the note (`.history/<title>/`), at most 50 per note and 25 MB in total; the oldest go
-first. `History` in a note's toolbar lists them, shows how each differs from the saved text, and `Restore this
-version` puts one back after asking (the current text is kept as a version too). Renaming or moving a note takes its
-history along; deleting the note removes it. Captures, the day's end, the briefing, imports and the command line keep
-no versions. A sensitive note's versions stay sealed; making it plain removes them.
+first. `History` in a note's toolbar lists them, shows how each differs from the saved text, and `Restore this version`
+puts one back after asking (the current text is kept as a version too). To keep a version for good, choose it in
+History, give it a name if you like, and click `Protect this version`: it no longer counts and is never removed by
+itself. A note can have 50 protected versions; `Remove protection` makes one an ordinary version again. Renaming or
+moving a note takes its history along; deleting the note removes it, protected versions included. Captures, the day's
+end, the briefing, imports and the command line keep no versions. A sensitive note's versions stay sealed and can be
+protected, but not named: marking a note sensitive drops the names. Making it plain removes all of them. A Context from
+before protected versions doesn't show or move them, and doesn't remove them either.
 
 Renaming a note in the desktop app also updates every `[[link]]` to it, and to its subpages, in your other plain notes:
 the `#heading` and `|alias` parts stay, and links in code are left alone. When links change, it first asks `Rename
@@ -259,6 +263,10 @@ In the desktop app, Settings has *Backup*: `Back up now` saves the open graph as
 backup. The ZIP holds your notes with their history and attachments, todos, themes, templates and settings. It is not
 encrypted, so keep it somewhere safe. Sensitive notes stay sealed in it: to open them on another computer you need your
 recovery file (`.pfx`) and its password. The calendar link is not in the backup; paste it again after a restore.
+
+`Restore from backup` in the same section gets the notes back: choose the ZIP, then a new, empty folder. Context checks
+the ZIP, names every file it can't restore and asks for a name, then unpacks the files and adds the folder as a new
+graph. The open graph stays as it is; you switch to the restored one under *Graphs*.
 
 ### Todos inside notes
 

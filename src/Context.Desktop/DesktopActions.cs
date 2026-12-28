@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Context;
 
@@ -267,6 +268,56 @@ internal sealed record LogseqImportReport
     public IReadOnlyList<string> Failures { get; }
 
     public override string ToString() => nameof(LogseqImportReport);
+}
+
+/// <summary>
+/// Job 1088: the answer of <see cref="DesktopActions.CheckBackup"/>: what the check found (null when nothing can be
+/// restored; the result then says why), the raw lines for the dialog and the name the graph could get.
+/// </summary>
+internal sealed record RestorePreview
+{
+    public RestorePreview(ActionResult result, GraphRestoreCheck? check, IReadOnlyList<string> problems, string graphName)
+    {
+        Result = result;
+        Check = check;
+        Problems = problems;
+        GraphName = graphName;
+    }
+
+    /// <summary>Done with the counts line, or Refused or Failed with the reason.</summary>
+    public ActionResult Result { get; }
+
+    public GraphRestoreCheck? Check { get; }
+
+    /// <summary>The checked ZIP's raw file name; empty without a check.</summary>
+    public string ZipName => Path.GetFileName(Check?.Zip) ?? string.Empty;
+
+    /// <summary>One raw line per entry that is left out: its name and why.</summary>
+    public IReadOnlyList<string> Problems { get; }
+
+    /// <summary>A free name for the restored graph (<see cref="DesktopActions.RestoredGraphName"/>).</summary>
+    public string GraphName { get; }
+
+    public override string ToString() => nameof(RestorePreview);
+}
+
+/// <summary>
+/// Job 1088: the answer of <see cref="DesktopActions.RestoreGraph"/>: the result line, and whether nothing was tried yet
+/// (a refused name, or another change still running), so the dialog stays open for another try.
+/// </summary>
+internal sealed record RestoreReport
+{
+    public RestoreReport(ActionResult result, bool canRetry)
+    {
+        Result = result;
+        CanRetry = canRetry;
+    }
+
+    public ActionResult Result { get; }
+
+    public bool CanRetry { get; }
+
+    public override string ToString() => nameof(RestoreReport);
 }
 
 /// <summary>
@@ -555,6 +606,19 @@ internal sealed class DesktopActions
     public const string DevOpsNoTokenText = "No Azure DevOps token was stored.";
     public const string DevOpsTokenNotRemovedText = "Can't remove the token from the key store.";
 
+    // Job 1087: the AI texts of Settings; none of them ever holds the key or a store message.
+    public const string AiOnText = "AI on in this graph.";
+    public const string AiOffText = "AI off in this graph.";
+    public const string AiKeySavedText = "Claude API key saved.";
+    public const string AiKeyRefusedText =
+        "A Claude API key is 1 to 256 letters, digits and signs without spaces. Check it and try again.";
+    public const string AiSharedHostText =
+        "The key is stored only when Context runs as its own app, not through dotnet.";
+    public const string AiKeyNotSavedText = "Can't save the key in the key store.";
+    public const string AiKeyRemovedText = "Claude API key removed.";
+    public const string AiNoKeyText = "No Claude API key was stored.";
+    public const string AiKeyNotRemovedText = "Can't remove the key from the key store.";
+
     /// <summary>The longest Azure DevOps token that is stored (job 992).</summary>
     public const int MaxDevOpsTokenLength = 256;
 
@@ -606,6 +670,25 @@ internal sealed class DesktopActions
     public const string BackupRootUnreadableText = "Can't read the Context folder. No backup was made.";
     public const string BackupSealedText =
         "Your sensitive notes stay sealed: to open them on another computer you need your recovery file (.pfx) and its password.";
+
+    // Job 1088: the restore of a backup ZIP.
+    public const string RestoreNotConfirmedText = "Not restored: it was not confirmed.";
+    public const string RestoreNotZipText = "Can't read that file as a ZIP. Nothing was restored.";
+    public const string RestoreNothingText = "That ZIP has no file that can be restored. Nothing was restored.";
+    public const string RestoreNotEmptyText =
+        "That folder is not empty (hidden files count). Choose a new, empty folder.";
+    public const string RestoreFolderUnreadableText = "Can't read that folder. Choose another folder.";
+    public const string RestoreTooLargeText = "The backup is larger than 10 GB unpacked. Nothing was restored.";
+    public const string RestoreNoRoomText = "The disk doesn't have enough room for the backup. Nothing was restored.";
+    public const string RestoreChangedText = "The ZIP changed since it was checked. Nothing was restored. Try again.";
+    public const string RestoreNotWrittenText = "Can't write to that folder. Nothing was restored.";
+    public const string RestoreCheckFailedText = "Can't check that ZIP. Nothing was restored.";
+    public const string RestoreRemainsText = "Some files are left in the folder because they couldn't be deleted.";
+    public const string RestorePathsEmptiedText =
+        "The folder settings for repositories, screenshots and backups were emptied: they belong to the old computer.";
+    public const string RestorePathsUnreadableText =
+        "The restored settings.json can't be read, so its folder paths could not be emptied.";
+    public const string RestoreAddFolderText = "Add the folder under Graphs.";
     public const string ScreenshotIgnoredText = "Not a screenshot in the screenshot folder.";
     public const string ScreenshotTooLargeReason = "it is over 10 MB";
     public const string ScreenshotUnsupportedReason = "it is not a PNG, JPEG, GIF or WebP image";
@@ -960,6 +1043,29 @@ internal sealed class DesktopActions
 
     /// <summary>The red line when a kept version can't be read for a restore.</summary>
     public static string VersionUnreadableText => "Can't read this version.";
+
+    /// <summary>The red line when a note already has the most protected versions.</summary>
+    public static string ProtectedLimitText(string name) =>
+        $"{name} already has {NoteHistory.MaxProtectedPerNote} protected versions. Remove a protection first.";
+
+    /// <summary>The red line when a version to protect is gone, or its protection was changed elsewhere.</summary>
+    public const string VersionChangedText = "This version no longer exists or has changed. Nothing was changed.";
+
+    /// <summary>The red line when a version's protection can't be changed.</summary>
+    public const string ProtectionFailedText = "Can't change the protection of this version. Nothing was changed.";
+
+    /// <summary>The red line when a version's name is refused (<see cref="NoteHistory.TryCleanName"/>).</summary>
+    public static string VersionNameText =>
+        $"A version name has at most {NoteHistory.MaxNameLength} characters, no line breaks and no invisible characters. Nothing was changed.";
+
+    /// <summary>The red line when a name is given for a version of a sensitive note.</summary>
+    public const string SealedVersionNameText = "Versions of a sensitive note can't have a name. Nothing was changed.";
+
+    /// <summary>The line after a version was protected; <paramref name="time"/> is its shown time.</summary>
+    public static string ProtectedText(string time) => $"Protected the version from {time}.";
+
+    /// <summary>The line after a protection was removed; <paramref name="time"/> is the version's shown time.</summary>
+    public static string UnprotectedText(string time) => $"Removed the protection from the version from {time}.";
 
     /// <summary>The red line when the history of a note can't be sealed while marking it sensitive.</summary>
     public static string SealHistoryFailedText(string name) => $"Can't seal the history of {name}. Nothing was changed.";
@@ -1362,6 +1468,11 @@ internal sealed class DesktopActions
     /// <summary>Test hook: runs in <see cref="BackUpNow"/> when the ZIP is complete, before it gets its final name.</summary>
     internal Action? BeforeBackupMove { get; set; }
 
+    /// <summary>
+    /// Test hook: the limits and seams of <see cref="CheckBackup"/> and <see cref="RestoreGraph"/>; null is the app's own.
+    /// </summary>
+    internal GraphRestoreOptions? RestoreOptions { get; set; }
+
     /// <summary>Test hook: called in <see cref="NoteToday"/> after each read of today's note, before its save (the try number).</summary>
     internal Action<int>? BeforeNoteTodaySave { get; set; }
 
@@ -1565,6 +1676,22 @@ internal sealed class DesktopActions
     /// </summary>
     public Task<ActionResult> RestoreVersion(string name, string id, EditableNote opened, Confirmation? confirmed) =>
         Run(() => RestoreVersionNow(name, id, opened, confirmed));
+
+    /// <summary>
+    /// Protects the kept version <paramref name="id"/> of <paramref name="note"/> from the history's limits, with an
+    /// optional <paramref name="versionName"/> for a plain note (<see cref="NoteHistory.ProtectVersion"/>). A sensitive
+    /// note must be open (<see cref="UnlockFirstText"/>); its key is not used. The result's text is the whole line to
+    /// show; only the version's file name changes, never the note.
+    /// </summary>
+    public Task<ActionResult> ProtectVersion(NoteReference note, string id, string? versionName) =>
+        Run(() => ChangeProtectionNow(note, id, true, versionName));
+
+    /// <summary>
+    /// Takes the protection and the name off the kept version <paramref name="id"/> of <paramref name="note"/>, like
+    /// <see cref="ProtectVersion"/>. It deletes nothing: the next kept version applies the limits again.
+    /// </summary>
+    public Task<ActionResult> UnprotectVersion(NoteReference note, string id) =>
+        Run(() => ChangeProtectionNow(note, id, false, null));
 
     /// <summary>
     /// Job 970: saves <paramref name="cleaned"/>, the open note's text without the old escapes it doesn't need, over
@@ -1823,7 +1950,7 @@ internal sealed class DesktopActions
     /// refresh: Settings reloads its own section.
     /// </summary>
     public Task<ActionResult> RegisterGraph(string name, string path) =>
-        Run(() => GraphChangeNow(GraphsOrNull()?.Register(name, path), GraphAddedText(name)), refresh: false);
+        Run(() => RegisterNow(name, path, GraphAddedText(name)), refresh: false);
 
     /// <summary>
     /// Removes the registered graph <paramref name="name"/> from <c>graphs.json</c> (job 666); its folder is not touched.
@@ -3457,6 +3584,126 @@ internal sealed class DesktopActions
         }
     }
 
+    /// <summary>
+    /// Turns AI on or off in this graph (job 1087, <c>ai.enabled</c> in <c>settings.json</c>, the model and every other
+    /// property kept). Done with <see cref="AiOnText"/> or <see cref="AiOffText"/>; turning it on without a key store is
+    /// Refused with <see cref="DesktopText.AiNoKeyStoreText"/>; settings errors as in <see cref="SetFetchTitles"/>.
+    /// </summary>
+    public Task<ActionResult> SetAi(bool on) => Run(() => SetAiNow(on), refresh: false);
+
+    private ActionResult SetAiNow(bool on)
+    {
+        if (on && state.ClaudeKey is not { IsSupported: true })
+        {
+            return Refused(ActionReason.NoKeys, DesktopText.AiNoKeyStoreText);
+        }
+
+        return SaveSetting(() => settings.SaveAiEnabled(on), on ? AiOnText : AiOffText);
+    }
+
+    /// <summary>The accent result of <see cref="SetAiModel"/>.</summary>
+    public static string AiModelText(AiModel model) => $"AI requests of this graph use {model.Name}.";
+
+    /// <summary>
+    /// Stores the model of this graph's AI requests (job 1087, <c>ai.model</c>, the switch and every other property
+    /// kept). Done with <see cref="AiModelText"/>; settings errors as in <see cref="SetFetchTitles"/>.
+    /// </summary>
+    public Task<ActionResult> SetAiModel(AiModel model) =>
+        Run(() => SaveSetting(() => settings.SaveAiModel(model), AiModelText(model)), refresh: false);
+
+    /// <summary>
+    /// Stores the Claude API key in the key store (job 1087, replacing an earlier one). What
+    /// <see cref="AiKeyNames.IsValidKey"/> rejects is Refused with <see cref="AiKeyRefusedText"/> (never echoing it); no
+    /// store gives <see cref="DesktopText.AiNoKeyStoreText"/>, a store that refuses writes in this run
+    /// <see cref="AiSharedHostText"/>, a failed write <see cref="AiKeyNotSavedText"/>. The key is never written to a file
+    /// or a log.
+    /// </summary>
+    public Task<ActionResult> SaveAiKey(string key) => Run(() => SaveAiKeyNow(key), refresh: false);
+
+    private ActionResult SaveAiKeyNow(string key)
+    {
+        if (state.ClaudeKey is not { IsSupported: true } store)
+        {
+            return Refused(ActionReason.NoKeys, DesktopText.AiNoKeyStoreText);
+        }
+
+        if (!AiKeyNames.IsValidKey(key))
+        {
+            return Refused(ActionReason.Invalid, AiKeyRefusedText);
+        }
+
+        if (store.WriteRefusal is not null)
+        {
+            return Refused(ActionReason.NoKeys, AiSharedHostText);
+        }
+
+        try
+        {
+            store.Write(key);
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, AiKeyNotSavedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, AiKeySavedText);
+    }
+
+    /// <summary>
+    /// Removes the Claude API key from the key store (job 1087) once <paramref name="confirmed"/>. Done with
+    /// <see cref="AiKeyRemovedText"/>, or Done/Unchanged with <see cref="AiNoKeyText"/> when none was stored; no store
+    /// gives <see cref="DesktopText.AiNoKeyStoreText"/>, a failed delete <see cref="AiKeyNotRemovedText"/>.
+    /// </summary>
+    public Task<ActionResult> RemoveAiKey(Confirmation? confirmed) =>
+        Run(() => RemoveAiKeyNow(confirmed), refresh: false);
+
+    private ActionResult RemoveAiKeyNow(Confirmation? confirmed)
+    {
+        if (confirmed is null)
+        {
+            return Refused(ActionReason.NotConfirmed, NotConfirmedText);
+        }
+
+        if (state.ClaudeKey is not { IsSupported: true } store)
+        {
+            return Refused(ActionReason.NoKeys, DesktopText.AiNoKeyStoreText);
+        }
+
+        bool removed;
+        try
+        {
+            removed = store.Delete();
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, AiKeyNotRemovedText);
+        }
+
+        return removed
+            ? new ActionResult(ActionKind.Done, ActionReason.None, AiKeyRemovedText)
+            : new ActionResult(ActionKind.Done, ActionReason.Unchanged, AiNoKeyText);
+    }
+
+    /// <summary>
+    /// Sends the AI request the user just agreed to in <c>AiRequestDialog</c> (job 1087): <paramref name="preview"/> as
+    /// it was shown, once. Without a <paramref name="confirmed"/> nothing is sent. It can take minutes, so it doesn't
+    /// hold the busy flag of the other actions. Never throws.
+    /// </summary>
+    public async Task<AiResult> SendAiRequest(Confirmation? confirmed, AiPreview preview)
+    {
+        if (confirmed is null)
+        {
+            return new AiResult(AiRefusal.NotConfirmed);
+        }
+
+        if (state.Ai is not { } ai)
+        {
+            return new AiResult(AiRefusal.Off);
+        }
+
+        return await ai.SendAsync(preview);
+    }
+
     // One settings.json write: Done with doneText, or the settings errors of SetFetchTitles.
     private static ActionResult SaveSetting(Action save, string doneText)
     {
@@ -4197,6 +4444,188 @@ internal sealed class DesktopActions
 
         return string.Join(' ', parts);
     }
+
+    /// <summary>
+    /// Checks the backup <paramref name="zip"/> for a restore into <paramref name="folder"/> (job 1088,
+    /// <see cref="GraphRestore.Check"/>): reads the whole ZIP and writes nothing. Done/<c>Unchanged</c> with
+    /// <see cref="RestoreCountsText"/>, else the reason and no check. Runs outside the one-at-a-time gate, as a large ZIP
+    /// takes a while: no other action, such as a save, is refused because of it. Never refreshes and never throws.
+    /// </summary>
+    public async Task<RestorePreview> CheckBackup(string zip, string folder)
+    {
+        try
+        {
+            return await Task.Run(() => CheckBackupNow(zip, folder));
+        }
+        catch (Exception)
+        {
+            return new RestorePreview(Failed(ActionReason.Unreadable, RestoreCheckFailedText), null, [], string.Empty);
+        }
+    }
+
+    /// <summary>
+    /// Restores the files <paramref name="check"/> found into its folder (job 1088,
+    /// <see cref="GraphRestore.RestoreBackup"/>) and registers it as the graph <paramref name="name"/>, only with the
+    /// user's <paramref name="confirmed"/>. The open graph and the saved choice stay as they are. Done with
+    /// <see cref="RestoredText"/>; otherwise nothing is left in the folder, except when only the registration failed:
+    /// the text then says to add the folder under Graphs. No refresh: Settings reloads its own sections.
+    /// </summary>
+    public async Task<RestoreReport> RestoreGraph(GraphRestoreCheck check, string name, Confirmation? confirmed)
+    {
+        bool nameRefused = false;
+        ActionResult result = await Run(() => RestoreGraphNow(check, name, confirmed, out nameRefused), refresh: false);
+        return new RestoreReport(result, nameRefused || result.Reason == ActionReason.Busy);
+    }
+
+    private RestorePreview CheckBackupNow(string zip, string folder)
+    {
+        if (GraphsOrNull() is not { } graphs)
+        {
+            return new RestorePreview(Refused(ActionReason.Unreadable, GraphRegistry.UnreadableText), null, [], string.Empty);
+        }
+
+        GraphRestoreCheck check = GraphRestore.Check(zip, folder, graphs, RestoreOptions);
+        if (check.Kind != GraphRestoreKind.Done)
+        {
+            return new RestorePreview(RestoreRefusal(check.Kind, check.Refusal), null, [], string.Empty);
+        }
+
+        return new RestorePreview(
+            new ActionResult(ActionKind.Done, ActionReason.Unchanged, RestoreCountsText(check.Files, check.Bytes)),
+            check,
+            [.. check.Problems.Select(RestoreProblemText)],
+            RestoredGraphName(zip, graphs.Read()));
+    }
+
+    private ActionResult RestoreGraphNow(GraphRestoreCheck check, string name, Confirmation? confirmed, out bool nameRefused)
+    {
+        nameRefused = false;
+        if (confirmed is null)
+        {
+            return Refused(ActionReason.NotConfirmed, RestoreNotConfirmedText);
+        }
+
+        if (GraphsOrNull() is not { } graphs)
+        {
+            return Refused(ActionReason.Unreadable, GraphRegistry.UnreadableText);
+        }
+
+        GraphRestoreResult restored = GraphRestore.RestoreBackup(check, name, graphs, RestoreOptions);
+        nameRefused = restored.Kind == GraphRestoreKind.NameRefused;
+        if (restored.Kind != GraphRestoreKind.Done)
+        {
+            ActionResult refused = RestoreRefusal(restored.Kind, restored.Refusal);
+            return restored.Remains
+                ? new ActionResult(refused.Kind, refused.Reason, $"{refused.Text} {RestoreRemainsText}")
+                : refused;
+        }
+
+        ActionResult registered = RegisterNow(name, check.Folder, RestoredText(restored, name));
+        return registered.Kind == ActionKind.Done
+            ? registered
+            : Failed(ActionReason.WriteFailed, RestoredText(restored, name, registered.Text));
+    }
+
+    // Why nothing was restored; refusal is the registry's own text.
+    private static ActionResult RestoreRefusal(GraphRestoreKind kind, string refusal) => kind switch
+    {
+        GraphRestoreKind.NotZip => Refused(ActionReason.Unreadable, RestoreNotZipText),
+        GraphRestoreKind.NothingToRestore => Refused(ActionReason.Invalid, RestoreNothingText),
+        GraphRestoreKind.NameRefused or GraphRestoreKind.FolderRefused => Refused(ActionReason.Invalid, refusal),
+        GraphRestoreKind.FolderNotEmpty => Refused(ActionReason.Invalid, RestoreNotEmptyText),
+        GraphRestoreKind.FolderUnreadable => Refused(ActionReason.Unreadable, RestoreFolderUnreadableText),
+        GraphRestoreKind.TooLarge => Refused(ActionReason.Invalid, RestoreTooLargeText),
+        GraphRestoreKind.NoRoom => Failed(ActionReason.WriteFailed, RestoreNoRoomText),
+        GraphRestoreKind.Changed => Refused(ActionReason.ChangedOnDisk, RestoreChangedText),
+        _ => Failed(ActionReason.WriteFailed, RestoreNotWrittenText),
+    };
+
+    /// <summary><c>12 files, 3.4 MB unpacked</c>.</summary>
+    internal static string RestoreCountsText(int files, long bytes)
+    {
+        string[] units = ["KB", "MB", "GB"];
+        double size = bytes;
+        int unit = -1;
+        while (size >= 1024 && unit < units.Length - 1)
+        {
+            size /= 1024;
+            unit++;
+        }
+
+        string shown = unit < 0
+            ? (bytes == 1 ? "1 byte" : $"{bytes.ToString(CultureInfo.InvariantCulture)} bytes")
+            : $"{size.ToString("0.0", CultureInfo.InvariantCulture)} {units[unit]}";
+        return $"{FilesText(files)}, {shown} unpacked";
+    }
+
+    private static string FilesText(int files) => files == 1 ? "1 file" : $"{files.ToString(CultureInfo.InvariantCulture)} files";
+
+    /// <summary>The line of an entry that is left out; its name is raw.</summary>
+    internal static string RestoreProblemText(RestoreProblem problem)
+    {
+        string reason = problem.Kind switch
+        {
+            RestoreProblemKind.Name => "the name is not allowed",
+            RestoreProblemKind.Special => "it is a link or another special file",
+            RestoreProblemKind.Excluded => "a backup never holds this file",
+            RestoreProblemKind.Duplicate => "an earlier file has the same place",
+            _ => "it is damaged",
+        };
+        return $"{(problem.Name.Length == 0 ? "(no name)" : problem.Name)}: {reason}";
+    }
+
+    /// <summary>
+    /// What a done restore says: the files, what was left out, the emptied folder settings and the sealed notes;
+    /// <paramref name="notAdded"/> is the registry's text when the folder could not be registered.
+    /// </summary>
+    internal static string RestoredText(GraphRestoreResult restored, string name, string? notAdded = null)
+    {
+        List<string> parts = notAdded is null
+            ? [$"Restored {FilesText(restored.Files)} as graph {name}."]
+            : [$"Restored {FilesText(restored.Files)}, but graph {name} was not added: {notAdded} {RestoreAddFolderText}"];
+        if (restored.LeftOut > 0)
+        {
+            parts.Add($"{FilesText(restored.LeftOut)} {(restored.LeftOut == 1 ? "was" : "were")} left out.");
+        }
+
+        if (restored.Paths != RestoredPaths.None)
+        {
+            parts.Add(restored.Paths == RestoredPaths.Emptied ? RestorePathsEmptiedText : RestorePathsUnreadableText);
+        }
+
+        if (restored.HasSealed)
+        {
+            parts.Add(BackupSealedText);
+        }
+
+        return string.Join(' ', parts);
+    }
+
+    /// <summary>
+    /// A free name for the graph restored from <paramref name="zip"/> (job 1088): <c>&lt;graph&gt;-restored</c> when the
+    /// file is named as <see cref="GraphBackup.WriteBackup"/> names it, else <c>restored</c>; while <paramref name="graphs"/>
+    /// has it (ignoring case) <c>-2</c>, <c>-3</c> and so on follows. <c>&lt;graph&gt;</c> is cut so the name fits.
+    /// </summary>
+    internal static string RestoredGraphName(string zip, GraphFile graphs)
+    {
+        Match backup = BackupZipName.Match(Path.GetFileName(zip));
+        string graph = backup.Success ? backup.Groups[1].Value : string.Empty;
+        for (int number = 1; ; number++)
+        {
+            string ending = (graph.Length > 0 ? "-restored" : "restored")
+                + (number == 1 ? string.Empty : "-" + number.ToString(CultureInfo.InvariantCulture));
+            string name = graph[..Math.Min(graph.Length, GraphRegistry.MaxNameLength - ending.Length)] + ending;
+            if (graphs.Find(name) is null)
+            {
+                return name;
+            }
+        }
+    }
+
+    // Context-<graph>-<yyyy-MM-dd>-<HHmm>.zip, or with -2, -3 and so on before .zip; the graph part is a valid graph name.
+    private static readonly Regex BackupZipName = new(
+        @"\AContext-([A-Za-z0-9_-]{1,32})-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}(?:-(?:[2-9]|[1-9][0-9]+))?\.zip\z",
+        RegexOptions.CultureInvariant);
 
     private ActionResult ClearScreenshotFolderNow()
     {
@@ -5003,6 +5432,65 @@ internal sealed class DesktopActions
         }
 
         return SaveNoteNow(opened, text);
+    }
+
+    private ActionResult ChangeProtectionNow(NoteReference reference, string id, bool protect, string? versionName)
+    {
+        try
+        {
+            if (notes.TryFind(reference, out NoteInfo? plain) && plain is not null)
+            {
+                using JournalDirectory? binding = reference.Source is null ? JournalDirectory.Bind(notes.Root) ?? throw new IOException() : null;
+                NoteReference target = binding is null ? reference : NoteReference.Bound(plain, binding);
+                using NoteFileEdit edit = target.BeginEdit()!;
+                return ChangeProtection(plain, id, protect, versionName, edit);
+            }
+
+            if (!notes.TryFindSensitive(reference, out NoteInfo? found) || found is null)
+            {
+                return Refused(ActionReason.Missing, NoteMissingText(reference.Name));
+            }
+
+            if (OpenSensitive(found) is null)
+            {
+                return Refused(ActionReason.Locked, UnlockFirstText(found.Name));
+            }
+
+            if (!string.IsNullOrWhiteSpace(versionName))
+            {
+                return Refused(ActionReason.Invalid, SealedVersionNameText);
+            }
+
+            return ChangeProtection(found, id, protect, null, null);
+        }
+        catch (JournalDirectory.Edit.RecoveryFailure recovery)
+        {
+            return RecoveryFailed($"change the protection of a version of {reference.Name}", recovery);
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, ProtectionFailedText);
+        }
+    }
+
+    private ActionResult ChangeProtection(NoteInfo note, string id, bool protect, string? versionName, NoteFileEdit? edit)
+    {
+        NoteVersion? version;
+        VersionChange change = protect
+            ? state.HistoryStore.ProtectVersion(note, id, versionName, out version, edit)
+            : state.HistoryStore.UnprotectVersion(note, id, out version, edit);
+        if (change == VersionChange.Done && version is not null)
+        {
+            string time = HistoryPanel.TimeText(version.SavedUtc, state.Zone);
+            return new ActionResult(ActionKind.Done, ActionReason.None, protect ? ProtectedText(time) : UnprotectedText(time));
+        }
+
+        return change switch
+        {
+            VersionChange.LimitReached => Refused(ActionReason.Invalid, ProtectedLimitText(note.Name)),
+            VersionChange.InvalidName => Refused(ActionReason.Invalid, VersionNameText),
+            _ => Refused(ActionReason.Missing, VersionChangedText),
+        };
     }
 
     private ActionResult CleanOldEscapesNow(EditableNote opened, string previewed, string cleaned, Confirmation? confirmed)
@@ -6522,6 +7010,10 @@ internal sealed class DesktopActions
     }
 
     private GraphRegistry? GraphsOrNull() => state.Graphs;
+
+    // The one place a graph is registered: Add graph and a restore (job 1088).
+    private ActionResult RegisterNow(string name, string path, string done) =>
+        GraphChangeNow(GraphsOrNull()?.Register(name, path), done);
 
     // A graph registry change as an action result: Done with done's text, a refusal or failure with the registry's
     // fixed text (never an exception's).
@@ -8139,7 +8631,7 @@ internal sealed class DesktopActions
             string target = Path.Combine(notes.Root, source.Name + NoteStore.SensitiveExtension);
 
             // The plain versions are sealed first, each under the id it has, so the history never stays readable.
-            List<string> versions = [];
+            List<NoteVersion> versions = [];
             if (!SealHistory(source, recipients, edit, versions))
             {
                 return Failed(ActionReason.WriteFailed, SealHistoryFailedText(source.Name));
@@ -8156,8 +8648,7 @@ internal sealed class DesktopActions
                 return Refused(ActionReason.ChangedOnDisk, ChangedText(source.Name));
             }
             edit.Verify();
-            string folder = NoteHistory.FolderFor(source.Path);
-            if (!state.HistoryStore.Versions(source, edit).Select(v => Path.Combine(folder, v.Id + ".md")).SequenceEqual(versions))
+            if (!state.HistoryStore.Versions(source, edit).SequenceEqual(versions))
             {
                 return Failed(ActionReason.WriteFailed, SealHistoryFailedText(source.Name));
             }
@@ -8165,7 +8656,8 @@ internal sealed class DesktopActions
             {
                 return Refused(ActionReason.Invalid, ParentSensitiveText);
             }
-            JournalDirectory.Edit.ConversionOutcome outcome = edit.FinishConversion(source, versions, BeforePlainHistoryCleanup,
+            JournalDirectory.Edit.ConversionOutcome outcome = edit.FinishConversion(source,
+                versions.Select(v => PlainVersionPath(source, v)).ToList(), BeforePlainHistoryCleanup,
                 out IReadOnlyList<string> recoveryFiles);
             if (outcome != JournalDirectory.Edit.ConversionOutcome.Restored)
             {
@@ -8458,15 +8950,18 @@ internal sealed class DesktopActions
         File.Move(oldTemp, oldPath, overwrite: false);
     }
 
-    // Seals every plain version of source (the newest MaxVersionsPerNote, no key call) as <id>~<title>.ctxs next to
-    // it. The caller owns each successful write until conversion commits.
-    private bool SealHistory(NoteInfo source, SealedRecipient[] recipients, NoteFileEdit edit, List<string> versions)
+    private static string PlainVersionPath(NoteInfo source, NoteVersion version) =>
+        Path.Combine(NoteHistory.FolderFor(source.Path), NoteHistory.FileName(version));
+
+    // Seals every plain version of source (no key call) as <id>~<title>.ctxs next to it, a protected one as
+    // <id>!~<title>.ctxs without its name, and adds the plain versions to versions. The caller owns each successful write
+    // until conversion commits.
+    private bool SealHistory(NoteInfo source, SealedRecipient[] recipients, NoteFileEdit edit, List<NoteVersion> versions)
     {
         NoteHistory history = state.HistoryStore;
         try
         {
             IReadOnlyList<NoteVersion> keptVersions = NoteHistory.BoundedPlainVersions(source.Path, edit);
-            string folder = NoteHistory.FolderFor(source.Path);
             edit.OnRollback(() =>
             {
                 if (keptVersions.Except(NoteHistory.ListVersions(source.Path, edit, ".md")).Any())
@@ -8476,15 +8971,14 @@ internal sealed class DesktopActions
             });
             foreach (NoteVersion kept in keptVersions)
             {
-                string path = Path.Combine(folder, NoteHistory.FileName(kept.Id, null));
-                _ = edit.ReadOriginal(path, NoteHistory.MaxVersionBytes);
-                versions.Add(path);
+                _ = edit.ReadOriginal(PlainVersionPath(source, kept), NoteHistory.MaxVersionBytes);
+                versions.Add(kept);
             }
-            foreach (string path in versions)
+            foreach (NoteVersion kept in versions)
             {
-                byte[] bytes = edit.ReadOriginal(path, NoteHistory.MaxVersionBytes);
+                byte[] bytes = edit.ReadOriginal(PlainVersionPath(source, kept), NoteHistory.MaxVersionBytes);
                 string text = new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes);
-                history.KeepSealedCopy(source.Path, Path.GetFileNameWithoutExtension(path), source.Name, SealedNote.Seal(source.Name, text, recipients), edit);
+                history.KeepSealedCopy(source.Path, kept, source.Name, SealedNote.Seal(source.Name, text, recipients), edit);
             }
 
             return true;

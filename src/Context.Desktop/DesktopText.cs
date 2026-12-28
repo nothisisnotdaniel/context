@@ -115,6 +115,46 @@ internal static class DesktopText
     public static string ProActivatedText(string name, DateOnly until) =>
         $"Context Pro activated for {name} · updates until {Date(until)}.";
 
+    // Job 1087: the AI texts, all fixed: none holds the key, a note name, a request, a reply or a server text.
+    public const string AiNoKeyStoreText = "This system has no key store for the Claude API key, so AI stays off.";
+    public const string AiKeyUnreadableText = "Can't read the Claude API key from the key store.";
+
+    /// <summary>Why an AI request was not sent (job 1087).</summary>
+    public static string AiRefusalText(AiRefusal refusal) => refusal switch
+    {
+        AiRefusal.Off => "AI is off in this graph. Turn it on in Settings.",
+        AiRefusal.SettingsUnreadable => "Can't read settings.json. Nothing was sent.",
+        AiRefusal.NoKeyStore => AiNoKeyStoreText,
+        AiRefusal.KeyUnreadable => AiKeyUnreadableText,
+        AiRefusal.NoKey => "No Claude API key is stored. Save one in Settings.",
+        AiRefusal.Blank => "There is no text to send.",
+        AiRefusal.TooLong => "The text is longer than 200,000 characters. Nothing was sent.",
+        AiRefusal.SealedSource => "A sensitive note is never sent to AI. Nothing was sent.",
+        AiRefusal.PrivateSource => "A #private note, or a page under one, is never sent to AI. Nothing was sent.",
+        AiRefusal.UnreadableSource => "Can't read one of the notes. Nothing was sent.",
+        AiRefusal.PrivateText => "The text contains #private. Nothing was sent.",
+        AiRefusal.NotConfirmed => "Not confirmed. Nothing was sent.",
+        _ => "This request was already used. Start it again.",
+    };
+
+    /// <summary>Why a sent AI request failed (job 1087); also the reason in <see cref="AiLog"/>.</summary>
+    public static string AiFailureText(AiFailure failure) => failure switch
+    {
+        AiFailure.NoConnection => "Can't connect to Claude.",
+        AiFailure.Timeout => "Claude didn't answer in time.",
+        AiFailure.BadRequest => "Claude rejected the request as invalid.",
+        AiFailure.KeyRejected => "Claude rejected the API key.",
+        AiFailure.Payment => "There is a billing problem with the Claude account.",
+        AiFailure.Forbidden => "The API key isn't allowed to do this.",
+        AiFailure.NotFound => "Claude doesn't offer this model to the API key.",
+        AiFailure.TooLarge => "The request is too large for Claude.",
+        AiFailure.RateLimited => "The Claude account's rate limit is reached. Try again later.",
+        AiFailure.ServerError => "Claude has a problem or is overloaded. Try again later.",
+        AiFailure.Declined => "Claude declined to answer this request.",
+        AiFailure.CutOff => "Claude's reply was cut off because it was too long.",
+        _ => "The request to Claude failed.",
+    };
+
     /// <summary>The grey line while the Azure DevOps status of a work item loads (job 992).</summary>
     public const string DevOpsLoadingText = "Loading Azure DevOps status…";
 

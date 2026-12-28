@@ -33,6 +33,8 @@ Job 666: several data folders ("graphs"), one open at a time.
     user can't list is `NotOwned`, `That folder isn't yours to open. Choose one of your own folders.`). This keeps a
     graph as private as the app folder (`0700`). The open reasons are `other users can open the folder` and
     `the folder isn't yours to open`; the app folder (`default`) is not checked.
+- `CheckNewName(name)` and `CheckNewFolder(path)` (job 1088) make the same checks without writing, for a restore. A
+  folder other users can open passes there, because the restore sets it to `0700` before the graph is registered.
 - `Unregister(name)` removes only the entry and never touches a file. It is refused for the saved graph.
 - `SaveChoice(name)` saves the graph the desktop app opens next.
 - `RealPath` resolves each path part through `ResolveLinkTarget(returnFinalTarget: true)`, with at most 40 hops
@@ -86,8 +88,10 @@ graph is not the saved one. The open request and the running lock stay in the ap
 - The window title is `Context` for `default` and `Context · <name>` otherwise (`GraphStart.Title`).
 - `DesktopState.Graphs` and `ActiveGraph` hold the registry and the open graph. `GraphList()` returns a `GraphsView`
   (rows with `Name`, `Path`, `Open`, `Saved` and `Registered`, or `Unreadable`).
-- `DesktopActions.RegisterGraph`, `UnregisterGraph` and `SwitchGraph` are the only callers of the registry's write
-  calls. `UnregisterGraph` also refuses the open graph (`The open graph can't be removed.`).
+- `DesktopActions.RegisterGraph`, `UnregisterGraph`, `SwitchGraph` and `RestoreGraph` are the only callers of the
+  registry's write calls. `UnregisterGraph` also refuses the open graph (`The open graph can't be removed.`).
+  `RestoreGraph` (job 1088, see [backup.md](backup.md#restore)) registers the restored folder through the same private
+  method as `RegisterGraph`.
 - Settings' *Graphs* section is described in [desktop-pages.md](desktop-pages.md).
 - Switching needs a restart: `Switch and close` saves the choice and closes the window through `CloseGuard`.
 

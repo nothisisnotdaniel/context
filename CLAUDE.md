@@ -37,8 +37,10 @@ Every factory agent reads this file before working on Context. Keep it short and
   that changes what one of them prints or does updates it and its tests.
 - **Stack:** .NET 10 (`net10.0`), C# with nullable reference types and implicit usings on. `Microsoft.Data.Sqlite`
   10.0.14 for `context.db` (referenced by `Context.Core` only; it reaches the command-line tool and the desktop
-  through the project reference). The command-line tool's only package is `ModelContextProtocol.Core` 2.4.1
-  (Apache-2.0, the official MCP SDK for `context mcp`, see [docs/mcp.md](docs/mcp.md)). Tests: xUnit.
+  through the project reference); `Anthropic` 13.25.0 (Apache-2.0, Core, named only in `ClaudeClient.cs`; every AI
+  request goes through `AiRequests`, see [docs/ai.md](docs/ai.md)). The command-line tool's only package is
+  `ModelContextProtocol.Core` 2.4.1 (Apache-2.0, the official MCP SDK for `context mcp`, see
+  [docs/mcp.md](docs/mcp.md)). Tests: xUnit.
   Desktop: `Photino.Blazor` 4.0.13 (Apache-2.0; Blazor in the OS web view: WebView2 / WKWebView), `Context.Desktop`
   only; its tests use `bunit` 2.13.3 and `Jint` 4.17.0 (BSD-2, test project only; runs the editor bundle).
   The desktop tests pin `Microsoft.Extensions.Validation` 10.0.16 directly (security fix GHSA-rqwp-67g9-2w53 of
@@ -97,11 +99,14 @@ Every factory agent reads this file before working on Context. Keep it short and
   `DesktopActions.cs`), `SetActive`, `SetPriority`, `SetTextAndDue` (one todo), `Snooze` (`InboxTriage.Snooze`;
   `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure`
   (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`, `ChangelogNotes.Ensure`), `MarkChangelogSeen`
-  (`SettingsStore`), `ChangeHeadings` (`MeetingHeadings`), the note history (`Keep`, `RemoveHistory`,
-  `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText`
+  (`SettingsStore`), `SaveAiEnabled`, `SaveAiModel` and `AiRequests.SendAsync` (job 1087),
+  `ChangeHeadings` (`MeetingHeadings`), the note history (`Keep`, `RemoveHistory`, `RestoreVersion`,
+  `ProtectVersion`, `UnprotectVersion`; of the last three only the calls on `Actions`, such as
+  `Actions.RestoreVersion(`, are allowed in a `.razor` file), `CreateWithText`
   (`CreateNoteFromTemplate`), `ImportGraph`
   (`LogseqImport`), `WriteBackup` (`GraphBackup`), `SaveBackupFolder` and `SaveBackupTime` (`SettingsStore`,
-  job 1079), `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), the day's end (`CloseDay`, `RefreshStandup`,
+  job 1079), `RestoreBackup` (`GraphRestore`), `RemoveFolderPaths` and `CloseFolder` (called by it, job 1088),
+  `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), the day's end (`CloseDay`, `RefreshStandup`,
   `MoveTodos`, `MoveDue`), and for sensitive notes `Seal`, `AddRecipient`,
   `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`, and for graphs (job 666) `GraphRegistry`'s `Register`,
   `Unregister` and `SaveChoice`) appear only in `DesktopActions.cs` (exemptions: `GraphStart.cs`'s one
@@ -217,7 +222,7 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/mcp.md](docs/mcp.md): `context mcp`, the read-only MCP server: tools, `#private` filter, client setup.
   - [docs/graphs.md](docs/graphs.md): graphs (several data folders): `graphs.json`, precedence, checks, desktop start.
   - [docs/backup.md](docs/backup.md): the backup ZIP of a graph: what goes in, what stays out (a new secret file must be
-    added), naming, the setting.
+    added), naming, the setting, the restore into a new graph.
   - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI, the changelog and the
     release workflow.
   - [docs/layout.md](docs/layout.md): files in the solution, `src/Context.Core/` and `src/Context/`,
@@ -235,6 +240,7 @@ Every factory agent reads this file before working on Context. Keep it short and
     and the saved `split` setting.
   - [docs/key-bindings.md](docs/key-bindings.md): the changeable app shortcuts: registry, `settings.json`, matching,
     reserved keys, the Settings section.
+  - [docs/ai.md](docs/ai.md): AI requests to Claude: the one layer, the dialog that asks, Settings, the log.
   - [docs/journal.md](docs/journal.md): the journal page (`/journal`), Core's `Journal`, its bound files and
     Outlook reads.
   - [docs/on-this-day.md](docs/on-this-day.md): the On this day banner, its matching rule, setting, top-bar button

@@ -393,7 +393,7 @@ public sealed class SensitiveFlowTests : IDisposable
 
         IElement dialog = cut.Find("[role=dialog]");
         Assert.Equal(
-            "Mark Plan sensitive? It will open only in this app, with this machine's key or the recovery file.",
+            "Mark Plan sensitive? It will open only in this app, with this machine's key or the recovery file. Protected versions stay protected but lose their names.",
             dialog.QuerySelector(".question")!.TextContent);
         Assert.Equal("Mark sensitive", dialog.QuerySelector("button.confirm")!.TextContent);
         await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
@@ -473,7 +473,7 @@ public sealed class SensitiveFlowTests : IDisposable
         await MainTests.ChooseAsync(cut, "make-plain");
 
         Assert.Equal(
-            "Make Plan plain? It will be stored as readable text again. Its history will be removed.", cut.Find("[role=dialog] .question").TextContent);
+            "Make Plan plain? It will be stored as readable text again. Its history, protected versions included, will be removed.", cut.Find("[role=dialog] .question").TextContent);
         Assert.Equal("Make plain", cut.Find("[role=dialog] button.confirm").TextContent);
         Assert.Equal(["Plan.ctxs"], RootFiles());
         await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");

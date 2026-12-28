@@ -770,7 +770,7 @@ public sealed class MainTests : IDisposable
         string text = File.ReadAllText(path);
         NoteHistory history = new(new NoteStore(data.Root), () => data.UtcNow);
         string id = Assert.IsType<string>(history.Keep(path, "Old plan"u8.ToArray()));
-        string version = Path.Combine(NoteHistory.FolderFor(path), NoteHistory.FileName(id, null));
+        string version = Path.Combine(NoteHistory.FolderFor(path), NoteHistory.FileName(new NoteVersion(id, default, 0, null)));
         File.WriteAllBytes(version, new byte[NoteHistory.MaxVersionBytes + 1]);
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
@@ -830,8 +830,8 @@ public sealed class MainTests : IDisposable
         data.WriteNote("Plan", "# Plan\n");
         string folder = Path.Combine(data.Root, NoteHistory.FolderName, "Plan");
         Directory.CreateDirectory(folder);
-        File.WriteAllBytes(Path.Combine(folder, NoteHistory.FileName("20261029T080000000Z", "Plan")), [8]);
-        File.WriteAllText(Path.Combine(folder, NoteHistory.FileName("20261029T070000000Z", null)), "old\n");
+        File.WriteAllBytes(Path.Combine(folder, NoteHistory.FileName(new NoteVersion("20261029T080000000Z", default, 0, "Plan"))), [8]);
+        File.WriteAllText(Path.Combine(folder, NoteHistory.FileName(new NoteVersion("20261029T070000000Z", default, 0, null))), "old\n");
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
@@ -1125,7 +1125,7 @@ public sealed class MainTests : IDisposable
         IElement panel = cut.Find("main.current-region").Children[0];
         Assert.True(panel.ClassList.Contains("settings-panel"));
         Assert.Equal("Settings", panel.QuerySelector("h2")!.TextContent);
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Meeting notes", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "Graphs", "Backup", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Meeting notes", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "AI", "Graphs", "Backup", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
         Assert.Empty(cut.FindAll(".palette"));
 
         await StaleClick.ClickAsync(cut, ".settings-panel button.close");
@@ -2651,6 +2651,66 @@ public sealed class MainTests : IDisposable
         Assert.Equal("Save Plan first.", cut.Find(".main-status").TextContent);
         Assert.Empty(cut.FindAll("[role=dialog]"));
         Assert.Equal(before, FileSnapshot.Take(data.Root, TagIndex.FileName, RecentNotesStore.FileName));
+    }
+
+    // 1085 AC-5, AC-6, AC-13: Protect this version marks the row and says so while the version stays chosen; Remove
+    // protection takes it back. Unsaved text in the editor is neither saved nor lost.
+    [Fact]
+    public async Task Protect_ThenRemove_UpdatesTheRow_AndLeavesTheEditorAlone()
+    {
+        data.WriteNote("Plan", "now\n");
+        WriteHistoryVersion("Plan", "20261029T090000000Z", "old\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await ChooseFirstVersion(cut);
+        js.EditUnsavable("typed\n");
+        int mounts = js.Calls("ContextEditor.mount").Count;
+
+        await StaleClick.InputAsync(cut, "input.version-name", new ChangeEventArgs { Value = "Before <review>" });
+        await StaleClick.ClickAsync(cut, "button.protect-version");
+
+        cut.WaitForAssertion(() => Assert.Equal(
+            "2026-10-29 10:00:00 Protected: Before <review>", cut.Find(".history-row button").TextContent), Wait);
+        Assert.Equal("Protected the version from 2026-10-29 10:00:00.", cut.Find(".main-status").TextContent);
+        Assert.Contains("accent", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
+        Assert.Equal("true", cut.Find(".history-row button").GetAttribute("aria-pressed"));
+        cut.WaitForAssertion(() => Assert.Equal("false", cut.Find("button.unprotect-version").GetAttribute("aria-disabled")), Wait);
+        Assert.NotEmpty(cut.FindAll("button.restore-version"));
+
+        await StaleClick.ClickAsync(cut, "button.unprotect-version");
+
+        cut.WaitForAssertion(() => Assert.Equal("2026-10-29 10:00:00", cut.Find(".history-row button").TextContent), Wait);
+        Assert.Equal("Removed the protection from the version from 2026-10-29 10:00:00.", cut.Find(".main-status").TextContent);
+        Assert.NotEmpty(cut.FindAll("button.protect-version"));
+        Assert.Equal(string.Empty, cut.Find("input.version-name").GetAttribute("value"));
+
+        Assert.True(js.Dirty);
+        Assert.Equal(mounts, js.Calls("ContextEditor.mount").Count);
+        Assert.Equal("now\n", File.ReadAllText(Path.Combine(data.Root, "Plan.md")));
+        Assert.Equal(["20261029T090000000Z.md"],
+            Directory.GetFiles(Path.Combine(data.Root, NoteHistory.FolderName, "Plan")).Select(p => Path.GetFileName(p)));
+    }
+
+    // 1085 AC-6, AC-8: a refused name is a red line; the version stays unprotected and the typed name stays.
+    [Fact]
+    public async Task Protect_BadName_ShowsTheRedLine()
+    {
+        data.WriteNote("Plan", "now\n");
+        WriteHistoryVersion("Plan", "20261029T090000000Z", "old\n");
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Plan");
+        await ChooseFirstVersion(cut);
+        string name = new string('x', NoteHistory.MaxNameLength + 1);
+
+        await StaleClick.InputAsync(cut, "input.version-name", new ChangeEventArgs { Value = name });
+        await StaleClick.ClickAsync(cut, "button.protect-version");
+
+        cut.WaitForAssertion(() => Assert.Equal(DesktopActions.VersionNameText, cut.Find(".main-status").TextContent), Wait);
+        Assert.Contains("red", cut.Find(".main-status").GetAttribute("class"), StringComparison.Ordinal);
+        Assert.Equal(name, cut.Find("input.version-name").GetAttribute("value"));
+        Assert.Equal("2026-10-29 10:00:00", cut.Find(".history-row button").TextContent);
     }
 
     // 970 AC-1, AC-10: Clean up old escapes previews the changed lines in a dialog and writes nothing; Cancel closes it.
