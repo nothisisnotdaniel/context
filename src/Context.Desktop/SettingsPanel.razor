@@ -476,21 +476,25 @@
                     <span class="ai-price-name">@row</span>
                     <span class="ai-price-fields">
                         <label>Input
-                            <input type="text" class="ai-price ai-price-input" maxlength="20" autocomplete="off" inputmode="decimal"
-                                   value="@AiPriceShown(aiShown, first)" title="@AiPriceHint(first)" aria-invalid="@AiPriceInvalid(aiShown, first)"
-                                   disabled="@(busy || aiNoStore)" @oninput="e => AiPriceTyped(first, e)" @onkeydown="e => SubmitAiPrices(e)" />
+                            <input type="text" class="ai-price ai-price-input" maxlength="20" autocomplete="off"
+                                   inputmode="decimal" value="@AiPriceShown(aiShown, first)"
+                                   title="@AiPriceHint(first)" aria-invalid="@AiPriceInvalid(aiShown, first)"
+                                   disabled="@(busy || aiNoStore)" @oninput="e => AiPriceTyped(first, e)"
+                                   @onkeydown="e => SubmitAiPrices(e)" />
                         </label>
                         <label>Output
-                            <input type="text" class="ai-price ai-price-output" maxlength="20" autocomplete="off" inputmode="decimal"
-                                   value="@AiPriceShown(aiShown, first + 1)" title="@AiPriceHint(first + 1)"
-                                   aria-invalid="@AiPriceInvalid(aiShown, first + 1)"
-                                   disabled="@(busy || aiNoStore)" @oninput="e => AiPriceTyped(first + 1, e)" @onkeydown="e => SubmitAiPrices(e)" />
+                            <input type="text" class="ai-price ai-price-output" maxlength="20" autocomplete="off"
+                                   inputmode="decimal" value="@AiPriceShown(aiShown, first + 1)"
+                                   title="@AiPriceHint(first + 1)" aria-invalid="@AiPriceInvalid(aiShown, first + 1)"
+                                   disabled="@(busy || aiNoStore)" @oninput="e => AiPriceTyped(first + 1, e)"
+                                   @onkeydown="e => SubmitAiPrices(e)" />
                         </label>
                     </span>
                 </div>
             }
         </div>
-        <button type="button" class="ai-price-save" disabled="@(busy || aiNoStore)" @onclick="() => SubmitAiPrices(null)">Save prices</button>
+        <button type="button" class="ai-price-save" disabled="@(busy || aiNoStore)"
+                @onclick="() => SubmitAiPrices(null)">Save prices</button>
         <p class="ai-key-state @(aiShown.Key is AiKeyState.Stored or AiKeyState.None ? "grey" : "red")">@AiKeyStateText(aiShown.Key)</p>
         <div class="ai-key-entry">
             <input type="password" class="ai-key" @key="@("ai-key-" + aiKeyFieldKey)" maxlength="@(AiKeyNames.MaxLength + 1)"

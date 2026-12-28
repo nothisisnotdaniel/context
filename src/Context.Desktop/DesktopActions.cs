@@ -3816,7 +3816,9 @@ internal sealed class DesktopActions
 
     /// <summary>The price typed into a field, <c>null</c> when it is no valid one.</summary>
     public static decimal? ParseAiPrice(string typed) =>
-        AiCostSetting.ParseAmount(typed, AiPriceList.MaxDecimals) is { } price && AiPriceList.IsPrice(price) ? price : null;
+        AiCostSetting.ParseAmount(typed, AiPriceList.MaxDecimals) is { } price && AiPriceList.IsPrice(price)
+            ? price
+            : null;
 
     private ActionResult SetAiPricesNow(IReadOnlyList<string> typed)
     {
