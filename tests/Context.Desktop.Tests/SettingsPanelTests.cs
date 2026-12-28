@@ -2544,6 +2544,11 @@ public sealed class SettingsPanelTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(GraphRegistry.InvalidNameText, cut.Find(".restore-error.red").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.False(cut.Find("[role=dialog] button.confirm").HasAttribute("disabled")), Wait);
         Assert.Equal("a b", cut.Find(".restore-name-field").GetAttribute("value"));
+        cut.WaitForAssertion(
+            () => Assert.Equal(
+                ElementRefs.Id<RestoreDialog, SettingsPanel>(cut, "nameField"),
+                ((ElementReference)data.JsCalls().Last(i => i.Identifier == "Blazor._internal.domWrapper.focus").Arguments[0]!).Id),
+            Wait);
         Assert.Empty(Directory.GetFileSystemEntries(target));
 
         await StaleClick.InputAsync(cut, ".restore-name-field", new ChangeEventArgs { Value = "again" });
@@ -2573,6 +2578,35 @@ public sealed class SettingsPanelTests : IDisposable
             () => Assert.Equal(DesktopActions.RestoreNotEmptyText, cut.Find(".backup-result.red").TextContent), Wait);
         Assert.Equal(DesktopActions.RestoreNotEmptyText, data.StatusBar.Text);
         Assert.Empty(cut.FindAll("[role=dialog]"));
+    }
+
+    // 1088: a check that ends after the user left Settings says so in the status bar: the refusal, or what to do next.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restore_SettingsLeftWhileItChecks_StatusBarSaysSo(bool refused)
+    {
+        RestoreTarget();
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.RestoreOptions = new GraphRestoreOptions
+        {
+            MaxBytes = refused ? 1 : GraphRestore.DefaultMaxBytes,
+            BeforeEntry = _ =>
+            {
+                entered.Set();
+                release.Wait(Wait);
+            },
+        };
+
+        Task click = StaleClick.ClickAsync(cut, "button.backup-restore");
+        Assert.True(entered.Wait(Wait));
+        await data.Bunit.DisposeComponentsAsync();
+        release.Set();
+        await click;
+
+        Assert.Equal(refused ? DesktopActions.RestoreTooLargeText : SettingsPanel.RestoreLeftText, data.StatusBar.Text);
     }
 
     // 1088 AC-13, AC-15: while the check runs Checking the backup… shows and the buttons are disabled, but a note can

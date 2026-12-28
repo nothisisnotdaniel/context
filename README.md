@@ -260,6 +260,10 @@ backup. The ZIP holds your notes with their history and attachments, todos, them
 encrypted, so keep it somewhere safe. Sensitive notes stay sealed in it: to open them on another computer you need your
 recovery file (`.pfx`) and its password. The calendar link is not in the backup; paste it again after a restore.
 
+`Restore from backup` in the same section gets the notes back: choose the ZIP, then a new, empty folder. Context checks
+the ZIP, names every file it can't restore and asks for a name, then unpacks the files and adds the folder as a new
+graph. The open graph stays as it is; you switch to the restored one under *Graphs*.
+
 ### Todos inside notes
 
 Todos use Logseq's keywords. Write an action item as a todo line anywhere in a note:

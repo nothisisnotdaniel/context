@@ -111,6 +111,30 @@ public sealed class RestoreActionsTests : IDisposable
         Assert.Equal(ActionKind.Done, (await data.Actions.RestoreGraph(check, "back", Yes)).Result.Kind);
     }
 
+    // AC-13: while another change runs nothing is tried, and the dialog may stay open for another try.
+    [Fact]
+    public async Task RestoreGraph_WhileAnotherChangeRuns_CanRetry()
+    {
+        GraphRestoreCheck check = await Checked();
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.BeforeWrite = () =>
+        {
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+        };
+
+        Task<ActionResult> other = data.Actions.CaptureText("first");
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+        RestoreReport report = await data.Actions.RestoreGraph(check, "back", Yes);
+        release.Set();
+        Assert.Equal(ActionKind.Done, (await other).Kind);
+
+        Assert.Equal((ActionReason.Busy, DesktopActions.BusyText, true), (report.Result.Reason, report.Result.Text, report.CanRetry));
+        Assert.Empty(Directory.GetFileSystemEntries(Target));
+        Assert.Equal(ActionKind.Done, (await data.Actions.RestoreGraph(check, "back", Yes)).Result.Kind);
+    }
+
     // AC-12: when only the registration fails the files stay, and the text says to add the folder.
     [Fact]
     public async Task RestoreGraph_NotRegistered_KeepsTheFiles()

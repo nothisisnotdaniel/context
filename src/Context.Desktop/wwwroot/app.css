@@ -2616,6 +2616,7 @@ ul.search-pop-hits .line {
     overflow-y: auto;
 }
 
+.restore-folder,
 .restore-problem {
     overflow-wrap: anywhere;
 }

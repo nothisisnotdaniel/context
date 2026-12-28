@@ -637,7 +637,8 @@ internal sealed class DesktopActions
     public const string RestoreNotConfirmedText = "Not restored: it was not confirmed.";
     public const string RestoreNotZipText = "Can't read that file as a ZIP. Nothing was restored.";
     public const string RestoreNothingText = "That ZIP has no file that can be restored. Nothing was restored.";
-    public const string RestoreNotEmptyText = "That folder is not empty. Choose a new, empty folder.";
+    public const string RestoreNotEmptyText =
+        "That folder is not empty (hidden files count). Choose a new, empty folder.";
     public const string RestoreFolderUnreadableText = "Can't read that folder. Choose another folder.";
     public const string RestoreTooLargeText = "The backup is larger than 10 GB unpacked. Nothing was restored.";
     public const string RestoreNoRoomText = "The disk doesn't have enough room for the backup. Nothing was restored.";

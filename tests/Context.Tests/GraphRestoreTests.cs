@@ -338,6 +338,43 @@ public sealed class GraphRestoreTests : IDisposable
         Assert.True(GraphRestore.IsAllowedName(path, windows: true));
     }
 
+    // AC-7: the longest name a ZIP can hold, one folder in the other, is refused before it is taken apart. Only the name
+    // rule runs here: the whole check would need gigabytes for it if that rule were missing.
+    [Fact]
+    public void Names_LongerThanAFileSystemTakes_NeverAllowed()
+    {
+        string deepest = string.Concat(Enumerable.Repeat("a/", 32767)) + "b";
+        Assert.Equal(65535, deepest.Length);
+        string longest = string.Concat(Enumerable.Repeat("a/", GraphRestore.MaxNameLength / 2 - 1)) + "bb";
+        Assert.Equal(GraphRestore.MaxNameLength, longest.Length);
+        string part = new string('p', GraphRestore.MaxPartLength);
+
+        foreach (bool windows in new[] { false, true })
+        {
+            Assert.False(GraphRestore.IsAllowedName(deepest, windows));
+            Assert.False(GraphRestore.IsAllowedName(longest + "b", windows));
+            Assert.True(GraphRestore.IsAllowedName(longest, windows));
+            Assert.False(GraphRestore.IsAllowedName("a/" + part + "p/b.md", windows));
+            Assert.True(GraphRestore.IsAllowedName("a/" + part + "/b.md", windows));
+        }
+    }
+
+    // AC-7: the check and the restore name such entries and go on with the rest. The deep name is just over the limit and
+    // the 65,535 bytes are one part, so the test stays small even without the rule.
+    [Fact]
+    public void LongNames_AreNamed_TheRestIsRestored()
+    {
+        string deep = string.Concat(Enumerable.Repeat("a/", GraphRestore.MaxNameLength / 2)) + "b";
+        string wide = "d/" + new string('w', 65533);
+        WriteZip(new Packed(deep), new Packed(wide), new Packed("Plan.md"));
+
+        GraphRestoreCheck check = Check();
+
+        Assert.Equal([(RestoreProblemKind.Name, deep), (RestoreProblemKind.Name, wide)], Problems(check));
+        Assert.Equal(GraphRestoreKind.Done, Restore(check).Kind);
+        Assert.Equal(["Plan.md"], Listing(target));
+    }
+
     // AC-7: the options' rule set is the one the check uses.
     [Fact]
     public void Check_UsesTheGivenNameRules()
@@ -647,6 +684,120 @@ public sealed class GraphRestoreTests : IDisposable
         Assert.Equal(GraphRestoreKind.WriteFailed, result.Kind);
         Assert.Equal(["b.md"], Listing(target));
         Assert.Equal("someone else's", File.ReadAllText(Path.Combine(target, "b.md")));
+    }
+
+    // The Rules, AC-10: a link that someone puts into the still open folder after it was found empty is not followed. The
+    // free space is asked for between that look and the closing of the folder.
+    [Fact]
+    public void LinkBeforeTheFolderIsClosed_NothingOutside()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        WriteZip(new Packed("pages/x.md"));
+        GraphRestoreCheck seen = Check();
+        string outside = Path.Combine(parent, "outside");
+        string link = Path.Combine(target, "pages");
+        PrivateFile.CreateFolder(outside);
+
+        GraphRestoreResult result = Restore(seen, new GraphRestoreOptions
+        {
+            FreeSpace = _ =>
+            {
+                if (!Path.Exists(link))
+                {
+                    Directory.CreateSymbolicLink(link, outside);
+                }
+
+                return null;
+            },
+        });
+
+        Assert.Equal((GraphRestoreKind.FolderNotEmpty, false), (result.Kind, result.Remains));
+        Assert.Empty(Listing(outside));
+        Assert.NotNull(new DirectoryInfo(link).LinkTarget);
+        Assert.Equal(GraphFileKind.Missing, registry.Read().Kind);
+    }
+
+    // The Rules, AC-10: a folder that appears while files are written, a link or a real one, is not written into; what
+    // the restore made is deleted and the other's stays.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ForeignFolderWhileWriting_NothingWrittenIntoIt(bool link)
+    {
+        if (link && OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        WriteZip(new Packed("own/a.md"), new Packed("own/b.md"), new Packed("pages/deep/x.md"));
+        GraphRestoreCheck seen = Check();
+        string outside = Path.Combine(parent, "outside");
+        string foreign = Path.Combine(target, "pages");
+        PrivateFile.CreateFolder(outside);
+
+        GraphRestoreResult result = Restore(seen, new GraphRestoreOptions
+        {
+            BeforeEntry = name =>
+            {
+                if (name != "pages/deep/x.md")
+                {
+                    return;
+                }
+
+                if (link)
+                {
+                    Directory.CreateSymbolicLink(foreign, outside);
+                }
+                else
+                {
+                    Directory.CreateDirectory(foreign);
+                }
+            },
+        });
+
+        Assert.Equal((GraphRestoreKind.WriteFailed, false), (result.Kind, result.Remains));
+        Assert.Empty(Listing(outside));
+        Assert.Equal(["pages"], Listing(target));
+    }
+
+    // AC-8: folders that differ in case only are one folder where the target ignores case.
+    [Fact]
+    public void Folders_DifferingInCase_AreRestored()
+    {
+        WriteZip(new Packed("Sub/a.md"), new Packed("sub/b.md"), new Packed("SUB/deep/c.md"));
+
+        GraphRestoreResult result = Restore(Check());
+
+        Assert.Equal((GraphRestoreKind.Done, 3), (result.Kind, result.Files));
+        Assert.True(File.Exists(Path.Combine(target, "Sub", "a.md")));
+        Assert.True(File.Exists(Path.Combine(target, "sub", "b.md")));
+        Assert.True(File.Exists(Path.Combine(target, "SUB", "deep", "c.md")));
+    }
+
+    // AC-11: a compact file that is too large with indentation loses the paths too, and Context can still read it.
+    [Fact]
+    public void Settings_TooLargeIndented_OldPathsAreEmptied()
+    {
+        WriteZip(new Packed(
+            "settings.json",
+            "{\"repositories\":[\"/old\"],\"screenshots\":{\"folder\":\"/s\"},\"backup\":{\"folder\":\"/b\"},\"x\":["
+                + string.Join(',', Enumerable.Repeat("0", 32000)) + "]}"));
+
+        GraphRestoreResult result = Restore(Check());
+
+        Assert.Equal((GraphRestoreKind.Done, RestoredPaths.Emptied), (result.Kind, result.Paths));
+        string path = Path.Combine(target, "settings.json");
+        Assert.InRange(new FileInfo(path).Length, 60000, SettingsStore.MaxBytes);
+        System.Text.Json.Nodes.JsonObject restored = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        Assert.Equal(["x"], restored.Select(p => p.Key));
+        Assert.Equal(32000, restored["x"]!.AsArray().Count);
+        SettingsStore settings = new SettingsStore(target);
+        Assert.Empty(settings.ReadRepositories());
+        Assert.Null(settings.ReadBackup());
     }
 
     // AC-11: the old computer's folder paths go, everything else stays; without one the file keeps its bytes, and an

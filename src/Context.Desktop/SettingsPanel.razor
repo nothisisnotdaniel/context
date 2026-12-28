@@ -663,6 +663,8 @@
     public const string BackupRunningText = "Backing up…";
     // Job 1088: while a ZIP is checked for a restore.
     public const string RestoreCheckingText = "Checking the backup…";
+    public const string RestoreLeftText =
+        "The backup was checked, but Settings was closed. Open Settings and choose the backup again.";
     public const string BackupHintText = "The calendar link isn't in the backup. Paste it again after a restore.";
     public const string RemoveQuestion = "Remove the calendar link? The downloaded calendar copy is deleted too.";
 
@@ -2220,14 +2222,16 @@
             busy = false;
         }
 
-        if (Disposed)
-        {
-            return;
-        }
-
+        // Both lines reach the status bar when the user has left Settings meanwhile; the dialog can't show then.
         if (preview.Check is null)
         {
             ShowBackup(preview.Result.Text, "red");
+            return;
+        }
+
+        if (Disposed)
+        {
+            ShowBackup(RestoreLeftText, "grey");
             return;
         }
 

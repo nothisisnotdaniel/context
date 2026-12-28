@@ -236,6 +236,11 @@ internal static class GraphRestore
 
     private const string WindowsForbidden = "\\<>:\"|?*";
 
+    // Longer than any file system Context runs on takes; a ZIP can hold names of 65,535 bytes, which would cost much
+    // memory when they are taken apart. A part's length is counted in UTF-16 units, as macOS and Windows count it.
+    internal const int MaxNameLength = 4096;
+    internal const int MaxPartLength = 255;
+
     /// <summary>
     /// Checks <paramref name="folder"/> and unpacks every entry of <paramref name="zip"/> without writing anything.
     /// Never throws for what the ZIP or the disk holds.
@@ -338,7 +343,7 @@ internal static class GraphRestore
             return new GraphRestoreResult(problem);
         }
 
-        Created created = new Created();
+        Created created = new Created(NamesIn(seen.Folder, options), options.ComposesNames);
         GraphRestoreKind failure;
         try
         {
@@ -397,6 +402,13 @@ internal static class GraphRestore
         }
 
         Writing(() => PrivateFile.CloseFolder(seen.Folder));
+        if (EmptyProblem(seen.Folder) is { } problem)
+        {
+            // Someone else could write to the folder until now and may have put a link there; from here on only the
+            // user can.
+            throw new StoppedException(problem);
+        }
+
         long unpacked = 0;
         bool hasSealed = false;
         foreach (RestoreEntry entry in seen.Listed.Where(e => e.Problem is null))
@@ -502,9 +514,14 @@ internal static class GraphRestore
         {
             return settings.RemoveFolderPaths() ? RestoredPaths.Emptied : RestoredPaths.None;
         }
-        catch (Exception ex) when (ex is SettingsStoreException or SettingsTooLargeException)
+        catch (SettingsStoreException)
         {
             return RestoredPaths.Unreadable;
+        }
+        catch (SettingsTooLargeException)
+        {
+            // Context can read this file, so the old paths must not stay in it.
+            throw new StoppedException(GraphRestoreKind.WriteFailed);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -552,13 +569,15 @@ internal static class GraphRestore
     private static bool IsReadError(Exception ex) => ex is InvalidDataException or IOException or UnauthorizedAccessException
         or ArgumentException or NotSupportedException or OverflowException;
 
+    // How names in the folder are compared.
+    private static StringComparer NamesIn(string folder, GraphRestoreOptions options) =>
+        options.IgnoresCase(folder) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
     // The entries in the ZIP's order with what their directory data alone shows. An allowed folder entry is left out:
     // folders come with their files.
     private static List<RestoreEntry> List(ZipArchive archive, string folder, GraphRestoreOptions options)
     {
-        StringComparer names = options.IgnoresCase(folder) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        HashSet<string> files = new(names);
-        HashSet<string> folders = new(names);
+        Places places = new Places(NamesIn(folder, options));
         List<RestoreEntry> listed = [];
         for (int i = 0; i < archive.Entries.Count; i++)
         {
@@ -577,7 +596,7 @@ internal static class GraphRestore
                 problem = RestoreProblemKind.Damaged;
             }
 
-            if (problem is null && !Claim(options.ComposesNames ? Composed(path) : path, files, folders))
+            if (problem is null && !places.Claim(options.ComposesNames ? Composed(path) : path))
             {
                 problem = RestoreProblemKind.Duplicate;
             }
@@ -612,13 +631,15 @@ internal static class GraphRestore
     /// <summary>
     /// True when <paramref name="path"/> (without a folder entry's last <c>/</c>) names a place inside the folder:
     /// relative, no drive, no empty, <c>.</c> or <c>..</c> part (<c>/</c> and <c>\</c> both separate parts here) and no
-    /// control character; with <paramref name="windows"/> also nothing Windows forbids in a name.
+    /// control character, and no longer than a file system takes; with <paramref name="windows"/> also nothing Windows
+    /// forbids in a name.
     /// </summary>
     internal static bool IsAllowedName(string path, bool windows)
     {
-        if (path.Any(char.IsControl)
+        if (path.Length > MaxNameLength
+            || path.Any(char.IsControl)
             || (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && (path[2] is '/' or '\\'))
-            || path.Split(['/', '\\']).Any(p => p is "" or "." or ".."))
+            || path.Split(['/', '\\']).Any(p => p is "" or "." or ".." || p.Length > MaxPartLength))
         {
             return false;
         }
@@ -644,25 +665,6 @@ internal static class GraphRestore
         }
 
         return GraphBackup.IsExcluded(plain, isFolder);
-    }
-
-    // False when the file is there already, is an earlier file's folder, or lies in an earlier file.
-    private static bool Claim(string path, HashSet<string> files, HashSet<string> folders)
-    {
-        List<string> above = [];
-        for (int slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
-        {
-            above.Add(path[..slash]);
-        }
-
-        if (files.Contains(path) || folders.Contains(path) || above.Any(files.Contains))
-        {
-            return false;
-        }
-
-        files.Add(path);
-        folders.UnionWith(above);
-        return true;
     }
 
     private static string Composed(string path)
@@ -722,19 +724,90 @@ internal static class GraphRestore
         return total == entry.Length && crc.Value == entry.Crc;
     }
 
+    // The files taken so far and the folders above them. Each folder is kept once, as its own name and the number of the
+    // folder above, so a deep name costs memory for its length only, not for every path above it.
+    private sealed class Places
+    {
+        private const int Root = 0;
+        private const int File = -1;
+
+        // The number of each folder; File for a file.
+        private readonly Dictionary<(int Above, string Name), int> places;
+
+        public Places(StringComparer names)
+        {
+            places = new Dictionary<(int Above, string Name), int>(new PlaceComparer(names));
+        }
+
+        // False when the file is there already, is an earlier file's folder, or lies in an earlier file. Nothing is
+        // added then: below a missing folder everything is missing.
+        public bool Claim(string path)
+        {
+            string[] parts = path.Split('/');
+            int above = Root;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                bool last = i == parts.Length - 1;
+                if (!places.TryGetValue((above, parts[i]), out int place))
+                {
+                    place = last ? File : places.Count + 1;
+                    places.Add((above, parts[i]), place);
+                }
+                else if (last || place == File)
+                {
+                    return false;
+                }
+
+                above = place;
+            }
+
+            return true;
+        }
+
+        private sealed class PlaceComparer : IEqualityComparer<(int Above, string Name)>
+        {
+            private readonly StringComparer names;
+
+            public PlaceComparer(StringComparer names)
+            {
+                this.names = names;
+            }
+
+            public bool Equals((int Above, string Name) x, (int Above, string Name) y) =>
+                x.Above == y.Above && names.Equals(x.Name, y.Name);
+
+            public int GetHashCode((int Above, string Name) place) =>
+                HashCode.Combine(place.Above, names.GetHashCode(place.Name));
+        }
+    }
+
     // What a restore created, so that a failed one deletes exactly that.
     private sealed class Created
     {
         private readonly List<string> folders = [];
+        private readonly HashSet<string> known;
+        private readonly bool composes;
+
+        public Created(StringComparer names, bool composes)
+        {
+            known = new HashSet<string>(names);
+            this.composes = composes;
+        }
 
         public List<string> Files { get; } = [];
 
-        // Creates folder and the missing ones above it, up to root.
+        // Creates folder and the missing ones above it, up to root. One that is there but isn't from this restore, such
+        // as a link, could lead out of the root: an error.
         public void AddFolders(string root, string folder)
         {
             Stack<string> missing = new Stack<string>();
-            for (string at = folder; at.Length > root.Length && !Directory.Exists(at); at = Path.GetDirectoryName(at)!)
+            for (string at = folder; at.Length > root.Length && !known.Contains(Key(at)); at = Path.GetDirectoryName(at)!)
             {
+                if (Path.Exists(at))
+                {
+                    throw new IOException("Not a folder of this restore.");
+                }
+
                 missing.Push(at);
             }
 
@@ -742,8 +815,11 @@ internal static class GraphRestore
             {
                 PrivateFile.CreateFolder(next);
                 folders.Add(next);
+                known.Add(Key(next));
             }
         }
+
+        private string Key(string folder) => composes ? Composed(folder) : folder;
 
         // Deletes all of it; false when something stays.
         public bool Delete()
