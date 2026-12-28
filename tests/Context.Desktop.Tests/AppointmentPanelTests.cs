@@ -1892,6 +1892,8 @@ public sealed class AppointmentPanelTests : IDisposable
         await Unfold(cut);
         const string Row = ".series-done-todos .todo-body";
         Assert.Equal(("button", "0"), (cut.Find(Row).GetAttribute("role"), cut.Find(Row).GetAttribute("tabindex")));
+        // Space must not scroll the page; Tab has no key press, so it still leaves the row.
+        Assert.True(cut.Find(Row).HasAttribute("blazor:onkeypress:preventDefault"), cut.Find(Row).OuterHtml);
 
         await data.State!.ReloadsSettled().WaitAsync(Wait);
         if (key is null)
@@ -1900,7 +1902,7 @@ public sealed class AppointmentPanelTests : IDisposable
         }
         else
         {
-            await StaleClick.KeyDownAsync(cut, Row, new KeyboardEventArgs { Key = key });
+            await StaleClick.FireAsync(cut, Row, e => e.KeyPressAsync(new KeyboardEventArgs { Key = key }));
         }
 
         Assert.Equal("Archived", cut.Find("[role=dialog] .todo-dialog-text").TextContent);
@@ -1911,6 +1913,43 @@ public sealed class AppointmentPanelTests : IDisposable
         await StaleClick.ClickAsync(cut, ".todo-dialog button.cancel");
 
         Assert.Empty(cut.FindAll("[role=dialog]"));
+    }
+
+    // Review 1 of 1089: with one todo's details open, Enter on another row's checkbox or on a done row opens nothing: the
+    // draft and the save stay with the first todo.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SecondRow_WhileDetailsOpen_Ignored(bool doneRow)
+    {
+        MeetingCalendar.WriteAll(data);
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Here", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
+        store.Add("Next", DesktopFixture.Today.AddDays(1), null, null, MeetingCalendar.SyncLink(1));
+        TodoArchiveFile.Write(ArchivePath, DoneEntry("Archived", new DateTime(2026, 8, 1, 9, 0, 0, DateTimeKind.Utc), -13));
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+        await Unfold(cut);
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        await StaleClick.ClickAsync(cut, ".meeting-todo-list .text");
+        await StaleClick.InputAsync(cut, "input.todo-dialog-edit", new ChangeEventArgs { Value = "Draft" });
+
+        if (doneRow)
+        {
+            await StaleClick.FireAsync(cut, ".series-done-todos .todo-body", e => e.KeyPressAsync(new KeyboardEventArgs { Key = "Enter" }));
+        }
+        else
+        {
+            await StaleClick.KeyDownAsync(cut, ".series-open-todos input.done", new KeyboardEventArgs { Key = "Enter" });
+        }
+
+        Assert.Equal("Draft", cut.Find("input.todo-dialog-edit").GetAttribute("value"));
+
+        await StaleClick.ClickAsync(cut, ".todo-dialog button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Equal(
+            [("Draft", DesktopFixture.Today), ("Next", DesktopFixture.Today.AddDays(1))],
+            new TodoStore(data.Root).List().Select(t => (t.Text, t.Due)).Order().ToArray());
     }
 
     // 1089 AC-8: Push to next meeting opens no details.

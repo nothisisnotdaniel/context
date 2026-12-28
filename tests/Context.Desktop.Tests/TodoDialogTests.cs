@@ -77,6 +77,7 @@ public sealed class TodoDialogTests : IDisposable
         Assert.Equal("Call Anna", cut.Find(".todo-dialog-text").TextContent);
         Assert.Equal(("Call Anna", "Text"), (cut.Find(Text).GetAttribute("value"), cut.Find(Text).GetAttribute("aria-label")));
         Assert.Equal(("2026-10-29", "Due date"), (cut.Find(Due).GetAttribute("value"), cut.Find(Due).GetAttribute("aria-label")));
+        Assert.Equal(["Text", "Due date"], cut.FindAll("label.todo-dialog-field > span").Select(e => e.TextContent).ToArray());
         Assert.Equal(["Time", "Repeat", "Meeting", "Created"], Labels(cut));
         Assert.Equal("09:30", Detail(cut, "time"));
         Assert.Equal(TodoRepeat.Weekly(DayOfWeek.Friday).Label, Detail(cut, "repeat"));

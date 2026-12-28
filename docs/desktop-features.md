@@ -420,8 +420,8 @@ panel above a meeting note leaves it out), the panel ends with the todos of the 
 the page's appointments' (ordinal; titles are never compared) and that match none of these appointments. Each row
 shows the text and, below it in grey, the occurrence's stored date (`Meeting.Day`, not the due date). The open ones
 (`ul.series-open-todos`, earliest occurrence first) have the same checkbox and `Push to next meeting` as above. The
-done ones (`ul.series-done-todos`, latest done first) have no checkbox (their text is a `role="button"`, Enter and Space open the
-read-only details, job 1089) and sit in a group behind
+done ones (`ul.series-done-todos`, latest done first) have no checkbox (their text is a
+`role="button"`; Enter and Space open the read-only details, job 1089) and sit in a group behind
 `button.series-done-fold` `Done (<count>)`, folded each time a page opens; unfolded it shows 20 rows and
 `button.series-done-more` `… <n> more` adds the next 20; when the last rows show, the focus moves to the Done button.
 A series row's `Push to next meeting` also names the occurrence's date in its accessible label. A todo open in

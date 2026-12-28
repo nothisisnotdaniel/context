@@ -33,14 +33,16 @@
                 {
                     <input type="checkbox" class="done" @key="(todo.Id, tickGeneration)" checked="@(ticking?.Id == todo.Id)"
                            disabled="@busy" aria-label="@DesktopText.OneLine(todo.Text)"
-                           @onchange="() => Complete(todo)" @onkeydown="e => OpenByKey(e, entry)" />
+                           @onchange="() => Complete(todo)"
+                           aria-keyshortcuts="Enter" @onkeydown="e => OpenByKey(e, entry)" />
                     <span class="tick" aria-hidden="true"></span>
                 }
                 else if (entry.Note is { } noteTodo)
                 {
                     <input type="checkbox" class="done" @key="(noteTodo.Note, noteTodo.Line, tickGeneration)" checked="@(tickingNote == noteTodo)"
                            disabled="@busy" aria-label="@DesktopText.OneLine(noteTodo.Text)"
-                           @onchange="() => CompleteNote(noteTodo)" @onkeydown="e => OpenByKey(e, entry)" />
+                           @onchange="() => CompleteNote(noteTodo)"
+                           aria-keyshortcuts="Enter" @onkeydown="e => OpenByKey(e, entry)" />
                     <span class="tick" aria-hidden="true"></span>
                 }
             </text>;
@@ -198,10 +200,11 @@
     }
 
     // Job 1089: a click on a row's text, or Enter on its checkbox (Space ticks it), opens the todo's details. Not while a
-    // change runs, as its end moves the focus.
+    // change runs, as its end moves the focus, and not while details are open: Shift+Tab still reaches the rows behind
+    // the dialog, and it must keep the todo it was opened with.
     private void OpenDetails(TodoEntry entry)
     {
-        if (running || adding || changing)
+        if (details is not null || running || adding || changing)
         {
             return;
         }
@@ -403,7 +406,8 @@
                                 <span class="date @DateClass(noteDue, today)">@noteDue.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture)</span>
                                 @(" ")
                             }
-                            @* The note's name opens it (with the editor's discard check); its click never opens the todo's details. *@
+                            @* The note's name opens it (with the editor's discard check); its click never opens the
+                               todo's details. *@
                             <button type="button" class="todo-note" title="@noteName"
                                     @onclick="() => OnOpen.InvokeAsync(noteTodo.Note)"
                                     @onclick:preventDefault="true" @onclick:stopPropagation="true">@noteName</button>
@@ -419,7 +423,8 @@
     private static string DateClass(DateOnly day, DateOnly today) =>
         day < today ? "overdue" : day == today ? "today" : "later";
 
-    // A todo's one-line text; a mention opens the person's page and its click stops there, so the todo's details stay closed.
+    // A todo's one-line text; a mention opens the person's page and its click stops there, so the todo's details stay
+    // closed.
     private RenderFragment TodoText(string text) => __builder =>
     {
         IReadOnlyList<PersonSegment> segments = PersonParser.Segments(text);

@@ -528,6 +528,39 @@ public sealed class AllTodosPanelTests : IDisposable
         Assert.Equal(files, Files());
     }
 
+    // Review 1 of 1089: Shift+Tab reaches the rows behind the open details. Enter or a click there opens nothing: the
+    // fields, the draft and the save stay with the first todo.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SecondRow_WhileDetailsOpen_Ignored(bool enter)
+    {
+        data.AddTodo("First", DesktopFixture.Today);
+        data.AddTodo("Second", DesktopFixture.Today.AddDays(1));
+        IRenderedComponent<AllTodosPanel> cut = await Render();
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll("li.todo").Count), Wait);
+        await ClickText(cut, "First");
+        await StaleClick.InputAsync(cut, "input.todo-dialog-edit", new ChangeEventArgs { Value = "Draft" });
+
+        if (enter)
+        {
+            await StaleClick.FireAsync(cut, () => RowOf(cut, "Second").QuerySelector("input.done")!, e => e.KeyDownAsync(new KeyboardEventArgs { Key = "Enter" }));
+        }
+        else
+        {
+            await ClickText(cut, "Second");
+        }
+
+        Assert.Equal("Draft", cut.Find("input.todo-dialog-edit").GetAttribute("value"));
+
+        await StaleClick.ClickAsync(cut, ".todo-dialog button.confirm");
+
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
+        Assert.Equal(
+            [("Draft", DesktopFixture.Today), ("Second", DesktopFixture.Today.AddDays(1))],
+            new TodoStore(data.Root).List().Select(t => (t.Text, t.Due)).Order().ToArray());
+    }
+
     // AC-8: Space on the checkbox is left to the browser, which ticks it; it opens nothing.
     [Fact]
     public async Task Space_OnCheckbox_OpensNothing()
@@ -536,6 +569,7 @@ public sealed class AllTodosPanelTests : IDisposable
         IRenderedComponent<AllTodosPanel> cut = await Render();
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll("li.todo")), Wait);
 
+        Assert.Equal("Enter", cut.Find("li.todo input.done").GetAttribute("aria-keyshortcuts"));
         await StaleClick.KeyDownAsync(cut, "li.todo input.done", new KeyboardEventArgs { Key = " " });
 
         Assert.Empty(cut.FindAll("[role=dialog]"));

@@ -50,7 +50,7 @@
                             <div class="todo-line">
                                 <input type="checkbox" class="done" @key="(todo.Id, tickGeneration)" checked="@(ticking?.Id == todo.Id)"
                                        disabled="@running" aria-label="@text" @onchange="() => Complete(todo)"
-                                       @onkeydown="e => OpenByKey(e, todo)" />
+                                       aria-keyshortcuts="Enter" @onkeydown="e => OpenByKey(e, todo)" />
                                 <span class="tick" aria-hidden="true"></span>
                                 <span class="text cut" title="@text" @onclick="() => OpenDetails(todo)">@text</span>
                             </div>
@@ -83,7 +83,7 @@
                             <div class="todo-line">
                                 <input type="checkbox" class="done" @key="(todo.Id, tickGeneration)" checked="@(ticking?.Id == todo.Id)"
                                        disabled="@running" aria-label="@text" @onchange="() => Complete(todo)"
-                                       @onkeydown="e => OpenByKey(e, todo)" />
+                                       aria-keyshortcuts="Enter" @onkeydown="e => OpenByKey(e, todo)" />
                                 <span class="tick" aria-hidden="true"></span>
                                 @SeriesBody(todo, block)
                             </div>
@@ -259,10 +259,11 @@
     }
 
     // Job 1089: a click on a row's text, or Enter on its checkbox (Space ticks it), opens the todo's details. Not while a
-    // change runs, as its end moves the focus.
+    // change runs, as its end moves the focus, and not while details are open: Shift+Tab still reaches the rows behind
+    // the dialog, and it must keep the todo it was opened with.
     private void OpenDetails(TodoItem todo)
     {
-        if (!running)
+        if (details is null && !running)
         {
             details = new TodoDetails(todo);
         }
@@ -276,7 +277,8 @@
         }
     }
 
-    // A done row has no checkbox: its text is the row's button, for Enter and Space.
+    // A done row has no checkbox: its text is the row's button, for Enter and Space. It listens to the key press, not the
+    // key down, so the row can prevent Space from scrolling the page and still leave Tab alone (Tab has no key press).
     private void OpenDoneByKey(KeyboardEventArgs e, TodoItem todo)
     {
         if (todo.Done is not null && (e.Key is "Enter" or " ") && !e.Repeat)
@@ -300,7 +302,8 @@
         string date = todo.Meeting!.Day.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture);
         return
             @<span class="todo-body" role="@(done ? "button" : null)" tabindex="@(done ? "0" : null)"
-                   @onclick="() => OpenDetails(todo)" @onkeydown="e => OpenDoneByKey(e, todo)">
+                   @onclick="() => OpenDetails(todo)" @onkeypress="e => OpenDoneByKey(e, todo)"
+                   @onkeypress:preventDefault="done">
                 <span class="text cut" title="@text">@text</span>
                 <span class="todo-meta">
                     <span class="date">@date</span>

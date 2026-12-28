@@ -1057,10 +1057,13 @@ input[type="checkbox"]:disabled {
     overflow-wrap: anywhere;
 }
 
-/* 1089: a todo's details: the whole text wrapped (a long one scrolls), its two fields, and a name and value per line.
-   --text is set again, as the right sidebar draws in --sidebar-text. */
+/* 1089: a todo's details: the whole text wrapped (a long one scrolls), its two labelled fields, and a name and value per
+   line. --text is set again, as the right sidebar draws in --sidebar-text. In a short window the dialog scrolls, so its
+   buttons stay in reach (74px: 16px free above and below, and the padding and border). */
 .todo-dialog {
     color: var(--text);
+    max-height: calc(100vh - 74px);
+    overflow-y: auto;
     width: min(480px, 90vw);
 }
 
@@ -1078,12 +1081,20 @@ input[type="checkbox"]:disabled {
     margin: 0 0 12px;
 }
 
-.todo-dialog-edit {
-    flex: 1 1 auto;
+.todo-dialog-field {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 4px;
 }
 
-.todo-dialog-due {
-    flex: none;
+.todo-dialog-field > span {
+    color: var(--grey);
+}
+
+.todo-dialog-text-field {
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
 .todo-dialog-details {

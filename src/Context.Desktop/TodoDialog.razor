@@ -12,12 +12,18 @@
         @if (Editable)
         {
             <div class="todo-dialog-fields">
-                <input type="text" class="todo-dialog-edit" value="@typed" readonly="@saving" aria-label="Text"
-                       @ref="textField" @oninput="TextTyped" @onkeydown="e => SaveEdit(e)" />
+                <label class="todo-dialog-field todo-dialog-text-field">
+                    <span>Text</span>
+                    <input type="text" class="todo-dialog-edit" value="@typed" readonly="@saving" aria-label="Text"
+                           @ref="textField" @oninput="TextTyped" @onkeydown="e => SaveEdit(e)" />
+                </label>
                 @* The value is only the first one: the web view reports a half-typed date as empty, and writing that back
                    would clear the parts already typed. *@
-                <input type="date" class="todo-dialog-due" value="@firstDue" readonly="@saving" aria-label="Due date"
-                       @oninput="DueTyped" @onkeydown="e => SaveEdit(e)" />
+                <label class="todo-dialog-field">
+                    <span>Due date</span>
+                    <input type="date" class="todo-dialog-due" value="@firstDue" readonly="@saving" aria-label="Due date"
+                           @oninput="DueTyped" @onkeydown="e => SaveEdit(e)" />
+                </label>
             </div>
         }
         <dl class="todo-dialog-details">

@@ -95,7 +95,8 @@ public sealed class EditTodoActionsTests : IDisposable
         ActionResult result = await data.Actions!.EditTodo(todo, "Call Cleo", todo.Due);
 
         Assert.Equal((ActionKind.Refused, ActionReason.Changed), (result.Kind, result.Reason));
-        Assert.Equal("This todo was changed or removed elsewhere. Nothing was saved.", result.Text);
+        Assert.Equal(
+            "This todo was changed or removed elsewhere. Nothing was saved. Open it again to see it as it is now.", result.Text);
         Assert.Equal(bytes, File.ReadAllBytes(TodosPath));
     }
 

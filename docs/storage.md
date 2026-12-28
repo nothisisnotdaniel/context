@@ -205,10 +205,10 @@ Read this before you change how notes, subpages, templates, attachments or todos
     recurring one) goes only when the stored one still equals it in every field, else `TodoReopenResult.NextStayed`;
     `NotFound` (gone, open, or not as the completion left it) writes nothing. Only the desktop's Undo calls it.
     **Archive** (job 361): every write (`Add`, `Complete`, `Reopen`, `MarkNotified`, `MoveDue`, `Tie`, `SetActive`,
-    `SetPriority`, `SetTextAndDue`, `Migrate` when it writes) moves each todo with `Done < utcNow - ArchiveAfter` (30 days, strictly)
-    into `<root>/todos-archive.json` (`ArchiveFileName`, `ArchivePath`; same JSON format; an id already there is
-    replaced in place, else appended; a missing archive is created). The archive is written first (temp + move,
-    `PrivateFile`), then `todos.json`; a failed archive write keeps those todos in `todos.json` and the action
+    `SetPriority`, `SetTextAndDue`, `Migrate` when it writes) moves each todo with `Done < utcNow - ArchiveAfter`
+    (30 days, strictly) into `<root>/todos-archive.json` (`ArchiveFileName`, `ArchivePath`; same JSON format; an id
+    already there is replaced in place, else appended; a missing archive is created). The archive is written first
+    (temp + move, `PrivateFile`), then `todos.json`; a failed archive write keeps those todos in `todos.json` and the action
     succeeds; a failed `todos.json` write throws as before (the todo is then in both files). A write with nothing to
     move never touches the archive. An archive that can't be read, is over `MaxArchiveBytes` (20 MB, through
     `BoundedFile`), or has an entry without a valid `done` is never written and nothing moves; neither is a merged
@@ -218,11 +218,11 @@ Read this before you change how notes, subpages, templates, attachments or todos
     current, review, standup, the done log and search never read the archive. `BeforeWrite` (internal init, the target
     path) is the test hook. `DataWatcher.IsRelevant` includes it.
     **Write lock** (job 614): every writer (`Add`, both `Complete`, `Reopen`, `MarkNotified`, `MoveDue`, `Tie`, `SetActive`,
-    `SetPriority`, `SetTextAndDue`, `Migrate`) holds `<root>/.todos.lock` (`LockFileName`, `LockPath`; `PrivateFile.OpenLock`,
-    `FileShare.None`, `0600` off Windows, never written or deleted; job 920: opened through `RegularFile.Open`
-    without following a link or blocking, so a link, FIFO or device as `.todos.lock` makes the writer throw
-    `NotRegularFileException` (an `IOException`, `Can't use <LockPath>: it is not a regular file.`) at once, with no
-    retry, no `WaitForLock` call and nothing written; `Migrate` returns `false`) from its read through its last write, archive
+    `SetPriority`, `SetTextAndDue`, `Migrate`) holds `<root>/.todos.lock` (`LockFileName`, `LockPath`;
+    `PrivateFile.OpenLock`, `FileShare.None`, `0600` off Windows, never written or deleted; job 920: opened through
+    `RegularFile.Open` without following a link or blocking, so a link, FIFO or device as `.todos.lock` makes the
+    writer throw `NotRegularFileException` (an `IOException`, `Can't use <LockPath>: it is not a regular file.`) at
+    once, with no retry, no `WaitForLock` call and nothing written; `Migrate` returns `false`) from its read through its last write, archive
     included, and releases it in a `finally`, so writers in any process or store instance take turns, each on the
     latest list. `Add` creates the root first; the other writers lock only when the root exists (a missing root still
     lists empty and creates nothing). Reads (`List`, `ListDone`, `ListAllDone`, `DueReminders`) take no lock. A held

@@ -145,8 +145,8 @@ same text when the launcher throws). `DesktopActions` takes the launcher in its 
 `role="dialog"` overlay, focus on `Cancel`, Esc cancels, `Busy` disables it) is the only creator of a
 `Confirmation` (public sealed, internal constructor), which destructive actions require. The desktop shows no todo
 numbers (not in `TodoPanel`, not in the `Due` table): `TodoPanel` shows each todo as a line with a
-checkbox, date and text (a person mention in the text is a `mention` button, job 159); ticking the box completes the todo
-at once (job 1077: no question; a refused tick draws the box unticked again), and the status bar shows `Done: <text>`
+checkbox, date and text (a person mention in the text is a `mention` button, job 159); ticking the box completes the
+todo at once (job 1077: no question; a refused tick draws the box unticked again), and the status bar shows `Done: <text>`
 (accent), `Done: <text>. Next due yyyy-MM-dd.` for a recurring todo, or the fixed red text. A recurring todo has a
 grey `span.repeat` after its text (`TodoRepeat.Label`, same `title`). The palette's `/done` completes the same way.
 Job 590: a row is two lines,
@@ -165,25 +165,27 @@ runs or the done dialog is open; a todo gone since render shows the red `TodoCha
 Nothing was changed.`), an unreadable file `TodosUnreadableText`, a failed or locked write `TodosWriteFailedText`, and
 the select falls back to the stored value.
 
-**Todo details (job 1089):** a click on a row's text (`span.todo-body`; its mention, note and meeting buttons stop
-their click) or Enter on its checkbox (Space ticks) opens `TodoDialog` in `TodoPanel`, `AllTodosPanel` and
-`MeetingTodosPanel`, not while one of the panel's changes runs. The panel keeps the `TodoDetails` (a `TodoItem` or a
-`NoteTodo`) it was opened with, so a reload never drops what is typed. `div.todo-dialog` (`role="dialog"`, `aria-label`
-`Todo details`) shows the whole text wrapped (`p.todo-dialog-text`, `SafeText.Clean`, follows the typing), then
-`dl.todo-dialog-details`: time, repeat, meeting (title and start), created and, for a done todo, done (local
-`yyyy-MM-dd HH:mm`), `None` when absent. An open stored todo has `input.todo-dialog-edit` (one line) and
-`input.todo-dialog-due`, `Save` and `Cancel`; Enter in a field saves (a held Enter doesn't). `Actions.EditTodo(shown,
-text, due)` trims a changed text and refuses an empty one (`EmptyTodoText`) or one over `MaxTodoLength`
-(`TodoTooLongText`; a stored longer text that isn't changed is fine) and a todo that was edited, ticked, tied or
-removed meanwhile (`TodoEditChangedText`); a date that can't be read is `TodoDueInvalidText`. The red line
-(`role="alert"`) stands in the dialog, which stays open with what was typed. A text field left alone saves the stored
-text as it is, control characters and line breaks included. A done todo and a note todo are read-only with `Close`; a
-note todo shows its due date and note, and `Show in note` closes the dialog and raises `OnShowLine((Note, Line))`,
-which `Main` opens at that line with the unsaved-changes check. Esc, `Cancel` and `Close` write nothing; while a save
-runs the buttons are disabled and Esc does nothing. The focus starts in the text field (on `Close` when read-only), and
-after every close but `Show in note` the panel raises `OnTicked`. Keys pressed in the dialog don't reach the window's
-shortcuts. The date field's `value` stays the first one on purpose: the web view reports a half-typed date as empty, and
-writing that back would clear it.
+**Todo details (job 1089):** a click on a row's text (`span.todo-body`; its mention, note and meeting buttons stop their
+click) or Enter on its checkbox (Space ticks) opens `TodoDialog` in `TodoPanel`, `AllTodosPanel` and
+`MeetingTodosPanel`, not while one of the panel's changes runs and not while details are already open (Shift+Tab reaches
+the rows behind the dialog; the open todo and what is typed stay). The checkbox names the key in `aria-keyshortcuts`. A
+done series row opens on the key press, whose default it prevents, so Space doesn't scroll the page. The panel keeps the
+`TodoDetails` (a `TodoItem` or a `NoteTodo`) it was opened with, so a reload never drops what is typed.
+`div.todo-dialog` (`role="dialog"`, `aria-label` `Todo details`) shows the whole text wrapped (`p.todo-dialog-text`,
+`SafeText.Clean`, follows the typing), then `dl.todo-dialog-details`: time, repeat, meeting (title and start), created
+and, for a done todo, done (local `yyyy-MM-dd HH:mm`), `None` when absent. An open stored todo has
+`input.todo-dialog-edit` (one line) and `input.todo-dialog-due`, each under a visible label, `Save` and `Cancel`; Enter
+in a field saves (a held Enter doesn't). `Actions.EditTodo(shown, text, due)` trims a changed text and refuses an empty
+one (`EmptyTodoText`) or one over `MaxTodoLength` (`TodoTooLongText`; a stored longer text that isn't changed is fine)
+and a todo that was edited, ticked, tied or removed meanwhile (`TodoEditChangedText`); a date that can't be read is
+`TodoDueInvalidText`. The red line (`role="alert"`) stands in the dialog, which stays open with what was typed. A text
+field left alone saves the stored text as it is, control characters and line breaks included. A done todo and a note
+todo are read-only with `Close`; a note todo shows its due date and note, and `Show in note` closes the dialog and
+raises `OnShowLine((Note, Line))`, which `Main` opens at that line with the unsaved-changes check. Esc, `Cancel` and
+`Close` write nothing; while a save runs the buttons are disabled and Esc does nothing. The focus starts in the text
+field (on `Close` when read-only), and after every close but `Show in note` the panel raises `OnTicked`. Keys pressed in
+the dialog don't reach the window's shortcuts. The date field's `value` stays the first one on purpose: the web view
+reports a half-typed date as empty, and writing that back would clear it.
 Job 675: a note todo with sub-bullets (`NoteTodo.Children`) shows them under its row in `TodoPanel`, `AllTodosPanel`,
 `PersonPanel` (Todos in notes) and on a `BoardPanel` todo card, through `TodoChildren.Render(children)` (a static
 `RenderFragment` in `TodoChildren.razor`, since the Core type is internal and can't be a component parameter): a
