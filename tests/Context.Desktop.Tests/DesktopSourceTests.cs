@@ -2194,13 +2194,16 @@ public sealed class DesktopSourceTests
         Assert.DoesNotMatch(@"(?<![\w.])Closing\(\);", update);
 
         string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
-        Assert.Equal(2, Regex.Matches(program, @"\.Closing\b(?=\)?;|\(\);)").Count(match => program[..match.Index].EndsWith("update", StringComparison.Ordinal)));
+        Assert.Equal(2, Regex.Matches(program, @"\bupdate\.Closing\b").Count);
         Assert.Matches(
             @"\n        app\.Run\(\);\n        crashLog\.End\(\);\n        data\?\.Dispose\(\);\n\n(?:        //[^\n]*\n)*        update\.Closing\(\);\n    \}\n",
             program);
-        Assert.Contains("MacAppQuit.OnQuit(update.Closing)", program, StringComparison.Ordinal);
+        // The session is marked clean before the updater can end or replace anything, on macOS too.
+        Assert.Matches(
+            @"MacAppQuit\.OnQuit\(\(\) =>\n            \{\n                crashLog\.End\(\);\n                update\.Closing\(\);\n            \}\);",
+            program);
         Assert.Contains(
-            "        if (OperatingSystem.IsMacOS())\n        {\n            StartUpdaterOnQuit(update, crashLog);\n        }\n",
+            "        if (OperatingSystem.IsMacOS())\n        {\n            FinishOnQuit(crashLog, update);\n        }\n",
             program,
             StringComparison.Ordinal);
         Assert.Contains("copies.Leave);", program, StringComparison.Ordinal);

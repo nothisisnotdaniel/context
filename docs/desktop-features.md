@@ -922,7 +922,8 @@ install/update hooks; `CanReplaceRunning` is always `true` off macOS), and befor
 `CannotReplace`. Otherwise `CheckAsync`; when a newer version is found, `DownloadAsync` once. The updater itself is
 started only by `StartupUpdate.Closing()` (job 1066), through `ApplyOnExit` (put in place after the app has ended, no
 restart), because it waits 60 s and then replaces an app that is still open. `Program.cs` calls `Closing` as the last
-line of `Main`, after `data?.Dispose()`; on macOS `app.Run()` never returns, so `MacAppQuit.OnQuit` calls it from
+line of `Main`, after `crashLog.End()` and `data?.Dispose()`, so the session is already marked clean when the updater
+starts; on macOS `app.Run()` never returns, so `MacAppQuit.OnQuit` calls `crashLog.End()` and then `Closing` from
 AppKit's `NSApplicationWillTerminateNotification`, and `MacAppQuit.EndWithin(20)` (`alarm(2)`) ends a quit that hangs.
 Only the first `Closing` counts, it never throws, a failure is one more `failed:` line, and it starts nothing without a
 finished download, when `CanReplace` is no longer true or when `isLastCopy` (`RunningCopies.Leave`) says another copy is

@@ -499,7 +499,7 @@ internal static class Program
             copies.Leave);
         if (OperatingSystem.IsMacOS())
         {
-            StartUpdaterOnQuit(update, crashLog);
+            FinishOnQuit(crashLog, update);
         }
 
         _ = update.Start();
@@ -507,22 +507,27 @@ internal static class Program
         crashLog.End();
         data?.Dispose();
 
-        // Last, when everything is saved and closed. On macOS the app has ended inside Run.
+        // Last, when everything is saved and closed and the session is marked clean: the updater may end this process.
+        // On macOS the app has ended inside Run.
         update.Closing();
     }
 
-    // Job 1066: on macOS quitting never returns from Run, so the updater hangs on AppKit's quit notification. Without
-    // it a downloaded build waits for the next start.
+    // Job 1066: on macOS quitting never returns from Run, so what follows it there hangs on AppKit's quit notification:
+    // the session is marked clean first, then the updater starts. Without it a downloaded build waits for the next start.
     [SupportedOSPlatform("macos")]
-    private static void StartUpdaterOnQuit(StartupUpdate update, CrashLog crashLog)
+    private static void FinishOnQuit(CrashLog crashLog, StartupUpdate update)
     {
         try
         {
-            _ = MacAppQuit.OnQuit(update.Closing);
+            _ = MacAppQuit.OnQuit(() =>
+            {
+                crashLog.End();
+                update.Closing();
+            });
         }
         catch (Exception e)
         {
-            crashLog.Write("update-quit", e);
+            crashLog.Write("quit-notification", e);
         }
     }
 

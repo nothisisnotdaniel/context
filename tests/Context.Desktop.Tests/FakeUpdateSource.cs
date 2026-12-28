@@ -28,6 +28,9 @@ internal sealed class FakeUpdateSource : IUpdateSource
 
     public Exception? ApplyThrows { get; set; }
 
+    /// <summary>Called when the updater would start, for a test that looks at the state at that moment.</summary>
+    public Action? OnApply { get; set; }
+
     /// <summary>True: the failure comes out of the returned task; false: the call itself throws.</summary>
     public bool ThrowInTask { get; set; }
 
@@ -91,6 +94,7 @@ internal sealed class FakeUpdateSource : IUpdateSource
     public void ApplyOnExit()
     {
         Record("apply");
+        OnApply?.Invoke();
         if (ApplyThrows is not null)
         {
             throw ApplyThrows;

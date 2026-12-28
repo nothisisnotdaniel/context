@@ -277,6 +277,34 @@ public sealed class StartupUpdateTests : IDisposable
         Assert.Equal(updaterThrows, source.Calls.Contains("apply"));
     }
 
+    // 1066: a normal close marks the session clean before the updater starts, which may end the process at any time from
+    // then on, so the next start shows no "closed unexpectedly" banner. The calls are in Program's order (pinned in
+    // DesktopSourceTests).
+    [Fact]
+    public async Task NormalClose_WithADownloadedBuild_LeavesACleanSessionBeforeTheUpdaterStarts()
+    {
+        string crashRoot = Path.Combine(root, "crash-root");
+        string session = Path.Combine(crashRoot, CrashLog.FolderName, CrashLog.SessionFileName);
+        CrashLog crashLog = new CrashLog(crashRoot, () => Now, "1.0.0", "test", null);
+        Assert.Null(crashLog.Begin());
+        string atApply = string.Empty;
+        FakeUpdateSource source = new FakeUpdateSource
+        {
+            Installed = true, Newer = true, OnApply = () => atApply = File.ReadAllText(session),
+        };
+        StartupUpdate update = New(source);
+        await update.Start().WaitAsync(Limit);
+        Assert.StartsWith("running ", File.ReadAllText(session), StringComparison.Ordinal);
+
+        crashLog.End();
+        update.Closing();
+        crashLog.RecordExit(ExitReason.ProcessExit);
+
+        Assert.StartsWith("clean ", atApply, StringComparison.Ordinal);
+        Assert.Null(new CrashLog(crashRoot, () => Now.AddMinutes(1), "1.0.1", "test", null).Begin());
+        Assert.Empty(Directory.GetFiles(Path.Combine(crashRoot, CrashLog.FolderName), "crash-*.log"));
+    }
+
     // AC-9: the only way to apply is "after exit, without a restart": the source has no restart member at all.
     [Fact]
     public void UpdateSource_HasNoRestartMember()
