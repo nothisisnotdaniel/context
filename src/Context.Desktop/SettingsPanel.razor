@@ -1391,7 +1391,7 @@
         ActionResult result;
         try
         {
-            result = await Actions.SaveAiBudget(typedAiBudget ?? AmountText(shown.Costs?.Budget));
+            result = await Actions.SetAiBudget(typedAiBudget ?? AmountText(shown.Costs?.Budget));
         }
         finally
         {
@@ -1419,7 +1419,7 @@
         ActionResult result;
         try
         {
-            result = await Actions.SaveAiPrices([.. typedAiPrices.Select((_, field) => AiPriceShown(shown, field))]);
+            result = await Actions.SetAiPrices([.. typedAiPrices.Select((_, field) => AiPriceShown(shown, field))]);
         }
         finally
         {

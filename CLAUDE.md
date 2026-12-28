@@ -16,10 +16,11 @@ Every factory agent reads this file before working on Context. Keep it short and
 - **Owner-only files:** off Windows every data file Context writes is `0600` and every data folder it creates (missing
   parents too) `0700`, both through `PrivateFile` (`Create`/`Write` with `CreateNew`, `CreateFolder`; `Tighten` sets
   an existing `context.db` with group or other bits to `0600` before SQLite opens it; `OpenLock(path)` opens a lock
-  file `OpenOrCreate` with `FileShare.None`, `0600` off Windows). `PrivateFileSourceTests` fails on any other
-  `Directory.CreateDirectory(`, `File.WriteAll` or writing `new FileStream(` in `src/`, apart from its allow-list
-  (`NoteStore.WritePlainCopy` and `WritePlainCopyBytes`: a path the user picks). Existing files Context doesn't
-  rewrite keep their mode. All of this is off for a command-line run under `CONTEXT_HOME` (docs/cli.md).
+  file `OpenOrCreate` with `FileShare.None`, `0600` off Windows; `OpenAppend(path)` opens or creates a file at its end,
+  for adding to it, `0600` off Windows). `PrivateFileSourceTests` fails on any other `Directory.CreateDirectory(`,
+  `File.WriteAll` or writing `new FileStream(` in `src/`, apart from its allow-list (`NoteStore.WritePlainCopy` and
+  `WritePlainCopyBytes`: a path the user picks). Existing files Context doesn't rewrite keep their mode. All of
+  this is off for a command-line run under `CONTEXT_HOME` (docs/cli.md).
 - **`SafeText.Clean`:** Text from disk or other outside sources (note text and names, OS exception messages, later
   email and calendar data) goes through `SafeText.Clean` before it is shown: it keeps `\n`, turns `\r\n` into `\n` and
   `\t` into 4 spaces, and replaces every other C0/DEL/C1 control with `�` (U+FFFD). Every invisible character

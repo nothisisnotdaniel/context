@@ -3789,7 +3789,7 @@ internal sealed class DesktopActions
     public Task<ActionResult> SetAiModel(AiModel model) =>
         Run(() => SaveSetting(() => settings.SaveAiModel(model), AiModelText(model)), refresh: false);
 
-    /// <summary>The accent result of <see cref="SaveAiBudget"/>.</summary>
+    /// <summary>The accent result of <see cref="SetAiBudget"/>.</summary>
     public static string AiBudgetText(decimal budget) =>
         $"AI budget of this graph: ${budget.ToString("0.00", CultureInfo.InvariantCulture)} a month.";
 
@@ -3798,9 +3798,9 @@ internal sealed class DesktopActions
     /// <c>.</c> or <c>,</c> as the decimal sign. Done with <see cref="AiBudgetText"/>; what is no valid amount is Refused
     /// with <see cref="AiBudgetRefusedText"/>; settings errors as in <see cref="SetFetchTitles"/>.
     /// </summary>
-    public Task<ActionResult> SaveAiBudget(string typed) => Run(() => SaveAiBudgetNow(typed), refresh: false);
+    public Task<ActionResult> SetAiBudget(string typed) => Run(() => SetAiBudgetNow(typed), refresh: false);
 
-    private ActionResult SaveAiBudgetNow(string typed) =>
+    private ActionResult SetAiBudgetNow(string typed) =>
         AiCostSetting.ParseAmount(typed, AiCostSetting.MaxBudgetDecimals) is { } budget && AiCostSetting.IsBudget(budget)
             ? SaveSetting(() => settings.SaveAiBudget(budget), AiBudgetText(budget))
             : Refused(ActionReason.Invalid, AiBudgetRefusedText);
@@ -3811,10 +3811,10 @@ internal sealed class DesktopActions
     /// Refused with <see cref="AiPricesRefusedText"/>. Done with <see cref="AiPricesSavedText"/>; settings errors as in
     /// <see cref="SetFetchTitles"/>.
     /// </summary>
-    public Task<ActionResult> SaveAiPrices(IReadOnlyList<string> typed) =>
-        Run(() => SaveAiPricesNow(typed), refresh: false);
+    public Task<ActionResult> SetAiPrices(IReadOnlyList<string> typed) =>
+        Run(() => SetAiPricesNow(typed), refresh: false);
 
-    private ActionResult SaveAiPricesNow(IReadOnlyList<string> typed)
+    private ActionResult SetAiPricesNow(IReadOnlyList<string> typed)
     {
         List<decimal> amounts = [];
         foreach (string text in typed)

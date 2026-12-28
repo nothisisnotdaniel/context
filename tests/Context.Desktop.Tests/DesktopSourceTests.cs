@@ -3842,7 +3842,7 @@ public sealed class DesktopSourceTests
         Assert.Equal(["src/Context.Core/ClaudeClient.cs"], Naming(@"\busing (static )?(\w+ = )?Anthropic\b|\bAnthropic\.\w|\bAnthropicClient\b"));
         Assert.Equal(["src/Context.Core/AiRequests.cs"], Naming(@"\bnew ClaudeClient\("));
         Assert.Equal(["src/Context.Desktop/Program.cs"], Naming(@"\bnew AiRequests\("));
-        Assert.Equal(["src/Context.Desktop/DesktopActions.cs"], Naming(@"\bsettings\.SaveAi(Enabled|Model|Budget|Prices)\("));
+        Assert.Equal(["src/Context.Desktop/DesktopActions.cs"], Naming(@"\.SaveAi(Enabled|Model|Budget|Prices)\("));
         Assert.Equal(
             ["src/Context.Desktop/DesktopActions.cs"],
             Naming(@"\.SendAsync\(").Where(f => f.StartsWith("src/Context.Desktop/", StringComparison.Ordinal)));
