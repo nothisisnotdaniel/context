@@ -7,8 +7,9 @@
    DesktopState.SeriesTodos) follow under their own heading, each with its occurrence's date: the open ones with the
    same checkbox and Push, then the done ones, read-only, in a folded Done group, DonePage at a time.
    Keyboard order: the text field, Add, the tie select, then each row's checkbox and Push, the series' open rows, the
-   appointment picker, the Done button and "… n more". Renders nothing until the appointments are read, or when there
-   are none. *@
+   appointment picker, the Done button, its rows and "… n more". A click on a row's text, Enter on its checkbox, or
+   Enter or Space on a done row opens the todo's details (TodoDialog, job 1089). Renders nothing until the
+   appointments are read, or when there are none. *@
 
 @if (appointments is { Count: > 0 } shown)
 {
@@ -46,12 +47,13 @@
                     {
                         string text = DesktopText.OneLine(todo.Text);
                         <li class="todo meeting-todo">
-                            <label class="todo-line">
-                                <input type="checkbox" class="done" checked="@(asking?.Id == todo.Id)" disabled="@running"
-                                       @onchange="() => Ask(todo)" />
+                            <div class="todo-line">
+                                <input type="checkbox" class="done" @key="(todo.Id, tickGeneration)" checked="@(ticking?.Id == todo.Id)"
+                                       disabled="@running" aria-label="@text" @onchange="() => Complete(todo)"
+                                       aria-keyshortcuts="Enter" @onkeydown="e => OpenByKey(e, todo)" />
                                 <span class="tick" aria-hidden="true"></span>
-                                <span class="text cut" title="@text">@text</span>
-                            </label>
+                                <span class="text cut" title="@text" @onclick="() => OpenDetails(todo)">@text</span>
+                            </div>
                             <button type="button" class="push-todo" disabled="@running" aria-label="@($"Push to next meeting: {text}")"
                                     @onclick="() => Push(todo)">Push to next meeting</button>
                         </li>
@@ -78,12 +80,13 @@
                         string text = DesktopText.OneLine(todo.Text);
                         string date = todo.Meeting!.Day.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture);
                         <li class="todo meeting-todo">
-                            <label class="todo-line">
-                                <input type="checkbox" class="done" checked="@(asking?.Id == todo.Id)" disabled="@running"
-                                       @onchange="() => Ask(todo)" />
+                            <div class="todo-line">
+                                <input type="checkbox" class="done" @key="(todo.Id, tickGeneration)" checked="@(ticking?.Id == todo.Id)"
+                                       disabled="@running" aria-label="@text" @onchange="() => Complete(todo)"
+                                       aria-keyshortcuts="Enter" @onkeydown="e => OpenByKey(e, todo)" />
                                 <span class="tick" aria-hidden="true"></span>
                                 @SeriesBody(todo, block)
-                            </label>
+                            </div>
                             <button type="button" class="push-todo" disabled="@running" aria-label="@($"Push to next meeting: {text} ({date})")"
                                     @onclick="() => Push(todo)">Push to next meeting</button>
                         </li>
@@ -130,12 +133,11 @@
                 }
             }
         }
-        @if (asking is { } todoAsked)
-        {
-            <ConfirmDialog Question="@($"Mark this todo done? {todoAsked.Text}")" ConfirmLabel="Mark done"
-                           Busy="running" OnConfirm="CompleteAsked" OnCancel="CloseDialog" />
-        }
     </section>
+}
+@if (details is { } openTodo)
+{
+    <TodoDialog Details="openTodo" OnClose="CloseDetails" />
 }
 
 @code {
@@ -149,7 +151,11 @@
     private bool running;
     // Job 455: the id of this panel's latest result in the status bar.
     private long resultId;
-    private TodoItem? asking;
+    // The todo whose tick is running, and a number bumped after a refused tick, so every box is drawn again unticked.
+    private TodoItem? ticking;
+    private int tickGeneration;
+    // Job 1089: the todo whose details are open; kept as it was opened, so a reload never drops what is typed.
+    private TodoDetails? details;
     private TodoItem? picking;
     private IReadOnlyList<Appointment>? upcoming;
     private int tieGeneration;
@@ -179,6 +185,13 @@
     [Parameter]
     public bool ShowSeries { get; set; }
 
+    /// <summary>
+    /// Called after a tick ended (job 1077), as the ticked row is gone or its box was drawn again, and after a todo's
+    /// details closed (job 1089): the focus needs a place.
+    /// </summary>
+    [Parameter]
+    public EventCallback OnTicked { get; set; }
+
     protected override Task OnParametersSetAsync()
     {
         if (loaded == (Day, Title, NoteName))
@@ -194,6 +207,7 @@
         SetResult(null);
         picking = null;
         upcoming = null;
+        details = null;
         return Load();
     }
 
@@ -244,13 +258,52 @@
         }
     }
 
-    // A series row's text over its grey line: the stored occurrence's date and, when that occurrence is gone, the hint.
-    private static RenderFragment SeriesBody(TodoItem todo, SeriesTodosView from)
+    // Job 1089: a click on a row's text, or Enter on its checkbox (Space ticks it), opens the todo's details. Not while a
+    // change runs, as its end moves the focus, and not while details are open: Shift+Tab still reaches the rows behind
+    // the dialog, and it must keep the todo it was opened with.
+    private void OpenDetails(TodoItem todo)
     {
+        if (details is null && !running)
+        {
+            details = new TodoDetails(todo);
+        }
+    }
+
+    private void OpenByKey(KeyboardEventArgs e, TodoItem todo)
+    {
+        if (e.Key == "Enter" && !e.Repeat)
+        {
+            OpenDetails(todo);
+        }
+    }
+
+    // A done row has no checkbox: its text is the row's button, for Enter and Space. It listens to the key press, not the
+    // key down, so the row can prevent Space from scrolling the page and still leave Tab alone (Tab has no key press).
+    private void OpenDoneByKey(KeyboardEventArgs e, TodoItem todo)
+    {
+        if (todo.Done is not null && (e.Key is "Enter" or " ") && !e.Repeat)
+        {
+            OpenDetails(todo);
+        }
+    }
+
+    private Task CloseDetails()
+    {
+        details = null;
+        return OnTicked.InvokeAsync();
+    }
+
+    // A series row's text over its grey line: the stored occurrence's date and, when that occurrence is gone, the hint.
+    // A done row's text takes the focus, as the row has no checkbox.
+    private RenderFragment SeriesBody(TodoItem todo, SeriesTodosView from)
+    {
+        bool done = todo.Done is not null;
         string text = DesktopText.OneLine(todo.Text);
         string date = todo.Meeting!.Day.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture);
         return
-            @<span class="todo-body">
+            @<span class="todo-body" role="@(done ? "button" : null)" tabindex="@(done ? "0" : null)"
+                   @onclick="() => OpenDetails(todo)" @onkeypress="e => OpenDoneByKey(e, todo)"
+                   @onkeypress:preventDefault="done">
                 <span class="text cut" title="@text">@text</span>
                 <span class="todo-meta">
                     <span class="date">@date</span>
@@ -365,49 +418,42 @@
         }
     }
 
-    private void Ask(TodoItem todo)
+    // One click ticks a todo (job 1077), worded in the status bar as in the todo list, with its Undo. A refused tick
+    // draws the box again, unticked.
+    private async Task Complete(TodoItem todo)
     {
-        if (!running)
+        if (running)
         {
-            asking = todo;
-        }
-    }
-
-    private void CloseDialog()
-    {
-        if (!running)
-        {
-            asking = null;
-        }
-    }
-
-    private async Task CompleteAsked(Confirmation confirmed)
-    {
-        if (asking is not { } todo || running)
-        {
+            tickGeneration++;
             return;
         }
 
         running = true;
+        ticking = todo;
         try
         {
-            ActionResult completed = await Actions.CompleteTodo(todo, confirmed);
-            SetResult(completed.Kind == ActionKind.Done && completed.Reason != ActionReason.DoneLogLeft ? null : completed);
+            ActionResult completed = await Actions.CompleteTodo(todo);
+            TodoPanel.ShowDone(Bar, completed);
+            if (completed.Kind != ActionKind.Done)
+            {
+                tickGeneration++;
+            }
         }
         finally
         {
             running = false;
-            asking = null;
+            ticking = null;
         }
+
+        await OnTicked.InvokeAsync();
     }
 
-    // Job 455: a result goes to the status bar (red done-log or failure line, accent "Moved to …"); a result with no
-    // line, or none, clears this panel's own message.
+    // Job 455: a result goes to the status bar (red failure line, accent "Moved to …"); a result with no line, or none,
+    // clears this panel's own message. A tick's result goes through TodoPanel.ShowDone instead.
     private void SetResult(ActionResult? result)
     {
         (string text, string css) = result switch
         {
-            { Kind: ActionKind.Done, Reason: ActionReason.DoneLogLeft } => (DesktopActions.DoneLogLeftText, "red"),
             { Kind: ActionKind.Done, NextDue: { } moved } => ($"Moved to {moved.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture)}.", "accent"),
             { Kind: not ActionKind.Done } failed => (DesktopText.OneLine(failed.Text), "red"),
             _ => (string.Empty, string.Empty),

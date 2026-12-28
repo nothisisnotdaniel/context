@@ -182,7 +182,8 @@ the done log.`. `LastClosed.Build` (Core, pure) takes the newest done-log entrie
 `DoneLogView` order and pairs each with the newest unused `ClosedNoteSource` whose log line is the same and whose
 note still exists (exact name); such a row opens that note at the todo's line, any other the done log at the
 entry's line. `DesktopActions.CompleteNoteTodo` records the source (`DesktopState.RecordClosedNote`, in memory,
-newest 20 kept) only when its done-log line was written. A click calls `Main.OpenClosedTask` ->
+newest 20 kept) only when its done-log line was written; an undo
+forgets it again (`ForgetClosedNote`, job 1077). A click calls `Main.OpenClosedTask` ->
 `RequestOpen(note, line: n)`: the open note jumps in place (`NoteEditor.JumpToLineAsync`), else the note opens and
 its `Line` parameter jumps once after mount; a dirty editor asks first and the line is kept only when the user
 discards (Keep editing drops it). The jump is the editor's `scrollToLine` (see `desktop-editor.md`).
@@ -261,13 +262,16 @@ gives none) and sends JS only an integer index. A clicked `[[Plan#Goals]]` resol
 `DesktopState.ResolveLink`; another note goes to `NoteEditor.OnOpenHeading` -> `Main.RequestOpen(name, heading)`
 (saves first like any link; the new editor gets `Heading` and jumps once after its mount), while `[[#Goals]]` or a
 heading of the open note jumps in place (no remount, unsaved text kept). The jump picks the first heading whose
-text matches (`OutlineHeading.IndexOf`: trimmed, whitespace runs as one space, case ignored); none: the note stays
-at the top and grey `<name> has no heading <heading>.` (both through `DesktopText.OneLine`). **A link to a missing note**
-(job 233) with a non-empty note part goes to `NoteEditor.OnCreateNote` with the target as written (no brackets);
-`Main.CreateLinked` saves first (`KeptUnsaved`; a failed save asks `Discard changes to <name>?` with the target in
-`pendingLink`), keeps the `running` gate, calls `DesktopActions.CreateLinkedNote` and opens the note through
-`ShowDaily` (accent `Created <name>`, else the red one-line refusal). Without an `OnCreateNote` delegate the editor
-still shows grey `No note named <target>.`. `OutlinePanel` (`nav.outline-panel`, `aria-label="Outline"`) sits in `Main`'s right sidebar
+text matches (`OutlineHeading.IndexOf`: trimmed, whitespace runs as one space, case ignored); none: the note stays at
+the top and grey `<name> has no heading <heading>.` (both through `DesktopText.OneLine`). Job 1070: in a meeting note
+(`MeetingNote.DayOf`), a heading that no shown one matches but that names the hidden title line
+(`NoteTitleLine.Names`: the date, or title and date) scrolls to the top of the note, with no `has no heading` line.
+**A link to a missing note** (job 233) with a non-empty note part goes to `NoteEditor.OnCreateNote` with the target as
+written (no brackets); `Main.CreateLinked` saves first (`KeptUnsaved`; a failed save asks `Discard changes to <name>?`
+with the target in `pendingLink`), keeps the `running` gate, calls `DesktopActions.CreateLinkedNote` and opens the
+note through `ShowDaily` (accent `Created <name>`, else the red one-line refusal). Without an `OnCreateNote` delegate
+the editor still shows grey `No note named <target>.`. `OutlinePanel` (`nav.outline-panel`, `aria-label="Outline"`)
+sits in `Main`'s right sidebar
 after `DayAppointmentsPanel` in `aside.todos-region`, before `TodoPanel` (job 210; `.todos-region .outline-panel`: own 40vh
 scroll, `--line` border), and shows one `button type="button"` (`outline-item level-<n>`, plain text) per heading from
 `OutlinePanel.MinHeadings` (3) on; a click calls `scrollToHeading` with its index and never takes focus by itself.
@@ -396,8 +400,8 @@ on the appointment page below the topics and, in `Main`, above the editor of a n
 appointment without a usable Uid gives grey `This appointment can't hold todos.` and no controls. Else, in keyboard
 order: `input.meeting-todo-text` (placeholder and `aria-label` `Todo for this meeting`, max 200) and `Add`
 (`Actions.AddMeetingTodo(first, text)`: due the first's date, tied to it), `select.tie-todo` (`Tie an open todo…`,
-then the untied open todos; a choice runs `Actions.TieTodo(id, first)`), then each tied todo's checkbox (the usual
-`Mark this todo done?` dialog) and `button.push-todo` `Push to next meeting`: `DesktopState.NextMeeting(todo)`
+then the untied open todos; a choice runs `Actions.TieTodo(id, first)`), then each tied todo's checkbox (done at
+once, with the status-bar Undo) and `button.push-todo` `Push to next meeting`: `DesktopState.NextMeeting(todo)`
 (`MeetingLink.NextOccurrence` over files, the feed cache, never a download, and Outlook when on) and `TieTodo` to
 it, accent `Moved to yyyy-MM-dd.`; with none, `No next meeting found. Pick another appointment:` and
 `button.pick-meeting`s (`yyyy-MM-dd HH:mm Title`) of `UpcomingAppointments(today)` (today..+13, with a Uid) minus the
@@ -406,7 +410,8 @@ current occurrence, or grey `No other appointments in the next 14 days.` A todo 
 `MeetingLink.Title` as grey `span.todo-meeting` (cut, full title in `title`) and grey `Meeting cancelled or moved`
 for ids in `DesktopSnapshot.MeetingHints`: open tied todos due today..+100 whose occurrence is `Missing`, an
 `outlook:` Uid only from an `Ok` Outlook read of the day, any other from the files plus the cached feed when no
-calendar file is unreadable (without a cache, only a Uid the files have); never a download.
+calendar file is unreadable (without a cache, only a Uid the files have); never a download. Job 1089: a click on a
+todo's text or Enter on its checkbox opens its details (`TodoDialog`, docs/desktop.md); so do the series rows below.
 
 **Other meetings in this series** (job 1061): on the appointment page only (`MeetingTodosPanel`'s `ShowSeries`; the
 panel above a meeting note leaves it out), the panel ends with the todos of the series' other occurrences under
@@ -415,7 +420,8 @@ panel above a meeting note leaves it out), the panel ends with the todos of the 
 the page's appointments' (ordinal; titles are never compared) and that match none of these appointments. Each row
 shows the text and, below it in grey, the occurrence's stored date (`Meeting.Day`, not the due date). The open ones
 (`ul.series-open-todos`, earliest occurrence first) have the same checkbox and `Push to next meeting` as above. The
-done ones (`ul.series-done-todos`, latest done first) have no controls and sit in a group behind
+done ones (`ul.series-done-todos`, latest done first) have no checkbox (their text is a
+`role="button"`; Enter and Space open the read-only details, job 1089) and sit in a group behind
 `button.series-done-fold` `Done (<count>)`, folded each time a page opens; unfolded it shows 20 rows and
 `button.series-done-more` `… <n> more` adds the next 20; when the last rows show, the focus moves to the Done button.
 A series row's `Push to next meeting` also names the occurrence's date in its accessible label. A todo open in

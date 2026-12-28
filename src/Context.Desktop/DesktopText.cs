@@ -115,6 +115,79 @@ internal static class DesktopText
     public static string ProActivatedText(string name, DateOnly until) =>
         $"Context Pro activated for {name} · updates until {Date(until)}.";
 
+    // Job 1087: the AI texts, all fixed: none holds the key, a note name, a request, a reply or a server text.
+    public const string AiNoKeyStoreText = "This system has no key store for the Claude API key, so AI stays off.";
+    public const string AiKeyUnreadableText = "Can't read the Claude API key from the key store.";
+
+    /// <summary>
+    /// Why an AI request was not sent (job 1087); <paramref name="detail"/> gives the amounts or the damaged line of a
+    /// refusal about costs (job 1094).
+    /// </summary>
+    public static string AiRefusalText(AiRefusal refusal, AiCostDetail? detail = null) => refusal switch
+    {
+        AiRefusal.OverBudget => detail is null
+            ? "This request could cost more than this month's AI budget has left. Nothing was sent."
+            : $"This request could cost up to {DollarsUp(detail.Highest)}, but only {DollarsDown(detail.Left)} of this month's "
+                + $"{DollarsDown(detail.Budget)} AI budget is left. Nothing was sent.",
+        AiRefusal.Running => "Another AI request of this graph is still running. Nothing was sent.",
+        AiRefusal.CostLogUnusable or AiRefusal.CostLogDamaged or AiRefusal.CostLockUnusable or AiRefusal.BudgetInvalid
+            or AiRefusal.PriceInvalid => AiCostProblemText(refusal, detail) + " Nothing was sent.",
+        AiRefusal.Off => "AI is off in this graph. Turn it on in Settings.",
+        AiRefusal.SettingsUnreadable => "Can't read settings.json. Nothing was sent.",
+        AiRefusal.NoKeyStore => AiNoKeyStoreText,
+        AiRefusal.KeyUnreadable => AiKeyUnreadableText,
+        AiRefusal.NoKey => "No Claude API key is stored. Save one in Settings.",
+        AiRefusal.Blank => "There is no text to send.",
+        AiRefusal.TooLong => "The text is longer than 200,000 characters. Nothing was sent.",
+        AiRefusal.SealedSource => "A sensitive note is never sent to AI. Nothing was sent.",
+        AiRefusal.PrivateSource => "A #private note, or a page under one, is never sent to AI. Nothing was sent.",
+        AiRefusal.UnreadableSource => "Can't read one of the notes. Nothing was sent.",
+        AiRefusal.PrivateText => "The text contains #private. Nothing was sent.",
+        AiRefusal.NotConfirmed => "Not confirmed. Nothing was sent.",
+        _ => "This request was already used. Start it again.",
+    };
+
+    /// <summary>What keeps the AI costs from being counted (job 1094), also shown in Settings.</summary>
+    public static string AiCostProblemText(AiRefusal problem, AiCostDetail? detail) => problem switch
+    {
+        AiRefusal.CostLogDamaged when detail is not null =>
+            $"Line {detail.Line.ToString(CultureInfo.InvariantCulture)} of ai-costs.jsonl is damaged. Correct or remove it.",
+        AiRefusal.CostLogDamaged => "A line of ai-costs.jsonl is damaged. Correct or remove it.",
+        AiRefusal.CostLockUnusable => "Can't use .ai-costs.lock in the graph's folder.",
+        AiRefusal.BudgetInvalid => "The stored AI budget is not valid. Save it again in Settings.",
+        AiRefusal.PriceInvalid => "A stored AI price is not valid. Save the prices again in Settings.",
+        _ => "Can't read or write ai-costs.jsonl, the log of the AI costs.",
+    };
+
+    /// <summary>What is left of the month's AI budget (job 1094).</summary>
+    public static string AiMonthText(decimal left, decimal budget) =>
+        $"{DollarsDown(left)} of {DollarsDown(budget)} left this month.";
+
+    // A cost is rounded up and what is left down, so the texts never promise more than there is.
+    private static string DollarsUp(decimal amount) =>
+        "$" + decimal.Round(amount, 2, MidpointRounding.ToPositiveInfinity).ToString("0.00", CultureInfo.InvariantCulture);
+
+    private static string DollarsDown(decimal amount) =>
+        "$" + decimal.Round(Math.Max(amount, 0), 2, MidpointRounding.ToZero).ToString("0.00", CultureInfo.InvariantCulture);
+
+    /// <summary>Why a sent AI request failed (job 1087); also the reason in <see cref="AiLog"/>.</summary>
+    public static string AiFailureText(AiFailure failure) => failure switch
+    {
+        AiFailure.NoConnection => "Can't connect to Claude.",
+        AiFailure.Timeout => "Claude didn't answer in time.",
+        AiFailure.BadRequest => "Claude rejected the request as invalid.",
+        AiFailure.KeyRejected => "Claude rejected the API key.",
+        AiFailure.Payment => "There is a billing problem with the Claude account.",
+        AiFailure.Forbidden => "The API key isn't allowed to do this.",
+        AiFailure.NotFound => "Claude doesn't offer this model to the API key.",
+        AiFailure.TooLarge => "The request is too large for Claude.",
+        AiFailure.RateLimited => "The Claude account's rate limit is reached. Try again later.",
+        AiFailure.ServerError => "Claude has a problem or is overloaded. Try again later.",
+        AiFailure.Declined => "Claude declined to answer this request.",
+        AiFailure.CutOff => "Claude's reply was cut off because it was too long.",
+        _ => "The request to Claude failed.",
+    };
+
     /// <summary>The grey line while the Azure DevOps status of a work item loads (job 992).</summary>
     public const string DevOpsLoadingText = "Loading Azure DevOps status…";
 

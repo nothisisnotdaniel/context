@@ -306,14 +306,37 @@ internal sealed record OnThisDaySetting
     public DateOnly? LastShown { get; }
 }
 
+/// <summary>The stored backup setting (job 1079): the chosen folder and the time of the last complete backup.</summary>
+internal sealed record BackupSetting
+{
+    public BackupSetting(string folder, DateTime? lastUtc)
+    {
+        Folder = folder;
+        LastUtc = lastUtc;
+    }
+
+    /// <summary>The chosen folder's full path, raw; whether it exists is not checked.</summary>
+    public string Folder { get; }
+
+    /// <summary>When the last backup was made (UTC, whole seconds), or <c>null</c> before the first one.</summary>
+    public DateTime? LastUtc { get; }
+
+    /// <summary>Only the type name, like the view records.</summary>
+    public override string ToString() => nameof(BackupSetting);
+}
+
 /// <summary>
 /// <c>&lt;root&gt;/settings.json</c>: <c>{"savedSearches":[{"name":"…","query":"…"}]</c>, <c>"outlook":{"enabled":true|false}</c>, <c>"mailDigest":{"enabled":true|false}</c>, <c>"paste":{"fetchTitles":true|false}</c>, <c>"calls":{"notify":true|false}</c>,
 /// <c>"onThisDay":{"banner":"off"|"daily"|"always","lastShown":"yyyy-MM-dd"}</c> and
 /// <c>"boards":[{"tag":"…","columns":["…"]}]</c> (read only, see <see cref="ReadBoards"/>); job 992 adds
-/// <c>"devOps":{"enabled":true|false,"url":"…"}</c> (<see cref="ReadDevOps"/>, never the token); job 1062 adds
-/// <c>"changelog":{"lastSeen":"X.Y.Z"}</c> (<see cref="ReadChangelogSeen"/>). Read through <see cref="BoundedFile"/>;
-/// written as UTF-8 without BOM through a temp file and a move, keeping every other property (an older <c>dayEnd</c>
-/// property is never read and stays as it is).
+/// <c>"devOps":{"enabled":true|false,"url":"…"}</c> (<see cref="ReadDevOps"/>, never the token); job 1087 adds
+/// <c>"ai":{"enabled":true|false,"model":"…"}</c> (<see cref="ReadAi"/>, never the key), and job 1094 to that section
+/// <c>"budget":5</c> and <c>"prices":{"&lt;row&gt;":{"input":2,"output":10}}</c> (<see cref="ReadAiCosts"/>); job 1062 adds
+/// <c>"changelog":{"lastSeen":"X.Y.Z"}</c> (<see cref="ReadChangelogSeen"/>); job 1079 adds
+/// <c>"backup":{"folder":"…","last":"yyyy-MM-ddTHH:mm:ssZ"}</c> (<see cref="ReadBackup"/>); job 1092 adds
+/// <c>"history":{"thinByAge":true|false}</c> (<see cref="ReadThinByAge"/>). Read through
+/// <see cref="BoundedFile"/>; written as UTF-8 without BOM through a temp file and a move, keeping every other property
+/// (an older <c>dayEnd</c> property is never read and stays as it is).
 /// </summary>
 internal sealed class SettingsStore
 {
@@ -355,9 +378,20 @@ internal sealed class SettingsStore
     private const string BannerKey = "banner";
     private const string LastShownKey = "lastShown";
     private const string DevOpsKey = "devOps";
+    private const string AiKey = "ai";
+    private const string ModelKey = "model";
+    private const string BudgetKey = "budget";
+    private const string PricesKey = "prices";
+    private const string InputKey = "input";
+    private const string OutputKey = "output";
     private const string UrlKey = "url";
     private const string ChangelogKey = "changelog";
     private const string LastSeenKey = "lastSeen";
+    private const string BackupKey = "backup";
+    private const string LastKey = "last";
+    private const string HistoryKey = "history";
+    private const string ThinByAgeKey = "thinByAge";
+    private const string LastFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
     /// <summary>The longest screenshot folder path.</summary>
     public const int MaxScreenshotFolderLength = 1024;
@@ -541,6 +575,115 @@ internal sealed class SettingsStore
     }
 
     /// <summary>
+    /// The AI setting (job 1087): <c>ai</c> as <c>{"enabled":true|false,"model":"…"}</c>. Enabled only when
+    /// <c>enabled</c> is exactly <c>true</c>; a missing or unlisted model id gives <see cref="AiModels.Default"/>. A
+    /// missing file or section, or any other shape, gives off. The key is never part of it. Throws
+    /// <see cref="SettingsStoreException"/> only when the file itself can't be read or isn't a JSON object.
+    /// </summary>
+    public (bool Enabled, AiModel Model) ReadAi() => AiOf(ReadRoot());
+
+    /// <summary>
+    /// Writes <c>ai.enabled</c>, keeping the model and every other property. Turning it on also writes the
+    /// <see cref="AiCostSetting.DefaultBudget"/> when no budget is stored (job 1094). Throws like
+    /// <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveAiEnabled(bool enabled) => ChangeAi(section =>
+    {
+        section[EnabledKey] = enabled;
+        if (enabled && !section.ContainsKey(BudgetKey))
+        {
+            section[BudgetKey] = AiCostSetting.DefaultBudget;
+        }
+    });
+
+    /// <summary>
+    /// Writes <c>ai.model</c>, keeping the enabled flag and every other property. Throws like
+    /// <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveAiModel(AiModel model) => ChangeAi(section => section[ModelKey] = model.Id);
+
+    /// <summary>
+    /// The monthly AI budget and the prices of this graph (job 1094). What is not stored has its default; a stored value
+    /// that is not valid gives <c>null</c>, never a default. A price row this version doesn't know is ignored. Throws
+    /// like <see cref="ReadAi"/>.
+    /// </summary>
+    public AiCostSetting ReadAiCosts()
+    {
+        JsonObject section = ReadRoot()[AiKey] as JsonObject ?? new JsonObject();
+        decimal? budget = AiCostSetting.DefaultBudget;
+        if (section.TryGetPropertyValue(BudgetKey, out JsonNode? stored))
+        {
+            budget = DecimalOf(stored) is { } value && AiCostSetting.IsBudget(value) ? value : null;
+        }
+
+        return new AiCostSetting(budget, AiAmountsOf(section));
+    }
+
+    /// <summary>
+    /// Writes <c>ai.budget</c>, keeping every other property. Throws <see cref="ArgumentOutOfRangeException"/> for an
+    /// amount that is no <see cref="AiCostSetting.IsBudget"/>, otherwise like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveAiBudget(decimal budget)
+    {
+        if (!AiCostSetting.IsBudget(budget))
+        {
+            throw new ArgumentOutOfRangeException(nameof(budget));
+        }
+
+        ChangeAi(section => section[BudgetKey] = budget);
+    }
+
+    /// <summary>
+    /// Writes <c>ai.prices</c> with only the prices that differ from <see cref="AiPriceList.Defaults"/>, or removes it
+    /// when none does, keeping every other property and the rows this version doesn't know. Throws like
+    /// <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveAiPrices(AiPriceList prices) => ChangeAi(section =>
+    {
+        JsonObject rows = section[PricesKey] is JsonObject stored ? stored : new JsonObject();
+        foreach ((AiPrice row, AiPrice normal) in prices.Rows.Zip(AiPriceList.Defaults))
+        {
+            JsonObject changed = new JsonObject();
+            if (row.Input != normal.Input)
+            {
+                changed[InputKey] = row.Input;
+            }
+
+            if (row.Output != normal.Output)
+            {
+                changed[OutputKey] = row.Output;
+            }
+
+            rows.Remove(row.Key);
+            if (changed.Count > 0)
+            {
+                rows[row.Key] = changed;
+            }
+        }
+
+        section.Remove(PricesKey);
+        if (rows.Count > 0)
+        {
+            section[PricesKey] = rows;
+        }
+    });
+
+    // Changes the "ai" section in place, so its other properties stay; a section that is no object is replaced. The
+    // enabled flag and the model are always written, as what they count as.
+    private void ChangeAi(Action<JsonObject> change)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        (bool enabled, AiModel model) = AiOf(document);
+        JsonObject section = document[AiKey] is JsonObject stored ? stored : new JsonObject();
+        section[EnabledKey] = enabled;
+        section[ModelKey] = model.Id;
+        change(section);
+        document[AiKey] = section;
+        Write(document);
+    }
+
+    /// <summary>
     /// True when <c>calls</c> is exactly <c>{"notify":true}</c> (job 986): a Teams call's start raises a
     /// notification. A missing file or section, or any other value, counts as off. Throws
     /// <see cref="SettingsStoreException"/> only when the file itself can't be read or isn't a JSON object.
@@ -618,6 +761,61 @@ internal sealed class SettingsStore
         }
 
         section[LastSeenKey] = version.ToString(3);
+        Write(document);
+    }
+
+    /// <summary>
+    /// The user's answer to thinning out note versions by age (job 1092), <c>"history":{"thinByAge":true|false}</c>, or
+    /// <c>null</c> when it is missing or no boolean: not answered. Throws <see cref="SettingsStoreException"/> only when
+    /// the file itself can't be read or isn't a JSON object.
+    /// </summary>
+    public bool? ReadThinByAge()
+    {
+        if (!ReadRoot().TryGetPropertyValue(HistoryKey, out JsonNode? node) || node is not JsonObject section
+            || !section.TryGetPropertyValue(ThinByAgeKey, out JsonNode? answer))
+        {
+            return null;
+        }
+
+        return answer?.GetValueKind() switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// Whether the user agreed to thinning by age; the check <see cref="NoteHistory"/> asks. Never throws: a file that
+    /// can't be read counts as not agreed.
+    /// </summary>
+    public bool AgreedToThinByAge()
+    {
+        try
+        {
+            return ReadThinByAge() == true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Writes <c>"thinByAge":<paramref name="agreed"/></c> into <c>history</c>, keeping every other property, creating the
+    /// root folder if needed. Throws like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveThinByAge(bool agreed)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        if (!document.TryGetPropertyValue(HistoryKey, out JsonNode? node) || node is not JsonObject section)
+        {
+            section = new JsonObject();
+            document[HistoryKey] = section;
+        }
+
+        section[ThinByAgeKey] = agreed;
         Write(document);
     }
 
@@ -910,6 +1108,27 @@ internal sealed class SettingsStore
     }
 
     /// <summary>
+    /// Removes the folder paths of another computer in one write (job 1088, a restored backup): <c>repositories</c>,
+    /// <c>screenshots</c> and <c>backup</c>, whatever they hold; every other property is kept unchecked. Writes nothing
+    /// when none is there. Returns whether one was. A file that would get too large with indentation is written without
+    /// it, so a file that can be read loses the paths. Throws <see cref="SettingsStoreException"/> when the file can't be
+    /// read and <see cref="SettingsTooLargeException"/> when it would be too large even so.
+    /// </summary>
+    public bool RemoveFolderPaths()
+    {
+        JsonObject document = ReadRoot();
+        bool removed = document.Remove(RepositoriesKey);
+        removed |= document.Remove(ScreenshotsKey);
+        removed |= document.Remove(BackupKey);
+        if (removed)
+        {
+            Write(document, compactWhenLarge: true);
+        }
+
+        return removed;
+    }
+
+    /// <summary>
     /// True for a stored screenshot folder's shape: fully qualified, 1 to <see cref="MaxScreenshotFolderLength"/>
     /// characters, no control characters. Whether it exists is not checked.
     /// </summary>
@@ -918,6 +1137,67 @@ internal sealed class SettingsStore
         && folder.Length <= MaxScreenshotFolderLength
         && !folder.Any(char.IsControl)
         && Path.IsPathFullyQualified(folder);
+
+    /// <summary>
+    /// The backup setting (job 1079), or null when the file or <c>backup</c> is missing. Throws
+    /// <see cref="SettingsStoreException"/> when the file can't be read, or <c>backup</c> isn't an object with a
+    /// <c>folder</c> of the shape <see cref="IsValidScreenshotFolder"/> checks and, optionally, a <c>last</c> time
+    /// (<c>yyyy-MM-ddTHH:mm:ssZ</c>), and nothing else.
+    /// </summary>
+    public BackupSetting? ReadBackup() => BackupOf(ReadRoot());
+
+    /// <summary>
+    /// Sets the backup folder to <paramref name="folder"/>, keeping the time of the last backup (dropped only when the
+    /// stored <c>backup</c> was broken) and every other property. Throws <see cref="ArgumentException"/> for a folder
+    /// <see cref="IsValidScreenshotFolder"/> refuses, otherwise like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveBackupFolder(string folder)
+    {
+        if (!IsValidScreenshotFolder(folder))
+        {
+            throw new ArgumentException("Not a valid backup folder.", nameof(folder));
+        }
+
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        DateTime? last;
+        try
+        {
+            last = BackupOf(document)?.LastUtc;
+        }
+        catch (SettingsStoreException)
+        {
+            last = null;
+        }
+
+        document[BackupKey] = BackupNode(folder, last);
+        Write(document);
+    }
+
+    /// <summary>
+    /// Sets the time of the last backup to <paramref name="utc"/> (whole seconds), keeping the folder and every other
+    /// property. Throws <see cref="SettingsStoreException"/> when no valid backup folder is stored, otherwise like
+    /// <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveBackupTime(DateTime utc)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        BackupSetting stored = BackupOf(document) ?? throw new SettingsStoreException("No backup folder.");
+        document[BackupKey] = BackupNode(stored.Folder, utc);
+        Write(document);
+    }
+
+    private static JsonObject BackupNode(string folder, DateTime? last)
+    {
+        JsonObject section = new JsonObject { [FolderKey] = folder };
+        if (last is DateTime time)
+        {
+            section[LastKey] = time.ToString(LastFormat, CultureInfo.InvariantCulture);
+        }
+
+        return section;
+    }
 
     /// <summary>
     /// The repository folders (job 280) in saved order; a missing file or <c>repositories</c> property gives an empty
@@ -978,14 +1258,22 @@ internal sealed class SettingsStore
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    private static readonly JsonSerializerOptions CompactOptions = new(WriteOptions) { WriteIndented = false };
+
     /// <summary>
     /// Writes <paramref name="document"/> through a temp file and a move. Throws <see cref="SettingsTooLargeException"/>,
-    /// writing nothing, when it would be over <see cref="MaxBytes"/>.
+    /// writing nothing, when it would be over <see cref="MaxBytes"/>; with <paramref name="compactWhenLarge"/> only when
+    /// it is so without indentation too.
     /// </summary>
-    private void Write(JsonObject document)
+    private void Write(JsonObject document, bool compactWhenLarge = false)
     {
         string json = document.ToJsonString(WriteOptions) + "\n";
         byte[] bytes = Utf8NoBom.GetBytes(json);
+        if (bytes.Length > MaxBytes && compactWhenLarge)
+        {
+            bytes = Utf8NoBom.GetBytes(document.ToJsonString(CompactOptions));
+        }
+
         if (bytes.Length > MaxBytes)
         {
             throw new SettingsTooLargeException($"{FileName} would be over {MaxBytes} bytes.");
@@ -1166,6 +1454,33 @@ internal sealed class SettingsStore
         return folder;
     }
 
+    private static BackupSetting? BackupOf(JsonObject document)
+    {
+        if (!document.TryGetPropertyValue(BackupKey, out JsonNode? node))
+        {
+            return null;
+        }
+
+        if (node is not JsonObject section
+            || StringOf(section[FolderKey]) is not string folder
+            || !IsValidScreenshotFolder(folder)
+            || section.Any(p => p.Key is not (FolderKey or LastKey)))
+        {
+            throw new SettingsStoreException("Not a valid backup value.");
+        }
+
+        if (!section.TryGetPropertyValue(LastKey, out JsonNode? lastNode))
+        {
+            return new BackupSetting(folder, null);
+        }
+
+        return DateTime.TryParseExact(
+            StringOf(lastNode), LastFormat, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime last)
+            ? new BackupSetting(folder, last)
+            : throw new SettingsStoreException("Not a valid backup time.");
+    }
+
     private static List<string> RepositoriesOf(JsonObject document)
     {
         List<string> folders = [];
@@ -1219,6 +1534,55 @@ internal sealed class SettingsStore
         }
 
         return section;
+    }
+
+    // The "ai" section: enabled only for exactly true, the model only when its id is a listed one.
+    private static (bool Enabled, AiModel Model) AiOf(JsonObject document)
+    {
+        if (!document.TryGetPropertyValue(AiKey, out JsonNode? node) || node is not JsonObject section)
+        {
+            return (false, AiModels.Default);
+        }
+
+        bool enabled = BoolOf(section, EnabledKey) ?? false;
+        string? id = section.TryGetPropertyValue(ModelKey, out JsonNode? modelNode) ? StringOf(modelNode) : null;
+        return (enabled, AiModels.Find(id) ?? AiModels.Default);
+    }
+
+    // The input and output price of every row, each null when it is not valid: a row is an object with only "input" and
+    // "output".
+    private static List<decimal?> AiAmountsOf(JsonObject section)
+    {
+        bool hasPrices = section.TryGetPropertyValue(PricesKey, out JsonNode? node);
+        List<decimal?> amounts = [];
+        foreach (AiPrice normal in AiPriceList.Defaults)
+        {
+            decimal? input = normal.Input;
+            decimal? output = normal.Output;
+            JsonNode? row = null;
+            if (hasPrices && (node is not JsonObject rows || rows.TryGetPropertyValue(normal.Key, out row)))
+            {
+                bool valid = row is JsonObject stored && stored.All(p => p.Key is InputKey or OutputKey);
+                input = valid ? AmountOf(row!.AsObject(), InputKey, normal.Input) : null;
+                output = valid ? AmountOf(row!.AsObject(), OutputKey, normal.Output) : null;
+            }
+
+            amounts.Add(input);
+            amounts.Add(output);
+        }
+
+        return amounts;
+    }
+
+    // A stored price, null when it is not valid; normal when none is stored.
+    private static decimal? AmountOf(JsonObject row, string key, decimal normal)
+    {
+        if (!row.TryGetPropertyValue(key, out JsonNode? node))
+        {
+            return normal;
+        }
+
+        return DecimalOf(node) is { } price && AiPriceList.IsPrice(price) ? price : null;
     }
 
     // The stored value of "outlook", or null when it is missing or anything other than exactly {"enabled":<bool>}.
@@ -1369,6 +1733,14 @@ internal sealed class SettingsStore
             && value.GetValueKind() == JsonValueKind.Number
             && value.TryGetValue(out JsonElement element)
             && element.TryGetInt32(out int number)
+            ? number
+            : null;
+
+    private static decimal? DecimalOf(JsonNode? node) =>
+        node is JsonValue value
+            && value.GetValueKind() == JsonValueKind.Number
+            && value.TryGetValue(out JsonElement element)
+            && element.TryGetDecimal(out decimal number)
             ? number
             : null;
 

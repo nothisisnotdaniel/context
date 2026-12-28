@@ -223,6 +223,13 @@ internal static class Program
         ILicenceStore devOpsToken = LicenceStore(DevOpsTokenNames.MacService, DevOpsTokenNames.WindowsTarget);
         using SocketsHttpHandler devOpsHttp = DevOpsLookup.CreateHandler();
         DevOpsLookup devOps = new DevOpsLookup(devOpsHttp, devOpsToken, () => DateTime.UtcNow, TimeSpan.FromSeconds(5));
+
+        // Job 1087: the AI requests (off in every graph until it is turned on there; each one is asked about first): the
+        // key stays in its own key store item, the handler follows the lookup's rules, and a failed request writes one
+        // line to <app folder>/.logs/ai.log. The layer itself is built per graph in StartData.
+        ILicenceStore claudeKey = LicenceStore(AiKeyNames.MacService, AiKeyNames.WindowsTarget);
+        using SocketsHttpHandler aiHttp = ClaudeClient.CreateHandler();
+        AiLog aiLog = new AiLog(appFolder, () => DateTime.UtcNow);
         SensitiveSession session = new SensitiveSession(() => DateTime.UtcNow);
 
         // The graph's state and actions exist once its stores are built (at once, or after the start-up prompt); the
@@ -243,7 +250,9 @@ internal static class Program
         UpdateStatus updateStatus = new UpdateStatus();
         builder.Services.AddSingleton(updateStatus);
         // Job 455: the status bar along the bottom of the window; every feedback message goes there.
-        builder.Services.AddSingleton(new StatusBar());
+        // Job 1077: with the pause after which it stops offering Undo.
+        builder.Services.AddSingleton<IUndoPause>(new UndoPause());
+        builder.Services.AddSingleton<StatusBar>();
         builder.Services.AddTransient<EditorInterop>();
         builder.Services.AddSingleton<IAutoSavePause>(new AutoSavePause());
         // Job 492: the pause before the top bar's Search popover searches as you type.
@@ -351,6 +360,10 @@ internal static class Program
                 ActiveGraph = graph.Name ?? GraphRegistry.DefaultName,
                 DevOps = devOps,
                 DevOpsToken = devOpsToken,
+                Ai = new AiRequests(
+                    notes, new SettingsStore(folder), claudeKey, aiHttp, TimeSpan.FromMinutes(2), aiLog.Write,
+                    () => DateTime.UtcNow),
+                ClaudeKey = claudeKey,
             };
             DesktopActions actions = new DesktopActions(
                 notes, todos, state, new ShellNoteLauncher(), calendarLink, feed, () => DateTime.Now, calendar,

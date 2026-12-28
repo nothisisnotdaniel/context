@@ -359,6 +359,34 @@ public sealed class FocusModeTests : IDisposable
         Assert.Contains("recovery", cut.Find("footer.status-bar").ClassList);
     }
 
+    // 1077 AC-12: in focus mode the bar shows while an Undo is offered and hides when its pause ends; an undo's result
+    // shows for a pause of its own.
+    [Fact]
+    public async Task StatusBar_ShownInFocusWhileUndoIsOffered()
+    {
+        data.AddTodo("Call Anna", DesktopFixture.Today);
+        data.AddTodo("Buy milk", DesktopFixture.Today);
+        IRenderedComponent<Main> cut = await OpenPlan(new EditorJs(data.Bunit));
+        await RunPalette(cut, "/focus");
+        WaitFocus(cut, true);
+        cut.WaitForAssertion(() => Assert.True(cut.Find("footer.status-bar").HasAttribute("hidden")), Wait);
+
+        await RunPalette(cut, "/done anna");
+        cut.WaitForAssertion(() => Assert.Equal("Done: Call Anna", cut.Find(".main-status").TextContent), Wait);
+        Assert.False(cut.Find("footer.status-bar").HasAttribute("hidden"));
+        data.UndoPause.Elapse(0);
+        cut.WaitForAssertion(() => Assert.True(cut.Find("footer.status-bar").HasAttribute("hidden")), Wait);
+
+        await RunPalette(cut, "/done milk");
+        cut.WaitForAssertion(() => Assert.Equal("Done: Buy milk", cut.Find(".main-status").TextContent), Wait);
+        await StaleClick.ClickAsync(cut, "button.undo-done");
+        cut.WaitForAssertion(() => Assert.Equal("Reopened: Buy milk", cut.Find(".main-status").TextContent), Wait);
+        Assert.False(cut.Find("footer.status-bar").HasAttribute("hidden"));
+        data.UndoPause.Elapse(2);
+        cut.WaitForAssertion(() => Assert.True(cut.Find("footer.status-bar").HasAttribute("hidden")), Wait);
+        Assert.True(cut.Find(".layout").ClassList.Contains("focus"));
+    }
+
     // AC-10: a multi-line message with a red line stays shown in focus mode; one without hides.
     [Fact]
     public void StatusBarView_Lines_RedLineKeepsTheBar()

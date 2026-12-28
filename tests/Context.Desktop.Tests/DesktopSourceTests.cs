@@ -24,14 +24,21 @@ public sealed class DesktopSourceTests
     // 179: InboxTriage.Snooze; InboxTriage.Remove is checked on its own (Sources_CallInboxTriageWritesOnlyInDesktopActions),
     // since components remove from their own lists. 201: NoteTodos.Complete (matched by Complete). 217: SettingsStore.SaveOutlook.
     // 286: SettingsStore.SaveMailDigest. 287: TodoStore.Tie. 657: TodoStore.SetActive, TodoStore.SetPriority.
+    // 1089: TodoStore.SetTextAndDue.
     // 662: LogseqImport.ImportGraph. 691: NoteAttachments.DeleteUnused. 1004: SettingsStore.SaveFlaggedMail
     // (FlaggedMailIds.Save is matched by Save). 1005: SettingsStore.SaveOnThisDayBanner and
     // MarkOnThisDayShown (components reach the first only as Actions.SaveOnThisDayBanner(, which is let through).
     // 1062: SettingsStore.MarkChangelogSeen (ChangelogNotes.Ensure is matched by Ensure).
+    // 1070: MeetingHeadings.ChangeHeadings. 1079: GraphBackup.WriteBackup, SettingsStore.SaveBackupFolder and
+    // SaveBackupTime. 1085: NoteHistory.ProtectVersion and UnprotectVersion (components reach DesktopActions' own two
+    // only as Actions.ProtectVersion( and Actions.UnprotectVersion(, which are let through).
+    // 1077: TodoStore.Reopen, NoteTodos.Reopen and DoneLog.RemoveLastLine.
+    // 1088: GraphRestore.RestoreBackup, SettingsStore.RemoveFolderPaths and PrivateFile.CloseFolder.
+    // 1092: NoteHistory.ThinByAge and SettingsStore.SaveThinByAge.
     private static readonly Regex Writes = new(
-        @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
+        @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|ProtectVersion|UnprotectVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|SetTextAndDue|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion|RestoreBackup|RemoveFolderPaths|CloseFolder|ThinByAge|SaveThinByAge)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -800,6 +807,9 @@ public sealed class DesktopSourceTests
         const int SectionFoldRing = 1; // Job 696: the notes sidebar's section fold buttons.
         const int HandoverRing = 1; // Job 998: the Vacation handover… button and its form's buttons.
         const int OnThisDayRing = 1; // Job 1005: the On this day banner's and page's buttons.
+        const int DoneTodoRing = 1; // Job 1089: a done todo's text in a meeting's series, which opens its details.
+        const int AiRequestRing = 1; // Job 1087: the scrolled note names and text of an AI request.
+        const int HistoryThinRing = 1; // Job 1092: the scrolled list of notes whose versions would go.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
@@ -807,7 +817,7 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
                 + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing + HandoverRing
-                + OnThisDayRing,
+                + AiRequestRing + OnThisDayRing + DoneTodoRing + HistoryThinRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
@@ -1994,7 +2004,11 @@ public sealed class DesktopSourceTests
     [InlineData("settings.SaveMailDigest(on)")]
     [InlineData("todos.Tie(id, link)")]
     [InlineData("todos.SetActive(id, true)")]
+    [InlineData("todos.Reopen(done, wasActive, next)")]
+    [InlineData("NoteTodos.Reopen(notes, todo)")]
+    [InlineData("DoneLog.RemoveLastLine(notes, line)")]
     [InlineData("todos.SetPriority(id, null)")]
+    [InlineData("todos.SetTextAndDue(shown, text, due)")]
     [InlineData("history.Keep(note.Path, bytes)")]
     [InlineData("state.HistoryStore.Keep(found.Path, current, found.Name)")]
     [InlineData("state.HistoryStore.RemoveHistory(path, \".md\")")]
@@ -2002,13 +2016,32 @@ public sealed class DesktopSourceTests
     [InlineData("Actions.Save(text)")]
     [InlineData("x.Actions.Delete(name)")]
     [InlineData("LogseqImport.ImportGraph(plan, notes, attachments)")]
+    [InlineData("MeetingHeadings.ChangeHeadings(notes, scanned, history)")]
+    [InlineData("GraphBackup.WriteBackup(notes, folder, graph, now, realPaths)")]
+    [InlineData("settings.SaveBackupFolder(folder)")]
+    [InlineData("settings.SaveBackupTime(now)")]
+    [InlineData("GraphRestore.RestoreBackup(check, name, graphs, options)")]
+    [InlineData("settings.RemoveFolderPaths()")]
+    [InlineData("PrivateFile.CloseFolder(folder)")]
+    [InlineData("state.HistoryStore.ProtectVersion(note, id, name, out changed)")]
+    [InlineData("history.UnprotectVersion(note, id, out changed)")]
+    [InlineData("state.HistoryStore.ThinByAge(note, asOfUtc, out removed, edit)")]
+    [InlineData("settings.SaveThinByAge(true)")]
     public void Writes_Pattern_CatchesCalls(string call)
     {
         Assert.Matches(Writes, call);
     }
 
     [Theory]
+    [InlineData("Actions.CheckBackup(zip, folder)")]
+    [InlineData("Actions.RestoreGraph(check, name, confirmed)")]
+    [InlineData("GraphRestore.Check(zip, folder, graphs, options)")]
+    [InlineData("dialog.OpenRestoreFolder()")]
     [InlineData("Actions.RestoreVersion(name, version.Id, request.Note, confirmed)")]
+    [InlineData("Actions.ProtectVersion(StoredTarget(name), version.Id, version.VersionName)")]
+    [InlineData("Actions.UnprotectVersion(StoredTarget(name), id)")]
+    [InlineData("Actions.ThinHistory(shown, confirmed)")]
+    [InlineData("Actions.DeclineHistoryThinning()")]
     [InlineData("Actions.MarkSensitive(name, confirmed)")]
     [InlineData("Actions.TriageSnooze(item, until)")]
     [InlineData("Actions.TieTodo(todo.Id, next)")]
@@ -2025,7 +2058,7 @@ public sealed class DesktopSourceTests
     [InlineData("todos.List()")]
     [InlineData("Directory.CreateDirectory(root)")]
     [InlineData("builder.Services.AddSingleton(actions)")]
-    [InlineData("Actions.CompleteTodo(n, todo, confirmed)")]
+    [InlineData("Actions.CompleteTodo(todo)")]
     [InlineData("Actions.SaveNote(request.Note, request.Text)")]
     [InlineData("Actions.AddTodo(newText, due)")]
     [InlineData("notes.ReadForEdit(found)")]
@@ -2051,7 +2084,13 @@ public sealed class DesktopSourceTests
     [InlineData("Actions.ImportLogseqGraph(plan, confirmed)")]
     [InlineData("Actions.PreviewLogseqImport(folder)")]
     [InlineData("Dialog.OpenFolder()")]
+    [InlineData("Dialog.OpenBackupFolder()")]
+    [InlineData("Actions.BackUpNow()")]
+    [InlineData("Actions.SetBackupFolder(folder)")]
+    [InlineData("GraphBackup.CheckFolder(notes, folder)")]
     [InlineData("LogseqImport.Scan(path, notes)")]
+    [InlineData("MeetingHeadings.Scan(notes)")]
+    [InlineData("Actions.ChangeMeetingHeadings(names, confirmed)")]
     public void Writes_Pattern_AllowsReads(string call)
     {
         Assert.DoesNotMatch(Writes, call);
@@ -3885,6 +3924,71 @@ public sealed class DesktopSourceTests
         Assert.Contains("\"/_apis/wit/workitems/\"", lookup, StringComparison.Ordinal);
     }
 
+    // 1087 AC-17: one file names Anthropic's package, one file sends through the layer and writes the AI key and setting,
+    // and the command line and its MCP server name neither. Program.cs gives the layer its own key store item, its own
+    // guarded handler, the 2-minute timeout and the AI log.
+    [Fact]
+    public void Ai_OneClientFile_SendsAndWritesOnlyInDesktopActions()
+    {
+        string root = RepoFiles.Root();
+        List<string> sources = Directory.GetDirectories(Path.Combine(root, "src"))
+            .SelectMany(d => RepoFiles.Sources(root, Path.GetRelativePath(root, d), ".cs", ".razor"))
+            .ToList();
+        string[] Naming(string pattern) =>
+            sources.Where(f => Regex.IsMatch(Read(root, f), pattern)).Order(StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(["src/Context.Core/ClaudeClient.cs"], Naming(@"\busing (static )?(\w+ = )?Anthropic\b|\bAnthropic\.\w|\bAnthropicClient\b"));
+        Assert.Equal(["src/Context.Core/AiRequests.cs"], Naming(@"\bnew ClaudeClient\("));
+        Assert.Equal(["src/Context.Desktop/Program.cs"], Naming(@"\bnew AiRequests\("));
+        Assert.Equal(["src/Context.Desktop/DesktopActions.cs"], Naming(@"\.SaveAi(Enabled|Model|Budget|Prices)\("));
+        Assert.Equal(
+            ["src/Context.Desktop/DesktopActions.cs"],
+            Naming(@"\.SendAsync\(").Where(f => f.StartsWith("src/Context.Desktop/", StringComparison.Ordinal)));
+        Assert.Single(Regex.Matches(Read(root, "src/Context.Desktop/DesktopActions.cs"), @"\.SendAsync\("));
+        Assert.Equal(
+            ["src/Context.Desktop/DesktopActions.cs"],
+            Naming(@"\b(store|ClaudeKey|claudeKey)\??\.(Write|Delete)\("));
+        Assert.DoesNotMatch(@"\bkey\.(Write|Delete|WriteRefusal)\b", Read(root, "src/Context.Core/AiRequests.cs"));
+        Assert.DoesNotContain(
+            Naming(@"\b(AiRequests?|AiPreview|ClaudeClient|AiKeyNames|AiCosts|ReadAi|ReadAiCosts)\b"),
+            f => f.StartsWith("src/Context/", StringComparison.Ordinal));
+
+        string program = Read(root, ProgramFile);
+        Assert.Contains(
+            "ILicenceStore claudeKey = LicenceStore(AiKeyNames.MacService, AiKeyNames.WindowsTarget);", program, StringComparison.Ordinal);
+        Assert.Contains("using SocketsHttpHandler aiHttp = ClaudeClient.CreateHandler();", program, StringComparison.Ordinal);
+        Assert.Contains("AiLog aiLog = new AiLog(appFolder, () => DateTime.UtcNow);", program, StringComparison.Ordinal);
+        Assert.Contains(
+            "notes, new SettingsStore(folder), claudeKey, aiHttp, TimeSpan.FromMinutes(2), aiLog.Write,\n"
+                + "                    () => DateTime.UtcNow),",
+            program.ReplaceLineEndings("\n"),
+            StringComparison.Ordinal);
+        Assert.Contains("ClaudeKey = claudeKey,", program, StringComparison.Ordinal);
+    }
+
+    // 1094 AC-17: a request goes out in one place, after the budget check; one file has the cost log's path, and nothing
+    // there deletes, moves or rewrites it: the one file that is emptied is the held lock.
+    [Fact]
+    public void AiCosts_OneSendAfterTheCheck_LogOnlyGrows()
+    {
+        string root = RepoFiles.Root();
+        string requests = Read(root, "src/Context.Core/AiRequests.cs");
+        int reserve = requests.IndexOf("Task.Run(() => Reserve(preview))", StringComparison.Ordinal);
+        Match send = Assert.Single(Regex.Matches(requests, @"\bclient\s*\.SendAsync\("));
+        Assert.True(reserve >= 0 && reserve < send.Index);
+
+        List<string> sources = Directory.GetDirectories(Path.Combine(root, "src"))
+            .SelectMany(d => RepoFiles.Sources(root, Path.GetRelativePath(root, d), ".cs", ".razor"))
+            .ToList();
+        Assert.Equal(
+            ["src/Context.Core/AiCosts.cs"], sources.Where(f => Read(root, f).Contains("\"ai-costs.jsonl\"", StringComparison.Ordinal)));
+        Assert.DoesNotContain(
+            sources, f => f != "src/Context.Core/AiCosts.cs" && Regex.IsMatch(Read(root, f), @"\bAiCosts\.FileName\b"));
+        string costs = Read(root, "src/Context.Core/AiCosts.cs");
+        Assert.DoesNotMatch(@"\bFile\.|\bFileInfo\b|\.(Delete|Move|Rewrite|OpenNew)\(|FileMode\.(Create|Truncate)", costs);
+        Assert.All(Regex.Matches(costs, @"(\w+)\.SetLength\("), m => Assert.Equal("held", m.Groups[1].Value));
+    }
+
     private static string Read(string root, string file) =>
         File.ReadAllText(Path.Combine(root, file)).ReplaceLineEndings("\n");
 
@@ -4881,40 +4985,54 @@ public sealed class DesktopSourceTests
         }
     }
 
-    // 730 AC-4: a bullet item whose first block is a heading gets a bullet at the heading's size: one ::before rule per
-    // drawn heading size sets only font-size (so the base rule's em size and top, 0.75em less half the size, the centre
-    // of a 1.5 line, apply at the heading's size), and that heading has no top margin, so its first line starts at the
-    // item's top. The body keeps line-height 1.5 and the headings their sizes, which the centring relies on.
+    // 1069 AC-1, AC-2 (changes 730 AC-4): a bullet item whose first block is a heading has a plain item's bullet: no
+    // ul > li…::before rule but the base rule sets a size or left position, and one ::before rule per drawn heading size
+    // sets only top, 0.75 x the heading's font size (the middle of its 1.5 line) less half the bullet. That heading has
+    // no top margin, so its first line starts at the item's top. The body keeps line-height 1.5 and the headings their
+    // sizes, which the centring relies on.
     [Theory]
     [InlineData("editor/src/editor.css")]
     [InlineData("wwwroot/editor/editor.css")]
-    public void EditorCss_HeadingItemBullet_ScalesAndCentres(string file)
+    public void EditorCss_HeadingItemBullet_SameSizeAndCentred(string file)
     {
         List<(string Selector, string Body)> rules = CssRules(EditorFile(file)).ToList();
         string Rule(string selector) => Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(selector)).Body;
+        decimal Em(string value) => decimal.Parse(value.TrimEnd('m', 'e'), System.Globalization.CultureInfo.InvariantCulture);
+        const string BaseBullet = ".note-editor-body ul > li::before";
 
         string body = Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(".note-editor-body")
             && CssValue(r.Body, "line-height") is not null).Body;
         Assert.Equal("1.5", CssValue(body, "line-height"));
-        string bullet = Rule(".note-editor-body ul > li::before");
+        string bullet = Rule(BaseBullet);
         string size = CssValue(bullet, "width")!;
         Match half = Regex.Match(CssValue(bullet, "top") ?? "", @"^calc\(0\.75em - ([\d.]+)em\)$");
         Assert.True(half.Success, "top is not calc(0.75em - <half>em)");
-        Assert.Equal(
-            decimal.Parse(size.TrimEnd('m', 'e'), System.Globalization.CultureInfo.InvariantCulture),
-            2 * decimal.Parse(half.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+        decimal halfSize = Em(size) / 2;
+        Assert.Equal(halfSize, Em(half.Groups[1].Value));
+        Assert.Equal("0.4em", size);
+        Assert.Equal("-15px", CssValue(bullet, "left"));
+        Assert.Null(CssValue(bullet, "font-size"));
+
+        foreach ((string selector, string ruleBody) in rules.Where(r => SelectorsOf(r.Selector).Any(s =>
+            s.StartsWith(BaseBullet[..^"::before".Length], StringComparison.Ordinal)
+            && s.EndsWith("::before", StringComparison.Ordinal) && s != BaseBullet)))
+        {
+            foreach (string property in new[] { "font-size", "width", "height", "left" })
+            {
+                Assert.True(CssValue(ruleBody, property) is null, selector + " sets " + property);
+            }
+        }
 
         foreach ((string heading, string em) in new[] { ("h2.heading-level-1", "2em"), ("h2", "1.6em"), ("h3", "1.3em") })
         {
             string sized = Assert.Single(rules, r => SelectorsOf(r.Selector).Contains(".note-editor-body " + heading)
                 && CssValue(r.Body, "font-size") is not null).Body;
             Assert.Equal(em, CssValue(sized, "font-size"));
-            string scaled = Rule(".note-editor-body ul > li:has(> div > " + heading + ":first-child)::before");
-            Assert.Equal(em, CssValue(scaled, "font-size"));
-            foreach (string property in new[] { "width", "height", "top" })
-            {
-                Assert.Null(CssValue(scaled, property));
-            }
+            string centred = Rule(".note-editor-body ul > li:has(> div > " + heading + ":first-child)::before");
+            Match top = Regex.Match(centred.Trim(), @"^top: calc\(([\d.]+)em - ([\d.]+)em\);$");
+            Assert.True(top.Success, heading + ": the rule is not just top: calc(<c>em - <half>em)");
+            Assert.Equal(0.75m * Em(em), Em(top.Groups[1].Value));
+            Assert.Equal(halfSize, Em(top.Groups[2].Value));
         }
 
         foreach (string heading in new[] { "h2", "h3" })
@@ -5584,6 +5702,18 @@ public sealed class DesktopSourceTests
         List<(string Selector, string Body)> rules = UnscopedRules(app);
         Assert.True(
             rules.FindIndex(r => r.Selector == ".overdue-label ~ .time") > rules.FindIndex(r => r.Selector == ".todo .time"));
+    }
+
+    // 1073 AC-3: the person page's Overdue label looks like the todo list's (Css_TodoRows_ThemeContrast and
+    // Css_Cream_Contrast check that colour in every theme) and never shrinks.
+    [Fact]
+    public void Css_PersonPanel_OverdueLabelLikeTodoList()
+    {
+        string app = AppCss();
+        string label = UnscopedRule(app, ".person-panel .overdue-label");
+        Assert.Contains("color: var(--accent-strong);", label, StringComparison.Ordinal);
+        Assert.Contains("flex: none;", label, StringComparison.Ordinal);
+        Assert.Equal(UnscopedRule(app, ".todo-meta .overdue-label"), label);
     }
 
     // 590 AC-3: the body is a column, the meta line one row that cuts its overflow, the checkbox on the first line.

@@ -145,7 +145,7 @@ internal sealed class DesktopState
         this.utcNow = utcNow;
         KeyStore = keyStore ?? new UnsupportedKeyStore();
         Session = session ?? new SensitiveSession(utcNow);
-        HistoryStore = new NoteHistory(notes, utcNow);
+        HistoryStore = new NoteHistory(notes, utcNow, new SettingsStore(notes.Root).AgreedToThinByAge, calendar.Zone);
         // 338: stored person pages are dropped in memory only; the file changes only with the next normal write.
         recent = RecentNotes.WithoutPeople(new RecentNotesStore(notes.Root).Read());
         pinned = new PinnedNotesStore(notes.Root).Read();
@@ -324,7 +324,10 @@ internal sealed class DesktopState
         }
     }
 
-    /// <summary>The kept versions of the notes, with the same clock as this state.</summary>
+    /// <summary>
+    /// The kept versions of the notes, with the same clock and time zone as this state. It thins them out by age only
+    /// while <c>settings.json</c> says that the user agreed (job 1092).
+    /// </summary>
     public NoteHistory HistoryStore { get; }
 
     /// <summary>Raised (on a background thread) after every refresh, once <see cref="Snapshot"/> is set.</summary>
@@ -1547,6 +1550,23 @@ internal sealed class DesktopState
     });
 
     /// <summary>
+    /// The backup folder and the time of the last backup (job 1079), off the calling thread. Never throws: an
+    /// unreadable <c>settings.json</c> or <c>backup</c> value is <see cref="BackupView.Unreadable"/>.
+    /// </summary>
+    public Task<BackupView> BackupSetting() => Task.Run(() =>
+    {
+        try
+        {
+            BackupSetting? stored = new SettingsStore(notes.Root).ReadBackup();
+            return new BackupView(stored?.Folder, stored?.LastUtc, unreadable: false);
+        }
+        catch (Exception)
+        {
+            return new BackupView(null, null, unreadable: true);
+        }
+    });
+
+    /// <summary>
     /// Whether a pasted link's page may be downloaded for its title (<c>"paste":{"fetchTitles":true}</c>), off the
     /// calling thread. Never throws: a missing or unreadable <c>settings.json</c> reads as off.
     /// </summary>
@@ -1581,6 +1601,41 @@ internal sealed class DesktopState
         catch (Exception)
         {
             return new OnThisDaySetting(OnThisDayBannerChoice.Daily, null);
+        }
+    });
+
+    /// <summary>The user's answer to thinning out note versions by age (job 1092), off the calling thread. Never throws.</summary>
+    public Task<ThinByAgeAnswer> ThinByAgeSetting() => Task.Run(() =>
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadThinByAge() switch
+            {
+                true => ThinByAgeAnswer.Agreed,
+                false => ThinByAgeAnswer.Declined,
+                null => ThinByAgeAnswer.NotAnswered,
+            };
+        }
+        catch (Exception)
+        {
+            return ThinByAgeAnswer.Unreadable;
+        }
+    });
+
+    /// <summary>
+    /// What thinning by age would remove now, per note (plain notes, subpages and sensitive notes, open or locked), off
+    /// the calling thread. Reads file names and lengths only and never asks the key store. <c>null</c> when the notes
+    /// can't be listed.
+    /// </summary>
+    public Task<HistoryThinPreview?> PreviewHistoryThinning() => Task.Run(() =>
+    {
+        try
+        {
+            return HistoryThinPreview.Of(HistoryStore.Thinnable());
+        }
+        catch (Exception)
+        {
+            return null;
         }
     });
 
@@ -2262,6 +2317,18 @@ internal sealed class DesktopState
             {
                 closedSources.RemoveRange(MaxClosedSources, closedSources.Count - MaxClosedSources);
             }
+        }
+    }
+
+    /// <summary>
+    /// Forgets <paramref name="source"/> again (job 1077): its Done was undone and its log line removed, so an equal
+    /// line written later never opens that note.
+    /// </summary>
+    public void ForgetClosedNote(ClosedNoteSource source)
+    {
+        lock (closedGate)
+        {
+            closedSources.Remove(source);
         }
     }
 
@@ -3144,6 +3211,77 @@ internal sealed class DesktopState
         return new DevOpsSettingView(setting.Enabled, setting.Url, tokenState, unreadable);
     });
 
+    /// <summary>
+    /// The one way an AI request leaves the computer (job 1087), this graph's; <c>null</c> when the app has none. Only
+    /// the actions send through it.
+    /// </summary>
+    public AiRequests? Ai { get; init; }
+
+    /// <summary>
+    /// The key store item of the Claude API key (job 1087), the same one <see cref="Ai"/> reads; only the actions write
+    /// or delete it. <c>null</c> when the app has none.
+    /// </summary>
+    public ILicenceStore? ClaudeKey { get; init; }
+
+    /// <summary>
+    /// Ends when the test request of Settings that was sent last has ended; <c>null</c> when none was sent. It is kept
+    /// here so that Settings, closed and opened again meanwhile, still shows that it runs.
+    /// </summary>
+    public Task? AiTest { get; set; }
+
+    /// <summary>
+    /// The preview of <paramref name="request"/> to ask the user about, or why it can't be sent (job 1087), off the
+    /// calling thread, since it reads notes and maybe a Keychain item. Sends nothing, never throws.
+    /// </summary>
+    public Task<AiPrepared> PrepareAi(AiRequest request) =>
+        Task.Run(() => Ai?.Prepare(request) ?? new AiPrepared(AiRefusal.Off));
+
+    /// <summary>
+    /// The AI section of Settings (job 1087), off the calling thread like <see cref="DevOpsSettings"/>: the graph's
+    /// switch and model, its budget, prices and this month's costs (job 1094), and whether a key is stored (never the
+    /// key). Never throws.
+    /// </summary>
+    public Task<AiSettingView> AiSettings() => Task.Run(() =>
+    {
+        bool unreadable = false;
+        (bool Enabled, AiModel Model) setting = (false, AiModels.Default);
+        AiCostSetting? costs = null;
+        AiMonth? month = null;
+        try
+        {
+            SettingsStore settings = new SettingsStore(notes.Root);
+            setting = settings.ReadAi();
+            costs = settings.ReadAiCosts();
+            month = new AiCosts(notes.Root).Month(utcNow());
+        }
+        catch (Exception)
+        {
+            unreadable = true;
+        }
+
+        AiKeyState keyState;
+        try
+        {
+            if (ClaudeKey is not { IsSupported: true } store)
+            {
+                keyState = AiKeyState.NoKeyStore;
+            }
+            else
+            {
+                string? stored = store.Read();
+                keyState = string.IsNullOrEmpty(stored)
+                    ? AiKeyState.None
+                    : AiKeyNames.IsValidKey(stored) ? AiKeyState.Stored : AiKeyState.Unreadable;
+            }
+        }
+        catch (Exception)
+        {
+            keyState = AiKeyState.Unreadable;
+        }
+
+        return new AiSettingView(setting.Enabled, setting.Model, keyState, unreadable, costs, month);
+    });
+
     /// <summary>The one Context Pro gate (job 367); the actions write its store and clears its cache.</summary>
     public Pro Pro { get; }
 
@@ -3551,6 +3689,46 @@ internal sealed record DevOpsSettingView
 
     /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
     public override string ToString() => nameof(DevOpsSettingView);
+}
+
+/// <summary>Whether the Claude API key is stored (job 1087); the key itself is never part of a view.</summary>
+internal enum AiKeyState
+{
+    None,
+    Stored,
+    NoKeyStore,
+    Unreadable,
+}
+
+/// <summary>
+/// The AI section of Settings (job 1087): the graph's switch and model, the key's state, and (job 1094) the budget and
+/// prices and this month's costs, both <c>null</c> with <see cref="SettingsUnreadable"/>, when <c>settings.json</c>
+/// could not be read.
+/// </summary>
+internal sealed record AiSettingView
+{
+    public AiSettingView(
+        bool enabled, AiModel model, AiKeyState key, bool settingsUnreadable, AiCostSetting? costs, AiMonth? month)
+    {
+        Costs = costs;
+        Month = month;
+        Enabled = enabled;
+        Model = model;
+        Key = key;
+        SettingsUnreadable = settingsUnreadable;
+    }
+
+    public bool Enabled { get; }
+
+    public AiModel Model { get; }
+
+    public AiKeyState Key { get; }
+
+    public bool SettingsUnreadable { get; }
+
+    public AiCostSetting? Costs { get; }
+
+    public AiMonth? Month { get; }
 }
 
 /// <summary>

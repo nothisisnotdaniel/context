@@ -29,9 +29,10 @@ internal static class PrivateFile
 
     /// <summary>
     /// Job 834: until the returned scope is disposed, the calling flow (and the tasks it starts) sets and checks no
-    /// mode: <see cref="OpenNew(string, FileShare)"/>, <see cref="OpenLock"/> and <see cref="Rewrite"/> pass no create
-    /// mode and set none, <see cref="CreateFolder"/> uses the umask's modes and <see cref="Tighten"/> does nothing.
-    /// Only the command line opens it, and only under <c>CONTEXT_HOME</c>. Disposing restores the earlier value.
+    /// mode: <see cref="OpenNew(string, FileShare)"/>, <see cref="OpenLock"/>, <see cref="OpenAppend"/> and
+    /// <see cref="Rewrite"/> pass no create mode and set none, <see cref="CreateFolder"/> uses the umask's modes, and
+    /// <see cref="Tighten"/> and <see cref="CloseFolder"/> do nothing. Only the command line opens it, and only under
+    /// <c>CONTEXT_HOME</c>. Disposing restores the earlier value.
     /// </summary>
     internal static IDisposable SkipModes()
     {
@@ -84,6 +85,19 @@ internal static class PrivateFile
     /// </summary>
     internal static FileStream OpenLock(string path) => RegularFile.Open(
         path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, CreateMode());
+
+    /// <summary>
+    /// Opens (or creates, mode <c>0600</c> off Windows) <paramref name="path"/> at its end, for adding to it (job 1094:
+    /// the AI cost log). It can be read too, to look at the last byte. Others may have it open meanwhile, so the caller
+    /// holds a lock of its own. Throws like <see cref="OpenLock"/> for a link, FIFO, device or folder.
+    /// </summary>
+    internal static FileStream OpenAppend(string path)
+    {
+        FileStream stream = RegularFile.Open(
+            path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite, CreateMode());
+        stream.Seek(0, SeekOrigin.End);
+        return stream;
+    }
 
     /// <summary>Creates <paramref name="path"/> (it must not exist) holding <paramref name="bytes"/>, like <see cref="OpenNew"/>.</summary>
     internal static void Write(string path, byte[] bytes)
@@ -159,6 +173,20 @@ internal static class PrivateFile
         {
             File.SetUnixFileMode(path, FileBits);
         }
+    }
+
+    /// <summary>
+    /// Job 1088: off Windows, sets the existing folder <paramref name="path"/> to <c>0700</c> (a restore's picked folder,
+    /// which the user confirmed); a folder that has that mode is left alone. Throws when it isn't the user's.
+    /// </summary>
+    internal static void CloseFolder(string path)
+    {
+        if (OperatingSystem.IsWindows() || Skipping.Value || File.GetUnixFileMode(path) == FolderBits)
+        {
+            return;
+        }
+
+        File.SetUnixFileMode(path, FolderBits);
     }
 
     // Puts back the value SkipModes found, once.

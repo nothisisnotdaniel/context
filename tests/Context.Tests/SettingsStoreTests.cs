@@ -794,6 +794,80 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.False(Directory.Exists(root));
     }
 
+    // ---- 1079: the backup folder and the time of the last backup ----
+
+    [Fact]
+    public void ReadBackup_MissingFileOrKey_GivesNull()
+    {
+        Assert.Null(new SettingsStore(root).ReadBackup());
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "{\"theme\":\"dark\"}");
+
+        Assert.Null(new SettingsStore(root).ReadBackup());
+    }
+
+    // 1079 AC-9, AC-12: folder and time each keep the other and every other property.
+    [Fact]
+    public void SaveBackup_RoundTrips_KeepsOtherProperties()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            FilePath,
+            "{\"theme\":\"dark\",\"dayEnd\":{\"worked\":\"2026-11-14T17:30\"},"
+                + "\"savedSearches\":[{\"name\":\"Open\",\"query\":\"todo\"}],"
+                + "\"boards\":[{\"tag\":\"work\",\"columns\":[\"todo\"]}],\"paste\":{\"fetchTitles\":true}}");
+        SettingsStore store = new SettingsStore(root);
+        string other = Path.Combine(parent, "other");
+
+        store.SaveBackupFolder(ShotFolder);
+        Assert.Equal(new BackupSetting(ShotFolder, null), store.ReadBackup());
+
+        store.SaveBackupTime(new DateTime(2026, 12, 28, 8, 5, 30, DateTimeKind.Utc));
+        store.SaveBackupFolder(other);
+
+        BackupSetting saved = store.ReadBackup()!;
+        Assert.Equal(new BackupSetting(other, new DateTime(2026, 12, 28, 8, 5, 30, DateTimeKind.Utc)), saved);
+        Assert.Equal(DateTimeKind.Utc, saved.LastUtc!.Value.Kind);
+        Assert.Contains("\"last\": \"2026-12-28T08:05:30Z\"", File.ReadAllText(FilePath), StringComparison.Ordinal);
+        AssertOthersKept(store);
+    }
+
+    [Theory]
+    [InlineData("42")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("{\"folder\":\"relative\"}")]
+    [InlineData("{\"folder\":\"<folder>\",\"last\":5}")]
+    [InlineData("{\"folder\":\"<folder>\",\"last\":null}")]
+    [InlineData("{\"folder\":\"<folder>\",\"last\":\"2026-12-28 08:05\"}")]
+    [InlineData("{\"folder\":\"<folder>\",\"x\":1}")]
+    public void Backup_BrokenValue_ThrowsUntilAFolderIsSaved(string value)
+    {
+        Directory.CreateDirectory(root);
+        string folder = ShotFolder.Replace("\\", "\\\\", StringComparison.Ordinal);
+        File.WriteAllText(FilePath, "{\"backup\":" + value.Replace("<folder>", folder, StringComparison.Ordinal) + "}");
+        SettingsStore store = new SettingsStore(root);
+        string before = File.ReadAllText(FilePath);
+
+        Assert.Throws<SettingsStoreException>(() => store.ReadBackup());
+        Assert.Throws<SettingsStoreException>(() => store.SaveBackupTime(new DateTime(2026, 12, 28, 8, 5, 0, DateTimeKind.Utc)));
+        Assert.Equal(before, File.ReadAllText(FilePath));
+
+        store.SaveBackupFolder(ShotFolder);
+        Assert.Equal(new BackupSetting(ShotFolder, null), store.ReadBackup());
+    }
+
+    [Fact]
+    public void SaveBackup_InvalidFolderOrNoFolder_WritesNothing()
+    {
+        SettingsStore store = new SettingsStore(root);
+
+        Assert.Throws<ArgumentException>(() => store.SaveBackupFolder("relative"));
+        Assert.Throws<SettingsStoreException>(() => store.SaveBackupTime(new DateTime(2026, 12, 28, 8, 5, 0, DateTimeKind.Utc)));
+
+        Assert.False(Directory.Exists(root));
+    }
+
     // ---- 341: the theme ----
 
     // 341 AC-1: a missing file or section, or anything but exactly {"theme":"system"|"light"|"dark"|"cream"}, is System; a
@@ -1569,6 +1643,61 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal(text, File.ReadAllText(FilePath));
     }
 
+    // 1092: no file, no section or a value that isn't a boolean means the question was not answered.
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("{}", null)]
+    [InlineData("{\"history\":true}", null)]
+    [InlineData("{\"history\":{\"thinByAge\":\"true\"}}", null)]
+    [InlineData("{\"history\":{\"thinByAge\":1}}", null)]
+    [InlineData("{\"history\":{\"thinByAge\":true}}", true)]
+    [InlineData("{\"history\":{\"thinByAge\":false}}", false)]
+    public void ReadThinByAge_OnlyABooleanIsAnAnswer(string? text, bool? answer)
+    {
+        if (text is not null)
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(FilePath, text);
+        }
+
+        SettingsStore store = new SettingsStore(root);
+        Assert.Equal(answer, store.ReadThinByAge());
+        Assert.Equal(answer == true, store.AgreedToThinByAge());
+        Assert.Equal(text is not null, Directory.Exists(root));
+    }
+
+    // 1092: saving the answer keeps every other property, those next to it too.
+    [Fact]
+    public void SaveThinByAge_RoundTrip_KeepsOthers()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "{\"theme\":\"dark\",\"calls\":{\"notify\":true},\"history\":{\"later\":[1]}}");
+        SettingsStore store = new SettingsStore(root);
+
+        store.SaveThinByAge(false);
+        Assert.False(store.ReadThinByAge());
+        store.SaveThinByAge(true);
+
+        Assert.True(store.ReadThinByAge());
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse("{\"theme\":\"dark\",\"calls\":{\"notify\":true},\"history\":{\"later\":[1],\"thinByAge\":true}}"),
+            JsonNode.Parse(File.ReadAllText(FilePath))));
+    }
+
+    // 1092: an unreadable settings.json is no agreement and is never overwritten.
+    [Fact]
+    public void ThinByAge_Broken_NotAgreed_Unchanged()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "not json");
+        SettingsStore store = new SettingsStore(root);
+
+        Assert.Throws<SettingsStoreException>(() => store.ReadThinByAge());
+        Assert.False(store.AgreedToThinByAge());
+        Assert.Throws<SettingsStoreException>(() => store.SaveThinByAge(true));
+        Assert.Equal("not json", File.ReadAllText(FilePath));
+    }
+
     // 1005 AC-2: no file, no section or values that aren't one of the three names or a real date read as Daily, never
     // shown; reading creates nothing.
     [Theory]
@@ -1711,6 +1840,40 @@ public sealed class SettingsStoreTests : IDisposable
 
         Assert.Throws<SettingsStoreException>(() => store.ReadChangelogSeen());
         Assert.Throws<SettingsStoreException>(() => store.MarkChangelogSeen(new Version(0, 6, 0)));
+        Assert.Equal("not json", File.ReadAllText(FilePath));
+    }
+
+    // 1088 AC-11: the old computer's folder paths go in one write, whatever they hold; every other property stays, and
+    // with none of them nothing is written.
+    [Fact]
+    public void RemoveFolderPaths_KeepsTheRest()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            FilePath, "{\"theme\":5,\"repositories\":[\"/a\"],\"other\":{\"x\":1},\"screenshots\":7,\"backup\":{\"folder\":\"/b\"}}");
+        SettingsStore store = new SettingsStore(root);
+
+        Assert.True(store.RemoveFolderPaths());
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse("{\"theme\":5,\"other\":{\"x\":1}}"), JsonNode.Parse(File.ReadAllText(FilePath))));
+
+        File.WriteAllText(FilePath, "{ \"theme\": 5 }");
+        Assert.False(store.RemoveFolderPaths());
+        Assert.Equal("{ \"theme\": 5 }", File.ReadAllText(FilePath));
+
+        File.Delete(FilePath);
+        Assert.False(store.RemoveFolderPaths());
+        Assert.Empty(Directory.GetFileSystemEntries(root));
+    }
+
+    // 1088 AC-11: a broken file throws and keeps its bytes.
+    [Fact]
+    public void RemoveFolderPaths_Broken_Throws_Unchanged()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "not json");
+
+        Assert.Throws<SettingsStoreException>(() => new SettingsStore(root).RemoveFolderPaths());
         Assert.Equal("not json", File.ReadAllText(FilePath));
     }
 }

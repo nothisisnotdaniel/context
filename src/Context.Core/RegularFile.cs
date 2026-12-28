@@ -18,10 +18,10 @@ internal sealed class NotRegularFileException : IOException
 
 /// <summary>
 /// The one open for the log and lock files (job 920): <c>.logs/update.log</c>, the crash <c>session</c> file,
-/// <c>.desktop/running.lock</c> and <c>.todos.lock</c>, and for the import reads (job 927): the source file, its images
-/// and the LogSeq pages and assets (<c>NoteStore.ReadImport</c>, <c>NoteStore.ReadImportImage</c>). Its type check
-/// alone (<see cref="IsRegularPath"/>, job 939) is how the desktop's <c>Open in default editor</c> tells a regular
-/// note, empty ones too, from a FIFO or device off Windows. Off Windows it
+/// <c>.desktop/running.lock</c>, <c>.todos.lock</c>, the AI cost log and its lock (job 1094), and for the import reads
+/// (job 927): the source file, its images and the LogSeq pages and assets (<c>NoteStore.ReadImport</c>,
+/// <c>NoteStore.ReadImportImage</c>). Its type check alone (<see cref="IsRegularPath"/>, job 939) is how the desktop's
+/// <c>Open in default editor</c> tells a regular note, empty ones too, from a FIFO or device off Windows. Off Windows it
 /// opens with libc <c>open</c> and <c>O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC</c> (never <c>O_TRUNC</c>), so a
 /// link is refused and a FIFO or device never blocks, then checks on that open descriptor that it is a regular file
 /// and refuses anything else with <see cref="NotRegularFileException"/> (the descriptor is closed first). It then takes
@@ -35,6 +35,10 @@ internal static class RegularFile
     private const UnixFileMode DefaultCreateMode =
         UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.GroupWrite
         | UnixFileMode.OtherRead | UnixFileMode.OtherWrite;
+
+    // Windows' HRESULTs for a file another holder keeps open or locked; Lock gives the first one on every system.
+    private const int SharingViolation = unchecked((int)0x80070020);
+    private const int LockViolation = unchecked((int)0x80070021);
 
     private const int TypeMask = 0xf000;
     private const int RegularType = 0x8000;
@@ -61,6 +65,12 @@ internal static class RegularFile
             ? OpenWindows(path, mode, access, share)
             : OpenUnix(path, mode, access, share, createMode ?? DefaultCreateMode);
     }
+
+    /// <summary>
+    /// True when <paramref name="error"/>, thrown by <see cref="Open"/>, says that another holder keeps the file (job
+    /// 1094), false for every other reason it can't be opened.
+    /// </summary>
+    internal static bool IsInUse(IOException error) => error.HResult is SharingViolation or LockViolation;
 
     /// <summary>
     /// True when <paramref name="path"/> is a regular file (job 939), false for a FIFO, a device node, a socket, a
@@ -307,7 +317,8 @@ internal static class RegularFile
         // Any other flock error (ENOTSUP, ENOLCK on a network share) goes on without a lock, as .NET does.
         if (result == -1 && error == flags.WouldBlock)
         {
-            throw new IOException($"The process cannot access the file '{path}' because it is being used by another process.");
+            throw new IOException(
+                $"The process cannot access the file '{path}' because it is being used by another process.", SharingViolation);
         }
 
         return result == 0;

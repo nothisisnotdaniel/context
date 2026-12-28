@@ -188,10 +188,22 @@ failed. A note that changed on disk since you opened it is never overwritten: th
 The desktop app keeps the previous text of a note as a version every time you save a change in it; while it saves by
 itself, it keeps at most one version every five minutes. The versions sit
 in a `.history` folder next to the note (`.history/<title>/`), at most 50 per note and 25 MB in total; the oldest go
-first. `History` in a note's toolbar lists them, shows how each differs from the saved text, and `Restore this
-version` puts one back after asking (the current text is kept as a version too). Renaming or moving a note takes its
-history along; deleting the note removes it. Captures, the day's end, the briefing, imports and the command line keep
-no versions. A sensitive note's versions stay sealed; making it plain removes them.
+first. `History` in a note's toolbar lists them, shows how each differs from the saved text, and `Restore this version`
+puts one back after asking (the current text is kept as a version too). To keep a version for good, choose it in
+History, give it a name if you like, and click `Protect this version`: it no longer counts and is never removed by
+itself. A note can have 50 protected versions; `Remove protection` makes one an ordinary version again. Renaming or
+moving a note takes its history along; deleting the note removes it, protected versions included. Captures, the day's
+end, the briefing, imports and the command line keep no versions. A sensitive note's versions stay sealed and can be
+protected, but not named: marking a note sensitive drops the names. Making it plain removes all of them. A Context from
+before protected versions doesn't show or move them, and doesn't remove them either.
+
+Context can also thin out old versions by age: all versions of the last 7 days stay, one per day for 3 months and one per
+week before that. If a note still has more than 50 versions or 25 MB, its last 7 days go down to one per day first, then
+the oldest daily versions to one per week, and only then do the oldest go. Protected versions and the newest one always
+stay. Nothing is thinned out by age until you agree: when there are versions to remove, a line at start says how many,
+`Show preview` lists them per note, and `Thin out` removes them, which can't be undone. From then on each note is thinned
+out whenever it gets a new version. After `Not now` the question doesn't come back; `Thin out by age…` in a note's
+History opens the same preview for all notes. The answer counts for this data folder only.
 
 Renaming a note in the desktop app also updates every `[[link]]` to it, and to its subpages, in your other plain notes:
 the `#heading` and `|alias` parts stay, and links in code are left alone. When links change, it first asks `Rename
@@ -251,6 +263,19 @@ browser: headings, lists, task items, quotes, code and links to web pages and e-
 nothing else and loads nothing from the internet. Lines tagged `#private` are left out unless you clear the box. A
 sensitive note can't be shared, just as it can't be exported: it is never written out as plain text. The page is written outside the Context folder only, and an existing file is never overwritten.
 
+### Backup
+
+In the desktop app, Settings has *Backup*: `Back up now` saves the open graph as one ZIP,
+`Context-<graph>-<date>-<time>.zip`, in a folder you choose outside the Context folder. Context remembers the folder
+(`Change folder` picks another one) and shows when the last backup was made; it never overwrites or deletes an older
+backup. The ZIP holds your notes with their history and attachments, todos, themes, templates and settings. It is not
+encrypted, so keep it somewhere safe. Sensitive notes stay sealed in it: to open them on another computer you need your
+recovery file (`.pfx`) and its password. The calendar link is not in the backup; paste it again after a restore.
+
+`Restore from backup` in the same section gets the notes back: choose the ZIP, then a new, empty folder. Context checks
+the ZIP, names every file it can't restore and asks for a name, then unpacks the files and adds the folder as a new
+graph. The open graph stays as it is; you switch to the restored one under *Graphs*.
+
 ### Todos inside notes
 
 Todos use Logseq's keywords. Write an action item as a todo line anywhere in a note:
@@ -268,10 +293,12 @@ the others) all become global todos.
 The todo sidebar and `context todos` list it with the todos from `todos.json`, sorted by its due date (on the same
 date the `todos.json` todos first; todos without a date last), with the note's name; in the app the name opens the
 note. `context todos` prints such a todo as `2026-11-20\tcall Anna\tMeeting` (`-` as the date when it has none).
-Ticking it in the sidebar (after `Mark this todo done?`) or `context todo done call Anna` writes `- GDONE` into that
+Ticking it in the sidebar or `context todo done call Anna` writes `- GDONE` into that
 line of the note, and only when the line is still exactly as it was listed; otherwise nothing is written and you see
 `The todo's line in <note> changed. Open the note and tick it there.` Ticking it in the note itself removes it
 from the list. Lines in code blocks, sensitive notes and numbered lists (`1. GLATER`) are not listed.
+After a tick in a todo list of the app (or `/done`), the status line offers `Undo` for 10 seconds; it or `/undo`
+reopens the todo.
 
 Before this version note todos were written `- [ ] text`. The first start of the app rewrites every such line once
 (`- [ ]` to `- { }`, `- [x]` to `- {x}`; only those three characters change, and the old note stays in its history)

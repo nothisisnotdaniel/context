@@ -223,6 +223,21 @@ public sealed class CollapseBundleTests : IClassFixture<EditorBundle>
         Assert.Equal(reported ? ["OnCollapsed " + JsonSerializer.Serialize(Paths(after))] : [], result.Reported);
     }
 
+    // 1072 AC-3, AC-5: in an outline note a collapsed task bullet that Backspace makes plain stays collapsed, and so does
+    // the bullet after an empty first one that Backspace removes (its path moves up).
+    [Theory]
+    [InlineData("- LATER ⟦a\n  - LATER c\n", "0.0", "- a\n  - LATER c\n", "- ⟦a\n  - LATER c\n", "0.0")]
+    [InlineData("- ⟦\n- LATER b\n  - c\n", "0.1", "- LATER b\n  - c\n", "- LATER ⟦b\n  - c\n", "0.0")]
+    public void Backspace_InOutline_KeepsCollapsed(string markdown, string opened, string expected, string caret, string after)
+    {
+        Result result = Run(markdown, [opened], ["Backspace"], true);
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+        Assert.Equal(caret, result.Caret);
+        Assert.Equal([after], result.Collapsed);
+    }
+
     // AC-7: one OnCollapsed per transaction that changes the list, each the whole sorted list; none when it doesn't.
     [Fact]
     public void OnCollapsed_OncePerChange_Sorted()

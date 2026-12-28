@@ -5,7 +5,9 @@
    only; DesktopState.OutlookSetting), whether a pasted link's page title may be downloaded
    (DesktopState.FetchTitlesSetting, off by default), whether a Teams call's start notifies (job 986,
    DesktopState.CallNotifySetting, off by default), how often the On this day banner shows at start (job 1005,
-   DesktopState.OnThisDaySetting: Off, Once a day or Every start), the watched screenshot folder and the screenshot hotkey (job 260,
+   DesktopState.OnThisDaySetting: Off, Once a day or Every start), the one-time change of old meeting note headings
+   (job 1070: Check headings counts them, the change runs after a confirmation; HeadingsGuard and OnHeadingsChanged let
+   Main save the open notes first and show them again), the watched screenshot folder and the screenshot hotkey (job 260,
    DesktopState.ScreenshotFolderSetting) and the key that opens sensitive notes. The link
    is a bearer secret: it is typed into a password field that has no value (autocomplete="new-password"), kept in
    one field of this component until it is saved, refused, a Replace is cancelled or the panel closes (Close or
@@ -23,7 +25,13 @@
    OnKeyBindingsChanged (docs/key-bindings.md). Job 992: Azure DevOps (after Repository folders) turns the work item
    status on or off, stores the one URL and keeps the token in the key store: typed into a password field with no
    value that is built anew after a save, never rendered back (DesktopState.DevOpsSettings shows only whether one is
-   stored), loaded on its own like Context Pro. *@
+   stored), loaded on its own like Context Pro. Job 1087: AI (after Azure DevOps) turns AI on for this graph, picks its
+   model, keeps the Claude API key in the key store by the token's rules and sends a test request, which
+   AiRequestDialog asks about first (docs/ai.md). Job 1094: below the model it sets the graph's monthly AI budget and
+   the prices of the models, and shows what is left this month. Job 1079: Backup (after Graphs) writes the open
+   graph as one ZIP into a remembered folder outside it (DesktopState.BackupSetting); BackupGuard lets Main save the
+   open notes first. Job 1088: Restore from backup in the same section checks a chosen ZIP for a chosen empty folder,
+   asks in RestoreDialog, then restores it there as a new graph; the open graph stays open. *@
 
 <section class="page settings-panel" aria-label="Settings">
     <div class="panel-bar">
@@ -247,6 +255,24 @@
         </div>
         <p class="on-this-day-hint grey">@OnThisDayHintText</p>
     }
+    <h3>Meeting notes</h3>
+    <p class="meeting-headings-hint grey">@MeetingHeadingsHintText</p>
+    <button type="button" class="meeting-headings-check" disabled="@(busy || headingsQuestion is not null)" @onclick="CheckHeadings">Check headings</button>
+    <div class="import-result" role="status">
+        @if (headingsText is not null)
+        {
+            <p class="meeting-headings-result @headingsClass">@headingsText</p>
+        }
+        @foreach (string skippedLine in headingsSkipped)
+        {
+            <p class="meeting-headings-skipped red">@skippedLine</p>
+        }
+    </div>
+    @if (headingsQuestion is { } askedHeadings)
+    {
+        <ConfirmDialog Question="@askedHeadings" ConfirmLabel="Change" Busy="busy"
+                       OnConfirm="HeadingsConfirmed" OnCancel="CancelDialog" />
+    }
     <h3>Pasting</h3>
     @if (fetchTitles is not bool fetchOn)
     {
@@ -405,6 +431,94 @@
         <ConfirmDialog Question="@DevOpsRemoveQuestion" ConfirmLabel="Remove" Busy="busy"
                        OnConfirm="RemoveDevOpsTokenConfirmed" OnCancel="CancelDialog" />
     }
+    <h3>AI</h3>
+    @if (aiSetting is not { } aiShown)
+    {
+        <p class="ai-setting-state grey">Loading…</p>
+    }
+    else
+    {
+        bool aiNoStore = aiShown.Key == AiKeyState.NoKeyStore;
+        @if (aiShown.SettingsUnreadable)
+        {
+            <p class="ai-setting-state red">Can't read settings.json.</p>
+        }
+        <label class="ai-line" @key="@("ai-enabled-" + aiKey)">
+            <input type="checkbox" class="ai-enabled" checked="@(aiShown.Enabled && !aiNoStore)" disabled="@(busy || aiNoStore)"
+                   @onchange="ToggleAi" />
+            @AiLabel
+        </label>
+        <p class="ai-hint grey">@AiHintText</p>
+        <p id="ai-model-label" class="ai-model-label">Model for this graph</p>
+        <div class="ai-model-choice" role="group" aria-labelledby="ai-model-label">
+            @foreach (AiModel option in AiModels.All)
+            {
+                <button type="button" class="ai-model" aria-pressed="@(option == aiShown.Model ? "true" : "false")"
+                        disabled="@busy" @onclick="() => ChooseAiModel(option)">@option.Name</button>
+            }
+        </div>
+        <div class="ai-budget-entry">
+            <label class="ai-budget-label">Monthly budget in US dollars
+                <input type="text" class="ai-budget" @key="@("ai-budget-" + aiCostFieldKey)" maxlength="20" autocomplete="off"
+                       inputmode="decimal" value="@(typedAiBudget ?? AmountText(aiShown.Costs?.Budget))"
+                       disabled="@(busy || aiNoStore)" @oninput="AiBudgetTyped" @onkeydown="e => SubmitAiBudget(e)" />
+            </label>
+            <button type="button" class="ai-budget-save" disabled="@(busy || aiNoStore)" @onclick="() => SubmitAiBudget(null)">Save budget</button>
+        </div>
+        (string aiMonthText, bool aiMonthOk) = AiMonthLine(aiShown);
+        <p class="ai-month @(aiMonthOk ? "grey" : "red")">@aiMonthText</p>
+        <p class="ai-price-title">Prices in US dollars per million tokens</p>
+        <div class="ai-price-list">
+            @for (int i = 0; i < AiPriceList.Defaults.Count; i++)
+            {
+                string row = AiPriceList.Defaults[i].Name;
+                int first = 2 * i;
+                <div class="ai-price-row" role="group" aria-label="@row" @key="@("ai-price-" + aiCostFieldKey + "-" + i)">
+                    <span class="ai-price-name">@row</span>
+                    <span class="ai-price-fields">
+                        <label>Input
+                            <input type="text" class="ai-price ai-price-input" maxlength="20" autocomplete="off"
+                                   inputmode="decimal" value="@AiPriceShown(aiShown, first)"
+                                   title="@AiPriceHint(first)" aria-invalid="@AiPriceInvalid(aiShown, first)"
+                                   disabled="@(busy || aiNoStore)" @oninput="e => AiPriceTyped(first, e)"
+                                   @onkeydown="e => SubmitAiPrices(e)" />
+                        </label>
+                        <label>Output
+                            <input type="text" class="ai-price ai-price-output" maxlength="20" autocomplete="off"
+                                   inputmode="decimal" value="@AiPriceShown(aiShown, first + 1)"
+                                   title="@AiPriceHint(first + 1)" aria-invalid="@AiPriceInvalid(aiShown, first + 1)"
+                                   disabled="@(busy || aiNoStore)" @oninput="e => AiPriceTyped(first + 1, e)"
+                                   @onkeydown="e => SubmitAiPrices(e)" />
+                        </label>
+                    </span>
+                </div>
+            }
+        </div>
+        <button type="button" class="ai-price-save" disabled="@(busy || aiNoStore)"
+                @onclick="() => SubmitAiPrices(null)">Save prices</button>
+        <p class="ai-key-state @(aiShown.Key is AiKeyState.Stored or AiKeyState.None ? "grey" : "red")">@AiKeyStateText(aiShown.Key)</p>
+        <div class="ai-key-entry">
+            <input type="password" class="ai-key" @key="@("ai-key-" + aiKeyFieldKey)" maxlength="@(AiKeyNames.MaxLength + 1)"
+                   autocomplete="off" spellcheck="false" disabled="@(busy || aiNoStore)" aria-label="Claude API key"
+                   placeholder="Claude API key" @oninput="AiKeyTyped" @onkeydown="e => SubmitAiKey(e)" />
+            <button type="button" class="ai-key-save" disabled="@(busy || aiNoStore)" @onclick="() => SubmitAiKey(null)">Save key</button>
+            @if (aiShown.Key is AiKeyState.Stored or AiKeyState.Unreadable)
+            {
+                <button type="button" class="ai-key-remove" disabled="@busy" @onclick="AskRemoveAiKey">Remove key</button>
+            }
+        </div>
+        <button type="button" class="ai-test" disabled="@(busy || aiNoStore || aiPreparing || aiSending)" @onclick="AskAiTest">Send test request</button>
+        <p class="ai-waiting grey" role="status">@(aiSending ? AiWaitingText : string.Empty)</p>
+    }
+    @if (removingAiKey)
+    {
+        <ConfirmDialog Question="@AiRemoveQuestion" ConfirmLabel="Remove" Busy="busy"
+                       OnConfirm="RemoveAiKeyConfirmed" OnCancel="CancelDialog" />
+    }
+    @if (aiAsked is not null)
+    {
+        <AiRequestDialog Request="aiAsked" OnConfirm="AiTestConfirmed" OnCancel="CancelDialog" />
+    }
     <h3>Graphs</h3>
     @if (graphList is null)
     {
@@ -458,6 +572,53 @@
     @if (chosenGraphFolder is not null)
     {
         <p class="graph-chosen grey cut" title="@DesktopText.OneLine(chosenGraphFolder)">Folder: @DesktopText.OneLine(chosenGraphFolder)</p>
+    }
+    <h3>Backup</h3>
+    @if (backup is null)
+    {
+        <p class="backup-state grey">Loading…</p>
+    }
+    else
+    {
+        @if (backup.Unreadable)
+        {
+            <p class="backup-state red">@BackupUnreadableText</p>
+        }
+        else
+        {
+            @if (backup.Folder is { } backupFolder)
+            {
+                <p class="backup-folder grey cut" title="@DesktopText.OneLine(backupFolder)">Folder: @DesktopText.OneLine(backupFolder)</p>
+            }
+            <p class="backup-last grey">@LastBackupText(backup.LastUtc)</p>
+        }
+        <div class="backup-entry">
+            <button type="button" class="backup-now" disabled="@busy" @onclick="BackUpGraph">Back up now</button>
+            @if (backup.Unreadable || backup.Folder is not null)
+            {
+                <button type="button" class="backup-change" disabled="@busy" @onclick="ChangeBackupFolder">Change folder</button>
+            }
+            <button type="button" class="backup-restore" disabled="@busy" @onclick="ChooseRestore">Restore from backup</button>
+        </div>
+        @if (backingUp)
+        {
+            <p class="backup-running grey" role="status">@BackupRunningText</p>
+        }
+        else if (checkingBackup)
+        {
+            <p class="backup-running grey" role="status">@RestoreCheckingText</p>
+        }
+        else if (backupText.Length > 0)
+        {
+            <p class="backup-result @backupCss">@backupText</p>
+        }
+    }
+    <p class="backup-hint grey">@BackupHintText</p>
+    @if (restore is { Check: { } found } preview)
+    {
+        <RestoreDialog Zip="@preview.ZipName" Folder="@found.Folder" Counts="@preview.Result.Text"
+                       Problems="preview.Problems" Name="@restoreName" NameChanged="RestoreNameTyped" Error="@restoreError"
+                       Busy="busy" OnConfirm="RestoreConfirmed" OnCancel="CancelRestore" />
     }
     <h3>Sensitive notes</h3>
     @if (key is null)
@@ -571,6 +732,8 @@
         "Uses the start time of appointments with a Teams link. Context doesn't watch Teams.";
     public const string OnThisDayHintText =
         "At start, shows notes named with this date 1, 3 and 6 months ago and in earlier years.";
+    public const string MeetingHeadingsHintText =
+        "Older meeting notes have only their date as heading. This changes it to title and date, as in new ones.";
     public const string FetchTitlesLabel = "Fetch page titles for pasted links";
     public const string FetchTitlesHintText = "When on, Context downloads a pasted link's page to read its title.";
     public const string ScreenshotHotkeyText = "Press Control+Option+Shift+S to add a screen area to the inbox.";
@@ -586,6 +749,15 @@
     // Job 666: the Graphs section.
     public const string GraphNoFolderText = "Choose the graph's folder first.";
     public const string GraphHintText = "A graph's folder must be your own, and no one else may open it (on macOS and Linux: chmod 700).";
+    // Job 1079: the Backup section.
+    public const string BackupUnreadableText = "Can't read settings.json.";
+    public const string BackupNoneText = "No backup yet.";
+    public const string BackupRunningText = "Backing up…";
+    // Job 1088: while a ZIP is checked for a restore.
+    public const string RestoreCheckingText = "Checking the backup…";
+    public const string RestoreLeftText =
+        "The backup was checked, but Settings was closed. Open Settings and choose the backup again.";
+    public const string BackupHintText = "The calendar link isn't in the backup. Paste it again after a restore.";
     public const string RemoveQuestion = "Remove the calendar link? The downloaded calendar copy is deleted too.";
 
     // Job 992: the Azure DevOps section.
@@ -598,6 +770,22 @@
     public const string DevOpsNoTokenStoredText = "No token is stored.";
     public const string DevOpsTokenOtherUrlText = "The stored token was saved for another URL. Save it again for this URL.";
     public const string DevOpsRemoveQuestion = "Remove the Azure DevOps token?";
+
+    // Job 1087: the AI section.
+    public const string AiLabel = "Use AI in this graph";
+    public const string AiHintText =
+        "Requests go to Claude, a service of Anthropic, and cost money on your account there. "
+        + "Before each request, Context shows its exact text and asks you.";
+    public const string AiKeyStoredText = "A Claude API key is stored. All graphs use it.";
+    public const string AiNoKeyStoredText = "No Claude API key is stored.";
+    public const string AiRemoveQuestion = "Remove the Claude API key? No graph can use AI without it.";
+    public const string AiWaitingText = "Waiting for Claude…";
+    public const string AiTestFeature = "Test request";
+    public const string AiTestRequestText = "Reply with the word OK.";
+    public const string AiTestDoneText = "The test request worked. Claude answered.";
+
+    // A model's thinking counts too, so a one-word reply needs more than a few tokens.
+    private const int AiTestReplyTokens = 1024;
 
     // Job 688: the Key bindings section.
     public const string PressKeysText = "Press keys…";
@@ -662,6 +850,14 @@
 
     private OnThisDaySetting? onThisDay;
     private long onThisDayResultId;
+
+    // Job 1070: the raw names the check found, the question about them (null while nothing is asked), the section's
+    // result line with its colour and one line per skipped note.
+    private IReadOnlyList<string> headingNotes = [];
+    private string? headingsQuestion;
+    private string? headingsText;
+    private string headingsClass = "accent";
+    private IReadOnlyList<string> headingsSkipped = [];
     private int request;
     private ScreenshotFolderView? screenshots;
     private RepositoryFoldersView? repositories;
@@ -671,6 +867,19 @@
     private string? chosenGraphFolder;
     private int graphFieldKey;
     private long graphResultId;
+    // Job 1079: the Backup section (null while loading), whether a backup runs, and its latest result: in full in the
+    // section, since the status bar cuts a long line, and in the status bar.
+    private BackupView? backup;
+    private bool backingUp;
+    private string backupText = string.Empty;
+    private string backupCss = string.Empty;
+    private long backupResultId;
+    // Job 1088: whether a ZIP is checked, and the checked one while its dialog is open, with the typed name and the red
+    // line. The results show where the backup's do.
+    private bool checkingBackup;
+    private RestorePreview? restore;
+    private string restoreName = string.Empty;
+    private string restoreError = string.Empty;
     private string typedRepository = string.Empty;
     private int repositoryFieldKey;
     // Job 455: the id of this section's latest result in the status bar.
@@ -720,6 +929,26 @@
     private bool removingDevOpsToken;
     private long devOpsResultId;
 
+    // Job 1087: the AI section (null while loading), the typed key (kept and dropped like the token), and the test
+    // request: being prepared, asked about, or on its way.
+    private AiSettingView? aiSetting;
+    private int aiRequest;
+    private int aiKey;
+    private string typedAiKey = string.Empty;
+    private int aiKeyFieldKey;
+    private bool removingAiKey;
+
+    // Job 1094: what was typed into the budget and price fields and is not saved yet, null for a field that shows the
+    // stored amount.
+    private string? typedAiBudget;
+    private string?[] typedAiPrices = new string?[2 * AiPriceList.Defaults.Count];
+    private int aiCostFieldKey;
+    private bool aiPricesNotSaved;
+    private bool aiPreparing;
+    private AskedAiRequest? aiAsked;
+    private bool aiSending;
+    private long aiResultId;
+
     // Job 688: the key bindings as saved (null while loading), the action whose key is being recorded and the red line.
     private KeyBindingMap? keyBindings;
     private KeyAction? recordingKey;
@@ -756,6 +985,24 @@
     /// </summary>
     [Parameter]
     public EventCallback<BoundKeys> OnKeyBindingsChanged { get; set; }
+
+    /// <summary>
+    /// Asked before the meeting headings are checked and again before they change (job 1070): saves the open notes. A
+    /// text (shown in red) holds the action back, <c>null</c> lets it go on.
+    /// </summary>
+    [Parameter]
+    public Func<Task<string?>>? HeadingsGuard { get; set; }
+
+    /// <summary>
+    /// Asked before a backup (job 1079): saves the open notes. A text (shown in red) means no backup is made,
+    /// <c>null</c> lets it go on.
+    /// </summary>
+    [Parameter]
+    public Func<Task<string?>>? BackupGuard { get; set; }
+
+    /// <summary>Raised after the meeting headings were changed (job 1070), so the open notes are read again.</summary>
+    [Parameter]
+    public EventCallback OnHeadingsChanged { get; set; }
 
     /// <summary>The line about how this copy updates: the text and its theme class.</summary>
     internal static (string Text, string Css) UpdateModeLine(
@@ -796,6 +1043,7 @@
     protected override void OnDisposing()
     {
         typedDevOpsToken = string.Empty;
+        typedAiKey = string.Empty;
         typed = string.Empty;
         if (updates is not null)
         {
@@ -824,9 +1072,11 @@
     protected override Task OnInitializedAsync()
     {
         // Not awaited here, so the other sections show while a Keychain prompt holds the licence read (or, job 992,
-        // the Azure DevOps token's).
+        // the Azure DevOps token's, or, job 1087, the Claude API key's).
         _ = LoadPro();
         _ = LoadDevOpsSetting();
+        _ = LoadAiSetting();
+        _ = FollowAiTest();
         return Load();
     }
 
@@ -862,6 +1112,7 @@
         await Load();
         await LoadPro();
         await LoadDevOpsSetting();
+        await LoadAiSetting();
         StateHasChanged();
     }
 
@@ -1016,6 +1267,355 @@
         await LoadDevOpsSetting();
     }
 
+    // Job 1087: only the newest request's result is shown; the read changes nothing and never throws.
+    private async Task LoadAiSetting()
+    {
+        int mine = ++aiRequest;
+        AiSettingView now = await State.AiSettings();
+        if (mine == aiRequest && !Disposed)
+        {
+            aiSetting = now;
+            StateHasChanged();
+        }
+    }
+
+    // A test request sent before Settings was closed and opened again: waits for its end like the panel that sent it,
+    // which also shows how it ended.
+    private async Task FollowAiTest()
+    {
+        if (State.AiTest is not { IsCompleted: false } running)
+        {
+            return;
+        }
+
+        aiSending = true;
+        await running;
+        aiSending = false;
+        if (!Disposed)
+        {
+            StateHasChanged();
+            await LoadAiSetting();
+        }
+    }
+
+    private static string AiKeyStateText(AiKeyState key) => key switch
+    {
+        AiKeyState.Stored => AiKeyStoredText,
+        AiKeyState.NoKeyStore => DesktopText.AiNoKeyStoreText,
+        AiKeyState.Unreadable => DesktopText.AiKeyUnreadableText,
+        _ => AiNoKeyStoredText,
+    };
+
+    // The AI checkbox: stores the new value, then shows what is stored (the old value when the save failed).
+    private async Task ToggleAi(ChangeEventArgs e)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        bool on = e.Value is bool value ? value : string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetAi(on);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        aiKey++;
+        await AiDone(result);
+    }
+
+    private async Task ChooseAiModel(AiModel model)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetAiModel(model);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await AiDone(result);
+    }
+
+    // What is left of the month's budget, or why a request would be refused; empty when settings.json can't be read,
+    // which has its own line.
+    private static (string Text, bool Ok) AiMonthLine(AiSettingView shown)
+    {
+        if (shown.Costs is not { } costs || shown.Month is not { } month)
+        {
+            return (string.Empty, true);
+        }
+
+        if (costs.Budget is not { } budget)
+        {
+            return (DesktopText.AiCostProblemText(AiRefusal.BudgetInvalid, null), false);
+        }
+
+        if (costs.Prices is null)
+        {
+            return (DesktopText.AiCostProblemText(AiRefusal.PriceInvalid, null), false);
+        }
+
+        return month.Problem is { } problem
+            ? (DesktopText.AiCostProblemText(problem, month.Detail), false)
+            : (DesktopText.AiMonthText(budget - month.Spent, budget), true);
+    }
+
+    // An amount as it can be typed again; empty for one that is not valid.
+    private static string AmountText(decimal? amount) =>
+        amount?.ToString("0.00##", CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private string AiPriceShown(AiSettingView shown, int field) =>
+        typedAiPrices[field] ?? AmountText(shown.Costs?.Amounts[field]);
+
+    // The filled-in price of a field, so it can be typed back after a change.
+    private static string AiPriceHint(int field)
+    {
+        AiPrice row = AiPriceList.Defaults[field / 2];
+        return "Filled-in price: " + AmountText(field % 2 == 0 ? row.Input : row.Output);
+    }
+
+    // After a save that stored nothing, marks each field whose text is no price.
+    private string? AiPriceInvalid(AiSettingView shown, int field) =>
+        aiPricesNotSaved && DesktopActions.ParseAiPrice(AiPriceShown(shown, field)) is null ? "true" : null;
+
+    private void AiBudgetTyped(ChangeEventArgs e)
+    {
+        typedAiBudget = e.Value?.ToString() ?? string.Empty;
+        ShowAiResult(string.Empty, string.Empty);
+    }
+
+    private void AiPriceTyped(int field, ChangeEventArgs e)
+    {
+        typedAiPrices[field] = e.Value?.ToString() ?? string.Empty;
+        ShowAiResult(string.Empty, string.Empty);
+    }
+
+    // Enter in the budget field or Save budget. A refused amount stays in the field.
+    private async Task SubmitAiBudget(KeyboardEventArgs? pressed)
+    {
+        if ((pressed is not null && pressed.Key != "Enter") || busy || aiSetting is not { } shown)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetAiBudget(typedAiBudget ?? AmountText(shown.Costs?.Budget));
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            typedAiBudget = null;
+            aiCostFieldKey++;
+        }
+
+        await AiDone(result);
+    }
+
+    // Enter in a price field or Save prices: all fields as shown, typed or stored.
+    private async Task SubmitAiPrices(KeyboardEventArgs? pressed)
+    {
+        if ((pressed is not null && pressed.Key != "Enter") || busy || aiSetting is not { } shown)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetAiPrices([.. typedAiPrices.Select((_, field) => AiPriceShown(shown, field))]);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        aiPricesNotSaved = result.Kind != ActionKind.Done;
+        if (result.Kind == ActionKind.Done)
+        {
+            typedAiPrices = new string?[typedAiPrices.Length];
+            aiCostFieldKey++;
+        }
+
+        await AiDone(result);
+    }
+
+    private void AiKeyTyped(ChangeEventArgs e)
+    {
+        typedAiKey = e.Value?.ToString() ?? string.Empty;
+        ShowAiResult(string.Empty, string.Empty);
+    }
+
+    // Enter in the key field or Save key. The typed key is dropped and the field rebuilt once it is stored.
+    private async Task SubmitAiKey(KeyboardEventArgs? pressed)
+    {
+        if ((pressed is not null && pressed.Key != "Enter") || busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SaveAiKey(typedAiKey);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            typedAiKey = string.Empty;
+            aiKeyFieldKey++;
+        }
+
+        await AiDone(result);
+    }
+
+    private void AskRemoveAiKey()
+    {
+        if (!busy)
+        {
+            ShowAiResult(string.Empty, string.Empty);
+            removingAiKey = true;
+        }
+    }
+
+    private async Task RemoveAiKeyConfirmed(Confirmation confirmed)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.RemoveAiKey(confirmed);
+        }
+        finally
+        {
+            busy = false;
+            removingAiKey = false;
+        }
+
+        await AiDone(result);
+    }
+
+    // Send test request: prepares the request and asks about it, or shows why it can't be sent. Sends nothing.
+    private async Task AskAiTest()
+    {
+        if (busy || aiPreparing || aiSending || aiAsked is not null)
+        {
+            return;
+        }
+
+        ShowAiResult(string.Empty, string.Empty);
+        aiPreparing = true;
+        AiPrepared prepared;
+        try
+        {
+            prepared = await State.PrepareAi(AiRequest.WithoutNotes(AiTestFeature, AiTestRequestText, AiTestReplyTokens));
+        }
+        finally
+        {
+            aiPreparing = false;
+        }
+
+        if (Disposed)
+        {
+            return;
+        }
+
+        if (prepared.Refusal is { } refusal)
+        {
+            ShowAiResult(DesktopText.AiRefusalText(refusal, prepared.Detail), "red");
+            return;
+        }
+
+        aiAsked = prepared.Preview is { } preview ? new AskedAiRequest(preview) : null;
+    }
+
+    // The dialog's Send. The panel stays usable while the request runs (it doesn't set busy). The result goes
+    // to the window's status bar, so it shows also when Settings was closed meanwhile.
+    private async Task AiTestConfirmed(Confirmation confirmed)
+    {
+        if (aiAsked is not { } asked || aiSending)
+        {
+            return;
+        }
+
+        aiAsked = null;
+        aiSending = true;
+        TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        State.AiTest = ended.Task;
+        AiResult result;
+        try
+        {
+            result = await Actions.SendAiRequest(confirmed, asked.Preview);
+        }
+        finally
+        {
+            aiSending = false;
+            ended.SetResult();
+        }
+
+        if (result.Refusal is { } refusal)
+        {
+            ShowAiResult(DesktopText.AiRefusalText(refusal, result.Detail), "red");
+        }
+        else if (result.Reply?.Failure is { } failure)
+        {
+            ShowAiResult(DesktopText.AiFailureText(failure), "red");
+        }
+        else
+        {
+            ShowAiResult(AiTestDoneText, "accent");
+        }
+
+        if (!Disposed)
+        {
+            await LoadAiSetting();
+        }
+    }
+
+    private async Task AiDone(ActionResult result)
+    {
+        ShowAiResult(result.Text, result.Kind != ActionKind.Done ? "red"
+            : result.Reason == ActionReason.Unchanged ? "grey" : "accent");
+        await LoadAiSetting();
+    }
+
+    private void ShowAiResult(string text, string css)
+    {
+        aiResultId = Bar.Update(aiResultId, DesktopText.OneLine(text), css);
+    }
+
     // Only the newest request's result is shown; the read changes nothing and never throws.
     private async Task LoadPro()
     {
@@ -1150,6 +1750,7 @@
         ScreenshotFolderView screenshotsNow = await State.ScreenshotFolderSetting();
         RepositoryFoldersView repositoriesNow = await State.RepositoryFolders();
         GraphsView graphsNow = await State.GraphList();
+        BackupView backupNow = await State.BackupSetting();
         SensitiveKeyView keyNow = await State.SensitiveKey();
         KeyBindingMap keyBindingsNow = await State.KeyBindingSetting();
         if (mine == request)
@@ -1158,6 +1759,7 @@
             screenshots = screenshotsNow;
             repositories = repositoriesNow;
             graphList = graphsNow;
+            backup = backupNow;
             link = linkNow;
             outlook = outlookNow;
             fetchTitles = fetchTitlesNow;
@@ -1725,6 +2327,77 @@
         await Load();
     }
 
+    // Check headings (job 1070): counts what would change and asks; writes nothing itself.
+    private async Task CheckHeadings()
+    {
+        if (busy || headingsQuestion is not null)
+        {
+            return;
+        }
+
+        busy = true;
+        ShowHeadings(null, "accent", []);
+        try
+        {
+            if (HeadingsGuard is not null && await HeadingsGuard() is { } held)
+            {
+                ShowHeadings(held, "red", []);
+                return;
+            }
+
+            MeetingHeadingsPreview preview = await Actions.PreviewMeetingHeadings();
+            headingNotes = preview.Notes;
+            headingsQuestion = preview.Question;
+            if (preview.Question is null)
+            {
+                ShowHeadings(preview.Result.Text, preview.Result.Kind == ActionKind.Done ? "accent" : "red", preview.Skipped);
+            }
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // The dialog's Change: saves the open notes again, then changes the notes the check counted.
+    private async Task HeadingsConfirmed(Confirmation confirmed)
+    {
+        if (busy || headingsQuestion is null)
+        {
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            if (HeadingsGuard is not null && await HeadingsGuard() is { } held)
+            {
+                ShowHeadings(held, "red", []);
+                return;
+            }
+
+            MeetingHeadingsChange change = await Actions.ChangeMeetingHeadings(headingNotes, confirmed);
+            string css = change.Result.Kind != ActionKind.Done ? "red"
+                : change.Result.Text == DesktopActions.NoHeadingChangedText ? "grey"
+                : "accent";
+            ShowHeadings(change.Result.Text, css, change.Skipped);
+            await OnHeadingsChanged.InvokeAsync();
+        }
+        finally
+        {
+            busy = false;
+            headingsQuestion = null;
+            headingNotes = [];
+        }
+    }
+
+    private void ShowHeadings(string? text, string css, IReadOnlyList<string> skipped)
+    {
+        headingsText = text is null ? null : DesktopText.OneLine(text);
+        headingsClass = css;
+        headingsSkipped = skipped;
+    }
+
     // The Teams calls checkbox (job 986): stores the new value, then shows what is stored (the old one after a failure).
     private async Task ToggleCallNotify(ChangeEventArgs e)
     {
@@ -1915,6 +2588,179 @@
         {
             chosenGraphFolder = folder;
             graphResultId = Bar.Update(graphResultId, string.Empty, string.Empty);
+        }
+    }
+
+    private string LastBackupText(DateTime? lastUtc) =>
+        lastUtc is DateTime utc
+            ? "Last backup: " + TimeZoneInfo.ConvertTimeFromUtc(utc, State.Zone).ToString(TimeFormat, CultureInfo.InvariantCulture)
+            : BackupNoneText;
+
+    // Back up now (job 1079): asks for the folder when none is remembered (cancelled: nothing happens) and remembers it,
+    // saves the open notes, then writes the ZIP. A broken setting is not asked about: the action says so.
+    private async Task BackUpGraph()
+    {
+        if (busy || backup is null)
+        {
+            return;
+        }
+
+        string? picked = null;
+        if (!backup.Unreadable && backup.Folder is null)
+        {
+            picked = PickBackupFolder();
+            if (picked is null)
+            {
+                return;
+            }
+        }
+
+        busy = true;
+        backingUp = true;
+        ShowBackup(string.Empty, string.Empty);
+        try
+        {
+            if (picked is not null)
+            {
+                ActionResult remembered = await Actions.SetBackupFolder(picked);
+                if (remembered.Kind != ActionKind.Done)
+                {
+                    ShowBackup(remembered.Text, "red");
+                    return;
+                }
+
+                // The section shows the remembered folder while the first backup still runs.
+                backup = await State.BackupSetting();
+                StateHasChanged();
+            }
+
+            if (BackupGuard is not null && await BackupGuard() is { } held)
+            {
+                ShowBackup(held, "red");
+                return;
+            }
+
+            ActionResult result = await Actions.BackUpNow();
+            ShowBackup(result.Text, result.Kind == ActionKind.Done ? "accent" : "red");
+        }
+        finally
+        {
+            backingUp = false;
+            await Load();
+            busy = false;
+        }
+    }
+
+    // Change folder: only remembers another folder; cancelled: nothing happens.
+    private async Task ChangeBackupFolder()
+    {
+        if (busy || PickBackupFolder() is not { } folder)
+        {
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            ActionResult result = await Actions.SetBackupFolder(folder);
+            ShowBackup(result.Text, result.Kind == ActionKind.Done ? "accent" : "red");
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await Load();
+    }
+
+    private string? PickBackupFolder() =>
+        Services.GetService(typeof(IFileDialog)) is IFileDialog dialog ? dialog.OpenBackupFolder() : null;
+
+    private void ShowBackup(string text, string css)
+    {
+        backupText = DesktopText.OneLine(text);
+        backupCss = css;
+        backupResultId = Bar.Update(backupResultId, backupText, css);
+    }
+
+    // Restore from backup (job 1088): asks for the ZIP and the empty folder (either cancelled: nothing happens), checks
+    // both and opens the dialog. The check holds no other action up.
+    private async Task ChooseRestore()
+    {
+        if (busy || restore is not null || Services.GetService(typeof(IFileDialog)) is not IFileDialog dialog
+            || dialog.OpenBackupFile() is not { } zip || dialog.OpenRestoreFolder() is not { } folder)
+        {
+            return;
+        }
+
+        busy = true;
+        checkingBackup = true;
+        ShowBackup(string.Empty, string.Empty);
+        RestorePreview preview;
+        try
+        {
+            preview = await Actions.CheckBackup(zip, folder);
+        }
+        finally
+        {
+            checkingBackup = false;
+            busy = false;
+        }
+
+        // Both lines reach the status bar when the user has left Settings meanwhile; the dialog can't show then.
+        if (preview.Check is null)
+        {
+            ShowBackup(preview.Result.Text, "red");
+            return;
+        }
+
+        if (Disposed)
+        {
+            ShowBackup(RestoreLeftText, "grey");
+            return;
+        }
+
+        restore = preview;
+        restoreName = preview.GraphName;
+        restoreError = string.Empty;
+    }
+
+    private void RestoreNameTyped(string name) => restoreName = name;
+
+    // Restore or Restore the rest: a refused name keeps the dialog open with its text; anything else closes it.
+    private async Task RestoreConfirmed(Confirmation confirmed)
+    {
+        if (busy || restore?.Check is not { } check)
+        {
+            return;
+        }
+
+        busy = true;
+        restoreError = string.Empty;
+        try
+        {
+            RestoreReport report = await Actions.RestoreGraph(check, restoreName, confirmed);
+            if (report.CanRetry)
+            {
+                restoreError = report.Result.Text;
+                return;
+            }
+
+            restore = null;
+            ShowBackup(report.Result.Text, report.Result.Kind == ActionKind.Done ? "accent" : "red");
+            await Load();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void CancelRestore()
+    {
+        if (!busy)
+        {
+            restore = null;
         }
     }
 
@@ -2212,7 +3058,11 @@
             removing = false;
             removingPro = false;
             removingDevOpsToken = false;
+            removingAiKey = false;
+            aiAsked = null;
             deletingTheme = null;
+            headingsQuestion = null;
+            headingNotes = [];
         }
     }
 
@@ -2245,6 +3095,7 @@
         typed = string.Empty;
         typedKey = string.Empty;
         typedDevOpsToken = string.Empty;
+        typedAiKey = string.Empty;
         return OnClose.InvokeAsync();
     }
 

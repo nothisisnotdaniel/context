@@ -2768,8 +2768,8 @@ public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposabl
         Assert.Equal("- x\n  - y\n- \n", typed.Markdown);
     }
 
-    // AC-8: Backspace at a bullet's start joins its text to the bullet above, its children stay; at the first bullet
-    // nothing changes.
+    // AC-8: Backspace at a bullet's start joins its text to the bullet above, its children stay; at a first bullet
+    // that has text nothing changes.
     [Fact]
     public void Backspace_JoinsWithTheBulletAbove()
     {
@@ -2778,6 +2778,122 @@ public sealed class OutlineBundleTests : IClassFixture<EditorBundle>, IDisposabl
         KeyResult first = Keys("- ⟦a\n- b\n", "Backspace");
         Assert.Equal([true], first.Handled);
         Assert.Equal("- a\n- b\n", first.Markdown);
+    }
+
+    // 1072 AC-1, AC-6: Backspace at the start of a task bullet of any kind makes it a plain bullet with the same text, as
+    // one undo step; the caret stays at the start of the text.
+    [Theory]
+    [InlineData("LATER")]
+    [InlineData("NOW")]
+    [InlineData("DONE")]
+    [InlineData("GLATER")]
+    [InlineData("GNOW")]
+    [InlineData("GDONE")]
+    [InlineData("[>]")]
+    public void Backspace_OnTaskBullet_MakesItPlain(string keyword)
+    {
+        KeyResult first = Keys($"- {keyword} ⟦a\n", "Backspace");
+        Assert.Equal([true], first.Handled);
+        Assert.Equal("- a\n", first.Markdown);
+        Assert.Equal($"- {keyword} a\n", first.Undone);
+
+        KeyResult later = Keys($"- a\n- {keyword} ⟦b\n", "Backspace");
+        Assert.Equal([true], later.Handled);
+        Assert.Equal("- a\n- b\n", later.Markdown);
+        Assert.Equal($"- a\n- {keyword} b\n", later.Undone);
+
+        Assert.Equal("- a\n- xb\n", Keys($"- a\n- {keyword} ⟦b\n", "Backspace", "type:x").Markdown);
+    }
+
+    // 1072 AC-2, AC-3: the same on an empty task bullet (alone it leaves the empty note), with children, whose own
+    // checkboxes stay, and on a nested bullet, which keeps its level.
+    [Theory]
+    [InlineData("- a\n- LATER ⟦\n", "- a\n- \n")]
+    [InlineData("- LATER ⟦\n", "")]
+    [InlineData("- LATER ⟦a\n  - LATER c\n", "- a\n  - LATER c\n")]
+    [InlineData("- a\n  - LATER ⟦b\n", "- a\n  - b\n")]
+    public void Backspace_OnTaskBullet_KeepsChildrenAndLevel(string markdown, string expected)
+    {
+        KeyResult result = Keys(markdown, "Backspace");
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+        Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), result.Undone);
+    }
+
+    // 1072 AC-4: on a first plain bullet with text or children, and on an empty only bullet, Backspace is handled and
+    // changes nothing (a plain bullet below another one joins it, see Backspace_JoinsWithTheBulletAbove).
+    [Theory]
+    [InlineData("- ⟦a\n- b\n", "- a\n- b\n")]
+    [InlineData("- ⟦\n  - c\n- b\n", "- \n  - c\n- b\n")]
+    [InlineData("- ⟦\n", "")]
+    public void Backspace_OnFirstPlainBullet_ChangesNothing(string markdown, string expected)
+    {
+        KeyResult result = Keys(markdown, "Backspace");
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+    }
+
+    // 1072 AC-5, AC-6: Backspace removes an empty plain first bullet with a bullet after it, as one undo step, and the
+    // caret goes to the start of the next bullet, which keeps its checkbox and children.
+    [Theory]
+    [InlineData("- ⟦\n- b\n", "- b\n", "- xb\n")]
+    [InlineData("- ⟦\n- LATER b\n  - c\n", "- LATER b\n  - c\n", "- LATER xb\n  - c\n")]
+    [InlineData("- ⟦\n- \n- b\n", "- \n- b\n", "- x\n- b\n")]
+    public void Backspace_OnEmptyFirstBullet_RemovesIt(string markdown, string expected, string typed)
+    {
+        KeyResult result = Keys(markdown, "Backspace");
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+        Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), result.Undone);
+        Assert.Equal(typed, Keys(markdown, "Backspace", "type:x").Markdown);
+    }
+
+    // 1072 AC-6: two Backspaces in quick succession are two undo steps.
+    [Theory]
+    [InlineData("- a\n- LATER ⟦b\n", "- ab\n", "- a\n- b\n")]
+    [InlineData("- LATER ⟦\n- b\n", "- b\n", "- \n- b\n")]
+    public void Backspace_Twice_IsTwoUndoSteps(string markdown, string expected, string undone)
+    {
+        KeyResult result = Keys(markdown, "Backspace", "Backspace");
+        Assert.Equal([true, true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
+        Assert.Equal(undone, result.Undone);
+
+        KeyResult both = Keys(markdown, "Backspace", "Backspace", "Mod-z");
+        Assert.Equal(markdown.Replace("⟦", "", StringComparison.Ordinal), both.Undone);
+    }
+
+    // 1072 AC-7: a caret inside the text or in a code block is left to the editor's own Backspace, and a selection is
+    // deleted; the checkbox stays each time.
+    [Fact]
+    public void Backspace_ElsewhereInTaskBullet_KeepsTheCheckbox()
+    {
+        KeyResult inside = Keys("- LATER a⟦b\n", "Backspace");
+        Assert.Equal([false], inside.Handled);
+        Assert.Equal("- LATER ab\n", inside.Markdown);
+
+        KeyResult selection = Keys("- LATER ⟦a⟧b\n", "Backspace");
+        Assert.Equal([true], selection.Handled);
+        Assert.Equal("- LATER b\n", selection.Markdown);
+
+        KeyResult code = Keys("- LATER a\n\n  ```js\n  x⟦y\n  ```\n", "Backspace");
+        Assert.Equal([false], code.Handled);
+        Assert.Equal("- LATER a\n\n  ```js\n  xy\n  ```\n", code.Markdown);
+    }
+
+    // 1072 AC-8: prose notes keep their Backspace on a first and a later task item (results from before the job).
+    [Theory]
+    [InlineData("- LATER ⟦a\n- b\n", "a\n\n- b\n")]
+    [InlineData("- a\n- LATER ⟦b\n", "- a\n\n  b\n")]
+    public void Backspace_OnTaskItem_InProse_AsBefore(string markdown, string expected)
+    {
+        KeyResult result = ProseKeys(markdown, "Backspace");
+
+        Assert.Equal([true], result.Handled);
+        Assert.Equal(expected, result.Markdown);
     }
 
     // AC-9: Alt-Up / Alt-Down swap the bullet with its children; at the first / last sibling nothing changes; each move

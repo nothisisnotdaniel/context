@@ -58,7 +58,7 @@ be opened (`Can't read <name>.`), a save that would be bigger is refused, and a 
 changed on disk. New components are styled
 in `app.css`; `editor.css` holds only `.note-editor-body` and ProseMirror's own classes. `TagPanel` lists `DesktopState.NotesWithTag`. `CommandPalette` (default Ctrl/Cmd+K,
 see docs/key-bindings.md) ranks
-`/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/focus`, `/glossary`, `/import`, `/journal`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
+`/board`, `/briefing`, `/capture`, `/decisions`, `/done`, `/donelog`, `/export`, `/find`, `/focus`, `/glossary`, `/import`, `/journal`, `/meeting`, `/new`, `/open`, `/review`, `/save`, `/search`, `/settings`, `/share`, `/similar`, `/standup`, `/tags`, `/today`, `/todo`, `/triage`, `/undo` (no `/current` since job 216) with `CommandMatcher` (in Core; ties
 in Levenshtein score are ordered by `SwapDistance`, which counts an adjacent swap as one edit, so `/opne` runs `/open`).
 `QuickSwitcher` (default Ctrl/Cmd+P, see docs/key-bindings.md; job 364; `div.dialog.switcher` like the palette, opened by
 `Main.OpenSwitcher` under
@@ -75,7 +75,8 @@ default of Ctrl/Cmd+P (no Alt/Shift) on `globalThis`, so the web view never prin
 `Added: <text>`; a missing or bad unit or missing text is red `Type /todo every <weekday|day|month> <text>.`; a bad
 date stays red `Type /todo <yyyy-MM-dd|today|tomorrow> <text>.`. `/done <text>` picks among `Snapshot.Todos` with
 `TodoPicker.Pick` (blank: red `Type /done <text>.`; unreadable list: `TodosUnreadableText`; then the CLI's red
-texts) and opens `TodoPanel`'s `Mark this todo done? <text>` dialog; nothing is written before Confirm.
+texts) and marks that todo done at once, with the same status and Undo as a tick (job 1077). `/undo` (argument
+ignored) runs the open Undo offer (docs/desktop.md), or shows red `Nothing to undo.`.
 `/new <title> [--template <name>]` (job 165): the first whitespace-separated `--template` token (ignoring case)
 splits the trimmed title from the trimmed template name and calls `DesktopActions.CreateNoteFromTemplate(title,
 template)` (`NoteTemplates.Prepare` with the injected local clock, then `CreateWithText`; the Templates texts, no
@@ -114,7 +115,8 @@ breadcrumb, `MeetingTodosPanel`, subpages, `SourcesPanel` (so the source key, de
 rename/subpage/move field, `role=alert` lines and the decision-clash lines stay. `app.css` zeroes every column but the current region's and centres it at
 `72ch` + its padding; `[hidden]` rules for the strip, the sidebars and the status bar let the markup hide them.
 `StatusBarView` gets `Focus` and hides its footer unless the message is a recovery warning or red (its class, or a
-line's). The sidebar layout is never changed, so off again shows the same widths and collapsed states.
+line's), or an Undo offer or an undo's result is open (job 1077). The sidebar layout is never changed, so off again
+shows the same widths and collapsed states.
 Esc in the note editor ends it (`NoteEditor.OnEscape`, raised by an Escape keydown on `.note-editor`); the bundle
 stops an Escape it uses itself (see [desktop-editor.md](desktop-editor.md)), and the palette, switcher, dialogs, the
 More actions menu, the top bar's popovers and the rename/subpage/move fields handle their own Escape outside the
@@ -194,7 +196,8 @@ ordinary note todos).
 `Sensitive` for a top-level legacy note, all without writing; else it creates the missing `Meetings`
 (`# Meetings\n`) and `Meetings/<part>` (`# <part>\n`) through `Create`/`CreateChild` (existing ones in any case are
 reused, their spelling kept) and the note through `CreateChild` with the shown title of its name as heading, so in the
-page's spelling (a race counts as existing). An old note keeps its `# yyyy-MM-dd` heading. A sensitive
+page's spelling (a race counts as existing). An old note keeps its `# yyyy-MM-dd` heading until the user changes it
+(**Old headings** below). A sensitive
 top-level `Meetings` throws a plain `IOException` (the `Can't write <name>.` line). Existing legacy notes are
 never moved. **Carry-over** (job 245, `MeetingCarryOver.cs`): only when `Ensure` creates the note, it appends
 `MeetingCarryOver.Section` for the previous occurrence: `Previous(notes, meetingPage, date)` is the latest direct
@@ -222,6 +225,18 @@ note and the list is non-empty, `TopicsSection(topics)` before the carry-over: `
 job 957; plain `(from <note>)` for a name with `#` or a backtick), at most `MeetingCarryOver.MaxLines` (200), then a
 blank line and the italic paragraph `_… and <k> more._`; null or empty: today's bytes. `Today(calendar, feed, day)`
 gives the numbered list (`CurrentView` order: files plus feed).
+
+**Old headings** (job 1070, `MeetingHeadings.cs`): Settings > Meeting notes > `Check headings` changes them once;
+nothing runs by itself. `Scan(notes)` only reads: the notes `DayOf` accepts whose first ATX heading outside fences is
+exactly `# <their date>` (also below a BOM, blank or attribute lines), the number of notes with a link to one, and the
+notes it couldn't read. `ChangeHeadings(notes, scanned, history)` takes only scanned names, reads every note again and
+changes the heading to `# <shown title>` and the heading part of `[[<note>#<date>]]` and the note's own `[[#<date>]]`
+(alias and `.md` kept; links in code, and links that jump to another heading equal to the date, stay). Every save goes
+through `SaveIfUnchanged` with the history, and each changed line keeps its own line end. Order: links in other notes
+first, then each heading with the note's links to itself. When a link can't follow (a failed save, a change on disk, or
+a title that wouldn't read back, such as one with a backtick), its note is named and the linked note keeps its old
+heading, so a later run finds it again. A note that isn't valid in its encoding is named and left alone; sealed notes
+are never opened.
 
 ## Daily note
 

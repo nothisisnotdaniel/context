@@ -1,0 +1,49 @@
+@* Asks before one AI request (job 1087), for every AI feature: the feature, the model, the notes the text came from and
+   the whole text as it is sent. The text keeps its line breaks and scrolls in its own box, so the buttons stay in view.
+   It is a ConfirmDialog: focus starts on Cancel, Esc cancels, and the Confirmation it hands on is what
+   DesktopActions.SendAiRequest demands. *@
+
+<ConfirmDialog Question="@QuestionText" ConfirmLabel="Send" Busy="Busy" OnConfirm="OnConfirm" OnCancel="OnCancel">
+    <div class="ai-request">
+        <p class="ai-request-feature">Feature: @DesktopText.OneLine(Preview.Feature)</p>
+        <p class="ai-request-model">Model: @Preview.Model.Name (@Preview.Model.Id)</p>
+        @if (Preview.SourceNames.Count == 0)
+        {
+            <p class="ai-request-no-notes grey">@NoNotesText</p>
+        }
+        else
+        {
+            <p id="ai-request-notes-label" class="ai-request-label">Text from these notes:</p>
+            <ul class="ai-request-notes" tabindex="0" aria-labelledby="ai-request-notes-label">
+                @foreach (string name in Preview.SourceNames)
+                {
+                    <li>@DesktopText.OneLine(name)</li>
+                }
+            </ul>
+        }
+        <p id="ai-request-text-label" class="ai-request-label">This exact text is sent:</p>
+        <div class="ai-request-text" role="region" tabindex="0" aria-labelledby="ai-request-text-label">@Preview.Text</div>
+    </div>
+</ConfirmDialog>
+
+@code {
+    public const string QuestionText = "Send this request to Claude?";
+    public const string NoNotesText = "No text from your notes.";
+
+    /// <summary>What is asked about; its text is already clean (<see cref="AiText"/>).</summary>
+    [Parameter]
+    [EditorRequired]
+    public AskedAiRequest Request { get; set; } = null!;
+
+    /// <summary>While true both buttons are disabled and Esc does nothing.</summary>
+    [Parameter]
+    public bool Busy { get; set; }
+
+    [Parameter]
+    public EventCallback<Confirmation> OnConfirm { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private AiPreview Preview => Request.Preview;
+}

@@ -1,0 +1,1 @@
+Settings > Backup has a new button, Restore from backup: it unpacks a backup ZIP into a new, empty folder and adds that folder to your graphs. The open graph stays unchanged, and files that can't be restored are named first.

@@ -149,4 +149,55 @@ public sealed class DoneLogTests : IDisposable
     {
         Assert.Empty(DoneLog.Read(store));
     }
+
+    // 1077 AC-4: the last line goes with its newline; everything before it keeps its bytes.
+    [Theory]
+    [InlineData("# done\n- 2026-11-18 call Anna\n- 2026-11-19 call Anna\n", "# done\n- 2026-11-18 call Anna\n")]
+    [InlineData("# done\r\nmine\r\n- 2026-11-19 call Anna\n", "# done\r\nmine\r\n")]
+    [InlineData("# done\n- 2026-11-19 call Anna", "# done\n")]
+    [InlineData("- 2026-11-19 call Anna\n", "")]
+    public void RemoveLastLine_LastAndEqual_Removed(string text, string expected)
+    {
+        File.WriteAllText(DonePath, text);
+
+        Assert.True(DoneLog.RemoveLastLine(store, "- 2026-11-19 call Anna"));
+
+        Assert.Equal(expected, File.ReadAllText(DonePath));
+    }
+
+    // 1077 AC-4: not the last line, edited, only the end of a line, or an empty note: nothing is written.
+    [Theory]
+    [InlineData("# done\n- 2026-11-19 call Anna\n- 2026-11-19 other\n")]
+    [InlineData("# done\n- 2026-11-19 call Anna!\n")]
+    [InlineData("# done\nx- 2026-11-19 call Anna\n")]
+    [InlineData("# done\n- 2026-11-19 call Anna\n\n")]
+    [InlineData("")]
+    public void RemoveLastLine_OtherLastLine_Untouched(string text)
+    {
+        File.WriteAllText(DonePath, text);
+
+        Assert.False(DoneLog.RemoveLastLine(store, "- 2026-11-19 call Anna"));
+
+        Assert.Equal(text, File.ReadAllText(DonePath));
+    }
+
+    // 1077 AC-4: a missing done note removes nothing and isn't created.
+    [Fact]
+    public void RemoveLastLine_MissingNote_False()
+    {
+        Assert.False(DoneLog.RemoveLastLine(store, "- 2026-11-19 call Anna"));
+        Assert.False(File.Exists(DonePath));
+    }
+
+    // 1077 AC-4: a line added between the read and the save is kept: the retry sees another last line.
+    [Fact]
+    public void RemoveLastLine_ChangedBeforeSave_KeepsTheOtherLine()
+    {
+        File.WriteAllText(DonePath, "# done\n- 2026-11-19 call Anna\n");
+
+        Assert.False(DoneLog.RemoveLastLine(
+            store, "- 2026-11-19 call Anna", () => File.AppendAllText(DonePath, "- 2026-11-19 theirs\n")));
+
+        Assert.Equal("# done\n- 2026-11-19 call Anna\n- 2026-11-19 theirs\n", File.ReadAllText(DonePath));
+    }
 }

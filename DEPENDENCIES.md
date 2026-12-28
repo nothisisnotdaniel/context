@@ -19,6 +19,7 @@ Direct and transitive packages from every `packages.lock.json` (all targets and 
 | AngleSharp | 1.8.6 | MIT | test | [nuget.org](https://www.nuget.org/packages/AngleSharp/1.8.6/License) |
 | AngleSharp.Css | 1.2.0 | MIT | test | [nuget.org](https://www.nuget.org/packages/AngleSharp.Css/1.2.0/License) |
 | AngleSharp.Diffing | 1.1.1 | MIT | test | [nuget.org](https://www.nuget.org/packages/AngleSharp.Diffing/1.1.1/License) |
+| Anthropic | 13.25.0 | Apache-2.0 | runtime | [nuget.org](https://www.nuget.org/packages/Anthropic/13.25.0/License) |
 | bunit | 2.13.3 | MIT | test | [nuget.org](https://www.nuget.org/packages/bunit/2.13.3/License) |
 | Jint | 4.17.0 | BSD-2-Clause | test | [nuget.org](https://www.nuget.org/packages/Jint/4.17.0/License) |
 | Microsoft.AspNetCore.Authorization | 9.0.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.AspNetCore.Authorization/9.0.1/License) |
@@ -40,6 +41,7 @@ Direct and transitive packages from every `packages.lock.json` (all targets and 
 | Microsoft.CodeCoverage | 17.14.1 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.CodeCoverage/17.14.1/License) |
 | Microsoft.Data.Sqlite | 10.0.14 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Data.Sqlite/10.0.14/License) |
 | Microsoft.Data.Sqlite.Core | 10.0.14 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Data.Sqlite.Core/10.0.14/License) |
+| Microsoft.Extensions.AI.Abstractions | 10.5.1 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.AI.Abstractions/10.5.1/License) |
 | Microsoft.Extensions.AI.Abstractions | 10.11.0 | MIT | runtime | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.AI.Abstractions/10.11.0/License) |
 | Microsoft.Extensions.Caching.Abstractions | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Caching.Abstractions/10.0.13/License) |
 | Microsoft.Extensions.Caching.Memory | 10.0.13 | MIT | test | [nuget.org](https://www.nuget.org/packages/Microsoft.Extensions.Caching.Memory/10.0.13/License) |

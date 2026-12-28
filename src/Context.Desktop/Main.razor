@@ -46,6 +46,10 @@
                 {
                     <OnThisDayBanner OnOpen="OpenFromOnThisDay" OnMore="ShowOnThisDay" OnClose="CloseOnThisDayBanner" />
                 }
+                @if (!thinAnswered)
+                {
+                    <HistoryThinBanner Busy="@(running || thinPreview is not null)" OnPreview="AskThinHistory" OnNotNow="DeclineThinning" />
+                }
                 @if (State.DecisionNumbersRanOut)
                 {
                     <p class="red decision-notice" role="alert">@DesktopActions.DecisionNumbersRanOutText</p>
@@ -92,11 +96,11 @@
                 }
                 @if (page == Page.Settings)
                 {
-                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" />
+                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" HeadingsGuard="HeadingsHeld" OnHeadingsChanged="HeadingsChanged" BackupGuard="HeadingsHeld" />
                 }
                 @if (page == Page.Appointment && appointmentShown is { } shownAppointment)
                 {
-                    <AppointmentPanel Title="@shownAppointment.Title" Day="@shownAppointment.Day" OnOpen="RequestOpen" OnPerson="OpenMention" OnCreate="CreateAppointmentNote" OnCreated="AppointmentNoteCreated" OnClose="CloseAppointment" />
+                    <AppointmentPanel Title="@shownAppointment.Title" Day="@shownAppointment.Day" OnOpen="RequestOpen" OnPerson="OpenMention" OnCreate="CreateAppointmentNote" OnCreated="AppointmentNoteCreated" OnTicked="FocusLayout" OnClose="CloseAppointment" />
                 }
                 @if (page != Page.Journal && reviewShown)
                 {
@@ -112,7 +116,7 @@
                 }
                 @if (page == Page.Todos)
                 {
-                    <AllTodosPanel OnOpen="RequestOpen" OnMeeting="OpenAppointment" OnPerson="OpenMention" OnClose="CloseTodos" />
+                    <AllTodosPanel OnOpen="RequestOpen" OnMeeting="OpenAppointment" OnPerson="OpenMention" OnTicked="FocusLayout" OnShowLine="OpenClosedTask" OnClose="CloseTodos" />
                 }
                 @if (page == Page.Tags)
                 {
@@ -197,7 +201,7 @@
                             {
                                 @* A meeting note's tied todos (job 287); the panel shows nothing unless one of the day's
                                    appointments has this note. *@
-                                <MeetingTodosPanel @key="name" Day="meetingDay" NoteName="@name" />
+                                <MeetingTodosPanel @key="name" Day="meetingDay" NoteName="@name" OnTicked="FocusLayout" />
                             }
                         </text>;
                         RenderFragment below = @<text>
@@ -227,7 +231,8 @@
                             }
                             @if (!focused && historyShown)
                             {
-                                <HistoryPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnRestore="AskRestore" OnClose="CloseHistory" />
+                                <HistoryPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnRestore="AskRestore"
+                                              OnProtect="ProtectVersion" OnUnprotect="UnprotectVersion" OnThin="AskThinHistory" OnClose="CloseHistory" />
                             }
                             @if (!focused && People.PersonOf(name) is { } person)
                             {
@@ -336,7 +341,7 @@
                     {
                         <OutlinePanel Headings="outline" OnJump="JumpToOutline" />
                     }
-                    <TodoPanel @ref="todoPanel" OnPerson="OpenMention" OnOpen="RequestOpen" />
+                    <TodoPanel OnPerson="OpenMention" OnOpen="RequestOpen" OnTicked="FocusLayout" OnShowLine="OpenClosedTask" />
                     <LastClosedPanel OnOpen="OpenClosedTask" />
                     <ToReviewPanel Guard="ReviewHeld" OnReviewed="Reviewed" OnOpen="RequestOpen" />
                 </div>
@@ -366,12 +371,12 @@
         }
         @if (marking && openName is { } sealing)
         {
-            <ConfirmDialog Question="@($"Mark {DesktopText.OneLine(sealing)} sensitive? It will open only in this app, with this machine's key or the recovery file.")"
+            <ConfirmDialog Question="@($"Mark {DesktopText.OneLine(sealing)} sensitive? It will open only in this app, with this machine's key or the recovery file. Protected versions stay protected but lose their names.")"
                            ConfirmLabel="Mark sensitive" Busy="running" OnConfirm="MarkConfirmed" OnCancel="CancelSensitive" />
         }
         @if (unsealing && openName is { } plain)
         {
-            <ConfirmDialog Question="@($"Make {DesktopText.OneLine(plain)} plain? It will be stored as readable text again. Its history will be removed.")"
+            <ConfirmDialog Question="@($"Make {DesktopText.OneLine(plain)} plain? It will be stored as readable text again. Its history, protected versions included, will be removed.")"
                            ConfirmLabel="Make plain" Busy="running" OnConfirm="MakePlainConfirmed" OnCancel="CancelSensitive" />
         }
         @if (sharing && openName is { } shared)
@@ -382,6 +387,35 @@
         {
             <ConfirmDialog Question="@($"Restore {DesktopText.OneLine(restored)} to the version from {HistoryPanel.TimeText(version.SavedUtc, State.Zone)}? The current text is kept as a version.")"
                            ConfirmLabel="Restore" Busy="running" OnConfirm="RestoreConfirmed" OnCancel="CancelRestore" />
+        }
+        @if (thinPreview is { } thinning)
+        {
+            <ConfirmDialog @key="thinPreview" Question="@ThinQuestion(thinning)" ConfirmLabel="Thin out"
+                           Busy="running" OnConfirm="ThinConfirmed" OnCancel="CancelThin">
+                <div class="history-thin-details">
+                    @if (thinChanged)
+                    {
+                        <p class="red history-thin-changed" role="alert">@DesktopActions.ThinCountsChangedText</p>
+                    }
+                    <p>@ThinRuleText</p>
+                    <p>Protected versions stay. Removed versions can't be brought back.</p>
+                    @if (thinning.Notes.Count == 0)
+                    {
+                        <p class="grey history-thin-nothing">Nothing would go now.</p>
+                    }
+                    else
+                    {
+                        <ul class="history-thin-notes" tabindex="0" aria-label="Versions to remove per note">
+                            @foreach (HistoryThinNote note in thinning.Notes)
+                            {
+                                string noteName = DesktopText.OneLine(note.Name);
+                                <li><span class="name cut" title="@noteName">@noteName</span>@if (note.Sensitive)
+                                    {<span class="grey">sensitive</span>}<span class="count grey">@DesktopActions.VersionCountText(note.Count)</span></li>
+                            }
+                        </ul>
+                    }
+                </div>
+            </ConfirmDialog>
         }
         @if (cleaning is { } cleanup && openName is { } cleaned)
         {
@@ -423,7 +457,7 @@ else
 {
     <p class="grey loading" role="status">Loading…</p>
 }
-<StatusBarView Focus="@Focused" />
+<StatusBarView Focus="@Focused" OnUndo="Undo" OnButtonGone="FocusLayout" />
 
 @code {
     private string? openName;
@@ -568,6 +602,17 @@ else
     private bool unsealing;
     private bool sharing;
     private bool historyShown;
+
+    // Job 1092: the preview of thinning out versions by age while its dialog is open, whether its counts replaced the ones
+    // shown before, and whether the question was answered in this window (its banner goes).
+    private HistoryThinPreview? thinPreview;
+    private bool thinChanged;
+    private bool thinAnswered;
+
+    private const string ThinRuleText = "All versions of the last 7 days stay, one per day for 3 months and one per week "
+        + "before that. If a note still has more than 50 versions or 25 MB, the last 7 days go down to one per day first, "
+        + "then the daily versions to one per week, then the oldest go. From then on this happens by itself for a note each "
+        + "time it gets a new version.";
     private (string Id, DateTime SavedUtc)? restoring;
 
     // Job 970: the open note's text the escape cleanup previewed and the bundle's answer for it, while its dialog is
@@ -582,7 +627,6 @@ else
     private const string EscapesUncheckedText = "Can't check this note for old escapes.";
     private NotesPanel? notesPanel;
     private SourcesPanel? sourcesPanel;
-    private TodoPanel? todoPanel;
     private bool subpaging;
     private string subpageText = string.Empty;
     private ElementReference subpageField;
@@ -871,7 +915,7 @@ else
         bool shown = openName is not null || page != Page.None || reviewShown || tagShown is not null
             || findShown is not null || searchShown is not null || decisionsShown is not null || similarShown || paletteOpen || switcherOpen
             || discarding || renaming || subpaging || moving || deleting || renameAsk is not null || marking
-            || unsealing || sharing || restoring is not null || running;
+            || unsealing || sharing || restoring is not null || thinPreview is not null || running;
         if (shown)
         {
             return false;
@@ -918,6 +962,7 @@ else
         }
 
         bool busy = ChangelogOpen || discarding || renaming || subpaging || moving || deleting || marking || unsealing || sharing || running
+            || thinPreview is not null
             || (editor is not null && openName is not null && await editor.IsDirtyAsync());
         if (busy)
         {
@@ -1017,7 +1062,7 @@ else
         FocusKey(e);
         await SearchKey(e);
         if (!sourceKey || Focused || openName is null || page != Page.None || discarding || deleting || marking || unsealing || sharing
-            || renameAsk is not null || restoring is not null || paletteOpen || switcherOpen || running
+            || renameAsk is not null || restoring is not null || thinPreview is not null || paletteOpen || switcherOpen || running
             || sourcesPanel is not { } panel || panel.Opening)
         {
             return;
@@ -1788,10 +1833,10 @@ else
         + (Narrow ? " narrow" : string.Empty);
 
     // Job 659: focus mode, for this session only (nothing is written, a restart starts without it): the icon strip,
-    // both sidebars, the panels around the editor and the status bar (unless it shows a red line or a recovery
-    // warning) are hidden and the editor is centred. It needs a shown note: once a page shows or the note closes it
-    // ends (OnAfterRenderAsync), so closing that page never brings it back; opening another note keeps it. The
-    // sidebar layout is never touched.
+    // both sidebars, the panels around the editor and the status bar (unless it shows a red line, a recovery warning,
+    // an Undo offer or an undo's result) are hidden and the editor is centred. It needs a shown note: once a page shows
+    // or the note closes it ends (OnAfterRenderAsync), so closing that page never brings it back; opening another note
+    // keeps it. The sidebar layout is never touched.
     private bool focusMode;
 
     internal const string FocusNeedsNoteText = "Open a note to use focus mode.";
@@ -1854,7 +1899,7 @@ else
     {
         if (!keyBindings.Matches(KeyAction.Search, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
             || paletteOpen || switcherOpen || discarding || deleting || renameAsk is not null || marking || unsealing
-            || sharing || restoring is not null || running || topBar is null)
+            || sharing || restoring is not null || thinPreview is not null || running || topBar is null)
         {
             return;
         }
@@ -2263,7 +2308,8 @@ else
     // A decision reference clicked in the editor, or a decision in the log (jobs 343 and 349; the token as written in the owner): opens its note at the decision.
     private Task OpenDecision((string Name, string Decision) target) => RequestOpen(target.Name, null, target.Decision);
 
-    // Job 683: a last closed task clicked in the sidebar: opens its note (or the done log) at its line.
+    // Job 683: a last closed task clicked in the sidebar: opens its note (or the done log) at its line. Job 1089: also
+    // "Show in note" in a note todo's details.
     private Task OpenClosedTask((string Note, int Line) target) => RequestOpen(target.Note, null, null, line: target.Line);
 
     // Opens the note called name (null: no note) at heading (null: at the top), asking first when the open
@@ -3291,7 +3337,26 @@ else
 
                 break;
             case "/done":
-                PickDone(rest);
+                // Marks the picked todo done at once (job 1077), with the status bar's Undo like a ticked checkbox.
+                if (PickDone(rest) is { } picked)
+                {
+                    TodoPanel.ShowDone(Bar, await Actions.CompleteTodo(picked));
+                }
+
+                focusLayout = true;
+                break;
+            case "/undo":
+                // The argument is ignored.
+                if (!undoing && Bar.Offer is null)
+                {
+                    ShowStatus(NothingToUndoText, "red");
+                }
+                else
+                {
+                    await Undo();
+                }
+
+                focusLayout = true;
                 break;
             case "/todo":
                 if (!TodoCommand.TryParse(rest, Snapshot?.Today ?? default, out TodoCommand? todo, out string todoUsage) || todo is null)
@@ -3323,37 +3388,103 @@ else
         }
     }
 
-    // /done <text>: picks the open todo by its text like context todo done and asks the todo panel's dialog to
-    // confirm; nothing is written until the user confirms there.
-    private void PickDone(string query)
+    internal const string NothingToUndoText = "Nothing to undo.";
+
+    // True while an undo runs, so a second press does nothing.
+    private bool undoing;
+
+    // The status bar's Undo button and /undo (job 1077): takes the offered Done back. A refusal ends the offer, since
+    // a retry can't succeed; after a busy or failed write Undo stays for the rest of its pause.
+    private async Task Undo()
+    {
+        if (undoing || Bar.Offer is not { } offer)
+        {
+            return;
+        }
+
+        undoing = true;
+        try
+        {
+            ActionResult result = await Actions.UndoDone(offer.Undo);
+            if (result.Kind == ActionKind.Done)
+            {
+                Bar.ShowUndone(offer.Id, UndoneLine(result), "accent");
+            }
+            else
+            {
+                if (result.Kind == ActionKind.Refused && result.Reason != ActionReason.Busy)
+                {
+                    Bar.EndOffer(offer.Id);
+                }
+
+                ShowStatus(result.Text, "red");
+            }
+        }
+        finally
+        {
+            undoing = false;
+            // The pressed button is gone, unless the offer stayed for a retry.
+            focusLayout |= Bar.Offer?.Id != offer.Id;
+        }
+    }
+
+    // The todo's text is cut to this when a sentence follows it, so the one-line status bar still shows the sentence.
+    private const int UndoneTextLength = 40;
+
+    // Reopened: <text>, plus one sentence for each part of the Done that stayed.
+    private static string UndoneLine(ActionResult result)
+    {
+        string text = DesktopText.OneLine(result.Text);
+        if (!result.NextTodoStayed && !result.DoneLogLineStayed)
+        {
+            return $"Reopened: {text}";
+        }
+
+        if (text.Length > UndoneTextLength)
+        {
+            // Never inside a surrogate pair.
+            int end = UndoneTextLength - 1;
+            text = text[..(char.IsHighSurrogate(text[end - 1]) ? end - 1 : end)] + "…";
+        }
+
+        return $"Reopened: {text}." + (result.NextTodoStayed ? " The next todo changed, so it stayed." : string.Empty)
+            + (result.DoneLogLineStayed ? " The done log line stayed." : string.Empty);
+    }
+
+    // A ticked row or the Undo button that had the focus is gone: the layout takes it, so the palette key works at
+    // once.
+    private void FocusLayout() => focusLayout = true;
+
+    // /done <text>: picks the open todo by its text like context todo done; null, with the reason in the status bar,
+    // when no single one matches.
+    private TodoItem? PickDone(string query)
     {
         if (query.Length == 0)
         {
             ShowStatus("Type /done <text>.", "red");
-            return;
+            return null;
         }
 
         if (Snapshot is not { } snapshot || snapshot.TodosUnreadable)
         {
             ShowStatus(DesktopActions.TodosUnreadableText, "red");
-            return;
+            return null;
         }
 
         if (snapshot.Todos.Count == 0)
         {
             ShowStatus(TodoPicker.NoTodosText, "red");
-            return;
+            return null;
         }
 
         TodoPick pick = TodoPicker.Pick(snapshot.Todos, query);
         if (pick.Todo is not { } todo)
         {
             ShowStatus(TodoPicker.NoPickText(pick, DesktopText.OneLine(query)), "red");
-            return;
+            return null;
         }
 
-        ShowStatus(string.Empty, string.Empty);
-        todoPanel?.AskDone(todo);
+        return todo;
     }
 
     // True when the note in the editor is the plain inbox note, the one a capture appends to.
@@ -3595,6 +3726,32 @@ else
         {
             await editor.ReloadAsync();
         }
+    }
+
+    // Before the meeting headings are checked and before they change (job 1070), and before a backup (job 1079): saves
+    // the unsaved text of both panes; the first note whose save failed holds the action back.
+    private async Task<string?> HeadingsHeld()
+    {
+        if (await KeptUnsaved())
+        {
+            return $"Save {openName} first.";
+        }
+
+        return otherName is not null && otherEditor is { } other && !await other.SaveFirstAsync()
+            ? $"Save {otherName} first."
+            : null;
+    }
+
+    // After the meeting headings were changed (job 1070): each open, clean plain note shows what was written, so its
+    // next save is not refused as changed on disk.
+    private async Task HeadingsChanged()
+    {
+        if (openName is not null && editor is not null && !openSensitive && !await editor.IsDirtyAsync())
+        {
+            await editor.ReloadAsync();
+        }
+
+        await ReloadOtherPane();
     }
 
     // After a review date was moved or removed: the open, clean note shows what was written, as after a triage action.
@@ -4136,6 +4293,117 @@ else
         }
     }
 
+    // The History panel's Protect this version and Remove protection: only the version's file changes, so unsaved text in
+    // the editor stays as it is. The panel reloads its rows itself.
+    private async Task ProtectVersion((string Id, string? VersionName) version)
+    {
+        if (openName is { } name)
+        {
+            ShowProtection(await Actions.ProtectVersion(StoredTarget(name), version.Id, version.VersionName));
+        }
+    }
+
+    private async Task UnprotectVersion(string id)
+    {
+        if (openName is { } name)
+        {
+            ShowProtection(await Actions.UnprotectVersion(StoredTarget(name), id));
+        }
+    }
+
+    private static string ThinQuestion(HistoryThinPreview shown) => shown.Notes.Count == 0
+        ? "Thin out old note versions by age?"
+        : $"Thin out old note versions by age? {DesktopActions.VersionsInNotesText(shown.Versions, shown.Notes.Count)} would go now.";
+
+    // Job 1092: the banner's Show preview and the History panel's Thin out by age…: counts again what would go, then asks.
+    private async Task AskThinHistory()
+    {
+        if (running || thinPreview is not null)
+        {
+            return;
+        }
+
+        HistoryThinPreview? counted = await State.PreviewHistoryThinning();
+        if (counted is null)
+        {
+            ShowStatus(DesktopActions.ThinPreviewFailedText, "red");
+            return;
+        }
+
+        thinChanged = false;
+        thinPreview = counted;
+    }
+
+    private void CancelThin()
+    {
+        if (!running)
+        {
+            thinPreview = null;
+        }
+    }
+
+    private async Task DeclineThinning()
+    {
+        if (running)
+        {
+            return;
+        }
+
+        running = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.DeclineHistoryThinning();
+        }
+        finally
+        {
+            running = false;
+        }
+
+        thinAnswered = result.Kind == ActionKind.Done;
+        ShowStatus(result.Text, thinAnswered ? "accent" : "red");
+    }
+
+    // Counts that changed since the preview come back in a new dialog; anything else closes it.
+    private async Task ThinConfirmed(Confirmation confirmed)
+    {
+        if (thinPreview is not { } shown || running)
+        {
+            return;
+        }
+
+        running = true;
+        HistoryThinning done;
+        try
+        {
+            done = await Actions.ThinHistory(shown, confirmed);
+        }
+        finally
+        {
+            running = false;
+        }
+
+        thinChanged = done.Changed is not null;
+        thinPreview = done.Changed;
+        if (thinChanged)
+        {
+            return;
+        }
+
+        thinAnswered |= done.Result.Kind == ActionKind.Done;
+        if (done.FailedNotes > 0 && !done.Result.HasRecoveryDetails)
+        {
+            statusId = Bar.Show([(done.Result.Text, "accent"), (DesktopActions.NotThinnedText(done.FailedNotes), "red")]);
+        }
+        else
+        {
+            ShowStatus(done.Result.Text, done.Result.Kind == ActionKind.Done && done.FailedNotes == 0 ? "accent" : "red", done.Result);
+        }
+    }
+
+    private void ShowProtection(ActionResult result) =>
+        ShowStatus(DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red", result);
+
     private void CancelRestore()
     {
         if (!running)
@@ -4664,7 +4932,7 @@ else
     private void ActivatePane(bool left)
     {
         if (otherName is null || left == activeLeft || running || discarding || deleting || marking || unsealing || sharing
-            || renameAsk is not null || restoring is not null || imageDelete is not null || paletteOpen || switcherOpen)
+            || renameAsk is not null || restoring is not null || imageDelete is not null || thinPreview is not null || paletteOpen || switcherOpen)
         {
             quietEvent = true;
             return;
@@ -4678,7 +4946,7 @@ else
     private async Task ClosePane(bool left)
     {
         if (otherName is null || running || discarding || deleting || marking || unsealing || sharing || renameAsk is not null
-            || restoring is not null || imageDelete is not null)
+            || restoring is not null || imageDelete is not null || thinPreview is not null)
         {
             return;
         }
