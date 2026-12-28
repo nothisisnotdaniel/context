@@ -46,13 +46,13 @@ Every factory agent reads this file before working on Context. Keep it short and
   only; its tests use `bunit` 2.13.3 and `Jint` 4.17.0 (BSD-2, test project only; runs the editor bundle).
   The desktop tests pin `Microsoft.Extensions.Validation` 10.0.16 directly (security fix GHSA-rqwp-67g9-2w53 of
   bunit's 10.0.13); drop the pin once bunit asks for 10.0.16 or later (see docs/release.md).
-  `Velopack` 1.2.161 (MIT; the Windows installer and updater), `Context.Desktop` only; its version must equal the
-  `vpk` tool version in `release.yml` (`ReleaseWorkflowTests` compares them), so change both together.
-  `Microsoft.WindowsAppSDK.InteractiveExperiences` 1.8.260708001 (Microsoft licence; the Windows title bar),
-  `Context.Desktop`'s Windows target `net10.0-windows10.0.19041.0` only (the desktop builds `net10.0` too, for macOS
-  and every test), self-contained and unpackaged (see [docs/release.md](docs/release.md)).
-  Editor bundle: `src/Context.Desktop/editor/` is an npm project (exact versions in `package.json`,
-  `package-lock.json`; ProseMirror + prosemirror-markdown/markdown-it, esbuild; licenses in
+  `Velopack` 1.2.161 (MIT; the Windows installer and updater, the macOS updater of develop builds), `Context.Desktop`
+  only; its version must equal the `vpk` tool version of both desktop jobs in `release.yml` (`ReleaseWorkflowTests`
+  compares them), so change both together. `Microsoft.WindowsAppSDK.InteractiveExperiences` 1.8.260708001 (Microsoft
+  licence; the Windows title bar), `Context.Desktop`'s Windows target `net10.0-windows10.0.19041.0` only (the desktop
+  builds `net10.0` too, for macOS and every test), self-contained and unpackaged (see
+  [docs/release.md](docs/release.md)). Editor bundle: `src/Context.Desktop/editor/` is an npm project (exact versions in
+  `package.json`, `package-lock.json`; ProseMirror + prosemirror-markdown/markdown-it, esbuild; licenses in
   `THIRD-PARTY-LICENSES.txt`, update it when a package changes). After changing `editor/src/*`, run
   `cd src/Context.Desktop/editor && npm install && npm run build` (Node from `brew install node`) and commit the
   rebuilt `wwwroot/editor/editor.js` and `editor.css`, and `wwwroot/mermaid/mermaid-frame.js` (the build's second
@@ -142,11 +142,12 @@ Every factory agent reads this file before working on Context. Keep it short and
   no other method; no `.cs` file calls `Actions.`. Destructive actions take a `Confirmation`, and `new Confirmation(`
   appears only in `ConfirmDialog.razor`.
   `Velopack` is named only in `VelopackUpdateSource.cs` and `Program.cs`; the update classes (`IUpdateSource.cs`,
-  `StartupUpdate.cs`, `VelopackUpdateSource.cs`) never mention `NoteStore`, `DefaultFolder`, `DesktopActions`,
-  `Environment.GetEnvironmentVariable`, `args` or `Console.` (also `UpdateOutcome.cs` and `UpdateStatus.cs`); the one
-  write of an update is `UpdateLog.cs`'s `.logs/update.log` (only through `PrivateFile`, no `Move`/`Delete`, names no
-  store or actions), built in `Program.cs` on `NoteStore.DefaultFolder()`; no test references `VelopackUpdateSource`
-  (tests use `FakeUpdateSource`, never the network).
+  `StartupUpdate.cs`, `VelopackUpdateSource.cs`, `MacAppBundle.cs`, `MacAppQuit.cs`, `RunningCopies.cs`) never mention
+  `NoteStore`, `DefaultFolder`, `DesktopActions`, `Environment.GetEnvironmentVariable`, `args` or `Console.` (also
+  `UpdateOutcome.cs` and `UpdateStatus.cs`); only `StartupUpdate.Closing` starts the updater; the one write of an update
+  is `UpdateLog.cs`'s `.logs/update.log` (only through `PrivateFile`, no `Move`/`Delete`, names no store or actions),
+  built in `Program.cs` on `NoteStore.DefaultFolder()`; no test references `VelopackUpdateSource` (tests use
+  `FakeUpdateSource`, never the network).
   **Launcher rule:** `Process` / `System.Diagnostics` appear only in `ShellNoteLauncher.cs`, `ShellUrlLauncher.cs`,
   `SystemNotifier.cs` and `MacScreenCapture.cs`, each named only in itself and in `Program.cs`, and outside the
   desktop only in Core's `GitCommitLog.cs` and the command line's `ProcessDesktopLauncher.cs` (all `ArgumentList` only, never a shell; `WorkItemSourceTests`); no test names

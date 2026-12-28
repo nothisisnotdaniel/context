@@ -55,7 +55,7 @@ public sealed class StartupUpdateTests : IDisposable
 
         source.HeldCheck.SetResult(true);
         await run.WaitAsync(Limit);
-        Assert.Equal(["check", "download", "apply"], source.Calls);
+        Assert.Equal(["check", "download"], source.Calls);
         AssertDataFolderUnchanged();
     }
 
@@ -99,9 +99,64 @@ public sealed class StartupUpdateTests : IDisposable
         AssertDataFolderUnchanged();
     }
 
-    // AC-9: a newer version is downloaded once, then applied on exit once, in that order.
+    // 1066 AC-10: an installed macOS copy that can't be replaced where it is never asks, downloads or applies; the log
+    // gets the one line that says so, and the status knows it before the outcome.
     [Fact]
-    public async Task InstalledAndNewer_DownloadsOnce_ThenAppliesOnExitOnce()
+    public async Task InstalledButNotReplaceable_CallsNothing_AndLogsItOnce()
+    {
+        FakeUpdateSource source = new FakeUpdateSource { Installed = true, CanReplace = false, Newer = true };
+        string logs = Path.Combine(root, "log-root");
+
+        await Begin(source, Both(logs)).WaitAsync(Limit);
+
+        Assert.Empty(source.Calls);
+        Assert.Equal(UpdateResultKind.CannotReplace, SingleOutcome().Kind);
+        Assert.True(status.Installed);
+        Assert.False(status.CanReplace);
+        string line = Assert.Single(LogLines(logs));
+        Assert.EndsWith("can't replace itself here, move Context to Applications", line, StringComparison.Ordinal);
+    }
+
+    // 1066 AC-10: Settings never sees an installed copy that seems to update itself before it learns that it can't.
+    [Fact]
+    public async Task InstalledButNotReplaceable_IsKnownBeforeInstalled()
+    {
+        List<(bool? Installed, bool CanReplace)> seen = [];
+        status.Changed += () => seen.Add((status.Installed, status.CanReplace));
+
+        await Begin(new FakeUpdateSource { Installed = true, CanReplace = false }).WaitAsync(Limit);
+
+        Assert.Equal((null, false), seen[0]);
+        Assert.DoesNotContain((true, true), seen);
+    }
+
+    // 1066 AC-4: a failure is one "failed:" line in the real update log, and the next start checks again.
+    [Fact]
+    public async Task Failure_IsLogged_AndTheNextStartTriesAgain()
+    {
+        string logs = Path.Combine(root, "log-root");
+        FakeUpdateSource source = new FakeUpdateSource
+        {
+            Installed = true, Newer = true, FoundVersion = "1.2.3", CheckThrows = new HttpRequestException("offline"),
+        };
+
+        await Begin(source, Both(logs)).WaitAsync(Limit);
+
+        Assert.Equal(["check"], source.Calls);
+        Assert.EndsWith("failed: HttpRequestException: offline", Assert.Single(LogLines(logs)), StringComparison.Ordinal);
+
+        source.CheckThrows = null;
+        await Begin(source, Both(logs)).WaitAsync(Limit);
+
+        Assert.Equal(["check", "check", "download"], source.Calls);
+        string[] lines = LogLines(logs);
+        Assert.Equal(2, lines.Length);
+        Assert.EndsWith("downloaded 1.2.3, applies on exit", lines[1], StringComparison.Ordinal);
+    }
+
+    // AC-9: a newer version is downloaded once. 1066: the updater is not started while the app is open, on any system.
+    [Fact]
+    public async Task InstalledAndNewer_DownloadsOnce_AndStartsNoUpdaterWhileOpen()
     {
         FakeUpdateSource source = new FakeUpdateSource { Installed = true, Newer = true, FoundVersion = "1.2.3" };
 
@@ -109,7 +164,7 @@ public sealed class StartupUpdateTests : IDisposable
         await run.WaitAsync(Limit);
 
         Assert.True(run.IsCompletedSuccessfully);
-        Assert.Equal(["check", "download", "apply"], source.Calls);
+        Assert.Equal(["check", "download"], source.Calls);
         // Job 396 AC-2: one Downloaded outcome naming the new version.
         UpdateOutcome outcome = SingleOutcome();
         Assert.Equal(UpdateResultKind.Downloaded, outcome.Kind);
@@ -120,13 +175,144 @@ public sealed class StartupUpdateTests : IDisposable
         AssertDataFolderUnchanged();
     }
 
+    // 1066 AC-1: the updater waits only 60 seconds for the app to end, so it starts when the app closes, once.
+    [Fact]
+    public async Task Closing_AfterADownload_StartsTheUpdaterOnce()
+    {
+        FakeUpdateSource source = new FakeUpdateSource { Installed = true, Newer = true, FoundVersion = "1.2.3" };
+        StartupUpdate update = New(source);
+        await update.Start().WaitAsync(Limit);
+        Assert.DoesNotContain("apply", source.Calls);
+
+        update.Closing();
+        update.Closing();
+
+        Assert.Equal(["check", "download", "apply"], source.Calls);
+        Assert.Equal(UpdateResultKind.Downloaded, SingleOutcome().Kind);
+        AssertDataFolderUnchanged();
+    }
+
+    // 1066: without a finished download closing starts nothing: not installed, not replaceable, nothing newer, or a
+    // download that broke off.
+    [Theory]
+    [InlineData(false, true, true, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, true, true, true)]
+    public async Task Closing_WithoutADownload_StartsNothing(bool installed, bool canReplace, bool newer, bool fails)
+    {
+        FakeUpdateSource source = new FakeUpdateSource
+        {
+            Installed = installed, CanReplace = canReplace, Newer = newer, DownloadThrows = fails ? new IOException("disk") : null,
+        };
+        StartupUpdate update = New(source);
+        await update.Start().WaitAsync(Limit);
+
+        update.Closing();
+
+        Assert.DoesNotContain("apply", source.Calls);
+        _ = SingleOutcome();
+    }
+
+    // 1066: an app closed during the check doesn't wait for it, and a download that ends afterwards starts nothing; the
+    // next start puts it in place.
+    [Fact]
+    public async Task Closing_DuringTheCheck_NeverStartsTheUpdater()
+    {
+        FakeUpdateSource source = new FakeUpdateSource
+        {
+            Installed = true,
+            HeldCheck = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously),
+        };
+        StartupUpdate update = New(source);
+        Task run = update.Start();
+        await source.CheckEntered.Task.WaitAsync(Limit);
+
+        update.Closing();
+        source.HeldCheck.SetResult(true);
+        await run.WaitAsync(Limit);
+        update.Closing();
+
+        Assert.Equal(["check", "download"], source.Calls);
+    }
+
+    // 1066: the files are never replaced under another open copy, nor when the app can't be replaced any more (moved).
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Closing_WithAnotherCopyOpenOrTheAppMoved_StartsNothing(bool lastCopy, bool canReplace)
+    {
+        FakeUpdateSource source = new FakeUpdateSource { Installed = true, Newer = true };
+        StartupUpdate update = New(source, isLastCopy: () => lastCopy);
+        await update.Start().WaitAsync(Limit);
+        source.CanReplace = canReplace;
+
+        update.Closing();
+
+        Assert.Equal(["check", "download"], source.Calls);
+        Assert.Equal(UpdateResultKind.Downloaded, SingleOutcome().Kind);
+    }
+
+    // 1066 AC-4: closing never throws; a failure there is one more "failed:" line in the log.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Closing_Failure_IsSwallowedAndLogged(bool updaterThrows)
+    {
+        string logs = Path.Combine(root, "log-root");
+        InvalidOperationException broken = new InvalidOperationException("broken");
+        FakeUpdateSource source = new FakeUpdateSource
+        {
+            Installed = true, Newer = true, FoundVersion = "1.2.3", ApplyThrows = updaterThrows ? broken : null,
+        };
+        StartupUpdate update = New(source, Both(logs), () => updaterThrows ? true : throw broken);
+        await update.Start().WaitAsync(Limit);
+
+        update.Closing();
+
+        string[] lines = LogLines(logs);
+        Assert.Equal(2, lines.Length);
+        Assert.EndsWith("downloaded 1.2.3, applies on exit", lines[0], StringComparison.Ordinal);
+        Assert.EndsWith("failed: InvalidOperationException: broken", lines[1], StringComparison.Ordinal);
+        Assert.Equal(updaterThrows, source.Calls.Contains("apply"));
+    }
+
+    // 1066: a normal close marks the session clean before the updater starts, which may end the process at any time from
+    // then on, so the next start shows no "closed unexpectedly" banner. The calls are in Program's order (pinned in
+    // DesktopSourceTests).
+    [Fact]
+    public async Task NormalClose_WithADownloadedBuild_LeavesACleanSessionBeforeTheUpdaterStarts()
+    {
+        string crashRoot = Path.Combine(root, "crash-root");
+        string session = Path.Combine(crashRoot, CrashLog.FolderName, CrashLog.SessionFileName);
+        CrashLog crashLog = new CrashLog(crashRoot, () => Now, "1.0.0", "test", null);
+        Assert.Null(crashLog.Begin());
+        string atApply = string.Empty;
+        FakeUpdateSource source = new FakeUpdateSource
+        {
+            Installed = true, Newer = true, OnApply = () => atApply = File.ReadAllText(session),
+        };
+        StartupUpdate update = New(source);
+        await update.Start().WaitAsync(Limit);
+        Assert.StartsWith("running ", File.ReadAllText(session), StringComparison.Ordinal);
+
+        crashLog.End();
+        update.Closing();
+        crashLog.RecordExit(ExitReason.ProcessExit);
+
+        Assert.StartsWith("clean ", atApply, StringComparison.Ordinal);
+        Assert.Null(new CrashLog(crashRoot, () => Now.AddMinutes(1), "1.0.1", "test", null).Begin());
+        Assert.Empty(Directory.GetFiles(Path.Combine(crashRoot, CrashLog.FolderName), "crash-*.log"));
+    }
+
     // AC-9: the only way to apply is "after exit, without a restart": the source has no restart member at all.
     [Fact]
     public void UpdateSource_HasNoRestartMember()
     {
         string[] members = [.. typeof(IUpdateSource).GetMembers().Select(member => member.Name).Order(StringComparer.Ordinal)];
 
-        Assert.Equal(["ApplyOnExit", "CheckAsync", "DownloadAsync", "FoundVersion", "IsInstalled", "get_FoundVersion", "get_IsInstalled"], members);
+        Assert.Equal(["ApplyOnExit", "CanReplace", "CheckAsync", "DownloadAsync", "FoundVersion", "IsInstalled",
+            "get_CanReplace", "get_FoundVersion", "get_IsInstalled"], members);
         Assert.Empty(typeof(IUpdateSource).GetMethod("ApplyOnExit")!.GetParameters());
         Assert.DoesNotContain(
             typeof(StartupUpdate).GetMembers(),
@@ -168,7 +354,6 @@ public sealed class StartupUpdateTests : IDisposable
     [InlineData("download", "http", true, "check,download")]
     [InlineData("download", "cancelled", false, "check,download")]
     [InlineData("download", "cancelled", true, "check,download")]
-    [InlineData("apply", "invalid", false, "check,download,apply")]
     public async Task Failure_IsSwallowed_AndNothingFurtherRuns(string step, string kind, bool inTask, string calls)
     {
         Exception exception = kind switch
@@ -187,11 +372,8 @@ public sealed class StartupUpdateTests : IDisposable
             case "check":
                 source.CheckThrows = exception;
                 break;
-            case "download":
-                source.DownloadThrows = exception;
-                break;
             default:
-                source.ApplyThrows = exception;
+                source.DownloadThrows = exception;
                 break;
         }
 
@@ -290,6 +472,9 @@ public sealed class StartupUpdateTests : IDisposable
     public void OutcomeText_ForEachKind()
     {
         Assert.Equal("not installed", new UpdateOutcome(Now, "1.0.0", UpdateResultKind.NotInstalled, null, null).Text);
+        Assert.Equal(
+            "can't replace itself here, move Context to Applications",
+            new UpdateOutcome(Now, "1.0.0", UpdateResultKind.CannotReplace, null, null).Text);
         Assert.Equal("no newer version", new UpdateOutcome(Now, "1.0.0", UpdateResultKind.NoNewer, null, null).Text);
         Assert.Equal(
             "downloaded 2.0.0, applies on exit",
@@ -354,8 +539,26 @@ public sealed class StartupUpdateTests : IDisposable
     }
 
     // Job 396: the update with this test's status, a recording callback (which writes nothing) and the fake clock.
-    private Task Begin(FakeUpdateSource source, Action<UpdateOutcome>? record = null) =>
-        new StartupUpdate(source, status, record ?? Record, () => Now).Start();
+    private Task Begin(FakeUpdateSource source, Action<UpdateOutcome>? record = null) => New(source, record).Start();
+
+    // Job 1066: the same, for a test that also closes the app; no other copy is open unless the test says so.
+    private StartupUpdate New(
+        FakeUpdateSource source, Action<UpdateOutcome>? record = null, Func<bool>? isLastCopy = null) =>
+        new StartupUpdate(source, status, record ?? Record, () => Now, isLastCopy ?? (() => true));
+
+    // Job 1066: records the outcome and writes it with the real update log below <paramref name="logs"/>.
+    private Action<UpdateOutcome> Both(string logs)
+    {
+        UpdateLog log = new UpdateLog(logs, () => Now, Path.Combine(root, "home"));
+        return outcome =>
+        {
+            Record(outcome);
+            log.Write(outcome);
+        };
+    }
+
+    private static string[] LogLines(string logs) =>
+        File.ReadAllLines(Path.Combine(logs, ".logs", UpdateLog.FileName));
 
     private void Record(UpdateOutcome outcome)
     {

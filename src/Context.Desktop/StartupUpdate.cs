@@ -4,10 +4,12 @@ using System.Text.RegularExpressions;
 namespace Context;
 
 /// <summary>
-/// The silent update at start-up: an installed copy asks its <see cref="IUpdateSource"/> for a newer version,
-/// downloads it and has it put in place after the app closes. There is no restart and no dialog, and nothing here
-/// reads or writes the data folder itself. Each run ends in exactly one <see cref="UpdateOutcome"/>, which is handed
-/// to the record callback (job 396: the update log) and shown through <see cref="UpdateStatus"/>. Every failure
+/// The silent update at start-up: an installed copy that can be replaced where it is asks its <see
+/// cref="IUpdateSource"/> for a newer version and downloads it. The updater is started only by <see cref="Closing"/>,
+/// when the app closes: it waits 60 seconds for the app to end and then replaces the files anyway, so started earlier
+/// it would replace (on Windows also end) an app that is still open. There is no restart and no dialog, and nothing
+/// here reads or writes the data folder itself. Each run ends in exactly one <see cref="UpdateOutcome"/>, which is
+/// handed to the record callback (job 396: the update log) and shown through <see cref="UpdateStatus"/>. Every failure
 /// (offline, no release, a download that breaks off) becomes a failed outcome; the next start simply tries again.
 /// </summary>
 internal sealed class StartupUpdate
@@ -24,13 +26,30 @@ internal sealed class StartupUpdate
     private readonly UpdateStatus status;
     private readonly Action<UpdateOutcome> record;
     private readonly Func<DateTime> utcNow;
+    private readonly Func<bool> isLastCopy;
 
-    public StartupUpdate(IUpdateSource source, UpdateStatus status, Action<UpdateOutcome> record, Func<DateTime> utcNow)
+    // The check runs on a pool thread, the closing on the window's thread.
+    private readonly Lock gate = new Lock();
+    private bool downloaded;
+    private bool closed;
+
+    /// <param name="source">Where a newer build comes from.</param>
+    /// <param name="status">What Settings shows.</param>
+    /// <param name="record">Gets each outcome; a throw is ignored.</param>
+    /// <param name="utcNow">The clock.</param>
+    /// <param name="isLastCopy">Asked once, by <see cref="Closing"/>: is no other copy of the app open?</param>
+    public StartupUpdate(
+        IUpdateSource source,
+        UpdateStatus status,
+        Action<UpdateOutcome> record,
+        Func<DateTime> utcNow,
+        Func<bool> isLastCopy)
     {
         this.source = source;
         this.status = status;
         this.record = record;
         this.utcNow = utcNow;
+        this.isLastCopy = isLastCopy;
     }
 
     /// <summary>
@@ -82,6 +101,41 @@ internal sealed class StartupUpdate
         return Task.Run(Run);
     }
 
+    /// <summary>
+    /// The app is closing and nothing can cancel that any more: starts the updater when a build was downloaded and no
+    /// other copy is open. Only the first call does anything. A build that isn't put in place now (a check still
+    /// running, another copy, a killed app) is put in place at the next start. Never throws; a failure is recorded.
+    /// </summary>
+    public void Closing()
+    {
+        lock (gate)
+        {
+            if (closed)
+            {
+                return;
+            }
+
+            closed = true;
+            if (!downloaded)
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            // Asked again, because the app may have been moved since it started.
+            if (isLastCopy() && source.CanReplace)
+            {
+                source.ApplyOnExit();
+            }
+        }
+        catch (Exception e)
+        {
+            Record(UpdateOutcome.Failure(Now(), CurrentVersion, e));
+        }
+    }
+
     private async Task Run()
     {
         string version = CurrentVersion;
@@ -89,10 +143,18 @@ internal sealed class StartupUpdate
         try
         {
             bool installed = source.IsInstalled;
+            bool canReplace = !installed || source.CanReplace;
+
+            // First, so that Settings never says "Updates itself" about a copy that can't.
+            status.CanReplace = canReplace;
             status.Installed = installed;
             if (!installed)
             {
                 outcome = new UpdateOutcome(Now(), version, UpdateResultKind.NotInstalled, null, null);
+            }
+            else if (!canReplace)
+            {
+                outcome = new UpdateOutcome(Now(), version, UpdateResultKind.CannotReplace, null, null);
             }
             else if (!await source.CheckAsync().ConfigureAwait(false))
             {
@@ -101,7 +163,11 @@ internal sealed class StartupUpdate
             else
             {
                 await source.DownloadAsync().ConfigureAwait(false);
-                source.ApplyOnExit();
+                lock (gate)
+                {
+                    downloaded = true;
+                }
+
                 outcome = new UpdateOutcome(Now(), version, UpdateResultKind.Downloaded, source.FoundVersion, null);
             }
         }
@@ -111,6 +177,12 @@ internal sealed class StartupUpdate
             outcome = UpdateOutcome.Failure(Now(), version, e);
         }
 
+        Record(outcome);
+        status.Last = outcome;
+    }
+
+    private void Record(UpdateOutcome outcome)
+    {
         try
         {
             record(outcome);
@@ -119,8 +191,6 @@ internal sealed class StartupUpdate
         {
             // The log is best effort; the outcome is still shown.
         }
-
-        status.Last = outcome;
     }
 
     private DateTime Now()
