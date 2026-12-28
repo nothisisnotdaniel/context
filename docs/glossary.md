@@ -12,5 +12,6 @@ Terms the code, the docs and the backlog use with one meaning. Grills add the te
 - **AI request**: One text sent to the Claude API after the user agreed to its exact text and model.
 - **Backup**: One ZIP with a copy of a graph's data folder.
 - **Changelog entry**: One small file with one or two plain sentences on what a job changed for the user, waiting to be collected into CHANGELOG.md at the next release (#527).
+- **Open question**: A paragraph that starts with ?d: something to decide, numbered like a decision, with its options as list lines below.
 - **Protected version**: A version of a note that Context never removes by itself.
 - **Series**: All appointments with the same Uid, past and coming ones (#481).

@@ -1,0 +1,12 @@
+# 751 Questions from sealed and #private notes are never sent to Verdict
+
+Status: accepted
+From: Context #685, 2026-12-28
+
+## Context
+
+A question sent to Verdict can go on to other people.
+
+## Decision
+
+Context refuses to send a question from a sealed or #private note and says why. It can still be decided in Context.
