@@ -274,6 +274,14 @@ internal sealed class EditorInterop
     public ValueTask<bool> AppendSummaryAsync(ElementReference element, string json) =>
         js.InvokeAsync<bool>("ContextEditor.appendSummary", element, json);
 
+    /// <summary>
+    /// Job 1102: adds the Markdown line <paramref name="todo"/> right below <paramref name="line"/> (1-based) of
+    /// <paramref name="markdown"/> as one undo step. False, changing nothing, when the editor's text is no longer
+    /// <paramref name="markdown"/> or the line can't go there.
+    /// </summary>
+    public ValueTask<bool> AddTodoLineAsync(ElementReference element, string markdown, int line, string todo) =>
+        js.InvokeAsync<bool>("ContextEditor.addTodoLine", element, markdown, line, todo);
+
     /// <summary>The editor's text as Markdown.</summary>
     public ValueTask<string> GetMarkdownAsync(ElementReference element) =>
         js.InvokeAsync<string>("ContextEditor.getMarkdown", element);

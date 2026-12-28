@@ -14,7 +14,7 @@ import { schema, taskClass } from "./schema.js";
 import { smartPaste, linkMeta, linkTextMeta, linkTitleTransaction, webLinkContent, pastedImages } from "./paste.js";
 import { codeBlockView, mermaidEditing, isMermaidFence } from "./mermaid.js";
 import { tokens, firstWord, languageOptions, withLanguage } from "./highlight.js";
-import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, mailHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite, textblockLines, lowerInvariant, unescapeNoteLink } from "./markdown.js";
+import { parse, serialize, serializeOutline, isOutlineBody, emptyOutline, webHref, mailHref, splitTitle, joinTitle, headingList, attributeSplit, attributeBlockRowsJson, editAttributes, normalizePerson, isNetWhite, textblockLines, blockEnds, lowerInvariant, unescapeNoteLink } from "./markdown.js";
 import { Token, readEdits, applySet, hasFolderLine, withFolderLine, decisionReferences as decisionReferencesText, leadingMarker, label, parseReference, referenceAt, referenceMayStart, pickerQuery, pickerRows, pickerKey, pickerAttrs, copyButtonAttrs, isPrefix } from "./decisions.js";
 import { readGlossary, bucketTerms, matchTerms } from "./glossary.js";
 import { findWorkItems, readTip } from "./workitems.js";
@@ -3505,7 +3505,7 @@ export function applyTodoMoves(element, movesJson, saved) {
   }
   const view = editor.view;
   const body = bodyMarkdown(editor, view.state.doc);
-  const full = joinTitle(editor.head, editor.attrs + body);
+  const full = noteText(editor, body);
   const moved = applyTodoMovesText(full, movesJson);
   const prefix = full.length - body.length;
   if (moved === null || moved.slice(0, prefix) !== full.slice(0, prefix)) {
@@ -3529,7 +3529,13 @@ function editorDirty(editor) {
 
 // The editor's whole text: the hidden head, the attribute block as kept, then the document.
 function editorMarkdown(editor) {
-  return joinTitle(editor.head, editor.attrs + bodyMarkdown(editor, editor.view.state.doc));
+  return noteText(editor, bodyMarkdown(editor, editor.view.state.doc));
+}
+
+// The whole text: the hidden head, the attribute block, then body. An attribute block that ends the file without a
+// newline gets a blank line first, as the head does (job 1102), so the body never runs into its last value.
+function noteText(editor, body) {
+  return joinTitle(editor.head, joinTitle(editor.attrs, body));
 }
 
 // The body of the editor's text for doc: an outline note's empty bullet is no text (job 584).
@@ -4511,6 +4517,241 @@ export function appendedSummaryJson(markdown, name, outline, json, times) {
   return JSON.stringify({ outline: opened.outline, typed, markdown: added, undone, again: text() });
 }
 
+// ---- Job 1102: a suggested todo, added as a line of its own ----
+
+// The list item of a "- GLATER text" or "- LATER text" line, or null for any other line. A text the parser would write
+// back differently ("__x__") stays plain text, so the line is saved exactly as it was given.
+function todoItem(line) {
+  const match = typeof line === "string" ? /^- (G?)LATER (\S[^\n]*)$/.exec(line) : null;
+  if (match === null) {
+    return null;
+  }
+  const kind = match[1] === "G" ? "global" : "local";
+  const doc = parse(line);
+  const item = doc.firstChild.type === schema.nodes.bullet_list ? doc.firstChild.firstChild : null;
+  if (item !== null && item.attrs.checked === false && item.attrs.kind === kind && item.childCount === 1
+    && item.firstChild.type === schema.nodes.paragraph && serialize(doc) === line) {
+    return item;
+  }
+  return schema.nodes.list_item.create({ checked: false, kind, now: false },
+    schema.nodes.paragraph.create(null, schema.text(match[2])));
+}
+
+// Puts item at pos, between two blocks: as the first item of a bullet list that follows there (empty paragraphs, which
+// are not saved, don't count), else in a tight list of its own.
+function putTodo(tr, pos, item) {
+  let at = pos;
+  let next = tr.doc.resolve(at).nodeAfter;
+  while (next !== null && next.type === schema.nodes.paragraph && next.content.size === 0) {
+    at += next.nodeSize;
+    next = tr.doc.resolve(at).nodeAfter;
+  }
+  return next !== null && next.type === schema.nodes.bullet_list
+    ? tr.insert(at + 1, item)
+    : tr.insert(pos, schema.nodes.bullet_list.create({ tight: true }, item));
+}
+
+// Splits the paragraph or heading at pos after its line count (0-based), the rest as a paragraph, by its own content.
+// Returns the position between the two, or -1 when the content has no line break there. A hard break keeps its "\".
+function splitAfterLine(tr, pos, count) {
+  const block = tr.doc.nodeAt(pos);
+  let seen = 0;
+  let cut = -1;
+  let hard = false;
+  block.forEach((node, offset) => {
+    if (node.type === schema.nodes.hard_break) {
+      if (cut < 0 && seen++ === count) {
+        cut = offset;
+        hard = true;
+      }
+      return;
+    }
+    for (let i = node.isText ? node.text.indexOf("\n") : -1; cut < 0 && i >= 0; i = node.text.indexOf("\n", i + 1)) {
+      if (seen++ === count) {
+        cut = offset + i;
+      }
+    }
+  });
+  if (cut < 0) {
+    return -1;
+  }
+  let at = pos + 1 + cut;
+  if (hard) {
+    tr.replaceWith(at, at + 1, schema.text("\\"));
+    at++;
+  } else {
+    tr.delete(at, at + 1);
+  }
+  tr.split(at, 1, [{ type: schema.nodes.paragraph }]);
+  return at + 1;
+}
+
+// The same split by the block's saved lines, for formatting or a link that goes over the line break: cut in two by its
+// content it would be closed and opened again, which changes the text. Each part keeps its text as it is written.
+function splitSavedLines(tr, pos, lines, count) {
+  const block = tr.doc.nodeAt(pos);
+  const inline = text => {
+    const doc = parse(text);
+    const only = doc.childCount === 1 && doc.firstChild.type === schema.nodes.paragraph && serialize(doc) === text;
+    return only ? doc.firstChild.content : text.length > 0 ? Fragment.from(schema.text(text)) : Fragment.empty;
+  };
+  const prefix = block.type === schema.nodes.heading ? "#".repeat(block.attrs.level) + " " : "";
+  const first = block.copy(inline(lines.slice(0, count + 1).join("\n").slice(prefix.length)));
+  const rest = schema.nodes.paragraph.create(null, inline(lines.slice(count + 1).join("\n")));
+  tr.replaceWith(pos, pos + block.nodeSize, [first, rest]);
+  return pos + first.nodeSize;
+}
+
+// Whether after is before with only the line todo (indented or not) and blank lines straight around it added.
+function onlyTodoAdded(before, after, todo) {
+  const old = before.split("\n");
+  const lines = after.split("\n");
+  const blank = line => line.trim().length === 0;
+  return lines.some((line, n) => {
+    if (line.trimStart() !== todo) {
+      return false;
+    }
+    let above = n;
+    while (above > 0 && blank(lines[above - 1])) {
+      above--;
+    }
+    let below = n + 1;
+    while (below < lines.length && blank(lines[below])) {
+      below++;
+    }
+    const rest = old.length - (lines.length - below);
+    return above <= rest
+      && lines.slice(0, above).every((text, i) => text === old[i])
+      && lines.slice(below).every((text, i) => text === old[rest + i])
+      && old.slice(above, rest).every(blank);
+  });
+}
+
+// The transaction that adds todo (one "- GLATER ..." or "- LATER ..." line) right below line, a 1-based line of the
+// whole text of opened (head, attrs and outline) with the state's document, or null when it can't. A line of the hidden
+// title or of the attribute block means the start of the body. In a table, a code block, a link definition or a quote
+// it goes below the whole block; in a longer paragraph the paragraph is split there. In a list item it becomes the
+// item's child. Nothing but that line and blank lines around it may change in the text, so that is checked at the end.
+function addTodoLineTr(state, opened, line, todo) {
+  const item = todoItem(todo);
+  if (item === null || !Number.isInteger(line) || line < 1) {
+    return null;
+  }
+  const doc = state.doc;
+  const body = bodyMarkdown(opened, doc);
+  const before = noteText(opened, body);
+  const at = line - before.slice(0, before.length - body.length).split("\n").length;
+  const checked = tr => onlyTodoAdded(before, noteText(opened, bodyMarkdown(opened, tr.doc)), todo) ? tr : null;
+  if (body.length === 0) {
+    return checked(closeHistory(state.tr)
+      .replaceWith(0, doc.content.size, schema.nodes.bullet_list.create({ tight: true }, item)));
+  }
+  if (at < 0) {
+    return checked(putTodo(closeHistory(state.tr), 0, item));
+  }
+
+  const ends = blockEnds(doc);
+  let index = 0;
+  let found = -1;
+  let end = -1;
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) {
+      return true;
+    }
+    const last = ends[index++];
+    if (found < 0 && last >= at && (node.content.size > 0 || node.type !== schema.nodes.paragraph)) {
+      found = pos;
+      end = last;
+    }
+    return false;
+  });
+  if (found < 0) {
+    return null;
+  }
+  const block = doc.nodeAt(found);
+  const lines = serialize(schema.topNodeType.create({ trailingNewline: false }, block)).split("\n");
+  const count = at - (end - lines.length + 1);
+  if (count < 0) {
+    return null;
+  }
+
+  const $found = doc.resolve(found);
+  for (let depth = 1; depth <= $found.depth; depth++) {
+    if ($found.node(depth).type === schema.nodes.blockquote) {
+      return checked(putTodo(closeHistory(state.tr), $found.after(depth), item));
+    }
+  }
+  const whole = count === lines.length - 1
+    || (block.type !== schema.nodes.paragraph && block.type !== schema.nodes.heading)
+    || (block.type === schema.nodes.paragraph && tableRows(lines.join("\n")) !== null);
+  if (whole) {
+    return checked(putTodo(closeHistory(state.tr), found + block.nodeSize, item));
+  }
+  const tr = closeHistory(state.tr);
+  const between = splitAfterLine(tr, found, count);
+  const split = between < 0 ? null : checked(putTodo(tr, between, item));
+  if (split !== null) {
+    return split;
+  }
+  const saved = closeHistory(state.tr);
+  return checked(putTodo(saved, splitSavedLines(saved, found, lines, count), item));
+}
+
+/**
+ * Job 1102: adds the line todo right below line (1-based) of markdown as one undo step of its own (see addTodoLineTr).
+ * markdown is the text getMarkdown gave when the line was looked up. Returns whether it did; nothing changes otherwise,
+ * also when the text is another one by now.
+ */
+export function addTodoLine(element, markdown, line, todo) {
+  const editor = editors.get(element);
+  if (!editor || editorMarkdown(editor) !== markdown) {
+    return false;
+  }
+  const tr = addTodoLineTr(editor.view.state, editor, line, todo);
+  if (tr === null) {
+    return false;
+  }
+  editor.view.dispatch(tr);
+  // What is typed next is an undo step of its own too.
+  editor.view.dispatch(closeHistory(editor.view.state.tr));
+  return true;
+}
+
+/**
+ * Test hook, DOM-free (job 1102): the note called name (opened in outline mode as mount does when outline), typed put in
+ * at its end, then each [line, todo] of addsJson added and a "y" typed at the end. As JSON { outline, typed, added,
+ * markdown, undone, again }: whether it opened as an outline, the whole text before the adds, whether each add was done,
+ * the text after the last add, after undoing the "y" and that add, and after a redo.
+ */
+export function addedTodoLinesJson(markdown, name, outline, typed, addsJson) {
+  const opened = openedDoc(String(markdown), name, !!outline);
+  const plugins = [history()].concat(opened.outline ? [outlinePlugin()] : []);
+  let state = EditorState.create({ doc: opened.doc, plugins });
+  const text = () => noteText(opened, bodyMarkdown(opened, state.doc));
+  const apply = tr => { state = state.apply(tr); };
+  const type = letters => apply(state.tr.insertText(letters, Selection.atEnd(state.doc).from));
+  if (typed.length > 0) {
+    type(typed);
+  }
+  const before = text();
+  const added = JSON.parse(addsJson).map(([line, todo]) => {
+    const tr = addTodoLineTr(state, opened, line, todo);
+    if (tr === null) {
+      return false;
+    }
+    apply(tr);
+    apply(closeHistory(state.tr));
+    return true;
+  });
+  const after = text();
+  type("y");
+  undo(state, apply);
+  undo(state, apply);
+  const undone = text();
+  redo(state, apply);
+  return JSON.stringify({ outline: opened.outline, typed: before, added, markdown: after, undone, again: text() });
+}
+
 /**
  * Gives the link pasted as url (the oldest such paste on this mount) its page title: in one transaction, its own undo
  * step, the pasted text (the placeholder [](<url>), or a bare URL) becomes title with a link mark to url, but only while
@@ -5145,7 +5386,7 @@ function lineBlockPos(head, attrs, body, doc, line) {
   if (!Number.isInteger(line) || line < 1) {
     return -1;
   }
-  const whole = joinTitle(head, attrs + body);
+  const whole = joinTitle(head, joinTitle(attrs, body));
   const prefix = whole.slice(0, whole.length - body.length);
   const skipped = prefix.split("\n").length - 1;
   const starts = textblockLines(body);

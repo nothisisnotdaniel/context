@@ -126,7 +126,7 @@ More actions `Summarize` (`button.summarize`, right after `Focus mode`, plain an
 
 More actions `Suggest todos` (`button.suggest-todos`, right after `Summarize`, plain and sensitive notes) lists the open tasks
 Claude finds in the open note (job 1101). `Main.PrepareNoteAi` prepares the request, for the summary too; `AiRequestDialog`
-asks, and `TodoSuggestionsDialog` waits for the reply and shows one row per suggestion. Only a row's Add stores a todo.
+asks, and `TodoSuggestionsDialog` waits for the reply and shows one row per suggestion. Only a row's Add stores a todo; Add to note and Add as checkbox write one line into the note instead (job 1102).
 
 - **What is sent** (`AiTodoSuggestions.RequestText`): fixed English instructions, today's date, the note's name and the editor's
   whole text, with 8,192 reply tokens. A title-only note and a sensitive one are handled as for the summary. The instructions
@@ -145,6 +145,17 @@ asks, and `TodoSuggestionsDialog` waits for the reply and shows one row per sugg
 - **A row** has the text, the due date (a cleared one keeps the last date), Add (`DesktopActions.AddTodo`, status
   `Added: <text>`) and Ignore, which is not remembered. A refused Add keeps the row and says why in it. While an Add runs
   the rows can't be changed. The focus starts on Close and goes to the next row's text after Add or Ignore, else to Close.
+- **Add to note** writes `- GLATER <text> due:<date>`, a todo the todo views show; **Add as checkbox** writes `- LATER <text>`,
+  which stays in its note (`AiTodoSuggestions.NoteLine`). The line goes into the open editor right below the quoted line, as a
+  child when that is a list item, as one undo step that is saved like typed text; `todos.json` is not touched. Then the row
+  goes, with the status `Added to the note: <text>`. Rows are locked and focused as for Add.
+- **The quoted line** is looked up in the editor's text at the click (`AiTodoSuggestions.FindLine`): the whole line with the
+  same words in the same order, compared as for the evidence. Of equal lines it is the one with as many above it as in the
+  text that was sent, else the last. A changed line is not found, and nothing is written (`Main.TodoLineGoneText`).
+- **Refused**, with the reason in the row and nothing written: a text Add refuses too (empty, over 200 characters); a text with
+  a marker that does more in a note, `!d` at the start, `[=>`, `![`, `#private` or `due:<date>` (`HasNoteMarker`, which Add
+  still accepts); another note or page open; and an editor that could not add the line. Other tags, links and mentions go in
+  as typed.
 - **Close** (and Esc) while Claude writes drops the reply, as for the summary. The list is not kept: asking again is a new,
   paid request.
 

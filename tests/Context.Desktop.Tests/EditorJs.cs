@@ -13,8 +13,9 @@ namespace Context.Tests;
 /// returns true. setLinkTitle (job 244) returns true and is recorded (<see cref="LinkTitles"/>). selectedText (job 681)
 /// returns <see cref="Selected"/>. removeImage (job 691) answers true and makes <see cref="AfterImageRemoved"/> the
 /// editor's text when that is set, else false. appendSummary (job 1096) answers true and is recorded
-/// (<see cref="Summaries"/>); it changes no text here. setWorkItemHover and setWorkItemTip (job 1012) return true and are
-/// recorded (<see cref="WorkItemHovers"/>, <see cref="WorkItemTips"/>).
+/// (<see cref="Summaries"/>); it changes no text here. addTodoLine (job 1102) is the same
+/// (<see cref="TodoLines"/>). setWorkItemHover and setWorkItemTip (job 1012) return true and are recorded
+/// (<see cref="WorkItemHovers"/>, <see cref="WorkItemTips"/>).
 /// </summary>
 internal sealed class EditorJs
 {
@@ -38,6 +39,7 @@ internal sealed class EditorJs
         js.Setup<bool>("ContextEditor.removeImage", _ => AfterImageRemoved is null).SetResult(false);
         js.Setup<bool>("ContextEditor.removeImage", _ => RemoveImage()).SetResult(true);
         js.Setup<bool>("ContextEditor.appendSummary", _ => true).SetResult(true);
+        js.Setup<bool>("ContextEditor.addTodoLine", _ => true).SetResult(true);
         Dirty = dirty;
         Markdown = markdown;
         js.Setup<bool>("ContextEditor.isLossless", _ => true).SetResult(true);
@@ -258,6 +260,11 @@ internal sealed class EditorJs
     /// <summary>The section JSON passed to <c>ContextEditor.appendSummary</c> so far (job 1096).</summary>
     public IReadOnlyList<string> Summaries() =>
         Calls("ContextEditor.appendSummary").Select(c => (string)c.Arguments[1]!).ToList();
+
+    /// <summary>The (markdown, line, todo) passed to <c>ContextEditor.addTodoLine</c> so far (job 1102).</summary>
+    public IReadOnlyList<(string Markdown, int Line, string Todo)> TodoLines() =>
+        Calls("ContextEditor.addTodoLine")
+            .Select(c => ((string)c.Arguments[1]!, (int)c.Arguments[2]!, (string)c.Arguments[3]!)).ToList();
 
     private bool RemoveImage()
     {

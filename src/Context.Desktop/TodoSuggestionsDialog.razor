@@ -1,8 +1,9 @@
 @inherits StateComponent
 @* The todos Claude found in a note (job 1101): first that Claude is looking, then one row per suggestion with its text,
-   its due date and the note's line it comes from, or that there are none. Add stores one todo (DesktopActions.AddTodo),
-   Ignore only takes the row away; nothing here writes to the note. Focus starts on Close, and Esc closes. The rows
-   scroll in their own box, so Close stays in view. Outside text goes through DesktopText.OneLine. *@
+   its due date and the note's line it comes from, or that there are none. Add stores one todo (DesktopActions.AddTodo).
+   Add to note and Add as checkbox write one line into the note, right below the line the row comes from (job 1102):
+   AddToNote does that in the note's editor. Ignore only takes the row away. Focus starts on Close, and Esc closes. The
+   rows scroll in their own box, so Close stays in view. Outside text goes through DesktopText.OneLine. *@
 
 <div class="dialog-backdrop">
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="todo-suggestions-title" tabindex="-1" @onkeydown="Key">
@@ -33,6 +34,8 @@
                             }
                             <div class="todo-suggestion-buttons">
                                 <button type="button" class="add" disabled="@adding" aria-describedby="@lineId" @onclick="() => AddRow(row)">Add</button>
+                                <button type="button" class="add-to-note" disabled="@adding" aria-describedby="@lineId" @onclick="() => AddLine(row, row.Due)">Add to note</button>
+                                <button type="button" class="add-checkbox" disabled="@adding" aria-describedby="@lineId" @onclick="() => AddLine(row, null)">Add as checkbox</button>
                                 <button type="button" class="ignore" disabled="@adding" aria-describedby="@lineId" @onclick="() => Ignore(row)">Ignore</button>
                             </div>
                         </li>
@@ -52,12 +55,16 @@
     public const string NoneText = "No todos to suggest.";
     public const string NoneLeftText = "No suggestions left.";
 
+    /// <summary>Why a text with a marker (<see cref="AiTodoSuggestions.HasNoteMarker"/>) can't go into the note.</summary>
+    public const string MarkerText =
+        "The text has a marker that does more in a note: !d, [=>, ![, #private or due:. Change it first.";
+
     private ElementReference closeButton;
 
     // The rows still shown; null while Claude writes.
     private List<Row>? rows;
 
-    // Set while an Add runs, so a second click adds nothing.
+    // Set while one of the Add buttons runs, so a second click adds nothing.
     private bool adding;
 
     // Where the focus goes after the next render: to a row's text field, or to Close when the row is null.
@@ -72,6 +79,14 @@
     /// <summary>The usable suggestions, or <c>null</c> while Claude writes. Only the first ones given are taken.</summary>
     [Parameter]
     public ShownTodoSuggestions? Suggestions { get; set; }
+
+    /// <summary>
+    /// Adds the suggestion at the index to the note with this text, as a todo with the date or, without one, as a
+    /// checkbox (job 1102). Returns why nothing was added, or an empty text when it was.
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public Func<int, string, DateOnly?, Task<string>> AddToNote { get; set; } = null!;
 
     [Parameter]
     public EventCallback OnClose { get; set; }
@@ -92,7 +107,7 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // The buttons are disabled while an Add runs, so the focus goes back into the dialog once it has ended.
+        // The buttons are disabled while an add runs, so the focus goes back into the dialog once it has ended.
         if (firstRender || (refocus && !adding))
         {
             refocus = false;
@@ -133,17 +148,72 @@
 
         if (added.Kind == ActionKind.Done)
         {
-            Bar.Show($"Added: {DesktopText.OneLine(added.Text)}", "accent");
-            Remove(row);
+            Added(row, $"Added: {DesktopText.OneLine(added.Text)}");
+        }
+        else
+        {
+            NotAdded(row, added.Text);
+        }
+    }
+
+    // Add to note (with the due date) and Add as checkbox (without one).
+    private async Task AddLine(Row row, DateOnly? due)
+    {
+        if (adding || rows?.Contains(row) != true)
+        {
             return;
         }
 
-        row.Problem = added.Text;
+        string text = AiTodoSuggestions.NoteText(row.Text);
+        row.Problem = Refusal(text);
+        if (row.Problem.Length > 0)
+        {
+            FocusNext(row);
+            return;
+        }
+
+        adding = true;
+        string problem;
+        try
+        {
+            problem = await AddToNote(row.Number, text, due);
+        }
+        finally
+        {
+            adding = false;
+        }
+
+        if (problem.Length == 0)
+        {
+            Added(row, $"Added to the note: {DesktopText.OneLine(text)}");
+        }
+        else
+        {
+            NotAdded(row, problem);
+        }
+    }
+
+    // Why text can't go into a note, or an empty text: the rules of a stored todo, and no marker.
+    private static string Refusal(string text) =>
+        text.Length == 0 ? DesktopActions.EmptyTodoText
+        : text.Length > DesktopActions.MaxTodoLength ? DesktopActions.TodoTooLongText
+        : AiTodoSuggestions.HasNoteMarker(text) ? MarkerText
+        : string.Empty;
+
+    private void Added(Row row, string status)
+    {
+        Bar.Show(status, "accent");
+        Remove(row);
+    }
+
+    private void NotAdded(Row row, string problem)
+    {
+        row.Problem = problem;
         FocusNext(row);
         if (Disposed)
         {
             // The dialog was closed meanwhile, so the row can't say it.
-            Bar.Show(added.Text, "red");
+            Bar.Show(problem, "red");
         }
     }
 
@@ -197,7 +267,7 @@
 
         public string FirstDue { get; }
 
-        /// <summary>Why the last Add stored nothing; empty when there is nothing to say.</summary>
+        /// <summary>Why the last add did nothing; empty when there is nothing to say.</summary>
         public string Problem { get; set; } = string.Empty;
 
         public ElementReference TextField { get; set; }

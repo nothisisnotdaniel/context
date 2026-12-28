@@ -457,7 +457,8 @@
         }
         @if (todoSuggestions is { } suggested)
         {
-            <TodoSuggestionsDialog @key="suggested" Name="@suggested.Name" Suggestions="suggested.Result" OnClose="CloseTodoSuggestions" />
+            <TodoSuggestionsDialog @key="suggested" Name="@suggested.Name" Suggestions="suggested.Result"
+                                   AddToNote="AddTodoToNote" OnClose="CloseTodoSuggestions" />
         }
         @if (paletteOpen)
         {
@@ -5948,7 +5949,7 @@ else
         }
 
         session.Inserting = true;
-        bool open = page == Page.None && !openSensitive && string.Equals(openName, session.Name, StringComparison.Ordinal);
+        bool open = IsOpenNote(session.Name);
         bool inserted = open && editor is { } current && await current.AppendSummaryAsync(result.Summary.SectionJson(State.Today));
         session.Inserting = false;
         if (disposed || !ReferenceEquals(summary, session))
@@ -5965,6 +5966,10 @@ else
             session.Problem = open ? SummaryNotInsertedText : $"Open {DesktopText.OneLine(session.Name)} to insert the summary.";
         }
     }
+
+    // Whether the note name is the one in the editor, with no other page in front of it.
+    private bool IsOpenNote(string name) =>
+        page == Page.None && !openSensitive && string.Equals(openName, name, StringComparison.Ordinal);
 
     private async Task CopySummary()
     {
@@ -6005,6 +6010,8 @@ else
     }
 
     internal const string TodosUnreadableReplyText = "Claude's reply was not a usable list. No todo was added.";
+    internal const string TodoLineGoneText = "That line is no longer in the note. Nothing was added.";
+    internal const string TodoNotInNoteText = "Can't add the todo to the note. Nothing was added.";
 
     /// <summary>The latest todo suggestions request, done once its reply was shown or dropped; a test waits for it.</summary>
     internal Task TodoSuggestionsSend { get; private set; } = Task.CompletedTask;
@@ -6072,6 +6079,41 @@ else
     }
 
     private void CloseTodoSuggestions() => todoSuggestions = null;
+
+    // Add to note, Add as checkbox (job 1102): one new line in the note's own editor, saved like typed text, right below
+    // the line the suggestion at index comes from; a due date makes it a todo of the todo views. The line is looked up in
+    // the editor's text as it is now. Returns why nothing was added, or an empty text when it was.
+    private async Task<string> AddTodoToNote(int index, string text, DateOnly? due)
+    {
+        if (todoSuggestions is not { Result: { } result } session)
+        {
+            return TodoNotInNoteText;
+        }
+
+        string openFirst = $"Open {DesktopText.OneLine(session.Name)} to add the todo to it.";
+        if (!IsOpenNote(session.Name))
+        {
+            return openFirst;
+        }
+
+        if (editor is not { } current || await current.MarkdownAsync() is not { } markdown)
+        {
+            return TodoNotInNoteText;
+        }
+
+        // Another note may have been opened while the text was read.
+        if (!IsOpenNote(session.Name))
+        {
+            return openFirst;
+        }
+
+        if (AiTodoSuggestions.FindLine(result.Suggestions[index], markdown) is not { } line)
+        {
+            return TodoLineGoneText;
+        }
+
+        return await current.AddTodoLineAsync(markdown, line, AiTodoSuggestions.NoteLine(text, due)) ? string.Empty : TodoNotInNoteText;
+    }
 
     // Share: refused with no note open, for a sensitive note (as Export) or with unsaved changes, otherwise asked in
     // ShareDialog.
