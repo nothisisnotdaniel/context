@@ -41,8 +41,7 @@
     public const string RunningText = "Restoring…";
 
     private ElementReference nameField;
-    private bool wasBusy;
-    private bool focusName;
+    private bool answered;
 
     /// <summary>The ZIP's file name (raw; shown on one line).</summary>
     [Parameter]
@@ -86,18 +85,16 @@
     public EventCallback OnCancel { get; set; }
 
     // The field and the buttons are disabled during a try, so the focus is lost; a refused one gives it to the field.
-    protected override void OnParametersSet()
-    {
-        focusName |= wasBusy && !Busy && Error.Length > 0;
-        wasBusy = Busy;
-    }
-
+    // Confirm says when a try has its answer: a refusal that comes at once never renders Busy.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (focusName)
+        if (answered && !Busy)
         {
-            focusName = false;
-            await nameField.FocusAsync();
+            answered = false;
+            if (Error.Length > 0)
+            {
+                await nameField.FocusAsync();
+            }
         }
     }
 
@@ -106,7 +103,12 @@
 
     private Task Typed(ChangeEventArgs e) => NameChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty);
 
-    private Task Confirm(Confirmation confirmed) => OnConfirm.InvokeAsync(confirmed);
+    // Blazor renders after this handler, with the parent's new Error and Busy already set.
+    private async Task Confirm(Confirmation confirmed)
+    {
+        await OnConfirm.InvokeAsync(confirmed);
+        answered = true;
+    }
 
     private Task Cancel() => OnCancel.InvokeAsync();
 }

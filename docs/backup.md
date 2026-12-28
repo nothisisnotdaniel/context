@@ -112,8 +112,9 @@ files stay and the text says to add the folder under *Graphs*.
 - `button.backup-restore` asks for the ZIP (`IFileDialog.OpenBackupFile`), then the folder (`OpenRestoreFolder`);
   cancelling either does nothing. `p.backup-running` says `Checking the backup…`, then `RestoreDialog.razor` shows the
   ZIP, the folder, the number of files, their size, the name field and the problems in a scrolling list, with `Restore`
-  or `Restore the rest`. Names go through `DesktopText.OneLine`. A refused name keeps the dialog open and puts the focus
-  back in the field. Enter in the field does nothing on purpose: only the button restores.
+  or `Restore the rest`. Names go through `DesktopText.OneLine`. A refused name, or the refusal that another change
+  is still running, keeps the dialog open and puts the focus back in the field, also when the refusal comes at once
+  (before the dialog ever showed `Restoring…`). Enter in the field does nothing on purpose: only the button restores.
 - When the user leaves Settings during the check, the status bar shows the refusal, or `RestoreLeftText`, which says to
   open Settings and choose the backup again.
 - The name is prefilled with `<graph>-restored` from a backup's file name, else `restored`, with `-2`, `-3` and so on
