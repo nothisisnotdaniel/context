@@ -20,6 +20,8 @@ internal sealed class PhotinoFileDialog : IFileDialog
 
     private static readonly (string Name, string[] Extensions)[] PdfFilters = [("PDF", ["*" + PdfExtension])];
 
+    private static readonly (string Name, string[] Extensions)[] ZipFilters = [("Backup", ["*.zip"])];
+
     /// <summary>The app's window; set once it is built.</summary>
     public PhotinoWindow? Window { get; set; }
 
@@ -46,7 +48,12 @@ internal sealed class PhotinoFileDialog : IFileDialog
         }
     }
 
-    public string? OpenRecoveryFile()
+    public string? OpenRecoveryFile() => ChooseFile("Choose the recovery file", Filters);
+
+    public string? OpenBackupFile() => ChooseFile("Choose the backup to restore", ZipFilters);
+
+    // Null when nothing was chosen.
+    private string? ChooseFile(string title, (string Name, string[] Extensions)[] filters)
     {
         if (Window is not { } window)
         {
@@ -55,7 +62,7 @@ internal sealed class PhotinoFileDialog : IFileDialog
 
         try
         {
-            string[]? chosen = window.ShowOpenFile("Choose the recovery file", null, false, Filters);
+            string[]? chosen = window.ShowOpenFile(title, null, false, filters);
             return chosen is { Length: 1 } && !string.IsNullOrWhiteSpace(chosen[0]) ? chosen[0] : null;
         }
         catch (Exception)
@@ -143,6 +150,8 @@ internal sealed class PhotinoFileDialog : IFileDialog
     public string? OpenFolder() => ChooseFolder("Choose the LogSeq graph folder");
 
     public string? OpenBackupFolder() => ChooseFolder("Choose the backup folder");
+
+    public string? OpenRestoreFolder() => ChooseFolder("Choose a new, empty folder for the restored graph");
 
     // Null when nothing was chosen.
     private string? ChooseFolder(string title)

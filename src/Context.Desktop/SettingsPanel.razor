@@ -28,7 +28,8 @@
    model, keeps the Claude API key in the key store by the token's rules and sends a test request, which
    AiRequestDialog asks about first (docs/ai.md). Job 1079: Backup (after Graphs) writes the open
    graph as one ZIP into a remembered folder outside it (DesktopState.BackupSetting); BackupGuard lets Main save the
-   open notes first. *@
+   open notes first. Job 1088: Restore from backup in the same section checks a chosen ZIP for a chosen empty folder,
+   asks in RestoreDialog, then restores it there as a new graph; the open graph stays open. *@
 
 <section class="page settings-panel" aria-label="Settings">
     <div class="panel-bar">
@@ -556,10 +557,15 @@
             {
                 <button type="button" class="backup-change" disabled="@busy" @onclick="ChangeBackupFolder">Change folder</button>
             }
+            <button type="button" class="backup-restore" disabled="@busy" @onclick="ChooseRestore">Restore from backup</button>
         </div>
         @if (backingUp)
         {
             <p class="backup-running grey" role="status">@BackupRunningText</p>
+        }
+        else if (checkingBackup)
+        {
+            <p class="backup-running grey" role="status">@RestoreCheckingText</p>
         }
         else if (backupText.Length > 0)
         {
@@ -567,6 +573,12 @@
         }
     }
     <p class="backup-hint grey">@BackupHintText</p>
+    @if (restore is { Check: { } found } preview)
+    {
+        <RestoreDialog Zip="@preview.ZipName" Folder="@found.Folder" Counts="@preview.Result.Text"
+                       Problems="preview.Problems" Name="@restoreName" NameChanged="RestoreNameTyped" Error="@restoreError"
+                       Busy="busy" OnConfirm="RestoreConfirmed" OnCancel="CancelRestore" />
+    }
     <h3>Sensitive notes</h3>
     @if (key is null)
     {
@@ -700,6 +712,10 @@
     public const string BackupUnreadableText = "Can't read settings.json.";
     public const string BackupNoneText = "No backup yet.";
     public const string BackupRunningText = "Backing up…";
+    // Job 1088: while a ZIP is checked for a restore.
+    public const string RestoreCheckingText = "Checking the backup…";
+    public const string RestoreLeftText =
+        "The backup was checked, but Settings was closed. Open Settings and choose the backup again.";
     public const string BackupHintText = "The calendar link isn't in the backup. Paste it again after a restore.";
     public const string RemoveQuestion = "Remove the calendar link? The downloaded calendar copy is deleted too.";
 
@@ -815,6 +831,12 @@
     private string backupText = string.Empty;
     private string backupCss = string.Empty;
     private long backupResultId;
+    // Job 1088: whether a ZIP is checked, and the checked one while its dialog is open, with the typed name and the red
+    // line. The results show where the backup's do.
+    private bool checkingBackup;
+    private RestorePreview? restore;
+    private string restoreName = string.Empty;
+    private string restoreError = string.Empty;
     private string typedRepository = string.Empty;
     private int repositoryFieldKey;
     // Job 455: the id of this section's latest result in the status bar.
@@ -2490,6 +2512,87 @@
         backupText = DesktopText.OneLine(text);
         backupCss = css;
         backupResultId = Bar.Update(backupResultId, backupText, css);
+    }
+
+    // Restore from backup (job 1088): asks for the ZIP and the empty folder (either cancelled: nothing happens), checks
+    // both and opens the dialog. The check holds no other action up.
+    private async Task ChooseRestore()
+    {
+        if (busy || restore is not null || Services.GetService(typeof(IFileDialog)) is not IFileDialog dialog
+            || dialog.OpenBackupFile() is not { } zip || dialog.OpenRestoreFolder() is not { } folder)
+        {
+            return;
+        }
+
+        busy = true;
+        checkingBackup = true;
+        ShowBackup(string.Empty, string.Empty);
+        RestorePreview preview;
+        try
+        {
+            preview = await Actions.CheckBackup(zip, folder);
+        }
+        finally
+        {
+            checkingBackup = false;
+            busy = false;
+        }
+
+        // Both lines reach the status bar when the user has left Settings meanwhile; the dialog can't show then.
+        if (preview.Check is null)
+        {
+            ShowBackup(preview.Result.Text, "red");
+            return;
+        }
+
+        if (Disposed)
+        {
+            ShowBackup(RestoreLeftText, "grey");
+            return;
+        }
+
+        restore = preview;
+        restoreName = preview.GraphName;
+        restoreError = string.Empty;
+    }
+
+    private void RestoreNameTyped(string name) => restoreName = name;
+
+    // Restore or Restore the rest: a refused name keeps the dialog open with its text; anything else closes it.
+    private async Task RestoreConfirmed(Confirmation confirmed)
+    {
+        if (busy || restore?.Check is not { } check)
+        {
+            return;
+        }
+
+        busy = true;
+        restoreError = string.Empty;
+        try
+        {
+            RestoreReport report = await Actions.RestoreGraph(check, restoreName, confirmed);
+            if (report.CanRetry)
+            {
+                restoreError = report.Result.Text;
+                return;
+            }
+
+            restore = null;
+            ShowBackup(report.Result.Text, report.Result.Kind == ActionKind.Done ? "accent" : "red");
+            await Load();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void CancelRestore()
+    {
+        if (!busy)
+        {
+            restore = null;
+        }
     }
 
     // Enter in the name field or Add graph; an added graph empties the field and the chosen folder.

@@ -455,4 +455,59 @@ public sealed class GraphRegistryTests : IDisposable
         Assert.Equal((GraphChangeKind.Refused, GraphRegistry.OpenToOthersText), Change(registry.Register("shared", folder)));
         Assert.False(File.Exists(FilePath));
     }
+
+    // 1088 AC-12: the checks of Register on their own: the same texts, and nothing is written.
+    [Fact]
+    public void CheckNewNameAndFolder_LikeRegister_WriteNothing()
+    {
+        string used = Folder("used");
+        string free = Folder("free");
+        WriteFile(Json("default", ("Work", used)));
+        Dictionary<string, string> before = Snapshot();
+        GraphRegistry registry = Registry();
+
+        foreach (string name in new[] { "", "a b", "default", "Default", "work", "Work", "new" })
+        {
+            GraphChange change = registry.CheckNewName(name);
+            Assert.Equal(name == "new" ? (GraphChangeKind.Done, "") : Change(registry.Register(name, free)), Change(change));
+        }
+
+        foreach (string folder in new[] { used, app, graphs, Path.Combine(parent, "gone"), FilePath, "relative" })
+        {
+            Assert.Equal(Change(registry.Register("new", folder)), Change(registry.CheckNewFolder(folder)));
+        }
+
+        Assert.Equal((GraphChangeKind.Done, ""), Change(registry.CheckNewFolder(free)));
+        Assert.Equal(before, Snapshot());
+    }
+
+    // 1088 AC-12: with a full or unreadable registry neither passes.
+    [Fact]
+    public void CheckNewNameAndFolder_FullOrUnreadable_Refused()
+    {
+        string free = Folder("free");
+        WriteFile(Json("default", [.. Enumerable.Range(1, GraphRegistry.MaxGraphs).Select(i => ("g" + i, Folder("g" + i)))]));
+        Assert.Equal((GraphChangeKind.Refused, GraphRegistry.FullText), Change(Registry().CheckNewName("new")));
+        Assert.Equal((GraphChangeKind.Refused, GraphRegistry.FullText), Change(Registry().CheckNewFolder(free)));
+
+        WriteFile("broken");
+        Assert.Equal((GraphChangeKind.Refused, GraphRegistry.UnreadableText), Change(Registry().CheckNewName("new")));
+        Assert.Equal((GraphChangeKind.Refused, GraphRegistry.UnreadableText), Change(Registry().CheckNewFolder(free)));
+    }
+
+    // 1088 AC-12: a folder others can open passes the check, since the restore closes it, but Register still refuses it.
+    [Fact]
+    public void CheckNewFolder_OpenToOthers_Passes()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string free = Folder("free");
+        File.SetUnixFileMode(free, (UnixFileMode)0b111_101_101);
+
+        Assert.Equal(GraphChangeKind.Done, Registry().CheckNewFolder(free).Kind);
+        Assert.Equal((GraphChangeKind.Refused, GraphRegistry.OpenToOthersText), Change(Registry().Register("new", free)));
+    }
 }

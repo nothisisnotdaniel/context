@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Context;
 
@@ -267,6 +268,56 @@ internal sealed record LogseqImportReport
     public IReadOnlyList<string> Failures { get; }
 
     public override string ToString() => nameof(LogseqImportReport);
+}
+
+/// <summary>
+/// Job 1088: the answer of <see cref="DesktopActions.CheckBackup"/>: what the check found (null when nothing can be
+/// restored; the result then says why), the raw lines for the dialog and the name the graph could get.
+/// </summary>
+internal sealed record RestorePreview
+{
+    public RestorePreview(ActionResult result, GraphRestoreCheck? check, IReadOnlyList<string> problems, string graphName)
+    {
+        Result = result;
+        Check = check;
+        Problems = problems;
+        GraphName = graphName;
+    }
+
+    /// <summary>Done with the counts line, or Refused or Failed with the reason.</summary>
+    public ActionResult Result { get; }
+
+    public GraphRestoreCheck? Check { get; }
+
+    /// <summary>The checked ZIP's raw file name; empty without a check.</summary>
+    public string ZipName => Path.GetFileName(Check?.Zip) ?? string.Empty;
+
+    /// <summary>One raw line per entry that is left out: its name and why.</summary>
+    public IReadOnlyList<string> Problems { get; }
+
+    /// <summary>A free name for the restored graph (<see cref="DesktopActions.RestoredGraphName"/>).</summary>
+    public string GraphName { get; }
+
+    public override string ToString() => nameof(RestorePreview);
+}
+
+/// <summary>
+/// Job 1088: the answer of <see cref="DesktopActions.RestoreGraph"/>: the result line, and whether nothing was tried yet
+/// (a refused name, or another change still running), so the dialog stays open for another try.
+/// </summary>
+internal sealed record RestoreReport
+{
+    public RestoreReport(ActionResult result, bool canRetry)
+    {
+        Result = result;
+        CanRetry = canRetry;
+    }
+
+    public ActionResult Result { get; }
+
+    public bool CanRetry { get; }
+
+    public override string ToString() => nameof(RestoreReport);
 }
 
 /// <summary>
@@ -616,6 +667,25 @@ internal sealed class DesktopActions
     public const string BackupRootUnreadableText = "Can't read the Context folder. No backup was made.";
     public const string BackupSealedText =
         "Your sensitive notes stay sealed: to open them on another computer you need your recovery file (.pfx) and its password.";
+
+    // Job 1088: the restore of a backup ZIP.
+    public const string RestoreNotConfirmedText = "Not restored: it was not confirmed.";
+    public const string RestoreNotZipText = "Can't read that file as a ZIP. Nothing was restored.";
+    public const string RestoreNothingText = "That ZIP has no file that can be restored. Nothing was restored.";
+    public const string RestoreNotEmptyText =
+        "That folder is not empty (hidden files count). Choose a new, empty folder.";
+    public const string RestoreFolderUnreadableText = "Can't read that folder. Choose another folder.";
+    public const string RestoreTooLargeText = "The backup is larger than 10 GB unpacked. Nothing was restored.";
+    public const string RestoreNoRoomText = "The disk doesn't have enough room for the backup. Nothing was restored.";
+    public const string RestoreChangedText = "The ZIP changed since it was checked. Nothing was restored. Try again.";
+    public const string RestoreNotWrittenText = "Can't write to that folder. Nothing was restored.";
+    public const string RestoreCheckFailedText = "Can't check that ZIP. Nothing was restored.";
+    public const string RestoreRemainsText = "Some files are left in the folder because they couldn't be deleted.";
+    public const string RestorePathsEmptiedText =
+        "The folder settings for repositories, screenshots and backups were emptied: they belong to the old computer.";
+    public const string RestorePathsUnreadableText =
+        "The restored settings.json can't be read, so its folder paths could not be emptied.";
+    public const string RestoreAddFolderText = "Add the folder under Graphs.";
     public const string ScreenshotIgnoredText = "Not a screenshot in the screenshot folder.";
     public const string ScreenshotTooLargeReason = "it is over 10 MB";
     public const string ScreenshotUnsupportedReason = "it is not a PNG, JPEG, GIF or WebP image";
@@ -1395,6 +1465,11 @@ internal sealed class DesktopActions
     /// <summary>Test hook: runs in <see cref="BackUpNow"/> when the ZIP is complete, before it gets its final name.</summary>
     internal Action? BeforeBackupMove { get; set; }
 
+    /// <summary>
+    /// Test hook: the limits and seams of <see cref="CheckBackup"/> and <see cref="RestoreGraph"/>; null is the app's own.
+    /// </summary>
+    internal GraphRestoreOptions? RestoreOptions { get; set; }
+
     /// <summary>Test hook: called in <see cref="NoteToday"/> after each read of today's note, before its save (the try number).</summary>
     internal Action<int>? BeforeNoteTodaySave { get; set; }
 
@@ -1862,7 +1937,7 @@ internal sealed class DesktopActions
     /// refresh: Settings reloads its own section.
     /// </summary>
     public Task<ActionResult> RegisterGraph(string name, string path) =>
-        Run(() => GraphChangeNow(GraphsOrNull()?.Register(name, path), GraphAddedText(name)), refresh: false);
+        Run(() => RegisterNow(name, path, GraphAddedText(name)), refresh: false);
 
     /// <summary>
     /// Removes the registered graph <paramref name="name"/> from <c>graphs.json</c> (job 666); its folder is not touched.
@@ -4357,6 +4432,188 @@ internal sealed class DesktopActions
         return string.Join(' ', parts);
     }
 
+    /// <summary>
+    /// Checks the backup <paramref name="zip"/> for a restore into <paramref name="folder"/> (job 1088,
+    /// <see cref="GraphRestore.Check"/>): reads the whole ZIP and writes nothing. Done/<c>Unchanged</c> with
+    /// <see cref="RestoreCountsText"/>, else the reason and no check. Runs outside the one-at-a-time gate, as a large ZIP
+    /// takes a while: no other action, such as a save, is refused because of it. Never refreshes and never throws.
+    /// </summary>
+    public async Task<RestorePreview> CheckBackup(string zip, string folder)
+    {
+        try
+        {
+            return await Task.Run(() => CheckBackupNow(zip, folder));
+        }
+        catch (Exception)
+        {
+            return new RestorePreview(Failed(ActionReason.Unreadable, RestoreCheckFailedText), null, [], string.Empty);
+        }
+    }
+
+    /// <summary>
+    /// Restores the files <paramref name="check"/> found into its folder (job 1088,
+    /// <see cref="GraphRestore.RestoreBackup"/>) and registers it as the graph <paramref name="name"/>, only with the
+    /// user's <paramref name="confirmed"/>. The open graph and the saved choice stay as they are. Done with
+    /// <see cref="RestoredText"/>; otherwise nothing is left in the folder, except when only the registration failed:
+    /// the text then says to add the folder under Graphs. No refresh: Settings reloads its own sections.
+    /// </summary>
+    public async Task<RestoreReport> RestoreGraph(GraphRestoreCheck check, string name, Confirmation? confirmed)
+    {
+        bool nameRefused = false;
+        ActionResult result = await Run(() => RestoreGraphNow(check, name, confirmed, out nameRefused), refresh: false);
+        return new RestoreReport(result, nameRefused || result.Reason == ActionReason.Busy);
+    }
+
+    private RestorePreview CheckBackupNow(string zip, string folder)
+    {
+        if (GraphsOrNull() is not { } graphs)
+        {
+            return new RestorePreview(Refused(ActionReason.Unreadable, GraphRegistry.UnreadableText), null, [], string.Empty);
+        }
+
+        GraphRestoreCheck check = GraphRestore.Check(zip, folder, graphs, RestoreOptions);
+        if (check.Kind != GraphRestoreKind.Done)
+        {
+            return new RestorePreview(RestoreRefusal(check.Kind, check.Refusal), null, [], string.Empty);
+        }
+
+        return new RestorePreview(
+            new ActionResult(ActionKind.Done, ActionReason.Unchanged, RestoreCountsText(check.Files, check.Bytes)),
+            check,
+            [.. check.Problems.Select(RestoreProblemText)],
+            RestoredGraphName(zip, graphs.Read()));
+    }
+
+    private ActionResult RestoreGraphNow(GraphRestoreCheck check, string name, Confirmation? confirmed, out bool nameRefused)
+    {
+        nameRefused = false;
+        if (confirmed is null)
+        {
+            return Refused(ActionReason.NotConfirmed, RestoreNotConfirmedText);
+        }
+
+        if (GraphsOrNull() is not { } graphs)
+        {
+            return Refused(ActionReason.Unreadable, GraphRegistry.UnreadableText);
+        }
+
+        GraphRestoreResult restored = GraphRestore.RestoreBackup(check, name, graphs, RestoreOptions);
+        nameRefused = restored.Kind == GraphRestoreKind.NameRefused;
+        if (restored.Kind != GraphRestoreKind.Done)
+        {
+            ActionResult refused = RestoreRefusal(restored.Kind, restored.Refusal);
+            return restored.Remains
+                ? new ActionResult(refused.Kind, refused.Reason, $"{refused.Text} {RestoreRemainsText}")
+                : refused;
+        }
+
+        ActionResult registered = RegisterNow(name, check.Folder, RestoredText(restored, name));
+        return registered.Kind == ActionKind.Done
+            ? registered
+            : Failed(ActionReason.WriteFailed, RestoredText(restored, name, registered.Text));
+    }
+
+    // Why nothing was restored; refusal is the registry's own text.
+    private static ActionResult RestoreRefusal(GraphRestoreKind kind, string refusal) => kind switch
+    {
+        GraphRestoreKind.NotZip => Refused(ActionReason.Unreadable, RestoreNotZipText),
+        GraphRestoreKind.NothingToRestore => Refused(ActionReason.Invalid, RestoreNothingText),
+        GraphRestoreKind.NameRefused or GraphRestoreKind.FolderRefused => Refused(ActionReason.Invalid, refusal),
+        GraphRestoreKind.FolderNotEmpty => Refused(ActionReason.Invalid, RestoreNotEmptyText),
+        GraphRestoreKind.FolderUnreadable => Refused(ActionReason.Unreadable, RestoreFolderUnreadableText),
+        GraphRestoreKind.TooLarge => Refused(ActionReason.Invalid, RestoreTooLargeText),
+        GraphRestoreKind.NoRoom => Failed(ActionReason.WriteFailed, RestoreNoRoomText),
+        GraphRestoreKind.Changed => Refused(ActionReason.ChangedOnDisk, RestoreChangedText),
+        _ => Failed(ActionReason.WriteFailed, RestoreNotWrittenText),
+    };
+
+    /// <summary><c>12 files, 3.4 MB unpacked</c>.</summary>
+    internal static string RestoreCountsText(int files, long bytes)
+    {
+        string[] units = ["KB", "MB", "GB"];
+        double size = bytes;
+        int unit = -1;
+        while (size >= 1024 && unit < units.Length - 1)
+        {
+            size /= 1024;
+            unit++;
+        }
+
+        string shown = unit < 0
+            ? (bytes == 1 ? "1 byte" : $"{bytes.ToString(CultureInfo.InvariantCulture)} bytes")
+            : $"{size.ToString("0.0", CultureInfo.InvariantCulture)} {units[unit]}";
+        return $"{FilesText(files)}, {shown} unpacked";
+    }
+
+    private static string FilesText(int files) => files == 1 ? "1 file" : $"{files.ToString(CultureInfo.InvariantCulture)} files";
+
+    /// <summary>The line of an entry that is left out; its name is raw.</summary>
+    internal static string RestoreProblemText(RestoreProblem problem)
+    {
+        string reason = problem.Kind switch
+        {
+            RestoreProblemKind.Name => "the name is not allowed",
+            RestoreProblemKind.Special => "it is a link or another special file",
+            RestoreProblemKind.Excluded => "a backup never holds this file",
+            RestoreProblemKind.Duplicate => "an earlier file has the same place",
+            _ => "it is damaged",
+        };
+        return $"{(problem.Name.Length == 0 ? "(no name)" : problem.Name)}: {reason}";
+    }
+
+    /// <summary>
+    /// What a done restore says: the files, what was left out, the emptied folder settings and the sealed notes;
+    /// <paramref name="notAdded"/> is the registry's text when the folder could not be registered.
+    /// </summary>
+    internal static string RestoredText(GraphRestoreResult restored, string name, string? notAdded = null)
+    {
+        List<string> parts = notAdded is null
+            ? [$"Restored {FilesText(restored.Files)} as graph {name}."]
+            : [$"Restored {FilesText(restored.Files)}, but graph {name} was not added: {notAdded} {RestoreAddFolderText}"];
+        if (restored.LeftOut > 0)
+        {
+            parts.Add($"{FilesText(restored.LeftOut)} {(restored.LeftOut == 1 ? "was" : "were")} left out.");
+        }
+
+        if (restored.Paths != RestoredPaths.None)
+        {
+            parts.Add(restored.Paths == RestoredPaths.Emptied ? RestorePathsEmptiedText : RestorePathsUnreadableText);
+        }
+
+        if (restored.HasSealed)
+        {
+            parts.Add(BackupSealedText);
+        }
+
+        return string.Join(' ', parts);
+    }
+
+    /// <summary>
+    /// A free name for the graph restored from <paramref name="zip"/> (job 1088): <c>&lt;graph&gt;-restored</c> when the
+    /// file is named as <see cref="GraphBackup.WriteBackup"/> names it, else <c>restored</c>; while <paramref name="graphs"/>
+    /// has it (ignoring case) <c>-2</c>, <c>-3</c> and so on follows. <c>&lt;graph&gt;</c> is cut so the name fits.
+    /// </summary>
+    internal static string RestoredGraphName(string zip, GraphFile graphs)
+    {
+        Match backup = BackupZipName.Match(Path.GetFileName(zip));
+        string graph = backup.Success ? backup.Groups[1].Value : string.Empty;
+        for (int number = 1; ; number++)
+        {
+            string ending = (graph.Length > 0 ? "-restored" : "restored")
+                + (number == 1 ? string.Empty : "-" + number.ToString(CultureInfo.InvariantCulture));
+            string name = graph[..Math.Min(graph.Length, GraphRegistry.MaxNameLength - ending.Length)] + ending;
+            if (graphs.Find(name) is null)
+            {
+                return name;
+            }
+        }
+    }
+
+    // Context-<graph>-<yyyy-MM-dd>-<HHmm>.zip, or with -2, -3 and so on before .zip; the graph part is a valid graph name.
+    private static readonly Regex BackupZipName = new(
+        @"\AContext-([A-Za-z0-9_-]{1,32})-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}(?:-(?:[2-9]|[1-9][0-9]+))?\.zip\z",
+        RegexOptions.CultureInvariant);
+
     private ActionResult ClearScreenshotFolderNow()
     {
         try
@@ -6722,6 +6979,10 @@ internal sealed class DesktopActions
     }
 
     private GraphRegistry? GraphsOrNull() => state.Graphs;
+
+    // The one place a graph is registered: Add graph and a restore (job 1088).
+    private ActionResult RegisterNow(string name, string path, string done) =>
+        GraphChangeNow(GraphsOrNull()?.Register(name, path), done);
 
     // A graph registry change as an action result: Done with done's text, a refusal or failure with the registry's
     // fixed text (never an exception's).

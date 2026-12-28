@@ -32,10 +32,11 @@ public sealed class DesktopSourceTests
     // SaveBackupTime. 1085: NoteHistory.ProtectVersion and UnprotectVersion (components reach DesktopActions' own two
     // only as Actions.ProtectVersion( and Actions.UnprotectVersion(, which are let through).
     // 1077: TodoStore.Reopen, NoteTodos.Reopen and DoneLog.RemoveLastLine.
+    // 1088: GraphRestore.RestoreBackup, SettingsStore.RemoveFolderPaths and PrivateFile.CloseFolder.
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|ProtectVersion|UnprotectVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion|RestoreBackup|RemoveFolderPaths|CloseFolder)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -2007,6 +2008,9 @@ public sealed class DesktopSourceTests
     [InlineData("GraphBackup.WriteBackup(notes, folder, graph, now, realPaths)")]
     [InlineData("settings.SaveBackupFolder(folder)")]
     [InlineData("settings.SaveBackupTime(now)")]
+    [InlineData("GraphRestore.RestoreBackup(check, name, graphs, options)")]
+    [InlineData("settings.RemoveFolderPaths()")]
+    [InlineData("PrivateFile.CloseFolder(folder)")]
     [InlineData("state.HistoryStore.ProtectVersion(note, id, name, out changed)")]
     [InlineData("history.UnprotectVersion(note, id, out changed)")]
     public void Writes_Pattern_CatchesCalls(string call)
@@ -2015,6 +2019,10 @@ public sealed class DesktopSourceTests
     }
 
     [Theory]
+    [InlineData("Actions.CheckBackup(zip, folder)")]
+    [InlineData("Actions.RestoreGraph(check, name, confirmed)")]
+    [InlineData("GraphRestore.Check(zip, folder, graphs, options)")]
+    [InlineData("dialog.OpenRestoreFolder()")]
     [InlineData("Actions.RestoreVersion(name, version.Id, request.Note, confirmed)")]
     [InlineData("Actions.ProtectVersion(StoredTarget(name), version.Id, version.VersionName)")]
     [InlineData("Actions.UnprotectVersion(StoredTarget(name), id)")]

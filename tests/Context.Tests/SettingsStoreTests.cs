@@ -1787,4 +1787,38 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Throws<SettingsStoreException>(() => store.MarkChangelogSeen(new Version(0, 6, 0)));
         Assert.Equal("not json", File.ReadAllText(FilePath));
     }
+
+    // 1088 AC-11: the old computer's folder paths go in one write, whatever they hold; every other property stays, and
+    // with none of them nothing is written.
+    [Fact]
+    public void RemoveFolderPaths_KeepsTheRest()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            FilePath, "{\"theme\":5,\"repositories\":[\"/a\"],\"other\":{\"x\":1},\"screenshots\":7,\"backup\":{\"folder\":\"/b\"}}");
+        SettingsStore store = new SettingsStore(root);
+
+        Assert.True(store.RemoveFolderPaths());
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse("{\"theme\":5,\"other\":{\"x\":1}}"), JsonNode.Parse(File.ReadAllText(FilePath))));
+
+        File.WriteAllText(FilePath, "{ \"theme\": 5 }");
+        Assert.False(store.RemoveFolderPaths());
+        Assert.Equal("{ \"theme\": 5 }", File.ReadAllText(FilePath));
+
+        File.Delete(FilePath);
+        Assert.False(store.RemoveFolderPaths());
+        Assert.Empty(Directory.GetFileSystemEntries(root));
+    }
+
+    // 1088 AC-11: a broken file throws and keeps its bytes.
+    [Fact]
+    public void RemoveFolderPaths_Broken_Throws_Unchanged()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "not json");
+
+        Assert.Throws<SettingsStoreException>(() => new SettingsStore(root).RemoveFolderPaths());
+        Assert.Equal("not json", File.ReadAllText(FilePath));
+    }
 }

@@ -969,6 +969,27 @@ internal sealed class SettingsStore
     }
 
     /// <summary>
+    /// Removes the folder paths of another computer in one write (job 1088, a restored backup): <c>repositories</c>,
+    /// <c>screenshots</c> and <c>backup</c>, whatever they hold; every other property is kept unchecked. Writes nothing
+    /// when none is there. Returns whether one was. A file that would get too large with indentation is written without
+    /// it, so a file that can be read loses the paths. Throws <see cref="SettingsStoreException"/> when the file can't be
+    /// read and <see cref="SettingsTooLargeException"/> when it would be too large even so.
+    /// </summary>
+    public bool RemoveFolderPaths()
+    {
+        JsonObject document = ReadRoot();
+        bool removed = document.Remove(RepositoriesKey);
+        removed |= document.Remove(ScreenshotsKey);
+        removed |= document.Remove(BackupKey);
+        if (removed)
+        {
+            Write(document, compactWhenLarge: true);
+        }
+
+        return removed;
+    }
+
+    /// <summary>
     /// True for a stored screenshot folder's shape: fully qualified, 1 to <see cref="MaxScreenshotFolderLength"/>
     /// characters, no control characters. Whether it exists is not checked.
     /// </summary>
@@ -1098,14 +1119,22 @@ internal sealed class SettingsStore
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    private static readonly JsonSerializerOptions CompactOptions = new(WriteOptions) { WriteIndented = false };
+
     /// <summary>
     /// Writes <paramref name="document"/> through a temp file and a move. Throws <see cref="SettingsTooLargeException"/>,
-    /// writing nothing, when it would be over <see cref="MaxBytes"/>.
+    /// writing nothing, when it would be over <see cref="MaxBytes"/>; with <paramref name="compactWhenLarge"/> only when
+    /// it is so without indentation too.
     /// </summary>
-    private void Write(JsonObject document)
+    private void Write(JsonObject document, bool compactWhenLarge = false)
     {
         string json = document.ToJsonString(WriteOptions) + "\n";
         byte[] bytes = Utf8NoBom.GetBytes(json);
+        if (bytes.Length > MaxBytes && compactWhenLarge)
+        {
+            bytes = Utf8NoBom.GetBytes(document.ToJsonString(CompactOptions));
+        }
+
         if (bytes.Length > MaxBytes)
         {
             throw new SettingsTooLargeException($"{FileName} would be over {MaxBytes} bytes.");

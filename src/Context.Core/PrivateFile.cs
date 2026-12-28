@@ -30,8 +30,9 @@ internal static class PrivateFile
     /// <summary>
     /// Job 834: until the returned scope is disposed, the calling flow (and the tasks it starts) sets and checks no
     /// mode: <see cref="OpenNew(string, FileShare)"/>, <see cref="OpenLock"/> and <see cref="Rewrite"/> pass no create
-    /// mode and set none, <see cref="CreateFolder"/> uses the umask's modes and <see cref="Tighten"/> does nothing.
-    /// Only the command line opens it, and only under <c>CONTEXT_HOME</c>. Disposing restores the earlier value.
+    /// mode and set none, <see cref="CreateFolder"/> uses the umask's modes, and <see cref="Tighten"/> and
+    /// <see cref="CloseFolder"/> do nothing. Only the command line opens it, and only under <c>CONTEXT_HOME</c>.
+    /// Disposing restores the earlier value.
     /// </summary>
     internal static IDisposable SkipModes()
     {
@@ -159,6 +160,20 @@ internal static class PrivateFile
         {
             File.SetUnixFileMode(path, FileBits);
         }
+    }
+
+    /// <summary>
+    /// Job 1088: off Windows, sets the existing folder <paramref name="path"/> to <c>0700</c> (a restore's picked folder,
+    /// which the user confirmed); a folder that has that mode is left alone. Throws when it isn't the user's.
+    /// </summary>
+    internal static void CloseFolder(string path)
+    {
+        if (OperatingSystem.IsWindows() || Skipping.Value || File.GetUnixFileMode(path) == FolderBits)
+        {
+            return;
+        }
+
+        File.SetUnixFileMode(path, FolderBits);
     }
 
     // Puts back the value SkipModes found, once.
