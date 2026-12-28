@@ -542,10 +542,14 @@ public sealed class AiSettingsTests : IDisposable
         await StaleClick.ClickAsync(cut, "button.ai-price-save");
         WaitBar(cut, DesktopActions.AiPricesRefusedText);
         Assert.Equal(2m, Settings.ReadAiCosts().Prices!.Rows[0].Input);
+        cut.WaitForAssertion(
+            () => Assert.Equal("0", Assert.Single(cut.FindAll("input.ai-price[aria-invalid=true]")).GetAttribute("value")), Wait);
+        Assert.Equal("Filled-in price: 2.00", cut.Find("input.ai-price-input").GetAttribute("title"));
 
         await StaleClick.InputAsync(cut, ".ai-price-row:nth-child(2) input.ai-price-output", new ChangeEventArgs { Value = "0,1234" });
-        await StaleClick.ClickAsync(cut, "button.ai-price-save");
+        await StaleClick.KeyDownAsync(cut, ".ai-price-row:nth-child(2) input.ai-price-output", new KeyboardEventArgs { Key = "Enter" });
         WaitBar(cut, DesktopActions.AiPricesSavedText);
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("input.ai-price[aria-invalid]")), Wait);
 
         cut.WaitForAssertion(
             () => Assert.Equal(["3.00", "10.00", "4.00", "0.1234", "0.10", "0.50", "0.50", "2.50"], Amounts(cut, "input.ai-price")), Wait);

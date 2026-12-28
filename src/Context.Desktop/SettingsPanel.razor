@@ -474,18 +474,23 @@
                 int first = 2 * i;
                 <div class="ai-price-row" role="group" aria-label="@row" @key="@("ai-price-" + aiCostFieldKey + "-" + i)">
                     <span class="ai-price-name">@row</span>
-                    <label>Input
-                        <input type="text" class="ai-price ai-price-input" maxlength="20" autocomplete="off" inputmode="decimal"
-                               value="@AiPriceShown(aiShown, first)" disabled="@(busy || aiNoStore)" @oninput="e => AiPriceTyped(first, e)" />
-                    </label>
-                    <label>Output
-                        <input type="text" class="ai-price ai-price-output" maxlength="20" autocomplete="off" inputmode="decimal"
-                               value="@AiPriceShown(aiShown, first + 1)" disabled="@(busy || aiNoStore)" @oninput="e => AiPriceTyped(first + 1, e)" />
-                    </label>
+                    <span class="ai-price-fields">
+                        <label>Input
+                            <input type="text" class="ai-price ai-price-input" maxlength="20" autocomplete="off" inputmode="decimal"
+                                   value="@AiPriceShown(aiShown, first)" title="@AiPriceHint(first)" aria-invalid="@AiPriceInvalid(aiShown, first)"
+                                   disabled="@(busy || aiNoStore)" @oninput="e => AiPriceTyped(first, e)" @onkeydown="e => SubmitAiPrices(e)" />
+                        </label>
+                        <label>Output
+                            <input type="text" class="ai-price ai-price-output" maxlength="20" autocomplete="off" inputmode="decimal"
+                                   value="@AiPriceShown(aiShown, first + 1)" title="@AiPriceHint(first + 1)"
+                                   aria-invalid="@AiPriceInvalid(aiShown, first + 1)"
+                                   disabled="@(busy || aiNoStore)" @oninput="e => AiPriceTyped(first + 1, e)" @onkeydown="e => SubmitAiPrices(e)" />
+                        </label>
+                    </span>
                 </div>
             }
         </div>
-        <button type="button" class="ai-price-save" disabled="@(busy || aiNoStore)" @onclick="SubmitAiPrices">Save prices</button>
+        <button type="button" class="ai-price-save" disabled="@(busy || aiNoStore)" @onclick="() => SubmitAiPrices(null)">Save prices</button>
         <p class="ai-key-state @(aiShown.Key is AiKeyState.Stored or AiKeyState.None ? "grey" : "red")">@AiKeyStateText(aiShown.Key)</p>
         <div class="ai-key-entry">
             <input type="password" class="ai-key" @key="@("ai-key-" + aiKeyFieldKey)" maxlength="@(AiKeyNames.MaxLength + 1)"
@@ -931,6 +936,7 @@
     private string? typedAiBudget;
     private string?[] typedAiPrices = new string?[2 * AiPriceList.Defaults.Count];
     private int aiCostFieldKey;
+    private bool aiPricesNotSaved;
     private bool aiPreparing;
     private AskedAiRequest? aiAsked;
     private bool aiSending;
@@ -1367,6 +1373,17 @@
     private string AiPriceShown(AiSettingView shown, int field) =>
         typedAiPrices[field] ?? AmountText(shown.Costs?.Amounts[field]);
 
+    // The filled-in price of a field, so it can be typed back after a change.
+    private static string AiPriceHint(int field)
+    {
+        AiPrice row = AiPriceList.Defaults[field / 2];
+        return "Filled-in price: " + AmountText(field % 2 == 0 ? row.Input : row.Output);
+    }
+
+    // After a save that stored nothing, marks each field whose text is no price.
+    private string? AiPriceInvalid(AiSettingView shown, int field) =>
+        aiPricesNotSaved && DesktopActions.ParseAiPrice(AiPriceShown(shown, field)) is null ? "true" : null;
+
     private void AiBudgetTyped(ChangeEventArgs e)
     {
         typedAiBudget = e.Value?.ToString() ?? string.Empty;
@@ -1407,10 +1424,10 @@
         await AiDone(result);
     }
 
-    // Save prices: all fields as shown, typed or stored.
-    private async Task SubmitAiPrices()
+    // Enter in a price field or Save prices: all fields as shown, typed or stored.
+    private async Task SubmitAiPrices(KeyboardEventArgs? pressed)
     {
-        if (busy || aiSetting is not { } shown)
+        if ((pressed is not null && pressed.Key != "Enter") || busy || aiSetting is not { } shown)
         {
             return;
         }
@@ -1426,6 +1443,7 @@
             busy = false;
         }
 
+        aiPricesNotSaved = result.Kind != ActionKind.Done;
         if (result.Kind == ActionKind.Done)
         {
             typedAiPrices = new string?[typedAiPrices.Length];

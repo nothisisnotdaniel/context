@@ -3814,12 +3814,16 @@ internal sealed class DesktopActions
     public Task<ActionResult> SetAiPrices(IReadOnlyList<string> typed) =>
         Run(() => SetAiPricesNow(typed), refresh: false);
 
+    /// <summary>The price typed into a field, <c>null</c> when it is no valid one.</summary>
+    public static decimal? ParseAiPrice(string typed) =>
+        AiCostSetting.ParseAmount(typed, AiPriceList.MaxDecimals) is { } price && AiPriceList.IsPrice(price) ? price : null;
+
     private ActionResult SetAiPricesNow(IReadOnlyList<string> typed)
     {
         List<decimal> amounts = [];
         foreach (string text in typed)
         {
-            if (AiCostSetting.ParseAmount(text, AiPriceList.MaxDecimals) is not { } price || !AiPriceList.IsPrice(price))
+            if (ParseAiPrice(text) is not { } price)
             {
                 return Refused(ActionReason.Invalid, AiPricesRefusedText);
             }
