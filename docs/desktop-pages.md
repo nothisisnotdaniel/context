@@ -261,7 +261,9 @@ keep their size (`.panel-bar h2` `min-width: 0`, the bar's buttons `flex: none`)
 `DesktopState.Person(name)` (`PersonView.Build`): `Mentioned in` note buttons (through `RequestOpen`) and
 `Appointments` (date, time text, one-line title and location), then (job 159) `Open todos` and `Done todos`, between them (job 487)
 `Todos in notes` (`ul.person-todos.note-todos`, `li.person-todo.note-todo`: date only when dated, text with
-`button.mention` calling `OnPerson` → `Main.OpenMention`, `button.todo-note` opening the note, no checkbox); grey
+`button.mention` calling `OnPerson` → `Main.OpenMention`, `button.todo-note` opening the note, no checkbox); in
+`Waiting for`, `Open todos` and `Todos in notes` a row dated before `Snapshot.Today` shows `span.overdue-label`
+`Overdue` (the todo list's word and `--accent-strong`) before its date, `Done todos` never (job 1073); grey
 `No notes, appointments or todos mention <name>.`, red `Can't read the mentions.`, red `Can't read the todos.`; above all rows (once loaded, in every state) one red `p.alias-clash` (`role="status"`) line per
 `PersonView.AliasClashes` entry; it follows the same read-only, `indexGate`, reload and stale-result rules. A
 mention chip calls `OnPerson`; `Main` (asking first when dirty) calls `DesktopActions.OpenPerson` and opens the
