@@ -4,7 +4,8 @@
    attendee, then the open topics for the next 1:1 (job 253, each with a checkbox that ticks it off in its note after a
    confirmation), the waiting-for todos, the open todos, the open note todos (job 487: `- GLATER` / `- GNOW` lines,
    each with its note's name opening the note, no checkbox) and the done todos that mention them, with one red line
-   above them per alias on the page that links to no one or to another person. Job 694: on a plain page titled
+   above them per alias on the page that links to no one or to another person. Job 1073: a waiting-for, open or note
+   todo dated before today says Overdue before its date, as the todo list does; a done one never does. Job 694: on a plain page titled
    Surname, Firstname (People.SurnameFirst) a line above the rows says where its mentions now go, with a button that
    renames the page to Firstname Surname, or merges it into that person's page when one exists (from the snapshot's
    note list, ignoring case); Main can hold it back (Guard: the page has unsaved changes), the user confirms first
@@ -105,6 +106,7 @@
                     {
                         string text = DesktopText.OneLine(WaitingFor.TryParse(todo.Text)?.Rest ?? todo.Text);
                         <li class="person-todo">
+                            @OverdueMark(todo.Due)
                             <span class="date grey">@todo.Due.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture)</span>
                             <span class="text cut" title="@text">@text</span>
                         </li>
@@ -119,6 +121,7 @@
                     {
                         string text = DesktopText.OneLine(todo.Text);
                         <li class="person-todo">
+                            @OverdueMark(todo.Due)
                             <span class="date grey">@todo.Due.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture)</span>
                             <span class="text cut" title="@text">@text</span>
                         </li>
@@ -136,6 +139,7 @@
                         <li class="person-todo note-todo">
                             @if (todo.Due is { } due)
                             {
+                                @OverdueMark(due)
                                 <span class="date grey">@due.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture)</span>
                             }
                             @TodoText(text)
@@ -236,6 +240,16 @@
     /// <summary>Called with the normalized name of a person mention clicked in a note todo's text.</summary>
     [Parameter]
     public EventCallback<string> OnPerson { get; set; }
+
+    // Job 1073: the todo list's word before the date of a row dated before today; nothing before the first snapshot.
+    private RenderFragment OverdueMark(DateOnly due) => __builder =>
+    {
+        @if (Snapshot is { } snapshot && due < snapshot.Today)
+        {
+            <span class="overdue-label">Overdue</span>
+            @(" ")
+        }
+    };
 
     // A note todo's one-line text (job 487), like TodoPanel's: a mention is a button that opens the person's page.
     private RenderFragment TodoText(string text) => __builder =>

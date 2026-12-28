@@ -92,7 +92,7 @@
                 }
                 @if (page == Page.Settings)
                 {
-                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" />
+                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" HeadingsGuard="HeadingsHeld" OnHeadingsChanged="HeadingsChanged" />
                 }
                 @if (page == Page.Appointment && appointmentShown is { } shownAppointment)
                 {
@@ -3679,6 +3679,32 @@ else
         {
             await editor.ReloadAsync();
         }
+    }
+
+    // Before the meeting headings are checked and before they change (job 1070): saves the unsaved text of both panes;
+    // the first note whose save failed holds the action back.
+    private async Task<string?> HeadingsHeld()
+    {
+        if (await KeptUnsaved())
+        {
+            return $"Save {openName} first.";
+        }
+
+        return otherName is not null && otherEditor is { } other && !await other.SaveFirstAsync()
+            ? $"Save {otherName} first."
+            : null;
+    }
+
+    // After the meeting headings were changed (job 1070): each open, clean plain note shows what was written, so its
+    // next save is not refused as changed on disk.
+    private async Task HeadingsChanged()
+    {
+        if (openName is not null && editor is not null && !openSensitive && !await editor.IsDirtyAsync())
+        {
+            await editor.ReloadAsync();
+        }
+
+        await ReloadOtherPane();
     }
 
     // After a review date was moved or removed: the open, clean note shows what was written, as after a triage action.

@@ -5,7 +5,9 @@
    only; DesktopState.OutlookSetting), whether a pasted link's page title may be downloaded
    (DesktopState.FetchTitlesSetting, off by default), whether a Teams call's start notifies (job 986,
    DesktopState.CallNotifySetting, off by default), how often the On this day banner shows at start (job 1005,
-   DesktopState.OnThisDaySetting: Off, Once a day or Every start), the watched screenshot folder and the screenshot hotkey (job 260,
+   DesktopState.OnThisDaySetting: Off, Once a day or Every start), the one-time change of old meeting note headings
+   (job 1070: Check headings counts them, the change runs after a confirmation; HeadingsGuard and OnHeadingsChanged let
+   Main save the open notes first and show them again), the watched screenshot folder and the screenshot hotkey (job 260,
    DesktopState.ScreenshotFolderSetting) and the key that opens sensitive notes. The link
    is a bearer secret: it is typed into a password field that has no value (autocomplete="new-password"), kept in
    one field of this component until it is saved, refused, a Replace is cancelled or the panel closes (Close or
@@ -245,6 +247,24 @@
             }
         </div>
         <p class="on-this-day-hint grey">@OnThisDayHintText</p>
+    }
+    <h3>Meeting notes</h3>
+    <p class="meeting-headings-hint grey">@MeetingHeadingsHintText</p>
+    <button type="button" class="meeting-headings-check" disabled="@(busy || headingsQuestion is not null)" @onclick="CheckHeadings">Check headings</button>
+    <div class="import-result" role="status">
+        @if (headingsText is not null)
+        {
+            <p class="meeting-headings-result @headingsClass">@headingsText</p>
+        }
+        @foreach (string skippedLine in headingsSkipped)
+        {
+            <p class="meeting-headings-skipped red">@skippedLine</p>
+        }
+    </div>
+    @if (headingsQuestion is { } askedHeadings)
+    {
+        <ConfirmDialog Question="@askedHeadings" ConfirmLabel="Change" Busy="busy"
+                       OnConfirm="HeadingsConfirmed" OnCancel="CancelDialog" />
     }
     <h3>Pasting</h3>
     @if (fetchTitles is not bool fetchOn)
@@ -570,6 +590,8 @@
         "Uses the start time of appointments with a Teams link. Context doesn't watch Teams.";
     public const string OnThisDayHintText =
         "At start, shows notes named with this date 1, 3 and 6 months ago and in earlier years.";
+    public const string MeetingHeadingsHintText =
+        "Older meeting notes have only their date as heading. This changes it to title and date, as in new ones.";
     public const string FetchTitlesLabel = "Fetch page titles for pasted links";
     public const string FetchTitlesHintText = "When on, Context downloads a pasted link's page to read its title.";
     public const string ScreenshotHotkeyText = "Press Control+Option+Shift+S to add a screen area to the inbox.";
@@ -659,6 +681,14 @@
 
     private OnThisDaySetting? onThisDay;
     private long onThisDayResultId;
+
+    // Job 1070: the raw names the check found, the question about them (null while nothing is asked), the section's
+    // result line with its colour and one line per skipped note.
+    private IReadOnlyList<string> headingNotes = [];
+    private string? headingsQuestion;
+    private string? headingsText;
+    private string headingsClass = "accent";
+    private IReadOnlyList<string> headingsSkipped = [];
     private int request;
     private ScreenshotFolderView? screenshots;
     private RepositoryFoldersView? repositories;
@@ -753,6 +783,17 @@
     /// </summary>
     [Parameter]
     public EventCallback<BoundKeys> OnKeyBindingsChanged { get; set; }
+
+    /// <summary>
+    /// Asked before the meeting headings are checked and again before they change (job 1070): saves the open notes. A
+    /// text (shown in red) holds the action back, <c>null</c> lets it go on.
+    /// </summary>
+    [Parameter]
+    public Func<Task<string?>>? HeadingsGuard { get; set; }
+
+    /// <summary>Raised after the meeting headings were changed (job 1070), so the open notes are read again.</summary>
+    [Parameter]
+    public EventCallback OnHeadingsChanged { get; set; }
 
     /// <summary>The line about how this copy updates: the text and its theme class.</summary>
     internal static (string Text, string Css) UpdateModeLine(bool? installed, UpdateOutcome? last) => installed switch
@@ -1720,6 +1761,77 @@
         await Load();
     }
 
+    // Check headings (job 1070): counts what would change and asks; writes nothing itself.
+    private async Task CheckHeadings()
+    {
+        if (busy || headingsQuestion is not null)
+        {
+            return;
+        }
+
+        busy = true;
+        ShowHeadings(null, "accent", []);
+        try
+        {
+            if (HeadingsGuard is not null && await HeadingsGuard() is { } held)
+            {
+                ShowHeadings(held, "red", []);
+                return;
+            }
+
+            MeetingHeadingsPreview preview = await Actions.PreviewMeetingHeadings();
+            headingNotes = preview.Notes;
+            headingsQuestion = preview.Question;
+            if (preview.Question is null)
+            {
+                ShowHeadings(preview.Result.Text, preview.Result.Kind == ActionKind.Done ? "accent" : "red", preview.Skipped);
+            }
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // The dialog's Change: saves the open notes again, then changes the notes the check counted.
+    private async Task HeadingsConfirmed(Confirmation confirmed)
+    {
+        if (busy || headingsQuestion is null)
+        {
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            if (HeadingsGuard is not null && await HeadingsGuard() is { } held)
+            {
+                ShowHeadings(held, "red", []);
+                return;
+            }
+
+            MeetingHeadingsChange change = await Actions.ChangeMeetingHeadings(headingNotes, confirmed);
+            string css = change.Result.Kind != ActionKind.Done ? "red"
+                : change.Result.Text == DesktopActions.NoHeadingChangedText ? "grey"
+                : "accent";
+            ShowHeadings(change.Result.Text, css, change.Skipped);
+            await OnHeadingsChanged.InvokeAsync();
+        }
+        finally
+        {
+            busy = false;
+            headingsQuestion = null;
+            headingNotes = [];
+        }
+    }
+
+    private void ShowHeadings(string? text, string css, IReadOnlyList<string> skipped)
+    {
+        headingsText = text is null ? null : DesktopText.OneLine(text);
+        headingsClass = css;
+        headingsSkipped = skipped;
+    }
+
     // The Teams calls checkbox (job 986): stores the new value, then shows what is stored (the old one after a failure).
     private async Task ToggleCallNotify(ChangeEventArgs e)
     {
@@ -2208,6 +2320,8 @@
             removingPro = false;
             removingDevOpsToken = false;
             deletingTheme = null;
+            headingsQuestion = null;
+            headingNotes = [];
         }
     }
 

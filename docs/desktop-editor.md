@@ -140,7 +140,10 @@ task's second half stays done, job 727; elsewhere Alt-Enter is Enter); Enter on 
 indented bullet outdents it, on an empty top-level bullet it is handled and changes nothing (the list never ends);
 Shift-Enter is a hard break in the bullet; Tab / Shift-Tab sink / lift the bullet with its children (no previous
 sibling or top level: handled, no change; inside a code block the job 447 code indent runs first); Backspace at a
-bullet's start joins its text to the bullet above (children stay; at the first bullet no change); Alt-ArrowUp /
+bullet's start (`outlineBackspace`, job 1072) first makes a task bullet of any kind a plain one (its text, children,
+level and collapsed state stay); on a plain bullet it joins the text to the bullet above (children stay), and at the
+note's first bullet it removes the bullet when it is empty, has no children and a bullet follows (the caret goes to
+that bullet's start), else it is handled and changes nothing; each of these changes is one undo step; Alt-ArrowUp /
 Alt-ArrowDown swap the bullet with its children with its sibling (one undo step; none at the edges). Pasting plain
 text with two or more non-empty lines (`outlinePaste`, after smart paste's table and link handling) inserts one
 sibling bullet per line at the caret's level (a leading `- `, `* ` or `+ ` is dropped, blank lines too). The block

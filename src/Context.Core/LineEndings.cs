@@ -117,6 +117,33 @@ internal static class LineEndings
         return written.Append(Uniform(plainText[pos..], opened.HadCrlf)).ToString();
     }
 
+    /// <summary>
+    /// Like <see cref="Apply"/> for a change inside lines that adds and removes no line break: every break keeps its own
+    /// ending, a changed line's too. When the number of breaks differs it is <see cref="Apply"/>.
+    /// </summary>
+    public static string ApplyInLines(EditableNote opened, string plainText)
+    {
+        IReadOnlyList<bool>? flags = opened.LineCrlf;
+        if (flags is null || flags.Count != Breaks(plainText))
+        {
+            return Apply(opened, plainText);
+        }
+
+        StringBuilder written = new StringBuilder(plainText.Length + flags.Count);
+        int next = 0;
+        foreach (char c in plainText)
+        {
+            if (c == '\n' && flags[next++])
+            {
+                written.Append('\r');
+            }
+
+            written.Append(c);
+        }
+
+        return written.ToString();
+    }
+
     private static string Uniform(string plainText, bool crlf) =>
         crlf ? plainText.Replace("\n", "\r\n", StringComparison.Ordinal) : plainText;
 

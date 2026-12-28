@@ -196,7 +196,8 @@ ordinary note todos).
 `Sensitive` for a top-level legacy note, all without writing; else it creates the missing `Meetings`
 (`# Meetings\n`) and `Meetings/<part>` (`# <part>\n`) through `Create`/`CreateChild` (existing ones in any case are
 reused, their spelling kept) and the note through `CreateChild` with the shown title of its name as heading, so in the
-page's spelling (a race counts as existing). An old note keeps its `# yyyy-MM-dd` heading. A sensitive
+page's spelling (a race counts as existing). An old note keeps its `# yyyy-MM-dd` heading until the user changes it
+(**Old headings** below). A sensitive
 top-level `Meetings` throws a plain `IOException` (the `Can't write <name>.` line). Existing legacy notes are
 never moved. **Carry-over** (job 245, `MeetingCarryOver.cs`): only when `Ensure` creates the note, it appends
 `MeetingCarryOver.Section` for the previous occurrence: `Previous(notes, meetingPage, date)` is the latest direct
@@ -224,6 +225,18 @@ note and the list is non-empty, `TopicsSection(topics)` before the carry-over: `
 job 957; plain `(from <note>)` for a name with `#` or a backtick), at most `MeetingCarryOver.MaxLines` (200), then a
 blank line and the italic paragraph `_… and <k> more._`; null or empty: today's bytes. `Today(calendar, feed, day)`
 gives the numbered list (`CurrentView` order: files plus feed).
+
+**Old headings** (job 1070, `MeetingHeadings.cs`): Settings > Meeting notes > `Check headings` changes them once;
+nothing runs by itself. `Scan(notes)` only reads: the notes `DayOf` accepts whose first ATX heading outside fences is
+exactly `# <their date>` (also below a BOM, blank or attribute lines), the number of notes with a link to one, and the
+notes it couldn't read. `ChangeHeadings(notes, scanned, history)` takes only scanned names, reads every note again and
+changes the heading to `# <shown title>` and the heading part of `[[<note>#<date>]]` and the note's own `[[#<date>]]`
+(alias and `.md` kept; links in code, and links that jump to another heading equal to the date, stay). Every save goes
+through `SaveIfUnchanged` with the history, and each changed line keeps its own line end. Order: links in other notes
+first, then each heading with the note's links to itself. When a link can't follow (a failed save, a change on disk, or
+a title that wouldn't read back, such as one with a backtick), its note is named and the linked note keeps its old
+heading, so a later run finds it again. A note that isn't valid in its encoding is named and left alone; sealed notes
+are never opened.
 
 ## Daily note
 

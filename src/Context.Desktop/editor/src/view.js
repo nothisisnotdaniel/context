@@ -1375,9 +1375,11 @@ function outlineShiftTab(state, dispatch) {
   return true;
 }
 
-// Backspace at the start of a bullet's first block (an empty selection): its text joins the end of the bullet above
-// (the previous textblock) and its children go under that bullet. At the start of the note's first bullet nothing
-// changes. Code blocks keep the editor's own Backspace.
+// Backspace at the start of a bullet's first block (an empty selection). A task bullet first becomes a plain one
+// (job 1072). A plain bullet's text joins the end of the bullet above (the previous textblock) and its children go
+// under that bullet. The note's first bullet is removed when it is empty and a bullet follows it (the caret goes to
+// that one's start), else nothing changes. Each change is an undo step of its own. Code blocks keep the editor's own
+// Backspace.
 function outlineBackspace(state, dispatch) {
   const { $from, empty } = state.selection;
   if (!empty || $from.parentOffset !== 0 || $from.parent.type.spec.code) {
@@ -1388,8 +1390,24 @@ function outlineBackspace(state, dispatch) {
     return false;
   }
   const start = $from.before(found.depth);
+  if (found.item.attrs.checked !== null) {
+    if (dispatch) {
+      // Attribute steps, not setNodeMarkup: that replaces the item's start, which would drop its collapsed mark.
+      const tr = state.tr;
+      for (const [name, value] of Object.entries(plainItem)) {
+        tr.setNodeAttribute(start, name, value);
+      }
+      dispatch(closeHistory(tr).scrollIntoView());
+    }
+    return true;
+  }
   const before = Selection.findFrom(state.doc.resolve(start), -1, true);
   if (before === null || before.from >= start) {
+    if (dispatch && found.depth === 2 && found.index === 0 && found.list.childCount > 1 && emptyItem(found.item)) {
+      const tr = state.tr.delete(start, $from.after(found.depth));
+      tr.setSelection(Selection.near(tr.doc.resolve(start), 1));
+      dispatch(closeHistory(tr).scrollIntoView());
+    }
     return true;
   }
   const $target = before.$from;
@@ -1429,7 +1447,7 @@ function outlineBackspace(state, dispatch) {
     }
     tr.insert(target, text);
     tr.setSelection(TextSelection.create(tr.doc, target));
-    dispatch(tr.scrollIntoView());
+    dispatch(closeHistory(tr).scrollIntoView());
   }
   return true;
 }
