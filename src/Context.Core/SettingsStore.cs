@@ -306,14 +306,34 @@ internal sealed record OnThisDaySetting
     public DateOnly? LastShown { get; }
 }
 
+/// <summary>The stored backup setting (job 1079): the chosen folder and the time of the last complete backup.</summary>
+internal sealed record BackupSetting
+{
+    public BackupSetting(string folder, DateTime? lastUtc)
+    {
+        Folder = folder;
+        LastUtc = lastUtc;
+    }
+
+    /// <summary>The chosen folder's full path, raw; whether it exists is not checked.</summary>
+    public string Folder { get; }
+
+    /// <summary>When the last backup was made (UTC, whole seconds), or <c>null</c> before the first one.</summary>
+    public DateTime? LastUtc { get; }
+
+    /// <summary>Only the type name, like the view records.</summary>
+    public override string ToString() => nameof(BackupSetting);
+}
+
 /// <summary>
 /// <c>&lt;root&gt;/settings.json</c>: <c>{"savedSearches":[{"name":"…","query":"…"}]</c>, <c>"outlook":{"enabled":true|false}</c>, <c>"mailDigest":{"enabled":true|false}</c>, <c>"paste":{"fetchTitles":true|false}</c>, <c>"calls":{"notify":true|false}</c>,
 /// <c>"onThisDay":{"banner":"off"|"daily"|"always","lastShown":"yyyy-MM-dd"}</c> and
 /// <c>"boards":[{"tag":"…","columns":["…"]}]</c> (read only, see <see cref="ReadBoards"/>); job 992 adds
 /// <c>"devOps":{"enabled":true|false,"url":"…"}</c> (<see cref="ReadDevOps"/>, never the token); job 1062 adds
-/// <c>"changelog":{"lastSeen":"X.Y.Z"}</c> (<see cref="ReadChangelogSeen"/>). Read through <see cref="BoundedFile"/>;
-/// written as UTF-8 without BOM through a temp file and a move, keeping every other property (an older <c>dayEnd</c>
-/// property is never read and stays as it is).
+/// <c>"changelog":{"lastSeen":"X.Y.Z"}</c> (<see cref="ReadChangelogSeen"/>); job 1079 adds
+/// <c>"backup":{"folder":"…","last":"yyyy-MM-ddTHH:mm:ssZ"}</c> (<see cref="ReadBackup"/>). Read through
+/// <see cref="BoundedFile"/>; written as UTF-8 without BOM through a temp file and a move, keeping every other property
+/// (an older <c>dayEnd</c> property is never read and stays as it is).
 /// </summary>
 internal sealed class SettingsStore
 {
@@ -358,6 +378,9 @@ internal sealed class SettingsStore
     private const string UrlKey = "url";
     private const string ChangelogKey = "changelog";
     private const string LastSeenKey = "lastSeen";
+    private const string BackupKey = "backup";
+    private const string LastKey = "last";
+    private const string LastFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
     /// <summary>The longest screenshot folder path.</summary>
     public const int MaxScreenshotFolderLength = 1024;
@@ -920,6 +943,67 @@ internal sealed class SettingsStore
         && Path.IsPathFullyQualified(folder);
 
     /// <summary>
+    /// The backup setting (job 1079), or null when the file or <c>backup</c> is missing. Throws
+    /// <see cref="SettingsStoreException"/> when the file can't be read, or <c>backup</c> isn't an object with a
+    /// <c>folder</c> of the shape <see cref="IsValidScreenshotFolder"/> checks and, optionally, a <c>last</c> time
+    /// (<c>yyyy-MM-ddTHH:mm:ssZ</c>), and nothing else.
+    /// </summary>
+    public BackupSetting? ReadBackup() => BackupOf(ReadRoot());
+
+    /// <summary>
+    /// Sets the backup folder to <paramref name="folder"/>, keeping the time of the last backup (dropped only when the
+    /// stored <c>backup</c> was broken) and every other property. Throws <see cref="ArgumentException"/> for a folder
+    /// <see cref="IsValidScreenshotFolder"/> refuses, otherwise like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveBackupFolder(string folder)
+    {
+        if (!IsValidScreenshotFolder(folder))
+        {
+            throw new ArgumentException("Not a valid backup folder.", nameof(folder));
+        }
+
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        DateTime? last;
+        try
+        {
+            last = BackupOf(document)?.LastUtc;
+        }
+        catch (SettingsStoreException)
+        {
+            last = null;
+        }
+
+        document[BackupKey] = BackupNode(folder, last);
+        Write(document);
+    }
+
+    /// <summary>
+    /// Sets the time of the last backup to <paramref name="utc"/> (whole seconds), keeping the folder and every other
+    /// property. Throws <see cref="SettingsStoreException"/> when no valid backup folder is stored, otherwise like
+    /// <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveBackupTime(DateTime utc)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        BackupSetting stored = BackupOf(document) ?? throw new SettingsStoreException("No backup folder.");
+        document[BackupKey] = BackupNode(stored.Folder, utc);
+        Write(document);
+    }
+
+    private static JsonObject BackupNode(string folder, DateTime? last)
+    {
+        JsonObject section = new JsonObject { [FolderKey] = folder };
+        if (last is DateTime time)
+        {
+            section[LastKey] = time.ToString(LastFormat, CultureInfo.InvariantCulture);
+        }
+
+        return section;
+    }
+
+    /// <summary>
     /// The repository folders (job 280) in saved order; a missing file or <c>repositories</c> property gives an empty
     /// list. Throws <see cref="SettingsStoreException"/> when the file can't be read, or <c>repositories</c> isn't an
     /// array of at most <see cref="Repositories.MaxCount"/> strings of the stored shape
@@ -1164,6 +1248,33 @@ internal sealed class SettingsStore
         }
 
         return folder;
+    }
+
+    private static BackupSetting? BackupOf(JsonObject document)
+    {
+        if (!document.TryGetPropertyValue(BackupKey, out JsonNode? node))
+        {
+            return null;
+        }
+
+        if (node is not JsonObject section
+            || StringOf(section[FolderKey]) is not string folder
+            || !IsValidScreenshotFolder(folder)
+            || section.Any(p => p.Key is not (FolderKey or LastKey)))
+        {
+            throw new SettingsStoreException("Not a valid backup value.");
+        }
+
+        if (!section.TryGetPropertyValue(LastKey, out JsonNode? lastNode))
+        {
+            return new BackupSetting(folder, null);
+        }
+
+        return DateTime.TryParseExact(
+            StringOf(lastNode), LastFormat, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime last)
+            ? new BackupSetting(folder, last)
+            : throw new SettingsStoreException("Not a valid backup time.");
     }
 
     private static List<string> RepositoriesOf(JsonObject document)

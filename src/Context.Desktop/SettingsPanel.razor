@@ -24,7 +24,8 @@
    OnKeyBindingsChanged (docs/key-bindings.md). Job 992: Azure DevOps (after Repository folders) turns the work item
    status on or off, stores the one URL and keeps the token in the key store: typed into a password field with no
    value that is built anew after a save, never rendered back (DesktopState.DevOpsSettings shows only whether one is
-   stored), loaded on its own like Context Pro. *@
+   stored), loaded on its own like Context Pro. Job 1079: Backup (after Graphs) writes the open graph as one ZIP into a
+   remembered folder outside it (DesktopState.BackupSetting); BackupGuard lets Main save the open notes first. *@
 
 <section class="page settings-panel" aria-label="Settings">
     <div class="panel-bar">
@@ -478,6 +479,42 @@
     {
         <p class="graph-chosen grey cut" title="@DesktopText.OneLine(chosenGraphFolder)">Folder: @DesktopText.OneLine(chosenGraphFolder)</p>
     }
+    <h3>Backup</h3>
+    @if (backup is null)
+    {
+        <p class="backup-state grey">Loading…</p>
+    }
+    else
+    {
+        @if (backup.Unreadable)
+        {
+            <p class="backup-state red">@BackupUnreadableText</p>
+        }
+        else
+        {
+            @if (backup.Folder is { } backupFolder)
+            {
+                <p class="backup-folder grey cut" title="@DesktopText.OneLine(backupFolder)">Folder: @DesktopText.OneLine(backupFolder)</p>
+            }
+            <p class="backup-last grey">@LastBackupText(backup.LastUtc)</p>
+        }
+        <div class="backup-entry">
+            <button type="button" class="backup-now" disabled="@busy" @onclick="BackUpGraph">Back up now</button>
+            @if (backup.Unreadable || backup.Folder is not null)
+            {
+                <button type="button" class="backup-change" disabled="@busy" @onclick="ChangeBackupFolder">Change folder</button>
+            }
+        </div>
+        @if (backingUp)
+        {
+            <p class="backup-running grey" role="status">@BackupRunningText</p>
+        }
+        else if (backupText.Length > 0)
+        {
+            <p class="backup-result @backupCss">@backupText</p>
+        }
+    }
+    <p class="backup-hint grey">@BackupHintText</p>
     <h3>Sensitive notes</h3>
     @if (key is null)
     {
@@ -607,6 +644,11 @@
     // Job 666: the Graphs section.
     public const string GraphNoFolderText = "Choose the graph's folder first.";
     public const string GraphHintText = "A graph's folder must be your own, and no one else may open it (on macOS and Linux: chmod 700).";
+    // Job 1079: the Backup section.
+    public const string BackupUnreadableText = "Can't read settings.json.";
+    public const string BackupNoneText = "No backup yet.";
+    public const string BackupRunningText = "Backing up…";
+    public const string BackupHintText = "The calendar link isn't in the backup. Paste it again after a restore.";
     public const string RemoveQuestion = "Remove the calendar link? The downloaded calendar copy is deleted too.";
 
     // Job 992: the Azure DevOps section.
@@ -698,6 +740,13 @@
     private string? chosenGraphFolder;
     private int graphFieldKey;
     private long graphResultId;
+    // Job 1079: the Backup section (null while loading), whether a backup runs, and its latest result: in full in the
+    // section, since the status bar cuts a long line, and in the status bar.
+    private BackupView? backup;
+    private bool backingUp;
+    private string backupText = string.Empty;
+    private string backupCss = string.Empty;
+    private long backupResultId;
     private string typedRepository = string.Empty;
     private int repositoryFieldKey;
     // Job 455: the id of this section's latest result in the status bar.
@@ -790,6 +839,13 @@
     /// </summary>
     [Parameter]
     public Func<Task<string?>>? HeadingsGuard { get; set; }
+
+    /// <summary>
+    /// Asked before a backup (job 1079): saves the open notes. A text (shown in red) means no backup is made,
+    /// <c>null</c> lets it go on.
+    /// </summary>
+    [Parameter]
+    public Func<Task<string?>>? BackupGuard { get; set; }
 
     /// <summary>Raised after the meeting headings were changed (job 1070), so the open notes are read again.</summary>
     [Parameter]
@@ -1186,6 +1242,7 @@
         ScreenshotFolderView screenshotsNow = await State.ScreenshotFolderSetting();
         RepositoryFoldersView repositoriesNow = await State.RepositoryFolders();
         GraphsView graphsNow = await State.GraphList();
+        BackupView backupNow = await State.BackupSetting();
         SensitiveKeyView keyNow = await State.SensitiveKey();
         KeyBindingMap keyBindingsNow = await State.KeyBindingSetting();
         if (mine == request)
@@ -1194,6 +1251,7 @@
             screenshots = screenshotsNow;
             repositories = repositoriesNow;
             graphList = graphsNow;
+            backup = backupNow;
             link = linkNow;
             outlook = outlookNow;
             fetchTitles = fetchTitlesNow;
@@ -2023,6 +2081,94 @@
             chosenGraphFolder = folder;
             graphResultId = Bar.Update(graphResultId, string.Empty, string.Empty);
         }
+    }
+
+    private string LastBackupText(DateTime? lastUtc) =>
+        lastUtc is DateTime utc
+            ? "Last backup: " + TimeZoneInfo.ConvertTimeFromUtc(utc, State.Zone).ToString(TimeFormat, CultureInfo.InvariantCulture)
+            : BackupNoneText;
+
+    // Back up now (job 1079): asks for the folder when none is remembered (cancelled: nothing happens) and remembers it,
+    // saves the open notes, then writes the ZIP. A broken setting is not asked about: the action says so.
+    private async Task BackUpGraph()
+    {
+        if (busy || backup is null)
+        {
+            return;
+        }
+
+        string? picked = null;
+        if (!backup.Unreadable && backup.Folder is null)
+        {
+            picked = PickBackupFolder();
+            if (picked is null)
+            {
+                return;
+            }
+        }
+
+        busy = true;
+        backingUp = true;
+        ShowBackup(string.Empty, string.Empty);
+        try
+        {
+            if (picked is not null)
+            {
+                ActionResult remembered = await Actions.SetBackupFolder(picked);
+                if (remembered.Kind != ActionKind.Done)
+                {
+                    ShowBackup(remembered.Text, "red");
+                    return;
+                }
+            }
+
+            if (BackupGuard is not null && await BackupGuard() is { } held)
+            {
+                ShowBackup(held, "red");
+                return;
+            }
+
+            ActionResult result = await Actions.BackUpNow();
+            ShowBackup(result.Text, result.Kind == ActionKind.Done ? "accent" : "red");
+        }
+        finally
+        {
+            backingUp = false;
+            await Load();
+            busy = false;
+        }
+    }
+
+    // Change folder: only remembers another folder; cancelled: nothing happens.
+    private async Task ChangeBackupFolder()
+    {
+        if (busy || PickBackupFolder() is not { } folder)
+        {
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            ActionResult result = await Actions.SetBackupFolder(folder);
+            ShowBackup(result.Text, result.Kind == ActionKind.Done ? "accent" : "red");
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await Load();
+    }
+
+    private string? PickBackupFolder() =>
+        Services.GetService(typeof(IFileDialog)) is IFileDialog dialog ? dialog.OpenBackupFolder() : null;
+
+    private void ShowBackup(string text, string css)
+    {
+        backupText = DesktopText.OneLine(text);
+        backupCss = css;
+        backupResultId = Bar.Update(backupResultId, backupText, css);
     }
 
     // Enter in the name field or Add graph; an added graph empties the field and the chosen folder.

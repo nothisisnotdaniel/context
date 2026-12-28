@@ -161,7 +161,8 @@ folder red `Choose the graph's folder first.`), then the grey hint `p.graph-hint
 and no one else may open it (on macOS and Linux: chmod 700).`. Each result is a status line (accent when done, red with the fixed
 refusal text otherwise); a done add empties the field and the chosen folder. `Remove` calls `UnregisterGraph` (`Removed
 graph <name>. Its folder was not touched.`). `Switch and close` calls `SwitchGraph` (`Context opens graph <name> next
-time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. *Sensitive notes* shows `DesktopState.SensitiveKey()`
+time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. *Backup* (job 1079, after *Graphs*) writes the open
+graph as one ZIP into a chosen folder, see [backup.md](backup.md). *Sensitive notes* shows `DesktopState.SensitiveKey()`
 (`SensitiveKeyView`: `Unsupported`, `NotSetUp`, `Unreadable` or `Shown` with `KeyDetails`): rows `Name`,
 `Thumbprint` (whole, selectable) and `Expires` (`yyyy-MM-dd` in UTC or `Does not expire`); it never calls
 `Agree` and creates no key. Both reads run off the UI thread and never throw.
