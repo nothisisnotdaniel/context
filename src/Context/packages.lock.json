@@ -12,6 +12,14 @@
           "Microsoft.Extensions.Logging.Abstractions": "10.0.14"
         }
       },
+      "Anthropic": {
+        "type": "Transitive",
+        "resolved": "13.25.0",
+        "contentHash": "Yev2OyKE2XROXyEjzpJreXgxS4q1rV13nx8lsKVwdPUqdTZyiQsz57qbDxtoc8UA/1bNY0/sIV+6LHu3iEOtMA==",
+        "dependencies": {
+          "Microsoft.Extensions.AI.Abstractions": "10.5.1"
+        }
+      },
       "Microsoft.Data.Sqlite": {
         "type": "Transitive",
         "resolved": "10.0.14",
@@ -78,6 +86,7 @@
       "context.core": {
         "type": "Project",
         "dependencies": {
+          "Anthropic": "[13.25.0, )",
           "Microsoft.Data.Sqlite": "[10.0.14, )"
         }
       }

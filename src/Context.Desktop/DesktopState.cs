@@ -3144,6 +3144,65 @@ internal sealed class DesktopState
         return new DevOpsSettingView(setting.Enabled, setting.Url, tokenState, unreadable);
     });
 
+    /// <summary>
+    /// The one way an AI request leaves the computer (job 1087), this graph's; <c>null</c> when the app has none. Only
+    /// the actions send through it.
+    /// </summary>
+    public AiRequests? Ai { get; init; }
+
+    /// <summary>
+    /// The key store item of the Claude API key (job 1087), the same one <see cref="Ai"/> reads; only the actions write
+    /// or delete it. <c>null</c> when the app has none.
+    /// </summary>
+    public ILicenceStore? ClaudeKey { get; init; }
+
+    /// <summary>
+    /// The preview of <paramref name="request"/> to ask the user about, or why it can't be sent (job 1087), off the
+    /// calling thread, since it reads notes and maybe a Keychain item. Sends nothing, never throws.
+    /// </summary>
+    public Task<AiPrepared> PrepareAi(AiRequest request) =>
+        Task.Run(() => Ai?.Prepare(request) ?? new AiPrepared(AiRefusal.Off));
+
+    /// <summary>
+    /// The AI section of Settings (job 1087), off the calling thread like <see cref="DevOpsSettings"/>: the graph's
+    /// switch and model, and whether a key is stored (never the key). Never throws.
+    /// </summary>
+    public Task<AiSettingView> AiSettings() => Task.Run(() =>
+    {
+        bool unreadable = false;
+        (bool Enabled, AiModel Model) setting = (false, AiModels.Default);
+        try
+        {
+            setting = new SettingsStore(notes.Root).ReadAi();
+        }
+        catch (Exception)
+        {
+            unreadable = true;
+        }
+
+        AiKeyState keyState;
+        try
+        {
+            if (ClaudeKey is not { IsSupported: true } store)
+            {
+                keyState = AiKeyState.NoKeyStore;
+            }
+            else
+            {
+                string? stored = store.Read();
+                keyState = string.IsNullOrEmpty(stored)
+                    ? AiKeyState.None
+                    : AiKeyNames.IsValidKey(stored) ? AiKeyState.Stored : AiKeyState.Unreadable;
+            }
+        }
+        catch (Exception)
+        {
+            keyState = AiKeyState.Unreadable;
+        }
+
+        return new AiSettingView(setting.Enabled, setting.Model, keyState, unreadable);
+    });
+
     /// <summary>The one Context Pro gate (job 367); the actions write its store and clears its cache.</summary>
     public Pro Pro { get; }
 
@@ -3551,6 +3610,38 @@ internal sealed record DevOpsSettingView
 
     /// <summary>Only the type name, so the raw text never leaks through formatting.</summary>
     public override string ToString() => nameof(DevOpsSettingView);
+}
+
+/// <summary>Whether the Claude API key is stored (job 1087); the key itself is never part of a view.</summary>
+internal enum AiKeyState
+{
+    None,
+    Stored,
+    NoKeyStore,
+    Unreadable,
+}
+
+/// <summary>
+/// The AI section of Settings (job 1087): the graph's switch and model and the key's state;
+/// <see cref="SettingsUnreadable"/> when <c>settings.json</c> could not be read.
+/// </summary>
+internal sealed record AiSettingView
+{
+    public AiSettingView(bool enabled, AiModel model, AiKeyState key, bool settingsUnreadable)
+    {
+        Enabled = enabled;
+        Model = model;
+        Key = key;
+        SettingsUnreadable = settingsUnreadable;
+    }
+
+    public bool Enabled { get; }
+
+    public AiModel Model { get; }
+
+    public AiKeyState Key { get; }
+
+    public bool SettingsUnreadable { get; }
 }
 
 /// <summary>

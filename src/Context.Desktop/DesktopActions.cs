@@ -530,6 +530,19 @@ internal sealed class DesktopActions
     public const string DevOpsNoTokenText = "No Azure DevOps token was stored.";
     public const string DevOpsTokenNotRemovedText = "Can't remove the token from the key store.";
 
+    // Job 1087: the AI texts of Settings; none of them ever holds the key or a store message.
+    public const string AiOnText = "AI on in this graph.";
+    public const string AiOffText = "AI off in this graph.";
+    public const string AiKeySavedText = "Claude API key saved.";
+    public const string AiKeyRefusedText =
+        "A Claude API key is 1 to 256 letters, digits and signs without spaces. Type it again.";
+    public const string AiSharedHostText =
+        "The key is stored only when Context runs as its own app, not through dotnet.";
+    public const string AiKeyNotSavedText = "Can't save the key in the key store.";
+    public const string AiKeyRemovedText = "Claude API key removed.";
+    public const string AiNoKeyText = "No Claude API key was stored.";
+    public const string AiKeyNotRemovedText = "Can't remove the key from the key store.";
+
     /// <summary>The longest Azure DevOps token that is stored (job 992).</summary>
     public const int MaxDevOpsTokenLength = 256;
 
@@ -3387,6 +3400,126 @@ internal sealed class DesktopActions
         {
             state.DevOps?.ClearCache();
         }
+    }
+
+    /// <summary>
+    /// Turns AI on or off in this graph (job 1087, <c>ai.enabled</c> in <c>settings.json</c>, the model and every other
+    /// property kept). Done with <see cref="AiOnText"/> or <see cref="AiOffText"/>; turning it on without a key store is
+    /// Refused with <see cref="DesktopText.AiNoKeyStoreText"/>; settings errors as in <see cref="SetFetchTitles"/>.
+    /// </summary>
+    public Task<ActionResult> SetAi(bool on) => Run(() => SetAiNow(on), refresh: false);
+
+    private ActionResult SetAiNow(bool on)
+    {
+        if (on && state.ClaudeKey is not { IsSupported: true })
+        {
+            return Refused(ActionReason.NoKeys, DesktopText.AiNoKeyStoreText);
+        }
+
+        return SaveSetting(() => settings.SaveAiEnabled(on), on ? AiOnText : AiOffText);
+    }
+
+    /// <summary>The accent result of <see cref="SetAiModel"/>.</summary>
+    public static string AiModelText(AiModel model) => $"AI requests of this graph use {model.Name}.";
+
+    /// <summary>
+    /// Stores the model of this graph's AI requests (job 1087, <c>ai.model</c>, the switch and every other property
+    /// kept). Done with <see cref="AiModelText"/>; settings errors as in <see cref="SetFetchTitles"/>.
+    /// </summary>
+    public Task<ActionResult> SetAiModel(AiModel model) =>
+        Run(() => SaveSetting(() => settings.SaveAiModel(model), AiModelText(model)), refresh: false);
+
+    /// <summary>
+    /// Stores the Claude API key in the key store (job 1087, replacing an earlier one). What
+    /// <see cref="AiKeyNames.IsValidKey"/> rejects is Refused with <see cref="AiKeyRefusedText"/> (never echoing it); no
+    /// store gives <see cref="DesktopText.AiNoKeyStoreText"/>, a store that refuses writes in this run
+    /// <see cref="AiSharedHostText"/>, a failed write <see cref="AiKeyNotSavedText"/>. The key is never written to a file
+    /// or a log.
+    /// </summary>
+    public Task<ActionResult> SaveAiKey(string key) => Run(() => SaveAiKeyNow(key), refresh: false);
+
+    private ActionResult SaveAiKeyNow(string key)
+    {
+        if (state.ClaudeKey is not { IsSupported: true } store)
+        {
+            return Refused(ActionReason.NoKeys, DesktopText.AiNoKeyStoreText);
+        }
+
+        if (!AiKeyNames.IsValidKey(key))
+        {
+            return Refused(ActionReason.Invalid, AiKeyRefusedText);
+        }
+
+        if (store.WriteRefusal is not null)
+        {
+            return Refused(ActionReason.NoKeys, AiSharedHostText);
+        }
+
+        try
+        {
+            store.Write(key);
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, AiKeyNotSavedText);
+        }
+
+        return new ActionResult(ActionKind.Done, ActionReason.None, AiKeySavedText);
+    }
+
+    /// <summary>
+    /// Removes the Claude API key from the key store (job 1087) once <paramref name="confirmed"/>. Done with
+    /// <see cref="AiKeyRemovedText"/>, or Done/Unchanged with <see cref="AiNoKeyText"/> when none was stored; no store
+    /// gives <see cref="DesktopText.AiNoKeyStoreText"/>, a failed delete <see cref="AiKeyNotRemovedText"/>.
+    /// </summary>
+    public Task<ActionResult> RemoveAiKey(Confirmation? confirmed) =>
+        Run(() => RemoveAiKeyNow(confirmed), refresh: false);
+
+    private ActionResult RemoveAiKeyNow(Confirmation? confirmed)
+    {
+        if (confirmed is null)
+        {
+            return Refused(ActionReason.NotConfirmed, NotConfirmedText);
+        }
+
+        if (state.ClaudeKey is not { IsSupported: true } store)
+        {
+            return Refused(ActionReason.NoKeys, DesktopText.AiNoKeyStoreText);
+        }
+
+        bool removed;
+        try
+        {
+            removed = store.Delete();
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, AiKeyNotRemovedText);
+        }
+
+        return removed
+            ? new ActionResult(ActionKind.Done, ActionReason.None, AiKeyRemovedText)
+            : new ActionResult(ActionKind.Done, ActionReason.Unchanged, AiNoKeyText);
+    }
+
+    /// <summary>
+    /// Sends the AI request the user just agreed to in <c>AiRequestDialog</c> (job 1087): <paramref name="preview"/> as
+    /// it was shown, once. Without a <paramref name="confirmed"/> nothing is sent. It can take minutes, so it doesn't
+    /// hold the busy flag of the other actions. Never throws.
+    /// </summary>
+    public async Task<AiResult> SendAiRequest(Confirmation? confirmed, AiPreview preview)
+    {
+        if (confirmed is null)
+        {
+            return new AiResult(AiRefusal.NotConfirmed);
+        }
+
+        if (state.Ai is not { } ai)
+        {
+            return new AiResult(AiRefusal.Off);
+        }
+
+        return await ai.SendAsync(preview);
     }
 
     // One settings.json write: Done with doneText, or the settings errors of SetFetchTitles.

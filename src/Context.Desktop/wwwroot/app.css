@@ -1023,6 +1023,39 @@ input[type="checkbox"]:disabled {
     margin: 0 0 16px;
 }
 
+/* Job 1087: what an AI request sends. The text and the note names scroll in their own boxes, so the buttons below
+   stay in view however long they are. */
+.dialog .ai-request p {
+    margin: 0 0 6px;
+    overflow-wrap: anywhere;
+}
+
+.dialog .ai-request-notes,
+.dialog .ai-request-text {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    margin: 0 0 12px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+}
+
+.dialog .ai-request-notes {
+    max-height: 12vh;
+    padding: 6px 10px 6px 26px;
+}
+
+.dialog .ai-request-text {
+    max-height: 35vh;
+    padding: 8px 10px;
+    white-space: pre-wrap;
+}
+
+.dialog .ai-request-notes:focus-visible,
+.dialog .ai-request-text:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
 /* Share: the format (#339) and the #private choice. */
 .share-format {
     display: flex;
@@ -1407,14 +1440,16 @@ ul.on-this-day-all button:focus-visible {
     outline-offset: 2px;
 }
 
-.settings-panel .on-this-day-choice {
+.settings-panel .on-this-day-choice,
+.settings-panel .ai-model-choice {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
     margin-bottom: 8px;
 }
 
-.settings-panel .on-this-day-choice button[aria-pressed="true"] {
+.settings-panel .on-this-day-choice button[aria-pressed="true"],
+.settings-panel .ai-model-choice button[aria-pressed="true"] {
     background: var(--accent-strong);
     border-color: var(--accent-strong);
     color: var(--on-accent);
@@ -4591,7 +4626,9 @@ ul.search-pop-hits mark {
 }
 
 /* Job 992: Settings' Azure DevOps URL and token rows, laid out like the Context Pro and repository rows: the field
-   grows, Save URL and Save token are filled with the accent, Remove token keeps its size. */
+   grows, Save URL and Save token are filled with the accent, Remove token keeps its size. Job 1087: the Claude API
+   key's row looks the same. */
+.ai-key-entry,
 .devops-url-entry,
 .devops-token-entry {
     display: flex;
@@ -4599,12 +4636,14 @@ ul.search-pop-hits mark {
     gap: 6px;
 }
 
+.ai-key-entry .ai-key,
 .devops-url-entry .devops-url,
 .devops-token-entry .devops-token {
     flex: 1 1 240px;
     min-width: 0;
 }
 
+.ai-key-entry .ai-key-save,
 .devops-url-entry .devops-url-save,
 .devops-token-entry .devops-token-save {
     background: var(--accent-strong);
@@ -4613,8 +4652,13 @@ ul.search-pop-hits mark {
     flex: none;
 }
 
+.ai-key-entry .ai-key-remove,
 .devops-token-entry .devops-token-remove {
     flex: none;
+}
+
+.settings-panel .ai-test {
+    margin-top: 8px;
 }
 
 .pro-locked-hint {
