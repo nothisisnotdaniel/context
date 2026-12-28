@@ -923,6 +923,29 @@ internal sealed class DesktopActions
     /// <summary>The red line when a kept version can't be read for a restore.</summary>
     public static string VersionUnreadableText => "Can't read this version.";
 
+    /// <summary>The red line when a note already has the most protected versions.</summary>
+    public static string ProtectedLimitText(string name) =>
+        $"{name} already has {NoteHistory.MaxProtectedPerNote} protected versions. Remove a protection first.";
+
+    /// <summary>The red line when a version to protect is gone, or its protection was changed elsewhere.</summary>
+    public const string VersionChangedText = "This version no longer exists or has changed. Nothing was changed.";
+
+    /// <summary>The red line when a version's protection can't be changed.</summary>
+    public const string ProtectionFailedText = "Can't change the protection of this version. Nothing was changed.";
+
+    /// <summary>The red line when a version's name is refused (<see cref="NoteHistory.TryCleanName"/>).</summary>
+    public static string VersionNameText =>
+        $"A version name has at most {NoteHistory.MaxNameLength} characters, no line breaks and no invisible characters. Nothing was changed.";
+
+    /// <summary>The red line when a name is given for a version of a sensitive note.</summary>
+    public const string SealedVersionNameText = "Versions of a sensitive note can't have a name. Nothing was changed.";
+
+    /// <summary>The line after a version was protected; <paramref name="time"/> is its shown time.</summary>
+    public static string ProtectedText(string time) => $"Protected the version from {time}.";
+
+    /// <summary>The line after a protection was removed; <paramref name="time"/> is the version's shown time.</summary>
+    public static string UnprotectedText(string time) => $"Removed the protection from the version from {time}.";
+
     /// <summary>The red line when the history of a note can't be sealed while marking it sensitive.</summary>
     public static string SealHistoryFailedText(string name) => $"Can't seal the history of {name}. Nothing was changed.";
 
@@ -1507,6 +1530,22 @@ internal sealed class DesktopActions
     /// </summary>
     public Task<ActionResult> RestoreVersion(string name, string id, EditableNote opened, Confirmation? confirmed) =>
         Run(() => RestoreVersionNow(name, id, opened, confirmed));
+
+    /// <summary>
+    /// Protects the kept version <paramref name="id"/> of <paramref name="note"/> from the history's limits, with an
+    /// optional <paramref name="versionName"/> for a plain note (<see cref="NoteHistory.ProtectVersion"/>). A sensitive
+    /// note must be open (<see cref="UnlockFirstText"/>); its key is not used. The result's text is the whole line to
+    /// show; only the version's file name changes, never the note.
+    /// </summary>
+    public Task<ActionResult> ProtectVersion(NoteReference note, string id, string? versionName) =>
+        Run(() => ChangeProtectionNow(note, id, true, versionName));
+
+    /// <summary>
+    /// Takes the protection and the name off the kept version <paramref name="id"/> of <paramref name="note"/>, like
+    /// <see cref="ProtectVersion"/>. It deletes nothing: the next kept version applies the limits again.
+    /// </summary>
+    public Task<ActionResult> UnprotectVersion(NoteReference note, string id) =>
+        Run(() => ChangeProtectionNow(note, id, false, null));
 
     /// <summary>
     /// Job 970: saves <paramref name="cleaned"/>, the open note's text without the old escapes it doesn't need, over
@@ -4737,6 +4776,65 @@ internal sealed class DesktopActions
         return SaveNoteNow(opened, text);
     }
 
+    private ActionResult ChangeProtectionNow(NoteReference reference, string id, bool protect, string? versionName)
+    {
+        try
+        {
+            if (notes.TryFind(reference, out NoteInfo? plain) && plain is not null)
+            {
+                using JournalDirectory? binding = reference.Source is null ? JournalDirectory.Bind(notes.Root) ?? throw new IOException() : null;
+                NoteReference target = binding is null ? reference : NoteReference.Bound(plain, binding);
+                using NoteFileEdit edit = target.BeginEdit()!;
+                return ChangeProtection(plain, id, protect, versionName, edit);
+            }
+
+            if (!notes.TryFindSensitive(reference, out NoteInfo? found) || found is null)
+            {
+                return Refused(ActionReason.Missing, NoteMissingText(reference.Name));
+            }
+
+            if (OpenSensitive(found) is null)
+            {
+                return Refused(ActionReason.Locked, UnlockFirstText(found.Name));
+            }
+
+            if (!string.IsNullOrWhiteSpace(versionName))
+            {
+                return Refused(ActionReason.Invalid, SealedVersionNameText);
+            }
+
+            return ChangeProtection(found, id, protect, null, null);
+        }
+        catch (JournalDirectory.Edit.RecoveryFailure recovery)
+        {
+            return RecoveryFailed($"change the protection of a version of {reference.Name}", recovery);
+        }
+        catch (Exception)
+        {
+            return Failed(ActionReason.WriteFailed, ProtectionFailedText);
+        }
+    }
+
+    private ActionResult ChangeProtection(NoteInfo note, string id, bool protect, string? versionName, NoteFileEdit? edit)
+    {
+        NoteVersion? version;
+        VersionChange change = protect
+            ? state.HistoryStore.ProtectVersion(note, id, versionName, out version, edit)
+            : state.HistoryStore.UnprotectVersion(note, id, out version, edit);
+        if (change == VersionChange.Done && version is not null)
+        {
+            string time = HistoryPanel.TimeText(version.SavedUtc, state.Zone);
+            return new ActionResult(ActionKind.Done, ActionReason.None, protect ? ProtectedText(time) : UnprotectedText(time));
+        }
+
+        return change switch
+        {
+            VersionChange.LimitReached => Refused(ActionReason.Invalid, ProtectedLimitText(note.Name)),
+            VersionChange.InvalidName => Refused(ActionReason.Invalid, VersionNameText),
+            _ => Refused(ActionReason.Missing, VersionChangedText),
+        };
+    }
+
     private ActionResult CleanOldEscapesNow(EditableNote opened, string previewed, string cleaned, Confirmation? confirmed)
     {
         if (confirmed is null)
@@ -7853,7 +7951,7 @@ internal sealed class DesktopActions
             string target = Path.Combine(notes.Root, source.Name + NoteStore.SensitiveExtension);
 
             // The plain versions are sealed first, each under the id it has, so the history never stays readable.
-            List<string> versions = [];
+            List<NoteVersion> versions = [];
             if (!SealHistory(source, recipients, edit, versions))
             {
                 return Failed(ActionReason.WriteFailed, SealHistoryFailedText(source.Name));
@@ -7870,8 +7968,7 @@ internal sealed class DesktopActions
                 return Refused(ActionReason.ChangedOnDisk, ChangedText(source.Name));
             }
             edit.Verify();
-            string folder = NoteHistory.FolderFor(source.Path);
-            if (!state.HistoryStore.Versions(source, edit).Select(v => Path.Combine(folder, v.Id + ".md")).SequenceEqual(versions))
+            if (!state.HistoryStore.Versions(source, edit).SequenceEqual(versions))
             {
                 return Failed(ActionReason.WriteFailed, SealHistoryFailedText(source.Name));
             }
@@ -7879,7 +7976,8 @@ internal sealed class DesktopActions
             {
                 return Refused(ActionReason.Invalid, ParentSensitiveText);
             }
-            JournalDirectory.Edit.ConversionOutcome outcome = edit.FinishConversion(source, versions, BeforePlainHistoryCleanup,
+            JournalDirectory.Edit.ConversionOutcome outcome = edit.FinishConversion(source,
+                versions.Select(v => PlainVersionPath(source, v)).ToList(), BeforePlainHistoryCleanup,
                 out IReadOnlyList<string> recoveryFiles);
             if (outcome != JournalDirectory.Edit.ConversionOutcome.Restored)
             {
@@ -8172,15 +8270,18 @@ internal sealed class DesktopActions
         File.Move(oldTemp, oldPath, overwrite: false);
     }
 
-    // Seals every plain version of source (the newest MaxVersionsPerNote, no key call) as <id>~<title>.ctxs next to
-    // it. The caller owns each successful write until conversion commits.
-    private bool SealHistory(NoteInfo source, SealedRecipient[] recipients, NoteFileEdit edit, List<string> versions)
+    private static string PlainVersionPath(NoteInfo source, NoteVersion version) =>
+        Path.Combine(NoteHistory.FolderFor(source.Path), NoteHistory.FileName(version));
+
+    // Seals every plain version of source (no key call) as <id>~<title>.ctxs next to it, a protected one as
+    // <id>!~<title>.ctxs without its name, and adds the plain versions to versions. The caller owns each successful write
+    // until conversion commits.
+    private bool SealHistory(NoteInfo source, SealedRecipient[] recipients, NoteFileEdit edit, List<NoteVersion> versions)
     {
         NoteHistory history = state.HistoryStore;
         try
         {
             IReadOnlyList<NoteVersion> keptVersions = NoteHistory.BoundedPlainVersions(source.Path, edit);
-            string folder = NoteHistory.FolderFor(source.Path);
             edit.OnRollback(() =>
             {
                 if (keptVersions.Except(NoteHistory.ListVersions(source.Path, edit, ".md")).Any())
@@ -8190,15 +8291,14 @@ internal sealed class DesktopActions
             });
             foreach (NoteVersion kept in keptVersions)
             {
-                string path = Path.Combine(folder, NoteHistory.FileName(kept.Id, null));
-                _ = edit.ReadOriginal(path, NoteHistory.MaxVersionBytes);
-                versions.Add(path);
+                _ = edit.ReadOriginal(PlainVersionPath(source, kept), NoteHistory.MaxVersionBytes);
+                versions.Add(kept);
             }
-            foreach (string path in versions)
+            foreach (NoteVersion kept in versions)
             {
-                byte[] bytes = edit.ReadOriginal(path, NoteHistory.MaxVersionBytes);
+                byte[] bytes = edit.ReadOriginal(PlainVersionPath(source, kept), NoteHistory.MaxVersionBytes);
                 string text = new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes);
-                history.KeepSealedCopy(source.Path, Path.GetFileNameWithoutExtension(path), source.Name, SealedNote.Seal(source.Name, text, recipients), edit);
+                history.KeepSealedCopy(source.Path, kept, source.Name, SealedNote.Seal(source.Name, text, recipients), edit);
             }
 
             return true;

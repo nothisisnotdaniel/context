@@ -11,6 +11,23 @@ Read this before you change note versions, the history panel or `NoteHistory` an
   nothing when the bytes equal the newest version, then prunes the oldest to at most `MaxVersionsPerNote` (50) and
   `MaxBytesPerNote` (25 MB), never the new one; any failure is `NoteHistoryException`. Prune lists only versions of the
   written kind, so in a folder shared by a plain and a sealed note both caps apply per kind (intended).
+- **Protected versions** (job 1085): the user can protect up to `MaxProtectedPerNote` (50, per note and kind) versions.
+  The mark is in the file name: `<id>!.md`, `<id>!<encoded name>.md` or `<id>!~<sealed title>.ctxs` (never a name: it
+  would be readable). `Prune` counts and removes only unprotected versions. A name (`TryCleanName`) is trimmed, at most
+  `MaxNameLength` (60) UTF-16 characters, without line breaks, controls or `SafeText.IsInvisible` characters; `EncodeName`
+  writes `\ / : * ? " < > | ~ %` as `%XX` (uppercase). A file name that doesn't decode to a valid name and encode back to
+  itself is no version. Always build the name of an existing version with `FileName(NoteVersion)`, never from the id.
+  Two files of one kind with the same id (a sync copy): the protected one is listed, then the first by name. The other
+  is a stray file: a rename, a move or the delete of a plain note leaves it behind, the delete of a sensitive note removes
+  it, and marking a note sensitive leaves it and warns (`PlainHistoryLeft`), since it is readable text.
+  `ProtectVersion`/`UnprotectVersion` rename the file once, never over another, plain ones through
+  `NoteFileEdit.Relocate`; removing a protection deletes nothing, the next `Keep` applies the caps. So
+  `BoundedPlainVersions` is only a read bound (100 versions, 25 MB + 50 x 8 MB). `KeepSealedCopy` keeps the protection and
+  drops the name, and a conversion removes the note's `.location` records that lead nowhere, because their path can hold
+  a version's name. A record is found by the note's name when the failed rename ran, so one from before a later rename is
+  not found. `DesktopActions.ProtectVersion`/`UnprotectVersion` need an open sensitive note, make no key-store call and
+  refuse a name for it. An older Context ignores protected files: it neither lists, moves nor prunes them.
+- **Reading and writing versions**:
   `Versions`/`TryRead` never
   follow a link or reparse point and list only regular files with a valid name (newest first, `NoteVersion`).
   History uses the exact stored file stem, including a final space before the extension of a legacy note.
@@ -30,8 +47,8 @@ Read this before you change note versions, the history panel or `NoteHistory` an
   versions can't go returns Done/`PlainHistoryLeft` (`DeletedPlainHistoryLeftText`), never a plain Done.
   `List()` drops top-level dot-files. Sensitive: a save
   copies the old sealed file byte for byte (zero `Agree`); a rename seals the new file, moves the history (a clash
-  removes the new file: Refused `Exists`), then `DeleteSensitive`. `MarkSensitive` seals each plain version (up to
-  50, public keys only) before the note. It verifies the sealed copies through plaintext removal. An incomplete
+  removes the new file: Refused `Exists`), then `DeleteSensitive`. `MarkSensitive` seals each plain version (public
+  keys only) before the note. It verifies the sealed copies through plaintext removal. An incomplete
   rollback verifies the original data from the first staged write and keeps sealed copies needed for recovery.
   A delete refuses a read file that grew past its read limit after its check, before anything is removed, and
   shows `AttachmentChangedDeleteText` for an attachment; unread attachments stay unbounded on rollback.
@@ -49,12 +66,15 @@ Read this before you change note versions, the history panel or `NoteHistory` an
   characters use a labeled, reversible JSON string.
   The user can secure plaintext files
   and keep the `.ctxs` files. During reversible version removal an empty `.<id>.reserved` file keeps that ID
-  occupied for other editors until the operation finishes. `MakePlain` (question ends `Its history will be
-  removed.`) removes the sealed ones. `DesktopState.History(name)` (`HistoryView`) and `ReadVersion(name, id)` (a
-  sealed version only while the note is open, one `Agree` with its `<sealed title>` as AAD) read only.
+  occupied for other editors until the operation finishes. `MakePlain` (question ends `Its history,
+  protected versions included, will be removed.`) removes the sealed ones. `DesktopState.History(name)`
+  (`HistoryView`) and `ReadVersion(name, id)` (a sealed version only while the note is open, one `Agree` with its
+  `<sealed title>` as AAD) read only.
   `TextDiff.Lines(old, current)` is a Myers line diff (`\n` split, trailing `\r` dropped) bounded at
   `MaxChangedLines` (1000, else `TooDifferent`). `HistoryPanel` (the `History` menu item, a `menuitemcheckbox`, under `NoteEditor`)
   lists versions in local `yyyy-MM-dd HH:mm:ss` and the chosen one's diff (`-` red, `+` accent, unchanged grey);
+  a protected row adds `Protected` or `Protected: <name>`, and the chosen version has `Name (optional)` (plain notes only)
+  with `Protect this version`, or `Remove protection`; the panel then reloads and the version stays chosen;
   `Restore this version` asks in `ConfirmDialog` (`Restore <name> to the version from <time>? The current text is kept
   as a version.`, dirty editor `Save <name> first.`) and `DesktopActions.RestoreVersion` saves through `SaveNote`, then
   the editor reloads (`NoteEditor.ShowSavedAsync`) with accent `Restored <name> to <time>.` Plain Restore uses the chosen

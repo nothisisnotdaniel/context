@@ -2,8 +2,9 @@
 @using System.Globalization
 @* The kept versions of the open note (DesktopState.History), newest first, in local time. Choosing one reads it
    (DesktopState.ReadVersion, one key-store call for a sealed version) and shows its line diff to the saved text
-   (TextDiff): removed lines red with "-", added lines accent with "+", unchanged lines grey. Restoring only asks the
-   parent (OnRestore); this panel reads only, and reloads its list whenever the state changes. *@
+   (TextDiff): removed lines red with "-", added lines accent with "+", unchanged lines grey. A protected version's row
+   says so, with its name. Restoring and changing a protection only ask the parent (OnRestore, OnProtect, OnUnprotect);
+   this panel reads only, and reloads its list whenever the state changes. *@
 
 <section class="history-panel" aria-label="History">
     <div class="history-bar">
@@ -29,15 +30,28 @@
             {
                 NoteVersion row = version;
                 string time = TimeText(row.SavedUtc, State.Zone);
+                string mark = MarkText(row);
                 bool chosen = string.Equals(selected?.Id, row.Id, StringComparison.Ordinal);
                 <li class="history-row">
                     <button type="button" class="@(chosen ? "version chosen" : "version")" aria-pressed="@(chosen ? "true" : "false")"
-                            title="@time" @onclick="() => Choose(row)">@time</button>
+                            title="@(time + mark)" @onclick="() => Choose(row)">@time@if (row.Protected)
+                            {<span class="protected-mark">@mark</span>}</button>
                 </li>
             }
         </ul>
         @if (selected is { } shown)
         {
+            <div class="history-protect">
+                @if (!shown.Protected && !Sensitive)
+                {
+                    <label>
+                        Name (optional)
+                        <input type="text" class="version-name" value="@versionName" @oninput="VersionNameTyped" />
+                    </label>
+                }
+                <button type="button" class="@(shown.Protected ? "unprotect-version" : "protect-version")" disabled="@protecting"
+                        @onclick="ChangeProtection">@(shown.Protected ? "Remove protection" : "Protect this version")</button>
+            </div>
             @if (versionUnreadable)
             {
                 <p class="red version-unreadable" role="status">Can't read this version.</p>
@@ -78,6 +92,8 @@
     private bool loadedSensitive;
     private int request;
     private int choice;
+    private string versionName = string.Empty;
+    private bool protecting;
 
     /// <summary>The open note's name.</summary>
     [Parameter]
@@ -96,6 +112,14 @@
     /// <summary>Called with the shown version's id and time (UTC) when Restore this version is clicked.</summary>
     [Parameter]
     public EventCallback<(string Id, DateTime SavedUtc)> OnRestore { get; set; }
+
+    /// <summary>Called with the chosen version's id and the typed name when Protect this version is clicked.</summary>
+    [Parameter]
+    public EventCallback<(string Id, string? VersionName)> OnProtect { get; set; }
+
+    /// <summary>Called with the chosen version's id when Remove protection is clicked.</summary>
+    [Parameter]
+    public EventCallback<string> OnUnprotect { get; set; }
 
     /// <summary>Called when Close is clicked.</summary>
     [Parameter]
@@ -145,9 +169,45 @@
         _ => "diff-line same grey",
     };
 
+    // What a row shows after its time: nothing, or the word Protected with the version's name.
+    private static string MarkText(NoteVersion version) => !version.Protected ? string.Empty
+        : version.Name is { } name ? " Protected: " + DesktopText.OneLine(name) : " Protected";
+
+    private void VersionNameTyped(ChangeEventArgs typed) => versionName = typed.Value as string ?? string.Empty;
+
+    // Asks the parent to protect the chosen version or to remove its protection, then reloads, so the row and the button
+    // show what is on disk now, also when it was refused. A refused name stays in the field.
+    private async Task ChangeProtection()
+    {
+        if (protecting || selected is not { } version)
+        {
+            return;
+        }
+
+        protecting = true;
+        try
+        {
+            if (version.Protected)
+            {
+                await OnUnprotect.InvokeAsync(version.Id);
+            }
+            else
+            {
+                await OnProtect.InvokeAsync((version.Id, Sensitive ? null : versionName));
+            }
+
+            await Load();
+        }
+        finally
+        {
+            protecting = false;
+        }
+    }
+
     private void ClearChoice()
     {
         choice++;
+        versionName = string.Empty;
         selected = null;
         selectedText = null;
         diff = null;
@@ -170,11 +230,21 @@
         view = result;
         if (selected is { } chosen)
         {
-            if (!result.Versions.Any(v => string.Equals(v.Id, chosen.Id, StringComparison.Ordinal)))
+            NoteVersion? now = result.Versions.FirstOrDefault(v => string.Equals(v.Id, chosen.Id, StringComparison.Ordinal));
+            if (now is null)
             {
                 ClearChoice();
+                return;
             }
-            else if (currentChanged && selectedText is { } text)
+
+            // Its protection or name can have changed; a protected version's typed name is used up.
+            selected = now;
+            if (now.Protected)
+            {
+                versionName = string.Empty;
+            }
+
+            if (currentChanged && selectedText is { } text)
             {
                 await ShowDiff(++choice, text, result.Current);
             }
@@ -184,6 +254,11 @@
     private async Task Choose(NoteVersion version)
     {
         int mine = ++choice;
+        if (!string.Equals(selected?.Id, version.Id, StringComparison.Ordinal))
+        {
+            versionName = string.Empty;
+        }
+
         selected = version;
         selectedText = null;
         diff = null;

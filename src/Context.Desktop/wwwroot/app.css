@@ -3834,6 +3834,22 @@ ul.search-pop-hits mark {
     font-weight: 600;
 }
 
+.history-row .version {
+    overflow-wrap: anywhere;
+}
+
+.history-row .protected-mark {
+    font-weight: 600;
+}
+
+.history-protect {
+    align-items: end;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 8px;
+}
+
 .diff-lines {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.9em;

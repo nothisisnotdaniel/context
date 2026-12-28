@@ -28,11 +28,12 @@ public sealed class DesktopSourceTests
     // (FlaggedMailIds.Save is matched by Save). 1005: SettingsStore.SaveOnThisDayBanner and
     // MarkOnThisDayShown (components reach the first only as Actions.SaveOnThisDayBanner(, which is let through).
     // 1062: SettingsStore.MarkChangelogSeen (ChangelogNotes.Ensure is matched by Ensure).
-    // 1070: MeetingHeadings.ChangeHeadings.
+    // 1070: MeetingHeadings.ChangeHeadings. 1085: NoteHistory.ProtectVersion and UnprotectVersion (components reach
+    // DesktopActions' own two only as Actions.ProtectVersion( and Actions.UnprotectVersion(, which are let through).
     private static readonly Regex Writes = new(
-        @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
+        @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|ProtectVersion|UnprotectVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|ProtectVersion|UnprotectVersion)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -1997,6 +1998,8 @@ public sealed class DesktopSourceTests
     [InlineData("x.Actions.Delete(name)")]
     [InlineData("LogseqImport.ImportGraph(plan, notes, attachments)")]
     [InlineData("MeetingHeadings.ChangeHeadings(notes, scanned, history)")]
+    [InlineData("state.HistoryStore.ProtectVersion(note, id, name, out changed)")]
+    [InlineData("history.UnprotectVersion(note, id, out changed)")]
     public void Writes_Pattern_CatchesCalls(string call)
     {
         Assert.Matches(Writes, call);
@@ -2004,6 +2007,8 @@ public sealed class DesktopSourceTests
 
     [Theory]
     [InlineData("Actions.RestoreVersion(name, version.Id, request.Note, confirmed)")]
+    [InlineData("Actions.ProtectVersion(StoredTarget(name), version.Id, version.VersionName)")]
+    [InlineData("Actions.UnprotectVersion(StoredTarget(name), id)")]
     [InlineData("Actions.MarkSensitive(name, confirmed)")]
     [InlineData("Actions.TriageSnooze(item, until)")]
     [InlineData("Actions.TieTodo(todo.Id, next)")]
