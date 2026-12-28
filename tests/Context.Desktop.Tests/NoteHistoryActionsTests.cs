@@ -978,6 +978,58 @@ public sealed class NoteHistoryActionsTests : IDisposable
         Assert.True(File.Exists(Path.Combine(data.Root, ".history", "Zulu", OldDayId + ".md")));
     }
 
+    // 1092 AC-10: a note that would lose another number than shown, after the recount, loses nothing.
+    [Fact]
+    public async Task ThinHistory_VersionsAddedAfterTheRecount_NoteKeepsAll()
+    {
+        data.WriteNote("Alpha", "a\n");
+        data.WriteNote("Zulu", "z\n");
+        WriteOldVersions("Alpha");
+        WriteOldVersions("Zulu");
+        await data.RefreshAsync();
+        HistoryThinPreview shown = (await data.State!.PreviewHistoryThinning())!;
+        data.Actions!.BeforeHistoryThinning = () => WriteVersion("Alpha", "20260910T070000000Z", "late\n");
+
+        HistoryThinning done = await data.Actions.ThinHistory(shown, new Confirmation());
+
+        Assert.Equal((ActionKind.Done, 1), (done.Result.Kind, done.FailedNotes));
+        Assert.StartsWith("Removed 1 version in 1 note.", done.Result.Text, StringComparison.Ordinal);
+        Assert.Equal(4, Directory.GetFiles(Path.Combine(data.Root, ".history", "Alpha")).Length);
+    }
+
+    // 1092 AC-11: when a failed note can't be put back either, the status says where its versions are.
+    [Fact]
+    public async Task ThinHistory_RollbackFails_SaysWhereTheVersionsAre()
+    {
+        data.WriteNote("Plan", "p\n");
+        WriteVersion("Plan", "20260910T070000000Z", "zero\n");
+        WriteOldVersions("Plan");
+        await data.RefreshAsync();
+        HistoryThinPreview shown = (await data.State!.PreviewHistoryThinning())!;
+        Assert.Equal([("Plan", false, 2)], Rows(shown));
+        string? first = null;
+        data.Actions!.BeforeNoteThinning = binding => binding.RemovalAvailable = path =>
+        {
+            if (first is null)
+            {
+                first = path;
+                return true;
+            }
+
+            // The second removal is refused, and the first version's name is taken, so it can't go back.
+            File.WriteAllText(first, "in the way");
+            return false;
+        };
+
+        HistoryThinning done = await data.Actions.ThinHistory(shown, new Confirmation());
+
+        Assert.Equal((ActionKind.Done, 1), (done.Result.Kind, done.FailedNotes));
+        Assert.True(done.Result.HasRecoveryDetails);
+        Assert.NotEmpty(done.Result.RecoveryFiles);
+        Assert.Contains(DesktopActions.NotThinnedText(1), done.Result.Text, StringComparison.Ordinal);
+        Assert.All(done.Result.RecoveryFiles, file => Assert.Contains(file, done.Result.Text, StringComparison.Ordinal));
+    }
+
     // 1092 AC-12: after agreeing, a save thins its note, also after a restart; another graph still has no answer.
     [Fact]
     public async Task Agreed_EachSaveThins_AfterARestartToo_OtherGraphAsks()

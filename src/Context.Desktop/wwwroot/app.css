@@ -1537,6 +1537,12 @@ ul.history-thin-notes .count {
     flex: none;
 }
 
+/* The sensitive marker, at the size of a note row's. */
+ul.history-thin-notes .grey:not(.count) {
+    flex: none;
+    font-size: 12px;
+}
+
 /* On this day (job 1005): the banner at the top of the main card and the page's rows. Each row is a button with the
    note's name (cut by CSS, the full name in title) and a grey "… ago"; "and N more" is a grey link-styled button. Theme
    variables only. */

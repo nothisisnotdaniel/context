@@ -563,9 +563,11 @@ internal sealed partial class NoteHistory
     /// Removes what <see cref="Thinnable"/> counts for <paramref name="note"/> at <paramref name="asOfUtc"/>; only for a
     /// user who agreed. With <paramref name="edit"/> (a plain note) all of it goes or, when this throws
     /// <see cref="NoteHistoryException"/>, nothing. Without it each version goes on its own: false when one could not be
-    /// removed, while the others went. <paramref name="removed"/> says how many went.
+    /// removed, while the others went. <paramref name="removed"/> says how many went. With <paramref name="confirmed"/>,
+    /// the count the user agreed to, a note that would now lose another number loses nothing and this throws.
     /// </summary>
-    public bool ThinByAge(NoteInfo note, DateTime asOfUtc, out int removed, NoteFileEdit? edit = null)
+    public bool ThinByAge(NoteInfo note, DateTime asOfUtc, out int removed, NoteFileEdit? edit = null,
+        int? confirmed = null)
     {
         removed = 0;
         try
@@ -581,6 +583,11 @@ internal sealed partial class NoteHistory
             }
 
             IReadOnlyList<Entry> going = ByAgeOf(note.Path, asOfUtc, edit);
+            if (confirmed is { } count && going.Count != count)
+            {
+                throw new NoteHistoryException();
+            }
+
             if (edit is not null)
             {
                 foreach (Entry entry in going)

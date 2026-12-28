@@ -1525,6 +1525,9 @@ internal sealed class DesktopActions
     /// </summary>
     internal Action? BeforeHistoryThinning { get; set; }
 
+    /// <summary>Test hook: gets the folder binding <see cref="ThinHistory"/> removes a plain note's versions through.</summary>
+    internal Action<JournalDirectory>? BeforeNoteThinning { get; set; }
+
     /// <summary>
     /// Test hook: runs in <see cref="MergeNotes"/> right after the target was saved, before the source is read again
     /// and kept as a version, compared with the version read at merge start and checked for new subpages; a test
@@ -2294,12 +2297,13 @@ internal sealed class DesktopActions
     {
         if (thinnable.Sensitive)
         {
-            return state.HistoryStore.ThinByAge(thinnable.Note, asOfUtc, out removed);
+            return state.HistoryStore.ThinByAge(thinnable.Note, asOfUtc, out removed, confirmed: thinnable.Count);
         }
 
         using JournalDirectory binding = JournalDirectory.Bind(notes.Root) ?? throw new IOException();
+        BeforeNoteThinning?.Invoke(binding);
         using NoteFileEdit edit = NoteReference.Bound(thinnable.Note, binding).BeginEdit()!;
-        return state.HistoryStore.ThinByAge(thinnable.Note, asOfUtc, out removed, edit);
+        return state.HistoryStore.ThinByAge(thinnable.Note, asOfUtc, out removed, edit, thinnable.Count);
     }
 
     private ActionResult DeclineHistoryThinningNow()

@@ -4,8 +4,9 @@ Read this before you change note versions, the history panel or `NoteHistory` an
 
 ## Note history
 
-- **Note history** (job 174, `NoteHistory.cs`, `TextDiff.cs`, desktop only): `NoteHistory(NoteStore, utcNow, agreed?, zone?)` keeps a
-  note `<folder>/<Title>.md`'s versions in `<folder>/.history/<Title>/<id>.md` and a sensitive `<Title>.ctxs`'s in
+- **Note history** (job 174, `NoteHistory.cs`, `TextDiff.cs`, desktop only):
+  `NoteHistory(NoteStore, utcNow, agreed?, zone?)` keeps a note `<folder>/<Title>.md`'s versions in
+  `<folder>/.history/<Title>/<id>.md` and a sensitive `<Title>.ctxs`'s in
   `<root>/.history/<Title>/<id>~<sealed title>.ctxs` (`<id>` = `yyyyMMdd'T'HHmmssfff'Z'[-n]` from the clock;
   `CreateNew`, `0600`; split at the first `~`, last `.ctxs` stripped). `Keep(notePath, bytes, sealedTitle?)` writes
   nothing when the bytes equal the newest version, then prunes the oldest to at most `MaxVersionsPerNote` (50) and
@@ -26,7 +27,8 @@ Read this before you change note versions, the history panel or `NoteHistory` an
   while the answer is no), opens Main's `ConfirmDialog` with the rule and `DesktopState.PreviewHistoryThinning()`, one line
   per note (a note whose history can't be read is left out). `DesktopActions.ThinHistory(shown, confirmation)` counts
   again: other counts change nothing and come back as `Changed` for the dialog. Else it stores the answer first (not
-  stored: nothing goes), then removes per note, a plain one through its own `NoteFileEdit`; a note that fails is counted
+  stored: nothing goes), then removes per note, a plain one through its own `NoteFileEdit`; a note that would by now lose
+  another number than shown loses nothing and counts as failed. A note that fails is counted
   in `FailedNotes` and doesn't stop the others. `DeclineHistoryThinning` (`Not now`) stores no, but never takes a yes
   back; only `settings.json` itself can.
 - **Protected versions** (job 1085): the user can protect up to `MaxProtectedPerNote` (50, per note and kind) versions.
