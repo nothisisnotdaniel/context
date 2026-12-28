@@ -48,13 +48,17 @@ internal sealed class FakeHttpHandler : HttpMessageHandler
     /// <summary>Each request's <c>Authorization</c> header as sent, or null without one (job 992).</summary>
     public List<string?> Authorizations { get; } = [];
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    /// <summary>Each request's body as text, or null without one (job 1087).</summary>
+    public List<string?> Bodies { get; } = [];
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         Requests++;
         Uris.Add(request.RequestUri);
         Methods.Add(request.Method);
         Authorizations.Add(request.Headers.Authorization?.ToString());
-        return respond(request, token);
+        Bodies.Add(request.Content is null ? null : await request.Content.ReadAsStringAsync(token));
+        return await respond(request, token);
     }
 
     /// <summary>A 200 with <paramref name="json"/> as <c>application/json</c> (job 992).</summary>
