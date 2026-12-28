@@ -122,6 +122,32 @@ More actions `Summarize` (`button.summarize`, right after `Focus mode`, plain an
   When another note is open by then, Insert changes nothing and names the note to open; when the editor could not add the
   section, the dialog says `Main.SummaryNotInsertedText`. Copy still works in both cases.
 
+## Todo suggestions
+
+More actions `Suggest todos` (`button.suggest-todos`, right after `Summarize`, plain and sensitive notes) lists the open tasks
+Claude finds in the open note (job 1101). `Main.PrepareNoteAi` prepares the request, for the summary too; `AiRequestDialog`
+asks, and `TodoSuggestionsDialog` waits for the reply and shows one row per suggestion. Only a row's Add stores a todo.
+
+- **What is sent** (`AiTodoSuggestions.RequestText`): fixed English instructions, today's date, the note's name and the editor's
+  whole text, with 8,192 reply tokens. A title-only note and a sensitive one are handled as for the summary. The instructions
+  ask for a JSON array of `{"todo", "line", "due"}`, and say how to work out `by Friday` or `15 January`: from the day the note
+  is about when its name or text says so, otherwise from today.
+- **The reply** (`AiTodoSuggestions.Read`, off the UI thread through `DesktopState.ReadTodoSuggestions`): a code fence around the
+  array is fine. Anything else than an array closes the dialog with `Main.TodosUnreadableReplyText` in red, as a failed request
+  does with its reason. An entry without a text and a line is dropped; a missing or unreal `due` is today.
+- **Evidence.** The quoted line must be in the text that was sent: its words (letters and digits, NFC, case ignored) next to each
+  other and in order within one line. It may be a part of the line. A Markdown link counts as its shown text, on both sides,
+  and `*`, `~` and backticks inside a word don't split it. The row shows the note's own whole line without its list marker, not
+  Claude's copy. The date is Claude's and is not checked against the line, so the row shows both.
+- **Already todos.** A suggestion is dropped when any line its quote matches is a list item that starts with a task marker
+  (`TaskRe` in `editor/src/markdown.js`, open or done; `AiTodoSuggestions.Task` is its copy, so change both), or when its text
+  equals that of an open stored todo, read when the reply arrives, or of an earlier suggestion (spaces and case ignored).
+- **A row** has the text, the due date (a cleared one keeps the last date), Add (`DesktopActions.AddTodo`, status
+  `Added: <text>`) and Ignore, which is not remembered. A refused Add keeps the row and says why in it. While an Add runs
+  the rows can't be changed. The focus starts on Close and goes to the next row's text after Add or Ignore, else to Close.
+- **Close** (and Esc) while Claude writes drops the reply, as for the summary. The list is not kept: asking again is a new,
+  paid request.
+
 ## Settings
 
 The `AI` section holds, in this order:

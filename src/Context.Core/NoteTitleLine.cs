@@ -59,6 +59,19 @@ internal static class NoteTitleLine
     /// </summary>
     public static bool Names(string title, string name) => Match(title, name) != Form.None;
 
+    /// <summary>
+    /// Whether the note <paramref name="name"/> with the text <paramref name="text"/> says nothing: it is blank, or
+    /// has nothing but its title line.
+    /// </summary>
+    public static bool IsAll(string text, string name)
+    {
+        string whole = text.TrimStart(Bom);
+        int end = whole.IndexOf('\n', StringComparison.Ordinal);
+        string first = end < 0 ? whole : whole[..end];
+        bool titled = first.StartsWith("# ", StringComparison.Ordinal) && Names(first[2..], name);
+        return string.IsNullOrWhiteSpace(titled ? whole[first.Length..] : whole);
+    }
+
     // What of the note's name a title line holds.
     private enum Form
     {

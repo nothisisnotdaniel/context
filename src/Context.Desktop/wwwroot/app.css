@@ -1230,6 +1230,84 @@ input[type="checkbox"]:disabled {
     margin-top: 8px;
 }
 
+/* Job 1101: the todo suggestions of a note. The rows scroll in their own box, so Close stays in view. */
+.dialog:has(> .todo-suggestions) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 16px);
+    max-width: none;
+    width: min(620px, 90vw);
+}
+
+.dialog:has(> .todo-suggestions) > .question,
+.dialog:has(> .todo-suggestions) > .dialog-buttons {
+    flex: none;
+}
+
+.dialog > .todo-suggestions {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    margin: 0 0 12px;
+    min-height: 0;
+}
+
+.dialog .todo-suggestions p {
+    margin: 0;
+}
+
+.dialog .todo-suggestion-rows {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    flex: 0 1 auto;
+    list-style: none;
+    margin: 0;
+    max-height: 60vh;
+    min-height: 0;
+    overflow: auto;
+    padding: 0 10px;
+}
+
+.dialog .todo-suggestion-rows:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+.todo-suggestion {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 0;
+}
+
+.todo-suggestion + .todo-suggestion {
+    border-top: 1px solid var(--line);
+}
+
+.todo-suggestion-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.todo-suggestion-text {
+    flex: 1 1 240px;
+}
+
+.todo-suggestion-due {
+    flex: none;
+}
+
+.dialog .todo-suggestion-line {
+    overflow-wrap: anywhere;
+}
+
+.todo-suggestion-buttons {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+}
+
 /* Share: the format (#339) and the #private choice. */
 .share-format {
     display: flex;
