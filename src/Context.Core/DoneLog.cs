@@ -52,7 +52,8 @@ internal sealed record DoneEntry
 /// <summary>
 /// The <c>done</c> note (<c>done.md</c>): each completed todo is appended to it as
 /// <c>- yyyy-MM-dd &lt;text&gt;</c> plus <c> (due yyyy-MM-dd)</c> when it had a due date. It is an ordinary note the
-/// user may edit; <see cref="Read(NoteStore)"/> takes only the lines that still match.
+/// user may edit; <see cref="Read(NoteStore)"/> takes only the lines that still match. Undoing a completion takes its
+/// line back out (<see cref="RemoveLastLine(NoteStore, string)"/>).
 /// </summary>
 internal static partial class DoneLog
 {
@@ -97,6 +98,53 @@ internal static partial class DoneLog
         catch (Exception)
         {
             return DoneLogResult.Failed;
+        }
+    }
+
+    /// <summary>
+    /// Removes <paramref name="line"/> (as <see cref="Line"/> gives it, no newline) and its <c>\n</c> from the done
+    /// note (job 1077), only when it is the note's last line and equal (ordinal); every other byte is kept. A change on
+    /// disk between reading and saving is retried at most <see cref="Inbox.MaxRetries"/> times. Returns whether the
+    /// line was removed; <c>false</c> means nothing was written. Never throws.
+    /// </summary>
+    public static bool RemoveLastLine(NoteStore store, string line) => RemoveLastLine(store, line, null);
+
+    /// <summary>
+    /// Like <see cref="RemoveLastLine(NoteStore, string)"/>; <paramref name="beforeSave"/> runs after each read and
+    /// before each save, so tests can change the note in between.
+    /// </summary>
+    internal static bool RemoveLastLine(NoteStore store, string line, Action? beforeSave)
+    {
+        try
+        {
+            for (int attempt = 0; attempt <= Inbox.MaxRetries; attempt++)
+            {
+                if (!store.TryFind(NoteName, out NoteInfo? match) || match is null)
+                {
+                    return false;
+                }
+
+                EditableNote opened = store.ReadForEdit(match);
+                string text = opened.Text;
+                int end = text.EndsWith('\n') ? text.Length - 1 : text.Length;
+                int start = end == 0 ? 0 : text.LastIndexOf('\n', end - 1) + 1;
+                if (!text.AsSpan(start, end - start).SequenceEqual(line))
+                {
+                    return false;
+                }
+
+                beforeSave?.Invoke();
+                if (store.SaveIfUnchanged(opened, text[..start], out _) == NoteSaveResult.Saved)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 

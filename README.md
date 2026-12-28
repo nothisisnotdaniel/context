@@ -277,10 +277,12 @@ the others) all become global todos.
 The todo sidebar and `context todos` list it with the todos from `todos.json`, sorted by its due date (on the same
 date the `todos.json` todos first; todos without a date last), with the note's name; in the app the name opens the
 note. `context todos` prints such a todo as `2026-11-20\tcall Anna\tMeeting` (`-` as the date when it has none).
-Ticking it in the sidebar (after `Mark this todo done?`) or `context todo done call Anna` writes `- GDONE` into that
+Ticking it in the sidebar or `context todo done call Anna` writes `- GDONE` into that
 line of the note, and only when the line is still exactly as it was listed; otherwise nothing is written and you see
 `The todo's line in <note> changed. Open the note and tick it there.` Ticking it in the note itself removes it
 from the list. Lines in code blocks, sensitive notes and numbered lists (`1. GLATER`) are not listed.
+After a tick in a todo list of the app (or `/done`), the status line offers `Undo` for 10 seconds; it or `/undo`
+reopens the todo.
 
 Before this version note todos were written `- [ ] text`. The first start of the app rewrites every such line once
 (`- [ ]` to `- { }`, `- [x]` to `- {x}`; only those three characters change, and the old note stays in its history)

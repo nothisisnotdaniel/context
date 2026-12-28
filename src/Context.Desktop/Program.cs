@@ -239,7 +239,9 @@ internal static class Program
         UpdateStatus updateStatus = new UpdateStatus();
         builder.Services.AddSingleton(updateStatus);
         // Job 455: the status bar along the bottom of the window; every feedback message goes there.
-        builder.Services.AddSingleton(new StatusBar());
+        // Job 1077: with the pause after which it stops offering Undo.
+        builder.Services.AddSingleton<IUndoPause>(new UndoPause());
+        builder.Services.AddSingleton<StatusBar>();
         builder.Services.AddTransient<EditorInterop>();
         builder.Services.AddSingleton<IAutoSavePause>(new AutoSavePause());
         // Job 492: the pause before the top bar's Search popover searches as you type.

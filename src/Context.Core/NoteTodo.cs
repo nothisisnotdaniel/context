@@ -106,10 +106,13 @@ internal sealed record TodoEntry
     public string Text => Stored?.Text ?? Note!.Text;
 }
 
-/// <summary>How <see cref="NoteTodos.Complete"/> ended.</summary>
+/// <summary>How <see cref="NoteTodos.Complete"/> or <see cref="NoteTodos.Reopen"/> ended.</summary>
 internal enum NoteTodoResult
 {
-    /// <summary>The line's <c>GLATER</c> or <c>GNOW</c> became <c>GDONE</c>.</summary>
+    /// <summary>
+    /// The line's <c>GLATER</c> or <c>GNOW</c> became <c>GDONE</c> (for a reopen: the other way
+    /// round).
+    /// </summary>
     Done,
 
     /// <summary>The line is no longer the todo's line as indexed, or the file changed meanwhile; nothing was written.</summary>
@@ -122,7 +125,10 @@ internal enum NoteTodoResult
     Failed,
 }
 
-/// <summary>Todos inside notes: loading them from the index, merging them with <c>todos.json</c> and ticking them.</summary>
+/// <summary>
+/// Todos inside notes: loading them from the index, merging them with <c>todos.json</c>, ticking and reopening
+/// them.
+/// </summary>
 internal static class NoteTodos
 {
     private const string OccurrenceFormat = "yyyy-MM-dd";
@@ -279,7 +285,28 @@ internal static class NoteTodos
         Complete(store, todo, history, null);
 
     /// <summary>Like <see cref="Complete(NoteStore, NoteTodo, NoteHistory?)"/>; <paramref name="beforeSave"/> runs after the read, before the save.</summary>
-    internal static NoteTodoResult Complete(NoteStore store, NoteTodo todo, NoteHistory? history, Action? beforeSave)
+    internal static NoteTodoResult Complete(NoteStore store, NoteTodo todo, NoteHistory? history, Action? beforeSave) =>
+        Rewrite(store, todo, history, beforeSave, Tick);
+
+    /// <summary>
+    /// The reverse of <see cref="Complete(NoteStore, NoteTodo, NoteHistory?)"/> (job 1077), with the same checks, save
+    /// and results: only when line <see cref="NoteTodo.Line"/> is still exactly the <c>GDONE</c> line that
+    /// <c>Complete</c> wrote for <paramref name="todo"/> (ordinal, outside a fence), it becomes
+    /// <see cref="NoteTodo.Raw"/> again, every other byte kept.
+    /// </summary>
+    public static NoteTodoResult Reopen(NoteStore store, NoteTodo todo, NoteHistory? history = null) =>
+        Reopen(store, todo, history, null);
+
+    /// <summary>
+    /// Like <see cref="Reopen(NoteStore, NoteTodo, NoteHistory?)"/>; <paramref name="beforeSave"/> runs after
+    /// the read, before the save.
+    /// </summary>
+    internal static NoteTodoResult Reopen(NoteStore store, NoteTodo todo, NoteHistory? history, Action? beforeSave) =>
+        Rewrite(store, todo, history, beforeSave, Untick);
+
+    // Reads the todo's note, saves what edit gives for its text (null: the line changed) and maps every failure.
+    private static NoteTodoResult Rewrite(
+        NoteStore store, NoteTodo todo, NoteHistory? history, Action? beforeSave, Func<string, NoteTodo, string?> edit)
     {
         try
         {
@@ -290,14 +317,14 @@ internal static class NoteTodos
             }
 
             EditableNote opened = store.ReadForEdit(found);
-            string? ticked = Tick(opened.Text, todo);
-            if (ticked is null)
+            string? edited = edit(opened.Text, todo);
+            if (edited is null)
             {
                 return NoteTodoResult.Changed;
             }
 
             beforeSave?.Invoke();
-            return store.SaveIfUnchanged(opened, ticked, out _, history) switch
+            return store.SaveIfUnchanged(opened, edited, out _, history) switch
             {
                 NoteSaveResult.Saved => NoteTodoResult.Done,
                 NoteSaveResult.Missing => NoteTodoResult.Missing,
@@ -334,8 +361,30 @@ internal static class NoteTodos
             start = text.IndexOf('\n', start) + 1;
         }
 
-        int keyword = start
-            + NoteTodoParser.MarkerStart(current.Raw, out int length, NoteTodoParser.GlobalLater, NoteTodoParser.GlobalNow);
-        return string.Concat(text.AsSpan(0, keyword), NoteTodoParser.GlobalDone, text.AsSpan(keyword + length));
+        return string.Concat(text.AsSpan(0, start), TickedLine(current.Raw), text.AsSpan(start + current.Raw.Length));
+    }
+
+    // The text with the todo's line as it was before Tick, or null when that line is not the one Tick wrote any more.
+    private static string? Untick(string text, NoteTodo todo)
+    {
+        string ticked = TickedLine(todo.Raw);
+        foreach ((int number, int start, string line) in TagParser.IndexedLinesOutsideFences(text))
+        {
+            if (number == todo.Line)
+            {
+                return string.Equals(line, ticked, StringComparison.Ordinal)
+                    ? string.Concat(text.AsSpan(0, start), todo.Raw, text.AsSpan(start + ticked.Length))
+                    : null;
+            }
+        }
+
+        return null;
+    }
+
+    // An open todo's line with its keyword (GLATER or GNOW) turned into GDONE.
+    private static string TickedLine(string raw)
+    {
+        int keyword = NoteTodoParser.MarkerStart(raw, out int length, NoteTodoParser.GlobalLater, NoteTodoParser.GlobalNow);
+        return string.Concat(raw.AsSpan(0, keyword), NoteTodoParser.GlobalDone, raw.AsSpan(keyword + length));
     }
 }

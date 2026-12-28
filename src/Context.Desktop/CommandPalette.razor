@@ -58,6 +58,7 @@
         new PaletteCommand("/today", "/today", "Open today's note"),
         new PaletteCommand("/todo", "/todo <<yyyy-MM-dd|today|tomorrow> [HH:mm]|every <weekday|day|month>> <text>", "Add a todo (in a note: - GLATER todo, - LATER checkbox, - [>] next meeting: right-click or Ctrl/Cmd+Alt+N)"),
         new PaletteCommand("/triage", "/triage", "Go through the inbox one line at a time"),
+        new PaletteCommand("/undo", "/undo", "Undo the todo just marked done (offered for 10 seconds)"),
     ];
 
     private ElementReference input;
