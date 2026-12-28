@@ -8,6 +8,11 @@ Code in notes (job 283): `toggleInlineCode` (`Mod-e`, also `Mod-`` `) and
 `toggleCodeBlock` (`Mod-Alt-c`; touched paragraphs and headings become one block, a block becomes one paragraph per
 line) in `view.js`; typed (job 290): `` `text` `` becomes inline code on the closing backtick (`inlineCodeRule`: no
 empty span, none after a backtick or backslash, none over a chip or code text; the next character is plain), and
+``` ``text`` ``` on the second closing backtick (job 1075, `doubleInlineCodeRule`), so the code can hold a backtick:
+one space inside each fence goes when both are there and the text is not only spaces; none for an empty span, a run of
+three or more backticks, an opening run after a backslash, or over a chip, line break or code text. While such a span is
+open (`openDoubleRun` pairs the runs of exactly two backticks from the block's start to the caret), `` `text` `` stays
+text, also after a stray double run (``` Use `` and `x` ``` shows `x` as code only after reopening). Typed too:
 ```` ```lang ```` + Space at a line start or Enter on a paragraph that is only ```` ```lang ```` (`enterFence`) makes a
 code block with that `params`. No text is ever escaped on save (`markdown.js` writes `node.text` as is; the parser
 keeps `\*` and `&amp;` as their source characters through `keep_escapes`, so they show raw and round-trip). The two toggles are also run by the `div.format-bar` toolbar (`EditorInterop.ToggleInlineCodeAsync` /

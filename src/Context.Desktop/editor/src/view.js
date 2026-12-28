@@ -21,6 +21,7 @@ import { findWorkItems, readTip } from "./workitems.js";
 import { moveQuery, moveRows, moveKey, moveAttrs, applyTodoMovesText, readMoves } from "./todomove.js";
 import { noteLinkQuery, noteLinkRows, noteLinkKey, noteLinkAttrs } from "./notelinkpicker.js";
 import { tableRows } from "./table.js";
+import { regionOf, pickerLeft } from "./region.js";
 
 const editors = new WeakMap();
 
@@ -411,6 +412,7 @@ function rules(outline = false) {
     rules: [
       ...blockRules,
       inlineCodeRule(),
+      doubleInlineCodeRule(),
       ...markRules(),
       tagRule,
       linkRule,
@@ -576,13 +578,15 @@ const carryKeyAria = onMac ? "Meta+Alt+N" : "Control+Alt+N";
 
 // `text` becomes inline code when the closing backtick is typed (job 290): a span of at least one character with no
 // backtick, chip or line break, whose opening backtick follows neither a backtick nor a backslash. Never in a code
-// block, never over text that already has the code mark (inCodeMark false checks the whole span). The next typed
-// character gets no code mark.
+// block, never over text that already has the code mark (inCodeMark false checks the whole span), and not while a
+// double-backtick span is open before it (job 1075, openDoubleRun). The next typed character gets no code mark.
 function inlineCodeRule() {
   const rule = new InputRule(/(^|[^`\\])`([^`\ufffc]+)`$/, (state, match, start, end) => {
     const from = start + match[1].length;
+    const $from = state.doc.resolve(from);
     // Job 977: a link definition takes no marks, so its backticks stay text.
-    if (!state.doc.resolve(from).parent.type.allowsMarkType(schema.marks.code)) {
+    if (!$from.parent.type.allowsMarkType(schema.marks.code)
+      || openDoubleRun(uncodedText($from.parent).slice(0, $from.parentOffset)) !== null) {
       return null;
     }
     let plain = true;
@@ -592,20 +596,75 @@ function inlineCodeRule() {
       }
       return true;
     });
-    if (!plain) {
-      return null;
-    }
-    const text = codeSource(state.doc, from + 1, end);
-    if (text === null) {
-      return null;
-    }
-    const marks = state.doc.resolve(from + 1).marks();
-    const code = schema.marks.code.create();
-    const tr = state.tr.replaceWith(from, end, schema.text(text, code.addToSet(marks)));
-    return tr.setStoredMarks(code.removeFromSet(marks));
+    return plain ? codeSpan(state, from, end, codeSource(state.doc, from + 1, end)) : null;
   });
   rule.inCodeMark = false;
   return rule;
+}
+
+// Job 1075: ``text`` becomes inline code when the second closing backtick is typed, so the code can hold a backtick.
+// The span starts at the open double run before the caret; it is not empty and holds no chip, line break or code text.
+// One space inside each fence goes when both are there and the text is not only spaces, as Markdown reads it. Where
+// the rule may fire and what the next typed character gets are as for inlineCodeRule. The pattern matches only the
+// closing backticks (start is the first one), because the span can be longer than the text an input rule sees.
+function doubleInlineCodeRule() {
+  const rule = new InputRule(/``$/, (state, match, start, end) => {
+    const $close = state.doc.resolve(start);
+    const parent = $close.parent;
+    if (!parent.type.allowsMarkType(schema.marks.code)) {
+      return null;
+    }
+    const text = uncodedText(parent);
+    const close = $close.parentOffset;
+    const open = openDoubleRun(text.slice(0, close));
+    // A backtick right before or after the closing two makes a longer run, which closes nothing.
+    if (open === null || !/^[^\n\ufffc]*[^`\n\ufffc]$/.test(text.slice(open + 2, close))
+      || text[end - $close.start()] === "`") {
+      return null;
+    }
+    const from = $close.start() + open;
+    const before = state.doc.resolve(from).nodeBefore;
+    if (before && schema.marks.code.isInSet(before.marks)) {
+      return null;
+    }
+    const code = codeSource(state.doc, from + 2, start);
+    return codeSpan(state, from, end, code !== null && isPadded(code) ? code.slice(1, -1) : code);
+  });
+  rule.inCodeMark = false;
+  return rule;
+}
+
+// A space at both ends around more than spaces. Not one pattern: / .*[^ ].* / backtracks quadratically on long code.
+function isPadded(code) {
+  return code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code);
+}
+
+// The transaction that puts text with the code mark in place of from..end, keeping the other marks there; the next
+// typed character gets no code mark. Null when text is null (codeSource refused the span).
+function codeSpan(state, from, end, text) {
+  if (text === null) {
+    return null;
+  }
+  const marks = state.doc.resolve(from + 1).marks();
+  const code = schema.marks.code.create();
+  const tr = state.tr.replaceWith(from, end, schema.text(text, code.addToSet(marks)));
+  return tr.setStoredMarks(code.removeFromSet(marks));
+}
+
+// The text of a textblock, one character per position: a chip, a line break and code-marked text count as \ufffc.
+function uncodedText(block) {
+  let text = "";
+  block.forEach(node => {
+    text += node.isText && !schema.marks.code.isInSet(node.marks) ? node.text : "\ufffc".repeat(node.nodeSize);
+  });
+  return text;
+}
+
+// The index of the double run (exactly two backticks, not after a backslash) in text that opens a span still open at
+// its end: the last one when their number is odd, as they pair up from the start; else null.
+function openDoubleRun(text) {
+  const runs = [...text.matchAll(/`+/g)].filter(run => run[0].length === 2 && text[run.index - 1] !== "\\");
+  return runs.length % 2 === 1 ? runs[runs.length - 1].index : null;
 }
 
 // Job 594: **text** / __text__ becomes strong and *text* / _text_ becomes em on the closing delimiter, in a paragraph,
@@ -2870,6 +2929,21 @@ function pickerRange(state) {
   return { from: blockStart + from, to: blockStart + offset, query };
 }
 
+// Puts a drawn picker 4px below the caret (at: its coordsAtPos) and, job 1076, between the side edges of the middle
+// column, which cuts off what is past them. Its width is read at left 0, so its old place doesn't narrow it.
+function placePicker(popup, at) {
+  const box = popup.offsetParent ? popup.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
+  popup.style.top = (at.bottom - box.top + 4) + "px";
+  popup.style.left = "0";
+  const region = regionOf(popup);
+  let inner = null;
+  if (region !== null) {
+    popup.style.maxWidth = `min(32em, ${region.clientWidth}px)`;
+    inner = { left: region.getBoundingClientRect().left + region.clientLeft, width: region.clientWidth };
+  }
+  popup.style.left = pickerLeft(at.left, popup.getBoundingClientRect().width, box.left, inner) + "px";
+}
+
 // The picker popup: opens while the cursor ends a #!d text, asks .NET for the matching decisions (DecisionPicks), draws
 // pickerRows and handles keys through pickerKey; Esc closes it until the cursor leaves that #!d, a blur closes it.
 function decisionPicker(editor) {
@@ -2915,10 +2989,7 @@ function decisionPicker(editor) {
       });
       popup.appendChild(item);
     });
-    const at = view.coordsAtPos(open.from);
-    const box = popup.offsetParent ? popup.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
-    popup.style.left = (at.left - box.left) + "px";
-    popup.style.top = (at.bottom - box.top + 4) + "px";
+    placePicker(popup, view.coordsAtPos(open.from));
   };
   const act = (view, key) => {
     const result = pickerKey(open, key);
@@ -3083,10 +3154,7 @@ function todoMovePicker(editor) {
       });
       popup.appendChild(item);
     });
-    const at = view.coordsAtPos(open.from);
-    const box = popup.offsetParent ? popup.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
-    popup.style.left = (at.left - box.left) + "px";
-    popup.style.top = (at.bottom - box.top + 4) + "px";
+    placePicker(popup, view.coordsAtPos(open.from));
   };
   const act = (view, key) => {
     const result = moveKey(open, key);
@@ -3249,10 +3317,7 @@ function noteLinkPicker(editor) {
       });
       popup.appendChild(item);
     });
-    const at = view.coordsAtPos(open.from);
-    const box = popup.offsetParent ? popup.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
-    popup.style.left = (at.left - box.left) + "px";
-    popup.style.top = (at.bottom - box.top + 4) + "px";
+    placePicker(popup, view.coordsAtPos(open.from));
   };
   const act = (view, key) => {
     const result = noteLinkKey(open, key);
