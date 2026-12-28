@@ -140,7 +140,12 @@ internal sealed class PhotinoFileDialog : IFileDialog
         }
     }
 
-    public string? OpenFolder()
+    public string? OpenFolder() => ChooseFolder("Choose the LogSeq graph folder");
+
+    public string? OpenBackupFolder() => ChooseFolder("Choose the backup folder");
+
+    // Null when nothing was chosen.
+    private string? ChooseFolder(string title)
     {
         if (Window is not { } window)
         {
@@ -149,7 +154,7 @@ internal sealed class PhotinoFileDialog : IFileDialog
 
         try
         {
-            string[]? chosen = window.ShowOpenFolder("Choose the LogSeq graph folder", null, false);
+            string[]? chosen = window.ShowOpenFolder(title, null, false);
             return chosen is { Length: 1 } && !string.IsNullOrWhiteSpace(chosen[0]) ? chosen[0] : null;
         }
         catch (Exception)

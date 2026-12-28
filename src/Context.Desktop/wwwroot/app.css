@@ -2580,6 +2580,29 @@ ul.search-pop-hits .line {
     flex: none;
 }
 
+/* The backup buttons (job 1079) wrap in a narrow window. */
+.backup-entry {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.backup-entry .backup-now {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    flex: none;
+}
+
+.backup-entry .backup-change {
+    flex: none;
+}
+
+.backup-result {
+    overflow-wrap: anywhere;
+}
+
 .repository-entry .repository-add {
     background: var(--accent-strong);
     border-color: var(--accent-strong);

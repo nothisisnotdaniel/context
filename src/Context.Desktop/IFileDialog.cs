@@ -1,9 +1,9 @@
 namespace Context;
 
 /// <summary>
-/// The OS file dialogs: for the recovery file, for importing, exporting and sharing notes, and for a LogSeq graph
-/// folder. A cancelled dialog gives <c>null</c> (or no files). What they return is what the user picked, and still
-/// unchecked.
+/// The OS file dialogs: for the recovery file, for importing, exporting and sharing notes, for a LogSeq graph folder
+/// and for the backup folder. A cancelled dialog gives <c>null</c> (or no files). What they return is what the user
+/// picked, and still unchecked.
 /// </summary>
 internal interface IFileDialog
 {
@@ -36,4 +36,7 @@ internal interface IFileDialog
 
     /// <summary>Job 662: asks for a folder (the LogSeq graph to import); <c>null</c> when cancelled.</summary>
     public string? OpenFolder();
+
+    /// <summary>Job 1079: asks for the folder backups are written to; <c>null</c> when cancelled.</summary>
+    public string? OpenBackupFolder();
 }
