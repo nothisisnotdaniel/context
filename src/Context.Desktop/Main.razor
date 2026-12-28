@@ -442,6 +442,15 @@
                 }
             </ConfirmDialog>
         }
+        @if (summaryAsked is { } summaryRequest)
+        {
+            <AiRequestDialog Request="summaryRequest.Request" OnConfirm="SummarizeConfirmed" OnCancel="CancelSummarize" />
+        }
+        @if (summary is { } written)
+        {
+            <SummaryDialog @key="written" Name="@written.Name" Summary="written.Result" Problem="@written.Problem"
+                           OnInsert="InsertSummary" OnCopy="CopySummary" OnClose="CloseSummary" />
+        }
         @if (paletteOpen)
         {
             <CommandPalette OnRun="RunCommand" OnClose="ClosePalette" />
@@ -601,6 +610,14 @@ else
     private bool marking;
     private bool unsealing;
     private bool sharing;
+
+    // Job 1096: the summary of a note. While summaryPreparing, its AI request is being prepared; while summaryAsked is
+    // set, its preview is open; while summary is set, SummaryDialog is open, also when another note was opened meanwhile.
+    private bool summaryPreparing;
+    private (string Name, AskedAiRequest Request)? summaryAsked;
+    private SummarySession? summary;
+
+    private bool Summarizing => summaryAsked is not null || summary is not null;
     private bool historyShown;
 
     // Job 1092: the preview of thinning out versions by age while its dialog is open, whether its counts replaced the ones
@@ -915,7 +932,7 @@ else
         bool shown = openName is not null || page != Page.None || reviewShown || tagShown is not null
             || findShown is not null || searchShown is not null || decisionsShown is not null || similarShown || paletteOpen || switcherOpen
             || discarding || renaming || subpaging || moving || deleting || renameAsk is not null || marking
-            || unsealing || sharing || restoring is not null || thinPreview is not null || running;
+            || unsealing || sharing || Summarizing || restoring is not null || thinPreview is not null || running;
         if (shown)
         {
             return false;
@@ -962,7 +979,7 @@ else
         }
 
         bool busy = ChangelogOpen || discarding || renaming || subpaging || moving || deleting || marking || unsealing || sharing || running
-            || thinPreview is not null
+            || Summarizing || thinPreview is not null
             || (editor is not null && openName is not null && await editor.IsDirtyAsync());
         if (busy)
         {
@@ -1062,7 +1079,7 @@ else
         FocusKey(e);
         await SearchKey(e);
         if (!sourceKey || Focused || openName is null || page != Page.None || discarding || deleting || marking || unsealing || sharing
-            || renameAsk is not null || restoring is not null || thinPreview is not null || paletteOpen || switcherOpen || running
+            || Summarizing || renameAsk is not null || restoring is not null || thinPreview is not null || paletteOpen || switcherOpen || running
             || sourcesPanel is not { } panel || panel.Opening)
         {
             return;
@@ -1093,7 +1110,7 @@ else
     private void OpenPalette(KeyboardEventArgs e)
     {
         if (keyBindings.Matches(KeyAction.CommandPalette, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key) && !discarding && !deleting
-            && !marking && !unsealing && !sharing && !switcherOpen)
+            && !marking && !unsealing && !sharing && !Summarizing && !switcherOpen)
         {
             paletteOpen = true;
         }
@@ -1102,7 +1119,7 @@ else
     private void OpenSwitcher(KeyboardEventArgs e)
     {
         if (keyBindings.Matches(KeyAction.QuickSwitcher, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
-            && !discarding && !deleting && !marking && !unsealing && !sharing && !paletteOpen && !switcherOpen
+            && !discarding && !deleting && !marking && !unsealing && !sharing && !Summarizing && !paletteOpen && !switcherOpen
             && Snapshot is { } snapshot)
         {
             ShowSwitcher(snapshot);
@@ -1885,7 +1902,7 @@ else
     {
         if (keyBindings.Matches(KeyAction.FocusMode, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
             && !paletteOpen && !switcherOpen && !discarding && !deleting && renameAsk is null && !marking && !unsealing
-            && !sharing && restoring is null)
+            && !sharing && !Summarizing && restoring is null)
         {
             ToggleFocus();
         }
@@ -1899,7 +1916,7 @@ else
     {
         if (!keyBindings.Matches(KeyAction.Search, e.CtrlKey, e.MetaKey, e.ShiftKey, e.AltKey, e.Key)
             || paletteOpen || switcherOpen || discarding || deleting || renameAsk is not null || marking || unsealing
-            || sharing || restoring is not null || thinPreview is not null || running || topBar is null)
+            || sharing || Summarizing || restoring is not null || thinPreview is not null || running || topBar is null)
         {
             return;
         }
@@ -2428,7 +2445,8 @@ else
         page == Page.None && decisionsBack is { } back && string.Equals(back.Note, openName, StringComparison.Ordinal) ? back : null;
 
     // While a dialog asks, an action runs or the palette or switcher is open, Back and Forward do nothing.
-    private bool StepBlocked => running || discarding || deleting || marking || unsealing || sharing || paletteOpen || switcherOpen;
+    private bool StepBlocked =>
+        running || discarding || deleting || marking || unsealing || sharing || Summarizing || paletteOpen || switcherOpen;
 
     private Task GoForward() => Step(trail.ForwardTarget(NoteExists));
 
@@ -3004,6 +3022,7 @@ else
         marking = false;
         unsealing = false;
         sharing = false;
+        summaryAsked = null;
         historyShown = false;
         restoring = null;
         cleaning = null;
@@ -4844,7 +4863,7 @@ else
     // Split view: the quick switcher, whose pick goes into a second pane.
     private void OpenSplitPicker()
     {
-        if (!CanSplit || discarding || deleting || marking || unsealing || sharing || paletteOpen || switcherOpen || running
+        if (!CanSplit || discarding || deleting || marking || unsealing || sharing || Summarizing || paletteOpen || switcherOpen || running
             || Snapshot is not { } snapshot)
         {
             return;
@@ -4932,7 +4951,7 @@ else
     private void ActivatePane(bool left)
     {
         if (otherName is null || left == activeLeft || running || discarding || deleting || marking || unsealing || sharing
-            || renameAsk is not null || restoring is not null || imageDelete is not null || thinPreview is not null || paletteOpen || switcherOpen)
+            || Summarizing || renameAsk is not null || restoring is not null || imageDelete is not null || thinPreview is not null || paletteOpen || switcherOpen)
         {
             quietEvent = true;
             return;
@@ -4946,7 +4965,7 @@ else
     private async Task ClosePane(bool left)
     {
         if (otherName is null || running || discarding || deleting || marking || unsealing || sharing || renameAsk is not null
-            || restoring is not null || imageDelete is not null || thinPreview is not null)
+            || Summarizing || restoring is not null || imageDelete is not null || thinPreview is not null)
         {
             return;
         }
@@ -5402,6 +5421,7 @@ else
             new PageAction("clean-escapes", "Clean up old escapes"),
             new PageAction("pin", "Pinned", openName is { } open && State.Pinned.Contains(open, StringComparer.Ordinal)),
             new PageAction("focus", "Focus mode", Focused, Focused ? FocusLeaveHintFor(keyBindings.Of(KeyAction.FocusMode).Text(State.IsMac)) : null),
+            new PageAction("summarize", "Summarize"),
         ];
         if (openSensitive)
         {
@@ -5459,6 +5479,9 @@ else
                 break;
             case "focus":
                 ToggleFocus();
+                break;
+            case "summarize":
+                await AskSummary();
                 break;
             case "share":
                 await AskShare();
@@ -5748,6 +5771,194 @@ else
         string? target = Dialog.SaveExportFile(MeetingNote.ShownTitle(name) + ".md");
         return target is null ? null : (StoredTarget(name), target);
     }
+
+    // Job 1096: one summary, from Send until its dialog closes. Result is null while Claude writes.
+    private sealed class SummarySession
+    {
+        public SummarySession(string name)
+        {
+            Name = name;
+        }
+
+        public string Name { get; }
+
+        public ShownAiSummary? Result { get; set; }
+
+        public string Problem { get; set; } = string.Empty;
+
+        // Set while Insert runs, so a second click adds no second section.
+        public bool Inserting { get; set; }
+    }
+
+    internal const string SummaryUnreadableText = "Claude's reply was not a usable summary. The note is unchanged.";
+    internal const string SummaryCopiedText = "Copied the summary.";
+    internal const string SummaryNotCopiedText = "Can't copy the summary.";
+
+    /// <summary>The latest summary request, done once its reply was shown or dropped; a test waits for it.</summary>
+    internal Task SummarySend { get; private set; } = Task.CompletedTask;
+
+    // Summarize: prepares the AI request for the open note's current text, unsaved edits included, and shows its preview,
+    // or in the status bar why it can't be sent. Sends nothing. A sensitive note's text is never read for it: the request
+    // holds the instructions only, and the AI layer refuses it because of its source.
+    private async Task AskSummary()
+    {
+        if (openName is not { } name || StepBlocked || summaryPreparing)
+        {
+            return;
+        }
+
+        renaming = false;
+        ShowStatus(string.Empty, string.Empty);
+        summaryPreparing = true;
+        AiPrepared prepared;
+        try
+        {
+            prepared = await SummaryRequest(name) is { } request
+                ? await State.PrepareAi(request)
+                : new AiPrepared(AiRefusal.UnreadableSource);
+        }
+        finally
+        {
+            summaryPreparing = false;
+        }
+
+        if (disposed || StepBlocked || !string.Equals(openName, name, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (prepared.Refusal is { } refusal)
+        {
+            ShowStatus(DesktopText.AiRefusalText(refusal, prepared.Detail), "red");
+        }
+        else if (prepared.Preview is { } preview)
+        {
+            summaryAsked = (name, new AskedAiRequest(preview));
+        }
+    }
+
+    // The request for the open note, or null while its editor has no text to give.
+    private async Task<AiRequest?> SummaryRequest(string name)
+    {
+        string text = AiSummary.Instructions;
+        string path = name + NoteStore.SensitiveExtension;
+        if (!openSensitive)
+        {
+            SaveRequest? current = editor is null ? null : await editor.CurrentTextAsync();
+            if (current is null || !string.Equals(current.Note.Name, name, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            text = AiSummary.RequestText(name, current.Text);
+            path = current.Note.Path;
+        }
+
+        return new AiRequest(AiSummary.Feature, text, AiSummary.MaxReplyTokens, [new NoteInfo(name, default, path)]);
+    }
+
+    private void CancelSummarize() => summaryAsked = null;
+
+    // The preview's Send: the summary's dialog opens at once and waits for the reply. Closing it gives up on the reply,
+    // which then changes nothing when it arrives, and neither does one that arrives after the window is gone.
+    private async Task SummarizeConfirmed(Confirmation confirmed)
+    {
+        if (summaryAsked is not { } asked)
+        {
+            return;
+        }
+
+        summaryAsked = null;
+        SummarySession session = new SummarySession(asked.Name);
+        summary = session;
+        TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        SummarySend = ended.Task;
+        try
+        {
+            AiResult result = await Actions.SendAiRequest(confirmed, asked.Request.Preview);
+            if (!disposed && ReferenceEquals(summary, session))
+            {
+                ShowSummary(session, result);
+            }
+        }
+        finally
+        {
+            ended.SetResult();
+        }
+    }
+
+    // The reply in the open dialog, or the dialog closed and the reason in the status bar.
+    private void ShowSummary(SummarySession session, AiResult result)
+    {
+        string problem = result.Refusal is { } refusal ? DesktopText.AiRefusalText(refusal, result.Detail)
+            : result.Reply?.Failure is { } failure ? DesktopText.AiFailureText(failure)
+            : string.Empty;
+        if (problem.Length == 0)
+        {
+            AiSummary? read = AiSummary.Read(result.Reply?.Text ?? string.Empty);
+            session.Result = read is null ? null : new ShownAiSummary(read);
+            problem = session.Result is null ? SummaryUnreadableText : string.Empty;
+        }
+
+        if (problem.Length > 0)
+        {
+            summary = null;
+            ShowStatus(problem, "red");
+        }
+    }
+
+    // Insert: an edit in the note's own editor, saved like typed text. When the note is no longer the open one, nothing
+    // changes and the dialog says so; Copy still works there.
+    private async Task InsertSummary()
+    {
+        if (summary is not { Result: { } result } session || session.Inserting)
+        {
+            return;
+        }
+
+        session.Inserting = true;
+        bool open = page == Page.None && !openSensitive && string.Equals(openName, session.Name, StringComparison.Ordinal);
+        bool inserted = open && editor is { } current && await current.AppendSummaryAsync(result.Summary.SectionJson(State.Today));
+        session.Inserting = false;
+        if (disposed || !ReferenceEquals(summary, session))
+        {
+            return;
+        }
+
+        if (inserted)
+        {
+            summary = null;
+        }
+        else
+        {
+            session.Problem = $"Open {DesktopText.OneLine(session.Name)} to insert the summary.";
+        }
+    }
+
+    private async Task CopySummary()
+    {
+        if (summary is not { Result: { } result })
+        {
+            return;
+        }
+
+        bool copied;
+        try
+        {
+            copied = await ThemeInterop.CopyTextAsync(result.Summary.CopyText());
+        }
+        catch (Exception)
+        {
+            copied = false;
+        }
+
+        if (!disposed)
+        {
+            ShowStatus(copied ? SummaryCopiedText : SummaryNotCopiedText, copied ? "accent" : "red");
+        }
+    }
+
+    private void CloseSummary() => summary = null;
 
     // Share: refused with no note open, for a sensitive note (as Export) or with unsaved changes, otherwise asked in
     // ShareDialog.

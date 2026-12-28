@@ -10,7 +10,7 @@ Read this before you add or move a file in `Context.slnx`, `src/Context.Core/` o
   - `src/Context.Core/`: class library with the data and storage code, no UI. Its packages are
     `Microsoft.Data.Sqlite` and `Anthropic` (job 1087, only in `ClaudeClient.cs`; the AI requests in `AiRequests.cs`,
     `AiRequest.cs`, `AiText.cs`, `AiModels.cs` and `AiKeyNames.cs`, their budget and cost log in `AiCosts.cs` (job 1094),
-    see [ai.md](ai.md)). **No project references a
+    the note summary's request and reply in `AiSummary.cs` (job 1096), see [ai.md](ai.md)). **No project references a
     terminal UI library** (`CoreDependencyTests` and `DesktopDependencyTests` fail on the removed console's library:
     assembly, package, restored graph or a mention in `src/`).
     Types stay `internal` in `namespace Context;`; `InternalsVisibleTo` grants `Context`, `Context.Tests`,

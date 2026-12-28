@@ -276,6 +276,15 @@ document whose blocks don't match the Markdown's block tokens (`textblockLines` 
 changes nothing. `EditorInterop.ScrollToLineAsync`; the Jint hook `lineBlockText(markdown, line)` returns that
 block's text (or null) for `EditorBundleTests`.
 
+## Add a summary
+
+`appendSummary(element, json)` (job 1096, `EditorInterop.AppendSummaryAsync`) adds the section of an AI summary at the end of
+the note as one undo step of its own and returns true; JSON without a section, or an unmounted editor, gives false and
+changes nothing. `json` is `{ "prose", "outline" }`, both Markdown (`AiSummary.SectionJson`, see [ai.md](ai.md)): an outline note
+takes the second, one bullet that joins its list, so it stays an outline note. An empty last paragraph, or the one empty
+bullet of an empty outline note, makes room for it. The Jint hook `appendedSummaryJson` (`SummaryBundleTests`) gives the
+text before, after, undone and redone.
+
 ## Strikethrough
 
 Strikethrough (job 686): `~~text~~` is the mark `strikethrough` (`schema.js`, after `strong` and before `link`; drawn

@@ -1173,6 +1173,63 @@ input[type="checkbox"]:disabled {
     outline-offset: 2px;
 }
 
+/* Job 1096: the AI summary of a note. It scrolls in its own box like the text of an AI request. */
+.dialog:has(> .ai-summary) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 16px);
+}
+
+.dialog:has(> .ai-summary) > .question,
+.dialog:has(> .ai-summary) > .dialog-buttons {
+    flex: none;
+}
+
+.dialog > .ai-summary {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    margin: 0 0 12px;
+    min-height: 0;
+}
+
+.dialog .ai-summary p {
+    margin: 0 0 6px;
+}
+
+.dialog .ai-summary-text {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    flex: 0 1 auto;
+    max-height: 50vh;
+    min-height: 0;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding: 8px 10px;
+}
+
+.dialog .ai-summary-text:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+}
+
+.dialog .ai-summary-lines {
+    white-space: pre-wrap;
+}
+
+.dialog .ai-summary-label {
+    font-weight: 600;
+}
+
+.dialog .ai-summary ul {
+    margin: 0 0 6px;
+    padding-left: 20px;
+}
+
+.dialog .ai-summary-problem {
+    margin-top: 8px;
+}
+
 /* Share: the format (#339) and the #private choice. */
 .share-format {
     display: flex;
