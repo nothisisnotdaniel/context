@@ -1125,7 +1125,7 @@ public sealed class MainTests : IDisposable
         IElement panel = cut.Find("main.current-region").Children[0];
         Assert.True(panel.ClassList.Contains("settings-panel"));
         Assert.Equal("Settings", panel.QuerySelector("h2")!.TextContent);
-        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Meeting notes", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "Graphs", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
+        Assert.Equal(["Appearance", "Exchange calendar", "Outlook", "Teams calls", "On this day", "Meeting notes", "Pasting", "Screenshots", "Command bar", "Key bindings", "Repository folders", "Azure DevOps", "Graphs", "Backup", "Sensitive notes", "Context Pro", "Version"], panel.QuerySelectorAll("h3").Select(h => h.TextContent).ToArray());
         Assert.Empty(cut.FindAll(".palette"));
 
         await StaleClick.ClickAsync(cut, ".settings-panel button.close");
@@ -6836,5 +6836,46 @@ public sealed class MainTests : IDisposable
         Assert.True(cut.Find(".meeting-headings-result").ClassList.Contains("red"));
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
         Assert.Equal("# 2026-10-22\n\nText\n", MeetingText());
+    }
+
+    // 1079 AC-13: the open note's unsaved text is saved before the backup, so the ZIP holds it; when that save fails no
+    // backup is made and the red line names the note.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Backup_OpenNote_SavedFirst(bool saveFails)
+    {
+        data.WriteNote("Other", "# Other\n");
+        string target = data.Outside("backups");
+        Directory.CreateDirectory(target);
+        data.Dialog.BackupFolder = target;
+        EditorJs js = new EditorJs(data.Bunit);
+        IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
+        await Open(cut, js, "Other");
+        if (saveFails)
+        {
+            js.EditUnsavable("x");
+        }
+        else
+        {
+            await js.Change(cut, "# Other\n\nTyped\n");
+        }
+
+        await RunPalette(cut, "/settings");
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Loading…", cut.Find(".settings-panel").TextContent, StringComparison.Ordinal), Wait);
+        await StaleClick.ClickAsync(cut, "button.backup-now");
+
+        if (saveFails)
+        {
+            cut.WaitForAssertion(() => Assert.Equal("Save Other first.", cut.Find(".backup-result.red").TextContent), Wait);
+            Assert.Empty(Directory.GetFileSystemEntries(target));
+            Assert.Equal("# Other\n", File.ReadAllText(Path.Combine(data.Root, "Other.md")));
+            return;
+        }
+
+        cut.WaitForAssertion(() => Assert.StartsWith("Backed up ", cut.Find(".backup-result.accent").TextContent, StringComparison.Ordinal), Wait);
+        using System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.OpenRead(Assert.Single(Directory.GetFiles(target)));
+        using StreamReader reader = new StreamReader(zip.GetEntry("Other.md")!.Open());
+        Assert.Equal("# Other\n\nTyped\n", await reader.ReadToEndAsync());
     }
 }
