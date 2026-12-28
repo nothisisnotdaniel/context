@@ -4,9 +4,9 @@ using System.Text;
 namespace Context;
 
 /// <summary>
-/// Knows whether another copy of the app runs from the same executable (job 1066). An update replaces the app's files,
+/// Knows whether another copy of the app, of the same user, runs from the same executable (job 1066). An update replaces the app's files,
 /// and on Windows the updater also ends every process in the install folder, so a build is only put in place when no
-/// other copy is open. Every copy keeps one named system object open, called after the executable's path, until it
+/// other copy is open. Another user's copy isn't seen. Every copy keeps one named system object open, called after the executable's path, until it
 /// closes; the system drops it when the last copy ends, also after a crash. The data folder plays no part.
 /// </summary>
 internal sealed class RunningCopies : IDisposable
@@ -42,7 +42,9 @@ internal sealed class RunningCopies : IDisposable
 
     /// <summary>
     /// Counts this closing copy out and tells whether no other one is left. A copy that starts afterwards finds itself
-    /// alone, so it puts the downloaded build in place itself before it opens a window. Throws when the system can't tell.
+    /// alone, so it puts the downloaded build in place itself before it opens a window. The exception is a copy that
+    /// starts in the short moment in which this check holds the object open: it opens as a second copy while this one
+    /// still counts as the last, so the updater can replace or end it. Throws when the system can't tell.
     /// </summary>
     public bool Leave()
     {

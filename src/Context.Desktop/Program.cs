@@ -519,11 +519,15 @@ internal static class Program
     {
         try
         {
-            _ = MacAppQuit.OnQuit(() =>
+            bool added = MacAppQuit.OnQuit(() =>
             {
                 crashLog.End();
                 update.Closing();
             });
+            if (!added)
+            {
+                crashLog.Write("quit-notification", new InvalidOperationException("macOS refused the quit notification."));
+            }
         }
         catch (Exception e)
         {

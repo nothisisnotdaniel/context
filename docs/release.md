@@ -254,10 +254,11 @@ the strong-name signing, the hang timeout or a timing test.
     app's own code gets no turn after that. A quit that hangs on macOS is ended after 20 seconds, before the updater
     stops waiting; on Windows everything is saved and closed by then, and the updater itself ends a hanging Context.
     When Context was killed, crashed, ended with the Windows session, or closed before the download was complete, the
-    next start puts the downloaded build in place and reopens Context once. While another copy of the same app is open,
-    nothing is put in place: the copy that closes last does it, or the next start (`StartupUpdate.Closing`,
-    `MacAppQuit`, `RunningCopies`). Copies from before this change still start the updater right after the download, so
-    their last update to a newer build can still end or replace an open Context.
+    next start puts the downloaded build in place and reopens Context once. While another copy of the same app is open
+    for the same user (another user's copy isn't seen), nothing is put in place: the copy that closes last does it, or
+    the next start (`StartupUpdate.Closing`, `MacAppQuit`, `RunningCopies`). Copies from before this change still start
+    the updater right after the download, so their last update to a newer build can still end or replace an open
+    Context.
   - **macOS updates (job 1066, story #800):** a `Context.app` from a develop zip updates itself by the Windows rules:
     it looks for a newer develop build at start-up, downloads it in the background and puts it in place after the app
     closes, with no dialog and no forced restart. A proper macOS release never updates itself and has no
