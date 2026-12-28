@@ -12,7 +12,8 @@ namespace Context.Tests;
 /// attributes returns <c>[]</c> (or what <see cref="SetAttributeRows"/> sets); setAttributes makes the editor dirty and
 /// returns true. setLinkTitle (job 244) returns true and is recorded (<see cref="LinkTitles"/>). selectedText (job 681)
 /// returns <see cref="Selected"/>. removeImage (job 691) answers true and makes <see cref="AfterImageRemoved"/> the
-/// editor's text when that is set, else false. setWorkItemHover and setWorkItemTip (job 1012) return true and are
+/// editor's text when that is set, else false. appendSummary (job 1096) answers true and is recorded
+/// (<see cref="Summaries"/>); it changes no text here. setWorkItemHover and setWorkItemTip (job 1012) return true and are
 /// recorded (<see cref="WorkItemHovers"/>, <see cref="WorkItemTips"/>).
 /// </summary>
 internal sealed class EditorJs
@@ -36,6 +37,7 @@ internal sealed class EditorJs
         js.SetupVoid("ContextEditor.insertAttachment", _ => true).SetVoidResult();
         js.Setup<bool>("ContextEditor.removeImage", _ => AfterImageRemoved is null).SetResult(false);
         js.Setup<bool>("ContextEditor.removeImage", _ => RemoveImage()).SetResult(true);
+        js.Setup<bool>("ContextEditor.appendSummary", _ => true).SetResult(true);
         Dirty = dirty;
         Markdown = markdown;
         js.Setup<bool>("ContextEditor.isLossless", _ => true).SetResult(true);
@@ -252,6 +254,10 @@ internal sealed class EditorJs
     /// <summary>The (src, pos) pairs passed to <c>ContextEditor.removeImage</c> so far (job 691).</summary>
     public IReadOnlyList<(string Src, int Pos)> RemovedImages() =>
         Calls("ContextEditor.removeImage").Select(c => ((string)c.Arguments[1]!, (int)c.Arguments[2]!)).ToList();
+
+    /// <summary>The section JSON passed to <c>ContextEditor.appendSummary</c> so far (job 1096).</summary>
+    public IReadOnlyList<string> Summaries() =>
+        Calls("ContextEditor.appendSummary").Select(c => (string)c.Arguments[1]!).ToList();
 
     private bool RemoveImage()
     {

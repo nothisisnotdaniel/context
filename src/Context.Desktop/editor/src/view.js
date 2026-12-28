@@ -4434,6 +4434,83 @@ export function removeImage(element, src, pos) {
   return true;
 }
 
+// The transaction that adds an AI summary (job 1096) at the end of the document, or null for JSON that is none. The JSON
+// holds the section as Markdown in two forms: "prose", and "outline" (one bullet, which joins an outline note's list).
+// An empty last paragraph, or the one empty bullet of an empty outline note, makes room for it.
+function appendSummaryTr(state, json, outline) {
+  let section;
+  try {
+    section = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  const markdown = section ? section[outline ? "outline" : "prose"] : null;
+  if (typeof markdown !== "string" || markdown.length === 0) {
+    return null;
+  }
+  const added = parse(markdown);
+  const doc = state.doc;
+  const end = doc.content.size;
+  const tr = closeHistory(state.tr);
+  if (outline) {
+    if (serializeOutline(doc) === "") {
+      return tr.replaceWith(0, end, added.content);
+    }
+    // Inside the list, after its last bullet.
+    return tr.insert(end - 1, added.firstChild.content);
+  }
+  const last = doc.lastChild;
+  const from = last && last.type === schema.nodes.paragraph && last.content.size === 0 ? end - last.nodeSize : end;
+  return tr.replaceWith(from, end, added.content);
+}
+
+/**
+ * Job 1096: adds the AI summary section of json (see appendSummaryTr) at the end of the note as one undo step of its own.
+ * Returns whether it did; nothing changes otherwise.
+ */
+export function appendSummary(element, json) {
+  const editor = editors.get(element);
+  if (!editor) {
+    return false;
+  }
+  const tr = appendSummaryTr(editor.view.state, json, editor.outline);
+  if (tr === null) {
+    return false;
+  }
+  editor.view.dispatch(tr);
+  // What is typed next is an undo step of its own too.
+  editor.view.dispatch(closeHistory(editor.view.state.tr));
+  return true;
+}
+
+/**
+ * Test hook, DOM-free (job 1096): an "x" typed at the start of the note called name (opened in outline mode as mount
+ * does when outline), then json added times times and a "y" typed at the start. As JSON { outline, typed, markdown, undone,
+ * again }: whether it opened as an outline, the whole text after the "x", after the last section, after undoing the "y"
+ * and that section, and after a redo.
+ */
+export function appendedSummaryJson(markdown, name, outline, json, times) {
+  const opened = openedDoc(String(markdown), name, !!outline);
+  const plugins = [history()].concat(opened.outline ? [outlinePlugin()] : []);
+  let state = EditorState.create({ doc: opened.doc, plugins });
+  const text = () => joinTitle(opened.head, opened.attrs + bodyMarkdown(opened, state.doc));
+  const apply = tr => { state = state.apply(tr); };
+  const type = letter => apply(state.tr.insertText(letter, Selection.atStart(state.doc).from));
+  type("x");
+  const typed = text();
+  for (let i = 0; i < times; i++) {
+    apply(appendSummaryTr(state, json, opened.outline));
+    apply(closeHistory(state.tr));
+  }
+  const added = text();
+  type("y");
+  undo(state, apply);
+  undo(state, apply);
+  const undone = text();
+  redo(state, apply);
+  return JSON.stringify({ outline: opened.outline, typed, markdown: added, undone, again: text() });
+}
+
 /**
  * Gives the link pasted as url (the oldest such paste on this mount) its page title: in one transaction, its own undo
  * step, the pasted text (the placeholder [](<url>), or a bare URL) becomes title with a link mark to url, but only while

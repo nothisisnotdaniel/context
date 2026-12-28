@@ -810,6 +810,7 @@ public sealed class DesktopSourceTests
         const int DoneTodoRing = 1; // Job 1089: a done todo's text in a meeting's series, which opens its details.
         const int AiRequestRing = 1; // Job 1087: the scrolled note names and text of an AI request.
         const int HistoryThinRing = 1; // Job 1092: the scrolled list of notes whose versions would go.
+        const int AiSummaryRing = 1; // Job 1096: the scrolled text of an AI summary.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
@@ -817,7 +818,7 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
                 + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing + HandoverRing
-                + AiRequestRing + OnThisDayRing + DoneTodoRing + HistoryThinRing,
+                + AiRequestRing + OnThisDayRing + DoneTodoRing + HistoryThinRing + AiSummaryRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",

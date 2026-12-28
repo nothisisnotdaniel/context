@@ -342,6 +342,9 @@ internal sealed class DesktopState
     /// <summary>The calendar's zone; times of the calendar (the last download) are shown in it.</summary>
     public TimeZoneInfo Zone => calendar.Zone;
 
+    /// <summary>The local date right now; <see cref="DesktopSnapshot.Today"/> is the one of the latest refresh.</summary>
+    internal DateOnly Today => today();
+
     /// <summary>The latest snapshot, or <c>null</c> before the first refresh finished.</summary>
     public DesktopSnapshot? Snapshot => snapshot;
 

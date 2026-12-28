@@ -764,8 +764,10 @@ Rename/New subpage/Move form) and `EventCallback<string> OnPageAction`. `PageAct
 public record (a parameter type must be public); its id is the item's class, `checked` non-null makes a
 `menuitemcheckbox` with `aria-checked`. `Main.PageActionsFor(snapshot)` builds the list: none while a page
 (Triage, People, Tags, Settings, Appointment) is shown and with no note open; `end-day` then `standup` first on today's daily note (`DailyNote.NameFor(Snapshot.Today)`); for a plain note `rename`,
-`delete`, `history`, `new-subpage`, `move`, `open-external`, `export`, `share`, `mark-sensitive` (when supported); for a
-sensitive note `rename`, `delete`, `history`, `make-plain`, `lock`. `Main.RunPageAction(id)` (the bound handler)
+`delete`, `history`, `clean-escapes`, `pin`, `focus`, `summarize` (job 1096, see [ai.md](ai.md)), `new-subpage`, `move`,
+`outline-note` (on an outline note or an empty prose note), `open-external`, `export`, `share`, `mark-sensitive` (when
+supported); for a sensitive note `rename`, `delete`, `history`, `clean-escapes`, `pin`, `focus`, `summarize`,
+`make-plain`, `lock`. `Main.RunPageAction(id)` (the bound handler)
 runs the chosen one. Keys in the menu (default prevented): opening focuses the first item, ArrowDown/ArrowUp
 move and wrap, Return or Space runs the focused item, Esc or Tab closes the menu and focuses the … button.
 

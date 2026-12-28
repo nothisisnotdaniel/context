@@ -301,13 +301,13 @@ public sealed class MainTests : IDisposable
         IReadOnlyList<IElement> items = cut.FindAll(".page-menu button");
         Assert.Equal(
             [
-                "rename", "delete", "history", "clean-escapes", "pin", "focus", "new-subpage", "move", "outline-note", "open-external", "export", "share",
+                "rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "new-subpage", "move", "outline-note", "open-external", "export", "share",
                 "mark-sensitive",
             ],
             items.Select(b => b.ClassName ?? string.Empty).ToArray());
         Assert.Equal(
             [
-                "Rename", "Delete", "History", "Clean up old escapes", "Pinned", "Focus mode", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
+                "Rename", "Delete", "History", "Clean up old escapes", "Pinned", "Focus mode", "Summarize", "New subpage", "Move", "Outline note", "Open in default editor", "Export",
                 "Share", "Mark sensitive",
             ],
             items.Select(b => b.TextContent).ToArray());
@@ -336,7 +336,7 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Equal("Can't read Big.", cut.Find(".unreadable").TextContent), Wait);
         await OpenMenuAsync(cut);
-        Assert.Equal(12, cut.FindAll(".page-menu button").Count);
+        Assert.Equal(13, cut.FindAll(".page-menu button").Count);
     }
 
     // 134 AC-8: Rename swaps in a prefilled field; Enter or Save name renames and the editor shows the new name.
@@ -2230,12 +2230,12 @@ public sealed class MainTests : IDisposable
         // Job 584: every page here has only its title, so each offers Outline note.
         await OpenAndSettle(cut, js, "people/Anna");
         Assert.Equal(
-            ["rename", "delete", "history", "clean-escapes", "pin", "focus", "outline-note", "open-external", "export", "share", "mark-sensitive"],
+            ["rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "outline-note", "open-external", "export", "share", "mark-sensitive"],
             await MenuIdsAsync(cut));
 
         string[] full =
         [
-            "rename", "delete", "history", "clean-escapes", "pin", "focus", "new-subpage", "move", "outline-note", "open-external", "export", "share",
+            "rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "new-subpage", "move", "outline-note", "open-external", "export", "share",
             "mark-sensitive",
         ];
         await OpenAndSettle(cut, js, "people");
@@ -2532,7 +2532,7 @@ public sealed class MainTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".links-panel p"), p => p.TextContent == "Sensitive notes have no links."), Wait);
         Assert.Empty(cut.FindAll(".note-toolbar"));
-        Assert.Equal(["rename", "delete", "history", "clean-escapes", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
+        Assert.Equal(["rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "make-plain", "lock"], await MenuIdsAsync(cut));
     }
 
     // 152 AC-14 / AC-16: Export of a subpage suggests its title as the file name.
@@ -5727,7 +5727,7 @@ public sealed class MainTests : IDisposable
         await StaleClick.ClickAsync(cut, "button.today-open");
         cut.WaitForAssertion(() => Assert.Equal("Can't unlock 2026-10-29.", cut.Find(".unreadable").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".links-panel p"), p => p.TextContent == "Sensitive notes have no links."), Wait);
-        Assert.Equal(["end-day", "standup", "rename", "delete", "history", "clean-escapes", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
+        Assert.Equal(["end-day", "standup", "rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "make-plain", "lock"], await MenuIdsAsync(cut));
         int agrees = data.Keys.Agrees;
         byte[] bytes = File.ReadAllBytes(Path.Combine(data.Root, "2026-10-29.ctxs"));
 
@@ -6157,7 +6157,7 @@ public sealed class MainTests : IDisposable
         // Job 584: the new daily note is an outline note, so Outline note shows (checked).
         Assert.Equal(
             [
-                "rename", "delete", "history", "clean-escapes", "pin", "focus", "new-subpage", "move", "outline-note", "open-external", "export", "share",
+                "rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "new-subpage", "move", "outline-note", "open-external", "export", "share",
                 "mark-sensitive",
             ],
             await MenuIdsAsync(cut));
@@ -6165,7 +6165,7 @@ public sealed class MainTests : IDisposable
         await PickDate(cut, "2026-11-21");
         cut.WaitForAssertion(() => Assert.Equal("2026-11-21", cut.Find(".note-title").TextContent), Wait);
         cut.WaitForAssertion(() => Assert.Contains(cut.FindAll(".links-panel p"), p => p.TextContent == "Sensitive notes have no links."), Wait);
-        Assert.Equal(["rename", "delete", "history", "clean-escapes", "pin", "focus", "make-plain", "lock"], await MenuIdsAsync(cut));
+        Assert.Equal(["rename", "delete", "history", "clean-escapes", "pin", "focus", "summarize", "make-plain", "lock"], await MenuIdsAsync(cut));
     }
 
     // 199 AC-1, 241: Today is the first icon button, then (703) Journal, Capture and Pick a day; no popover at first
