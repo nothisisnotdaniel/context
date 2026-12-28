@@ -3901,6 +3901,32 @@ ul.search-pop-hits mark {
     font-weight: 600;
 }
 
+.history-row .version {
+    overflow-wrap: anywhere;
+}
+
+.history-row .protected-mark {
+    font-weight: 600;
+}
+
+.history-protect {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 8px;
+}
+
+/* The button stays focusable while it works, so aria-disabled gets the look of button:disabled. */
+.history-protect button[aria-disabled="true"] {
+    cursor: default;
+    opacity: 0.5;
+}
+
+.history-protect button[aria-disabled="true"]:hover {
+    border-color: var(--line);
+}
+
 .diff-lines {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.9em;

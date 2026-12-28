@@ -810,7 +810,7 @@ internal sealed class NoteAttachments
         HashSet<string> historical = new(StringComparer.Ordinal);
         foreach (NoteVersion version in versions)
         {
-            string path = Path.Combine(NoteHistory.FolderFor(source.Path), NoteHistory.FileName(version.Id, null));
+            string path = Path.Combine(NoteHistory.FolderFor(source.Path), NoteHistory.FileName(version));
             historical.UnionWith(LinkedNames(NoteStore.DecodeText(edit.ReadOriginal(path, NoteHistory.MaxVersionBytes))));
         }
         string[] names = historical.Union(LinkedNames(NoteStore.DecodeText(original)), StringComparer.Ordinal).ToArray();
@@ -954,7 +954,7 @@ internal sealed class NoteAttachments
             names.UnionWith(LinkedNames(NoteStore.DecodeText(edit.Read(path, NoteStore.MaxEditBytes))));
             foreach (NoteVersion version in NoteHistory.BoundedPlainVersions(path, edit))
             {
-                string kept = Path.Combine(NoteHistory.FolderFor(path), NoteHistory.FileName(version.Id, null));
+                string kept = Path.Combine(NoteHistory.FolderFor(path), NoteHistory.FileName(version));
                 names.UnionWith(LinkedNames(NoteStore.DecodeText(edit.Read(kept, NoteHistory.MaxVersionBytes))));
             }
         }
@@ -1055,7 +1055,7 @@ internal sealed class NoteAttachments
                 {
                     foreach (NoteVersion version in versions(sibling))
                     {
-                        string path = Path.Combine(NoteHistory.FolderFor(sibling), NoteHistory.FileName(version.Id, null));
+                        string path = Path.Combine(NoteHistory.FolderFor(sibling), NoteHistory.FileName(version));
                         KeepReferenced(read(path, NoteHistory.MaxVersionBytes));
                     }
                 }

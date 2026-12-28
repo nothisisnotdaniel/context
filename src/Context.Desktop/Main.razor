@@ -227,7 +227,8 @@
                             }
                             @if (!focused && historyShown)
                             {
-                                <HistoryPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnRestore="AskRestore" OnClose="CloseHistory" />
+                                <HistoryPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnRestore="AskRestore"
+                                              OnProtect="ProtectVersion" OnUnprotect="UnprotectVersion" OnClose="CloseHistory" />
                             }
                             @if (!focused && People.PersonOf(name) is { } person)
                             {
@@ -366,12 +367,12 @@
         }
         @if (marking && openName is { } sealing)
         {
-            <ConfirmDialog Question="@($"Mark {DesktopText.OneLine(sealing)} sensitive? It will open only in this app, with this machine's key or the recovery file.")"
+            <ConfirmDialog Question="@($"Mark {DesktopText.OneLine(sealing)} sensitive? It will open only in this app, with this machine's key or the recovery file. Protected versions stay protected but lose their names.")"
                            ConfirmLabel="Mark sensitive" Busy="running" OnConfirm="MarkConfirmed" OnCancel="CancelSensitive" />
         }
         @if (unsealing && openName is { } plain)
         {
-            <ConfirmDialog Question="@($"Make {DesktopText.OneLine(plain)} plain? It will be stored as readable text again. Its history will be removed.")"
+            <ConfirmDialog Question="@($"Make {DesktopText.OneLine(plain)} plain? It will be stored as readable text again. Its history, protected versions included, will be removed.")"
                            ConfirmLabel="Make plain" Busy="running" OnConfirm="MakePlainConfirmed" OnCancel="CancelSensitive" />
         }
         @if (sharing && openName is { } shared)
@@ -4245,6 +4246,27 @@ else
             restoring = version;
         }
     }
+
+    // The History panel's Protect this version and Remove protection: only the version's file changes, so unsaved text in
+    // the editor stays as it is. The panel reloads its rows itself.
+    private async Task ProtectVersion((string Id, string? VersionName) version)
+    {
+        if (openName is { } name)
+        {
+            ShowProtection(await Actions.ProtectVersion(StoredTarget(name), version.Id, version.VersionName));
+        }
+    }
+
+    private async Task UnprotectVersion(string id)
+    {
+        if (openName is { } name)
+        {
+            ShowProtection(await Actions.UnprotectVersion(StoredTarget(name), id));
+        }
+    }
+
+    private void ShowProtection(ActionResult result) =>
+        ShowStatus(DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red", result);
 
     private void CancelRestore()
     {
