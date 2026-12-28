@@ -4,13 +4,33 @@ Read this before you change note versions, the history panel or `NoteHistory` an
 
 ## Note history
 
-- **Note history** (job 174, `NoteHistory.cs`, `TextDiff.cs`, desktop only): `NoteHistory(NoteStore, utcNow)` keeps a
-  note `<folder>/<Title>.md`'s versions in `<folder>/.history/<Title>/<id>.md` and a sensitive `<Title>.ctxs`'s in
+- **Note history** (job 174, `NoteHistory.cs`, `TextDiff.cs`, desktop only):
+  `NoteHistory(NoteStore, utcNow, agreed?, zone?)` keeps a note `<folder>/<Title>.md`'s versions in
+  `<folder>/.history/<Title>/<id>.md` and a sensitive `<Title>.ctxs`'s in
   `<root>/.history/<Title>/<id>~<sealed title>.ctxs` (`<id>` = `yyyyMMdd'T'HHmmssfff'Z'[-n]` from the clock;
   `CreateNew`, `0600`; split at the first `~`, last `.ctxs` stripped). `Keep(notePath, bytes, sealedTitle?)` writes
   nothing when the bytes equal the newest version, then prunes the oldest to at most `MaxVersionsPerNote` (50) and
   `MaxBytesPerNote` (25 MB), never the new one; any failure is `NoteHistoryException`. Prune lists only versions of the
   written kind, so in a folder shared by a plain and a sealed note both caps apply per kind (intended).
+- **Thinning by age** (job 1092): once the user agreed, `Prune` uses `PlanByAge` instead of removing the oldest. It is
+  the one plan for the preview (`Thinnable()`), the first thinning (`ThinByAge`) and every prune after it, and looks only
+  at each unprotected version's id time and length (never its content, no key-store call for sealed ones). By local date
+  in the zone given: every version from `today - 7` days on stays, then the newest of each day from `today - 3 months` on,
+  then the newest of each week (from Monday). Still over a cap, it removes one version at a time, oldest first, until
+  both caps hold: (1) the last 7 days' versions that aren't their day's newest, (2) the daily ones that aren't their
+  week's newest, (3) the oldest left. Protected versions count for nothing; the newest version and the one just kept
+  always stay. `settings.json` keeps the answer per graph as `"history":{"thinByAge":true|false}`: missing or no boolean
+  is not answered, an unreadable file is not agreed and asks nothing. `DesktopState` and `Cli.NumberDecisions` pass
+  `SettingsStore.AgreedToThinByAge`, read at each prune, and the zone, so both front ends prune alike.
+  `HistoryThinBanner` checks once at start and shows `Old note versions can be thinned out by age: <v> versions in <n>
+  notes.` only while not answered and something would go. `Show preview`, or `Thin out by age…` in `HistoryPanel` (only
+  while the answer is no), opens Main's `ConfirmDialog` with the rule and `DesktopState.PreviewHistoryThinning()`, one line
+  per note (a note whose history can't be read is left out). `DesktopActions.ThinHistory(shown, confirmation)` counts
+  again: other counts change nothing and come back as `Changed` for the dialog. Else it stores the answer first (not
+  stored: nothing goes), then removes per note, a plain one through its own `NoteFileEdit`; a note that would by now lose
+  another number than shown loses nothing and counts as failed. A note that fails is counted
+  in `FailedNotes` and doesn't stop the others. `DeclineHistoryThinning` (`Not now`) stores no, but never takes a yes
+  back; only `settings.json` itself can.
 - **Protected versions** (job 1085): the user can protect up to `MaxProtectedPerNote` (50, per note and kind) versions.
   The mark is in the file name: `<id>!.md`, `<id>!<encoded name>.md` or `<id>!~<sealed title>.ctxs` (never a name: it
   would be readable). `Prune` counts and removes only unprotected versions. A name (`TryCleanName`) is trimmed, at most

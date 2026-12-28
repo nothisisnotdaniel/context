@@ -1330,7 +1330,8 @@ internal sealed class Cli
         {
             if (DecisionFolder.Load(session.Root, DecisionRandom, DecisionGuid) is { } decisionFolder)
             {
-                NoteHistory history = new NoteHistory(session.Notes, () => now().ToUniversalTime());
+                NoteHistory history = new NoteHistory(
+                    session.Notes, () => now().ToUniversalTime(), new SettingsStore(session.Root).AgreedToThinByAge, zone);
                 DecisionNumbering.NumberWritten(session.Index, session.Notes, history, decisionFolder, name);
             }
         }

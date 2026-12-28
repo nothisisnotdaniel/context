@@ -1473,6 +1473,76 @@ div.call-offer button {
     padding: 0 8px;
 }
 
+/* Job 1092: the question about thinning out versions by age. A line like the call offer above, but its text wraps, as
+   the counts at its end must be readable. */
+div.history-thin {
+    flex-wrap: wrap;
+}
+
+/* Its preview: in a small window the list of notes shrinks and scrolls, so the buttons below stay in view. */
+.dialog:has(> .history-thin-details) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 16px);
+}
+
+.dialog:has(> .history-thin-details) > .question,
+.dialog:has(> .history-thin-details) > .dialog-buttons {
+    flex: none;
+}
+
+.dialog > .history-thin-details {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    margin: 0 0 16px;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.history-thin-details > p {
+    flex: none;
+    margin: 0 0 8px;
+}
+
+ul.history-thin-notes {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    flex: 0 1 auto;
+    list-style: none;
+    margin: 0;
+    max-height: 40vh;
+    min-height: 4em;
+    overflow-y: auto;
+    padding: 6px 10px;
+}
+
+ul.history-thin-notes:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: -2px;
+}
+
+ul.history-thin-notes li {
+    align-items: baseline;
+    display: flex;
+    gap: 8px;
+}
+
+ul.history-thin-notes .name {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+ul.history-thin-notes .count {
+    flex: none;
+}
+
+/* The sensitive marker, at the size of a note row's. */
+ul.history-thin-notes .grey:not(.count) {
+    flex: none;
+    font-size: 12px;
+}
+
 /* On this day (job 1005): the banner at the top of the main card and the page's rows. Each row is a button with the
    note's name (cut by CSS, the full name in title) and a grey "… ago"; "and N more" is a grey link-styled button. Theme
    variables only. */
@@ -4044,6 +4114,10 @@ ul.search-pop-hits mark {
 
 .history-bar h2 {
     margin-top: 0;
+}
+
+.history-bar .thin-history {
+    margin-left: auto;
 }
 
 .history-rows {

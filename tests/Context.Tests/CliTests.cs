@@ -2303,6 +2303,30 @@ public sealed class CliTests : IDisposable
             File.ReadAllBytes(version));
     }
 
+    // 1092 AC-12: a version kept by the command line thins its note by age once the graph agreed, and only then.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Capture_NumbersDecision_ThinsByAgeOnceAgreed(bool? answer)
+    {
+        WriteDecisionFolder();
+        WriteNote("inbox", "# inbox\n!d 3 people hired\n\n");
+        string folder = Path.Combine(root, NoteHistory.FolderName, "inbox");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "20260910T100000000Z.md"), "one\n");
+        File.WriteAllText(Path.Combine(folder, "20260910T110000000Z.md"), "two\n");
+        if (answer is { } agreed)
+        {
+            new SettingsStore(root).SaveThinByAge(agreed);
+        }
+
+        Assert.Equal(0, Run("capture", "more").Code);
+
+        Assert.Equal(answer == true ? 2 : 3, Directory.GetFiles(folder).Length);
+        Assert.Equal(answer != true, File.Exists(Path.Combine(folder, "20260910T100000000Z.md")));
+    }
+
     // 351 AC-6: a capture that numbers nothing keeps no version.
     [Fact]
     public void Capture_NothingNumbered_KeepsNoVersion()

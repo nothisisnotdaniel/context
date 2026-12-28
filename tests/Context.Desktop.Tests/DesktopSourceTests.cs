@@ -34,10 +34,11 @@ public sealed class DesktopSourceTests
     // only as Actions.ProtectVersion( and Actions.UnprotectVersion(, which are let through).
     // 1077: TodoStore.Reopen, NoteTodos.Reopen and DoneLog.RemoveLastLine.
     // 1088: GraphRestore.RestoreBackup, SettingsStore.RemoveFolderPaths and PrivateFile.CloseFolder.
+    // 1092: NoteHistory.ThinByAge and SettingsStore.SaveThinByAge.
     private static readonly Regex Writes = new(
         @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|ProtectVersion|UnprotectVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|SetTextAndDue|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion|RestoreBackup|RemoveFolderPaths|CloseFolder)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|SetTextAndDue|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion|RestoreBackup|RemoveFolderPaths|CloseFolder|ThinByAge|SaveThinByAge)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -801,6 +802,7 @@ public sealed class DesktopSourceTests
         const int OnThisDayRing = 1; // Job 1005: the On this day banner's and page's buttons.
         const int DoneTodoRing = 1; // Job 1089: a done todo's text in a meeting's series, which opens its details.
         const int AiRequestRing = 1; // Job 1087: the scrolled note names and text of an AI request.
+        const int HistoryThinRing = 1; // Job 1092: the scrolled list of notes whose versions would go.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
@@ -808,7 +810,7 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
                 + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing + HandoverRing
-                + AiRequestRing + OnThisDayRing + DoneTodoRing,
+                + AiRequestRing + OnThisDayRing + DoneTodoRing + HistoryThinRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
             "outline: 2px solid var(--accent-strong);",
@@ -2016,6 +2018,8 @@ public sealed class DesktopSourceTests
     [InlineData("PrivateFile.CloseFolder(folder)")]
     [InlineData("state.HistoryStore.ProtectVersion(note, id, name, out changed)")]
     [InlineData("history.UnprotectVersion(note, id, out changed)")]
+    [InlineData("state.HistoryStore.ThinByAge(note, asOfUtc, out removed, edit)")]
+    [InlineData("settings.SaveThinByAge(true)")]
     public void Writes_Pattern_CatchesCalls(string call)
     {
         Assert.Matches(Writes, call);
@@ -2029,6 +2033,8 @@ public sealed class DesktopSourceTests
     [InlineData("Actions.RestoreVersion(name, version.Id, request.Note, confirmed)")]
     [InlineData("Actions.ProtectVersion(StoredTarget(name), version.Id, version.VersionName)")]
     [InlineData("Actions.UnprotectVersion(StoredTarget(name), id)")]
+    [InlineData("Actions.ThinHistory(shown, confirmed)")]
+    [InlineData("Actions.DeclineHistoryThinning()")]
     [InlineData("Actions.MarkSensitive(name, confirmed)")]
     [InlineData("Actions.TriageSnooze(item, until)")]
     [InlineData("Actions.TieTodo(todo.Id, next)")]

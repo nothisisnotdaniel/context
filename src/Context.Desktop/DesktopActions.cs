@@ -320,6 +320,28 @@ internal sealed record RestoreReport
     public override string ToString() => nameof(RestoreReport);
 }
 
+/// <summary>Job 1092: the answer of <see cref="DesktopActions.ThinHistory"/>.</summary>
+internal sealed record HistoryThinning
+{
+    public HistoryThinning(ActionResult result, int failedNotes = 0, HistoryThinPreview? changed = null)
+    {
+        Result = result;
+        FailedNotes = failedNotes;
+        Changed = changed;
+    }
+
+    /// <summary>Done with how many versions went, or why nothing was stored or removed.</summary>
+    public ActionResult Result { get; }
+
+    /// <summary>How many notes could not be thinned, or not completely.</summary>
+    public int FailedNotes { get; }
+
+    /// <summary>The counts now, when they are no longer the ones shown; nothing was done then.</summary>
+    public HistoryThinPreview? Changed { get; }
+
+    public override string ToString() => nameof(HistoryThinning);
+}
+
 /// <summary>
 /// Job 1070: the answer of <see cref="DesktopActions.PreviewMeetingHeadings"/>: the raw names of the notes to change (for
 /// <see cref="DesktopActions.ChangeMeetingHeadings"/>), the question (null when there is nothing to change) and one
@@ -376,6 +398,11 @@ internal sealed record MeetingHeadingsChange
 internal sealed class DesktopActions
 {
     public const string BusyText = "Another change is still running. Nothing was done.";
+    public const string ThinCountsChangedText = "The note versions changed since this preview. Nothing was removed. These are the new counts.";
+    public const string ThinPreviewFailedText = "Can't read the note versions.";
+    public const string ThinDeclinedText = "Note versions are not thinned out. You can do it later in a note's History.";
+    public const string ThinAgreedAlreadyText = "Note versions are already thinned out by age.";
+
     public const string NotConfirmedText = "Not confirmed. Nothing was done.";
     public const string NotOnBoardText = "That column is not on the board. Nothing was moved.";
     public const string TodosChangedText = "The todo list changed. Nothing was done.";
@@ -1494,6 +1521,14 @@ internal sealed class DesktopActions
     internal Action? AfterNoteSealed { get; set; }
 
     /// <summary>
+    /// Test hook: runs in <see cref="ThinHistory"/> after the answer was stored, before the first version is removed.
+    /// </summary>
+    internal Action? BeforeHistoryThinning { get; set; }
+
+    /// <summary>Test hook: gets the folder binding <see cref="ThinHistory"/> removes a plain note's versions through.</summary>
+    internal Action<JournalDirectory>? BeforeNoteThinning { get; set; }
+
+    /// <summary>
     /// Test hook: runs in <see cref="MergeNotes"/> right after the target was saved, before the source is read again
     /// and kept as a version, compared with the version read at merge start and checked for new subpages; a test
     /// edits the source or adds a subpage here to reach the SourceKept cases.
@@ -2179,6 +2214,144 @@ internal sealed class DesktopActions
     /// Failed with <see cref="SearchesWriteFailedText"/>).
     /// </summary>
     public Task<ActionResult> SaveOnThisDayBanner(OnThisDayBannerChoice banner) => Run(() => SaveOnThisDayBannerNow(banner));
+
+    /// <summary>
+    /// Job 1092: the user's yes to <paramref name="shown"/>, the preview of <see cref="DesktopState.PreviewHistoryThinning"/>.
+    /// Stores the answer, then removes exactly the versions counted; from then on each kept version thins its note.
+    /// When the counts are no longer the shown ones, nothing is stored or removed and the result has the new ones; when
+    /// the answer can't be stored, nothing is removed. A note whose versions can't be removed doesn't stop the others.
+    /// </summary>
+    public async Task<HistoryThinning> ThinHistory(HistoryThinPreview shown, Confirmation? confirmed)
+    {
+        HistoryThinning? done = null;
+        ActionResult result = await Run(() => (done = ThinHistoryNow(shown, confirmed)).Result);
+        return done ?? new HistoryThinning(result);
+    }
+
+    /// <summary>
+    /// Job 1092: <c>Not now</c>. Stores the answer, so the question doesn't come back by itself. An earlier yes stays.
+    /// </summary>
+    public Task<ActionResult> DeclineHistoryThinning() => Run(DeclineHistoryThinningNow);
+
+    private HistoryThinning ThinHistoryNow(HistoryThinPreview shown, Confirmation? confirmed)
+    {
+        if (confirmed is null)
+        {
+            return new HistoryThinning(Refused(ActionReason.NotConfirmed, NotConfirmedText));
+        }
+
+        ThinnableHistory history = state.HistoryStore.Thinnable();
+        HistoryThinPreview now = HistoryThinPreview.Of(history);
+        if (!now.Notes.SequenceEqual(shown.Notes))
+        {
+            return new HistoryThinning(Refused(ActionReason.ChangedOnDisk, ThinCountsChangedText), changed: now);
+        }
+
+        if (SaveThinAnswer(true) is { } notSaved)
+        {
+            return new HistoryThinning(notSaved);
+        }
+
+        BeforeHistoryThinning?.Invoke();
+        int versions = 0;
+        int thinned = 0;
+        int failed = 0;
+        List<string> recoveryFiles = [];
+        bool recoveryChanged = false;
+        foreach (ThinnableNote note in history.Notes)
+        {
+            int removed = 0;
+            bool complete = false;
+            try
+            {
+                complete = ThinNote(note, history.AsOfUtc, out removed);
+            }
+            catch (JournalDirectory.Edit.RecoveryFailure recovery)
+            {
+                recoveryFiles.AddRange(recovery.Locations);
+                recoveryChanged |= recovery.Changed;
+            }
+            catch (Exception)
+            {
+                // Counted below; the other notes still go.
+            }
+
+            versions += removed;
+            thinned += removed > 0 ? 1 : 0;
+            failed += complete ? 0 : 1;
+        }
+
+        string text = ThinnedText(versions, thinned);
+        if (recoveryFiles.Count > 0)
+        {
+            text += " " + NotThinnedText(failed) + RecoveryLocationText(recoveryFiles, recoveryChanged);
+        }
+
+        ActionResult result = new ActionResult(ActionKind.Done, ActionReason.None, text)
+            with { HasRecoveryDetails = recoveryFiles.Count > 0, RecoveryFiles = recoveryFiles };
+        return new HistoryThinning(result, failed);
+    }
+
+    // Plain versions go through the note's file edit, as when a save prunes them; sealed ones are deleted by name.
+    private bool ThinNote(ThinnableNote thinnable, DateTime asOfUtc, out int removed)
+    {
+        if (thinnable.Sensitive)
+        {
+            return state.HistoryStore.ThinByAge(thinnable.Note, asOfUtc, out removed, confirmed: thinnable.Count);
+        }
+
+        using JournalDirectory binding = JournalDirectory.Bind(notes.Root) ?? throw new IOException();
+        BeforeNoteThinning?.Invoke(binding);
+        using NoteFileEdit edit = NoteReference.Bound(thinnable.Note, binding).BeginEdit()!;
+        return state.HistoryStore.ThinByAge(thinnable.Note, asOfUtc, out removed, edit, thinnable.Count);
+    }
+
+    private ActionResult DeclineHistoryThinningNow()
+    {
+        if (settings.AgreedToThinByAge())
+        {
+            return new ActionResult(ActionKind.Done, ActionReason.Unchanged, ThinAgreedAlreadyText);
+        }
+
+        return SaveThinAnswer(false) ?? new ActionResult(ActionKind.Done, ActionReason.None, ThinDeclinedText);
+    }
+
+    // Null when the answer is stored, else why not.
+    private ActionResult? SaveThinAnswer(bool agreed)
+    {
+        try
+        {
+            settings.SaveThinByAge(agreed);
+            return null;
+        }
+        catch (SettingsTooLargeException)
+        {
+            return Refused(ActionReason.Invalid, SearchesTooLargeText);
+        }
+        catch (SettingsStoreException)
+        {
+            return Failed(ActionReason.Unreadable, SearchesUnreadableText);
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+        {
+            return Failed(ActionReason.WriteFailed, SearchesWriteFailedText);
+        }
+    }
+
+    /// <summary><c>12 versions in 3 notes</c>, with the singular forms for 1.</summary>
+    internal static string VersionsInNotesText(int versions, int notes) =>
+        $"{VersionCountText(versions)} in {notes} {(notes == 1 ? "note" : "notes")}";
+
+    /// <summary><c>1 version</c> or <c>12 versions</c>.</summary>
+    internal static string VersionCountText(int versions) => $"{versions} {(versions == 1 ? "version" : "versions")}";
+
+    /// <summary>The line after thinning: how many versions went.</summary>
+    internal static string ThinnedText(int versions, int notes) => versions == 0
+        ? "No versions were removed. Old note versions are thinned out by age from now on."
+        : $"Removed {VersionsInNotesText(versions, notes)}. Old note versions are thinned out by age from now on.";
+
+    /// <summary>The red line for the notes whose versions could not all be removed.</summary>
+    internal static string NotThinnedText(int notes) => $"{notes} {(notes == 1 ? "note" : "notes")} could not be thinned out.";
 
     private ActionResult SaveOnThisDayBannerNow(OnThisDayBannerChoice banner)
     {

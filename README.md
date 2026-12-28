@@ -197,6 +197,14 @@ end, the briefing, imports and the command line keep no versions. A sensitive no
 protected, but not named: marking a note sensitive drops the names. Making it plain removes all of them. A Context from
 before protected versions doesn't show or move them, and doesn't remove them either.
 
+Context can also thin out old versions by age: all versions of the last 7 days stay, one per day for 3 months and one per
+week before that. If a note still has more than 50 versions or 25 MB, its last 7 days go down to one per day first, then
+the oldest daily versions to one per week, and only then do the oldest go. Protected versions and the newest one always
+stay. Nothing is thinned out by age until you agree: when there are versions to remove, a line at start says how many,
+`Show preview` lists them per note, and `Thin out` removes them, which can't be undone. From then on each note is thinned
+out whenever it gets a new version. After `Not now` the question doesn't come back; `Thin out by age…` in a note's
+History opens the same preview for all notes. The answer counts for this data folder only.
+
 Renaming a note in the desktop app also updates every `[[link]]` to it, and to its subpages, in your other plain notes:
 the `#heading` and `|alias` parts stay, and links in code are left alone. When links change, it first asks `Rename
 <old> to <new>? Links in <n> notes will be updated.`; each changed note keeps its previous text as a version, so any

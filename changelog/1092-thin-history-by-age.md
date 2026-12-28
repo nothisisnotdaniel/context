@@ -1,0 +1,1 @@
+Old note versions can now be thinned out by age: all of the last 7 days stay, then one per day for 3 months, then one per week. Context first shows how many versions would go from each note and removes nothing until you agree.

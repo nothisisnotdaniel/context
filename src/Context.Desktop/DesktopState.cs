@@ -145,7 +145,7 @@ internal sealed class DesktopState
         this.utcNow = utcNow;
         KeyStore = keyStore ?? new UnsupportedKeyStore();
         Session = session ?? new SensitiveSession(utcNow);
-        HistoryStore = new NoteHistory(notes, utcNow);
+        HistoryStore = new NoteHistory(notes, utcNow, new SettingsStore(notes.Root).AgreedToThinByAge, calendar.Zone);
         // 338: stored person pages are dropped in memory only; the file changes only with the next normal write.
         recent = RecentNotes.WithoutPeople(new RecentNotesStore(notes.Root).Read());
         pinned = new PinnedNotesStore(notes.Root).Read();
@@ -324,7 +324,10 @@ internal sealed class DesktopState
         }
     }
 
-    /// <summary>The kept versions of the notes, with the same clock as this state.</summary>
+    /// <summary>
+    /// The kept versions of the notes, with the same clock and time zone as this state. It thins them out by age only
+    /// while <c>settings.json</c> says that the user agreed (job 1092).
+    /// </summary>
     public NoteHistory HistoryStore { get; }
 
     /// <summary>Raised (on a background thread) after every refresh, once <see cref="Snapshot"/> is set.</summary>
@@ -1598,6 +1601,41 @@ internal sealed class DesktopState
         catch (Exception)
         {
             return new OnThisDaySetting(OnThisDayBannerChoice.Daily, null);
+        }
+    });
+
+    /// <summary>The user's answer to thinning out note versions by age (job 1092), off the calling thread. Never throws.</summary>
+    public Task<ThinByAgeAnswer> ThinByAgeSetting() => Task.Run(() =>
+    {
+        try
+        {
+            return new SettingsStore(notes.Root).ReadThinByAge() switch
+            {
+                true => ThinByAgeAnswer.Agreed,
+                false => ThinByAgeAnswer.Declined,
+                null => ThinByAgeAnswer.NotAnswered,
+            };
+        }
+        catch (Exception)
+        {
+            return ThinByAgeAnswer.Unreadable;
+        }
+    });
+
+    /// <summary>
+    /// What thinning by age would remove now, per note (plain notes, subpages and sensitive notes, open or locked), off
+    /// the calling thread. Reads file names and lengths only and never asks the key store. <c>null</c> when the notes
+    /// can't be listed.
+    /// </summary>
+    public Task<HistoryThinPreview?> PreviewHistoryThinning() => Task.Run(() =>
+    {
+        try
+        {
+            return HistoryThinPreview.Of(HistoryStore.Thinnable());
+        }
+        catch (Exception)
+        {
+            return null;
         }
     });
 
