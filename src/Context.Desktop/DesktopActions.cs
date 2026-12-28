@@ -339,6 +339,8 @@ internal sealed class DesktopActions
     public const string TodosUndoFailedText = "Can't write todos.json. Nothing was undone.";
     public const string FailedText = "Can't make that change.";
     public const string EmptyTodoText = "Write the todo first.";
+    public const string TodoEditChangedText = "This todo was changed or removed elsewhere. Nothing was saved.";
+    public const string TodoDueInvalidText = "Pick a valid due date. Nothing was saved.";
     public const string NoMeetingTodosText = "This appointment can't hold todos.";
     public const string MeetingTodosChangedText = "The todo list changed. Nothing was moved.";
     public const string CreateFailedText = "Can't create that note. Nothing was done.";
@@ -1615,6 +1617,16 @@ internal sealed class DesktopActions
     /// </summary>
     public Task<ActionResult> SetTodoPriority(TodoItem todo, TodoPriority? priority) =>
         Run(() => ChangeTodoNow(() => todos.SetPriority(todo.Id, priority)));
+
+    /// <summary>
+    /// Saves a new text and due date of the open todo <paramref name="shown"/>
+    /// (<see cref="TodoStore.SetTextAndDue"/>, job 1089). A <paramref name="text"/> equal to the shown one is kept as it
+    /// is; a changed one is trimmed and refused when empty (<see cref="EmptyTodoText"/>) or over
+    /// <see cref="MaxTodoLength"/> characters (<see cref="TodoTooLongText"/>). A todo that was edited, ticked, tied or
+    /// removed since it was shown is <see cref="TodoEditChangedText"/>; an unreadable file and a failed or locked write
+    /// are as for <see cref="SetTodoActive"/>. Nothing is written unless it is done.
+    /// </summary>
+    public Task<ActionResult> EditTodo(TodoItem shown, string text, DateOnly due) => Run(() => EditTodoNow(shown, text, due));
 
     /// <summary>
     /// Creates the note <paramref name="title"/> through <see cref="NoteStore.Create"/>. An invalid title is refused
@@ -5068,13 +5080,31 @@ internal sealed class DesktopActions
         }
     }
 
-    private static ActionResult ChangeTodoNow(Func<TodoItem?> change)
+    private ActionResult EditTodoNow(TodoItem shown, string text, DateOnly due)
+    {
+        string edited = string.Equals(text, shown.Text, StringComparison.Ordinal) ? text : text.Trim();
+        if (string.IsNullOrWhiteSpace(edited))
+        {
+            return Refused(ActionReason.Invalid, EmptyTodoText);
+        }
+
+        // An older or hand-written todo may be longer; its text is only checked when it changes.
+        if (edited.Length > MaxTodoLength && !string.Equals(edited, shown.Text, StringComparison.Ordinal))
+        {
+            return Refused(ActionReason.Invalid, TodoTooLongText);
+        }
+
+        return ChangeTodoNow(() => todos.SetTextAndDue(shown, edited, due), TodoEditChangedText);
+    }
+
+    // Runs one change of an open todo; null from it means the todo went away or changed, refused with changedText.
+    private static ActionResult ChangeTodoNow(Func<TodoItem?> change, string changedText = TodoChangedText)
     {
         try
         {
             return change() is { } changed
                 ? new ActionResult(ActionKind.Done, ActionReason.None, changed.Text)
-                : Refused(ActionReason.Changed, TodoChangedText);
+                : Refused(ActionReason.Changed, changedText);
         }
         catch (TodoStoreException)
         {

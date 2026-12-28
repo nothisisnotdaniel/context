@@ -977,7 +977,9 @@ public sealed class AppointmentPanelTests : IDisposable
         Assert.Equal("Add", controls[1].TextContent);
         Assert.Equal("Tie an open todo", controls[2].GetAttribute("aria-label"));
         Assert.All(cut.FindAll("button.push-todo"), b => Assert.Equal("Push to next meeting", b.TextContent));
-        Assert.All(cut.FindAll(".meeting-todo-list input.done"), c => Assert.NotNull(c.Closest("label")));
+        Assert.Equal(
+            ["One", "Two"],
+            cut.FindAll(".meeting-todo-list input.done").Select(c => c.GetAttribute("aria-label")!).ToArray());
     }
 
     // 287 AC-7: the select starts with "Tie an open todo…" and lists only the untied open todos; choosing one ties it to
@@ -1640,7 +1642,7 @@ public sealed class AppointmentPanelTests : IDisposable
     }
 
     // 1061 AC-3, 1077 AC-6: an open row's checkbox moves the row to Done at once and says so; Push ties the todo to the next
-    // occurrence. Done rows have no control.
+    // occurrence. Done rows have no control but their text (1089).
     [Fact]
     public async Task SeriesTodos_OpenRow_DoneAndPush()
     {
@@ -1833,5 +1835,94 @@ public sealed class AppointmentPanelTests : IDisposable
         {
             Assert.Contains((title + " " + date, $"Meetings/{title}/{date}"), rows.Select(r => (r.Text, r.Title ?? string.Empty)));
         }
+    }
+
+    // 1089 ---------------------------------------------------------------------------------------
+
+    // 1089 AC-1, AC-8, AC-9: a tied todo's text and Enter on its checkbox open its details, here and in the series' open
+    // rows; nothing is ticked.
+    [Theory]
+    [InlineData(".meeting-todo-list", "Here", "Sync, 2026-10-29 11:00", false)]
+    [InlineData(".meeting-todo-list", "Here", "Sync, 2026-10-29 11:00", true)]
+    [InlineData(".series-open-todos", "Next", "Sync, 2026-11-05 11:00", false)]
+    [InlineData(".series-open-todos", "Next", "Sync, 2026-11-05 11:00", true)]
+    public async Task MeetingTodo_OpensDetails(string list, string text, string meeting, bool enter)
+    {
+        MeetingCalendar.WriteAll(data);
+        TodoStore store = MeetingCalendar.Store(data);
+        store.Add("Here", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
+        store.Add("Next", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink(1));
+        byte[] todos = File.ReadAllBytes(TodosPath);
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        if (enter)
+        {
+            await StaleClick.KeyDownAsync(cut, list + " input.done", new KeyboardEventArgs { Key = "Enter" });
+        }
+        else
+        {
+            await StaleClick.ClickAsync(cut, list + " .text");
+        }
+
+        Assert.Equal(text, cut.Find("[role=dialog] .todo-dialog-text").TextContent);
+        Assert.Equal(meeting, cut.Find("dd.detail-meeting").TextContent);
+        Assert.Equal(todos, File.ReadAllBytes(TodosPath));
+
+        await StaleClick.InputAsync(cut, "input.todo-dialog-edit", new ChangeEventArgs { Value = "Changed" });
+        await StaleClick.ClickAsync(cut, ".todo-dialog button.confirm");
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Empty(cut.FindAll("[role=dialog]"));
+            Assert.Equal("Changed", Assert.Single(cut.FindAll(list + " .text")).TextContent);
+        }, Wait);
+    }
+
+    // 1089 AC-8, AC-10: a done series row is a button for click, Enter and Space; its details are read-only.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Enter")]
+    [InlineData(" ")]
+    public async Task DoneSeriesTodo_OpensReadOnlyDetails(string? key)
+    {
+        MeetingCalendar.WriteAll(data);
+        TodoArchiveFile.Write(ArchivePath, DoneEntry("Archived", new DateTime(2026, 8, 1, 9, 0, 0, DateTimeKind.Utc), -13));
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+        await Unfold(cut);
+        const string Row = ".series-done-todos .todo-body";
+        Assert.Equal(("button", "0"), (cut.Find(Row).GetAttribute("role"), cut.Find(Row).GetAttribute("tabindex")));
+
+        await data.State!.ReloadsSettled().WaitAsync(Wait);
+        if (key is null)
+        {
+            await StaleClick.ClickAsync(cut, Row);
+        }
+        else
+        {
+            await StaleClick.KeyDownAsync(cut, Row, new KeyboardEventArgs { Key = key });
+        }
+
+        Assert.Equal("Archived", cut.Find("[role=dialog] .todo-dialog-text").TextContent);
+        Assert.Equal("2026-08-01 10:00", cut.Find("dd.detail-done").TextContent);
+        Assert.Empty(cut.FindAll("[role=dialog] input"));
+        Assert.Equal(["Close"], cut.FindAll(".todo-dialog .dialog-buttons button").Select(b => b.TextContent).ToArray());
+
+        await StaleClick.ClickAsync(cut, ".todo-dialog button.cancel");
+
+        Assert.Empty(cut.FindAll("[role=dialog]"));
+    }
+
+    // 1089 AC-8: Push to next meeting opens no details.
+    [Fact]
+    public async Task Push_OpensNoDetails()
+    {
+        MeetingCalendar.WriteAll(data);
+        MeetingCalendar.Store(data).Add("Here", DesktopFixture.Today, null, null, MeetingCalendar.SyncLink());
+        IRenderedComponent<AppointmentPanel> cut = await RenderMeeting("Sync");
+
+        await Act(cut, () => cut.Find(".meeting-todo-list button.push-todo").ClickAsync(new MouseEventArgs()));
+
+        Assert.Empty(cut.FindAll(".todo-dialog"));
     }
 }

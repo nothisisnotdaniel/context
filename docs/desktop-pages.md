@@ -236,7 +236,8 @@ an id in `MeetingHints`. Ticking works as in `TodoPanel`, with the same status-b
 red `Can't read todos.json` / `Can't read the note todos.` otherwise. The sidebar `TodoPanel` stays as it is.
 Job 590: the rows are two lines as in `TodoPanel` (docs/desktop.md): the text, then the grey `span.todo-meta` with
 `Overdue`, date, time, repeat, `button.todo-meeting` and hint or `button.todo-note`. The group `h3`s, a meeting's
-`Todos` and the sidebar's `Waiting for` share one small grey label rule.
+`Todos` and the sidebar's `Waiting for` share one small grey label rule. Job 1089: a click on a row's text or Enter on
+its checkbox opens the todo's details (docs/desktop.md).
 
 ## Tags and links
 

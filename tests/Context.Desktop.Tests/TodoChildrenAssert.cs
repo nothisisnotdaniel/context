@@ -24,7 +24,7 @@ internal static class TodoChildrenAssert
         Assert.Empty(items[1].QuerySelectorAll("ul.todo-children"));
         Assert.Equal(3, row.QuerySelectorAll("li.todo-child").Length);
         Assert.All(row.QuerySelectorAll(".todo-child-text"), t => Assert.Equal(t.TextContent, t.GetAttribute("title")));
-        Assert.Empty(row.QuerySelectorAll("label ul.todo-children"));
+        Assert.Empty(row.QuerySelectorAll(".todo-line ul.todo-children"));
         Assert.DoesNotContain("e", row.QuerySelectorAll(".todo-child-text").Select(t => t.TextContent));
     }
 

@@ -229,7 +229,7 @@ public sealed class TodoStoreLockTests : IDisposable
     }
 
     public static TheoryData<string> Writers =>
-        new() { "Add", "Complete", "MarkNotified", "MoveDue", "Tie", "SetActive", "SetPriority" };
+        new() { "Add", "Complete", "MarkNotified", "MoveDue", "Tie", "SetActive", "SetPriority", "SetTextAndDue" };
 
     private static void Call(TodoStore store, string writer, TodoItem todo)
     {
@@ -253,6 +253,9 @@ public sealed class TodoStoreLockTests : IDisposable
                 break;
             case "SetPriority":
                 store.SetPriority(id, TodoPriority.High);
+                break;
+            case "SetTextAndDue":
+                store.SetTextAndDue(todo, "edited", Due.AddDays(1));
                 break;
             default:
                 store.Tie(id, Weekly);

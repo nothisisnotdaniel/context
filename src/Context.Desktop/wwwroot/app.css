@@ -835,7 +835,6 @@ ol {
 /* 590: the checkbox lines up with the first line of a two-line row; the tick is placed over it. */
 .todo-line {
     align-items: flex-start;
-    cursor: pointer;
     display: flex;
     flex: 1 1 auto;
     gap: 8px;
@@ -844,8 +843,22 @@ ol {
 }
 
 .todo-line input {
+    cursor: pointer;
     flex: none;
     margin: 0;
+}
+
+/* 1089: a click on a row's text opens the todo's details; in a meeting's own rows the text has no .todo-body. */
+.todo-body,
+.todo-line > .text {
+    cursor: pointer;
+}
+
+/* 1089: a done row's text takes the focus, as it has no checkbox. */
+.todo-body[role="button"]:focus-visible {
+    border-radius: 6px;
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
 }
 
 /* 675: a note todo's sub-bullets under its row (sidebar, All todos, person page, board card): a nested list in grey,
@@ -1041,6 +1054,51 @@ input[type="checkbox"]:disabled {
 
 .dialog .question {
     margin: 0 0 16px;
+    overflow-wrap: anywhere;
+}
+
+/* 1089: a todo's details: the whole text wrapped (a long one scrolls), its two fields, and a name and value per line.
+   --text is set again, as the right sidebar draws in --sidebar-text. */
+.todo-dialog {
+    color: var(--text);
+    width: min(480px, 90vw);
+}
+
+.todo-dialog-text {
+    margin: 0 0 12px;
+    max-height: 40vh;
+    overflow-wrap: anywhere;
+    overflow-y: auto;
+    white-space: pre-wrap;
+}
+
+.todo-dialog-fields {
+    display: flex;
+    gap: 8px;
+    margin: 0 0 12px;
+}
+
+.todo-dialog-edit {
+    flex: 1 1 auto;
+}
+
+.todo-dialog-due {
+    flex: none;
+}
+
+.todo-dialog-details {
+    display: grid;
+    gap: 4px 12px;
+    grid-template-columns: max-content minmax(0, 1fr);
+    margin: 0 0 16px;
+}
+
+.todo-dialog-details dt {
+    color: var(--grey);
+}
+
+.todo-dialog-details dd {
+    margin: 0;
     overflow-wrap: anywhere;
 }
 
@@ -4871,7 +4929,7 @@ button,
     font-weight: 600;
 }
 
-/* 657: a stored todo's Start/Stop button and priority picker, small and grey at the row's end, outside its label. */
+/* 657: a stored todo's Start/Stop button and priority picker, small and grey at the row's end, outside its line. */
 .todo .todo-actions {
     align-items: center;
     display: flex;

@@ -1,0 +1,191 @@
+@inherits StateComponent
+@* Job 1089: one todo's details in an in-window dialog, opened from a row of the todo list, the Todos page or a
+   meeting's todos. An open stored todo's text and due date can be changed and saved (DesktopActions.EditTodo); a done
+   todo and a todo inside a note are read-only, the latter with "Show in note". The whole text is shown wrapped above
+   the one-line field and follows what is typed. Esc and Cancel (or Close) close it and write nothing. Keys pressed in
+   it stop here, so none of the window's shortcuts opens something behind it. *@
+
+<div class="dialog-backdrop">
+    <div class="dialog todo-dialog" role="dialog" aria-modal="true" aria-label="Todo details" tabindex="-1"
+         @onkeydown="Key" @onkeydown:stopPropagation="true">
+        <p class="todo-dialog-text">@WholeText</p>
+        @if (Editable)
+        {
+            <div class="todo-dialog-fields">
+                <input type="text" class="todo-dialog-edit" value="@typed" readonly="@saving" aria-label="Text"
+                       @ref="textField" @oninput="TextTyped" @onkeydown="e => SaveEdit(e)" />
+                @* The value is only the first one: the web view reports a half-typed date as empty, and writing that back
+                   would clear the parts already typed. *@
+                <input type="date" class="todo-dialog-due" value="@firstDue" readonly="@saving" aria-label="Due date"
+                       @oninput="DueTyped" @onkeydown="e => SaveEdit(e)" />
+            </div>
+        }
+        <dl class="todo-dialog-details">
+            @if (Details.Stored is { } todo)
+            {
+                @if (!Editable)
+                {
+                    <dt>Due</dt>
+                    <dd class="detail-due">@Date(todo.Due)</dd>
+                }
+                <dt>Time</dt>
+                <dd class="detail-time">@(todo.Time?.ToString(TodoStore.StoredTimeFormat, CultureInfo.InvariantCulture) ?? NoneText)</dd>
+                <dt>Repeat</dt>
+                <dd class="detail-repeat">@(todo.Repeat?.Label ?? NoneText)</dd>
+                <dt>Meeting</dt>
+                <dd class="detail-meeting">@(todo.Meeting is { } meeting ? $"{DesktopText.OneLine(meeting.Title)}, {Minute(meeting.Start)}" : NoneText)</dd>
+                <dt>Created</dt>
+                <dd class="detail-created">@Local(todo.Created)</dd>
+                @if (todo.Done is { } done)
+                {
+                    <dt>Done</dt>
+                    <dd class="detail-done">@Local(done)</dd>
+                }
+            }
+            else if (Details.Note is { } noteTodo)
+            {
+                <dt>Due</dt>
+                <dd class="detail-due">@(noteTodo.Due is { } noteDue ? Date(noteDue) : NoneText)</dd>
+                <dt>Note</dt>
+                <dd class="detail-note">@DesktopText.NoteName(noteTodo.Note)</dd>
+            }
+        </dl>
+        @if (error is { } refused)
+        {
+            <p class="red" role="alert">@refused</p>
+        }
+        <div class="dialog-buttons">
+            @if (Editable)
+            {
+                <button type="button" class="confirm" disabled="@saving" @onclick="() => SaveEdit(null)">Save</button>
+                <button type="button" class="cancel" disabled="@saving" @onclick="Close">Cancel</button>
+            }
+            else
+            {
+                @if (Details.Note is { } target)
+                {
+                    <button type="button" class="show-in-note" @onclick="() => OnShowInNote.InvokeAsync((target.Note, target.Line))">Show in note</button>
+                }
+                <button type="button" class="cancel" @onclick="Close" @ref="closeButton">Close</button>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private const string NoneText = "None";
+
+    // The one-line text as first shown and as typed; while both are equal the stored text is saved as it is.
+    private string firstText = string.Empty;
+    private string typed = string.Empty;
+    private string firstDue = string.Empty;
+    private string typedDue = string.Empty;
+    private bool saving;
+    private string? error;
+    private ElementReference textField;
+    private ElementReference closeButton;
+    private bool refocus;
+
+    /// <summary>The todo to show, as it was when the dialog opened; it stays the same while the dialog is open.</summary>
+    [Parameter]
+    [EditorRequired]
+    public TodoDetails Details { get; set; } = null!;
+
+    /// <summary>Called after a save, and for Esc, Cancel and Close: the parent takes the dialog away.</summary>
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    /// <summary>Called with a note todo's note and 1-based line for "Show in note", instead of <see cref="OnClose"/>.</summary>
+    [Parameter]
+    public EventCallback<(string Note, int Line)> OnShowInNote { get; set; }
+
+    private bool Editable => Details.Stored is { Done: null };
+
+    private bool TextChanged => !string.Equals(typed, firstText, StringComparison.Ordinal);
+
+    private string WholeText => SafeText.Clean(TextChanged ? typed : Details.Stored?.Text ?? Details.Note?.Text ?? string.Empty);
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (Details.Stored is { } todo)
+        {
+            firstText = DesktopText.OneLine(todo.Text);
+            typed = firstText;
+            firstDue = Date(todo.Due);
+            typedDue = firstDue;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // A click on Save disables the button while it runs; after a refusal the focus goes back into the dialog.
+        if (firstRender || (refocus && !saving))
+        {
+            refocus = false;
+            await (Editable ? textField : closeButton).FocusAsync();
+        }
+    }
+
+    private void TextTyped(ChangeEventArgs e) => typed = e.Value?.ToString() ?? string.Empty;
+
+    private void DueTyped(ChangeEventArgs e) => typedDue = e.Value?.ToString() ?? string.Empty;
+
+    // A held Enter that opened the dialog must not save it too, so a repeated key is ignored.
+    private async Task SaveEdit(KeyboardEventArgs? key)
+    {
+        if ((key is not null && (key.Key != "Enter" || key.Repeat)) || saving || Details.Stored is not { Done: null } shown)
+        {
+            return;
+        }
+
+        if (!DateOnly.TryParseExact(typedDue, DesktopText.DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly due))
+        {
+            error = DesktopActions.TodoDueInvalidText;
+            return;
+        }
+
+        saving = true;
+        error = null;
+        ActionResult saved;
+        try
+        {
+            saved = await Actions.EditTodo(shown, TextChanged ? typed : shown.Text, due);
+        }
+        finally
+        {
+            saving = false;
+        }
+
+        if (saved.Kind != ActionKind.Done)
+        {
+            error = saved.Text;
+            refocus = key is null;
+            if (Disposed)
+            {
+                Bar.Show(saved.Text, "red");
+            }
+
+            return;
+        }
+
+        if (!Disposed)
+        {
+            await OnClose.InvokeAsync();
+        }
+    }
+
+    private Task Close() => saving ? Task.CompletedTask : OnClose.InvokeAsync();
+
+    private Task Key(KeyboardEventArgs e) => e.Key == "Escape" ? Close() : Task.CompletedTask;
+
+    private static string Date(DateOnly day) => day.ToString(DesktopText.DateFormat, CultureInfo.InvariantCulture);
+
+    private static string Minute(DateTime time) => time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    // A stored UTC time in the user's zone; a todo written by hand may have no created time.
+    private string Local(DateTime utc) =>
+        utc == DateTime.MinValue
+            ? "Unknown"
+            : Minute(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), State.Zone));
+}

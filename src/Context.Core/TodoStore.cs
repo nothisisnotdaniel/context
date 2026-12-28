@@ -491,6 +491,50 @@ internal sealed class TodoStore
             open.Id, open.Text, open.Due, open.Created, null, open.Repeat, open.Time, open.Notified, open.Meeting, open.Active, priority));
 
     /// <summary>
+    /// Sets the text and due date of the open todo <paramref name="shown"/> (job 1089) in one read and one write, only
+    /// when the stored todo with its id is still open and has the shown text (ordinal), due date, time, repeat, meeting
+    /// and created time; otherwise it returns <c>null</c> and writes nothing. The other fields keep their stored values,
+    /// so a changed status or priority does not block and is kept; a new due date clears
+    /// <see cref="TodoItem.Notified"/> and keeps the meeting. The same text and date write nothing and return the todo as
+    /// it is. Throws <see cref="TodoStoreException"/> (and writes nothing) if the file can't be read.
+    /// </summary>
+    public TodoItem? SetTextAndDue(TodoItem shown, string text, DateOnly due)
+    {
+        ArgumentNullException.ThrowIfNull(shown);
+        ArgumentNullException.ThrowIfNull(text);
+        using FileStream? held = LockIfRootExists();
+        List<TodoItem> todos = Read();
+        int index = todos.FindIndex(t => t.Id == shown.Id && t.Done is null);
+        if (index < 0)
+        {
+            return null;
+        }
+
+        TodoItem open = todos[index];
+        if (!string.Equals(open.Text, shown.Text, StringComparison.Ordinal)
+            || open.Due != shown.Due
+            || open.Time != shown.Time
+            || open.Repeat != shown.Repeat
+            || open.Meeting != shown.Meeting
+            || open.Created != shown.Created)
+        {
+            return null;
+        }
+
+        if (string.Equals(open.Text, text, StringComparison.Ordinal) && open.Due == due)
+        {
+            return open;
+        }
+
+        DateTime? notified = open.Due == due ? open.Notified : null;
+        TodoItem changed = new TodoItem(
+            open.Id, text, due, open.Created, null, open.Repeat, open.Time, notified, open.Meeting, open.Active, open.Priority);
+        todos[index] = changed;
+        Write(todos);
+        return changed;
+    }
+
+    /// <summary>
     /// Replaces the open todo with <paramref name="id"/> by what <paramref name="change"/> gives under the lock and
     /// writes the list (archive step included). <paramref name="change"/> returns <c>null</c> when nothing changes:
     /// then nothing is written and the todo is returned as it is. <c>null</c> (no write) when no open todo has the id.

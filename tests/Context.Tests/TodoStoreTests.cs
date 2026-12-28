@@ -2207,4 +2207,120 @@ public sealed class TodoStoreTests : IDisposable
 
         Assert.Equal(bytes, File.ReadAllBytes(FilePath));
     }
+
+    // 1089 AC-2, AC-14: one write changes the text and due date only; a new date clears Notified, a new text keeps it,
+    // and no field is added to the file.
+    [Fact]
+    public void SetTextAndDue_ChangesOnlyTextDueAndNotified()
+    {
+        TodoStore store = FocusStore();
+        store.Add("a", Weekly.Day, TodoRepeat.Weekly(DayOfWeek.Friday), new TimeOnly(9, 30), Weekly);
+        store.Add("other", Weekly.Day);
+        store.SetActive(IdA, true);
+        store.SetPriority(IdA, TodoPriority.High);
+        store.MarkNotified([IdA]);
+        string before = StoredText(FilePath);
+        Assert.Contains("\"notified\"", before, StringComparison.Ordinal);
+
+        TodoItem? renamed = store.SetTextAndDue(Shown(IdA), "b", Weekly.Day);
+
+        Assert.Equal("b", renamed!.Text);
+        Assert.Equal(before.Replace("\"text\": \"a\"", "\"text\": \"b\"", StringComparison.Ordinal), StoredText(FilePath));
+
+        TodoItem? moved = store.SetTextAndDue(Shown(IdA), "b", Weekly.Day.AddDays(3));
+
+        Assert.Null(moved!.Notified);
+        TodoItem read = new TodoStore(root).List().Single(t => t.Id == IdA);
+        Assert.Equal(("b", Weekly.Day.AddDays(3), (DateTime?)null), (read.Text, read.Due, read.Notified));
+        Assert.Equal((new TimeOnly(9, 30), Weekly, true, TodoPriority.High), (read.Time, read.Meeting, read.Active, read.Priority));
+        Assert.Equal((TodoRepeat.Weekly(DayOfWeek.Friday), DoneAt), (read.Repeat, read.Created));
+        Assert.DoesNotContain("\"notified\"", StoredText(FilePath), StringComparison.Ordinal);
+        Assert.Equal("other", new TodoStore(root).List().Single(t => t.Id == IdB).Text);
+    }
+
+    // 1089 AC-14: the same text and date write nothing.
+    [Fact]
+    public void SetTextAndDue_NoChange_WritesNothing()
+    {
+        TodoStore store = FocusStore();
+        store.Add("a", Weekly.Day);
+        // A hand-made layout would be rewritten by any write.
+        string text = StoredText(FilePath) + "\n\n";
+        File.WriteAllText(FilePath, text);
+
+        TodoItem? same = store.SetTextAndDue(Shown(IdA), "a", Weekly.Day);
+
+        Assert.Equal("a", same!.Text);
+        Assert.Equal(text, StoredText(FilePath));
+    }
+
+    // 1089 AC-4, AC-7: any changed field but status, priority and notified refuses the save and keeps the bytes.
+    [Theory]
+    [InlineData("text")]
+    [InlineData("due")]
+    [InlineData("time")]
+    [InlineData("repeat")]
+    [InlineData("meeting")]
+    [InlineData("created")]
+    [InlineData("done")]
+    [InlineData("removed")]
+    [InlineData("id")]
+    public void SetTextAndDue_ShownTodoChanged_NullAndBytesKept(string changed)
+    {
+        TodoStore store = FocusStore();
+        TodoItem now = store.Add("a", Weekly.Day, TodoRepeat.Daily, new TimeOnly(9, 30), Weekly);
+        TodoItem shown = new TodoItem(
+            changed == "id" ? IdC : now.Id,
+            changed == "text" ? "A" : now.Text,
+            changed == "due" ? now.Due.AddDays(1) : now.Due,
+            changed == "created" ? now.Created.AddSeconds(1) : now.Created,
+            null,
+            changed == "repeat" ? null : now.Repeat,
+            changed == "time" ? null : now.Time,
+            now.Notified,
+            changed == "meeting" ? null : now.Meeting,
+            now.Active,
+            now.Priority);
+        if (changed == "done")
+        {
+            Assert.NotNull(store.Complete(now));
+        }
+        else if (changed == "removed")
+        {
+            File.WriteAllText(FilePath, "[]\n");
+        }
+
+        byte[] bytes = File.ReadAllBytes(FilePath);
+
+        Assert.Null(store.SetTextAndDue(shown, "new", Weekly.Day.AddDays(2)));
+
+        Assert.Equal(bytes, File.ReadAllBytes(FilePath));
+    }
+
+    // 1089 AC-7: a status, priority or reminder that changed since does not block the save and is kept.
+    [Fact]
+    public void SetTextAndDue_StatusPriorityNotifiedChanged_SavedAndKept()
+    {
+        TodoStore store = FocusStore();
+        TodoItem shown = store.Add("a", Weekly.Day, null, new TimeOnly(9, 30));
+        store.SetActive(IdA, true);
+        store.SetPriority(IdA, TodoPriority.Low);
+        store.MarkNotified([IdA]);
+
+        Assert.NotNull(store.SetTextAndDue(shown, "b", Weekly.Day));
+
+        TodoItem read = Assert.Single(new TodoStore(root).List());
+        Assert.Equal(("b", true, TodoPriority.Low, DoneAt), (read.Text, read.Active, read.Priority, read.Notified));
+    }
+
+    // 1089: without a data folder there is nothing to change and none is made.
+    [Fact]
+    public void SetTextAndDue_NoFolder_NullAndNotCreated()
+    {
+        TodoItem shown = new TodoItem(IdA, "a", Weekly.Day, DoneAt, null, null, null, null, null, false, null);
+
+        Assert.Null(new TodoStore(root).SetTextAndDue(shown, "b", Weekly.Day));
+
+        Assert.False(Directory.Exists(root));
+    }
 }
