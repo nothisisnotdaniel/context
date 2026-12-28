@@ -2391,6 +2391,40 @@ public sealed class SettingsPanelTests : IDisposable
         Assert.Single(Directory.GetFiles(target));
     }
 
+    // 1079 AC-12: the first backup shows the folder it remembered while it still runs.
+    [Fact]
+    public async Task Backup_FirstRun_ShowsTheFolderWhileItRuns()
+    {
+        data.WriteNote("Plan", "# Plan\n");
+        await data.RefreshAsync();
+        string target = BackupTarget();
+        data.Dialog.BackupFolder = target;
+        IRenderedComponent<SettingsPanel> cut = await Show();
+        using ManualResetEventSlim entered = new ManualResetEventSlim();
+        using ManualResetEventSlim release = new ManualResetEventSlim();
+        data.Actions!.BeforeWrite = () =>
+        {
+            // Holds the backup, not the saving of the folder before it.
+            if (new SettingsStore(data.Root).ReadBackup()?.Folder is not null)
+            {
+                entered.Set();
+                release.Wait(Wait);
+            }
+        };
+
+        Task click = StaleClick.ClickAsync(cut, "button.backup-now");
+        Assert.True(entered.Wait(Wait));
+
+        cut.WaitForAssertion(() => Assert.Equal("Folder: " + target, cut.Find(".backup-folder").TextContent), Wait);
+        Assert.True(cut.Find("button.backup-change").HasAttribute("disabled"));
+        Assert.Equal("Backing up…", cut.Find(".backup-running").TextContent);
+        release.Set();
+        await click;
+
+        cut.WaitForAssertion(() => Assert.False(cut.Find("button.backup-now").HasAttribute("disabled")), Wait);
+        Assert.Single(Directory.GetFiles(target));
+    }
+
     // 1079 AC-16: a broken backup value shows red; Change folder repairs it.
     [Fact]
     public async Task Backup_BrokenSetting_RedUntilAFolderIsChosen()

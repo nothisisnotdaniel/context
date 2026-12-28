@@ -99,9 +99,9 @@ Every factory agent reads this file before working on Context. Keep it short and
   (`SettingsStore`), `ChangeHeadings` (`MeetingHeadings`), the note history (`Keep`, `RemoveHistory`,
   `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText`
   (`CreateNoteFromTemplate`), `ImportGraph`
-  (`LogseqImport`), `WriteBackup` (`GraphBackup`), `SaveBackupFolder` and `SaveBackupTime` (`SettingsStore`, job 1079),
-  `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
-  notes `Seal`, `AddRecipient`,
+  (`LogseqImport`), `WriteBackup` (`GraphBackup`), `SaveBackupFolder` and `SaveBackupTime` (`SettingsStore`,
+  job 1079), `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), the day's end (`CloseDay`, `RefreshStandup`,
+  `MoveTodos`, `MoveDue`), and for sensitive notes `Seal`, `AddRecipient`,
   `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`, and for graphs (job 666) `GraphRegistry`'s `Register`,
   `Unregister` and `SaveChoice`) appear only in `DesktopActions.cs` (exemptions: `GraphStart.cs`'s one
   `SaveChoice(GraphRegistry.DefaultName)` for `Open default`,

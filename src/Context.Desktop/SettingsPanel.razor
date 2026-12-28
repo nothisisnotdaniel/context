@@ -2120,6 +2120,10 @@
                     ShowBackup(remembered.Text, "red");
                     return;
                 }
+
+                // The section shows the remembered folder while the first backup still runs.
+                backup = await State.BackupSetting();
+                StateHasChanged();
             }
 
             if (BackupGuard is not null && await BackupGuard() is { } held)

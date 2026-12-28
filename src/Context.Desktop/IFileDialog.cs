@@ -2,8 +2,8 @@ namespace Context;
 
 /// <summary>
 /// The OS file dialogs: for the recovery file, for importing, exporting and sharing notes, for a LogSeq graph folder
-/// and for the backup folder. A cancelled dialog gives <c>null</c> (or no files). What they return is what the user picked, and still
-/// unchecked.
+/// and for the backup folder. A cancelled dialog gives <c>null</c> (or no files). What they return is what the user
+/// picked, and still unchecked.
 /// </summary>
 internal interface IFileDialog
 {
