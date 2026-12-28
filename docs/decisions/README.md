@@ -17,3 +17,6 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [740](740-restore-into-a-new-folder.md) | A restore never writes into an existing graph | accepted | #824 |
 | [741](741-protected-versions-stay.md) | Protected versions are never removed automatically | accepted | #483 |
 | [742](742-history-thins-by-age.md) | Note history is thinned by age | accepted | #825 |
+| [743](743-ai-requests-ask-every-time.md) | Every AI request goes through one layer and asks first | accepted | #485 |
+| [744](744-sealed-and-private-never-sent-to-ai.md) | Sealed and #private notes are never sent to an AI | accepted | #485 |
+| [745](745-ai-key-only-in-the-system-key-store.md) | The AI key lives only in the system key store | accepted | #485 |
