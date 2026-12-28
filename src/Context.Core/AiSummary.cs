@@ -90,7 +90,7 @@ internal sealed partial record AiSummary
     /// has nothing but its title line (<see cref="NoteTitleLine"/>), so the AI layer says there is nothing to send.
     /// </summary>
     public static string RequestText(string name, string noteText) =>
-        HasOnlyTitle(name, noteText) ? string.Empty : Instructions + "\n\n" + noteText;
+        NoteTitleLine.IsAll(noteText, name) ? string.Empty : Instructions + "\n\n" + noteText;
 
     /// <summary>
     /// The summary in <paramref name="reply"/>: a text, then at most <see cref="MaxLists"/> lists, each below a
@@ -216,15 +216,6 @@ internal sealed partial record AiSummary
 
     private static string WrittenLine(DateOnly day) =>
         "*Written by Claude on " + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "*";
-
-    private static bool HasOnlyTitle(string name, string noteText)
-    {
-        string text = noteText.TrimStart('\uFEFF');
-        int end = text.IndexOf('\n', StringComparison.Ordinal);
-        string first = end < 0 ? text : text[..end];
-        bool titled = first.StartsWith("# ", StringComparison.Ordinal) && NoteTitleLine.Names(first[2..], name);
-        return string.IsNullOrWhiteSpace(titled ? text[first.Length..] : text);
-    }
 
     // One line without anything the app would act on. Taking one marker out can leave another ("LATER [ ] send",
     // "!!dd"), so it goes on until nothing changes; no step makes the line longer.

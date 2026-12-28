@@ -3240,6 +3240,26 @@ internal sealed class DesktopState
         Task.Run(() => Ai?.Prepare(request) ?? new AiPrepared(AiRefusal.Off));
 
     /// <summary>
+    /// The usable todo suggestions in Claude's <paramref name="reply"/> about the sent <paramref name="noteText"/>, or
+    /// <c>null</c> when it is no list (job 1101, <see cref="AiTodoSuggestions.Read"/>), off the calling thread, since it
+    /// reads the open todos. When <c>todos.json</c> can't be read none is left out for them; Add then says why.
+    /// </summary>
+    internal Task<IReadOnlyList<AiTodoSuggestion>?> ReadTodoSuggestions(string reply, string noteText) => Task.Run(() =>
+    {
+        IReadOnlyList<TodoItem> open;
+        try
+        {
+            open = todos.List();
+        }
+        catch (Exception)
+        {
+            open = [];
+        }
+
+        return AiTodoSuggestions.Read(reply, noteText, open.Select(t => t.Text), Today);
+    });
+
+    /// <summary>
     /// The AI section of Settings (job 1087), off the calling thread like <see cref="DevOpsSettings"/>: the graph's
     /// switch and model, its budget, prices and this month's costs (job 1094), and whether a key is stored (never the
     /// key). Never throws.
