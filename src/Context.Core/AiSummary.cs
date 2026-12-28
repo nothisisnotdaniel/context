@@ -95,7 +95,8 @@ internal sealed partial record AiSummary
     /// <summary>
     /// The summary in <paramref name="reply"/>: a text, then at most <see cref="MaxLists"/> lists, each below a
     /// <c>### label</c> line. Lines and lists that are empty once cleaned are left out. <c>null</c> without any text or
-    /// with more lists.
+    /// with more lists. A number that stays at the start of a line gets the form the editor writes back, and nothing it
+    /// would renumber: text lines are then joined into one, and below a label each such line is an item of its own.
     /// </summary>
     public static AiSummary? Read(string reply)
     {
@@ -121,8 +122,8 @@ internal sealed partial record AiSummary
                 continue;
             }
 
-            bool item = lists.Count > 0 && ListMarker().IsMatch(line);
             string cleaned = Inert(line);
+            bool item = lists.Count > 0 && (ListMarker().IsMatch(line) || Number().IsMatch(cleaned));
             if (cleaned.Length == 0)
             {
                 inItem = false;
@@ -141,6 +142,12 @@ internal sealed partial record AiSummary
             {
                 text.Add(cleaned);
             }
+        }
+
+        // The editor reads numbered lines below each other as one list and would count them on from the first.
+        if (text.Exists(l => Number().IsMatch(l)))
+        {
+            text = [Inert(string.Join(' ', text))];
         }
 
         List<AiSummaryList> filled = lists.Where(l => l.Items.Count > 0).Select(l => new AiSummaryList(l.Label, l.Items)).ToList();
@@ -220,7 +227,7 @@ internal sealed partial record AiSummary
     }
 
     // One line without anything the app would act on. Taking one marker out can leave another ("LATER [ ] send",
-    // "!!dd"), so it goes on until nothing changes; every step only shortens the line.
+    // "!!dd"), so it goes on until nothing changes; no step makes the line longer.
     private static string Inert(string line)
     {
         string before;
@@ -229,6 +236,7 @@ internal sealed partial record AiSummary
             before = line;
             line = Anywhere().Replace(line, string.Empty).Trim();
             line = AtStart().Replace(line, string.Empty).Trim();
+            line = Numbers(line);
             if (Rule().IsMatch(line))
             {
                 line = string.Empty;
@@ -238,13 +246,42 @@ internal sealed partial record AiSummary
         return line;
     }
 
+    // The numbers at the start of a line ("15. 11. 2026"). They can be a date or an ordinal, so they stay, in the form the
+    // editor writes back: no leading zeros, a "." and one space. Only a 0, or a number with nothing or something Inert
+    // takes out behind it, goes, and with it every number before it.
+    private static string Numbers(string line)
+    {
+        List<string> kept = [];
+        string rest = line;
+        while (Number().Match(rest) is { Success: true } number)
+        {
+            rest = rest[number.Length..];
+            string digits = number.Groups[1].Value.TrimStart('0');
+            if (digits.Length == 0)
+            {
+                kept.Clear();
+            }
+            else
+            {
+                kept.Add(digits + ". ");
+            }
+        }
+
+        bool alone = rest.Length == 0 || AtStart().IsMatch(rest) || Rule().IsMatch(rest);
+        return alone ? rest : string.Concat(kept) + rest;
+    }
+
     // A decision, an attribute, a moved line, an image, and the # of the tag "private" in both forms (TagParser).
-    [GeneratedRegex(@"!d|::|\[=>|!\[|#(?=private(?![\p{L}\p{Nd}_-])|\[\s*private\s*\])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"!d|::|\[=>|!\[|#(?=(?i:private)(?![\p{L}\p{Nd}_-])|\[\s*(?i:private)\s*\])", RegexOptions.CultureInvariant)]
     private static partial Regex Anywhere();
 
-    // A task marker (TaskRe in the editor's markdown.js), a heading, a list marker, a quote or a code fence.
-    [GeneratedRegex(@"^(?:(?:G?(?:LATER|NOW|DONE)|\[[ xX>]\]|\{[ xX]\}|#+|[-*+]|[0-9]+[.)])(?=\s|$)|>|`{3,}|~{3,})", RegexOptions.CultureInvariant)]
+    // Task markers (TaskRe in the editor's markdown.js), headings, bullets, quotes and code fences, as many as there are.
+    [GeneratedRegex(@"^(?>(?:(?:G?(?:LATER|NOW|DONE)|\[[ xX>]\]|\{[ xX]\}|#+|[-*+])(?=\s|$)|>|`{3,}|~{3,})\s*)+", RegexOptions.CultureInvariant)]
     private static partial Regex AtStart();
+
+    // One number that the editor reads as the start of a numbered list, with the space behind it.
+    [GeneratedRegex(@"^([0-9]+)[.)](?:\s+|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex Number();
 
     // A line that makes the text above it a heading, or draws a line.
     [GeneratedRegex(@"^(?:=+|[-_*\s]+)$", RegexOptions.CultureInvariant)]

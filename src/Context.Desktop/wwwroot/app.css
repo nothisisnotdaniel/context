@@ -1226,7 +1226,7 @@ input[type="checkbox"]:disabled {
     padding-left: 20px;
 }
 
-.dialog .ai-summary-problem {
+.dialog .ai-summary p.ai-summary-problem {
     margin-top: 8px;
 }
 

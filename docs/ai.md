@@ -103,10 +103,15 @@ More actions `Summarize` (`button.summarize`, right after `Focus mode`, plain an
   A label without items is dropped. Without any text, or with more lists, the dialog closes and the status bar shows
   `Main.SummaryUnreadableText` in red, as it does with the reason of a failed request.
 - **Nothing in it acts.** The reader takes out, until none is left, what the editor or a parser would act on: at the start of
-  a line, label or item a task marker, `#`s, a code fence, another list marker or `>`, and anywhere `!d`, `::`, `[=>`,
+  a line, label or item a task marker, `#`s, a code fence, another bullet marker or `>`, and anywhere `!d`, `::`, `[=>`,
   `![` and the `#` of `#private`. A line of only `-`, `=`, `*` or `_` goes too. So the text shown, copied and inserted is the
   same one and makes no todo, decision, attribute, heading or image, and never turns the note private. A new marker in
   the app that works inside running text belongs in `AiSummary`'s patterns.
+- **A number at the start stays**, because it can be a date (`15. November`, `15. 11. 2026`) or an ordinal. It goes only when it
+  is 0, when nothing follows it, or when what follows goes too (`1. 2. LATER send` gives `send`). The editor reads it as a
+  numbered list, so the reader gives the form the editor writes back: no leading zeros, `.` and one space (`01) Mai` gives
+  `1. Mai`, `15. 01. 2027` gives `15. 1. 2027`). When a text line starts with a number, all text lines become one, else the
+  editor would count them on; below a label, a line that starts with a number is an item of its own.
 - **Insert** hands both forms of the section (`SectionJson`) to the editor ([desktop-editor.md](desktop-editor.md)), which adds
   one at the end as one undo step, below any earlier one; it is saved like typed text, and no action writes it. In a
   prose note: `## Summary`, the text, each list below `### <label>`, then `*Written by Claude on yyyy-MM-dd*` (today,
@@ -114,7 +119,8 @@ More actions `Summarize` (`button.summarize`, right after `Focus mode`, plain an
   without `###`. The heading and the Claude line are always English.
 - **Copy** gives the text and the lists without the heading, `###` and the Claude line.
 - **Close** (and Esc) while Claude writes gives up on the reply: it is dropped when it arrives, but its cost still counts.
-  When another note is open by then, Insert changes nothing and names the note to open; Copy still works.
+  When another note is open by then, Insert changes nothing and names the note to open; when the editor could not add the
+  section, the dialog says `Main.SummaryNotInsertedText`. Copy still works in both cases.
 
 ## Settings
 

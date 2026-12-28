@@ -49,6 +49,7 @@ public sealed class NoteSummaryTests : IDisposable
         using JsonDocument body = JsonDocument.Parse(http.Bodies[0]!);
         Assert.Contains(JsonSerializer.Serialize(shown, Relaxed), JsonSerializer.Serialize(body.RootElement, Relaxed), StringComparison.Ordinal);
         Assert.Equal(AiSummary.MaxReplyTokens, body.RootElement.GetProperty("max_tokens").GetInt32());
+        Assert.Equal(SummaryDialog.ReadyText, cut.Find("[role=dialog] [role=status]").TextContent);
         Assert.Equal("Summary of Plan", cut.Find("#summary-title").TextContent);
         Assert.Equal("Es geht um die Lieferung. Sie ist am Montag.", cut.Find(".ai-summary-lines").TextContent);
         Assert.Equal(["Entscheidungen", "Nächste Schritte"], cut.FindAll(".ai-summary-label").Select(l => l.TextContent));
@@ -87,6 +88,22 @@ public sealed class NoteSummaryTests : IDisposable
             cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=dialog]")), Wait);
             Assert.Equal(i, js.Summaries().Count);
         }
+    }
+
+    // An Insert the editor could not do says so, not to open the note that is open; the dialog and Copy stay.
+    [Fact]
+    public async Task Insert_Fails_SaysSo_DialogStays()
+    {
+        IRenderedComponent<Main> cut = await OpenPlan(Answer(Reply));
+        data.Bunit.JSInterop.Setup<bool>("ContextEditor.appendSummary", _ => true).SetResult(false);
+        await AskAndSend(cut);
+
+        await StaleClick.ClickAsync(cut, "[role=dialog] button.insert");
+
+        cut.WaitForAssertion(
+            () => Assert.Equal(Main.SummaryNotInsertedText, cut.Find("[role=dialog] .ai-summary-problem").TextContent), Wait);
+        Assert.Single(cut.FindAll("[role=dialog] button.copy"));
+        Assert.Equal(Text, File.ReadAllText(PlanPath));
     }
 
     // AC-2, AC-10: Copy puts the plain text on the clipboard, says so and leaves the dialog open.
@@ -398,7 +415,7 @@ public sealed class NoteSummaryTests : IDisposable
     private static async Task AskAndSend(IRenderedComponent<Main> cut)
     {
         await Ask(cut);
-        Task click = Send(cut);
+        await Send(cut);
         WaitSummary(cut);
     }
 

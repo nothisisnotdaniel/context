@@ -13,7 +13,10 @@ public sealed class AiSummaryTests
     // What the editor or a parser would act on, only at the start of a line and with a space or the end after it.
     private static readonly string[] Words =
         ["LATER", "NOW", "DONE", "GLATER", "GNOW", "GDONE", "[ ]", "[x]", "[X]", "[>]", "{ }", "{x}", "{X}",
-            "#", "##", "####", "-", "*", "+", "1.", "1)", "23."];
+            "#", "##", "####", "-", "*", "+"];
+
+    // Numbers: gone alone or before a marker, kept before anything else.
+    private static readonly string[] Numbers = ["1.", "1)", "23.", "01."];
 
     // The same without anything needed after it.
     private static readonly string[] Prefixes = [">", "```", "~~~", "`````"];
@@ -31,12 +34,15 @@ public sealed class AiSummaryTests
         foreach (string word in Words)
         {
             cases.Add(word + " send it", "send it");
+            cases.Add("1. " + word + " send it", "send it");
+            cases.Add("1. 2) " + word + " send it", "send it");
         }
 
         foreach (string prefix in Prefixes)
         {
             cases.Add(prefix + " send it", "send it");
             cases.Add(prefix + "send it", "send it");
+            cases.Add("1. " + prefix + "send it", "send it");
         }
 
         foreach ((string marker, string left) in Inside)
@@ -44,6 +50,11 @@ public sealed class AiSummaryTests
             cases.Add(marker + " send it", (left + " send it").Trim());
             cases.Add("send " + marker + " it", "send " + left + " it");
         }
+
+        // A 0 goes, with every number before it.
+        cases.Add("0. send it", "send it");
+        cases.Add("00) send it", "send it");
+        cases.Add("5. 0. send it", "send it");
 
         // Stacked, and markers that only appear once another one is gone.
         cases.Add("LATER [ ] send it", "send it");
@@ -57,6 +68,7 @@ public sealed class AiSummaryTests
         cases.Add("##private send it", "private send it");
 
         // No markers: these stay.
+        cases.Add("yahoo!Deutsch send it", "yahoo!Deutsch send it");
         cases.Add("LATERAL send it", "LATERAL send it");
         cases.Add("later send it", "later send it");
         cases.Add("send it LATER", "send it LATER");
@@ -174,6 +186,47 @@ public sealed class AiSummaryTests
         AssertInert(read);
     }
 
+    // AC-9: a number that can be a date or an ordinal stays, in the form the editor writes back.
+    [Theory]
+    [InlineData("15. November: Angebot schicken", "15. November: Angebot schicken")]
+    [InlineData("3. Quartal lief gut.", "3. Quartal lief gut.")]
+    [InlineData("15. 11. 2026", "15. 11. 2026")]
+    [InlineData("15. 11. Angebot schicken", "15. 11. Angebot schicken")]
+    [InlineData("9. 8. 2026 ist Termin.", "9. 8. 2026 ist Termin.")]
+    [InlineData("1. 15. November", "1. 15. November")]
+    [InlineData("15. 01. 2027", "15. 1. 2027")]
+    [InlineData("01) Mai", "1. Mai")]
+    [InlineData("1)   Mai", "1. Mai")]
+    [InlineData("10. Mai", "10. Mai")]
+    [InlineData("0. 5. Mai", "5. Mai")]
+    [InlineData("> 5. Mai", "5. Mai")]
+    [InlineData("5. ::Mai", "5. Mai")]
+    public void Number_BeforeText_Stays(string line, string left)
+    {
+        AiSummary read = Read($"{line}\n\n### {line}\n- {line}\n{line}\n- last");
+
+        Assert.Equal(left, read.Text);
+        AiSummaryList list = Assert.Single(read.Lists);
+        Assert.Equal(left, list.Label);
+        Assert.Equal([left, left, "last"], list.Items);
+        AssertInert(read);
+    }
+
+    // AC-9: numbered text lines are joined into one, which is cleaned again; lines without a number stay apart.
+    [Theory]
+    [InlineData("3. Quartal gut.\n5. Oktober frei.", "3. Quartal gut. 5. Oktober frei.")]
+    [InlineData("First.\n\n5. Oktober frei.\nLast.", "First. 5. Oktober frei. Last.")]
+    [InlineData("5. Mai #[\nprivate] x", "5. Mai [ private] x")]
+    [InlineData("First.\n1. LATER send", "First.\nsend")]
+    [InlineData("First.\n1. ---\n2. ===\nLast.", "First.\nLast.")]
+    public void NumberedTextLines_AreJoined(string reply, string text)
+    {
+        AiSummary read = Read(reply + Lists);
+
+        Assert.Equal(text, read.Text);
+        AssertInert(read);
+    }
+
     // AC-9: "### " starts a label, so its marker is taken out inside a label and an item only.
     [Fact]
     public void LabelMarker_InsideLabelAndItem_IsRemoved()
@@ -189,7 +242,7 @@ public sealed class AiSummaryTests
     [Fact]
     public void MarkerAlone_IsDropped()
     {
-        foreach (string marker in Words.Concat(Prefixes).Concat(["!d", "::", "[=>", "![", "---", "===", "***", "___"]))
+        foreach (string marker in Words.Concat(Numbers).Concat(Prefixes).Concat(["0.", "15. 11.", "!d", "::", "[=>", "![", "---", "===", "***", "___"]))
         {
             AiSummary read = Read($"First.\n{marker}\n\n### Decisions\n- {marker}\n- last");
 
@@ -203,7 +256,7 @@ public sealed class AiSummaryTests
     [Fact]
     public void MarkerPairs_AreInert()
     {
-        string[] all = [.. Words, .. Prefixes, .. Inside.Select(i => i.Marker)];
+        string[] all = [.. Words, .. Numbers, .. Prefixes, .. Inside.Select(i => i.Marker)];
         foreach (string first in all)
         {
             foreach (string second in all)

@@ -110,6 +110,33 @@ public sealed class SummaryBundleTests : IClassFixture<EditorBundle>
         Assert.True(IsOutline(Append("- a\n", outline: true, times: 1, json).Markdown));
     }
 
+    // AC-9: numbers that stay (dates, ordinals) are in the note exactly as AiSummary composed them, in both forms, and the
+    // editor writes them back unchanged when the note is opened again.
+    [Theory]
+    [InlineData("3. Quartal gut.\n5. Oktober frei.\n\n### 15. November\n- 15. November: Angebot schicken\n- 3. Mai\n7. Mai")]
+    [InlineData("15. 11. 2026\n\n### 15. 11. 2026\n- 15. 11. 2026\n- 15. 11. Angebot schicken\n- 1. 15. November")]
+    [InlineData("First.\n9. 8. 2026 ist Termin.\n\n### 01) Mai\n- 15. 01. 2027\n- 01) Mai\n- 0. 5. Mai")]
+    [InlineData("15. 01. 2027 ist Termin.")]
+    public void KeptNumbers_StayAsComposed(string reply)
+    {
+        AiSummary? read = AiSummary.Read(reply);
+        Assert.NotNull(read);
+        DateOnly day = new DateOnly(2026, 10, 29);
+        string json = read.SectionJson(day);
+
+        Added prose = Append("Hello\n", outline: false, times: 1, json);
+        Assert.Equal(prose.Typed + "\n" + read.ProseSection(day) + "\n", prose.Markdown);
+        Assert.Equal(prose.Markdown, RoundTrip(prose.Markdown));
+
+        Added outline = Append("- a\n", outline: true, times: 1, json);
+        Assert.Equal(outline.Typed + read.OutlineSection(day) + "\n", outline.Markdown);
+        Assert.Equal(outline.Markdown, RoundTrip(outline.Markdown));
+        Assert.True(IsOutline(outline.Markdown));
+    }
+
+    private string RoundTrip(string markdown) =>
+        JsonDocument.Parse(bundle.Json($"ContextEditor.roundTrip({JsonSerializer.Serialize(markdown)})")).RootElement.GetString()!;
+
     private Added Append(string note, bool outline, int times, string? json = null)
     {
         json ??= AiSummary.Read(Reply)!.SectionJson(new DateOnly(2026, 10, 29));

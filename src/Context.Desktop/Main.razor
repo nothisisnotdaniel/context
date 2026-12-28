@@ -5793,6 +5793,7 @@ else
     internal const string SummaryUnreadableText = "Claude's reply was not a usable summary. The note is unchanged.";
     internal const string SummaryCopiedText = "Copied the summary.";
     internal const string SummaryNotCopiedText = "Can't copy the summary.";
+    internal const string SummaryNotInsertedText = "Can't insert the summary. You can still copy it.";
 
     /// <summary>The latest summary request, done once its reply was shown or dropped; a test waits for it.</summary>
     internal Task SummarySend { get; private set; } = Task.CompletedTask;
@@ -5908,7 +5909,7 @@ else
     }
 
     // Insert: an edit in the note's own editor, saved like typed text. When the note is no longer the open one, nothing
-    // changes and the dialog says so; Copy still works there.
+    // changes and the dialog says so, as it does when the editor could not add it; Copy still works there.
     private async Task InsertSummary()
     {
         if (summary is not { Result: { } result } session || session.Inserting)
@@ -5931,7 +5932,7 @@ else
         }
         else
         {
-            session.Problem = $"Open {DesktopText.OneLine(session.Name)} to insert the summary.";
+            session.Problem = open ? SummaryNotInsertedText : $"Open {DesktopText.OneLine(session.Name)} to insert the summary.";
         }
     }
 

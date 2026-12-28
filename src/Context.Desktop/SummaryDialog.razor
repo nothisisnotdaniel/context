@@ -6,6 +6,9 @@
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="summary-title" tabindex="-1" @onkeydown="Key">
         <p id="summary-title" class="question">@($"Summary of {DesktopText.OneLine(Name)}")</p>
         <div class="ai-summary">
+            @* One element for both states, so a screen reader hears that the summary is there. *@
+            <p class="@(Summary is null ? "ai-summary-writing grey" : "ai-summary-ready visually-hidden")"
+               role="status">@(Summary is null ? WritingText : ReadyText)</p>
             @if (Summary?.Summary is { } summary)
             {
                 <div class="ai-summary-text" role="region" tabindex="0" aria-labelledby="summary-title">
@@ -21,10 +24,6 @@
                         </ul>
                     }
                 </div>
-            }
-            else
-            {
-                <p class="ai-summary-writing grey" role="status">@WritingText</p>
             }
             @if (Problem.Length > 0)
             {
@@ -44,6 +43,7 @@
 
 @code {
     public const string WritingText = "Claude is writing the summary…";
+    public const string ReadyText = "The summary is ready.";
 
     private ElementReference closeButton;
 
