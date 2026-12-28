@@ -1059,10 +1059,10 @@ input[type="checkbox"]:disabled {
 
 /* 1089: a todo's details: the whole text wrapped (a long one scrolls), its two labelled fields, and a name and value per
    line. --text is set again, as the right sidebar draws in --sidebar-text. In a short window the dialog scrolls, so its
-   buttons stay in reach (74px: 16px free above and below, and the padding and border). */
+   buttons stay in reach (32px: 16px free above and below). */
 .todo-dialog {
     color: var(--text);
-    max-height: calc(100vh - 74px);
+    max-height: calc(100vh - 32px);
     overflow-y: auto;
     width: min(480px, 90vw);
 }

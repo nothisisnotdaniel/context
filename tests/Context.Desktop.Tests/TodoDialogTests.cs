@@ -105,7 +105,7 @@ public sealed class TodoDialogTests : IDisposable
         IRenderedComponent<TodoDialog> cut = Render(new TodoDetails(Item(done: new DateTime(2026, 10, 3, 12, 5, 0, DateTimeKind.Utc))));
 
         Assert.Empty(cut.FindAll("input"));
-        Assert.Equal(["Due", "Time", "Repeat", "Meeting", "Created", "Done"], Labels(cut));
+        Assert.Equal(["Due date", "Time", "Repeat", "Meeting", "Created", "Done"], Labels(cut));
         Assert.Equal("2026-10-29", Detail(cut, "due"));
         Assert.Equal("2026-10-03 13:05", Detail(cut, "done"));
         Assert.Equal(["Close"], Buttons(cut));
@@ -129,7 +129,7 @@ public sealed class TodoDialogTests : IDisposable
 
         Assert.Equal("call Anna", cut.Find(".todo-dialog-text").TextContent);
         Assert.Empty(cut.FindAll("input"));
-        Assert.Equal(["Due", "Note"], Labels(cut));
+        Assert.Equal(["Due date", "Note"], Labels(cut));
         Assert.Equal(dated ? "2026-10-29" : "None", Detail(cut, "due"));
         Assert.Equal("Projects/Big plan", Detail(cut, "note"));
         Assert.Equal(["Show in note", "Close"], Buttons(cut));

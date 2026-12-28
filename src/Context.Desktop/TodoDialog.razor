@@ -31,7 +31,7 @@
             {
                 @if (!Editable)
                 {
-                    <dt>Due</dt>
+                    <dt>Due date</dt>
                     <dd class="detail-due">@Date(todo.Due)</dd>
                 }
                 <dt>Time</dt>
@@ -50,7 +50,7 @@
             }
             else if (Details.Note is { } noteTodo)
             {
-                <dt>Due</dt>
+                <dt>Due date</dt>
                 <dd class="detail-due">@(noteTodo.Due is { } noteDue ? Date(noteDue) : NoneText)</dd>
                 <dt>Note</dt>
                 <dd class="detail-note">@DesktopText.NoteName(noteTodo.Note)</dd>

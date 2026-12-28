@@ -96,7 +96,8 @@ public sealed class EditTodoActionsTests : IDisposable
 
         Assert.Equal((ActionKind.Refused, ActionReason.Changed), (result.Kind, result.Reason));
         Assert.Equal(
-            "This todo was changed or removed elsewhere. Nothing was saved. Open it again to see it as it is now.", result.Text);
+            "This todo was changed or removed elsewhere. Nothing was saved. "
+            + "Copy what you typed, then close. The list shows what is there now.", result.Text);
         Assert.Equal(bytes, File.ReadAllBytes(TodosPath));
     }
 

@@ -339,7 +339,8 @@ internal sealed class DesktopActions
     public const string TodosUndoFailedText = "Can't write todos.json. Nothing was undone.";
     public const string FailedText = "Can't make that change.";
     public const string EmptyTodoText = "Write the todo first.";
-    public const string TodoEditChangedText = "This todo was changed or removed elsewhere. Nothing was saved. Open it again to see it as it is now.";
+    public const string TodoEditChangedText = "This todo was changed or removed elsewhere. Nothing was saved. "
+        + "Copy what you typed, then close. The list shows what is there now.";
     public const string TodoDueInvalidText = "Pick a valid due date. Nothing was saved.";
     public const string NoMeetingTodosText = "This appointment can't hold todos.";
     public const string MeetingTodosChangedText = "The todo list changed. Nothing was moved.";
