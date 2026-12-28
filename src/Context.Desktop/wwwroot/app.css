@@ -3068,6 +3068,13 @@ ul.search-pop-hits .line {
     min-width: 0;
 }
 
+/* 1073: an overdue row says so in words before its date, in the accent, like the todo list's .todo-meta label. */
+.person-panel .overdue-label {
+    color: var(--accent-strong);
+    flex: none;
+    font-weight: 600;
+}
+
 /* A long title never squeezes the location away: it keeps at least a few characters. */
 .person-appointment .location {
     flex: 0 1 auto;

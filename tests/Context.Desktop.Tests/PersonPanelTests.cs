@@ -932,6 +932,121 @@ public sealed class PersonPanelTests : IDisposable
         Assert.Equal(before, Files());
     }
 
+    // 1073 AC-1, AC-2, AC-3, AC-6: in Waiting for, only the row dated before today says Overdue before its date.
+    [Fact]
+    public async Task Overdue_Waiting_OnlyRowBeforeToday()
+    {
+        AddYesterdayTodayTomorrow("waiting: @[Anna] ");
+
+        IRenderedComponent<PersonPanel> cut = await RenderSections("Waiting for");
+
+        Assert.Equal(["2026-10-28|late", "2026-10-29|now", "2026-10-30|next"], TodoRows(cut, "waiting-todos"));
+        AssertOnlyFirstRowOverdue(cut, "waiting-todos", 3);
+    }
+
+    // 1073 AC-1, AC-2, AC-3, AC-6: the same in Open todos.
+    [Fact]
+    public async Task Overdue_OpenTodos_OnlyRowBeforeToday()
+    {
+        AddYesterdayTodayTomorrow("@[Anna] ");
+
+        IRenderedComponent<PersonPanel> cut = await RenderSections("Open todos");
+
+        Assert.Equal(
+            ["2026-10-28|@[Anna] late", "2026-10-29|@[Anna] now", "2026-10-30|@[Anna] next"],
+            TodoRows(cut, "open-todos"));
+        AssertOnlyFirstRowOverdue(cut, "open-todos", 3);
+    }
+
+    // 1073 AC-1, AC-2, AC-3, AC-6: the same in Todos in notes, where an undated row has no mark either.
+    [Fact]
+    public async Task Overdue_NoteTodos_OnlyRowBeforeToday()
+    {
+        data.WriteNote(
+            "Meet",
+            "- GLATER undated @[Anna]\n- GLATER next @[Anna] due:2026-10-30\n- GLATER now @[Anna] due:2026-10-29\n"
+                + "- GLATER late @[Anna] due:2026-10-28\n");
+
+        IRenderedComponent<PersonPanel> cut = await RenderSections("Mentioned in", "Todos in notes");
+
+        Assert.Equal(
+            [
+                "2026-10-28|late @[Anna]|Meet",
+                "2026-10-29|now @[Anna]|Meet",
+                "2026-10-30|next @[Anna]|Meet",
+                "|undated @[Anna]|Meet",
+            ],
+            NoteTodoRows(cut));
+        AssertOnlyFirstRowOverdue(cut, "note-todos", 4);
+    }
+
+    // 1073 AC-4: a done todo never says Overdue, though its due and done dates are before today.
+    [Fact]
+    public async Task Overdue_DoneTodo_NoMark()
+    {
+        data.AddTodo("Thank @[Anna]", DesktopFixture.Today.AddDays(-4));
+        await data.RefreshAsync();
+        CompleteTodo("Thank @[Anna]", 26);
+
+        IRenderedComponent<PersonPanel> cut = await RenderSections("Done todos");
+
+        Assert.Equal(["2026-10-26|Thank @[Anna]"], TodoRows(cut, "done-todos"));
+        Assert.Empty(cut.FindAll(".overdue-label"));
+    }
+
+    // 1073 AC-5: a row due today gets the mark when the day changes while the page is open.
+    [Fact]
+    public async Task Overdue_DayChanges_RowGetsMark()
+    {
+        data.AddTodo("Ask @[Anna]", DesktopFixture.Today);
+        IRenderedComponent<PersonPanel> cut = await RenderSections("Open todos");
+        Assert.Empty(cut.FindAll(".overdue-label"));
+
+        data.Day = DesktopFixture.Today.AddDays(1);
+        await data.State!.Refresh();
+
+        cut.WaitForAssertion(() => AssertOnlyFirstRowOverdue(cut, "open-todos", 1), Wait);
+        Assert.Equal(["2026-10-29|Ask @[Anna]"], TodoRows(cut, "open-todos"));
+    }
+
+    // 1073: three todos due tomorrow, yesterday and today, added out of due order.
+    private void AddYesterdayTodayTomorrow(string start)
+    {
+        data.AddTodo(start + "next", DesktopFixture.Today.AddDays(1));
+        data.AddTodo(start + "late", DesktopFixture.Today.AddDays(-1));
+        data.AddTodo(start + "now", DesktopFixture.Today);
+    }
+
+    // 1073: Anna's page once it has loaded and shows exactly these sections.
+    private async Task<IRenderedComponent<PersonPanel>> RenderSections(params string[] headings)
+    {
+        await data.RefreshAsync();
+        IRenderedComponent<PersonPanel> cut = Render("Anna");
+        cut.WaitForAssertion(
+            () =>
+            {
+                Assert.DoesNotContain("Loading…", cut.Markup, StringComparison.Ordinal);
+                Assert.Equal(headings, cut.FindAll("h2").Select(h => h.TextContent).ToArray());
+            },
+            Wait);
+        return cut;
+    }
+
+    // 1073: the list's first row has one label, plain text for screen readers with a space between it and the date;
+    // the other rows have none.
+    private static void AssertOnlyFirstRowOverdue(IRenderedComponent<PersonPanel> cut, string list, int count)
+    {
+        IElement[] rows = cut.FindAll($"ul.{list} > li").ToArray();
+        Assert.Equal(count, rows.Length);
+        IElement label = Assert.Single(rows[0].QuerySelectorAll(".overdue-label"));
+        Assert.Equal("Overdue", label.TextContent);
+        Assert.Equal(["class"], label.Attributes.Select(a => a.Name).ToArray());
+        Assert.True(label.NextElementSibling!.ClassList.Contains("date"));
+        Assert.True(label.NextElementSibling.ClassList.Contains("grey"));
+        Assert.Matches(@"^\s*Overdue\s+\d{4}-\d{2}-\d{2}", rows[0].TextContent);
+        Assert.All(rows.Skip(1), r => Assert.Empty(r.QuerySelectorAll(".overdue-label")));
+    }
+
     private const string SurnamePage = "people/Schmidt, Anna";
 
     private void WriteSurnamePage()
