@@ -24,10 +24,12 @@
    OnKeyBindingsChanged (docs/key-bindings.md). Job 992: Azure DevOps (after Repository folders) turns the work item
    status on or off, stores the one URL and keeps the token in the key store: typed into a password field with no
    value that is built anew after a save, never rendered back (DesktopState.DevOpsSettings shows only whether one is
-   stored), loaded on its own like Context Pro. Job 1079: Backup (after Graphs) writes the open graph as one ZIP into a
-   remembered folder outside it (DesktopState.BackupSetting); BackupGuard lets Main save the open notes first. Job 1088:
-   Restore from backup in the same section checks a chosen ZIP for a chosen empty folder, asks in RestoreDialog, then
-   restores it there as a new graph; the open graph stays open. *@
+   stored), loaded on its own like Context Pro. Job 1087: AI (after Azure DevOps) turns AI on for this graph, picks its
+   model, keeps the Claude API key in the key store by the token's rules and sends a test request, which
+   AiRequestDialog asks about first (docs/ai.md). Job 1079: Backup (after Graphs) writes the open
+   graph as one ZIP into a remembered folder outside it (DesktopState.BackupSetting); BackupGuard lets Main save the
+   open notes first. Job 1088: Restore from backup in the same section checks a chosen ZIP for a chosen empty folder,
+   asks in RestoreDialog, then restores it there as a new graph; the open graph stays open. *@
 
 <section class="page settings-panel" aria-label="Settings">
     <div class="panel-bar">
@@ -427,6 +429,55 @@
         <ConfirmDialog Question="@DevOpsRemoveQuestion" ConfirmLabel="Remove" Busy="busy"
                        OnConfirm="RemoveDevOpsTokenConfirmed" OnCancel="CancelDialog" />
     }
+    <h3>AI</h3>
+    @if (aiSetting is not { } aiShown)
+    {
+        <p class="ai-setting-state grey">Loading…</p>
+    }
+    else
+    {
+        bool aiNoStore = aiShown.Key == AiKeyState.NoKeyStore;
+        @if (aiShown.SettingsUnreadable)
+        {
+            <p class="ai-setting-state red">Can't read settings.json.</p>
+        }
+        <label class="ai-line" @key="@("ai-enabled-" + aiKey)">
+            <input type="checkbox" class="ai-enabled" checked="@(aiShown.Enabled && !aiNoStore)" disabled="@(busy || aiNoStore)"
+                   @onchange="ToggleAi" />
+            @AiLabel
+        </label>
+        <p class="ai-hint grey">@AiHintText</p>
+        <p id="ai-model-label" class="ai-model-label">Model for this graph</p>
+        <div class="ai-model-choice" role="group" aria-labelledby="ai-model-label">
+            @foreach (AiModel option in AiModels.All)
+            {
+                <button type="button" class="ai-model" aria-pressed="@(option == aiShown.Model ? "true" : "false")"
+                        disabled="@busy" @onclick="() => ChooseAiModel(option)">@option.Name</button>
+            }
+        </div>
+        <p class="ai-key-state @(aiShown.Key is AiKeyState.Stored or AiKeyState.None ? "grey" : "red")">@AiKeyStateText(aiShown.Key)</p>
+        <div class="ai-key-entry">
+            <input type="password" class="ai-key" @key="@("ai-key-" + aiKeyFieldKey)" maxlength="@(AiKeyNames.MaxLength + 1)"
+                   autocomplete="off" spellcheck="false" disabled="@(busy || aiNoStore)" aria-label="Claude API key"
+                   placeholder="Claude API key" @oninput="AiKeyTyped" @onkeydown="e => SubmitAiKey(e)" />
+            <button type="button" class="ai-key-save" disabled="@(busy || aiNoStore)" @onclick="() => SubmitAiKey(null)">Save key</button>
+            @if (aiShown.Key is AiKeyState.Stored or AiKeyState.Unreadable)
+            {
+                <button type="button" class="ai-key-remove" disabled="@busy" @onclick="AskRemoveAiKey">Remove key</button>
+            }
+        </div>
+        <button type="button" class="ai-test" disabled="@(busy || aiNoStore || aiPreparing || aiSending)" @onclick="AskAiTest">Send test request</button>
+        <p class="ai-waiting grey" role="status">@(aiSending ? AiWaitingText : string.Empty)</p>
+    }
+    @if (removingAiKey)
+    {
+        <ConfirmDialog Question="@AiRemoveQuestion" ConfirmLabel="Remove" Busy="busy"
+                       OnConfirm="RemoveAiKeyConfirmed" OnCancel="CancelDialog" />
+    }
+    @if (aiAsked is not null)
+    {
+        <AiRequestDialog Request="aiAsked" OnConfirm="AiTestConfirmed" OnCancel="CancelDialog" />
+    }
     <h3>Graphs</h3>
     @if (graphList is null)
     {
@@ -679,6 +730,22 @@
     public const string DevOpsTokenOtherUrlText = "The stored token was saved for another URL. Save it again for this URL.";
     public const string DevOpsRemoveQuestion = "Remove the Azure DevOps token?";
 
+    // Job 1087: the AI section.
+    public const string AiLabel = "Use AI in this graph";
+    public const string AiHintText =
+        "Requests go to Claude, a service of Anthropic, and cost money on your account there. "
+        + "Before each request, Context shows its exact text and asks you.";
+    public const string AiKeyStoredText = "A Claude API key is stored. All graphs use it.";
+    public const string AiNoKeyStoredText = "No Claude API key is stored.";
+    public const string AiRemoveQuestion = "Remove the Claude API key? No graph can use AI without it.";
+    public const string AiWaitingText = "Waiting for Claude…";
+    public const string AiTestFeature = "Test request";
+    public const string AiTestRequestText = "Reply with the word OK.";
+    public const string AiTestDoneText = "The test request worked. Claude answered.";
+
+    // A model's thinking counts too, so a one-word reply needs more than a few tokens.
+    private const int AiTestReplyTokens = 1024;
+
     // Job 688: the Key bindings section.
     public const string PressKeysText = "Press keys…";
     public const string ResetAllText = "Reset all to defaults";
@@ -819,6 +886,19 @@
     private bool removingDevOpsToken;
     private long devOpsResultId;
 
+    // Job 1087: the AI section (null while loading), the typed key (kept and dropped like the token), and the test
+    // request: being prepared, asked about, or on its way.
+    private AiSettingView? aiSetting;
+    private int aiRequest;
+    private int aiKey;
+    private string typedAiKey = string.Empty;
+    private int aiKeyFieldKey;
+    private bool removingAiKey;
+    private bool aiPreparing;
+    private AskedAiRequest? aiAsked;
+    private bool aiSending;
+    private long aiResultId;
+
     // Job 688: the key bindings as saved (null while loading), the action whose key is being recorded and the red line.
     private KeyBindingMap? keyBindings;
     private KeyAction? recordingKey;
@@ -911,6 +991,7 @@
     protected override void OnDisposing()
     {
         typedDevOpsToken = string.Empty;
+        typedAiKey = string.Empty;
         typed = string.Empty;
         if (updates is not null)
         {
@@ -939,9 +1020,11 @@
     protected override Task OnInitializedAsync()
     {
         // Not awaited here, so the other sections show while a Keychain prompt holds the licence read (or, job 992,
-        // the Azure DevOps token's).
+        // the Azure DevOps token's, or, job 1087, the Claude API key's).
         _ = LoadPro();
         _ = LoadDevOpsSetting();
+        _ = LoadAiSetting();
+        _ = FollowAiTest();
         return Load();
     }
 
@@ -977,6 +1060,7 @@
         await Load();
         await LoadPro();
         await LoadDevOpsSetting();
+        await LoadAiSetting();
         StateHasChanged();
     }
 
@@ -1129,6 +1213,238 @@
         devOpsResultId = Bar.Update(devOpsResultId, DesktopText.OneLine(result.Text), result.Kind != ActionKind.Done ? "red"
             : result.Reason == ActionReason.Unchanged ? "grey" : "accent");
         await LoadDevOpsSetting();
+    }
+
+    // Job 1087: only the newest request's result is shown; the read changes nothing and never throws.
+    private async Task LoadAiSetting()
+    {
+        int mine = ++aiRequest;
+        AiSettingView now = await State.AiSettings();
+        if (mine == aiRequest && !Disposed)
+        {
+            aiSetting = now;
+            StateHasChanged();
+        }
+    }
+
+    // A test request sent before Settings was closed and opened again: waits for its end like the panel that sent it,
+    // which also shows how it ended.
+    private async Task FollowAiTest()
+    {
+        if (State.AiTest is not { IsCompleted: false } running)
+        {
+            return;
+        }
+
+        aiSending = true;
+        await running;
+        aiSending = false;
+        if (!Disposed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    private static string AiKeyStateText(AiKeyState key) => key switch
+    {
+        AiKeyState.Stored => AiKeyStoredText,
+        AiKeyState.NoKeyStore => DesktopText.AiNoKeyStoreText,
+        AiKeyState.Unreadable => DesktopText.AiKeyUnreadableText,
+        _ => AiNoKeyStoredText,
+    };
+
+    // The AI checkbox: stores the new value, then shows what is stored (the old value when the save failed).
+    private async Task ToggleAi(ChangeEventArgs e)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        bool on = e.Value is bool value ? value : string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetAi(on);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        aiKey++;
+        await AiDone(result);
+    }
+
+    private async Task ChooseAiModel(AiModel model)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SetAiModel(model);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        await AiDone(result);
+    }
+
+    private void AiKeyTyped(ChangeEventArgs e)
+    {
+        typedAiKey = e.Value?.ToString() ?? string.Empty;
+        ShowAiResult(string.Empty, string.Empty);
+    }
+
+    // Enter in the key field or Save key. The typed key is dropped and the field rebuilt once it is stored.
+    private async Task SubmitAiKey(KeyboardEventArgs? pressed)
+    {
+        if ((pressed is not null && pressed.Key != "Enter") || busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.SaveAiKey(typedAiKey);
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (result.Kind == ActionKind.Done)
+        {
+            typedAiKey = string.Empty;
+            aiKeyFieldKey++;
+        }
+
+        await AiDone(result);
+    }
+
+    private void AskRemoveAiKey()
+    {
+        if (!busy)
+        {
+            ShowAiResult(string.Empty, string.Empty);
+            removingAiKey = true;
+        }
+    }
+
+    private async Task RemoveAiKeyConfirmed(Confirmation confirmed)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        ActionResult result;
+        try
+        {
+            result = await Actions.RemoveAiKey(confirmed);
+        }
+        finally
+        {
+            busy = false;
+            removingAiKey = false;
+        }
+
+        await AiDone(result);
+    }
+
+    // Send test request: prepares the request and asks about it, or shows why it can't be sent. Sends nothing.
+    private async Task AskAiTest()
+    {
+        if (busy || aiPreparing || aiSending || aiAsked is not null)
+        {
+            return;
+        }
+
+        ShowAiResult(string.Empty, string.Empty);
+        aiPreparing = true;
+        AiPrepared prepared;
+        try
+        {
+            prepared = await State.PrepareAi(AiRequest.WithoutNotes(AiTestFeature, AiTestRequestText, AiTestReplyTokens));
+        }
+        finally
+        {
+            aiPreparing = false;
+        }
+
+        if (Disposed)
+        {
+            return;
+        }
+
+        if (prepared.Refusal is { } refusal)
+        {
+            ShowAiResult(DesktopText.AiRefusalText(refusal), "red");
+            return;
+        }
+
+        aiAsked = prepared.Preview is { } preview ? new AskedAiRequest(preview) : null;
+    }
+
+    // The dialog's Send. The panel stays usable while the request runs (it doesn't set busy). The result goes
+    // to the window's status bar, so it shows also when Settings was closed meanwhile.
+    private async Task AiTestConfirmed(Confirmation confirmed)
+    {
+        if (aiAsked is not { } asked || aiSending)
+        {
+            return;
+        }
+
+        aiAsked = null;
+        aiSending = true;
+        TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        State.AiTest = ended.Task;
+        AiResult result;
+        try
+        {
+            result = await Actions.SendAiRequest(confirmed, asked.Preview);
+        }
+        finally
+        {
+            aiSending = false;
+            ended.SetResult();
+        }
+
+        if (result.Refusal is { } refusal)
+        {
+            ShowAiResult(DesktopText.AiRefusalText(refusal), "red");
+        }
+        else if (result.Reply?.Failure is { } failure)
+        {
+            ShowAiResult(DesktopText.AiFailureText(failure), "red");
+        }
+        else
+        {
+            ShowAiResult(AiTestDoneText, "accent");
+        }
+    }
+
+    private async Task AiDone(ActionResult result)
+    {
+        ShowAiResult(result.Text, result.Kind != ActionKind.Done ? "red"
+            : result.Reason == ActionReason.Unchanged ? "grey" : "accent");
+        await LoadAiSetting();
+    }
+
+    private void ShowAiResult(string text, string css)
+    {
+        aiResultId = Bar.Update(aiResultId, DesktopText.OneLine(text), css);
     }
 
     // Only the newest request's result is shown; the read changes nothing and never throws.
@@ -2573,6 +2889,8 @@
             removing = false;
             removingPro = false;
             removingDevOpsToken = false;
+            removingAiKey = false;
+            aiAsked = null;
             deletingTheme = null;
             headingsQuestion = null;
             headingNotes = [];
@@ -2608,6 +2926,7 @@
         typed = string.Empty;
         typedKey = string.Empty;
         typedDevOpsToken = string.Empty;
+        typedAiKey = string.Empty;
         return OnClose.InvokeAsync();
     }
 

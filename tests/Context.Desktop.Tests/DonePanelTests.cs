@@ -116,7 +116,7 @@ public sealed class DonePanelTests : IDisposable
         IRenderedComponent<Main> cut = await OpenDoneLog();
         cut.WaitForAssertion(() => Assert.Equal("Nothing done yet.", cut.Find(".done-panel p[role=status]").TextContent), Wait);
 
-        ActionResult result = await data.Actions!.CompleteTodo(data.State!.Snapshot!.Todos[0], new Confirmation());
+        ActionResult result = await data.Actions!.CompleteTodo(data.State!.Snapshot!.Todos[0]);
 
         Assert.Equal(ActionKind.Done, result.Kind);
         cut.WaitForAssertion(() => Assert.Equal("Send report", cut.Find(".done-panel li.done-entry .text").TextContent), Wait);

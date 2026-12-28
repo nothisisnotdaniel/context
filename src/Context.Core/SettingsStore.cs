@@ -329,7 +329,8 @@ internal sealed record BackupSetting
 /// <c>&lt;root&gt;/settings.json</c>: <c>{"savedSearches":[{"name":"…","query":"…"}]</c>, <c>"outlook":{"enabled":true|false}</c>, <c>"mailDigest":{"enabled":true|false}</c>, <c>"paste":{"fetchTitles":true|false}</c>, <c>"calls":{"notify":true|false}</c>,
 /// <c>"onThisDay":{"banner":"off"|"daily"|"always","lastShown":"yyyy-MM-dd"}</c> and
 /// <c>"boards":[{"tag":"…","columns":["…"]}]</c> (read only, see <see cref="ReadBoards"/>); job 992 adds
-/// <c>"devOps":{"enabled":true|false,"url":"…"}</c> (<see cref="ReadDevOps"/>, never the token); job 1062 adds
+/// <c>"devOps":{"enabled":true|false,"url":"…"}</c> (<see cref="ReadDevOps"/>, never the token); job 1087 adds
+/// <c>"ai":{"enabled":true|false,"model":"…"}</c> (<see cref="ReadAi"/>, never the key); job 1062 adds
 /// <c>"changelog":{"lastSeen":"X.Y.Z"}</c> (<see cref="ReadChangelogSeen"/>); job 1079 adds
 /// <c>"backup":{"folder":"…","last":"yyyy-MM-ddTHH:mm:ssZ"}</c> (<see cref="ReadBackup"/>). Read through
 /// <see cref="BoundedFile"/>; written as UTF-8 without BOM through a temp file and a move, keeping every other property
@@ -375,6 +376,8 @@ internal sealed class SettingsStore
     private const string BannerKey = "banner";
     private const string LastShownKey = "lastShown";
     private const string DevOpsKey = "devOps";
+    private const string AiKey = "ai";
+    private const string ModelKey = "model";
     private const string UrlKey = "url";
     private const string ChangelogKey = "changelog";
     private const string LastSeenKey = "lastSeen";
@@ -560,6 +563,39 @@ internal sealed class SettingsStore
         SavedSearchesOf(document);
         (bool enabled, _) = DevOpsOf(document);
         document[DevOpsKey] = DevOpsSection(enabled, parsed.AbsoluteUri.TrimEnd('/'));
+        Write(document);
+    }
+
+    /// <summary>
+    /// The AI setting (job 1087): <c>ai</c> as <c>{"enabled":true|false,"model":"…"}</c>. Enabled only when
+    /// <c>enabled</c> is exactly <c>true</c>; a missing or unlisted model id gives <see cref="AiModels.Default"/>. A
+    /// missing file or section, or any other shape, gives off. The key is never part of it. Throws
+    /// <see cref="SettingsStoreException"/> only when the file itself can't be read or isn't a JSON object.
+    /// </summary>
+    public (bool Enabled, AiModel Model) ReadAi() => AiOf(ReadRoot());
+
+    /// <summary>
+    /// Writes <c>ai.enabled</c>, keeping the model and every other property. Throws like <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveAiEnabled(bool enabled)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        (_, AiModel model) = AiOf(document);
+        document[AiKey] = new JsonObject { [EnabledKey] = enabled, [ModelKey] = model.Id };
+        Write(document);
+    }
+
+    /// <summary>
+    /// Writes <c>ai.model</c>, keeping the enabled flag and every other property. Throws like
+    /// <see cref="SaveOutlook"/>.
+    /// </summary>
+    public void SaveAiModel(AiModel model)
+    {
+        JsonObject document = ReadRoot();
+        SavedSearchesOf(document);
+        (bool enabled, _) = AiOf(document);
+        document[AiKey] = new JsonObject { [EnabledKey] = enabled, [ModelKey] = model.Id };
         Write(document);
     }
 
@@ -1359,6 +1395,19 @@ internal sealed class SettingsStore
         }
 
         return section;
+    }
+
+    // The "ai" section: enabled only for exactly true, the model only when its id is a listed one.
+    private static (bool Enabled, AiModel Model) AiOf(JsonObject document)
+    {
+        if (!document.TryGetPropertyValue(AiKey, out JsonNode? node) || node is not JsonObject section)
+        {
+            return (false, AiModels.Default);
+        }
+
+        bool enabled = BoolOf(section, EnabledKey) ?? false;
+        string? id = section.TryGetPropertyValue(ModelKey, out JsonNode? modelNode) ? StringOf(modelNode) : null;
+        return (enabled, AiModels.Find(id) ?? AiModels.Default);
     }
 
     // The stored value of "outlook", or null when it is missing or anything other than exactly {"enabled":<bool>}.

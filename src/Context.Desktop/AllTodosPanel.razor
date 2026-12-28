@@ -1,7 +1,7 @@
 @inherits StateComponent
 @* The Todos page (job 331): every open global todo (todos.json todos, meeting-tied ones included, and - GLATER /
    - GNOW lines in notes; never a note's own - LATER, - NOW or - [>] checkboxes) in NoteTodos.Merge order, grouped by
-   due date, each with where it comes from, and a checkbox that marks it done after the same question TodoPanel asks.
+   due date, each with where it comes from, and a checkbox that marks it done at once like TodoPanel's.
    It reads only the snapshot, so it reloads whenever the state changes. *@
 
 <section class="page all-todos-panel" aria-label="Todos">
@@ -16,7 +16,7 @@
     else
     {
         IReadOnlyList<TodoEntry> entries = NoteTodos.Merge(snapshot.Todos, snapshot.NoteTodos);
-        bool busy = asking is not null || askingNote is not null || running;
+        bool busy = running;
         @if (snapshot.TodosUnreadable)
         {
             <p class="red">Can't read todos.json</p>
@@ -25,6 +25,22 @@
         {
             <p class="red note-todos-unreadable">Can't read the note todos.</p>
         }
+        @* The checkbox of a row and its tick (written here, so the handlers are bound in the markup). *@
+        RenderFragment<TodoEntry> box = entry =>
+            @<text>
+                @if (entry.Stored is { } todo)
+                {
+                    <input type="checkbox" class="done" @key="(todo.Id, tickGeneration)" checked="@(ticking?.Id == todo.Id)"
+                           disabled="@busy" @onchange="() => Complete(todo)" />
+                    <span class="tick" aria-hidden="true"></span>
+                }
+                else if (entry.Note is { } noteTodo)
+                {
+                    <input type="checkbox" class="done" @key="(noteTodo.Note, noteTodo.Line, tickGeneration)" checked="@(tickingNote == noteTodo)"
+                           disabled="@busy" @onchange="() => CompleteNote(noteTodo)" />
+                    <span class="tick" aria-hidden="true"></span>
+                }
+            </text>;
         @if (entries.Count == 0)
         {
             @if (!snapshot.TodosUnreadable && !snapshot.NoteTodosUnreadable)
@@ -41,22 +57,12 @@
                     <ul class="all-todos-list">
                         @foreach (TodoEntry entry in rows)
                         {
-                            @Row(entry, snapshot, busy)
+                            @Row(entry, snapshot, box)
                         }
                     </ul>
                 </section>
             }
         }
-    }
-    @if (asking is { } todoAsked)
-    {
-        <ConfirmDialog Question="@($"Mark this todo done? {todoAsked.Text}")" ConfirmLabel="Mark done"
-                       Busy="running" OnConfirm="CompleteAsked" OnCancel="CloseDialog" />
-    }
-    else if (askingNote is { } noteAsked)
-    {
-        <ConfirmDialog Question="@($"Mark this todo done? {noteAsked.Text}")" ConfirmLabel="Mark done"
-                       Busy="running" OnConfirm="CompleteNoteAsked" OnCancel="CloseDialog" />
     }
 </section>
 
@@ -76,9 +82,19 @@
     [Parameter]
     public EventCallback OnClose { get; set; }
 
-    private TodoItem? asking;
-    private NoteTodo? askingNote;
+    /// <summary>
+    /// Called after a tick ended (job 1077): the ticked row is gone or its box was drawn again, so the focus needs a
+    /// place.
+    /// </summary>
+    [Parameter]
+    public EventCallback OnTicked { get; set; }
+
     private bool running;
+
+    // The todo whose tick is running, and a number bumped after a refused tick, so every box is drawn again unticked.
+    private TodoItem? ticking;
+    private NoteTodo? tickingNote;
+    private int tickGeneration;
 
     // The merged rows split into Overdue, Today, Upcoming and No due date; Merge sorts by date with undated note todos
     // last, so each group is one run of rows. A group without rows is left out.
@@ -101,81 +117,65 @@
     private static int GroupOf(DateOnly? due, DateOnly today) =>
         due is not { } day ? 3 : day < today ? 0 : day == today ? 1 : 2;
 
-    private void Ask(TodoItem todo)
+    // One click ticks a stored todo (job 1077); the status bar offers Undo. A refused tick draws the box again,
+    // unticked.
+    private async Task Complete(TodoItem todo)
     {
-        if (!running)
+        if (running)
         {
-            asking = todo;
-        }
-    }
-
-    private void AskNote(NoteTodo todo)
-    {
-        if (!running)
-        {
-            askingNote = todo;
-        }
-    }
-
-    private void CloseDialog()
-    {
-        if (!running)
-        {
-            asking = null;
-            askingNote = null;
-        }
-    }
-
-    private async Task CompleteAsked(Confirmation confirmed)
-    {
-        if (asking is not { } todoAsked || running)
-        {
+            tickGeneration++;
             return;
         }
 
         running = true;
+        ticking = todo;
         try
         {
-            ShowDone(await Actions.CompleteTodo(todoAsked, confirmed));
+            ShowDone(await Actions.CompleteTodo(todo));
         }
         finally
         {
             running = false;
-            asking = null;
+            ticking = null;
         }
+
+        await OnTicked.InvokeAsync();
     }
 
-    private async Task CompleteNoteAsked(Confirmation confirmed)
+    // The same for a todo inside a note.
+    private async Task CompleteNote(NoteTodo todo)
     {
-        if (askingNote is not { } todoAsked || running)
+        if (running)
         {
+            tickGeneration++;
             return;
         }
 
         running = true;
+        tickingNote = todo;
         try
         {
-            ShowDone(await Actions.CompleteNoteTodo(todoAsked, confirmed));
+            ShowDone(await Actions.CompleteNoteTodo(todo));
         }
         finally
         {
             running = false;
-            askingNote = null;
+            tickingNote = null;
         }
+
+        await OnTicked.InvokeAsync();
     }
 
     // One row: the checkbox, then two lines (job 590): the text, and a grey line with Overdue, the date, time, repeat,
     // the tied meeting or the note it comes from.
-    private RenderFragment Row(TodoEntry entry, DesktopSnapshot snapshot, bool busy) => __builder =>
+    private RenderFragment Row(TodoEntry entry, DesktopSnapshot snapshot, RenderFragment<TodoEntry> box) => __builder =>
     {
         @if (entry.Stored is { } todo)
         {
             string text = DesktopText.OneLine(todo.Text);
             <li class="todo">
                 <label class="todo-line">
-                    <input type="checkbox" class="done" checked="@(asking?.Id == todo.Id)"
-                           disabled="@busy" @onchange="() => Ask(todo)" />
-                    <span class="tick" aria-hidden="true"></span>
+                    @box(entry)
                     <span class="todo-body">
                         @TodoText(text)
                         @* A code block drops the whitespace around it, so the spaces between the parts are written out. *@
@@ -219,9 +219,7 @@
             string noteName = DesktopText.OneLine(noteTodo.Note);
             <li class="todo note-todo">
                 <label class="todo-line">
-                    <input type="checkbox" class="done" checked="@(askingNote == noteTodo)"
-                           disabled="@busy" @onchange="() => AskNote(noteTodo)" />
-                    <span class="tick" aria-hidden="true"></span>
+                    @box(entry)
                     <span class="todo-body">
                         @TodoText(text)
                         @(" ")
@@ -281,7 +279,10 @@
     // Job 455: the tick's result goes to the status bar, worded as in the todo list.
     private void ShowDone(ActionResult result)
     {
-        (string text, string css) = TodoPanel.DoneLine(result);
-        Bar.Show(text, css);
+        TodoPanel.ShowDone(Bar, result);
+        if (result.Kind != ActionKind.Done)
+        {
+            tickGeneration++;
+        }
     }
 }

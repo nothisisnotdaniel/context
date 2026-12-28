@@ -29,11 +29,14 @@ public sealed class DesktopSourceTests
     // MarkOnThisDayShown (components reach the first only as Actions.SaveOnThisDayBanner(, which is let through).
     // 1062: SettingsStore.MarkChangelogSeen (ChangelogNotes.Ensure is matched by Ensure).
     // 1070: MeetingHeadings.ChangeHeadings. 1079: GraphBackup.WriteBackup, SettingsStore.SaveBackupFolder and
-    // SaveBackupTime. 1088: GraphRestore.RestoreBackup, SettingsStore.RemoveFolderPaths and PrivateFile.CloseFolder.
+    // SaveBackupTime. 1085: NoteHistory.ProtectVersion and UnprotectVersion (components reach DesktopActions' own two
+    // only as Actions.ProtectVersion( and Actions.UnprotectVersion(, which are let through).
+    // 1077: TodoStore.Reopen, NoteTodos.Reopen and DoneLog.RemoveLastLine.
+    // 1088: GraphRestore.RestoreBackup, SettingsStore.RemoveFolderPaths and PrivateFile.CloseFolder.
     private static readonly Regex Writes = new(
-        @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
+        @"(?:(?<!\bActions)|(?!\.\s*(?:RestoreVersion|ProtectVersion|UnprotectVersion|SaveOnThisDayBanner)\s*\())\.\s*(Create|Save|SaveIfUnchanged|Add|Complete|Set|Clear|Delete|Rename|ClearCache"
         + @"|Seal|AddRecipient|DeleteSensitive|CreateMachineKey|StoreRecoveryPublicKey|Capture|CreateChild|Move|Ensure|CreateWithText"
-        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|RestoreBackup|RemoveFolderPaths|CloseFolder)\s*\(",
+        + @"|CloseDay|RefreshStandup|MoveTodos|MoveDue|SaveSavedSearches|Keep|RemoveHistory|RestoreVersion|MoveWithNote|RemoveUnlinked|DeleteUnused|MarkNotified|Tie|SetActive|SetPriority|Snooze|SaveOutlook|SaveMailDigest|SaveFlaggedMail|SaveScreenshotFolder|RemoveScreenshotFolder|ImportGraph|SaveOnThisDayBanner|MarkOnThisDayShown|MarkChangelogSeen|ChangeHeadings|WriteBackup|SaveBackupFolder|SaveBackupTime|Reopen|RemoveLastLine|ProtectVersion|UnprotectVersion|RestoreBackup|RemoveFolderPaths|CloseFolder)\s*\(",
         RegexOptions.CultureInvariant);
 
     // 136: the real key stores and the real file dialog, spelled in pieces: no test file may hold their names (see
@@ -795,13 +798,14 @@ public sealed class DesktopSourceTests
         const int SectionFoldRing = 1; // Job 696: the notes sidebar's section fold buttons.
         const int HandoverRing = 1; // Job 998: the Vacation handover… button and its form's buttons.
         const int OnThisDayRing = 1; // Job 1005: the On this day banner's and page's buttons.
+        const int AiRequestRing = 1; // Job 1087: the scrolled note names and text of an AI request.
         string root = RepoFiles.Root();
         string css = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "app.css"));
         string editorCss = File.ReadAllText(Path.Combine(root, RepoFiles.DesktopFolder, "wwwroot", "editor", "editor.css"));
 
         Assert.Equal(
             RingsInAppCssBefore211 + CalendarDayRing + SidebarDayPickerRings + DecisionPickerAndCopyRings + SidebarResizeRings
-                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing + HandoverRing
+                + ColourFieldRing + LogoToggleRing + LogseqPreviewRing + SearchPillRing + SectionFoldRing + HandoverRing + AiRequestRing
                 + OnThisDayRing,
             System.Text.RegularExpressions.Regex.Matches(css, @"outline: 2px solid var\(--accent-strong\)").Count);
         Assert.Contains(
@@ -1989,6 +1993,9 @@ public sealed class DesktopSourceTests
     [InlineData("settings.SaveMailDigest(on)")]
     [InlineData("todos.Tie(id, link)")]
     [InlineData("todos.SetActive(id, true)")]
+    [InlineData("todos.Reopen(done, wasActive, next)")]
+    [InlineData("NoteTodos.Reopen(notes, todo)")]
+    [InlineData("DoneLog.RemoveLastLine(notes, line)")]
     [InlineData("todos.SetPriority(id, null)")]
     [InlineData("history.Keep(note.Path, bytes)")]
     [InlineData("state.HistoryStore.Keep(found.Path, current, found.Name)")]
@@ -2004,6 +2011,8 @@ public sealed class DesktopSourceTests
     [InlineData("GraphRestore.RestoreBackup(check, name, graphs, options)")]
     [InlineData("settings.RemoveFolderPaths()")]
     [InlineData("PrivateFile.CloseFolder(folder)")]
+    [InlineData("state.HistoryStore.ProtectVersion(note, id, name, out changed)")]
+    [InlineData("history.UnprotectVersion(note, id, out changed)")]
     public void Writes_Pattern_CatchesCalls(string call)
     {
         Assert.Matches(Writes, call);
@@ -2015,6 +2024,8 @@ public sealed class DesktopSourceTests
     [InlineData("GraphRestore.Check(zip, folder, graphs, options)")]
     [InlineData("dialog.OpenRestoreFolder()")]
     [InlineData("Actions.RestoreVersion(name, version.Id, request.Note, confirmed)")]
+    [InlineData("Actions.ProtectVersion(StoredTarget(name), version.Id, version.VersionName)")]
+    [InlineData("Actions.UnprotectVersion(StoredTarget(name), id)")]
     [InlineData("Actions.MarkSensitive(name, confirmed)")]
     [InlineData("Actions.TriageSnooze(item, until)")]
     [InlineData("Actions.TieTodo(todo.Id, next)")]
@@ -2031,7 +2042,7 @@ public sealed class DesktopSourceTests
     [InlineData("todos.List()")]
     [InlineData("Directory.CreateDirectory(root)")]
     [InlineData("builder.Services.AddSingleton(actions)")]
-    [InlineData("Actions.CompleteTodo(n, todo, confirmed)")]
+    [InlineData("Actions.CompleteTodo(todo)")]
     [InlineData("Actions.SaveNote(request.Note, request.Text)")]
     [InlineData("Actions.AddTodo(newText, due)")]
     [InlineData("notes.ReadForEdit(found)")]
@@ -3804,6 +3815,47 @@ public sealed class DesktopSourceTests
         Assert.DoesNotMatch(@"HttpMethod\.(Post|Put|Patch|Delete)|PostAsync|PutAsync|PatchAsync|DeleteAsync", lookup);
         Assert.Single(Regex.Matches(lookup, "/_apis/"));
         Assert.Contains("\"/_apis/wit/workitems/\"", lookup, StringComparison.Ordinal);
+    }
+
+    // 1087 AC-17: one file names Anthropic's package, one file sends through the layer and writes the AI key and setting,
+    // and the command line and its MCP server name neither. Program.cs gives the layer its own key store item, its own
+    // guarded handler, the 2-minute timeout and the AI log.
+    [Fact]
+    public void Ai_OneClientFile_SendsAndWritesOnlyInDesktopActions()
+    {
+        string root = RepoFiles.Root();
+        List<string> sources = Directory.GetDirectories(Path.Combine(root, "src"))
+            .SelectMany(d => RepoFiles.Sources(root, Path.GetRelativePath(root, d), ".cs", ".razor"))
+            .ToList();
+        string[] Naming(string pattern) =>
+            sources.Where(f => Regex.IsMatch(Read(root, f), pattern)).Order(StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(["src/Context.Core/ClaudeClient.cs"], Naming(@"\busing (static )?(\w+ = )?Anthropic\b|\bAnthropic\.\w|\bAnthropicClient\b"));
+        Assert.Equal(["src/Context.Core/AiRequests.cs"], Naming(@"\bnew ClaudeClient\("));
+        Assert.Equal(["src/Context.Desktop/Program.cs"], Naming(@"\bnew AiRequests\("));
+        Assert.Equal(["src/Context.Desktop/DesktopActions.cs"], Naming(@"\.SaveAi(Enabled|Model)\("));
+        Assert.Equal(
+            ["src/Context.Desktop/DesktopActions.cs"],
+            Naming(@"\.SendAsync\(").Where(f => f.StartsWith("src/Context.Desktop/", StringComparison.Ordinal)));
+        Assert.Single(Regex.Matches(Read(root, "src/Context.Desktop/DesktopActions.cs"), @"\.SendAsync\("));
+        Assert.Equal(
+            ["src/Context.Desktop/DesktopActions.cs"],
+            Naming(@"\b(store|ClaudeKey|claudeKey)\??\.(Write|Delete)\("));
+        Assert.DoesNotMatch(@"\bkey\.(Write|Delete|WriteRefusal)\b", Read(root, "src/Context.Core/AiRequests.cs"));
+        Assert.DoesNotContain(
+            Naming(@"\b(AiRequests?|AiPreview|ClaudeClient|AiKeyNames|ReadAi)\b"),
+            f => f.StartsWith("src/Context/", StringComparison.Ordinal));
+
+        string program = Read(root, ProgramFile);
+        Assert.Contains(
+            "ILicenceStore claudeKey = LicenceStore(AiKeyNames.MacService, AiKeyNames.WindowsTarget);", program, StringComparison.Ordinal);
+        Assert.Contains("using SocketsHttpHandler aiHttp = ClaudeClient.CreateHandler();", program, StringComparison.Ordinal);
+        Assert.Contains("AiLog aiLog = new AiLog(appFolder, () => DateTime.UtcNow);", program, StringComparison.Ordinal);
+        Assert.Contains(
+            "notes, new SettingsStore(folder), claudeKey, aiHttp, TimeSpan.FromMinutes(2), aiLog.Write),",
+            program,
+            StringComparison.Ordinal);
+        Assert.Contains("ClaudeKey = claudeKey,", program, StringComparison.Ordinal);
     }
 
     private static string Read(string root, string file) =>

@@ -643,7 +643,7 @@ internal sealed class NoteStore
                 histories[entry.Note.Path] = confirmedHistories?[entry.Note.Path] ?? NoteHistory.ListVersions(entry.Note.Path, edit, Extension);
                 foreach (NoteVersion version in histories[entry.Note.Path])
                 {
-                    _ = edit.ReadOriginal(Path.Combine(folder, NoteHistory.FileName(version.Id, null)), NoteHistory.MaxVersionBytes, entry.Note.Path);
+                    _ = edit.ReadOriginal(Path.Combine(folder, NoteHistory.FileName(version)), NoteHistory.MaxVersionBytes, entry.Note.Path);
                 }
                 folders.Add(folder);
                 folders.Add(Path.GetDirectoryName(folder)!);
@@ -1045,7 +1045,7 @@ internal sealed class NoteStore
             IReadOnlyList<NoteVersion> kept = NoteHistory.BoundedPlainVersions(opened.Path, edit);
             foreach (NoteVersion version in kept)
             {
-                _ = edit.Read(Path.Combine(NoteHistory.FolderFor(opened.Path), NoteHistory.FileName(version.Id, null)), NoteHistory.MaxVersionBytes);
+                _ = edit.Read(Path.Combine(NoteHistory.FolderFor(opened.Path), NoteHistory.FileName(version)), NoteHistory.MaxVersionBytes);
             }
             edit.AfterRetirement(() => RequireVersions(opened.Path, kept, edit));
             BeforeEditPublish?.Invoke();
@@ -2152,7 +2152,7 @@ internal sealed class NoteStore
         IReadOnlyList<NoteVersion> versions = NoteHistory.BoundedPlainVersions(path, edit);
         foreach (NoteVersion version in versions)
         {
-            string kept = Path.Combine(NoteHistory.FolderFor(path), NoteHistory.FileName(version.Id, null));
+            string kept = Path.Combine(NoteHistory.FolderFor(path), NoteHistory.FileName(version));
             NoteAttachments.ObserveLinkedFiles(path, edit.ReadOriginal(kept, NoteHistory.MaxVersionBytes, path), edit, original: true);
         }
         edit.OnRollback(() =>
@@ -2189,7 +2189,7 @@ internal sealed class NoteStore
                 IReadOnlyList<NoteVersion> versions = preserve ? PreservePage(path, edit) : NoteHistory.BoundedPlainVersions(path, edit);
                 foreach (NoteVersion version in versions)
                 {
-                    tree.Add((relative, version.Id));
+                    tree.Add((relative, NoteHistory.FileName(version)));
                 }
                 if (child is not null)
                 {
@@ -2282,7 +2282,7 @@ internal sealed class NoteStore
             }
             foreach (NoteVersion version in versions)
             {
-                _ = edit.Read(Path.Combine(from, NoteHistory.FileName(version.Id, null)), NoteHistory.MaxVersionBytes);
+                _ = edit.Read(Path.Combine(from, NoteHistory.FileName(version)), NoteHistory.MaxVersionBytes);
             }
             edit.BeforeCommit(() =>
             {
@@ -2300,7 +2300,7 @@ internal sealed class NoteStore
             edit.EnsureFolder(to);
             foreach (NoteVersion version in versions)
             {
-                string leaf = NoteHistory.FileName(version.Id, null);
+                string leaf = NoteHistory.FileName(version);
                 edit.WriteNew(Path.Combine(to, leaf), edit.Read(Path.Combine(from, leaf), NoteHistory.MaxVersionBytes));
             }
         }
@@ -2346,13 +2346,23 @@ internal sealed class NoteStore
     private static void RetirePlainVersions(string path, IReadOnlyList<NoteVersion> versions, NoteFileEdit edit)
     {
         string folder = NoteHistory.FolderFor(path);
+        // A second file with the id of a retired version was never listed; it stays behind, as any unknown file does.
+        HashSet<NoteVersion> unlisted = [.. NoteHistory.UnlistedPlainVersions(path, edit)];
         foreach (NoteVersion version in versions)
         {
             edit.Reserve(NoteHistory.ReservationPath(folder, version.Id));
-            edit.Discard(Path.Combine(folder, NoteHistory.FileName(version.Id, null)));
+            edit.Discard(Path.Combine(folder, NoteHistory.FileName(version)));
         }
-        RequireVersions(path, [], edit);
-        edit.AfterRetirement(() => RequireVersions(path, [], edit));
+        RequireRetired();
+        edit.AfterRetirement(RequireRetired);
+
+        void RequireRetired()
+        {
+            if (!NoteHistory.ListVersions(path, edit, Extension).All(unlisted.Contains))
+            {
+                throw new NoteHistoryException();
+            }
+        }
     }
 
     private static void RequireVersions(string path, IReadOnlyList<NoteVersion> expected, NoteFileEdit edit)

@@ -34,6 +34,7 @@ internal sealed class DesktopFixture : IDisposable
         Bunit = new BunitContext();
         Guard = new CloseGuard(Close);
         Graphs = new GraphRegistry(Root);
+        StatusBar = new StatusBar(UndoPause);
     }
 
     /// <summary>
@@ -48,6 +49,7 @@ internal sealed class DesktopFixture : IDisposable
         Bunit = new BunitContext();
         Guard = new CloseGuard(Close);
         Graphs = new GraphRegistry(Root);
+        StatusBar = new StatusBar(UndoPause);
     }
 
     /// <summary>The data folder; it does not exist until something is written.</summary>
@@ -432,7 +434,10 @@ internal sealed class DesktopFixture : IDisposable
     public CommandBarContext CommandBar { get; } = new CommandBarContext();
 
     /// <summary>The window's status bar (job 455), registered with the state; every feedback message lands here.</summary>
-    public StatusBar StatusBar { get; } = new StatusBar();
+    public StatusBar StatusBar { get; }
+
+    /// <summary>The status bar's Undo pause (job 1077); it ends only on <see cref="FakeUndoPause.Elapse"/>.</summary>
+    public FakeUndoPause UndoPause { get; } = new();
 
     /// <summary>
     /// The state's and actions' todo store's wait between two tries to take the writers' lock (job 657); the real
@@ -460,6 +465,15 @@ internal sealed class DesktopFixture : IDisposable
 
     /// <summary>The state's Azure DevOps lookup over <see cref="DevOpsHttp"/> and <see cref="UtcNow"/>, or null.</summary>
     public DevOpsLookup? DevOps { get; private set; }
+
+    /// <summary>
+    /// The handler of the state's AI requests (job 1087), no network by default: every request fails to connect. Set it
+    /// before <see cref="CreateState"/>.
+    /// </summary>
+    public HttpMessageHandler AiHttp { get; set; } = FakeHttpHandler.Throw();
+
+    /// <summary>The Claude API key's store (job 1087); in memory, supported, empty.</summary>
+    public FakeLicenceStore ClaudeKey { get; } = new FakeLicenceStore();
 
     /// <summary>The name of the graph the window opened (job 666); set it before <see cref="CreateState"/>.</summary>
     public string ActiveGraph { get; set; } = GraphRegistry.DefaultName;
@@ -505,6 +519,9 @@ internal sealed class DesktopFixture : IDisposable
             ActiveGraph = ActiveGraph,
             DevOps = devOps,
             DevOpsToken = DevOpsToken,
+            Ai = new AiRequests(
+                Notes, new SettingsStore(Root), ClaudeKey, AiHttp, TimeSpan.FromMinutes(2), new AiLog(Root, () => UtcNow).Write),
+            ClaudeKey = ClaudeKey,
         };
         Actions = new DesktopActions(
             Notes, Todos, State, Launcher, link, feed, () => LocalNow, new CalendarStore(Root, Zone),

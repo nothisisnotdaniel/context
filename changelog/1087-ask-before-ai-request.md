@@ -1,0 +1,1 @@
+Context can now send a test request to Claude, Anthropic's AI. AI is off until you turn it on for a graph in Settings and save an API key, and Context shows you the exact text and asks before every request.

@@ -7,7 +7,7 @@ public sealed class StatusBarTests
     [Fact]
     public void NewBar_IsEmpty()
     {
-        StatusBar bar = new();
+        StatusBar bar = new(new FakeUndoPause());
 
         Assert.Equal(string.Empty, bar.Text);
         Assert.Equal(string.Empty, bar.Css);
@@ -19,7 +19,7 @@ public sealed class StatusBarTests
     [Fact]
     public void Show_ReplacesTheShownMessage()
     {
-        StatusBar bar = new();
+        StatusBar bar = new(new FakeUndoPause());
         int changes = 0;
         bar.Changed += () => changes++;
 
@@ -36,7 +36,7 @@ public sealed class StatusBarTests
     [Fact]
     public void Show_MakesTheTextOneLine()
     {
-        StatusBar bar = new();
+        StatusBar bar = new(new FakeUndoPause());
 
         bar.Show("Can't save:\r\nthe disk\tis full", "red");
 
@@ -48,7 +48,7 @@ public sealed class StatusBarTests
     [Fact]
     public void ShowRecovery_KeepsThePathsUntilTheNextMessage()
     {
-        StatusBar bar = new();
+        StatusBar bar = new(new FakeUndoPause());
 
         long id = bar.ShowRecovery("History left:\nat two places", "red", ["a.md", "b.md"]);
 
@@ -68,7 +68,7 @@ public sealed class StatusBarTests
     [Fact]
     public void Clear_WithCurrentId_EmptiesTheBar()
     {
-        StatusBar bar = new();
+        StatusBar bar = new(new FakeUndoPause());
         long id = bar.Show("Saved.", "accent");
 
         bar.Clear(id);
@@ -81,7 +81,7 @@ public sealed class StatusBarTests
     [Fact]
     public void Clear_WithStaleId_KeepsTheNewerMessage()
     {
-        StatusBar bar = new();
+        StatusBar bar = new(new FakeUndoPause());
         long older = bar.Show("Added: milk", "accent");
         bar.Show("Can't move the note.", "red");
 
@@ -96,7 +96,7 @@ public sealed class StatusBarTests
     [Fact]
     public void Update_WithEmptyText_ClearsOnlyItsOwnMessage()
     {
-        StatusBar bar = new();
+        StatusBar bar = new(new FakeUndoPause());
         long mine = bar.Update(0, "Saved.", "accent");
         long other = bar.Show("Copied x.", "grey");
 
@@ -111,7 +111,7 @@ public sealed class StatusBarTests
     [Fact]
     public void Show_Lines_KeepsEachLineWithItsClass()
     {
-        StatusBar bar = new();
+        StatusBar bar = new(new FakeUndoPause());
 
         bar.Show([("Attached a.png", "accent"), ("Can't attach\nb.exe", "red")]);
 
@@ -123,7 +123,7 @@ public sealed class StatusBarTests
     [Fact]
     public void Restore_OnlyWhileTheMessageIsShown()
     {
-        StatusBar bar = new();
+        StatusBar bar = new(new FakeUndoPause());
         bar.Show("Saved.", "accent");
         StatusBar.Message before = bar.Current;
         long saving = bar.Show("Saving…", "grey");
@@ -142,11 +142,90 @@ public sealed class StatusBarTests
     [Fact]
     public void Show_WithThrowingListener_StillShows()
     {
-        StatusBar bar = new();
+        StatusBar bar = new(new FakeUndoPause());
         bar.Changed += () => throw new InvalidOperationException("listener");
 
         bar.Show("Saved.", "accent");
 
         Assert.Equal("Saved.", bar.Text);
     }
+
+    private static DoneUndo Undo(string text) =>
+        DoneUndo.ForStored(new TodoItem(Guid.NewGuid(), text, new DateOnly(2026, 10, 29), DateTime.UnixEpoch), false, null, null);
+
+    // Ends one pause and waits until the bar raised the change it makes.
+    private static async Task Elapse(StatusBar bar, FakeUndoPause pause, int index)
+    {
+        TaskCompletionSource changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged() => changed.TrySetResult();
+        bar.Changed += OnChanged;
+        pause.Elapse(index);
+        await changed.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        bar.Changed -= OnChanged;
+    }
+
+    // 1077 AC-10: another message leaves the offer; its pause ends it and leaves the message.
+    [Fact]
+    public async Task Offer_OutlivesOtherMessages_UntilItsPauseEnds()
+    {
+        FakeUndoPause pause = new();
+        StatusBar bar = new(pause);
+
+        bar.ShowDone("Done: a", "accent", Undo("a\nb"));
+        Assert.Equal(bar.Current.Id, bar.Offer!.Id);
+        Assert.Equal(DesktopText.OneLine("a\nb"), bar.Offer.Text);
+        bar.Show("Saved.", "accent");
+        Assert.NotNull(bar.Offer);
+        Assert.NotEqual(bar.Current.Id, bar.Offer.Id);
+
+        await Elapse(bar, pause, 0);
+
+        Assert.Null(bar.Offer);
+        Assert.Equal("Saved.", bar.Text);
+    }
+
+    // 1077 AC-10: a newer Done replaces the offer, and the older pause doesn't end the newer one.
+    [Fact]
+    public async Task Offer_NewerReplaces_OlderPauseEndsNothing()
+    {
+        FakeUndoPause pause = new();
+        StatusBar bar = new(pause);
+        bar.ShowDone("Done: a", "accent", Undo("a"));
+        long first = bar.Offer!.Id;
+        bar.ShowDone("Done: b", "accent", Undo("b"));
+
+        bar.EndOffer(first);
+        Assert.Equal("b", bar.Offer!.Text);
+        pause.Elapse(0);
+        await Elapse(bar, pause, 1);
+
+        Assert.Null(bar.Offer);
+        Assert.Equal("Done: b", bar.Text);
+    }
+
+    // 1077 AC-12: an undo's result ends its offer and is held until its own pause ends; a newer message isn't held.
+    [Fact]
+    public async Task ShowUndone_HoldsItsMessageForItsOwnPause()
+    {
+        FakeUndoPause pause = new();
+        StatusBar bar = new(pause);
+        bar.ShowDone("Done: a", "accent", Undo("a"));
+
+        bar.ShowUndone(bar.Offer!.Id, "Reopened: a", "accent");
+
+        Assert.Null(bar.Offer);
+        Assert.True(bar.Shown.Held);
+        Assert.Equal(2, pause.Started);
+        await Elapse(bar, pause, 1);
+        Assert.False(bar.Shown.Held);
+        Assert.Equal("Reopened: a", bar.Text);
+
+        bar.ShowUndone(0, "Reopened: b", "accent");
+        bar.Show("Saved.", "accent");
+        Assert.False(bar.Shown.Held);
+    }
+
+    // 1077 AC-1: the real pause is ten seconds.
+    [Fact]
+    public void UndoPause_IsTenSeconds() => Assert.Equal(TimeSpan.FromSeconds(10), UndoPause.Pause);
 }

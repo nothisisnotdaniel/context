@@ -109,7 +109,7 @@ internal sealed partial class JournalDirectory
                     histories[page.Path] = versions;
                     foreach (NoteVersion version in versions)
                     {
-                        CaptureFile(Path.Combine(NoteHistory.FolderFor(page.Path), NoteHistory.FileName(version.Id, null)), NoteHistory.MaxVersionBytes);
+                        CaptureFile(Path.Combine(NoteHistory.FolderFor(page.Path), NoteHistory.FileName(version)), NoteHistory.MaxVersionBytes);
                     }
                 }
                 observed = new(edit.entries, StringComparer.Ordinal);
@@ -1036,17 +1036,30 @@ internal sealed partial class JournalDirectory
                     {
                         foreach (NoteFileEntry entry in listed.Where(e => !e.Directory && OwnedRecord(e.Name, ".location")))
                         {
+                            string receipt = Path.Combine(key, entry.Name);
                             try
                             {
-                                if (CollectRetainedPublication(Path.Combine(key, entry.Name), readable))
+                                bool found;
+                                try
+                                {
+                                    found = CollectRetainedPublication(receipt, readable);
+                                }
+                                catch (FileNotFoundException)
+                                {
+                                    // The earlier publication is already gone.
+                                    found = false;
+                                }
+                                if (found)
                                 {
                                     clean = false;
                                     RecoveryFolder ??= VerifiedFolder(source.original);
                                 }
-                            }
-                            catch (FileNotFoundException)
-                            {
-                                // The earlier publication is already gone.
+                                else
+                                {
+                                    // The record leads nowhere, but its path can hold a version's name in readable form.
+                                    // A rename or move removes it too: afterwards the note has another prefix.
+                                    RemoveRecord(receipt);
+                                }
                             }
                             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
                             {
@@ -1093,6 +1106,19 @@ internal sealed partial class JournalDirectory
             bool OwnedRecord(string name, string suffix) => name.Length == prefix.Length + 32 + suffix.Length
                 && name.StartsWith(prefix, StringComparison.Ordinal) && name.EndsWith(suffix, StringComparison.Ordinal)
                 && Guid.TryParseExact(name.AsSpan(prefix.Length, 32), "N", out _);
+        }
+
+        // Removes a record this edit has read, only while it is still that file.
+        private void RemoveRecord(string receipt)
+        {
+            if (!entries.TryGetValue(receipt, out Observation? known))
+            {
+                return;
+            }
+            using SafeFileHandle root = OpenEntry(source.root, true);
+            RemoveOwned(root, Path.GetFileName(receipt), known);
+            entries.Remove(receipt);
+            ReleaseWitness(known.Identity.Id);
         }
 
         private static string VerifiedFolder(SafeFileHandle folder)
@@ -1357,8 +1383,15 @@ internal sealed partial class JournalDirectory
 
             bool HasSealedFallback(string path)
             {
-                string sealedPath = path == originalPath ? Path.ChangeExtension(path, NoteStore.SensitiveExtension)
-                    : Path.Combine(Key(NoteHistory.FolderFor(originalPath)), NoteHistory.FileName(Path.GetFileNameWithoutExtension(path), originalNote.Name));
+                // A sealed copy keeps the version's id and protection, not its name (NoteHistory.KeepSealedCopy).
+                NoteVersion? version = path == originalPath ? null : NoteHistory.VersionOf(Path.GetFileName(path));
+                if (path != originalPath && version is null)
+                {
+                    return false;
+                }
+                string sealedPath = version is null ? Path.ChangeExtension(path, NoteStore.SensitiveExtension)
+                    : Path.Combine(Key(NoteHistory.FolderFor(originalPath)), NoteHistory.FileName(
+                        new NoteVersion(version.Id, version.SavedUtc, 0, originalNote.Name, version.Protected)));
                 return reverse.FirstOrDefault(c => c.CreatedPath == sealedPath)?.Location?.Invoke() is not null;
             }
         }
