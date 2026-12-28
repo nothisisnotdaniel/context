@@ -77,7 +77,7 @@
             </ul>
         </section>
     }
-    <MeetingTodosPanel Day="Day" Title="@Title" ShowSeries="true" />
+    <MeetingTodosPanel Day="Day" Title="@Title" ShowSeries="true" OnTicked="OnTicked" />
     <h3 id="appointment-notes-heading">Notes</h3>
     @if (view is null)
     {
@@ -193,6 +193,10 @@
     /// </summary>
     [Parameter]
     public EventCallback<string> OnCreated { get; set; }
+
+    /// <summary>Called after a tick in the meeting's todos ended (<see cref="MeetingTodosPanel.OnTicked"/>).</summary>
+    [Parameter]
+    public EventCallback OnTicked { get; set; }
 
     [Parameter]
     public EventCallback OnClose { get; set; }

@@ -1547,6 +1547,23 @@ internal sealed class DesktopState
     });
 
     /// <summary>
+    /// The backup folder and the time of the last backup (job 1079), off the calling thread. Never throws: an
+    /// unreadable <c>settings.json</c> or <c>backup</c> value is <see cref="BackupView.Unreadable"/>.
+    /// </summary>
+    public Task<BackupView> BackupSetting() => Task.Run(() =>
+    {
+        try
+        {
+            BackupSetting? stored = new SettingsStore(notes.Root).ReadBackup();
+            return new BackupView(stored?.Folder, stored?.LastUtc, unreadable: false);
+        }
+        catch (Exception)
+        {
+            return new BackupView(null, null, unreadable: true);
+        }
+    });
+
+    /// <summary>
     /// Whether a pasted link's page may be downloaded for its title (<c>"paste":{"fetchTitles":true}</c>), off the
     /// calling thread. Never throws: a missing or unreadable <c>settings.json</c> reads as off.
     /// </summary>
@@ -2262,6 +2279,18 @@ internal sealed class DesktopState
             {
                 closedSources.RemoveRange(MaxClosedSources, closedSources.Count - MaxClosedSources);
             }
+        }
+    }
+
+    /// <summary>
+    /// Forgets <paramref name="source"/> again (job 1077): its Done was undone and its log line removed, so an equal
+    /// line written later never opens that note.
+    /// </summary>
+    public void ForgetClosedNote(ClosedNoteSource source)
+    {
+        lock (closedGate)
+        {
+            closedSources.Remove(source);
         }
     }
 

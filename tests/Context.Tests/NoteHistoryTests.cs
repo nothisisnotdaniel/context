@@ -231,7 +231,7 @@ public sealed class NoteHistoryTests : IDisposable
         NoteInfo note = store.Create("Plan");
         NoteHistory history = History();
         history.Keep(note.Path, "a"u8.ToArray());
-        history.KeepSealedCopy(note.Path, "20261029T080000000Z", "Plan", [1]);
+        history.KeepSealedCopy(note.Path, Plain("20261029T080000000Z"), "Plan", [1]);
 
         history.RemoveHistory(note.Path, ".md");
         Assert.Equal(["20261029T080000000Z~Plan.ctxs"], Directory.GetFiles(Path.Combine(root, ".history", "Plan")).Select(Path.GetFileName));
@@ -259,12 +259,12 @@ public sealed class NoteHistoryTests : IDisposable
     {
         NoteInfo note = store.Create("Plan");
 
-        string path = History().KeepSealedCopy(note.Path, "20261028T070000000Z-3", "Plan", [5]);
+        string path = History().KeepSealedCopy(note.Path, Plain("20261028T070000000Z-3"), "Plan", [5]);
 
         Assert.Equal(Path.Combine(root, ".history", "Plan", "20261028T070000000Z-3~Plan.ctxs"), path);
-        Assert.Throws<NoteHistoryException>(() => History().KeepSealedCopy(note.Path, "20261028T070000000Z-3", "Plan", [6]));
+        Assert.Throws<NoteHistoryException>(() => History().KeepSealedCopy(note.Path, Plain("20261028T070000000Z-3"), "Plan", [6]));
         Assert.Equal([5], File.ReadAllBytes(path));
-        Assert.Throws<ArgumentException>(() => History().KeepSealedCopy(note.Path, "yesterday", "Plan", [6]));
+        Assert.Throws<ArgumentException>(() => History().KeepSealedCopy(note.Path, Plain("yesterday"), "Plan", [6]));
     }
 
     // 972 AC-6: on macOS a note path in the other Unicode form from the root passes the inside guard and writes a
@@ -346,6 +346,285 @@ public sealed class NoteHistoryTests : IDisposable
 
         Assert.Throws<NoteHistoryException>(() => History().KeptWithin(note.Path, TimeSpan.FromMinutes(5)));
     }
+
+    // 1085 AC-1: a protected version stays when more than 50 newer versions are kept.
+    [Fact]
+    public void Protect_SurvivesMoreThan50NewerVersions()
+    {
+        NoteInfo note = store.Create("Plan");
+        NoteHistory history = History();
+        string id = history.Keep(note.Path, "first"u8.ToArray())!;
+        Assert.Equal(VersionChange.Done, history.ProtectVersion(note, id, "Start", out _));
+
+        KeepMany(history, note, 55);
+
+        NoteVersion first = Assert.Single(history.Versions(note), v => v.Protected);
+        Assert.Equal((id, "Start"), (first.Id, first.Name));
+        Assert.True(history.TryRead(note, first.Id, out byte[]? bytes));
+        Assert.Equal("first"u8.ToArray(), bytes);
+        Assert.Equal(50, history.Versions(note).Count(v => !v.Protected));
+    }
+
+    // 1085 AC-2: protected versions don't count against the 50 versions.
+    [Fact]
+    public void Protect_DoesNotCountAgainstTheVersionLimit()
+    {
+        NoteInfo note = store.Create("Plan");
+        NoteHistory history = History();
+        KeepMany(history, note, 50);
+        foreach (NoteVersion version in history.Versions(note))
+        {
+            Assert.Equal(VersionChange.Done, history.ProtectVersion(note, version.Id, null, out _));
+        }
+
+        KeepMany(history, note, 50);
+
+        Assert.Equal((50, 50), Counts(history, note));
+    }
+
+    // 1085 AC-2: protected versions don't count against the 25 MB either; unprotected ones still do.
+    [Fact]
+    public void Protect_DoesNotCountAgainstTheByteLimit()
+    {
+        NoteInfo note = store.Create("Plan");
+        for (int i = 0; i < 4; i++)
+        {
+            WriteLarge($"2026102{i}T080000000Z!.md");
+        }
+        for (int i = 4; i < 7; i++)
+        {
+            WriteLarge($"2026102{i}T080000000Z.md");
+        }
+
+        History().Keep(note.Path, "small"u8.ToArray());
+        Assert.Equal((4, 4), Counts(History(), note));
+
+        now = now.AddMinutes(1);
+        History().Keep(note.Path, new byte[2 * 1024 * 1024]);
+        Assert.Equal((4, 4), Counts(History(), note));
+        Assert.DoesNotContain(History().Versions(note), v => v.Id == "20261024T080000000Z");
+    }
+
+    // 1085 AC-3: the 51st protection is refused and changes no file; after one protection is removed it works.
+    [Fact]
+    public void Protect_The51st_IsRefusedUntilOneIsRemoved()
+    {
+        NoteInfo note = store.Create("Plan");
+        NoteHistory history = History();
+        WriteProtected(50);
+        string id = history.Keep(note.Path, "one more"u8.ToArray())!;
+        string[] before = VersionNames();
+
+        Assert.Equal(VersionChange.LimitReached, history.ProtectVersion(note, id, null, out NoteVersion? changed));
+        Assert.Null(changed);
+        Assert.Equal(before, VersionNames());
+
+        Assert.Equal(VersionChange.Done, history.UnprotectVersion(note, "20260101T000000000Z", out changed));
+        Assert.False(changed!.Protected);
+        Assert.Equal(VersionChange.Done, history.ProtectVersion(note, id, null, out changed));
+        Assert.True(changed!.Protected);
+        Assert.Equal((50, 1), Counts(history, note));
+    }
+
+    // 1085 AC-7: removing a protection deletes nothing, even with 50 others; the next kept version applies the limit.
+    [Fact]
+    public void Unprotect_DeletesNothing_TheNextKeepPrunes()
+    {
+        NoteInfo note = store.Create("Plan");
+        NoteHistory history = History();
+        string old = history.Keep(note.Path, "old"u8.ToArray())!;
+        history.ProtectVersion(note, old, "Old", out _);
+        KeepMany(history, note, 50);
+
+        Assert.Equal(VersionChange.Done, history.UnprotectVersion(note, old, out _));
+        Assert.Equal((0, 51), Counts(history, note));
+        Assert.Contains(old + ".md", VersionNames());
+        Assert.Equal(51, NoteHistory.BoundedPlainVersions(note.Path, null).Count);
+
+        KeepMany(history, note, 1);
+        Assert.Equal((0, 50), Counts(history, note));
+        Assert.DoesNotContain(old + ".md", VersionNames());
+    }
+
+    // 1085 AC-8: a name comes back exactly, is encoded in the file name, and is trimmed; an empty one is none.
+    [Theory]
+    [InlineData("Before review? 50% <a/b>~", "Before review? 50% <a/b>~", "Before review%3F 50%25 %3Ca%2Fb%3E%7E")]
+    [InlineData("  Draft!  ", "Draft!", "Draft!")]
+    [InlineData("\\ : * \" |", "\\ : * \" |", "%5C %3A %2A %22 %7C")]
+    [InlineData("\U0001F600 Z\u00fcrich", "\U0001F600 Z\u00fcrich", "\U0001F600 Z\u00fcrich")]
+    [InlineData("../../x", "../../x", "..%2F..%2Fx")]
+    [InlineData("   ", null, "")]
+    [InlineData("", null, "")]
+    [InlineData(null, null, "")]
+    public void Protect_Name_ComesBackExactly(string? typed, string? kept, string encoded)
+    {
+        NoteInfo note = store.Create("Plan");
+        NoteHistory history = History();
+        string id = history.Keep(note.Path, "a"u8.ToArray())!;
+
+        Assert.Equal(VersionChange.Done, history.ProtectVersion(note, id, typed, out NoteVersion? changed));
+
+        Assert.Equal(changed, Assert.Single(history.Versions(note)));
+        Assert.Equal((true, kept), (changed!.Protected, changed.Name));
+        Assert.Equal([id + "!" + encoded + ".md"], VersionNames());
+    }
+
+    // 1085 AC-8: 60 characters are kept; 61, a line break, a control and an invisible character are refused, and
+    // nothing changes.
+    [Fact]
+    public void Protect_BadName_IsRefusedAndChangesNothing()
+    {
+        NoteInfo note = store.Create("Plan");
+        NoteHistory history = History();
+        string id = history.Keep(note.Path, "a"u8.ToArray())!;
+
+        foreach (string bad in new[] { new string('x', 61), "a\nb", "a\rb", "a\tb", "a\0b", "a\u200Bb", "a\u202Eb", "a\u2028b", "a\uD83Db" })
+        {
+            Assert.Equal(VersionChange.InvalidName, history.ProtectVersion(note, id, bad, out NoteVersion? changed));
+            Assert.Null(changed);
+            Assert.Equal([id + ".md"], VersionNames());
+        }
+
+        Assert.Equal(VersionChange.Done, history.ProtectVersion(note, id, new string('%', 60), out NoteVersion? longest));
+        Assert.Equal(longest, Assert.Single(history.Versions(note)));
+    }
+
+    // 1085 AC-8: a sealed version takes no name; protecting it needs none.
+    [Fact]
+    public void Protect_SealedVersion_TakesNoName()
+    {
+        File.WriteAllBytes(Path.Combine(root, "Plan.ctxs"), [1]);
+        NoteInfo note = Assert.Single(store.ListSensitive());
+        NoteHistory history = History();
+        string id = history.Keep(note.Path, [2], "Plan")!;
+
+        Assert.Equal(VersionChange.InvalidName, history.ProtectVersion(note, id, "Secret", out _));
+        Assert.Equal([id + "~Plan.ctxs"], VersionNames());
+
+        Assert.Equal(VersionChange.Done, history.ProtectVersion(note, id, " ", out NoteVersion? changed));
+        Assert.Equal([id + "!~Plan.ctxs"], VersionNames());
+        Assert.Equal(changed, Assert.Single(history.Versions(note)));
+        Assert.Equal(VersionChange.Done, history.UnprotectVersion(note, id, out _));
+        Assert.Equal([id + "~Plan.ctxs"], VersionNames());
+    }
+
+    // 1085 AC-6: a version that is gone, or already is what is asked for, changes nothing.
+    [Fact]
+    public void Protect_MissingOrUnchanged_ChangesNothing()
+    {
+        NoteInfo note = store.Create("Plan");
+        NoteHistory history = History();
+        string id = history.Keep(note.Path, "a"u8.ToArray())!;
+
+        Assert.Equal(VersionChange.Missing, history.ProtectVersion(note, "20200101T000000000Z", null, out _));
+        Assert.Equal(VersionChange.Missing, history.UnprotectVersion(note, id, out _));
+        Assert.Equal([id + ".md"], VersionNames());
+        history.ProtectVersion(note, id, "One", out _);
+        Assert.Equal(VersionChange.Missing, history.ProtectVersion(note, id, "Two", out _));
+        Assert.Equal([id + "!One.md"], VersionNames());
+    }
+
+    // 1085 AC-11: versions of an older Context are listed as unprotected, readable, and keep their file names.
+    [Fact]
+    public void Versions_OfAnOlderContext_StayAsTheyAre()
+    {
+        NoteInfo note = store.Create("Plan");
+        WriteFile("20261028T080000000Z.md", [1]);
+        WriteFile("20261028T090000000Z~Old title.ctxs", [2]);
+
+        NoteVersion plain = Assert.Single(History().Versions(note));
+        NoteVersion sealedVersion = Assert.Single(NoteHistory.ListVersions(note.Path, null, ".ctxs"));
+
+        Assert.Equal((false, null), (plain.Protected, plain.Name));
+        Assert.Equal((false, "Old title"), (sealedVersion.Protected, sealedVersion.SealedTitle));
+        Assert.True(History().TryRead(note, plain.Id, out byte[]? bytes));
+        Assert.Equal([1], bytes);
+        now = now.AddMinutes(1);
+        History().Keep(note.Path, [3]);
+        Assert.Contains("20261028T080000000Z.md", VersionNames());
+        Assert.Contains("20261028T090000000Z~Old title.ctxs", VersionNames());
+    }
+
+    // 1085: a file name that doesn't decode to a valid name and encode back to itself is no version.
+    [Theory]
+    [InlineData("20261028T080000000Z!%3f.md")]
+    [InlineData("20261028T080000000Z!%41.md")]
+    [InlineData("20261028T080000000Z!%.md")]
+    [InlineData("20261028T080000000Z!a%2.md")]
+    [InlineData("20261028T080000000Z!%0A.md")]
+    [InlineData("20261028T080000000Z! a.md")]
+    [InlineData("20261028T080000000Z!a~b.md")]
+    [InlineData("20261028T080000000Z!a\u200Bb.md")]
+    [InlineData("20261028T080000000Z!!~Plan.ctxs")]
+    [InlineData("20261028T080000000Z!Name~Plan.ctxs")]
+    [InlineData("!.md")]
+    [InlineData("!~Plan.ctxs")]
+    [InlineData("~Plan.ctxs")]
+    public void VersionOf_MalformedName_IsNoVersion(string name) => Assert.Null(NoteHistory.VersionOf(name));
+
+    // 1085: of two files with one id the protected one is listed, then the first by name; the other is left alone.
+    [Fact]
+    public void Versions_DuplicateId_ListsTheProtectedOne()
+    {
+        NoteInfo note = store.Create("Plan");
+        WriteFile("20261028T080000000Z.md", [1]);
+        WriteFile("20261028T080000000Z!B.md", [2]);
+        WriteFile("20261028T080000000Z!A.md", [3]);
+
+        NoteVersion listed = Assert.Single(History().Versions(note));
+        Assert.Equal("A", listed.Name);
+        Assert.True(History().TryRead(note, listed.Id, out byte[]? bytes));
+        Assert.Equal([3], bytes);
+
+        // The rename never replaces the other file.
+        Assert.Throws<NoteHistoryException>(() => History().UnprotectVersion(note, listed.Id, out _));
+        Assert.Equal(3, VersionNames().Length);
+        Assert.Equal([1], File.ReadAllBytes(Path.Combine(HistoryFolder, "20261028T080000000Z.md")));
+    }
+
+    private string HistoryFolder => Path.Combine(root, NoteHistory.FolderName, "Plan");
+
+    private string[] VersionNames() =>
+        Directory.GetFiles(HistoryFolder).Select(p => Path.GetFileName(p)).Order(StringComparer.Ordinal).ToArray();
+
+    private static (int Protected, int Others) Counts(NoteHistory history, NoteInfo note)
+    {
+        IReadOnlyList<NoteVersion> versions = history.Versions(note);
+        return (versions.Count(v => v.Protected), versions.Count(v => !v.Protected));
+    }
+
+    private void KeepMany(NoteHistory history, NoteInfo note, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            now = now.AddMinutes(1);
+            Assert.NotNull(history.Keep(note.Path, BitConverter.GetBytes(now.Ticks)));
+        }
+    }
+
+    private void WriteFile(string name, byte[] bytes)
+    {
+        Directory.CreateDirectory(HistoryFolder);
+        File.WriteAllBytes(Path.Combine(HistoryFolder, name), bytes);
+    }
+
+    private void WriteProtected(int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            WriteFile($"20260101T0000{i:00}000Z!.md", [(byte)i]);
+        }
+    }
+
+    // The largest version that is read (8 MB), without writing its bytes one by one.
+    private void WriteLarge(string name)
+    {
+        Directory.CreateDirectory(HistoryFolder);
+        using FileStream file = new FileStream(Path.Combine(HistoryFolder, name), FileMode.CreateNew);
+        file.SetLength(NoteHistory.MaxVersionBytes);
+    }
+
+    private static NoteVersion Plain(string id) => new NoteVersion(id, default, 0, null);
 
     private NoteHistory History() => new NoteHistory(store, () => now);
 
@@ -470,7 +749,7 @@ public sealed class NoteHistoryTests : IDisposable
     public void Delete_RemoveHistory_RemovesFormerSealedVersions()
     {
         NoteInfo plain = store.Create("Plan");
-        string sealedVersion = Path.Combine(NoteHistory.FolderFor(plain.Path), NoteHistory.FileName("20261028T090000000Z", "Plan"));
+        string sealedVersion = Path.Combine(NoteHistory.FolderFor(plain.Path), NoteHistory.FileName(new NoteVersion("20261028T090000000Z", default, 0, "Plan")));
         Directory.CreateDirectory(Path.GetDirectoryName(sealedVersion)!);
         File.WriteAllBytes(sealedVersion, [8]);
         string plainVersion = WritePlainVersion("Plan", "20261028T100000000Z");
@@ -672,7 +951,7 @@ public sealed class NoteHistoryTests : IDisposable
 
     private string WritePlainVersion(string stem, string id)
     {
-        string path = Path.Combine(root, NoteHistory.FolderName, stem, NoteHistory.FileName(id, null));
+        string path = Path.Combine(root, NoteHistory.FolderName, stem, NoteHistory.FileName(Plain(id)));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, [9]);
         return path;

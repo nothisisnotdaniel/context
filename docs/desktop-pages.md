@@ -161,7 +161,8 @@ folder red `Choose the graph's folder first.`), then the grey hint `p.graph-hint
 and no one else may open it (on macOS and Linux: chmod 700).`. Each result is a status line (accent when done, red with the fixed
 refusal text otherwise); a done add empties the field and the chosen folder. `Remove` calls `UnregisterGraph` (`Removed
 graph <name>. Its folder was not touched.`). `Switch and close` calls `SwitchGraph` (`Context opens graph <name> next
-time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. *Sensitive notes* shows `DesktopState.SensitiveKey()`
+time.`) and then `CloseGuard.Close()`, which saves unsaved edits first. *Backup* (job 1079, after *Graphs*) writes the open
+graph as one ZIP into a chosen folder, see [backup.md](backup.md). *Sensitive notes* shows `DesktopState.SensitiveKey()`
 (`SensitiveKeyView`: `Unsupported`, `NotSetUp`, `Unreadable` or `Shown` with `KeyDetails`): rows `Name`,
 `Thumbprint` (whole, selectable) and `Expires` (`yyyy-MM-dd` in UTC or `Does not expire`); it never calls
 `Agree` and creates no key. Both reads run off the UI thread and never throw.
@@ -230,9 +231,9 @@ todos, tied ones included, and `- GLATER`/`- GNOW` note lines; never `- LATER`/`
 in their date group). Rows are built like `TodoPanel`'s (checkbox, `span.date` class, time, repeat, text with mention
 buttons to `OnPerson`); a note todo has `button.todo-note` (`OnOpen`, Main's `RequestOpen`), a tied todo
 `button.todo-meeting` (`OnMeeting((Title, Day))`, Main's `OpenAppointment`) plus grey `Meeting cancelled or moved` for
-an id in `MeetingHints`. Ticking asks the same `Mark this todo done?` dialog and shows the same status-bar texts as
-`TodoPanel`; grey `No open todos. Add one in the todo list or type - GLATER in a note.` only when both lists are empty and
-readable, red `Can't read todos.json` / `Can't read the note todos.` otherwise. The sidebar `TodoPanel` stays as it is.
+an id in `MeetingHints`. Ticking works as in `TodoPanel`, with the same status-bar texts and Undo; grey
+`No open todos. Add one in the todo list or type - GLATER in a note.` only when both lists are empty and readable,
+red `Can't read todos.json` / `Can't read the note todos.` otherwise. The sidebar `TodoPanel` stays as it is.
 Job 590: the rows are two lines as in `TodoPanel` (docs/desktop.md): the text, then the grey `span.todo-meta` with
 `Overdue`, date, time, repeat, `button.todo-meeting` and hint or `button.todo-note`. The group `h3`s, a meeting's
 `Todos` and the sidebar's `Waiting for` share one small grey label rule.

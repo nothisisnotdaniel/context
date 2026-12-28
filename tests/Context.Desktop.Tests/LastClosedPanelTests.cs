@@ -32,8 +32,7 @@ public sealed class LastClosedPanelTests : IDisposable
         Assert.Empty(cut.FindAll("section.last-closed"));
         int mounts = js.Calls("ContextEditor.mount").Count;
 
-        StaleClick.Fire(() => cut.Find("li.note-todo input[type=checkbox]"), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => cut.Find("li.note-todo input[type=checkbox]"), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         cut.WaitForAssertion(() => Assert.Equal(["call Anna"], RowTexts(cut)), Wait);
         IElement panel = cut.Find($"{Sidebar} > section.last-closed");
@@ -91,7 +90,7 @@ public sealed class LastClosedPanelTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
         NoteTodo todo = Assert.Single(data.State!.Snapshot!.NoteTodos);
-        Assert.Equal(ActionKind.Done, (await data.Actions!.CompleteNoteTodo(todo, new Confirmation())).Kind);
+        Assert.Equal(ActionKind.Done, (await data.Actions!.CompleteNoteTodo(todo)).Kind);
         cut.WaitForAssertion(() => Assert.Equal(["call Anna"], RowTexts(cut)), Wait);
         int mounts = js.Calls("ContextEditor.mount").Count;
 
@@ -109,7 +108,7 @@ public sealed class LastClosedPanelTests : IDisposable
         data.AddTodo("Send report", DesktopFixture.Today);
         EditorJs js = new EditorJs(data.Bunit);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        Assert.Equal(ActionKind.Done, (await data.Actions!.CompleteTodo(data.State!.Snapshot!.Todos[0], new Confirmation())).Kind);
+        Assert.Equal(ActionKind.Done, (await data.Actions!.CompleteTodo(data.State!.Snapshot!.Todos[0])).Kind);
         cut.WaitForAssertion(() => Assert.Equal(["Send report", "earlier"], RowTexts(cut)), Wait);
         Assert.Equal(
             ["Done log", "Done log"],
@@ -131,7 +130,7 @@ public sealed class LastClosedPanelTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Meeting");
         NoteTodo todo = Assert.Single(data.State!.Snapshot!.NoteTodos);
-        Assert.Equal(ActionKind.Done, (await data.Actions!.CompleteNoteTodo(todo, new Confirmation())).Kind);
+        Assert.Equal(ActionKind.Done, (await data.Actions!.CompleteNoteTodo(todo)).Kind);
         cut.WaitForAssertion(() => Assert.Equal(["call Anna"], RowTexts(cut)), Wait);
         cut.WaitForAssertion(() => Assert.True(cut.FindComponent<NoteEditor>().Instance.IsReady), Wait);
         await data.State.ReloadsSettled().WaitAsync(Wait);
@@ -158,7 +157,7 @@ public sealed class LastClosedPanelTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
         NoteTodo todo = Assert.Single(data.State!.Snapshot!.NoteTodos);
-        Assert.Equal(ActionKind.Done, (await data.Actions!.CompleteNoteTodo(todo, new Confirmation())).Kind);
+        Assert.Equal(ActionKind.Done, (await data.Actions!.CompleteNoteTodo(todo)).Kind);
         cut.WaitForAssertion(() => Assert.Equal(["call Anna"], RowTexts(cut)), Wait);
         js.EditUnsavable("# Plan\n\nUnsaved\n");
         int mounts = js.Calls("ContextEditor.mount").Count;
@@ -183,7 +182,7 @@ public sealed class LastClosedPanelTests : IDisposable
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
         await Open(cut, js, "Plan");
         NoteTodo todo = Assert.Single(data.State!.Snapshot!.NoteTodos);
-        Assert.Equal(ActionKind.Done, (await data.Actions!.CompleteNoteTodo(todo, new Confirmation())).Kind);
+        Assert.Equal(ActionKind.Done, (await data.Actions!.CompleteNoteTodo(todo)).Kind);
         cut.WaitForAssertion(() => Assert.Equal(["call Anna"], RowTexts(cut)), Wait);
         js.EditUnsavable("# Plan\n\nUnsaved\n");
 

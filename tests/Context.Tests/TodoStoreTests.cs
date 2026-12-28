@@ -2103,4 +2103,108 @@ public sealed class TodoStoreTests : IDisposable
             Assert.False(TodoPriorities.TryParseStored(bad, out _));
         }
     }
+
+    // 1077 AC-2, AC-7: reopening gives back exactly the todo from before the tick, in one write, and removes the
+    // untouched next todo.
+    [Fact]
+    public void Reopen_RestoresEveryField_AndRemovesTheUntouchedNext()
+    {
+        TodoStore store = Store();
+        DateOnly due = new DateOnly(2026, 10, 28);
+        store.Add("Other", due);
+        TodoItem added = store.Add(
+            "Water plants", due, TodoRepeat.Daily, new TimeOnly(9, 30), new MeetingLink("uid-1", new DateTime(2026, 10, 28, 10, 0, 0), "Sync"));
+        store.SetPriority(added.Id, TodoPriority.High);
+        store.SetActive(added.Id, true);
+        store.MarkNotified([added.Id]);
+        TodoItem before = store.List().Single(t => t.Id == added.Id);
+        Assert.True(before.Active);
+        Assert.NotNull(before.Notified);
+        TodoItem[] openBefore = [.. store.List()];
+
+        TodoItem? done = store.Complete(before, due, out TodoItem? next, out bool wasActive);
+        Assert.NotNull(done);
+        Assert.NotNull(next);
+        Assert.True(wasActive);
+
+        Assert.Equal(TodoReopenResult.Reopened, store.Reopen(done, wasActive, next));
+
+        Assert.Equal(openBefore, new TodoStore(root).List().ToArray());
+        Assert.Empty(new TodoStore(root).ListDone());
+    }
+
+    // 1077 AC-2, AC-7: a next todo that was done, started, moved or given a priority meanwhile stays as it is.
+    [Theory]
+    [InlineData("done")]
+    [InlineData("started")]
+    [InlineData("moved")]
+    [InlineData("priority")]
+    public void Reopen_ChangedNext_Stays(string how)
+    {
+        TodoStore store = Store();
+        DateOnly due = new DateOnly(2026, 10, 28);
+        TodoItem before = store.Add("Water plants", due, TodoRepeat.Daily);
+        TodoItem done = store.Complete(before, due, out TodoItem? next, out bool wasActive)!;
+        Assert.NotNull(next);
+        switch (how)
+        {
+            case "done":
+                store.Complete(next);
+                break;
+            case "started":
+                store.SetActive(next.Id, true);
+                break;
+            case "moved":
+                store.MoveDue(next.Due, next.Due.AddDays(3));
+                break;
+            default:
+                store.SetPriority(next.Id, TodoPriority.High);
+                break;
+        }
+
+        TodoItem changed = store.List().Concat(store.ListDone()).Single(t => t.Id == next.Id);
+
+        Assert.Equal(TodoReopenResult.NextStayed, store.Reopen(done, wasActive, next));
+
+        TodoItem[] all = [.. store.List().Concat(store.ListDone())];
+        // Doing the next one adds the one after it.
+        Assert.Equal(how == "done" ? 3 : 2, all.Length);
+        Assert.Contains(before, all);
+        Assert.Contains(changed, all);
+    }
+
+    // 1077 AC-8: a todo that isn't stored as its Done left it (unknown, open again, done again later) writes nothing.
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("open")]
+    [InlineData("done again")]
+    [InlineData("edited")]
+    public void Reopen_NotAsTheDoneLeftIt_WritesNothing(string how)
+    {
+        TodoStore store = Store();
+        TodoItem before = store.Add("Call Anna", new DateOnly(2026, 10, 28));
+        TodoItem done = store.Complete(before)!;
+        switch (how)
+        {
+            case "unknown":
+                File.WriteAllText(FilePath, "[]");
+                break;
+            case "open":
+                store.Reopen(done, false, null);
+                break;
+            case "done again":
+                store.Reopen(done, false, null);
+                store.Complete(before);
+                break;
+            default:
+                File.WriteAllText(FilePath, File.ReadAllText(FilePath).Replace("Call Anna", "Call Bob", StringComparison.Ordinal));
+                break;
+        }
+
+        byte[] bytes = File.ReadAllBytes(FilePath);
+
+        Assert.Equal(TodoReopenResult.NotFound, store.Reopen(done, false, null));
+
+        Assert.Equal(bytes, File.ReadAllBytes(FilePath));
+    }
 }

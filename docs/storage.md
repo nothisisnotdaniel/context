@@ -197,9 +197,14 @@ Read this before you change how notes, subpages, templates, attachments or todos
     sets `Done` from the clock on the open todo with the shown todo's id, text (ordinal) and due date in one read and
     write and returns it, or returns `null` and writes nothing, the archive step neither (unknown id, already done, or
     its text or due date changed since it was shown; job 940). Notified, status, priority, time, repeat, meeting and
-    created are not compared; there is no `Complete` that takes a bare id. Done todos are never shown, reopened or
+    created are not compared; there is no `Complete` that takes a bare id. Done todos are never shown or
     pruned anywhere but the person page.
-    **Archive** (job 361): every write (`Add`, `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `SetActive`,
+    **Reopen** (job 1077): `Complete(item, today, out next, out wasActive)` also gives whether the todo was active, and
+    `Reopen(done, wasActive, next)` takes that completion back in one read and one write: the stored todo with the id,
+    text, due date and done time of `done` is open again with every field as before. `next` (the todo added for a
+    recurring one) goes only when the stored one still equals it in every field, else `TodoReopenResult.NextStayed`;
+    `NotFound` (gone, open, or not as the completion left it) writes nothing. Only the desktop's Undo calls it.
+    **Archive** (job 361): every write (`Add`, `Complete`, `Reopen`, `MarkNotified`, `MoveDue`, `Tie`, `SetActive`,
     `SetPriority`, `Migrate` when it writes) moves each todo with `Done < utcNow - ArchiveAfter` (30 days, strictly)
     into `<root>/todos-archive.json` (`ArchiveFileName`, `ArchivePath`; same JSON format; an id already there is
     replaced in place, else appended; a missing archive is created). The archive is written first (temp + move,
@@ -212,7 +217,7 @@ Read this before you change how notes, subpages, templates, attachments or todos
     archive gives only `todos.json`'s and sets the flag. `ListDone` stays `todos.json` only, so `context todos`,
     current, review, standup, the done log and search never read the archive. `BeforeWrite` (internal init, the target
     path) is the test hook. `DataWatcher.IsRelevant` includes it.
-    **Write lock** (job 614): every writer (`Add`, both `Complete`, `MarkNotified`, `MoveDue`, `Tie`, `SetActive`,
+    **Write lock** (job 614): every writer (`Add`, both `Complete`, `Reopen`, `MarkNotified`, `MoveDue`, `Tie`, `SetActive`,
     `SetPriority`, `Migrate`) holds `<root>/.todos.lock` (`LockFileName`, `LockPath`; `PrivateFile.OpenLock`,
     `FileShare.None`, `0600` off Windows, never written or deleted; job 920: opened through `RegularFile.Open`
     without following a link or blocking, so a link, FIFO or device as `.todos.lock` makes the writer throw
@@ -393,9 +398,11 @@ Read this before you change how notes, subpages, templates, attachments or todos
     `NoteTodos.Complete(store, todo, history?)` (a Core write) re-reads the note (`ReadForEdit`), and only when line
     `Line` still parses to the same todo with `Raw` equal (ordinal) turns its `GLATER`/`GNOW` into `GDONE` and saves through
     `SaveIfUnchanged` (CRLF, BOM and every other byte kept; a change in between is `Changed`); results `Done`, `Changed`,
-    `Missing`, `Failed`, texts `NoteTodos.ChangedText`/`MissingText`/`FailedText(note)`. Desktop:
+    `Missing`, `Failed`, texts `NoteTodos.ChangedText`/`MissingText`/`FailedText(note)`.
+    `NoteTodos.Reopen(store, todo, history?)` (job 1077) is the reverse with the same checks, save and results: only a
+    line that is still exactly the `GDONE` line `Complete` wrote becomes `Raw` again (`GLATER` or `GNOW`). Desktop:
     `DesktopSnapshot.NoteTodos`/`NoteTodosUnreadable` (filled by `DesktopState.Build` under the index lock after the
-    current view), `DesktopActions.CompleteNoteTodo(todo, confirmation)` (passes `HistoryStore`), `TodoPanel` shows the
+    current view), `DesktopActions.CompleteNoteTodo(todo)` (passes `HistoryStore`), `TodoPanel` shows the
     merged list (a note todo has no date span when undated and a `button.todo-note` with the note name that calls
     `OnOpen`, which `Main` binds to `RequestOpen`), the red `Can't read the note todos.` line for a bad `context.db`, and
     `No todos yet` only when both lists are empty and readable. Out of scope: the current view's `Due`, the review,

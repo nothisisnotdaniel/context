@@ -92,11 +92,11 @@
                 }
                 @if (page == Page.Settings)
                 {
-                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" HeadingsGuard="HeadingsHeld" OnHeadingsChanged="HeadingsChanged" />
+                    <SettingsPanel OnClose="CloseSettings" OnThemeChanged="ApplySavedTheme" OnThemePreview="PreviewTheme" ProFocusRequest="proFocusRequest" OnKeyBindingsChanged="KeyBindingsChanged" HeadingsGuard="HeadingsHeld" OnHeadingsChanged="HeadingsChanged" BackupGuard="HeadingsHeld" />
                 }
                 @if (page == Page.Appointment && appointmentShown is { } shownAppointment)
                 {
-                    <AppointmentPanel Title="@shownAppointment.Title" Day="@shownAppointment.Day" OnOpen="RequestOpen" OnPerson="OpenMention" OnCreate="CreateAppointmentNote" OnCreated="AppointmentNoteCreated" OnClose="CloseAppointment" />
+                    <AppointmentPanel Title="@shownAppointment.Title" Day="@shownAppointment.Day" OnOpen="RequestOpen" OnPerson="OpenMention" OnCreate="CreateAppointmentNote" OnCreated="AppointmentNoteCreated" OnTicked="FocusLayout" OnClose="CloseAppointment" />
                 }
                 @if (page != Page.Journal && reviewShown)
                 {
@@ -112,7 +112,7 @@
                 }
                 @if (page == Page.Todos)
                 {
-                    <AllTodosPanel OnOpen="RequestOpen" OnMeeting="OpenAppointment" OnPerson="OpenMention" OnClose="CloseTodos" />
+                    <AllTodosPanel OnOpen="RequestOpen" OnMeeting="OpenAppointment" OnPerson="OpenMention" OnTicked="FocusLayout" OnClose="CloseTodos" />
                 }
                 @if (page == Page.Tags)
                 {
@@ -197,7 +197,7 @@
                             {
                                 @* A meeting note's tied todos (job 287); the panel shows nothing unless one of the day's
                                    appointments has this note. *@
-                                <MeetingTodosPanel @key="name" Day="meetingDay" NoteName="@name" />
+                                <MeetingTodosPanel @key="name" Day="meetingDay" NoteName="@name" OnTicked="FocusLayout" />
                             }
                         </text>;
                         RenderFragment below = @<text>
@@ -227,7 +227,8 @@
                             }
                             @if (!focused && historyShown)
                             {
-                                <HistoryPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnRestore="AskRestore" OnClose="CloseHistory" />
+                                <HistoryPanel Name="@name" Sensitive="openSensitive" JournalLink="journalNote" OnRestore="AskRestore"
+                                              OnProtect="ProtectVersion" OnUnprotect="UnprotectVersion" OnClose="CloseHistory" />
                             }
                             @if (!focused && People.PersonOf(name) is { } person)
                             {
@@ -336,7 +337,7 @@
                     {
                         <OutlinePanel Headings="outline" OnJump="JumpToOutline" />
                     }
-                    <TodoPanel @ref="todoPanel" OnPerson="OpenMention" OnOpen="RequestOpen" />
+                    <TodoPanel OnPerson="OpenMention" OnOpen="RequestOpen" OnTicked="FocusLayout" />
                     <LastClosedPanel OnOpen="OpenClosedTask" />
                     <ToReviewPanel Guard="ReviewHeld" OnReviewed="Reviewed" OnOpen="RequestOpen" />
                 </div>
@@ -366,12 +367,12 @@
         }
         @if (marking && openName is { } sealing)
         {
-            <ConfirmDialog Question="@($"Mark {DesktopText.OneLine(sealing)} sensitive? It will open only in this app, with this machine's key or the recovery file.")"
+            <ConfirmDialog Question="@($"Mark {DesktopText.OneLine(sealing)} sensitive? It will open only in this app, with this machine's key or the recovery file. Protected versions stay protected but lose their names.")"
                            ConfirmLabel="Mark sensitive" Busy="running" OnConfirm="MarkConfirmed" OnCancel="CancelSensitive" />
         }
         @if (unsealing && openName is { } plain)
         {
-            <ConfirmDialog Question="@($"Make {DesktopText.OneLine(plain)} plain? It will be stored as readable text again. Its history will be removed.")"
+            <ConfirmDialog Question="@($"Make {DesktopText.OneLine(plain)} plain? It will be stored as readable text again. Its history, protected versions included, will be removed.")"
                            ConfirmLabel="Make plain" Busy="running" OnConfirm="MakePlainConfirmed" OnCancel="CancelSensitive" />
         }
         @if (sharing && openName is { } shared)
@@ -423,7 +424,7 @@ else
 {
     <p class="grey loading" role="status">Loading…</p>
 }
-<StatusBarView Focus="@Focused" />
+<StatusBarView Focus="@Focused" OnUndo="Undo" OnButtonGone="FocusLayout" />
 
 @code {
     private string? openName;
@@ -582,7 +583,6 @@ else
     private const string EscapesUncheckedText = "Can't check this note for old escapes.";
     private NotesPanel? notesPanel;
     private SourcesPanel? sourcesPanel;
-    private TodoPanel? todoPanel;
     private bool subpaging;
     private string subpageText = string.Empty;
     private ElementReference subpageField;
@@ -1788,10 +1788,10 @@ else
         + (Narrow ? " narrow" : string.Empty);
 
     // Job 659: focus mode, for this session only (nothing is written, a restart starts without it): the icon strip,
-    // both sidebars, the panels around the editor and the status bar (unless it shows a red line or a recovery
-    // warning) are hidden and the editor is centred. It needs a shown note: once a page shows or the note closes it
-    // ends (OnAfterRenderAsync), so closing that page never brings it back; opening another note keeps it. The
-    // sidebar layout is never touched.
+    // both sidebars, the panels around the editor and the status bar (unless it shows a red line, a recovery warning,
+    // an Undo offer or an undo's result) are hidden and the editor is centred. It needs a shown note: once a page shows
+    // or the note closes it ends (OnAfterRenderAsync), so closing that page never brings it back; opening another note
+    // keeps it. The sidebar layout is never touched.
     private bool focusMode;
 
     internal const string FocusNeedsNoteText = "Open a note to use focus mode.";
@@ -3291,7 +3291,26 @@ else
 
                 break;
             case "/done":
-                PickDone(rest);
+                // Marks the picked todo done at once (job 1077), with the status bar's Undo like a ticked checkbox.
+                if (PickDone(rest) is { } picked)
+                {
+                    TodoPanel.ShowDone(Bar, await Actions.CompleteTodo(picked));
+                }
+
+                focusLayout = true;
+                break;
+            case "/undo":
+                // The argument is ignored.
+                if (!undoing && Bar.Offer is null)
+                {
+                    ShowStatus(NothingToUndoText, "red");
+                }
+                else
+                {
+                    await Undo();
+                }
+
+                focusLayout = true;
                 break;
             case "/todo":
                 if (!TodoCommand.TryParse(rest, Snapshot?.Today ?? default, out TodoCommand? todo, out string todoUsage) || todo is null)
@@ -3323,37 +3342,103 @@ else
         }
     }
 
-    // /done <text>: picks the open todo by its text like context todo done and asks the todo panel's dialog to
-    // confirm; nothing is written until the user confirms there.
-    private void PickDone(string query)
+    internal const string NothingToUndoText = "Nothing to undo.";
+
+    // True while an undo runs, so a second press does nothing.
+    private bool undoing;
+
+    // The status bar's Undo button and /undo (job 1077): takes the offered Done back. A refusal ends the offer, since
+    // a retry can't succeed; after a busy or failed write Undo stays for the rest of its pause.
+    private async Task Undo()
+    {
+        if (undoing || Bar.Offer is not { } offer)
+        {
+            return;
+        }
+
+        undoing = true;
+        try
+        {
+            ActionResult result = await Actions.UndoDone(offer.Undo);
+            if (result.Kind == ActionKind.Done)
+            {
+                Bar.ShowUndone(offer.Id, UndoneLine(result), "accent");
+            }
+            else
+            {
+                if (result.Kind == ActionKind.Refused && result.Reason != ActionReason.Busy)
+                {
+                    Bar.EndOffer(offer.Id);
+                }
+
+                ShowStatus(result.Text, "red");
+            }
+        }
+        finally
+        {
+            undoing = false;
+            // The pressed button is gone, unless the offer stayed for a retry.
+            focusLayout |= Bar.Offer?.Id != offer.Id;
+        }
+    }
+
+    // The todo's text is cut to this when a sentence follows it, so the one-line status bar still shows the sentence.
+    private const int UndoneTextLength = 40;
+
+    // Reopened: <text>, plus one sentence for each part of the Done that stayed.
+    private static string UndoneLine(ActionResult result)
+    {
+        string text = DesktopText.OneLine(result.Text);
+        if (!result.NextTodoStayed && !result.DoneLogLineStayed)
+        {
+            return $"Reopened: {text}";
+        }
+
+        if (text.Length > UndoneTextLength)
+        {
+            // Never inside a surrogate pair.
+            int end = UndoneTextLength - 1;
+            text = text[..(char.IsHighSurrogate(text[end - 1]) ? end - 1 : end)] + "…";
+        }
+
+        return $"Reopened: {text}." + (result.NextTodoStayed ? " The next todo changed, so it stayed." : string.Empty)
+            + (result.DoneLogLineStayed ? " The done log line stayed." : string.Empty);
+    }
+
+    // A ticked row or the Undo button that had the focus is gone: the layout takes it, so the palette key works at
+    // once.
+    private void FocusLayout() => focusLayout = true;
+
+    // /done <text>: picks the open todo by its text like context todo done; null, with the reason in the status bar,
+    // when no single one matches.
+    private TodoItem? PickDone(string query)
     {
         if (query.Length == 0)
         {
             ShowStatus("Type /done <text>.", "red");
-            return;
+            return null;
         }
 
         if (Snapshot is not { } snapshot || snapshot.TodosUnreadable)
         {
             ShowStatus(DesktopActions.TodosUnreadableText, "red");
-            return;
+            return null;
         }
 
         if (snapshot.Todos.Count == 0)
         {
             ShowStatus(TodoPicker.NoTodosText, "red");
-            return;
+            return null;
         }
 
         TodoPick pick = TodoPicker.Pick(snapshot.Todos, query);
         if (pick.Todo is not { } todo)
         {
             ShowStatus(TodoPicker.NoPickText(pick, DesktopText.OneLine(query)), "red");
-            return;
+            return null;
         }
 
-        ShowStatus(string.Empty, string.Empty);
-        todoPanel?.AskDone(todo);
+        return todo;
     }
 
     // True when the note in the editor is the plain inbox note, the one a capture appends to.
@@ -3597,8 +3682,8 @@ else
         }
     }
 
-    // Before the meeting headings are checked and before they change (job 1070): saves the unsaved text of both panes;
-    // the first note whose save failed holds the action back.
+    // Before the meeting headings are checked and before they change (job 1070), and before a backup (job 1079): saves
+    // the unsaved text of both panes; the first note whose save failed holds the action back.
     private async Task<string?> HeadingsHeld()
     {
         if (await KeptUnsaved())
@@ -4161,6 +4246,27 @@ else
             restoring = version;
         }
     }
+
+    // The History panel's Protect this version and Remove protection: only the version's file changes, so unsaved text in
+    // the editor stays as it is. The panel reloads its rows itself.
+    private async Task ProtectVersion((string Id, string? VersionName) version)
+    {
+        if (openName is { } name)
+        {
+            ShowProtection(await Actions.ProtectVersion(StoredTarget(name), version.Id, version.VersionName));
+        }
+    }
+
+    private async Task UnprotectVersion(string id)
+    {
+        if (openName is { } name)
+        {
+            ShowProtection(await Actions.UnprotectVersion(StoredTarget(name), id));
+        }
+    }
+
+    private void ShowProtection(ActionResult result) =>
+        ShowStatus(DesktopText.OneLine(result.Text), result.Kind == ActionKind.Done ? "accent" : "red", result);
 
     private void CancelRestore()
     {

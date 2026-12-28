@@ -520,6 +520,32 @@ ol {
     min-width: 0;
 }
 
+/* 1077: the Undo of a Done, at the right end. The message is cut before the button is; with the todo's text the button
+   takes at most half the bar and only that text is cut. */
+.status-bar .undo-done {
+    align-self: center;
+    display: flex;
+    flex: 0 0 auto;
+    line-height: 18px;
+    margin-left: 12px;
+    max-width: 50%;
+    padding: 0 10px;
+}
+
+/* A recovery warning is a column: the button stays at the left edge, under its text and paths. */
+.status-bar.recovery .undo-done {
+    align-self: flex-start;
+    margin-left: 0;
+}
+
+.status-bar .undo-done .undo-word {
+    flex: none;
+}
+
+.status-bar .undo-done .cut {
+    min-width: 0;
+}
+
 /* A recovery warning grows the bar upwards instead of cutting the text, so the full folder and files stay readable. */
 .status-bar.recovery {
     align-items: stretch;
@@ -763,7 +789,7 @@ ol {
     white-space: nowrap;
 }
 
-/* 936: a line only a screen reader reads (the panels' row counts): 1px, clipped and out of the flow. */
+/* 936: a line only a screen reader reads (the panels' row counts, 1077's Undo offer): 1px, clipped and out of the flow. */
 .visually-hidden {
     border: 0;
     clip: rect(0 0 0 0);
@@ -2637,6 +2663,29 @@ ul.search-pop-hits .line {
     flex: none;
 }
 
+/* The backup buttons (job 1079) wrap in a narrow window. */
+.backup-entry {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.backup-entry .backup-now {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    flex: none;
+}
+
+.backup-entry .backup-change {
+    flex: none;
+}
+
+.backup-result {
+    overflow-wrap: anywhere;
+}
+
 .repository-entry .repository-add {
     background: var(--accent-strong);
     border-color: var(--accent-strong);
@@ -3907,6 +3956,32 @@ ul.search-pop-hits mark {
     border-color: var(--accent-strong);
     color: var(--on-accent);
     font-weight: 600;
+}
+
+.history-row .version {
+    overflow-wrap: anywhere;
+}
+
+.history-row .protected-mark {
+    font-weight: 600;
+}
+
+.history-protect {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 8px;
+}
+
+/* The button stays focusable while it works, so aria-disabled gets the look of button:disabled. */
+.history-protect button[aria-disabled="true"] {
+    cursor: default;
+    opacity: 0.5;
+}
+
+.history-protect button[aria-disabled="true"]:hover {
+    border-color: var(--line);
 }
 
 .diff-lines {

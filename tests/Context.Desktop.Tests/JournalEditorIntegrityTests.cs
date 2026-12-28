@@ -1678,7 +1678,7 @@ public sealed class JournalEditorIntegrityTests : IDisposable
         using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root));
         string plain = VersionPath(note, id);
         string sealedNote = Path.ChangeExtension(note.Path, NoteStore.SensitiveExtension);
-        string sealedVersion = Path.Combine(NoteHistory.FolderFor(note.Path), NoteHistory.FileName(id, Name));
+        string sealedVersion = Path.Combine(NoteHistory.FolderFor(note.Path), NoteHistory.FileName(new NoteVersion(id, default, 0, Name)));
         string? unavailable = null, later = null;
         directory.EntryAvailable = path => path != unavailable;
         directory.RemovalAvailable = path =>
@@ -1744,10 +1744,239 @@ public sealed class JournalEditorIntegrityTests : IDisposable
         Assert.False(File.Exists(note.Path));
         Assert.False(File.Exists(VersionPath(note, id)));
         byte[] machine = data.Keys.MachinePublicKey()!;
-        string sealedVersion = Path.Combine(NoteHistory.FolderFor(note.Path), NoteHistory.FileName(id, Name));
+        string sealedVersion = Path.Combine(NoteHistory.FolderFor(note.Path), NoteHistory.FileName(new NoteVersion(id, default, 0, Name)));
         Assert.Equal("Selected history", SealedNote.Open(Name, File.ReadAllBytes(sealedVersion), machine, data.Keys.Agree));
         Assert.Equal("\uFEFF" + Body, SealedNote.Open(Name, File.ReadAllBytes(Path.ChangeExtension(note.Path, ".ctxs")), machine, data.Keys.Agree));
         Assert.Equal("Independent body", File.ReadAllText(second.Path));
         Assert.Equal("Independent history", File.ReadAllText(VersionPath(second, otherId)));
     }
+
+    // 1085 AC-4: a journal-bound note with 50 protected and 50 other versions can be saved, renamed, moved and deleted;
+    // the protection and the names go along, and a version can be protected through the binding.
+    [Fact]
+    public async Task FullHistory_BoundNote_KeepsProtectionAndNames()
+    {
+        (NoteInfo note, string id) = Prepare(data, Body, "Newest", 1);
+        string folder = NoteHistory.FolderFor(note.Path);
+        for (int i = 0; i < 50; i++)
+        {
+            File.WriteAllText(Path.Combine(folder, $"20260101T0000{i:00}000Z!Draft {i}%3F.md"), "kept " + i);
+        }
+        for (int i = 0; i < 49; i++)
+        {
+            File.WriteAllText(Path.Combine(folder, $"20260201T0000{i:00}000Z.md"), "other " + i);
+        }
+        string[] marked = Marked(note);
+        await data.RefreshAsync().WaitAsync(Wait);
+        using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root));
+        using BoundNote link = new(note, directory);
+        Assert.True(await link.Bind().WaitAsync(Wait));
+
+        ActionResult limit = await data.Actions!.ProtectVersion(link.Target, id, null).WaitAsync(Wait);
+        Assert.Equal(DesktopActions.ProtectedLimitText(Name), limit.Text);
+        Assert.Equal(ActionKind.Done, (await data.Actions.UnprotectVersion(link.Target, "20260101T000007000Z").WaitAsync(Wait)).Kind);
+        Assert.Equal(49, Marked(note).Length);
+        Assert.Equal(ActionKind.Done,
+            (await data.Actions.ProtectVersion(link.Target, "20260101T000007000Z", "Draft 7?").WaitAsync(Wait)).Kind);
+        Assert.Equal(marked, Marked(note));
+
+        EditableNote opened = Assert.IsType<EditableNote>(await link.ReadForEdit().WaitAsync(Wait));
+        Assert.Equal(ActionKind.Done, (await data.Actions.SaveNote(opened, "owner:: Edited").WaitAsync(Wait)).Kind);
+        Assert.Equal((100, 50), (Directory.GetFiles(folder).Length, Marked(note).Length));
+
+        Assert.Equal(ActionKind.Done, (await data.Actions.RenameNote(link.Target, "Renamed", new Confirmation()).WaitAsync(Wait)).Kind);
+        NoteInfo renamed = Assert.Single(data.Notes!.List(), n => n.Name == "Renamed");
+        Assert.Equal(marked, Marked(renamed));
+        using BoundNote second = new(renamed, directory);
+        Assert.True(await second.Bind().WaitAsync(Wait));
+        Assert.Equal(ActionKind.Done, (await data.Actions.MoveNote(second.Target, "Destination").WaitAsync(Wait)).Kind);
+        NoteInfo moved = Assert.Single(data.Notes.List(), n => n.Name == "Destination/Renamed");
+        Assert.Equal(marked, Marked(moved));
+
+        using BoundNote third = new(moved, directory);
+        Assert.True(await third.Bind().WaitAsync(Wait));
+        Assert.Equal(ActionKind.Done, (await data.Actions.DeleteNote(third.Target, new Confirmation()).WaitAsync(Wait)).Kind);
+        Assert.False(Directory.Exists(NoteHistory.FolderFor(moved.Path)));
+    }
+
+    // 1085 AC-10: a conversion that fails and is rolled back leaves a named version as it was.
+    [Fact]
+    public async Task Conversion_RolledBack_KeepsAProtectedVersionAndItsName()
+    {
+        data.Keys = FakeKeyStore.Ready();
+        (NoteInfo note, string id) = Prepare(data, Body, "Readable version", 8);
+        string named = NameVersion(note, id);
+        await data.RefreshAsync().WaitAsync(Wait);
+        using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root));
+        string sealedVersion = Path.Combine(NoteHistory.FolderFor(note.Path), id + "!~" + Name + ".ctxs");
+        string? unavailable = null;
+        directory.EntryAvailable = path => path != unavailable;
+        using BoundNote link = new(note, directory);
+        Assert.True(await link.Bind().WaitAsync(Wait));
+        data.Actions!.BeforePlainHistoryCleanup = () =>
+        {
+            Assert.True(File.Exists(sealedVersion));
+            unavailable = sealedVersion;
+        };
+
+        ActionResult result = await data.Actions.MarkSensitive(link.Target, new Confirmation()).WaitAsync(Wait);
+
+        Assert.NotNull(unavailable);
+        Assert.NotEqual(ActionKind.Done, result.Kind);
+        Assert.Equal(Body, File.ReadAllText(note.Path));
+        Assert.Equal("Readable version", File.ReadAllText(named));
+        Assert.False(File.Exists(sealedVersion));
+        NoteVersion kept = Assert.Single((await data.State!.History(link.Target).WaitAsync(Wait)).Versions);
+        Assert.Equal((id, true, "Review marker"), (kept.Id, kept.Protected, kept.Name));
+    }
+
+    // 1085 AC-10: a failed rename whose copy of a named version can't be removed leaves a .location record that holds the
+    // version's name. Sealing removes it when that copy is gone (with or without its folder); while the copy is still
+    // there it is reported as before.
+    [Theory]
+    [InlineData("file gone")]
+    [InlineData("folder gone")]
+    [InlineData("still there")]
+    public async Task Conversion_RemovesAStaleLocationRecordOfANamedVersion(string copy)
+    {
+        data.Keys = FakeKeyStore.Ready();
+        (NoteInfo note, string id) = Prepare(data, Body, "Readable version", 8);
+        string named = NameVersion(note, id);
+        await data.RefreshAsync().WaitAsync(Wait);
+        using JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root));
+        (string left, string record) = await LeaveLocationRecord(directory, note, named);
+        CleanUp(left, named, copy);
+
+        using BoundNote again = new(note, directory);
+        Assert.True(await again.Bind().WaitAsync(Wait));
+        ActionResult result = await data.Actions!.MarkSensitive(again.Target, new Confirmation()).WaitAsync(Wait);
+
+        Assert.Equal(ActionKind.Done, result.Kind);
+        Assert.Equal(copy == "still there" ? ActionReason.PlainHistoryLeft : ActionReason.None, result.Reason);
+        Assert.Equal(copy == "still there" ? [record] : [], Directory.GetFiles(data.Root, "*.location"));
+        Assert.Equal(copy == "still there", File.Exists(left));
+        if (copy != "still there")
+        {
+            AssertNoVersionLeft();
+        }
+    }
+
+    // 1085 AC-10: the same record, but the note is renamed or moved, itself or with its parent, before it is marked
+    // sensitive. The record is found by the old name, so the rename or move already removes it.
+    [Theory]
+    [InlineData("rename")]
+    [InlineData("rename to the same name")]
+    [InlineData("move")]
+    [InlineData("move with its parent")]
+    public async Task Relocation_RemovesAStaleLocationRecord_BeforeALaterConversion(string step)
+    {
+        data.Keys = FakeKeyStore.Ready();
+        (NoteInfo note, string id) = Prepare(data, Body, "Readable version", 8);
+        if (step == "move with its parent")
+        {
+            await data.RefreshAsync().WaitAsync(Wait);
+            Assert.Equal(ActionKind.Done, (await data.Actions!.MoveNote(Name, "Destination").WaitAsync(Wait)).Kind);
+            note = Assert.Single(data.Notes!.List(), n => n.Name == "Destination/" + Name);
+        }
+        string named = NameVersion(note, id);
+        await data.RefreshAsync().WaitAsync(Wait);
+        using (JournalDirectory directory = Assert.IsType<JournalDirectory>(JournalDirectory.Bind(data.Root)))
+        {
+            (string left, _) = await LeaveLocationRecord(directory, note, named);
+            CleanUp(left, named, "folder gone");
+        }
+
+        ActionResult relocated = await (step switch
+        {
+            "rename" => data.Actions!.RenameNote(note.Name, "Other", new Confirmation()),
+            "rename to the same name" => data.Actions!.RenameNote(note.Name, "Renamed", new Confirmation()),
+            "move" => data.Actions!.MoveNote(note.Name, "Destination"),
+            _ => data.Actions!.RenameNote("Destination", "Elsewhere", new Confirmation()),
+        }).WaitAsync(Wait);
+        string name = step switch
+        {
+            "rename" => "Other",
+            "rename to the same name" => "Renamed",
+            "move" => "Destination/" + Name,
+            _ => "Elsewhere/" + Name,
+        };
+
+        Assert.Equal(ActionKind.Done, relocated.Kind);
+        Assert.Empty(Directory.GetFiles(data.Root, "*.location"));
+        NoteInfo now = Assert.Single(data.Notes!.List(), n => n.Name == name);
+        Assert.True(File.Exists(Path.Combine(NoteHistory.FolderFor(now.Path), Path.GetFileName(named))));
+        if (now.Parent is not null)
+        {
+            // Only a top-level note can be marked sensitive.
+            Assert.Equal(ActionKind.Done, (await data.Actions!.MoveNote(name, string.Empty).WaitAsync(Wait)).Kind);
+            name = Name;
+        }
+
+        ActionResult result = await data.Actions!.MarkSensitive(name, new Confirmation()).WaitAsync(Wait);
+
+        Assert.Equal((ActionKind.Done, ActionReason.None), (result.Kind, result.Reason));
+        AssertNoVersionLeft();
+    }
+
+    // Fails a rename to Renamed so that a copy of the named version stays there with its .location record.
+    private async Task<(string Left, string Record)> LeaveLocationRecord(JournalDirectory directory, NoteInfo note, string named)
+    {
+        string left = Path.Combine(NoteHistory.FolderFor(Path.Combine(Path.GetDirectoryName(note.Path)!, "Renamed.md")), Path.GetFileName(named));
+        // The note can't be removed, and the version already taken away can't come back under its own name.
+        directory.RemovalAvailable = path => path != note.Path;
+        directory.RecoveryAvailable = path => path != named;
+        using (BoundNote link = new(note, directory))
+        {
+            Assert.True(await link.Bind().WaitAsync(Wait));
+            ActionResult failed = await data.Actions!.RenameNote(link.Target, "Renamed", new Confirmation()).WaitAsync(Wait);
+            Assert.NotEqual(ActionKind.Done, failed.Kind);
+        }
+        string record = Assert.Single(Directory.GetFiles(data.Root, "*.location"),
+            p => File.ReadAllText(p).Contains("Review marker", StringComparison.Ordinal));
+        Assert.True(File.Exists(left));
+        directory.RemovalAvailable = directory.RecoveryAvailable = null;
+        return (left, record);
+    }
+
+    // Clears what the failed rename left; copy says what happens to the version it left behind.
+    private void CleanUp(string left, string named, string copy)
+    {
+        // The user copies the version back and removes the kept files, as the red line says.
+        File.Copy(left, named, overwrite: true);
+        foreach (string kept in Directory.GetFiles(data.Root, ".*.tmp*", SearchOption.AllDirectories))
+        {
+            File.Delete(kept);
+        }
+        File.Delete(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(left)!)!)!, "Renamed.md"));
+        if (copy != "still there")
+        {
+            File.Delete(left);
+        }
+        if (copy == "folder gone")
+        {
+            Directory.Delete(Path.GetDirectoryName(left)!);
+        }
+    }
+
+    // Neither the version's name nor its text is readable anywhere in the data folder.
+    private void AssertNoVersionLeft()
+    {
+        foreach (string path in Directory.EnumerateFiles(data.Root, "*", SearchOption.AllDirectories))
+        {
+            Assert.DoesNotContain("Review marker", path, StringComparison.Ordinal);
+            Assert.True(File.ReadAllBytes(path).AsSpan().IndexOf("Review marker"u8) < 0, path);
+            Assert.True(File.ReadAllBytes(path).AsSpan().IndexOf("Readable version"u8) < 0, path);
+        }
+    }
+
+    // Protects the version and names it, as the History panel does; returns its new path.
+    private static string NameVersion(NoteInfo note, string id)
+    {
+        string named = Path.Combine(NoteHistory.FolderFor(note.Path), id + "!Review marker.md");
+        File.Move(VersionPath(note, id), named);
+        return named;
+    }
+
+    private static string[] Marked(NoteInfo note) => Directory.GetFiles(NoteHistory.FolderFor(note.Path))
+        .Select(p => Path.GetFileName(p)).Where(n => n.Contains('!', StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
 }

@@ -93,17 +93,20 @@ Every factory agent reads this file before working on Context. Keep it short and
   View records (and `DueTodo`, `LinkedNote`, `RelatedNote`) override `ToString()` to return only their type name, so
   their raw text never leaks through formatting; nobody formats a view directly.
 - **Desktop rules:** the Core writing calls (`Create`, `Save`, `SaveIfUnchanged`, `Add`, `Complete` (also
-  `NoteTodos.Complete`), `Set`, `Clear`, `Delete`, `Rename`, `CreateChild`, `Move`, `MoveWithNote`, `RemoveUnlinked`,
+  `NoteTodos.Complete`), `Reopen` (both), `RemoveLastLine` (`DoneLog`), `Set`, `Clear`, `Delete`,
+  `Rename`, `CreateChild`, `Move`, `MoveWithNote`, `RemoveUnlinked`,
   `DeleteUnused` (`NoteAttachments`), `ClearCache`, `Capture` (`Inbox.Capture`), `MarkNotified` (named only in `TodoStore.cs` and
   `DesktopActions.cs`), `SetActive`, `SetPriority` (the todo's status and priority), `Snooze` (`InboxTriage.Snooze`;
   `InboxTriage.Remove` is checked on its own, since components remove from their own lists), `Ensure`
   (`DailyNote.Ensure`, `MeetingNote.Ensure`, `Briefing.Ensure`, `ChangelogNotes.Ensure`), `MarkChangelogSeen`
   (`SettingsStore`), `SaveAiEnabled`, `SaveAiModel` and `AiRequests.SendAsync` (job 1087),
-  `ChangeHeadings` (`MeetingHeadings`), the note history (`Keep`, `RemoveHistory`,
-  `RestoreVersion`; only the call `Actions.RestoreVersion(` in a `.razor` file is allowed), `CreateWithText`
+  `ChangeHeadings` (`MeetingHeadings`), the note history (`Keep`, `RemoveHistory`, `RestoreVersion`,
+  `ProtectVersion`, `UnprotectVersion`; of the last three only the calls on `Actions`, such as
+  `Actions.RestoreVersion(`, are allowed in a `.razor` file), `CreateWithText`
   (`CreateNoteFromTemplate`), `ImportGraph`
-  (`LogseqImport`), `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), the day's end (`CloseDay`, `RefreshStandup`, `MoveTodos`, `MoveDue`), and for sensitive
-  notes `Seal`, `AddRecipient`,
+  (`LogseqImport`), `WriteBackup` (`GraphBackup`), `SaveBackupFolder` and `SaveBackupTime` (`SettingsStore`,
+  job 1079), `SaveFlaggedMail` and `FlaggedMailIds.Save` (job 1004), the day's end (`CloseDay`, `RefreshStandup`,
+  `MoveTodos`, `MoveDue`), and for sensitive notes `Seal`, `AddRecipient`,
   `DeleteSensitive`, `CreateMachineKey`, `StoreRecoveryPublicKey`, and for graphs (job 666) `GraphRegistry`'s `Register`,
   `Unregister` and `SaveChoice`) appear only in `DesktopActions.cs` (exemptions: `GraphStart.cs`'s one
   `SaveChoice(GraphRegistry.DefaultName)` for `Open default`,
@@ -217,6 +220,8 @@ Every factory agent reads this file before working on Context. Keep it short and
   - [docs/cli.md](docs/cli.md): any `context` command, its output, options and exit codes.
   - [docs/mcp.md](docs/mcp.md): `context mcp`, the read-only MCP server: tools, `#private` filter, client setup.
   - [docs/graphs.md](docs/graphs.md): graphs (several data folders): `graphs.json`, precedence, checks, desktop start.
+  - [docs/backup.md](docs/backup.md): the backup ZIP of a graph: what goes in, what stays out (a new secret file must be
+    added), naming, the setting.
   - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI, the changelog and the
     release workflow.
   - [docs/layout.md](docs/layout.md): files in the solution, `src/Context.Core/` and `src/Context/`,

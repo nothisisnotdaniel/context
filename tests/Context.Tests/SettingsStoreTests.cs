@@ -794,6 +794,80 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.False(Directory.Exists(root));
     }
 
+    // ---- 1079: the backup folder and the time of the last backup ----
+
+    [Fact]
+    public void ReadBackup_MissingFileOrKey_GivesNull()
+    {
+        Assert.Null(new SettingsStore(root).ReadBackup());
+        Directory.CreateDirectory(root);
+        File.WriteAllText(FilePath, "{\"theme\":\"dark\"}");
+
+        Assert.Null(new SettingsStore(root).ReadBackup());
+    }
+
+    // 1079 AC-9, AC-12: folder and time each keep the other and every other property.
+    [Fact]
+    public void SaveBackup_RoundTrips_KeepsOtherProperties()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(
+            FilePath,
+            "{\"theme\":\"dark\",\"dayEnd\":{\"worked\":\"2026-11-14T17:30\"},"
+                + "\"savedSearches\":[{\"name\":\"Open\",\"query\":\"todo\"}],"
+                + "\"boards\":[{\"tag\":\"work\",\"columns\":[\"todo\"]}],\"paste\":{\"fetchTitles\":true}}");
+        SettingsStore store = new SettingsStore(root);
+        string other = Path.Combine(parent, "other");
+
+        store.SaveBackupFolder(ShotFolder);
+        Assert.Equal(new BackupSetting(ShotFolder, null), store.ReadBackup());
+
+        store.SaveBackupTime(new DateTime(2026, 12, 28, 8, 5, 30, DateTimeKind.Utc));
+        store.SaveBackupFolder(other);
+
+        BackupSetting saved = store.ReadBackup()!;
+        Assert.Equal(new BackupSetting(other, new DateTime(2026, 12, 28, 8, 5, 30, DateTimeKind.Utc)), saved);
+        Assert.Equal(DateTimeKind.Utc, saved.LastUtc!.Value.Kind);
+        Assert.Contains("\"last\": \"2026-12-28T08:05:30Z\"", File.ReadAllText(FilePath), StringComparison.Ordinal);
+        AssertOthersKept(store);
+    }
+
+    [Theory]
+    [InlineData("42")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("{\"folder\":\"relative\"}")]
+    [InlineData("{\"folder\":\"<folder>\",\"last\":5}")]
+    [InlineData("{\"folder\":\"<folder>\",\"last\":null}")]
+    [InlineData("{\"folder\":\"<folder>\",\"last\":\"2026-12-28 08:05\"}")]
+    [InlineData("{\"folder\":\"<folder>\",\"x\":1}")]
+    public void Backup_BrokenValue_ThrowsUntilAFolderIsSaved(string value)
+    {
+        Directory.CreateDirectory(root);
+        string folder = ShotFolder.Replace("\\", "\\\\", StringComparison.Ordinal);
+        File.WriteAllText(FilePath, "{\"backup\":" + value.Replace("<folder>", folder, StringComparison.Ordinal) + "}");
+        SettingsStore store = new SettingsStore(root);
+        string before = File.ReadAllText(FilePath);
+
+        Assert.Throws<SettingsStoreException>(() => store.ReadBackup());
+        Assert.Throws<SettingsStoreException>(() => store.SaveBackupTime(new DateTime(2026, 12, 28, 8, 5, 0, DateTimeKind.Utc)));
+        Assert.Equal(before, File.ReadAllText(FilePath));
+
+        store.SaveBackupFolder(ShotFolder);
+        Assert.Equal(new BackupSetting(ShotFolder, null), store.ReadBackup());
+    }
+
+    [Fact]
+    public void SaveBackup_InvalidFolderOrNoFolder_WritesNothing()
+    {
+        SettingsStore store = new SettingsStore(root);
+
+        Assert.Throws<ArgumentException>(() => store.SaveBackupFolder("relative"));
+        Assert.Throws<SettingsStoreException>(() => store.SaveBackupTime(new DateTime(2026, 12, 28, 8, 5, 0, DateTimeKind.Utc)));
+
+        Assert.False(Directory.Exists(root));
+    }
+
     // ---- 341: the theme ----
 
     // 341 AC-1: a missing file or section, or anything but exactly {"theme":"system"|"light"|"dark"|"cream"}, is System; a

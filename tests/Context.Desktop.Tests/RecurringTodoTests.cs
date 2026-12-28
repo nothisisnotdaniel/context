@@ -118,35 +118,29 @@ public sealed class RecurringTodoTests : IDisposable
         Assert.Equal(files, Files());
     }
 
-    // AC-6: a single pick opens the Mark this todo done? dialog; cancelling writes nothing.
+    // AC-6, 1077 AC-6: a single match is marked done at once, without a dialog.
     [Fact]
-    public async Task Palette_Done_OpensDialog_CancelWritesNothing()
+    public async Task Palette_Done_CompletesAtOnce()
     {
         data.AddTodo("Call Anna", DesktopFixture.Today);
         data.AddTodo("Buy milk", DesktopFixture.Today);
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
-        SortedDictionary<string, string> files = Files();
 
         await RunPalette(cut, "/done anna");
 
-        Assert.Equal("Mark this todo done? Call Anna", cut.Find("[role=dialog] .question").TextContent);
-        Assert.Equal(string.Empty, cut.Find(".main-status").TextContent);
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.cancel");
-
+        cut.WaitForAssertion(() => Assert.Equal("Done: Call Anna", cut.Find(".main-status").TextContent), Wait);
         Assert.Empty(cut.FindAll("[role=dialog]"));
-        Assert.Equal(files, Files());
-        Assert.Equal(2, data.Todos!.List().Count);
+        Assert.Equal(["Buy milk"], data.Todos!.List().Select(t => t.Text).ToArray());
     }
 
-    // AC-6, AC-7: confirming /done on a recurring todo marks it done, shows the next due date and lists the new todo.
+    // AC-6, AC-7: /done on a recurring todo marks it done, shows the next due date and lists the new todo.
     [Fact]
-    public async Task Palette_Done_Recurring_ConfirmShowsNextDue()
+    public async Task Palette_Done_Recurring_ShowsNextDue()
     {
         data.AddTodo("Water plants", DesktopFixture.Today, TodoRepeat.Weekly(DayOfWeek.Thursday));
         IRenderedComponent<Main> cut = await data.RenderAsync<Main>();
 
         await RunPalette(cut, "/done water plants");
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
 
         cut.WaitForAssertion(
             () =>
@@ -169,9 +163,7 @@ public sealed class RecurringTodoTests : IDisposable
         data.AddTodo("Buy milk", DesktopFixture.Today);
         IRenderedComponent<TodoPanel> cut = await data.RenderAsync<TodoPanel>();
 
-        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        Assert.Equal("Mark this todo done? Stretch", cut.Find("[role=dialog] .question").TextContent);
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         cut.WaitForAssertion(
             () =>
@@ -185,8 +177,7 @@ public sealed class RecurringTodoTests : IDisposable
             },
             Wait);
 
-        StaleClick.Fire(() => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
-        await StaleClick.ClickAsync(cut, "[role=dialog] button.confirm");
+        await StaleClick.FireAsync(cut, () => Box(cut, 0), e => e.ChangeAsync(new ChangeEventArgs { Value = true }));
 
         Bar.WaitForAssertion(() => Assert.Equal("Done: Buy milk", data.StatusBar.Text), Wait);
     }

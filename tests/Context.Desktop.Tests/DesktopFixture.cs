@@ -33,6 +33,7 @@ internal sealed class DesktopFixture : IDisposable
         Bunit = new BunitContext();
         Guard = new CloseGuard(Close);
         Graphs = new GraphRegistry(Root);
+        StatusBar = new StatusBar(UndoPause);
     }
 
     /// <summary>
@@ -47,6 +48,7 @@ internal sealed class DesktopFixture : IDisposable
         Bunit = new BunitContext();
         Guard = new CloseGuard(Close);
         Graphs = new GraphRegistry(Root);
+        StatusBar = new StatusBar(UndoPause);
     }
 
     /// <summary>The data folder; it does not exist until something is written.</summary>
@@ -431,7 +433,10 @@ internal sealed class DesktopFixture : IDisposable
     public CommandBarContext CommandBar { get; } = new CommandBarContext();
 
     /// <summary>The window's status bar (job 455), registered with the state; every feedback message lands here.</summary>
-    public StatusBar StatusBar { get; } = new StatusBar();
+    public StatusBar StatusBar { get; }
+
+    /// <summary>The status bar's Undo pause (job 1077); it ends only on <see cref="FakeUndoPause.Elapse"/>.</summary>
+    public FakeUndoPause UndoPause { get; } = new();
 
     /// <summary>
     /// The state's and actions' todo store's wait between two tries to take the writers' lock (job 657); the real
