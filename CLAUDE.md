@@ -214,47 +214,50 @@ Every factory agent reads this file before working on Context. Keep it short and
   `DependencyListTests` checks it. Every project commits its `packages.lock.json`; a package change has to commit the
   updated lock files (run `dotnet restore`). `PackageLockTests.cs` checks them. The full lock-file rule is in
   [docs/release.md](docs/release.md).
-- **Docs:** read the topic file before you change its area.
-  - [docs/tags.md](docs/tags.md): tag, link, mention and attribute parsers, `TagIndex`, search, decisions, glossary,
-    boards.
-  - [docs/views.md](docs/views.md): review view, done log, current view, calendar folder, Exchange link and feed.
-  - [docs/storage.md](docs/storage.md): notes, subpages, templates, attachments and todos on disk.
-  - [docs/sensitive-notes.md](docs/sensitive-notes.md): sealed notes: format, keys, recovery, actions, UI, rules.
-  - [docs/note-history.md](docs/note-history.md): note versions and the history panel.
-  - [docs/context-pro.md](docs/context-pro.md): the Context Pro licence.
-  - [docs/cli.md](docs/cli.md): any `context` command, its output, options and exit codes.
-  - [docs/mcp.md](docs/mcp.md): `context mcp`, the read-only MCP server: tools, `#private` filter, client setup.
-  - [docs/graphs.md](docs/graphs.md): graphs (several data folders): `graphs.json`, precedence, checks, desktop start.
-  - [docs/backup.md](docs/backup.md): the backup ZIP of a graph: what goes in, what stays out (a new secret file must be
-    added), naming, the setting, the restore into a new graph.
-  - [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI, the changelog and the
-    release workflow.
-  - [docs/layout.md](docs/layout.md): files in the solution, `src/Context.Core/` and `src/Context/`,
-    `InternalsVisibleTo`.
-  - [docs/desktop.md](docs/desktop.md): desktop wiring: `Program.cs`, `DesktopState`, the watcher, the status bar,
-    components.
-  - [docs/desktop-editor.md](docs/desktop-editor.md): the editor bundle: code in notes, code blocks, theme, Jint test
-    hooks.
-  - [docs/desktop-editing.md](docs/desktop-editing.md): editor, auto save, meeting and daily notes, day end, briefing.
-  - [docs/desktop-pages.md](docs/desktop-pages.md): desktop pages, import/export/share, LogSeq import, sidebar, top
-    bar, capture, triage.
-  - [docs/desktop-features.md](docs/desktop-features.md): editor extras, sidebar panels, Outlook, Teams calls, Mail digest,
-    mail files, paste, screenshots, crash log, update.
-  - [docs/split-view.md](docs/split-view.md): the desktop split view: two note panes, the active pane, the divider
-    and the saved `split` setting.
-  - [docs/key-bindings.md](docs/key-bindings.md): the changeable app shortcuts: registry, `settings.json`, matching,
-    reserved keys, the Settings section.
-  - [docs/ai.md](docs/ai.md): AI requests to Claude: the one layer, the dialog that asks, Settings, the log.
-  - [docs/journal.md](docs/journal.md): the journal page (`/journal`), Core's `Journal`, its bound files and
-    Outlook reads.
-  - [docs/on-this-day.md](docs/on-this-day.md): the On this day banner, its matching rule, setting, top-bar button
-    and page.
-  - [docs/changelog-notes.md](docs/changelog-notes.md): the changelog notes at a new release's first start.
-  - [docs/testing.md](docs/testing.md): the test projects, their helpers and the full wait rules.
-  - [docs/decisions/](docs/decisions/): one record per grilled backlog item with the lasting decisions from its
-    grill (`NNN-slug.md`); a spec builds on them, and the job that ships the item marks its record done.
-  - [docs/glossary.md](docs/glossary.md): terms the code, docs and backlog use with one meaning (not the app's
-    Glossary page, which is in docs/tags.md).
+
+## Docs
+Read the topic file before you change its area.
+
+- [docs/tags.md](docs/tags.md): tag, link, mention and attribute parsers, `TagIndex`, search, decisions, glossary,
+  boards.
+- [docs/views.md](docs/views.md): review view, done log, current view, calendar folder, Exchange link and feed.
+- [docs/storage.md](docs/storage.md): notes, subpages, templates, attachments and todos on disk.
+- [docs/sensitive-notes.md](docs/sensitive-notes.md): sealed notes: format, keys, recovery, actions, UI, rules.
+- [docs/note-history.md](docs/note-history.md): note versions and the history panel.
+- [docs/context-pro.md](docs/context-pro.md): the Context Pro licence.
+- [docs/cli.md](docs/cli.md): any `context` command, its output, options and exit codes.
+- [docs/mcp.md](docs/mcp.md): `context mcp`, the read-only MCP server: tools, `#private` filter, client setup.
+- [docs/graphs.md](docs/graphs.md): graphs (several data folders): `graphs.json`, precedence, checks, desktop start.
+- [docs/backup.md](docs/backup.md): the backup ZIP of a graph: what goes in, what stays out (a new secret file must be
+  added), naming, the setting, the restore into a new graph.
+- [docs/release.md](docs/release.md): strong name, lock files, hang timeout, timing tests, CI, the changelog and the
+  release workflow.
+- [docs/layout.md](docs/layout.md): files in the solution, `src/Context.Core/` and `src/Context/`,
+  `InternalsVisibleTo`.
+- [docs/desktop.md](docs/desktop.md): desktop wiring: `Program.cs`, `DesktopState`, the watcher, the status bar,
+  components.
+- [docs/desktop-editor.md](docs/desktop-editor.md): the editor bundle: code in notes, code blocks, theme, Jint test
+  hooks.
+- [docs/desktop-editing.md](docs/desktop-editing.md): editor, auto save, meeting and daily notes, day end, briefing.
+- [docs/desktop-pages.md](docs/desktop-pages.md): desktop pages, import/export/share, LogSeq import, sidebar, top
+  bar, capture, triage.
+- [docs/desktop-features.md](docs/desktop-features.md): editor extras, sidebar panels, Outlook, Teams calls, Mail digest,
+  mail files, paste, screenshots, crash log, update.
+- [docs/split-view.md](docs/split-view.md): the desktop split view: two note panes, the active pane, the divider
+  and the saved `split` setting.
+- [docs/key-bindings.md](docs/key-bindings.md): the changeable app shortcuts: registry, `settings.json`, matching,
+  reserved keys, the Settings section.
+- [docs/ai.md](docs/ai.md): AI requests to Claude: the one layer, the dialog that asks, Settings, the log.
+- [docs/journal.md](docs/journal.md): the journal page (`/journal`), Core's `Journal`, its bound files and
+  Outlook reads.
+- [docs/on-this-day.md](docs/on-this-day.md): the On this day banner, its matching rule, setting, top-bar button
+  and page.
+- [docs/changelog-notes.md](docs/changelog-notes.md): the changelog notes at a new release's first start.
+- [docs/testing.md](docs/testing.md): the test projects, their helpers and the full wait rules.
+- [docs/decisions/README.md](docs/decisions/README.md): index of the records with the lasting decisions from grills
+  (`NNN-slug.md`); a spec builds on them, and the job that ships the item marks its record done.
+- [docs/glossary.md](docs/glossary.md): terms the code, docs and backlog use with one meaning (not the app's
+  Glossary page, which is in docs/tags.md).
 
 ## Lessons
 - Guard async UI work against disposal: set a disposed flag in Dispose, check it before InvokeAsync or StateHasChanged, and catch exceptions in fire-and-forget tasks.
@@ -267,7 +270,3 @@ Every factory agent reads this file before working on Context. Keep it short and
 - When a change alters what code does or how it looks, search for comments and doc comments that describe the old behaviour and update them.
 - In a spec, search the tests for every key, selector or rule you change, and list each existing test the change flips in Scope with its new expectation.
 - Insert new doc text only at a sentence or paragraph boundary, never inside a code span; reread the whole paragraph after the edit.
-
-## Docs
-- `docs/decisions/README.md`: the index of the decision records (`docs/decisions/NNN-<slug>.md`) that `/factory grill` writes; read the records whose item or topic your job touches.
-- `docs/glossary.md`: the terms of the project and what each one means.

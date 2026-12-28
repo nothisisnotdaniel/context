@@ -10,3 +10,5 @@ A question sent to Verdict can go on to other people.
 ## Decision
 
 Context refuses to send a question from a sealed or #private note and says why. It can still be decided in Context.
+
+`#private` means the shared rule of record 744: subpages of a private note count too, and a note that is gone or can't be read is refused.

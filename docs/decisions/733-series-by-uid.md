@@ -9,4 +9,6 @@ The appointment page is to show the todos of all occurrences of a series (#481),
 
 ## Decision
 
-Appointments belong to the same series when they have the same Uid. Titles are never compared. An occurrence that the calendar gives a different Uid does not count as part of the series.
+Appointments belong to the same series when they have the same Uid. For this, titles are never compared. An occurrence that the calendar gives a different Uid does not count as part of the series.
+
+This covers the todos of a series on the appointment page (`MeetingSeriesTodos`). The list of earlier meeting notes (`MeetingSeries`) is older and keeps its own rule: the same Uid and the same title.

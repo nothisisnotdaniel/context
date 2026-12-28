@@ -10,3 +10,5 @@ A note's history drops its oldest versions at 50 versions or 25 MB, so a version
 ## Decision
 
 A version the user protects is never removed automatically. At most 50 versions per note can be protected; they come on top of the normal limits of 50 versions and 25 MB.
+
+Only the user's own actions reach protected versions. Marking a note as sensitive seals every plain version, protected ones too; they stay protected but lose their name. When a plain version is left behind, Context warns. Deleting a note removes its whole history, protected versions included.
