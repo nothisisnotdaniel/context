@@ -169,10 +169,17 @@ public sealed class DesktopSourceTests
     // 139: System.IO's file system classes as whole words (RecoveryFile. is none).
     private static readonly Regex FileSystemClass = new(@"\b(File|Directory|Path)\.", RegexOptions.CultureInvariant);
 
+    // 1066: asks libc whether the app's folder is writable.
+    private const string MacAppBundleFile = "src/Context.Desktop/MacAppBundle.cs";
+
+    // 1066: AppKit's quit notification, which starts the updater, and the time limit on a quit.
+    private const string MacAppQuitFile = "src/Context.Desktop/MacAppQuit.cs";
+
     private static readonly string[] UpdateFiles =
     [
         "src/Context.Desktop/IUpdateSource.cs", "src/Context.Desktop/StartupUpdate.cs", RealUpdateSourceFile,
-        "src/Context.Desktop/UpdateOutcome.cs", "src/Context.Desktop/UpdateStatus.cs",
+        "src/Context.Desktop/UpdateOutcome.cs", "src/Context.Desktop/UpdateStatus.cs", MacAppBundleFile,
+        MacAppQuitFile, "src/Context.Desktop/RunningCopies.cs",
     ];
 
     private static readonly string[] ActionsUsers = ["src/Context.Desktop/Program.cs", "src/Context.Desktop/StateComponent.cs"];
@@ -2187,13 +2194,15 @@ public sealed class DesktopSourceTests
         Assert.Equal([ProgramFile, RealUpdateSourceFile], found);
     }
 
-    // 133 AC-12: Velopack's hooks run before anything else in Main (an install or update run exits there).
+    // 133 AC-12: Velopack's hooks run before anything else in Main (an install or update run exits there); only the
+    // count of open copies comes first. 1066 AC-10: a pending package is put in place there only when no other copy is
+    // open and this one can be replaced (always true off macOS).
     [Fact]
     public void Program_RunsVelopackAppFirst_AndStartsTheUpdateWithTheBuildsChannel()
     {
         string program = File.ReadAllText(Path.Combine(RepoFiles.Root(), ProgramFile)).ReplaceLineEndings("\n");
 
-        Assert.Matches(@"private static void Main\(string\[\] args\)\n    \{\n        VelopackApp\.Build\(\)\.Run\(\);\n", program);
+        Assert.Matches(@"private static void Main\(string\[\] args\)\n    \{\n(?:        //[^\n]*\n)*        using RunningCopies copies = RunningCopies\.Enter\(Environment\.ProcessPath\);\n        VelopackApp\.Build\(\)\.SetAutoApplyOnStartup\(copies\.AloneAtStart && MacAppBundle\.CanReplaceRunning\(\)\)\.Run\(\);\n", program);
         Assert.Single(Regex.Matches(program, @"VelopackApp"));
         Assert.Contains(
             "new " + RealUpdateSource + "(StartupUpdate.IncludePrereleases(StartupUpdate.CurrentVersion))",
@@ -2204,6 +2213,47 @@ public sealed class DesktopSourceTests
         // Fire and forget: the window never waits for the update.
         Assert.DoesNotMatch(@"update\.Start\(\)\s*\.\s*(Wait|Result|GetAwaiter)", program);
         Assert.DoesNotContain("await", program, StringComparison.Ordinal);
+    }
+
+    // 1066 AC-1: Velopack's updater replaces the app 60 seconds after it was started, open or not (on Windows it ends
+    // the app first), so nothing starts it before the app closes: StartupUpdate only in Closing, and Program calls
+    // Closing last, after the data is closed, and on macOS, where Run never returns, from AppKit's quit notification.
+    [Fact]
+    public void Updater_IsStartedOnlyWhenTheAppCloses()
+    {
+        string root = RepoFiles.Root();
+        List<string> callers = RepoFiles.Sources(root, "src", ".cs", ".razor")
+            .Where(f => File.ReadAllText(Path.Combine(root, f)).Contains(".ApplyOnExit(", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(["src/Context.Desktop/StartupUpdate.cs"], callers);
+
+        string update = File.ReadAllText(Path.Combine(root, callers[0])).ReplaceLineEndings("\n");
+        Match closing = Assert.Single(Regex.Matches(update, @"(?<=\n)    public void Closing\(\)\n    \{\n.*?\n    \}\n", RegexOptions.Singleline));
+        Assert.Contains("source.ApplyOnExit();", closing.Value, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(update, @"\.ApplyOnExit\("));
+        Assert.DoesNotMatch(@"(?<![\w.])Closing\(\);", update);
+
+        string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
+        Assert.Equal(2, Regex.Matches(program, @"\bupdate\.Closing\b").Count);
+        Assert.Matches(
+            @"\n        app\.Run\(\);\n        crashLog\.End\(\);\n        data\?\.Dispose\(\);\n\n(?:        //[^\n]*\n)*        update\.Closing\(\);\n    \}\n",
+            program);
+        // The session is marked clean before the updater can end or replace anything, on macOS too.
+        Assert.Matches(
+            @"MacAppQuit\.OnQuit\(\(\) =>\n            \{\n                crashLog\.End\(\);\n                update\.Closing\(\);\n            \}\);",
+            program);
+        Assert.Contains(
+            "        if (OperatingSystem.IsMacOS())\n        {\n            FinishOnQuit(crashLog, update);\n        }\n",
+            program,
+            StringComparison.Ordinal);
+        Assert.Contains("copies.Leave);", program, StringComparison.Ordinal);
+
+        // A quit that hangs is ended before the updater stops waiting for it.
+        string source = File.ReadAllText(Path.Combine(root, RealUpdateSourceFile)).ReplaceLineEndings("\n");
+        Match limit = Assert.Single(Regex.Matches(source, @"const uint SecondsToQuit = (\d+);"));
+        Assert.InRange(int.Parse(limit.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 5, 30);
+        int cut = source.IndexOf("MacAppQuit.EndWithin(SecondsToQuit);", StringComparison.Ordinal);
+        Assert.True(cut >= 0 && cut < source.IndexOf("WaitExitThenApplyUpdates(", StringComparison.Ordinal));
     }
 
     // 396 AC-6: only UpdateLog writes, only .logs/update.log, through PrivateFile and the crash log's no-link rule;
@@ -2256,7 +2306,7 @@ public sealed class DesktopSourceTests
     }
 
     // 133 AC-11: GitHub releases of this repository over HTTPS, no token, no explicit channel (the installed one
-    // stays), no downgrade; installed means Windows and not the portable copy; applying asks for no restart.
+    // stays), no downgrade; installed means Windows and not the portable copy, or macOS; applying asks for no restart.
     // 135 AC-10: the null token is what keeps a draft release out of the updater's sight (GitHub lists drafts only
     // to a caller with write access), so a release is never installed before the publish job made it public.
     [Fact]
@@ -2277,13 +2327,41 @@ public sealed class DesktopSourceTests
         Assert.DoesNotContain("ExplicitChannel", source, StringComparison.Ordinal);
         Assert.DoesNotContain("AccessToken", source, StringComparison.Ordinal);
         Assert.DoesNotContain("token", source.Replace("No access token", string.Empty, StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("if (!OperatingSystem.IsWindows())", source, StringComparison.Ordinal);
-        Assert.Contains("updates.IsInstalled && !updates.IsPortable", source, StringComparison.Ordinal);
+        Assert.Contains("if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())", source, StringComparison.Ordinal);
+        Assert.Contains(
+            "return OperatingSystem.IsMacOS() ? updates.IsInstalled : updates.IsInstalled && !updates.IsPortable;",
+            source,
+            StringComparison.Ordinal);
+        Assert.Contains("public bool CanReplace => MacAppBundle.CanReplaceRunning();", source, StringComparison.Ordinal);
 
         // After exit, silent, no restart; never one of the calls that restart or close the app.
         Assert.Contains("WaitExitThenApplyUpdates(found.TargetFullRelease, true, false)", source, StringComparison.Ordinal);
         Assert.DoesNotContain("ApplyUpdatesAndRestart", source, StringComparison.Ordinal);
         Assert.DoesNotContain("ApplyUpdatesAndExit", source, StringComparison.Ordinal);
+    }
+
+    // 1066 AC-13: a local feed exists only behind a build property that is off by default; its folder is fixed in the
+    // build, and this normal build carries none.
+    [Fact]
+    public void LocalUpdateFeed_IsOnlyInABuildWithTheProperty()
+    {
+        string root = RepoFiles.Root();
+        string source = File.ReadAllText(Path.Combine(root, RealUpdateSourceFile)).ReplaceLineEndings("\n");
+        Match test = Assert.Single(Regex.Matches(
+            source, @"(?<=\n)#if CONTEXT_TEST_UPDATE_FEED\n(?:(?!#)[^\n]*\n)+#else\n(?<normal>(?:(?!#)[^\n]*\n)+)#endif\n"));
+        Assert.Contains("new GithubSource(Repository, null, prereleases)", test.Groups["normal"].Value, StringComparison.Ordinal);
+        string normal = source.Replace(test.Value, test.Groups["normal"].Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("SimpleFileSource", normal, StringComparison.Ordinal);
+        Assert.DoesNotContain("ContextTestUpdateFeed", normal, StringComparison.Ordinal);
+
+        string project = File.ReadAllText(Path.Combine(root, "src/Context.Desktop/Context.Desktop.csproj"));
+        Assert.Equal(2, Regex.Matches(project, @"Condition=""'\$\(ContextTestUpdateFeed\)' != ''""").Count);
+        Assert.Single(Regex.Matches(project, "CONTEXT_TEST_UPDATE_FEED"));
+        Assert.DoesNotContain("<ContextTestUpdateFeed", project, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            typeof(StartupUpdate).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+                .Cast<System.Reflection.AssemblyMetadataAttribute>(),
+            entry => entry.Key == "ContextTestUpdateFeed");
     }
 
     // 133 AC-12: no test touches the real source (it would reach the network); tests use FakeUpdateSource.
@@ -2521,7 +2599,7 @@ public sealed class DesktopSourceTests
         Assert.Single(Regex.Matches(source, Regex.Escape(CrashLogDelete)));
 
         string program = File.ReadAllText(Path.Combine(root, ProgramFile)).ReplaceLineEndings("\n");
-        Assert.Matches(@"VelopackApp\.Build\(\)\.Run\(\);\n\n(?:        //[^\n]*\n)*        CrashLog crashLog = new CrashLog\(", program);
+        Assert.Matches(@"VelopackApp\.Build\(\)[^\n]*\.Run\(\);\n\n(?:        //[^\n]*\n)*        CrashLog crashLog = new CrashLog\(", program);
         Assert.Contains("AppDomain.CurrentDomain.UnhandledException +=", program, StringComparison.Ordinal);
         Assert.Contains("TaskScheduler.UnobservedTaskException +=", program, StringComparison.Ordinal);
         Assert.Contains("e.SetObserved();", program, StringComparison.Ordinal);
@@ -2971,7 +3049,7 @@ public sealed class DesktopSourceTests
             {
                 RealHotkeyFile, RealMacStoreFile, RealOutlookFile, RealSessionWatcherFile, RealMacProStoreFile,
                 RealWindowsProStoreFile, JournalFile, RealDockIconFile, WindowFrameFile, RealWindowsFrontFile,
-                RegularFileFile, RealMacPdfFile, RealWindowsPdfFile,
+                RegularFileFile, RealMacPdfFile, RealWindowsPdfFile, MacAppBundleFile, MacAppQuitFile,
             }.Order(StringComparer.Ordinal),
             found.Order(StringComparer.Ordinal));
 
@@ -2983,6 +3061,26 @@ public sealed class DesktopSourceTests
         Assert.Equal(
             Regex.Matches(regular, @"\bextern\b").Count,
             Regex.Matches(regular, @"\[DllImport\(""libc"", EntryPoint = ""[\w$]+"", SetLastError = true\)\]\s*private static extern").Count);
+
+        // 1066: the bundle check calls only libc's access, which changes nothing.
+        string bundle = File.ReadAllText(Path.Combine(root, MacAppBundleFile));
+        Assert.Single(Regex.Matches(bundle, @"\bextern\b"));
+        Assert.Contains("[DllImport(\"libc\", EntryPoint = \"access\", SetLastError = true)]", bundle, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\b(File|Directory)\.", bundle);
+
+        // 1066: the quit observer calls only the Objective-C runtime and libc's alarm, and asks AppKit only for the
+        // notification; it can't quit or restart the app.
+        string quit = File.ReadAllText(Path.Combine(root, MacAppQuitFile));
+        Assert.Equal(
+            ["alarm", "class_addMethod", "objc_allocateClassPair", "objc_getClass", "objc_msgSend", "objc_registerClassPair", "sel_registerName"],
+            Regex.Matches(quit, @"EntryPoint = ""(\w+)""").Select(match => match.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Regex.Matches(quit, @"\bextern\b").Count,
+            Regex.Matches(quit, @"\[DllImport\((?:ObjC|""libc""), EntryPoint = ""\w+""\)\]\s*(?:\[return: [^\]]+\]\s*)?private static extern").Count);
+        Assert.Contains("private const string ObjC = \"/usr/lib/libobjc.A.dylib\";", quit, StringComparison.Ordinal);
+        Assert.Equal(
+            ["addObserver:selector:name:object:", "contextWillTerminate:", "defaultCenter", "new", "stringWithUTF8String:"],
+            Regex.Matches(quit, @"RegisterSelector\(""([^""]+)""\)").Select(match => match.Groups[1].Value).Order(StringComparer.Ordinal));
 
         // 518: the front window calls only user32's restore, raise, flash and foreground-grant entry points.
         string front = File.ReadAllText(Path.Combine(root, RealWindowsFrontFile));

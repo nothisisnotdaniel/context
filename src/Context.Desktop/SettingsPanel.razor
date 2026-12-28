@@ -17,9 +17,10 @@
    Context Pro (job 367) comes last: DesktopState.ProStatus is loaded on its own (a Keychain prompt may hold it), the key
    is typed into a password field with no value that is built anew after an activation, and ProFocusRequest moves the
    focus to its heading (Main's OpenProSettings). Version (job 396) comes after it: the running version, whether this copy
-   updates itself and from which channel, and this start's update outcome from the optional UpdateStatus service,
-   re-rendered whenever it changes; plain text only, never a dialog. Job 580: the read-only presets of ThemePresets
-   follow the built-in theme buttons and New theme… bases. Job 688: Key bindings (after Command bar) lists every
+   updates itself and from which channel (job 1066: or that the Mac app has to be moved first), and this start's update
+   outcome from the optional UpdateStatus service, re-rendered whenever it changes; plain text only, never a dialog.
+   Job 580: the read-only presets of ThemePresets follow the built-in theme buttons and New theme… bases.
+   Job 688: Key bindings (after Command bar) lists every
    in-window shortcut from KeyBindings, records a new key on a click and hands the saved map to the page through
    OnKeyBindingsChanged (docs/key-bindings.md). Job 992: Azure DevOps (after Repository folders) turns the work item
    status on or off, stores the one URL and keeps the token in the key store: typed into a password field with no
@@ -702,7 +703,7 @@
     }
     else
     {
-        (string modeText, string modeClass) = UpdateModeLine(updates.Installed, updates.Last);
+        (string modeText, string modeClass) = UpdateModeLine(updates.Installed, updates.CanReplace, updates.Last, OperatingSystem.IsMacOS());
         <p class="update-mode @modeClass">@modeText</p>
         @if (updates.Last is { } last)
         {
@@ -795,6 +796,8 @@
     public const string UpdateCheckingText = "Checking for updates…";
     public const string UpdateUnsureText = "Couldn't tell whether this copy updates itself.";
     public const string UpdateNotInstalledText = "This copy doesn't update itself (not installed by Setup.exe).";
+    public const string UpdateNotInstalledMacText = "This copy doesn't update itself.";
+    public const string UpdateCannotReplaceText = "Move Context to the Applications folder so that it can update itself.";
     public const string NoCheckYetText = "No update check yet.";
 
     // The theme buttons in order: the value, the button's class and its label.
@@ -1002,11 +1005,13 @@
     public EventCallback OnHeadingsChanged { get; set; }
 
     /// <summary>The line about how this copy updates: the text and its theme class.</summary>
-    internal static (string Text, string Css) UpdateModeLine(bool? installed, UpdateOutcome? last) => installed switch
+    internal static (string Text, string Css) UpdateModeLine(
+        bool? installed, bool canReplace, UpdateOutcome? last, bool macOs) => installed switch
     {
         null when last is null => (UpdateCheckingText, "grey"),
         null => (UpdateUnsureText, "grey"),
-        false => (UpdateNotInstalledText, "grey"),
+        false => (macOs ? UpdateNotInstalledMacText : UpdateNotInstalledText, "grey"),
+        true when !canReplace => (UpdateCannotReplaceText, string.Empty),
         true => (UpdateChannelText(StartupUpdate.CurrentVersion), string.Empty),
     };
 

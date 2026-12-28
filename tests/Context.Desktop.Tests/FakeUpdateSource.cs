@@ -11,6 +11,9 @@ internal sealed class FakeUpdateSource : IUpdateSource
     /// <summary>What <see cref="IsInstalled"/> answers.</summary>
     public bool Installed { get; set; }
 
+    /// <summary>What <see cref="CanReplace"/> answers; true unless a test says otherwise.</summary>
+    public bool CanReplace { get; set; } = true;
+
     /// <summary>What the check answers: is there a newer version?</summary>
     public bool Newer { get; set; }
 
@@ -24,6 +27,9 @@ internal sealed class FakeUpdateSource : IUpdateSource
     public Exception? DownloadThrows { get; set; }
 
     public Exception? ApplyThrows { get; set; }
+
+    /// <summary>Called when the updater would start, for a test that looks at the state at that moment.</summary>
+    public Action? OnApply { get; set; }
 
     /// <summary>True: the failure comes out of the returned task; false: the call itself throws.</summary>
     public bool ThrowInTask { get; set; }
@@ -88,6 +94,7 @@ internal sealed class FakeUpdateSource : IUpdateSource
     public void ApplyOnExit()
     {
         Record("apply");
+        OnApply?.Invoke();
         if (ApplyThrows is not null)
         {
             throw ApplyThrows;

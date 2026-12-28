@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Microsoft.Extensions.DependencyInjection;
 using Photino.Blazor;
 using Photino.NET;
@@ -19,7 +20,10 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        VelopackApp.Build().Run();
+        // Job 1066: a build downloaded earlier is put in place here, unless another copy is open (the updater would
+        // replace it, on Windows also end it) or, on macOS, that would need an administrator password.
+        using RunningCopies copies = RunningCopies.Enter(Environment.ProcessPath);
+        VelopackApp.Build().SetAutoApplyOnStartup(copies.AloneAtStart && MacAppBundle.CanReplaceRunning()).Run();
 
         // The crash log (job 237): an unexpected error is written to <data folder>/.logs, and the session marker there
         // notices an exit that left no exception (a hard kill or a stopped web view). The handlers never throw.
@@ -493,7 +497,8 @@ internal static class Program
             });
         }
 
-        // Installed Windows copies only: look for a newer build in the background; it is put in place after exit.
+        // Installed copies only (Windows, and develop builds on macOS): look for a newer build in the background.
+        // The updater is started only when the app closes, never while it is open (StartupUpdate.Closing).
         // Job 396: every start's outcome becomes one line in <data folder>/.logs/update.log and shows in Settings.
         UpdateLog updateLog = new UpdateLog(
             NoteStore.DefaultFolder(),
@@ -503,11 +508,44 @@ internal static class Program
             new VelopackUpdateSource(StartupUpdate.IncludePrereleases(StartupUpdate.CurrentVersion)),
             updateStatus,
             updateLog.Write,
-            () => DateTime.UtcNow);
+            () => DateTime.UtcNow,
+            copies.Leave);
+        if (OperatingSystem.IsMacOS())
+        {
+            FinishOnQuit(crashLog, update);
+        }
+
         _ = update.Start();
         app.Run();
         crashLog.End();
         data?.Dispose();
+
+        // Last, when everything is saved and closed and the session is marked clean: the updater may end this process.
+        // On macOS the app has ended inside Run.
+        update.Closing();
+    }
+
+    // Job 1066: on macOS quitting never returns from Run, so what follows it there hangs on AppKit's quit notification:
+    // the session is marked clean first, then the updater starts. Without it a downloaded build waits for the next start.
+    [SupportedOSPlatform("macos")]
+    private static void FinishOnQuit(CrashLog crashLog, StartupUpdate update)
+    {
+        try
+        {
+            bool added = MacAppQuit.OnQuit(() =>
+            {
+                crashLog.End();
+                update.Closing();
+            });
+            if (!added)
+            {
+                crashLog.Write("quit-notification", new InvalidOperationException("macOS refused the quit notification."));
+            }
+        }
+        catch (Exception e)
+        {
+            crashLog.Write("quit-notification", e);
+        }
     }
 
     // Job 836: the window's minimum outer size for a 480 x 360 client area, from its measured frame (Windows: device
